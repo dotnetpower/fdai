@@ -23,12 +23,17 @@ pub const MAX_SINGLE_LINE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
 
 /// Metadata emitted per logical stream processed by [`stream_input_path`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct StreamSummary {
     pub entry_id: String,
     pub format: String,
+    pub detected_version: String,
     pub events_seen: u64,
     pub parse_warnings: u64,
+    pub recognized_headers: usize,
+    pub unmapped_headers: Vec<String>,
+    pub timestamps_parsed: u64,
+    pub proxy_header_detected: bool,
 }
 
 /// Open a file strictly read-only, enabling full Windows sharing mode so active OS/IIS/Exchange
@@ -46,7 +51,7 @@ pub fn open_forensic_readonly(path: &Path) -> Result<File, String> {
         .map_err(|e| format!("failed to open `{}` for read-only forensic scan: {e}", path.display()))
 }
 
-/// Discover default read-only Windows log directories for `--windows-preset <events|ad|exchange|iis|all>`.
+/// Discover default read-only Windows log directories for `--windows-preset <events|ad|exchange|iis|httperr|all>`.
 #[must_use]
 pub fn resolve_windows_preset_paths(preset: &str) -> Vec<PathBuf> {
     let tokens: Vec<String> = preset
@@ -58,6 +63,7 @@ pub fn resolve_windows_preset_paths(preset: &str) -> Vec<PathBuf> {
     let want_events = want_all || tokens.iter().any(|t| matches!(t.as_str(), "events" | "windows" | "evtx"));
     let want_ad = want_all || tokens.iter().any(|t| matches!(t.as_str(), "ad" | "dc" | "adcs"));
     let want_iis = want_all || tokens.iter().any(|t| matches!(t.as_str(), "iis" | "web"));
+    let want_httperr = want_all || want_iis || tokens.iter().any(|t| matches!(t.as_str(), "httperr" | "http"));
     let want_exchange = want_all || tokens.iter().any(|t| matches!(t.as_str(), "exchange" | "exch"));
 
     let sys_root = std::env::var("SystemRoot")
@@ -78,6 +84,11 @@ pub fn resolve_windows_preset_paths(preset: &str) -> Vec<PathBuf> {
                 "Directory Service.evtx",
                 "DNS Server.evtx",
                 "AD FS%4Admin.evtx",
+                "Microsoft-Windows-NTLM%4Operational.evtx",
+                "Microsoft-Windows-WinRM%4Operational.evtx",
+                "Microsoft-Windows-WMI-Activity%4Operational.evtx",
+                "Microsoft-Windows-TerminalServices-RemoteConnectionManager%4Operational.evtx",
+                "Microsoft-Windows-TerminalServices-LocalSessionManager%4Operational.evtx",
                 "Microsoft-Windows-PowerShell%4Operational.evtx",
                 "Microsoft-Windows-Sysmon%4Operational.evtx",
                 "Microsoft-Windows-TaskScheduler%4Operational.evtx",
@@ -88,6 +99,14 @@ pub fn resolve_windows_preset_paths(preset: &str) -> Vec<PathBuf> {
     }
     if want_iis || want_exchange {
         candidates.push(PathBuf::from(r"C:\inetpub\logs\LogFiles"));
+    }
+    if want_httperr || want_exchange {
+        candidates.push(
+            PathBuf::from(&sys_root)
+                .join("System32")
+                .join("LogFiles")
+                .join("HTTPERR"),
+        );
     }
     if want_exchange {
         let exch_log = PathBuf::from(&exch_root).join("Logging");
@@ -297,23 +316,31 @@ where
         return Ok(StreamSummary {
             entry_id: entry_id.to_string(),
             format: String::from("empty"),
-            events_seen: 0,
-            parse_warnings: 0,
+            ..StreamSummary::default()
         });
     }
 
     // Binary Windows Event Log (`.evtx`) detection by magic bytes (`ElfFile\0`).
     if is_evtx_magic(peek) {
         let mut count = 0u64;
+        let mut ts_ok = 0u64;
         let stats = stream_evtx_reader(reader, entry_id, |ev| {
             count = count.saturating_add(1);
+            if ev.timestamp_ms > 0 {
+                ts_ok = ts_ok.saturating_add(1);
+            }
             on_event(ev);
         })?;
         return Ok(StreamSummary {
             entry_id: entry_id.to_string(),
             format: String::from("evtx_binary"),
+            detected_version: String::from("Windows EVTX BinXML (Vista/2008~2025)"),
             events_seen: count,
             parse_warnings: stats.parse_warnings,
+            recognized_headers: 0,
+            unmapped_headers: Vec::new(),
+            timestamps_parsed: ts_ok,
+            proxy_header_detected: false,
         });
     }
 
@@ -368,6 +395,7 @@ where
     let mut raw_buf = Vec::with_capacity(4096);
     let mut line = String::with_capacity(4096);
     let mut events_seen = 0u64;
+    let mut timestamps_parsed = 0u64;
 
     loop {
         let n = read_line_lossy(reader, &mut raw_buf, &mut line)?;
@@ -376,15 +404,30 @@ where
         }
         for ev in parser.feed_line(&line) {
             events_seen = events_seen.saturating_add(1);
+            if ev.timestamp_ms > 0 {
+                timestamps_parsed = timestamps_parsed.saturating_add(1);
+            }
             on_event(ev);
         }
+    }
+    for ev in parser.flush() {
+        events_seen = events_seen.saturating_add(1);
+        if ev.timestamp_ms > 0 {
+            timestamps_parsed = timestamps_parsed.saturating_add(1);
+        }
+        on_event(ev);
     }
 
     Ok(StreamSummary {
         entry_id: entry_id.to_string(),
         format: parser.format.as_str().to_string(),
+        detected_version: parser.detected_version(),
         events_seen,
-        parse_warnings: 0,
+        parse_warnings: parser.parse_warnings,
+        recognized_headers: parser.recognized_headers,
+        unmapped_headers: parser.unmapped_headers.clone(),
+        timestamps_parsed,
+        proxy_header_detected: parser.proxy_header_detected,
     })
 }
 
@@ -404,6 +447,7 @@ where
     let mut first_chunk = true;
     let mut line_u16: Vec<u16> = Vec::with_capacity(2048);
     let mut events_seen = 0u64;
+    let mut timestamps_parsed = 0u64;
 
     loop {
         let n = reader
@@ -428,7 +472,14 @@ where
                     TextEncoding::Utf16Le => u16::from_le_bytes([prev, second]),
                     _ => u16::from_be_bytes([prev, second]),
                 };
-                push_utf16_code(code, &mut line_u16, &mut parser, &mut events_seen, on_event);
+                push_utf16_code(
+                    code,
+                    &mut line_u16,
+                    &mut parser,
+                    &mut events_seen,
+                    &mut timestamps_parsed,
+                    on_event,
+                );
                 idx = 1;
             }
         }
@@ -437,7 +488,14 @@ where
                 TextEncoding::Utf16Le => u16::from_le_bytes([slice[idx], slice[idx + 1]]),
                 _ => u16::from_be_bytes([slice[idx], slice[idx + 1]]),
             };
-            push_utf16_code(code, &mut line_u16, &mut parser, &mut events_seen, on_event);
+            push_utf16_code(
+                code,
+                &mut line_u16,
+                &mut parser,
+                &mut events_seen,
+                &mut timestamps_parsed,
+                on_event,
+            );
             idx += 2;
         }
         if idx < slice.len() {
@@ -448,15 +506,30 @@ where
         let s = String::from_utf16_lossy(&line_u16);
         for ev in parser.feed_line(&s) {
             events_seen = events_seen.saturating_add(1);
+            if ev.timestamp_ms > 0 {
+                timestamps_parsed = timestamps_parsed.saturating_add(1);
+            }
             on_event(ev);
         }
+    }
+    for ev in parser.flush() {
+        events_seen = events_seen.saturating_add(1);
+        if ev.timestamp_ms > 0 {
+            timestamps_parsed = timestamps_parsed.saturating_add(1);
+        }
+        on_event(ev);
     }
 
     Ok(StreamSummary {
         entry_id: entry_id.to_string(),
         format: format!("{}_utf16", parser.format.as_str()),
+        detected_version: parser.detected_version(),
         events_seen,
-        parse_warnings: 0,
+        parse_warnings: parser.parse_warnings,
+        recognized_headers: parser.recognized_headers,
+        unmapped_headers: parser.unmapped_headers.clone(),
+        timestamps_parsed,
+        proxy_header_detected: parser.proxy_header_detected,
     })
 }
 
@@ -465,6 +538,7 @@ fn push_utf16_code<F>(
     line_u16: &mut Vec<u16>,
     parser: &mut TextStreamParser,
     events_seen: &mut u64,
+    timestamps_parsed: &mut u64,
     on_event: &mut F,
 ) where
     F: FnMut(OnPremEvent),
@@ -474,6 +548,9 @@ fn push_utf16_code<F>(
         line_u16.clear();
         for ev in parser.feed_line(&s) {
             *events_seen = events_seen.saturating_add(1);
+            if ev.timestamp_ms > 0 {
+                *timestamps_parsed = timestamps_parsed.saturating_add(1);
+            }
             on_event(ev);
         }
     } else if code != 0x000d && line_u16.len() < MAX_SINGLE_LINE_BYTES / 2 {
@@ -481,7 +558,7 @@ fn push_utf16_code<F>(
     }
 }
 
-/// Lossy, bounded-memory UTF-8 line reader surviving Windows-1252 / CP949 / malformed bytes.
+/// Lossy, bounded-memory UTF-8 / CP949 (Korean Windows ANSI) line reader.
 pub fn read_line_lossy(
     reader: &mut dyn BufRead,
     raw_buf: &mut Vec<u8>,
@@ -518,10 +595,7 @@ pub fn read_line_lossy(
     if total_read == 0 {
         return Ok(0);
     }
-    match std::str::from_utf8(raw_buf) {
-        Ok(s) => out.push_str(s),
-        Err(_) => out.push_str(&String::from_utf8_lossy(raw_buf)),
-    }
+    crate::cp949::decode_utf8_or_cp949(raw_buf, out);
     Ok(total_read)
 }
 

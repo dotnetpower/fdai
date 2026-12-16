@@ -241,6 +241,41 @@ pub fn render_terminal_summary(report: &OnPremAnalysisReport, loc: WorkbookLocal
         report.low_count,
         report.kill_chains.len()
     ));
+    if report.web_stats.total_requests > 0 {
+        out.push_str(&format!(
+            "  {}: {} reqs | {} IPs | 4xx={} | 5xx={} | Avg {:.1}ms (Max {}ms)\n",
+            loc.pick("IIS/Web", "IIS/웹 "),
+            report.web_stats.total_requests,
+            report.web_stats.unique_client_ips,
+            report.web_stats.total_4xx,
+            report.web_stats.total_5xx,
+            report.web_stats.avg_time_taken_ms,
+            report.web_stats.max_time_taken_ms
+        ));
+    }
+    if report.httperr_stats.total_errors > 0 {
+        out.push_str(&format!(
+            "  {}: {} errors | AppPoolDrops={} | MalformedProbes={} | SlowTimers={}\n",
+            loc.pick("HTTPERR", "HTTPERR"),
+            report.httperr_stats.total_errors,
+            report.httperr_stats.app_pool_drop_count,
+            report.httperr_stats.malformed_probe_count,
+            report.httperr_stats.slow_timer_count
+        ));
+    }
+    if report.ad_stats.total_logon_success > 0 || report.ad_stats.total_logon_failure > 0 {
+        out.push_str(&format!(
+            "  {}: OK={} | Fail={} | 4672={} | KRB(AES={}, RC4={}) | NTLM(v2={}, v1={})\n",
+            loc.pick("AD/Auth", "AD/인증"),
+            report.ad_stats.total_logon_success,
+            report.ad_stats.total_logon_failure,
+            report.ad_stats.total_privileged_4672,
+            report.ad_stats.kerberos_aes_count,
+            report.ad_stats.kerberos_rc4_count,
+            report.ad_stats.ntlm_v2_count,
+            report.ad_stats.ntlm_v1_count
+        ));
+    }
     if report.anti_forensics_detected {
         out.push_str(&format!(
             "  [!] {}\n",

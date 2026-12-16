@@ -8,61 +8,72 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod cp949;
 pub mod detectors;
 pub mod evtx_parser;
 pub mod model;
 pub mod parsers;
 pub mod reader;
 pub mod rules_catalog;
+pub mod stats;
 pub mod text_reports;
 pub mod time_util;
 pub mod xlsx_report;
 
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
 use crate::detectors::{run_onprem_analysis, AnalyzeOptions};
+use crate::model::MaskScope;
 use crate::reader::{expand_input_paths, resolve_windows_preset_paths};
 use crate::text_reports::{
     render_csv_timeline, render_markdown_report, render_terminal_summary, write_bytes_safe,
     write_onprem_xlsx_report,
 };
-use crate::time_util::resolve_date_time_window;
+use crate::time_util::{parse_tz_offset_minutes, resolve_date_time_window};
 use crate::xlsx_report::XlsxReportOptions;
 
-pub const CLI_USAGE: &str = r#"FDAI On-Premises Windows / AD / Exchange Intrusion Analyzer (fdai-log-win)
+pub const CLI_USAGE: &str = r#"FDAI On-Premises Windows / AD / Exchange / IIS / HTTPERR Analyzer (fdai-log-win)
 
-Standalone, zero-upload, read-only Pure-Rust DFIR CLI for suspected compromised Windows
-servers, Active Directory Domain Controllers, and Exchange / IIS servers.
+Standalone, zero-upload, read-only Pure-Rust DFIR & Operational Health CLI for Windows servers,
+Active Directory Domain Controllers, Exchange Server, IIS W3C, and HTTP.sys (HTTPERR).
 
 USAGE:
   fdai-log-win analyze <paths...> --report-xlsx <report.xlsx> [OPTIONS]
-  fdai-log-win analyze --windows-preset <events|ad|exchange|iis|all> --report-xlsx <report.xlsx> [OPTIONS]
+  fdai-log-win analyze --windows-preset <events|ad|exchange|iis|httperr|all> --report-xlsx <report.xlsx> [OPTIONS]
   fdai-log-win inspect <paths...> [--json] [--quiet]
   fdai-log-win presets
 
 ANALYZE OPTIONS:
-  --report-xlsx <path>                    Write executive DFIR Excel (.xlsx) workbook with explanations & charts
+  --report-xlsx <path>                    Write 16-sheet executive DFIR + IIS/HTTPERR/AD Excel (.xlsx) workbook
   --report-md <path>                      Write Markdown forensic report
   --report-csv <path>                     Write RFC-4180 forensic timeline CSV
-  --report-json <path>                    Write full structured JSON report (fdai.log_win_dfir.v1)
-  --windows-preset <list>                 Auto-discover live Windows read-only log paths: events,ad,exchange,iis,all
+  --report-json <path>                    Write full structured JSON report (fdai.log_win_dfir.v2)
+  --windows-preset <list>                 Auto-discover live Windows read-only paths: events,ad,exchange,iis,httperr,all
   --date <YYYY-MM-DD | START..END | all>  Filter by UTC date or inclusive date range
   --time-range <HH:MM-HH:MM>              Optional UTC time range within selected date(s)
   --from <ISO-8601>                       Explicit UTC start timestamp
   --to <ISO-8601>                         Explicit UTC end timestamp
+  --tz <utc|kst|+09:00|-05:00>            Display & hourly-bucket timezone offset (default: utc)
+  --dc-hosts <DC01,DC02>                  Explicit Domain Controller hostnames (auto-inferred when omitted)
+  --top <N>                               Top-N rows for IIS URL/IP/UA rankings (default: 20)
   --lang <ko|en>                          Report explanation language (default: ko)
-  --mask-pii                              Pseudonymize hostnames/accounts/IPs in Excel report for external sharing
-  --max-timeline <N>                      Maximum forensic timeline rows in Excel (default: 5000)
+  --mask-pii                              Mask both IPs and account names (same as --mask-scope all)
+  --no-mask-pii                           Do not mask IPs/accounts (skip interactive prompt)
+  --mask-scope <none|all|ip|account>      Granular masking control (interactive TTY prompts when omitted)
+  --non-interactive, -y                   Never prompt interactively; defaults to no masking unless --mask-pii
+  --max-timeline <N>                      Maximum forensic timeline/attribution rows in Excel (default: 5000)
   --scope <label>                         Custom investigation scope label shown in Excel header
-  --quiet                                 Suppress stderr scan progress lines
+  --quiet                                 Suppress stderr progress lines and interactive prompts
 
 SUPPORTED INPUTS (Read-Only, Windows Share-Mode Safe):
-  Binary Windows Event Logs (.evtx - Security, System, PowerShell, Sysmon, Directory Service, ADCS, Defender),
-  wevtutil / Event Viewer XML (.xml), IIS W3C Extended Logs (.log), Exchange Server CSV logs
-  (HttpProxy, MessageTracking, CmdletInfra, EWS, OWA, ECP, SMTP), Winlogbeat / EvtxECmd JSONL & CSV,
-  UTF-16LE/BE & UTF-8 text, recursive folders, stdin (-), .gz, .tar, .tar.gz / .tgz, .zip
+  Binary Windows Event Logs (.evtx - Security, System, PowerShell, Sysmon, Directory Service, ADCS, NTLM, WinRM, WMI, RDP),
+  wevtutil / Event Viewer XML (.xml), Korean & English Windows CSV (UTF-8 / UTF-16 / CP949),
+  IIS W3C Extended Logs (IIS 6~10, X-Forwarded-For proxy support), HTTP.sys HTTPERR logs,
+  Exchange Server 2010~SE CSV logs (HttpProxy, MessageTracking, CmdletInfra, EWS, MAPI, ActiveSync, SmtpReceive),
+  Winlogbeat / Elastic ECS / Microsoft Sentinel / EvtxECmd JSONL & CSV, recursive folders, stdin (-), .gz, .tar, .tar.gz, .zip
 "#;
 
 pub fn run_cli(args: &[String]) -> Result<(), String> {
@@ -86,7 +97,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
 
 fn run_presets_cmd() -> Result<(), String> {
     println!("Windows Live Read-Only Log Presets (--windows-preset):");
-    for name in ["events", "ad", "iis", "exchange", "all"] {
+    for name in ["events", "ad", "iis", "httperr", "exchange", "all"] {
         let found = resolve_windows_preset_paths(name);
         println!("  - {name:<10}: {} existing path(s)", found.len());
         for p in found {
@@ -127,10 +138,9 @@ fn run_inspect_cmd(args: &[String]) -> Result<(), String> {
     let expanded = expand_input_paths(&inputs)?;
     let report = run_onprem_analysis(&AnalyzeOptions {
         inputs: expanded,
-        from_ms: None,
-        to_ms: None,
         max_timeline_rows: 200,
         quiet,
+        ..AnalyzeOptions::default()
     })?;
     if as_json {
         let json = serde_json::to_string_pretty(&report.file_coverage)
@@ -162,7 +172,11 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut report_csv: Option<PathBuf> = None;
     let mut report_json: Option<PathBuf> = None;
     let mut locale = WorkbookLocale::Ko;
-    let mut mask_pii = false;
+    let mut explicit_mask_scope: Option<MaskScope> = None;
+    let mut non_interactive = false;
+    let mut tz_spec = String::from("utc");
+    let mut dc_hosts: Vec<String> = Vec::new();
+    let mut top_n: usize = 20;
     let mut max_timeline_rows: usize = 5_000;
     let mut scope_label: Option<String> = None;
     let mut quiet = false;
@@ -186,6 +200,26 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             "--to" => {
                 i += 1;
                 to_iso = Some(take_val(args, i, "--to")?);
+            }
+            "--tz" => {
+                i += 1;
+                tz_spec = take_val(args, i, "--tz")?;
+            }
+            "--dc-hosts" => {
+                i += 1;
+                let v = take_val(args, i, "--dc-hosts")?;
+                dc_hosts.extend(
+                    v.split(',')
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
+                );
+            }
+            "--top" => {
+                i += 1;
+                let v = take_val(args, i, "--top")?;
+                top_n = v
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid --top value `{v}`"))?;
             }
             "--report-xlsx" => {
                 i += 1;
@@ -219,7 +253,14 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                 }
                 inputs.extend(discovered);
             }
-            "--mask-pii" => mask_pii = true,
+            "--mask-pii" => explicit_mask_scope = Some(MaskScope::All),
+            "--no-mask-pii" => explicit_mask_scope = Some(MaskScope::None),
+            "--mask-scope" => {
+                i += 1;
+                let v = take_val(args, i, "--mask-scope")?;
+                explicit_mask_scope = Some(parse_mask_scope_flag(&v)?);
+            }
+            "--non-interactive" | "-y" => non_interactive = true,
             "--max-timeline" => {
                 i += 1;
                 let v = take_val(args, i, "--max-timeline")?;
@@ -246,6 +287,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         ));
     }
 
+    let (tz_offset_min, tz_label) = parse_tz_offset_minutes(&tz_spec)?;
     let (from_ms, to_ms) = resolve_date_time_window(
         date_spec.as_deref(),
         time_range.as_deref(),
@@ -253,10 +295,24 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         to_iso.as_deref(),
     )?;
 
+    // Ask the operator interactively whether to mask IPs/accounts when running in a TTY
+    // and no explicit masking flag was supplied (never blocks piped/CI/non-interactive runs).
+    let mask_scope = match explicit_mask_scope {
+        Some(scope) => scope,
+        None if !non_interactive && !quiet && io::stdin().is_terminal() => {
+            prompt_mask_scope_interactive(locale)
+        }
+        None => MaskScope::None,
+    };
+
     let report = run_onprem_analysis(&AnalyzeOptions {
         inputs,
         from_ms,
         to_ms,
+        tz_offset_min,
+        tz_label,
+        dc_hosts,
+        top_n,
         max_timeline_rows,
         quiet,
     })?;
@@ -270,7 +326,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             &report,
             &XlsxReportOptions {
                 locale,
-                mask_pii,
+                mask_scope,
                 max_timeline_rows,
                 scope_label,
             },
@@ -278,10 +334,11 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         )?;
         if !quiet {
             println!(
-                "[fdai-log-win] Excel report written: {} ({} bytes, {} sheets, sha256={})",
+                "[fdai-log-win] Excel report written: {} ({} bytes, {} sheets, masking={}, sha256={})",
                 xlsx_path.display(),
                 bytes,
                 sheets,
+                mask_scope.label(locale),
                 &sha[..16.min(sha.len())]
             );
         }
@@ -313,6 +370,64 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Parse `--mask-scope <none|all|ip|account>`.
+pub fn parse_mask_scope_flag(raw: &str) -> Result<MaskScope, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "none" | "off" | "no" | "false" => Ok(MaskScope::None),
+        "all" | "both" | "yes" | "true" => Ok(MaskScope::All),
+        "ip" | "ips" | "ip_only" => Ok(MaskScope::IpOnly),
+        "account" | "accounts" | "user" | "account_only" => Ok(MaskScope::AccountOnly),
+        other => Err(format!(
+            "invalid --mask-scope `{other}` (expected: none, all, ip, account)"
+        )),
+    }
+}
+
+/// Parse interactive menu input (`1`..`4`, `y`/`n`, `ip`, `account`) into a [`MaskScope`].
+#[must_use]
+pub fn parse_interactive_mask_choice(input: &str) -> MaskScope {
+    match input.trim().to_ascii_lowercase().as_str() {
+        "" | "1" | "n" | "no" | "none" => MaskScope::None,
+        "2" | "y" | "yes" | "all" => MaskScope::All,
+        "3" | "ip" | "ips" => MaskScope::IpOnly,
+        "4" | "account" | "user" => MaskScope::AccountOnly,
+        _ => MaskScope::None,
+    }
+}
+
+fn prompt_mask_scope_interactive(locale: WorkbookLocale) -> MaskScope {
+    let mut stderr = io::stderr();
+    match locale {
+        WorkbookLocale::Ko => {
+            let _ = writeln!(stderr, "\n[개인정보 / 민감정보 마스킹 설정]");
+            let _ = writeln!(stderr, "결과 리포트에서 IP 주소 및 계정명을 마스킹(가명화) 하시겠습니까?");
+            let _ = writeln!(stderr, "  1) 아니오 — 원본 IP·계정명 그대로 출력 (내부 포렌식 정밀 조사 권장) [기본값]");
+            let _ = writeln!(stderr, "  2) 예 (전체 마스킹) — IP 주소 + 계정명 + 호스트명 모두 가명화 (외부 공유/경영진 보고용)");
+            let _ = writeln!(stderr, "  3) IP 주소만 마스킹");
+            let _ = writeln!(stderr, "  4) 계정명만 마스킹");
+            let _ = write!(stderr, "선택 [1-4, Enter=1]: ");
+        }
+        WorkbookLocale::En => {
+            let _ = writeln!(stderr, "\n[PII / Sensitive Identifier Masking]");
+            let _ = writeln!(stderr, "Mask (pseudonymize) IP addresses and/or account names in the generated report?");
+            let _ = writeln!(stderr, "  1) No  — Keep raw IPs & account names (recommended for internal DFIR) [default]");
+            let _ = writeln!(stderr, "  2) Yes — Mask all (IPs + accounts + hostnames, for external/executive sharing)");
+            let _ = writeln!(stderr, "  3) Mask IP addresses only");
+            let _ = writeln!(stderr, "  4) Mask account names only");
+            let _ = write!(stderr, "Choice [1-4, Enter=1]: ");
+        }
+    }
+    let _ = stderr.flush();
+    let mut buf = String::new();
+    if io::stdin().read_line(&mut buf).is_ok() {
+        let chosen = parse_interactive_mask_choice(&buf);
+        let _ = writeln!(stderr, "[fdai-log-win] Masking mode: {}\n", chosen.label(locale));
+        chosen
+    } else {
+        MaskScope::None
+    }
 }
 
 fn take_val(args: &[String], idx: usize, flag: &str) -> Result<String, String> {

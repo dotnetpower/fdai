@@ -18,10 +18,10 @@ use crate::time_util::unix_ms_to_iso_utc;
 #[must_use]
 pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static str) {
     match rule_id {
-        "EXCH-PROXYLOGON-001" | "EXCH-PROXYSHELL-002" | "EXCH-PROXYNOTSHELL-003" => (
+        "EXCH-PROXYLOGON-001" | "EXCH-PROXYSHELL-002" | "EXCH-PROXYNOTSHELL-003" | "HTTPERR-EXPLOIT-001" => (
             1,
-            "1. Initial Access (Exchange Exploit)",
-            "1. 초기 침투 (Exchange 취약점 공격)",
+            "1. Initial Access (Exchange / HTTP Exploit)",
+            "1. 초기 침투 (Exchange / HTTP.sys 취약점 공격)",
         ),
         "EXCH-WEBSHELL-004" | "WIN-WEBSHELL-PROC-004" => (
             2,
@@ -44,30 +44,46 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         | "AD-SPRAY-006"
         | "AD-ADCS-009"
         | "AD-CRED-DUMP-010"
+        | "AD-COERCION-016"
+        | "AD-DPAPI-017"
+        | "AD-CREDMGR-018"
+        | "AD-SHADOWCOPY-019"
+        | "AD-GOLDEN-TICKET-020"
+        | "AD-NTLMV1-021"
         | "EXCH-SPRAY-HARVEST-006" => (
             4,
-            "4. Credential Access (DCSync / Dump / Spray)",
-            "4. 자격 증명 탈취 (DCSync / 덤프 / 스프레이)",
+            "4. Credential Access (DCSync / Dump / Ticket / Spray)",
+            "4. 자격 증명 탈취 (DCSync / 덤프 / 위조티켓 / 스프레이)",
         ),
-        "AD-PRIV-ESC-007" | "AD-ACL-GPO-008" => (
+        "AD-PRIV-ESC-007" | "AD-PRIV-GROUP-004" | "AD-ACL-GPO-008" | "AD-LDAP-DNS-022" => (
             5,
             "5. Privilege Escalation / AD Tampering",
             "5. 권한 상승 및 AD 백도어 변조",
         ),
-        "AD-PTH-005" | "WIN-LATERAL-008" | "AD-RECON-011" => (
+        "AD-PTH-005"
+        | "WIN-LATERAL-008"
+        | "AD-RECON-011"
+        | "AD-DC-ACCESS-012"
+        | "AD-SVC-INTERACTIVE-013"
+        | "AD-FANOUT-014"
+        | "AD-ACCT-HOP-015" => (
             6,
-            "6. Discovery & Lateral Movement",
-            "6. 내부 정찰 및 횡적 이동",
+            "6. Discovery & Lateral Movement (DC / Pivot)",
+            "6. 내부 정찰 및 횡적 이동 (DC 접속 / 피벗)",
         ),
         "EXCH-CMDLET-EXFIL-005" => (
             7,
             "7. Collection & Mail Exfiltration",
             "7. 메일/데이터 수집 및 유출",
         ),
-        "WIN-LOG-CLEAR-001" | "WIN-DEFENDER-TAMPER-007" | "WIN-RANSOM-006" => (
+        "WIN-LOG-CLEAR-001"
+        | "WIN-DEFENDER-TAMPER-007"
+        | "WIN-RANSOM-006"
+        | "HTTPERR-DOS-002"
+        | "HTTPERR-APPPOOL-003" => (
             8,
             "8. Defense Evasion / Anti-Forensics / Impact",
-            "8. 보안 무력화 / 증거 인멸 / 랜섬웨어 파괴",
+            "8. 보안 무력화 / 증거 인멸 / 서비스 파괴",
         ),
         _ => (2, "2. Suspicious Execution", "2. 의심 행위"),
     }

@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::parse_rfc4180_csv_row;
 use serde_json::Value;
 
-use crate::evtx_parser::normalize_windows_event_fields;
-use crate::model::{LogDomain, OnPremEvent};
+use crate::evtx_parser::{clean_ip, normalize_windows_event_fields};
+use crate::model::{is_private_or_loopback_ip, LogDomain, OnPremEvent};
 use crate::time_util::{
     extract_fast_timestamp_ms, parse_flexible_timestamp_ms, parse_w3c_date_time_ms,
 };
@@ -22,6 +22,7 @@ pub enum TextLogFormat {
     WindowsXml,
     JsonLines,
     W3cIis,
+    HttpErr,
     ExchangeCsv,
     WindowsEventCsv,
     PlainText,
@@ -35,6 +36,7 @@ impl TextLogFormat {
             Self::WindowsXml => "windows_xml",
             Self::JsonLines => "jsonl",
             Self::W3cIis => "iis_w3c",
+            Self::HttpErr => "httperr",
             Self::ExchangeCsv => "exchange_csv",
             Self::WindowsEventCsv => "windows_csv",
             Self::PlainText => "plain_text",
@@ -48,13 +50,23 @@ pub struct TextStreamParser {
     pub format: TextLogFormat,
     pub source_file: String,
     pub filename_hint: String,
+    pub software_banner: String,
+    pub version_banner: String,
     pub w3c_fields: Vec<String>,
     pub csv_headers: Vec<String>,
     pub csv_delimiter: u8,
     pub is_exchange_hint: bool,
+    pub is_httperr_hint: bool,
+    pub recognized_headers: usize,
+    pub unmapped_headers: Vec<String>,
+    pub parse_warnings: u64,
+    pub proxy_header_detected: bool,
     xml_buf: String,
     in_xml_event: bool,
     xml_start_line: u64,
+    csv_pending: String,
+    csv_pending_start_line: u64,
+    non_comment_probe_lines: usize,
     pub line_no: u64,
 }
 
@@ -62,6 +74,7 @@ impl TextStreamParser {
     #[must_use]
     pub fn new(source_file: &str, filename_hint: &str) -> Self {
         let low = filename_hint.to_ascii_lowercase();
+        let is_httperr_hint = low.contains("httperr");
         let is_exchange_hint = low.contains("msgtrk")
             || low.contains("messagetracking")
             || low.contains("httpproxy")
@@ -71,53 +84,199 @@ impl TextStreamParser {
             || low.contains("ecp")
             || low.contains("exchange")
             || low.contains("smtpreceive")
-            || low.contains("smtpsend");
+            || low.contains("smtpsend")
+            || low.contains("rca_")
+            || low.contains("mapi")
+            || low.contains("airsync")
+            || low.contains("activesync");
         Self {
             format: TextLogFormat::Unknown,
             source_file: source_file.to_string(),
             filename_hint: low,
+            software_banner: String::new(),
+            version_banner: String::new(),
             w3c_fields: Vec::new(),
             csv_headers: Vec::new(),
             csv_delimiter: b',',
             is_exchange_hint,
+            is_httperr_hint,
+            recognized_headers: 0,
+            unmapped_headers: Vec::new(),
+            parse_warnings: 0,
+            proxy_header_detected: false,
             xml_buf: String::new(),
             in_xml_event: false,
             xml_start_line: 0,
+            csv_pending: String::new(),
+            csv_pending_start_line: 0,
+            non_comment_probe_lines: 0,
             line_no: 0,
         }
+    }
+
+    #[must_use]
+    pub fn detected_version(&self) -> String {
+        if !self.software_banner.is_empty() && !self.version_banner.is_empty() {
+            return format!("{} (v{})", self.software_banner, self.version_banner);
+        }
+        if !self.software_banner.is_empty() {
+            return self.software_banner.clone();
+        }
+        match self.format {
+            TextLogFormat::HttpErr => String::from("Microsoft HTTP API (HTTPERR)"),
+            TextLogFormat::W3cIis => String::from("IIS W3C Extended Log"),
+            TextLogFormat::ExchangeCsv => String::from("Exchange Server CSV (2010~SE)"),
+            TextLogFormat::WindowsEventCsv => String::from("Windows Event CSV/TSV (EN/KO/Sentinel)"),
+            TextLogFormat::WindowsXml => String::from("Windows Event XML"),
+            TextLogFormat::JsonLines => String::from("JSON/JSONL (Winlogbeat/ECS/EvtxECmd)"),
+            TextLogFormat::PlainText => String::from("Plain Text / Transcript"),
+            TextLogFormat::Unknown => String::from("Unknown"),
+        }
+    }
+
+    fn record_header_coverage(&mut self, headers: &[String]) {
+        let mut recognized = 0usize;
+        let mut unmapped = Vec::new();
+        for h in headers {
+            let low = h.trim().to_ascii_lowercase();
+            if is_known_header_alias(&low) {
+                recognized += 1;
+            } else if !low.is_empty() && unmapped.len() < 16 {
+                unmapped.push(h.trim().to_string());
+            }
+            if is_proxy_header_name(&low) {
+                self.proxy_header_detected = true;
+            }
+        }
+        self.recognized_headers = recognized;
+        self.unmapped_headers = unmapped;
+    }
+
+    /// Flush any buffered multi-line CSV or trailing XML record at EOF.
+    pub fn flush(&mut self) -> Vec<OnPremEvent> {
+        let mut out = Vec::new();
+        if !self.csv_pending.is_empty() {
+            let pending = std::mem::take(&mut self.csv_pending);
+            let ln = self.csv_pending_start_line;
+            match self.format {
+                TextLogFormat::ExchangeCsv => {
+                    if let Some(ev) = parse_exchange_csv_line(
+                        &pending,
+                        &self.csv_headers,
+                        self.csv_delimiter,
+                        &self.source_file,
+                        ln,
+                    ) {
+                        out.push(ev);
+                    }
+                }
+                TextLogFormat::WindowsEventCsv => {
+                    if let Some(ev) = parse_windows_csv_line(
+                        &pending,
+                        &self.csv_headers,
+                        self.csv_delimiter,
+                        &self.source_file,
+                        ln,
+                    ) {
+                        out.push(ev);
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
     }
 
     /// Feed a single decoded line; returns zero or more parsed [`OnPremEvent`] records.
     pub fn feed_line(&mut self, raw_line: &str) -> Vec<OnPremEvent> {
         self.line_no = self.line_no.saturating_add(1);
         let line = raw_line.trim_start_matches('\u{feff}').trim_end_matches(['\r', '\n']);
+
+        // Continue accumulating a multi-line quoted CSV record if open.
+        if !self.csv_pending.is_empty() {
+            if self.csv_pending.len() < 256 * 1024 {
+                self.csv_pending.push('\n');
+                self.csv_pending.push_str(line);
+            }
+            if has_balanced_csv_quotes(&self.csv_pending) {
+                let complete = std::mem::take(&mut self.csv_pending);
+                let ln = self.csv_pending_start_line;
+                return match self.format {
+                    TextLogFormat::ExchangeCsv => parse_exchange_csv_line(
+                        &complete,
+                        &self.csv_headers,
+                        self.csv_delimiter,
+                        &self.source_file,
+                        ln,
+                    )
+                    .into_iter()
+                    .collect(),
+                    TextLogFormat::WindowsEventCsv => parse_windows_csv_line(
+                        &complete,
+                        &self.csv_headers,
+                        self.csv_delimiter,
+                        &self.source_file,
+                        ln,
+                    )
+                    .into_iter()
+                    .collect(),
+                    _ => Vec::new(),
+                };
+            }
+            return Vec::new();
+        }
+
         let trimmed = line.trim();
         if trimmed.is_empty() {
             return Vec::new();
         }
 
         // Handle multi-line Windows XML `<Event ...> ... </Event>`
-        if self.in_xml_event || trimmed.starts_with("<Event") || trimmed.starts_with("<Events") || trimmed.starts_with("<?xml") {
+        if self.in_xml_event
+            || trimmed.starts_with("<Event")
+            || trimmed.starts_with("<Events")
+            || trimmed.starts_with("<?xml")
+        {
             self.format = TextLogFormat::WindowsXml;
             return self.feed_xml_line(trimmed);
         }
 
-        // Handle W3C / Exchange `#Software:` and `#Fields:` directives
+        // Handle W3C / HTTPERR / Exchange `#Software:`, `#Version:`, and `#Fields:` directives
         if let Some(rest) = trimmed.strip_prefix("#Software:") {
-            if rest.to_ascii_lowercase().contains("exchange") {
+            let sw = rest.trim();
+            self.software_banner = sw.to_string();
+            let low = sw.to_ascii_lowercase();
+            if low.contains("exchange") {
                 self.is_exchange_hint = true;
             }
+            if low.contains("http api") {
+                self.is_httperr_hint = true;
+            }
+            return Vec::new();
+        }
+        if let Some(rest) = trimmed.strip_prefix("#Version:") {
+            self.version_banner = rest.trim().to_string();
             return Vec::new();
         }
         if let Some(fields_raw) = trimmed.strip_prefix("#Fields:") {
             let body = fields_raw.trim();
-            if body.contains(',') && !body.contains("cs-uri-stem") {
+            let body_low = body.to_ascii_lowercase();
+            if body.contains(',') && !body_low.contains("cs-uri-stem") && !body_low.contains("s-reason") {
                 self.format = TextLogFormat::ExchangeCsv;
                 self.csv_headers = body.split(',').map(|s| s.trim().to_string()).collect();
                 self.csv_delimiter = b',';
+                let hdrs = self.csv_headers.clone();
+                self.record_header_coverage(&hdrs);
+            } else if body_low.contains("s-reason") || (self.is_httperr_hint && body_low.contains("s-queuename")) {
+                self.format = TextLogFormat::HttpErr;
+                self.w3c_fields = body.split_whitespace().map(str::to_string).collect();
+                let hdrs = self.w3c_fields.clone();
+                self.record_header_coverage(&hdrs);
             } else {
                 self.format = TextLogFormat::W3cIis;
                 self.w3c_fields = body.split_whitespace().map(str::to_string).collect();
+                let hdrs = self.w3c_fields.clone();
+                self.record_header_coverage(&hdrs);
             }
             return Vec::new();
         }
@@ -125,21 +284,36 @@ impl TextStreamParser {
             return Vec::new();
         }
 
-        // Auto-detect on first non-comment data line
-        if self.format == TextLogFormat::Unknown {
-            if trimmed.starts_with('{') {
+        // Auto-detect on first non-comment lines (allow up to 32 banner lines before locking into PlainText)
+        if self.format == TextLogFormat::Unknown
+            || (self.format == TextLogFormat::PlainText && self.non_comment_probe_lines < 32)
+        {
+            self.non_comment_probe_lines += 1;
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
                 self.format = TextLogFormat::JsonLines;
             } else if is_exchange_csv_header(trimmed) {
                 self.format = TextLogFormat::ExchangeCsv;
-                self.csv_delimiter = if trimmed.contains('\t') && !trimmed.contains(',') { b'\t' } else { b',' };
+                self.csv_delimiter = if trimmed.contains('\t') && !trimmed.contains(',') {
+                    b'\t'
+                } else {
+                    b','
+                };
                 self.csv_headers = split_row(trimmed, self.csv_delimiter);
+                let hdrs = self.csv_headers.clone();
+                self.record_header_coverage(&hdrs);
                 return Vec::new();
             } else if is_windows_event_csv_header(trimmed) {
                 self.format = TextLogFormat::WindowsEventCsv;
-                self.csv_delimiter = if trimmed.contains('\t') && !trimmed.contains(',') { b'\t' } else { b',' };
+                self.csv_delimiter = if trimmed.contains('\t') && !trimmed.contains(',') {
+                    b'\t'
+                } else {
+                    b','
+                };
                 self.csv_headers = split_row(trimmed, self.csv_delimiter);
+                let hdrs = self.csv_headers.clone();
+                self.record_header_coverage(&hdrs);
                 return Vec::new();
-            } else {
+            } else if self.format == TextLogFormat::Unknown {
                 self.format = TextLogFormat::PlainText;
             }
         }
@@ -151,12 +325,27 @@ impl TextStreamParser {
                     .into_iter()
                     .collect()
             }
+            TextLogFormat::HttpErr => {
+                parse_httperr_line(trimmed, &self.w3c_fields, &self.source_file, self.line_no)
+                    .into_iter()
+                    .collect()
+            }
             TextLogFormat::ExchangeCsv => {
+                if !has_balanced_csv_quotes(trimmed) && self.csv_delimiter == b',' {
+                    self.csv_pending = trimmed.to_string();
+                    self.csv_pending_start_line = self.line_no;
+                    return Vec::new();
+                }
                 parse_exchange_csv_line(trimmed, &self.csv_headers, self.csv_delimiter, &self.source_file, self.line_no)
                     .into_iter()
                     .collect()
             }
             TextLogFormat::WindowsEventCsv => {
+                if !has_balanced_csv_quotes(trimmed) && self.csv_delimiter == b',' {
+                    self.csv_pending = trimmed.to_string();
+                    self.csv_pending_start_line = self.line_no;
+                    return Vec::new();
+                }
                 parse_windows_csv_line(trimmed, &self.csv_headers, self.csv_delimiter, &self.source_file, self.line_no)
                     .into_iter()
                     .collect()
@@ -401,13 +590,14 @@ fn json_value_to_event(v: &Value, source_file: &str, line_no: u64) -> Option<OnP
         ..OnPremEvent::default()
     };
 
-    // Timestamp extraction across Winlogbeat, Event Viewer JSON, EvtxECmd, Exchange JSON
+    // Timestamp extraction across Winlogbeat, Elastic ECS, Sentinel, Event Viewer JSON, EvtxECmd, Exchange JSON
     let ts_str = json_str_any(
         v,
         &[
             "/Event/System/TimeCreated/@SystemTime",
             "/Event/System/TimeCreated/SystemTime",
             "/@timestamp",
+            "/TimeGenerated",
             "/TimeCreated",
             "/timeCreated",
             "/timestamp",
@@ -427,6 +617,7 @@ fn json_value_to_event(v: &Value, source_file: &str, line_no: u64) -> Option<OnP
             "/Event/System/EventID/#text",
             "/Event/System/EventID",
             "/winlog/event_id",
+            "/event/code",
             "/EventId",
             "/EventID",
             "/Id",
@@ -464,8 +655,10 @@ fn json_value_to_event(v: &Value, source_file: &str, line_no: u64) -> Option<OnP
             "/Event/System/Provider/@Name",
             "/Event/System/Provider/Name",
             "/winlog/provider_name",
+            "/event/provider",
             "/Provider",
             "/ProviderName",
+            "/EventSourceName",
         ],
     )
     .unwrap_or_default();
@@ -474,6 +667,7 @@ fn json_value_to_event(v: &Value, source_file: &str, line_no: u64) -> Option<OnP
         &[
             "/Event/System/Computer",
             "/winlog/computer_name",
+            "/host/hostname",
             "/host/name",
             "/Computer",
             "/MachineName",
@@ -481,6 +675,23 @@ fn json_value_to_event(v: &Value, source_file: &str, line_no: u64) -> Option<OnP
         ],
     )
     .unwrap_or_default();
+
+    // Elastic ECS direct field mappings
+    if let Some(src_ip) = json_str_any(v, &["/source/ip", "/client/ip", "/IpAddress"]) {
+        ev.source_ip = clean_ip(&src_ip);
+    }
+    if let Some(user) = json_str_any(v, &["/user/name", "/Account"]) {
+        ev.actor = user;
+    }
+    if let Some(proc_exe) = json_str_any(v, &["/process/executable", "/NewProcessName"]) {
+        ev.process_name = proc_exe;
+    }
+    if let Some(parent_exe) = json_str_any(v, &["/process/parent/executable", "/ParentProcessName"]) {
+        ev.parent_process = parent_exe;
+    }
+    if let Some(cmd) = json_str_any(v, &["/process/command_line", "/CommandLine"]) {
+        ev.command_line = cmd;
+    }
 
     // Flatten EventData / winlog.event_data / top-level scalar fields
     for ptr in ["/Event/EventData", "/winlog/event_data", "/EventData", "/event_data"] {
@@ -517,6 +728,39 @@ fn json_value_to_event(v: &Value, source_file: &str, line_no: u64) -> Option<OnP
     Some(ev)
 }
 
+/// Extract the true client IP behind reverse proxies (`X-Forwarded-For`, `Original-IP`, etc.).
+/// Returns `(effective_client_ip, proxy_ip)`.
+fn resolve_proxied_client_ip(direct_ip: &str, forwarded_raw: Option<&str>) -> (String, String) {
+    let direct = clean_ip(direct_ip);
+    if let Some(fwd) = forwarded_raw {
+        // X-Forwarded-For may contain comma-separated chain `client, proxy1, proxy2` (or `+` encoded spaces)
+        let mut first_valid = String::new();
+        let mut first_public = String::new();
+        for tok in fwd.split([',', ';', '+']) {
+            let ip = clean_ip(tok);
+            if ip.is_empty() {
+                continue;
+            }
+            if first_valid.is_empty() {
+                first_valid = ip.clone();
+            }
+            if first_public.is_empty() && !is_private_or_loopback_ip(&ip) {
+                first_public = ip;
+                break;
+            }
+        }
+        let chosen = if !first_public.is_empty() {
+            first_public
+        } else {
+            first_valid
+        };
+        if !chosen.is_empty() && chosen != direct {
+            return (chosen, direct);
+        }
+    }
+    (direct, String::new())
+}
+
 /// Parse one IIS / Exchange W3C Extended Log data line using active `#Fields:` columns.
 fn parse_w3c_line(
     line: &str,
@@ -546,15 +790,33 @@ fn parse_w3c_line(
         .or_else(|| map.get("date-time").and_then(|s| parse_flexible_timestamp_ms(s)))
         .unwrap_or(0);
 
-    let uri = map.get("cs-uri-stem").cloned().unwrap_or_default();
+    let uri = map
+        .get("cs-uri-stem")
+        .or_else(|| map.get("cs-uri"))
+        .cloned()
+        .unwrap_or_default();
     let query = map.get("cs-uri-query").cloned().unwrap_or_default();
     let method = map.get("cs-method").cloned().unwrap_or_default();
     let status = map.get("sc-status").and_then(|s| s.parse::<u16>().ok());
-    let source_ip = map
-        .get("c-ip")
-        .or_else(|| map.get("x-forwarded-for"))
-        .cloned()
-        .unwrap_or_default();
+    let substatus = map.get("sc-substatus").and_then(|s| s.parse::<u16>().ok());
+    let win32_status = map.get("sc-win32-status").and_then(|s| s.parse::<u32>().ok());
+    let sc_bytes = map.get("sc-bytes").and_then(|s| s.parse::<u64>().ok());
+    let cs_bytes = map.get("cs-bytes").and_then(|s| s.parse::<u64>().ok());
+    let time_taken_ms = map.get("time-taken").and_then(|s| s.parse::<u64>().ok());
+
+    let direct_ip = map.get("c-ip").map(String::as_str).unwrap_or("");
+    let forwarded = map
+        .get("x-forwarded-for")
+        .or_else(|| map.get("cs(x-forwarded-for)"))
+        .or_else(|| map.get("original-ip"))
+        .or_else(|| map.get("originalclientip"))
+        .or_else(|| map.get("true-client-ip"))
+        .or_else(|| map.get("x-real-ip"))
+        .or_else(|| map.get("client-ip"))
+        .or_else(|| map.get("cf-connecting-ip"))
+        .map(String::as_str);
+    let (source_ip, proxy_ip) = resolve_proxied_client_ip(direct_ip, forwarded);
+
     let actor = map.get("cs-username").cloned().unwrap_or_default();
     let user_agent = map
         .get("cs(user-agent)")
@@ -581,10 +843,16 @@ fn parse_w3c_line(
         computer,
         actor,
         source_ip,
+        proxy_ip,
         http_method: method,
         http_uri: uri.clone(),
         http_query: query,
         http_status: status,
+        http_substatus: substatus,
+        win32_status,
+        sc_bytes,
+        cs_bytes,
+        time_taken_ms,
         user_agent,
         target_object: uri,
         fields: map,
@@ -595,7 +863,78 @@ fn parse_w3c_line(
     })
 }
 
-/// Parse one Exchange Server CSV log line (`HttpProxy`, `MessageTracking`, `CmdletInfra`, `EWS`, `SMTP`).
+/// Parse one Windows HTTP.sys Kernel Error Log (`HTTPERR\httperr*.log`) row.
+/// Supports HTTP API 1.0/2.0 across Windows Server 2008~2025 (with or without `streamid`).
+fn parse_httperr_line(
+    line: &str,
+    fields: &[String],
+    source_file: &str,
+    line_no: u64,
+) -> Option<OnPremEvent> {
+    if fields.is_empty() {
+        return None;
+    }
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    if cols.len() < 4 {
+        return None;
+    }
+    let mut map: BTreeMap<String, String> = BTreeMap::new();
+    for (i, f) in fields.iter().enumerate() {
+        if let Some(&val) = cols.get(i) {
+            if val != "-" && !val.is_empty() {
+                map.insert(f.to_ascii_lowercase(), val.to_string());
+            }
+        }
+    }
+    let date_s = map.get("date").map(String::as_str).unwrap_or("");
+    let time_s = map.get("time").map(String::as_str).unwrap_or("");
+    let ts_ms = parse_w3c_date_time_ms(date_s, time_s).unwrap_or(0);
+
+    let source_ip = clean_ip(map.get("c-ip").map(String::as_str).unwrap_or(""));
+    let s_ip = map.get("s-ip").map(String::as_str).unwrap_or("");
+    let s_port = map.get("s-port").map(String::as_str).unwrap_or("");
+    let computer = if !s_ip.is_empty() && !s_port.is_empty() {
+        format!("{s_ip}:{s_port}")
+    } else if !s_ip.is_empty() {
+        s_ip.to_string()
+    } else {
+        map.get("s-siteid").cloned().unwrap_or_default()
+    };
+    let method = map.get("cs-method").cloned().unwrap_or_default();
+    let raw_uri = map.get("cs-uri").cloned().unwrap_or_default();
+    let (uri, query) = match raw_uri.split_once('?') {
+        Some((u, q)) => (u.to_string(), q.to_string()),
+        None => (raw_uri, String::new()),
+    };
+    let status = map.get("sc-status").and_then(|s| s.parse::<u16>().ok());
+    let reason = map.get("s-reason").cloned().unwrap_or_default();
+    let queue = map.get("s-queuename").cloned().unwrap_or_default();
+
+    Some(OnPremEvent {
+        timestamp_ms: ts_ms,
+        domain: Some(LogDomain::HttpErr),
+        channel: String::from("HTTPERR"),
+        provider: String::from("Microsoft-HTTPAPI"),
+        computer,
+        source_ip,
+        http_method: method,
+        http_uri: uri.clone(),
+        http_query: query,
+        http_status: status,
+        httperr_reason: reason.clone(),
+        httperr_queue: queue,
+        status_code: reason.clone(),
+        target_object: if !uri.is_empty() { uri } else { reason },
+        fields: map,
+        raw_excerpt: truncate_str(line, 1200),
+        source_file: source_file.to_string(),
+        source_pointer: format!("L{line_no}"),
+        ..OnPremEvent::default()
+    })
+}
+
+/// Parse one Exchange Server CSV log line (`HttpProxy`, `MessageTracking`, `CmdletInfra`, `EWS`,
+/// `MAPI`/`RCA`, `ActiveSync`, `SmtpReceive`/`FrontendTransport`, `AdminAuditLog`).
 fn parse_exchange_csv_line(
     line: &str,
     headers: &[String],
@@ -625,42 +964,77 @@ fn parse_exchange_csv_line(
         String::new()
     };
 
-    let ts_raw = get_any(&["datetime", "date-time", "timestamp", "time", "start-time"]);
+    let ts_raw = get_any(&["datetime", "date-time", "timestamp", "time", "start-time", "rundate"]);
     let ts_ms = parse_flexible_timestamp_ms(&ts_raw)
         .or_else(|| extract_fast_timestamp_ms(line))
         .unwrap_or(0);
 
-    let computer = get_any(&["server-hostname", "serverhostname", "servername", "server-ip", "machinename"]);
+    let computer = get_any(&[
+        "server-hostname",
+        "serverhostname",
+        "servername",
+        "originatingserver",
+        "server-ip",
+        "local-endpoint",
+        "machinename",
+    ]);
     let actor = get_any(&[
         "authenticateduser",
-        "anchorMailbox",
         "anchormailbox",
         "sender-address",
+        "caller",
         "user",
         "username",
-        "caller",
         "mailbox",
+        "logonuserdn",
     ]);
-    let target_user = get_any(&["recipient-address", "targetmailbox", "target"]);
-    let source_ip = get_any(&[
+    let target_user = get_any(&["recipient-address", "targetmailbox", "objectmodified", "target"]);
+    let direct_ip = get_any(&[
         "clientipaddress",
         "client-ip",
         "remote-endpoint",
-        "original-client-ip",
         "c-ip",
-    ])
-    .split(':')
-    .next()
-    .unwrap_or("")
-    .to_string();
-    let http_uri = get_any(&["urlstem", "cs-uri-stem", "uri", "requestpath"]);
+        "clientip",
+    ]);
+    let fwd_ip = get_any(&[
+        "x-forwarded-for",
+        "original-client-ip",
+        "originalclientip",
+        "true-client-ip",
+    ]);
+    let (source_ip, proxy_ip) = resolve_proxied_client_ip(
+        &direct_ip,
+        if fwd_ip.is_empty() { None } else { Some(fwd_ip.as_str()) },
+    );
+
+    let http_uri = get_any(&["urlstem", "cs-uri-stem", "uri", "requestpath", "soapaction"]);
     let http_query = get_any(&["urlquery", "cs-uri-query", "query"]);
-    let http_method = get_any(&["httpmethod", "cs-method", "method", "action"]);
-    let http_status = get_any(&["httpstatus", "sc-status", "statuscode"])
+    let http_method = get_any(&["httpmethod", "cs-method", "method", "action", "event"]);
+    let http_status = get_any(&["httpstatus", "sc-status", "statuscode", "errorcode"])
         .parse::<u16>()
         .ok();
+    let sc_bytes = get_any(&["responsesize", "total-bytes", "sc-bytes", "bytes-sent"])
+        .parse::<u64>()
+        .ok();
+    let cs_bytes = get_any(&["requestsize", "cs-bytes", "bytes-received"])
+        .parse::<u64>()
+        .ok();
+    let time_taken_ms = get_any(&["totalrequesttime", "time-taken", "latency", "totalelapsedtime"])
+        .parse::<u64>()
+        .ok();
     let user_agent = get_any(&["useragent", "cs(user-agent)", "clientinfo"]);
-    let cmdlet = get_any(&["cmdlet", "command", "parameters", "event-id", "message-subject"]);
+    let cmdlet = get_any(&[
+        "cmdlet",
+        "cmdletname",
+        "command",
+        "parameters",
+        "cmdletparameters",
+        "genericinfo",
+        "genericerrors",
+        "data",
+        "event-id",
+        "message-subject",
+    ]);
     let target = if !http_uri.is_empty() {
         http_uri.clone()
     } else if !cmdlet.is_empty() {
@@ -678,10 +1052,14 @@ fn parse_exchange_csv_line(
         actor,
         target_user,
         source_ip,
+        proxy_ip,
         http_method,
         http_uri,
         http_query,
         http_status,
+        sc_bytes,
+        cs_bytes,
+        time_taken_ms,
         user_agent,
         command_line: cmdlet,
         target_object: target,
@@ -723,18 +1101,30 @@ fn parse_windows_csv_line(
         String::new()
     };
 
-    let ts_raw = get_ci(&["TimeCreated", "Date and Time", "Timestamp", "UtcTime", "TimeGenerated"]);
+    let ts_raw = get_ci(&[
+        "TimeCreated",
+        "Date and Time",
+        "날짜 및 시간",
+        "Timestamp",
+        "UtcTime",
+        "TimeGenerated",
+    ]);
     let ts_ms = parse_flexible_timestamp_ms(&ts_raw)
         .or_else(|| extract_fast_timestamp_ms(line))
         .unwrap_or(0);
-    let event_id = get_ci(&["EventId", "EventID", "Event ID", "Id"]).parse::<u32>().ok();
-    let record_id = get_ci(&["RecordNumber", "EventRecordId", "RecordId"]).parse::<u64>().ok();
-    let channel = get_ci(&["Channel", "LogName", "Log"]);
-    let provider = get_ci(&["Provider", "ProviderName", "Source"]);
-    let computer = get_ci(&["Computer", "MachineName", "Host"]);
+    let event_id = get_ci(&["EventId", "EventID", "Event ID", "이벤트 ID", "Id"])
+        .parse::<u32>()
+        .ok();
+    let record_id = get_ci(&["RecordNumber", "EventRecordId", "RecordId"])
+        .parse::<u64>()
+        .ok();
+    let channel = get_ci(&["Channel", "LogName", "Log", "로그 이름"]);
+    let provider = get_ci(&["Provider", "ProviderName", "Source", "원본", "EventSourceName"]);
+    let computer = get_ci(&["Computer", "MachineName", "Host", "컴퓨터"]);
 
-    // EvtxECmd often embeds JSON in `Payload` column; unpack its EventData keys if present.
-    let payload_str = get_ci(&["Payload", "PayloadData1", "Message"]);
+    // EvtxECmd embeds JSON in `Payload`; Microsoft Sentinel `SecurityEvent` embeds XML in `EventData`;
+    // Korean Event Viewer puts body in the unnamed trailing column or `Message` / `설명`.
+    let payload_str = get_ci(&["Payload", "PayloadData1", "EventData", "Message", "설명", ""]);
     if payload_str.trim_start().starts_with('{') {
         if let Ok(pv) = serde_json::from_str::<Value>(&payload_str) {
             if let Some(ed) = pv.pointer("/EventData/Data").and_then(Value::as_array) {
@@ -748,6 +1138,8 @@ fn parse_windows_csv_line(
                 }
             }
         }
+    } else if payload_str.contains("<Data Name=") {
+        extract_embedded_xml_data_fields(&payload_str, &mut fields);
     }
 
     let mut ev = OnPremEvent {
@@ -767,6 +1159,25 @@ fn parse_windows_csv_line(
     };
     normalize_windows_event_fields(&mut ev);
     Some(ev)
+}
+
+fn extract_embedded_xml_data_fields(xml: &str, fields: &mut BTreeMap<String, String>) {
+    let mut rest = xml;
+    while let Some(pos) = rest.find("<Data") {
+        let after = &rest[pos..];
+        let Some(gt) = after.find('>') else { break };
+        let open_tag = &after[..gt];
+        let name = extract_attr_value(open_tag, "Name");
+        let body = &after[gt + 1..];
+        let Some(close) = body.find("</Data>") else { break };
+        let val = decode_xml_entities(body[..close].trim());
+        if let Some(k) = name {
+            if !val.is_empty() && val != "-" {
+                fields.entry(k).or_insert(val);
+            }
+        }
+        rest = &body[close + 7..];
+    }
 }
 
 fn parse_plain_line(
@@ -791,16 +1202,166 @@ fn parse_plain_line(
     })
 }
 
+fn has_balanced_csv_quotes(s: &str) -> bool {
+    let mut count = 0usize;
+    for b in s.bytes() {
+        if b == b'"' {
+            count += 1;
+        }
+    }
+    count.is_multiple_of(2)
+}
+
+fn is_proxy_header_name(low: &str) -> bool {
+    matches!(
+        low,
+        "x-forwarded-for"
+            | "cs(x-forwarded-for)"
+            | "original-ip"
+            | "originalclientip"
+            | "original-client-ip"
+            | "true-client-ip"
+            | "x-real-ip"
+            | "cf-connecting-ip"
+    )
+}
+
+fn is_known_header_alias(low: &str) -> bool {
+    matches!(
+        low,
+        "date"
+            | "time"
+            | "date-time"
+            | "datetime"
+            | "timestamp"
+            | "timecreated"
+            | "timegenerated"
+            | "date and time"
+            | "날짜 및 시간"
+            | "c-ip"
+            | "c-port"
+            | "s-ip"
+            | "s-port"
+            | "s-sitename"
+            | "s-computername"
+            | "s-siteid"
+            | "s-reason"
+            | "s-queuename"
+            | "cs-method"
+            | "cs-uri"
+            | "cs-uri-stem"
+            | "cs-uri-query"
+            | "cs-username"
+            | "cs-version"
+            | "cs-host"
+            | "cs(user-agent)"
+            | "cs(referer)"
+            | "cs(cookie)"
+            | "cs(x-forwarded-for)"
+            | "x-forwarded-for"
+            | "original-ip"
+            | "originalclientip"
+            | "original-client-ip"
+            | "true-client-ip"
+            | "x-real-ip"
+            | "sc-status"
+            | "sc-substatus"
+            | "sc-win32-status"
+            | "sc-bytes"
+            | "cs-bytes"
+            | "time-taken"
+            | "streamid"
+            | "clientipaddress"
+            | "client-ip"
+            | "remote-endpoint"
+            | "local-endpoint"
+            | "server-hostname"
+            | "serverhostname"
+            | "servername"
+            | "authenticateduser"
+            | "anchormailbox"
+            | "sender-address"
+            | "recipient-address"
+            | "urlstem"
+            | "urlquery"
+            | "httpmethod"
+            | "httpstatus"
+            | "useragent"
+            | "soapaction"
+            | "genericinfo"
+            | "genericerrors"
+            | "cmdlet"
+            | "cmdletname"
+            | "command"
+            | "parameters"
+            | "cmdletparameters"
+            | "event-id"
+            | "event"
+            | "data"
+            | "context"
+            | "message-subject"
+            | "total-bytes"
+            | "responsesize"
+            | "requestsize"
+            | "totalrequesttime"
+            | "latency"
+            | "eventid"
+            | "event id"
+            | "이벤트 id"
+            | "level"
+            | "수준"
+            | "source"
+            | "원본"
+            | "provider"
+            | "providername"
+            | "channel"
+            | "logname"
+            | "computer"
+            | "machinename"
+            | "작업 범주"
+            | "task category"
+            | "account"
+            | "activity"
+            | "ipaddress"
+            | "commandline"
+            | "payload"
+            | "message"
+            | "recordnumber"
+            | "eventrecordid"
+    )
+}
+
 fn is_exchange_csv_header(line: &str) -> bool {
     let low = line.to_ascii_lowercase();
-    (low.contains("date-time") && (low.contains("sender-address") || low.contains("client-ip") || low.contains("recipient-address")))
-        || (low.contains("datetime") && (low.contains("urlstem") || low.contains("authenticateduser") || low.contains("cmdlet") || low.contains("anchormailbox")))
+    (low.contains("date-time")
+        && (low.contains("sender-address")
+            || low.contains("client-ip")
+            || low.contains("recipient-address")
+            || low.contains("remote-endpoint")
+            || low.contains("connector-id")
+            || low.contains("session-id")))
+        || (low.contains("datetime")
+            && (low.contains("urlstem")
+                || low.contains("authenticateduser")
+                || low.contains("cmdlet")
+                || low.contains("anchormailbox")
+                || low.contains("soapaction")
+                || low.contains("clientipaddress")))
+        || (low.contains("cmdletname") && low.contains("caller"))
 }
 
 fn is_windows_event_csv_header(line: &str) -> bool {
     let low = line.to_ascii_lowercase();
-    (low.contains("eventid") || low.contains("event id"))
-        && (low.contains("timecreated") || low.contains("date and time") || low.contains("channel") || low.contains("computer") || low.contains("level"))
+    let has_en_id = low.contains("eventid") || low.contains("event id");
+    let has_en_meta = low.contains("timecreated")
+        || low.contains("timegenerated")
+        || low.contains("date and time")
+        || low.contains("channel")
+        || low.contains("computer")
+        || low.contains("level");
+    let has_ko = line.contains("이벤트 ID")
+        && (line.contains("날짜 및 시간") || line.contains("수준") || line.contains("원본"));
+    (has_en_id && has_en_meta) || has_ko
 }
 
 #[must_use]

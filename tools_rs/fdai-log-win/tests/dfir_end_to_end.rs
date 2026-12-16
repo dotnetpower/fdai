@@ -369,10 +369,9 @@ fn full_onprem_breach_scenario_evtx_exchange_iis_xml_and_excel_report() -> Resul
     // Run engine directly to verify every single detection & kill-chain
     let report = run_onprem_analysis(&AnalyzeOptions {
         inputs: vec![logs_dir.clone()],
-        from_ms: None,
-        to_ms: None,
         max_timeline_rows: 1000,
         quiet: true,
+        ..AnalyzeOptions::default()
     })?;
 
     assert_eq!(report.verdict, BreachVerdict::LikelyCompromised);
@@ -449,13 +448,20 @@ fn full_onprem_breach_scenario_evtx_exchange_iis_xml_and_excel_report() -> Resul
         "00_침해분석요약",
         "01_탐지해설",
         "02_킬체인상관분석",
-        "03_포렌식타임라인",
-        "04_의심호스트위험도",
-        "05_의심계정및IP",
-        "06_즉시조치계획",
-        "07_일자별추이",
-        "08_스캔파일현황",
-        "09_용어및규칙사전",
+        "03_공격행위상세추적",
+        "04_암호탈취심층분석",
+        "05_AD_DC접속패턴",
+        "06_포렌식타임라인",
+        "07_의심호스트위험도",
+        "08_의심계정및IP",
+        "09_IIS웹트래픽현황",
+        "10_IIS오류및인증통계",
+        "11_IIS응답시간및유출",
+        "12_HTTPERR커널오류",
+        "13_즉시조치계획",
+        "14_일자별추이",
+        "15_스캔파일및헤더현황",
+        "16_용어및규칙사전",
     ] {
         assert!(
             workbook_xml.contains(expected_tab),
@@ -496,7 +502,7 @@ fn full_onprem_breach_scenario_evtx_exchange_iis_xml_and_excel_report() -> Resul
 
     assert!(fs::read_to_string(&md_path).map_err(|e| e.to_string())?.contains("AD-DCSYNC-001"));
     assert!(fs::read_to_string(&csv_path).map_err(|e| e.to_string())?.contains("EXCH-WEBSHELL-004"));
-    assert!(fs::read_to_string(&json_path).map_err(|e| e.to_string())?.contains("fdai.log_win_dfir.v1"));
+    assert!(fs::read_to_string(&json_path).map_err(|e| e.to_string())?.contains("fdai.log_win_dfir.v2"));
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())
@@ -515,10 +521,9 @@ fn clean_benign_logs_produce_zero_false_positives() -> Result<(), String> {
 
     let report = run_onprem_analysis(&AnalyzeOptions {
         inputs: vec![log_path],
-        from_ms: None,
-        to_ms: None,
         max_timeline_rows: 100,
         quiet: true,
+        ..AnalyzeOptions::default()
     })?;
 
     assert_eq!(report.verdict, BreachVerdict::NoMajorIndicators);
@@ -682,6 +687,7 @@ fn zip_archive_with_evtx_spray_breakout_pth_adcs_sysmon_and_date_filter() -> Res
         to_ms: to_day2,
         max_timeline_rows: 500,
         quiet: true,
+        ..AnalyzeOptions::default()
     })?;
 
     assert_eq!(report.skipped_out_of_window, 1, "Day 1 event must be excluded by date window");
@@ -699,6 +705,253 @@ fn zip_archive_with_evtx_spray_breakout_pth_adcs_sysmon_and_date_filter() -> Res
         !rules.contains(&"AD-DCSYNC-001"),
         "Day 1 DCSync event must not appear when filtered to Day 2"
     );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn httperr_iis_iishc_proxy_korean_csv_and_ad_deep_attribution_end_to_end() -> Result<(), String> {
+    use fdai_contracts::xlsx_workbook::WorkbookLocale;
+    use fdai_log_win::model::MaskScope;
+    use fdai_log_win::xlsx_report::{render_onprem_xlsx_bytes, XlsxReportOptions};
+    use fdai_log_win::{parse_interactive_mask_choice, parse_mask_scope_flag};
+
+    // 1. Verify interactive mask prompt & flag parsers
+    assert_eq!(parse_interactive_mask_choice(""), MaskScope::None);
+    assert_eq!(parse_interactive_mask_choice("1"), MaskScope::None);
+    assert_eq!(parse_interactive_mask_choice("2"), MaskScope::All);
+    assert_eq!(parse_interactive_mask_choice("3"), MaskScope::IpOnly);
+    assert_eq!(parse_interactive_mask_choice("4"), MaskScope::AccountOnly);
+    assert_eq!(parse_mask_scope_flag("ip")?, MaskScope::IpOnly);
+    assert_eq!(parse_mask_scope_flag("account")?, MaskScope::AccountOnly);
+
+    let dir = make_temp_dir("v2-full")?;
+
+    // 2. HTTPERR kernel error log (Malformed probes + Slowloris + AppPool drops)
+    let httperr = "\
+#Software: Microsoft HTTP API 2.0\r\n\
+#Version: 1.0\r\n\
+#Fields: date time c-ip c-port s-ip s-port cs-version cs-method cs-uri streamid sc-status s-siteid s-reason s-queuename\r\n\
+2026-12-15 10:00:01 198.51.100.88 50101 10.10.1.5 443 HTTP/1.1 GET /owa/bad - 400 - BadRequest -\r\n\
+2026-12-15 10:00:02 198.51.100.88 50102 10.10.1.5 443 HTTP/1.1 GET /owa/bad2 - 400 - Header -\r\n\
+2026-12-15 10:00:03 198.51.100.88 50103 10.10.1.5 443 HTTP/1.1 BADVERB / - 400 - Verb -\r\n\
+2026-12-15 10:00:04 198.51.100.88 50104 10.10.1.5 443 HTTP/1.1 GET /long - 400 - FieldLength -\r\n\
+2026-12-15 10:00:05 198.51.100.88 50105 10.10.1.5 443 HTTP/1.1 GET /smuggle - 400 - BadRequest -\r\n\
+2026-12-15 10:01:01 198.51.100.99 51001 10.10.1.5 443 HTTP/1.1 POST /api - 503 1 QueueFull DefaultAppPool\r\n\
+2026-12-15 10:01:02 198.51.100.99 51002 10.10.1.5 443 HTTP/1.1 POST /api - 503 1 QueueFull DefaultAppPool\r\n\
+2026-12-15 10:01:03 198.51.100.99 51003 10.10.1.5 443 HTTP/1.1 POST /api - 503 1 Connection_Abandoned_By_AppPool DefaultAppPool\r\n\
+2026-12-15 10:01:04 198.51.100.99 51004 10.10.1.5 443 HTTP/1.1 POST /api - 503 1 AppOffline DefaultAppPool\r\n\
+2026-12-15 10:01:05 198.51.100.99 51005 10.10.1.5 443 HTTP/1.1 POST /api - 503 1 QueueFull DefaultAppPool\r\n";
+    fs::write(dir.join("httperr1.log"), httperr).map_err(|e| e.to_string())?;
+
+    // 3. Reverse-proxy IIS W3C log with sc-substatus, sc-win32-status, sc-bytes, cs-bytes, time-taken, X-Forwarded-For
+    let iis_proxy = "\
+#Software: Microsoft Internet Information Services 10.0\r\n\
+#Version: 1.0\r\n\
+#Fields: date time s-computername cs-method cs-uri-stem cs-uri-query c-ip cs-username cs(User-Agent) sc-status sc-substatus sc-win32-status sc-bytes cs-bytes time-taken X-Forwarded-For\r\n\
+2026-12-15 11:00:00 WEB01 GET /default.aspx - 10.0.0.254 - Mozilla/5.0 200 0 0 42000 512 45 203.0.113.10\r\n\
+2026-12-15 11:00:05 WEB01 POST /upload.ashx - 10.0.0.254 - curl/8.0 200 0 0 1200 250000 9500 203.0.113.77\r\n\
+2026-12-15 11:00:10 WEB01 GET /export/db_dump.zip - 10.0.0.254 - curl/8.0 200 0 64 5500000 400 12400 203.0.113.77\r\n\
+2026-12-15 11:00:15 WEB01 POST /admin/login.aspx - 10.0.0.254 corp\\admin python-requests 401 1 1326 600 350 120 203.0.113.77\r\n";
+    fs::write(dir.join("u_ex261215.log"), iis_proxy).map_err(|e| e.to_string())?;
+
+    // 4. Korean Windows Event Viewer CSV encoded in CP949 (KS X 1001 ANSI without BOM!) + Korean 오후 timestamp
+    // Verify pure-Rust CP949 decoder cleanly decodes `수준,날짜 및 시간,원본,이벤트 ID,작업 범주,Message` & `오후`
+    let mut ko_cp949_bytes: Vec<u8> = Vec::new();
+    // "수준,날짜 및 시간,원본,이벤트 ID,작업 범주,Message\r\n" in CP949
+    ko_cp949_bytes.extend_from_slice(&[
+        0xBC, 0xF6, 0xC1, 0xD8, b',', // 수준,
+        0xB3, 0xAF, 0xC2, 0xA5, b' ', 0xB9, 0xD7, b' ', 0xBD, 0xC3, 0xB0, 0xA3, b',', // 날짜 및 시간,
+        0xBF, 0xF8, 0xBA, 0xBB, b',', // 원본,
+        0xC0, 0xCC, 0xBA, 0xA5, 0xC6, 0xAE, b' ', b'I', b'D', b',', // 이벤트 ID,
+        0xC0, 0xDB, 0xBE, 0xF7, b' ', 0xB9, 0xFC, 0xC1, 0xD6, b',', // 작업 범주,
+    ]);
+    ko_cp949_bytes.extend_from_slice(b"Message\r\n");
+    // "경고,2026-12-15 오후 2:22:10,Microsoft-Windows-Security-Auditing,4663,FileSystem,\"\\Device\\HarddiskVolumeShadowCopy1\\Windows\\NTDS\\NTDS.dit\"\r\n"
+    ko_cp949_bytes.extend_from_slice(&[0xB0, 0xE6, 0xB0, 0xED, b',']); // 경고,
+    ko_cp949_bytes.extend_from_slice(b"2026-12-15 ");
+    ko_cp949_bytes.extend_from_slice(&[0xBF, 0xC0, 0xC8, 0xC4]); // 오후
+    ko_cp949_bytes.extend_from_slice(
+        br#" 2:22:10,Microsoft-Windows-Security-Auditing,4663,FileSystem,"\Device\HarddiskVolumeShadowCopy1\Windows\NTDS\NTDS.dit""#,
+    );
+    ko_cp949_bytes.extend_from_slice(b"\r\n");
+    fs::write(dir.join("ko_events_cp949.csv"), &ko_cp949_bytes).map_err(|e| e.to_string())?;
+
+    // 5. Advanced Credential Theft + AD/DC Access Pattern EVTX
+    let base_ts = parse_flexible_timestamp_ms("2026-12-15T12:00:00Z")
+        .ok_or_else(|| String::from("bad base_ts"))?;
+    let evtx = build_synthetic_evtx(&[
+        // Golden Ticket / S4U Delegation (4769 RC4 + TransitedServices)
+        (
+            2001,
+            base_ts,
+            4769,
+            "Security",
+            "Microsoft-Windows-Security-Auditing",
+            "DC01.corp.local",
+            &[
+                ("TargetUserName", "Administrator"),
+                ("ServiceName", "krbtgt"),
+                ("TicketEncryptionType", "0x17"),
+                ("TransitedServices", "cifs/EXCH01.corp.local"),
+                ("IpAddress", "::ffff:10.10.2.50"),
+            ],
+        ),
+        // Domain DPAPI Backup Key (4692)
+        (
+            2002,
+            base_ts + 60_000,
+            4692,
+            "Security",
+            "Microsoft-Windows-Security-Auditing",
+            "DC01.corp.local",
+            &[
+                ("SubjectUserName", "corp\\attacker_op"),
+                ("IpAddress", "10.10.2.50"),
+            ],
+        ),
+        // NTLMv1 downgrade + Service Account Interactive RDP logon on DC01
+        (
+            2003,
+            base_ts + 120_000,
+            4624,
+            "Security",
+            "Microsoft-Windows-Security-Auditing",
+            "DC01.corp.local",
+            &[
+                ("TargetDomainName", "CORP"),
+                ("TargetUserName", "svc_sql"),
+                ("LogonType", "10"),
+                ("AuthenticationPackageName", "NTLM"),
+                ("LmPackageName", "NTLM V1"),
+                ("IpAddress", "10.10.2.50"),
+                ("WorkstationName", "JUMP-COMPROMISED"),
+            ],
+        ),
+        // PetitPotam Coercion RPC pipe (`\pipe\efsrpc`)
+        (
+            2004,
+            base_ts + 180_000,
+            5145,
+            "Security",
+            "Microsoft-Windows-Security-Auditing",
+            "DC01.corp.local",
+            &[
+                ("SubjectUserName", "corp\\lowpriv"),
+                ("IpAddress", "10.10.2.50"),
+                ("ShareName", r"\\*\IPC$"),
+                ("RelativeTargetName", "efsrpc"),
+            ],
+        ),
+        // RDP 1149 UserData Param1/Param2/Param3 mapping verification
+        (
+            2005,
+            base_ts + 240_000,
+            1149,
+            "Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational",
+            "Microsoft-Windows-TerminalServices-RemoteConnectionManager",
+            "DC01.corp.local",
+            &[
+                ("Param1", "domain_admin"),
+                ("Param2", "CORP"),
+                ("Param3", "198.51.100.200"),
+            ],
+        ),
+        // Multi-host Fan-out across 4 distinct servers by same actor
+        (2006, base_ts + 300_000, 4624, "Security", "Microsoft-Windows-Security-Auditing", "APP01", &[("TargetUserName", "lateral_op"), ("LogonType", "3"), ("IpAddress", "10.10.2.50")]),
+        (2007, base_ts + 310_000, 4624, "Security", "Microsoft-Windows-Security-Auditing", "APP02", &[("TargetUserName", "lateral_op"), ("LogonType", "3"), ("IpAddress", "10.10.2.50")]),
+        (2008, base_ts + 320_000, 4624, "Security", "Microsoft-Windows-Security-Auditing", "APP03", &[("TargetUserName", "lateral_op"), ("LogonType", "3"), ("IpAddress", "10.10.2.50")]),
+        (2009, base_ts + 330_000, 4624, "Security", "Microsoft-Windows-Security-Auditing", "APP04", &[("TargetUserName", "lateral_op"), ("LogonType", "3"), ("IpAddress", "10.10.2.50")]),
+    ]);
+    fs::write(dir.join("ad_deep.evtx"), &evtx).map_err(|e| e.to_string())?;
+
+    let report = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![dir.clone()],
+        tz_offset_min: 540,
+        tz_label: String::from("KST (+09:00)"),
+        max_timeline_rows: 1000,
+        quiet: true,
+        ..AnalyzeOptions::default()
+    })?;
+
+    // Verify HTTPERR stats & alerts
+    assert_eq!(report.httperr_stats.total_errors, 10);
+    assert_eq!(report.httperr_stats.malformed_probe_count, 5);
+    assert_eq!(report.httperr_stats.app_pool_drop_count, 5);
+
+    // Verify IIS IISHC operational stats & X-Forwarded-For proxy promotion
+    assert_eq!(report.web_stats.total_requests, 4);
+    assert_eq!(report.web_stats.total_auth_failures, 1);
+    assert_eq!(report.web_stats.max_time_taken_ms, 12_400);
+    assert!(
+        report.web_stats.top_client_ips.iter().any(|ip| ip.client_ip == "203.0.113.77"),
+        "X-Forwarded-For public IP must be promoted over proxy c-ip 10.0.0.254"
+    );
+    assert!(
+        !report.web_stats.top_large_downloads.is_empty() && !report.web_stats.top_large_uploads.is_empty(),
+        "large download (5.5MB) and upload (250KB) must be captured"
+    );
+    assert!(
+        report.file_coverage.iter().any(|f| f.proxy_header_detected),
+        "FileCoverage must flag X-Forwarded-For proxy header presence"
+    );
+
+    // Verify all new AD / Credential Theft / HTTPERR rules fired
+    let rules: Vec<&str> = report.rule_summaries.iter().map(|r| r.rule_id.as_str()).collect();
+    for expected in [
+        "HTTPERR-EXPLOIT-001",
+        "HTTPERR-APPPOOL-003",
+        "AD-GOLDEN-TICKET-020",
+        "AD-DPAPI-017",
+        "AD-NTLMV1-021",
+        "AD-SVC-INTERACTIVE-013",
+        "AD-DC-ACCESS-012",
+        "AD-COERCION-016",
+        "AD-FANOUT-014",
+        "AD-SHADOWCOPY-019",
+    ] {
+        assert!(rules.contains(&expected), "missing rule `{expected}` in {rules:?}");
+    }
+
+    // Verify Detailed Attack Attribution contains When(KST), Who, From->To, Method, Outcome
+    assert!(!report.attack_attributions.is_empty());
+    assert!(
+        report.attack_attributions.iter().any(|a| {
+            a.timestamp_display.contains("+09:00")
+                && a.target_server == "DC01.corp.local"
+                && a.source_ip == "10.10.2.50"
+        }),
+        "AttackAttribution must populate KST timestamp, source_ip, and target_server"
+    );
+
+    // Verify Granular Masking: IpOnly hides IPs while keeping account names visible
+    let ip_masked = render_onprem_xlsx_bytes(
+        &report,
+        &XlsxReportOptions {
+            locale: WorkbookLocale::Ko,
+            mask_scope: MaskScope::IpOnly,
+            max_timeline_rows: 500,
+            scope_label: None,
+        },
+    )?;
+    let ip_xml: String = extract_zip_entries(&ip_masked.bytes)?.into_values().collect();
+    assert!(ip_xml.contains("svc_sql"), "IpOnly masking must preserve account names");
+    assert!(ip_xml.contains("IP-"), "IpOnly masking must emit IP- pseudonym tokens");
+
+    // Verify Granular Masking: AccountOnly hides accounts while keeping IPs visible
+    let acct_masked = render_onprem_xlsx_bytes(
+        &report,
+        &XlsxReportOptions {
+            locale: WorkbookLocale::Ko,
+            mask_scope: MaskScope::AccountOnly,
+            max_timeline_rows: 500,
+            scope_label: None,
+        },
+    )?;
+    let acct_xml: String = extract_zip_entries(&acct_masked.bytes)?.into_values().collect();
+    assert!(acct_xml.contains("203.0.113.77"), "AccountOnly masking must preserve raw IPs");
+    assert!(acct_xml.contains("USER-"), "AccountOnly masking must emit USER- pseudonym tokens");
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())

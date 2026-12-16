@@ -299,8 +299,9 @@ fn field_ci_map<'a>(fields: &'a BTreeMap<String, String>, key: &str) -> Option<&
         .map(|(_, v)| v.as_str())
 }
 
-/// Populate canonical actor, target_user, source_ip, process, command_line, logon_type, and domain
-/// from Windows EventData / UserData key-value fields.
+/// Populate canonical actor, target_user, source_ip, source_host, auth_package, sub_status,
+/// process, command_line, logon_type, and domain from Windows EventData / UserData key-value fields
+/// across Windows Server 2008 R2 through 2025, Sysmon, RDP, NTLM, WinRM, and WMI schemas.
 pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
     let pick = |fields: &BTreeMap<String, String>, keys: &[&str]| -> String {
         for &k in keys {
@@ -314,8 +315,27 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
         String::new()
     };
 
+    // Event-specific positional UserData / Data mapping (e.g., RDP 1149 Param1=User, Param2=Domain, Param3=IP)
+    if ev.event_id == Some(1149) {
+        let p1 = pick(&ev.fields, &["Param1"]);
+        let p2 = pick(&ev.fields, &["Param2"]);
+        let p3 = pick(&ev.fields, &["Param3"]);
+        if ev.actor.is_empty() && !p1.is_empty() {
+            ev.actor = combine_domain_user(&p2, &p1);
+        }
+        if ev.target_user.is_empty() && !p1.is_empty() {
+            ev.target_user = combine_domain_user(&p2, &p1);
+        }
+        if ev.source_ip.is_empty() && !p3.is_empty() {
+            ev.source_ip = clean_ip(&p3);
+        }
+    }
+
     if ev.actor.is_empty() {
-        let dom = pick(&ev.fields, &["SubjectDomainName", "TargetDomainName", "DomainName"]);
+        let dom = pick(
+            &ev.fields,
+            &["SubjectDomainName", "TargetDomainName", "DomainName", "Domain", "Param2"],
+        );
         let user = pick(
             &ev.fields,
             &[
@@ -324,13 +344,14 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
                 "AccountName",
                 "UserName",
                 "ClientUserName",
+                "Account",
                 "SecurityUserID",
             ],
         );
         ev.actor = combine_domain_user(&dom, &user);
     }
     if ev.target_user.is_empty() {
-        let dom = pick(&ev.fields, &["TargetDomainName", "MemberSid"]);
+        let dom = pick(&ev.fields, &["TargetDomainName", "MemberSid", "Domain"]);
         let user = pick(
             &ev.fields,
             &[
@@ -338,28 +359,63 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
                 "MemberName",
                 "TargetAccountName",
                 "SamAccountName",
+                "UserName",
                 "AccountName",
             ],
         );
         ev.target_user = combine_domain_user(&dom, &user);
     }
+    if ev.source_host.is_empty() {
+        ev.source_host = pick(
+            &ev.fields,
+            &[
+                "WorkstationName",
+                "Workstation",
+                "CallerComputerName",
+                "ClientName",
+                "SourceWorkstation",
+                "WorkstationName",
+            ],
+        );
+    }
     if ev.source_ip.is_empty() {
-        ev.source_ip = clean_ip(&pick(
+        let raw_ip = pick(
             &ev.fields,
             &[
                 "IpAddress",
                 "SourceAddress",
                 "ClientAddress",
-                "Workstation",
                 "SourceIp",
+                "SourceNetworkAddress",
                 "Address",
                 "DestAddress",
             ],
-        ));
+        );
+        ev.source_ip = clean_ip(&raw_ip);
+        if ev.source_ip.is_empty() && !ev.source_host.is_empty() {
+            // Event 4776 carries Workstation rather than IpAddress; keep source_host populated.
+        }
     }
     if ev.logon_type.is_none() {
         ev.logon_type = field_ci_map(&ev.fields, "LogonType")
             .and_then(|v| v.trim().parse::<u32>().ok());
+    }
+    if ev.auth_package.is_empty() {
+        ev.auth_package = pick(
+            &ev.fields,
+            &[
+                "AuthenticationPackageName",
+                "LmPackageName",
+                "LogonProcessName",
+                "PackageName",
+            ],
+        );
+    }
+    if ev.sub_status.is_empty() {
+        ev.sub_status = pick(
+            &ev.fields,
+            &["SubStatus", "FailureCode", "ErrorCode", "Status"],
+        );
     }
     if ev.status_code.is_empty() {
         ev.status_code = pick(
@@ -367,6 +423,7 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
             &[
                 "Status",
                 "SubStatus",
+                "FailureCode",
                 "FailureReason",
                 "TicketEncryptionType",
                 "PreAuthType",
@@ -385,13 +442,14 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
                 "Application",
                 "ServiceFileName",
                 "ImagePath",
+                "ClientProcessName",
             ],
         );
     }
     if ev.parent_process.is_empty() {
         ev.parent_process = pick(
             &ev.fields,
-            &["ParentProcessName", "ParentImage", "CallerProcessName"],
+            &["ParentProcessName", "ParentImage", "CallerProcessName", "CreatorProcessName"],
         );
     }
     if ev.command_line.is_empty() {
@@ -405,6 +463,8 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
                 "TaskContent",
                 "Payload",
                 "HostApplication",
+                "Consumer",
+                "Query",
             ],
         );
     }
@@ -424,6 +484,7 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
                 "TargetServerName",
                 "AttributeLDAPDisplayName",
                 "RuleName",
+                "Operation",
             ],
         );
     }
@@ -443,16 +504,19 @@ pub fn classify_windows_event_domain(ev: &OnPremEvent) -> LogDomain {
         || ch.contains("ad fs")
         || ch.contains("adfs")
         || ch.contains("dns server")
+        || ch.contains("ntlm")
         || prov.contains("active directory")
         || prov.contains("certificationauthority")
+        || prov.contains("ntlm")
     {
         return LogDomain::ActiveDirectory;
     }
     if let Some(id) = ev.event_id {
         if matches!(
             id,
-            4662 | 4768 | 4769 | 4771 | 4776 | 4720 | 4722 | 4724 | 4728 | 4732 | 4738 | 4740
-                | 4742 | 4756 | 4765 | 4766 | 4886 | 4887 | 4898 | 4899 | 5136 | 5137 | 5141
+            4662 | 4692 | 4693 | 4694 | 4695 | 4768 | 4769 | 4771 | 4776 | 4720 | 4722 | 4723
+                | 4724 | 4728 | 4732 | 4738 | 4740 | 4742 | 4756 | 4765 | 4766 | 4886 | 4887
+                | 4898 | 4899 | 5136 | 5137 | 5141 | 8004 | 8005 | 1644 | 2889 | 1200 | 1202
         ) {
             return LogDomain::ActiveDirectory;
         }
@@ -473,12 +537,32 @@ fn combine_domain_user(domain: &str, user: &str) -> String {
     }
 }
 
-fn clean_ip(raw: &str) -> String {
-    let s = raw.trim();
+/// Normalize IPv4, IPv4:port, IPv4-mapped IPv6 (`::ffff:1.2.3.4`), and bracketed IPv6 (`[::ffff:1.2.3.4]:54321`).
+#[must_use]
+pub fn clean_ip(raw: &str) -> String {
+    let mut s = raw.trim().trim_matches('"');
     if s.is_empty() || s == "-" || s == "::" {
         return String::new();
     }
-    if let Some(stripped) = s.strip_prefix("::ffff:") {
+    // Handle bracketed IPv6 with optional port: `[::ffff:10.0.0.1]:54321` or `[2001:db8::1]:443`
+    if let Some(rest) = s.strip_prefix('[') {
+        if let Some((inside, _after)) = rest.split_once(']') {
+            s = inside;
+        } else {
+            s = rest;
+        }
+    } else if s.matches(':').count() == 1 {
+        // Plain IPv4:port (e.g. `198.51.100.77:51234`)
+        if let Some((host, port)) = s.split_once(':') {
+            if port.chars().all(|c| c.is_ascii_digit()) {
+                s = host;
+            }
+        }
+    }
+    if let Some(stripped) = s
+        .strip_prefix("::ffff:")
+        .or_else(|| s.strip_prefix("::FFFF:"))
+    {
         return stripped.to_string();
     }
     s.to_string()

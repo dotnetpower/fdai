@@ -544,7 +544,21 @@ impl WindowsEventDetector {
             .field_ci("RelativeTargetName")
             .unwrap_or("")
             .to_ascii_lowercase();
+        let access_mask = ev.field_ci("AccessMask").unwrap_or("").to_ascii_lowercase();
+        let access_list = ev.field_ci("AccessList").unwrap_or("").to_ascii_lowercase();
         let is_admin_share = share.contains("admin$") || share.contains("c$") || share.contains("ipc$");
+        let is_sysvol_write = (share.contains("sysvol") || share.contains("netlogon"))
+            && (access_list.contains("writedata")
+                || access_list.contains("4417")
+                || access_mask == "0x2"
+                || access_mask == "0x12019f");
+        let is_coercion_pipe = rel.contains("efsrpc")
+            || rel.contains("lsarpc")
+            || rel.contains("spoolss")
+            || rel.contains("netdfs")
+            || rel.contains("netlogon")
+            || rel.contains("samr")
+            || rel.contains("winreg");
         let is_exec_drop = rel.ends_with(".exe")
             || rel.ends_with(".dll")
             || rel.ends_with(".ps1")
@@ -553,6 +567,50 @@ impl WindowsEventDetector {
             || rel.contains("psexesvc")
             || rel.contains("svcctl")
             || rel.contains("atsvc");
+
+        if eid == 5145 && is_coercion_pipe && share.contains("ipc$") {
+            out.push(make_finding(
+                ev,
+                "AD-COERCION-016",
+                LogDomain::ActiveDirectory,
+                Severity::High,
+                format!("5145 (RPC Coercion/Relay Pipe: {rel})"),
+                format!("{share}\\{rel}"),
+                format!(
+                    "Sensitive RPC named pipe `{share}\\{rel}` accessed from `{}` by `{}` — associated with PetitPotam/PrinterBug/DFSCoerce NTLM Relay, Zerologon, or remote SAM/registry dumping.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+                format!(
+                    "`{}` IP에서 `{}` 계정이 민감 RPC 파이프(`{share}\\{rel}`)에 접근했습니다. PetitPotam/PrinterBug 인증 강제(NTLM Relay), 원격 SAM 열거 또는 레지스트리 덤프 시도 여부를 확인하세요.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+            ));
+            return;
+        }
+
+        if eid == 5145 && is_sysvol_write {
+            out.push(make_finding(
+                ev,
+                "AD-ACL-GPO-008",
+                LogDomain::ActiveDirectory,
+                Severity::Critical,
+                String::from("5145 (SYSVOL/NETLOGON Write)"),
+                format!("{share}\\{rel}"),
+                format!(
+                    "Write access to `{share}\\{rel}` from `{}` by `{}` — potential GPO / logon script domain-wide backdoor.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+                format!(
+                    "`{}` IP에서 `{}` 계정이 `{share}\\{rel}`에 쓰기 접근을 수행했습니다. 도메인 전체에 배포되는 GPO/로그온 스크립트 백도어 삽입 여부를 즉시 확인하세요.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+            ));
+            return;
+        }
 
         if is_admin_share && (eid == 5145 && is_exec_drop) {
             out.push(make_finding(

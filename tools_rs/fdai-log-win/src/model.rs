@@ -16,6 +16,7 @@ pub enum LogDomain {
     ExchangeServer,
     WindowsEvent,
     IisW3c,
+    HttpErr,
     GenericOnPrem,
 }
 
@@ -27,6 +28,7 @@ impl LogDomain {
             Self::ExchangeServer => "exchange_server",
             Self::WindowsEvent => "windows_event",
             Self::IisW3c => "iis_w3c",
+            Self::HttpErr => "httperr",
             Self::GenericOnPrem => "generic_onprem",
         }
     }
@@ -38,7 +40,50 @@ impl LogDomain {
             Self::ExchangeServer => locale.pick("Exchange Server", "Exchange Server"),
             Self::WindowsEvent => locale.pick("Windows Event Log", "Windows 이벤트 로그"),
             Self::IisW3c => locale.pick("IIS / HTTP Front-End", "IIS / HTTP 프론트엔드"),
+            Self::HttpErr => locale.pick("HTTP.sys Error Log (HTTPERR)", "HTTP.sys 커널 오류 로그 (HTTPERR)"),
             Self::GenericOnPrem => locale.pick("On-Prem General Log", "온프레미스 일반 로그"),
+        }
+    }
+}
+
+/// PII / sensitive-identifier masking scope selected via CLI flags or interactive prompt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MaskScope {
+    /// Output original IPs and account names verbatim (best for internal incident investigation).
+    #[default]
+    None,
+    /// Pseudonymize both IP addresses and account/user names (best for external/executive sharing).
+    All,
+    /// Pseudonymize IP addresses only; keep account names readable.
+    IpOnly,
+    /// Pseudonymize account/user names only; keep IP addresses readable.
+    AccountOnly,
+}
+
+impl MaskScope {
+    #[must_use]
+    pub const fn mask_ips(self) -> bool {
+        matches!(self, Self::All | Self::IpOnly)
+    }
+
+    #[must_use]
+    pub const fn mask_accounts(self) -> bool {
+        matches!(self, Self::All | Self::AccountOnly)
+    }
+
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    #[must_use]
+    pub fn label(self, locale: WorkbookLocale) -> &'static str {
+        match self {
+            Self::None => locale.pick("Off (raw IPs & accounts)", "미적용 (원본 IP·계정 그대로 출력)"),
+            Self::All => locale.pick("All (IPs + accounts masked)", "전체 마스킹 (IP 주소 + 계정명 가명화)"),
+            Self::IpOnly => locale.pick("IP addresses only", "IP 주소만 마스킹"),
+            Self::AccountOnly => locale.pick("Accounts only", "계정명만 마스킹"),
         }
     }
 }
@@ -119,7 +164,7 @@ impl BreachVerdict {
     }
 }
 
-/// Normalized streaming event record emitted by EVTX, XML, JSONL, W3C, Exchange CSV, or text parsers.
+/// Normalized streaming event record emitted by EVTX, XML, JSONL, W3C, HTTPERR, Exchange CSV, or text parsers.
 #[derive(Clone, Debug, Default)]
 pub struct OnPremEvent {
     pub timestamp_ms: i64,
@@ -132,8 +177,14 @@ pub struct OnPremEvent {
     pub actor: String,
     pub target_user: String,
     pub source_ip: String,
+    /// Original reverse-proxy / LB IP when `X-Forwarded-For` / `OriginalClientIp` is promoted to `source_ip`.
+    pub proxy_ip: String,
+    /// Originating workstation / server hostname (`WorkstationName`, `CallerComputerName`, `ClientHost`).
+    pub source_host: String,
     pub logon_type: Option<u32>,
+    pub auth_package: String,
     pub status_code: String,
+    pub sub_status: String,
     pub process_name: String,
     pub parent_process: String,
     pub command_line: String,
@@ -142,6 +193,13 @@ pub struct OnPremEvent {
     pub http_uri: String,
     pub http_query: String,
     pub http_status: Option<u16>,
+    pub http_substatus: Option<u16>,
+    pub win32_status: Option<u32>,
+    pub sc_bytes: Option<u64>,
+    pub cs_bytes: Option<u64>,
+    pub time_taken_ms: Option<u64>,
+    pub httperr_reason: String,
+    pub httperr_queue: String,
     pub user_agent: String,
     pub fields: BTreeMap<String, String>,
     pub raw_excerpt: String,
@@ -188,10 +246,39 @@ pub struct ForensicFinding {
     pub host: String,
     pub event_or_status: String,
     pub actor: String,
+    pub target_account: String,
     pub source_ip: String,
+    pub source_host: String,
+    pub proxy_ip: String,
+    pub method: String,
+    pub outcome: String,
     pub target: String,
     pub evidence_summary_en: String,
     pub evidence_summary_ko: String,
+    pub source_file: String,
+    pub source_pointer: String,
+}
+
+/// Structured Who / When / From-Server -> To-Server / How / Outcome forensic attribution record.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AttackAttribution {
+    pub timestamp_ms: i64,
+    pub timestamp_display: String,
+    pub severity: Severity,
+    pub rule_id: String,
+    pub domain: LogDomain,
+    pub mitre_id: String,
+    pub actor: String,
+    pub target_account: String,
+    pub source_ip: String,
+    pub source_host: String,
+    pub proxy_ip: String,
+    pub target_server: String,
+    pub method: String,
+    pub outcome: String,
+    pub target_detail: String,
+    pub explanation_en: String,
+    pub explanation_ko: String,
     pub source_file: String,
     pub source_pointer: String,
 }
@@ -278,7 +365,7 @@ pub struct IpRiskProfile {
     pub last_seen_ms: i64,
 }
 
-/// Per-UTC-day event & alert volume bucket.
+/// Per-day event & alert volume bucket (in the configured display timezone).
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct DailyBucket {
     pub date_utc: String,
@@ -287,23 +374,253 @@ pub struct DailyBucket {
     pub exchange_events: u64,
     pub windows_events: u64,
     pub iis_events: u64,
+    pub httperr_events: u64,
     pub critical_findings: u64,
     pub high_findings: u64,
     pub medium_findings: u64,
     pub top_rules: BTreeMap<String, u64>,
 }
 
-/// Per-input-file inspection summary.
+/// Per-input-file inspection & header-recognition coverage summary.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FileCoverageEntry {
     pub path: String,
     pub format: String,
+    pub detected_version: String,
     pub domain: String,
     pub events_seen: u64,
     pub findings_emitted: u64,
     pub min_ts_ms: Option<i64>,
     pub max_ts_ms: Option<i64>,
     pub parse_warnings: u64,
+    pub recognized_headers: usize,
+    pub unmapped_headers: Vec<String>,
+    pub timestamp_parse_pct: f64,
+    pub proxy_header_detected: bool,
+}
+
+// =============================================================================
+// IIS / Web / Exchange Operational & Performance Analytics (IISHC + DFIR)
+// =============================================================================
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebUrlHitStat {
+    pub uri: String,
+    pub hits: u64,
+    pub pct_of_total: f64,
+    pub unique_ips: u64,
+    pub error_hits: u64,
+    pub total_sc_bytes: u64,
+    pub total_cs_bytes: u64,
+    pub avg_time_ms: f64,
+    pub min_time_ms: u64,
+    pub max_time_ms: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebHourlyBucket {
+    pub hour_label: String,
+    pub total_requests: u64,
+    pub unique_client_ips: u64,
+    pub err_4xx: u64,
+    pub err_5xx: u64,
+    pub avg_time_all_ms: f64,
+    pub avg_time_ok_ms: f64,
+    pub avg_time_err_ms: f64,
+    pub total_sc_bytes: u64,
+    pub total_cs_bytes: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebExtensionStat {
+    pub extension: String,
+    pub hits: u64,
+    pub total_sc_bytes: u64,
+    pub pct_sc_bytes: f64,
+    pub total_cs_bytes: u64,
+    pub total_time_ms: u64,
+    pub pct_time_taken: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebClientIpStat {
+    pub client_ip: String,
+    pub is_private: bool,
+    pub hits: u64,
+    pub unique_uris: u64,
+    pub err_4xx: u64,
+    pub err_5xx: u64,
+    pub auth_401_403: u64,
+    pub total_sc_bytes: u64,
+    pub total_cs_bytes: u64,
+    pub sample_ua: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebErrorGroupStat {
+    pub uri: String,
+    pub sc_status: u16,
+    pub sc_substatus: Option<u16>,
+    pub win32_status: Option<u32>,
+    pub win32_meaning: String,
+    pub count: u64,
+    pub unique_ips: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebStatusCodeStat {
+    pub status_code: u16,
+    pub count: u64,
+    pub pct: f64,
+    pub meaning_en: String,
+    pub meaning_ko: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebSlowOrLargeRequest {
+    pub timestamp_display: String,
+    pub client_ip: String,
+    pub proxy_ip: String,
+    pub method: String,
+    pub uri: String,
+    pub query_excerpt: String,
+    pub status: u16,
+    pub win32_status: Option<u32>,
+    pub sc_bytes: u64,
+    pub cs_bytes: u64,
+    pub time_taken_ms: u64,
+    pub source_pointer: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WebOperationalStats {
+    pub total_requests: u64,
+    pub unique_client_ips: u64,
+    pub total_sc_bytes: u64,
+    pub total_cs_bytes: u64,
+    pub total_4xx: u64,
+    pub total_5xx: u64,
+    pub total_auth_failures: u64,
+    pub avg_time_taken_ms: f64,
+    pub max_time_taken_ms: u64,
+    pub top_urls: Vec<WebUrlHitStat>,
+    pub top_dynamic_urls: Vec<WebUrlHitStat>,
+    pub hourly: Vec<WebHourlyBucket>,
+    pub by_extension: Vec<WebExtensionStat>,
+    pub top_client_ips: Vec<WebClientIpStat>,
+    pub top_user_agents: Vec<(String, u64)>,
+    pub status_distribution: Vec<WebStatusCodeStat>,
+    pub top_errors: Vec<WebErrorGroupStat>,
+    pub top_auth_failures: Vec<WebErrorGroupStat>,
+    pub top_avg_slow_urls: Vec<WebUrlHitStat>,
+    pub top_single_slow_requests: Vec<WebSlowOrLargeRequest>,
+    pub top_large_downloads: Vec<WebSlowOrLargeRequest>,
+    pub top_large_uploads: Vec<WebSlowOrLargeRequest>,
+}
+
+// =============================================================================
+// HTTP.sys Kernel Error Log (HTTPERR) Analytics
+// =============================================================================
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HttpErrReasonStat {
+    pub reason: String,
+    pub count: u64,
+    pub pct: f64,
+    pub unique_ips: u64,
+    pub severity_hint: String,
+    pub explanation_en: String,
+    pub explanation_ko: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HttpErrHourlyBucket {
+    pub hour_label: String,
+    pub total_errors: u64,
+    pub unique_ips: u64,
+    pub top_reason: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HttpErrSampleEvent {
+    pub timestamp_display: String,
+    pub client_ip: String,
+    pub server_ip_port: String,
+    pub method: String,
+    pub uri: String,
+    pub status: String,
+    pub reason: String,
+    pub queue_name: String,
+    pub source_pointer: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct HttpErrStats {
+    pub total_errors: u64,
+    pub unique_client_ips: u64,
+    pub app_pool_drop_count: u64,
+    pub malformed_probe_count: u64,
+    pub slow_timer_count: u64,
+    pub by_reason: Vec<HttpErrReasonStat>,
+    pub by_queue: Vec<(String, u64)>,
+    pub top_client_ips: Vec<(String, u64, String)>,
+    pub hourly: Vec<HttpErrHourlyBucket>,
+    pub samples: Vec<HttpErrSampleEvent>,
+}
+
+// =============================================================================
+// Active Directory / Credential Theft & DC Access Pattern Analytics
+// =============================================================================
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AdAccessPatternRow {
+    pub actor: String,
+    pub source_ip: String,
+    pub source_host: String,
+    pub target_server: String,
+    pub is_dc_target: bool,
+    pub logon_types: Vec<String>,
+    pub auth_packages: Vec<String>,
+    pub success_count: u64,
+    pub failure_count: u64,
+    pub privileged_4672_count: u64,
+    pub off_hours_count: u64,
+    pub distinct_targets_for_actor: usize,
+    pub first_seen_display: String,
+    pub last_seen_display: String,
+    pub anomaly_flags_en: String,
+    pub anomaly_flags_ko: String,
+    pub risk_score: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AdHourlyLogonBucket {
+    pub hour_label: String,
+    pub logon_success: u64,
+    pub logon_failure: u64,
+    pub privileged_logons: u64,
+    pub kerberos_tickets: u64,
+    pub ntlm_auths: u64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct AdOperationalStats {
+    pub total_logon_success: u64,
+    pub total_logon_failure: u64,
+    pub total_privileged_4672: u64,
+    pub kerberos_aes_count: u64,
+    pub kerberos_rc4_count: u64,
+    pub ntlm_v2_count: u64,
+    pub ntlm_v1_count: u64,
+    pub inferred_dc_hosts: Vec<String>,
+    pub logon_type_counts: BTreeMap<String, u64>,
+    pub substatus_counts: BTreeMap<String, u64>,
+    pub cred_funnel_enum_spray: u64,
+    pub cred_funnel_dump_dpapi: u64,
+    pub cred_funnel_ticket_pth_relay: u64,
+    pub cred_funnel_dc_takeover: u64,
+    pub hourly_logons: Vec<AdHourlyLogonBucket>,
+    pub dc_access_matrix: Vec<AdAccessPatternRow>,
 }
 
 /// Complete analysis output produced by `OnPremStreamingEngine::finalize`.
@@ -312,6 +629,8 @@ pub struct OnPremAnalysisReport {
     pub schema: String,
     pub tool_version: String,
     pub generated_at_utc: String,
+    pub tz_label: String,
+    pub tz_offset_minutes: i32,
     pub from_utc: Option<String>,
     pub to_utc: Option<String>,
     pub verdict: BreachVerdict,
@@ -332,12 +651,16 @@ pub struct OnPremAnalysisReport {
     pub rule_summaries: Vec<RuleHitSummary>,
     pub kill_chains: Vec<KillChainMatch>,
     pub findings: Vec<ForensicFinding>,
+    pub attack_attributions: Vec<AttackAttribution>,
     pub host_profiles: Vec<HostRiskProfile>,
     pub actor_profiles: Vec<ActorRiskProfile>,
     pub ip_profiles: Vec<IpRiskProfile>,
     pub daily_buckets: Vec<DailyBucket>,
     pub file_coverage: Vec<FileCoverageEntry>,
     pub detected_log_gaps: Vec<String>,
+    pub ad_stats: AdOperationalStats,
+    pub web_stats: WebOperationalStats,
+    pub httperr_stats: HttpErrStats,
 }
 
 /// Classify whether an IPv4/IPv6 string is RFC 1918 / loopback / link-local private address.

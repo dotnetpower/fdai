@@ -27,13 +27,17 @@ use crate::detectors::killchain::{
 };
 use crate::detectors::windows_event::WindowsEventDetector;
 use crate::model::{
-    DailyBucket, FileCoverageEntry, ForensicFinding, LogDomain, OnPremAnalysisReport, OnPremEvent,
-    RuleHitSummary, Severity,
+    AttackAttribution, DailyBucket, FileCoverageEntry, ForensicFinding, LogDomain,
+    OnPremAnalysisReport, OnPremEvent, RuleHitSummary, Severity,
 };
 use crate::reader::{expand_input_paths, stream_input_path};
-use crate::time_util::{unix_ms_to_date_str, unix_ms_to_iso_utc};
+use crate::stats::ad_stats::AdAccessProfiler;
+use crate::stats::web_stats::{HttpErrAccumulator, WebStatsAccumulator};
+use crate::time_util::{
+    unix_ms_to_iso_utc, unix_ms_to_offset_date_str, unix_ms_to_offset_iso,
+};
 
-pub const WIN_REPORT_SCHEMA_VERSION: &str = "fdai.log_win_dfir.v1";
+pub const WIN_REPORT_SCHEMA_VERSION: &str = "fdai.log_win_dfir.v2";
 const MAX_FORENSIC_TIMELINE_ITEMS: usize = 5_000;
 const MAX_TRACKED_HOSTS: usize = 16_384;
 
@@ -43,6 +47,10 @@ pub struct AnalyzeOptions {
     pub inputs: Vec<PathBuf>,
     pub from_ms: Option<i64>,
     pub to_ms: Option<i64>,
+    pub tz_offset_min: i32,
+    pub tz_label: String,
+    pub dc_hosts: Vec<String>,
+    pub top_n: usize,
     pub max_timeline_rows: usize,
     pub quiet: bool,
 }
@@ -53,20 +61,29 @@ impl Default for AnalyzeOptions {
             inputs: Vec::new(),
             from_ms: None,
             to_ms: None,
+            tz_offset_min: 0,
+            tz_label: String::from("UTC"),
+            dc_hosts: Vec::new(),
+            top_n: 20,
             max_timeline_rows: MAX_FORENSIC_TIMELINE_ITEMS,
             quiet: false,
         }
     }
 }
 
-/// Stateful streaming intrusion analyzer.
+/// Stateful streaming intrusion & operational analyzer.
 pub struct OnPremStreamingEngine {
     from_ms: Option<i64>,
     to_ms: Option<i64>,
+    tz_offset_min: i32,
+    tz_label: String,
     max_findings: usize,
     ad: ActiveDirectoryDetector,
     win: WindowsEventDetector,
     exch: ExchangeDetector,
+    web_stats: WebStatsAccumulator,
+    httperr_stats: HttpErrAccumulator,
+    ad_profiler: AdAccessProfiler,
     total_events_seen: u64,
     in_window_events: u64,
     skipped_out_of_window: u64,
@@ -88,13 +105,31 @@ pub struct OnPremStreamingEngine {
 impl OnPremStreamingEngine {
     #[must_use]
     pub fn new(from_ms: Option<i64>, to_ms: Option<i64>, max_findings: usize) -> Self {
+        Self::with_config(from_ms, to_ms, max_findings, 0, "UTC", &[], 20)
+    }
+
+    #[must_use]
+    pub fn with_config(
+        from_ms: Option<i64>,
+        to_ms: Option<i64>,
+        max_findings: usize,
+        tz_offset_min: i32,
+        tz_label: &str,
+        dc_hosts: &[String],
+        top_n: usize,
+    ) -> Self {
         Self {
             from_ms,
             to_ms,
+            tz_offset_min,
+            tz_label: tz_label.to_string(),
             max_findings: max_findings.max(100),
             ad: ActiveDirectoryDetector::default(),
             win: WindowsEventDetector::default(),
             exch: ExchangeDetector::default(),
+            web_stats: WebStatsAccumulator::new(tz_offset_min, top_n),
+            httperr_stats: HttpErrAccumulator::new(tz_offset_min),
+            ad_profiler: AdAccessProfiler::new(tz_offset_min, dc_hosts),
             total_events_seen: 0,
             in_window_events: 0,
             skipped_out_of_window: 0,
@@ -114,7 +149,7 @@ impl OnPremStreamingEngine {
         }
     }
 
-    /// Feed a single normalized [`OnPremEvent`] through all applicable detectors.
+    /// Feed a single normalized [`OnPremEvent`] through all applicable detectors & stats accumulators.
     pub fn ingest_event(&mut self, ev: &OnPremEvent) -> usize {
         self.total_events_seen = self.total_events_seen.saturating_add(1);
         if !self.in_window(ev.timestamp_ms) {
@@ -132,6 +167,9 @@ impl OnPremStreamingEngine {
         if let Some(eid) = ev.event_id {
             let key = format!("EventID {eid}");
             *self.event_id_counts.entry(key).or_insert(0) += 1;
+        } else if domain == LogDomain::HttpErr && !ev.httperr_reason.is_empty() {
+            let key = format!("HTTPERR {}", ev.httperr_reason);
+            *self.event_id_counts.entry(key).or_insert(0) += 1;
         } else if let Some(st) = ev.http_status {
             let key = format!("HTTP {st}");
             *self.event_id_counts.entry(key).or_insert(0) += 1;
@@ -145,7 +183,7 @@ impl OnPremStreamingEngine {
         }
 
         let date_key = if ev.timestamp_ms > 0 {
-            unix_ms_to_date_str(ev.timestamp_ms)
+            unix_ms_to_offset_date_str(ev.timestamp_ms, self.tz_offset_min)
         } else {
             String::from("unknown")
         };
@@ -162,10 +200,16 @@ impl OnPremStreamingEngine {
             LogDomain::ExchangeServer => bucket.exchange_events += 1,
             LogDomain::WindowsEvent => bucket.windows_events += 1,
             LogDomain::IisW3c => bucket.iis_events += 1,
+            LogDomain::HttpErr => bucket.httperr_events += 1,
             LogDomain::GenericOnPrem => {}
         }
 
+        // Single-pass operational & behavioral analytics
+        self.web_stats.ingest(ev);
+
         let mut emitted: Vec<ForensicFinding> = Vec::new();
+        self.httperr_stats.ingest(ev, &mut emitted);
+        self.ad_profiler.ingest(ev, &mut emitted);
         self.ad.evaluate(ev, &mut emitted);
         self.win.evaluate(ev, &mut emitted);
         self.exch.evaluate(ev, &mut emitted);
@@ -330,6 +374,40 @@ impl OnPremStreamingEngine {
         let (host_profiles, actor_profiles, ip_profiles) =
             build_entity_profiles(&self.findings, &self.host_event_counts);
 
+        let attack_attributions: Vec<AttackAttribution> = self
+            .findings
+            .iter()
+            .map(|f| AttackAttribution {
+                timestamp_ms: f.timestamp_ms,
+                timestamp_display: if f.timestamp_ms > 0 {
+                    unix_ms_to_offset_iso(f.timestamp_ms, self.tz_offset_min)
+                } else {
+                    String::from("unknown")
+                },
+                severity: f.severity,
+                rule_id: f.rule_id.clone(),
+                domain: f.domain,
+                mitre_id: f.mitre_id.clone(),
+                actor: f.actor.clone(),
+                target_account: f.target_account.clone(),
+                source_ip: f.source_ip.clone(),
+                source_host: f.source_host.clone(),
+                proxy_ip: f.proxy_ip.clone(),
+                target_server: f.host.clone(),
+                method: f.method.clone(),
+                outcome: f.outcome.clone(),
+                target_detail: f.target.clone(),
+                explanation_en: f.evidence_summary_en.clone(),
+                explanation_ko: f.evidence_summary_ko.clone(),
+                source_file: f.source_file.clone(),
+                source_pointer: f.source_pointer.clone(),
+            })
+            .collect();
+
+        let ad_stats = self.ad_profiler.finalize(&self.findings);
+        let web_stats = self.web_stats.finalize();
+        let httperr_stats = self.httperr_stats.finalize();
+
         let mut rule_summaries: Vec<RuleHitSummary> = self.rule_summaries.into_values().collect();
         rule_summaries.sort_by(|a, b| {
             b.severity
@@ -358,6 +436,8 @@ impl OnPremStreamingEngine {
             schema: String::from(WIN_REPORT_SCHEMA_VERSION),
             tool_version: String::from(env!("CARGO_PKG_VERSION")),
             generated_at_utc: unix_ms_to_iso_utc(now_ms),
+            tz_label: self.tz_label,
+            tz_offset_minutes: self.tz_offset_min,
             from_utc: self.from_ms.map(unix_ms_to_iso_utc),
             to_utc: self.to_ms.map(unix_ms_to_iso_utc),
             verdict,
@@ -378,12 +458,16 @@ impl OnPremStreamingEngine {
             rule_summaries,
             kill_chains,
             findings: self.findings,
+            attack_attributions,
             host_profiles,
             actor_profiles,
             ip_profiles,
             daily_buckets,
             file_coverage: self.file_coverage,
             detected_log_gaps,
+            ad_stats,
+            web_stats,
+            httperr_stats,
         }
     }
 }
@@ -392,7 +476,15 @@ impl OnPremStreamingEngine {
 pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport, String> {
     let started = Instant::now();
     let files = expand_input_paths(&opts.inputs)?;
-    let mut engine = OnPremStreamingEngine::new(opts.from_ms, opts.to_ms, opts.max_timeline_rows);
+    let mut engine = OnPremStreamingEngine::with_config(
+        opts.from_ms,
+        opts.to_ms,
+        opts.max_timeline_rows,
+        opts.tz_offset_min,
+        &opts.tz_label,
+        &opts.dc_hosts,
+        opts.top_n,
+    );
 
     for (idx, path) in files.iter().enumerate() {
         if !opts.quiet && (idx == 0 || (idx + 1) % 25 == 0 || idx + 1 == files.len()) {
@@ -420,32 +512,46 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         }) {
             Ok(streams) => {
                 for s in streams {
+                    let ts_pct = if s.events_seen > 0 {
+                        (s.timestamps_parsed as f64 * 100.0) / (s.events_seen as f64)
+                    } else {
+                        0.0
+                    };
                     engine.add_file_coverage(FileCoverageEntry {
                         path: s.entry_id,
                         format: s.format,
+                        detected_version: s.detected_version,
                         domain: last_domain.as_str().to_string(),
                         events_seen: s.events_seen,
                         findings_emitted: file_findings,
                         min_ts_ms: min_ts,
                         max_ts_ms: max_ts,
                         parse_warnings: s.parse_warnings,
+                        recognized_headers: s.recognized_headers,
+                        unmapped_headers: s.unmapped_headers,
+                        timestamp_parse_pct: ts_pct,
+                        proxy_header_detected: s.proxy_header_detected,
                     });
                 }
             }
             Err(err) => {
-                // On live Windows servers, a single unreadable/locked system file should warn, not abort the whole IR scan.
                 if !opts.quiet {
                     eprintln!("[fdai-log-win] warning: skipped `{}` ({err})", path.display());
                 }
                 engine.add_file_coverage(FileCoverageEntry {
                     path: path.display().to_string(),
                     format: String::from("unreadable"),
+                    detected_version: String::from("Skipped"),
                     domain: String::from("skipped"),
                     events_seen: 0,
                     findings_emitted: 0,
                     min_ts_ms: None,
                     max_ts_ms: None,
                     parse_warnings: 1,
+                    recognized_headers: 0,
+                    unmapped_headers: Vec::new(),
+                    timestamp_parse_pct: 0.0,
+                    proxy_header_detected: false,
                 });
             }
         }

@@ -14,6 +14,9 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+mod sheets_forensic;
+mod sheets_web;
+
 use std::collections::BTreeSet;
 
 use fdai_contracts::xlsx_workbook::{
@@ -26,19 +29,17 @@ use fdai_xlsx_export::{render_xlsx_bytes, RenderedWorkbook};
 use ring::hmac;
 
 use crate::model::{
-    BreachVerdict, ForensicFinding, OnPremAnalysisReport, Severity,
+    BreachVerdict, ForensicFinding, MaskScope, OnPremAnalysisReport, Severity,
 };
 use crate::rules_catalog::{lookup_rule, RULES_CATALOG};
 use crate::time_util::unix_ms_to_iso_utc;
 
-/// Options controlling Excel report localization and optional PII masking.
+/// Options controlling Excel report localization and granular PII masking.
 #[derive(Clone, Debug)]
 pub struct XlsxReportOptions {
     pub locale: WorkbookLocale,
-    /// When `true`, replaces raw hostnames, accounts, and IP addresses with deterministic
-    /// per-run HMAC-SHA256 pseudonyms for safe external sharing.
-    /// Defaults to `false` for offline IR workstations so analysts see raw IOCs immediately.
-    pub mask_pii: bool,
+    /// Granular IP / account pseudonymization scope (`None`, `All`, `IpOnly`, `AccountOnly`).
+    pub mask_scope: MaskScope,
     pub max_timeline_rows: usize,
     pub scope_label: Option<String>,
 }
@@ -47,20 +48,20 @@ impl Default for XlsxReportOptions {
     fn default() -> Self {
         Self {
             locale: WorkbookLocale::Ko,
-            mask_pii: false,
+            mask_scope: MaskScope::None,
             max_timeline_rows: 5_000,
             scope_label: None,
         }
     }
 }
 
-struct Masker {
-    enabled: bool,
+pub(crate) struct Masker {
+    scope: MaskScope,
     key: hmac::Key,
 }
 
 impl Masker {
-    fn new(enabled: bool, seed_rows: u64) -> Self {
+    pub(crate) fn new(scope: MaskScope, seed_rows: u64) -> Self {
         let mut key_bytes = [0u8; 32];
         let pid = std::process::id().to_le_bytes();
         let rc = seed_rows.to_le_bytes();
@@ -71,17 +72,23 @@ impl Masker {
             key_bytes[24 + i] = pid[3 - (i % 4)] ^ rc[i];
         }
         Self {
-            enabled,
+            scope,
             key: hmac::Key::new(hmac::HMAC_SHA256, &key_bytes),
         }
     }
 
-    fn mask_token(&self, prefix: &str, raw: &str) -> String {
+    pub(crate) fn mask_token(&self, prefix: &str, raw: &str) -> String {
         let clean = raw.trim();
         if clean.is_empty() || clean == "-" {
             return String::from("-");
         }
-        if !self.enabled {
+        let should_mask = match prefix {
+            "IP" => self.scope.mask_ips(),
+            "USER" => self.scope.mask_accounts(),
+            "HOST" => self.scope == MaskScope::All,
+            _ => self.scope.is_active(),
+        };
+        if !should_mask {
             return clean.to_string();
         }
         let tag = hmac::sign(&self.key, clean.to_ascii_lowercase().as_bytes());
@@ -90,6 +97,18 @@ impl Masker {
             "{prefix}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
             bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]
         )
+    }
+
+    pub(crate) fn mask_ip(&self, raw: &str) -> String {
+        self.mask_token("IP", raw)
+    }
+
+    pub(crate) fn mask_account(&self, raw: &str) -> String {
+        self.mask_token("USER", raw)
+    }
+
+    pub(crate) fn mask_host(&self, raw: &str) -> String {
+        self.mask_token("HOST", raw)
     }
 
     fn mask_list(&self, prefix: &str, items: &BTreeSet<String>, cap: usize) -> String {
@@ -111,14 +130,21 @@ pub fn build_onprem_xlsx_spec(
     opts: &XlsxReportOptions,
 ) -> Result<WorkbookSpec, String> {
     let loc = opts.locale;
-    let masker = Masker::new(opts.mask_pii, report.total_events_seen);
+    let masker = Masker::new(opts.mask_scope, report.total_events_seen);
 
     let sheets = vec![
         build_findings_guide_sheet(report, &masker, loc),
         build_killchain_sheet(report, &masker, loc),
+        sheets_forensic::build_attack_attribution_sheet(report, &masker, opts.max_timeline_rows, loc),
+        sheets_forensic::build_credential_theft_sheet(report, loc),
+        sheets_forensic::build_ad_dc_access_sheet(report, &masker, loc),
         build_timeline_sheet(report, &masker, opts.max_timeline_rows, loc),
         build_host_risk_sheet(report, &masker, loc),
         build_actors_and_ips_sheet(report, &masker, loc),
+        sheets_web::build_iis_traffic_sheet(report, &masker, loc),
+        sheets_web::build_iis_errors_sheet(report, loc),
+        sheets_web::build_iis_latency_exfil_sheet(report, &masker, loc),
+        sheets_web::build_httperr_sheet(report, &masker, loc),
         build_remediation_plan_sheet(report, loc),
         build_daily_trend_sheet(report, loc),
         build_file_coverage_sheet(report, loc),
@@ -128,31 +154,29 @@ pub fn build_onprem_xlsx_spec(
     let kpi_cards = build_kpi_cards(report, loc);
     let highlights = build_highlights(report, &masker, loc);
     let charts = build_charts(report, loc);
-    let narrative = build_executive_narrative(report, opts.mask_pii, loc);
+    let narrative = build_executive_narrative(report, opts.mask_scope.is_active(), loc);
 
     let window_str = match (report.from_utc.as_deref(), report.to_utc.as_deref()) {
-        (Some(f), Some(t)) => format!("{f} .. {t}"),
-        (Some(f), None) => format!("{f} .. latest"),
-        (None, Some(t)) => format!("earliest .. {t}"),
-        (None, None) => loc
-            .pick("All observed timestamps (UTC)", "수집 로그 전체 기간 (UTC)")
-            .to_string(),
+        (Some(f), Some(t)) => format!("{f} .. {t} ({})", report.tz_label),
+        (Some(f), None) => format!("{f} .. latest ({})", report.tz_label),
+        (None, Some(t)) => format!("earliest .. {t} ({})", report.tz_label),
+        (None, None) => format!(
+            "{} ({})",
+            loc.pick("All observed timestamps", "수집 로그 전체 기간"),
+            report.tz_label
+        ),
     };
 
     let scope_str = opts.scope_label.clone().unwrap_or_else(|| {
-        if opts.mask_pii {
+        format!(
+            "{} | {}: {}",
             loc.pick(
-                "On-Premises Windows / AD / Exchange DFIR (Sanitized Zero-PII Mode)",
-                "온프레미스 Windows / AD / Exchange 침해 분석 (PII 가명화 공유용)",
-            )
-            .to_string()
-        } else {
-            loc.pick(
-                "On-Premises Windows / AD / Exchange DFIR (Offline Forensic IOC Detail)",
-                "온프레미스 Windows / AD / Exchange 침해 분석 (오프라인 현장 IOC 상세 포함)",
-            )
-            .to_string()
-        }
+                "On-Premises Windows / AD / Exchange / IIS / HTTPERR DFIR",
+                "온프레미스 Windows · AD · Exchange · IIS · HTTPERR 통합 분석",
+            ),
+            loc.pick("Masking", "마스킹"),
+            opts.mask_scope.label(loc)
+        )
     });
 
     let spec = WorkbookSpec {
@@ -792,7 +816,7 @@ fn build_timeline_sheet(
 
     DetailSheetSpec {
         id: String::from("forensic_timeline"),
-        name: loc.pick("03_Timeline", "03_포렌식타임라인").to_string(),
+        name: loc.pick("06_Timeline", "06_포렌식타임라인").to_string(),
         title: loc
             .pick(
                 "Chronological Forensic Intrusion Timeline",
@@ -864,7 +888,7 @@ fn build_host_risk_sheet(
 
     DetailSheetSpec {
         id: String::from("suspect_hosts"),
-        name: loc.pick("04_Suspect_Hosts", "04_의심호스트위험도").to_string(),
+        name: loc.pick("07_Suspect_Hosts", "07_의심호스트위험도").to_string(),
         title: loc
             .pick("Suspect Host Risk Ranking", "침해 의심 호스트별 위험도 순위")
             .to_string(),
@@ -940,7 +964,7 @@ fn build_actors_and_ips_sheet(
 
     DetailSheetSpec {
         id: String::from("suspect_actors_ips"),
-        name: loc.pick("05_Accounts_IPs", "05_의심계정및IP").to_string(),
+        name: loc.pick("08_Accounts_IPs", "08_의심계정및IP").to_string(),
         title: loc
             .pick(
                 "Suspect Accounts & Source IP Profiles",
@@ -1034,7 +1058,7 @@ fn build_remediation_plan_sheet(
 
     DetailSheetSpec {
         id: String::from("remediation_plan"),
-        name: loc.pick("06_Remediation_Plan", "06_즉시조치계획").to_string(),
+        name: loc.pick("13_Remediation_Plan", "13_즉시조치계획").to_string(),
         title: loc
             .pick(
                 "Prioritized Incident Response & Remediation Checklist",
@@ -1097,7 +1121,7 @@ fn build_daily_trend_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale) -
 
     DetailSheetSpec {
         id: String::from("daily_trend"),
-        name: loc.pick("07_Daily_Trend", "07_일자별추이").to_string(),
+        name: loc.pick("14_Daily_Trend", "14_일자별추이").to_string(),
         title: loc
             .pick("Daily Event Volume & Intrusion Spike Trend", "일자별 로그 수집량 및 침해 경보 추이")
             .to_string(),
@@ -1136,12 +1160,22 @@ fn build_file_coverage_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale)
                 (Some(a), Some(b)) => format_ts_span(a, b),
                 _ => String::from("-"),
             };
+            let unmapped = if f.unmapped_headers.is_empty() {
+                String::from("-")
+            } else {
+                f.unmapped_headers.join(", ")
+            };
             vec![
                 CellValue::text(&f.path),
                 CellValue::text(&f.format),
+                CellValue::text(&f.detected_version),
                 CellValue::text(&f.domain),
                 CellValue::Integer(f.events_seen as i64),
                 CellValue::Integer(f.findings_emitted as i64),
+                CellValue::Integer(f.recognized_headers as i64),
+                CellValue::text(format!("{:.1}%", f.timestamp_parse_pct)),
+                CellValue::text(if f.proxy_header_detected { "YES" } else { "NO" }),
+                CellValue::text(unmapped),
                 CellValue::text(span),
                 CellValue::Integer(f.parse_warnings as i64),
             ]
@@ -1152,9 +1186,14 @@ fn build_file_coverage_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale)
         rows.push(vec![
             CellValue::text(loc.pick("[LOG COVERAGE WARNING]", "[로그 커버리지 경고]")),
             CellValue::text("gap_check"),
+            CellValue::text("-"),
             CellValue::text("integrity"),
             CellValue::Integer(0),
             CellValue::Integer(0),
+            CellValue::Integer(0),
+            CellValue::text("-"),
+            CellValue::text("-"),
+            CellValue::text("-"),
             CellValue::text(gap),
             CellValue::Integer(1),
         ]);
@@ -1162,27 +1201,32 @@ fn build_file_coverage_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale)
 
     DetailSheetSpec {
         id: String::from("file_coverage"),
-        name: loc.pick("08_File_Coverage", "08_스캔파일현황").to_string(),
+        name: loc.pick("15_File_Coverage", "15_스캔파일및헤더현황").to_string(),
         title: loc
             .pick(
-                "Scanned Log Files, Format Detection & Integrity Coverage",
-                "분석 대상 로그 파일 현황 및 무결성/공백 점검",
+                "Scanned Log Files, Version/Header Recognition & Integrity Coverage",
+                "분석 대상 로그 파일 · 버전/헤더 인식률 · 무결성 커버리지 현황",
             )
             .to_string(),
         description: loc
             .pick(
-                "Auditable inventory of every file and archive member read (read-only), detected format (EVTX, XML, IIS W3C, Exchange CSV, JSONL), time span, and any unreadable/gap warnings.",
-                "읽기 전용으로 스캔한 모든 파일/압축파일 멤버, 자동 판별된 포맷(EVTX/XML/IIS W3C/Exchange CSV/JSONL), 시간 범위 및 파싱/공백 경고를 기록합니다.",
+                "Auditable inventory of every file/archive scanned read-only, detected format/version, recognized vs unmapped headers, timestamp parse rate, proxy-header detection, and log gaps.",
+                "읽기 전용으로 스캔한 모든 파일·압축 멤버, 감지 포맷·버전, 인식/미매핑 헤더, 타임스탬프 파싱률, 프록시 헤더(XFF) 감지 여부 및 로그 공백 경고를 기록합니다.",
             )
             .to_string(),
         category: SheetCategory::Inventory,
         columns: vec![
-            col(loc.pick("Input Path / Archive Member", "입력 파일 / 압축 멤버"), ColumnKind::Text, 38.0, 62.0, true, ColumnTotal::Count),
-            col(loc.pick("Format", "감지 포맷"), ColumnKind::Text, 16.0, 22.0, false, ColumnTotal::None),
-            col(loc.pick("Primary Domain", "주요 도메인"), ColumnKind::Text, 18.0, 24.0, false, ColumnTotal::None),
-            col(loc.pick("Events Parsed", "파싱 이벤트 수"), ColumnKind::Integer, 14.0, 18.0, false, ColumnTotal::Sum),
-            col(loc.pick("Findings", "탐지 건수"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
-            col(loc.pick("Time Span (UTC) / Note", "로그 기간 (UTC) / 비고"), ColumnKind::Text, 30.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("Input Path / Archive Member", "입력 파일 / 압축 멤버"), ColumnKind::Text, 34.0, 56.0, true, ColumnTotal::Count),
+            col(loc.pick("Format", "감지 포맷"), ColumnKind::Text, 14.0, 20.0, false, ColumnTotal::None),
+            col(loc.pick("Detected Version / Schema", "추정 버전 / 스키마"), ColumnKind::Text, 22.0, 32.0, false, ColumnTotal::None),
+            col(loc.pick("Primary Domain", "주요 도메인"), ColumnKind::Text, 16.0, 22.0, false, ColumnTotal::None),
+            col(loc.pick("Events", "이벤트 수"), ColumnKind::Integer, 12.0, 16.0, false, ColumnTotal::Sum),
+            col(loc.pick("Findings", "탐지 수"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Mapped Headers", "인식 헤더"), ColumnKind::Integer, 12.0, 14.0, false, ColumnTotal::None),
+            col(loc.pick("TS Parse %", "시간 파싱률"), ColumnKind::Text, 12.0, 14.0, false, ColumnTotal::None),
+            col(loc.pick("Proxy Header?", "프록시(XFF)"), ColumnKind::Text, 12.0, 14.0, false, ColumnTotal::None),
+            col(loc.pick("Unmapped Headers", "미매핑 컬럼"), ColumnKind::Text, 20.0, 36.0, true, ColumnTotal::None),
+            col(loc.pick("Time Span (UTC) / Note", "로그 기간 / 비고"), ColumnKind::Text, 28.0, 44.0, true, ColumnTotal::None),
             col(loc.pick("Warnings", "경고"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
         ],
         rows,
@@ -1227,7 +1271,7 @@ fn build_glossary_sheet(loc: WorkbookLocale) -> DetailSheetSpec {
 
     DetailSheetSpec {
         id: String::from("dfir_glossary"),
-        name: loc.pick("09_DFIR_Glossary", "09_용어및규칙사전").to_string(),
+        name: loc.pick("16_DFIR_Glossary", "16_용어및규칙사전").to_string(),
         title: loc
             .pick(
                 "DFIR Reference Guide: Windows Event IDs, Exchange Exploits & Full Rule Catalog",
@@ -1253,7 +1297,7 @@ fn build_glossary_sheet(loc: WorkbookLocale) -> DetailSheetSpec {
     }
 }
 
-fn col(
+pub(crate) fn col(
     header: &str,
     kind: ColumnKind,
     min_width: f64,

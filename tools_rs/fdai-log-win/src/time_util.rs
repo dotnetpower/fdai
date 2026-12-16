@@ -84,6 +84,120 @@ pub fn unix_ms_to_iso_utc(ts_ms: i64) -> String {
     format!("{y:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
+/// Format UTC epoch milliseconds in a target timezone offset (minutes from UTC, e.g. `+540` for KST).
+#[must_use]
+pub fn unix_ms_to_offset_iso(ts_ms: i64, tz_offset_min: i32) -> String {
+    if tz_offset_min == 0 {
+        return unix_ms_to_iso_utc(ts_ms);
+    }
+    let shifted = ts_ms.saturating_add(i64::from(tz_offset_min) * MS_PER_MIN);
+    let days = shifted.div_euclid(MS_PER_DAY);
+    let rem = shifted.rem_euclid(MS_PER_DAY);
+    let hour = rem / MS_PER_HOUR;
+    let min = (rem % MS_PER_HOUR) / MS_PER_MIN;
+    let sec = (rem % MS_PER_MIN) / MS_PER_SEC;
+    let (y, m, d) = civil_from_days(days);
+    let sign = if tz_offset_min >= 0 { '+' } else { '-' };
+    let abs_m = tz_offset_min.unsigned_abs();
+    let oh = abs_m / 60;
+    let om = abs_m % 60;
+    format!("{y:04}-{m:02}-{d:02} {hour:02}:{min:02}:{sec:02} {sign}{oh:02}:{om:02}")
+}
+
+/// Format UTC epoch milliseconds as `YYYY-MM-DD` in a target timezone offset.
+#[must_use]
+pub fn unix_ms_to_offset_date_str(ts_ms: i64, tz_offset_min: i32) -> String {
+    let shifted = ts_ms.saturating_add(i64::from(tz_offset_min) * MS_PER_MIN);
+    unix_ms_to_date_str(shifted)
+}
+
+/// Format UTC epoch milliseconds as `YYYY-MM-DD HH:00` hourly bucket key in a target timezone offset.
+#[must_use]
+pub fn unix_ms_to_offset_hour_key(ts_ms: i64, tz_offset_min: i32) -> String {
+    let shifted = ts_ms.saturating_add(i64::from(tz_offset_min) * MS_PER_MIN);
+    let days = shifted.div_euclid(MS_PER_DAY);
+    let rem = shifted.rem_euclid(MS_PER_DAY);
+    let hour = rem / MS_PER_HOUR;
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02} {hour:02}:00")
+}
+
+/// Extract hour-of-day (`0..=23`) in the target timezone offset (used for off-hours DC anomaly detection).
+#[must_use]
+pub fn offset_hour_of_day(ts_ms: i64, tz_offset_min: i32) -> u8 {
+    let shifted = ts_ms.saturating_add(i64::from(tz_offset_min) * MS_PER_MIN);
+    let rem = shifted.rem_euclid(MS_PER_DAY);
+    (rem / MS_PER_HOUR) as u8
+}
+
+/// Parse `--tz <utc|kst|jst|est|pst|local|+09:00|-05:00>` into `(offset_minutes, display_label)`.
+pub fn parse_tz_offset_minutes(spec: &str) -> Result<(i32, String), String> {
+    let s = spec.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("utc") || s.eq_ignore_ascii_case("z") || s.eq_ignore_ascii_case("gmt") {
+        return Ok((0, String::from("UTC")));
+    }
+    if s.eq_ignore_ascii_case("kst")
+        || s.eq_ignore_ascii_case("seoul")
+        || s.eq_ignore_ascii_case("asia/seoul")
+    {
+        return Ok((540, String::from("KST (+09:00)")));
+    }
+    if s.eq_ignore_ascii_case("jst") || s.eq_ignore_ascii_case("asia/tokyo") {
+        return Ok((540, String::from("JST (+09:00)")));
+    }
+    if s.eq_ignore_ascii_case("est") {
+        return Ok((-300, String::from("EST (-05:00)")));
+    }
+    if s.eq_ignore_ascii_case("pst") {
+        return Ok((-480, String::from("PST (-08:00)")));
+    }
+    if s.eq_ignore_ascii_case("local") {
+        if let Ok(tz_env) = std::env::var("TZ") {
+            let low = tz_env.to_ascii_lowercase();
+            if low.contains("seoul") || low.contains("kst") || low.contains("tokyo") || low.contains("jst") {
+                return Ok((540, String::from("KST (+09:00)")));
+            }
+        }
+        return Ok((0, String::from("UTC")));
+    }
+    let sign = if s.starts_with('+') {
+        1i32
+    } else if s.starts_with('-') {
+        -1i32
+    } else {
+        return Err(format!(
+            "invalid --tz value `{s}` (use `utc`, `kst`, `+09:00`, or `-05:00`)"
+        ));
+    };
+    let rest = &s[1..];
+    let (h, m): (i32, i32) = if let Some((hs, ms)) = rest.split_once(':') {
+        (
+            hs.parse().map_err(|_| format!("invalid --tz hour: `{s}`"))?,
+            ms.parse().map_err(|_| format!("invalid --tz minute: `{s}`"))?,
+        )
+    } else if rest.len() == 4 {
+        (
+            rest[0..2].parse().map_err(|_| format!("invalid --tz hour: `{s}`"))?,
+            rest[2..4].parse().map_err(|_| format!("invalid --tz minute: `{s}`"))?,
+        )
+    } else {
+        (
+            rest.parse().map_err(|_| format!("invalid --tz hour: `{s}`"))?,
+            0,
+        )
+    };
+    if !(0..=14).contains(&h) || !(0..=59).contains(&m) {
+        return Err(format!("--tz offset out of range: `{s}`"));
+    }
+    let total = sign * (h * 60 + m);
+    let label = if total == 0 {
+        String::from("UTC")
+    } else {
+        format!("UTC{}{h:02}:{m:02}", if sign > 0 { '+' } else { '-' })
+    };
+    Ok((total, label))
+}
+
 #[must_use]
 pub fn parse_ymd_midnight_ms(ymd: &str) -> Option<i64> {
     let s = ymd.trim();
@@ -131,59 +245,144 @@ pub fn parse_w3c_date_time_ms(date_str: &str, time_str: &str) -> Option<i64> {
 
 /// Parse common Windows/Exchange/Event Viewer timestamps:
 /// - ISO 8601 (`2026-12-15T14:22:10.1234567Z`, `2026-12-15 14:22:10`, `+09:00` offsets)
+/// - Korean Windows Event Viewer (`2026-12-15 오후 2:22:10`, `2026. 12. 15. 오전 12:05:10`)
 /// - US locale (`12/15/2026 2:22:10 PM` or `12/15/2026 14:22:10`)
+/// - European dot/slash (`15.12.2026 14:22:10`, `15/12/2026 14:22:10`)
 /// - Slash YMD (`2026/12/15 14:22:10`)
 #[must_use]
 pub fn parse_flexible_timestamp_ms(raw: &str) -> Option<i64> {
     let s = raw.trim().trim_matches('"');
-    if s.len() < 10 {
+    if s.len() < 8 {
         return None;
     }
     if let Some(ms) = parse_iso8601_utc_ms(s) {
         return Some(ms);
     }
-    // Space-separated YYYY-MM-DD HH:MM:SS(.frac)?(Z)?
+    // Korean Windows Event Viewer timestamps (`2026-12-15 오후 2:22:10` or `2026. 12. 15. 오전 1:02:03`)
+    if let Some(ms) = parse_korean_datetime_ms(s) {
+        return Some(ms);
+    }
+    // Space-separated YYYY-MM-DD HH:MM:SS(.frac)?(Z| ±HH:MM)?
     if let Some((date_part, rest)) = s.split_once(' ') {
         if let Some(day_ms) = parse_ymd_midnight_ms(date_part) {
-            let time_token = rest.trim().trim_end_matches('Z');
-            if let Some(hms_ms) = parse_hms_offset_ms(time_token) {
-                return Some(day_ms + hms_ms);
+            let rest_trimmed = rest.trim();
+            // Handle optional trailing AM/PM or ±HH:MM timezone offset
+            let mut parts = rest_trimmed.split_whitespace();
+            if let Some(t_tok) = parts.next() {
+                let second_tok = parts.next().unwrap_or("");
+                if second_tok.eq_ignore_ascii_case("am") || second_tok.eq_ignore_ascii_case("pm") {
+                    if let Some(hms_ms) = parse_12h_hms_ms(t_tok, second_tok) {
+                        return Some(day_ms + hms_ms);
+                    }
+                }
+                let time_token = t_tok.trim_end_matches('Z');
+                if let Some(hms_ms) = parse_hms_offset_ms(time_token) {
+                    let tz_shift_ms = if second_tok.starts_with('+') || second_tok.starts_with('-') {
+                        parse_tz_offset_minutes(second_tok)
+                            .map(|(min, _)| i64::from(min) * MS_PER_MIN)
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    return Some(day_ms + hms_ms - tz_shift_ms);
+                }
             }
         }
-        // US locale: M/D/YYYY H:MM:SS [AM|PM]
-        if let Some(ms) = parse_us_datetime_ms(date_part, rest) {
+        // US / EU locale: M/D/YYYY or DD.MM.YYYY or DD/MM/YYYY
+        if let Some(ms) = parse_us_or_eu_datetime_ms(date_part, rest) {
             return Some(ms);
         }
     }
     parse_ymd_midnight_ms(s)
 }
 
-fn parse_us_datetime_ms(date_part: &str, rest: &str) -> Option<i64> {
-    let mut d_it = date_part.split('/');
-    let m: u32 = d_it.next()?.parse().ok()?;
-    let d: u32 = d_it.next()?.parse().ok()?;
-    let y: i64 = d_it.next()?.parse().ok()?;
-    if !(1970..=2100).contains(&y) {
-        return None;
-    }
-    let days = days_from_civil(y, m, d)?;
-    let mut tokens = rest.split_whitespace();
-    let time_part = tokens.next()?;
-    let ampm = tokens.next().unwrap_or("");
+fn parse_12h_hms_ms(time_part: &str, meridiem: &str) -> Option<i64> {
     let clean_time = time_part.split('.').next().unwrap_or(time_part);
     let mut t_it = clean_time.split(':');
     let mut h: i64 = t_it.next()?.parse().ok()?;
     let min: i64 = t_it.next()?.parse().ok()?;
     let sec: i64 = t_it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
-    if ampm.eq_ignore_ascii_case("pm") && h < 12 {
+    let is_pm = meridiem.eq_ignore_ascii_case("pm") || meridiem == "오후";
+    let is_am = meridiem.eq_ignore_ascii_case("am") || meridiem == "오전";
+    if is_pm && h < 12 {
         h += 12;
-    } else if ampm.eq_ignore_ascii_case("am") && h == 12 {
+    } else if is_am && h == 12 {
         h = 0;
     }
     if !(0..=23).contains(&h) || !(0..=59).contains(&min) || !(0..=59).contains(&sec) {
         return None;
     }
-    Some(days * MS_PER_DAY + h * MS_PER_HOUR + min * MS_PER_MIN + sec * MS_PER_SEC)
+    Some(h * MS_PER_HOUR + min * MS_PER_MIN + sec * MS_PER_SEC)
+}
+
+fn parse_korean_datetime_ms(s: &str) -> Option<i64> {
+    if !s.contains("오전") && !s.contains("오후") && !s.contains(". ") {
+        return None;
+    }
+    // Normalize `2026. 12. 15. 오후 2:22:10` or `2026-12-15 오후 2:22:10`
+    let (meridiem, before, after) = if let Some((b, a)) = s.split_once("오후") {
+        ("오후", b.trim(), a.trim())
+    } else if let Some((b, a)) = s.split_once("오전") {
+        ("오전", b.trim(), a.trim())
+    } else {
+        // Dotted Y. M. D. 24h without 오전/오후
+        let tokens: Vec<&str> = s.split_whitespace().collect();
+        if tokens.len() == 4 {
+            let y: i64 = tokens[0].trim_end_matches('.').parse().ok()?;
+            let m: u32 = tokens[1].trim_end_matches('.').parse().ok()?;
+            let d: u32 = tokens[2].trim_end_matches('.').parse().ok()?;
+            let day_ms = days_from_civil(y, m, d)? * MS_PER_DAY;
+            let hms_ms = parse_hms_offset_ms(tokens[3])?;
+            return Some(day_ms + hms_ms);
+        }
+        return None;
+    };
+
+    let day_ms = if let Some(ms) = parse_ymd_midnight_ms(before) {
+        ms
+    } else {
+        let nums: Vec<u32> = before
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|t| !t.is_empty())
+            .filter_map(|t| t.parse::<u32>().ok())
+            .collect();
+        if nums.len() < 3 {
+            return None;
+        }
+        days_from_civil(i64::from(nums[0]), nums[1], nums[2])? * MS_PER_DAY
+    };
+    let time_token = after.split_whitespace().next()?;
+    let hms_ms = parse_12h_hms_ms(time_token, meridiem)?;
+    Some(day_ms + hms_ms)
+}
+
+fn parse_us_or_eu_datetime_ms(date_part: &str, rest: &str) -> Option<i64> {
+    let sep = if date_part.contains('/') {
+        '/'
+    } else if date_part.contains('.') {
+        '.'
+    } else {
+        return None;
+    };
+    let mut d_it = date_part.split(sep);
+    let p1: u32 = d_it.next()?.parse().ok()?;
+    let p2: u32 = d_it.next()?.parse().ok()?;
+    let y: i64 = d_it.next()?.parse().ok()?;
+    if !(1970..=2100).contains(&y) {
+        return None;
+    }
+    // Disambiguate DD.MM.YYYY (European dot) or DD/MM/YYYY when p1 > 12 vs US M/D/YYYY
+    let (m, d) = if sep == '.' || p1 > 12 {
+        (p2, p1)
+    } else {
+        (p1, p2)
+    };
+    let days = days_from_civil(y, m, d)?;
+    let mut tokens = rest.split_whitespace();
+    let time_part = tokens.next()?;
+    let ampm = tokens.next().unwrap_or("");
+    let hms_ms = parse_12h_hms_ms(time_part, ampm)?;
+    Some(days * MS_PER_DAY + hms_ms)
 }
 
 /// Fast scan for an embedded ISO-like timestamp anywhere in a raw text line.
