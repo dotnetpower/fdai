@@ -1214,6 +1214,74 @@ pub(super) async fn load_rule_overrides(db: &DbHandle) -> Arc<Map<String, Value>
     shared
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RuleDisplayMeta {
+    pub(crate) title_ko: String,
+    pub(crate) title_en: String,
+    pub(crate) resource_type: String,
+    pub(crate) category: String,
+}
+
+pub(crate) async fn resolve_rule_display_meta_map(
+    db: &DbHandle,
+    rule_ids: &[String],
+) -> HashMap<String, RuleDisplayMeta> {
+    let mut out = HashMap::new();
+    if rule_ids.is_empty() || !db.is_configured() {
+        return out;
+    }
+    let Ok(snap) = load_rule_catalog_snapshot(db).await else {
+        return out;
+    };
+    let wanted: HashSet<String> = rule_ids
+        .iter()
+        .map(|raw| {
+            raw.trim()
+                .strip_prefix("rule:")
+                .unwrap_or(raw.trim())
+                .to_ascii_lowercase()
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return out;
+    }
+    for entry in &snap.details {
+        let key = entry
+            .rule_id
+            .trim()
+            .strip_prefix("rule:")
+            .unwrap_or(entry.rule_id.trim())
+            .to_ascii_lowercase();
+        if !wanted.contains(&key) || out.contains_key(&key) {
+            continue;
+        }
+        let title_ko = if !entry.title_ko.trim().is_empty() {
+            entry.title_ko.trim().to_string()
+        } else {
+            humanize_rule_title_ko(&entry.title_en, &entry.rule_id, &entry.resource_type_raw)
+        };
+        let title_en = if !entry.title_en.trim().is_empty() {
+            entry.title_en.trim().to_string()
+        } else {
+            entry.rule_id.clone()
+        };
+        out.insert(
+            key,
+            RuleDisplayMeta {
+                title_ko,
+                title_en,
+                resource_type: entry.resource_type_raw.clone(),
+                category: entry.category_lower.clone(),
+            },
+        );
+        if out.len() >= wanted.len() {
+            break;
+        }
+    }
+    out
+}
+
 pub async fn fetch_rule_severity(db: &DbHandle, rule_id: &str) -> Option<String> {
     let snap = load_rule_catalog_snapshot(db).await.ok()?;
     let active_key = format!("active:{rule_id}");

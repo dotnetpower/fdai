@@ -154,7 +154,7 @@
 
       const ovHumanize = {
         resourceType(raw) {
-          const s = String(raw || "").trim();
+          const s = String(raw || "").trim().replace(/^resource:/i, "");
           if (!s) return "관측 대상";
           const norm = s.toLowerCase().replace(/\s+/g, "-");
           if (OV_RES_TYPE_KO[norm]) return OV_RES_TYPE_KO[norm];
@@ -163,6 +163,12 @@
             const resNorm = String(res || "").trim().toLowerCase().replace(/\s+/g, "-");
             if (OV_RES_TYPE_KO[resNorm]) return OV_RES_TYPE_KO[resNorm];
             return res;
+          }
+          if (/^scope-[0-9a-f]+/i.test(s) || /\/(?:providers|resource-group|resourcegroups|subscriptions?)\//i.test(s)) {
+            if (/\/virtualmachines\//i.test(s)) return "가상 머신";
+            if (!/\/providers\//i.test(s) && /\/resource-?groups?\//i.test(s)) return "리소스 그룹";
+            if (!/\/providers\//i.test(s) && /\/subscriptions?\//i.test(s)) return "Azure 구독";
+            return "운영 리소스";
           }
           return s;
         },

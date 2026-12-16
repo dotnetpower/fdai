@@ -19,11 +19,11 @@ pub use part1_resourcefilter::{
 };
 #[allow(unused_imports)]
 use part1_resourcefilter::{
-    cell_bool, cell_f64, classify_rule_domain, classify_rule_vertical,
-    dashboard_window_default_axis, dashboard_window_interval_sql, dashboard_window_seconds,
-    encode_item_param, llm_range_interval_sql, pct_rounded, period_interval_sql, ratio_opt,
-    resource_category_for, severity_label_ko, short_utc_axis_label, status_label_ko,
-    vertical_label_ko,
+    cell_bool, cell_f64, classify_rule_domain, classify_rule_domain_with_meta,
+    classify_rule_vertical, dashboard_window_default_axis, dashboard_window_interval_sql,
+    dashboard_window_seconds, encode_item_param, llm_range_interval_sql, pct_rounded,
+    period_interval_sql, ratio_opt, resource_category_for, severity_label_ko, short_utc_axis_label,
+    status_label_ko, vertical_label_ko,
 };
 pub(crate) use part1_resourcefilter::{
     extract_rg_from_arm_id, parse_structured_search_token, resource_freetext_clause,
@@ -33,5 +33,7 @@ mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};
 mod part3_outcomes;
 pub use part3_outcomes::{
-    fetch_control_assurance, fetch_cost_governance, fetch_llm_cost, fetch_outcomes, fetch_verticals,
+    disambiguate_duplicate_outcome_names, fetch_control_assurance, fetch_cost_governance,
+    fetch_llm_cost, fetch_outcomes, fetch_verticals, resolve_baseline_outcome_display,
+    OutcomeRuleDisplay,
 };

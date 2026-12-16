@@ -3,6 +3,215 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutcomeRuleDisplay {
+    pub name: String,
+    pub name_en: String,
+    pub resource_type: String,
+    pub domain: &'static str,
+}
+
+fn is_generic_or_raw_resource_type(raw: &str) -> bool {
+    let low = raw.trim().to_ascii_lowercase();
+    low.is_empty()
+        || matches!(low.as_str(), "resource" | "azure.resource" | "unknown" | "*")
+        || low.starts_with("scope-")
+        || low.starts_with("resource:")
+        || low.contains("/providers/")
+        || low.contains("/resource-group/")
+        || low.contains("/resourcegroups/")
+        || low.starts_with("/subscriptions/")
+}
+
+fn normalize_outcome_rule_key(rule_ref: &str) -> String {
+    let trimmed = rule_ref.trim();
+    trimmed
+        .strip_prefix("rule:")
+        .unwrap_or(trimmed)
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn readable_rule_slug(clean_rule_id: &str) -> String {
+    let trimmed = clean_rule_id.trim();
+    let stripped = trimmed
+        .strip_prefix("azure-builtin.-current--resourcetype---")
+        .or_else(|| trimmed.strip_prefix("azure-builtin."))
+        .or_else(|| trimmed.strip_prefix("rule."))
+        .or_else(|| trimmed.strip_prefix("rule-"))
+        .unwrap_or(trimmed);
+    let cleaned = stripped
+        .replace(['.', '_', '/'], " ")
+        .replace("--", " ")
+        .replace('-', " ");
+    let collapsed: Vec<&str> = cleaned.split_whitespace().collect();
+    collapsed.join(" ")
+}
+
+/// Resolves human-readable Korean/English rule display metadata and canonical resource type
+/// for an operating-outcomes rule row, preventing raw `scope-.../resource-group/...` paths
+/// from leaking into rule names or target-type labels.
+pub fn resolve_baseline_outcome_display(
+    rule_ref: &str,
+    sample_resource_ref: &str,
+    catalog_meta: Option<(&str, &str, &str, &str)>,
+    ontology_meta: Option<(&str, &str, &str)>,
+) -> OutcomeRuleDisplay {
+    let clean_rule_id = rule_ref
+        .trim()
+        .strip_prefix("rule:")
+        .unwrap_or(rule_ref.trim())
+        .trim();
+
+    let inferred_from_ref = infer_resource_type_from_ref(sample_resource_ref, clean_rule_id);
+    let resource_type = catalog_meta
+        .map(|(_, _, rt, _)| rt.trim())
+        .filter(|rt| !is_generic_or_raw_resource_type(rt))
+        .map(String::from)
+        .or_else(|| {
+            ontology_meta
+                .map(|(_, rt, _)| rt.trim())
+                .filter(|rt| !is_generic_or_raw_resource_type(rt))
+                .map(String::from)
+        })
+        .or_else(|| {
+            if !inferred_from_ref.is_empty() {
+                Some(inferred_from_ref)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| "resource".to_string());
+
+    let category = catalog_meta
+        .map(|(_, _, _, cat)| cat.trim())
+        .filter(|c| !c.is_empty())
+        .or_else(|| {
+            ontology_meta
+                .map(|(_, _, cat)| cat.trim())
+                .filter(|c| !c.is_empty())
+        })
+        .unwrap_or("");
+
+    let domain = classify_rule_domain_with_meta(clean_rule_id, category, &resource_type);
+
+    let name = if let Some((title_ko, title_en, _, _)) = catalog_meta {
+        if !title_ko.trim().is_empty() {
+            title_ko.trim().to_string()
+        } else {
+            crate::repos::governance::humanize_rule_title_ko(title_en, clean_rule_id, &resource_type)
+        }
+    } else if let Some((ont_title, _, _)) = ontology_meta {
+        crate::repos::governance::humanize_rule_title_ko(ont_title, clean_rule_id, &resource_type)
+    } else {
+        crate::repos::governance::humanize_rule_title_ko("", clean_rule_id, &resource_type)
+    };
+
+    let name_en = catalog_meta
+        .map(|(_, title_en, _, _)| title_en.trim())
+        .filter(|t| !t.is_empty())
+        .or_else(|| {
+            ontology_meta
+                .map(|(ont_title, _, _)| ont_title.trim())
+                .filter(|t| !t.is_empty())
+        })
+        .map(String::from)
+        .unwrap_or_else(|| {
+            let slug = readable_rule_slug(clean_rule_id);
+            if slug.is_empty() {
+                "Operational Rule".to_string()
+            } else {
+                slug
+            }
+        });
+
+    OutcomeRuleDisplay {
+        name,
+        name_en,
+        resource_type,
+        domain,
+    }
+}
+
+fn short_rule_disambiguator(rule_id: &str) -> String {
+    let clean = rule_id
+        .trim()
+        .strip_prefix("rule:")
+        .unwrap_or(rule_id.trim())
+        .trim();
+    if clean.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<&str> = clean
+        .split(['.', '/', ':'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let tail = if parts.len() >= 2 {
+        format!("{} {}", parts[parts.len() - 2], parts[parts.len() - 1])
+    } else {
+        clean.to_string()
+    };
+    let readable = tail.replace(['-', '_'], " ");
+    let collapsed: String = readable.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.chars().take(36).collect()
+}
+
+/// Ensures distinct rules in `rule_outcomes` never collapse onto identical visible names
+/// when heuristic title generation produces the same label for two different rule IDs.
+pub fn disambiguate_duplicate_outcome_names(items: &mut [Value]) {
+    let mut ko_counts: HashMap<String, usize> = HashMap::new();
+    let mut en_counts: HashMap<String, usize> = HashMap::new();
+    for item in items.iter() {
+        if let Some(name) = item.get("name").and_then(Value::as_str) {
+            let k = name.trim().to_string();
+            if !k.is_empty() {
+                *ko_counts.entry(k).or_insert(0) += 1;
+            }
+        }
+        if let Some(name_en) = item.get("name_en").and_then(Value::as_str) {
+            let k = name_en.trim().to_string();
+            if !k.is_empty() {
+                *en_counts.entry(k).or_insert(0) += 1;
+            }
+        }
+    }
+    for item in items.iter_mut() {
+        let Some(obj) = item.as_object_mut() else {
+            continue;
+        };
+        let rule_id = obj
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let hint = short_rule_disambiguator(&rule_id);
+        if hint.is_empty() {
+            continue;
+        }
+        if let Some(name) = obj.get("name").and_then(Value::as_str).map(str::to_string) {
+            let trimmed = name.trim();
+            if ko_counts.get(trimmed).copied().unwrap_or(0) > 1
+                && !trimmed.to_ascii_lowercase().contains(&hint.to_ascii_lowercase())
+            {
+                obj.insert("name".to_string(), json!(format!("{trimmed} ({hint})")));
+            }
+        }
+        if let Some(name_en) = obj
+            .get("name_en")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        {
+            let trimmed = name_en.trim();
+            if en_counts.get(trimmed).copied().unwrap_or(0) > 1
+                && !trimmed.to_ascii_lowercase().contains(&hint.to_ascii_lowercase())
+            {
+                obj.insert("name_en".to_string(), json!(format!("{trimmed} ({hint})")));
+            }
+        }
+    }
+}
+
 pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value {
     let q_iv = pg_quote_literal(period_interval_sql(period));
 
@@ -76,8 +285,10 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
     );
 
     let catalog_rules_sql = "SELECT id, COALESCE(properties->>'resource_type', 'resource'), \
-         COALESCE(properties->>'severity', 'medium') \
-         FROM ontology_resource WHERE object_type = 'Rule' ORDER BY id ASC LIMIT 12";
+         COALESCE(properties->>'severity', 'medium'), \
+         COALESCE(properties->>'title', properties->>'name', ''), \
+         COALESCE(properties->>'category', '') \
+         FROM ontology_resource WHERE object_type = 'Rule' ORDER BY id ASC LIMIT 200";
 
     let cov_sql = "SELECT state_type, count(*), count(*) FILTER (WHERE complete = true), \
          max(to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
@@ -181,6 +392,43 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
         })
         .collect();
 
+    let mut ont_rule_meta: HashMap<String, (String, String, String)> = HashMap::new();
+    if let Ok(catq) = &cat_rules_res {
+        for row in &catq.rows {
+            let rid = cell_str(row, 0);
+            let key = normalize_outcome_rule_key(&rid);
+            if key.is_empty() {
+                continue;
+            }
+            ont_rule_meta.insert(
+                key,
+                (cell_str(row, 3), cell_str(row, 1), cell_str(row, 4)),
+            );
+        }
+    }
+
+    let mut wanted_rule_ids: Vec<String> = Vec::new();
+    if let Ok(rq) = &rules_res {
+        for row in &rq.rows {
+            let rid = cell_str(row, 0);
+            if !rid.is_empty() {
+                wanted_rule_ids.push(rid);
+            }
+        }
+    }
+    if wanted_rule_ids.is_empty() {
+        if let Ok(catq) = &cat_rules_res {
+            for row in catq.rows.iter().take(12) {
+                let rid = cell_str(row, 0);
+                if !rid.is_empty() {
+                    wanted_rule_ids.push(rid);
+                }
+            }
+        }
+    }
+    let catalog_meta_map =
+        crate::repos::governance::resolve_rule_display_meta_map(db, &wanted_rule_ids).await;
+
     let mut rule_outcomes: Vec<Value> = Vec::new();
     let mut total_rule_violated = 0_i64;
     let mut total_rule_evaluated = 0_i64;
@@ -194,14 +442,28 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
             let sample_res = cell_str(row, 5);
             total_rule_violated += violated;
             total_rule_evaluated += evaluated;
-            let domain = classify_rule_domain(&rule_ref);
+            let norm_key = normalize_outcome_rule_key(&rule_ref);
+            let cat_meta = catalog_meta_map.get(&norm_key).map(|m| {
+                (
+                    m.title_ko.as_str(),
+                    m.title_en.as_str(),
+                    m.resource_type.as_str(),
+                    m.category.as_str(),
+                )
+            });
+            let ont_meta = ont_rule_meta
+                .get(&norm_key)
+                .map(|(t, rt, c)| (t.as_str(), rt.as_str(), c.as_str()));
+            let disp = resolve_baseline_outcome_display(&rule_ref, &sample_res, cat_meta, ont_meta);
             let suppress_pct = pct_rounded(comp + abst, evaluated).unwrap_or(0.0);
             rule_outcomes.push(json!({
                 "id": rule_ref,
-                "name": rule_ref.strip_prefix("rule:").unwrap_or(&rule_ref),
-                "domain": domain,
+                "name": disp.name,
+                "name_en": disp.name_en,
+                "domain": disp.domain,
                 "auth": if enforce_cnt > 0 { "approval" } else { "observe" },
-                "resource": sample_res.strip_prefix("resource:").unwrap_or(&sample_res),
+                "resource": disp.resource_type,
+                "sample_resource": sample_res.strip_prefix("resource:").unwrap_or(&sample_res),
                 "evaluated": evaluated,
                 "detected": violated + abst,
                 "violated": violated,
@@ -255,16 +517,29 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
         }
         if rule_outcomes.is_empty() {
             if let Ok(catq) = cat_rules_res {
-                for row in &catq.rows {
+                for row in catq.rows.iter().take(12) {
                     let rid = cell_str(row, 0);
                     let rtype = cell_str(row, 1);
-                    let domain = classify_rule_domain(&rid);
+                    let norm_key = normalize_outcome_rule_key(&rid);
+                    let cat_meta = catalog_meta_map.get(&norm_key).map(|m| {
+                        (
+                            m.title_ko.as_str(),
+                            m.title_en.as_str(),
+                            m.resource_type.as_str(),
+                            m.category.as_str(),
+                        )
+                    });
+                    let ont_meta = ont_rule_meta
+                        .get(&norm_key)
+                        .map(|(t, rt, c)| (t.as_str(), rt.as_str(), c.as_str()));
+                    let disp = resolve_baseline_outcome_display(&rid, &rtype, cat_meta, ont_meta);
                     rule_outcomes.push(json!({
                         "id": rid,
-                        "name": rid,
-                        "domain": domain,
+                        "name": disp.name,
+                        "name_en": disp.name_en,
+                        "domain": disp.domain,
                         "auth": "observe",
-                        "resource": rtype,
+                        "resource": disp.resource_type,
                         "evaluated": 0,
                         "detected": 0,
                         "violated": 0,
@@ -392,6 +667,8 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
             }
         }
     }
+
+    disambiguate_duplicate_outcome_names(&mut rule_outcomes);
 
     let data = json!({
         "filters": {

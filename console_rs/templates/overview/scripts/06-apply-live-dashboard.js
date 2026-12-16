@@ -786,6 +786,10 @@
         const periodLabel = outPeriod === "1d" ? "1일" : outPeriod === "7d" ? "7일" : outPeriod === "90d" ? "90일" : "30일";
         const q = outSearch.trim().toLowerCase();
         const allRules = Array.isArray(data.rule_outcomes) ? data.rule_outcomes : [];
+        const isEnLocale = () => {
+          const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();
+          return docLang === "en" || docLang.startsWith("en-");
+        };
         const humanizeLiveRuleName = (r) => {
           const idStr = String(r.id || "");
           const resKo = ovHumanize.resourceType(r.resource || r.name || r.id);
@@ -802,8 +806,29 @@
           if (idStr === "llm-cost:t0-deterministic-bypass") {
             return "규칙 기반 즉시 처리 (AI 호출 절감)";
           }
+          const rawNameEn = String(r.name_en || "").trim();
+          if (isEnLocale() && rawNameEn && !/^scope-[0-9a-f]+/i.test(rawNameEn)) {
+            return rawNameEn;
+          }
           const rawName = String(r.name || "").trim();
-          if (!rawName || /^[a-z0-9_.:-]+$/i.test(rawName)) {
+          const cleanId = idStr.replace(/^rule:/i, "").trim();
+          if (!rawName || /^[a-z0-9_.:/-]+$/i.test(rawName)) {
+            const candidateId = rawName && !/^scope-[0-9a-f]+/i.test(rawName) ? rawName : cleanId;
+            if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function" && candidateId) {
+              const ruleKo = String(window.fdaiV4Humanize.ruleId(candidateId) || "").trim();
+              if (/[\uAC00-\uD7A3]/.test(ruleKo)) {
+                return ruleKo;
+              }
+            }
+            const readableSlug = candidateId
+              .replace(/^azure-builtin\.(?:-current--resourcetype---)?/i, "")
+              .replace(/[._/-]+/g, " ")
+              .trim();
+            if (readableSlug && !/^scope [0-9a-f]{8,}/i.test(readableSlug)) {
+              return resKo && resKo !== "관측 대상" && resKo !== "운영 리소스"
+                ? `${resKo} · ${readableSlug}`
+                : `${readableSlug} 운영 규칙`;
+            }
             return `${resKo} 운영 규칙`;
           }
           return rawName
