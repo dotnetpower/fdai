@@ -15,7 +15,11 @@ use crate::{build_router, AppState};
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn test_state(operator_url: String) -> AppState {
-    AppState::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")), operator_url)
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    AppState::from_repo_root(root, operator_url)
 }
 
 #[tokio::test]

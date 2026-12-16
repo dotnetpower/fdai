@@ -154,7 +154,7 @@
     "console_rs/src/domains/evidence/security_report_export_xlsx/mod.rs": "a2be0d18bb9c2653faf48ba641d95a0af10da468607c17f2874df31cb14e857d",
     "console_rs/src/domains/evidence/security_report_export_xlsx/sheets_and_tests.rs": "dc07e4aa95219eeaccf6f56d2625c027e5005c06380692cfb6d7e29053b55da3",
     "console_rs/src/domains/evidence/tests.rs": "b7541d752ff712001fc9b947c50b18851417e62342075a842d727136b1673205",
-    "console_rs/src/domains/evidence/tests_security_reports_and_schedules.rs": "6828497707d3839c8a8511d4afe231af71edace9c3b92ecf1cb00ced6735a052",
+    "console_rs/src/domains/evidence/tests_security_reports_and_schedules.rs": "b9652da505e921a34e89af15f8f841ff0a199350b804b097d1d8f4a6077b6869",
     "console_rs/src/domains/evidence/wef_vector_pdf/mod.rs": "29abc3b2fe30e76a91a041f544c50e024935f54c57bc7b07a595b3b33e06ad36",
     "console_rs/src/domains/evidence/wef_vector_pdf/part1_credititem.rs": "e530442f08e75a0d0cc5c712f72e816b92286b92dcaa273a9dcd3a9289e69662",
     "console_rs/src/domains/evidence/wef_vector_pdf/part2_compose_wef_report_typst.rs": "4efff483df669355660ff62825117b6ebc09be97361603801ede75d6cf9dbeef",
@@ -4867,7 +4867,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "028a3fef5f28abfe1ff5a5ef9c89a322a2d6df402bd3b6d4f5791b1ad718bac8"
   },
-  "generated_at": "2026-12-16T03:21:11Z",
+  "generated_at": "2026-12-16T03:22:07Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
