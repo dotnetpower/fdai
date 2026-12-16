@@ -14,29 +14,65 @@ use crate::model::{
 };
 use crate::time_util::unix_ms_to_iso_utc;
 
-/// Map a rule ID to its canonical ordered kill-chain stage label.
+/// Map any on-premises or FDAI 241-signature rule ID to its canonical ordered kill-chain stage (1..8).
 #[must_use]
 pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static str) {
     match rule_id {
-        "EXCH-PROXYLOGON-001" | "EXCH-PROXYSHELL-002" | "EXCH-PROXYNOTSHELL-003" | "HTTPERR-EXPLOIT-001" => (
+        "EXCH-PROXYLOGON-001"
+        | "EXCH-PROXYSHELL-002"
+        | "EXCH-PROXYNOTSHELL-003"
+        | "HTTPERR-EXPLOIT-001"
+        | "WEB-VIEWSTATE-RCE-002"
+        | "WEB-SHAREPOINT-EXPLOIT-003"
+        | "WEB-BLIND-SQLI-TIMING-006"
+        | "EDGE-VPN-SPRAY-001"
+        | "LIN-SSH-BRUTE-001"
+        | "LIN-SSH-BREACH-002"
+        | "DB-BRUTE-001"
+        | "EXCH-SMTP-BRUTE-008"
+        | "IOC-OFFLINE-MATCH-001" => (
             1,
-            "1. Initial Access (Exchange / HTTP Exploit)",
-            "1. 초기 침투 (Exchange / HTTP.sys 취약점 공격)",
+            "1. Initial Access (Exploit / Edge / Brute-Force / IoC)",
+            "1. 초기 침투 (취약점 익스플로잇 / 경계·인증 돌파 / IoC)",
         ),
-        "EXCH-WEBSHELL-004" | "WIN-WEBSHELL-PROC-004" => (
+        "EXCH-WEBSHELL-004"
+        | "WIN-WEBSHELL-PROC-004"
+        | "WEB-BEHAVIORAL-WEBSHELL-007"
+        | "WIN-PROC-LOLBIN-005"
+        | "WIN-PS-DECODED-001"
+        | "WIN-PRINTNIGHTMARE-010"
+        | "WIN-PROC-INJECT-012"
+        | "LIN-REVSHELL-009"
+        | "LIN-FILELESS-DROP-010"
+        | "LIN-WEBDAEMON-SHELL-013"
+        | "DB-MSSQL-XPCMDSHELL-002"
+        | "DB-POSTGRES-RCE-004"
+        | "DB-MYSQL-OUTFILE-UDF-005"
+        | "DB-ORACLE-RCE-006"
+        | "DB-REDIS-RCE-007"
+        | "K8S-CLUSTER-ABUSE-001" => (
             2,
-            "2. Execution & Webshell RCE",
-            "2. 웹셸 실행 및 원격 코드 실행(RCE)",
+            "2. Execution & Webshell / RCE / Memory Payload",
+            "2. 악성 실행 · 웹셸 · 원격 코드 실행(RCE)",
         ),
-        "WIN-PROC-LOLBIN-005" | "SIG-THREAT-ENGINE-001" => (
-            2,
-            "2. Execution (PowerShell / LOLBin)",
-            "2. 악성 실행 (PowerShell / LOLBin)",
-        ),
-        "WIN-SVC-PERSIST-002" | "WIN-SCHTASK-003" | "WIN-SYSMON-PERSIST-009" => (
+        "WIN-SVC-PERSIST-002"
+        | "WIN-SCHTASK-003"
+        | "WIN-SYSMON-PERSIST-009"
+        | "WIN-DLL-SIDELOAD-011"
+        | "WIN-SVC-TAMPER-013"
+        | "WIN-ADV-PERSIST-015"
+        | "WIN-PIVOT-TUNNEL-019"
+        | "WEB-IIS-NATIVE-MODULE-001"
+        | "EXCH-TRANSPORT-AGENT-007"
+        | "AD-DSRM-BACKDOOR-031"
+        | "LIN-SSH-PERSIST-003"
+        | "LIN-CRON-SYSTEMD-006"
+        | "LIN-PAM-PRELOAD-007"
+        | "LIN-LKM-EBPF-008"
+        | "NET-DNS-TUNNEL-001" => (
             3,
-            "3. Persistence (Service / Task / Registry)",
-            "3. 지속성 확보 (서비스 / 예약작업 / 레지스트리)",
+            "3. Persistence & C2 / Tunneling",
+            "3. 지속성 백도어 확보 및 C2 · 터널링",
         ),
         "AD-DCSYNC-001"
         | "AD-KERBEROAST-002"
@@ -50,15 +86,35 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         | "AD-SHADOWCOPY-019"
         | "AD-GOLDEN-TICKET-020"
         | "AD-NTLMV1-021"
+        | "AD-ADCS-ESC-FULL-025"
+        | "AD-GMSA-DUMP-026"
+        | "AD-LAPS-HARVEST-027"
+        | "AD-ADFS-GOLDEN-SAML-028"
+        | "AD-HYBRID-ENTRA-029"
+        | "AD-COERCION-RELAY-CHAIN-033"
+        | "WIN-LSA-WDIGEST-014"
+        | "DB-MSSQL-NTLM-COERCE-003"
+        | "INFRA-VAULT-PAM-ABUSE-005"
         | "EXCH-SPRAY-HARVEST-006" => (
             4,
-            "4. Credential Access (DCSync / Dump / Ticket / Spray)",
-            "4. 자격 증명 탈취 (DCSync / 덤프 / 위조티켓 / 스프레이)",
+            "4. Credential Access (DCSync / Dump / Ticket / ADCS / Vault)",
+            "4. 자격 증명 탈취 (DCSync / 덤프 / 위조티켓 / ADCS / 비밀금고)",
         ),
-        "AD-PRIV-ESC-007" | "AD-PRIV-GROUP-004" | "AD-ACL-GPO-008" | "AD-LDAP-DNS-022" => (
+        "AD-PRIV-ESC-007"
+        | "AD-PRIV-GROUP-004"
+        | "AD-ACL-GPO-008"
+        | "AD-LDAP-DNS-022"
+        | "AD-MAQ-RBCD-023"
+        | "AD-NOPAC-024"
+        | "AD-DCSHADOW-030"
+        | "AD-ZEROLOGON-032"
+        | "AD-TRUST-MOD-035"
+        | "LIN-PRIV-ESC-SUDO-004"
+        | "LIN-SUID-CAP-005"
+        | "INFRA-SCCM-WSUS-003" => (
             5,
-            "5. Privilege Escalation / AD Tampering",
-            "5. 권한 상승 및 AD 백도어 변조",
+            "5. Privilege Escalation & Domain / Management Takeover",
+            "5. 권한 상승 및 AD · 중앙 관리 서버 장악",
         ),
         "AD-PTH-005"
         | "WIN-LATERAL-008"
@@ -66,26 +122,78 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         | "AD-DC-ACCESS-012"
         | "AD-SVC-INTERACTIVE-013"
         | "AD-FANOUT-014"
-        | "AD-ACCT-HOP-015" => (
+        | "AD-ACCT-HOP-015"
+        | "AD-PTT-DRIFT-034"
+        | "WIN-WMI-DCOM-LATERAL-017"
+        | "WIN-RDP-HIJACK-018"
+        | "NET-INTERNAL-PORTSCAN-002" => (
             6,
-            "6. Discovery & Lateral Movement (DC / Pivot)",
-            "6. 내부 정찰 및 횡적 이동 (DC 접속 / 피벗)",
+            "6. Discovery & Lateral Movement (DC / Pivot / Hijack)",
+            "6. 내부 정찰 및 횡적 이동 (DC 접속 / 피벗 / 세션 하이재킹)",
         ),
-        "EXCH-CMDLET-EXFIL-005" => (
+        "EXCH-CMDLET-EXFIL-005"
+        | "WEB-SENSITIVE-200-EXFIL-004"
+        | "WEB-DATA-EXFIL-BYTES-005"
+        | "DB-BULK-DUMP-EXFIL-009" => (
             7,
-            "7. Collection & Mail Exfiltration",
-            "7. 메일/데이터 수집 및 유출",
+            "7. Collection & Data Exfiltration",
+            "7. 메일 · DB · 기밀 데이터 수집 및 유출",
         ),
         "WIN-LOG-CLEAR-001"
         | "WIN-DEFENDER-TAMPER-007"
         | "WIN-RANSOM-006"
+        | "WIN-PSV2-DOWNGRADE-016"
+        | "WIN-AMSI-ETW-BYPASS-020"
+        | "WIN-FW-TAMPER-021"
+        | "WIN-EDR-SYSMON-KILL-022"
+        | "WIN-ANTIFORENSICS-USN-023"
+        | "WIN-BITLOCKER-RANSOM-024"
+        | "AD-GPO-TASK-DEPLOY-036"
+        | "LIN-ANTIFORENSICS-011"
+        | "LIN-DEFENSE-DISABLE-012"
+        | "DB-AUDIT-DISABLE-008"
+        | "INFRA-VIRT-VM-KILL-001"
+        | "INFRA-BACKUP-TAMPER-002"
+        | "INFRA-SMB-RANSOM-SPIKE-004"
+        | "INFRA-BMC-OOB-006"
         | "HTTPERR-DOS-002"
         | "HTTPERR-APPPOOL-003" => (
             8,
-            "8. Defense Evasion / Anti-Forensics / Impact",
-            "8. 보안 무력화 / 증거 인멸 / 서비스 파괴",
+            "8. Defense Evasion / Anti-Forensics / Ransomware Impact",
+            "8. 보안 무력화 · 증거 인멸 · 랜섬웨어/서비스 파괴",
         ),
-        _ => (2, "2. Suspicious Execution", "2. 의심 행위"),
+        // Map all 241 FDAI `threat_signature_engine` rule IDs accurately by standard prefix!
+        id if id.starts_with("CISA-KEV-") || id.starts_with("OWASP-CRS-") || id.starts_with("OWASP-API") || id.starts_with("OWASP-A") || id.starts_with("OWASP-DB-") => (
+            1,
+            "1. Initial Access (OWASP / CISA KEV Exploit)",
+            "1. 초기 침투 (OWASP / CISA KEV 취약점 공격)",
+        ),
+        id if id.contains("RMM") || id.contains("C2") || id.contains("PROXY") || id.contains("DNS") || id.contains("SSHTUN") || id.contains("COM-") || id.contains("SYSGEN") || id.contains("PAM-") => (
+            3,
+            "3. Persistence & C2 / RMM Tunneling",
+            "3. 지속성 백도어 및 비인가 RMM · C2 통신",
+        ),
+        id if id.contains("ADCS") || id.contains("DPAPI") || id.contains("STEALER") || id.contains("KEYLOG") || id.contains("CRED") || id.contains("MITM") || id.contains("LLMNR") || id.contains("SMB-RELAY") => (
+            4,
+            "4. Credential Access (ADCS / Stealer / MITM)",
+            "4. 자격 증명 탈취 (ADCS / 정보탈취 / 내부 MITM)",
+        ),
+        id if id.contains("POTATO") || id.contains("UAC") || id.contains("SUID") || id.contains("CAP-") || id.contains("ADMINSD") || id.contains("ADIDNS") || id.starts_with("MITRE-CLOUD-") || id.starts_with("MS-K8S-") => (
+            5,
+            "5. Privilege Escalation & Cloud/K8s/AD Control",
+            "5. 권한 상승 및 AD · 클라우드 · K8s 장악",
+        ),
+        id if id.contains("EXFIL") || id.contains("ARCHIVE") || id.contains("EDR-DB-") => (
+            7,
+            "7. Collection & Exfiltration (Archive / Rclone / DB)",
+            "7. 데이터 스테이징 및 대량 유출",
+        ),
+        id if id.contains("RANSOM") || id.contains("BYOVD") || id.contains("TIMESTOMP") || id.contains("HIST-") || id.contains("DDOS") || id.contains("MINER") || id.contains("BIOS") || id.contains("ICS-OT-") => (
+            8,
+            "8. Defense Evasion / Ransomware / DDoS / Impact",
+            "8. 방어 무력화 · 랜섬웨어 · DDoS · 파괴적 영향",
+        ),
+        _ => (2, "2. Execution (FDAI Threat Signature)", "2. 악성 실행 (FDAI 표준 위협 시그니처)"),
     }
 }
 

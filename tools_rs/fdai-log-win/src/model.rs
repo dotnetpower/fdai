@@ -17,6 +17,11 @@ pub enum LogDomain {
     WindowsEvent,
     IisW3c,
     HttpErr,
+    LinuxSystem,
+    DatabaseAudit,
+    EdgeNetworkVpn,
+    VirtualizationBackup,
+    ContainerCiCd,
     GenericOnPrem,
 }
 
@@ -29,6 +34,11 @@ impl LogDomain {
             Self::WindowsEvent => "windows_event",
             Self::IisW3c => "iis_w3c",
             Self::HttpErr => "httperr",
+            Self::LinuxSystem => "linux_system",
+            Self::DatabaseAudit => "database_audit",
+            Self::EdgeNetworkVpn => "edge_network_vpn",
+            Self::VirtualizationBackup => "virtualization_backup",
+            Self::ContainerCiCd => "container_cicd",
             Self::GenericOnPrem => "generic_onprem",
         }
     }
@@ -39,8 +49,13 @@ impl LogDomain {
             Self::ActiveDirectory => locale.pick("Active Directory / ADCS", "Active Directory / ADCS"),
             Self::ExchangeServer => locale.pick("Exchange Server", "Exchange Server"),
             Self::WindowsEvent => locale.pick("Windows Event Log", "Windows 이벤트 로그"),
-            Self::IisW3c => locale.pick("IIS / HTTP Front-End", "IIS / HTTP 프론트엔드"),
+            Self::IisW3c => locale.pick("IIS / Web Front-End", "IIS / 웹 프론트엔드"),
             Self::HttpErr => locale.pick("HTTP.sys Error Log (HTTPERR)", "HTTP.sys 커널 오류 로그 (HTTPERR)"),
+            Self::LinuxSystem => locale.pick("Linux / UNIX Server Log", "Linux / UNIX 서버 로그"),
+            Self::DatabaseAudit => locale.pick("Database Audit / Error Log", "데이터베이스 감사·오류 로그"),
+            Self::EdgeNetworkVpn => locale.pick("VPN / Firewall / Network Log", "VPN · 방화벽 · 네트워크 로그"),
+            Self::VirtualizationBackup => locale.pick("ESXi / Hyper-V / Backup / Mgmt", "가상화(ESXi/Hyper-V) · 백업 · 관리서버"),
+            Self::ContainerCiCd => locale.pick("Kubernetes / Container / CI-CD", "Kubernetes · 컨테이너 · CI/CD"),
             Self::GenericOnPrem => locale.pick("On-Prem General Log", "온프레미스 일반 로그"),
         }
     }
@@ -375,13 +390,17 @@ pub struct DailyBucket {
     pub windows_events: u64,
     pub iis_events: u64,
     pub httperr_events: u64,
+    pub linux_events: u64,
+    pub db_events: u64,
+    pub network_events: u64,
+    pub infra_events: u64,
     pub critical_findings: u64,
     pub high_findings: u64,
     pub medium_findings: u64,
     pub top_rules: BTreeMap<String, u64>,
 }
 
-/// Per-input-file inspection & header-recognition coverage summary.
+/// Per-input-file inspection, Chain-of-Custody SHA-256 & header-recognition coverage summary.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FileCoverageEntry {
     pub path: String,
@@ -397,6 +416,10 @@ pub struct FileCoverageEntry {
     pub unmapped_headers: Vec<String>,
     pub timestamp_parse_pct: f64,
     pub proxy_header_detected: bool,
+    pub sha256_hex: String,
+    pub file_size_bytes: u64,
+    pub status: String,
+    pub error_note: String,
 }
 
 // =============================================================================
@@ -623,6 +646,67 @@ pub struct AdOperationalStats {
     pub dc_access_matrix: Vec<AdAccessPatternRow>,
 }
 
+// =============================================================================
+// FDAI Core Bridge Outputs (GeoIP, Non-Signature Anomalies, Choke Points, Checklist)
+// =============================================================================
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct GeoAnomalyRow {
+    pub ip: String,
+    pub country_code: String,
+    pub country_name: String,
+    pub rir: String,
+    pub network_class: String,
+    pub actor: String,
+    pub anomaly_type: String,
+    pub distance_km: f64,
+    pub delta_minutes: f64,
+    pub severity: Option<Severity>,
+    pub detail_en: String,
+    pub detail_ko: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct BehavioralAnomalyRow {
+    pub kind: String,
+    pub engine_source: String,
+    pub actor_or_host: String,
+    pub target: String,
+    pub risk_score: u32,
+    pub severity: Option<Severity>,
+    pub detail_en: String,
+    pub detail_ko: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ChokePointItem {
+    pub rank: usize,
+    pub entity_type: String,
+    pub entity: String,
+    pub total_findings: u64,
+    pub critical_findings: u64,
+    pub linked_stages: usize,
+    pub impact_score: u64,
+    pub priority_action_en: String,
+    pub priority_action_ko: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct InspectionCheckRow {
+    pub check_id: String,
+    pub source: String,
+    pub domain: String,
+    pub title_en: String,
+    pub title_ko: String,
+    pub mitre_or_ref: String,
+    pub severity: String,
+    /// `"detected"` | `"clean"` | `"log_not_provided"`
+    pub status: String,
+    pub hit_count: u64,
+    pub explanation_en: String,
+    pub explanation_ko: String,
+}
+
 /// Complete analysis output produced by `OnPremStreamingEngine::finalize`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OnPremAnalysisReport {
@@ -636,6 +720,7 @@ pub struct OnPremAnalysisReport {
     pub verdict: BreachVerdict,
     pub elapsed_ms: u64,
     pub files_scanned: usize,
+    pub skipped_files_count: usize,
     pub total_events_seen: u64,
     pub in_window_events: u64,
     pub skipped_out_of_window: u64,
@@ -658,6 +743,11 @@ pub struct OnPremAnalysisReport {
     pub daily_buckets: Vec<DailyBucket>,
     pub file_coverage: Vec<FileCoverageEntry>,
     pub detected_log_gaps: Vec<String>,
+    pub recovery_warnings: Vec<String>,
+    pub geo_anomalies: Vec<GeoAnomalyRow>,
+    pub behavioral_anomalies: Vec<BehavioralAnomalyRow>,
+    pub choke_points: Vec<ChokePointItem>,
+    pub inspection_checklist: Vec<InspectionCheckRow>,
     pub ad_stats: AdOperationalStats,
     pub web_stats: WebOperationalStats,
     pub httperr_stats: HttpErrStats,

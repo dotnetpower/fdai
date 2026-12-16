@@ -1,43 +1,55 @@
 //! Unified streaming on-premises intrusion analysis engine orchestrating:
-//! - Active Directory / ADCS detector
-//! - Windows Event Log / Sysmon / PowerShell / Defender detector
-//! - Exchange Server / IIS exploit & webshell detector
-//! - Shared FDAI `threat_signature_engine` (130+ OWASP / CISA KEV / MITRE / Sigma rules)
-//! - Cross-domain Kill-Chain correlator & bounded-memory stratified forensic reservoir
+//! - Active Directory / ADCS detector + Advanced AD/Hybrid/ADCS/Coercion rules
+//! - Windows Event Log / Sysmon / PowerShell / Defender / BitLocker detector
+//! - Exchange Server / IIS / SharePoint / ViewState / Behavioral Webshell detector
+//! - Linux (`auth.log`/`auditd`/`syslog`), Database (MSSQL/Postgres/MySQL/Oracle/Redis),
+//!   Edge VPN/Firewall, ESXi/Hyper-V/Backup/SCCM/SMB/Vault/BMC/K8s detectors
+//! - Zero-loss FDAI `threat_signature_engine` (all 241 OWASP/KEV/MITRE/Sigma/K8s/Cloud/OT/AI rules)
+//! - FDAI `offline_geoip` (Impossible Travel), `unknown_vuln_discovery` (First-Seen 5-Tuple,
+//!   Silent Disappearance, Multi-Layer Weak Signals, Off-Hours), NAT/Confounder suppression,
+//!   C2 Beaconing/DNS Entropy, Offline IoC Matcher, Choke Point & SHA-256 Chain-of-Custody.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
 pub mod active_directory;
 pub mod exchange;
+pub mod fdai_bridge;
+pub mod ioc_and_allowlist;
 pub mod killchain;
+pub mod onprem_infra;
 pub mod windows_event;
 
 use std::collections::BTreeMap;
+use std::io::Write;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use fdai_domain_core::subscription_security_shield::threat_signature_engine::{
-    evaluate_threat_text, ThreatSurface,
-};
-
-use crate::detectors::active_directory::{make_finding, ActiveDirectoryDetector};
+use crate::detectors::active_directory::ActiveDirectoryDetector;
 use crate::detectors::exchange::ExchangeDetector;
+use crate::detectors::fdai_bridge::{
+    build_inspection_checklist, compute_choke_points, evaluate_fdai_signatures_full,
+    FdaiBehavioralBridge,
+};
+use crate::detectors::ioc_and_allowlist::{NatProxyTracker, OfflineIocMatcher, OperatorAllowlist};
 use crate::detectors::killchain::{
     build_entity_profiles, compute_breach_verdict, correlate_kill_chains,
 };
+use crate::detectors::onprem_infra::OnPremInfraDetector;
 use crate::detectors::windows_event::WindowsEventDetector;
 use crate::model::{
     AttackAttribution, DailyBucket, FileCoverageEntry, ForensicFinding, LogDomain,
     OnPremAnalysisReport, OnPremEvent, RuleHitSummary, Severity,
 };
-use crate::reader::{expand_input_paths, stream_input_path};
+use crate::reader::{compute_file_sha256, expand_input_paths_tolerant, stream_input_path};
 use crate::stats::ad_stats::AdAccessProfiler;
+use crate::stats::beacon_entropy::BeaconAndEntropyTracker;
 use crate::stats::web_stats::{HttpErrAccumulator, WebStatsAccumulator};
 use crate::time_util::{
     unix_ms_to_iso_utc, unix_ms_to_offset_date_str, unix_ms_to_offset_iso,
 };
 
-pub const WIN_REPORT_SCHEMA_VERSION: &str = "fdai.log_win_dfir.v2";
+pub const WIN_REPORT_SCHEMA_VERSION: &str = "fdai.log_win_dfir.v3";
 const MAX_FORENSIC_TIMELINE_ITEMS: usize = 5_000;
 const MAX_TRACKED_HOSTS: usize = 16_384;
 
@@ -52,6 +64,8 @@ pub struct AnalyzeOptions {
     pub dc_hosts: Vec<String>,
     pub top_n: usize,
     pub max_timeline_rows: usize,
+    pub ioc_file: Option<PathBuf>,
+    pub allowlist_file: Option<PathBuf>,
     pub quiet: bool,
 }
 
@@ -66,6 +80,8 @@ impl Default for AnalyzeOptions {
             dc_hosts: Vec::new(),
             top_n: 20,
             max_timeline_rows: MAX_FORENSIC_TIMELINE_ITEMS,
+            ioc_file: None,
+            allowlist_file: None,
             quiet: false,
         }
     }
@@ -81,9 +97,15 @@ pub struct OnPremStreamingEngine {
     ad: ActiveDirectoryDetector,
     win: WindowsEventDetector,
     exch: ExchangeDetector,
+    infra: OnPremInfraDetector,
     web_stats: WebStatsAccumulator,
     httperr_stats: HttpErrAccumulator,
     ad_profiler: AdAccessProfiler,
+    beacon_entropy: BeaconAndEntropyTracker,
+    fdai_bridge: FdaiBehavioralBridge,
+    ioc_matcher: OfflineIocMatcher,
+    allowlist: OperatorAllowlist,
+    nat_tracker: NatProxyTracker,
     total_events_seen: u64,
     in_window_events: u64,
     skipped_out_of_window: u64,
@@ -93,6 +115,8 @@ pub struct OnPremStreamingEngine {
     high_count: u64,
     medium_count: u64,
     low_count: u64,
+    skipped_files_count: usize,
+    recovery_warnings: Vec<String>,
     domain_event_counts: BTreeMap<String, u64>,
     event_id_counts: BTreeMap<String, u64>,
     host_event_counts: BTreeMap<String, u64>,
@@ -127,9 +151,15 @@ impl OnPremStreamingEngine {
             ad: ActiveDirectoryDetector::default(),
             win: WindowsEventDetector::default(),
             exch: ExchangeDetector::default(),
+            infra: OnPremInfraDetector::default(),
             web_stats: WebStatsAccumulator::new(tz_offset_min, top_n),
             httperr_stats: HttpErrAccumulator::new(tz_offset_min),
             ad_profiler: AdAccessProfiler::new(tz_offset_min, dc_hosts),
+            beacon_entropy: BeaconAndEntropyTracker::default(),
+            fdai_bridge: FdaiBehavioralBridge::new(tz_offset_min),
+            ioc_matcher: OfflineIocMatcher::default(),
+            allowlist: OperatorAllowlist::default(),
+            nat_tracker: NatProxyTracker::default(),
             total_events_seen: 0,
             in_window_events: 0,
             skipped_out_of_window: 0,
@@ -139,6 +169,8 @@ impl OnPremStreamingEngine {
             high_count: 0,
             medium_count: 0,
             low_count: 0,
+            skipped_files_count: 0,
+            recovery_warnings: Vec::new(),
             domain_event_counts: BTreeMap::new(),
             event_id_counts: BTreeMap::new(),
             host_event_counts: BTreeMap::new(),
@@ -147,6 +179,30 @@ impl OnPremStreamingEngine {
             findings: Vec::new(),
             file_coverage: Vec::new(),
         }
+    }
+
+    pub fn set_ioc_matcher(&mut self, matcher: OfflineIocMatcher) {
+        self.ioc_matcher = matcher;
+    }
+
+    pub fn set_allowlist(&mut self, allowlist: OperatorAllowlist) {
+        self.allowlist = allowlist;
+    }
+
+    pub fn add_recovery_warning(&mut self, warning: String) {
+        if self.recovery_warnings.len() < 512 {
+            self.recovery_warnings.push(warning);
+        }
+    }
+
+    #[must_use]
+    pub fn total_findings(&self) -> u64 {
+        self.total_findings
+    }
+
+    #[must_use]
+    pub fn skipped_files_count(&self) -> usize {
+        self.skipped_files_count
     }
 
     /// Feed a single normalized [`OnPremEvent`] through all applicable detectors & stats accumulators.
@@ -201,11 +257,16 @@ impl OnPremStreamingEngine {
             LogDomain::WindowsEvent => bucket.windows_events += 1,
             LogDomain::IisW3c => bucket.iis_events += 1,
             LogDomain::HttpErr => bucket.httperr_events += 1,
+            LogDomain::LinuxSystem => bucket.linux_events += 1,
+            LogDomain::DatabaseAudit => bucket.db_events += 1,
+            LogDomain::EdgeNetworkVpn => bucket.network_events += 1,
+            LogDomain::VirtualizationBackup | LogDomain::ContainerCiCd => bucket.infra_events += 1,
             LogDomain::GenericOnPrem => {}
         }
 
-        // Single-pass operational & behavioral analytics
+        // Single-pass operational, NAT-proxy & behavioral analytics
         self.web_stats.ingest(ev);
+        self.nat_tracker.observe(ev);
 
         let mut emitted: Vec<ForensicFinding> = Vec::new();
         self.httperr_stats.ingest(ev, &mut emitted);
@@ -213,11 +274,37 @@ impl OnPremStreamingEngine {
         self.ad.evaluate(ev, &mut emitted);
         self.win.evaluate(ev, &mut emitted);
         self.exch.evaluate(ev, &mut emitted);
+        self.infra.evaluate(ev, domain, &mut emitted);
+        self.beacon_entropy.ingest(ev, &mut emitted);
+        self.ioc_matcher.evaluate(ev, domain, &mut emitted);
 
-        // Pre-filtered shared FDAI threat_signature_engine hook (zero overhead on normal benign rows).
-        if emitted.is_empty() {
-            self.check_shared_threat_signatures(ev, domain, &mut emitted);
-        }
+        // Zero-loss full evaluation of ALL 241 FDAI `threat_signature_engine` rules + Base64 decoding
+        // (no 20-keyword filter, no `emitted.is_empty()` short-circuit, multi-match preserved).
+        evaluate_fdai_signatures_full(ev, domain, &mut emitted);
+
+        // Apply operator allowlist & NAT-proxy false-positive suppression on non-Critical spray alerts.
+        let ua = ev.user_agent.as_str();
+        emitted.retain(|f| {
+            if self.allowlist.should_suppress(f, ua) {
+                return false;
+            }
+            if f.severity < Severity::Critical
+                && matches!(
+                    f.rule_id.as_str(),
+                    "AD-SPRAY-006"
+                        | "EXCH-SPRAY-HARVEST-006"
+                        | "EDGE-VPN-SPRAY-001"
+                        | "LIN-SSH-BRUTE-001"
+                )
+                && self.nat_tracker.is_likely_shared_nat_proxy(&f.source_ip)
+            {
+                return false;
+            }
+            true
+        });
+
+        // Feed FDAI GeoIP + unknown_vuln_discovery behavioral bridge
+        self.fdai_bridge.observe_event(ev, domain, &emitted);
 
         let count = emitted.len();
         for f in emitted {
@@ -242,46 +329,6 @@ impl OnPremStreamingEngine {
             }
         }
         true
-    }
-
-    fn check_shared_threat_signatures(
-        &self,
-        ev: &OnPremEvent,
-        domain: LogDomain,
-        out: &mut Vec<ForensicFinding>,
-    ) {
-        let candidate = if !ev.command_line.is_empty() {
-            ev.command_line.as_str()
-        } else {
-            ev.raw_excerpt.as_str()
-        };
-        if candidate.len() < 14 || !looks_like_embedded_threat(candidate) {
-            return;
-        }
-        let hits = evaluate_threat_text(ThreatSurface::Any, candidate);
-        if let Some(first) = hits.first() {
-            let sev = match first.rule.severity.as_str() {
-                "critical" => Severity::Critical,
-                "high" => Severity::High,
-                _ => Severity::Medium,
-            };
-            out.push(make_finding(
-                ev,
-                "SIG-THREAT-ENGINE-001",
-                domain,
-                sev,
-                format!("Sig:{}", first.rule.id),
-                ev.target_object.clone(),
-                format!(
-                    "Authoritative signature [{}] matched: {} ({})",
-                    first.rule.id, first.rule.title, first.rule.mitre
-                ),
-                format!(
-                    "표준 위협 시그니처 [{}] 탐지: {} ({})",
-                    first.rule.id, first.rule.title, first.rule.mitre
-                ),
-            ));
-        }
     }
 
     fn record_finding(&mut self, f: ForensicFinding, date_key: &str) {
@@ -358,10 +405,14 @@ impl OnPremStreamingEngine {
 
     pub fn add_file_coverage(&mut self, entry: FileCoverageEntry) {
         self.parse_warnings = self.parse_warnings.saturating_add(entry.parse_warnings);
+        if entry.status == "skipped" {
+            self.skipped_files_count = self.skipped_files_count.saturating_add(1);
+        }
         self.file_coverage.push(entry);
     }
 
-    /// Finalize streaming state, run kill-chain correlation, build risk profiles, and return report.
+    /// Finalize streaming state, run kill-chain correlation, FDAI behavioral engines, Choke Points,
+    /// full inspection checklist, and return report.
     #[must_use]
     pub fn finalize(mut self, elapsed_ms: u64) -> OnPremAnalysisReport {
         self.findings.sort_by(|a, b| {
@@ -404,6 +455,10 @@ impl OnPremStreamingEngine {
             })
             .collect();
 
+        let beacon_anomalies = self.beacon_entropy.finalize_beacons();
+        let (geo_anomalies, behavioral_anomalies) = self.fdai_bridge.finalize(beacon_anomalies);
+        let choke_points = compute_choke_points(&self.findings, &kill_chains);
+
         let ad_stats = self.ad_profiler.finalize(&self.findings);
         let web_stats = self.web_stats.finalize();
         let httperr_stats = self.httperr_stats.finalize();
@@ -415,6 +470,14 @@ impl OnPremStreamingEngine {
                 .then_with(|| b.count.cmp(&a.count))
                 .then_with(|| a.rule_id.cmp(&b.rule_id))
         });
+
+        let inspection_checklist = build_inspection_checklist(
+            &self.domain_event_counts,
+            &rule_summaries,
+            &geo_anomalies,
+            &behavioral_anomalies,
+            self.in_window_events,
+        );
 
         let daily_buckets: Vec<DailyBucket> = self.daily_buckets.into_values().collect();
         let detected_log_gaps = detect_log_gaps(&daily_buckets, self.win.anti_forensics_detected);
@@ -443,6 +506,7 @@ impl OnPremStreamingEngine {
             verdict,
             elapsed_ms,
             files_scanned: self.file_coverage.len(),
+            skipped_files_count: self.skipped_files_count,
             total_events_seen: self.total_events_seen,
             in_window_events: self.in_window_events,
             skipped_out_of_window: self.skipped_out_of_window,
@@ -465,6 +529,11 @@ impl OnPremStreamingEngine {
             daily_buckets,
             file_coverage: self.file_coverage,
             detected_log_gaps,
+            recovery_warnings: self.recovery_warnings,
+            geo_anomalies,
+            behavioral_anomalies,
+            choke_points,
+            inspection_checklist,
             ad_stats,
             web_stats,
             httperr_stats,
@@ -472,10 +541,31 @@ impl OnPremStreamingEngine {
     }
 }
 
-/// Run end-to-end streaming analysis across all input paths (files, folders, archives, EVTX, etc.).
+/// Render an ASCII progress bar `[ 12 / 48 ] ( 25.0%) #####...............`.
+fn render_progress_bar(current: usize, total: usize) -> String {
+    let pct = if total > 0 {
+        (current as f64 * 100.0) / (total as f64)
+    } else {
+        100.0
+    };
+    let width = 20usize;
+    let filled = ((pct / 100.0) * width as f64).round().clamp(0.0, width as f64) as usize;
+    let bar: String = "#".repeat(filled) + &".".repeat(width.saturating_sub(filled));
+    format!("[{:>4} / {:<4}] ({:>5.1}%) [{bar}]", current, total, pct)
+}
+
+/// Run end-to-end fault-tolerant streaming analysis across all input paths.
+/// NEVER stops on individual unreadable files, corrupt archives, bad encodings, or unexpected parser panics.
 pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport, String> {
     let started = Instant::now();
-    let files = expand_input_paths(&opts.inputs)?;
+    let (files, expand_warnings) = expand_input_paths_tolerant(&opts.inputs);
+    if files.is_empty() {
+        if let Some(first_warn) = expand_warnings.first() {
+            return Err(first_warn.clone());
+        }
+        return Err(String::from("no readable log files found in input paths"));
+    }
+
     let mut engine = OnPremStreamingEngine::with_config(
         opts.from_ms,
         opts.to_ms,
@@ -486,36 +576,124 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         opts.top_n,
     );
 
-    for (idx, path) in files.iter().enumerate() {
-        if !opts.quiet && (idx == 0 || (idx + 1) % 25 == 0 || idx + 1 == files.len()) {
-            eprintln!(
-                "[fdai-log-win] scanning {}/{}: {}",
-                idx + 1,
-                files.len(),
-                path.display()
-            );
+    for w in expand_warnings {
+        if !opts.quiet {
+            eprintln!("[fdai-log-win] warning: {w}");
         }
+        engine.add_recovery_warning(w);
+    }
+
+    // Load optional offline IoC file & allowlist fault-tolerantly (warnings only, never aborts)
+    if let Some(ioc_path) = &opts.ioc_file {
+        match OfflineIocMatcher::load_from_path(ioc_path) {
+            Ok(m) => engine.set_ioc_matcher(m),
+            Err(e) => {
+                if !opts.quiet {
+                    eprintln!("[fdai-log-win] warning: {e}");
+                }
+                engine.add_recovery_warning(e);
+            }
+        }
+    }
+    if let Some(al_path) = &opts.allowlist_file {
+        match OperatorAllowlist::load_from_path(al_path) {
+            Ok(a) => engine.set_allowlist(a),
+            Err(e) => {
+                if !opts.quiet {
+                    eprintln!("[fdai-log-win] warning: {e}");
+                }
+                engine.add_recovery_warning(e);
+            }
+        }
+    }
+
+    let total_files = files.len();
+    if !opts.quiet {
+        eprintln!(
+            "\n[단계 1/4] 총 {}개 로그 파일 스트리밍 분석 시작 (무중단 예외복구 활성)...",
+            total_files
+        );
+    }
+
+    for (idx, path) in files.iter().enumerate() {
+        let current = idx + 1;
+        let display_name = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.display().to_string());
+
+        if !opts.quiet {
+            let elapsed_s = started.elapsed().as_secs();
+            eprint!(
+                "\r  {} | {} | 누적경보: {} | 스킵: {} | {}s   ",
+                render_progress_bar(current, total_files),
+                display_name,
+                engine.total_findings(),
+                engine.skipped_files_count(),
+                elapsed_s
+            );
+            let _ = std::io::stderr().flush();
+        }
+
+        // Compute SHA-256 Chain-of-Custody hash safely before parsing
+        let (sha256_hex, file_size_bytes) = compute_file_sha256(path);
+
         let mut min_ts: Option<i64> = None;
         let mut max_ts: Option<i64> = None;
         let mut file_findings: u64 = 0;
+        let mut file_events: u64 = 0;
         let mut last_domain = LogDomain::GenericOnPrem;
+        let mut last_tick = Instant::now();
 
-        match stream_input_path(path, |ev| {
-            if ev.timestamp_ms > 0 {
-                min_ts = Some(min_ts.map_or(ev.timestamp_ms, |m| m.min(ev.timestamp_ms)));
-                max_ts = Some(max_ts.map_or(ev.timestamp_ms, |m| m.max(ev.timestamp_ms)));
-            }
-            if let Some(d) = ev.domain {
-                last_domain = d;
-            }
-            file_findings = file_findings.saturating_add(engine.ingest_event(&ev) as u64);
-        }) {
-            Ok(streams) => {
+        // Panic-isolated per-file streaming so NO corrupt file can ever terminate the run!
+        let stream_outcome = catch_unwind(AssertUnwindSafe(|| {
+            stream_input_path(path, |ev| {
+                file_events = file_events.saturating_add(1);
+                if ev.timestamp_ms > 0 {
+                    min_ts = Some(min_ts.map_or(ev.timestamp_ms, |m| m.min(ev.timestamp_ms)));
+                    max_ts = Some(max_ts.map_or(ev.timestamp_ms, |m| m.max(ev.timestamp_ms)));
+                }
+                if let Some(d) = ev.domain {
+                    last_domain = d;
+                }
+                file_findings = file_findings.saturating_add(engine.ingest_event(&ev) as u64);
+
+                // Periodic in-file heartbeat every 10,000 events or 500ms so huge files never look frozen
+                if !opts.quiet
+                    && file_events.is_multiple_of(10_000)
+                    && last_tick.elapsed().as_millis() >= 400
+                {
+                    last_tick = Instant::now();
+                    eprint!(
+                        "\r  {} | {} ({}건 처리) | 누적경보: {} | {}s   ",
+                        render_progress_bar(current, total_files),
+                        display_name,
+                        file_events,
+                        engine.total_findings(),
+                        started.elapsed().as_secs()
+                    );
+                    let _ = std::io::stderr().flush();
+                }
+            })
+        }));
+
+        match stream_outcome {
+            Ok(Ok(streams)) => {
                 for s in streams {
                     let ts_pct = if s.events_seen > 0 {
                         (s.timestamps_parsed as f64 * 100.0) / (s.events_seen as f64)
                     } else {
                         0.0
+                    };
+                    let status = if s.parse_warnings > 0 {
+                        String::from("partial")
+                    } else {
+                        String::from("ok")
+                    };
+                    let note = if s.parse_warnings > 0 {
+                        format!("{} malformed record(s) safely skipped", s.parse_warnings)
+                    } else {
+                        String::new()
                     };
                     engine.add_file_coverage(FileCoverageEntry {
                         path: s.entry_id,
@@ -531,33 +709,90 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
                         unmapped_headers: s.unmapped_headers,
                         timestamp_parse_pct: ts_pct,
                         proxy_header_detected: s.proxy_header_detected,
+                        sha256_hex: sha256_hex.clone(),
+                        file_size_bytes,
+                        status,
+                        error_note: note,
                     });
                 }
             }
-            Err(err) => {
-                if !opts.quiet {
-                    eprintln!("[fdai-log-win] warning: skipped `{}` ({err})", path.display());
-                }
+            Ok(Err(err)) => {
+                let warn_msg = format!("skipped `{}`: {err}", path.display());
+                engine.add_recovery_warning(warn_msg);
                 engine.add_file_coverage(FileCoverageEntry {
                     path: path.display().to_string(),
                     format: String::from("unreadable"),
-                    detected_version: String::from("Skipped"),
+                    detected_version: String::from("Skipped (Safe Recovery)"),
                     domain: String::from("skipped"),
-                    events_seen: 0,
-                    findings_emitted: 0,
-                    min_ts_ms: None,
-                    max_ts_ms: None,
+                    events_seen: file_events,
+                    findings_emitted: file_findings,
+                    min_ts_ms: min_ts,
+                    max_ts_ms: max_ts,
                     parse_warnings: 1,
                     recognized_headers: 0,
                     unmapped_headers: Vec::new(),
                     timestamp_parse_pct: 0.0,
                     proxy_header_detected: false,
+                    sha256_hex,
+                    file_size_bytes,
+                    status: String::from("skipped"),
+                    error_note: err,
+                });
+            }
+            Err(_) => {
+                let warn_msg = format!(
+                    "recovered from unexpected parser panic on `{}` (file safely skipped)",
+                    path.display()
+                );
+                engine.add_recovery_warning(warn_msg.clone());
+                engine.add_file_coverage(FileCoverageEntry {
+                    path: path.display().to_string(),
+                    format: String::from("recovered_panic"),
+                    detected_version: String::from("Skipped (Panic Isolated)"),
+                    domain: String::from("skipped"),
+                    events_seen: file_events,
+                    findings_emitted: file_findings,
+                    min_ts_ms: min_ts,
+                    max_ts_ms: max_ts,
+                    parse_warnings: 1,
+                    recognized_headers: 0,
+                    unmapped_headers: Vec::new(),
+                    timestamp_parse_pct: 0.0,
+                    proxy_header_detected: false,
+                    sha256_hex,
+                    file_size_bytes,
+                    status: String::from("skipped"),
+                    error_note: warn_msg,
                 });
             }
         }
     }
 
-    Ok(engine.finalize(started.elapsed().as_millis() as u64))
+    if !opts.quiet {
+        eprintln!(
+            "\r  {} | 전체 {}개 파일 완료 (누적경보: {}, 안전스킵: {}, {}s)          ",
+            render_progress_bar(total_files, total_files),
+            total_files,
+            engine.total_findings(),
+            engine.skipped_files_count(),
+            started.elapsed().as_secs()
+        );
+        eprintln!("[단계 2/4] FDAI 비시그니처 이상 탐지 · GeoIP · 킬체인 · Choke Point 상관분석 중...");
+    }
+
+    let report = engine.finalize(started.elapsed().as_millis() as u64);
+
+    if !opts.quiet {
+        eprintln!(
+            "[단계 3/4] 상관분석 완료 (킬체인 {}건 · GeoIP 이상 {}건 · 비시그니처 이상 {}건 · 검사 체크리스트 {}개 항목)",
+            report.kill_chains.len(),
+            report.geo_anomalies.len(),
+            report.behavioral_anomalies.len(),
+            report.inspection_checklist.len(),
+        );
+    }
+
+    Ok(report)
 }
 
 fn detect_log_gaps(daily: &[DailyBucket], anti_forensics: bool) -> Vec<String> {
@@ -587,28 +822,4 @@ fn detect_log_gaps(daily: &[DailyBucket], anti_forensics: bool) -> Vec<String> {
         }
     }
     warnings
-}
-
-fn looks_like_embedded_threat(raw: &str) -> bool {
-    let low = raw.to_ascii_lowercase();
-    low.contains("jndi:")
-        || low.contains("union select")
-        || low.contains("xp_cmdshell")
-        || low.contains("invoke-")
-        || low.contains("cobalt")
-        || low.contains("meterpreter")
-        || low.contains("anydesk")
-        || low.contains("teamviewer")
-        || low.contains("ngrok")
-        || low.contains("chisel")
-        || low.contains("frpc")
-        || low.contains("rclone")
-        || low.contains("megasync")
-        || low.contains("certify")
-        || low.contains("certipy")
-        || low.contains("psexec")
-        || low.contains("impacket")
-        || low.contains("<script")
-        || low.contains("eval(")
-        || low.contains("base64")
 }

@@ -11,7 +11,16 @@
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
+mod extended_rules;
+
 use crate::model::{LogDomain, Severity};
+
+pub use extended_rules::EXTENDED_RULES_CATALOG;
+
+/// Iterate over every built-in on-premises rule across core and extended banks.
+pub fn all_onprem_rules() -> impl Iterator<Item = &'static RuleSpec> {
+    RULES_CATALOG.iter().chain(EXTENDED_RULES_CATALOG.iter())
+}
 
 /// Static metadata & analyst guidance for a single intrusion detection rule.
 #[derive(Clone, Copy, Debug)]
@@ -773,12 +782,14 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         remediation_en: "1) Trigger Incident Response containment: isolate affected hosts, block attacker IPs, preserve volatile & disk evidence. 2) Execute full AD/Exchange credential rotation and remediation plan.",
         remediation_ko: "1) 즉시 침해사고 대응(IR) 절차를 가동해 영향 서버 격리, 공격 IP 차단, 메모리·로그 증거 보전을 수행하세요. 2) AD/Exchange 계정 전면 재설정 및 복구 계획을 실행하세요.",
     },
+
 ];
 
-/// Look up a [`RuleSpec`] by rule ID, falling back to [`SIG-THREAT-ENGINE-001`] for dynamic signature hits.
+/// Look up a [`RuleSpec`] by rule ID, or return a dynamic FDAI 241-signature rule's title/MITRE metadata
+/// via [`lookup_rule_display`].
 #[must_use]
 pub fn lookup_rule(rule_id: &str) -> &'static RuleSpec {
-    if let Some(found) = RULES_CATALOG.iter().find(|r| r.id == rule_id) {
+    if let Some(found) = all_onprem_rules().find(|r| r.id == rule_id) {
         return found;
     }
     // Safe static fallback (never panics; RULES_CATALOG is statically non-empty).
@@ -788,4 +799,50 @@ pub fn lookup_rule(rule_id: &str) -> &'static RuleSpec {
         }
     }
     &RULES_CATALOG[0]
+}
+
+/// Resolve display metadata `(title_en, title_ko, mitre_id, what_en, what_ko)` for ANY rule ID,
+/// including all 241 FDAI `threat_signature_engine` rule IDs.
+#[must_use]
+pub fn lookup_rule_display(rule_id: &str) -> (String, String, String, String, String) {
+    if let Some(found) = all_onprem_rules().find(|r| r.id == rule_id) {
+        return (
+            found.title_en.to_string(),
+            found.title_ko.to_string(),
+            found.mitre_id.to_string(),
+            found.what_en.to_string(),
+            found.what_ko.to_string(),
+        );
+    }
+    for bank in fdai_domain_core::subscription_security_shield::threat_signature_engine::all_rule_banks() {
+        for r in bank {
+            if r.id == rule_id {
+                return (
+                    r.title.to_string(),
+                    format!("[{}] {}", r.standard_ref, r.title),
+                    r.mitre.to_string(),
+                    format!(
+                        "Matched FDAI authoritative signature {} ({} / {}).",
+                        r.id,
+                        r.framework.as_str(),
+                        r.standard_ref
+                    ),
+                    format!(
+                        "FDAI 공용 위협 시그니처 {} ({} · {})에 매칭되었습니다.",
+                        r.id,
+                        r.framework.as_str(),
+                        r.standard_ref
+                    ),
+                );
+            }
+        }
+    }
+    let fb = lookup_rule(rule_id);
+    (
+        fb.title_en.to_string(),
+        fb.title_ko.to_string(),
+        fb.mitre_id.to_string(),
+        fb.what_en.to_string(),
+        fb.what_ko.to_string(),
+    )
 }

@@ -13,6 +13,7 @@ pub mod detectors;
 pub mod evtx_parser;
 pub mod model;
 pub mod parsers;
+pub mod parsers_multi_os;
 pub mod reader;
 pub mod rules_catalog;
 pub mod stats;
@@ -21,18 +22,22 @@ pub mod time_util;
 pub mod xlsx_report;
 
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
 use crate::detectors::{run_onprem_analysis, AnalyzeOptions};
 use crate::model::MaskScope;
-use crate::reader::{expand_input_paths, resolve_windows_preset_paths};
+use crate::reader::{
+    discover_logs_in_dir, expand_input_paths, expand_input_paths_tolerant,
+    resolve_windows_preset_paths,
+};
 use crate::text_reports::{
     render_csv_timeline, render_markdown_report, render_terminal_summary, write_bytes_safe,
-    write_onprem_xlsx_report,
+    write_onprem_xlsx_report_resilient,
 };
-use crate::time_util::{parse_tz_offset_minutes, resolve_date_time_window};
+use crate::time_util::{parse_tz_offset_minutes, resolve_date_time_window, unix_ms_to_iso_utc};
 use crate::xlsx_report::XlsxReportOptions;
 
 pub const CLI_USAGE: &str = r#"FDAI On-Premises Windows / AD / Exchange / IIS / HTTPERR Analyzer (fdai-log-win)
@@ -64,25 +69,33 @@ ANALYZE OPTIONS:
   --no-mask-pii                           Do not mask IPs/accounts (skip interactive prompt)
   --mask-scope <none|all|ip|account>      Granular masking control (interactive TTY prompts when omitted)
   --non-interactive, -y                   Never prompt interactively; defaults to no masking unless --mask-pii
+  --ioc-file <path>                       Offline Threat Intel IoC list (IPs/domains/hashes/URLs)
+  --allowlist <path>                      Trusted scanner/NAT/maintenance IP or account allowlist
   --max-timeline <N>                      Maximum forensic timeline/attribution rows in Excel (default: 5000)
   --scope <label>                         Custom investigation scope label shown in Excel header
   --quiet                                 Suppress stderr progress lines and interactive prompts
 
 SUPPORTED INPUTS (Read-Only, Windows Share-Mode Safe):
-  Binary Windows Event Logs (.evtx - Security, System, PowerShell, Sysmon, Directory Service, ADCS, NTLM, WinRM, WMI, RDP),
-  wevtutil / Event Viewer XML (.xml), Korean & English Windows CSV (UTF-8 / UTF-16 / CP949),
-  IIS W3C Extended Logs (IIS 6~10, X-Forwarded-For proxy support), HTTP.sys HTTPERR logs,
-  Exchange Server 2010~SE CSV logs (HttpProxy, MessageTracking, CmdletInfra, EWS, MAPI, ActiveSync, SmtpReceive),
-  Winlogbeat / Elastic ECS / Microsoft Sentinel / EvtxECmd JSONL & CSV, recursive folders, stdin (-), .gz, .tar, .tar.gz, .zip
+  Binary Windows Event Logs (.evtx), Event Viewer XML/CSV (EN/KO, UTF-8/UTF-16/CP949),
+  IIS W3C (IIS 6~10, XFF), HTTPERR, Exchange Server (2010~SE), Apache/Nginx Access,
+  Linux (auth.log/secure/auditd/syslog/cron), Database (MSSQL/Postgres/MySQL/Oracle/Redis/Mongo),
+  VPN/Firewall (CEF/LEEF/Syslog/RADIUS), ESXi/Hyper-V/Backup/K8s/Vault/DNS, folders, stdin (-), .gz/.tar/.tgz/.zip
 "#;
 
 pub fn run_cli(args: &[String]) -> Result<(), String> {
-    if args.is_empty() || args.iter().any(|a| a == "-h" || a == "--help") {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
         print!("{CLI_USAGE}");
         return Ok(());
     }
     if args.iter().any(|a| a == "-V" || a == "--version") {
         println!("fdai-log-win {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args.is_empty() {
+        if io::stdin().is_terminal() {
+            return run_interactive_zero_arg();
+        }
+        print!("{CLI_USAGE}");
         return Ok(());
     }
 
@@ -93,6 +106,202 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         other if !other.starts_with('-') => run_analyze_cmd(args),
         other => Err(format!("unknown subcommand `{other}` (use --help)")),
     }
+}
+
+/// Interactive zero-argument launcher (e.g. double-clicking `fdai-log-win.exe` on Windows):
+/// 1) Auto-scans the executable's directory for log files.
+/// 2) If logs exist there, analyzes them automatically; otherwise asks the user for the target folder.
+/// 3) Prompts whether to mask IPs / accounts.
+/// 4) Writes a timestamped Excel report (with automatic locked-file suffix fallback).
+fn run_interactive_zero_arg() -> Result<(), String> {
+    let locale = WorkbookLocale::Ko;
+    let mut stderr = io::stderr();
+    let _ = writeln!(
+        stderr,
+        "================================================================================"
+    );
+    let _ = writeln!(
+        stderr,
+        "  FDAI On-Premises 침해사고 로그 분석기 (fdai-log-win v{})",
+        env!("CARGO_PKG_VERSION")
+    );
+    let _ = writeln!(
+        stderr,
+        "  Pure-Rust 오프라인 · 읽기전용 · 무중단 예외처리 · FDAI 241규칙 + 온프레미스 120+ 탐지"
+    );
+    let _ = writeln!(
+        stderr,
+        "================================================================================"
+    );
+
+    let exe_dir = resolve_exe_directory();
+    let auto_logs = discover_logs_in_dir(&exe_dir);
+
+    let (inputs, output_dir) = if !auto_logs.is_empty() {
+        let _ = writeln!(
+            stderr,
+            "\n[자동 탐색] 실행 파일 경로({})에서 분석 가능한 로그 {}개를 자동으로 찾았습니다.",
+            exe_dir.display(),
+            auto_logs.len()
+        );
+        (auto_logs, exe_dir)
+    } else {
+        let _ = writeln!(
+            stderr,
+            "\n[안내] 실행 파일 경로({})에 분석할 로그 파일이 없습니다.",
+            exe_dir.display()
+        );
+        match prompt_target_folder_interactive(&exe_dir) {
+            Some((picked_inputs, out_dir)) => (picked_inputs, out_dir),
+            None => {
+                let _ = writeln!(stderr, "[fdai-log-win] 분석을 취소하고 종료합니다.");
+                return Ok(());
+            }
+        }
+    };
+
+    let mask_scope = prompt_mask_scope_interactive(locale);
+    let report_xlsx = build_default_xlsx_path(&output_dir);
+    let _ = writeln!(
+        stderr,
+        "[출력 예정] Excel 보고서: {}\n",
+        report_xlsx.display()
+    );
+
+    let report = run_onprem_analysis(&AnalyzeOptions {
+        inputs,
+        tz_offset_min: 9 * 60,
+        tz_label: String::from("+09:00"),
+        ..AnalyzeOptions::default()
+    })?;
+
+    print!("{}", render_terminal_summary(&report, locale));
+
+    let _ = writeln!(stderr, "[단계 4/4] Excel 보고서 생성 중 (빈 시트 제외 · 전체 검사 체크리스트 포함)...");
+    let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
+        &report,
+        &XlsxReportOptions {
+            locale,
+            mask_scope,
+            max_timeline_rows: 5_000,
+            scope_label: None,
+        },
+        &report_xlsx,
+    )?;
+    println!(
+        "\n[완료] Excel 보고서 저장 완료: {} ({} bytes, {}개 시트, 마스킹={}, sha256={})",
+        actual_path.display(),
+        bytes,
+        sheets,
+        mask_scope.label(locale),
+        &sha[..16.min(sha.len())]
+    );
+    Ok(())
+}
+
+/// Resolve the directory containing the running `fdai-log-win(.exe)` binary, falling back to CWD.
+#[must_use]
+pub fn resolve_exe_directory() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            if parent.is_dir() {
+                return parent.to_path_buf();
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+/// Clean user-pasted or Windows Explorer drag-and-dropped path strings (strip quotes/whitespace).
+#[must_use]
+pub fn normalize_pasted_path(raw: &str) -> String {
+    let mut s = raw.trim();
+    if (s.starts_with('"') && s.ends_with('"') && s.len() >= 2)
+        || (s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2)
+    {
+        s = &s[1..s.len() - 1];
+    }
+    s.trim().to_string()
+}
+
+fn prompt_target_folder_interactive(default_out_dir: &Path) -> Option<(Vec<PathBuf>, PathBuf)> {
+    let mut stderr = io::stderr();
+    loop {
+        let _ = write!(
+            stderr,
+            "분석할 로그가 있는 대상 폴더(또는 파일) 경로를 입력하세요 (폴더 드래그&드롭 가능, 종료=q): "
+        );
+        let _ = stderr.flush();
+        let mut buf = String::new();
+        if io::stdin().read_line(&mut buf).is_err() {
+            return None;
+        }
+        let cleaned = normalize_pasted_path(&buf);
+        if cleaned.is_empty() {
+            let _ = writeln!(stderr, "  -> 경로가 비어 있습니다. 다시 입력하거나 q를 눌러 종료하세요.");
+            continue;
+        }
+        if matches!(cleaned.to_ascii_lowercase().as_str(), "q" | "quit" | "exit") {
+            return None;
+        }
+        let candidate = PathBuf::from(&cleaned);
+        if !candidate.exists() {
+            let _ = writeln!(
+                stderr,
+                "  -> 경로를 찾을 수 없습니다: `{}` (오타를 확인 후 다시 입력하세요)",
+                candidate.display()
+            );
+            continue;
+        }
+        let (found, warns) = expand_input_paths_tolerant(std::slice::from_ref(&candidate));
+        if found.is_empty() {
+            let detail = warns
+                .first()
+                .cloned()
+                .unwrap_or_else(|| String::from("읽을 수 있는 로그 파일이 0개입니다."));
+            let _ = writeln!(
+                stderr,
+                "  -> `{}` 에서 분석할 로그를 찾지 못했습니다 ({detail}). 다른 폴더를 입력하세요.",
+                candidate.display()
+            );
+            continue;
+        }
+        let out_dir = if candidate.is_dir() {
+            candidate.clone()
+        } else {
+            candidate
+                .parent()
+                .filter(|p| p.is_dir())
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| default_out_dir.to_path_buf())
+        };
+        let _ = writeln!(
+            stderr,
+            "  -> 대상 경로 확인 완료: {}개 로그 파일 발견!",
+            found.len()
+        );
+        return Some((found, out_dir));
+    }
+}
+
+fn build_default_xlsx_path(dir: &Path) -> PathBuf {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    // Format YYYYMMDD_HHMMSS safely without external chrono crate
+    let iso = unix_ms_to_iso_utc(now_ms + 9 * 3_600_000);
+    let stamp: String = iso
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(14)
+        .collect();
+    let suffix = if stamp.len() >= 14 {
+        format!("{}_{}", &stamp[..8], &stamp[8..14])
+    } else {
+        String::from("latest")
+    };
+    dir.join(format!("fdai-log-win-report_{suffix}.xlsx"))
 }
 
 fn run_presets_cmd() -> Result<(), String> {
@@ -179,6 +388,8 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut top_n: usize = 20;
     let mut max_timeline_rows: usize = 5_000;
     let mut scope_label: Option<String> = None;
+    let mut ioc_file: Option<PathBuf> = None;
+    let mut allowlist_file: Option<PathBuf> = None;
     let mut quiet = false;
 
     let mut i = 0usize;
@@ -272,6 +483,14 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                 i += 1;
                 scope_label = Some(take_val(args, i, "--scope")?);
             }
+            "--ioc-file" => {
+                i += 1;
+                ioc_file = Some(PathBuf::from(take_val(args, i, "--ioc-file")?));
+            }
+            "--allowlist" => {
+                i += 1;
+                allowlist_file = Some(PathBuf::from(take_val(args, i, "--allowlist")?));
+            }
             "--quiet" => quiet = true,
             s if s.starts_with('-') && s != "-" => {
                 return Err(format!("unknown analyze flag: {s} (use --help)"));
@@ -314,6 +533,8 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         dc_hosts,
         top_n,
         max_timeline_rows,
+        ioc_file,
+        allowlist_file,
         quiet,
     })?;
 
@@ -322,7 +543,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     }
 
     if let Some(xlsx_path) = report_xlsx {
-        let (bytes, sha, sheets) = write_onprem_xlsx_report(
+        let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
             &report,
             &XlsxReportOptions {
                 locale,
@@ -335,7 +556,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         if !quiet {
             println!(
                 "[fdai-log-win] Excel report written: {} ({} bytes, {} sheets, masking={}, sha256={})",
-                xlsx_path.display(),
+                actual_path.display(),
                 bytes,
                 sheets,
                 mask_scope.label(locale),

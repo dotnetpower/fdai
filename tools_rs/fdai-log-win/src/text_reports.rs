@@ -76,12 +76,52 @@ pub fn write_onprem_xlsx_report(
     opts: &XlsxReportOptions,
     out_path: &Path,
 ) -> Result<(usize, String, usize), String> {
+    let (_, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(report, opts, out_path)?;
+    Ok((bytes, sha, sheets))
+}
+
+/// Fault-tolerant Excel writer that automatically falls back to `_1.xlsx`, `_2.xlsx`, ... when the
+/// target `.xlsx` path is locked (e.g., already open in Microsoft Excel on Windows).
+pub fn write_onprem_xlsx_report_resilient(
+    report: &OnPremAnalysisReport,
+    opts: &XlsxReportOptions,
+    out_path: &Path,
+) -> Result<(std::path::PathBuf, usize, String, usize), String> {
     let rendered = render_onprem_xlsx_bytes(report, opts)?;
-    write_bytes_safe(out_path, &rendered.bytes)?;
-    Ok((
-        rendered.bytes.len(),
-        rendered.sha256,
-        rendered.sheet_names.len(),
+    if write_bytes_safe(out_path, &rendered.bytes).is_ok() {
+        return Ok((
+            out_path.to_path_buf(),
+            rendered.bytes.len(),
+            rendered.sha256,
+            rendered.sheet_names.len(),
+        ));
+    }
+    let stem = out_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("fdai-log-win-report");
+    let ext = out_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("xlsx");
+    let parent = out_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    for attempt in 1..=20 {
+        let alt = parent.join(format!("{stem}_{attempt}.{ext}"));
+        if write_bytes_safe(&alt, &rendered.bytes).is_ok() {
+            return Ok((
+                alt,
+                rendered.bytes.len(),
+                rendered.sha256,
+                rendered.sheet_names.len(),
+            ));
+        }
+    }
+    Err(format!(
+        "failed to save Excel report to `{}` (file may be locked or directory is read-only)",
+        out_path.display()
     ))
 }
 

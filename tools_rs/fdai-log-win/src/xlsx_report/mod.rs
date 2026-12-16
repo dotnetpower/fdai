@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+mod sheets_audit;
 mod sheets_forensic;
 mod sheets_web;
 
@@ -31,7 +32,7 @@ use ring::hmac;
 use crate::model::{
     BreachVerdict, ForensicFinding, MaskScope, OnPremAnalysisReport, Severity,
 };
-use crate::rules_catalog::{lookup_rule, RULES_CATALOG};
+use crate::rules_catalog::{lookup_rule, lookup_rule_display};
 use crate::time_util::unix_ms_to_iso_utc;
 
 /// Options controlling Excel report localization and granular PII masking.
@@ -132,27 +133,138 @@ pub fn build_onprem_xlsx_spec(
     let loc = opts.locale;
     let masker = Masker::new(opts.mask_scope, report.total_events_seen);
 
-    let sheets = vec![
-        build_findings_guide_sheet(report, &masker, loc),
-        build_killchain_sheet(report, &masker, loc),
-        sheets_forensic::build_attack_attribution_sheet(report, &masker, opts.max_timeline_rows, loc),
-        sheets_forensic::build_credential_theft_sheet(report, loc),
-        sheets_forensic::build_ad_dc_access_sheet(report, &masker, loc),
-        build_timeline_sheet(report, &masker, opts.max_timeline_rows, loc),
-        build_host_risk_sheet(report, &masker, loc),
-        build_actors_and_ips_sheet(report, &masker, loc),
-        sheets_web::build_iis_traffic_sheet(report, &masker, loc),
-        sheets_web::build_iis_errors_sheet(report, loc),
-        sheets_web::build_iis_latency_exfil_sheet(report, &masker, loc),
-        sheets_web::build_httperr_sheet(report, &masker, loc),
-        build_remediation_plan_sheet(report, loc),
-        build_daily_trend_sheet(report, loc),
-        build_file_coverage_sheet(report, loc),
-        build_glossary_sheet(loc),
-    ];
+    // Build strictly data-driven worksheets: ZERO meaningless empty sheets!
+    // Always include the Full Security Inspection Checklist (`검사_체크리스트`) and
+    // Evidence Chain-of-Custody (`증거_파일현황`), plus only those domain/forensic sheets
+    // that actually contain observed data or detections.
+    let mut sheets: Vec<DetailSheetSpec> = Vec::new();
 
-    let kpi_cards = build_kpi_cards(report, loc);
-    let highlights = build_highlights(report, &masker, loc);
+    if !report.attack_attributions.is_empty() {
+        sheets.push(sheets_forensic::build_attack_attribution_sheet(
+            report,
+            &masker,
+            opts.max_timeline_rows,
+            loc,
+        ));
+    }
+    if !report.rule_summaries.is_empty() {
+        sheets.push(build_findings_guide_sheet(report, &masker, loc));
+    }
+    if !report.kill_chains.is_empty() {
+        sheets.push(build_killchain_sheet(report, &masker, loc));
+    }
+    if !report.choke_points.is_empty() {
+        sheets.push(sheets_audit::build_choke_points_sheet(report, &masker, loc));
+    }
+    if !report.geo_anomalies.is_empty() || !report.behavioral_anomalies.is_empty() {
+        sheets.push(sheets_audit::build_geo_and_behavioral_sheet(
+            report, &masker, loc,
+        ));
+    }
+
+    let has_cred_theft = report.ad_stats.cred_funnel_enum_spray > 0
+        || report.ad_stats.cred_funnel_dump_dpapi > 0
+        || report.ad_stats.cred_funnel_ticket_pth_relay > 0
+        || report.ad_stats.cred_funnel_dc_takeover > 0
+        || report.rule_summaries.iter().any(|r| {
+            matches!(
+                r.rule_id.as_str(),
+                "AD-DCSYNC-001"
+                    | "AD-KERBEROAST-002"
+                    | "AD-ASREPROAST-003"
+                    | "AD-CRED-DUMP-010"
+                    | "AD-DPAPI-017"
+                    | "AD-CREDMGR-018"
+                    | "AD-SHADOWCOPY-019"
+                    | "AD-GOLDEN-TICKET-020"
+                    | "AD-GMSA-DUMP-026"
+                    | "AD-LAPS-HARVEST-027"
+                    | "AD-ADFS-GOLDEN-SAML-028"
+                    | "AD-HYBRID-ENTRA-029"
+            )
+        });
+    if has_cred_theft {
+        sheets.push(sheets_forensic::build_credential_theft_sheet(report, loc));
+    }
+
+    let has_ad_activity = !report.ad_stats.dc_access_matrix.is_empty()
+        || report.ad_stats.total_logon_success > 0
+        || report.ad_stats.total_logon_failure > 0;
+    if has_ad_activity {
+        sheets.push(sheets_forensic::build_ad_dc_access_sheet(
+            report, &masker, loc,
+        ));
+    }
+
+    if !report.host_profiles.is_empty() {
+        sheets.push(build_host_risk_sheet(report, &masker, loc));
+    }
+    if !report.actor_profiles.is_empty() || !report.ip_profiles.is_empty() {
+        sheets.push(build_actors_and_ips_sheet(report, &masker, loc));
+    }
+
+    // IIS / Web operational health sheets — included ONLY when web traffic exists!
+    if report.web_stats.total_requests > 0 {
+        sheets.push(sheets_web::build_iis_traffic_sheet(report, &masker, loc));
+        if report.web_stats.total_4xx > 0
+            || report.web_stats.total_5xx > 0
+            || report.web_stats.total_auth_failures > 0
+        {
+            sheets.push(sheets_web::build_iis_errors_sheet(report, loc));
+        }
+        if !report.web_stats.top_single_slow_requests.is_empty()
+            || !report.web_stats.top_large_downloads.is_empty()
+            || !report.web_stats.top_large_uploads.is_empty()
+        {
+            sheets.push(sheets_web::build_iis_latency_exfil_sheet(
+                report, &masker, loc,
+            ));
+        }
+    }
+    if report.httperr_stats.total_errors > 0 {
+        sheets.push(sheets_web::build_httperr_sheet(report, &masker, loc));
+    }
+
+    if !report.rule_summaries.is_empty() {
+        sheets.push(build_remediation_plan_sheet(report, loc));
+    }
+    if !report.findings.is_empty() {
+        sheets.push(build_timeline_sheet(
+            report,
+            &masker,
+            opts.max_timeline_rows,
+            loc,
+        ));
+    }
+    if !report.daily_buckets.is_empty() {
+        sheets.push(build_daily_trend_sheet(report, loc));
+    }
+
+    // Always-included transparent audit sheets:
+    // 1) Full Security Inspection Checklist (every rule/engine evaluated & its result)
+    // 2) Evidence Chain-of-Custody (SHA-256) & Safe Recovery / Skip Log
+    sheets.push(sheets_audit::build_inspection_checklist_sheet(report, loc));
+    sheets.push(sheets_audit::build_evidence_custody_sheet(report, loc));
+
+    // Reconcile KPI/highlight target_sheet_id links against actually included sheets so
+    // `WorkbookSpec::validate` never fails when an optional domain sheet is cleanly omitted.
+    let present_ids: BTreeSet<String> = sheets.iter().map(|s| s.id.clone()).collect();
+    let mut kpi_cards = build_kpi_cards(report, loc);
+    for card in &mut kpi_cards {
+        if let Some(ref tid) = card.target_sheet_id {
+            if !present_ids.contains(tid) {
+                card.target_sheet_id = Some(String::from("inspection_checklist"));
+            }
+        }
+    }
+    let mut highlights = build_highlights(report, &masker, loc);
+    for hl in &mut highlights {
+        if let Some(ref tid) = hl.target_sheet_id {
+            if !present_ids.contains(tid) {
+                hl.target_sheet_id = Some(String::from("inspection_checklist"));
+            }
+        }
+    }
     let charts = build_charts(report, loc);
     let narrative = build_executive_narrative(report, opts.mask_scope.is_active(), loc);
 
@@ -455,17 +567,27 @@ fn build_highlights(
             break;
         }
         let spec = lookup_rule(&rs.rule_id);
+        let (disp_en, disp_ko, disp_mitre, disp_what_en, disp_what_ko) =
+            lookup_rule_display(&rs.rule_id);
         let sev = rs.severity.unwrap_or(spec.severity);
         let tone = match sev {
             Severity::Critical => Tone::Critical,
             Severity::High => Tone::Warning,
             _ => Tone::Info,
         };
+        let title = match loc {
+            WorkbookLocale::Ko => disp_ko,
+            WorkbookLocale::En => disp_en,
+        };
+        let what = match loc {
+            WorkbookLocale::Ko => disp_what_ko,
+            WorkbookLocale::En => disp_what_en,
+        };
         items.push(HighlightItem {
             severity: tone,
-            category: spec.mitre_id.to_string(),
-            headline: format!("[{}] {} ({}x)", rs.rule_id, spec.title(loc), rs.count),
-            detail: format!("{} {}", spec.what(loc), spec.impact(loc)),
+            category: disp_mitre,
+            headline: format!("[{}] {} ({}x)", rs.rule_id, title, rs.count),
+            detail: format!("{} {}", what, spec.impact(loc)),
             recommended_action: spec.remediation(loc).to_string(),
             target_sheet_id: Some(String::from("findings_guide")),
         });
@@ -1147,153 +1269,6 @@ fn build_daily_trend_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale) -
         rows,
         freeze_header: true,
         show_totals_row: true,
-    }
-}
-
-/// Sheet 8: Scanned File Coverage & Integrity Inventory.
-fn build_file_coverage_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> DetailSheetSpec {
-    let mut rows: Vec<Vec<CellValue>> = report
-        .file_coverage
-        .iter()
-        .map(|f| {
-            let span = match (f.min_ts_ms, f.max_ts_ms) {
-                (Some(a), Some(b)) => format_ts_span(a, b),
-                _ => String::from("-"),
-            };
-            let unmapped = if f.unmapped_headers.is_empty() {
-                String::from("-")
-            } else {
-                f.unmapped_headers.join(", ")
-            };
-            vec![
-                CellValue::text(&f.path),
-                CellValue::text(&f.format),
-                CellValue::text(&f.detected_version),
-                CellValue::text(&f.domain),
-                CellValue::Integer(f.events_seen as i64),
-                CellValue::Integer(f.findings_emitted as i64),
-                CellValue::Integer(f.recognized_headers as i64),
-                CellValue::text(format!("{:.1}%", f.timestamp_parse_pct)),
-                CellValue::text(if f.proxy_header_detected { "YES" } else { "NO" }),
-                CellValue::text(unmapped),
-                CellValue::text(span),
-                CellValue::Integer(f.parse_warnings as i64),
-            ]
-        })
-        .collect();
-
-    for gap in &report.detected_log_gaps {
-        rows.push(vec![
-            CellValue::text(loc.pick("[LOG COVERAGE WARNING]", "[로그 커버리지 경고]")),
-            CellValue::text("gap_check"),
-            CellValue::text("-"),
-            CellValue::text("integrity"),
-            CellValue::Integer(0),
-            CellValue::Integer(0),
-            CellValue::Integer(0),
-            CellValue::text("-"),
-            CellValue::text("-"),
-            CellValue::text("-"),
-            CellValue::text(gap),
-            CellValue::Integer(1),
-        ]);
-    }
-
-    DetailSheetSpec {
-        id: String::from("file_coverage"),
-        name: loc.pick("15_File_Coverage", "15_스캔파일및헤더현황").to_string(),
-        title: loc
-            .pick(
-                "Scanned Log Files, Version/Header Recognition & Integrity Coverage",
-                "분석 대상 로그 파일 · 버전/헤더 인식률 · 무결성 커버리지 현황",
-            )
-            .to_string(),
-        description: loc
-            .pick(
-                "Auditable inventory of every file/archive scanned read-only, detected format/version, recognized vs unmapped headers, timestamp parse rate, proxy-header detection, and log gaps.",
-                "읽기 전용으로 스캔한 모든 파일·압축 멤버, 감지 포맷·버전, 인식/미매핑 헤더, 타임스탬프 파싱률, 프록시 헤더(XFF) 감지 여부 및 로그 공백 경고를 기록합니다.",
-            )
-            .to_string(),
-        category: SheetCategory::Inventory,
-        columns: vec![
-            col(loc.pick("Input Path / Archive Member", "입력 파일 / 압축 멤버"), ColumnKind::Text, 34.0, 56.0, true, ColumnTotal::Count),
-            col(loc.pick("Format", "감지 포맷"), ColumnKind::Text, 14.0, 20.0, false, ColumnTotal::None),
-            col(loc.pick("Detected Version / Schema", "추정 버전 / 스키마"), ColumnKind::Text, 22.0, 32.0, false, ColumnTotal::None),
-            col(loc.pick("Primary Domain", "주요 도메인"), ColumnKind::Text, 16.0, 22.0, false, ColumnTotal::None),
-            col(loc.pick("Events", "이벤트 수"), ColumnKind::Integer, 12.0, 16.0, false, ColumnTotal::Sum),
-            col(loc.pick("Findings", "탐지 수"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
-            col(loc.pick("Mapped Headers", "인식 헤더"), ColumnKind::Integer, 12.0, 14.0, false, ColumnTotal::None),
-            col(loc.pick("TS Parse %", "시간 파싱률"), ColumnKind::Text, 12.0, 14.0, false, ColumnTotal::None),
-            col(loc.pick("Proxy Header?", "프록시(XFF)"), ColumnKind::Text, 12.0, 14.0, false, ColumnTotal::None),
-            col(loc.pick("Unmapped Headers", "미매핑 컬럼"), ColumnKind::Text, 20.0, 36.0, true, ColumnTotal::None),
-            col(loc.pick("Time Span (UTC) / Note", "로그 기간 / 비고"), ColumnKind::Text, 28.0, 44.0, true, ColumnTotal::None),
-            col(loc.pick("Warnings", "경고"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
-        ],
-        rows,
-        freeze_header: true,
-        show_totals_row: true,
-    }
-}
-
-/// Sheet 9: DFIR Glossary & Reference Guide (all rules + key Windows Event IDs).
-fn build_glossary_sheet(loc: WorkbookLocale) -> DetailSheetSpec {
-    let mut rows: Vec<Vec<CellValue>> = Vec::new();
-    let event_refs: &[(&str, &str, &str, &str)] = &[
-        ("Event 1102 / 104", "Windows Security/System", "Audit log cleared (Anti-forensics)", "보안/시스템 감사 로그 강제 삭제 (안티포렌식 증거 인멸)"),
-        ("Event 4624 / 4625", "Windows Security", "Logon Success / Failure (LT 3=Network, 9=NewCreds/PtH, 10=RDP)", "로그온 성공/실패 (LogonType 3=네트워크, 9=PtH 의심, 10=RDP 원격 데스크톱)"),
-        ("Event 4662", "Active Directory (DC)", "Directory Service object access - Replication GUIDs indicate DCSync", "AD 객체 접근 감사 - DS-Replication-Get-Changes GUID 호출 시 DCSync 공격"),
-        ("Event 4688 / Sysmon 1", "Windows / Sysmon", "Process creation with parent process & command line (e.g., w3wp.exe -> cmd.exe)", "프로세스 생성 (부모 프로세스 및 명령줄 - 예: w3wp.exe -> cmd.exe 웹셸 실행)"),
-        ("Event 4697 / 7045", "Windows Security/System", "New Windows service installed (PsExec, Cobalt Strike, backdoor persistence)", "신규 Windows 서비스 설치 (PsExec 횡적 이동, 백도어 지속성 등록)"),
-        ("Event 4698 / 106", "Windows TaskScheduler", "Scheduled Task registered or updated for persistent execution", "예약 작업(Scheduled Task) 생성/수정 (지속성 백도어)"),
-        ("Event 4720 / 4728 / 4732", "Active Directory / Local", "User created / added to Domain Admins or Local Administrators", "계정 생성 및 Domain Admins / Administrators 고권한 그룹 추가"),
-        ("Event 4768 / 4769", "Active Directory (Kerberos)", "Kerberos TGT / TGS ticket request (RC4 0x17 -> Kerberoasting, PreAuth=0 -> AS-REP)", "Kerberos 티켓 요청 (RC4 0x17 대량 요청=Kerberoasting, PreAuth=0=AS-REP Roasting)"),
-        ("Event 4886 / 4887 / 5136", "ADCS / Directory Service", "Certificate enrollment / template ACL / GPO / RBCD / Shadow Credentials modification", "ADCS 인증서 발급·템플릿 변조(ESC1/ESC4) 및 AD GPO/ACL/RBCD/Shadow Credentials 변조"),
-        ("Event 4104", "PowerShell Operational", "PowerShell ScriptBlock Logging (captures deobfuscated & fileless scripts)", "PowerShell ScriptBlock 전문 기록 (난독화/AMSI 우회/파일리스 악성 스크립트 포착)"),
-        ("Sysmon 10 / 11 / 12-13", "Sysmon Operational", "ProcessAccess (LSASS dump), FileCreate (webshell .aspx), Registry persistence", "Sysmon 10(LSASS 메모리 탈취), 11(웹셸 .aspx 생성), 12-13(레지스트리 지속성)"),
-        ("ProxyLogon / ProxyShell / ProxyNotShell", "Exchange / IIS W3C", "CVE-2021-26855, CVE-2021-34473, CVE-2022-41040/41082 Exchange SSRF/RCE chains", "Exchange 대표 치명 취약점 3종 (인증 우회 SSRF -> PowerShell RCE -> 웹셸 투하)"),
-    ];
-    for &(item, cat, desc_en, desc_ko) in event_refs {
-        rows.push(vec![
-            CellValue::text(item),
-            CellValue::text(cat),
-            CellValue::text(loc.pick(desc_en, desc_ko)),
-            CellValue::text(loc.pick("Reference", "주요 지표 해설")),
-        ]);
-    }
-    for r in RULES_CATALOG {
-        rows.push(vec![
-            CellValue::text(r.id),
-            CellValue::text(format!("{} | {}", r.domain.label(loc), r.mitre_id)),
-            CellValue::text(r.what(loc)),
-            CellValue::text(r.remediation(loc)),
-        ]);
-    }
-
-    DetailSheetSpec {
-        id: String::from("dfir_glossary"),
-        name: loc.pick("16_DFIR_Glossary", "16_용어및규칙사전").to_string(),
-        title: loc
-            .pick(
-                "DFIR Reference Guide: Windows Event IDs, Exchange Exploits & Full Rule Catalog",
-                "DFIR 참고 가이드: 핵심 Windows Event ID · Exchange 취약점 · 전체 탐지 규칙 사전",
-            )
-            .to_string(),
-        description: loc
-            .pick(
-                "Reference dictionary of all built-in detection rules and key Windows/AD/Exchange forensic telemetry artifacts.",
-                "본 보고서를 해석할 때 참고할 수 있는 핵심 Windows Event ID, Exchange 취약점, 그리고 내장 전체 탐지 규칙 사전입니다.",
-            )
-            .to_string(),
-        category: SheetCategory::Governance,
-        columns: vec![
-            col(loc.pick("Artifact / Rule ID", "항목 / 규칙 ID"), ColumnKind::Text, 24.0, 32.0, false, ColumnTotal::None),
-            col(loc.pick("Category / MITRE", "분류 / MITRE"), ColumnKind::Text, 24.0, 34.0, false, ColumnTotal::None),
-            col(loc.pick("Description", "설명"), ColumnKind::Text, 46.0, 66.0, true, ColumnTotal::None),
-            col(loc.pick("Guidance / Remediation", "활용 및 조치 안내"), ColumnKind::Text, 40.0, 60.0, true, ColumnTotal::None),
-        ],
-        rows,
-        freeze_header: true,
-        show_totals_row: false,
     }
 }
 

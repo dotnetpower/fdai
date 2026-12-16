@@ -138,34 +138,107 @@ pub fn resolve_windows_preset_paths(preset: &str) -> Vec<PathBuf> {
 
 /// Expand input files and recursive directories (up to depth 10) into a sorted, deduplicated file list.
 pub fn expand_input_paths(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let (files, warnings) = expand_input_paths_tolerant(inputs);
+    if files.is_empty() {
+        if let Some(first_warn) = warnings.first() {
+            return Err(first_warn.clone());
+        }
+        return Err(String::from("no readable log files found in input paths"));
+    }
+    Ok(files)
+}
+
+/// Fault-tolerant input path expansion that NEVER aborts on unreadable subdirectories, broken
+/// symlinks, or partially missing paths. Collects non-fatal warnings so analysis always continues.
+#[must_use]
+pub fn expand_input_paths_tolerant(inputs: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>) {
     let mut out: Vec<PathBuf> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     for p in inputs {
         if p.as_os_str() == "-" {
             out.push(p.clone());
             continue;
         }
-        let meta = fs::metadata(p)
-            .map_err(|e| format!("cannot access input path `{}`: {e}", p.display()))?;
-        if meta.is_file() {
-            out.push(p.clone());
-        } else if meta.is_dir() {
-            collect_dir_files(p, &mut out, 0)?;
+        match fs::metadata(p) {
+            Ok(meta) => {
+                if meta.is_file() {
+                    out.push(p.clone());
+                } else if meta.is_dir() {
+                    collect_dir_files_tolerant(p, &mut out, &mut warnings, 0, false);
+                }
+            }
+            Err(e) => {
+                warnings.push(format!("cannot access input path `{}`: {e}", p.display()));
+            }
         }
     }
     out.sort();
     out.dedup();
-    if out.is_empty() {
-        return Err(String::from("no readable log files found in input paths"));
-    }
-    Ok(out)
+    (out, warnings)
 }
 
-fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) -> Result<(), String> {
-    if depth > 10 {
-        return Ok(());
+/// Auto-discover analyzable log files inside `dir` (typically the directory containing
+/// `fdai-log-win.exe`). Ignores binaries, existing reports, VCS/build directories, and unrelated
+/// office/media files so double-clicking the executable in any folder stays fast and safe.
+#[must_use]
+pub fn discover_logs_in_dir(dir: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    collect_dir_files_tolerant(dir, &mut out, &mut warnings, 0, true);
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// Compute SHA-256 hex digest and byte length for a physical file using forensic share-mode read.
+/// Never fails: returns `("-", 0)` if the path is stdin or temporarily unreadable.
+#[must_use]
+pub fn compute_file_sha256(path: &Path) -> (String, u64) {
+    if path.as_os_str() == "-" {
+        return (String::from("stdin"), 0);
     }
-    let entries = fs::read_dir(dir)
-        .map_err(|e| format!("failed to read directory `{}`: {e}", dir.display()))?;
+    let Ok(mut file) = open_forensic_readonly(path) else {
+        return (String::from("-"), 0);
+    };
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buf = [0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                ctx.update(&buf[..n]);
+                total = total.saturating_add(n as u64);
+            }
+            Err(_) => return (String::from("-"), total),
+        }
+    }
+    let digest = ctx.finish();
+    let mut hex = String::with_capacity(64);
+    for b in digest.as_ref() {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    (hex, total)
+}
+
+fn collect_dir_files_tolerant(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+    warnings: &mut Vec<String>,
+    depth: usize,
+    auto_discovery_mode: bool,
+) {
+    if depth > 10 {
+        return;
+    }
+    let entries = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            warnings.push(format!("skipped unreadable directory `{}`: {e}", dir.display()));
+            return;
+        }
+    };
     for entry_res in entries {
         let Ok(entry) = entry_res else {
             continue;
@@ -182,12 +255,62 @@ fn collect_dir_files(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) -> Result
             continue;
         }
         if meta.is_dir() {
-            collect_dir_files(&path, out, depth + 1)?;
+            let low = name.to_ascii_lowercase();
+            if matches!(low.as_str(), ".git" | "node_modules" | "target" | ".venv" | "__pycache__") {
+                continue;
+            }
+            collect_dir_files_tolerant(&path, out, warnings, depth + 1, auto_discovery_mode);
         } else if meta.is_file() {
+            if auto_discovery_mode && !is_likely_log_file_for_auto_discovery(&path) {
+                continue;
+            }
             out.push(path);
         }
     }
-    Ok(())
+}
+
+/// Heuristic filter used ONLY when auto-discovering logs inside `fdai-log-win.exe`'s own folder.
+#[must_use]
+pub fn is_likely_log_file_for_auto_discovery(path: &Path) -> bool {
+    let base = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if base.is_empty() || base.starts_with("fdai-log-win") {
+        return false;
+    }
+    // Common Windows, IIS, HTTPERR, Exchange, Linux, DB, Firewall, and archive log extensions
+    const EXTENSIONS: &[&str] = &[
+        ".evtx", ".log", ".csv", ".xml", ".json", ".jsonl", ".ndjson", ".txt", ".gz", ".tgz",
+        ".tar", ".zip", ".cef", ".leef", ".syslog", ".audit", ".err", ".out", ".tsv", ".evt",
+    ];
+    if EXTENSIONS.iter().any(|ext| base.ends_with(ext)) {
+        return true;
+    }
+    // Extensionless or rotated Linux / DB / ESXi log names (e.g., `secure`, `syslog`, `auth.log.1`)
+    const KNOWN_PREFIXES: &[&str] = &[
+        "auth.log",
+        "secure",
+        "syslog",
+        "messages",
+        "audit.log",
+        "cron",
+        "kern.log",
+        "daemon.log",
+        "vobd",
+        "hostd",
+        "shell.log",
+        "errorlog",
+        "httperr",
+        "u_ex",
+        "ex",
+        "postgresql",
+        "mysqld",
+        "mariadb",
+        "access.log",
+        "error.log",
+    ];
+    KNOWN_PREFIXES.iter().any(|p| base.starts_with(p))
 }
 
 #[must_use]
@@ -200,6 +323,7 @@ pub fn is_skipped_non_log_entry(path_or_name: &str) -> bool {
     let base = low.rsplit('/').next().unwrap_or(&low);
     if base.is_empty()
         || base.starts_with("._")
+        || base.starts_with("fdai-log-win-report")
         || matches!(
             base,
             ".ds_store"
@@ -210,6 +334,8 @@ pub fn is_skipped_non_log_entry(path_or_name: &str) -> bool {
                 | "readme.md"
                 | "checksums.txt"
                 | "sha256sums.txt"
+                | "fdai-log-win.exe"
+                | "fdai-log-win"
         )
     {
         return true;
@@ -219,11 +345,25 @@ pub fn is_skipped_non_log_entry(path_or_name: &str) -> bool {
         || base.ends_with(".tmp")
         || base.ends_with(".fdai-idx.json")
         || base.ends_with(".xlsx")
+        || base.ends_with(".xls")
         || base.ends_with(".pdf")
+        || base.ends_with(".docx")
+        || base.ends_with(".pptx")
         || base.ends_with(".png")
         || base.ends_with(".jpg")
+        || base.ends_with(".jpeg")
+        || base.ends_with(".gif")
+        || base.ends_with(".ico")
+        || base.ends_with(".svg")
+        || base.ends_with(".mp4")
+        || base.ends_with(".mov")
         || base.ends_with(".exe")
         || base.ends_with(".dll")
+        || base.ends_with(".pdb")
+        || base.ends_with(".msi")
+        || base.ends_with(".sys")
+        || base.ends_with(".so")
+        || base.ends_with(".dylib")
 }
 
 /// Stream all events from a physical path (file, archive, or `-` stdin), invoking `on_event` per

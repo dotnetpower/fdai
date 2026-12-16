@@ -3,4 +3,5 @@
 #![deny(clippy::all)]
 
 pub mod ad_stats;
+pub mod beacon_entropy;
 pub mod web_stats;

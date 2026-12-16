@@ -352,9 +352,15 @@ impl TextStreamParser {
             }
             TextLogFormat::WindowsXml => self.feed_xml_line(trimmed),
             TextLogFormat::PlainText | TextLogFormat::Unknown => {
-                parse_plain_line(trimmed, self.is_exchange_hint, &self.source_file, self.line_no)
-                    .into_iter()
-                    .collect()
+                parse_plain_line(
+                    trimmed,
+                    self.is_exchange_hint,
+                    &self.source_file,
+                    &self.filename_hint,
+                    self.line_no,
+                )
+                .into_iter()
+                .collect()
             }
         }
     }
@@ -724,6 +730,7 @@ fn json_value_to_event(v: &Value, source_file: &str, line_no: u64) -> Option<OnP
     }
 
     ev.raw_excerpt = truncate_str(&v.to_string(), 1200);
+    crate::parsers_multi_os::enrich_json_multi_os(obj, &mut ev);
     normalize_windows_event_fields(&mut ev);
     Some(ev)
 }
@@ -1184,8 +1191,14 @@ fn parse_plain_line(
     line: &str,
     is_exchange_hint: bool,
     source_file: &str,
+    filename_hint: &str,
     line_no: u64,
 ) -> Option<OnPremEvent> {
+    if let Some(ev) =
+        crate::parsers_multi_os::parse_multi_os_line(line, source_file, filename_hint, line_no)
+    {
+        return Some(ev);
+    }
     let ts_ms = extract_fast_timestamp_ms(line).unwrap_or(0);
     Some(OnPremEvent {
         timestamp_ms: ts_ms,
