@@ -550,7 +550,7 @@
 
     function renderWorkflowStepTree() {
       const wfSearch = document.getElementById("wfStepSearch");
-      if (wfSearch && typeof window.fdaiMountResourceAutocomplete === "function" && wfSearch.dataset.csAcMounted !== "1") {
+      if (wfSearch && typeof window.fdaiMountResourceAutocomplete === "function" && wfSearch.dataset.csAcMountKind !== "custom") {
         window.fdaiMountResourceAutocomplete({
           input: wfSearch,
           emptyText: "일치하는 워크플로 단계가 없습니다.",

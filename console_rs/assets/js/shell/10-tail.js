@@ -312,6 +312,7 @@
 
     let csAcMenuSeq = 0;
     const activeAcRegistry = new Set();
+    const acInstanceByInput = new WeakMap();
     let globalAcListenersWired = false;
     function ensureGlobalAcListeners() {
       if (globalAcListenersWired) return;
@@ -340,8 +341,19 @@
 
     window.fdaiMountResourceAutocomplete = function fdaiMountResourceAutocomplete(opts) {
       const input = typeof opts?.input === "string" ? document.querySelector(opts.input) : opts?.input;
-      if (!(input instanceof HTMLInputElement) || input.dataset.csAcMounted === "1") return null;
+      if (!(input instanceof HTMLInputElement)) return null;
+      const isDefaultMount = Boolean(opts && opts._isDefault);
+      const existingInst = acInstanceByInput.get(input);
+      if (existingInst) {
+        if (isDefaultMount) return null;
+        if (existingInst.isCustom() && !opts?.forceRebind) return null;
+        existingInst.reconfigure(opts);
+        return existingInst.api;
+      }
+      if (input.dataset.csAcMounted === "1") return null;
+      let activeOpts = { ...(opts || {}) };
       input.dataset.csAcMounted = "1";
+      input.dataset.csAcMountKind = isDefaultMount ? "default" : "custom";
       input.setAttribute("role", "combobox");
       input.setAttribute("aria-autocomplete", "list");
       input.setAttribute("aria-expanded", "false");
@@ -532,7 +544,7 @@
         if (!items.length) {
           const empty = document.createElement("div");
           empty.className = "cs-ac-empty";
-          empty.textContent = emptyOverride || opts?.emptyText || tAc("일치하는 실측 리소스가 없습니다.", "No matching live resources.");
+          empty.textContent = emptyOverride || activeOpts?.emptyText || tAc("일치하는 실측 리소스가 없습니다.", "No matching live resources.");
           menu.appendChild(empty);
         } else {
           items.forEach((it, idx) => {
@@ -591,7 +603,7 @@
               closeMenu();
               suppressNextInput = true;
               try {
-                if (typeof opts?.onSelect === "function") opts.onSelect(it);
+                if (typeof activeOpts?.onSelect === "function") activeOpts.onSelect(it);
               } finally {
                 window.setTimeout(() => { suppressNextInput = false; }, 0);
               }
@@ -630,8 +642,8 @@
         const q = String(rawQ || "").trim();
         clearBtn.hidden = !q;
         const seq = ++reqSeq;
-        if (typeof opts?.fetchSync === "function") {
-          const syncRes = opts.fetchSync(q);
+        if (typeof activeOpts?.fetchSync === "function") {
+          const syncRes = activeOpts.fetchSync(q);
           if (syncRes) {
             if (timer) { window.clearTimeout(timer); timer = 0; }
             if (inputAbort) { try { inputAbort.abort(); } catch (_e) {} inputAbort = null; }
@@ -644,7 +656,7 @@
             if (!syncRes.needsRemote) return;
           }
         }
-        if (typeof opts?.fetchItems !== "function") return;
+        if (typeof activeOpts?.fetchItems !== "function") return;
         const exec = async () => {
           if (inputAbort) {
             try { inputAbort.abort(); } catch (_e) {}
@@ -653,7 +665,7 @@
           inputAbort = ctrl;
           if (q && menu.hidden) renderLoading(q);
           try {
-            const res = await opts.fetchItems(q, { signal: ctrl ? ctrl.signal : undefined });
+            const res = await activeOpts.fetchItems(q, { signal: ctrl ? ctrl.signal : undefined });
             if (seq !== reqSeq || (ctrl && ctrl.signal.aborted)) return;
             const list = Array.isArray(res) ? res : (Array.isArray(res?.items) ? res.items : []);
             const heading = res && !Array.isArray(res) ? res.heading : "";
@@ -723,7 +735,7 @@
           userNavigated = true;
           syncActiveOption();
         } else if (ev.key === "Enter") {
-          const allowAutoSelect = opts?.autoSelectFirstOnEnter !== false;
+          const allowAutoSelect = activeOpts?.autoSelectFirstOnEnter !== false;
           if (!userNavigated && !allowAutoSelect) {
             closeMenu();
             return;
@@ -734,7 +746,7 @@
             closeMenu();
             suppressNextInput = true;
             try {
-              if (typeof opts?.onSelect === "function") opts.onSelect(chosen);
+              if (typeof activeOpts?.onSelect === "function") activeOpts.onSelect(chosen);
             } finally {
               window.setTimeout(() => { suppressNextInput = false; }, 0);
             }
@@ -754,14 +766,14 @@
       if (existingClear) {
         existingClear.addEventListener("click", () => {
           closeMenu();
-          if (typeof opts?.onClear === "function") opts.onClear();
+          if (typeof activeOpts?.onClear === "function") activeOpts.onClear();
         });
       } else {
         clearBtn.addEventListener("click", () => {
           input.value = "";
           clearBtn.hidden = true;
           closeMenu();
-          if (typeof opts?.onClear === "function") opts.onClear();
+          if (typeof activeOpts?.onClear === "function") activeOpts.onClear();
           runQuery("", true);
           input.focus();
         });
@@ -771,7 +783,22 @@
       activeAcRegistry.add(regEntry);
       window.addEventListener("fdai:panelchange", closeMenu);
 
-      return { close: closeMenu, refresh: () => runQuery(input.value, true) };
+      const api = { close: closeMenu, refresh: () => runQuery(input.value, true) };
+      acInstanceByInput.set(input, {
+        api,
+        isCustom: () => input.dataset.csAcMountKind === "custom",
+        reconfigure: (nextOpts) => {
+          if (timer) { window.clearTimeout(timer); timer = 0; }
+          if (inputAbort) { try { inputAbort.abort(); } catch (_e) {} inputAbort = null; }
+          reqSeq += 1;
+          closeMenu();
+          activeOpts = { ...(nextOpts || {}) };
+          input.dataset.csAcMountKind = nextOpts && nextOpts._isDefault ? "default" : "custom";
+          clearBtn.hidden = !String(input.value || "").trim();
+        },
+      });
+
+      return api;
     };
 
     // Shared Live/Sample Azure Resource Autocomplete Fetcher + All-Domain Auto-Mount SSOT
@@ -1150,6 +1177,7 @@
       const limit = Math.max(4, Math.min(20, Number(el.dataset.acLimit) || 10));
       return window.fdaiMountResourceAutocomplete({
         input: el,
+        _isDefault: true,
         autoSelectFirstOnEnter: false,
         fetchSync: (q) => window.fdaiSearchAutocompleteSync(extractAcSearchToken(q, valueMode), { limit }),
         fetchItems: (q, fetchOpts) => window.fdaiFetchAutocompleteResources(extractAcSearchToken(q, valueMode), { limit, signal: fetchOpts?.signal }),
@@ -1167,8 +1195,16 @@
             }
             return;
           }
-          el.dispatchEvent(new Event("input", { bubbles: true }));
-          el.dispatchEvent(new Event("change", { bubbles: true }));
+          const acEv = new CustomEvent("fdai:ac-select", {
+            bubbles: true,
+            cancelable: true,
+            detail: { item: it, input: el, valueMode },
+          });
+          el.dispatchEvent(acEv);
+          if (!acEv.defaultPrevented) {
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+          }
         },
         onClear: () => {
           el.dispatchEvent(new Event("input", { bubbles: true }));

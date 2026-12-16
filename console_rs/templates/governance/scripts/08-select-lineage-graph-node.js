@@ -377,7 +377,8 @@
         computeLineageHighlightSet();
         scheduleLineageRender();
       });
-      document.getElementById("linResSearch")?.addEventListener("input", govDebounce((e) => {
+      const linSearchInp = document.getElementById("linResSearch");
+      linSearchInp?.addEventListener("input", govDebounce((e) => {
         const q = String(e.target?.value || "").trim().toLowerCase();
         linGraphState.searchMatches.clear();
         if (q) {
@@ -391,6 +392,47 @@
         renderLineageAccordionExplorer(q);
         scheduleLineageRender();
       }, 220));
+      linSearchInp?.addEventListener("fdai:ac-select", (ev) => {
+        const it = ev?.detail?.item;
+        if (!it) return;
+        const pickedId = String(it.id || "").trim().toLowerCase();
+        const pickedNm = String(it.name || "").trim();
+        const q = pickedNm.toLowerCase();
+        if (linGraphState.nodes.length > 0) {
+          linGraphState.searchMatches.clear();
+          let bestIdx = -1;
+          linGraphState.nodes.forEach((n, idx) => {
+            const nid = String(n.id || "").toLowerCase();
+            const nlbl = String(n.label || "").toLowerCase();
+            const tLbl = (linGraphState.types[n.typeIdx] || "").toLowerCase();
+            if (q && (nlbl.includes(q) || nid.includes(q) || n.rg.toLowerCase().includes(q) || tLbl.includes(q))) {
+              linGraphState.searchMatches.add(idx);
+            }
+            if (pickedId && nid === pickedId) {
+              bestIdx = idx;
+            } else if (bestIdx < 0 && q && nlbl === q) {
+              bestIdx = idx;
+            } else if (bestIdx < 0 && q && (nlbl.includes(q) || nid.includes(q))) {
+              bestIdx = idx;
+            }
+          });
+          renderLineageAccordionExplorer(pickedNm);
+          if (bestIdx >= 0) {
+            selectLineageGraphNode(bestIdx, { flyTo: true });
+          } else {
+            scheduleLineageRender();
+          }
+        } else {
+          window.setTimeout(() => {
+            const list = document.getElementById("linInstanceList");
+            if (!list) return;
+            const pickBtns = Array.from(list.querySelectorAll("[data-lin-live-pick]"));
+            const match = pickBtns.find((b) => String(b.getAttribute("data-lin-live-pick") || "").toLowerCase() === pickedId)
+              || pickBtns.find((b) => String(b.getAttribute("data-lin-live-name") || "").toLowerCase() === q);
+            if (match) match.click();
+          }, 0);
+        }
+      });
       window.addEventListener("resize", () => {
         if (!host.hidden && !document.hidden) scheduleLineageRender();
       }, { passive: true });
@@ -1207,7 +1249,7 @@
       });
       tree.appendChild(frag);
       const archTreeSearch = document.getElementById("archTreeSearch");
-      if (archTreeSearch && typeof window.fdaiMountResourceAutocomplete === "function" && archTreeSearch.dataset.csAcMounted !== "1") {
+      if (archTreeSearch && typeof window.fdaiMountResourceAutocomplete === "function" && archTreeSearch.dataset.csAcMountKind !== "custom") {
         window.fdaiMountResourceAutocomplete({
           input: archTreeSearch,
           emptyText: "일치하는 구성도 리소스가 없습니다.",
@@ -1685,7 +1727,7 @@
         };
 
         const mountArchResAc = () => {
-          if (archSearchInp.dataset.csAcMounted === "1" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
+          if (archSearchInp.dataset.csAcMountKind === "custom" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
           window.fdaiMountResourceAutocomplete({
             input: archSearchInp,
             emptyText: "일치하는 구성도 리소스가 없습니다.",

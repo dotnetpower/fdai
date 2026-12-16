@@ -1261,6 +1261,7 @@
     };
     document.getElementById("fdaiOntologyKgFind")?.addEventListener("click", runFind);
     searchInp?.addEventListener("keydown", (e) => { if (e.key === "Enter") runFind(); });
+    searchInp?.addEventListener("change", runFind);
     document.getElementById("fdaiOntologyKgZoomIn")?.addEventListener("click", () => { camera.scale = Math.min(2.4, camera.scale * 1.18); draw(); });
     document.getElementById("fdaiOntologyKgZoomOut")?.addEventListener("click", () => { camera.scale = Math.max(0.4, camera.scale / 1.18); draw(); });
     document.getElementById("fdaiOntologyKgFit")?.addEventListener("click", () => { selectedId = "ot:Resource"; updateInspector(); fit(); });

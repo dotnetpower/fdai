@@ -348,7 +348,7 @@
       const targetSearchInp = document.getElementById("blastTargetSearch");
       const targetSearchMeta = document.getElementById("blastTargetSearchMeta");
       if (targetSearchMeta) targetSearchMeta.hidden = true;
-      if (targetSearchInp && typeof window.fdaiMountResourceAutocomplete === "function" && targetSearchInp.dataset.csAcMounted !== "1") {
+      if (targetSearchInp && typeof window.fdaiMountResourceAutocomplete === "function" && targetSearchInp.dataset.csAcMountKind !== "custom") {
         const toAcItem = (c) => {
           const rawId = String(c.id || "");
           const nm = String(c.display_name || c.name || shortRefName(rawId));
