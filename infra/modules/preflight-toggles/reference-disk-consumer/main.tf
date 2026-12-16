@@ -22,7 +22,7 @@ module "disk" {
 resource "azurerm_managed_disk" "inline" {
   count = module.disk.should_create_disk ? 1 : 0
 
-  name                 = "${var.name_prefix}-data"
+  name                 = "disk-${var.name_prefix}-data"
   resource_group_name  = var.resource_group_name
   location             = var.location
   storage_account_type = "Premium_LRS"

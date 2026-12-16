@@ -4,6 +4,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use super::part9_deployment_identity_audit as audit;
 use fdai_contracts::azure_identity_manifest::{
     azure_identity_manifest_digest_hex, load_embedded_azure_identity_manifest,
     validate_azure_identity_manifest, AzureIdentityEntry, AzureIdentityManifest,
@@ -19,6 +20,10 @@ pub(super) struct DeploymentIdentitiesQuery {
     pub category: Option<String>,
     #[serde(default)]
     pub subscription_id: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -31,6 +36,10 @@ pub(super) struct DeploymentIdentitiesExportQuery {
     pub category: Option<String>,
     #[serde(default)]
     pub subscription_id: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub q: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -64,6 +73,8 @@ pub(super) struct LiveRbacSnapshot {
     pub per_subscription_role_counts: BTreeMap<String, usize>,
     pub role_assignments_truncated: bool,
     pub distinct_subscriptions: Vec<String>,
+    pub last_synced_at_utc: Option<String>,
+    pub snapshot_age_seconds: Option<i64>,
 }
 
 pub(super) fn resolve_azure_role_name(role_def_id: &str, explicit_name: &str) -> String {
@@ -125,7 +136,7 @@ pub(super) fn resolve_azure_role_name(role_def_id: &str, explicit_name: &str) ->
     }
 }
 
-fn extract_subscription_from_arm_id(id: &str) -> String {
+pub(super) fn extract_subscription_from_arm_id(id: &str) -> String {
     let parts: Vec<&str> = id.split('/').collect();
     for pair in parts.windows(2) {
         if pair[0].eq_ignore_ascii_case("subscriptions") && !pair[1].is_empty() {
@@ -205,7 +216,7 @@ fn match_identity_to_manifest<'a>(
     None
 }
 
-fn role_satisfies_expected(actual_role: &str, expected_role: &str) -> bool {
+pub(super) fn role_satisfies_expected(actual_role: &str, expected_role: &str) -> bool {
     let act = actual_role.trim().to_ascii_lowercase();
     let exp = expected_role.trim().to_ascii_lowercase();
     if act == exp {
@@ -318,10 +329,17 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
         WHERE properties->>'type' = 'authorization.role-assignment' \
         GROUP BY 1";
 
-    let (mi_res, ra_res, cnt_res) = tokio::join!(
+    let fresh_sql = "SELECT \
+        COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), ''), \
+        COALESCE(FLOOR(EXTRACT(EPOCH FROM (now() - max(updated_at))))::bigint::text, '') \
+        FROM ontology_resource \
+        WHERE properties->>'type' IN ('managed-identity', 'authorization.role-assignment')";
+
+    let (mi_res, ra_res, cnt_res, fresh_res) = tokio::join!(
         state.db.query_single_readonly(mi_sql),
         state.db.query_single_readonly(ra_sql),
         state.db.query_single_readonly(sub_count_sql),
+        state.db.query_single_readonly(fresh_sql),
     );
 
     let (mi_tbl, ra_tbl) = match (mi_res, ra_res) {
@@ -409,6 +427,21 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
     } else {
         total_ra = role_assignments.len();
     }
+    let mut last_synced_at_utc: Option<String> = None;
+    let mut snapshot_age_seconds: Option<i64> = None;
+    if let Ok(tbl) = fresh_res {
+        if let Some(row) = tbl.rows.first() {
+            let ts = cell(row, 0);
+            if !ts.is_empty() {
+                last_synced_at_utc = Some(ts);
+            }
+            let age_str = cell(row, 1);
+            if let Ok(age) = age_str.parse::<i64>() {
+                snapshot_age_seconds = Some(age.max(0));
+            }
+        }
+    }
+
     let truncated = role_assignments.len() >= 10_000;
 
     LiveRbacSnapshot {
@@ -420,15 +453,38 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
         per_subscription_role_counts: per_sub_counts,
         role_assignments_truncated: truncated,
         distinct_subscriptions: subs.into_iter().collect(),
+        last_synced_at_utc,
+        snapshot_age_seconds,
     }
 }
 
+#[cfg(test)]
 pub(super) fn build_deployment_identities_payload(
     manifest: &AzureIdentityManifest,
     snapshot: &LiveRbacSnapshot,
     mode: &str,
     category_filter: Option<&str>,
     subscription_filter: Option<&str>,
+) -> Value {
+    build_deployment_identities_payload_filtered(
+        manifest,
+        snapshot,
+        mode,
+        category_filter,
+        subscription_filter,
+        None,
+        None,
+    )
+}
+
+pub(super) fn build_deployment_identities_payload_filtered(
+    manifest: &AzureIdentityManifest,
+    snapshot: &LiveRbacSnapshot,
+    mode: &str,
+    category_filter: Option<&str>,
+    subscription_filter: Option<&str>,
+    status_filter: Option<&str>,
+    query_filter: Option<&str>,
 ) -> Value {
     let effective_mode = if mode.eq_ignore_ascii_case("blueprint") {
         "blueprint"
@@ -443,30 +499,64 @@ pub(super) fn build_deployment_identities_payload(
         .map(str::trim)
         .filter(|s| !s.is_empty() && *s != "all")
         .map(str::to_ascii_lowercase);
+    let status_filter_lc = status_filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+        .map(str::to_ascii_lowercase);
+    let q_filter_lc = query_filter
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
 
-    // Index role assignments by principal_id (lowercase)
+    // Index all role assignments by principal_id (unfiltered first for subscription backfill)
+    let mut ra_all_by_principal: BTreeMap<String, Vec<&ObservedRoleAssignment>> = BTreeMap::new();
     let mut ra_by_principal: BTreeMap<String, Vec<&ObservedRoleAssignment>> = BTreeMap::new();
+    let mut all_subs_set: BTreeSet<String> = snapshot
+        .distinct_subscriptions
+        .iter()
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
     for ra in &snapshot.role_assignments {
-        if let Some(ref sf) = sub_filter_lc {
-            let ra_sub = extract_subscription_from_arm_id(&ra.scope).to_ascii_lowercase();
-            if !ra_sub.is_empty() && ra_sub != *sf {
-                continue;
-            }
+        let ra_sub = extract_subscription_from_arm_id(&ra.scope).to_ascii_lowercase();
+        if !ra_sub.is_empty() {
+            all_subs_set.insert(ra_sub.clone());
         }
         if !ra.principal_id.is_empty() {
-            ra_by_principal
-                .entry(ra.principal_id.to_ascii_lowercase())
-                .or_default()
-                .push(ra);
+            let pid_lc = ra.principal_id.to_ascii_lowercase();
+            ra_all_by_principal.entry(pid_lc.clone()).or_default().push(ra);
+            if let Some(ref sf) = sub_filter_lc {
+                if !ra_sub.is_empty() && ra_sub != *sf {
+                    continue;
+                }
+            }
+            ra_by_principal.entry(pid_lc).or_default().push(ra);
         }
     }
 
-    // Map observed MIs to manifest entries
+    // Map observed MIs to manifest entries with subscription_id backfill
     let mut matched_by_entry: BTreeMap<&str, Vec<&ObservedManagedIdentity>> = BTreeMap::new();
     let mut unmatched_fdai: Vec<Value> = Vec::new();
+    let mut unmatched_high_priv_count = 0usize;
+    let mut unmatched_fingerprint: Vec<String> = Vec::new();
+
     for mi in &snapshot.identities {
+        let pid_lc = mi.principal_id.to_ascii_lowercase();
+        let all_mi_ras = ra_all_by_principal.get(&pid_lc).map(Vec::as_slice).unwrap_or(&[]);
+        let (backfilled_sub, observed_subs) = audit::resolve_mi_subscriptions(mi, all_mi_ras);
+        for s in &observed_subs {
+            all_subs_set.insert(s.clone());
+        }
         if let Some(ref sf) = sub_filter_lc {
-            if !mi.subscription_id.is_empty() && mi.subscription_id.to_ascii_lowercase() != *sf {
+            let matches_sub = if !observed_subs.is_empty() {
+                observed_subs.iter().any(|s| s == sf)
+            } else if !backfilled_sub.is_empty() {
+                backfilled_sub == *sf
+            } else {
+                true
+            };
+            if !matches_sub {
                 continue;
             }
         }
@@ -476,7 +566,7 @@ pub(super) fn build_deployment_identities_payload(
             let name_lc = mi.name.to_ascii_lowercase();
             if name_lc.contains("fdai") || !mi.component_tag.is_empty() {
                 let roles: Vec<String> = ra_by_principal
-                    .get(&mi.principal_id.to_ascii_lowercase())
+                    .get(&pid_lc)
                     .map(|list| {
                         list.iter()
                             .map(|r| r.role_name.clone())
@@ -485,27 +575,65 @@ pub(super) fn build_deployment_identities_payload(
                             .collect()
                     })
                     .unwrap_or_default();
+                let (risk_level, high_priv_roles) = audit::classify_unmatched_mi_risk(&roles);
+                if risk_level == "critical" {
+                    unmatched_high_priv_count += 1;
+                }
+                unmatched_fingerprint.push(format!("{}:{}:{}", mi.name, risk_level, roles.join(",")));
+                let verify_cli = if !mi.principal_id.is_empty() {
+                    format!(
+                        "az role assignment list --assignee \"{}\" --all -o table",
+                        mi.principal_id
+                    )
+                } else {
+                    format!("az identity list --query \"[?name=='{}']\" -o table", mi.name)
+                };
                 unmatched_fdai.push(json!({
                     "name": mi.name,
                     "resource_id": mi.resource_id,
-                    "subscription_id": mi.subscription_id,
+                    "subscription_id": backfilled_sub,
+                    "observed_subscriptions": observed_subs,
                     "resource_group": mi.resource_group,
                     "principal_id": mi.principal_id,
                     "client_id": mi.client_id,
                     "observed_roles": roles,
+                    "risk_level": risk_level,
+                    "high_privilege_roles": high_priv_roles,
+                    "verify_cli": verify_cli,
                 }));
             }
         }
     }
 
+    unmatched_fdai.sort_by(|a, b| {
+        let rank = |v: &Value| match v.get("risk_level").and_then(Value::as_str) {
+            Some("critical") => 0u8,
+            Some("warning") => 1u8,
+            _ => 2u8,
+        };
+        rank(a).cmp(&rank(b)).then_with(|| {
+            a.get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .cmp(b.get("name").and_then(Value::as_str).unwrap_or(""))
+        })
+    });
+
     let mut verified_count = 0usize;
     let mut missing_roles_count = 0usize;
     let mut over_privileged_count = 0usize;
+    let mut scope_escalated_count = 0usize;
+    let mut high_scope_escalation_count = 0usize;
+    let mut medium_scope_escalation_count = 0usize;
+    let mut unexpected_roles_count = 0usize;
+    let mut alert_identities_count = 0usize;
     let mut not_deployed_count = 0usize;
     let mut not_measured_count = 0usize;
     let mut no_identity_count = 0usize;
     let mut observed_fdai_mi_count = 0usize;
-    let mut rows: Vec<Value> = Vec::new();
+    let mut console_swa_observed_count = 0usize;
+    let mut identity_status_fingerprint: Vec<String> = Vec::new();
+    let mut all_rows: Vec<Value> = Vec::new();
 
     for entry in &manifest.identities {
         let matched = matched_by_entry
@@ -513,19 +641,25 @@ pub(super) fn build_deployment_identities_payload(
             .cloned()
             .unwrap_or_default();
         observed_fdai_mi_count += matched.len();
+        if entry.identity_kind == "none" {
+            console_swa_observed_count += matched.len();
+        }
 
         let mut actual_assignments: Vec<Value> = Vec::new();
         let mut actual_role_names: BTreeSet<String> = BTreeSet::new();
         let mut forbidden_hits: Vec<Value> = Vec::new();
         let mut observed_instances: Vec<Value> = Vec::new();
+        let mut ra_pairs: Vec<(&ObservedRoleAssignment, bool)> = Vec::new();
 
         for mi in &matched {
             let pid_lc = mi.principal_id.to_ascii_lowercase();
             let mi_ras = ra_by_principal.get(&pid_lc).cloned().unwrap_or_default();
+            let (backfilled_sub, observed_subs) = audit::resolve_mi_subscriptions(mi, &mi_ras);
             let mut mi_roles_vec = Vec::new();
             for ra in mi_ras {
                 actual_role_names.insert(ra.role_name.clone());
                 let is_forbidden = is_forbidden_role_hit(entry, ra);
+                ra_pairs.push((ra, is_forbidden));
                 if is_forbidden {
                     forbidden_hits.push(json!({
                         "role_name": ra.role_name,
@@ -551,13 +685,30 @@ pub(super) fn build_deployment_identities_payload(
             observed_instances.push(json!({
                 "name": mi.name,
                 "resource_id": mi.resource_id,
-                "subscription_id": mi.subscription_id,
+                "subscription_id": backfilled_sub,
+                "observed_subscriptions": observed_subs,
                 "resource_group": mi.resource_group,
                 "principal_id": mi.principal_id,
                 "client_id": mi.client_id,
                 "roles": mi_roles_vec,
             }));
         }
+
+        let scope_escalations = if effective_mode == "live" && snapshot.db_measured && !matched.is_empty() {
+            audit::evaluate_scope_escalations(entry, &ra_pairs)
+        } else {
+            Vec::new()
+        };
+        let unexpected_roles = if effective_mode == "live" && snapshot.db_measured && !matched.is_empty() {
+            audit::evaluate_unexpected_roles(entry, &ra_pairs)
+        } else {
+            Vec::new()
+        };
+        let partial_subscription_gaps = if effective_mode == "live" && snapshot.db_measured && !matched.is_empty() {
+            audit::evaluate_per_subscription_gaps(entry, &ra_pairs)
+        } else {
+            Vec::new()
+        };
 
         let mut missing_required_roles: Vec<String> = Vec::new();
         if !matched.is_empty() {
@@ -572,6 +723,30 @@ pub(super) fn build_deployment_identities_payload(
                     missing_required_roles.push(exp.role_name.clone());
                 }
             }
+            for gap in &partial_subscription_gaps {
+                let short_sub = &gap.subscription_id[..gap.subscription_id.len().min(8)];
+                for role in &gap.missing_roles {
+                    let entry_label = format!("{role} (sub:{short_sub})");
+                    if !missing_required_roles.contains(&entry_label) {
+                        missing_required_roles.push(entry_label);
+                    }
+                }
+            }
+        }
+
+        let actionable_scope_esc = audit::has_actionable_scope_escalation(&scope_escalations);
+        let has_high_esc = scope_escalations.iter().any(|e| e.severity == "high");
+        let has_med_esc = scope_escalations.iter().any(|e| e.severity == "medium");
+        if actionable_scope_esc {
+            scope_escalated_count += 1;
+            if has_high_esc {
+                high_scope_escalation_count += 1;
+            } else if has_med_esc {
+                medium_scope_escalation_count += 1;
+            }
+        }
+        if !unexpected_roles.is_empty() {
+            unexpected_roles_count += 1;
         }
 
         let verification_status = if entry.identity_kind == "none" {
@@ -586,24 +761,36 @@ pub(super) fn build_deployment_identities_payload(
         } else if !forbidden_hits.is_empty() {
             over_privileged_count += 1;
             "over_privileged"
+        } else if actionable_scope_esc {
+            "scope_escalated"
         } else if !missing_required_roles.is_empty() {
             missing_roles_count += 1;
             "missing_roles"
+        } else if !unexpected_roles.is_empty() {
+            "unexpected_roles"
         } else {
             verified_count += 1;
             "verified"
         };
 
-        if let Some(ref cf) = cat_filter_lc {
-            let include = if cf == "alerts_only" {
-                matches!(verification_status, "missing_roles" | "over_privileged")
-            } else {
-                entry.category.to_ascii_lowercase() == *cf
-            };
-            if !include {
-                continue;
-            }
+        if matches!(
+            verification_status,
+            "over_privileged" | "scope_escalated" | "missing_roles" | "unexpected_roles"
+        ) {
+            alert_identities_count += 1;
         }
+        if verification_status == "scope_escalated" && !missing_required_roles.is_empty() {
+            missing_roles_count += 1;
+        }
+
+        identity_status_fingerprint.push(format!(
+            "{}:{}:m{}:e{}:u{}",
+            entry.id,
+            verification_status,
+            missing_required_roles.len(),
+            scope_escalations.len(),
+            unexpected_roles.len()
+        ));
 
         let unique_pids: Vec<String> = observed_instances
             .iter()
@@ -635,7 +822,21 @@ pub(super) fn build_deployment_identities_payload(
             )
         };
 
-        rows.push(json!({
+        let role_diff_rows = audit::build_role_diff_rows(
+            entry,
+            &ra_pairs,
+            &scope_escalations,
+            &unexpected_roles,
+        );
+        let remediation_cli = audit::build_remediation_cli(
+            entry,
+            &forbidden_hits,
+            &scope_escalations,
+            &missing_required_roles,
+            &unexpected_roles,
+        );
+
+        all_rows.push(json!({
             "id": entry.id,
             "name_pattern": entry.name_pattern,
             "category": entry.category,
@@ -659,7 +860,12 @@ pub(super) fn build_deployment_identities_payload(
             "actual_assignments": actual_assignments,
             "missing_required_roles": missing_required_roles,
             "forbidden_hits": forbidden_hits,
+            "scope_escalations": scope_escalations,
+            "unexpected_roles": unexpected_roles,
+            "partial_subscription_gaps": partial_subscription_gaps,
+            "role_diff_rows": role_diff_rows,
             "verify_cli": verify_cli,
+            "remediation_cli": remediation_cli,
         }));
     }
 
@@ -702,14 +908,131 @@ pub(super) fn build_deployment_identities_payload(
         None
     };
 
+    let manifest_digest = azure_identity_manifest_digest_hex(EMBEDDED_AZURE_IDENTITY_MANIFEST_JSON);
+    let readiness = audit::evaluate_deployment_readiness(&audit::ReadinessInputs {
+        effective_mode: effective_mode.to_string(),
+        db_measured: snapshot.db_measured,
+        manifest_digest: manifest_digest.clone(),
+        last_synced_at_utc: snapshot.last_synced_at_utc.clone(),
+        age_seconds: snapshot.snapshot_age_seconds,
+        console_swa_observed_count,
+        over_privileged_count,
+        missing_roles_count,
+        scope_escalated_count,
+        high_scope_escalation_count,
+        medium_scope_escalation_count,
+        unexpected_roles_count,
+        unmatched_high_priv_count,
+        max_subscription_util_pct: util_pct.unwrap_or(0.0),
+        max_subscription_role_assignments: max_sub_ra,
+        role_assignment_limit: limit_u32,
+        role_assignments_truncated: snapshot.role_assignments_truncated,
+        identity_status_fingerprint,
+        unmatched_fingerprint,
+    });
+
+    let matrix_subs: BTreeSet<String> = if let Some(ref sf) = sub_filter_lc {
+        all_subs_set.iter().filter(|s| *s == sf).cloned().collect()
+    } else {
+        all_subs_set.clone()
+    };
+    let per_subscription_matrix = if snapshot.db_measured && effective_mode == "live" {
+        audit::build_per_subscription_matrix(
+            &matrix_subs,
+            &snapshot.per_subscription_role_counts,
+            limit_u32,
+            &all_rows,
+            &unmatched_fdai,
+        )
+    } else {
+        Vec::new()
+    };
+
+    // Apply presentation filters (category, status, q) while preserving global KPI & matrix integrity
+    let rows: Vec<Value> = all_rows
+        .into_iter()
+        .filter(|row| {
+            let status = row
+                .get("verification_status")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let cat = row.get("category").and_then(Value::as_str).unwrap_or("");
+            if let Some(ref cf) = cat_filter_lc {
+                let ok = if cf == "alerts_only" {
+                    matches!(
+                        status,
+                        "missing_roles" | "over_privileged" | "scope_escalated" | "unexpected_roles"
+                    )
+                } else {
+                    cat.eq_ignore_ascii_case(cf)
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            if let Some(ref sf) = status_filter_lc {
+                let ok = if sf == "alerts" {
+                    matches!(
+                        status,
+                        "missing_roles" | "over_privileged" | "scope_escalated" | "unexpected_roles"
+                    )
+                } else {
+                    status.eq_ignore_ascii_case(sf)
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            if let Some(ref q) = q_filter_lc {
+                let mut parts: Vec<&str> = Vec::new();
+                for k in ["id", "display_name_ko", "display_name_en", "name_pattern", "category"] {
+                    if let Some(v) = row.get(k).and_then(Value::as_str) {
+                        parts.push(v);
+                    }
+                }
+                if let Some(arr) = row.get("assigned_agents").and_then(Value::as_array) {
+                    parts.extend(arr.iter().filter_map(Value::as_str));
+                }
+                if let Some(arr) = row.get("expected_roles").and_then(Value::as_array) {
+                    parts.extend(arr.iter().filter_map(|r| r.get("role_name").and_then(Value::as_str)));
+                }
+                if let Some(arr) = row.get("actual_assignments").and_then(Value::as_array) {
+                    parts.extend(arr.iter().filter_map(|r| r.get("role_name").and_then(Value::as_str)));
+                }
+                if let Some(arr) = row.get("observed_instances").and_then(Value::as_array) {
+                    for inst in arr {
+                        for k in ["name", "principal_id", "resource_group", "subscription_id"] {
+                            if let Some(v) = inst.get(k).and_then(Value::as_str) {
+                                parts.push(v);
+                            }
+                        }
+                    }
+                }
+                let hay = parts.join(" ").to_ascii_lowercase();
+                if !hay.contains(q) {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let distinct_subs_vec: Vec<String> = all_subs_set.into_iter().collect();
+
     json!({
         "manifest_id": manifest.manifest_id,
         "schema_version": manifest.schema_version,
-        "manifest_digest": azure_identity_manifest_digest_hex(EMBEDDED_AZURE_IDENTITY_MANIFEST_JSON),
+        "manifest_digest": manifest_digest,
         "mode": effective_mode,
         "db_measured": snapshot.db_measured,
         "db_reason": snapshot.db_reason,
         "direct_infra_mutation_blocked": true,
+        "readiness_verdict": readiness.readiness_verdict,
+        "posture_score_100": readiness.posture_score_100,
+        "evidence_freshness": readiness.evidence_freshness,
+        "security_invariants": readiness.security_invariants,
+        "audit_digest_sha256": readiness.audit_digest_sha256,
+        "per_subscription_matrix": per_subscription_matrix,
         "categories": manifest.categories,
         "summary": {
             "total_manifest_identities": manifest.identities.len(),
@@ -718,11 +1041,17 @@ pub(super) fn build_deployment_identities_payload(
             "verified_count": verified_count,
             "missing_roles_count": missing_roles_count,
             "over_privileged_count": over_privileged_count,
+            "scope_escalated_count": scope_escalated_count,
+            "unexpected_roles_count": unexpected_roles_count,
+            "alert_identities_count": alert_identities_count,
             "not_deployed_count": not_deployed_count,
             "not_measured_count": not_measured_count,
             "no_identity_count": no_identity_count,
             "unmatched_fdai_count": unmatched_fdai.len(),
-            "distinct_subscriptions": snapshot.distinct_subscriptions,
+            "unmatched_high_priv_count": unmatched_high_priv_count,
+            "readiness_verdict": readiness.readiness_verdict,
+            "posture_score_100": readiness.posture_score_100,
+            "distinct_subscriptions": distinct_subs_vec,
             "total_subscription_role_assignments": if snapshot.db_measured { json!(scoped_total_ra) } else { Value::Null },
             "max_subscription_role_assignments": if snapshot.db_measured { json!(max_sub_ra) } else { Value::Null },
             "max_subscription_id": if snapshot.db_measured { json!(max_sub_id) } else { Value::Null },
@@ -754,8 +1083,21 @@ fn csv_escape_safe(raw: &str) -> String {
 }
 
 pub(super) fn render_identities_csv(payload: &Value) -> String {
+    let verdict = payload
+        .get("readiness_verdict")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let score = payload
+        .get("posture_score_100")
+        .and_then(Value::as_u64)
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let digest = payload
+        .get("audit_digest_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let mut lines = vec![
-        "id,display_name_ko,display_name_en,name_pattern,category,identity_kind,allows_target_write,enable_flag,terraform_module,verification_status,observed_principal_ids,expected_roles,observed_roles,missing_required_roles,forbidden_hits".to_string()
+        "id,display_name_ko,display_name_en,name_pattern,category,identity_kind,allows_target_write,enable_flag,terraform_module,verification_status,observed_principal_ids,expected_roles,observed_roles,missing_required_roles,forbidden_hits,scope_escalations,unexpected_roles,risk_level,readiness_verdict,posture_score_100,audit_digest_sha256".to_string()
     ];
     if let Some(items) = payload.get("identities").and_then(Value::as_array) {
         for item in items {
@@ -823,6 +1165,35 @@ pub(super) fn render_identities_csv(payload: &Value) -> String {
                         .join(" | ")
                 })
                 .unwrap_or_default();
+            let escalations = item
+                .get("scope_escalations")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|r| {
+                            let rn = r.get("role_name").and_then(Value::as_str)?;
+                            let lv = r.get("actual_scope_level").and_then(Value::as_str).unwrap_or("");
+                            let sev = r.get("severity").and_then(Value::as_str).unwrap_or("");
+                            Some(format!("{rn}@{lv} [{sev}]"))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                })
+                .unwrap_or_default();
+            let unexpected = item
+                .get("unexpected_roles")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|r| {
+                            let rn = r.get("role_name").and_then(Value::as_str)?;
+                            let sev = r.get("severity").and_then(Value::as_str).unwrap_or("");
+                            Some(format!("{rn} [{sev}]"))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                })
+                .unwrap_or_default();
 
             lines.push(
                 [
@@ -841,6 +1212,12 @@ pub(super) fn render_identities_csv(payload: &Value) -> String {
                     csv_escape_safe(&obs_roles),
                     csv_escape_safe(&missing),
                     csv_escape_safe(&forbidden),
+                    csv_escape_safe(&escalations),
+                    csv_escape_safe(&unexpected),
+                    csv_escape_safe(""),
+                    csv_escape_safe(verdict),
+                    csv_escape_safe(&score),
+                    csv_escape_safe(digest),
                 ]
                 .join(","),
             );
@@ -850,6 +1227,7 @@ pub(super) fn render_identities_csv(payload: &Value) -> String {
         for u in unmatched {
             let name = u.get("name").and_then(Value::as_str).unwrap_or("");
             let pid = u.get("principal_id").and_then(Value::as_str).unwrap_or("");
+            let risk = u.get("risk_level").and_then(Value::as_str).unwrap_or("info");
             let roles = u
                 .get("observed_roles")
                 .and_then(Value::as_array)
@@ -877,6 +1255,12 @@ pub(super) fn render_identities_csv(payload: &Value) -> String {
                     csv_escape_safe(&roles),
                     csv_escape_safe(""),
                     csv_escape_safe(""),
+                    csv_escape_safe(""),
+                    csv_escape_safe(""),
+                    csv_escape_safe(risk),
+                    csv_escape_safe(verdict),
+                    csv_escape_safe(&score),
+                    csv_escape_safe(digest),
                 ]
                 .join(","),
             );
@@ -924,12 +1308,14 @@ pub(super) async fn api_settings_iam_identities_get(
         fetch_live_rbac_snapshot(&state).await
     };
 
-    let payload = build_deployment_identities_payload(
+    let payload = build_deployment_identities_payload_filtered(
         &manifest,
         &snapshot,
         mode,
         query.category.as_deref(),
         query.subscription_id.as_deref(),
+        query.status.as_deref(),
+        query.q.as_deref(),
     );
 
     settings_json_response(
@@ -976,12 +1362,14 @@ pub(super) async fn api_settings_iam_identities_export(
     } else {
         fetch_live_rbac_snapshot(&state).await
     };
-    let payload = build_deployment_identities_payload(
+    let payload = build_deployment_identities_payload_filtered(
         &manifest,
         &snapshot,
         mode,
         query.category.as_deref(),
         query.subscription_id.as_deref(),
+        query.status.as_deref(),
+        query.q.as_deref(),
     );
 
     let fmt = query
@@ -1095,14 +1483,14 @@ mod deployment_identities_tests {
                     principal_type: "ServicePrincipal".to_string(),
                     role_definition_id: "7f951dda-4ed3-4680-a7ca-43fe172d538d".to_string(),
                     role_name: "AcrPull".to_string(),
-                    scope: "/subscriptions/sub-1/resourceGroups/rg-fdai".to_string(),
+                    scope: "/subscriptions/sub-1/resourceGroups/rg-fdai/providers/Microsoft.ContainerRegistry/registries/acrfdai".to_string(),
                 },
                 ObservedRoleAssignment {
                     principal_id: "pid-inv".to_string(),
                     principal_type: "ServicePrincipal".to_string(),
                     role_definition_id: "4633458b-17de-408a-b874-0445c86b69e6".to_string(),
                     role_name: "Key Vault Secrets User".to_string(),
-                    scope: "/subscriptions/sub-1/resourceGroups/rg-fdai".to_string(),
+                    scope: "/subscriptions/sub-1/resourceGroups/rg-fdai/providers/Microsoft.KeyVault/vaults/kvfdai/secrets/state-store-dsn".to_string(),
                 },
                 // isolated-executor only has AcrPull -> missing_roles
                 ObservedRoleAssignment {
@@ -1110,7 +1498,7 @@ mod deployment_identities_tests {
                     principal_type: "ServicePrincipal".to_string(),
                     role_definition_id: "7f951dda-4ed3-4680-a7ca-43fe172d538d".to_string(),
                     role_name: "AcrPull".to_string(),
-                    scope: "/subscriptions/sub-1/resourceGroups/rg-fdai".to_string(),
+                    scope: "/subscriptions/sub-1/resourceGroups/rg-fdai/providers/Microsoft.ContainerRegistry/registries/acrfdai".to_string(),
                 },
                 // operator-api accidentally has Owner -> over_privileged
                 ObservedRoleAssignment {
@@ -1125,6 +1513,8 @@ mod deployment_identities_tests {
             per_subscription_role_counts: BTreeMap::from([("sub-1".to_string(), 5)]),
             role_assignments_truncated: false,
             distinct_subscriptions: vec!["sub-1".to_string()],
+            last_synced_at_utc: Some("2026-12-17T00:00:00Z".to_string()),
+            snapshot_age_seconds: Some(90),
         };
 
         let payload = build_deployment_identities_payload(&manifest, &snapshot, "live", None, None);
@@ -1314,6 +1704,8 @@ mod deployment_identities_tests {
             ]),
             role_assignments_truncated: false,
             distinct_subscriptions: vec!["sub-a".to_string(), "sub-b".to_string()],
+            last_synced_at_utc: Some("2026-12-17T00:00:00Z".to_string()),
+            snapshot_age_seconds: Some(300),
         };
 
         // Category filter must preserve global KPI counts while filtering rows
@@ -1336,5 +1728,104 @@ mod deployment_identities_tests {
         let csv = render_identities_csv(&payload);
         assert!(csv.contains("unmatched:id-fdai-untracked-custom"));
         assert!(csv.contains("unmatched_drift"));
+    }
+
+    #[test]
+    fn deployment_identities_backfills_sub_detects_scope_escalation_unexpected_and_readiness() {
+        let manifest = load_embedded_azure_identity_manifest().expect("manifest");
+        let snapshot = LiveRbacSnapshot {
+            db_measured: true,
+            db_reason: None,
+            identities: vec![
+                ObservedManagedIdentity {
+                    resource_id: "scope-abc123/resource-group/rg-fdai-aca/providers/microsoft.managedidentity/userassignedidentities/id-fdai-console-koreacentral".to_string(),
+                    name: "id-fdai-console-koreacentral".to_string(),
+                    subscription_id: String::new(),
+                    resource_group: "rg-fdai-aca".to_string(),
+                    principal_id: "pid-console".to_string(),
+                    client_id: "cid-console".to_string(),
+                    component_tag: String::new(),
+                    vertical_tag: String::new(),
+                },
+                ObservedManagedIdentity {
+                    resource_id: "scope-abc123/resource-group/rg-fdai-aca/providers/microsoft.managedidentity/userassignedidentities/id-fdai-agent-console1".to_string(),
+                    name: "id-fdai-agent-console1".to_string(),
+                    subscription_id: String::new(),
+                    resource_group: "rg-fdai-aca".to_string(),
+                    principal_id: "pid-rogue".to_string(),
+                    client_id: "cid-rogue".to_string(),
+                    component_tag: String::new(),
+                    vertical_tag: String::new(),
+                },
+            ],
+            role_assignments: vec![
+                ObservedRoleAssignment {
+                    principal_id: "pid-console".to_string(),
+                    principal_type: "ServicePrincipal".to_string(),
+                    role_definition_id: "acdd72a7-3385-48ef-bd42-f606fba81ae7".to_string(),
+                    role_name: "Reader".to_string(),
+                    scope: "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string(),
+                },
+                ObservedRoleAssignment {
+                    principal_id: "pid-console".to_string(),
+                    principal_type: "ServicePrincipal".to_string(),
+                    role_definition_id: "73c42c96-874c-492b-b04d-ab87d138a893".to_string(),
+                    role_name: "Log Analytics Reader".to_string(),
+                    scope: "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string(),
+                },
+                ObservedRoleAssignment {
+                    principal_id: "pid-rogue".to_string(),
+                    principal_type: "ServicePrincipal".to_string(),
+                    role_definition_id: "b24988ac-6180-42a0-ab88-20f7382dd24c".to_string(),
+                    role_name: "Contributor".to_string(),
+                    scope: "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string(),
+                },
+            ],
+            total_subscription_role_assignments: 65,
+            per_subscription_role_counts: BTreeMap::from([(
+                "635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string(),
+                65,
+            )]),
+            role_assignments_truncated: false,
+            distinct_subscriptions: vec!["635f8861-9d50-4b05-b1f9-1ae35cf98389".to_string()],
+            last_synced_at_utc: Some("2026-12-17T01:00:00Z".to_string()),
+            snapshot_age_seconds: Some(120),
+        };
+
+        let payload = build_deployment_identities_payload_filtered(
+            &manifest,
+            &snapshot,
+            "live",
+            None,
+            None,
+            Some("scope_escalated"),
+            Some("console"),
+        );
+        assert_eq!(payload["readiness_verdict"], "BLOCK");
+        assert_eq!(payload["summary"]["scope_escalated_count"], 1);
+        assert_eq!(payload["summary"]["unexpected_roles_count"], 1);
+        assert_eq!(payload["summary"]["unmatched_high_priv_count"], 1);
+        assert_eq!(payload["evidence_freshness"]["freshness_status"], "fresh");
+        let items = payload["identities"].as_array().expect("filtered items");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["id"], "operator-api");
+        assert_eq!(
+            items[0]["observed_instances"][0]["subscription_id"],
+            "635f8861-9d50-4b05-b1f9-1ae35cf98389"
+        );
+        assert_eq!(items[0]["scope_escalations"].as_array().expect("esc").len(), 1);
+        assert_eq!(items[0]["unexpected_roles"].as_array().expect("unexp").len(), 1);
+        assert_eq!(
+            payload["unmatched_fdai_identities"][0]["risk_level"],
+            "critical"
+        );
+        assert_eq!(
+            payload["per_subscription_matrix"].as_array().expect("matrix").len(),
+            1
+        );
+        let csv = render_identities_csv(&payload);
+        assert!(csv.contains("scope_escalations,unexpected_roles,risk_level,readiness_verdict"));
+        assert!(csv.contains("BLOCK"));
+        assert!(csv.contains("critical"));
     }
 }

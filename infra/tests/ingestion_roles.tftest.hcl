@@ -175,7 +175,7 @@ override_module {
 override_module {
   target = module.document_intelligence_private_endpoint
   outputs = {
-    private_endpoint_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai/providers/Microsoft.Network/privateEndpoints/pe-di-fdai"
+    private_endpoint_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai/providers/Microsoft.Network/privateEndpoints/pep-di-fdai"
     private_dns_zone_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai/providers/Microsoft.Network/privateDnsZones/privatelink.cognitiveservices.azure.com"
     private_ip_address  = "10.60.0.10"
   }
@@ -530,7 +530,7 @@ run "terraform_owned_document_intelligence_binds_effective_worker_access" {
       output.document_intelligence_name == "di-fdai" &&
       output.document_intelligence_endpoint == "https://di-fdai.cognitiveservices.azure.com/" &&
       output.document_intelligence_resource_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai/providers/Microsoft.CognitiveServices/accounts/di-fdai" &&
-      output.document_intelligence_private_endpoint_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai/providers/Microsoft.Network/privateEndpoints/pe-di-fdai"
+      output.document_intelligence_private_endpoint_id == "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai/providers/Microsoft.Network/privateEndpoints/pep-di-fdai"
     )
     error_message = "Terraform-owned Document Intelligence must publish deterministic account and private-endpoint outputs."
   }

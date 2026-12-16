@@ -267,6 +267,9 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
                         "invalid --region '{val}' (expected lowercase Azure region slug)"
                     )));
                 }
+                if let Err(err) = fdai_contracts::azure_naming::azure_region_short_name(&val) {
+                    return Err(CliError::usage(format!("invalid --region '{val}': {err}")));
+                }
                 region = Some(val);
             }
             "--runtime" | "-r" => {
@@ -292,15 +295,23 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
             }
             "--resource-group" | "-g" => {
                 let val = next_arg_value(args, &mut idx, "--resource-group")?;
-                if !is_safe_slug(&val) {
-                    return Err(CliError::usage(format!("invalid --resource-group '{val}'")));
+                if let Err(err) = fdai_contracts::azure_naming::validate_caf_resource_name(
+                    fdai_contracts::azure_naming::CafResourceKind::ResourceGroup,
+                    &val,
+                ) {
+                    return Err(CliError::usage(format!(
+                        "invalid --resource-group '{val}': {err}"
+                    )));
                 }
                 resource_group = Some(val);
             }
             "--acr-name" => {
                 let val = next_arg_value(args, &mut idx, "--acr-name")?;
-                if !is_safe_slug(&val) {
-                    return Err(CliError::usage(format!("invalid --acr-name '{val}'")));
+                if let Err(err) = fdai_contracts::azure_naming::validate_caf_resource_name(
+                    fdai_contracts::azure_naming::CafResourceKind::ContainerRegistry,
+                    &val,
+                ) {
+                    return Err(CliError::usage(format!("invalid --acr-name '{val}': {err}")));
                 }
                 acr_name = Some(val);
             }
@@ -324,13 +335,31 @@ pub fn parse_provision_azure_args(args: &[String]) -> Result<Option<ProvisionAzu
             "--pg-server" => pg_server = Some(next_arg_value(args, &mut idx, "--pg-server")?),
             "--pg-rg" => pg_rg = Some(next_arg_value(args, &mut idx, "--pg-rg")?),
             "--storage-account" => {
-                storage_account = Some(next_arg_value(args, &mut idx, "--storage-account")?)
+                let val = next_arg_value(args, &mut idx, "--storage-account")?;
+                if let Err(err) = fdai_contracts::azure_naming::validate_caf_resource_name(
+                    fdai_contracts::azure_naming::CafResourceKind::StorageAccount,
+                    &val,
+                ) {
+                    return Err(CliError::usage(format!(
+                        "invalid --storage-account '{val}': {err}"
+                    )));
+                }
+                storage_account = Some(val);
             }
             "--storage-share" => {
                 storage_share = Some(next_arg_value(args, &mut idx, "--storage-share")?)
             }
             "--aks-cluster" => {
-                aks_cluster = Some(next_arg_value(args, &mut idx, "--aks-cluster")?)
+                let val = next_arg_value(args, &mut idx, "--aks-cluster")?;
+                if let Err(err) = fdai_contracts::azure_naming::validate_caf_resource_name(
+                    fdai_contracts::azure_naming::CafResourceKind::AksCluster,
+                    &val,
+                ) {
+                    return Err(CliError::usage(format!(
+                        "invalid --aks-cluster '{val}': {err}"
+                    )));
+                }
+                aks_cluster = Some(val);
             }
             "--aks-node-count" => {
                 aks_node_count = Some(next_arg_value(args, &mut idx, "--aks-node-count")?)
@@ -822,5 +851,72 @@ mod tests {
         ]))
         .expect("dry-run must succeed");
         assert!(dry.contains("DRY-RUN teardown azure plan"));
+    }
+
+    #[test]
+    fn provision_azure_enforces_microsoft_caf_naming_and_reviewed_regions() {
+        let bad_rg = parse_provision_azure_args(&s(&[
+            "--source",
+            ".",
+            "--resource-group",
+            "fdai-non-caf-rg",
+        ]))
+        .expect_err("non-CAF RG must fail");
+        assert_eq!(bad_rg.exit_code, 2);
+
+        let bad_acr = parse_provision_azure_args(&s(&[
+            "--source",
+            ".",
+            "--acr-name",
+            "cr-with-hyphen",
+        ]))
+        .expect_err("hyphenated ACR must fail");
+        assert_eq!(bad_acr.exit_code, 2);
+
+        let bad_sa = parse_provision_azure_args(&s(&[
+            "--source",
+            ".",
+            "--storage-account",
+            "sa123456invalid",
+        ]))
+        .expect_err("non-st storage account must fail");
+        assert_eq!(bad_sa.exit_code, 2);
+
+        let bad_aks = parse_provision_azure_args(&s(&[
+            "--source",
+            ".",
+            "--aks-cluster",
+            "k8s-cluster-01",
+        ]))
+        .expect_err("non-aks cluster name must fail");
+        assert_eq!(bad_aks.exit_code, 2);
+
+        let bad_region = parse_provision_azure_args(&s(&[
+            "--source",
+            ".",
+            "--region",
+            "unknownmarsregion",
+        ]))
+        .expect_err("unreviewed region must fail");
+        assert_eq!(bad_region.exit_code, 2);
+
+        let ok_plan = parse_provision_azure_args(&s(&[
+            "--source",
+            ".",
+            "--region",
+            "koreacentral",
+            "--resource-group",
+            "rg-fdai-aca-krc-123456",
+            "--acr-name",
+            "crfdaiconsole123456",
+            "--storage-account",
+            "stfdaipgnfs123456",
+            "--aks-cluster",
+            "aks-fdai-console-krc-123456",
+            "--dry-run",
+        ]))
+        .expect("CAF-compliant flags must succeed")
+        .expect("plan");
+        assert_eq!(ok_plan.resource_group.as_deref(), Some("rg-fdai-aca-krc-123456"));
     }
 }

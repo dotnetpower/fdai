@@ -2,16 +2,21 @@ pub const REGION: &str = "[a-z][a-z0-9]{1,31}";
 pub const TOKEN: &str = "[a-z][a-z0-9]{1,7}";
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 pub fn azure_region_short_name(mut region: String) -> Result<String, &'static str> {
-    if region.is_empty() {
+    if region.trim().is_empty() {
         return Err("missing_required_input");
     }
-    Err("runtime_binding_required")
+    fdai_contracts::azure_naming::azure_region_short_name(&region)
+        .map(str::to_string)
+        .map_err(|_| "unsupported_azure_region")
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]
 pub fn reviewed_azure_region_short_names() -> std::collections::BTreeMap<String, String> {
-    std::collections::BTreeMap::new()
+    fdai_contracts::azure_naming::reviewed_azure_region_short_names()
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
@@ -71,6 +76,7 @@ pub fn read_resource_groups(mut subscription_id: String) -> Result<String, &'sta
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[allow(clippy::type_complexity)]
 pub fn validate_region_short_name(mut token: String) -> Result<(), &'static str> {
-    Err("runtime_binding_required")
+    fdai_contracts::azure_naming::validate_region_short_name(&token)
+        .map_err(|_| "invalid_region_short_token")
 }
 

@@ -20,7 +20,17 @@ OPS_RG="${OPS_RG:?set OPS_RG (e.g. rg-fdai-ops-krc)}"
 REGION="${REGION:?set REGION (e.g. koreacentral)}"
 EXPECTED_SUBSCRIPTION="${AZURE_SUBSCRIPTION_ID:?set AZURE_SUBSCRIPTION_ID}"
 EXPECTED_TENANT="${AZURE_TENANT_ID:?set AZURE_TENANT_ID}"
-NAME="${1:-st$(openssl rand -hex 8 | cut -c1-16)}"
+DETERMINISTIC_SUFFIX="$(printf '%s:%s' "${EXPECTED_SUBSCRIPTION,,}" "${OPS_RG,,}" | sha256sum | cut -c1-12)"
+NAME="${1:-stfdaiops${DETERMINISTIC_SUFFIX}}"
+
+if [[ ! "${OPS_RG,,}" =~ ^rg-[a-z0-9._()-]{1,87}$ ]]; then
+  echo "ERROR: OPS_RG '${OPS_RG}' must follow Microsoft CAF prefix 'rg-'" >&2
+  exit 2
+fi
+if [[ ! "$NAME" =~ ^st[a-z0-9]{1,22}$ ]]; then
+  echo "ERROR: state storage account name '${NAME}' must follow Microsoft CAF prefix 'st' (3..24 lowercase alphanumeric)" >&2
+  exit 2
+fi
 
 /bin/bash "$HERE/../../scripts/deployment/azure/verify-azure-context.sh" \
   "$EXPECTED_SUBSCRIPTION" "$EXPECTED_TENANT"

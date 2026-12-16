@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Private endpoint name, e.g. pe-kv-fdai-dev-krc."
+  description = "Private endpoint name (CAF: pep-<workload>[-component][-env][-region], e.g. pep-kv-fdai-dev-krc)."
   type        = string
 }
 

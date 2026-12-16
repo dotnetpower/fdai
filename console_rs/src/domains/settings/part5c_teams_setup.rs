@@ -899,17 +899,7 @@ pub(super) struct TeamsBotProvisionPlanRequest {
 }
 
 fn sanitize_az_bot_name(raw: &str) -> String {
-    let cleaned: String = raw
-        .trim()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .take(40)
-        .collect();
-    if cleaned.len() >= 4 {
-        cleaned.to_ascii_lowercase()
-    } else {
-        String::from("fdai-ops-teams-bot")
-    }
+    fdai_contracts::azure_naming::sanitize_caf_bot_name(raw)
 }
 
 fn is_safe_az_rg_name(raw: &str) -> bool {
@@ -1385,6 +1375,13 @@ mod tests {
             m.get("id").and_then(Value::as_str),
             Some("11111111-2222-3333-4444-555555555555")
         );
+    }
+
+    #[test]
+    fn sanitize_az_bot_name_enforces_microsoft_caf_bot_prefix() {
+        assert_eq!(sanitize_az_bot_name("FDAI Approval Bot"), "bot-fdai-approval-bot");
+        assert_eq!(sanitize_az_bot_name("bot-fdai-custom"), "bot-fdai-custom");
+        assert_eq!(sanitize_az_bot_name("  "), "bot-fdai-ops-teams");
     }
 
     #[test]

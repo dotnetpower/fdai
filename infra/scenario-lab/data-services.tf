@@ -170,14 +170,14 @@ resource "azurerm_private_dns_zone_virtual_network_link" "openai_lab" {
 resource "azurerm_private_endpoint" "azure_openai" {
   count = var.data_services_enabled ? 1 : 0
 
-  name                = "pe-${local.suffix}-oai"
+  name                = "pep-${local.suffix}-oai"
   location            = data.azurerm_resource_group.scenario_lab.location
   resource_group_name = data.azurerm_resource_group.scenario_lab.name
   subnet_id           = azurerm_subnet.private_endpoints.id
   tags                = local.tags
 
   private_service_connection {
-    name                           = "pe-${local.suffix}-oai-psc"
+    name                           = "pep-${local.suffix}-oai-psc"
     private_connection_resource_id = module.azure_openai[0].resource_id
     subresource_names              = ["account"]
     is_manual_connection           = false

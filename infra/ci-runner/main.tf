@@ -79,7 +79,7 @@ resource "azurerm_public_ip" "egress" {
 }
 
 resource "azurerm_nat_gateway" "ci" {
-  name                = "nat-${var.name}"
+  name                = "ng-${var.name}"
   resource_group_name = azurerm_resource_group.ci.name
   location            = var.location
   sku_name            = "Standard"

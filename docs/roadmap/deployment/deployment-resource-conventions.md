@@ -197,6 +197,22 @@ replacement work after state reaches the canonical keys.
 | Foundry account project | `proj-` | 2-64; alphanumerics + hyphens | `proj-fdai-search` |
 | Azure Bot (HIL Adaptive Cards) | `bot-` | 2-64 | `bot-fdai` |
 | Static Web App | `stapp-` | 2-40 | `stapp-fdai`, `stapp-fdai-design-mocks-dev-ea` |
+| AKS Cluster | `aks-` | 1-63; alphanumerics + hyphens/underscores | `aks-fdai-dev-krc` |
+| Storage Account | `st` | 3-24; **lowercase alphanumeric only, no hyphens** | `stfdaidocdevkrc1a2b3c` |
+| NAT Gateway | `ng-` | 1-80 | `ng-fdai-dev-krc` |
+| Private Endpoint | `pep-` | 2-80 | `pep-kv-fdai-dev-krc` |
+| Private Link Service | `pl-` | 2-80 | `pl-fdai-gw-aks` |
+| Virtual Network Peering | `peer-` | 2-80 | `peer-fdai-to-aks` |
+| Event Grid System Topic / Subscription | `egst-` / `evgs-` | 3-50 / 3-64 | `egst-fdai-inventory`, `evgs-fdai-realtime-resource-events` |
+| Service Bus Namespace | `sbns-` | 6-50 | `sbns-fdai-dev` |
+| Cosmos DB for NoSQL Account | `cosno-` | 3-44; lowercase | `cosno-fdai-dev` |
+| Communication / Email Communication Service | `acs-` / `ecs-` | 1-63 | `acs-fdai`, `ecs-fdai` |
+| Managed Data Disk | `disk-` | 1-80 | `disk-fdai-data` |
+
+The canonical machine-readable Microsoft CAF prefix and reviewed region-token specification lives in
+`crates/contracts/fdai-contracts/src/azure_naming.rs`, is consumed by `fdai-deployment-cli`,
+`console_rs`, `fdai-domain-core`, and deployment scripts, and is enforced across Terraform and shell
+provisioning paths by `fdai-xtask`.
 
 ### Length-safety rules
 

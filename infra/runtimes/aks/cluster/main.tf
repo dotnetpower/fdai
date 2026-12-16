@@ -34,7 +34,7 @@ resource "azurerm_public_ip" "egress" {
 }
 
 resource "azurerm_nat_gateway" "egress" {
-  name                    = "nat-${local.name}"
+  name                    = "ng-${local.name}"
   location                = var.location
   resource_group_name     = var.resource_group_name
   sku_name                = "Standard"

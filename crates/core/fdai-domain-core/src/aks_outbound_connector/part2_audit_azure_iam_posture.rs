@@ -437,7 +437,7 @@ pub(super) fn build_supporting_resources(
         GatewayExposureKind::InternalLoadBalancer => {}
         GatewayExposureKind::VnetPeeringPlusIlb => {
             resources.push(ProvisioningResourceItem {
-                resource_id: format!("peering-fdai-to-{}", input.target_cluster_name),
+                resource_id: format!("peer-fdai-to-{}", input.target_cluster_name),
                 resource_kind: String::from("VNet Peering (FDAI -> Target)"),
                 terraform_type: String::from("azurerm_virtual_network_peering"),
                 scope: ProvisioningScope::FdaiSubscription,
@@ -446,7 +446,7 @@ pub(super) fn build_supporting_resources(
                 rollback_action: String::from("Delete bidirectional VNet peering links"),
             });
             resources.push(ProvisioningResourceItem {
-                resource_id: format!("peering-{}-to-fdai", input.target_cluster_name),
+                resource_id: format!("peer-{}-to-fdai", input.target_cluster_name),
                 resource_kind: String::from("VNet Peering (Target -> FDAI)"),
                 terraform_type: String::from("azurerm_virtual_network_peering"),
                 scope: ProvisioningScope::TargetSubscription,
@@ -457,7 +457,7 @@ pub(super) fn build_supporting_resources(
         }
         GatewayExposureKind::PrivateLinkService => {
             resources.push(ProvisioningResourceItem {
-                resource_id: format!("pls-fdai-gw-{}", input.target_cluster_name),
+                resource_id: format!("pl-fdai-gw-{}", input.target_cluster_name),
                 resource_kind: String::from("Azure Private Link Service (Gateway)"),
                 terraform_type: String::from("azurerm_private_link_service"),
                 scope: ProvisioningScope::FdaiSubscription,
@@ -468,7 +468,7 @@ pub(super) fn build_supporting_resources(
                 rollback_action: String::from("Reject endpoint connection and remove PLS subscription approval"),
             });
             resources.push(ProvisioningResourceItem {
-                resource_id: format!("pe-fdai-gw-{}", input.target_cluster_name),
+                resource_id: format!("pep-fdai-gw-{}", input.target_cluster_name),
                 resource_kind: String::from("Private Endpoint + Private DNS A Record"),
                 terraform_type: String::from("azurerm_private_endpoint"),
                 scope: ProvisioningScope::TargetSubscription,
@@ -482,7 +482,7 @@ pub(super) fn build_supporting_resources(
     if auth_profile == AuthProfile::EntraWorkloadIdentity && input.observer_uami_client_id.is_none()
     {
         resources.push(ProvisioningResourceItem {
-            resource_id: format!("uami-fdai-obs-{}", input.target_cluster_name),
+            resource_id: format!("id-fdai-obs-{}", input.target_cluster_name),
             resource_kind: String::from("Observer User-Assigned Managed Identity (Zero Azure RBAC) + OIDC Federated Credential"),
             terraform_type: String::from("azurerm_user_assigned_identity"),
             scope: ProvisioningScope::TargetSubscription,
@@ -914,7 +914,7 @@ pub(super) fn render_supporting_terraform_hcl(
                 hcl.push_str(&format!(
                     "resource \"azurerm_private_link_service\" \"{lbl}\" {{\n\
                      \x20 provider                       = {provider_alias}\n\
-                     \x20 name                           = \"pls-fdai-gw-{cluster_label}\"\n\
+                     \x20 name                           = \"pl-fdai-gw-{cluster_label}\"\n\
                      \x20 resource_group_name            = var.fdai_resource_group\n\
                      \x20 location                       = var.fdai_location\n\
                      {approval_lines}\
@@ -933,7 +933,7 @@ pub(super) fn render_supporting_terraform_hcl(
                 hcl.push_str(&format!(
                     "resource \"azurerm_private_endpoint\" \"{lbl}\" {{\n\
                      \x20 provider            = {provider_alias}\n\
-                     \x20 name                = \"pe-fdai-gw-{cluster_label}\"\n\
+                     \x20 name                = \"pep-fdai-gw-{cluster_label}\"\n\
                      \x20 resource_group_name = var.target_resource_group\n\
                      \x20 location            = var.target_location\n\
                      \x20 subnet_id           = var.target_subnet_id\n\
@@ -974,10 +974,15 @@ pub(super) fn render_supporting_terraform_hcl(
                             input.gateway_vnet_id.as_str(),
                         )
                     };
+                let peer_name = if item.scope == ProvisioningScope::FdaiSubscription {
+                    format!("peer-fdai-to-{cluster_label}")
+                } else {
+                    format!("peer-{cluster_label}-to-fdai")
+                };
                 hcl.push_str(&format!(
                     "resource \"azurerm_virtual_network_peering\" \"{lbl}\" {{\n\
                      \x20 provider                  = {provider_alias}\n\
-                     \x20 name                      = \"{lbl}\"\n\
+                     \x20 name                      = \"{peer_name}\"\n\
                      \x20 resource_group_name       = {rg_expr}\n\
                      \x20 virtual_network_name      = {vnet_expr}\n\
                      \x20 remote_virtual_network_id = \"{remote_vnet_id}\"\n\

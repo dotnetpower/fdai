@@ -118,7 +118,7 @@ locals {
 # runner resolves the state account privately.
 module "state_blob_pe" {
   source                = "../modules/private-endpoint"
-  name                  = "pe-st-${local.suffix}"
+  name                  = "pep-st-${local.suffix}"
   location              = var.region
   resource_group_name   = azurerm_resource_group.ops.name
   subnet_id             = azurerm_subnet.pe.id

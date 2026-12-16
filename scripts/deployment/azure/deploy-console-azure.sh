@@ -112,6 +112,106 @@ validate_azure_region() {
     echo "ERROR: invalid --region '${val}' (expected lowercase Azure region slug)" >&2
     exit 2
   fi
+  if ! azure_region_short "$val" >/dev/null; then
+    echo "ERROR: --region '${val}' is not in the reviewed Microsoft CAF Azure region table" >&2
+    exit 2
+  fi
+}
+
+# Canonical Microsoft CAF Azure public-region short token table (synchronized with fdai-contracts::azure_naming).
+azure_region_short() {
+  case "${1,,}" in
+    australiaeast) printf '%s\n' "aue" ;;
+    australiacentral) printf '%s\n' "auc" ;;
+    australiacentral2) printf '%s\n' "auc2" ;;
+    australiasoutheast) printf '%s\n' "ause" ;;
+    austriaeast) printf '%s\n' "ate" ;;
+    belgiumcentral) printf '%s\n' "bec" ;;
+    brazilsouth) printf '%s\n' "brs" ;;
+    brazilsoutheast) printf '%s\n' "brse" ;;
+    canadacentral) printf '%s\n' "cac" ;;
+    canadaeast) printf '%s\n' "cae" ;;
+    centralindia) printf '%s\n' "cin" ;;
+    centralus) printf '%s\n' "cus" ;;
+    chilecentral) printf '%s\n' "clc" ;;
+    eastasia) printf '%s\n' "ea" ;;
+    eastus) printf '%s\n' "eus" ;;
+    eastus2) printf '%s\n' "eus2" ;;
+    francecentral) printf '%s\n' "frc" ;;
+    francesouth) printf '%s\n' "frs" ;;
+    germanynorth) printf '%s\n' "gn" ;;
+    germanywestcentral) printf '%s\n' "gwc" ;;
+    indonesiacentral) printf '%s\n' "idc" ;;
+    israelcentral) printf '%s\n' "ilc" ;;
+    italynorth) printf '%s\n' "itn" ;;
+    japaneast) printf '%s\n' "jpe" ;;
+    japanwest) printf '%s\n' "jpw" ;;
+    koreacentral) printf '%s\n' "krc" ;;
+    koreasouth) printf '%s\n' "krs" ;;
+    malaysiawest) printf '%s\n' "myw" ;;
+    mexicocentral) printf '%s\n' "mxc" ;;
+    newzealandnorth) printf '%s\n' "nzn" ;;
+    northcentralus) printf '%s\n' "ncus" ;;
+    northeurope) printf '%s\n' "neu" ;;
+    norwayeast) printf '%s\n' "nwe" ;;
+    norwaywest) printf '%s\n' "nww" ;;
+    polandcentral) printf '%s\n' "plc" ;;
+    qatarcentral) printf '%s\n' "qac" ;;
+    southafricanorth) printf '%s\n' "san" ;;
+    southafricawest) printf '%s\n' "saw" ;;
+    southcentralus) printf '%s\n' "scus" ;;
+    southeastasia) printf '%s\n' "sea" ;;
+    southindia) printf '%s\n' "sin" ;;
+    spaincentral) printf '%s\n' "spc" ;;
+    swedencentral) printf '%s\n' "swc" ;;
+    switzerlandnorth) printf '%s\n' "swn" ;;
+    switzerlandwest) printf '%s\n' "sww" ;;
+    taiwannorth) printf '%s\n' "twn" ;;
+    uaecentral) printf '%s\n' "uac" ;;
+    uaenorth) printf '%s\n' "uan" ;;
+    uksouth) printf '%s\n' "uks" ;;
+    ukwest) printf '%s\n' "ukw" ;;
+    westcentralus) printf '%s\n' "wcus" ;;
+    westeurope) printf '%s\n' "weu" ;;
+    westindia) printf '%s\n' "win" ;;
+    westus) printf '%s\n' "wus" ;;
+    westus2) printf '%s\n' "wus2" ;;
+    westus3) printf '%s\n' "wus3" ;;
+    *) return 1 ;;
+  esac
+}
+
+validate_caf_rg() {
+  local label="$1" val="$2"
+  validate_azure_resource_group "$label" "$val"
+  if [[ ! "${val,,}" =~ ^rg- ]]; then
+    echo "ERROR: ${label} '${val}' must follow Microsoft CAF prefix 'rg-'" >&2
+    exit 2
+  fi
+}
+
+validate_caf_acr() {
+  local val="$1"
+  if [[ ! "$val" =~ ^cr[a-z0-9]{3,48}$ ]]; then
+    echo "ERROR: --acr-name '${val}' must follow Microsoft CAF prefix 'cr' (5..50 lowercase alphanumeric, no hyphens)" >&2
+    exit 2
+  fi
+}
+
+validate_caf_storage_account() {
+  local val="$1"
+  if [[ ! "$val" =~ ^st[a-z0-9]{1,22}$ ]]; then
+    echo "ERROR: --storage-account '${val}' must follow Microsoft CAF prefix 'st' (3..24 lowercase alphanumeric, no hyphens)" >&2
+    exit 2
+  fi
+}
+
+validate_caf_aks() {
+  local val="$1"
+  if [[ ! "${val,,}" =~ ^aks-[a-z0-9][a-z0-9_-]{0,58}$ ]]; then
+    echo "ERROR: --aks-cluster '${val}' must follow Microsoft CAF prefix 'aks-' (1..63 chars)" >&2
+    exit 2
+  fi
 }
 
 validate_positive_int() {
@@ -231,15 +331,16 @@ fi
 
 [[ -n "$REGION" ]] && validate_azure_region "$REGION"
 [[ -n "$SUBSCRIPTION_ID" ]] && validate_safe_slug "--subscription" "$SUBSCRIPTION_ID"
-[[ -n "$RG" ]] && validate_azure_resource_group "--resource-group" "$RG"
-[[ -n "$ACR_NAME" ]] && validate_safe_slug "--acr-name" "$ACR_NAME"
+[[ -n "$RG" ]] && validate_caf_rg "--resource-group" "$RG"
+[[ -n "$ACR_NAME" ]] && validate_caf_acr "$ACR_NAME"
 [[ -n "$ENTRA_APP_NAME" ]] && validate_safe_slug "--entra-app-name" "$ENTRA_APP_NAME"
 [[ -n "$CUSTOM_DOMAIN" ]] && validate_safe_slug "--custom-domain" "$CUSTOM_DOMAIN"
-[[ -n "$DNS_RG" ]] && validate_safe_slug "--dns-rg" "$DNS_RG"
+[[ -n "$DNS_RG" ]] && validate_azure_resource_group "--dns-rg" "$DNS_RG"
 [[ -n "$DNS_ZONE" ]] && validate_safe_slug "--dns-zone" "$DNS_ZONE"
 [[ -n "$EXISTING_PG_SERVER" ]] && validate_safe_slug "--pg-server" "$EXISTING_PG_SERVER"
-[[ -n "$EXISTING_PG_RG" ]] && validate_safe_slug "--pg-rg" "$EXISTING_PG_RG"
-[[ -n "$AKS_CLUSTER" ]] && validate_safe_slug "--aks-cluster" "$AKS_CLUSTER"
+[[ -n "$EXISTING_PG_RG" ]] && validate_azure_resource_group "--pg-rg" "$EXISTING_PG_RG"
+[[ -n "$STORAGE_ACCOUNT" ]] && validate_caf_storage_account "$STORAGE_ACCOUNT"
+[[ -n "$AKS_CLUSTER" ]] && validate_caf_aks "$AKS_CLUSTER"
 [[ -n "$AKS_VM_SIZE" ]] && validate_safe_slug "--aks-vm-size" "$AKS_VM_SIZE"
 validate_positive_int "--aks-node-count" "$AKS_NODE_COUNT"
 validate_k8s_namespace "$K8S_NAMESPACE"
@@ -326,6 +427,7 @@ fi
 
 if [[ "$DRY_RUN" == "1" ]]; then
   REGION_DISPLAY="${REGION:-auto-same-region}"
+  REGION_SHORT_DISPLAY="$( [[ -n "$REGION" ]] && azure_region_short "$REGION" || echo "auto" )"
   if [[ -n "$RG" ]]; then
     RG_DISPLAY="$RG"
   else
@@ -336,9 +438,9 @@ if [[ "$DRY_RUN" == "1" ]]; then
     fi
     if [[ -n "$DRY_SUB_ID" ]]; then
       DRY_SUB_HASH="$(printf '%s' "$DRY_SUB_ID" | sha256sum | cut -c1-6)"
-      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_DISPLAY}-${DRY_SUB_HASH}"
+      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_SHORT_DISPLAY}-${DRY_SUB_HASH}"
     else
-      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_DISPLAY}"
+      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_SHORT_DISPLAY}"
     fi
   fi
   echo "[deploy-console-azure] DRY-RUN plan (no Azure changes applied):"
@@ -410,13 +512,14 @@ if [[ -z "$REGION" ]]; then
   fi
 fi
 
-RG="${RG:-rg-fdai-${RUNTIME}-${REGION}-${SUB_HASH}}"
+REGION_SHORT="$(azure_region_short "$REGION")"
+RG="${RG:-rg-fdai-${RUNTIME}-${REGION_SHORT}-${SUB_HASH}}"
 ACR_NAME="${ACR_NAME:-crfdaiconsole${SUB_HASH}}"
-ENV_NAME="cae-fdai-console-${REGION}"
-AKS_CLUSTER="${AKS_CLUSTER:-aks-fdai-console-${REGION}-${SUB_HASH}}"
-UAMI_CONSOLE="id-fdai-console-${REGION}"
-UAMI_CORE="id-fdai-core-observer-${REGION}"
-PG_SERVER="${EXISTING_PG_SERVER:-psql-fdai-console-${SUB_HASH}}"
+ENV_NAME="cae-fdai-console-${REGION_SHORT}"
+AKS_CLUSTER="${AKS_CLUSTER:-aks-fdai-console-${REGION_SHORT}-${SUB_HASH}}"
+UAMI_CONSOLE="id-fdai-console-${REGION_SHORT}"
+UAMI_CORE="id-fdai-core-observer-${REGION_SHORT}"
+PG_SERVER="${EXISTING_PG_SERVER:-psql-fdai-console-${REGION_SHORT}-${SUB_HASH}}"
 PG_RG="${EXISTING_PG_RG:-$RG}"
 PG_USER="fdaiadmin"
 PG_DB="fdai"
@@ -990,9 +1093,9 @@ if [[ "$RUNTIME" == "aca" ]]; then
   if [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
     STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stfdaipgnfs${SUB_HASH}}"
     STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
-    VNET_NAME="vnet-fdai-aca-${REGION}"
-    SUBNET_ACA="snet-aca-infra"
-    SUBNET_PE="snet-private-endpoints"
+    VNET_NAME="vnet-fdai-aca-${REGION_SHORT}"
+    SUBNET_ACA="snet-fdai-aca"
+    SUBNET_PE="snet-fdai-pe"
     echo "[deploy-console-azure] Provisioning VNet + Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) for persistent PostgreSQL..."
     if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
       az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
@@ -1023,18 +1126,18 @@ if [[ "$RUNTIME" == "aca" ]]; then
         -n "link-${VNET_NAME}" --virtual-network "$VNET_NAME" --registration-enabled false -o none
     fi
     SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
-    if ! az network private-endpoint show -g "$RG" -n "pe-${STORAGE_ACCOUNT}-file" >/dev/null 2>&1; then
-      az network private-endpoint create -g "$RG" -n "pe-${STORAGE_ACCOUNT}-file" -l "$REGION" \
+    if ! az network private-endpoint show -g "$RG" -n "pep-${STORAGE_ACCOUNT}-file" >/dev/null 2>&1; then
+      az network private-endpoint create -g "$RG" -n "pep-${STORAGE_ACCOUNT}-file" -l "$REGION" \
         --vnet-name "$VNET_NAME" --subnet "$SUBNET_PE" \
         --private-connection-resource-id "$SA_ID" \
-        --group-id file --connection-name "conn-${STORAGE_ACCOUNT}-file" -o none
+        --group-id file --connection-name "psc-${STORAGE_ACCOUNT}-file" -o none
     fi
     DNS_ZONE_ID="$(az network private-dns zone show -g "$RG" -n privatelink.file.core.windows.net --query id -o tsv)"
-    if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "pe-${STORAGE_ACCOUNT}-file" -n default >/dev/null 2>&1; then
-      az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "pe-${STORAGE_ACCOUNT}-file" \
+    if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "pep-${STORAGE_ACCOUNT}-file" -n default >/dev/null 2>&1; then
+      az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "pep-${STORAGE_ACCOUNT}-file" \
         -n default --private-dns-zone "$DNS_ZONE_ID" --zone-name file -o none
     fi
-    PE_IP="$(az network private-endpoint show -g "$RG" -n "pe-${STORAGE_ACCOUNT}-file" --query 'customDnsConfigs[0].ipAddresses[0]' -o tsv)"
+    PE_IP="$(az network private-endpoint show -g "$RG" -n "pep-${STORAGE_ACCOUNT}-file" --query 'customDnsConfigs[0].ipAddresses[0]' -o tsv)"
     if [[ -n "$PE_IP" ]] && ! az network private-dns record-set a show -g "$RG" -z privatelink.file.core.windows.net -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
       az network private-dns record-set a add-record -g "$RG" -z privatelink.file.core.windows.net \
         -n "$STORAGE_ACCOUNT" -a "$PE_IP" -o none
@@ -1228,8 +1331,8 @@ MIG_DOCKER_EOF
     fi
 
     echo "[deploy-console-azure] Running one-shot ACA migration job against ca-fdai-postgres:5432..."
-    az containerapp job delete -g "$RG" -n job-fdai-pg-migrate --yes >/dev/null 2>&1 || true
-    az containerapp job create -g "$RG" -n job-fdai-pg-migrate \
+    az containerapp job delete -g "$RG" -n caj-fdai-pg-migrate --yes >/dev/null 2>&1 || true
+    az containerapp job create -g "$RG" -n caj-fdai-pg-migrate \
       --environment "$ENV_NAME" \
       --trigger-type Manual \
       --replica-timeout 300 \
@@ -1248,16 +1351,16 @@ MIG_DOCKER_EOF
         PGDATABASE="${PG_DB}" \
         PGPASSWORD=secretref:pg-password \
       -o none
-    MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n job-fdai-pg-migrate --query name -o tsv)"
+    MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n caj-fdai-pg-migrate --query name -o tsv)"
     MIG_STATUS="Running"
     for _ in $(seq 1 60); do
-      MIG_STATUS="$(az containerapp job execution show -g "$RG" -n job-fdai-pg-migrate --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
+      MIG_STATUS="$(az containerapp job execution show -g "$RG" -n caj-fdai-pg-migrate --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
       if [[ "$MIG_STATUS" == "Succeeded" || "$MIG_STATUS" == "Failed" ]]; then
         break
       fi
       sleep 5
     done
-    az containerapp job delete -g "$RG" -n job-fdai-pg-migrate --yes >/dev/null 2>&1 || true
+    az containerapp job delete -g "$RG" -n caj-fdai-pg-migrate --yes >/dev/null 2>&1 || true
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
       echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS})" >&2
       exit 1

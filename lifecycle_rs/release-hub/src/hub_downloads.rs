@@ -28,7 +28,13 @@ pub const MAX_DOWNLOAD_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 const MANIFEST_TTL_SECS: u64 = 3600;
 const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 
-pub const ALLOWED_DOWNLOAD_TOOLS: &[&str] = &["fdai-console-v4", "fdai-hub", "fdaictl", "fdai-log"];
+pub const ALLOWED_DOWNLOAD_TOOLS: &[&str] = &[
+    "fdai-console-v4",
+    "fdai-hub",
+    "fdaictl",
+    "fdai-log",
+    "fdai-log-win",
+];
 
 pub const ALLOWED_DOWNLOAD_TARGETS: &[&str] = &[
     "linux-x86_64",
@@ -36,6 +42,7 @@ pub const ALLOWED_DOWNLOAD_TARGETS: &[&str] = &[
     "darwin-aarch64",
     "darwin-x86_64",
     "windows-x86_64",
+    "windows-x86_64-zip",
 ];
 
 #[derive(Clone, Debug)]
@@ -146,7 +153,19 @@ pub fn validate_download_slugs(
 
 fn resolve_artifact_file(bin_dir: &Path, tool: &str, target: &str) -> Option<(PathBuf, u64, u128)> {
     let base = fs::canonicalize(bin_dir).ok()?;
-    let candidate = if target.starts_with("windows-") {
+    let candidate = if let Some(base_target) = target.strip_suffix("-zip") {
+        let zip_cand = base.join(format!("{tool}-{base_target}.zip"));
+        if fs::symlink_metadata(&zip_cand).is_ok() {
+            zip_cand
+        } else {
+            let alt_zip = base.join(format!("{tool}-{target}.zip"));
+            if fs::symlink_metadata(&alt_zip).is_ok() {
+                alt_zip
+            } else {
+                base.join(format!("{tool}-{target}"))
+            }
+        }
+    } else if target.starts_with("windows-") {
         let exe_cand = base.join(format!("{tool}-{target}.exe"));
         if fs::symlink_metadata(&exe_cand).is_ok() {
             exe_cand
@@ -445,16 +464,21 @@ fn latest_release_info(st: &ReleaseHubState) -> (String, String) {
     (String::from("0.1.0"), String::from("RELEASE"))
 }
 
-async fn collect_published_binaries(base_url: &str) -> Vec<(String, String, Option<(String, u64)>)> {
-    let bin_dir = std::env::var("FDAI_RELEASE_HUB_BIN_DIR")
+fn configured_bin_dir() -> Option<PathBuf> {
+    std::env::var("FDAI_RELEASE_HUB_BIN_DIR")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
+        .map(PathBuf::from)
+}
+
+async fn collect_published_binaries_from(
+    bin_dir: Option<&Path>,
+) -> Vec<(String, String, Option<(String, u64)>)> {
     let mut rows = Vec::new();
     for &tool in ALLOWED_DOWNLOAD_TOOLS {
         for &target in ALLOWED_DOWNLOAD_TARGETS {
-            let meta = if let Some(ref dir) = bin_dir {
+            let meta = if let Some(dir) = bin_dir {
                 if let Some((path, size, mtime)) = resolve_artifact_file(dir, tool, target) {
                     cached_artifact_meta(path, size, mtime).await
                 } else {
@@ -463,11 +487,19 @@ async fn collect_published_binaries(base_url: &str) -> Vec<(String, String, Opti
             } else {
                 None
             };
+            if target.ends_with("-zip") && meta.is_none() {
+                continue;
+            }
             rows.push((tool.to_string(), target.to_string(), meta));
         }
     }
-    let _ = base_url;
     rows
+}
+
+async fn collect_published_binaries(base_url: &str) -> Vec<(String, String, Option<(String, u64)>)> {
+    let _ = base_url;
+    let bin_dir = configured_bin_dir();
+    collect_published_binaries_from(bin_dir.as_deref()).await
 }
 
 async fn build_signed_manifest_parts(
@@ -549,6 +581,10 @@ async fn build_signed_manifest_parts(
                 "command": format!("& ([scriptblock]::Create((irm {base_url}/install.ps1))) -Tool fdai-log"),
                 "ga_published": true
             },
+            "powershell_log_win": {
+                "command": format!("& ([scriptblock]::Create((irm {base_url}/install.ps1))) -Tool fdai-log-win"),
+                "ga_published": true
+            },
             "npm": { "command": "npx @fdai/cli@latest", "ga_published": false },
             "bun": { "command": "bunx @fdai/cli@latest", "ga_published": false },
             "uvx_optional": { "command": "uvx fdai-cli", "ga_published": false }
@@ -594,7 +630,7 @@ pub fn render_powershell_install_script(base_url: &str, version: &str, channel: 
 #   irm {safe_base}/install.ps1 | iex
 #   & ([scriptblock]::Create((irm {safe_base}/install.ps1))) -Tool fdaictl
 param(
-  [ValidateSet("fdaictl", "fdai-log", "fdai-console-v4", "fdai-hub")]
+  [ValidateSet("fdaictl", "fdai-log", "fdai-log-win", "fdai-console-v4", "fdai-hub")]
   [string]$Tool = "fdaictl",
   [string]$InstallDir = "$env:LOCALAPPDATA\FDAI\bin",
   [string]$HubUrl = "{safe_base}",
@@ -780,12 +816,14 @@ async fn handle_downloads_checksums(
     )
 }
 
-async fn handle_download_binary(
-    AxPath((tool, target)): AxPath<(String, String)>,
+async fn serve_download_from_dir(
+    bin_dir: Option<&Path>,
+    tool: &str,
+    target: &str,
     method: Method,
-    headers: HeaderMap,
+    headers: &HeaderMap,
 ) -> Response {
-    let (valid_tool, valid_target) = match validate_download_slugs(&tool, &target) {
+    let (valid_tool, valid_target) = match validate_download_slugs(tool, target) {
         Ok(pair) => pair,
         Err(code) => {
             return json_resp(
@@ -809,14 +847,8 @@ async fn handle_download_binary(
             false,
         );
     };
-    let bin_dir = std::env::var("FDAI_RELEASE_HUB_BIN_DIR")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from);
-    let Some((path, size, mtime)) = bin_dir
-        .as_deref()
-        .and_then(|dir| resolve_artifact_file(dir, valid_tool, valid_target))
+    let Some((path, size, mtime)) =
+        bin_dir.and_then(|dir| resolve_artifact_file(dir, valid_tool, valid_target))
     else {
         return json_resp(
             StatusCode::NOT_FOUND,
@@ -839,16 +871,18 @@ async fn handle_download_binary(
         );
     };
     let etag = format!("\"sha256:{digest}\"");
-    let download_filename = if valid_target.starts_with("windows-") {
-        format!("{valid_tool}-{valid_target}.exe")
+    let (content_type, download_filename) = if let Some(base_target) = valid_target.strip_suffix("-zip") {
+        ("application/zip", format!("{valid_tool}-{base_target}.zip"))
+    } else if valid_target.starts_with("windows-") {
+        ("application/octet-stream", format!("{valid_tool}-{valid_target}.exe"))
     } else {
-        format!("{valid_tool}-{valid_target}")
+        ("application/octet-stream", format!("{valid_tool}-{valid_target}"))
     };
     let disposition = format!("attachment; filename=\"{download_filename}\"");
-    if etag_matches(&headers, &etag) {
+    if etag_matches(headers, &etag) {
         return build_response(
             StatusCode::NOT_MODIFIED,
-            "application/octet-stream",
+            content_type,
             Vec::new(),
             &[("etag", etag), ("x-fdai-sha256", digest)],
             true,
@@ -857,7 +891,7 @@ async fn handle_download_binary(
     if method == Method::HEAD {
         return build_response(
             StatusCode::OK,
-            "application/octet-stream",
+            content_type,
             Vec::new(),
             &[
                 ("etag", etag),
@@ -878,7 +912,7 @@ async fn handle_download_binary(
     };
     build_response(
         StatusCode::OK,
-        "application/octet-stream",
+        content_type,
         bytes,
         &[
             ("etag", etag),
@@ -888,6 +922,15 @@ async fn handle_download_binary(
         ],
         false,
     )
+}
+
+async fn handle_download_binary(
+    AxPath((tool, target)): AxPath<(String, String)>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let bin_dir = configured_bin_dir();
+    serve_download_from_dir(bin_dir.as_deref(), &tool, &target, method, &headers).await
 }
 
 pub fn build_downloads_routes() -> Router<Arc<ReleaseHubState>> {
@@ -988,6 +1031,14 @@ mod tests {
         assert_eq!(
             validate_download_slugs("fdai-log", "linux-x86_64"),
             Ok(("fdai-log", "linux-x86_64"))
+        );
+        assert_eq!(
+            validate_download_slugs("fdai-log-win", "windows-x86_64"),
+            Ok(("fdai-log-win", "windows-x86_64"))
+        );
+        assert_eq!(
+            validate_download_slugs("fdai-log-win", "windows-x86_64-zip"),
+            Ok(("fdai-log-win", "windows-x86_64-zip"))
         );
     }
 
@@ -1126,5 +1177,83 @@ mod tests {
         assert_eq!(bad_slug.status(), StatusCode::BAD_REQUEST);
 
         srv.abort();
+    }
+
+    #[tokio::test]
+    async fn release_hub_serves_fdai_log_win_exe_and_zip_artifacts() {
+        let tmp = std::env::temp_dir().join(format!(
+            "fdai-rh-dl-test-{}-{}",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let exe_bytes = b"MZ-signed-fdai-log-win-test-payload";
+        let zip_bytes = b"PK\x03\x04-encrypted-zip-test-payload";
+        fs::write(tmp.join("fdai-log-win-windows-x86_64.exe"), exe_bytes).unwrap();
+        fs::write(tmp.join("fdai-log-win-windows-x86_64.zip"), zip_bytes).unwrap();
+
+        let headers = HeaderMap::new();
+        let exe_resp = serve_download_from_dir(
+            Some(tmp.as_path()),
+            "fdai-log-win",
+            "windows-x86_64",
+            Method::GET,
+            &headers,
+        )
+        .await;
+        assert_eq!(exe_resp.status(), StatusCode::OK);
+        assert_eq!(
+            exe_resp
+                .headers()
+                .get("content-disposition")
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"fdai-log-win-windows-x86_64.exe\"")
+        );
+        let exe_body = fdai_http_runtime::axum::body::to_bytes(exe_resp.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(exe_body.as_ref(), exe_bytes);
+
+        let zip_resp = serve_download_from_dir(
+            Some(tmp.as_path()),
+            "fdai-log-win",
+            "windows-x86_64-zip",
+            Method::GET,
+            &headers,
+        )
+        .await;
+        assert_eq!(zip_resp.status(), StatusCode::OK);
+        assert_eq!(
+            zip_resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok()),
+            Some("application/zip")
+        );
+        assert_eq!(
+            zip_resp
+                .headers()
+                .get("content-disposition")
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"fdai-log-win-windows-x86_64.zip\"")
+        );
+        let zip_body = fdai_http_runtime::axum::body::to_bytes(zip_resp.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(zip_body.as_ref(), zip_bytes);
+
+        let published = collect_published_binaries_from(Some(tmp.as_path())).await;
+        assert!(published.iter().any(|(t, tgt, m)| {
+            t == "fdai-log-win" && tgt == "windows-x86_64" && m.is_some()
+        }));
+        assert!(published.iter().any(|(t, tgt, m)| {
+            t == "fdai-log-win" && tgt == "windows-x86_64-zip" && m.is_some()
+        }));
+        assert!(!published.iter().any(|(t, tgt, _)| {
+            t == "fdai-log" && tgt == "windows-x86_64-zip"
+        }));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
