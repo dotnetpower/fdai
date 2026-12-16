@@ -144,7 +144,7 @@ pub async fn persist_k8s_lifecycle_batch(
     let Ok(cfg) = PgConnectionConfig::from_dsn(dsn) else {
         return 0;
     };
-    let Ok(mut client) = PgWireClient::connect(&cfg).await else {
+    let Ok(mut client) = PgWireClient::checkout_pooled(&cfg).await else {
         return 0;
     };
     let mut persisted = 0usize;
@@ -200,7 +200,7 @@ pub async fn persist_k8s_lifecycle_batch(
             }
         }
     }
-    let _ = client.terminate().await;
+    PgWireClient::checkin_pooled(&cfg, client).await;
     persisted
 }
 

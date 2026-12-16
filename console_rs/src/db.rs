@@ -439,7 +439,7 @@ impl DbHandle {
             .acquire()
             .await
             .map_err(|_| String::from("db_semaphore_closed"))?;
-        let mut client = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::connect(cfg))
+        let mut client = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::checkout_pooled(cfg))
             .await
             .map_err(|_| String::from("pg_connect_timeout"))??;
         client.simple_query("BEGIN").await?;
@@ -465,13 +465,21 @@ impl DbHandle {
         .await;
         match tx_res {
             Ok(()) => {
-                client.simple_query("COMMIT").await?;
-                let _ = client.terminate().await;
-                Ok(())
+                if client.simple_query("COMMIT").await.is_ok() {
+                    PgWireClient::checkin_pooled(cfg, client).await;
+                    Ok(())
+                } else {
+                    let _ = client.terminate().await;
+                    Err(String::from("document_ontology_dml_commit_failed"))
+                }
             }
             Err(err) => {
-                let _ = client.simple_query("ROLLBACK").await;
-                let _ = client.terminate().await;
+                let rolled_back = client.simple_query("ROLLBACK").await.is_ok();
+                if rolled_back {
+                    PgWireClient::checkin_pooled(cfg, client).await;
+                } else {
+                    let _ = client.terminate().await;
+                }
                 Err(err)
             }
         }

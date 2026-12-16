@@ -334,7 +334,7 @@ impl AzureLogObserverState {
         }
 
         if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
-            if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
+            if let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await {
                 if let Some(ref lo) = logs_outcome {
                     let _ = persist_logs_outcome(&mut client, lo, &now_iso).await;
                 }
@@ -348,7 +348,7 @@ impl AzureLogObserverState {
                         }
                     }
                 }
-                let _ = client.terminate().await;
+                PgWireClient::checkin_pooled(&pg_cfg, client).await;
             }
         }
 
@@ -494,7 +494,7 @@ impl AzureLogObserverState {
                                 let scoped_rows = crate::azure_log_observer_telemetry::parse_resource_scoped_log_errors(&scoped_val);
                                 if !scoped_rows.is_empty() {
                                     if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(&dsn_c) {
-                                        if let Ok(mut c) = PgWireClient::connect(&pg_cfg).await {
+                                        if let Ok(mut c) = PgWireClient::checkout_pooled(&pg_cfg).await {
                                             let fallback_scope = sub_cfg
                                                 .as_deref()
                                                 .map(|s| format!("scope-{}", &sha256_hex(s.as_bytes())[..16]))
@@ -514,7 +514,7 @@ impl AzureLogObserverState {
                                                 if rate >= 0.15 && e_cnt >= 5 { crate::azure_log_observer_telemetry::dispatch_log_or_activity_alert(&mut c, "log_error_burst", crate::operational_alert_dispatcher::AlertSeverity::High, &eff_scope, &eff_rid, format!("Log error burst on {tname} ({e_cnt}/{tot})"), format!("Resource {eff_rid} error rate {:.1}% in {tname}", rate * 100.0), format!("logburst:{tname}:{e_cnt}"), &ts_now).await; }
                                             }
                                             if !relayed.is_empty() { let _ = anom_tx.send(relayed); }
-                                            let _ = c.terminate().await;
+                                            PgWireClient::checkin_pooled(&pg_cfg, c).await;
                                         }
                                     }
                                 }
@@ -1192,7 +1192,7 @@ async fn discover_approved_log_workspaces(dsn: &str, default_ws: Option<&str>) -
     let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
         return Vec::new();
     };
-    let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
+    let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await else {
         return Vec::new();
     };
     if let Ok(scope_q) = client
@@ -1335,7 +1335,7 @@ async fn discover_approved_log_workspaces(dsn: &str, default_ws: Option<&str>) -
             }
         }
     }
-    let _ = client.terminate().await;
+    PgWireClient::checkin_pooled(&pg_cfg, client).await;
     out
 }
 
@@ -1437,15 +1437,11 @@ async fn load_saved_scope_subscriptions_from_pg(dsn: &str) -> Vec<String> {
     let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
         return Vec::new();
     };
-    let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
-        return Vec::new();
-    };
-    let res = client
-        .simple_query(
-            "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
-        )
-        .await;
-    let _ = client.terminate().await;
+    let res = PgWireClient::query_once(
+        &pg_cfg,
+        "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+    )
+    .await;
     let Ok(q) = res else {
         return Vec::new();
     };

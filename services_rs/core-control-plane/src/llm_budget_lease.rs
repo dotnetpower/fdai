@@ -582,20 +582,24 @@ impl LlmGuardrailGatewayState {
         let Ok(cfg) = PgConnectionConfig::from_dsn(dsn) else {
             return;
         };
-        let Ok(mut client) = PgWireClient::connect(&cfg).await else {
+        let Ok(mut client) = PgWireClient::checkout_pooled(&cfg).await else {
             return;
         };
         let key_lit = pg_quote_literal(KILL_SWITCH_KV_KEY);
         let serialized = serde_json::to_string(rec).unwrap_or_else(|_| String::from("{}"));
         let val_lit = pg_quote_literal(&serialized);
-        let _ = client
+        let q1 = client
             .simple_query(&format!(
                 "INSERT INTO state_kv (key, value, updated_at) VALUES ({key_lit}, {val_lit}::jsonb, NOW()) \
                  ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();"
             ))
             .await;
-        let _ = client.simple_query(&rec.to_pg_notify_sql()).await;
-        let _ = client.terminate().await;
+        let q2 = client.simple_query(&rec.to_pg_notify_sql()).await;
+        if q1.is_ok() && q2.is_ok() {
+            PgWireClient::checkin_pooled(&cfg, client).await;
+        } else {
+            let _ = client.terminate().await;
+        }
     }
 
     /// Spawns the autonomous background daemon:
@@ -621,51 +625,62 @@ impl LlmGuardrailGatewayState {
                 let Ok(cfg) = PgConnectionConfig::from_dsn(&dsn) else {
                     break;
                 };
-                let Ok(mut client) = PgWireClient::connect(&cfg).await else {
+                let Ok(mut client) = PgWireClient::checkout_pooled(&cfg).await else {
                     continue;
                 };
+                let mut conn_healthy = false;
                 if let Ok(synced) = sync_kill_switch_from_pg_once(&mut client).await {
+                    conn_healthy = true;
                     if let Ok(mut guard) = state.kill_switch_record.lock() {
                         if synced.version >= guard.version {
                             *guard = synced;
                         }
                     }
                 }
-                if pull_ticks % watchdog_stride == 0 {
+                if conn_healthy && pull_ticks % watchdog_stride == 0 {
                     let sql = WATCHDOG_LLM_INVOCATION_1M_SQL;
-                    if let Ok(res) = client.simple_query(sql).await {
-                        if let Some(row) = res.rows.first() {
-                            let calls = row.first().and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                            let cost = row.get(1).and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                            let zero_cnt = row.get(2).and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-                            let dom = row.get(3).and_then(|v| v.as_deref()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-                            let zero_ratio = if calls > 0 { (zero_cnt as f64) / (calls as f64) } else { 0.0 };
-                            let decision = evaluate_watchdog_anomaly_signal(&WatchdogAnomalyInput {
-                                calls_per_min: calls,
-                                baseline_calls_per_min: DEFAULT_WATCHDOG_BASELINE_CALLS_PER_MIN,
-                                baseline_stddev_per_min: DEFAULT_WATCHDOG_BASELINE_STDDEV,
-                                cost_microusd_per_min: cost,
-                                max_cost_microusd_per_min: DEFAULT_WATCHDOG_MAX_COST_MICROUSD_PER_MIN,
-                                zero_usage_ratio: zero_ratio,
-                                dominant_profile: dom,
-                            });
-                            let maybe_updated = state.kill_switch_record.lock().ok().and_then(|mut rec| {
-                                if apply_watchdog_decision_to_record(&mut rec, &decision) {
-                                    rec.sync_to_local_governor();
-                                    Some(rec.clone())
-                                } else {
-                                    None
+                    match client.simple_query(sql).await {
+                        Ok(res) => {
+                            if let Some(row) = res.rows.first() {
+                                let calls = row.first().and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                                let cost = row.get(1).and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                                let zero_cnt = row.get(2).and_then(|v| v.as_deref()).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+                                let dom = row.get(3).and_then(|v| v.as_deref()).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+                                let zero_ratio = if calls > 0 { (zero_cnt as f64) / (calls as f64) } else { 0.0 };
+                                let decision = evaluate_watchdog_anomaly_signal(&WatchdogAnomalyInput {
+                                    calls_per_min: calls,
+                                    baseline_calls_per_min: DEFAULT_WATCHDOG_BASELINE_CALLS_PER_MIN,
+                                    baseline_stddev_per_min: DEFAULT_WATCHDOG_BASELINE_STDDEV,
+                                    cost_microusd_per_min: cost,
+                                    max_cost_microusd_per_min: DEFAULT_WATCHDOG_MAX_COST_MICROUSD_PER_MIN,
+                                    zero_usage_ratio: zero_ratio,
+                                    dominant_profile: dom,
+                                });
+                                let maybe_updated = state.kill_switch_record.lock().ok().and_then(|mut rec| {
+                                    if apply_watchdog_decision_to_record(&mut rec, &decision) {
+                                        rec.sync_to_local_governor();
+                                        Some(rec.clone())
+                                    } else {
+                                        None
+                                    }
+                                });
+                                if let Some(updated) = maybe_updated {
+                                    PgWireClient::checkin_pooled(&cfg, client).await;
+                                    state.persist_kill_switch_best_effort(&updated).await;
+                                    continue;
                                 }
-                            });
-                            if let Some(updated) = maybe_updated {
-                                let _ = client.terminate().await;
-                                state.persist_kill_switch_best_effort(&updated).await;
-                                continue;
                             }
+                        }
+                        Err(_) => {
+                            conn_healthy = false;
                         }
                     }
                 }
-                let _ = client.terminate().await;
+                if conn_healthy {
+                    PgWireClient::checkin_pooled(&cfg, client).await;
+                } else {
+                    let _ = client.terminate().await;
+                }
             }
         });
     }

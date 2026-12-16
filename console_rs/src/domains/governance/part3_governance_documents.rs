@@ -1541,7 +1541,27 @@ pub(super) async fn api_governance_ontology_lineage_graph(
             json!({"error": "mode must be 'clustered' or 'full'"}),
         );
     }
-    let data = gov_repo::fetch_lineage_graph(&state.db, mode).await;
+    static LINEAGE_GRAPH_CACHE: OnceLock<crate::perf_http::SingleflightTtlCache<String, Value>> =
+        OnceLock::new();
+    let cache = LINEAGE_GRAPH_CACHE.get_or_init(|| {
+        crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(15), 8)
+    });
+    let cache_key = format!("{}:{mode}", state.db.cache_scope_key());
+    let db = state.db.clone();
+    let mode_owned = mode.to_string();
+    let loaded = cache
+        .get_or_try_load(cache_key, false, || async move {
+            let fresh = gov_repo::fetch_lineage_graph(&db, &mode_owned).await;
+            if fresh.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+                Ok(fresh)
+            } else {
+                Err(fresh)
+            }
+        })
+        .await;
+    let data = match loaded {
+        Ok(v) | Err(v) => v,
+    };
     let mstate = data
         .get("measurement_status")
         .and_then(Value::as_str)
