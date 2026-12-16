@@ -215,10 +215,11 @@ pub async fn fetch_threat_feed_safe(
 }
 
 fn strip_html_tags(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len().min(4096));
+    const MAX_PLAIN_BYTES: usize = 32_768;
+    let mut out = String::with_capacity(raw.len().min(MAX_PLAIN_BYTES));
     let mut in_tag = false;
     for ch in raw.chars() {
-        if out.len() >= 4096 {
+        if out.len() >= MAX_PLAIN_BYTES {
             break;
         }
         match ch {
@@ -238,19 +239,33 @@ fn strip_html_tags(raw: &str) -> String {
 fn extract_cves(text: &str) -> Vec<String> {
     let mut set = BTreeSet::new();
     let upper = text.to_ascii_uppercase();
-    for token in upper.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
-        if let Some(rest) = token.strip_prefix("CVE-") {
-            let mut parts = rest.split('-');
-            if let (Some(year), Some(num), None) = (parts.next(), parts.next(), parts.next()) {
+    let bytes = upper.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = upper[offset..].find("CVE-") {
+        let start = offset + rel;
+        let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        if left_ok {
+            let after = &upper[start + 4..];
+            let mut parts = after.split(|c: char| !c.is_ascii_digit());
+            if let Some(year) = parts.next() {
                 if year.len() == 4
-                    && year.bytes().all(|b| b.is_ascii_digit())
-                    && (4..=7).contains(&num.len())
-                    && num.bytes().all(|b| b.is_ascii_digit())
+                    && after.as_bytes().get(4) == Some(&b'-')
                 {
-                    set.insert(String::from(token));
+                    let num_rest = &after[5..];
+                    let num_len = num_rest
+                        .bytes()
+                        .take_while(u8::is_ascii_digit)
+                        .count();
+                    let right_idx = start + 4 + 5 + num_len;
+                    let right_ok = right_idx >= bytes.len()
+                        || !bytes[right_idx].is_ascii_alphanumeric();
+                    if (4..=7).contains(&num_len) && right_ok {
+                        set.insert(format!("CVE-{year}-{}", &num_rest[..num_len]));
+                    }
                 }
             }
         }
+        offset = start + 4;
     }
     set.into_iter().collect()
 }
@@ -362,10 +377,14 @@ pub fn text_jaccard_similarity(a: &str, b: &str) -> f64 {
 pub fn corroborate_threat_items(items: &[QuarantinedThreatItem]) -> Vec<CorroboratedThreatCluster> {
     let mut by_key: BTreeMap<String, Vec<&QuarantinedThreatItem>> = BTreeMap::new();
     for item in items {
-        if let Some(cve) = item.extracted_cves.first() {
-            by_key.entry(cve.clone()).or_default().push(item);
-        } else if let Some(mitre) = item.extracted_mitre_ids.first() {
-            by_key.entry(mitre.clone()).or_default().push(item);
+        if !item.extracted_cves.is_empty() {
+            for cve in &item.extracted_cves {
+                by_key.entry(cve.clone()).or_default().push(item);
+            }
+        } else {
+            for mitre in &item.extracted_mitre_ids {
+                by_key.entry(mitre.clone()).or_default().push(item);
+            }
         }
     }
 
@@ -554,5 +573,36 @@ mod tests {
             .await
             .expect("valid feed");
         assert!(body.contains("CVE-2026-99001"));
+    }
+
+    #[test]
+    fn corroboration_indexes_all_cves_in_multi_cve_bulletins_and_extracts_past_4kb_and_hyphens() {
+        let padding = "x ".repeat(2600); // > 5,000 bytes of prose before the trailing CVE
+        let body_a = format!(
+            "Monthly bulletin covering CVE-2024-0001 legacy note, --CVE-2026-77777-- active exploit, {padding} and CVE-2026-88888."
+        );
+        let body_b = "Independent advisory confirming active exploitation of CVE-2026-88888 and CVE-2026-77777.";
+        let item_a = quarantine_and_extract_threat_item(
+            "www.cisa.gov",
+            "https://www.cisa.gov/kev",
+            ThreatSourceTier::Tier1Authority,
+            "Multi-CVE Bulletin",
+            "2026-12-17T00:00:00Z",
+            &body_a,
+        );
+        let item_b = quarantine_and_extract_threat_item(
+            "nvd.nist.gov",
+            "https://nvd.nist.gov/vuln",
+            ThreatSourceTier::Tier1Authority,
+            "NVD Advisory",
+            "2026-12-17T00:00:00Z",
+            body_b,
+        );
+        assert!(item_a.extracted_cves.contains(&"CVE-2026-77777".to_string()));
+        assert!(item_a.extracted_cves.contains(&"CVE-2026-88888".to_string()));
+        let clusters = corroborate_threat_items(&[item_a, item_b]);
+        let keys: Vec<&str> = clusters.iter().map(|c| c.cluster_key.as_str()).collect();
+        assert!(keys.contains(&"CVE-2026-77777"), "must corroborate non-first CVE in multi-CVE bulletin");
+        assert!(keys.contains(&"CVE-2026-88888"), "must corroborate trailing CVE beyond 4KB");
     }
 }

@@ -589,43 +589,7 @@ pub fn parse_cisa_kev_catalog(raw_json: &str) -> Result<(String, Vec<LiveCveDelt
 }
 
 fn infer_canonical_resource_types(product_name: &str, title: &str) -> Vec<String> {
-    let low = format!("{product_name} {title}").to_ascii_lowercase();
-    let mut out = Vec::new();
-    let mut push_unique = |rt: &str| {
-        if !out.iter().any(|x| x == rt) {
-            out.push(rt.to_string());
-        }
-    };
-    if low.contains("kubernetes") || low.contains("aks") || low.contains("container") {
-        push_unique("kubernetes.cluster");
-    }
-    if low.contains("windows")
-        || low.contains("exchange")
-        || low.contains("linux")
-        || low.contains("kernel")
-        || low.contains("sharepoint")
-        || low.contains("sql server")
-        || low.contains("iis")
-        || low.contains("nvidia")
-        || low.contains("gpu display driver")
-        || low.contains("vgpu")
-    {
-        push_unique("compute.vm");
-    }
-    if low.contains("storage") || low.contains("blob") {
-        push_unique("storage.account");
-    }
-    if low.contains("key vault") || low.contains("entra") || low.contains("active directory") {
-        push_unique("identity.service");
-    }
-    if low.contains("network")
-        || low.contains("firewall")
-        || low.contains("vpn")
-        || low.contains("gateway")
-    {
-        push_unique("network.gateway");
-    }
-    out
+    infer_live_cve_canonical_resource_types(product_name, title)
 }
 
 fn baseline_max_release_date(baseline: &MsrcCsafCatalogCache) -> String {

@@ -436,4 +436,86 @@ mod tests {
             .as_array()
             .is_some_and(|a| a.len() == 2));
     }
+
+    #[test]
+    fn legacy_auth_precision_blocks_substring_fp_aggregates_ca_blocks_and_catches_federation_fn() {
+        let key = test_hmac_key();
+        let now_ms = 1_760_000_000_000_i64;
+        let signins = vec![
+            // Benign clients whose names contain "pop" / "imap" as substrings -> must NOT fire
+            json!({
+                "createdDateTime": "2025-10-09T09:00:00Z",
+                "userPrincipalName": "user1@contoso-example.com",
+                "ipAddress": "203.0.113.10",
+                "status": { "errorCode": 0 },
+                "clientAppUsed": "Popup Browser"
+            }),
+            json!({
+                "createdDateTime": "2025-10-09T09:01:00Z",
+                "userPrincipalName": "user1@contoso-example.com",
+                "ipAddress": "203.0.113.10",
+                "status": { "errorCode": 0 },
+                "clientAppUsed": "Bitmap Viewer"
+            }),
+            // 3 CA-blocked IMAP attempts -> must NOT inflate legacy_auth_hits or emit 3 high alerts
+            json!({
+                "createdDateTime": "2025-10-09T09:02:00Z",
+                "userPrincipalName": "user2@contoso-example.com",
+                "ipAddress": "203.0.113.20",
+                "status": { "errorCode": 53003 },
+                "clientAppUsed": "IMAP4"
+            }),
+            json!({
+                "createdDateTime": "2025-10-09T09:03:00Z",
+                "userPrincipalName": "user2@contoso-example.com",
+                "ipAddress": "203.0.113.20",
+                "status": { "errorCode": 53003 },
+                "clientAppUsed": "IMAP4"
+            }),
+            json!({
+                "createdDateTime": "2025-10-09T09:04:00Z",
+                "userPrincipalName": "user2@contoso-example.com",
+                "ipAddress": "203.0.113.20",
+                "status": { "errorCode": 53003 },
+                "clientAppUsed": "IMAP4"
+            }),
+        ];
+        let audits = vec![
+            json!({
+                "activityDateTime": "2025-10-09T09:10:00Z",
+                "activityDisplayName": "Add federated identity credential",
+                "initiatedBy": { "user": { "userPrincipalName": "admin@contoso-example.com", "ipAddress": "203.0.113.30" } },
+                "targetResources": [{ "displayName": "prod-deployer", "id": "app-1" }]
+            }),
+            json!({
+                "activityDateTime": "2025-10-09T09:11:00Z",
+                "activityDisplayName": "Set federation settings on domain",
+                "initiatedBy": { "user": { "userPrincipalName": "admin@contoso-example.com", "ipAddress": "203.0.113.30" } },
+                "targetResources": [{ "displayName": "contoso-example.com", "id": "dom-1" }]
+            }),
+            json!({
+                "activityDateTime": "2025-10-09T09:12:00Z",
+                "activityDisplayName": "Update named location",
+                "initiatedBy": { "user": { "userPrincipalName": "admin@contoso-example.com", "ipAddress": "203.0.113.30" } },
+                "targetResources": [{ "displayName": "Trusted Corporate IPs", "id": "loc-1" }]
+            }),
+        ];
+        let meta = AnalysisEnvelopeMeta {
+            window: "7d",
+            measurement_state: "measured",
+            reason: "ok",
+            signins_status: "measured",
+            audits_status: "measured",
+            la_status: "not_configured",
+            now_ms,
+        };
+        let snap = analyze_entra_payloads_with_key(&signins, &audits, &[], &meta, &key);
+        assert_eq!(snap["summary"]["legacy_auth_hits"], 0, "blocked IMAP & substring clients must not count as succeeded legacy_auth_hits");
+        let sigs = snap["recent_signals"].as_array().expect("recent_signals");
+        let blocked: Vec<_> = sigs.iter().filter(|s| s["category"] == "legacy_auth_blocked").collect();
+        assert_eq!(blocked.len(), 1, "3 CA-blocked IMAP retries must aggregate into 1 low signal");
+        assert_eq!(blocked[0]["severity"], "low");
+        assert_eq!(snap["summary"]["app_credential_changes"], 1, "OIDC federated identity credential must be detected");
+        assert_eq!(snap["summary"]["ca_policy_changes"], 2, "domain federation & named location changes must be detected");
+    }
 }

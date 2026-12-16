@@ -1145,45 +1145,56 @@ pub(super) fn infer_observing_agent(category: &str, source: &str) -> &'static st
 }
 
 const CANON_TYPE_HINT_BUCKETS: &[(&[&str], &[&str])] = &[
-    (&["kubernetes", "aks", "managedcluster", "k8s", "nodepool", "node pool"], &["managedclusters", "kubernetes", "aks", "kubernetes-node-pool"]),
-    (&["object-storage", "storage", "blob", "storageaccount"], &["storageaccounts", "object-storage", "storage"]),
-    (&["vm-scale-set", "vmss", "virtualmachinescaleset"], &["virtualmachinescalesets", "vm-scale-set", "vmss"]),
-    (&["compute.vm", "virtual-machine", "virtualmachine", "windows", "linux", "ubuntu", "debian", "rhel"], &["virtualmachines", "compute.vm", "virtual-machine"]),
-    (&["container-app", "containerapp"], &["containerapps", "container-app", "compute.container-app"]),
-    (&["container-registry", "acr", "registry"], &["containerregistry", "registries", "container-registry"]),
+    (&["kubernetes", "kubernetes-cluster", "kubernetes.cluster", "aks", "managedcluster", "k8s", "nodepool", "node pool"], &["managedclusters", "kubernetes", "aks", "kubernetes-node-pool"]),
+    (&["object-storage", "azure storage", "azure blob", "blob storage", "storageaccount", "storage.account"], &["storageaccounts", "object-storage", "storage"]),
+    (&["vm-scale-set", "vmss", "virtualmachinescaleset", "virtual machine scale set"], &["virtualmachinescalesets", "vm-scale-set", "vmss"]),
+    (&["compute.vm", "virtual-machine", "virtualmachine", "windows", "linux", "ubuntu", "debian", "rhel", "suse", "centos", "almalinux", "rocky", "mariner", "azure linux"], &["virtualmachines", "compute.vm", "virtual-machine"]),
+    (&["container-app", "containerapp", "compute.container-app"], &["containerapps", "container-app", "compute.container-app"]),
+    (&["compute.container-group", "container-group", "containerinstance", "container instances"], &["containergroups", "container-group", "compute.container-group"]),
+    (&["container-registry", "container registry", "azure container registry", "acr"], &["containerregistry", "registries", "container-registry"]),
     (&["postgresql", "postgres"], &["postgresql", "dbforpostgresql", "postgresql-server"]),
+    (&["sql-managed-instance", "sql managed instance", "managedinstances"], &["managedinstances", "sql-managed-instance"]),
+    (&["arc-sql-server", "arc-enabled sql", "arc sql"], &["azurearcdata", "arc-sql-server"]),
     (&["sql-database", "sql-server", "azure sql", "mssql", "microsoft.sql"], &["microsoft.sql", "sql-database", "sql-server"]),
-    (&["cosmos-db", "cosmosdb", "documentdb"], &["documentdb", "cosmos"]),
+    (&["nosql-database", "cosmos-db", "cosmosdb", "cosmos db", "documentdb"], &["documentdb", "cosmos", "nosql-database"]),
     (&["mysql-server", "mysql", "mariadb"], &["dbformysql", "mysql", "mariadb"]),
-    (&["oracle-db", "oracle", "odaa"], &["oracle.database", "oracle"]),
+    (&["oracle-db", "oracle database", "oracle.database", "odaa"], &["oracle.database", "oracle"]),
     (&["avs-privatecloud", "vmware", "vsan"], &["microsoft.avs", "privateclouds"]),
-    (&["avd-hostpool", "virtual desktop", "hostpool", "fslogix"], &["desktopvirtualization", "hostpools"]),
-    (&["databricks"], &["databricks"]),
-    (&["secret-store", "key-vault", "keyvault", "vault"], &["keyvault", "vaults", "secret-store"]),
-    (&["cache-redis", "cache", "redis"], &["cache/redis", "redis"]),
+    (&["avd-hostpool", "virtual desktop", "hostpool", "fslogix"], &["desktopvirtualization", "hostpools", "avd-hostpool"]),
+    (&["databricks", "databricks-workspace"], &["databricks", "databricks-workspace"]),
+    (&["data-explorer-cluster", "data explorer", "kusto"], &["kusto", "data-explorer-cluster"]),
+    (&["data-factory", "datafactory"], &["datafactory", "data-factory"]),
+    (&["synapse-workspace", "synapse"], &["synapse", "synapse-workspace"]),
+    (&["secret-store", "key-vault", "key vault", "keyvault"], &["keyvault", "keyvault/vaults", "secret-store"]),
+    (&["backup-vault", "recovery services", "azure backup", "dataprotection"], &["backup-vault", "recoveryservices", "dataprotection/backupvaults"]),
+    (&["cache-redis", "azure cache", "redis cache", "redis"], &["cache/redis", "redis", "cache"]),
     (&["network.nsg", "networksecuritygroup", "nsg"], &["networksecuritygroups", "network.nsg"]),
     (&["network.vnet", "virtualnetwork", "vnet"], &["virtualnetworks", "network.vnet"]),
     (&["network.subnet", "subnet"], &["subnets", "network.subnet"]),
     (&["network.public-ip", "publicip"], &["publicipaddresses", "network.public-ip"]),
-    (&["network.load-balancer", "loadbalancer"], &["loadbalancers", "network.load-balancer"]),
-    (&["network.nat-gateway", "natgateway"], &["natgateways", "network.nat-gateway"]),
-    (&["application-gateway", "applicationgateway"], &["applicationgateways"]),
-    (&["azure-firewall", "azurefirewalls"], &["azurefirewalls"]),
-    (&["cdn-frontdoor", "frontdoor", "cdn"], &["cdn/profiles", "frontdoors"]),
-    (&["vpn-gateway", "vpngateway", "expressroute", "virtualwan"], &["virtualnetworkgateways", "expressroute", "virtualwans"]),
+    (&["network.load-balancer", "loadbalancer", "load balancer"], &["loadbalancers", "network.load-balancer"]),
+    (&["network.nat-gateway", "natgateway", "nat gateway"], &["natgateways", "network.nat-gateway"]),
+    (&["application-gateway", "applicationgateway", "network.application-gateway"], &["applicationgateways", "network.application-gateway"]),
+    (&["azure-firewall", "azurefirewalls", "network.firewall", "azure firewall"], &["azurefirewalls", "network.firewall"]),
+    (&["cdn-frontdoor", "frontdoor", "front door", "network.cdn-profile", "azure cdn"], &["cdn/profiles", "frontdoors", "network.cdn-profile"]),
+    (&["vpn-gateway", "vpngateway", "network.vpn-gateway", "expressroute", "virtualwan", "virtual wan"], &["virtualnetworkgateways", "expressroute", "virtualwans", "network.vpn-gateway"]),
     (&["private-endpoint", "privatelink"], &["privateendpoints", "network.private-endpoint"]),
-    (&["managed-identity", "userassignedidentities", "entra", "identity", "rbac", "role-assignment"], &["userassignedidentities", "managed-identity", "roleassignments", "authorization.role-assignment"]),
+    (&["managed-identity", "managed identity", "userassignedidentities", "entra id", "microsoft entra", "azure active directory", "rbac", "role-assignment"], &["userassignedidentities", "managed-identity", "roleassignments", "authorization.role-assignment"]),
     (&["api-gateway", "apim", "apimanagement", "api management"], &["apimanagement", "api-gateway"]),
     (&["vm-extension", "compute.vm-extension"], &["virtualmachines", "compute.vm", "virtual-machine", "extensions"]),
-    (&["service-bus", "servicebus", "service bus"], &["microsoft.servicebus", "servicebus", "service-bus"]),
+    (&["service-bus", "service-bus-namespace", "servicebus", "service bus"], &["microsoft.servicebus", "servicebus", "service-bus"]),
     (&["event-hub", "eventhub", "event hubs"], &["microsoft.eventhub", "eventhub", "event-hub"]),
-    (&["event-grid", "eventgrid"], &["eventgrid", "event-grid-topic"]),
-    (&["bastion", "bastionhosts"], &["bastionhosts", "bastion"]),
-    (&["app-service", "web/sites", "webapp", "functionapp", "compute.function", "dotnet", "node", "nginx"], &["microsoft.web/sites", "app-service", "app-service-plan", "compute.function", "containerapps"]),
-    (&["disk", "manageddisk"], &["microsoft.compute/disks", "disk"]),
+    (&["event-grid", "event-grid-namespace", "eventgrid", "event grid"], &["eventgrid", "event-grid-topic", "event-grid-namespace"]),
+    (&["bastion", "bastionhosts", "network.bastion-host"], &["bastionhosts", "bastion", "network.bastion-host"]),
+    (&["app-service", "compute.web-app", "web/sites", "webapp", "functionapp", "compute.function", "node.js", "nodejs"], &["microsoft.web/sites", "app-service", "app-service-plan", "compute.web-app", "compute.function", "containerapps"]),
+    (&["managed-disk", "managed disk", "manageddisk", "microsoft.compute/disks"], &["microsoft.compute/disks", "disk"]),
     (&["log-workspace", "operationalinsights", "log analytics", "action-group"], &["operationalinsights", "log-workspace", "action-group"]),
     (&["llm-endpoint", "llm-model-deployment", "cognitiveservices", "openai", "ai-project"], &["cognitiveservices", "llm-endpoint", "llm-model-deployment", "ai-project"]),
-    (&["workflow.logic-app", "logic-app", "logicapp"], &["logic/workflows", "workflow.logic-app"]),
+    (&["ml-workspace", "machine learning", "machinelearningservices"], &["machinelearningservices", "ml-workspace"]),
+    (&["iot-hub", "iothub", "microsoft.devices/iothubs"], &["iothubs", "iot-hub"]),
+    (&["automation-account", "automationaccounts"], &["automationaccounts", "automation-account"]),
+    (&["data-governance-account", "purview"], &["purview", "data-governance-account"]),
+    (&["workflow.logic-app", "logic-app", "logicapp", "logic apps"], &["logic/workflows", "workflow.logic-app"]),
 ];
 
 pub(super) fn is_vm_auxiliary_resource_type(rt_low: &str) -> bool {
@@ -1232,9 +1243,30 @@ pub(super) fn compute_resource_canon_mask(rt_low: &str) -> u64 {
 }
 
 pub(super) fn compute_hint_canon_mask(hint_low: &str) -> u64 {
+    let trimmed = hint_low.trim();
+    if trimmed.is_empty() {
+        return 0;
+    }
     let mut mask = 0u64;
+    // Preserve exact canonical short rule resource types (e.g. "cache", "disk", "storage")
+    // without allowing those bare words to misfire inside free-text advisory titles.
+    let exact_alias: Option<&str> = match trimmed {
+        "cache" => Some("cache-redis"),
+        "disk" => Some("managed-disk"),
+        "storage" => Some("object-storage"),
+        "cdn" => Some("cdn-frontdoor"),
+        "entra" => Some("managed-identity"),
+        _ => None,
+    };
+    let effective = exact_alias.unwrap_or(trimmed);
     for (i, (hint_keys, _)) in CANON_TYPE_HINT_BUCKETS.iter().enumerate() {
-        if hint_keys.iter().any(|hk| hint_low.contains(hk)) {
+        if i >= 64 {
+            break;
+        }
+        if hint_keys
+            .iter()
+            .any(|hk| contains_word_token(effective, hk))
+        {
             mask |= 1u64 << i;
         }
     }

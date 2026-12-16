@@ -142,6 +142,12 @@ pub use assessment_interviews::{
     warm_framework_summary_shared_caches, AnalysisComponentEntry, MsrcCsafCatalogCache,
     MsrcCveEntry, MsrcProductRef, SecurityPolicyDocSummary, UnknownVulnLensEntry,
 };
+mod cve_scope_precision;
+#[allow(unused_imports)]
+use cve_scope_precision::{
+    contains_word_token, infer_canonical_azure_resource_types_expanded,
+    infer_live_cve_canonical_resource_types, is_non_azure_endpoint_or_appliance_advisory,
+};
 mod msrc_assessment;
 #[allow(unused_imports)]
 use msrc_assessment::{

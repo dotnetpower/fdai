@@ -129,61 +129,7 @@ pub(super) fn infer_canonical_azure_resource_types(
     primary_product: &str,
     affected_products: &[String],
 ) -> Vec<String> {
-    let mut hay_parts = Vec::with_capacity(1 + affected_products.len());
-    if !primary_product.trim().is_empty() {
-        hay_parts.push(primary_product.trim().to_ascii_lowercase());
-    }
-    for p in affected_products {
-        let low = p.trim().to_ascii_lowercase();
-        if !low.is_empty() && !low.starts_with("msrc-prod-") {
-            hay_parts.push(low);
-        }
-    }
-    let hay = hay_parts.join(" ");
-    if hay.is_empty() {
-        return Vec::new();
-    }
-    let rules: &[(&[&str], &str)] = &[
-        (&["azure api management", "apimanagement"], "api-gateway"),
-        (&["azure kubernetes service"], "kubernetes-cluster"),
-        (&["azure container apps"], "compute.container-app"),
-        (&["azure container registry"], "container-registry"),
-        (&["azure app service"], "compute.web-app"),
-        (&["azure functions"], "compute.function"),
-        (&["azure key vault"], "secret-store"),
-        (&["azure storage", "azure blob storage"], "object-storage"),
-        (&["azure cache for redis"], "cache"),
-        (&["azure sql managed instance"], "sql-managed-instance"),
-        (&["azure sql"], "sql-server"),
-        (&["azure arc-enabled sql", "azure arc sql"], "arc-sql-server"),
-        (&["azure database for postgresql"], "postgresql-server"),
-        (&["azure database for mysql"], "mysql-server"),
-        (&["azure cosmos db"], "nosql-database"),
-        (&["azure data explorer"], "data-explorer-cluster"),
-        (&["azure application gateway"], "network.application-gateway"),
-        (&["azure firewall"], "network.firewall"),
-        (&["azure front door"], "network.cdn-profile"),
-        (&["azure load balancer"], "network.load-balancer"),
-        (&["azure service bus"], "service-bus-namespace"),
-        (&["azure event hubs"], "event-hub"),
-        (&["azure event grid"], "event-grid-namespace"),
-        (&["azure bastion"], "network.bastion-host"),
-        (&["azure openai", "azure ai services", "cognitive services"], "llm-endpoint"),
-        (&["azure machine learning"], "ml-workspace"),
-        (&["azure iot hub"], "iot-hub"),
-        (&["azure automation"], "automation-account"),
-        (&["microsoft purview", "azure purview"], "data-governance-account"),
-        (&["azure backup"], "backup-vault"),
-        (&["azure virtual machine", "azure linux"], "compute.vm"),
-    ];
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for (patterns, canonical) in rules {
-        if patterns.iter().any(|pat| hay.contains(pat)) && seen.insert(*canonical) {
-            out.push((*canonical).to_string());
-        }
-    }
-    out
+    infer_canonical_azure_resource_types_expanded(primary_product, affected_products)
 }
 
 pub(super) struct MsrcFrameworkPageOutput {
@@ -1093,15 +1039,24 @@ fn classify_advisory_os_requirement(
     {
         return AdvisoryOsRequirement::WindowsOs;
     }
+    if is_non_azure_endpoint_or_appliance_advisory(&hay) {
+        return AdvisoryOsRequirement::Any;
+    }
+
     if hay.contains("linux kernel")
-        || hay.contains("ubuntu")
-        || hay.contains("debian")
+        || contains_word_token(&hay, "ubuntu")
+        || contains_word_token(&hay, "debian")
         || hay.contains("red hat")
-        || hay.contains("rhel")
-        || hay.contains("suse")
+        || contains_word_token(&hay, "rhel")
+        || contains_word_token(&hay, "suse")
+        || contains_word_token(&hay, "centos")
+        || contains_word_token(&hay, "rocky linux")
+        || contains_word_token(&hay, "almalinux")
+        || contains_word_token(&hay, "oracle linux")
+        || contains_word_token(&hay, "alpine linux")
         || hay.contains("cbl-mariner")
         || hay.contains("azure linux")
-        || hay.contains("mariner")
+        || contains_word_token(&hay, "mariner")
     {
         return AdvisoryOsRequirement::LinuxOs;
     }

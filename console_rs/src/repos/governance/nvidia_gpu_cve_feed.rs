@@ -675,11 +675,25 @@ pub fn infer_azure_nvidia_gpu_family(vm_size: &str) -> Option<&'static str> {
     if !is_n_series {
         return None;
     }
-    // Explicitly exclude AMD GPU N-series VM SKUs.
-    if up.contains("MI300") || up.contains("V710") || up.contains("V620") {
+    // Explicitly exclude AMD GPU N-series VM SKUs (MI300/MI325/MI355, Radeon V710/V620, NVv4 MI25).
+    if up.contains("MI300")
+        || up.contains("MI325")
+        || up.contains("MI355")
+        || up.contains("V710")
+        || up.contains("V620")
+        || (up.starts_with("STANDARD_NV") && up.contains("AS_V4"))
+    {
         return None;
     }
-    let family = if up.contains("H200") {
+    let family = if up.contains("GB300") {
+        "NVIDIA GB300"
+    } else if up.contains("GB200") {
+        "NVIDIA GB200"
+    } else if up.contains("B200") {
+        "NVIDIA B200"
+    } else if up.contains("B100") {
+        "NVIDIA B100"
+    } else if up.contains("H200") {
         "NVIDIA H200"
     } else if up.contains("H100") {
         "NVIDIA H100"
@@ -739,6 +753,13 @@ fn extract_vm_sku_from_live_props(live_props: &Value) -> String {
     String::new()
 }
 
+fn is_vmss_resource_type(rt_low: &str) -> bool {
+    rt_low.contains("virtualmachinescaleset")
+        || rt_low == "vm-scale-set"
+        || rt_low.ends_with("/vm-scale-set")
+        || rt_low == "vmss"
+}
+
 fn detect_vm_os_label(live_props: Option<&Value>) -> &'static str {
     let Some(outer) = live_props else {
         return "unknown";
@@ -748,50 +769,67 @@ fn detect_vm_os_label(live_props: Option<&Value>) -> &'static str {
         .filter(|v| v.is_object())
         .unwrap_or(outer);
     for doc in [inner, outer] {
-        if let Some(os_type) = doc
-            .pointer("/storageProfile/osDisk/osType")
-            .and_then(Value::as_str)
-        {
-            let low = os_type.trim().to_ascii_lowercase();
-            if low.contains("windows") {
-                return "windows";
-            }
-            if low.contains("linux") {
-                return "linux";
+        for ptr in [
+            "/storageProfile/osDisk/osType",
+            "/virtualMachineProfile/storageProfile/osDisk/osType",
+        ] {
+            if let Some(os_type) = doc.pointer(ptr).and_then(Value::as_str) {
+                let low = os_type.trim().to_ascii_lowercase();
+                if low.contains("windows") {
+                    return "windows";
+                }
+                if low.contains("linux") {
+                    return "linux";
+                }
             }
         }
-        if doc.pointer("/osProfile/windowsConfiguration").is_some() {
+        if doc.pointer("/osProfile/windowsConfiguration").is_some()
+            || doc
+                .pointer("/virtualMachineProfile/osProfile/windowsConfiguration")
+                .is_some()
+        {
             return "windows";
         }
-        if doc.pointer("/osProfile/linuxConfiguration").is_some() {
+        if doc.pointer("/osProfile/linuxConfiguration").is_some()
+            || doc
+                .pointer("/virtualMachineProfile/osProfile/linuxConfiguration")
+                .is_some()
+        {
             return "linux";
         }
     }
     "unknown"
 }
 
-/// Detects whether an ontology VM or AKS cluster resource hosts an Azure NVIDIA GPU workload.
+/// Detects all Azure NVIDIA GPU workloads on a VM, VMSS, or AKS cluster (including multi-pool AKS).
 #[must_use]
-pub fn detect_azure_nvidia_gpu_workload(
+pub fn detect_azure_nvidia_gpu_workloads_all(
     res: &ObservedOntologyResource,
     live_props: Option<&Value>,
-) -> Option<DetectedNvidiaGpuVm> {
-    let props = live_props?;
-    if is_compute_vm_resource_type(&res.resource_type_low) {
+) -> Vec<DetectedNvidiaGpuVm> {
+    let Some(props) = live_props else {
+        return Vec::new();
+    };
+    if is_compute_vm_resource_type(&res.resource_type_low)
+        || is_vmss_resource_type(&res.resource_type_low)
+    {
         let vm_size = extract_vm_sku_from_live_props(props);
-        let family = infer_azure_nvidia_gpu_family(&vm_size)?;
-        return Some(DetectedNvidiaGpuVm {
-            gpu_family: family,
-            vm_size,
-            os_label: detect_vm_os_label(Some(props)),
-            is_aks_gpu_pool: false,
-            pool_name: None,
-        });
+        if let Some(family) = infer_azure_nvidia_gpu_family(&vm_size) {
+            return vec![DetectedNvidiaGpuVm {
+                gpu_family: family,
+                vm_size,
+                os_label: detect_vm_os_label(Some(props)),
+                is_aks_gpu_pool: false,
+                pool_name: None,
+            }];
+        }
+        return Vec::new();
     }
 
     let is_aks = res.resource_type_low.contains("managedclusters")
         || res.resource_type_low.contains("kubernetes");
     if is_aks {
+        let mut out = Vec::new();
         let inner = props
             .get("properties")
             .filter(|v| v.is_object())
@@ -827,7 +865,7 @@ pub fn detect_azure_nvidia_gpu_workload(
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(String::from);
-                    return Some(DetectedNvidiaGpuVm {
+                    out.push(DetectedNvidiaGpuVm {
                         gpu_family: family,
                         vm_size: vm_size.to_string(),
                         os_label,
@@ -836,13 +874,27 @@ pub fn detect_azure_nvidia_gpu_workload(
                     });
                 }
             }
+            if !out.is_empty() {
+                return out;
+            }
         }
     }
 
-    None
+    Vec::new()
 }
 
-/// Applies ontology-grounded Azure NVIDIA GPU VM / AKS GPU node-pool scope filtering to
+/// Detects whether an ontology VM, VMSS, or AKS cluster resource hosts an Azure NVIDIA GPU workload.
+#[must_use]
+pub fn detect_azure_nvidia_gpu_workload(
+    res: &ObservedOntologyResource,
+    live_props: Option<&Value>,
+) -> Option<DetectedNvidiaGpuVm> {
+    detect_azure_nvidia_gpu_workloads_all(res, live_props)
+        .into_iter()
+        .next()
+}
+
+/// Applies ontology-grounded Azure NVIDIA GPU VM / VMSS / AKS GPU node-pool scope filtering to
 /// `observation_evidence` for NVIDIA GPU driver advisories.
 pub(super) fn apply_nvidia_gpu_workload_vm_scope(
     obs_ev: &mut Value,
@@ -857,7 +909,8 @@ pub(super) fn apply_nvidia_gpu_workload_vm_scope(
     let mut seen_ids: HashSet<String> = HashSet::new();
 
     for (i, res) in onto_index.resources.iter().enumerate() {
-        let is_vm = is_compute_vm_resource_type(&res.resource_type_low);
+        let is_vm = is_compute_vm_resource_type(&res.resource_type_low)
+            || is_vmss_resource_type(&res.resource_type_low);
         let is_aks = res.resource_type_low.contains("managedclusters")
             || res.resource_type_low.contains("kubernetes");
         if !is_vm && !is_aks {
@@ -868,22 +921,30 @@ pub(super) fn apply_nvidia_gpu_workload_vm_scope(
         }
 
         let live_props = onto_index.live_props.get(&i);
-        let Some(detected) = detect_azure_nvidia_gpu_workload(res, live_props) else {
+        let workloads = detect_azure_nvidia_gpu_workloads_all(res, live_props);
+        if workloads.is_empty() {
             if is_vm {
                 non_nvidia_vm_count += 1;
             }
             continue;
-        };
-
-        let os_excluded = match (advisory_os, detected.os_label) {
-            (NvidiaAdvisoryOs::LinuxOnly, "windows") => true,
-            (NvidiaAdvisoryOs::WindowsOnly, "linux") => true,
-            _ => false,
-        };
-        if os_excluded {
-            os_mismatch_nvidia_count += 1;
-            continue;
         }
+
+        let mut os_compatible = Vec::new();
+        for detected in workloads {
+            let os_excluded = match (advisory_os, detected.os_label) {
+                (NvidiaAdvisoryOs::LinuxOnly, "windows") => true,
+                (NvidiaAdvisoryOs::WindowsOnly, "linux") => true,
+                _ => false,
+            };
+            if os_excluded {
+                os_mismatch_nvidia_count += 1;
+            } else {
+                os_compatible.push(detected);
+            }
+        }
+        let Some(detected) = os_compatible.into_iter().next() else {
+            continue;
+        };
 
         total_matched += 1;
         if matched.len() < max_obs_items {
@@ -1447,5 +1508,73 @@ mod tests {
         assert_eq!(assessments[0]["vulnerable_cves"][0], "CVE-2025-23244");
         assert_eq!(assessments[1]["assessment_status"], "patched_driver_branch");
         assert_eq!(assessments[2]["assessment_status"], "driver_version_unmeasured");
+    }
+
+    #[test]
+    fn nvidia_gpu_scope_excludes_amd_nvv4_and_detects_vmss_and_multipool_aks() {
+        // AMD MI25 NVv4 and MI325X must NEVER trigger NVIDIA false positives:
+        assert_eq!(infer_azure_nvidia_gpu_family("Standard_NV4as_v4"), None);
+        assert_eq!(infer_azure_nvidia_gpu_family("Standard_NV32as_v4"), None);
+        assert_eq!(infer_azure_nvidia_gpu_family("Standard_ND96isr_MI325X_v5"), None);
+        // Blackwell SKUs detected cleanly:
+        assert_eq!(infer_azure_nvidia_gpu_family("Standard_ND96isr_GB200_v6"), Some("NVIDIA GB200"));
+        assert_eq!(infer_azure_nvidia_gpu_family("Standard_NCads_B200_v5"), Some("NVIDIA B200"));
+
+        let vmss = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-ai/providers/Microsoft.Compute/virtualMachineScaleSets/vmss-gpu-01".to_string(),
+            name: "vmss-gpu-01".to_string(),
+            resource_type: "Microsoft.Compute/virtualMachineScaleSets".to_string(),
+            resource_type_low: "microsoft.compute/virtualmachinescalesets".to_string(),
+            resource_group: "rg-ai".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let aks_multi = ObservedOntologyResource {
+            id: "/subscriptions/sub-1/resourceGroups/rg-ai/providers/Microsoft.ContainerService/managedClusters/aks-multi-gpu".to_string(),
+            name: "aks-multi-gpu".to_string(),
+            resource_type: "Microsoft.ContainerService/managedClusters".to_string(),
+            resource_type_low: "microsoft.containerservice/managedclusters".to_string(),
+            resource_group: "rg-ai".to_string(),
+            subscription_id: "sub-1".to_string(),
+        };
+        let mut live_props = HashMap::new();
+        live_props.insert(
+            0,
+            json!({
+                "sku": { "name": "Standard_NC24ads_A100_v4" },
+                "properties": {
+                    "virtualMachineProfile": {
+                        "storageProfile": { "osDisk": { "osType": "Linux" } }
+                    }
+                }
+            }),
+        );
+        live_props.insert(
+            1,
+            json!({
+                "properties": {
+                    "agentPoolProfiles": [
+                        { "name": "gpulinux", "vmSize": "Standard_NC4as_T4_v3", "osType": "Linux" },
+                        { "name": "gpuwin", "vmSize": "Standard_NV6ads_A10_v5", "osType": "Windows" }
+                    ]
+                }
+            }),
+        );
+        let onto = GovernanceOntologyIndex {
+            resources: vec![vmss, aks_multi],
+            by_id: HashMap::new(),
+            canon_masks: vec![],
+            live_props,
+            latest_updated_secs: 1_796_000_000,
+            db_measured: true,
+        };
+
+        let mut obs_linux = json!({ "summary": {} });
+        apply_nvidia_gpu_workload_vm_scope(&mut obs_linux, &onto, NvidiaAdvisoryOs::LinuxOnly, 10);
+        assert_eq!(obs_linux["summary"]["matched_total"], 2, "must match both GPU VMSS and Linux AKS GPU pool");
+
+        let mut obs_win = json!({ "summary": {} });
+        apply_nvidia_gpu_workload_vm_scope(&mut obs_win, &onto, NvidiaAdvisoryOs::WindowsOnly, 10);
+        assert_eq!(obs_win["summary"]["matched_total"], 1, "must match second Windows GPU pool on multi-pool AKS");
+        assert_eq!(obs_win["matched_resources"][0]["name"], "aks-multi-gpu");
     }
 }

@@ -274,3 +274,47 @@ fn redteam_wave2_hardening_blocks_all_critical_and_high_bypasses() {
         assert_eq!(s.findings[0].flow_steps[1].line, 47);
     }
 }
+
+#[test]
+fn sast_precision_eliminates_boundary_fp_and_catches_whitespace_variants_fn() {
+    let py_safe = r#"
+import hashlib, yaml
+digest = hashlib.md5(b"etag", usedforsecurity=False).hexdigest()
+val = safe_eval(expr)
+res = my_exec(cmd)
+cfg = yaml.load(raw, Loader=yaml.BaseLoader)
+"#;
+    let safe_findings = scan_file_deterministic("repo", "sha", "src/helper.py", py_safe);
+    assert!(
+        safe_findings.is_empty(),
+        "usedforsecurity=False, safe_eval/my_exec, and yaml.BaseLoader must not trigger SAST FP: {safe_findings:?}"
+    );
+
+    let py_vuln = r#"
+requests.get(url, verify = False)
+subprocess.run(cmd, shell = True)
+app.run(debug = True)
+"#;
+    let py_hits: Vec<String> = scan_file_deterministic("repo", "sha", "src/app.py", py_vuln)
+        .into_iter()
+        .map(|f| f.rule_id)
+        .collect();
+    assert!(py_hits.contains(&"fdai.python.tls-verify-disabled".to_string()));
+    assert!(py_hits.contains(&"fdai.python.subprocess-shell-true".to_string()));
+    assert!(py_hits.contains(&"fdai.python.flask-debug".to_string()));
+
+    let js_vuln = "const agent = new https.Agent({ rejectUnauthorized:false });\nel.innerHTML=userHtml;\n";
+    let js_hits: Vec<String> = scan_file_deterministic("repo", "sha", "src/client.js", js_vuln)
+        .into_iter()
+        .map(|f| f.rule_id)
+        .collect();
+    assert!(js_hits.contains(&"fdai.js.tls-reject-unauthorized".to_string()));
+    assert!(js_hits.contains(&"fdai.js.inner-html".to_string()));
+
+    let go_vuln = "tlsCfg := &tls.Config{InsecureSkipVerify:true}\n";
+    let go_hits: Vec<String> = scan_file_deterministic("repo", "sha", "src/net.go", go_vuln)
+        .into_iter()
+        .map(|f| f.rule_id)
+        .collect();
+    assert!(go_hits.contains(&"fdai.go.tls-insecure-skip-verify".to_string()));
+}
