@@ -26,8 +26,8 @@ use crate::xlsx_report::Masker;
 
 use self::styles::EDITORIAL_CSS;
 use self::svg_charts::{
-    escape_xml, render_daily_trend_svg, render_killchain_heatmap_svg, render_ontology_graph_svg,
-    render_risk_gauge_svg,
+    escape_xml, render_alert_compression_svg, render_daily_trend_svg, render_killchain_heatmap_svg,
+    render_ontology_graph_svg, render_risk_gauge_svg, render_telemetry_coverage_svg,
 };
 
 /// Options controlling standalone editorial HTML rendering.
@@ -131,8 +131,10 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
     let v_cls = verdict_pill_class(report.verdict);
     let gauge_svg = render_risk_gauge_svg(onto.overall_risk_score, loc);
     let graph_svg = render_ontology_graph_svg(&onto.nodes, &onto.edges, &masker, loc);
+    let compression_svg = render_alert_compression_svg(report, loc);
     let stage_svg = render_killchain_heatmap_svg(report, loc);
     let daily_svg = render_daily_trend_svg(&report.daily_buckets, loc);
+    let telemetry_svg = render_telemetry_coverage_svg(report, loc);
 
     let mut html = String::with_capacity(48 * 1024);
     html.push_str(&format!(
@@ -271,6 +273,32 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
     ));
 
     // Chapter 01: Priority Remediation Playbook ("어떤 문제부터 조치해야 하는가?")
+    let p0_cnt = onto
+        .priority_remediations
+        .iter()
+        .filter(|r| r.priority == "P0")
+        .count();
+    let p1_cnt = onto
+        .priority_remediations
+        .iter()
+        .filter(|r| r.priority == "P1")
+        .count();
+    let p2_cnt = onto
+        .priority_remediations
+        .iter()
+        .filter(|r| r.priority == "P2")
+        .count();
+    let p3_cnt = onto
+        .priority_remediations
+        .iter()
+        .filter(|r| r.priority == "P3")
+        .count();
+    let total_steps: usize = onto
+        .priority_remediations
+        .iter()
+        .map(|r| r.concrete_steps_ko.len())
+        .sum();
+
     html.push_str(&format!(
         r##"  <section class="chapter" id="playbook">
     <div class="chapter-head">
@@ -278,6 +306,29 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
       <span class="chapter-num">CHAPTER 01 · RESPONSE PRIORITY</span>
     </div>
     <p class="chapter-desc">{}</p>
+    <div class="priority-rail">
+      <div class="priority-tier">
+        <div class="priority-tier-head"><span class="pill pill-crit"><span class="dot"></span>P0</span><span class="priority-tier-sla">{}</span></div>
+        <div class="priority-tier-count">{}</div>
+      </div>
+      <div class="priority-tier">
+        <div class="priority-tier-head"><span class="pill pill-high"><span class="dot"></span>P1</span><span class="priority-tier-sla">{}</span></div>
+        <div class="priority-tier-count">{}</div>
+      </div>
+      <div class="priority-tier">
+        <div class="priority-tier-head"><span class="pill pill-med"><span class="dot"></span>P2</span><span class="priority-tier-sla">{}</span></div>
+        <div class="priority-tier-count">{}</div>
+      </div>
+      <div class="priority-tier">
+        <div class="priority-tier-head"><span class="pill pill-ok"><span class="dot"></span>P3</span><span class="priority-tier-sla">{}</span></div>
+        <div class="priority-tier-count">{}</div>
+      </div>
+    </div>
+    <div class="progress-bar-wrap">
+      <span class="progress-label">{}</span>
+      <div class="progress-track"><div class="progress-fill" id="play-progress-fill"></div></div>
+      <span class="progress-stat" id="play-progress-stat">0 / {total_steps} (0%)</span>
+    </div>
     <div class="playbook-list">
 "##,
         escape_xml(loc.pick("What to Fix First — Dependency-Ordered Action Plan", "어떤 문제부터 조치해야 하는가 — 우선순위 대응 로드맵")),
@@ -285,6 +336,15 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
             "Ordered strictly by verified execution impact and blast radius (P0 Immediate -> P1 Verify -> P2 Harden -> P3 Hygiene). Check off steps as you complete them.",
             "실행 효과 검증 여부와 확산 반경을 기준으로 P0(즉시 격리) → P1(긴급 검증) → P2(방어 강화) → P3(상시 관리) 순으로 정렬했습니다. 완료한 항목을 체크하며 조치할 수 있습니다."
         )),
+        escape_xml(loc.pick("<= 15m Contain", "15분 이내 격리")),
+        p0_cnt,
+        escape_xml(loc.pick("<= 1h Verify", "1시간 이내 검증")),
+        p1_cnt,
+        escape_xml(loc.pick("<= 24h Harden", "24시간 방어강화")),
+        p2_cnt,
+        escape_xml(loc.pick("Weekly Hygiene", "상시 감사유지")),
+        p3_cnt,
+        escape_xml(loc.pick("Remediation Progress", "조치 완료 진행률")),
     ));
     for item in &onto.priority_remediations {
         let p_cls = priority_pill_class(&item.priority);
@@ -342,23 +402,26 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
     }
     html.push_str("    </div>\n  </section>\n");
 
-    // Chapter 02: Ontology Causal Attack Pattern Diagram
+    // Chapter 02: Ontology Causal Attack Pattern Diagram & Alert Compression Funnel
     html.push_str(&format!(
         r##"  <section class="chapter" id="ontology-graph">
     <div class="chapter-head">
       <h2>{}</h2>
-      <span class="chapter-num">CHAPTER 02 · ONTOLOGY TOPOLOGY</span>
+      <span class="chapter-num">CHAPTER 02 · ONTOLOGY TOPOLOGY &amp; RISK DRIVERS</span>
     </div>
     <p class="chapter-desc">{}</p>
     <div class="panel">
       <div class="svg-wrap">{graph_svg}</div>
     </div>
+    <div class="panel">
+      <div class="svg-wrap">{compression_svg}</div>
+    </div>
   </section>
 "##,
-        escape_xml(loc.pick("Ontology Attack Pattern & Entity Relationship Diagram", "온톨로지 공격 패턴 · 엔티티 인과 도식")),
+        escape_xml(loc.pick("Ontology Attack Pattern & Entity Relationship Diagram", "온톨로지 공격 패턴 · 엔티티 인과 도식 & 위험 요인 분해")),
         escape_xml(loc.pick(
             "Maps external/internal sources to web endpoints, accounts, servers, and impact. Dashed gray edges indicate deflected 3xx/4xx probes; solid red/amber edges indicate verified execution or cross-layer escalation.",
-            "출발지 IP·웹 경로·계정·대상 서버(DC/Exchange 포함)·침해 영향을 좌→우 인과 흐름으로 도식화했습니다. 회색 점선은 HTTP 3xx/4xx로 차단·리다이렉트된 무영향 시도, 빨강/주황 실선은 실행 확인 또는 고위험 연쇄 경로입니다."
+            "출발지 IP·웹 경로·계정·대상 서버(DC/Exchange 포함)·침해 영향을 좌→우 인과 흐름으로 도식화하고, 원본 경보가 어떻게 오탐 반증·인과 압축되었는지 함께 제시합니다. 회색 점선은 무영향 차단, 빨강/주황 실선은 실행 확인 또는 고위험 연쇄 경로입니다."
         )),
     ));
 
@@ -393,13 +456,30 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
       <span class="chapter-num">CHAPTER 04 · CAUSAL EPISODES</span>
     </div>
     <p class="chapter-desc">{}</p>
+    <div class="filter-bar" role="group" aria-label="Episode filter">
+      <button class="filter-btn active" data-ep-filter="all">{} ({})</button>
+      <button class="filter-btn" data-ep-filter="confirmed">{} ({})</button>
+      <button class="filter-btn" data-ep-filter="suspected">{} ({})</button>
+      <button class="filter-btn" data-ep-filter="deflected">{} ({})</button>
+      <button class="filter-btn" data-ep-filter="noise">{} ({})</button>
+    </div>
     <div class="episode-grid">
 "##,
         escape_xml(loc.pick("Deduplicated Causal Attack Episodes", "온톨로지 인과 클러스터링 공격 에피소드")),
         escape_xml(loc.pick(
-            "Repetitive alerts sharing the same attacker pivot are compressed into one episode with explicit epistemic verification rationale.",
-            "동일 공격 피벗(IP/계정/서버)에서 발생한 반복 경보를 1개의 인과 에피소드로 압축하고, 침해 확정 또는 오탐·차단 판정 근거를 투명하게 제시합니다."
+            "Repetitive alerts sharing the same attacker pivot or compromised identity are stitched via Union-Find into one episode with explicit epistemic rationale.",
+            "동일 공격 피벗(외부 IP·침해 계정)에서 발생한 다계층 반복 경보를 인과 병합(Union-Find)해 1개 에피소드로 압축하고, 판정 근거를 투명하게 제시합니다."
         )),
+        escape_xml(loc.pick("All", "전체")),
+        onto.episodes.len(),
+        escape_xml(loc.pick("Confirmed", "확정 침해")),
+        onto.confirmed_intrusion_episodes,
+        escape_xml(loc.pick("Suspected", "침해 의심")),
+        onto.suspected_compromise_episodes,
+        escape_xml(loc.pick("Deflected", "차단 시도")),
+        onto.deflected_probe_episodes,
+        escape_xml(loc.pick("Noise", "운영 노이즈")),
+        onto.operational_noise_episodes,
     ));
     if onto.episodes.is_empty() {
         html.push_str(&format!(
@@ -414,6 +494,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
         for ep in &onto.episodes {
             let e_cls = epistemic_pill_class(ep.epistemic_status);
             let s_cls = severity_pill_class(ep.severity);
+            let e_key = ep.epistemic_status.filter_key();
             let e_lbl = match loc {
                 WorkbookLocale::Ko => ep.epistemic_status.label_ko(),
                 WorkbookLocale::En => ep.epistemic_status.label_en(),
@@ -432,8 +513,15 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
                     .collect::<Vec<_>>()
                     .join(", ")
             };
+            let mut tags_html = String::new();
+            for st in ep.mitre_stages.iter().take(4) {
+                tags_html.push_str(&format!("<span class=\"tag-chip\">stage:{}</span>", escape_xml(st)));
+            }
+            for r in ep.rule_ids.iter().take(5) {
+                tags_html.push_str(&format!("<span class=\"tag-chip\">{}</span>", escape_xml(r)));
+            }
             html.push_str(&format!(
-                r##"      <article class="ep-card">
+                r##"      <article class="ep-card" data-ep-status="{e_key}">
         <div class="ep-head">
           <h3 class="ep-title">[{}] {}</h3>
           <div class="pill-row">
@@ -447,6 +535,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
           <span>Raw Hits: {}</span>
           <span>Window: {} .. {}</span>
         </div>
+        <div class="tag-strip">{tags_html}</div>
         <div class="ep-rationale"><strong>{}:</strong> {}</div>
         <div style="font-size:13px;"><strong>{}:</strong> {}</div>
       </article>
@@ -470,18 +559,37 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
     }
     html.push_str("    </div>\n  </section>\n");
 
-    // Chapter 05: Transparent FP Refutation, FN Recovery, & Evidence Gaps
+    // Chapter 05: Transparent FP Refutation, FN Recovery, & 6-Pillar Telemetry Completeness
     html.push_str(&format!(
         r##"  <section class="chapter" id="qa-audit">
     <div class="chapter-head">
       <h2>{}</h2>
-      <span class="chapter-num">CHAPTER 05 · FP / FN / COVERAGE AUDIT</span>
+      <span class="chapter-num">CHAPTER 05 · FP / FN / COVERAGE AUDIT ({}%)</span>
     </div>
-    <div class="two-col">
+"##,
+        escape_xml(loc.pick("False-Positive Refutation, Cross-Layer FN Recovery & Telemetry Coverage", "오탐 억제 · 미탐 교차복구 · 6대 계층 관측 커버리지 검증")),
+        onto.telemetry_completeness_pct,
+    ));
+    if !telemetry_svg.is_empty() {
+        html.push_str(&format!(
+            r##"    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px;gap:12px;flex-wrap:wrap;">
+        <h3 style="font-family:var(--serif);margin:0;font-size:17px;">{}</h3>
+        <span class="pill pill-accent"><span class="dot"></span>{}: {}%</span>
+      </div>
+      <div class="svg-wrap">{telemetry_svg}</div>
+    </div>
+"##,
+            escape_xml(loc.pick("6-Pillar On-Premises Observability Matrix (Anti-FN Blind Spot Check)", "온프레미스 6대 보안 계층 관측 현황 (미탐 공백 투명화)")),
+            escape_xml(loc.pick("Completeness", "관측 완성도")),
+            onto.telemetry_completeness_pct,
+        ));
+    }
+    html.push_str(&format!(
+        r##"    <div class="two-col">
       <div class="panel">
         <h3 style="font-family:var(--serif);margin:0 0 10px;font-size:17px;">{} ({})</h3>
 "##,
-        escape_xml(loc.pick("False-Positive Refutation & False-Negative Cross-Layer Audit", "오탐 억제 · 미탐 교차복구 · 증거 공백 검증")),
         escape_xml(loc.pick("False-Positive / Deflected Probe Refutations", "오탐 · 무영향 차단 판정 내역")),
         onto.refutations.len(),
     ));
@@ -724,10 +832,35 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
 </div>
 <script>
 (function(){{
-  document.querySelectorAll('input[data-play]').forEach(function(cb){{
+  var cbs = document.querySelectorAll('input[data-play]');
+  function updateProgress() {{
+    var total = cbs.length;
+    var done = 0;
+    cbs.forEach(function(c){{ if (c.checked) done++; }});
+    var pct = total > 0 ? Math.round((done * 100) / total) : 0;
+    var fill = document.getElementById('play-progress-fill');
+    var stat = document.getElementById('play-progress-stat');
+    if (fill) fill.style.width = pct + '%';
+    if (stat) stat.textContent = done + ' / ' + total + ' (' + pct + '%)';
+  }}
+  cbs.forEach(function(cb){{
     cb.addEventListener('change', function(){{
       var lbl = document.querySelector('label[for="' + cb.id + '"]');
       if (lbl) lbl.classList.toggle('done', cb.checked);
+      updateProgress();
+    }});
+  }});
+  updateProgress();
+  document.querySelectorAll('button[data-ep-filter]').forEach(function(btn){{
+    btn.addEventListener('click', function(){{
+      var mode = btn.getAttribute('data-ep-filter') || 'all';
+      document.querySelectorAll('button[data-ep-filter]').forEach(function(b){{
+        b.classList.toggle('active', b === btn);
+      }});
+      document.querySelectorAll('article[data-ep-status]').forEach(function(card){{
+        var st = card.getAttribute('data-ep-status') || '';
+        card.style.display = (mode === 'all' || st === mode) ? '' : 'none';
+      }});
     }});
   }});
   var rf = document.getElementById('rule-filter');

@@ -185,7 +185,7 @@ pub(crate) fn render_ontology_graph_svg(
         }
     }
 
-    for edge in edges {
+    for (edge_idx, edge) in edges.iter().enumerate() {
         let (Some(&(x1, y1)), Some(&(x2, y2))) =
             (pos.get(edge.from_id.as_str()), pos.get(edge.to_id.as_str()))
         else {
@@ -196,10 +196,13 @@ pub(crate) fn render_ontology_graph_svg(
         let sy = y1 + node_h / 2;
         let ey = y2 + node_h / 2;
         let cx = (sx + ex) / 2;
-        let is_blocked = edge.relation == "PROBED_BLOCKED";
+        let is_blocked = edge.relation == "PROBED_BLOCKED" || edge.relation == "OPERATIONAL";
         let (stroke, dash, marker) = if is_blocked {
             ("#94a3b8", " stroke-dasharray=\"5,4\"", "url(#arr-muted)")
-        } else if edge.severity == Severity::Critical || edge.relation == "IMPAIRED_LOG" {
+        } else if edge.severity == Severity::Critical
+            || edge.relation == "IMPAIRED_LOG"
+            || edge.relation == "IMPACT"
+        {
             ("#b91c1c", "", "url(#arr-crit)")
         } else if edge.severity == Severity::High {
             ("#c2410c", "", "url(#arr-high)")
@@ -212,12 +215,17 @@ pub(crate) fn render_ontology_graph_svg(
 "##
         ));
         let lbl = loc.pick(&edge.label_en, &edge.label_ko);
+        let stagger = ((edge_idx % 3) as i32 - 1) * 8;
         let mx = (sx + ex) / 2;
-        let my = (sy + ey) / 2 - 5;
+        let my = (sy + ey) / 2 - 4 + stagger;
         let tag = format!("{} ({}x)", lbl, edge.hit_count);
+        let pill_w = ((tag.chars().count() as i32) * 7 + 16).clamp(64, 152);
         svg.push_str(&format!(
-            r##"  <text x="{mx}" y="{my}" text-anchor="middle" font-size="10" font-weight="600" fill="{stroke}">{}</text>
+            r##"  <rect x="{}" y="{}" width="{pill_w}" height="16" rx="4" fill="#faf9f6" fill-opacity="0.92" stroke="#e6e2d8" stroke-width="0.7"/>
+  <text x="{mx}" y="{my}" text-anchor="middle" font-size="9.5" font-weight="600" fill="{stroke}">{}</text>
 "##,
+            mx - pill_w / 2,
+            my - 11,
             escape_xml(&tag)
         ));
     }
@@ -425,5 +433,181 @@ pub(crate) fn render_daily_trend_svg(daily: &[DailyBucket], loc: WorkbookLocale)
             "일자별 로그 추이 (막대 색상 = 해당 일자 최고 경보 심각도, 숫자 = 경보 건수)"
         ))
     ));
+    svg
+}
+
+/// Render an editorial Alert-Compression Funnel & Risk Driver Decomposition inline SVG.
+#[must_use]
+pub(crate) fn render_alert_compression_svg(
+    report: &OnPremAnalysisReport,
+    loc: WorkbookLocale,
+) -> String {
+    let onto = &report.ontology_inference;
+    let w = 1040;
+    let h = 192;
+    let raw = onto.raw_alerts_evaluated.max(1);
+    let max_bar_w = 290.0_f64;
+
+    let rows: [(&str, &str, u64, &str); 4] = [
+        ("원본 규칙 경보", "Raw Rule Alerts", onto.raw_alerts_evaluated, "#64748b"),
+        ("오탐 · 차단 · 노이즈 반증", "FP / Deflected Refuted", onto.fp_refuted_alerts, "#a16207"),
+        (
+            "침해 의심 에피소드",
+            "Suspected Episodes",
+            onto.suspected_compromise_episodes as u64,
+            "#c2410c",
+        ),
+        (
+            "확정 침해 에피소드 (P0)",
+            "Confirmed Intrusion (P0)",
+            onto.confirmed_intrusion_episodes as u64,
+            "#b91c1c",
+        ),
+    ];
+
+    let mut svg = format!(
+        r##"<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Ontology Alert Compression and Risk Drivers">
+  <rect x="0" y="0" width="510" height="{h}" rx="12" fill="#faf9f6" stroke="#e6e2d8"/>
+  <rect x="530" y="0" width="510" height="{h}" rx="12" fill="#faf9f6" stroke="#e6e2d8"/>
+  <text x="20" y="28" font-size="12" font-weight="700" fill="#18181b">{}</text>
+  <text x="550" y="28" font-size="12" font-weight="700" fill="#18181b">{}</text>
+"##,
+        escape_xml(loc.pick(
+            "1) Alert Noise Compression (Raw -> Ontology Episodes)",
+            "1) 과탐·오탐 압축 퍼널 (원본 경보 → 인과 에피소드)"
+        )),
+        escape_xml(loc.pick(
+            "2) Composite Risk Driver Breakdown (0-100)",
+            "2) 위험 지수 구성 요인 분석 (0-100)"
+        )),
+    );
+
+    for (idx, (ko, en, val, col)) in rows.iter().enumerate() {
+        let y = 52 + (idx as i32) * 32;
+        let ratio = (*val as f64 / raw as f64).clamp(0.0, 1.0);
+        let bw = if *val == 0 {
+            4.0
+        } else {
+            (ratio * max_bar_w).max(12.0)
+        };
+        let lbl = loc.pick(en, ko);
+        svg.push_str(&format!(
+            r##"  <text x="20" y="{}" font-size="11" fill="#52525b">{}</text>
+  <rect x="172" y="{}" width="290" height="14" rx="4" fill="#ece8df"/>
+  <rect x="172" y="{}" width="{bw:.1}" height="14" rx="4" fill="{col}"/>
+  <text x="492" y="{}" text-anchor="end" font-family="Consolas, monospace" font-size="11.5" font-weight="700" fill="#18181b">{}</text>
+"##,
+            y + 11,
+            escape_xml(lbl),
+            y,
+            y,
+            y + 11,
+            val
+        ));
+    }
+
+    // Right panel: 4 Risk Drivers
+    let exec_pct: u32 = if onto.confirmed_intrusion_episodes > 0 {
+        100
+    } else if onto.suspected_compromise_episodes > 0 {
+        55
+    } else if onto.deflected_probe_episodes > 0 {
+        15
+    } else {
+        0
+    };
+    let active_stages = onto
+        .stage_metrics
+        .iter()
+        .filter(|s| s.confirmed_count > 0)
+        .count() as u32;
+    let kc_pct = ((active_stages * 100) / 8).min(100);
+    let evasion_pct: u32 = if report.anti_forensics_detected {
+        100
+    } else if onto.fn_recovered_inferences > 0 {
+        70
+    } else {
+        0
+    };
+    let blind_pct = 100u32.saturating_sub(onto.telemetry_completeness_pct);
+
+    let drivers: [(&str, &str, u32, &str); 4] = [
+        ("실행 · 침투 효과", "Verified Execution", exec_pct, "#b91c1c"),
+        ("킬체인 단계 확산", "Kill-Chain Depth", kc_pct, "#c2410c"),
+        ("방어회피 · 교차연쇄", "Evasion & Cross-Layer", evasion_pct, "#a16207"),
+        ("미수집 증거 공백", "Telemetry Blind Spots", blind_pct, "#1e3a8a"),
+    ];
+    for (idx, (ko, en, pct, col)) in drivers.iter().enumerate() {
+        let y = 52 + (idx as i32) * 32;
+        let bw = ((*pct as f64 / 100.0) * 260.0).max(if *pct > 0 { 8.0 } else { 4.0 });
+        let lbl = loc.pick(en, ko);
+        svg.push_str(&format!(
+            r##"  <text x="550" y="{}" font-size="11" fill="#52525b">{}</text>
+  <rect x="708" y="{}" width="260" height="14" rx="4" fill="#ece8df"/>
+  <rect x="708" y="{}" width="{bw:.1}" height="14" rx="4" fill="{col}"/>
+  <text x="1022" y="{}" text-anchor="end" font-family="Consolas, monospace" font-size="11.5" font-weight="700" fill="#18181b">{pct}%</text>
+"##,
+            y + 11,
+            escape_xml(lbl),
+            y,
+            y,
+            y + 11,
+        ));
+    }
+
+    svg.push_str("</svg>");
+    svg
+}
+
+/// Render 6-Pillar On-Premises Telemetry Completeness & Blind-Spot SVG diagram.
+#[must_use]
+pub(crate) fn render_telemetry_coverage_svg(
+    report: &OnPremAnalysisReport,
+    loc: WorkbookLocale,
+) -> String {
+    let pillars = &report.ontology_inference.telemetry_pillars;
+    if pillars.is_empty() {
+        return String::new();
+    }
+    let w = 1040;
+    let h = 114;
+    let pad = 12;
+    let gap = 10;
+    let count = pillars.len() as i32;
+    let cell_w = (w - pad * 2 - gap * (count - 1)) / count;
+
+    let mut svg = format!(
+        r##"<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="6-Pillar Telemetry Completeness">
+"##
+    );
+    for (idx, p) in pillars.iter().enumerate() {
+        let x = pad + (idx as i32) * (cell_w + gap);
+        let (bg, border, dot, status_ko, status_en, dash) = match p.status.as_str() {
+            "observed" => ("#f0fdf4", "#bbf7d0", "#15803d", "관측 완료", "Observed", ""),
+            "partial" => ("#fefce8", "#fde68a", "#a16207", "부분 관측", "Partial", ""),
+            _ => ("#faf9f6", "#d4cfc3", "#71717a", "미수집 공백", "Missing", " stroke-dasharray=\"4,3\""),
+        };
+        let title = truncate_label(loc.pick(&p.label_en, &p.label_ko), 18);
+        let st_lbl = loc.pick(status_en, status_ko);
+        let meta = format!("{} files · {} ev", p.observed_files, p.observed_events);
+        svg.push_str(&format!(
+            r##"  <g>
+    <rect x="{x}" y="8" width="{cell_w}" height="96" rx="10" fill="{bg}" stroke="{border}" stroke-width="1.2"{dash}/>
+    <circle cx="{}" cy="26" r="4.5" fill="{dot}"/>
+    <text x="{}" y="30" font-size="10.5" font-weight="700" fill="{dot}">{}</text>
+    <text x="{}" y="58" font-size="11.5" font-weight="700" fill="#18181b">{}</text>
+    <text x="{}" y="82" font-family="Consolas, monospace" font-size="10" fill="#71717a">{}</text>
+  </g>
+"##,
+            x + 14,
+            x + 24,
+            escape_xml(st_lbl),
+            x + 12,
+            escape_xml(&title),
+            x + 12,
+            escape_xml(&meta),
+        ));
+    }
+    svg.push_str("</svg>");
     svg
 }

@@ -1558,11 +1558,13 @@ fn ontology_inference_win110_coverage_and_editorial_html_report_end_to_end() -> 
         "benign Visual Studio MSBuild must NOT false-positive"
     );
 
-    // Verify Ontology Inference produced confirmed episodes, cross-layer inferences, graph, and P0 playbook
+    // Verify Ontology Inference produced confirmed episodes, cross-layer inferences, graph, telemetry pillars, and P0 playbook
     let onto = &report.ontology_inference;
     assert!(onto.overall_risk_score >= 80, "risk score should be critical: {}", onto.overall_risk_score);
     assert!(onto.confirmed_intrusion_episodes >= 1);
     assert!(!onto.nodes.is_empty() && !onto.edges.is_empty());
+    assert_eq!(onto.telemetry_pillars.len(), 6);
+    assert!(onto.telemetry_completeness_pct > 0);
     assert!(onto.priority_remediations.iter().any(|p| p.priority == "P0"));
 
     // Verify standalone editorial HTML report: SVG diagrams, priority playbook, disclaimer, XSS safety, and PII masking
@@ -1577,7 +1579,11 @@ fn ontology_inference_win110_coverage_and_editorial_html_report_end_to_end() -> 
     assert!(html_raw.contains("Content-Security-Policy"));
     assert!(html_raw.contains("<svg viewBox=\"0 0 200 124\""));
     assert!(html_raw.contains("Ontology Attack Graph"));
+    assert!(html_raw.contains("Ontology Alert Compression and Risk Drivers"));
     assert!(html_raw.contains("Kill-Chain Stage Heatmap"));
+    assert!(html_raw.contains("6-Pillar Telemetry Completeness"));
+    assert!(html_raw.contains("play-progress-fill"));
+    assert!(html_raw.contains("data-ep-filter=\"confirmed\""));
     assert!(html_raw.contains("참고용 안내"));
     assert!(html_raw.contains("STEP 01"));
     assert!(
