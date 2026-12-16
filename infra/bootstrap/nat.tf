@@ -34,7 +34,7 @@ resource "azurerm_public_ip" "nat" {
 
 resource "azurerm_nat_gateway" "runner" {
   count                   = var.enable_public_egress ? 1 : 0
-  name                    = "natgw-${local.suffix}"
+  name                    = "ng-${local.suffix}"
   location                = var.region
   resource_group_name     = azurerm_resource_group.ops.name
   sku_name                = "Standard"

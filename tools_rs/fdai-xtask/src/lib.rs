@@ -154,6 +154,7 @@ fn check_real_infra_adapters_and_ops(workspace_root: &Path, crates_dir: &str, ch
     check_k8s_yaml_indentation(workspace_root, checked)?;
     check_azure_iam_permission_groups_catalog(workspace_root, checked)?;
     check_azure_identity_manifest_catalog(workspace_root, checked)?;
+    check_microsoft_caf_resource_naming(workspace_root, checked)?;
     check_promoted_rust_assets(workspace_root, checked)?;
     check_hollow_fn_ratchet(workspace_root, checked)?;
     Ok(())
@@ -253,6 +254,176 @@ fn check_azure_identity_manifest_catalog(
         }
     }
     *checked += 1;
+    Ok(())
+}
+
+fn check_microsoft_caf_resource_naming(
+    workspace_root: &Path,
+    checked: &mut usize,
+) -> Result<(), String> {
+    let infra_root = workspace_root.join("infra");
+    if infra_root.is_dir() {
+        scan_terraform_tree_for_caf_naming(&infra_root, checked)?;
+    }
+
+    let script_guards: &[(&str, &[&str])] = &[
+        (
+            "scripts/deployment/azure/deploy-console-azure.sh",
+            &["job-fdai-pg-migrate", "\"pe-${STORAGE_ACCOUNT}-file\""],
+        ),
+        (
+            "deploy_rs/azure-eventgrid-50sub-onboarding.sh",
+            &[
+                "EVENT_SUB_NAME=\"fdai-realtime-resource-events\"",
+                "ACTION_GROUP_NAME=\"fdai-realtime-monitor-ag\"",
+                "ACTION_GROUP_RG=\"fdai-observability-rg\"",
+            ],
+        ),
+        (
+            "infra/bootstrap/create-state-account.sh",
+            &["openssl rand"],
+        ),
+    ];
+    for (rel, forbidden_literals) in script_guards {
+        let p = workspace_root.join(rel);
+        if !p.is_file() {
+            continue;
+        }
+        let raw = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+        for needle in *forbidden_literals {
+            if raw.contains(needle) {
+                return Err(format!(
+                    "Microsoft CAF naming violation in {}: forbidden legacy pattern '{}'",
+                    p.display(),
+                    needle
+                ));
+            }
+        }
+        *checked += 1;
+    }
+    Ok(())
+}
+
+fn scan_terraform_tree_for_caf_naming(dir: &Path, checked: &mut usize) -> Result<(), String> {
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in rd.filter_map(Result::ok) {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let p = entry.path();
+        if ft.is_dir() {
+            let nm = entry.file_name();
+            if !matches!(nm.to_str(), Some("target" | ".git" | ".terraform")) {
+                scan_terraform_tree_for_caf_naming(&p, checked)?;
+            }
+        } else if p.extension().and_then(|e| e.to_str()) == Some("tf") {
+            let src = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+            validate_terraform_source_caf_naming(&p, &src)?;
+            *checked += 1;
+        }
+    }
+    Ok(())
+}
+
+fn extract_quoted_token(s: &str) -> Option<(&str, &str)> {
+    let start = s.find('"')?;
+    let rest = &s[start + 1..];
+    let end = rest.find('"')?;
+    Some((&rest[..end], &rest[end + 1..]))
+}
+
+fn validate_terraform_source_caf_naming(path: &Path, src: &str) -> Result<(), String> {
+    use fdai_contracts::azure_naming::{
+        caf_kind_for_terraform_type, caf_spec, CafResourceKind, AZURE_MANDATORY_SUBNET_NAMES,
+    };
+
+    const LEGACY_NON_CAF_PREFIXES: &[&str] = &[
+        "pe-", "nat-", "natgw-", "job-", "ec-", "sb-", "cosmos-", "evgst-",
+    ];
+
+    let lines: Vec<&str> = src.lines().collect();
+    let mut i = 0_usize;
+    while i < lines.len() {
+        let trimmed = lines[i].trim_start();
+        if let Some(after_res) = trimmed.strip_prefix("resource ") {
+            if let Some((rtype, rest)) = extract_quoted_token(after_res) {
+                if let Some((_rlabel, tail)) = extract_quoted_token(rest) {
+                    if tail.contains('{') {
+                        let mut depth: isize = 0;
+                        depth += lines[i].chars().filter(|&c| c == '{').count() as isize;
+                        depth -= lines[i].chars().filter(|&c| c == '}').count() as isize;
+                        let mut j = i + 1;
+                        let mut checked_name = false;
+                        while j < lines.len() && depth > 0 {
+                            let line = lines[j];
+                            if depth == 1 && !checked_name {
+                                let t = line.trim();
+                                if let Some(rhs) = t.strip_prefix("name") {
+                                    let rhs_trim = rhs.trim_start();
+                                    if let Some(eq_rest) = rhs_trim.strip_prefix('=') {
+                                        let val = eq_rest.trim();
+                                        if let Some(inner) = val.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                                            checked_name = true;
+                                            if !inner.starts_with("${") {
+                                                if let Some(kind) = caf_kind_for_terraform_type(rtype) {
+                                                    let spec = caf_spec(kind);
+                                                    let mandatory_ok = (kind == CafResourceKind::Subnet
+                                                        && AZURE_MANDATORY_SUBNET_NAMES.contains(&inner))
+                                                        || (kind == CafResourceKind::DataCollectionRule
+                                                            && inner.starts_with("MSCI-"));
+                                                    let lower = inner.to_ascii_lowercase();
+                                                    let prefix_ok = spec
+                                                        .accepted_prefixes
+                                                        .iter()
+                                                        .any(|p| lower.starts_with(p));
+                                                    if !mandatory_ok && !prefix_ok {
+                                                        return Err(format!(
+                                                            "Microsoft CAF naming violation at {}:{} ({rtype}): name \"{inner}\" must start with {}",
+                                                            path.display(),
+                                                            j + 1,
+                                                            spec.accepted_prefixes.join(" or ")
+                                                        ));
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            depth += line.chars().filter(|&c| c == '{').count() as isize;
+                            depth -= line.chars().filter(|&c| c == '}').count() as isize;
+                            j += 1;
+                        }
+                        i = j;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        // Also forbid legacy non-CAF prefixes passed into module *name = "..." arguments.
+        if let Some((lhs, rhs)) = trimmed.split_once('=') {
+            let key = lhs.trim();
+            if key == "name" || key.ends_with("_name") {
+                let val = rhs.trim();
+                if let Some(inner) = val.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+                    if let Some(bad) = LEGACY_NON_CAF_PREFIXES.iter().find(|p| inner.starts_with(*p)) {
+                        return Err(format!(
+                            "Microsoft CAF naming violation at {}:{}: {key} = \"{inner}\" uses retired non-CAF prefix '{bad}'",
+                            path.display(),
+                            i + 1
+                        ));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
     Ok(())
 }
 
@@ -552,5 +723,36 @@ mod tests {
         assert!(check_no_forbidden_attribution(Path::new("x.md"), &bounded).is_err());
         let upper_b: Vec<u8> = ATTRIBUTION_TOKEN_B.iter().map(u8::to_ascii_uppercase).collect();
         assert!(check_no_forbidden_attribution(Path::new("x.md"), &upper_b).is_err());
+    }
+
+    #[test]
+    fn enforces_microsoft_caf_naming_in_terraform_resources_and_module_args() {
+        let valid_tf = r#"
+resource "azurerm_private_endpoint" "kv" {
+  name = "pep-kv-fdai-dev-krc"
+}
+resource "azurerm_container_app_job" "migrate" {
+  name = "caj-fdai-migrate"
+}
+resource "azurerm_subnet" "bastion" {
+  name = "AzureBastionSubnet"
+}
+resource "azurerm_nat_gateway" "egress" {
+  name = "ng-fdai-dev-krc"
+}
+"#;
+        assert!(validate_terraform_source_caf_naming(Path::new("ok.tf"), valid_tf).is_ok());
+
+        let bad_job = "resource \"azurerm_container_app_job\" \"m\" {\n  name = \"job-fdai-migrate\"\n}\n";
+        assert!(validate_terraform_source_caf_naming(Path::new("bad_job.tf"), bad_job).is_err());
+
+        let bad_pe = "resource \"azurerm_private_endpoint\" \"p\" {\n  name = \"pe-kv-fdai\"\n}\n";
+        assert!(validate_terraform_source_caf_naming(Path::new("bad_pe.tf"), bad_pe).is_err());
+
+        let bad_subnet = "resource \"azurerm_subnet\" \"s\" {\n  name = \"apps\"\n}\n";
+        assert!(validate_terraform_source_caf_naming(Path::new("bad_snet.tf"), bad_subnet).is_err());
+
+        let bad_mod = "module \"kv_pe\" {\n  name = \"pe-kv-fdai\"\n}\n";
+        assert!(validate_terraform_source_caf_naming(Path::new("bad_mod.tf"), bad_mod).is_err());
     }
 }

@@ -19,7 +19,7 @@ resource "azurerm_virtual_network" "hub" {
 resource "azurerm_subnet" "apps" {
   # checkov:skip=CKV2_AZURE_31:ACA owns this delegated subnet; explicit NAT provides egress and default outbound access is disabled.
   for_each                        = local.kinds
-  name                            = "apps"
+  name                            = "snet-apps"
   resource_group_name             = azurerm_resource_group.hub[each.key].name
   virtual_network_name            = azurerm_virtual_network.hub[each.key].name
   address_prefixes                = [each.key == "release" ? "10.120.0.0/23" : "10.121.0.0/23"]
@@ -35,7 +35,7 @@ resource "azurerm_subnet" "apps" {
 resource "azurerm_subnet" "database" {
   # checkov:skip=CKV2_AZURE_31:PostgreSQL owns this delegated private subnet; default outbound access is disabled.
   for_each                        = local.kinds
-  name                            = "database"
+  name                            = "snet-database"
   resource_group_name             = azurerm_resource_group.hub[each.key].name
   virtual_network_name            = azurerm_virtual_network.hub[each.key].name
   address_prefixes                = [each.key == "release" ? "10.120.2.0/24" : "10.121.2.0/24"]
@@ -51,7 +51,7 @@ resource "azurerm_subnet" "database" {
 resource "azurerm_subnet" "secrets" {
   # checkov:skip=CKV2_AZURE_31:Only private-endpoint NICs use this subnet; endpoint network policies and default outbound access are disabled.
   for_each                          = local.kinds
-  name                              = "secrets"
+  name                              = "snet-secrets"
   resource_group_name               = azurerm_resource_group.hub[each.key].name
   virtual_network_name              = azurerm_virtual_network.hub[each.key].name
   address_prefixes                  = [each.key == "release" ? "10.120.3.0/24" : "10.121.3.0/24"]
@@ -68,7 +68,7 @@ resource "azurerm_public_ip" "egress" {
 }
 resource "azurerm_nat_gateway" "hub" {
   for_each            = local.kinds
-  name                = "nat-${var.prefix}-${each.key}"
+  name                = "ng-${var.prefix}-${each.key}"
   location            = var.location
   resource_group_name = azurerm_resource_group.hub[each.key].name
   sku_name            = "Standard"
@@ -140,7 +140,7 @@ resource "azurerm_private_dns_zone_virtual_network_link" "vault" {
 }
 resource "azurerm_private_endpoint" "vault" {
   for_each            = local.kinds
-  name                = "pe-${var.prefix}-${each.key}-vault"
+  name                = "pep-${var.prefix}-${each.key}-vault"
   location            = var.location
   resource_group_name = azurerm_resource_group.hub[each.key].name
   subnet_id           = azurerm_subnet.secrets[each.key].id

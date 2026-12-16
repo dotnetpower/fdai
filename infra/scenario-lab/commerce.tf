@@ -10,7 +10,7 @@ resource "azurerm_user_assigned_identity" "commerce" {
 resource "azurerm_servicebus_namespace" "commerce" {
   count = var.commerce_enabled ? 1 : 0
 
-  name                          = "sb-${local.suffix}-${local.unique_suffix}"
+  name                          = "sbns-${local.suffix}-${local.unique_suffix}"
   location                      = data.azurerm_resource_group.scenario_lab.location
   resource_group_name           = data.azurerm_resource_group.scenario_lab.name
   sku                           = "Standard"
@@ -67,14 +67,14 @@ resource "azurerm_private_dns_zone_virtual_network_link" "commerce_servicebus" {
 resource "azurerm_private_endpoint" "commerce_servicebus" {
   count = var.commerce_enabled ? 1 : 0
 
-  name                = "pe-${local.suffix}-commerce-servicebus"
+  name                = "pep-${local.suffix}-commerce-servicebus"
   location            = data.azurerm_resource_group.scenario_lab.location
   resource_group_name = data.azurerm_resource_group.scenario_lab.name
   subnet_id           = azurerm_subnet.private_endpoints.id
   tags                = local.tags
 
   private_service_connection {
-    name                           = "pe-${local.suffix}-commerce-servicebus-psc"
+    name                           = "pep-${local.suffix}-commerce-servicebus-psc"
     private_connection_resource_id = azurerm_servicebus_namespace.commerce[0].id
     subresource_names              = ["namespace"]
     is_manual_connection           = false
@@ -89,7 +89,7 @@ resource "azurerm_private_endpoint" "commerce_servicebus" {
 resource "azurerm_cosmosdb_account" "commerce" {
   count = var.commerce_enabled ? 1 : 0
 
-  name                          = "cosmos-${local.suffix}-${local.unique_suffix}"
+  name                          = "cosno-${local.suffix}-${local.unique_suffix}"
   location                      = data.azurerm_resource_group.scenario_lab.location
   resource_group_name           = data.azurerm_resource_group.scenario_lab.name
   offer_type                    = "Standard"
@@ -179,14 +179,14 @@ resource "azurerm_private_dns_zone_virtual_network_link" "commerce_cosmos" {
 resource "azurerm_private_endpoint" "commerce_cosmos" {
   count = var.commerce_enabled ? 1 : 0
 
-  name                = "pe-${local.suffix}-commerce-cosmos"
+  name                = "pep-${local.suffix}-commerce-cosmos"
   location            = data.azurerm_resource_group.scenario_lab.location
   resource_group_name = data.azurerm_resource_group.scenario_lab.name
   subnet_id           = azurerm_subnet.private_endpoints.id
   tags                = local.tags
 
   private_service_connection {
-    name                           = "pe-${local.suffix}-commerce-cosmos-psc"
+    name                           = "pep-${local.suffix}-commerce-cosmos-psc"
     private_connection_resource_id = azurerm_cosmosdb_account.commerce[0].id
     subresource_names              = ["Sql"]
     is_manual_connection           = false

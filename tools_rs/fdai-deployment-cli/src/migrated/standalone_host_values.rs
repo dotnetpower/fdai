@@ -103,21 +103,38 @@ pub fn registry_selector(mut registry_id: String, mut expected_name: String) -> 
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 pub fn planned_container_registry_name(mut workload: String, mut environment: String, mut region_short: String, mut resource_suffix: String) -> Result<String, &'static str> {
-    Ok(format!("cr{}{}{}{}", workload.clone(), (environment.clone()).replace("-", ""), region_short.clone(), resource_suffix.clone()))
+    fdai_contracts::azure_naming::planned_container_registry_name(
+        &workload,
+        &environment,
+        &region_short,
+        &resource_suffix,
+    )
+    .map_err(|_| "invalid_caf_container_registry_name")
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 pub fn planned_key_vault_name(mut workload: String, mut environment: String, mut region_short: String, mut resource_suffix: String) -> Result<String, &'static str> {
-    let full_name: String = format!("kv-{}-{}-{}-{}", workload.clone(), environment.clone(), region_short.clone(), resource_suffix.clone());
-    Ok(String::new())
+    fdai_contracts::azure_naming::planned_key_vault_name(
+        &workload,
+        &environment,
+        &region_short,
+        &resource_suffix,
+    )
+    .map_err(|_| "invalid_caf_key_vault_name")
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 pub fn planned_document_storage_name(mut subscription_id: String, mut workload: String, mut environment: String, mut region_short: String) -> Result<String, &'static str> {
-    if subscription_id.is_empty() {
+    if subscription_id.trim().is_empty() {
         return Err("missing_required_input");
     }
-    Err("runtime_binding_required")
+    fdai_contracts::azure_naming::planned_document_storage_name(
+        &subscription_id,
+        &workload,
+        &environment,
+        &region_short,
+    )
+    .map_err(|_| "invalid_caf_document_storage_name")
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]

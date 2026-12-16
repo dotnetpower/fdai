@@ -205,7 +205,7 @@ resource "azurerm_private_dns_zone_virtual_network_link" "state_blob" {
 }
 
 resource "azurerm_private_endpoint" "state_blob" {
-  name                = "pe-${var.name}-state-blob"
+  name                = "pep-${var.name}-state-blob"
   location            = var.location
   resource_group_name = azurerm_resource_group.controller.name
   subnet_id           = azurerm_subnet.controller_pe.id

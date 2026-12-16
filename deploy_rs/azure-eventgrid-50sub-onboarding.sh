@@ -17,9 +17,9 @@ set -euo pipefail
 DRY_RUN=1
 CORE_BASE_URL=""
 SUBSCRIPTIONS_CSV=""
-EVENT_SUB_NAME="fdai-realtime-resource-events"
-ACTION_GROUP_NAME="fdai-realtime-monitor-ag"
-ACTION_GROUP_RG="fdai-observability-rg"
+EVENT_SUB_NAME="evgs-fdai-realtime-resource-events"
+ACTION_GROUP_NAME="ag-fdai-realtime-monitor"
+ACTION_GROUP_RG="rg-fdai-observability"
 AAD_TENANT_ID="${FDAI_EVENTGRID_AAD_TENANT_ID:-}"
 AAD_APP_ID_OR_URI="${FDAI_EVENTGRID_AAD_APP_ID_OR_URI:-}"
 AAD_OBJECT_ID="${FDAI_MONITOR_AAD_OBJECT_ID:-}"
@@ -33,8 +33,9 @@ Usage:
 Options:
   --core-url <url>          HTTPS base URL of FDAI core-control-plane (required)
   --subscriptions <csv>     Comma-separated Azure subscription IDs (default: all Enabled subs from `az account list`)
-  --event-sub-name <name>   Event Grid subscription name (default: fdai-realtime-resource-events)
-  --action-group-rg <rg>    Resource group name for Monitor Action Group (default: fdai-observability-rg)
+  --event-sub-name <name>   Event Grid subscription name (default: evgs-fdai-realtime-resource-events, CAF prefix: evgs-)
+  --action-group-name <n>   Monitor Action Group name (default: ag-fdai-realtime-monitor, CAF prefix: ag-)
+  --action-group-rg <rg>    Resource group name for Monitor Action Group (default: rg-fdai-observability, CAF prefix: rg-)
   --aad-tenant-id <guid>    Entra ID tenant ID for authenticated Event Grid & Monitor webhook delivery
   --aad-app-id <id-or-uri>  Entra ID App ID / Identifier URI for Event Grid & Monitor webhook delivery
   --aad-object-id <guid>    Entra ID Service Principal Object ID for Monitor Action Group AAD webhook
@@ -49,6 +50,7 @@ while [[ $# -gt 0 ]]; do
     --core-url) CORE_BASE_URL="${2:-}"; shift 2 ;;
     --subscriptions) SUBSCRIPTIONS_CSV="${2:-}"; shift 2 ;;
     --event-sub-name) EVENT_SUB_NAME="${2:-}"; shift 2 ;;
+    --action-group-name) ACTION_GROUP_NAME="${2:-}"; shift 2 ;;
     --action-group-rg) ACTION_GROUP_RG="${2:-}"; shift 2 ;;
     --aad-tenant-id) AAD_TENANT_ID="${2:-}"; shift 2 ;;
     --aad-app-id) AAD_APP_ID_OR_URI="${2:-}"; shift 2 ;;
@@ -59,6 +61,19 @@ while [[ $# -gt 0 ]]; do
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+if [[ ! "${EVENT_SUB_NAME,,}" =~ ^evgs-[a-z0-9][a-z0-9-]{1,58}$ ]]; then
+  echo "ERROR: --event-sub-name '${EVENT_SUB_NAME}' must follow Microsoft CAF prefix 'evgs-'" >&2
+  exit 2
+fi
+if [[ ! "${ACTION_GROUP_NAME,,}" =~ ^ag-[a-z0-9][a-z0-9-]{1,255}$ ]]; then
+  echo "ERROR: --action-group-name '${ACTION_GROUP_NAME}' must follow Microsoft CAF prefix 'ag-'" >&2
+  exit 2
+fi
+if [[ ! "${ACTION_GROUP_RG,,}" =~ ^rg-[a-z0-9._()-]{1,87}$ ]]; then
+  echo "ERROR: --action-group-rg '${ACTION_GROUP_RG}' must follow Microsoft CAF prefix 'rg-'" >&2
+  exit 2
+fi
 
 if [[ $DRY_RUN -eq 0 && ( -z "$AAD_TENANT_ID" || -z "$AAD_APP_ID_OR_URI" ) ]]; then
   echo "ERROR: --apply requires --aad-tenant-id and --aad-app-id (or FDAI_EVENTGRID_AAD_TENANT_ID / FDAI_EVENTGRID_AAD_APP_ID_OR_URI) because FDAI ingress enforces Entra ID RBAC Bearer auth." >&2

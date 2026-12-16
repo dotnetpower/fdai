@@ -149,13 +149,13 @@ variables {
     operator_api = "id-fdai-example-operator-api"
     command      = "id-fdai-example-command"
   }
-  document_storage_name                       = "acmefdaidocuments"
+  document_storage_name                       = "stfdaidocuments"
   document_intelligence_name                  = "di-fdai-example"
-  document_blob_private_endpoint_name         = "pe-fdai-example-blob"
-  document_dfs_private_endpoint_name          = "pe-fdai-example-dfs"
-  document_intelligence_private_endpoint_name = "pe-fdai-example-di"
+  document_blob_private_endpoint_name         = "pep-fdai-example-blob"
+  document_dfs_private_endpoint_name          = "pep-fdai-example-dfs"
+  document_intelligence_private_endpoint_name = "pep-fdai-example-di"
   communication_service_name                  = "acs-fdai-example"
-  email_communication_service_name            = "ec-fdai-example"
+  email_communication_service_name            = "ecs-fdai-example"
   deployer_principal_id                       = "00000000-0000-0000-0000-000000000002"
   config_map_data = {
     analyzer-job-env               = { FDAI_COMPONENT = "analyzer" }

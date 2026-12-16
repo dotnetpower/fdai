@@ -433,7 +433,7 @@ module "container_registry" {
 module "acr_private_endpoint" {
   count                 = local.acr_private_link ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-acr-${var.workload}${local.full_suffix}"
+  name                  = "pep-acr-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -808,7 +808,7 @@ resource "azurerm_communication_service" "notifications" {
 
 resource "azurerm_email_communication_service" "notifications" {
   count               = var.enable_email_notifications ? 1 : 0
-  name                = "ec-${var.workload}${local.full_suffix}${local.global_name_suffix}"
+  name                = "ecs-${var.workload}${local.full_suffix}${local.global_name_suffix}"
   resource_group_name = module.resource_group.name
   data_location       = var.email_data_location
   tags                = merge(local.tags, { "fdai:component" = "notification-delivery" })
@@ -852,19 +852,19 @@ import {
 import {
   for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
   to       = azurerm_email_communication_service.notifications[0]
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ec-${var.workload}${local.full_suffix}${local.global_name_suffix}"
+  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ecs-${var.workload}${local.full_suffix}${local.global_name_suffix}"
 }
 
 import {
   for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
   to       = azurerm_email_communication_service_domain.notifications[0]
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ec-${var.workload}${local.full_suffix}${local.global_name_suffix}/domains/AzureManagedDomain"
+  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ecs-${var.workload}${local.full_suffix}${local.global_name_suffix}/domains/AzureManagedDomain"
 }
 
 import {
   for_each = var.import_existing_email_notifications ? toset(["notification"]) : toset([])
   to       = azurerm_communication_service_email_domain_association.notifications[0]
-  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/communicationServices/acs-${var.workload}${local.full_suffix}${local.global_name_suffix}|/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ec-${var.workload}${local.full_suffix}${local.global_name_suffix}/domains/AzureManagedDomain"
+  id       = "/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/communicationServices/acs-${var.workload}${local.full_suffix}${local.global_name_suffix}|/subscriptions/${data.azurerm_client_config.current.subscription_id}/resourceGroups/rg-${var.workload}${local.full_suffix}/providers/Microsoft.Communication/emailServices/ecs-${var.workload}${local.full_suffix}${local.global_name_suffix}/domains/AzureManagedDomain"
 }
 
 import {
@@ -1251,7 +1251,7 @@ resource "azurerm_eventgrid_system_topic" "inventory_resource_changes" {
   name = (
     length(local.tracked_subscription_system_topics) == 1
     ? one(local.tracked_subscription_system_topics).name
-    : "evgst-${var.workload}${local.full_suffix}-inventory"
+    : "egst-${var.workload}${local.full_suffix}-inventory"
   )
   resource_group_name = (
     length(local.tracked_subscription_system_topics) == 1
@@ -1755,7 +1755,7 @@ resource "azurerm_role_assignment" "decision_evidence_inventory_reader" {
 module "kv_private_endpoint" {
   count                 = local.key_vault_private_access ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-kv-${var.workload}${local.full_suffix}"
+  name                  = "pep-kv-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -1774,7 +1774,7 @@ module "kv_private_endpoint" {
 module "document_intelligence_private_endpoint" {
   count                 = var.enable_document_intelligence && var.enable_private_networking ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-di-${var.workload}${local.full_suffix}"
+  name                  = "pep-di-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -1789,7 +1789,7 @@ module "document_intelligence_private_endpoint" {
 module "document_blob_private_endpoint" {
   count                 = var.enable_document_ingestion && local.document_storage_private_access ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-doc-blob-${var.workload}${local.full_suffix}"
+  name                  = "pep-doc-blob-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -1803,7 +1803,7 @@ module "document_blob_private_endpoint" {
 module "case_history_blob_private_endpoint" {
   count                 = var.enable_case_history && var.enable_private_networking ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-case-blob-${var.workload}${local.full_suffix}"
+  name                  = "pep-case-blob-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -1817,7 +1817,7 @@ module "case_history_blob_private_endpoint" {
 
 resource "azurerm_private_endpoint" "operational_history_blob" {
   count               = var.enable_operational_history && var.enable_private_networking ? 1 : 0
-  name                = "pe-oh-blob-${var.workload}${local.full_suffix}"
+  name                = "pep-oh-blob-${var.workload}${local.full_suffix}"
   location            = var.region
   resource_group_name = module.resource_group.name
   subnet_id = format(
@@ -1829,7 +1829,7 @@ resource "azurerm_private_endpoint" "operational_history_blob" {
   tags = merge(local.tags, { "fdai:component" = "operational-history" })
 
   private_service_connection {
-    name                           = "pe-oh-blob-${var.workload}${local.full_suffix}-psc"
+    name                           = "pep-oh-blob-${var.workload}${local.full_suffix}-psc"
     private_connection_resource_id = module.operational_history_storage[0].id
     subresource_names              = ["blob"]
     is_manual_connection           = false
@@ -1856,7 +1856,7 @@ resource "azurerm_private_endpoint" "operational_history_blob" {
 
 resource "azurerm_private_endpoint" "decision_evidence_blob" {
   count               = local.decision_evidence_enabled && var.enable_private_networking ? 1 : 0
-  name                = "pe-de-blob-${var.workload}${local.full_suffix}"
+  name                = "pep-de-blob-${var.workload}${local.full_suffix}"
   location            = var.region
   resource_group_name = module.resource_group.name
   subnet_id = format(
@@ -1868,7 +1868,7 @@ resource "azurerm_private_endpoint" "decision_evidence_blob" {
   tags = merge(local.tags, { "fdai:component" = "decision-evidence" })
 
   private_service_connection {
-    name                           = "pe-de-blob-${var.workload}${local.full_suffix}-psc"
+    name                           = "pep-de-blob-${var.workload}${local.full_suffix}-psc"
     private_connection_resource_id = module.decision_evidence_storage[0].id
     subresource_names              = ["blob"]
     is_manual_connection           = false
@@ -1965,7 +1965,7 @@ module "rule_catalog_snapshot_storage" {
 module "rule_catalog_snapshot_blob_private_endpoint" {
   count                 = var.enable_rule_catalog_snapshot_storage && var.enable_private_networking ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-rcs-blob-${var.workload}${local.full_suffix}"
+  name                  = "pep-rcs-blob-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -2035,7 +2035,7 @@ resource "azurerm_role_assignment" "dev_gateway_storage_host" {
 module "dev_gateway_blob_private_endpoint" {
   count                 = var.enable_dev_operations_gateway && !var.enable_document_ingestion ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-devgw-blob-${var.workload}${local.full_suffix}"
+  name                  = "pep-devgw-blob-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -2049,14 +2049,14 @@ module "dev_gateway_blob_private_endpoint" {
 
 resource "azurerm_private_endpoint" "dev_gateway_blob_shared_dns" {
   count               = var.enable_dev_operations_gateway && var.enable_document_ingestion ? 1 : 0
-  name                = "pe-devgw-blob-${var.workload}${local.full_suffix}"
+  name                = "pep-devgw-blob-${var.workload}${local.full_suffix}"
   location            = var.region
   resource_group_name = module.resource_group.name
   subnet_id           = module.network[0].pe_subnet_id
   tags                = merge(local.tags, { "fdai:component" = "dev-operations-gateway" })
 
   private_service_connection {
-    name                           = "pe-devgw-blob-${var.workload}${local.full_suffix}-psc"
+    name                           = "pep-devgw-blob-${var.workload}${local.full_suffix}-psc"
     private_connection_resource_id = azurerm_storage_account.dev_gateway[0].id
     subresource_names              = ["blob"]
     is_manual_connection           = false
@@ -2242,7 +2242,7 @@ resource "azurerm_private_dns_a_record" "document_blob_ops" {
 module "document_dfs_private_endpoint" {
   count                 = var.enable_document_ingestion && local.document_storage_private_access ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-doc-dfs-${var.workload}${local.full_suffix}"
+  name                  = "pep-doc-dfs-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -2414,7 +2414,7 @@ module "event_bus_auxiliary" {
 module "event_bus_private_endpoint" {
   count                 = var.enable_private_networking ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-evhns-${var.workload}${local.full_suffix}"
+  name                  = "pep-evhns-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -2428,14 +2428,14 @@ module "event_bus_private_endpoint" {
 
 resource "azurerm_private_endpoint" "event_bus_auxiliary_shared_dns" {
   count               = var.enable_private_networking ? 1 : 0
-  name                = "pe-evhns-${var.workload}${local.full_suffix}-ops"
+  name                = "pep-evhns-${var.workload}${local.full_suffix}-ops"
   location            = var.region
   resource_group_name = module.resource_group.name
   subnet_id           = module.network[0].pe_subnet_id
   tags                = merge(local.tags, { "fdai:component" = "operational-signals" })
 
   private_service_connection {
-    name                           = "pe-evhns-${var.workload}${local.full_suffix}-ops-psc"
+    name                           = "pep-evhns-${var.workload}${local.full_suffix}-ops-psc"
     private_connection_resource_id = module.event_bus_auxiliary.namespace_id
     subresource_names              = ["namespace"]
     is_manual_connection           = false
@@ -2496,7 +2496,7 @@ module "state_store" {
 module "postgres_public_mode_private_endpoint" {
   count                 = var.enable_private_networking && !var.enable_private_postgres ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-psql-${var.workload}${local.full_suffix}"
+  name                  = "pep-psql-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -3285,7 +3285,7 @@ module "foundry_web_search" {
 module "foundry_web_search_private_endpoint" {
   count                 = local.foundry_web_search_enabled && var.enable_private_networking ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-aif-${var.workload}-search${local.full_suffix}"
+  name                  = "pep-aif-${var.workload}-search${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -3325,7 +3325,7 @@ module "model_apim_gateway" {
 module "llm_private_endpoint" {
   count                 = local.openai_enabled && var.enable_private_networking ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-oai-${var.workload}${local.full_suffix}"
+  name                  = "pep-oai-${var.workload}${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id
@@ -3340,7 +3340,7 @@ module "llm_private_endpoint" {
 module "llm_foundry_partner_private_endpoint" {
   count                 = var.enable_llm && length(local.partner_resolved_capabilities) > 0 && var.enable_private_networking ? 1 : 0
   source                = "./modules/private-endpoint"
-  name                  = "pe-aif-${var.workload}-models${local.full_suffix}"
+  name                  = "pep-aif-${var.workload}-models${local.full_suffix}"
   location              = var.region
   resource_group_name   = module.resource_group.name
   subnet_id             = module.network[0].pe_subnet_id

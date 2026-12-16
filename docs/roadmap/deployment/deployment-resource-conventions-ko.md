@@ -190,6 +190,22 @@ State가 정본 key에 도달한 뒤 legacy 토픽을 프로비저닝하거나 �
 | Foundry 계정 project | `proj-` | 2-64; 영숫자 + 하이픈 | `proj-fdai-search` |
 | Azure Bot (HIL Adaptive Cards) | `bot-` | 2-64 | `bot-fdai` |
 | Static Web App | `stapp-` | 2-40 | `stapp-fdai`, `stapp-fdai-design-mocks-dev-ea` |
+| AKS 클러스터 | `aks-` | 1-63; 영숫자 + 하이픈/밑줄 | `aks-fdai-dev-krc` |
+| Storage 계정 | `st` | 3-24; **소문자 영숫자만 허용, 하이픈 불가** | `stfdaidocdevkrc1a2b3c` |
+| NAT 게이트웨이 | `ng-` | 1-80 | `ng-fdai-dev-krc` |
+| Private Endpoint | `pep-` | 2-80 | `pep-kv-fdai-dev-krc` |
+| Private Link 서비스 | `pl-` | 2-80 | `pl-fdai-gw-aks` |
+| Virtual Network 피어링 | `peer-` | 2-80 | `peer-fdai-to-aks` |
+| Event Grid 시스템 토픽 / 구독 | `egst-` / `evgs-` | 3-50 / 3-64 | `egst-fdai-inventory`, `evgs-fdai-realtime-resource-events` |
+| Service Bus 네임스페이스 | `sbns-` | 6-50 | `sbns-fdai-dev` |
+| Cosmos DB for NoSQL 계정 | `cosno-` | 3-44; 소문자 | `cosno-fdai-dev` |
+| Communication / Email Communication 서비스 | `acs-` / `ecs-` | 1-63 | `acs-fdai`, `ecs-fdai` |
+| 관리형 데이터 디스크 | `disk-` | 1-80 | `disk-fdai-data` |
+
+기계 판독 가능한 공식 Microsoft CAF 접두사 및 검토된 리전 토큰 규격의 단일 진실원은
+`crates/contracts/fdai-contracts/src/azure_naming.rs`이며, `fdai-deployment-cli`, `console_rs`,
+`fdai-domain-core`와 배포 스크립트가 이를 공유하고 `fdai-xtask`가 Terraform 및 셸 프로비저닝
+경로 전반의 준수 여부를 자동 검증합니다.
 
 ### 길이 안전 규칙
 

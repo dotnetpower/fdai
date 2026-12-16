@@ -302,7 +302,7 @@ resource "azurerm_monitor_diagnostic_setting" "receipt_blob" {
 }
 
 resource "azurerm_private_endpoint" "blob" {
-  name                = "pe-invnet-blob-${local.suffix}"
+  name                = "pep-invnet-blob-${local.suffix}"
   location            = data.azurerm_resource_group.certification.location
   resource_group_name = data.azurerm_resource_group.certification.name
   subnet_id           = azurerm_subnet.private_endpoints.id
@@ -398,7 +398,7 @@ resource "azurerm_role_assignment" "verifier_sandbox_reader" {
 }
 
 resource "azurerm_container_app_job" "migrate" {
-  name                         = "job-invnet-migrate-${local.suffix}"
+  name                         = "caj-invnet-migrate-${local.suffix}"
   location                     = data.azurerm_resource_group.certification.location
   resource_group_name          = data.azurerm_resource_group.certification.name
   container_app_environment_id = azurerm_container_app_environment.certification.id
@@ -461,7 +461,7 @@ resource "azurerm_container_app_job" "migrate" {
 }
 
 resource "azurerm_container_app_job" "campaign" {
-  name                         = "job-invnet-campaign-${local.suffix}"
+  name                         = "caj-invnet-campaign-${local.suffix}"
   location                     = data.azurerm_resource_group.certification.location
   resource_group_name          = data.azurerm_resource_group.certification.name
   container_app_environment_id = azurerm_container_app_environment.certification.id
@@ -570,7 +570,7 @@ resource "azurerm_container_app_job" "campaign" {
 }
 
 resource "azurerm_container_app_job" "verifier" {
-  name                         = "job-invnet-verify-${local.suffix}"
+  name                         = "caj-invnet-verify-${local.suffix}"
   location                     = data.azurerm_resource_group.certification.location
   resource_group_name          = data.azurerm_resource_group.certification.name
   container_app_environment_id = azurerm_container_app_environment.certification.id
