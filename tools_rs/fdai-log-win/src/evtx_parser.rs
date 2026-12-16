@@ -145,10 +145,11 @@ fn parse_evtx_chunk<F>(
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 struct SubValue {
     val_type: u8,
-    bytes: Vec<u8>,
+    chunk_start: usize,
+    chunk_len: usize,
 }
 
 struct EvtxEventCollector<'a> {
@@ -334,7 +335,7 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
     if ev.actor.is_empty() {
         let dom = pick(
             &ev.fields,
-            &["SubjectDomainName", "TargetDomainName", "DomainName", "Domain", "Param2"],
+            &["SubjectDomainName", "TargetDomainName", "DomainName", "Domain"],
         );
         let user = pick(
             &ev.fields,
@@ -512,9 +513,21 @@ pub fn classify_windows_event_domain(ev: &OnPremEvent) -> LogDomain {
         return LogDomain::ActiveDirectory;
     }
     if let Some(id) = ev.event_id {
+        if id == 4662 {
+            // Event 4662 fires on workstations for local WMI/BitLocker (`ObjectServer=WMI`);
+            // only Active Directory Directory Service (`ObjectServer=DS`) belongs to AD.
+            let obj_srv = field_ci_map(&ev.fields, "ObjectServer")
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            if obj_srv.is_empty() || obj_srv == "ds" || obj_srv.contains("directory") {
+                return LogDomain::ActiveDirectory;
+            }
+            return LogDomain::WindowsEvent;
+        }
         if matches!(
             id,
-            4662 | 4692 | 4693 | 4694 | 4695 | 4768 | 4769 | 4771 | 4776 | 4720 | 4722 | 4723
+            4692 | 4693 | 4694 | 4695 | 4768 | 4769 | 4771 | 4776 | 4720 | 4722 | 4723
                 | 4724 | 4728 | 4732 | 4738 | 4740 | 4742 | 4756 | 4765 | 4766 | 4886 | 4887
                 | 4898 | 4899 | 5136 | 5137 | 5141 | 8004 | 8005 | 1644 | 2889 | 1200 | 1202
         ) {
@@ -694,7 +707,15 @@ fn parse_element(
                             *cursor += 2;
                         }
                     }
-                    0x08 | 0x48 | 0x09 | 0x49 => {
+                    0x08 | 0x48 => {
+                        if *cursor + 4 <= attr_end {
+                            let eoff = read_le_u32(chunk, *cursor).unwrap_or(0) as usize;
+                            *cursor += 4;
+                            let ent = read_chunk_name(chunk, eoff, cursor);
+                            attr_val.push_str(decode_xml_entity(&ent));
+                        }
+                    }
+                    0x09 | 0x49 => {
                         if *cursor + 4 <= attr_end {
                             let eoff = read_le_u32(chunk, *cursor).unwrap_or(0) as usize;
                             *cursor += 4;
@@ -766,6 +787,21 @@ fn parse_element(
                     *cursor += 2;
                 }
             }
+            0x08 | 0x48 => {
+                if *cursor + 4 <= end {
+                    let eoff = read_le_u32(chunk, *cursor).unwrap_or(0) as usize;
+                    *cursor += 4;
+                    let ent = read_chunk_name(chunk, eoff, cursor);
+                    text.push_str(decode_xml_entity(&ent));
+                }
+            }
+            0x09 | 0x49 => {
+                if *cursor + 4 <= end {
+                    let eoff = read_le_u32(chunk, *cursor).unwrap_or(0) as usize;
+                    *cursor += 4;
+                    let _ = read_chunk_name(chunk, eoff, cursor);
+                }
+            }
             _ => break,
         }
     }
@@ -823,7 +859,8 @@ fn parse_template_instance(
         }
         sub_values.push(SubValue {
             val_type: vt,
-            bytes: chunk[*cursor..*cursor + sz].to_vec(),
+            chunk_start: *cursor,
+            chunk_len: sz,
         });
         *cursor += sz;
     }
@@ -925,16 +962,33 @@ fn read_substitution(
     *cursor += 3;
 
     let sv = subs.get(sub_id)?;
-    if sv.val_type == 0x00 || sv.bytes.is_empty() {
+    if sv.val_type == 0x00 || sv.chunk_len == 0 {
+        return Some(String::new());
+    }
+    let slice_end = sv.chunk_start.saturating_add(sv.chunk_len).min(chunk.len());
+    if sv.chunk_start >= slice_end {
         return Some(String::new());
     }
     if sv.val_type == 0x21 {
-        // Nested BinXML fragment (common in UserData / EventData)
-        let mut nested_cur = 0usize;
-        let _ = parse_binxml_stream(&sv.bytes, &mut nested_cur, sv.bytes.len(), &[], depth + 1, out);
+        // Nested BinXML fragment (used by Windows Security.evtx `<EventData>`):
+        // All Name/Template offsets inside the nested fragment are chunk-relative, so we MUST
+        // pass the enclosing 64 KiB `chunk` with `nested_cur = sv.chunk_start..slice_end`.
+        let mut nested_cur = sv.chunk_start;
+        let _ = parse_binxml_stream(chunk, &mut nested_cur, slice_end, &[], depth + 1, out);
         return Some(String::new());
     }
-    Some(format_typed_value(sv.val_type, &sv.bytes))
+    Some(format_typed_value(sv.val_type, &chunk[sv.chunk_start..slice_end]))
+}
+
+fn decode_xml_entity(name: &str) -> &str {
+    match name {
+        "lt" => "<",
+        "gt" => ">",
+        "amp" => "&",
+        "quot" => "\"",
+        "apos" => "'",
+        _ => "",
+    }
 }
 
 fn fixed_value_size(vt: u8) -> Option<usize> {

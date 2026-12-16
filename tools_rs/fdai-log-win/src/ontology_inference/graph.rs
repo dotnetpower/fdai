@@ -45,6 +45,10 @@ pub(crate) fn is_builtin_or_machine_account(actor: &str) -> bool {
             | "local service"
             | "network service"
             | "anonymous logon"
+            | "s-1-5-18"
+            | "s-1-5-19"
+            | "s-1-5-20"
+            | "s-1-5-7"
             | "iusr"
             | "iusrs"
             | "w3wp"
@@ -144,7 +148,10 @@ pub(crate) fn infer_asset_kind(
 }
 
 pub(crate) fn is_deflected_http_finding(f: &ForensicFinding) -> bool {
-    let is_web_domain = matches!(f.domain, LogDomain::IisW3c | LogDomain::HttpErr);
+    let is_web_domain = matches!(
+        f.domain,
+        LogDomain::IisW3c | LogDomain::HttpErr | LogDomain::ExchangeServer
+    );
     if !is_web_domain {
         return false;
     }

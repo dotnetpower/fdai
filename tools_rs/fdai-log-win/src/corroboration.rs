@@ -404,19 +404,35 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
     // -------------------------------------------------------------------------
     // 3. Anti-Forensics / Log Clearing / Multi-Day Log Gap -> External Corroboration
     // -------------------------------------------------------------------------
-    if input.anti_forensics_detected || !input.detected_log_gaps.is_empty() {
+    // Only raise a CRITICAL anti-forensics request when genuine log clearing/tampering was detected,
+    // or a MEDIUM advisory when multi-day log gaps co-occur with security findings. A clean
+    // workstation/DevBox powered off over a weekend with 0 findings is NOT an anti-forensics incident.
+    if input.anti_forensics_detected
+        || (!input.detected_log_gaps.is_empty() && !input.findings.is_empty())
+    {
         let gap_preview = input
             .detected_log_gaps
             .first()
             .cloned()
             .unwrap_or_else(|| String::from("Event 1102/104 log clearing or audit tampering detected"));
+        let (prio, summary_en, summary_ko) = if input.anti_forensics_detected {
+            (
+                String::from("CRITICAL"),
+                format!("Anti-forensics log tampering detected: {gap_preview}"),
+                format!("로그 삭제(1102/104)·감사 정책 변조(4719) 감지: {gap_preview}"),
+            )
+        } else {
+            (
+                String::from("MEDIUM"),
+                format!("Multi-day log coverage gap observed alongside alerts: {gap_preview}"),
+                format!("보안 경보와 함께 다일 로그 수집 공백 감지(장비 종료 또는 로테이션 여부 확인): {gap_preview}"),
+            )
+        };
         requests.push(MissingLogRequest {
-            priority: String::from("CRITICAL"),
+            priority: prio,
             gap_id: String::from("GAP-REQ-ANTIFORENSICS"),
-            trigger_summary_en: format!("Potential log tampering or gap: {gap_preview}"),
-            trigger_summary_ko: format!(
-                "로그 삭제(1102/104)·감사 정책 변조(4719) 또는 수집 공백 감지: {gap_preview}"
-            ),
+            trigger_summary_en: summary_en,
+            trigger_summary_ko: summary_ko,
             missing_log_type_en: String::from(
                 "External Firewall/NAT/Proxy logs, AD Domain Controller logs, Central SIEM/Syslog export, DNS Server logs",
             ),
