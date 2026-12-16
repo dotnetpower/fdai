@@ -1183,6 +1183,17 @@
         }
         if (d.measurement_state === "measured") {
           renderLiveBridgeBadge();
+          if (liveBridgeState.integrity === "not-measured" && targetPanel !== "audit" && !window.__evIntegrityProbeStarted) {
+            window.__evIntegrityProbeStarted = true;
+            fetchEvidenceJson("/api/v4/evidence/audit?limit=1", "ev-integrity-probe").then(function (intRes) {
+              var ai = intRes && intRes.ok && intRes.data && intRes.data.audit_integrity;
+              if (ai && typeof ai.status === "string" && ai.status) {
+                liveBridgeState.integrity = ai.status;
+                liveBridgeState.integrityAlert = !!(intRes.data && intRes.data.integrity_alert);
+                renderLiveBridgeBadge();
+              }
+            }).catch(function () {});
+          }
           stalePanels[targetPanel] = false;
           if (lastPulseAuditSeq > 0) lastSyncedSeqByPanel[targetPanel] = lastPulseAuditSeq;
           badge.setAttribute("data-ut-body", "실시간 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.");

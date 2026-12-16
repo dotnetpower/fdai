@@ -873,23 +873,19 @@ pub(super) async fn api_governance_frameworks_summary(
                 ("finops", "fw-finops", "planned", "FinOps 비용 역량", "FinOps Review", "finops", true),
                 ("devops", "fw-devops", "planned", "DevOps 역량 평가", "DevOps Capability", "devops", true),
             ];
-            let mut handles = Vec::with_capacity(specs.len());
+            // Warm shared governance caches once before summarizing all 12 frameworks to prevent
+            // a 12-way cold-cache thundering herd against PostgreSQL.
+            gov_repo::warm_framework_summary_shared_caches(&db).await;
+            let mut items = Vec::with_capacity(specs.len());
             for &(key, rail_key, group, title_ko, title_en, count_key, is_csa) in specs {
-                let db_task = db.clone();
-                handles.push(tokio::spawn(async move {
-                    let payload = if is_csa {
-                        gov_repo::fetch_csa_assessment(&db_task, key, None, Some(500), Some(0)).await
-                    } else {
-                        gov_repo::fetch_frameworks(&db_task, Some(key), None, Some(500), Some(0)).await
-                    };
-                    summarize_framework_controls(key, rail_key, group, title_ko, title_en, &payload, count_key)
-                }));
-            }
-            let mut items = Vec::with_capacity(handles.len());
-            for h in handles {
-                if let Ok(item) = h.await {
-                    items.push(item);
-                }
+                let payload = if is_csa {
+                    gov_repo::fetch_csa_assessment(&db, key, None, Some(500), Some(0)).await
+                } else {
+                    gov_repo::fetch_frameworks(&db, Some(key), None, Some(500), Some(0)).await
+                };
+                items.push(summarize_framework_controls(
+                    key, rail_key, group, title_ko, title_en, &payload, count_key,
+                ));
             }
 
             let sum_u64 = |field: &str| -> u64 {
@@ -1401,6 +1397,30 @@ pub(super) static SUBSCRIPTION_SHIELD_LIVE_CACHE: OnceLock<
     crate::perf_http::SingleflightTtlCache<u64, Value>,
 > = OnceLock::new();
 
+pub(crate) async fn load_live_subscription_shield_cached(db: &crate::db::DbHandle) -> Value {
+    let cache = SUBSCRIPTION_SHIELD_LIVE_CACHE.get_or_init(|| {
+        crate::perf_http::SingleflightTtlCache::new(
+            std::time::Duration::from_secs(SHIELD_LIVE_CACHE_TTL_SECS),
+            8,
+        )
+    });
+    let db_scope = db.cache_scope_key();
+    let db = db.clone();
+    let loaded = cache
+        .get_or_try_load(db_scope, false, || async move {
+            let fresh = gov_repo::fetch_live_subscription_shield_projection(&db).await;
+            if is_repo_measured(&fresh) {
+                Ok(fresh)
+            } else {
+                Err(fresh)
+            }
+        })
+        .await;
+    match loaded {
+        Ok(v) | Err(v) => v,
+    }
+}
+
 pub(super) async fn api_governance_security_subscription_shield(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1459,27 +1479,7 @@ pub(super) async fn api_governance_security_subscription_shield(
     }
 
     if state.db.is_configured() {
-        let cache = SUBSCRIPTION_SHIELD_LIVE_CACHE.get_or_init(|| {
-            crate::perf_http::SingleflightTtlCache::new(
-                std::time::Duration::from_secs(SHIELD_LIVE_CACHE_TTL_SECS),
-                8,
-            )
-        });
-        let db_scope = state.db.cache_scope_key();
-        let db = state.db.clone();
-        let loaded = cache
-            .get_or_try_load(db_scope, false, || async move {
-                let fresh = gov_repo::fetch_live_subscription_shield_projection(&db).await;
-                if is_repo_measured(&fresh) {
-                    Ok(fresh)
-                } else {
-                    Err(fresh)
-                }
-            })
-            .await;
-        let data = match loaded {
-            Ok(v) | Err(v) => v,
-        };
+        let data = load_live_subscription_shield_cached(&state.db).await;
         if is_repo_measured(&data) {
             return postgres_measured_envelope(
                 "/api/v4/governance/security/subscription-shield",

@@ -83,6 +83,8 @@ use part3_governance_documents::{
     INTERVIEW_QUEUE_CACHE_TTL_SECS, SHIELD_LIVE_CACHE_TTL_SECS, SUBSCRIPTION_SHIELD_LIVE_CACHE,
 };
 
+pub(crate) use part3_governance_documents::load_live_subscription_shield_cached;
+
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

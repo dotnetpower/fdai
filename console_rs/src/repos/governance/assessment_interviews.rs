@@ -788,6 +788,22 @@ async fn load_framework_counts_cached(db: &DbHandle) -> Result<CachedFrameworkCo
     Ok(fresh)
 }
 
+pub async fn warm_framework_summary_shared_caches(db: &DbHandle) {
+    if !db.is_configured() {
+        return;
+    }
+    let _ = tokio::join!(
+        load_framework_counts_cached(db),
+        load_rule_catalog_snapshot(db),
+        load_governance_ontology_index(db),
+        load_baseline_outcomes(db),
+        load_subscription_shield_live_outcomes(db),
+        load_assessment_interviews(db),
+        load_effective_cve_catalog_async(db),
+        fetch_msrc_projection_and_runtime_cves_with_ops_sec(db),
+    );
+}
+
 pub async fn fetch_frameworks(
     db: &DbHandle,
     framework: Option<&str>,

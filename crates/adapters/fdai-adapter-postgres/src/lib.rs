@@ -17,9 +17,9 @@ use tokio::sync::Mutex as TokioMutex;
 use tokio_rustls::TlsConnector;
 
 const PG_IO_TIMEOUT: Duration = Duration::from_secs(15);
-const PG_POOL_MAX_IDLE_PER_DSN: usize = 24;
+const PG_POOL_MAX_IDLE_PER_DSN: usize = 10;
 const PG_POOL_MAX_DSN_KEYS: usize = 32;
-const PG_POOL_IDLE_TTL: Duration = Duration::from_secs(180);
+const PG_POOL_IDLE_TTL: Duration = Duration::from_secs(60);
 const PG_POOL_PING_AFTER: Duration = Duration::from_secs(15);
 const PG_READ_BUF_CAPACITY: usize = 16 * 1024;
 const PG_MAX_FRAME_BYTES: i32 = 16 * 1024 * 1024;

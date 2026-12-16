@@ -119,8 +119,105 @@ async fn proxy_operator_shield(
     )
 }
 
+fn is_measured_shield_payload(body: &Value, empty_key: &str) -> bool {
+    let status = body
+        .get("measurement_status")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if status == "not-measured" {
+        return false;
+    }
+    if empty_key == "subscriptions" {
+        return status == "measured"
+            && body
+                .get("subscriptions")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty());
+    }
+    status == "measured"
+        || body
+            .get(empty_key)
+            .and_then(Value::as_array)
+            .is_some_and(|a| !a.is_empty())
+}
+
+async fn proxy_operator_shield_with_db_fallback(
+    state: &AppState,
+    headers: &HeaderMap,
+    operator_path: &str,
+    empty_key: &str,
+) -> Response {
+    let auth = match extract_validated_auth(headers) {
+        Ok(a) => a,
+        Err(msg) => return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg })),
+    };
+    let res = state.upstream.get_json(operator_path, auth).await;
+    if res.reachable && (200..300).contains(&res.status) {
+        if let Some(body) = res.payload {
+            if is_measured_shield_payload(&body, empty_key) || !state.db.is_configured() {
+                return json_no_store(
+                    StatusCode::OK,
+                    json!({
+                        "source": "operator-service",
+                        "data": body,
+                        "ui_contract": choke_point_card_ui_contract(),
+                    }),
+                );
+            }
+        }
+    } else if matches!(res.status, 401 | 403) {
+        return json_no_store(
+            StatusCode::from_u16(res.status).unwrap_or(StatusCode::UNAUTHORIZED),
+            json!({
+                "error": "operator-service authentication or RBAC authorization required",
+                "measurement_status": "not-measured",
+            }),
+        );
+    }
+
+    if state.db.is_configured() {
+        let proj = crate::domains::governance::load_live_subscription_shield_cached(&state.db).await;
+        if proj.get("measurement_status").and_then(Value::as_str) == Some("measured") {
+            let db_data = match empty_key {
+                "choke_points" => json!({
+                    "measurement_status": "measured",
+                    "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                    "requires_hil_approval": true,
+                    "choke_points": proj.get("choke_points").cloned().unwrap_or_else(|| json!([])),
+                }),
+                "alerts" => json!({
+                    "measurement_status": "measured",
+                    "autonomy_mode": SHADOW_AUTONOMY_MODE,
+                    "requires_hil_approval": true,
+                    "alerts": proj.get("alerts").cloned().unwrap_or_else(|| json!([])),
+                }),
+                _ => proj,
+            };
+            return json_no_store(
+                StatusCode::OK,
+                json!({
+                    "source": "postgres-direct",
+                    "data": db_data,
+                    "ui_contract": choke_point_card_ui_contract(),
+                }),
+            );
+        }
+    }
+
+    json_no_store(
+        StatusCode::OK,
+        json!({
+            "source": "console-fallback",
+            "measurement_status": "not-measured",
+            "reason": "operator-service subscription shield projection unavailable or not yet collected",
+            empty_key: [],
+            "ui_contract": choke_point_card_ui_contract(),
+        }),
+    )
+}
+
 async fn handle_overview(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    proxy_operator_shield(
+    proxy_operator_shield_with_db_fallback(
         &state,
         &headers,
         "/api/v1/operator/security/subscription-shield/overview",
@@ -130,7 +227,7 @@ async fn handle_overview(State(state): State<AppState>, headers: HeaderMap) -> R
 }
 
 async fn handle_choke_points(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    proxy_operator_shield(
+    proxy_operator_shield_with_db_fallback(
         &state,
         &headers,
         "/api/v1/operator/security/subscription-shield/choke-points",
@@ -140,7 +237,7 @@ async fn handle_choke_points(State(state): State<AppState>, headers: HeaderMap) 
 }
 
 async fn handle_inbox_alerts(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    proxy_operator_shield(
+    proxy_operator_shield_with_db_fallback(
         &state,
         &headers,
         "/api/v1/operator/security/subscription-shield/inbox-alerts",
@@ -345,6 +442,30 @@ mod tests {
             Some(&Value::Bool(false))
         );
         Ok(())
+    }
+
+    #[test]
+    fn unmeasured_operator_shield_triggers_db_fallback() {
+        assert!(!is_measured_shield_payload(
+            &json!({"measurement_status": "not-measured", "subscriptions": []}),
+            "subscriptions"
+        ));
+        assert!(!is_measured_shield_payload(
+            &json!({"measurement_status": "measured", "subscriptions": []}),
+            "subscriptions"
+        ));
+        assert!(is_measured_shield_payload(
+            &json!({"measurement_status": "measured", "subscriptions": [{"id": "s1"}]}),
+            "subscriptions"
+        ));
+        assert!(!is_measured_shield_payload(
+            &json!({"measurement_status": "not-measured", "choke_points": []}),
+            "choke_points"
+        ));
+        assert!(is_measured_shield_payload(
+            &json!({"measurement_status": "measured", "choke_points": []}),
+            "choke_points"
+        ));
     }
 
     #[tokio::test]

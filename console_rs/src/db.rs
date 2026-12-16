@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
 
-const MAX_CONCURRENT_PG_QUERIES: usize = 16;
+const MAX_CONCURRENT_PG_QUERIES: usize = 12;
 const QUERY_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Rejects multi-statement SQL injections and non-read-only leading statements before
@@ -226,6 +226,14 @@ impl DbHandle {
         self.cfg.is_some()
     }
 
+    /// Returns a credential-free `host:port` endpoint string for diagnostics UI.
+    #[must_use]
+    pub fn redacted_endpoint(&self) -> Option<String> {
+        self.cfg
+            .as_ref()
+            .map(|cfg| format!("{}:{}", cfg.host, cfg.port))
+    }
+
     /// Deterministic non-secret fingerprint of the configured PostgreSQL target
     /// (`host:port/database@user`) so in-process TTL caches never leak across
     /// different DB endpoints (or between live and unreachable test handles).
@@ -431,7 +439,7 @@ impl DbHandle {
         let Some(cfg) = self.cfg.as_ref() else {
             return Err(String::from("db_unconfigured"));
         };
-        if !is_loopback_host(&cfg.host) {
+        if !is_loopback_host(&cfg.host) && !self.allow_mutations {
             return Err(String::from("non_loopback_write_forbidden"));
         }
         let _permit = self
@@ -495,7 +503,7 @@ impl DbHandle {
         let Some(cfg) = self.cfg.as_ref() else {
             return Err(String::from("db_unconfigured"));
         };
-        if !is_loopback_host(&cfg.host) {
+        if !is_loopback_host(&cfg.host) && !self.allow_mutations {
             return Err(String::from("non_loopback_write_forbidden"));
         }
         let _permit = self
@@ -531,7 +539,7 @@ impl DbHandle {
         let Some(cfg) = self.cfg.as_ref() else {
             return Err(String::from("db_unconfigured"));
         };
-        if !is_loopback_host(&cfg.host) {
+        if !is_loopback_host(&cfg.host) && !self.allow_mutations {
             return Err(String::from("non_loopback_write_forbidden"));
         }
         let _permit = self
@@ -781,5 +789,18 @@ mod db_guard_tests {
         assert!(reject_unsafe_readonly_sql("DELETE FROM state_kv").is_err());
         assert!(reject_unsafe_readonly_sql("UPDATE state_kv SET value = '{}'").is_err());
         assert!(reject_unsafe_readonly_sql("   ").is_err());
+    }
+
+    #[test]
+    fn redacted_endpoint_strips_credentials_and_formats_host_port() {
+        let h = DbHandle::from_dsn_opt(
+            Some("postgresql://fdai:super-secret@ca-fdai-postgres:5432/fdai"),
+            true,
+        );
+        assert_eq!(h.redacted_endpoint().as_deref(), Some("ca-fdai-postgres:5432"));
+        assert!(!h
+            .redacted_endpoint()
+            .unwrap_or_default()
+            .contains("super-secret"));
     }
 }
