@@ -496,7 +496,9 @@ pub(super) fn eval_rule_on_resource(
                 .get("publicNetworkAccess")
                 .and_then(Value::as_str)
                 .unwrap_or("Enabled");
-            let active = pub_blob || tls != "TLS1_2" || !pub_net.eq_ignore_ascii_case("Disabled");
+            let active = pub_blob
+                || super::part3_extended_security_rules::is_weak_tls_version(tls)
+                || !pub_net.eq_ignore_ascii_case("Disabled");
             Some((
                 active,
                 0.0,
@@ -561,7 +563,10 @@ pub(super) fn eval_rule_on_resource(
                 return None;
             }
             let low = res.name.to_ascii_lowercase();
-            if low.contains("gatewaysubnet") || low.contains("azurefirewall") {
+            if low.contains("gatewaysubnet")
+                || low.contains("azurefirewall")
+                || low.contains("routeserversubnet")
+            {
                 return None;
             }
             let has_nsg = p.get("networkSecurityGroup").is_some_and(|v| !v.is_null());

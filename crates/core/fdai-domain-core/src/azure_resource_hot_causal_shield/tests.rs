@@ -921,3 +921,76 @@ use fdai_contracts::subscription_security::{SecurityEdge, SecurityRelation};
             "Mass snapshot burst >= 5 in 10 minutes MUST disable backup confounder suppression"
         );
     }
+
+    #[test]
+    fn precision_hardening_eliminates_ssrf_dlp_and_pii_node_fps_and_fns() {
+        use super::{
+            is_obfuscated_private_or_metadata_ip, is_pii_sensitive_node,
+            scan_payload_for_pii_and_secrets,
+        };
+
+        // 1. SSRF guard: legitimate `fd*`/`fc*` domains MUST NOT FP; shorthand/hex/IPv6 bypasses MUST be caught
+        assert!(!is_obfuscated_private_or_metadata_ip("fdai.microsoft.com"));
+        assert!(!is_obfuscated_private_or_metadata_ip("fd-cdn.azurefd.net"));
+        assert!(!is_obfuscated_private_or_metadata_ip("fcm.googleapis.com"));
+        assert!(is_obfuscated_private_or_metadata_ip("127.1"));
+        assert!(is_obfuscated_private_or_metadata_ip("169.254.43518"));
+        assert!(is_obfuscated_private_or_metadata_ip("0x7f.0.0.1"));
+        assert!(is_obfuscated_private_or_metadata_ip("[fd00::1]"));
+        assert!(is_obfuscated_private_or_metadata_ip("[fe90::1]"));
+        assert!(is_obfuscated_private_or_metadata_ip(
+            "[0000:0000:0000:0000:0000:0000:0000:0001]"
+        ));
+
+        // 2. DLP guard: boundary-checked SSN/RRN/phone + JSON-embedded JWT + `sk-` slug FP elimination
+        assert!(
+            scan_payload_for_pii_and_secrets("ticket=1234-56-789012 serial=123456-123456789")
+                .is_empty(),
+            "Embedded digits inside longer numbers must never trigger SSN/RRN FP"
+        );
+        assert!(
+            scan_payload_for_pii_and_secrets("invalid-ssn=123-00-1234 or 123-45-0000").is_empty(),
+            "Impossible SSA group 00 / serial 0000 must never trigger SSN FP"
+        );
+        assert!(
+            scan_payload_for_pii_and_secrets("cluster=sk-production-cluster-eastus-01").is_empty(),
+            "Kebab-case slug starting with sk- must never trigger openai_api_key FP"
+        );
+        let jwt_json = r#"{"authorization":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6Ik9wZXJhdG9yIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"}"#;
+        assert!(
+            scan_payload_for_pii_and_secrets(jwt_json)
+                .iter()
+                .any(|h| h == "jwt_bearer_token"),
+            "JWT embedded inside JSON quotes must be detected"
+        );
+        assert!(
+            scan_payload_for_pii_and_secrets("foreigner_id=950214-5123456")
+                .iter()
+                .any(|h| h == "korean_rrn_or_ssn"),
+            "Korean Foreigner Registration Number (5..=8) must be detected"
+        );
+
+        // 3. PII sensitive node matcher: benign `catalog`/`topology`/`logic-app` must NOT FP
+        let benign_catalog = SecurityNode::hardened_default(
+            "svc-catalog-topology",
+            SecurityNodeKind::ComputeWorkload,
+            "compute.logic-app",
+            "rg-app",
+            "svc-catalog-topology",
+        );
+        assert!(
+            !is_pii_sensitive_node(&benign_catalog),
+            "catalog/topology/logic-app must not match `log`/`rag` substrings"
+        );
+        let actual_rag = SecurityNode::hardened_default(
+            "svc-rag-index",
+            SecurityNodeKind::ComputeWorkload,
+            "compute.container-app",
+            "rg-ai",
+            "svc-rag-index",
+        );
+        assert!(
+            is_pii_sensitive_node(&actual_rag),
+            "Actual token-bounded `rag` service must remain PII-sensitive"
+        );
+    }

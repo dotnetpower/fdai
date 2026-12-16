@@ -623,25 +623,31 @@ pub fn is_pii_sensitive_node(node: &SecurityNode) -> bool {
     let name_low = node.name.to_ascii_lowercase();
     let rtype_low = node.resource_type.to_ascii_lowercase();
     let pii_kw = |s: &str| {
-        s.contains("pii")
-            || s.contains("phi")
-            || s.contains("pci")
-            || s.contains("customer")
-            || s.contains("user")
-            || s.contains("member")
-            || s.contains("payment")
-            || s.contains("billing")
-            || s.contains("invoice")
-            || s.contains("patient")
-            || s.contains("backup")
-            || s.contains("vault")
-            || s.contains("rag")
-            || s.contains("vector")
-            || s.contains("search")
-            || s.contains("log")
-            || s.contains("analytics")
-            || s.contains("confidential")
-            || s.contains("secret")
+        // Short abbreviations MUST match on non-alphanumeric token boundaries so benign names
+        // like `catalog`, `topology`, `logic-app`, `graphic`, `storage`, `apiid` never FP.
+        const EXACT_TOKENS: &[&str] = &[
+            "pii", "phi", "pci", "rag", "log", "logs", "user", "users",
+        ];
+        const DOMAIN_STEMS: &[&str] = &[
+            "customer",
+            "member",
+            "payment",
+            "billing",
+            "invoice",
+            "patient",
+            "backup",
+            "vault",
+            "vector",
+            "search",
+            "analytics",
+            "confidential",
+            "secret",
+        ];
+        s.split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .any(|tok| {
+                EXACT_TOKENS.contains(&tok) || DOMAIN_STEMS.iter().any(|stem| tok.contains(stem))
+            })
     };
     if pii_kw(&name_low) || pii_kw(&rtype_low) {
         return true;

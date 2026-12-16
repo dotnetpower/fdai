@@ -401,6 +401,101 @@ pub(super) const EXTENDED_SECURITY_RULES: &[RuleMeta] = &[
     },
 ];
 
+/// Returns `true` when `raw` represents a TLS protocol version below 1.2 (or missing/none).
+/// Accepts `1.2`, `1.3`, `TLS1_2`, `TLS1_3`, `TLSv1_2`, `TLSv1_3`, `1_2`, `1_3` case-insensitively
+/// so TLS 1.3 or alternate Azure ARM spellings never trigger false positives.
+pub(super) fn is_weak_tls_version(raw: &str) -> bool {
+    let norm = raw.trim().to_ascii_lowercase().replace(['-', '.'], "_");
+    !matches!(
+        norm.as_str(),
+        "1_2" | "1_3" | "tls1_2" | "tls1_3" | "tlsv1_2" | "tlsv1_3" | "tls_1_2" | "tls_1_3"
+    )
+}
+
+fn principal_has_wildcard(principal: &Value) -> bool {
+    match principal {
+        Value::String(s) => s.trim() == "*",
+        Value::Array(arr) => arr.iter().any(|v| v.as_str().is_some_and(|s| s.trim() == "*")),
+        Value::Object(map) => map.iter().any(|(k, v)| {
+            let kl = k.to_ascii_lowercase();
+            (kl == "aws" || kl == "canonicaluser" || kl == "federated" || kl == "*")
+                && principal_has_wildcard(v)
+        }),
+        _ => false,
+    }
+}
+
+fn policy_doc_has_allow_wildcard(doc: &Value) -> bool {
+    let stmts = doc.get("Statement").or_else(|| doc.get("statement"));
+    let check_stmt = |stmt: &Value| -> bool {
+        let effect = stmt
+            .get("Effect")
+            .or_else(|| stmt.get("effect"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !effect.eq_ignore_ascii_case("Allow") {
+            return false;
+        }
+        stmt.get("Principal")
+            .or_else(|| stmt.get("principal"))
+            .is_some_and(principal_has_wildcard)
+    };
+    match stmts {
+        Some(Value::Array(arr)) => arr.iter().any(check_stmt),
+        Some(obj @ Value::Object(_)) => check_stmt(obj),
+        _ => false,
+    }
+}
+
+/// Structurally parses an S3 bucket/policy resource property payload to detect ONLY
+/// `Effect: "Allow"` statements with a wildcard principal (`"*"` or `{"AWS": "*"}`),
+/// eliminating false positives on `Effect: "Deny"` HTTPS-enforcement policies and false negatives
+/// on object-form `{"AWS": "*"}` principals.
+fn has_s3_allow_wildcard_principal(props: &Value) -> bool {
+    let candidates = [
+        props.get("policy"),
+        props.get("Policy"),
+        props.get("policyDocument"),
+        Some(props),
+    ];
+    for cand in candidates.into_iter().flatten() {
+        match cand {
+            Value::Object(_) => {
+                if policy_doc_has_allow_wildcard(cand) {
+                    return true;
+                }
+            }
+            Value::String(s) => {
+                if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+                    if policy_doc_has_allow_wildcard(&parsed) {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn is_dangerous_rbac_wildcard_action(raw: &str, is_data_action: bool) -> bool {
+    let t = raw.trim().to_ascii_lowercase();
+    if matches!(
+        t.as_str(),
+        "*" | "*/*" | "*/write" | "*/delete" | "microsoft.authorization/*" | "microsoft.keyvault/*"
+    ) {
+        return true;
+    }
+    if is_data_action {
+        t == "microsoft.keyvault/vaults/*"
+            || t == "microsoft.keyvault/vaults/secrets/*"
+            || t == "microsoft.storage/storageaccounts/blobservices/containers/blobs/*"
+            || t == "microsoft.storage/*"
+    } else {
+        false
+    }
+}
+
 pub(super) fn eval_extended_security_rule(
     rule_id: &str,
     res: &LiveResource,
@@ -423,7 +518,7 @@ pub(super) fn eval_extended_security_rule(
                 .pointer("/siteConfig/ftpsState")
                 .and_then(Value::as_str)
                 .unwrap_or("AllAllowed");
-            let weak_tls = min_tls == "1.0" || min_tls == "1.1";
+            let weak_tls = is_weak_tls_version(min_tls);
             let insecure_ftp = ftps.eq_ignore_ascii_case("AllAllowed");
             Some((
                 !https_only || weak_tls || insecure_ftp,
@@ -544,7 +639,7 @@ pub(super) fn eval_extended_security_rule(
             let env_internal = p
                 .pointer("/vnetConfiguration/internal")
                 .and_then(Value::as_bool)
-                .unwrap_or(true);
+                .unwrap_or(false);
             let violated = if res.resource_type == "compute.container-app-environment" {
                 !env_internal
             } else {
@@ -688,17 +783,29 @@ pub(super) fn eval_extended_security_rule(
             ) {
                 return None;
             }
-            let block_acls = p
-                .pointer("/publicAccessBlockConfiguration/blockPublicAcls")
+            let pab = p.get("publicAccessBlockConfiguration");
+            let block_acls = pab
+                .and_then(|v| v.get("blockPublicAcls"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let props_text = p.to_string();
-            let wildcard_principal = props_text.contains("\"Principal\":\"*\"")
-                || props_text.contains("\"Principal\": \"*\"");
+            let ignore_acls = pab
+                .and_then(|v| v.get("ignorePublicAcls"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let block_policy = pab
+                .and_then(|v| v.get("blockPublicPolicy"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let restrict_buckets = pab
+                .and_then(|v| v.get("restrictPublicBuckets"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let all_pab_blocked = block_acls && ignore_acls && block_policy && restrict_buckets;
+            let wildcard_principal = has_s3_allow_wildcard_principal(p);
             let violated = if res.resource_type == "multicloud.s3-bucket-policy" {
                 wildcard_principal
             } else {
-                !block_acls || wildcard_principal
+                !all_pab_blocked || wildcard_principal
             };
             Some((
                 violated,
@@ -706,6 +813,9 @@ pub(super) fn eval_extended_security_rule(
                 0.0,
                 json!({
                     "blockPublicAcls": block_acls,
+                    "ignorePublicAcls": ignore_acls,
+                    "blockPublicPolicy": block_policy,
+                    "restrictPublicBuckets": restrict_buckets,
                     "wildcardPrincipal": wildcard_principal
                 }),
             ))
@@ -723,15 +833,23 @@ pub(super) fn eval_extended_security_rule(
                 .and_then(Value::as_array)
                 .is_some_and(|perms| {
                     perms.iter().any(|perm| {
-                        perm.get("actions")
+                        let bad_action = perm
+                            .get("actions")
                             .and_then(Value::as_array)
                             .is_some_and(|acts| {
-                                acts.iter().filter_map(Value::as_str).any(|a| {
-                                    let t = a.trim();
-                                    t == "*"
-                                        || t.eq_ignore_ascii_case("Microsoft.Authorization/*")
-                                })
-                            })
+                                acts.iter()
+                                    .filter_map(Value::as_str)
+                                    .any(|a| is_dangerous_rbac_wildcard_action(a, false))
+                            });
+                        let bad_data_action = perm
+                            .get("dataActions")
+                            .and_then(Value::as_array)
+                            .is_some_and(|acts| {
+                                acts.iter()
+                                    .filter_map(Value::as_str)
+                                    .any(|a| is_dangerous_rbac_wildcard_action(a, true))
+                            });
+                        bad_action || bad_data_action
                     })
                 });
             Some((
@@ -867,5 +985,133 @@ pub(super) fn eval_extended_security_rule(
             ))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_res(resource_type: &str, name: &str, props: Value) -> LiveResource {
+        LiveResource {
+            resource_id: format!("/subscriptions/0000/resourceGroups/rg/providers/test/{name}"),
+            resource_type: resource_type.to_string(),
+            name: name.to_string(),
+            resource_group: "rg".to_string(),
+            location: "koreacentral".to_string(),
+            last_seen: "2026-01-01T00:00:00Z".to_string(),
+            doc: json!({}),
+            props,
+            tags: json!({}),
+            sku_name: "Standard".to_string(),
+            sku_tier: "Standard".to_string(),
+            status: "healthy".to_string(),
+            zones: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn tls_version_check_accepts_tls_1_3_and_rejects_legacy() {
+        assert!(!is_weak_tls_version("TLS1_2"));
+        assert!(!is_weak_tls_version("TLS1_3"));
+        assert!(!is_weak_tls_version("1.3"));
+        assert!(!is_weak_tls_version("TLSv1_3"));
+        assert!(is_weak_tls_version("TLS1_0"));
+        assert!(is_weak_tls_version("TLS1_1"));
+        assert!(is_weak_tls_version("1.0"));
+        assert!(is_weak_tls_version("None"));
+    }
+
+    #[test]
+    fn s3_policy_distinguishes_deny_https_enforcement_from_allow_object_wildcard() {
+        // DenyInsecureTransport best-practice policy MUST NOT be flagged (FP elimination)
+        let deny_policy = mk_res(
+            "multicloud.s3-bucket-policy",
+            "secure-bucket-policy",
+            json!({
+                "policy": {
+                    "Version": "2012-10-17",
+                    "Statement": [{
+                        "Sid": "DenyInsecureTransport",
+                        "Effect": "Deny",
+                        "Principal": "*",
+                        "Action": "s3:*",
+                        "Resource": "arn:aws:s3:::secure-bucket/*"
+                    }]
+                }
+            }),
+        );
+        let (violated, _, _, _) =
+            eval_extended_security_rule("adv.sec.multicloud-s3-public-access", &deny_policy)
+                .expect("s3 policy evaluated");
+        assert!(!violated, "Deny Principal:* must never trigger public access FP");
+
+        // Object-form Principal: {"AWS": "*"} with Effect: Allow MUST be flagged (FN elimination)
+        let allow_obj_wildcard = mk_res(
+            "multicloud.s3-bucket-policy",
+            "public-bucket-policy",
+            json!({
+                "policy": {
+                    "Version": "2012-10-17",
+                    "Statement": [{
+                        "Effect": "Allow",
+                        "Principal": { "AWS": "*" },
+                        "Action": "s3:GetObject"
+                    }]
+                }
+            }),
+        );
+        let (violated, _, _, _) = eval_extended_security_rule(
+            "adv.sec.multicloud-s3-public-access",
+            &allow_obj_wildcard,
+        )
+        .expect("s3 policy evaluated");
+        assert!(violated, "Allow Principal:{{\"AWS\":\"*\"}} must be detected");
+
+        // Partial PublicAccessBlock (missing blockPublicPolicy) MUST be flagged (FN elimination)
+        let partial_pab = mk_res(
+            "multicloud.s3-bucket",
+            "partial-pab-bucket",
+            json!({
+                "publicAccessBlockConfiguration": {
+                    "blockPublicAcls": true,
+                    "ignorePublicAcls": true,
+                    "blockPublicPolicy": false,
+                    "restrictPublicBuckets": true
+                }
+            }),
+        );
+        let (violated, _, _, _) =
+            eval_extended_security_rule("adv.sec.multicloud-s3-public-access", &partial_pab)
+                .expect("s3 bucket evaluated");
+        assert!(violated, "Incomplete PublicAccessBlock must be flagged");
+    }
+
+    #[test]
+    fn containerapp_env_missing_vnet_and_custom_role_data_actions_detected() {
+        let public_cae = mk_res("compute.container-app-environment", "cae-public", json!({}));
+        let (violated, _, _, _) =
+            eval_extended_security_rule("adv.sec.containerapp-ingress-hardening", &public_cae)
+                .expect("cae evaluated");
+        assert!(
+            violated,
+            "Container App Environment without vnetConfiguration.internal=true must fail closed"
+        );
+
+        let data_wildcard_role = mk_res(
+            "authorization.role-definition",
+            "kv-all-secrets-role",
+            json!({
+                "type": "CustomRole",
+                "permissions": [{
+                    "actions": ["Microsoft.KeyVault/vaults/read"],
+                    "dataActions": ["Microsoft.KeyVault/vaults/secrets/*"]
+                }]
+            }),
+        );
+        let (violated, _, _, _) =
+            eval_extended_security_rule("adv.sec.custom-role-wildcard", &data_wildcard_role)
+                .expect("custom role evaluated");
+        assert!(violated, "CustomRole with wildcard dataActions must be detected");
     }
 }

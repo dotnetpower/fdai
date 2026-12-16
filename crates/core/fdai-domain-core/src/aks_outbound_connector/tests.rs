@@ -270,6 +270,26 @@ fn azure_iam_auditor_flags_standing_cluster_admin_kubeconfig_and_run_command() {
 }
 
 #[test]
+fn azure_iam_auditor_catches_keyvault_parent_wildcard_and_broad_write_delete_actions() {
+    let bindings = vec![AzureIamBindingObservation {
+        principal_id: String::from("sp-3"),
+        principal_label: String::from("broad-custom"),
+        role_name: String::from("Custom Ops"),
+        scope: String::from("/subscriptions/sub-1"),
+        actions: vec![String::from("*/write")],
+        data_actions: vec![String::from("Microsoft.KeyVault/vaults/*")],
+        not_actions: vec![],
+        standing: true,
+        environment: String::from("production"),
+        outbound_connector_only: false,
+        explicit_run_command_pin: false,
+    }];
+    let report = audit_azure_iam_posture(&bindings);
+    assert!(!report.compliant);
+    assert_eq!(report.critical_count, 2);
+}
+
+#[test]
 fn event_batch_admission_handles_sequence_idempotency_and_cursor_expired_gap(
 ) -> Result<(), String> {
     let enrollment = ConnectorEnrollment {

@@ -318,3 +318,47 @@ app.run(debug = True)
         .collect();
     assert!(go_hits.contains(&"fdai.go.tls-insecure-skip-verify".to_string()));
 }
+
+#[test]
+fn secrets_and_iac_precision_catches_env_fallback_dsn_whitespace_and_drops_comment_fps() {
+    // 1. Env fallback hardcoded secret (`process.env.API_KEY || "REAL_SECRET"`) MUST be caught (FN fix)
+    let js_fallback = r#"
+const api_key = process.env.OPENAI_API_KEY || "aB3dE6gH9jK2mN5pQ8rS1tU4vW7x9Z";
+const clean_env = process.env.OPENAI_API_KEY;
+"#;
+    let js_hits = scan_file_deterministic("repo", "sha", "src/config.js", js_fallback);
+    assert!(
+        js_hits.iter().any(|f| f.rule_id == "fdai.secret.high-entropy-literal"),
+        "Hardcoded fallback secret after process.env must be detected: {js_hits:?}"
+    );
+    assert_eq!(js_hits.len(), 1, "Clean process.env lookup must not FP");
+
+    // 2. Multi-occurrence prefixed token + rediss:// DSN password MUST be caught (FN fix)
+    let py_sec = format!(
+        "ghp_prefix = \"{}\"\nredis_url = \"rediss://:s3CrEt9xK2mP7qR4@cache.internal:6380/0\"\n",
+        ["ghp_", "9xK2mP7qR4tV8wZ1aB3cD5eF6gH8jK0"].concat()
+    );
+    let py_hits: Vec<String> = scan_file_deterministic("repo", "sha", "src/cache.py", &py_sec)
+        .into_iter()
+        .map(|f| f.rule_id)
+        .collect();
+    assert!(py_hits.contains(&"fdai.secret.github-pat".to_string()));
+    assert!(py_hits.contains(&"fdai.secret.database-dsn-password".to_string()));
+
+    // 3. Terraform inline comment `# not true` MUST NOT FP; K8s spacing/JSON variants MUST be caught
+    let tf_safe = "public_network_access_enabled = false # not true\n";
+    let tf_hits = scan_file_deterministic("repo", "sha", "infra/storage.tf", tf_safe);
+    assert!(
+        tf_hits.is_empty(),
+        "Inline comment containing 'true' must never trigger TF public-network-access FP: {tf_hits:?}"
+    );
+
+    let k8s_ws = "  privileged:   true\n  \"hostNetwork\": true\n  runAsUser:   0\n";
+    let k8s_hits: Vec<String> = scan_file_deterministic("repo", "sha", "k8s/deploy.yaml", k8s_ws)
+        .into_iter()
+        .map(|f| f.rule_id)
+        .collect();
+    assert!(k8s_hits.contains(&"fdai.iac.k8s.privileged-container".to_string()));
+    assert!(k8s_hits.contains(&"fdai.iac.k8s.host-namespace-sharing".to_string()));
+    assert!(k8s_hits.contains(&"fdai.iac.k8s.run-as-root".to_string()));
+}
