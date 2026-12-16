@@ -45,6 +45,15 @@ pub fn parse_multi_os_line(
     if trimmed.starts_with("type=") && trimmed.contains("msg=audit(") {
         return parse_linux_auditd_line(trimmed, source_file, line_no);
     }
+    if let Some(ev) = parse_windows_firewall_line(trimmed, source_file, filename_hint, line_no) {
+        return Some(ev);
+    }
+    if let Some(ev) = parse_powershell_history_line(trimmed, source_file, filename_hint, line_no) {
+        return Some(ev);
+    }
+    if let Some(ev) = parse_netstat_snapshot_line(trimmed, source_file, filename_hint, line_no) {
+        return Some(ev);
+    }
     if let Some(ev) = parse_apache_nginx_access_line(trimmed, source_file, line_no) {
         return Some(ev);
     }
@@ -663,6 +672,155 @@ fn parse_syslog_or_linux_line(
         source_ip,
         command_line: cmd,
         target_object: truncate_str(msg, 240),
+        raw_excerpt: truncate_str(line, 1200),
+        fields: extra,
+        ..OnPremEvent::default()
+    })
+}
+
+/// Parse Windows Defender Firewall (`pfirewall.log`) space-delimited W3C lines:
+/// `YYYY-MM-DD HH:MM:SS ACTION PROTOCOL SRC-IP DST-IP SRC-PORT DST-PORT SIZE ...`
+fn parse_windows_firewall_line(
+    line: &str,
+    source_file: &str,
+    filename_hint: &str,
+    line_no: u64,
+) -> Option<OnPremEvent> {
+    if line.starts_with('#') {
+        return None;
+    }
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() < 8 {
+        return None;
+    }
+    let action = parts[2];
+    let proto = parts[3];
+    if !matches!(action, "ALLOW" | "DROP" | "OPEN" | "CLOSE" | "INFO-EVENTS-LOST")
+        || !matches!(proto, "TCP" | "UDP" | "ICMP" | "ICMPv6" | "2" | "6" | "17")
+    {
+        return None;
+    }
+    let ts_candidate = format!("{} {}", parts[0], parts[1]);
+    let ts_ms = parse_flexible_timestamp_ms(&ts_candidate).unwrap_or(0);
+    if ts_ms == 0 && !filename_hint.contains("firewall") {
+        return None;
+    }
+    let src_ip = clean_ip(parts[4]);
+    let dst_ip = clean_ip(parts[5]);
+    let src_port = parts[6];
+    let dst_port = parts[7];
+
+    let mut extra = BTreeMap::new();
+    extra.insert(String::from("action"), action.to_string());
+    extra.insert(String::from("protocol"), proto.to_string());
+    extra.insert(String::from("dst_ip"), dst_ip.clone());
+    extra.insert(String::from("src_port"), src_port.to_string());
+    extra.insert(String::from("dst_port"), dst_port.to_string());
+    extra.insert(String::from("dpt"), dst_port.to_string());
+
+    Some(OnPremEvent {
+        timestamp_ms: ts_ms,
+        source_file: source_file.to_string(),
+        source_pointer: format!("line:{line_no}"),
+        domain: Some(LogDomain::EdgeNetworkVpn),
+        channel: String::from("Windows-Firewall"),
+        provider: String::from("Windows-Defender-Firewall"),
+        source_ip: src_ip,
+        target_object: format!("{dst_ip}:{dst_port}/{proto} ({action})"),
+        raw_excerpt: truncate_str(line, 1200),
+        fields: extra,
+        ..OnPremEvent::default()
+    })
+}
+
+/// Parse Windows PowerShell `ConsoleHost_history.txt` and `PowerShell_transcript*.txt` artifacts
+/// so every recorded interactive command passes through PowerShell & FDAI 241-rule detection.
+fn parse_powershell_history_line(
+    line: &str,
+    source_file: &str,
+    filename_hint: &str,
+    line_no: u64,
+) -> Option<OnPremEvent> {
+    let is_ps_hist = filename_hint.contains("consolehost_history")
+        || filename_hint.contains("psreadline")
+        || filename_hint.contains("powershell_transcript")
+        || filename_hint.contains("ps_history");
+    if !is_ps_hist {
+        return None;
+    }
+    if line.starts_with('*') && line.ends_with('*') {
+        return None;
+    }
+    let actor = filename_hint
+        .split("_consolehost_history")
+        .next()
+        .filter(|s| !s.is_empty() && !s.contains('/') && !s.contains('\\'))
+        .unwrap_or("")
+        .to_string();
+    let ts_ms = extract_fast_timestamp_ms(line).unwrap_or(0);
+    Some(OnPremEvent {
+        timestamp_ms: ts_ms,
+        source_file: source_file.to_string(),
+        source_pointer: format!("line:{line_no}"),
+        domain: Some(LogDomain::WindowsEvent),
+        channel: String::from("PowerShell-History"),
+        provider: String::from("PSReadLine"),
+        event_id: Some(4104),
+        actor,
+        process_name: String::from("powershell.exe"),
+        command_line: truncate_str(line, 2000),
+        raw_excerpt: truncate_str(line, 1200),
+        ..OnPremEvent::default()
+    })
+}
+
+/// Parse point-in-time `netstat -ano` triage snapshots to spot suspicious C2 ports / listeners.
+fn parse_netstat_snapshot_line(
+    line: &str,
+    source_file: &str,
+    filename_hint: &str,
+    line_no: u64,
+) -> Option<OnPremEvent> {
+    if !filename_hint.contains("netstat") {
+        return None;
+    }
+    let parts: Vec<&str> = line.split_whitespace().collect();
+    if parts.len() < 4 {
+        return None;
+    }
+    let proto = parts[0];
+    if !matches!(proto, "TCP" | "UDP") {
+        return None;
+    }
+    let local_ep = parts[1];
+    let remote_ep = parts[2];
+    let (state, pid) = if parts.len() >= 5 {
+        (parts[3], parts[4])
+    } else {
+        ("STATELESS", parts[3])
+    };
+    let (remote_ip, remote_port) = remote_ep
+        .rsplit_once(':')
+        .map(|(ip, p)| (clean_ip(ip), p))
+        .unwrap_or_else(|| (clean_ip(remote_ep), "0"));
+
+    let mut extra = BTreeMap::new();
+    extra.insert(String::from("protocol"), proto.to_string());
+    extra.insert(String::from("local_endpoint"), local_ep.to_string());
+    extra.insert(String::from("dst_port"), remote_port.to_string());
+    extra.insert(String::from("dpt"), remote_port.to_string());
+    extra.insert(String::from("state"), state.to_string());
+    extra.insert(String::from("pid"), pid.to_string());
+
+    Some(OnPremEvent {
+        timestamp_ms: 0,
+        source_file: source_file.to_string(),
+        source_pointer: format!("line:{line_no}"),
+        domain: Some(LogDomain::EdgeNetworkVpn),
+        channel: String::from("Netstat-Snapshot"),
+        provider: String::from("netstat"),
+        source_ip: remote_ip,
+        target_object: format!("{local_ep} -> {remote_ep} [{state}] PID={pid}"),
         raw_excerpt: truncate_str(line, 1200),
         fields: extra,
         ..OnPremEvent::default()

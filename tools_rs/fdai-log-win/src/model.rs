@@ -707,12 +707,82 @@ pub struct InspectionCheckRow {
     pub explanation_ko: String,
 }
 
+/// Actionable request for additional corroborating logs when findings reveal an evidence blind spot.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct MissingLogRequest {
+    /// `"CRITICAL"` | `"HIGH"` | `"MEDIUM"`
+    pub priority: String,
+    pub gap_id: String,
+    pub trigger_summary_en: String,
+    pub trigger_summary_ko: String,
+    pub missing_log_type_en: String,
+    pub missing_log_type_ko: String,
+    pub target_hosts: Vec<String>,
+    pub expected_paths: Vec<String>,
+    pub collection_command: String,
+    pub forensic_purpose_en: String,
+    pub forensic_purpose_ko: String,
+}
+
+/// Reconstructed multi-host / multi-layer incident storyline grouped by attacker pivot.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct IncidentStoryline {
+    pub incident_id: String,
+    /// `"CONFIRMED"` | `"LIKELY"` | `"SUSPECTED"`
+    pub confidence: String,
+    pub severity: Severity,
+    pub pivot_label: String,
+    pub patient_zero_host: String,
+    pub patient_zero_time_utc: String,
+    pub last_activity_utc: String,
+    pub dwell_time_hours: f64,
+    pub blast_radius_hosts: Vec<String>,
+    pub involved_actors: Vec<String>,
+    pub involved_ips: Vec<String>,
+    pub attack_path_chain: String,
+    pub stages_observed: Vec<String>,
+    pub finding_count: u64,
+    pub narrative_en: String,
+    pub narrative_ko: String,
+}
+
+/// Actionable Indicator of Compromise extracted from findings for firewall/AD/EDR containment.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ExtractedIoc {
+    /// `"IP"` | `"ACCOUNT"` | `"HOST"` | `"URI_OR_WEBSHELL"` | `"DOMAIN"` | `"PROCESS_OR_CMD"`
+    pub ioc_type: String,
+    pub value: String,
+    pub severity: Severity,
+    pub first_seen_utc: String,
+    pub last_seen_utc: String,
+    pub hit_count: u64,
+    pub related_rules: Vec<String>,
+    pub related_hosts: Vec<String>,
+    pub recommended_action_en: String,
+    pub recommended_action_ko: String,
+}
+
+/// Per-host timestamp coverage and clock-skew / overlap diagnostic summary.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HostTimeCoverage {
+    pub host: String,
+    pub total_events: u64,
+    pub domains: Vec<String>,
+    pub min_ts_ms: Option<i64>,
+    pub max_ts_ms: Option<i64>,
+    pub min_ts_utc: String,
+    pub max_ts_utc: String,
+    pub clock_skew_warning: String,
+}
+
 /// Complete analysis output produced by `OnPremStreamingEngine::finalize`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct OnPremAnalysisReport {
     pub schema: String,
     pub tool_version: String,
     pub generated_at_utc: String,
+    #[serde(default)]
+    pub analysis_round: u32,
     pub tz_label: String,
     pub tz_offset_minutes: i32,
     pub from_utc: Option<String>,
@@ -748,6 +818,14 @@ pub struct OnPremAnalysisReport {
     pub behavioral_anomalies: Vec<BehavioralAnomalyRow>,
     pub choke_points: Vec<ChokePointItem>,
     pub inspection_checklist: Vec<InspectionCheckRow>,
+    #[serde(default)]
+    pub missing_log_requests: Vec<MissingLogRequest>,
+    #[serde(default)]
+    pub incident_storylines: Vec<IncidentStoryline>,
+    #[serde(default)]
+    pub extracted_iocs: Vec<ExtractedIoc>,
+    #[serde(default)]
+    pub host_time_coverage: Vec<HostTimeCoverage>,
     pub ad_stats: AdOperationalStats,
     pub web_stats: WebOperationalStats,
     pub httperr_stats: HttpErrStats,

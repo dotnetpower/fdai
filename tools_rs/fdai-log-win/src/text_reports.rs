@@ -196,7 +196,88 @@ pub fn render_markdown_report(report: &OnPremAnalysisReport, loc: WorkbookLocale
         out.push_str(&format!("- **{}**: {}\n", loc.pick("FP Check", "오탐 확인"), spec.fp_check(loc)));
         out.push_str(&format!("- **{}**: {}\n\n", loc.pick("Remediation", "즉시 조치"), spec.remediation(loc)));
     }
+
+    if !report.incident_storylines.is_empty() {
+        out.push_str(&format!(
+            "## {}\n\n",
+            loc.pick("Reconstructed Incident Storylines", "공격 스토리라인 자동 재구성")
+        ));
+        for st in report.incident_storylines.iter().take(10) {
+            let narr = match loc {
+                WorkbookLocale::Ko => &st.narrative_ko,
+                WorkbookLocale::En => &st.narrative_en,
+            };
+            out.push_str(&format!(
+                "- **{}** [{} / {}] `{}` (Dwell {:.1}h): {}\n",
+                st.incident_id,
+                st.confidence,
+                st.severity.as_str().to_ascii_uppercase(),
+                st.attack_path_chain,
+                st.dwell_time_hours,
+                narr
+            ));
+        }
+        out.push('\n');
+    }
+
+    if !report.missing_log_requests.is_empty() {
+        out.push_str(&format!(
+            "## {}\n\n",
+            loc.pick(
+                "Missing Corroborating Log Requests",
+                "교차 검증에 필요한 추가 로그 요청"
+            )
+        ));
+        for req in &report.missing_log_requests {
+            let missing_lbl = match loc {
+                WorkbookLocale::Ko => &req.missing_log_type_ko,
+                WorkbookLocale::En => &req.missing_log_type_en,
+            };
+            let trigger_lbl = match loc {
+                WorkbookLocale::Ko => &req.trigger_summary_ko,
+                WorkbookLocale::En => &req.trigger_summary_en,
+            };
+            out.push_str(&format!(
+                "- **[{}] `{}`** — {}\n  - Targets: `{}`\n  - Reason: {}\n  - Collect: `{}`\n",
+                req.priority,
+                req.gap_id,
+                missing_lbl,
+                req.target_hosts.join(", "),
+                trigger_lbl,
+                req.collection_command
+            ));
+        }
+        out.push('\n');
+    }
     out
+}
+
+/// Render RFC-4180 CSV of extracted actionable IoCs for Firewall / AD / EDR ingestion.
+#[must_use]
+pub fn render_ioc_csv(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> String {
+    let mut csv = String::from(
+        "ioc_type,value,severity,hit_count,first_seen_utc,last_seen_utc,related_rules,related_hosts,recommended_action\r\n",
+    );
+    for ioc in &report.extracted_iocs {
+        let action = match loc {
+            WorkbookLocale::Ko => &ioc.recommended_action_ko,
+            WorkbookLocale::En => &ioc.recommended_action_en,
+        };
+        let row = [
+            escape_csv_cell(&ioc.ioc_type),
+            escape_csv_cell(&ioc.value),
+            escape_csv_cell(ioc.severity.as_str()),
+            ioc.hit_count.to_string(),
+            escape_csv_cell(&ioc.first_seen_utc),
+            escape_csv_cell(&ioc.last_seen_utc),
+            escape_csv_cell(&ioc.related_rules.join("; ")),
+            escape_csv_cell(&ioc.related_hosts.join("; ")),
+            escape_csv_cell(action),
+        ];
+        csv.push_str(&row.join(","));
+        csv.push_str("\r\n");
+    }
+    csv
 }
 
 /// Render RFC-4180 CSV forensic timeline.
@@ -256,8 +337,9 @@ pub fn render_terminal_summary(report: &OnPremAnalysisReport, loc: WorkbookLocal
     let mut out = String::new();
     out.push_str("========================================================================\n");
     out.push_str(&format!(
-        "  FDAI On-Premises DFIR Analyzer (fdai-log-win v{})\n",
-        report.tool_version
+        "  FDAI On-Premises DFIR Analyzer (fdai-log-win v{} | Round #{})\n",
+        report.tool_version,
+        report.analysis_round.max(1)
     ));
     out.push_str("========================================================================\n");
     out.push_str(&format!(
@@ -336,6 +418,66 @@ pub fn render_terminal_summary(report: &OnPremAnalysisReport, loc: WorkbookLocal
                 rs.count,
                 spec.title(loc)
             ));
+        }
+    }
+    if !report.incident_storylines.is_empty() {
+        out.push_str("------------------------------------------------------------------------\n");
+        out.push_str(&format!(
+            "  {} ({}):\n",
+            loc.pick("Incident Storylines", "공격 스토리라인 요약"),
+            report.incident_storylines.len()
+        ));
+        for st in report.incident_storylines.iter().take(4) {
+            out.push_str(&format!(
+                "  * {} [{} / {}] {} ({} alerts, dwell {:.1}h)\n",
+                st.incident_id,
+                st.confidence,
+                st.severity.as_str().to_ascii_uppercase(),
+                st.attack_path_chain,
+                st.finding_count,
+                st.dwell_time_hours
+            ));
+        }
+    }
+    if !report.extracted_iocs.is_empty() {
+        out.push_str(&format!(
+            "  {}: {} ({} IP / {} Account / {} URI / {} Host)\n",
+            loc.pick("Extracted IoCs", "추출된 차단 IoC"),
+            report.extracted_iocs.len(),
+            report.extracted_iocs.iter().filter(|i| i.ioc_type == "IP").count(),
+            report.extracted_iocs.iter().filter(|i| i.ioc_type == "ACCOUNT").count(),
+            report.extracted_iocs.iter().filter(|i| i.ioc_type == "URI_OR_WEBSHELL").count(),
+            report.extracted_iocs.iter().filter(|i| i.ioc_type == "HOST").count(),
+        ));
+    }
+    if !report.missing_log_requests.is_empty() {
+        out.push_str("------------------------------------------------------------------------\n");
+        out.push_str(&format!(
+            "  [!] {} ({}):\n",
+            loc.pick(
+                "ADDITIONAL LOGS REQUESTED FOR CORROBORATION",
+                "교차 검증에 필요한 추가 로그 요청 (부족한 증거)"
+            ),
+            report.missing_log_requests.len()
+        ));
+        for (idx, req) in report.missing_log_requests.iter().take(6).enumerate() {
+            let missing_lbl = match loc {
+                WorkbookLocale::Ko => &req.missing_log_type_ko,
+                WorkbookLocale::En => &req.missing_log_type_en,
+            };
+            let trigger_lbl = match loc {
+                WorkbookLocale::Ko => &req.trigger_summary_ko,
+                WorkbookLocale::En => &req.trigger_summary_en,
+            };
+            out.push_str(&format!(
+                "  {}. [{}] {} -> {}\n",
+                idx + 1,
+                req.priority,
+                req.target_hosts.join(", "),
+                missing_lbl
+            ));
+            out.push_str(&format!("       근거: {trigger_lbl}\n"));
+            out.push_str(&format!("       수집: {}\n", req.collection_command));
         }
     }
     out.push_str("========================================================================\n");

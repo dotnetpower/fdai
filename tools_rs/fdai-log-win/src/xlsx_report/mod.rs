@@ -16,6 +16,7 @@
 
 mod sheets_audit;
 mod sheets_forensic;
+mod sheets_v4;
 mod sheets_web;
 
 use std::collections::BTreeSet;
@@ -139,6 +140,21 @@ pub fn build_onprem_xlsx_spec(
     // that actually contain observed data or detections.
     let mut sheets: Vec<DetailSheetSpec> = Vec::new();
 
+    if !report.incident_storylines.is_empty() {
+        sheets.push(sheets_v4::build_incident_storyline_sheet(
+            report, &masker, loc,
+        ));
+    }
+    if !report.missing_log_requests.is_empty() {
+        sheets.push(sheets_v4::build_missing_log_requests_sheet(
+            report, &masker, loc,
+        ));
+    }
+    if !report.extracted_iocs.is_empty() {
+        sheets.push(sheets_v4::build_extracted_iocs_sheet(
+            report, &masker, loc,
+        ));
+    }
     if !report.attack_attributions.is_empty() {
         sheets.push(sheets_forensic::build_attack_attribution_sheet(
             report,
@@ -374,28 +390,56 @@ fn build_executive_narrative(
         )
     };
 
+    let missing_note = if !report.missing_log_requests.is_empty() {
+        let crit_req = report
+            .missing_log_requests
+            .iter()
+            .filter(|r| r.priority == "CRITICAL")
+            .count();
+        match loc {
+            WorkbookLocale::Ko => format!(
+                " [추가 로그 요청] 교차 검증에 필요한 추가 로그 {}건(긴급 {}건)이 누락되었습니다 — '추가로그_요청' 시트의 수집 명령어로 확보 후 기존 로그와 함께 재분석하세요.",
+                report.missing_log_requests.len(),
+                crit_req
+            ),
+            WorkbookLocale::En => format!(
+                " [Additional Logs Requested] {} corroborating log gap(s) ({} CRITICAL) detected — see 'Missing_Log_Requests' for read-only collection commands and re-run unified analysis.",
+                report.missing_log_requests.len(),
+                crit_req
+            ),
+        }
+    } else {
+        String::new()
+    };
+
     match loc {
         WorkbookLocale::Ko => format!(
-            "[종합 판정: {verdict_txt}] 총 {}개 로그 파일에서 {}건의 이벤트를 분석한 결과, 치명적(CRITICAL) {}건, 높음(HIGH) {}건, 보통(MEDIUM) {}건의 침해 의심 징후가 탐지되었습니다. 다단계 연쇄 공격(킬체인) {}건이 상관분석되었으며, 침해 의심 호스트 {}대, 의심 계정 {}개, 의심 출발지 IP {}개(외부 공인 IP {}개)가 식별되었습니다. '01_탐지해설' 시트에서 각 공격의 원리와 오탐 확인 방법·즉시 조치 절차를 확인하고, '03_포렌식타임라인' 시트에서 시간순 원본 증거를 추적하세요.{gap_note}{privacy_note}",
+            "[종합 판정: {verdict_txt}] (분석 회차 #{}) 총 {}개 로그 파일에서 {}건의 이벤트를 분석한 결과, 치명적(CRITICAL) {}건, 높음(HIGH) {}건, 보통(MEDIUM) {}건의 침해 의심 징후가 탐지되었습니다. 다단계 연쇄 공격(킬체인) {}건, 재구성된 공격 스토리라인 {}건, 즉시 차단 IoC {}건이 도출되었으며, 침해 의심 호스트 {}대, 의심 계정 {}개, 의심 출발지 IP {}개(외부 공인 IP {}개)가 식별되었습니다.{missing_note}{gap_note}{privacy_note}",
+            report.analysis_round.max(1),
             report.files_scanned,
             report.in_window_events,
             report.critical_count,
             report.high_count,
             report.medium_count,
             report.kill_chains.len(),
+            report.incident_storylines.len(),
+            report.extracted_iocs.len(),
             report.host_profiles.len(),
             report.actor_profiles.len(),
             report.ip_profiles.len(),
             public_ips,
         ),
         WorkbookLocale::En => format!(
-            "[Overall Verdict: {verdict_txt}] Evaluated {} events across {} files, identifying {} CRITICAL, {} HIGH, and {} MEDIUM intrusion findings. Correlated {} multi-stage kill-chain(s) involving {} suspect host(s), {} suspect account(s), and {} source IP(s) ({} public). Review '01_Findings_Guide' for plain-language attack explanations, false-positive checks, and remediation steps, and '03_Timeline' for chronological source evidence.{gap_note}{privacy_note}",
+            "[Overall Verdict: {verdict_txt}] (Round #{}) Evaluated {} events across {} files, identifying {} CRITICAL, {} HIGH, and {} MEDIUM intrusion findings. Correlated {} kill-chain(s), {} incident storyline(s), and {} containment IoC(s) across {} suspect host(s), {} suspect account(s), and {} source IP(s) ({} public).{missing_note}{gap_note}{privacy_note}",
+            report.analysis_round.max(1),
             report.in_window_events,
             report.files_scanned,
             report.critical_count,
             report.high_count,
             report.medium_count,
             report.kill_chains.len(),
+            report.incident_storylines.len(),
+            report.extracted_iocs.len(),
             report.host_profiles.len(),
             report.actor_profiles.len(),
             report.ip_profiles.len(),

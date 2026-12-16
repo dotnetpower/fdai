@@ -1203,10 +1203,12 @@ impl OnPremInfraDetector {
             let dst = ev
                 .field_ci("DestinationIp")
                 .or_else(|| ev.field_ci("dst"))
+                .or_else(|| ev.field_ci("dst_ip"))
                 .unwrap_or("");
             let dport = ev
                 .field_ci("DestinationPort")
                 .or_else(|| ev.field_ci("dpt"))
+                .or_else(|| ev.field_ci("dst_port"))
                 .unwrap_or("");
             if !dst.is_empty()
                 && matches!(dport, "445" | "3389" | "22" | "5985" | "1433" | "88" | "135" | "389")
@@ -1228,6 +1230,41 @@ impl OnPremInfraDetector {
                         format!("호스트 `{}`가 1분 내 {}개의 내부 관리 포트(445/3389/22/5985/1433/88)를 스캔했습니다 (횡적 정찰 의심).", ev.source_ip, distinct.len()),
                     ));
                 }
+            }
+
+            // Suspicious external C2 / reverse-shell port observed in pfirewall.log or netstat snapshot
+            let action_or_state = ev
+                .field_ci("action")
+                .or_else(|| ev.field_ci("state"))
+                .unwrap_or("");
+            let peer_ip = if !crate::model::is_private_or_loopback_ip(&ev.source_ip) {
+                ev.source_ip.as_str()
+            } else if !dst.is_empty() && !crate::model::is_private_or_loopback_ip(dst) {
+                dst
+            } else {
+                ""
+            };
+            if !peer_ip.is_empty()
+                && matches!(dport, "4444" | "5555" | "1337" | "31337" | "6666" | "9001" | "12345")
+                && matches!(
+                    action_or_state.to_ascii_uppercase().as_str(),
+                    "ALLOW" | "ESTABLISHED" | "SYN_SENT"
+                )
+            {
+                out.push(make_finding(
+                    ev,
+                    "NET-SUSPICIOUS-C2-PORT-003",
+                    LogDomain::EdgeNetworkVpn,
+                    Severity::High,
+                    format!("Suspicious External C2 / Reverse-Shell Port ({dport})"),
+                    format!("{peer_ip}:{dport}"),
+                    format!(
+                        "Active/allowed connection to external IP `{peer_ip}` on common reverse-shell/C2 port {dport} ({action_or_state})."
+                    ),
+                    format!(
+                        "외부 공인 IP `{peer_ip}`의 대표 리버스셸·C2 포트({dport})로 허용/연결된 세션({action_or_state})이 탐지되었습니다."
+                    ),
+                ));
             }
         }
 

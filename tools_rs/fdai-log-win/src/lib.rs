@@ -8,6 +8,8 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod collector_script;
+pub mod corroboration;
 pub mod cp949;
 pub mod detectors;
 pub mod evtx_parser;
@@ -17,25 +19,28 @@ pub mod parsers_multi_os;
 pub mod reader;
 pub mod rules_catalog;
 pub mod stats;
+pub mod storyline;
 pub mod text_reports;
 pub mod time_util;
 pub mod xlsx_report;
 
+use std::collections::BTreeSet;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
+use crate::collector_script::render_windows_collector_ps1;
 use crate::detectors::{run_onprem_analysis, AnalyzeOptions};
-use crate::model::MaskScope;
+use crate::model::{MaskScope, OnPremAnalysisReport};
 use crate::reader::{
     discover_logs_in_dir, expand_input_paths, expand_input_paths_tolerant,
     resolve_windows_preset_paths,
 };
 use crate::text_reports::{
-    render_csv_timeline, render_markdown_report, render_terminal_summary, write_bytes_safe,
-    write_onprem_xlsx_report_resilient,
+    render_csv_timeline, render_ioc_csv, render_markdown_report, render_terminal_summary,
+    write_bytes_safe, write_onprem_xlsx_report_resilient,
 };
 use crate::time_util::{parse_tz_offset_minutes, resolve_date_time_window, unix_ms_to_iso_utc};
 use crate::xlsx_report::XlsxReportOptions;
@@ -55,7 +60,10 @@ ANALYZE OPTIONS:
   --report-xlsx <path>                    Write 16-sheet executive DFIR + IIS/HTTPERR/AD Excel (.xlsx) workbook
   --report-md <path>                      Write Markdown forensic report
   --report-csv <path>                     Write RFC-4180 forensic timeline CSV
-  --report-json <path>                    Write full structured JSON report (fdai.log_win_dfir.v2)
+  --report-json <path>                    Write full structured JSON report (fdai.log_win_dfir.v4)
+  --extra-input <path>                    Additional suspect log file/folder/archive to merge (repeatable)
+  --export-ioc <path.csv>                 Export deduplicated actionable IoCs (IP/Account/URI/Host) as CSV
+  --emit-collect-script <path.ps1>        Write read-only PowerShell script to collect missing corroborating logs
   --windows-preset <list>                 Auto-discover live Windows read-only paths: events,ad,exchange,iis,httperr,all
   --date <YYYY-MM-DD | START..END | all>  Filter by UTC date or inclusive date range
   --time-range <HH:MM-HH:MM>              Optional UTC time range within selected date(s)
@@ -137,14 +145,14 @@ fn run_interactive_zero_arg() -> Result<(), String> {
     let exe_dir = resolve_exe_directory();
     let auto_logs = discover_logs_in_dir(&exe_dir);
 
-    let (inputs, output_dir) = if !auto_logs.is_empty() {
+    let (mut input_sources, output_dir) = if !auto_logs.is_empty() {
         let _ = writeln!(
             stderr,
             "\n[자동 탐색] 실행 파일 경로({})에서 분석 가능한 로그 {}개를 자동으로 찾았습니다.",
             exe_dir.display(),
             auto_logs.len()
         );
-        (auto_logs, exe_dir)
+        (vec![exe_dir.clone()], exe_dir)
     } else {
         let _ = writeln!(
             stderr,
@@ -152,7 +160,7 @@ fn run_interactive_zero_arg() -> Result<(), String> {
             exe_dir.display()
         );
         match prompt_target_folder_interactive(&exe_dir) {
-            Some((picked_inputs, out_dir)) => (picked_inputs, out_dir),
+            Some((picked_sources, out_dir)) => (picked_sources, out_dir),
             None => {
                 let _ = writeln!(stderr, "[fdai-log-win] 분석을 취소하고 종료합니다.");
                 return Ok(());
@@ -161,41 +169,63 @@ fn run_interactive_zero_arg() -> Result<(), String> {
     };
 
     let mask_scope = prompt_mask_scope_interactive(locale);
-    let report_xlsx = build_default_xlsx_path(&output_dir);
-    let _ = writeln!(
-        stderr,
-        "[출력 예정] Excel 보고서: {}\n",
-        report_xlsx.display()
-    );
 
-    let report = run_onprem_analysis(&AnalyzeOptions {
-        inputs,
-        tz_offset_min: 9 * 60,
-        tz_label: String::from("+09:00"),
-        ..AnalyzeOptions::default()
-    })?;
+    // Multi-round interactive investigation loop:
+    // After each analysis round, display any missing corroborating logs and allow the operator to:
+    //   1) Supply additional suspect log folders/files/archives (cumulative multi-source merge & re-run)
+    //   2) Press `R` to re-scan the existing folder(s) after copying newly collected logs into them
+    //   3) Press `C` to generate a 100% read-only PowerShell collection script for the missing logs
+    //   4) Press Enter or `Q` to finish
+    let mut round: u32 = 1;
+    loop {
+        let report_xlsx = build_default_xlsx_path(&output_dir, round);
+        let _ = writeln!(
+            stderr,
+            "\n[분석 회차 #{round}] 입력 소스 {}개 통합 분석 시작 | 출력 예정: {}",
+            input_sources.len(),
+            report_xlsx.display()
+        );
 
-    print!("{}", render_terminal_summary(&report, locale));
+        let report = run_onprem_analysis(&AnalyzeOptions {
+            inputs: input_sources.clone(),
+            tz_offset_min: 9 * 60,
+            tz_label: String::from("+09:00"),
+            analysis_round: round,
+            ..AnalyzeOptions::default()
+        })?;
 
-    let _ = writeln!(stderr, "[단계 4/4] Excel 보고서 생성 중 (빈 시트 제외 · 전체 검사 체크리스트 포함)...");
-    let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
-        &report,
-        &XlsxReportOptions {
-            locale,
-            mask_scope,
-            max_timeline_rows: 5_000,
-            scope_label: None,
-        },
-        &report_xlsx,
-    )?;
-    println!(
-        "\n[완료] Excel 보고서 저장 완료: {} ({} bytes, {}개 시트, 마스킹={}, sha256={})",
-        actual_path.display(),
-        bytes,
-        sheets,
-        mask_scope.label(locale),
-        &sha[..16.min(sha.len())]
-    );
+        print!("{}", render_terminal_summary(&report, locale));
+
+        let _ = writeln!(
+            stderr,
+            "[단계 4/4] Excel 보고서 생성 중 (빈 시트 제외 · 전체 검사 체크리스트 포함)..."
+        );
+        let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
+            &report,
+            &XlsxReportOptions {
+                locale,
+                mask_scope,
+                max_timeline_rows: 5_000,
+                scope_label: None,
+            },
+            &report_xlsx,
+        )?;
+        println!(
+            "\n[완료 - 회차 #{round}] Excel 보고서 저장 완료: {} ({} bytes, {}개 시트, 마스킹={}, sha256={})",
+            actual_path.display(),
+            bytes,
+            sheets,
+            mask_scope.label(locale),
+            &sha[..16.min(sha.len())]
+        );
+
+        match prompt_additional_logs_followup(&report, &output_dir, &mut input_sources, locale) {
+            FollowupAction::ReRun => {
+                round = round.saturating_add(1);
+            }
+            FollowupAction::Done => break,
+        }
+    }
     Ok(())
 }
 
@@ -224,52 +254,279 @@ pub fn normalize_pasted_path(raw: &str) -> String {
     s.trim().to_string()
 }
 
+/// Parse one or more user-supplied paths separated by `;`, `,`, or multiple quoted drag-and-drop paths.
+/// Preserves spaces inside quoted Windows paths such as `"C:\Case Logs\Web01" "C:\Case Logs\DC01"`.
+#[must_use]
+pub fn parse_multi_input_paths(raw: &str) -> Vec<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    // First split by `;` if present (safe on Windows paths containing spaces and commas)
+    let mut raw_tokens: Vec<String> = Vec::new();
+    if trimmed.contains(';') {
+        for part in trimmed.split(';') {
+            let clean = normalize_pasted_path(part);
+            if !clean.is_empty() {
+                raw_tokens.push(clean);
+            }
+        }
+    } else if trimmed.matches('"').count() >= 4 {
+        // Multiple quoted Explorer drag-and-drop items: `"C:\dir a" "C:\dir b"`
+        let mut cur = String::new();
+        let mut in_quote = false;
+        for ch in trimmed.chars() {
+            if ch == '"' {
+                if in_quote {
+                    let c = cur.trim().to_string();
+                    if !c.is_empty() {
+                        raw_tokens.push(c);
+                    }
+                    cur.clear();
+                    in_quote = false;
+                } else {
+                    in_quote = true;
+                }
+            } else if in_quote {
+                cur.push(ch);
+            }
+        }
+    } else {
+        let single = normalize_pasted_path(trimmed);
+        let single_path = PathBuf::from(&single);
+        if single_path.exists() || !single.contains(',') {
+            if !single.is_empty() {
+                raw_tokens.push(single);
+            }
+        } else {
+            for part in single.split(',') {
+                let clean = normalize_pasted_path(part);
+                if !clean.is_empty() {
+                    raw_tokens.push(clean);
+                }
+            }
+        }
+    }
+    raw_tokens.into_iter().map(PathBuf::from).collect()
+}
+
+/// Merge newly supplied source paths into `existing` without duplicates; returns newly added count.
+pub fn merge_unique_paths(existing: &mut Vec<PathBuf>, extra: Vec<PathBuf>) -> usize {
+    let mut seen: BTreeSet<String> = existing
+        .iter()
+        .map(|p| p.to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let mut added = 0usize;
+    for p in extra {
+        let key = p.to_string_lossy().to_ascii_lowercase();
+        if seen.insert(key) {
+            existing.push(p);
+            added += 1;
+        }
+    }
+    added
+}
+
+enum FollowupAction {
+    ReRun,
+    Done,
+}
+
+fn prompt_additional_logs_followup(
+    report: &OnPremAnalysisReport,
+    output_dir: &Path,
+    input_sources: &mut Vec<PathBuf>,
+    locale: WorkbookLocale,
+) -> FollowupAction {
+    let mut stderr = io::stderr();
+    loop {
+        let _ = writeln!(stderr);
+        if !report.missing_log_requests.is_empty() {
+            let crit_cnt = report
+                .missing_log_requests
+                .iter()
+                .filter(|r| r.priority == "CRITICAL")
+                .count();
+            let _ = writeln!(
+                stderr,
+                "================================================================================"
+            );
+            let _ = writeln!(
+                stderr,
+                "  [추가 로그 요청] 교차 검증을 위한 누락 로그 {}건(긴급 {}건)이 식별되었습니다.",
+                report.missing_log_requests.len(),
+                crit_cnt
+            );
+            let _ = writeln!(
+                stderr,
+                "  의심 서버의 추가 로그를 확보해 아래에 입력하면 기존 로그와 통합 재분석합니다."
+            );
+            let _ = writeln!(
+                stderr,
+                "================================================================================"
+            );
+        } else {
+            let _ = writeln!(
+                stderr,
+                "[추가 분석 옵션] 다른 의심 서버의 로그(폴더/파일/ZIP)를 더 합쳐서 통합 분석할 수 있습니다."
+            );
+        }
+        let _ = writeln!(
+            stderr,
+            "  - 추가 로그 폴더/파일(.zip/.evtx/.log) 경로 입력 (여러 경로는 `;` 구분 또는 드래그&드롭)"
+        );
+        let _ = writeln!(
+            stderr,
+            "  - [R] 기존 폴더에 로그를 복사한 뒤 다시 스캔하여 재분석"
+        );
+        let _ = writeln!(
+            stderr,
+            "  - [C] 누락된 추가 로그를 수집하는 읽기전용 PowerShell 스크립트(.ps1) 생성"
+        );
+        let _ = writeln!(stderr, "  - [Enter] 또는 [Q] 현재 결과로 종료");
+        let _ = write!(stderr, "선택 또는 추가 로그 경로 입력 > ");
+        let _ = stderr.flush();
+
+        let mut buf = String::new();
+        if io::stdin().read_line(&mut buf).is_err() {
+            return FollowupAction::Done;
+        }
+        let trimmed = buf.trim();
+        if trimmed.is_empty()
+            || matches!(trimmed.to_ascii_lowercase().as_str(), "q" | "quit" | "exit" | "n" | "no")
+        {
+            return FollowupAction::Done;
+        }
+        if matches!(trimmed.to_ascii_lowercase().as_str(), "r" | "rescan" | "retry") {
+            let _ = writeln!(
+                stderr,
+                "  -> 기존 입력 경로({}개)를 다시 스캔하여 통합 재분석을 시작합니다.",
+                input_sources.len()
+            );
+            return FollowupAction::ReRun;
+        }
+        if matches!(trimmed.to_ascii_lowercase().as_str(), "c" | "collect" | "script") {
+            let ps1_path = build_default_collector_script_path(output_dir);
+            let ps1 = render_windows_collector_ps1(report);
+            match write_bytes_safe(&ps1_path, ps1.as_bytes()) {
+                Ok(_) => {
+                    println!(
+                        "\n[수집 스크립트 생성 완료] {}\n  -> 대상 Windows 서버에서 관리자 PowerShell로 실행(100% 읽기전용)한 뒤, 생성된 폴더를 여기에 입력하세요.",
+                        ps1_path.display()
+                    );
+                }
+                Err(e) => {
+                    let _ = writeln!(stderr, "  -> 스크립트 저장 실패: {e}");
+                }
+            }
+            continue;
+        }
+
+        let candidates = parse_multi_input_paths(trimmed);
+        let mut valid_paths: Vec<PathBuf> = Vec::new();
+        for cand in candidates {
+            if !cand.exists() {
+                let _ = writeln!(
+                    stderr,
+                    "  -> 경로를 찾을 수 없습니다: `{}`",
+                    cand.display()
+                );
+                continue;
+            }
+            let (found, _) = expand_input_paths_tolerant(std::slice::from_ref(&cand));
+            if found.is_empty() {
+                let _ = writeln!(
+                    stderr,
+                    "  -> `{}` 에서 읽을 수 있는 로그 파일을 찾지 못했습니다.",
+                    cand.display()
+                );
+                continue;
+            }
+            let _ = writeln!(
+                stderr,
+                "  -> 추가 로그 소스 확인: `{}` ({}개 파일)",
+                cand.display(),
+                found.len()
+            );
+            valid_paths.push(cand);
+        }
+
+        if valid_paths.is_empty() {
+            let _ = writeln!(
+                stderr,
+                "  -> 유효한 추가 로그가 없습니다. 경로를 다시 입력하거나 Enter를 눌러 종료하세요."
+            );
+            continue;
+        }
+        let added = merge_unique_paths(input_sources, valid_paths);
+        let _ = writeln!(
+            stderr,
+            "  -> {}개 신규 소스를 기존 로그에 병합했습니다 (총 {}개 소스). 통합 재분석을 시작합니다...",
+            added,
+            input_sources.len()
+        );
+        let _ = locale;
+        return FollowupAction::ReRun;
+    }
+}
+
 fn prompt_target_folder_interactive(default_out_dir: &Path) -> Option<(Vec<PathBuf>, PathBuf)> {
     let mut stderr = io::stderr();
     loop {
         let _ = write!(
             stderr,
-            "분석할 로그가 있는 대상 폴더(또는 파일) 경로를 입력하세요 (폴더 드래그&드롭 가능, 종료=q): "
+            "분석할 로그 폴더/파일 경로를 입력하세요 (여러 경로는 `;` 구분 또는 드래그&드롭 가능, 종료=q): "
         );
         let _ = stderr.flush();
         let mut buf = String::new();
         if io::stdin().read_line(&mut buf).is_err() {
             return None;
         }
-        let cleaned = normalize_pasted_path(&buf);
-        if cleaned.is_empty() {
+        let raw_trimmed = buf.trim();
+        if raw_trimmed.is_empty() {
             let _ = writeln!(stderr, "  -> 경로가 비어 있습니다. 다시 입력하거나 q를 눌러 종료하세요.");
             continue;
         }
-        if matches!(cleaned.to_ascii_lowercase().as_str(), "q" | "quit" | "exit") {
+        if matches!(raw_trimmed.to_ascii_lowercase().as_str(), "q" | "quit" | "exit") {
             return None;
         }
-        let candidate = PathBuf::from(&cleaned);
-        if !candidate.exists() {
-            let _ = writeln!(
-                stderr,
-                "  -> 경로를 찾을 수 없습니다: `{}` (오타를 확인 후 다시 입력하세요)",
-                candidate.display()
-            );
+        let candidates = parse_multi_input_paths(raw_trimmed);
+        let mut valid_sources: Vec<PathBuf> = Vec::new();
+        let mut total_files = 0usize;
+        for candidate in candidates {
+            if !candidate.exists() {
+                let _ = writeln!(
+                    stderr,
+                    "  -> 경로를 찾을 수 없습니다: `{}` (오타를 확인 후 다시 입력하세요)",
+                    candidate.display()
+                );
+                continue;
+            }
+            let (found, warns) = expand_input_paths_tolerant(std::slice::from_ref(&candidate));
+            if found.is_empty() {
+                let detail = warns
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| String::from("읽을 수 있는 로그 파일이 0개입니다."));
+                let _ = writeln!(
+                    stderr,
+                    "  -> `{}` 에서 분석할 로그를 찾지 못했습니다 ({detail}).",
+                    candidate.display()
+                );
+                continue;
+            }
+            total_files += found.len();
+            valid_sources.push(candidate);
+        }
+        if valid_sources.is_empty() {
+            let _ = writeln!(stderr, "  -> 분석 가능한 로그가 있는 경로를 다시 입력하세요.");
             continue;
         }
-        let (found, warns) = expand_input_paths_tolerant(std::slice::from_ref(&candidate));
-        if found.is_empty() {
-            let detail = warns
-                .first()
-                .cloned()
-                .unwrap_or_else(|| String::from("읽을 수 있는 로그 파일이 0개입니다."));
-            let _ = writeln!(
-                stderr,
-                "  -> `{}` 에서 분석할 로그를 찾지 못했습니다 ({detail}). 다른 폴더를 입력하세요.",
-                candidate.display()
-            );
-            continue;
-        }
-        let out_dir = if candidate.is_dir() {
-            candidate.clone()
+        let first = &valid_sources[0];
+        let out_dir = if first.is_dir() {
+            first.clone()
         } else {
-            candidate
+            first
                 .parent()
                 .filter(|p| p.is_dir())
                 .map(Path::to_path_buf)
@@ -277,31 +534,40 @@ fn prompt_target_folder_interactive(default_out_dir: &Path) -> Option<(Vec<PathB
         };
         let _ = writeln!(
             stderr,
-            "  -> 대상 경로 확인 완료: {}개 로그 파일 발견!",
-            found.len()
+            "  -> 대상 소스 {}개 확인 완료: 총 {}개 로그 파일 발견!",
+            valid_sources.len(),
+            total_files
         );
-        return Some((found, out_dir));
+        return Some((valid_sources, out_dir));
     }
 }
 
-fn build_default_xlsx_path(dir: &Path) -> PathBuf {
+fn current_kst_stamp() -> String {
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    // Format YYYYMMDD_HHMMSS safely without external chrono crate
     let iso = unix_ms_to_iso_utc(now_ms + 9 * 3_600_000);
-    let stamp: String = iso
-        .chars()
-        .filter(|c| c.is_ascii_digit())
-        .take(14)
-        .collect();
-    let suffix = if stamp.len() >= 14 {
+    let stamp: String = iso.chars().filter(|c| c.is_ascii_digit()).take(14).collect();
+    if stamp.len() >= 14 {
         format!("{}_{}", &stamp[..8], &stamp[8..14])
     } else {
         String::from("latest")
-    };
-    dir.join(format!("fdai-log-win-report_{suffix}.xlsx"))
+    }
+}
+
+fn build_default_xlsx_path(dir: &Path, round: u32) -> PathBuf {
+    let suffix = current_kst_stamp();
+    if round <= 1 {
+        dir.join(format!("fdai-log-win-report_{suffix}.xlsx"))
+    } else {
+        dir.join(format!("fdai-log-win-report_{suffix}_round{round}.xlsx"))
+    }
+}
+
+fn build_default_collector_script_path(dir: &Path) -> PathBuf {
+    let suffix = current_kst_stamp();
+    dir.join(format!("fdai_collect_additional_logs_{suffix}.ps1"))
 }
 
 fn run_presets_cmd() -> Result<(), String> {
@@ -380,6 +646,8 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut report_md: Option<PathBuf> = None;
     let mut report_csv: Option<PathBuf> = None;
     let mut report_json: Option<PathBuf> = None;
+    let mut export_ioc: Option<PathBuf> = None;
+    let mut emit_collect_script: Option<PathBuf> = None;
     let mut locale = WorkbookLocale::Ko;
     let mut explicit_mask_scope: Option<MaskScope> = None;
     let mut non_interactive = false;
@@ -447,6 +715,19 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             "--report-json" => {
                 i += 1;
                 report_json = Some(PathBuf::from(take_val(args, i, "--report-json")?));
+            }
+            "--extra-input" => {
+                i += 1;
+                let extra_raw = take_val(args, i, "--extra-input")?;
+                inputs.extend(parse_multi_input_paths(&extra_raw));
+            }
+            "--export-ioc" => {
+                i += 1;
+                export_ioc = Some(PathBuf::from(take_val(args, i, "--export-ioc")?));
+            }
+            "--emit-collect-script" => {
+                i += 1;
+                emit_collect_script = Some(PathBuf::from(take_val(args, i, "--emit-collect-script")?));
             }
             "--lang" => {
                 i += 1;
@@ -524,70 +805,125 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         None => MaskScope::None,
     };
 
-    let report = run_onprem_analysis(&AnalyzeOptions {
-        inputs,
-        from_ms,
-        to_ms,
-        tz_offset_min,
-        tz_label,
-        dc_hosts,
-        top_n,
-        max_timeline_rows,
-        ioc_file,
-        allowlist_file,
-        quiet,
-    })?;
+    let mut round: u32 = 1;
+    let default_out_dir = report_xlsx
+        .as_ref()
+        .and_then(|p| p.parent())
+        .filter(|p| p.is_dir())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(resolve_exe_directory);
 
-    if !quiet {
-        print!("{}", render_terminal_summary(&report, locale));
-    }
+    loop {
+        let report = run_onprem_analysis(&AnalyzeOptions {
+            inputs: inputs.clone(),
+            from_ms,
+            to_ms,
+            tz_offset_min,
+            tz_label: tz_label.clone(),
+            dc_hosts: dc_hosts.clone(),
+            top_n,
+            max_timeline_rows,
+            ioc_file: ioc_file.clone(),
+            allowlist_file: allowlist_file.clone(),
+            analysis_round: round,
+            quiet,
+        })?;
 
-    if let Some(xlsx_path) = report_xlsx {
-        let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
-            &report,
-            &XlsxReportOptions {
-                locale,
-                mask_scope,
-                max_timeline_rows,
-                scope_label,
-            },
-            &xlsx_path,
-        )?;
         if !quiet {
-            println!(
-                "[fdai-log-win] Excel report written: {} ({} bytes, {} sheets, masking={}, sha256={})",
-                actual_path.display(),
-                bytes,
-                sheets,
-                mask_scope.label(locale),
-                &sha[..16.min(sha.len())]
-            );
+            print!("{}", render_terminal_summary(&report, locale));
         }
-    }
 
-    if let Some(md_path) = report_md {
-        let md = render_markdown_report(&report, locale);
-        write_bytes_safe(&md_path, md.as_bytes())?;
-        if !quiet {
-            println!("[fdai-log-win] Markdown report written: {}", md_path.display());
+        if let Some(ref xlsx_path) = report_xlsx {
+            let target_xlsx = if round <= 1 {
+                xlsx_path.clone()
+            } else {
+                let stem = xlsx_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("fdai-log-win-report");
+                let parent = xlsx_path.parent().unwrap_or_else(|| Path::new("."));
+                parent.join(format!("{stem}_round{round}.xlsx"))
+            };
+            let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
+                &report,
+                &XlsxReportOptions {
+                    locale,
+                    mask_scope,
+                    max_timeline_rows,
+                    scope_label: scope_label.clone(),
+                },
+                &target_xlsx,
+            )?;
+            if !quiet {
+                println!(
+                    "[fdai-log-win] Excel report written: {} ({} bytes, {} sheets, masking={}, sha256={})",
+                    actual_path.display(),
+                    bytes,
+                    sheets,
+                    mask_scope.label(locale),
+                    &sha[..16.min(sha.len())]
+                );
+            }
         }
-    }
 
-    if let Some(csv_path) = report_csv {
-        let csv = render_csv_timeline(&report, locale);
-        write_bytes_safe(&csv_path, csv.as_bytes())?;
-        if !quiet {
-            println!("[fdai-log-win] CSV timeline written: {}", csv_path.display());
+        if let Some(ref md_path) = report_md {
+            let md = render_markdown_report(&report, locale);
+            write_bytes_safe(md_path, md.as_bytes())?;
+            if !quiet {
+                println!("[fdai-log-win] Markdown report written: {}", md_path.display());
+            }
         }
-    }
 
-    if let Some(json_path) = report_json {
-        let json = serde_json::to_string_pretty(&report)
-            .map_err(|e| format!("failed to serialize JSON report: {e}"))?;
-        write_bytes_safe(&json_path, json.as_bytes())?;
-        if !quiet {
-            println!("[fdai-log-win] JSON report written: {}", json_path.display());
+        if let Some(ref csv_path) = report_csv {
+            let csv = render_csv_timeline(&report, locale);
+            write_bytes_safe(csv_path, csv.as_bytes())?;
+            if !quiet {
+                println!("[fdai-log-win] CSV timeline written: {}", csv_path.display());
+            }
         }
+
+        if let Some(ref json_path) = report_json {
+            let json = serde_json::to_string_pretty(&report)
+                .map_err(|e| format!("failed to serialize JSON report: {e}"))?;
+            write_bytes_safe(json_path, json.as_bytes())?;
+            if !quiet {
+                println!("[fdai-log-win] JSON report written: {}", json_path.display());
+            }
+        }
+
+        if let Some(ref ioc_out_path) = export_ioc {
+            let ioc_csv = render_ioc_csv(&report, locale);
+            write_bytes_safe(ioc_out_path, ioc_csv.as_bytes())?;
+            if !quiet {
+                println!(
+                    "[fdai-log-win] Actionable IoC CSV written: {} ({} IoCs)",
+                    ioc_out_path.display(),
+                    report.extracted_iocs.len()
+                );
+            }
+        }
+
+        if let Some(ref ps1_path) = emit_collect_script {
+            let ps1 = render_windows_collector_ps1(&report);
+            write_bytes_safe(ps1_path, ps1.as_bytes())?;
+            if !quiet {
+                println!(
+                    "[fdai-log-win] Read-only collector script written: {}",
+                    ps1_path.display()
+                );
+            }
+        }
+
+        if !non_interactive && !quiet && io::stdin().is_terminal() && !report.missing_log_requests.is_empty() {
+            match prompt_additional_logs_followup(&report, &default_out_dir, &mut inputs, locale) {
+                FollowupAction::ReRun => {
+                    round = round.saturating_add(1);
+                    continue;
+                }
+                FollowupAction::Done => break,
+            }
+        }
+        break;
     }
 
     Ok(())

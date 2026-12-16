@@ -25,6 +25,10 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::corroboration::{
+    build_host_time_coverage, derive_missing_log_requests, record_host_time_coverage,
+    CorroborationInput, HostCoverageAccum,
+};
 use crate::detectors::active_directory::ActiveDirectoryDetector;
 use crate::detectors::exchange::ExchangeDetector;
 use crate::detectors::fdai_bridge::{
@@ -45,11 +49,12 @@ use crate::reader::{compute_file_sha256, expand_input_paths_tolerant, stream_inp
 use crate::stats::ad_stats::AdAccessProfiler;
 use crate::stats::beacon_entropy::BeaconAndEntropyTracker;
 use crate::stats::web_stats::{HttpErrAccumulator, WebStatsAccumulator};
+use crate::storyline::{build_incident_storylines, extract_actionable_iocs};
 use crate::time_util::{
     unix_ms_to_iso_utc, unix_ms_to_offset_date_str, unix_ms_to_offset_iso,
 };
 
-pub const WIN_REPORT_SCHEMA_VERSION: &str = "fdai.log_win_dfir.v3";
+pub const WIN_REPORT_SCHEMA_VERSION: &str = "fdai.log_win_dfir.v4";
 const MAX_FORENSIC_TIMELINE_ITEMS: usize = 5_000;
 const MAX_TRACKED_HOSTS: usize = 16_384;
 
@@ -66,6 +71,7 @@ pub struct AnalyzeOptions {
     pub max_timeline_rows: usize,
     pub ioc_file: Option<PathBuf>,
     pub allowlist_file: Option<PathBuf>,
+    pub analysis_round: u32,
     pub quiet: bool,
 }
 
@@ -82,6 +88,7 @@ impl Default for AnalyzeOptions {
             max_timeline_rows: MAX_FORENSIC_TIMELINE_ITEMS,
             ioc_file: None,
             allowlist_file: None,
+            analysis_round: 1,
             quiet: false,
         }
     }
@@ -93,6 +100,7 @@ pub struct OnPremStreamingEngine {
     to_ms: Option<i64>,
     tz_offset_min: i32,
     tz_label: String,
+    analysis_round: u32,
     max_findings: usize,
     ad: ActiveDirectoryDetector,
     win: WindowsEventDetector,
@@ -120,6 +128,7 @@ pub struct OnPremStreamingEngine {
     domain_event_counts: BTreeMap<String, u64>,
     event_id_counts: BTreeMap<String, u64>,
     host_event_counts: BTreeMap<String, u64>,
+    host_time_accum: BTreeMap<String, HostCoverageAccum>,
     rule_summaries: BTreeMap<String, RuleHitSummary>,
     daily_buckets: BTreeMap<String, DailyBucket>,
     findings: Vec<ForensicFinding>,
@@ -147,6 +156,7 @@ impl OnPremStreamingEngine {
             to_ms,
             tz_offset_min,
             tz_label: tz_label.to_string(),
+            analysis_round: 1,
             max_findings: max_findings.max(100),
             ad: ActiveDirectoryDetector::default(),
             win: WindowsEventDetector::default(),
@@ -174,11 +184,16 @@ impl OnPremStreamingEngine {
             domain_event_counts: BTreeMap::new(),
             event_id_counts: BTreeMap::new(),
             host_event_counts: BTreeMap::new(),
+            host_time_accum: BTreeMap::new(),
             rule_summaries: BTreeMap::new(),
             daily_buckets: BTreeMap::new(),
             findings: Vec::new(),
             file_coverage: Vec::new(),
         }
+    }
+
+    pub fn set_analysis_round(&mut self, round: u32) {
+        self.analysis_round = round.max(1);
     }
 
     pub fn set_ioc_matcher(&mut self, matcher: OfflineIocMatcher) {
@@ -236,6 +251,12 @@ impl OnPremStreamingEngine {
                 .host_event_counts
                 .entry(ev.computer.clone())
                 .or_insert(0) += 1;
+            record_host_time_coverage(
+                &mut self.host_time_accum,
+                &ev.computer,
+                domain,
+                ev.timestamp_ms,
+            );
         }
 
         let date_key = if ev.timestamp_ms > 0 {
@@ -471,16 +492,44 @@ impl OnPremStreamingEngine {
                 .then_with(|| a.rule_id.cmp(&b.rule_id))
         });
 
+        let daily_buckets: Vec<DailyBucket> = self.daily_buckets.into_values().collect();
+        let detected_log_gaps = detect_log_gaps(&daily_buckets, self.win.anti_forensics_detected);
+
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+
+        let host_time_coverage =
+            build_host_time_coverage(&self.host_time_accum, now_ms, self.tz_offset_min);
+        let incident_storylines =
+            build_incident_storylines(&self.findings, &kill_chains, self.tz_offset_min);
+        let extracted_iocs =
+            extract_actionable_iocs(&self.findings, &web_stats, self.tz_offset_min);
+        let missing_log_requests = derive_missing_log_requests(&CorroborationInput {
+            findings: &self.findings,
+            attack_attributions: &attack_attributions,
+            kill_chains: &kill_chains,
+            domain_event_counts: &self.domain_event_counts,
+            event_id_counts: &self.event_id_counts,
+            file_coverage: &self.file_coverage,
+            host_time_coverage: &host_time_coverage,
+            detected_log_gaps: &detected_log_gaps,
+            web_stats: &web_stats,
+            httperr_stats: &httperr_stats,
+            ad_stats: &ad_stats,
+            anti_forensics_detected: self.win.anti_forensics_detected,
+        });
+
         let inspection_checklist = build_inspection_checklist(
             &self.domain_event_counts,
             &rule_summaries,
             &geo_anomalies,
             &behavioral_anomalies,
+            missing_log_requests.len() as u64,
+            incident_storylines.len() as u64,
             self.in_window_events,
         );
-
-        let daily_buckets: Vec<DailyBucket> = self.daily_buckets.into_values().collect();
-        let detected_log_gaps = detect_log_gaps(&daily_buckets, self.win.anti_forensics_detected);
 
         let verdict = compute_breach_verdict(
             self.critical_count,
@@ -490,15 +539,11 @@ impl OnPremStreamingEngine {
             self.win.anti_forensics_detected,
         );
 
-        let now_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
-
         OnPremAnalysisReport {
             schema: String::from(WIN_REPORT_SCHEMA_VERSION),
             tool_version: String::from(env!("CARGO_PKG_VERSION")),
             generated_at_utc: unix_ms_to_iso_utc(now_ms),
+            analysis_round: self.analysis_round,
             tz_label: self.tz_label,
             tz_offset_minutes: self.tz_offset_min,
             from_utc: self.from_ms.map(unix_ms_to_iso_utc),
@@ -534,6 +579,10 @@ impl OnPremStreamingEngine {
             behavioral_anomalies,
             choke_points,
             inspection_checklist,
+            missing_log_requests,
+            incident_storylines,
+            extracted_iocs,
+            host_time_coverage,
             ad_stats,
             web_stats,
             httperr_stats,
@@ -575,6 +624,7 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         &opts.dc_hosts,
         opts.top_n,
     );
+    engine.set_analysis_round(opts.analysis_round);
 
     for w in expand_warnings {
         if !opts.quiet {
@@ -784,10 +834,11 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
 
     if !opts.quiet {
         eprintln!(
-            "[단계 3/4] 상관분석 완료 (킬체인 {}건 · GeoIP 이상 {}건 · 비시그니처 이상 {}건 · 검사 체크리스트 {}개 항목)",
+            "[단계 3/4] 상관분석 완료 (스토리라인 {}건 · 킬체인 {}건 · 추출IoC {}건 · 추가로그요청 {}건 · 체크리스트 {}개)",
+            report.incident_storylines.len(),
             report.kill_chains.len(),
-            report.geo_anomalies.len(),
-            report.behavioral_anomalies.len(),
+            report.extracted_iocs.len(),
+            report.missing_log_requests.len(),
             report.inspection_checklist.len(),
         );
     }

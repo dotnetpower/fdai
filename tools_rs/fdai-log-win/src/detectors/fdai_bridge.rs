@@ -751,6 +751,8 @@ pub fn build_inspection_checklist(
     rule_summaries: &[RuleHitSummary],
     geo_anomalies: &[GeoAnomalyRow],
     behavioral_anomalies: &[BehavioralAnomalyRow],
+    missing_log_requests_count: u64,
+    storylines_count: u64,
     total_events: u64,
 ) -> Vec<InspectionCheckRow> {
     let hit_map: BTreeMap<&str, u64> = rule_summaries
@@ -845,7 +847,7 @@ pub fn build_inspection_checklist(
             .filter(|b| b.kind == k)
             .count() as u64
     };
-    let engine_checks: [(&str, &str, &str, &str, u64, &str, &str); 8] = [
+    let engine_checks: [(&str, &str, &str, &str, u64, &str, &str); 11] = [
         (
             "ENG-GEOIP-TRAVEL",
             "Offline GeoIP & Impossible Travel",
@@ -917,6 +919,33 @@ pub fn build_inspection_checklist(
             0,
             "Computes SHA-256 digest per input file and ranks top entities whose isolation halts spread.",
             "입력 로그 파일별 SHA-256 해시를 기록하고, 즉시 격리 시 확산을 가장 크게 막는 핵심 계정/호스트/IP를 도출합니다.",
+        ),
+        (
+            "ENG-CORROBORATION-GAP",
+            "Evidence-Gap Corroboration & Missing Log Inference",
+            "증거 공백 교차 검증 & 누락 추가 로그 자동 추론 (12개 시나리오)",
+            "DFIR-Corroboration",
+            missing_log_requests_count,
+            "Cross-checks detected threats against supplied log channels and requests missing target-host/OS/DC/Firewall logs.",
+            "탐지된 침해 징후와 입력된 로그 채널을 교차 대조하여 부족한 연관 서버·OS·DC·방화벽 로그 수집을 자동 요청합니다.",
+        ),
+        (
+            "ENG-STORYLINE-RECON",
+            "Multi-Host Incident Storyline & Actionable IoC Extraction",
+            "다중 호스트 공격 스토리라인 자동 재구성 & 차단용 IoC 추출",
+            "Kill-Chain",
+            storylines_count,
+            "Clusters correlated alerts by attacker pivot into Patient Zero, Dwell Time, attack path chains, and containment IoCs.",
+            "공격자 피벗 단위로 최초 침투 서버·체류 시간·공격 경로(A->B->C)를 스토리라인으로 재구성하고 즉시 차단 IoC를 추출합니다.",
+        ),
+        (
+            "ENG-WIN-FW-PSHIST",
+            "Windows Firewall (pfirewall.log), PSReadLine History & Netstat Triage",
+            "Windows 방화벽(pfirewall)·PowerShell 히스토리·Netstat 아티팩트 분석",
+            "T1059.001 / T1046",
+            hit_map.get("NET-SUSPICIOUS-C2-PORT-003").copied().unwrap_or(0),
+            "Parses Windows Defender Firewall logs, ConsoleHost_history.txt, and netstat snapshots for C2 ports and command history.",
+            "Windows 방화벽 로그(pfirewall.log), PowerShell 명령 히스토리, netstat 스냅샷에서 리버스셸 포트와 침해 명령을 탐지합니다.",
         ),
     ];
 
