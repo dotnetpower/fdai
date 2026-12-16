@@ -426,6 +426,19 @@ pub fn render_terminal_summary_styled(
     out.push_str(&ui.box_row(INNER, &alerts_line));
     out.push('\n');
 
+    let onto = &report.ontology_inference;
+    let onto_line = format!(
+        "  {}  Risk {}/100 · {} {} · FP-{} · FN+{}",
+        ui.muted(loc.pick("Ontology:", "온톨로지:")),
+        ui.bold(&onto.overall_risk_score.to_string()),
+        onto.deduplicated_episode_count,
+        loc.pick("ep", "에피소드"),
+        onto.fp_refuted_alerts,
+        onto.fn_recovered_inferences,
+    );
+    out.push_str(&ui.box_row(INNER, &onto_line));
+    out.push('\n');
+
     if report.critical_count == 0 && report.high_count == 0 && report.medium_count > 0 {
         let ctx_line = format!(
             "  {}",

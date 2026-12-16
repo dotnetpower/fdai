@@ -14,7 +14,9 @@ pub mod corroboration;
 pub mod cp949;
 pub mod detectors;
 pub mod evtx_parser;
+pub mod html_report;
 pub mod model;
+pub mod ontology_inference;
 pub mod parsers;
 pub mod parsers_multi_os;
 pub mod reader;
@@ -35,6 +37,7 @@ use fdai_contracts::xlsx_workbook::WorkbookLocale;
 use crate::cli_ui::{format_bytes, open_file_in_os, Palette};
 use crate::collector_script::render_windows_collector_ps1;
 use crate::detectors::{run_onprem_analysis, AnalyzeOptions};
+use crate::html_report::{write_onprem_html_report_resilient, HtmlReportOptions};
 use crate::model::{MaskScope, OnPremAnalysisReport};
 use crate::reader::{
     discover_logs_in_dir, expand_input_paths, expand_input_paths_tolerant,
@@ -61,7 +64,9 @@ USAGE:
   fdai-log-win presets
 
 ANALYZE OPTIONS:
-  --report-xlsx <path>                    Write 16-sheet executive DFIR + IIS/HTTPERR/AD Excel (.xlsx) workbook
+  --report-xlsx <path>                    Write executive Excel (.xlsx) workbook (also emits sibling .html unless --no-html)
+  --report-html <path>                    Write standalone single-file editorial HTML briefing (.html)
+  --no-html                               Skip automatic sibling .html generation when using --report-xlsx
   --report-md <path>                      Write Markdown forensic report
   --report-csv <path>                     Write RFC-4180 forensic timeline CSV
   --report-json <path>                    Write full structured JSON report (fdai.log_win_dfir.v4)
@@ -182,7 +187,7 @@ fn run_interactive_zero_arg() -> Result<(), String> {
             stderr,
             "{} {}",
             ui.step("[4/4]"),
-            ui.muted("Excel 보고서 생성 중 (빈 시트 제외 · 전체 검사 체크리스트 포함)...")
+            ui.muted("Excel 보고서 및 단일 에디토리얼 HTML 브리핑 생성 중...")
         );
         let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
             &report,
@@ -194,24 +199,37 @@ fn run_interactive_zero_arg() -> Result<(), String> {
             },
             &report_xlsx,
         )?;
-        let size_human = format_bytes(bytes as u64);
+        let report_html = actual_path.with_extension("html");
+        let (actual_html_path, html_bytes, html_sha) = write_onprem_html_report_resilient(
+            &report,
+            &HtmlReportOptions {
+                locale,
+                mask_scope,
+                scope_label: None,
+            },
+            &report_html,
+        )?;
         println!(
-            "\n  {} {}\n    {} {}\n    {} {} · {}개 시트 · 마스킹: {} · SHA-256: {}",
+            "\n  {} {}\n    {} {} {}\n    {} {} {}\n    {} 마스킹: {} · XLSX SHA-256: {} · HTML SHA-256: {}",
             ui.ok("✓"),
-            ui.bold(&format!("Excel 보고서 저장 완료 (회차 #{round})")),
-            ui.muted("파일:"),
+            ui.bold(&format!("보고서 저장 완료 (회차 #{round})")),
+            ui.muted("Excel:"),
             ui.accent(&actual_path.display().to_string()),
-            ui.muted("정보:"),
-            size_human,
-            sheets,
+            ui.muted(&format!("({}, {}개 시트)", format_bytes(bytes as u64), sheets)),
+            ui.muted("HTML :"),
+            ui.accent(&actual_html_path.display().to_string()),
+            ui.muted(&format!("({}, 단일 파일 오프라인 브리핑)", format_bytes(html_bytes as u64))),
+            ui.muted("정보 :"),
             mask_scope.label(locale),
             ui.muted(&sha[..16.min(sha.len())]),
+            ui.muted(&html_sha[..16.min(html_sha.len())]),
         );
 
         match prompt_additional_logs_followup(
             &report,
             &output_dir,
             Some(&actual_path),
+            Some(&actual_html_path),
             &mut input_sources,
             locale,
             &ui,
@@ -332,6 +350,7 @@ fn prompt_additional_logs_followup(
     report: &OnPremAnalysisReport,
     output_dir: &Path,
     last_xlsx_path: Option<&Path>,
+    last_html_path: Option<&Path>,
     input_sources: &mut Vec<PathBuf>,
     locale: WorkbookLocale,
     ui: &Palette,
@@ -361,6 +380,18 @@ fn prompt_additional_logs_followup(
                 "{} {}",
                 ui.step("▸ 다음 작업 선택"),
                 ui.muted("(다른 서버 로그를 추가해 통합 재분석할 수도 있습니다)")
+            );
+        }
+        if let Some(html) = last_html_path {
+            let name = html
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| html.display().to_string());
+            let _ = writeln!(
+                stderr,
+                "    {}  에디토리얼 HTML 브리핑 보고서 브라우저로 바로 열기 {}",
+                ui.ok("[H]"),
+                ui.muted(&format!("({name})"))
             );
         }
         if let Some(xlsx) = last_xlsx_path {
@@ -408,6 +439,28 @@ fn prompt_additional_logs_followup(
             || matches!(trimmed.to_ascii_lowercase().as_str(), "q" | "quit" | "exit" | "n" | "no")
         {
             return FollowupAction::Done;
+        }
+        if matches!(trimmed.to_ascii_lowercase().as_str(), "h" | "html") {
+            if let Some(html) = last_html_path {
+                match open_file_in_os(html) {
+                    Ok(()) => {
+                        let _ = writeln!(
+                            stderr,
+                            "  {} 에디토리얼 HTML 보고서를 브라우저에서 여는 중입니다: {}",
+                            ui.ok("✓"),
+                            ui.accent(&html.display().to_string())
+                        );
+                    }
+                    Err(e) => {
+                        let _ = writeln!(
+                            stderr,
+                            "  {} 자동 열기에 실패했습니다 ({e}). 파일 탐색기에서 직접 열어 주세요.",
+                            ui.med("[안내]")
+                        );
+                    }
+                }
+                continue;
+            }
         }
         if matches!(trimmed.to_ascii_lowercase().as_str(), "o" | "open") {
             if let Some(xlsx) = last_xlsx_path {
@@ -804,6 +857,8 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut from_iso: Option<String> = None;
     let mut to_iso: Option<String> = None;
     let mut report_xlsx: Option<PathBuf> = None;
+    let mut report_html: Option<PathBuf> = None;
+    let mut no_html = false;
     let mut report_md: Option<PathBuf> = None;
     let mut report_csv: Option<PathBuf> = None;
     let mut report_json: Option<PathBuf> = None;
@@ -865,6 +920,11 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                 i += 1;
                 report_xlsx = Some(PathBuf::from(take_val(args, i, "--report-xlsx")?));
             }
+            "--report-html" => {
+                i += 1;
+                report_html = Some(PathBuf::from(take_val(args, i, "--report-html")?));
+            }
+            "--no-html" => no_html = true,
             "--report-md" => {
                 i += 1;
                 report_md = Some(PathBuf::from(take_val(args, i, "--report-md")?));
@@ -997,6 +1057,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         }
 
         let mut saved_xlsx_path: Option<PathBuf> = None;
+        let mut saved_html_path: Option<PathBuf> = None;
         if let Some(ref xlsx_path) = report_xlsx {
             let target_xlsx = if round <= 1 {
                 xlsx_path.clone()
@@ -1029,6 +1090,44 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                 );
             }
             saved_xlsx_path = Some(actual_path);
+        }
+
+        let effective_html_target = if let Some(ref explicit_html) = report_html {
+            Some(if round <= 1 {
+                explicit_html.clone()
+            } else {
+                let stem = explicit_html
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("fdai-log-win-report");
+                let parent = explicit_html.parent().unwrap_or_else(|| Path::new("."));
+                parent.join(format!("{stem}_round{round}.html"))
+            })
+        } else if !no_html {
+            saved_xlsx_path.as_ref().map(|p| p.with_extension("html"))
+        } else {
+            None
+        };
+        if let Some(target_html) = effective_html_target {
+            let (actual_html, html_bytes, html_sha) = write_onprem_html_report_resilient(
+                &report,
+                &HtmlReportOptions {
+                    locale,
+                    mask_scope,
+                    scope_label: scope_label.clone(),
+                },
+                &target_html,
+            )?;
+            if !quiet {
+                println!(
+                    "[fdai-log-win] Editorial HTML report written: {} ({}, masking={}, sha256={})",
+                    actual_html.display(),
+                    format_bytes(html_bytes as u64),
+                    mask_scope.label(locale),
+                    &html_sha[..16.min(html_sha.len())]
+                );
+            }
+            saved_html_path = Some(actual_html);
         }
 
         if let Some(ref md_path) = report_md {
@@ -1084,6 +1183,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                 &report,
                 &default_out_dir,
                 saved_xlsx_path.as_deref(),
+                saved_html_path.as_deref(),
                 &mut inputs,
                 locale,
                 &ui,

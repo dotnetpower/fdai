@@ -826,6 +826,8 @@ pub struct OnPremAnalysisReport {
     pub extracted_iocs: Vec<ExtractedIoc>,
     #[serde(default)]
     pub host_time_coverage: Vec<HostTimeCoverage>,
+    #[serde(default)]
+    pub ontology_inference: crate::ontology_inference::OntologyInferenceReport,
     pub ad_stats: AdOperationalStats,
     pub web_stats: WebOperationalStats,
     pub httperr_stats: HttpErrStats,

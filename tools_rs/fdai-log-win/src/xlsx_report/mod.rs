@@ -113,6 +113,45 @@ impl Masker {
         self.mask_token("HOST", raw)
     }
 
+    /// Redact any known IP / account / host substrings embedded inside free-text narratives.
+    pub(crate) fn redact_text(
+        &self,
+        raw: &str,
+        known_ips: &[String],
+        known_accounts: &[String],
+        known_hosts: &[String],
+    ) -> String {
+        if !self.scope.is_active() || raw.is_empty() {
+            return raw.to_string();
+        }
+        let mut out = raw.to_string();
+        if self.scope.mask_ips() {
+            for ip in known_ips {
+                let t = ip.trim();
+                if t.len() >= 7 && out.contains(t) {
+                    out = out.replace(t, &self.mask_ip(t));
+                }
+            }
+        }
+        if self.scope.mask_accounts() {
+            for acc in known_accounts {
+                let t = acc.trim();
+                if t.len() >= 3 && out.contains(t) {
+                    out = out.replace(t, &self.mask_account(t));
+                }
+            }
+        }
+        if self.scope == MaskScope::All {
+            for h in known_hosts {
+                let t = h.trim();
+                if t.len() >= 3 && out.contains(t) {
+                    out = out.replace(t, &self.mask_host(t));
+                }
+            }
+        }
+        out
+    }
+
     fn mask_list(&self, prefix: &str, items: &BTreeSet<String>, cap: usize) -> String {
         if items.is_empty() {
             return String::from("-");
@@ -152,6 +191,11 @@ pub fn build_onprem_xlsx_spec(
     }
     if !report.extracted_iocs.is_empty() {
         sheets.push(sheets_v4::build_extracted_iocs_sheet(
+            report, &masker, loc,
+        ));
+    }
+    if !report.ontology_inference.episodes.is_empty() {
+        sheets.push(sheets_v4::build_ontology_inference_sheet(
             report, &masker, loc,
         ));
     }

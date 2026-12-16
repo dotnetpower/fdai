@@ -298,3 +298,79 @@ pub(crate) fn build_extracted_iocs_sheet(
         show_totals_row: true,
     }
 }
+
+/// Conditional Sheet: Ontology Causal Inference Episodes & FP/FN Verification.
+pub(crate) fn build_ontology_inference_sheet(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let rows: Vec<Vec<CellValue>> = report
+        .ontology_inference
+        .episodes
+        .iter()
+        .map(|ep| {
+            let masked_pivot = match ep.pivot_mask_kind.as_str() {
+                "IP" => masker.mask_ip(&ep.pivot_token),
+                "USER" => masker.mask_account(&ep.pivot_token),
+                "HOST" => masker.mask_host(&ep.pivot_token),
+                _ => ep.pivot_token.clone(),
+            };
+            let masked_hosts = ep
+                .affected_hosts
+                .iter()
+                .map(|h| masker.mask_host(h))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let status_lbl = match loc {
+                WorkbookLocale::Ko => ep.epistemic_status.label_ko(),
+                WorkbookLocale::En => ep.epistemic_status.label_en(),
+            };
+            let rationale = loc.pick(&ep.verification_rationale_en, &ep.verification_rationale_ko);
+            let action = loc.pick(&ep.recommended_first_step_en, &ep.recommended_first_step_ko);
+            vec![
+                CellValue::text(ep.episode_id.clone()),
+                CellValue::text(status_lbl),
+                CellValue::Integer(ep.risk_score as i64),
+                CellValue::text(ep.severity.as_str().to_ascii_uppercase()),
+                CellValue::text(sanitize_excel_text(&masked_pivot, 120)),
+                CellValue::text(sanitize_excel_text(&masked_hosts, 180)),
+                CellValue::Integer(ep.raw_alert_count as i64),
+                CellValue::text(sanitize_excel_text(rationale, 360)),
+                CellValue::text(sanitize_excel_text(action, 360)),
+            ]
+        })
+        .collect();
+
+    DetailSheetSpec {
+        id: String::from("ontology_inference"),
+        name: loc.pick("Ontology_Inference", "온톨로지_추론분석").to_string(),
+        title: loc
+            .pick(
+                "Ontology-Grounded Causal Episodes (FP Refutation / FN Synthesis / Over-Alert Compression)",
+                "온톨로지 인과 추론 공격 에피소드 (오탐 억제 · 미탐 복구 · 과탐 압축)",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                &report.ontology_inference.quality_summary_en,
+                &report.ontology_inference.quality_summary_ko,
+            )
+            .to_string(),
+        category: SheetCategory::Governance,
+        columns: vec![
+            col(loc.pick("Episode", "에피소드"), ColumnKind::StatusBadge, 12.0, 14.0, false, ColumnTotal::Count),
+            col(loc.pick("Epistemic Status", "온톨로지 판정"), ColumnKind::StatusBadge, 24.0, 32.0, true, ColumnTotal::None),
+            col(loc.pick("Risk (0-100)", "위험도"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::None),
+            col(loc.pick("Severity", "심각도"), ColumnKind::StatusBadge, 12.0, 14.0, false, ColumnTotal::None),
+            col(loc.pick("Causal Pivot", "핵심 피벗"), ColumnKind::Text, 22.0, 30.0, true, ColumnTotal::None),
+            col(loc.pick("Affected Hosts", "영향 서버"), ColumnKind::Text, 22.0, 32.0, true, ColumnTotal::None),
+            col(loc.pick("Raw Alerts", "원본 경보"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
+            col(loc.pick("Ontology Rationale", "오탐/침해 판정 근거"), ColumnKind::Text, 40.0, 56.0, true, ColumnTotal::None),
+            col(loc.pick("First Response Step", "최우선 조치"), ColumnKind::Text, 38.0, 56.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}

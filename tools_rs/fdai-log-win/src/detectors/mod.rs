@@ -17,6 +17,7 @@ pub mod fdai_bridge;
 pub mod ioc_and_allowlist;
 pub mod killchain;
 pub mod onprem_infra;
+pub mod win110_coverage;
 pub mod windows_event;
 
 use std::collections::BTreeMap;
@@ -40,6 +41,7 @@ use crate::detectors::killchain::{
     build_entity_profiles, compute_breach_verdict, correlate_kill_chains,
 };
 use crate::detectors::onprem_infra::OnPremInfraDetector;
+use crate::detectors::win110_coverage::Win110CoverageDetector;
 use crate::detectors::windows_event::WindowsEventDetector;
 use crate::model::{
     AttackAttribution, DailyBucket, FileCoverageEntry, ForensicFinding, LogDomain,
@@ -106,6 +108,7 @@ pub struct OnPremStreamingEngine {
     win: WindowsEventDetector,
     exch: ExchangeDetector,
     infra: OnPremInfraDetector,
+    win110: Win110CoverageDetector,
     web_stats: WebStatsAccumulator,
     httperr_stats: HttpErrAccumulator,
     ad_profiler: AdAccessProfiler,
@@ -162,6 +165,7 @@ impl OnPremStreamingEngine {
             win: WindowsEventDetector::default(),
             exch: ExchangeDetector::default(),
             infra: OnPremInfraDetector::default(),
+            win110: Win110CoverageDetector::new(),
             web_stats: WebStatsAccumulator::new(tz_offset_min, top_n),
             httperr_stats: HttpErrAccumulator::new(tz_offset_min),
             ad_profiler: AdAccessProfiler::new(tz_offset_min, dc_hosts),
@@ -296,6 +300,7 @@ impl OnPremStreamingEngine {
         self.win.evaluate(ev, &mut emitted);
         self.exch.evaluate(ev, &mut emitted);
         self.infra.evaluate(ev, domain, &mut emitted);
+        self.win110.process(ev, &mut emitted);
         self.beacon_entropy.ingest(ev, &mut emitted);
         self.ioc_matcher.evaluate(ev, domain, &mut emitted);
 
@@ -531,13 +536,32 @@ impl OnPremStreamingEngine {
             self.in_window_events,
         );
 
-        let verdict = compute_breach_verdict(
+        let base_verdict = compute_breach_verdict(
             self.critical_count,
             self.high_count,
             self.medium_count,
             &kill_chains,
             self.win.anti_forensics_detected,
         );
+
+        let ontology_inference = crate::ontology_inference::run_ontology_inference(
+            &crate::ontology_inference::OntologyInput {
+                findings: &self.findings,
+                kill_chains: &kill_chains,
+                geo_anomalies: &geo_anomalies,
+                behavioral_anomalies: &behavioral_anomalies,
+                missing_log_requests: &missing_log_requests,
+                file_coverage: &self.file_coverage,
+                detected_log_gaps: &detected_log_gaps,
+                ad_stats: &ad_stats,
+                web_stats: &web_stats,
+                httperr_stats: &httperr_stats,
+                anti_forensics_detected: self.win.anti_forensics_detected,
+                tz_offset_min: self.tz_offset_min,
+                base_verdict,
+            },
+        );
+        let verdict = ontology_inference.calibrated_verdict.unwrap_or(base_verdict);
 
         OnPremAnalysisReport {
             schema: String::from(WIN_REPORT_SCHEMA_VERSION),
@@ -583,6 +607,7 @@ impl OnPremStreamingEngine {
             incident_storylines,
             extracted_iocs,
             host_time_coverage,
+            ontology_inference,
             ad_stats,
             web_stats,
             httperr_stats,
@@ -830,12 +855,13 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         eprintln!(
             "{} {} {}",
             ui.step("[3/4]"),
-            ui.ok("✓ 상관분석 완료"),
+            ui.ok("✓ 온톨로지·상관분석 완료"),
             ui.muted(&format!(
-                "(스토리라인 {} · 킬체인 {} · 추출IoC {} · 추가로그요청 {} · 검사체크리스트 {})",
-                report.incident_storylines.len(),
-                report.kill_chains.len(),
-                report.extracted_iocs.len(),
+                "(위험도 {}/100 · 에피소드 {} · 오탐억제 {} · 미탐추론 {} · 추가로그요청 {} · 체크리스트 {})",
+                report.ontology_inference.overall_risk_score,
+                report.ontology_inference.deduplicated_episode_count,
+                report.ontology_inference.fp_refuted_alerts,
+                report.ontology_inference.fn_recovered_inferences,
                 report.missing_log_requests.len(),
                 report.inspection_checklist.len(),
             ))
