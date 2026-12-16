@@ -11,7 +11,6 @@ use crate::domains::evidence::security_report_export_xlsx::render_security_repor
 use crate::domains::evidence::wef_vector_pdf::{
     compose_wef_report_typst, sample_report_payload, sha256_hex, CreditItem, PdfLang, PdfVariant,
 };
-use crate::domains::evidence::wef_vector_pdf::security_report_typst::compose_security_report_typst;
 use crate::repos::evidence::email_attachment_sender::{
     inspect_mail_transport_status, send_email_with_attachments, EmailAttachment, EmailDeliveryOutcome,
     EmailMessage,
@@ -748,7 +747,7 @@ pub async fn execute_schedule_delivery(
         PdfVariant::Detailed
     };
 
-    let (payload, is_sample) = if db.is_configured() {
+    let (mut payload, is_sample) = if db.is_configured() {
         let live = crate::repos::evidence::fetch_reports_detailed(
             db,
             Some(&schedule.window),
@@ -769,6 +768,20 @@ pub async fn execute_schedule_delivery(
         (sample_report_payload(&schedule.window, &schedule.scope), true)
     };
 
+    let is_security = schedule.report_id == "security-posture-live";
+    let site_pngs = if is_security {
+        let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let capture_dir = super::site_login_probe::default_capture_dir(&cwd);
+        let snap = super::site_login_probe::load_latest_site_login_captures(db, &capture_dir).await;
+        let pngs = super::site_login_probe::load_captured_site_pngs(&snap, &capture_dir).await;
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(String::from("site_login_captures"), snap);
+        }
+        pngs
+    } else {
+        Vec::new()
+    };
+
     let entra_snapshot = load_latest_entra_snapshot_value(db, &schedule.window, is_sample).await;
     let canonical_bytes = serde_json::to_vec(&payload).unwrap_or_default();
     let content_sha = format!("sha256:{}", sha256_hex(&canonical_bytes));
@@ -777,14 +790,13 @@ pub async fn execute_schedule_delivery(
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
-    let file_prefix = if schedule.report_id == "security-posture-live" {
+    let file_prefix = if is_security {
         "fdai-security-entra-report"
     } else {
         "fdai-operations-report"
     };
 
     let mut email_attachments: Vec<EmailAttachment> = Vec::new();
-    let is_security = schedule.report_id == "security-posture-live";
 
     if schedule.attachments.iter().any(|a| a == "xlsx") {
         let payload_clone = payload.clone();
@@ -838,13 +850,14 @@ pub async fn execute_schedule_delivery(
             .collect();
         let pdf_bytes = tokio::task::spawn_blocking(move || {
             let composed = if is_security {
-                compose_security_report_typst(
+                crate::domains::evidence::wef_vector_pdf::compose_security_report_typst_with_captures(
                     &payload_clone,
                     &entra_clone,
                     pdf_variant,
                     pdf_lang,
                     is_sample,
                     &sha_clone,
+                    site_pngs,
                 )
             } else {
                 compose_wef_report_typst(

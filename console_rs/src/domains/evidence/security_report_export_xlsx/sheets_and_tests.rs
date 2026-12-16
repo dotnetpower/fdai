@@ -1139,6 +1139,176 @@ pub(super) fn build_remediation_checklist_sheet(
     }
 }
 
+pub(super) fn build_site_login_audit_sheet(
+    payload: &Value,
+    locale: WorkbookLocale,
+) -> DetailSheetSpec {
+    let is_en = matches!(locale, WorkbookLocale::En);
+    let mut rows: Vec<Vec<CellValue>> = Vec::new();
+    if let Some(arr) = payload
+        .get("site_login_captures")
+        .and_then(|s| s.get("items"))
+        .and_then(Value::as_array)
+    {
+        for item in arr {
+            let name = if is_en {
+                item.get("display_name_en")
+                    .or_else(|| item.get("display_name_ko"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Site")
+            } else {
+                item.get("display_name_ko")
+                    .or_else(|| item.get("display_name_en"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("사이트")
+            };
+            let host = item
+                .get("display_host")
+                .or_else(|| item.get("target_url"))
+                .and_then(Value::as_str)
+                .unwrap_or("-");
+            let status_label = if is_en {
+                item.get("status_label_en")
+                    .or_else(|| item.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Issue")
+            } else {
+                item.get("status_label_ko")
+                    .or_else(|| item.get("status"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("문제 감지")
+            };
+            let score = item
+                .get("health_score")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let http_status = item
+                .get("http_status")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let latency_ms = item
+                .get("latency_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let hdr_passed = item
+                .get("security_headers")
+                .and_then(|h| h.get("passed_count"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let hdr_total = item
+                .get("security_headers")
+                .and_then(|h| h.get("total_count"))
+                .and_then(Value::as_u64)
+                .unwrap_or(5);
+            let verdict = if is_en {
+                item.get("verdict_en")
+                    .or_else(|| item.get("verdict_ko"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("-")
+            } else {
+                item.get("verdict_ko")
+                    .or_else(|| item.get("verdict_en"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("-")
+            };
+            let findings_text = item
+                .get("findings")
+                .and_then(Value::as_array)
+                .map(|fs| {
+                    fs.iter()
+                        .filter_map(|f| {
+                            if is_en {
+                                f.get("message_en").or_else(|| f.get("message_ko"))
+                            } else {
+                                f.get("message_ko").or_else(|| f.get("message_en"))
+                            }
+                            .and_then(Value::as_str)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" / ")
+                })
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| String::from(locale.pick("None", "이상 없음")));
+            let sha = item
+                .get("screenshot_sha256")
+                .and_then(Value::as_str)
+                .unwrap_or("-");
+            let captured_at = item
+                .get("captured_at_utc")
+                .and_then(Value::as_str)
+                .unwrap_or("-");
+            rows.push(vec![
+                CellValue::text(name),
+                CellValue::text(host),
+                CellValue::text(status_label),
+                CellValue::Integer(score as i64),
+                CellValue::Integer(http_status as i64),
+                CellValue::Integer(latency_ms as i64),
+                CellValue::text(format!("{hdr_passed}/{hdr_total}")),
+                CellValue::text(verdict),
+                CellValue::text(findings_text),
+                CellValue::text(sha),
+                CellValue::text(captured_at),
+            ]);
+        }
+    }
+
+    if rows.is_empty() {
+        rows.push(vec![
+            CellValue::text(locale.pick("Not measured yet", "미실행")),
+            CellValue::text("-"),
+            CellValue::text(locale.pick("Pending Scan", "스캔 대기")),
+            CellValue::Integer(0),
+            CellValue::Integer(0),
+            CellValue::Integer(0),
+            CellValue::text("0/5"),
+            CellValue::text(locale.pick(
+                "Run 'Scan & Capture Login Screens' in Operational Reports (Section 08) to populate live site captures.",
+                "운영 보고서 화면(섹션 08)에서 로그인 화면 스캔 · 캡처를 실행하면 결과가 자동 반영됩니다.",
+            )),
+            CellValue::text("-"),
+            CellValue::text("-"),
+            CellValue::text("-"),
+        ]);
+    }
+
+    DetailSheetSpec {
+        id: String::from("site_login_audit"),
+        name: locale
+            .pick("Site Login Audit", "사이트 로그인 점검")
+            .to_string(),
+        title: locale
+            .pick(
+                "Identified Site Login Screen Captures & Security Audit",
+                "식별된 사이트 로그인 화면 캡처 · 정상/문제 점검 결과",
+            )
+            .to_string(),
+        description: locale
+            .pick(
+                "Read-only HTTP status, security header, and headless browser screenshot audit per login surface.",
+                "식별된 웹 사이트 및 예제 로그인 화면의 HTTP 상태·보안 헤더·스크린샷 해시 점검 결과입니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Security,
+        columns: vec![
+            col_text(locale.pick("Site Name", "사이트명"), Some(28.0), ColumnTotal::Count),
+            col_text(locale.pick("Host / URL", "호스트"), Some(26.0), ColumnTotal::None),
+            col_kind(locale.pick("Verdict", "판정"), ColumnKind::StatusBadge, ColumnTotal::None),
+            col_kind(locale.pick("Score", "점수"), ColumnKind::Integer, ColumnTotal::None),
+            col_kind(locale.pick("HTTP", "HTTP"), ColumnKind::Integer, ColumnTotal::None),
+            col_kind(locale.pick("Latency (ms)", "응답(ms)"), ColumnKind::Integer, ColumnTotal::None),
+            col_text(locale.pick("Sec Headers", "보안 헤더"), Some(14.0), ColumnTotal::None),
+            col_text(locale.pick("Summary Verdict", "종합 판정"), Some(38.0), ColumnTotal::None),
+            col_text(locale.pick("Detected Findings", "탐지 결함 상세"), Some(44.0), ColumnTotal::None),
+            col_text(locale.pick("Screenshot SHA-256", "스크린샷 해시"), Some(28.0), ColumnTotal::None),
+            col_text(locale.pick("Captured (UTC)", "캡처 시각(UTC)"), Some(22.0), ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
 pub(super) fn build_glossary_guide_sheet(
     m: &ExtractedSecurityMetrics,
     locale: WorkbookLocale,

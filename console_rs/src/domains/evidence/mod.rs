@@ -64,6 +64,11 @@ use report_schedules::{
     api_evidence_report_schedules_list, api_evidence_report_schedules_patch,
     api_evidence_report_schedules_run_now,
 };
+mod site_login_probe_api;
+use site_login_probe_api::{
+    api_evidence_site_login_captures, api_evidence_site_login_captures_scan,
+    api_evidence_site_login_screenshot, page_demo_login_site,
+};
 
 pub(crate) mod wef_vector_pdf;
 

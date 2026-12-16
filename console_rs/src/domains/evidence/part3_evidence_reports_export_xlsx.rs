@@ -121,12 +121,33 @@ pub(super) async fn api_evidence_reports_export_xlsx(
     } else {
         Value::Null
     };
+    let site_captures = if is_security_report {
+        let capture_dir =
+            crate::repos::evidence::site_login_probe::default_capture_dir(&state.workspace_root);
+        crate::repos::evidence::site_login_probe::load_latest_site_login_captures(
+            &state.db,
+            &capture_dir,
+        )
+        .await
+    } else {
+        Value::Null
+    };
+    let mut payload = payload;
+    if is_security_report {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(String::from("site_login_captures"), site_captures.clone());
+        }
+    }
+    let capture_ts = site_captures
+        .get("captured_at_utc")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let report_slug = if is_security_report {
         "security"
     } else {
         "evidence"
     };
-    let cache_key = format!("{report_slug}:{lang_slug}:{is_sample}:{content_sha}");
+    let cache_key = format!("{report_slug}:{lang_slug}:{is_sample}:{content_sha}:{capture_ts}");
 
     let payload_for_render = payload.clone();
     let entra_for_render = entra_snapshot.clone();

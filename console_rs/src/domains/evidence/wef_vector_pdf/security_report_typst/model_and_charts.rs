@@ -342,7 +342,12 @@ pub(super) fn build_cover_verdict(model: &SecurityPdfModel, is_en: bool) -> Stri
     }
 }
 
-pub(super) fn extract_pdf_model(data: &Value, entra_snapshot: &Value, is_en: bool) -> SecurityPdfModel {
+pub(super) fn extract_pdf_model(
+    data: &Value,
+    entra_snapshot: &Value,
+    is_en: bool,
+    available_assets: &std::collections::HashSet<String>,
+) -> SecurityPdfModel {
     let window = str_at(data, &["window"])
         .or_else(|| str_at(entra_snapshot, &["window"]))
         .unwrap_or("7d")
@@ -889,6 +894,32 @@ pub(super) fn extract_pdf_model(data: &Value, entra_snapshot: &Value, is_en: boo
                     });
                 }
             } else if item.is_object() {
+                let title_str = if is_en {
+                    item.get("title_en")
+                        .or_else(|| item.get("title"))
+                        .or_else(|| item.get("title_ko"))
+                } else {
+                    item.get("title_ko")
+                        .or_else(|| item.get("title"))
+                        .or_else(|| item.get("title_en"))
+                }
+                .and_then(Value::as_str)
+                .unwrap_or("-")
+                .to_string();
+                let action_str = if is_en {
+                    item.get("action_en")
+                        .or_else(|| item.get("action_plan"))
+                        .or_else(|| item.get("action"))
+                        .or_else(|| item.get("action_ko"))
+                } else {
+                    item.get("action_ko")
+                        .or_else(|| item.get("action_plan"))
+                        .or_else(|| item.get("action"))
+                        .or_else(|| item.get("action_en"))
+                }
+                .and_then(Value::as_str)
+                .unwrap_or("-")
+                .to_string();
                 remediations.push(PdfRemediationRow {
                     priority: item
                         .get("priority")
@@ -900,17 +931,8 @@ pub(super) fn extract_pdf_model(data: &Value, entra_snapshot: &Value, is_en: boo
                         .and_then(Value::as_str)
                         .unwrap_or("Security")
                         .to_string(),
-                    title: item
-                        .get("title")
-                        .and_then(Value::as_str)
-                        .unwrap_or("-")
-                        .to_string(),
-                    action_plan: item
-                        .get("action_plan")
-                        .or_else(|| item.get("action"))
-                        .and_then(Value::as_str)
-                        .unwrap_or("-")
-                        .to_string(),
+                    title: title_str,
+                    action_plan: action_str,
                 });
             }
         }
@@ -1009,6 +1031,139 @@ pub(super) fn extract_pdf_model(data: &Value, entra_snapshot: &Value, is_en: boo
         .unwrap_or("not-measured")
         .to_string();
 
+    let mut site_captures = Vec::new();
+    if let Some(arr) = data
+        .get("site_login_captures")
+        .and_then(|s| s.get("items"))
+        .and_then(Value::as_array)
+    {
+        for item in arr.iter().take(8) {
+            let site_id = item
+                .get("site_id")
+                .and_then(Value::as_str)
+                .unwrap_or("site")
+                .to_string();
+            let candidate_asset = format!("captures/{site_id}.png");
+            let screenshot_asset_path = if available_assets.contains(&candidate_asset) {
+                Some(candidate_asset)
+            } else {
+                None
+            };
+            let sec_passed = item
+                .get("security_headers")
+                .and_then(|h| h.get("passed_count"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let sec_total = item
+                .get("security_headers")
+                .and_then(|h| h.get("total_count"))
+                .and_then(Value::as_u64)
+                .unwrap_or(5);
+            let findings: Vec<String> = item
+                .get("findings")
+                .and_then(Value::as_array)
+                .map(|fs| {
+                    fs.iter()
+                        .filter_map(|f| {
+                            let sev = f
+                                .get("severity")
+                                .and_then(Value::as_str)
+                                .unwrap_or("info")
+                                .to_ascii_uppercase();
+                            let msg = if is_en {
+                                f.get("message_en")
+                                    .or_else(|| f.get("message_ko"))
+                                    .and_then(Value::as_str)
+                            } else {
+                                f.get("message_ko")
+                                    .or_else(|| f.get("message_en"))
+                                    .and_then(Value::as_str)
+                            }?;
+                            Some(format!("[{sev}] {msg}"))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            site_captures.push(PdfSiteLoginCapture {
+                display_name: if is_en {
+                    item.get("display_name_en")
+                        .or_else(|| item.get("display_name_ko"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("Site")
+                } else {
+                    item.get("display_name_ko")
+                        .or_else(|| item.get("display_name_en"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("사이트")
+                }
+                .to_string(),
+                display_host: item
+                    .get("display_host")
+                    .or_else(|| item.get("target_url"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("-")
+                    .to_string(),
+                resource_type: item
+                    .get("resource_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("web")
+                    .to_string(),
+                status: item
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("issue")
+                    .to_string(),
+                status_label: if is_en {
+                    item.get("status_label_en")
+                        .or_else(|| item.get("status"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("Issue")
+                } else {
+                    item.get("status_label_ko")
+                        .or_else(|| item.get("status"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("문제 감지")
+                }
+                .to_string(),
+                health_score: item
+                    .get("health_score")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    .min(100) as u8,
+                http_status: item
+                    .get("http_status")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u16,
+                latency_ms: item.get("latency_ms").and_then(Value::as_u64).unwrap_or(0),
+                headers_summary: format!("{sec_passed}/{sec_total}"),
+                verdict: if is_en {
+                    item.get("verdict_en")
+                        .or_else(|| item.get("verdict_ko"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("-")
+                } else {
+                    item.get("verdict_ko")
+                        .or_else(|| item.get("verdict_en"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("-")
+                }
+                .to_string(),
+                findings,
+                screenshot_asset_path,
+                screenshot_sha256: item
+                    .get("screenshot_sha256")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                captured_at_utc: item
+                    .get("captured_at_utc")
+                    .and_then(Value::as_str)
+                    .unwrap_or("-")
+                    .to_string(),
+            });
+        }
+    }
+
     SecurityPdfModel {
         window,
         scope,
@@ -1035,6 +1190,7 @@ pub(super) fn extract_pdf_model(data: &Value, entra_snapshot: &Value, is_en: boo
         risks,
         remediations,
         recent_events,
+        site_captures,
     }
 }
 

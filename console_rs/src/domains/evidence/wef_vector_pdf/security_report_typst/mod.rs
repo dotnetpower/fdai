@@ -78,6 +78,24 @@ struct PdfEventRow {
     detail: String,
 }
 
+#[derive(Clone, Debug)]
+struct PdfSiteLoginCapture {
+    display_name: String,
+    display_host: String,
+    resource_type: String,
+    status: String,
+    status_label: String,
+    health_score: u8,
+    http_status: u16,
+    latency_ms: u64,
+    headers_summary: String,
+    verdict: String,
+    findings: Vec<String>,
+    screenshot_asset_path: Option<String>,
+    screenshot_sha256: String,
+    captured_at_utc: String,
+}
+
 struct SecurityPdfModel {
     window: String,
     scope: String,
@@ -104,10 +122,12 @@ struct SecurityPdfModel {
     risks: Vec<PdfRiskRow>,
     remediations: Vec<PdfRemediationRow>,
     recent_events: Vec<PdfEventRow>,
+    site_captures: Vec<PdfSiteLoginCapture>,
 }
 
 /// Composes a WEF-editorial Typst vector PDF document for `security-posture-live` and
 /// Entra ID sign-in / directory audit log forensics.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn compose_security_report_typst(
     data: &Value,
     entra_snapshot: &Value,
@@ -116,15 +136,39 @@ pub fn compose_security_report_typst(
     is_sample: bool,
     content_sha256: &str,
 ) -> ComposedPdfDocument {
+    compose_security_report_typst_with_captures(
+        data,
+        entra_snapshot,
+        variant,
+        lang,
+        is_sample,
+        content_sha256,
+        Vec::new(),
+    )
+}
+
+/// Composes the security report PDF while also embedding real captured site login PNGs
+/// as virtual Typst assets (`captures/<site_id>.png`).
+pub fn compose_security_report_typst_with_captures(
+    data: &Value,
+    entra_snapshot: &Value,
+    variant: PdfVariant,
+    lang: PdfLang,
+    is_sample: bool,
+    content_sha256: &str,
+    site_pngs: Vec<(String, Vec<u8>)>,
+) -> ComposedPdfDocument {
     let is_en = lang == PdfLang::En;
     let is_detailed = variant == PdfVariant::Detailed;
-    let model = extract_pdf_model(data, entra_snapshot, is_en);
+    let available_assets: std::collections::HashSet<String> =
+        site_pngs.iter().map(|(p, _)| p.clone()).collect();
+    let model = extract_pdf_model(data, entra_snapshot, is_en, &available_assets);
 
     let svg_categories = build_svg_security_categories(&model, is_en);
     let svg_daily = build_svg_entra_daily_trend(&model, is_en);
     let svg_tiers = build_svg_risk_tiers(&model, is_en);
 
-    let virtual_svgs = vec![
+    let mut virtual_svgs = vec![
         (
             String::from("charts/security_categories.svg"),
             svg_categories.into_bytes(),
@@ -138,6 +182,7 @@ pub fn compose_security_report_typst(
             svg_tiers.into_bytes(),
         ),
     ];
+    virtual_svgs.extend(site_pngs);
 
     let report_title = match (is_en, is_sample) {
         (true, true) => "FDAI Security & Entra Log Forensics Report (Sample)",
@@ -715,11 +760,28 @@ pub fn compose_security_report_typst(
     );
     write_remediation_table(&mut src, &model, is_en);
 
+    // Section 06: Identified Site Login Screen Visual Captures & Health Verdict
+    let _ = writeln!(
+        src,
+        "#pagebreak()\n#sec_band(\"06\", \"{}\", \"{}\")",
+        typst_str_lit(if is_en {
+            "Identified Site Login Screen Captures & Health Verdict"
+        } else {
+            "식별된 사이트 로그인 화면 캡처 · 정상/문제 점검"
+        }),
+        typst_str_lit(if is_en {
+            "Read-only headless browser captures with HTTP availability, security header, and login surface diagnostics."
+        } else {
+            "읽기 전용 헤드리스 브라우저로 로그인 화면을 실제 캡처하고 HTTP 가용성·보안 헤더·노출 위험을 판정합니다."
+        }),
+    );
+    write_site_login_captures_section(&mut src, &model, is_en);
+
     // Detailed-only appendix sections
     if is_detailed {
         let _ = writeln!(
             src,
-            "#pagebreak()\n#sec_band(\"06\", \"{}\", \"{}\")",
+            "#pagebreak()\n#sec_band(\"07\", \"{}\", \"{}\")",
             typst_str_lit(if is_en {
                 "Recent Entra Anomaly Events (Up to 30 Records)"
             } else {
@@ -735,7 +797,7 @@ pub fn compose_security_report_typst(
 
         let _ = writeln!(
             src,
-            "#sec_band(\"07\", \"{}\", \"{}\")",
+            "#sec_band(\"08\", \"{}\", \"{}\")",
             typst_str_lit(if is_en {
                 "Entra Error Code & 3-Tier Risk Glossary"
             } else {
@@ -751,7 +813,7 @@ pub fn compose_security_report_typst(
 
         let _ = writeln!(
             src,
-            "#sec_band(\"08\", \"{}\", \"{}\")",
+            "#sec_band(\"09\", \"{}\", \"{}\")",
             typst_str_lit(if is_en {
                 "Data Sources, Honest Unobserved Items & SHA-256 Provenance"
             } else {
@@ -1104,6 +1166,189 @@ fn write_remediation_table(src: &mut String, model: &SecurityPdfModel, is_en: bo
         );
     }
     let _ = writeln!(src, ")\n#v(6pt)");
+}
+
+fn write_site_login_captures_section(src: &mut String, model: &SecurityPdfModel, is_en: bool) {
+    if model.site_captures.is_empty() {
+        let msg = if is_en {
+            "Not measured yet: run 'Scan & Capture Login Screens' in Operational Reports (Section 08) to capture live/demo login surfaces and embed real PNG screenshots here."
+        } else {
+            "아직 캡처가 실행되지 않았습니다. 운영 보고서 화면(섹션 08)에서 '지금 로그인 화면 스캔 · 캡처'를 실행하면 식별된 사이트 및 예제 로그인 화면의 실제 PNG 스크린샷과 정상/문제 판정이 이 영역에 자동 포함됩니다."
+        };
+        let _ = writeln!(
+            src,
+            "#block(width: 100%, fill: rgb(\"#F8FAFC\"), stroke: 0.6pt + rgb(\"#CBD5E1\"), inset: 10pt, radius: 3pt)[#text(size: 8.5pt, fill: rgb(\"#475569\"))[{}]]\n#v(6pt)",
+            typst_cell(msg)
+        );
+        return;
+    }
+
+    let healthy_cnt = model
+        .site_captures
+        .iter()
+        .filter(|s| s.status == "healthy")
+        .count();
+    let issue_cnt = model
+        .site_captures
+        .iter()
+        .filter(|s| s.status == "issue")
+        .count();
+    let warn_cnt = model
+        .site_captures
+        .iter()
+        .filter(|s| s.status == "warning")
+        .count();
+
+    let summary_line = if is_en {
+        format!(
+            "Inspected {} login surfaces: {} Healthy · {} Issue Detected · {} Needs Attention",
+            model.site_captures.len(),
+            healthy_cnt,
+            issue_cnt,
+            warn_cnt
+        )
+    } else {
+        format!(
+            "총 {}개 로그인 화면 점검 완료: 정상 {}건 · 문제 감지 {}건 · 주의 필요 {}건",
+            model.site_captures.len(),
+            healthy_cnt,
+            issue_cnt,
+            warn_cnt
+        )
+    };
+    let _ = writeln!(
+        src,
+        "#block(width: 100%, fill: rgb(\"#F8FAFC\"), stroke: 0.5pt + rgb(\"#CBD5E1\"), inset: (x: 9pt, y: 6pt), radius: 2pt)[#text(size: 8.5pt, weight: \"semibold\", fill: rgb(\"#0F172A\"))[{}]]\n#v(6pt)",
+        typst_cell(&summary_line)
+    );
+
+    for site in &model.site_captures {
+        let (badge_bg, badge_stroke, badge_fg) = match site.status.as_str() {
+            "healthy" => ("#F0FDF4", "#86EFAC", "#166534"),
+            "warning" => ("#FFFBEB", "#FCD34D", "#92400E"),
+            _ => ("#FEF2F2", "#FCA5A5", "#991B1B"),
+        };
+        let badge_text = format!("{} · {}/100", site.status_label, site.health_score);
+        let meta_line = if is_en {
+            format!(
+                "Host: {}  |  Resource: {}  |  HTTP {}  |  {}ms  |  Headers {}",
+                site.display_host,
+                site.resource_type,
+                site.http_status,
+                site.latency_ms,
+                site.headers_summary
+            )
+        } else {
+            format!(
+                "호스트: {}  |  유형: {}  |  HTTP {}  |  {}ms  |  보안 헤더 {}",
+                site.display_host,
+                site.resource_type,
+                site.http_status,
+                site.latency_ms,
+                site.headers_summary
+            )
+        };
+
+        let left_cell = if let Some(asset_path) = &site.screenshot_asset_path {
+            format!(
+                "block(width: 100%, stroke: 0.6pt + rgb(\"#CBD5E1\"), radius: 2pt, clip: true)[#image(\"{}\", width: 100%)]",
+                typst_str_lit(asset_path)
+            )
+        } else {
+            let empty_msg = if is_en {
+                "Screenshot not captured in this environment"
+            } else {
+                "현재 환경에서 스크린샷이 캡처되지 않았습니다"
+            };
+            format!(
+                "block(width: 100%, fill: rgb(\"#F8FAFC\"), stroke: 0.6pt + rgb(\"#CBD5E1\"), inset: 14pt, radius: 2pt)[#text(size: 8pt, fill: rgb(\"#64748B\"))[{}]]",
+                typst_cell(empty_msg)
+            )
+        };
+
+        let mut findings_block = String::new();
+        if site.findings.is_empty() {
+            let ok_note = if is_en {
+                "All evaluated HTTP availability, SSO, and security header checks passed."
+            } else {
+                "HTTP 가용성, SSO 인증 구성 및 보안 헤더 점검 항목을 모두 충족했습니다."
+            };
+            let _ = writeln!(
+                findings_block,
+                "#text(size: 7.8pt, fill: rgb(\"#166534\"))[{}]",
+                typst_cell(ok_note)
+            );
+        } else {
+            for f in site.findings.iter().take(5) {
+                let _ = writeln!(
+                    findings_block,
+                    "- #text(size: 7.7pt, fill: rgb(\"#334155\"))[{}]",
+                    typst_cell(f)
+                );
+            }
+        }
+
+        let digest_line = if site.screenshot_sha256.is_empty() {
+            format!("Captured UTC: {}", site.captured_at_utc)
+        } else {
+            let short_sha: String = site.screenshot_sha256.chars().take(23).collect();
+            format!("{}  |  UTC {}", short_sha, site.captured_at_utc)
+        };
+
+        let _ = writeln!(
+            src,
+            r##"#block(
+  width: 100%,
+  breakable: false,
+  fill: rgb("#FFFFFF"),
+  stroke: 0.6pt + rgb("#CBD5E1"),
+  inset: 8pt,
+  radius: 3pt,
+  [
+    #grid(
+      columns: (44%, 56%),
+      gutter: 10pt,
+      align: (left + top, left + top),
+      {left_cell},
+      [
+        #grid(
+          columns: (1fr, auto),
+          gutter: 6pt,
+          align: (left + horizon, right + horizon),
+          text(size: 9.5pt, weight: "bold", fill: rgb("#0F172A"))[{title}],
+          block(
+            fill: rgb("{badge_bg}"),
+            stroke: 0.6pt + rgb("{badge_stroke}"),
+            inset: (x: 6pt, y: 2.5pt),
+            radius: 2pt,
+            text(size: 7.6pt, weight: "bold", fill: rgb("{badge_fg}"))[{badge_text}]
+          )
+        )
+        #v(3pt)
+        #text(font: "JetBrains Mono", size: 7.0pt, fill: rgb("#475569"))[{meta_line}]
+        #v(4pt)
+        #text(size: 8.1pt, weight: "semibold", fill: rgb("#0F172A"))[{verdict}]
+        #v(3pt)
+        {findings_block}
+        #v(4pt)
+        #text(font: "JetBrains Mono", size: 6.8pt, fill: rgb("#64748B"))[{digest_line}]
+      ]
+    )
+  ]
+)
+#v(6pt)"##,
+            left_cell = left_cell,
+            title = typst_cell(&site.display_name),
+            badge_bg = badge_bg,
+            badge_stroke = badge_stroke,
+            badge_fg = badge_fg,
+            badge_text = typst_cell(&badge_text),
+            meta_line = typst_cell(&meta_line),
+            verdict = typst_cell(&site.verdict),
+            findings_block = findings_block,
+            digest_line = typst_cell(&digest_line),
+        );
+    }
 }
 
 fn write_recent_events_table(src: &mut String, model: &SecurityPdfModel, is_en: bool) {

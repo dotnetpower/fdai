@@ -509,7 +509,8 @@ impl DbHandle {
     ) -> Result<Value, String> {
         let valid_prefix = key.starts_with("runtime:threat-event:")
             || key.starts_with("runtime:threat-surface-coverage:")
-            || key.starts_with("runtime:entra-log-analysis:");
+            || key.starts_with("runtime:entra-log-analysis:")
+            || key.starts_with("runtime:evidence:site-login-captures:");
         if !valid_prefix
             || key.len() > 200
             || key.chars().any(|c| c.is_control() || c.is_whitespace())

@@ -136,6 +136,22 @@ pub fn router() -> Router<AppState> {
             "/api/v4/evidence/reports/schedules/{schedule_id}/run-now",
             post(api_evidence_report_schedules_run_now),
         )
+        .route(
+            "/demo-sites/login/{site_id}",
+            get(page_demo_login_site),
+        )
+        .route(
+            "/api/v4/evidence/site-login-captures",
+            get(api_evidence_site_login_captures),
+        )
+        .route(
+            "/api/v4/evidence/site-login-captures/scan",
+            post(api_evidence_site_login_captures_scan),
+        )
+        .route(
+            "/api/v4/evidence/site-login-captures/{site_id}/screenshot.png",
+            get(api_evidence_site_login_screenshot),
+        )
 }
 
 pub(super) async fn page_evidence(State(state): State<AppState>) -> Response {

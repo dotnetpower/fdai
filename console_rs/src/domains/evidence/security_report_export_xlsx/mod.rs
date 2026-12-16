@@ -135,6 +135,7 @@ pub(crate) fn build_security_report_workbook_spec(
         build_sp_secret_tracking_sheet(&metrics, locale),
         build_cve_and_exposure_sheet(&metrics, locale),
         build_remediation_checklist_sheet(&metrics, locale),
+        sheets_and_tests::build_site_login_audit_sheet(payload, locale),
         build_glossary_guide_sheet(&metrics, locale),
     ];
 

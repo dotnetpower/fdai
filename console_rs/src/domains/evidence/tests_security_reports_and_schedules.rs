@@ -129,6 +129,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
     assert!(atts.iter().any(|a| a["filename"].as_str().unwrap_or("").ends_with(".pdf")));
 
     let del_resp = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("DELETE")
@@ -139,5 +140,49 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
         )
         .await?;
     assert_eq!(del_resp.status(), StatusCode::OK);
+
+    // Demo login sites & captures API contract
+    let healthy_demo = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/demo-sites/login/portal-healthy")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(healthy_demo.status(), StatusCode::OK);
+    assert!(healthy_demo.headers().contains_key("x-frame-options"));
+    assert!(healthy_demo.headers().contains_key("content-security-policy"));
+
+    let weak_demo = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/demo-sites/login/admin-exposed-login")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(weak_demo.status(), StatusCode::OK);
+    assert!(!weak_demo.headers().contains_key("content-security-policy"));
+    assert!(!weak_demo.headers().contains_key("strict-transport-security"));
+
+    let broken_demo = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/demo-sites/login/partner-sso-broken")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(broken_demo.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    let cap_list = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v4/evidence/site-login-captures")
+                .body(Body::empty())?,
+        )
+        .await?;
+    assert_eq!(cap_list.status(), StatusCode::OK);
     Ok(())
 }
