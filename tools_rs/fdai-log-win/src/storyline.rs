@@ -345,7 +345,16 @@ pub fn extract_actionable_iocs(
                 &f.host,
             );
         }
-        if is_valid_pivot_token(&f.actor) {
+        let actor_short = f
+            .actor
+            .rsplit('\\')
+            .next()
+            .unwrap_or(&f.actor)
+            .trim()
+            .to_ascii_lowercase();
+        if is_valid_pivot_token(&f.actor)
+            && !crate::stats::ad_stats::is_windows_builtin_identity(&actor_short)
+        {
             upsert_ioc(
                 &mut map,
                 "ACCOUNT",
@@ -356,7 +365,17 @@ pub fn extract_actionable_iocs(
                 &f.host,
             );
         }
-        if is_valid_pivot_token(&f.target_account) && f.severity >= Severity::High {
+        let target_acct_short = f
+            .target_account
+            .rsplit('\\')
+            .next()
+            .unwrap_or(&f.target_account)
+            .trim()
+            .to_ascii_lowercase();
+        if is_valid_pivot_token(&f.target_account)
+            && f.severity >= Severity::High
+            && !crate::stats::ad_stats::is_windows_builtin_identity(&target_acct_short)
+        {
             upsert_ioc(
                 &mut map,
                 "ACCOUNT",

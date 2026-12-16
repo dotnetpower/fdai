@@ -127,12 +127,46 @@ impl AdAccessProfiler {
         let host = ev.computer.trim().to_string();
         let host_low = host.to_ascii_lowercase();
 
-        // Automatically infer DC hostnames from DC-exclusive events/channels
-        if !host_low.is_empty()
-            && (matches!(eid, 4662 | 4768 | 4769 | 4771 | 5136 | 1644 | 2889)
-                || ev.channel.to_ascii_lowercase().contains("directory service"))
-        {
-            self.inferred_dc_hosts.insert(host_low.clone());
+        let ch_low = ev.channel.to_ascii_lowercase();
+        let prov_low = ev.provider.to_ascii_lowercase();
+        let is_security_or_generic = ch_low.is_empty() || ch_low == "security";
+        let is_rdp_channel = ch_low.is_empty()
+            || ch_low.contains("terminalservices")
+            || ch_low.contains("remotedesktop")
+            || ch_low.contains("rdp")
+            || prov_low.contains("terminalservices")
+            || prov_low.contains("remotedesktop");
+        let is_winrm_channel = ch_low.is_empty()
+            || ch_low.contains("winrm")
+            || prov_low.contains("winrm");
+        let is_wmi_channel = ch_low.is_empty()
+            || ch_low.contains("wmi")
+            || prov_low.contains("wmi");
+        let is_ds_channel = ch_low.contains("directory service")
+            || prov_low.contains("ntds")
+            || prov_low.contains("active directory");
+
+        // Automatically infer DC hostnames ONLY from true AD/DC-exclusive events/channels.
+        // Event 4662 on workstations fires frequently with `ObjectServer=WMI` (e.g., BitLocker);
+        // only `ObjectServer=DS` (Directory Service) identifies a Domain Controller.
+        if !host_low.is_empty() {
+            let is_dc_exclusive_event = match eid {
+                4662 => {
+                    let obj_srv = ev
+                        .field_ci("ObjectServer")
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    is_security_or_generic
+                        && (obj_srv == "ds" || obj_srv.contains("directory"))
+                }
+                4768 | 4769 | 4771 | 5136 => is_security_or_generic,
+                1644 | 2889 => is_ds_channel,
+                _ => false,
+            };
+            if is_dc_exclusive_event || ch_low.contains("directory service") {
+                self.inferred_dc_hosts.insert(host_low.clone());
+            }
         }
 
         let hour_key = if ev.timestamp_ms > 0 {
@@ -207,8 +241,15 @@ impl AdAccessProfiler {
             }
         }
 
-        // Track `(Actor, SourceIP, TargetServer)` access matrix for auth/remote-exec events
-        let is_access_event = matches!(eid, 4624 | 4625 | 4648 | 4672 | 4771 | 4776 | 1149 | 21 | 25 | 91 | 169 | 5857 | 5858 | 5861);
+        // Track `(Actor, SourceIP, TargetServer)` access matrix ONLY when channel/provider matches
+        // the Event ID semantics (prevents System Kernel-Boot/Kernel-General Event 25 from being
+        // misclassified as TerminalServices-LocalSessionManager RDP Event 25).
+        let is_rdp_eid = is_rdp_channel && matches!(eid, 1149 | 21 | 25);
+        let is_winrm_eid = is_winrm_channel && matches!(eid, 91 | 169);
+        let is_wmi_eid = is_wmi_channel && matches!(eid, 5857 | 5858 | 5861);
+        let is_sec_access_eid =
+            is_security_or_generic && matches!(eid, 4624 | 4625 | 4648 | 4672 | 4771 | 4776);
+        let is_access_event = is_sec_access_eid || is_rdp_eid || is_winrm_eid || is_wmi_eid;
         if !is_access_event {
             return;
         }
@@ -219,12 +260,7 @@ impl AdAccessProfiler {
             ev.effective_actor().trim().to_string()
         };
         let actor_short = actor.rsplit('\\').next().unwrap_or(&actor).to_ascii_lowercase();
-        if actor.is_empty()
-            || matches!(
-                actor_short.as_str(),
-                "system" | "local service" | "network service" | "anonymous logon" | "dwm-1" | "umfd-0"
-            )
-        {
+        if actor.is_empty() || is_windows_builtin_identity(&actor_short) {
             return;
         }
 
@@ -258,11 +294,11 @@ impl AdAccessProfiler {
             }
             if let Some(lt) = ev.logon_type {
                 agg.logon_types.insert(format!("LT{lt}"));
-            } else if matches!(eid, 1149 | 21 | 25) {
+            } else if is_rdp_eid {
                 agg.logon_types.insert(format!("RDP({eid})"));
-            } else if matches!(eid, 91 | 169) {
+            } else if is_winrm_eid {
                 agg.logon_types.insert(format!("WinRM({eid})"));
-            } else if matches!(eid, 5857 | 5858 | 5861) {
+            } else if is_wmi_eid {
                 agg.logon_types.insert(format!("WMI({eid})"));
             } else if eid == 4648 {
                 agg.logon_types.insert(String::from("ExplicitCred(4648)"));
@@ -270,7 +306,7 @@ impl AdAccessProfiler {
             if !ev.auth_package.is_empty() {
                 agg.auth_packages.insert(ev.auth_package.clone());
             }
-            if matches!(eid, 4624 | 1149 | 21 | 25 | 91 | 169 | 4648) {
+            if matches!(eid, 4624 | 4648) || is_rdp_eid || is_winrm_eid {
                 agg.success_count += 1;
             } else if matches!(eid, 4625 | 4771 | 4776) {
                 agg.failure_count += 1;
@@ -293,17 +329,19 @@ impl AdAccessProfiler {
         let is_dc = self.is_dc_host(&target_key);
         let lt = ev.logon_type.unwrap_or(0);
         let is_remote_interactive = (eid == 4624 && matches!(lt, 2 | 10))
-            || matches!(eid, 1149 | 21 | 25 | 91 | 169);
+            || is_rdp_eid
+            || is_winrm_eid;
 
         // Behavioral Rule 1: Direct interactive / RDP / WinRM access to a Domain Controller
         if is_dc
             && is_remote_interactive
             && !actor_short.ends_with('$')
+            && !is_windows_builtin_identity(&actor_short)
             && self.alerted_keys.insert(format!("dc_rdp:{actor}:{src_ip}:{target_key}"))
         {
-            let how = if matches!(eid, 91 | 169) {
+            let how = if is_winrm_eid {
                 format!("WinRM ({eid})")
-            } else if matches!(eid, 1149 | 21 | 25) || lt == 10 {
+            } else if is_rdp_eid || lt == 10 {
                 format!("RDP (Event {eid}/LT10)")
             } else {
                 format!("Interactive Console (4624/LT{lt})")
@@ -609,6 +647,23 @@ impl AdAccessProfiler {
             dc_access_matrix,
         }
     }
+}
+
+#[must_use]
+pub fn is_windows_builtin_identity(lower_short_name: &str) -> bool {
+    matches!(
+        lower_short_name,
+        "system"
+            | "local service"
+            | "network service"
+            | "anonymous logon"
+            | "s-1-5-18"
+            | "s-1-5-19"
+            | "s-1-5-20"
+            | "s-1-5-7"
+            | "-"
+    ) || lower_short_name.starts_with("dwm-")
+        || lower_short_name.starts_with("umfd-")
 }
 
 #[must_use]

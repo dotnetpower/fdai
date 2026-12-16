@@ -153,7 +153,11 @@ impl OnPremInfraDetector {
         }
 
         // GAP-004: ADCS ESC2/3/5/6/7/9/10/11/13/15 (`4886`/`4887`/`4898`/`4899`/`4900`)
-        if matches!(eid, Some(4886 | 4887 | 4898 | 4899 | 4900)) {
+        let ch_low = ev.channel.to_ascii_lowercase();
+        let is_sec_or_empty = ch_low.is_empty() || ch_low == "security";
+        if matches!(eid, Some(4886 | 4887 | 4898 | 4899 | 4900))
+            && (is_sec_or_empty || ch_low.contains("certificate"))
+        {
             if matches!(eid, Some(4899 | 4900)) || low_raw.contains("manageca") || low_raw.contains("managecertificates") || low_raw.contains("editf_attributesubjectaltname2") {
                 out.push(make_finding(
                     ev,
@@ -248,7 +252,9 @@ impl OnPremInfraDetector {
         }
 
         // GAP-009: DCShadow (`4928`/`4929`/`5137` `nTDSDSA`)
-        if matches!(eid, Some(4928 | 4929)) || (eid == Some(5137) && low_raw.contains("ntdsdsa")) {
+        if (is_sec_or_empty && matches!(eid, Some(4928 | 4929)))
+            || (is_sec_or_empty && eid == Some(5137) && low_raw.contains("ntdsdsa"))
+        {
             out.push(make_finding(
                 ev,
                 "AD-DCSHADOW-030",
@@ -276,8 +282,11 @@ impl OnPremInfraDetector {
         }
 
         // GAP-013: Zerologon (CVE-2020-1472)
-        if (eid == Some(4742) && low_raw.contains("anonymous logon") && ev.target_user.ends_with('$'))
-            || matches!(eid, Some(5805 | 5829))
+        let is_netlogon_sys = ch_low.is_empty()
+            || ch_low == "system"
+            || ev.provider.to_ascii_lowercase().contains("netlogon");
+        if (is_sec_or_empty && eid == Some(4742) && low_raw.contains("anonymous logon") && ev.target_user.ends_with('$'))
+            || (is_netlogon_sys && matches!(eid, Some(5805 | 5829)))
         {
             out.push(make_finding(
                 ev,
@@ -294,7 +303,7 @@ impl OnPremInfraDetector {
         // GAP-016: Coercion (`5145` RPC pipe) -> NTLM Relay (`4624` DC$ logon within 60s)
         if eid == Some(5145)
             && (low_raw.contains("efsrpc")
-                || low_raw.contains("lsarpc")
+                || low_raw.contains("efsr")
                 || low_raw.contains("spoolss")
                 || low_raw.contains("netdfs"))
             && !ev.computer.is_empty()
@@ -448,7 +457,45 @@ impl OnPremInfraDetector {
         }
 
         // GAP-028: Existing Service Binary / StartType Hijacking (`7040`, `sc config`)
-        if (eid == Some(7040) && low_raw.contains("disabled"))
+        // Event 7040 layout: param1=DisplayName, param2=OldStartType, param3=NewStartType, param4=ServiceShortName.
+        // Only alert when a security/audit/EDR/backup service is explicitly changed TO `disabled`
+        // (ignoring `disabled -> auto/demand` re-enables and unrelated app/WSL services).
+        let is_7040_sec_disabled = if eid == Some(7040) {
+            let p1 = ev.field_ci("param1").unwrap_or("").to_ascii_lowercase();
+            let p3 = ev.field_ci("param3").unwrap_or("").to_ascii_lowercase();
+            let p4 = ev.field_ci("param4").unwrap_or("").to_ascii_lowercase();
+            let svc_ident = if !p1.is_empty() || !p4.is_empty() {
+                format!("{p1} {p4}")
+            } else {
+                low_raw.to_string()
+            };
+            let new_state_is_disabled = if !p3.is_empty() {
+                p3.contains("disabled")
+            } else {
+                low_raw.contains("to disabled") || low_raw.contains("-> disabled")
+            };
+            let is_security_svc = svc_ident.contains("windefend")
+                || svc_ident.contains("windows defender")
+                || svc_ident.contains("wdnissvc")
+                || svc_ident.contains("wdfilter")
+                || svc_ident.contains("sense")
+                || svc_ident.contains("mpssvc")
+                || svc_ident.contains("windows firewall")
+                || svc_ident.contains("eventlog")
+                || svc_ident.contains("windows event log")
+                || svc_ident.contains("wscsvc")
+                || svc_ident.contains("securityhealthservice")
+                || svc_ident.contains("sysmon")
+                || svc_ident.contains("csfalcon")
+                || svc_ident.contains("sentinelagent")
+                || svc_ident.contains("cbdefense")
+                || svc_ident.contains("volume shadow copy")
+                || svc_ident.contains("vss");
+            new_state_is_disabled && is_security_svc
+        } else {
+            false
+        };
+        if is_7040_sec_disabled
             || (low_cmd.contains("sc ") && low_cmd.contains("config ") && (low_cmd.contains("binpath") || low_cmd.contains("start= disabled")))
         {
             out.push(make_finding(
@@ -464,8 +511,14 @@ impl OnPremInfraDetector {
         }
 
         // GAP-029: WDigest plaintext credential caching & LSA SSP / Password Filter
-        if low_raw.contains("uselogoncredential") || low_cmd.contains("uselogoncredential")
-            || low_raw.contains("notification packages") || low_raw.contains("security packages")
+        let has_lsa_ctx = low_raw.contains("lsa")
+            || low_cmd.contains("reg ")
+            || low_cmd.contains("reg.exe")
+            || low_cmd.contains("set-itemproperty")
+            || matches!(eid, Some(4657 | 13 | 4688 | 1 | 4104));
+        if low_raw.contains("uselogoncredential")
+            || low_cmd.contains("uselogoncredential")
+            || (has_lsa_ctx && (low_raw.contains("notification packages") || low_raw.contains("security packages")))
         {
             out.push(make_finding(
                 ev,
@@ -710,11 +763,19 @@ impl OnPremInfraDetector {
             || (low_uri.contains("/_api/web/siteusers") && ev.http_status == Some(200))
             || low_uri.contains("/_layouts/15/signout.aspx") && ev.http_query.to_ascii_lowercase().contains("toolpane")
         {
+            let sp_st = ev.http_status.unwrap_or(0);
+            let sp_sev = if (400..500).contains(&sp_st) {
+                Severity::Low
+            } else if (300..400).contains(&sp_st) {
+                Severity::Medium
+            } else {
+                Severity::Critical
+            };
             out.push(make_finding(
                 ev,
                 "WEB-SHAREPOINT-EXPLOIT-003",
                 LogDomain::IisW3c,
-                Severity::Critical,
+                sp_sev,
                 String::from("SharePoint Server Exploit (ToolShell / JWT Spoof)"),
                 ev.http_uri.clone(),
                 format!("High-risk SharePoint Server exploit URI `{}` accessed (CVE-2025-53770 ToolShell / CVE-2023-29357).", ev.http_uri),
@@ -924,7 +985,21 @@ impl OnPremInfraDetector {
                 String::from("권한 상승 지속성을 위한 SUID(`chmod +s`/`4755`) 또는 Linux Capabilities(`setcap`) 설정이 탐지되었습니다."),
             ));
         }
-        if low_cmd.contains("/etc/systemd/system/") || low_cmd.contains("system-generators") || low_target.contains("/var/spool/cron") {
+        let is_linux_write_cmd = low_cmd.contains('>')
+            || low_cmd.contains("tee ")
+            || low_cmd.contains("cp ")
+            || low_cmd.contains("mv ")
+            || low_cmd.contains("curl ")
+            || low_cmd.contains("wget ")
+            || low_cmd.contains("chmod ")
+            || low_cmd.contains("sed -i")
+            || low_cmd.contains("echo ")
+            || low_cmd.contains("install ")
+            || low_cmd.contains("crontab");
+        if (low_cmd.contains("/etc/systemd/system/") && is_linux_write_cmd)
+            || low_cmd.contains("system-generators")
+            || low_target.contains("/var/spool/cron")
+        {
             out.push(make_finding(
                 ev,
                 "LIN-CRON-SYSTEMD-006",
@@ -938,7 +1013,10 @@ impl OnPremInfraDetector {
         }
 
         // GAP-068 & GAP-069: PAM / LD_PRELOAD & Kernel LKM / eBPF Rootkit
-        if low_cmd.contains("ld.so.preload") || low_cmd.contains("ld_preload=") || low_target.contains("pam_") {
+        let is_pam_so_tamper = (low_target.contains("pam_") || low_cmd.contains("pam_"))
+            && (low_target.ends_with(".so") || low_cmd.contains(".so"))
+            && (is_linux_write_cmd || low_raw.contains("openat") || low_raw.contains("rename"));
+        if low_cmd.contains("ld.so.preload") || low_cmd.contains("ld_preload=") || is_pam_so_tamper {
             out.push(make_finding(
                 ev,
                 "LIN-PAM-PRELOAD-007",
@@ -1073,7 +1151,9 @@ impl OnPremInfraDetector {
                 String::from("MSSQL `xp_dirtree` UNC 경로 호출을 통한 SQL 서비스 계정 NTLM 해시 강제 탈취 시도가 탐지되었습니다."),
             ));
         }
-        if low_raw.contains("from program") || low_raw.contains("to program") || low_raw.contains("pg_hba.conf") && low_raw.contains("trust") {
+        if (low_raw.contains("copy ") && (low_raw.contains("from program") || low_raw.contains("to program")))
+            || (low_raw.contains("pg_hba.conf") && low_raw.contains("trust"))
+        {
             out.push(make_finding(
                 ev,
                 "DB-POSTGRES-RCE-004",

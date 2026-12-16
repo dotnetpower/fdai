@@ -31,8 +31,9 @@ pub struct ActiveDirectoryDetector {
     seen_tgt_actors: BTreeSet<String>,
     /// Accounts whose password was forcefully reset (`4724`) -> timestamp.
     recent_pw_resets: BTreeMap<String, (String, i64)>,
-    /// Credential Manager (`5379`) burst counter per actor.
-    credmgr_reads_by_actor: BTreeMap<String, u32>,
+    /// Credential Manager (`5379`) successful non-builtin read timestamps per `(actor, host)`
+    /// for short-window burst detection (`60s` window, distinct targets).
+    credmgr_reads_by_actor: BTreeMap<String, (Vec<i64>, BTreeSet<String>)>,
     credmgr_alerted: BTreeSet<String>,
     /// Newly created users (Event 4720) -> creation timestamp (for rapid elevation correlation).
     recent_created_users: BTreeMap<String, i64>,
@@ -69,6 +70,13 @@ impl ActiveDirectoryDetector {
     }
 
     fn check_dcsync_or_dpapi_object(&self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
+        // Fast-path: Workstation Event 4662 for WMI/BitLocker (`ObjectServer=WMI`) is never AD DCSync/DPAPI.
+        if let Some(obj_srv) = ev.field_ci("ObjectServer") {
+            let os_low = obj_srv.trim().to_ascii_lowercase();
+            if !os_low.is_empty() && os_low != "ds" && !os_low.contains("directory") {
+                return;
+            }
+        }
         let props = ev
             .field_ci("Properties")
             .or_else(|| ev.field_ci("AccessMask"))
@@ -167,12 +175,10 @@ impl ActiveDirectoryDetector {
             ));
         }
 
-        // Golden Ticket anomaly: RC4 TGS for `krbtgt` or privileged account without prior TGT (`4768`) in session
-        let actor_low = actor.to_ascii_lowercase();
-        if is_rc4
-            && (svc_low == "krbtgt"
-                || (actor_low.contains("admin") && !self.seen_tgt_actors.is_empty() && !self.seen_tgt_actors.contains(&actor_low)))
-        {
+        // Golden Ticket anomaly: RC4 TGS for `krbtgt` (standard AES-only DC should never issue RC4 krbtgt TGS).
+        // Avoid false-positiving on rolling/circular Security.evtx logs where a legitimate admin's earlier
+        // 4768 TGT rotated out before the capture window began.
+        if is_rc4 && svc_low == "krbtgt" {
             out.push(make_finding(
                 ev,
                 "AD-GOLDEN-TICKET-020",
@@ -181,10 +187,10 @@ impl ActiveDirectoryDetector {
                 format!("4769 (Forged/RC4 Ticket Anomaly: {enc})"),
                 service.clone(),
                 format!(
-                    "Suspicious RC4 (`{enc}`) Kerberos TGS for `{service}` by `{actor}` (missing matching TGT or `krbtgt` RC4 anomaly) — potential Golden/Diamond Ticket forgery."
+                    "Suspicious RC4 (`{enc}`) Kerberos TGS for `{service}` by `{actor}` — potential Golden/Diamond Ticket forgery."
                 ),
                 format!(
-                    "계정 `{actor}`에서 `{service}` 대상 비정상 RC4(`{enc}`) Kerberos 티켓(선행 TGT 부재 또는 krbtgt RC4 이상)이 관측되었습니다. Golden/Diamond Ticket 위조 가능성을 즉시 점검하세요."
+                    "계정 `{actor}`에서 `{service}` 대상 비정상 RC4(`{enc}`) Kerberos 티켓이 관측되었습니다. Golden/Diamond Ticket 위조 가능성을 즉시 점검하세요."
                 ),
             ));
         }
@@ -557,23 +563,91 @@ impl ActiveDirectoryDetector {
         eid: u32,
         out: &mut Vec<ForensicFinding>,
     ) {
-        let actor = ev.effective_actor().to_string();
-        let cnt = self.credmgr_reads_by_actor.entry(actor.clone()).or_insert(0);
-        *cnt = cnt.saturating_add(1);
-        if *cnt >= 5 && self.credmgr_alerted.insert(actor.clone()) {
+        // Only count successful reads that actually returned credentials (skip STATUS_NOT_FOUND
+        // `3221226021` / `0xc0000225` and `CountOfCredentialsReturned=0` noise).
+        if let Some(cnt_ret) = ev.field_ci("CountOfCredentialsReturned") {
+            if cnt_ret.trim() == "0" {
+                return;
+            }
+        }
+        if let Some(rc) = ev.field_ci("ReturnCode") {
+            let rc_low = rc.trim().to_ascii_lowercase();
+            if !rc_low.is_empty() && rc_low != "0" && rc_low != "0x0" {
+                return;
+            }
+        }
+
+        let actor = ev.effective_actor().trim().to_string();
+        let actor_short = actor.rsplit('\\').next().unwrap_or(&actor).to_ascii_lowercase();
+        let sid = ev
+            .field_ci("SubjectUserSid")
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if actor.is_empty()
+            || actor_short.ends_with('$')
+            || sid == "s-1-5-18"
+            || sid == "s-1-5-19"
+            || sid == "s-1-5-20"
+            || crate::stats::ad_stats::is_windows_builtin_identity(&actor_short)
+        {
+            return;
+        }
+
+        // Exclude routine Windows / Entra ID / Office / Cloud PC SSO token lookups.
+        let target_name = ev
+            .field_ci("TargetName")
+            .unwrap_or(&ev.target_object)
+            .trim()
+            .to_ascii_lowercase();
+        if target_name.starts_with("windowslive:")
+            || target_name.starts_with("microsoftaccount:")
+            || target_name.starts_with("rdagent/")
+            || target_name.starts_with("microsoftoffice")
+            || target_name.starts_with("sso_pop_device")
+            || target_name.starts_with("azuread")
+            || target_name.starts_with("microsoft_windows_shell")
+            || target_name.contains("virtualapp/didlogical")
+            || target_name.contains("onedrive")
+            || target_name.contains("msteams")
+        {
+            return;
+        }
+
+        let key = format!("{}@{}", actor.to_ascii_lowercase(), ev.computer.to_ascii_lowercase());
+        if self.credmgr_alerted.contains(&key) {
+            return;
+        }
+        let (timestamps, targets) = self.credmgr_reads_by_actor.entry(key.clone()).or_default();
+        if ev.timestamp_ms > 0 {
+            let cutoff = ev.timestamp_ms.saturating_sub(60_000);
+            timestamps.retain(|&t| t >= cutoff);
+            timestamps.push(ev.timestamp_ms);
+        } else {
+            timestamps.push(0);
+        }
+        if !target_name.is_empty() && targets.len() < 128 {
+            targets.insert(target_name);
+        }
+        let cnt = timestamps.len();
+        let distinct_targets = targets.len();
+        // Trigger only on genuine rapid credential-harvesting bursts (>=15 successful non-SSO
+        // reads within 60s across >=5 distinct targets, or >=25 reads when TargetName is stripped).
+        let is_burst = (cnt >= 15 && distinct_targets >= 5) || (distinct_targets == 0 && cnt >= 25);
+        if is_burst && self.credmgr_alerted.insert(key) {
             out.push(make_finding(
                 ev,
                 "AD-CREDMGR-018",
                 LogDomain::ActiveDirectory,
                 Severity::High,
-                format!("{eid} (Credential Manager Burst x{cnt})"),
+                format!("{eid} (Credential Manager Burst x{cnt} / {distinct_targets} targets)"),
                 actor.clone(),
                 format!(
-                    "Account `{actor}` queried Windows Credential Manager `{cnt}` times on `{}` — indicative of `cmdkey /list`, VaultCmd, or infostealer harvesting stored credentials.",
+                    "Account `{actor}` queried `{cnt}` stored credentials across `{distinct_targets}` distinct targets in <=60s on `{}` — indicative of `cmdkey /list`, VaultCmd, or infostealer harvesting.",
                     non_empty(&ev.computer, "host")
                 ),
                 format!(
-                    "`{}` 호스트에서 `{actor}` 계정이 Windows 자격 증명 관리자를 `{cnt}`회 집중 조회했습니다(Event {eid}). 저장 자격 증명 일괄 추출(`cmdkey`/인포스틸러) 여부를 확인하세요.",
+                    "`{}` 호스트에서 `{actor}` 계정이 60초 이내에 Windows 자격 증명 관리자에서 `{distinct_targets}`종 대상의 저장 자격 증명을 `{cnt}`회 집중 조회했습니다(Event {eid}). `cmdkey`/인포스틸러 일괄 탈취 여부를 확인하세요.",
                     non_empty(&ev.computer, "host")
                 ),
             ));
@@ -623,9 +697,16 @@ impl ActiveDirectoryDetector {
     }
 
     fn check_ldap_dns_adfs(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let ch_low = ev.channel.to_ascii_lowercase();
+        let prov_low = ev.provider.to_ascii_lowercase();
         let low = ev.raw_excerpt.to_ascii_lowercase();
         match eid {
-            1644 | 2889 => {
+            1644 | 2889
+                if ch_low.is_empty()
+                    || ch_low.contains("directory service")
+                    || prov_low.contains("ntds")
+                    || prov_low.contains("active directory") =>
+            {
                 out.push(make_finding(
                     ev,
                     "AD-LDAP-DNS-022",
@@ -653,7 +734,10 @@ impl ActiveDirectoryDetector {
                     ),
                 ));
             }
-            150 | 541 if low.contains("serverlevelplugindll") || low.contains(".dll") => {
+            150 | 541
+                if (ch_low.is_empty() || ch_low.contains("dns") || prov_low.contains("dns"))
+                    && low.contains("serverlevelplugindll") =>
+            {
                 out.push(make_finding(
                     ev,
                     "AD-LDAP-DNS-022",
@@ -671,7 +755,7 @@ impl ActiveDirectoryDetector {
                     ),
                 ));
             }
-            1200 | 1202 if low.contains("adfs") || low.contains("token") || ev.channel.to_ascii_lowercase().contains("ad fs") => {
+            1200 | 1202 if low.contains("adfs") || low.contains("token") || ch_low.contains("ad fs") => {
                 out.push(make_finding(
                     ev,
                     "AD-LDAP-DNS-022",
@@ -696,8 +780,13 @@ impl ActiveDirectoryDetector {
     }
 
     fn check_ntlm_operational(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let ch_low = ev.channel.to_ascii_lowercase();
+        let prov_low = ev.provider.to_ascii_lowercase();
+        if !ch_low.is_empty() && !ch_low.contains("ntlm") && !prov_low.contains("ntlm") {
+            return;
+        }
         let low = ev.raw_excerpt.to_ascii_lowercase();
-        if low.contains("ntlm v1") || low.contains("blocked") || low.contains("dc") {
+        if low.contains("ntlm v1") || low.contains("ntlmv1") || low.contains("blocked") || low.contains("audit") {
             out.push(make_finding(
                 ev,
                 "AD-NTLMV1-021",
@@ -855,11 +944,15 @@ impl ActiveDirectoryDetector {
     }
 
     fn check_adcs_abuse(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let ch_low = ev.channel.to_ascii_lowercase();
+        if !ch_low.is_empty() && ch_low != "security" && !ch_low.contains("certificate") {
+            return;
+        }
         let low = ev.raw_excerpt.to_ascii_lowercase();
         let has_san_abuse = low.contains("san:")
             || low.contains("upn=")
             || low.contains("enrollee_supplies_subject")
-            || low.contains("administrator")
+            || low.contains("editf_attributesubjectaltname2")
             || matches!(eid, 4898 | 4899);
         if has_san_abuse {
             out.push(make_finding(

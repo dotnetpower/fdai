@@ -1677,6 +1677,89 @@ fn ontology_inference_win110_coverage_and_editorial_html_report_end_to_end() -> 
     Ok(())
 }
 
+#[test]
+fn devbox_and_three_round_fp_fn_hardening_regression() -> Result<(), String> {
+    let dir = make_temp_dir("three_round_fp_fn")?;
+
+    // 1. Benign Windows 11 DevBox / Workstation corpus (must produce 0 findings & 0 DC misclassification)
+    let benign_xml = r#"<Events>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4662</EventID><TimeCreated SystemTime="2026-12-15T11:52:45.284Z"/><Channel>Security</Channel><Computer>CPC-DEVBOX-01</Computer></System><EventData><Data Name="SubjectUserSid">S-1-5-18</Data><Data Name="SubjectUserName">CPC-DEVBOX-01$</Data><Data Name="ObjectServer">WMI</Data><Data Name="ObjectType">WMI Namespace</Data><Data Name="ObjectName">root\CIMV2\Security\MicrosoftVolumeEncryption</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Kernel-Boot"/><EventID>25</EventID><TimeCreated SystemTime="2026-12-15T11:53:00.000Z"/><Channel>System</Channel><Computer>CPC-DEVBOX-01</Computer><Security UserID="S-1-5-18"/></System><EventData><Data Name="BootMenuPolicy">0</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4719</EventID><TimeCreated SystemTime="2026-12-15T12:21:01.846Z"/><Channel>Security</Channel><Computer>CPC-DEVBOX-01</Computer></System><EventData><Data Name="SubjectUserSid">S-1-5-18</Data><Data Name="SubjectUserName">CPC-DEVBOX-01$</Data><Data Name="SubcategoryGuid">{0cce921c-69ae-11d9-bed3-505054503030}</Data><Data Name="AuditPolicyChanges">%%8448, %%8450</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4719</EventID><TimeCreated SystemTime="2026-12-15T12:21:01.850Z"/><Channel>Security</Channel><Computer>CPC-DEVBOX-01</Computer></System><EventData><Data Name="SubjectUserSid">S-1-5-18</Data><Data Name="SubjectUserName">CPC-DEVBOX-01$</Data><Data Name="SubcategoryGuid">{0cce921c-69ae-11d9-bed3-505054503030}</Data><Data Name="AuditPolicyChanges">%%8449, %%8451</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4702</EventID><TimeCreated SystemTime="2026-12-15T12:22:00.000Z"/><Channel>Security</Channel><Computer>CPC-DEVBOX-01</Computer></System><EventData><Data Name="SubjectUserName">CPC-DEVBOX-01$</Data><Data Name="TaskName">\Microsoft\Windows\SoftwareProtectionPlatform\SvcRestartTask</Data><Data Name="TaskContentNew">&lt;Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"&gt;&lt;Actions&gt;&lt;Exec&gt;&lt;Command&gt;sc.exe&lt;/Command&gt;&lt;Arguments&gt;start sppsvc&lt;/Arguments&gt;&lt;/Exec&gt;&lt;/Actions&gt;&lt;/Task&gt;</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Service Control Manager"/><EventID>7040</EventID><TimeCreated SystemTime="2026-12-15T12:23:00.000Z"/><Channel>System</Channel><Computer>CPC-DEVBOX-01</Computer><Security UserID="S-1-5-18"/></System><EventData><Data Name="param1">WSL Service</Data><Data Name="param2">auto start</Data><Data Name="param3">disabled</Data><Data Name="param4">WSLService</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Service Control Manager"/><EventID>7040</EventID><TimeCreated SystemTime="2026-12-15T12:23:05.000Z"/><Channel>System</Channel><Computer>CPC-DEVBOX-01</Computer><Security UserID="S-1-5-18"/></System><EventData><Data Name="param1">Microsoft Defender Antivirus Service</Data><Data Name="param2">disabled</Data><Data Name="param3">auto start</Data><Data Name="param4">WinDefend</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>5145</EventID><TimeCreated SystemTime="2026-12-15T12:24:00.000Z"/><Channel>Security</Channel><Computer>CPC-DEVBOX-01</Computer></System><EventData><Data Name="SubjectUserName">alice</Data><Data Name="IpAddress">10.0.0.15</Data><Data Name="ShareName">\\*\IPC$</Data><Data Name="RelativeTargetName">netlogon</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Application"/><EventID>1000</EventID><TimeCreated SystemTime="2026-12-15T12:25:00.000Z"/><Channel>Application</Channel><Computer>CPC-DEVBOX-01</Computer></System><EventData><Data Name="Message">Status update received from program launcher successfully</Data></EventData></Event>
+</Events>"#;
+    let benign_path = dir.join("benign_devbox.xml");
+    fs::write(&benign_path, benign_xml).map_err(|e| e.to_string())?;
+
+    let benign_report = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![benign_path],
+        quiet: true,
+        ..AnalyzeOptions::default()
+    })?;
+    assert_eq!(
+        benign_report.total_findings, 0,
+        "benign DevBox events must produce 0 FP; got: {:?}",
+        benign_report.findings.iter().map(|f| (&f.rule_id, &f.event_or_status)).collect::<Vec<_>>()
+    );
+    assert!(
+        benign_report.ad_stats.inferred_dc_hosts.is_empty(),
+        "WMI Event 4662 must NOT classify workstation as AD DC: {:?}",
+        benign_report.ad_stats.inferred_dc_hosts
+    );
+
+    // 2. True-positive attack corpus (must STILL catch every genuine attack with 0 FN)
+    let mut cred_burst = String::new();
+    for i in 0..16 {
+        cred_burst.push_str(&format!(
+            r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>5379</EventID><TimeCreated SystemTime="2026-12-15T13:00:{i:02}.000Z"/><Channel>Security</Channel><Computer>SRV-APP01</Computer></System><EventData><Data Name="SubjectUserSid">S-1-5-21-1001</Data><Data Name="SubjectUserName">evil_user</Data><Data Name="TargetName">TERMSRV/10.0.0.{}</Data><Data Name="CountOfCredentialsReturned">1</Data><Data Name="ReturnCode">0</Data></EventData></Event>"#,
+            10 + (i % 6)
+        ));
+    }
+    let attack_xml = format!(
+        r#"<Events>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4719</EventID><TimeCreated SystemTime="2026-12-15T13:01:00.000Z"/><Channel>Security</Channel><Computer>SRV-APP01</Computer></System><EventData><Data Name="SubjectUserSid">S-1-5-21-1001</Data><Data Name="SubjectUserName">evil_admin</Data><Data Name="SubcategoryGuid">{{0cce921c-69ae-11d9-bed3-505054503030}}</Data><Data Name="AuditPolicyChanges">%%8448, %%8450</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Service Control Manager"/><EventID>7040</EventID><TimeCreated SystemTime="2026-12-15T13:02:00.000Z"/><Channel>System</Channel><Computer>SRV-APP01</Computer><Security UserID="S-1-5-18"/></System><EventData><Data Name="param1">Windows Defender Antivirus Service</Data><Data Name="param2">auto start</Data><Data Name="param3">disabled</Data><Data Name="param4">WinDefend</Data></EventData></Event>
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4698</EventID><TimeCreated SystemTime="2026-12-15T13:03:00.000Z"/><Channel>Security</Channel><Computer>SRV-APP01</Computer></System><EventData><Data Name="SubjectUserName">evil_admin</Data><Data Name="TaskName">\Updater</Data><Data Name="TaskContent">&lt;Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"&gt;&lt;Actions&gt;&lt;Exec&gt;&lt;Command&gt;powershell.exe&lt;/Command&gt;&lt;Arguments&gt;-enc JABjAD0AbgBlAHcA&lt;/Arguments&gt;&lt;/Exec&gt;&lt;/Actions&gt;&lt;/Task&gt;</Data></EventData></Event>
+{cred_burst}
+</Events>"#
+    );
+    let attack_path = dir.join("genuine_attacks.xml");
+    fs::write(&attack_path, attack_xml).map_err(|e| e.to_string())?;
+
+    let attack_report = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![attack_path],
+        quiet: true,
+        ..AnalyzeOptions::default()
+    })?;
+    let hit_rules: std::collections::BTreeSet<&str> = attack_report
+        .findings
+        .iter()
+        .map(|f| f.rule_id.as_str())
+        .collect();
+    for expected in ["WIN-LOG-CLEAR-001", "WIN-SVC-TAMPER-013", "WIN-SCHTASK-003", "AD-CREDMGR-018"] {
+        assert!(
+            hit_rules.contains(expected),
+            "genuine attack must still trigger `{expected}`; got: {:?}",
+            hit_rules
+        );
+    }
+    assert!(
+        !attack_report
+            .extracted_iocs
+            .iter()
+            .any(|i| i.ioc_type == "ACCOUNT" && i.value.eq_ignore_ascii_case("S-1-5-18")),
+        "built-in SYSTEM SID S-1-5-18 must NEVER appear as a lockable ACCOUNT IoC"
+    );
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
 fn simple_b64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

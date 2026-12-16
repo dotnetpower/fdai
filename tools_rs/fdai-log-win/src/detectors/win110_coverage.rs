@@ -271,9 +271,23 @@ impl Win110CoverageDetector {
         }
 
         // 10. Patterns #65 & #72: EventLog Thread Suspension & Timestomping
+        let is_benign_timestomp_proc = low_proc.ends_with("chrome.exe")
+            || low_proc.ends_with("msedge.exe")
+            || low_proc.ends_with("firefox.exe")
+            || low_proc.ends_with("msiexec.exe")
+            || low_proc.ends_with("tiworker.exe")
+            || low_proc.ends_with("trustedinstaller.exe")
+            || low_proc.ends_with("robocopy.exe")
+            || low_proc.ends_with("git.exe")
+            || low_proc.ends_with("cargo.exe")
+            || low_proc.ends_with("7z.exe")
+            || low_proc.ends_with("explorer.exe")
+            || low_proc.ends_with("onedrive.exe");
         let is_logkill_timestomp = text.contains("phant0m")
             || text.contains("invoke-phantom")
-            || (ev.event_id == Some(2) && ev.channel.to_ascii_lowercase().contains("sysmon"))
+            || (ev.event_id == Some(2)
+                && ev.channel.to_ascii_lowercase().contains("sysmon")
+                && !is_benign_timestomp_proc)
             || text.contains("timestomp")
             || (text.contains(".creationtime") && text.contains("get-date"));
         if is_logkill_timestomp {

@@ -49,11 +49,14 @@ pub struct BeaconAndEntropyTracker {
 impl BeaconAndEntropyTracker {
     pub fn ingest(&mut self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
         // 1) DNS Tunneling / DGA high-entropy subdomain detection
+        let ch_low = ev.channel.to_ascii_lowercase();
         let dns_query = ev
             .field_ci("dns_query")
             .or_else(|| ev.field_ci("QueryName"))
             .unwrap_or_else(|| {
-                if ev.channel == "DNS-Debug" || ev.event_id == Some(22) {
+                if ev.channel == "DNS-Debug"
+                    || (ev.event_id == Some(22) && ch_low.contains("sysmon"))
+                {
                     ev.target_object.as_str()
                 } else {
                     ""
@@ -66,50 +69,79 @@ impl BeaconAndEntropyTracker {
                 let first_label = labels[0];
                 let root = format!("{}.{}", labels[labels.len() - 2], labels[labels.len() - 1])
                     .to_ascii_lowercase();
-                let ent = shannon_entropy(first_label);
-                let qtype = ev.field_ci("dns_qtype").unwrap_or("");
-                let suspicious_label =
-                    (first_label.len() >= 28 && ent >= 3.85) || first_label.len() >= 52;
-                let suspicious_txt =
-                    matches!(qtype, "TXT" | "NULL") && first_label.len() >= 18 && ent >= 3.5;
+                let is_benign_cdn_or_os_root = matches!(
+                    root.as_str(),
+                    "in-addr.arpa"
+                        | "ip6.arpa"
+                        | "microsoft.com"
+                        | "windowsupdate.com"
+                        | "msedge.net"
+                        | "akamaiedge.net"
+                        | "akadns.net"
+                        | "cloudfront.net"
+                        | "amazonaws.com"
+                        | "azureedge.net"
+                        | "trafficmanager.net"
+                        | "googleapis.com"
+                        | "digicert.com"
+                        | "verisign.com"
+                );
+                if !is_benign_cdn_or_os_root {
+                    let ent = shannon_entropy(first_label);
+                    let qtype = ev.field_ci("dns_qtype").unwrap_or("");
+                    let suspicious_label =
+                        (first_label.len() >= 28 && ent >= 3.85) || first_label.len() >= 52;
+                    let suspicious_txt =
+                        matches!(qtype, "TXT" | "NULL") && first_label.len() >= 18 && ent >= 3.5;
 
-                if suspicious_label || suspicious_txt {
-                    let key = (
-                        if ev.source_ip.is_empty() {
-                            ev.computer.clone()
-                        } else {
-                            ev.source_ip.clone()
-                        },
-                        root.clone(),
-                    );
-                    if self.dns_tunnel_counts.len() < MAX_BEACON_KEYS {
-                        let cnt = self.dns_tunnel_counts.entry(key.clone()).or_insert(0);
-                        *cnt = cnt.saturating_add(1);
-                        if *cnt >= 3 && self.dns_tunnel_alerted.insert(key) {
-                            out.push(make_finding(
-                                ev,
-                                "NET-DNS-TUNNEL-001",
-                                LogDomain::EdgeNetworkVpn,
-                                Severity::High,
-                                format!("DNS Tunneling/DGA (entropy={ent:.2}, len={})", first_label.len()),
-                                clean.to_string(),
-                                format!(
-                                    "High-entropy DNS subdomain queries ({cnt}+) to `{root}` (label len={}, Shannon entropy={ent:.2}, qtype={qtype}) indicate DNS tunneling or DGA C2.",
-                                    first_label.len()
-                                ),
-                                format!(
-                                    "`{root}` 도메인으로 고엔트로피 서브도메인 DNS 질의가 {cnt}회 이상 반복되었습니다 (라벨 길이={}, 엔트로피={ent:.2}). DNS 터널링 또는 DGA C2 통신 가능성이 높습니다.",
-                                    first_label.len()
-                                ),
-                            ));
+                    if suspicious_label || suspicious_txt {
+                        let key = (
+                            if ev.source_ip.is_empty() {
+                                ev.computer.clone()
+                            } else {
+                                ev.source_ip.clone()
+                            },
+                            root.clone(),
+                        );
+                        if self.dns_tunnel_counts.len() < MAX_BEACON_KEYS {
+                            let cnt = self.dns_tunnel_counts.entry(key.clone()).or_insert(0);
+                            *cnt = cnt.saturating_add(1);
+                            if *cnt >= 3 && self.dns_tunnel_alerted.insert(key) {
+                                out.push(make_finding(
+                                    ev,
+                                    "NET-DNS-TUNNEL-001",
+                                    LogDomain::EdgeNetworkVpn,
+                                    Severity::High,
+                                    format!("DNS Tunneling/DGA (entropy={ent:.2}, len={})", first_label.len()),
+                                    clean.to_string(),
+                                    format!(
+                                        "High-entropy DNS subdomain queries ({cnt}+) to `{root}` (label len={}, Shannon entropy={ent:.2}, qtype={qtype}) indicate DNS tunneling or DGA C2.",
+                                        first_label.len()
+                                    ),
+                                    format!(
+                                        "`{root}` 도메인으로 고엔트로피 서브도메인 DNS 질의가 {cnt}회 이상 반복되었습니다 (라벨 길이={}, 엔트로피={ent:.2}). DNS 터널링 또는 DGA C2 통신 가능성이 높습니다.",
+                                        first_label.len()
+                                    ),
+                                ));
+                            }
                         }
                     }
                 }
             }
         }
 
-        // 2) Record periodic outbound/external contact timestamps for C2 beaconing detection
-        if ev.timestamp_ms > 0 && !ev.source_ip.is_empty() && !is_private_or_loopback_ip(&ev.source_ip) {
+        // 2) Record periodic outbound/external contact timestamps for C2 beaconing detection.
+        // Skip benign inbound public web GET/HEAD healthchecks on IIS/HTTPERR so uptime probes
+        // and load-balancer checks do not false-positive as outbound C2 beaconing.
+        let is_benign_inbound_web = matches!(ev.domain, Some(LogDomain::IisW3c | LogDomain::HttpErr))
+            && (ev.http_method.eq_ignore_ascii_case("GET")
+                || ev.http_method.eq_ignore_ascii_case("HEAD"))
+            && matches!(ev.http_status, Some(200 | 301 | 302 | 304));
+        if !is_benign_inbound_web
+            && ev.timestamp_ms > 0
+            && !ev.source_ip.is_empty()
+            && !is_private_or_loopback_ip(&ev.source_ip)
+        {
             let host_key = if !ev.computer.is_empty() {
                 ev.computer.to_ascii_lowercase()
             } else if !ev.actor.is_empty() {

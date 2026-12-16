@@ -108,34 +108,35 @@ pub fn evaluate_fdai_signatures_full(
         return;
     }
 
-    // Also decode obfuscated PowerShell Base64 / UTF-16LE / Gzip payloads for 2nd-pass scan (`GAP-115`)
-    let decoded_blobs = decode_obfuscated_payloads(&candidate);
+    // Also decode obfuscated PowerShell Base64 / UTF-16LE / Gzip payloads for 2nd-pass scan (`GAP-115`),
+    // guarded by a fast byte scan to avoid allocating on every benign non-encoded line.
+    let decoded_blobs = if candidate.len() >= 28 && has_base64_candidate_run(&candidate) {
+        decode_obfuscated_payloads(&candidate)
+    } else {
+        Vec::new()
+    };
 
     let surface = threat_surface_for_domain(domain);
     let mut emitted_rule_ids: BTreeSet<&'static str> = BTreeSet::new();
 
-    // Primary surface evaluation (zero keyword filter -> normalization + double-URL decoding run 100%)
-    let mut hits = evaluate_threat_text(surface, &candidate);
-
-    // For Endpoint/AD/Linux/DB logs that may also carry embedded HTTP/KEV/AI/Cloud payloads
-    // (e.g., PowerShell curl/Invoke-WebRequest to KEV endpoint, or Exchange/IIS Event logs),
-    // evaluate Any surface when primary hits are empty and candidate has web/cloud/AI markers.
-    if hits.is_empty() && surface != ThreatSurface::Any {
-        let secondary = evaluate_threat_text(ThreatSurface::Any, &candidate);
-        for m in secondary {
-            // Avoid L7 HTTP-only rules firing on generic Windows prose unless HTTP context exists
-            if m.rule.surface == ThreatSurface::L7WafHttp
-                && ev.http_uri.is_empty()
-                && !candidate.contains("http://")
-                && !candidate.contains("https://")
-                && !candidate.contains("/ecp/")
-                && !candidate.contains("/owa/")
-                && !candidate.contains("/_layouts/")
-            {
-                continue;
-            }
-            hits.push(m);
+    // Single-pass zero-loss evaluation across ALL 241 FDAI rules (`ThreatSurface::Any` covers
+    // both primary `surface` and secondary surfaces in one normalization pass instead of two).
+    let raw_hits = evaluate_threat_text(ThreatSurface::Any, &candidate);
+    let mut hits = Vec::with_capacity(raw_hits.len());
+    for m in raw_hits {
+        // Avoid L7 HTTP-only rules firing on generic non-HTTP Windows prose unless HTTP context exists
+        if surface != ThreatSurface::L7WafHttp
+            && m.rule.surface == ThreatSurface::L7WafHttp
+            && ev.http_uri.is_empty()
+            && !candidate.contains("http://")
+            && !candidate.contains("https://")
+            && !candidate.contains("/ecp/")
+            && !candidate.contains("/owa/")
+            && !candidate.contains("/_layouts/")
+        {
+            continue;
         }
+        hits.push(m);
     }
 
     // Scan Base64 / UTF-16LE / Gzip decoded payloads through ThreatSurface::Any!
@@ -400,14 +401,15 @@ impl FdaiBehavioralBridge {
         }
 
         // 2) First-Seen 5-Tuple novelty (`unknown_vuln_discovery::evaluate_first_seen_novelty`)
-        if !actor.is_empty() && !ev.computer.is_empty() {
-            let action = if let Some(eid) = ev.event_id {
-                format!("eid:{eid}")
-            } else if !ev.http_method.is_empty() {
-                format!("http:{}", ev.http_method)
-            } else {
-                domain.as_str().to_string()
-            };
+        let is_sensitive = matches!(
+            ev.event_id,
+            Some(4672 | 4662 | 4728 | 4732 | 4756 | 7045 | 4698 | 1102)
+        ) || !findings_on_ev.is_empty();
+
+        if !actor.is_empty()
+            && !ev.computer.is_empty()
+            && (is_sensitive || self.baseline_tuples.len() < MAX_BASELINE_TUPLES)
+        {
             let geo_tag = if ev.source_ip.is_empty() || is_private_or_loopback_ip(&ev.source_ip) {
                 String::from("internal")
             } else {
@@ -415,54 +417,64 @@ impl FdaiBehavioralBridge {
                     .country_code
                     .unwrap_or_else(|| String::from("public"))
             };
-            let tuple = ActivityFiveTuple {
-                actor_id: actor.to_ascii_lowercase(),
-                action: action.clone(),
-                resource_group: ev.computer.to_ascii_lowercase(),
-                asn: geo_tag.clone(),
-                user_agent: if !ev.user_agent.is_empty() {
-                    truncate_snippet(&ev.user_agent, 40)
+            if is_sensitive && geo_tag == "internal" && self.baseline_tuples.len() >= MAX_BASELINE_TUPLES {
+                // Fast-path: baseline full and internal geo won't trigger external novelty alert.
+            } else {
+                let action = if let Some(eid) = ev.event_id {
+                    format!("eid:{eid}")
+                } else if !ev.http_method.is_empty() {
+                    format!("http:{}", ev.http_method)
                 } else {
-                    truncate_snippet(&ev.process_name, 40)
-                },
-            };
+                    domain.as_str().to_string()
+                };
+                let tuple = ActivityFiveTuple {
+                    actor_id: actor.to_ascii_lowercase(),
+                    action: action.clone(),
+                    resource_group: ev.computer.to_ascii_lowercase(),
+                    asn: geo_tag.clone(),
+                    user_agent: if !ev.user_agent.is_empty() {
+                        truncate_snippet(&ev.user_agent, 40)
+                    } else {
+                        truncate_snippet(&ev.process_name, 40)
+                    },
+                };
 
-            let is_sensitive = matches!(
-                ev.event_id,
-                Some(4672 | 4662 | 4728 | 4732 | 4756 | 7045 | 4698 | 1102)
-            ) || !findings_on_ev.is_empty();
-
-            if self.events_ingested > 20 && is_sensitive && geo_tag != "internal" {
-                let eval = evaluate_first_seen_novelty(&tuple, &self.baseline_tuples);
-                if eval.is_first_seen
-                    && self.novel_tuples_emitted.len() < 64
-                    && self.novel_tuples_emitted.insert(tuple.clone())
-                {
-                    self.behavioral_anomalies.push(BehavioralAnomalyRow {
-                        kind: String::from("first_seen_5tuple"),
-                        engine_source: String::from("FDAI unknown_vuln_discovery"),
-                        actor_or_host: actor.to_string(),
-                        target: ev.computer.clone(),
-                        risk_score: u32::from(eval.novelty_risk_score),
-                        severity: Some(Severity::Medium),
-                        detail_en: format!(
-                            "First-seen 5-tuple sensitive activity: actor=`{actor}` action=`{action}` host=`{}` geo=`{geo_tag}` (novelty_score={}).",
-                            ev.computer, eval.novelty_risk_score
-                        ),
-                        detail_ko: format!(
-                            "기준선(Baseline)에 없던 최초 관측 5-Tuple 민감 행위: 계정=`{actor}`, 행위=`{action}`, 호스트=`{}`, 지역=`{geo_tag}` (신규성 점수={}).",
-                            ev.computer, eval.novelty_risk_score
-                        ),
-                    });
+                if self.events_ingested > 20 && is_sensitive && geo_tag != "internal" {
+                    let eval = evaluate_first_seen_novelty(&tuple, &self.baseline_tuples);
+                    if eval.is_first_seen
+                        && self.novel_tuples_emitted.len() < 64
+                        && self.novel_tuples_emitted.insert(tuple.clone())
+                    {
+                        self.behavioral_anomalies.push(BehavioralAnomalyRow {
+                            kind: String::from("first_seen_5tuple"),
+                            engine_source: String::from("FDAI unknown_vuln_discovery"),
+                            actor_or_host: actor.to_string(),
+                            target: ev.computer.clone(),
+                            risk_score: u32::from(eval.novelty_risk_score),
+                            severity: Some(Severity::Medium),
+                            detail_en: format!(
+                                "First-seen 5-tuple sensitive activity: actor=`{actor}` action=`{action}` host=`{}` geo=`{geo_tag}` (novelty_score={}).",
+                                ev.computer, eval.novelty_risk_score
+                            ),
+                            detail_ko: format!(
+                                "기준선(Baseline)에 없던 최초 관측 5-Tuple 민감 행위: 계정=`{actor}`, 행위=`{action}`, 호스트=`{}`, 지역=`{geo_tag}` (신규성 점수={}).",
+                                ev.computer, eval.novelty_risk_score
+                            ),
+                        });
+                    }
                 }
-            }
-            if self.baseline_tuples.len() < MAX_BASELINE_TUPLES {
-                self.baseline_tuples.insert(tuple);
+                if self.baseline_tuples.len() < MAX_BASELINE_TUPLES {
+                    self.baseline_tuples.insert(tuple);
+                }
             }
         }
 
         // 3) Off-Hours Privileged Guard (`unknown_vuln_discovery::is_off_hours_local`)
-        if ev.timestamp_ms > 0 && !findings_on_ev.is_empty() {
+        // Exclude machine (`HOST$`) and built-in OS accounts from human off-hours alerts.
+        let actor_short = actor.rsplit('\\').next().unwrap_or(actor).to_ascii_lowercase();
+        let is_machine_or_builtin = actor_short.ends_with('$')
+            || crate::stats::ad_stats::is_windows_builtin_identity(&actor_short);
+        if ev.timestamp_ms > 0 && !findings_on_ev.is_empty() && !is_machine_or_builtin {
             let policy = OffHoursWindowPolicy {
                 enabled: true,
                 start_hour: 0,
@@ -1008,6 +1020,30 @@ pub fn build_inspection_checklist(
             .then_with(|| a.check_id.cmp(&b.check_id))
     });
     rows
+}
+
+fn has_base64_candidate_run(s: &str) -> bool {
+    let mut run = 0usize;
+    let mut has_upper = false;
+    let mut has_lower = false;
+    let mut has_digit = false;
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=' {
+            run += 1;
+            has_upper |= b.is_ascii_uppercase();
+            has_lower |= b.is_ascii_lowercase();
+            has_digit |= b.is_ascii_digit();
+            if run >= 28 && has_upper && has_lower && (has_digit || b == b'=') {
+                return true;
+            }
+        } else {
+            run = 0;
+            has_upper = false;
+            has_lower = false;
+            has_digit = false;
+        }
+    }
+    false
 }
 
 fn truncate_snippet(s: &str, max_chars: usize) -> String {

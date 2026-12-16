@@ -68,6 +68,15 @@ impl ExchangeDetector {
             .map(|s| format!("HTTP {s} {}", ev.http_method))
             .unwrap_or_else(|| ev.http_method.clone());
 
+        let status_code = ev.http_status.unwrap_or(0);
+        let exploit_sev = if (400..500).contains(&status_code) {
+            Severity::Low
+        } else if (300..400).contains(&status_code) {
+            Severity::Medium
+        } else {
+            Severity::Critical
+        };
+
         // ProxyLogon (CVE-2021-26855 / 26857 / 26858 / 27065)
         let is_proxylogon = full.contains("x-anonresource-backend")
             || full.contains("x-beresource=")
@@ -81,7 +90,7 @@ impl ExchangeDetector {
                 ev,
                 "EXCH-PROXYLOGON-001",
                 LogDomain::ExchangeServer,
-                Severity::Critical,
+                exploit_sev,
                 status_label.clone(),
                 format!("{} {}", ev.http_method, ev.http_uri),
                 format!(
@@ -108,7 +117,7 @@ impl ExchangeDetector {
                 ev,
                 "EXCH-PROXYNOTSHELL-003",
                 LogDomain::ExchangeServer,
-                Severity::Critical,
+                exploit_sev,
                 status_label.clone(),
                 format!("{} {}", ev.http_method, ev.http_uri),
                 format!(
@@ -139,7 +148,7 @@ impl ExchangeDetector {
                 ev,
                 "EXCH-PROXYSHELL-002",
                 LogDomain::ExchangeServer,
-                Severity::Critical,
+                exploit_sev,
                 status_label,
                 format!("{} {}", ev.http_method, ev.http_uri),
                 format!(

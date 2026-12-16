@@ -3,15 +3,37 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use std::collections::BTreeMap;
+
 use crate::detectors::active_directory::{make_finding, non_empty, truncate_one_line};
 use crate::model::{is_private_or_loopback_ip, ForensicFinding, LogDomain, OnPremEvent, Severity};
+use crate::stats::ad_stats::is_windows_builtin_identity;
+
+/// Maximum gap (ms) between a `SYSTEM` `Event 4719` removal (`%%8448`/`%%8450`) and its matching
+/// re-enable (`%%8449`/`%%8451`) for the same `(host, subcategory)` during normal GPO/Intune/MDM
+/// atomic audit policy refreshes.
+const AUDIT_POLICY_REAPPLY_WINDOW_MS: i64 = 10_000;
 
 #[derive(Default)]
 pub struct WindowsEventDetector {
     pub anti_forensics_detected: bool,
+    /// Deferred `SYSTEM` Event 4719 audit-removal records awaiting confirmation that GPO/MDM did
+    /// not immediately re-enable the same subcategory within `AUDIT_POLICY_REAPPLY_WINDOW_MS`.
+    pending_system_4719: BTreeMap<(String, String), Vec<(i64, ForensicFinding)>>,
 }
 
 impl WindowsEventDetector {
+    /// Emit any un-reapplied `Event 4719` audit policy removals once log streaming completes.
+    pub fn finalize(&mut self, out: &mut Vec<ForensicFinding>) {
+        let pending = std::mem::take(&mut self.pending_system_4719);
+        for (_key, items) in pending {
+            for (_ts, f) in items {
+                self.anti_forensics_detected = true;
+                out.push(f);
+            }
+        }
+    }
+
     pub fn evaluate(&mut self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
         let Some(eid) = ev.event_id else {
             // Check raw text lines (e.g. PowerShell transcript / syslog) for critical Windows IOCs
@@ -20,23 +42,27 @@ impl WindowsEventDetector {
         };
 
         let ch_low = ev.channel.to_ascii_lowercase();
-        let is_sysmon = ch_low.contains("sysmon") || ev.provider.to_ascii_lowercase().contains("sysmon");
-        let is_defender = ch_low.contains("defender") || ev.provider.to_ascii_lowercase().contains("defender");
+        let prov_low = ev.provider.to_ascii_lowercase();
+        let is_sysmon = ch_low.contains("sysmon") || prov_low.contains("sysmon");
+        let is_defender = ch_low.contains("defender") || prov_low.contains("defender");
         let is_rdp = ch_low.contains("terminalservices") || ch_low.contains("remotedesktop");
         let is_task = ch_low.contains("taskscheduler");
+        let is_security_or_empty = ch_low.is_empty() || ch_low == "security";
+        let is_eventlog_clear_104 = eid == 104
+            && !is_sysmon
+            && (ch_low.is_empty() || ch_low == "system")
+            && (prov_low.is_empty() || prov_low.contains("eventlog"));
 
-        // 1. Anti-forensics: Audit log cleared / Audit policy disabled
-        if eid == 1102 || (eid == 104 && !is_sysmon) || eid == 4719 {
+        // 1. Anti-forensics: Audit log cleared (Security 1102 / System Eventlog 104) or Audit Policy disabled (Security 4719)
+        if (eid == 1102 && is_security_or_empty) || is_eventlog_clear_104 {
             self.anti_forensics_detected = true;
             let detail_en = match eid {
                 1102 => format!("Windows Security audit log was CLEARED on `{}` by `{}`.", non_empty(&ev.computer, "host"), non_empty(ev.effective_actor(), "unknown")),
-                104 => format!("Windows event channel `{}` was CLEARED on `{}`.", ev.field_ci("Channel").unwrap_or(&ev.channel), non_empty(&ev.computer, "host")),
-                _ => format!("Windows Audit Policy was modified/weakened (Event 4719) on `{}` by `{}`.", non_empty(&ev.computer, "host"), non_empty(ev.effective_actor(), "unknown")),
+                _ => format!("Windows event channel `{}` was CLEARED on `{}`.", ev.field_ci("Channel").unwrap_or(&ev.channel), non_empty(&ev.computer, "host")),
             };
             let detail_ko = match eid {
                 1102 => format!("`{}` 서버의 Windows 보안 감사 로그가 `{}` 계정에 의해 강제 삭제(Event 1102)되었습니다. 안티포렌식 증거 인멸 징후입니다.", non_empty(&ev.computer, "host"), non_empty(ev.effective_actor(), "unknown")),
-                104 => format!("`{}` 서버의 이벤트 로그 채널(`{}`)이 강제 삭제(Event 104)되었습니다.", non_empty(&ev.computer, "host"), ev.field_ci("Channel").unwrap_or(&ev.channel)),
-                _ => format!("`{}` 서버의 Windows 감사 정책이 변경/약화(Event 4719)되었습니다(행위자: `{}`).", non_empty(&ev.computer, "host"), non_empty(ev.effective_actor(), "unknown")),
+                _ => format!("`{}` 서버의 이벤트 로그 채널(`{}`)이 강제 삭제(Event 104)되었습니다.", non_empty(&ev.computer, "host"), ev.field_ci("Channel").unwrap_or(&ev.channel)),
             };
             out.push(make_finding(
                 ev,
@@ -48,6 +74,11 @@ impl WindowsEventDetector {
                 detail_en,
                 detail_ko,
             ));
+            return;
+        }
+
+        if eid == 4719 && is_security_or_empty {
+            self.handle_audit_policy_change_4719(ev, out);
             return;
         }
 
@@ -122,7 +153,7 @@ impl WindowsEventDetector {
         }
 
         // 7. Windows Defender Tampering / Malware Detection (5001, 5007, 1116, 1117)
-        if (is_defender && matches!(eid, 5001 | 5007 | 1116 | 1117)) || eid == 5001 || eid == 5007 {
+        if (is_defender || ch_low.is_empty()) && matches!(eid, 5001 | 5007 | 1116 | 1117) {
             self.check_defender_events(ev, eid, out);
             return;
         }
@@ -197,26 +228,61 @@ impl WindowsEventDetector {
             .field_ci("TaskName")
             .unwrap_or(&ev.target_object)
             .to_string();
-        let body = format!(
-            "{} {} {}",
-            task_name,
-            ev.field_ci("TaskContent").unwrap_or(""),
-            ev.raw_excerpt
-        )
-        .to_ascii_lowercase();
+        let raw_content = ev
+            .field_ci("TaskContent")
+            .or_else(|| ev.field_ci("TaskContentNew"))
+            .unwrap_or(&ev.raw_excerpt);
 
-        let suspicious = body.contains("powershell")
-            || body.contains("cmd.exe")
+        // Extract `<Actions>...</Actions>` (or `<Command>`/`<Arguments>`) when TaskContent is XML
+        // so the standard Windows Task Scheduler XML namespace (`xmlns="http://schemas.microsoft.com/..."`)
+        // never triggers `http://` false positives on every legitimate scheduled task.
+        let low_content = raw_content.to_ascii_lowercase();
+        let action_slice = if let Some(s) = low_content.find("<actions") {
+            let tail = &low_content[s..];
+            if let Some(e) = tail.find("</actions>") {
+                &tail[..e + 10]
+            } else {
+                tail
+            }
+        } else {
+            low_content.as_str()
+        };
+        let sanitized = action_slice
+            .replace("http://schemas.microsoft.com/", "")
+            .replace("https://schemas.microsoft.com/", "")
+            .replace("http://www.w3.org/", "")
+            .replace("https://www.w3.org/", "");
+        let body = format!("{} {}", task_name.to_ascii_lowercase(), sanitized);
+
+        // Built-in Microsoft/Windows scheduled tasks without malicious execution flags are benign.
+        let task_low = task_name.to_ascii_lowercase();
+        let is_builtin_ms_task = task_low.starts_with("\\microsoft\\windows\\")
+            || task_low.starts_with("\\microsoft\\office\\")
+            || task_low.starts_with("\\softlanding\\");
+
+        let has_high_risk_payload = body.contains("-enc")
+            || body.contains("-encodedcommand")
+            || body.contains("frombase64string")
+            || body.contains("downloadstring")
+            || body.contains("invoke-expression")
+            || body.contains("iex(")
             || body.contains("mshta")
+            || body.contains("\\\\users\\\\public\\\\")
+            || body.contains("\\users\\public\\")
+            || body.contains("\\temp\\")
+            || body.contains("\\appdata\\local\\temp\\")
+            || body.contains("http://")
+            || body.contains("https://");
+
+        let has_lolbin_exec = body.contains("powershell")
+            || body.contains("pwsh")
+            || body.contains("cmd.exe")
             || body.contains("rundll32")
             || body.contains("regsvr32")
             || body.contains("wscript")
-            || body.contains("cscript")
-            || body.contains("\\users\\public\\")
-            || body.contains("\\temp\\")
-            || body.contains("http://")
-            || body.contains("https://")
-            || body.contains("-enc");
+            || body.contains("cscript");
+
+        let suspicious = has_high_risk_payload || (has_lolbin_exec && !is_builtin_ms_task);
 
         if suspicious {
             out.push(make_finding(
@@ -501,6 +567,93 @@ impl WindowsEventDetector {
         }
     }
 
+    /// Distinguish real audit-policy weakening from benign GPO/Intune/MDM atomic policy refresh:
+    /// - `%%8449` / `%%8451` (Success/Failure Added) strengthens auditing and is never anti-forensics.
+    /// - `SYSTEM` / machine-account (`HOST$`) removals (`%%8448` / `%%8450`) that are immediately
+    ///   re-applied with `%%8449` / `%%8451` for the same `(host, subcategory)` within 10s are
+    ///   standard Windows Group Policy / MDM refresh pairs.
+    /// - Any non-SYSTEM removal or any un-reapplied removal still fires `WIN-LOG-CLEAR-001` (Critical).
+    fn handle_audit_policy_change_4719(&mut self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
+        let changes_raw = ev
+            .field_ci("AuditPolicyChanges")
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let has_removed = changes_raw.contains("%%8448")
+            || changes_raw.contains("%%8450")
+            || changes_raw.contains("removed");
+        let has_added = changes_raw.contains("%%8449")
+            || changes_raw.contains("%%8451")
+            || changes_raw.contains("added");
+
+        let host_key = ev.computer.trim().to_ascii_lowercase();
+        let subcat_key = ev
+            .field_ci("SubcategoryGuid")
+            .or_else(|| ev.field_ci("SubcategoryId"))
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let pair_key = (host_key, subcat_key);
+
+        // Pure audit strengthening (`%%8449`/`%%8451` only): also clears any matching pending
+        // SYSTEM removal within the atomic GPO/MDM refresh window.
+        if has_added && !has_removed {
+            if let Some(pending) = self.pending_system_4719.get_mut(&pair_key) {
+                pending.retain(|(ts, _)| {
+                    ev.timestamp_ms <= 0
+                        || *ts <= 0
+                        || (ev.timestamp_ms - *ts).abs() > AUDIT_POLICY_REAPPLY_WINDOW_MS
+                });
+                if pending.is_empty() {
+                    self.pending_system_4719.remove(&pair_key);
+                }
+            }
+            return;
+        }
+
+        let actor = ev.effective_actor();
+        let actor_short = actor.rsplit('\\').next().unwrap_or(actor).to_ascii_lowercase();
+        let sid = ev
+            .field_ci("SubjectUserSid")
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let is_system_actor = sid == "s-1-5-18"
+            || actor_short.ends_with('$')
+            || is_windows_builtin_identity(&actor_short);
+
+        let finding = make_finding(
+            ev,
+            "WIN-LOG-CLEAR-001",
+            LogDomain::WindowsEvent,
+            Severity::Critical,
+            String::from("4719 (Anti-Forensics)"),
+            ev.channel.clone(),
+            format!(
+                "Windows Audit Policy was modified/weakened (Event 4719) on `{}` by `{}`.",
+                non_empty(&ev.computer, "host"),
+                non_empty(actor, "unknown")
+            ),
+            format!(
+                "`{}` 서버의 Windows 감사 정책이 변경/약화(Event 4719)되었습니다(행위자: `{}`).",
+                non_empty(&ev.computer, "host"),
+                non_empty(actor, "unknown")
+            ),
+        );
+
+        // If `AuditPolicyChanges` is absent (e.g., stripped CSV export) or invoked by a human/non-SYSTEM
+        // account, alert immediately. For SYSTEM/machine removals with a subcategory key, defer briefly
+        // until finalize so atomic GPO/MDM reset-then-reapply pairs cancel cleanly.
+        if is_system_actor && has_removed && !pair_key.1.is_empty() && ev.timestamp_ms > 0 {
+            let entry = self.pending_system_4719.entry(pair_key).or_default();
+            if entry.len() < 256 {
+                entry.push((ev.timestamp_ms, finding));
+            }
+        } else {
+            self.anti_forensics_detected = true;
+            out.push(finding);
+        }
+    }
+
     fn check_defender_events(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
         let low = ev.raw_excerpt.to_ascii_lowercase();
         let should_alert = match eid {
@@ -552,13 +705,22 @@ impl WindowsEventDetector {
                 || access_list.contains("4417")
                 || access_mask == "0x2"
                 || access_mask == "0x12019f");
+        // Restrict IPC$ coercion detection to high-signal coercion/relay pipes (`efsrpc`/`efsr`,
+        // `spoolss`, `netdfs`, `winreg` from non-machine accounts). Exclude routine AD logon/GPO
+        // pipes (`netlogon`, `samr`, plain `lsarpc`) that fire continuously on every healthy DC.
+        let actor_short = ev
+            .effective_actor()
+            .rsplit('\\')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
         let is_coercion_pipe = rel.contains("efsrpc")
-            || rel.contains("lsarpc")
+            || rel.contains("efsr")
             || rel.contains("spoolss")
             || rel.contains("netdfs")
-            || rel.contains("netlogon")
-            || rel.contains("samr")
-            || rel.contains("winreg");
+            || (rel.contains("winreg")
+                && !actor_short.ends_with('$')
+                && !is_windows_builtin_identity(&actor_short));
         let is_exec_drop = rel.ends_with(".exe")
             || rel.ends_with(".dll")
             || rel.ends_with(".ps1")
@@ -663,12 +825,33 @@ impl WindowsEventDetector {
         let target_srv = ev
             .field_ci("TargetServerName")
             .unwrap_or(&ev.target_object)
+            .trim()
             .to_ascii_lowercase();
         let target_u = ev.target_user.to_ascii_lowercase();
-        if target_srv.is_empty() || target_srv == "localhost" || target_u.ends_with('$') {
+        let host_low = ev.computer.trim().to_ascii_lowercase();
+        let proc_low = ev.process_name.to_ascii_lowercase();
+        if target_srv.is_empty()
+            || target_srv == "localhost"
+            || target_srv == "127.0.0.1"
+            || (!host_low.is_empty() && (target_srv == host_low || target_srv.starts_with(&format!("{host_low}."))))
+            || target_u.ends_with('$')
+            || proc_low.ends_with("\\winlogon.exe")
+            || proc_low.ends_with("\\lsass.exe")
+            || proc_low.ends_with("\\svchost.exe")
+            || proc_low.ends_with("\\services.exe")
+            || proc_low.ends_with("\\consent.exe")
+        {
             return;
         }
-        if target_u.contains("admin") || target_srv.contains("dc") || target_srv.contains("exch") {
+        let target_short = target_srv.split('.').next().unwrap_or(&target_srv);
+        let is_dc_or_exch = target_short.starts_with("dc")
+            || target_short.starts_with("ad-dc")
+            || target_short.starts_with("addc")
+            || target_short.ends_with("-dc01")
+            || target_short.ends_with("-dc02")
+            || target_short.contains("domaincontroller")
+            || target_short.contains("exch");
+        if target_u.contains("admin") || is_dc_or_exch {
             out.push(make_finding(
                 ev,
                 "WIN-LATERAL-008",
