@@ -159,8 +159,8 @@
     "console_rs/src/domains/evidence/wef_vector_pdf/part1_credititem.rs": "e530442f08e75a0d0cc5c712f72e816b92286b92dcaa273a9dcd3a9289e69662",
     "console_rs/src/domains/evidence/wef_vector_pdf/part2_compose_wef_report_typst.rs": "4efff483df669355660ff62825117b6ebc09be97361603801ede75d6cf9dbeef",
     "console_rs/src/domains/evidence/wef_vector_pdf/part2_compose_wef_report_typst_detailed_tail.rs": "249e542c79e88e5376077bc08db332f12fa942d4a17c282e286815da11e88b99",
-    "console_rs/src/domains/evidence/wef_vector_pdf/security_report_typst/mod.rs": "b5483d37d98232badfc458f3fc3a42dbc2f16b8582aab3a72ceceaf845b8f460",
-    "console_rs/src/domains/evidence/wef_vector_pdf/security_report_typst/model_and_charts.rs": "2dab2f423ff55d0c9042ac0e78cccd1449ba13c2d5066d946d9c72f64cf4007c",
+    "console_rs/src/domains/evidence/wef_vector_pdf/security_report_typst/mod.rs": "c1eb516a829a035fcf580a188f610902efb642ba2b15d17d3110b26775102f4e",
+    "console_rs/src/domains/evidence/wef_vector_pdf/security_report_typst/model_and_charts.rs": "643dc01ba093c10dd55e09b38cc6bd3c4c5372ee1acffd79d2beb965a76a82d4",
     "console_rs/src/domains/governance/governance_tests_tail.rs": "840492642dbe87064242d51cb741335111b4f35d37db15ac105e342900dc4987",
     "console_rs/src/domains/governance/mod.rs": "33378d786b523510721ec38a4cd5ee1388b39312bfe24fb0d5dfe156cb1596d0",
     "console_rs/src/domains/governance/part1_ruleslistcacheentry.rs": "45cbd54ee820676479029030f9209878643a81c395a62271c5a85f83ec922cab",
@@ -4867,7 +4867,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "028a3fef5f28abfe1ff5a5ef9c89a322a2d6df402bd3b6d4f5791b1ad718bac8"
   },
-  "generated_at": "2026-12-16T03:22:07Z",
+  "generated_at": "2026-12-16T03:38:45Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

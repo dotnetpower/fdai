@@ -196,26 +196,37 @@ pub fn compose_security_report_typst(
 )
 
 #let sec_band(code, title, subtitle) = {{
-  v(6pt)
-  grid(
-    columns: (15%, 85%),
-    gutter: 10pt,
-    align: (right, left),
-    text(size: 10pt, weight: "bold", fill: rgb("#0F766E"))[#code],
-    block(
-      width: 100%,
-      inset: (left: 10pt),
-      stroke: (left: 1.2pt + rgb("#0F766E")),
-      [
-        #text(size: 13pt, weight: "bold", fill: rgb("#0F172A"))[#title]
-        #if subtitle != "" [
-          #linebreak()
-          #text(size: 8.2pt, fill: rgb("#64748B"))[#subtitle]
+  v(8pt)
+  block(
+    width: 100%,
+    breakable: false,
+    inset: (bottom: 5pt),
+    stroke: (bottom: 0.75pt + rgb("#CBD5E1")),
+    [
+      #grid(
+        columns: (auto, 1fr),
+        gutter: 8pt,
+        align: (left + top, left + top),
+        pad(top: 1pt)[
+          #block(
+            fill: rgb("#F0FDFA"),
+            stroke: 0.6pt + rgb("#99F6E4"),
+            inset: (x: 6pt, y: 2.5pt),
+            radius: 2pt,
+            text(size: 8.5pt, weight: "bold", fill: rgb("#0F766E"))[#code],
+          )
+        ],
+        [
+          #text(size: 13pt, weight: "bold", fill: rgb("#0F172A"))[#title]
+          #if subtitle != "" [
+            #linebreak()
+            #text(size: 8.2pt, fill: rgb("#64748B"))[#subtitle]
+          ]
         ]
-      ]
-    )
+      )
+    ]
   )
-  v(5pt)
+  v(6pt)
 }}
 
 #let kpi_tile(label, val, note, accent) = {{

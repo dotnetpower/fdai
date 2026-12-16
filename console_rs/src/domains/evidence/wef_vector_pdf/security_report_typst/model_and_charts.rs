@@ -1351,6 +1351,14 @@ mod tests {
             for lang in [PdfLang::Ko, PdfLang::En] {
                 let doc = compose_security_report_typst(&data, &entra, variant, lang, false, sha);
                 assert_eq!(doc.virtual_svgs.len(), 3);
+                assert!(
+                    !doc.typst_source.contains("columns: (15%, 85%)"),
+                    "Section header must stay flush-left with tables rather than indented 15%"
+                );
+                assert!(
+                    doc.typst_source.contains("align: (left + top, left + top)"),
+                    "Section header grid must align code badge and title flush-left"
+                );
 
                 for term in banned_terms {
                     assert!(
