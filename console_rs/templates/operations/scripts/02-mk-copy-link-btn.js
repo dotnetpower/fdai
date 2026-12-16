@@ -1316,6 +1316,48 @@
           cur.pipeline && cur.pipeline !== "-" ? mkKv("수집 파이프라인", cur.pipeline) : null,
           mkKv("권장 조치", (cur.action && cur.action !== "-") ? cur.action : (cur.connected ? "정상 관측 유지" : "수집기(dcgm-exporter) 연결 또는 VM 기동 확인"))
         ),
+        (() => {
+          const isNvidiaNode = String(cur.gpuVendor || "").toUpperCase() === "NVIDIA"
+            || String(cur.model || "").toLowerCase().includes("nvidia");
+          if (!isNvidiaNode) return null;
+          const nvSum = window.__opsNvidiaCveSummary || null;
+          const assess = cur.cveAssessment || null;
+          const totalCves = nvSum ? Number(nvSum.total_cves || 0) : 0;
+          const critCnt = nvSum ? Number(nvSum.critical_count || 0) : 0;
+          const highCnt = nvSum ? Number(nvSum.high_count || 0) : 0;
+          const kevCnt = nvSum ? Number(nvSum.kev_count || 0) : 0;
+          const assessStatus = assess ? String(assess.assessment_status || "") : "";
+          const vulnList = assess && Array.isArray(assess.vulnerable_cves) ? assess.vulnerable_cves : [];
+          const statusLabel = assessStatus === "vulnerable_driver_branch"
+            ? `취약 드라이버 브랜치 확인 (${vulnList.length}건: ${vulnList.slice(0, 3).join(", ")})`
+            : assessStatus === "patched_driver_branch"
+              ? `패치 브랜치 확인 (${Number(assess.patched_checked_count || 0)}건 대조 통과)`
+              : assessStatus === "driver_version_unmeasured"
+                ? "Azure NVIDIA GPU VM 식별됨 · 드라이버 버전 미측정 (nvidia-smi / 수집기 확인 필요)"
+                : totalCves > 0
+                  ? "드라이버 브랜치 수동 확인 필요"
+                  : "NVIDIA CVE 피드 동기화 대기 중 (거버넌스에서 실시간 동기화 실행)";
+          const topList = nvSum && Array.isArray(nvSum.top_cves) ? nvSum.top_cves.slice(0, 3) : [];
+          return domEl(
+            "div",
+            { className: "insp-card" },
+            domEl("div", { className: "insp-title", text: "NVIDIA GPU 드라이버 CVE 점검" }),
+            cur.vmSize ? mkKv("Azure VM SKU", `${cur.vmSize}${cur.osType ? ` (${cur.osType})` : ""}`) : null,
+            mkKv("드라이버 버전", cur.driverVersion ? `${cur.driverVersion}${cur.cudaVersion ? ` · CUDA ${cur.cudaVersion}` : ""}` : "미측정 (게스트 수집기 필요)"),
+            mkKv("동기화 NVIDIA CVE", totalCves > 0 ? `${totalCves.toLocaleString("ko-KR")}건 (치명 ${critCnt} · 높음 ${highCnt}${kevCnt > 0 ? ` · KEV ${kevCnt}` : ""})` : "0건 (피드 동기화 필요)"),
+            mkKv("브랜치 대조 상태", statusLabel),
+            ...topList.map((c) => mkKv(c.cve_id || "CVE", `${String(c.severity || "").toUpperCase()} (CVSS ${Number(c.cvss_base_score || 0).toFixed(1)}) · ${c.primary_product_name || "NVIDIA GPU Driver"}`)),
+            domEl(
+              "div",
+              { style: "margin-top:8px;" },
+              domEl("a", {
+                className: "cs-btn cs-btn-sm",
+                attrs: { href: (nvSum && nvSum.governance_cve_url) || "/governance/rules?view=security&search=NVIDIA" },
+                text: "거버넌스 NVIDIA GPU CVE 전체 보기",
+              })
+            )
+          );
+        })(),
         cur.connected && (cur.rawResourceRef || cur.id)
           ? mkTechDetails([["대상 리소스 ID", cur.rawResourceRef || cur.id]])
           : null,

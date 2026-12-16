@@ -32,7 +32,11 @@ pub const THREAT_INTEL_HOT_CVES_KV_KEY: &str = "runtime:threat-intel-hot-cves:v1
 pub const LIVE_CVE_CACHE_REL_PATH: &str = ".fdai/live-cve-feed-cache.json";
 pub const LIVE_CVE_HISTORY_REL_PATH: &str = ".fdai/live-cve-feed-history.json";
 
-const ALLOWED_LIVE_CVE_HOSTS: [&str; 2] = ["www.cisa.gov", "api.msrc.microsoft.com"];
+const ALLOWED_LIVE_CVE_HOSTS: [&str; 3] = [
+    "www.cisa.gov",
+    "api.msrc.microsoft.com",
+    "services.nvd.nist.gov",
+];
 const MAX_FEED_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
 const MAX_CACHE_FILE_BYTES: u64 = 24 * 1024 * 1024;
 const MAX_HISTORY_FILE_BYTES: u64 = 1024 * 1024;
@@ -98,6 +102,8 @@ pub struct LiveCveFeedSnapshot {
     #[serde(default)]
     pub cisa_kev_count: usize,
     #[serde(default)]
+    pub nvidia_gpu_count: usize,
+    #[serde(default)]
     pub status: String,
     #[serde(default)]
     pub errors: Vec<String>,
@@ -114,6 +120,7 @@ pub struct LiveCveFeedMeta {
     pub msrc_delta_count: usize,
     pub cisa_kev_catalog_version: String,
     pub cisa_kev_count: usize,
+    pub nvidia_gpu_count: usize,
     pub hot_cve_count: usize,
     pub baseline_cve_count: usize,
     pub merged_total_cves: usize,
@@ -193,6 +200,14 @@ async fn fetch_allowlisted_feed_text(
     raw_url: &str,
     allow_loopback_test: bool,
 ) -> Result<String, String> {
+    fetch_allowlisted_feed_text_with_headers(raw_url, allow_loopback_test, &[]).await
+}
+
+pub(super) async fn fetch_allowlisted_feed_text_with_headers(
+    raw_url: &str,
+    allow_loopback_test: bool,
+    extra_headers: &[(&str, String)],
+) -> Result<String, String> {
     let clean_url = validate_cve_feed_url(raw_url, allow_loopback_test)?;
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
@@ -200,11 +215,15 @@ async fn fetch_allowlisted_feed_text(
         .enable_http1()
         .build();
     let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
-    let req = Request::builder()
+    let mut builder = Request::builder()
         .method(Method::GET)
         .uri(&clean_url)
         .header("accept", "application/json")
-        .header("user-agent", "fdai-console-cve-sync/1.0")
+        .header("user-agent", "fdai-console-cve-sync/1.0");
+    for (k, v) in extra_headers {
+        builder = builder.header(*k, v.as_str());
+    }
+    let req = builder
         .body(Full::new(Bytes::new()))
         .map_err(|e| format!("feed_req_build_error:{e}"))?;
     let resp = tokio::time::timeout(
@@ -321,7 +340,7 @@ fn normalize_msrc_exploit_status(
     }
 }
 
-fn is_valid_cve_id(raw: &str) -> bool {
+pub(super) fn is_valid_cve_id(raw: &str) -> bool {
     let up = raw.trim();
     if !up.starts_with("CVE-") || up.len() < 13 || up.len() > 24 {
         return false;
@@ -587,6 +606,9 @@ fn infer_canonical_resource_types(product_name: &str, title: &str) -> Vec<String
         || low.contains("sharepoint")
         || low.contains("sql server")
         || low.contains("iis")
+        || low.contains("nvidia")
+        || low.contains("gpu display driver")
+        || low.contains("vgpu")
     {
         push_unique("compute.vm");
     }
@@ -651,6 +673,7 @@ pub fn merge_baseline_and_live_feeds(
 
     let mut msrc_delta_applied = 0usize;
     let mut cisa_kev_applied = 0usize;
+    let mut nvidia_gpu_applied = 0usize;
     let mut latest_release = baseline_max_release_date(baseline);
 
     if let Some(snap) = snapshot {
@@ -740,6 +763,74 @@ pub fn merge_baseline_and_live_feeds(
             }
         }
 
+        // Pass 1.5: apply official NVD NVIDIA GPU Display Driver entries before CISA KEV enrichment.
+        for item in snap
+            .entries
+            .iter()
+            .filter(|e| e.source_feed == NVIDIA_GPU_SOURCE_FEED)
+        {
+            if item.release_date > latest_release {
+                latest_release = item.release_date.clone();
+            }
+            if let Some(&idx) = idx_by_cve.get(&item.cve_id) {
+                let existing = &mut cves[idx];
+                if existing.primary_product_name.trim().is_empty()
+                    && !item.primary_product_name.is_empty()
+                {
+                    existing.primary_product_name = item.primary_product_name.clone();
+                }
+                if existing.remediation_summary.trim().is_empty()
+                    && !item.remediation_summary.is_empty()
+                {
+                    existing.remediation_summary = item.remediation_summary.clone();
+                }
+                nvidia_gpu_applied += 1;
+            } else {
+                let (pt, ks, kk) = classify_cve_priority_and_sla(
+                    &item.severity,
+                    &item.exploit_status,
+                    item.publicly_disclosed,
+                    item.cvss_base_score,
+                );
+                let mut entry = MsrcCveEntry {
+                    cve_id: item.cve_id.clone(),
+                    tracking_id: item.tracking_id.clone(),
+                    title: item.title.clone(),
+                    severity: item.severity.clone(),
+                    cvss_base_score: item.cvss_base_score,
+                    cvss_temporal_score: item.cvss_temporal_score,
+                    cvss_vector: item.cvss_vector.clone(),
+                    exploit_status: item.exploit_status.clone(),
+                    publicly_disclosed: item.publicly_disclosed,
+                    priority_tier: pt.to_string(),
+                    kev_sla_tier: ks.to_string(),
+                    kev_sla_ko: kk.to_string(),
+                    release_date: item.release_date.clone(),
+                    source_url: item.source_url.clone(),
+                    signature_verified: true,
+                    affected_product_ids: Vec::new(),
+                    primary_product_name: item.primary_product_name.clone(),
+                    canonical_resource_types: infer_canonical_resource_types(
+                        &item.primary_product_name,
+                        &item.title,
+                    ),
+                    remediation_summary: item.remediation_summary.clone(),
+                    kb_articles: Vec::new(),
+                    recommended_actions: vec![String::from("upgrade_nvidia_gpu_driver")],
+                    search_blob: String::new(),
+                };
+                entry.search_blob = build_search_blob(&entry, NVIDIA_GPU_SOURCE_FEED, false);
+                let new_idx = cves.len();
+                idx_by_cve.insert(item.cve_id.clone(), new_idx);
+                entry_source_feeds.insert(
+                    item.cve_id.clone(),
+                    String::from(NVIDIA_GPU_SOURCE_FEED),
+                );
+                cves.push(entry);
+                nvidia_gpu_applied += 1;
+            }
+        }
+
         // Pass 2: apply CISA KEV entries (enrich existing MSRC CVEs OR add non-Microsoft KEV CVEs).
         for item in snap
             .entries
@@ -791,6 +882,8 @@ pub fn merge_baseline_and_live_feeds(
                     .unwrap_or("msrc_csaf_baseline");
                 let combined_feed = if prev_feed == "msrc_sug_live" {
                     "msrc_sug_live+cisa_kev"
+                } else if prev_feed == NVIDIA_GPU_SOURCE_FEED {
+                    "nvd_nvidia_gpu+cisa_kev"
                 } else {
                     "msrc_csaf+cisa_kev"
                 };
@@ -999,6 +1092,7 @@ pub fn merge_baseline_and_live_feeds(
             msrc_delta_count: snapshot.map(|s| s.msrc_delta_count).unwrap_or(0),
             cisa_kev_catalog_version,
             cisa_kev_count: cisa_kev_applied,
+            nvidia_gpu_count: nvidia_gpu_applied,
             hot_cve_count,
             baseline_cve_count,
             merged_total_cves,
@@ -1105,12 +1199,30 @@ pub async fn fetch_live_cve_feeds_from_endpoints(
     cutoff_iso: &str,
     allow_loopback_test: bool,
 ) -> LiveCveFeedSnapshot {
+    fetch_live_cve_feeds_from_endpoints_with_nvidia(
+        msrc_base_url,
+        cisa_kev_url,
+        None,
+        cutoff_iso,
+        allow_loopback_test,
+    )
+    .await
+}
+
+pub async fn fetch_live_cve_feeds_from_endpoints_with_nvidia(
+    msrc_base_url: &str,
+    cisa_kev_url: &str,
+    nvd_nvidia_base_url: Option<&str>,
+    cutoff_iso: &str,
+    allow_loopback_test: bool,
+) -> LiveCveFeedSnapshot {
     let mut entries: Vec<LiveCveDeltaEntry> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     let mut msrc_delta_count = 0usize;
     let mut msrc_latest_release_date = cutoff_iso.to_string();
     let mut cisa_kev_catalog_version = String::new();
     let mut cisa_kev_count = 0usize;
+    let mut nvidia_gpu_count = 0usize;
 
     // 1. Fetch CISA KEV catalog (single bounded JSON response, all vendors).
     match fetch_allowlisted_feed_text(cisa_kev_url, allow_loopback_test).await {
@@ -1169,9 +1281,22 @@ pub async fn fetch_live_cve_feeds_from_endpoints(
         }
     }
 
+    // 3. Fetch official NVIDIA GPU Display Driver CVEs from NIST NVD API v2.0 (bounded).
+    if let Some(nvd_url) = nvd_nvidia_base_url {
+        let (nv_items, nv_errors) = fetch_nvd_nvidia_gpu_cves(nvd_url, allow_loopback_test).await;
+        for item in &nv_items {
+            if item.release_date > msrc_latest_release_date {
+                msrc_latest_release_date = item.release_date.clone();
+            }
+        }
+        nvidia_gpu_count = nv_items.len();
+        entries.extend(nv_items);
+        errors.extend(nv_errors);
+    }
+
     let status = if msrc_delta_count > 0 && cisa_kev_count > 0 && errors.is_empty() {
         String::from("synced")
-    } else if msrc_delta_count > 0 || cisa_kev_count > 0 {
+    } else if msrc_delta_count > 0 || cisa_kev_count > 0 || nvidia_gpu_count > 0 {
         String::from("partial")
     } else {
         String::from("failed")
@@ -1185,6 +1310,7 @@ pub async fn fetch_live_cve_feeds_from_endpoints(
         msrc_delta_count,
         cisa_kev_catalog_version,
         cisa_kev_count,
+        nvidia_gpu_count,
         status,
         errors,
         entries,
@@ -1201,6 +1327,8 @@ pub struct LiveCveSyncRunRecord {
     pub duration_ms: u64,
     pub msrc_delta_count: usize,
     pub cisa_kev_count: usize,
+    #[serde(default)]
+    pub nvidia_gpu_count: usize,
     pub cisa_kev_catalog_version: String,
     pub merged_total_cves: usize,
     pub source_revision: String,
@@ -1327,9 +1455,10 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
     let run_id = format!("cve-sync-{started_unix}");
     let baseline = load_msrc_csaf_catalog_async().await;
     let cutoff = baseline_max_release_date(baseline);
-    let snap = fetch_live_cve_feeds_from_endpoints(
+    let snap = fetch_live_cve_feeds_from_endpoints_with_nvidia(
         MSRC_SUG_VULN_BASE_URL,
         CISA_KEV_FEED_URL,
+        Some(NVD_CVE_API_BASE_URL),
         &cutoff,
         false,
     )
@@ -1355,6 +1484,7 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
             "msrc_delta_count": snap.msrc_delta_count,
             "cisa_kev_catalog_version": snap.cisa_kev_catalog_version,
             "cisa_kev_count": snap.cisa_kev_count,
+            "nvidia_gpu_count": snap.nvidia_gpu_count,
             "errors": snap.errors
         });
         if db.settings_mutations_allowed() {
@@ -1384,6 +1514,7 @@ pub async fn trigger_live_cve_feed_sync_with_trigger(
         duration_ms,
         msrc_delta_count: snap.msrc_delta_count,
         cisa_kev_count: snap.cisa_kev_count,
+        nvidia_gpu_count: snap.nvidia_gpu_count,
         cisa_kev_catalog_version: snap.cisa_kev_catalog_version.clone(),
         merged_total_cves: effective.catalog.cves.len(),
         source_revision: effective.catalog.source_revision.clone(),
@@ -1582,6 +1713,7 @@ mod tests {
             msrc_delta_count: 1,
             cisa_kev_catalog_version: kev_ver,
             cisa_kev_count: 2,
+            nvidia_gpu_count: 0,
             status: String::from("synced"),
             errors: Vec::new(),
             entries: all_entries,
@@ -1648,6 +1780,12 @@ mod tests {
                 get(|| async {
                     r#"{"value":[{"cveNumber":"CVE-2026-145693","cveTitle":"Microsoft Exchange Server Spoofing Vulnerability","releaseDate":"2026-12-06T08:00:00-08:00","releaseNumber":"2026-Dec","publiclyDisclosed":"No","exploited":"Yes","tag":"Microsoft Exchange Server","baseScore":"9.3","severity":"Critical"}]}"#
                 }),
+            )
+            .route(
+                "/nvd",
+                get(|| async {
+                    r#"{"resultsPerPage":1,"startIndex":0,"totalResults":1,"vulnerabilities":[{"cve":{"id":"CVE-2025-23244","published":"2025-04-29T18:15:00.000","vulnStatus":"Analyzed","descriptions":[{"lang":"en","value":"NVIDIA GPU Display Driver for Linux contains an out-of-bounds write vulnerability."}],"metrics":{"cvssMetricV31":[{"type":"Primary","cvssData":{"baseScore":8.8,"baseSeverity":"HIGH","vectorString":"CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H"}}]},"configurations":[{"nodes":[{"cpeMatch":[{"vulnerable":true,"criteria":"cpe:2.3:a:nvidia:gpu_display_driver:*:*:*:*:*:*:*:*","versionEndExcluding":"550.163.01"}]},{"cpeMatch":[{"vulnerable":false,"criteria":"cpe:2.3:o:linux:linux_kernel:-:*:*:*:*:*:*:*"}]}]}],"references":[{"url":"https://nvidia.custhelp.com/app/answers/detail/a_id/5630"}]}}]}"#
+                }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -1657,9 +1795,10 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
 
-        let snap = fetch_live_cve_feeds_from_endpoints(
+        let snap = fetch_live_cve_feeds_from_endpoints_with_nvidia(
             &format!("http://{addr}/msrc"),
             &format!("http://{addr}/kev.json"),
+            Some(&format!("http://{addr}/nvd")),
             DEFAULT_BASELINE_CUTOFF_ISO,
             true,
         )
@@ -1667,8 +1806,13 @@ mod tests {
         assert_eq!(snap.status, "synced");
         assert_eq!(snap.msrc_delta_count, 1);
         assert_eq!(snap.cisa_kev_count, 1);
+        assert_eq!(snap.nvidia_gpu_count, 1);
         assert_eq!(snap.cisa_kev_catalog_version, "2026.12.07");
         assert!(snap.errors.is_empty());
+        assert!(snap
+            .entries
+            .iter()
+            .any(|e| e.cve_id == "CVE-2025-23244" && e.source_feed == NVIDIA_GPU_SOURCE_FEED));
     }
 
     #[test]
@@ -1689,6 +1833,7 @@ mod tests {
                 duration_ms: 1200 + i as u64,
                 msrc_delta_count: 1564,
                 cisa_kev_count: 1815,
+                nvidia_gpu_count: 42,
                 cisa_kev_catalog_version: String::from("2026.12.07"),
                 merged_total_cves: 12263,
                 source_revision: String::from("2026-10-patch-tuesday-v1+live(2026-12-07)"),

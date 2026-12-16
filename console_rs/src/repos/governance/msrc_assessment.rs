@@ -486,6 +486,9 @@ pub(super) fn build_msrc_advisory_assessment(
         .and_then(Value::as_str)
         .or_else(|| item.get("title").and_then(Value::as_str))
         .unwrap_or("");
+    let src_feed_str = item.get("source_feed").and_then(Value::as_str);
+    let is_nvidia_gpu_adv = is_nvidia_gpu_driver_advisory(&prod, title_str, src_feed_str);
+    let has_canonical_resource_scope = has_canonical_resource_scope || is_nvidia_gpu_adv;
     let advisory_os_req = classify_advisory_os_requirement(&prod, title_str, &hints);
 
     let mut obs_ev = build_observation_evidence_json(
@@ -508,7 +511,14 @@ pub(super) fn build_msrc_advisory_assessment(
         },
     );
 
-    if !rt_hit && advisory_os_req != AdvisoryOsRequirement::Any {
+    if !rt_hit && is_nvidia_gpu_adv {
+        apply_nvidia_gpu_workload_vm_scope(
+            &mut obs_ev,
+            onto_index,
+            classify_nvidia_advisory_os(&prod, title_str),
+            max_obs_items,
+        );
+    } else if !rt_hit && advisory_os_req != AdvisoryOsRequirement::Any {
         apply_os_workload_vm_scope(
             &mut obs_ev,
             onto_index,

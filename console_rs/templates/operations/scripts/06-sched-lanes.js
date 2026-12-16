@@ -143,7 +143,8 @@
         const errList = Array.isArray(cd.errors) ? cd.errors : [];
         const msrcErrs = errList.filter((e) => e.startsWith("msrc"));
         const kevErrs = errList.filter((e) => e.startsWith("cisa_kev"));
-        const feedStatusText = `MSRC: ${msrcErrs.length ? `오류 (${msrcErrs.join(", ")})` : "정상"} · CISA KEV: ${kevErrs.length ? `오류 (${kevErrs.join(", ")})` : "정상"}`;
+        const nvErrs = errList.filter((e) => e.startsWith("nvd_nvidia"));
+        const feedStatusText = `MSRC: ${msrcErrs.length ? `오류 (${msrcErrs.join(", ")})` : "정상"} · CISA KEV: ${kevErrs.length ? `오류 (${kevErrs.join(", ")})` : "정상"} · NVIDIA GPU: ${nvErrs.length ? `오류 (${nvErrs.join(", ")})` : "정상"}`;
         kvRows = [
           ["실행 시각", runTimeText],
           ["완료 시각", completedText],
@@ -155,9 +156,10 @@
             "CISA KEV 카탈로그",
             `${Number(cd.cisa_kev_count || 0).toLocaleString("ko-KR")}건${cd.cisa_kev_catalog_version ? ` (v${cd.cisa_kev_catalog_version})` : ""}`,
           ],
+          ["NVIDIA GPU 드라이버", `${Number(cd.nvidia_gpu_count || 0).toLocaleString("ko-KR")}건 (NVD CPE)`],
           ["기준 동기화 일자", (window.fdaiFormatRevisionDate && cd.source_revision) ? window.fdaiFormatRevisionDate(cd.source_revision) : (cd.source_revision || "-")],
           ["피드별 상태", feedStatusText],
-          ["동기화 소스 · 저장소", "MSRC SUG v2.0 + CISA KEV · 로컬 캐시 + PostgreSQL"],
+          ["동기화 소스 · 저장소", "MSRC SUG v2.0 + CISA KEV + NVD NVIDIA GPU · 로컬 캐시 + PostgreSQL"],
         ];
         if (errList.length) {
           kvRows.push(["오류 상세", errList.join(" | ")]);

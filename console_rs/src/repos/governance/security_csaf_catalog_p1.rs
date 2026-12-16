@@ -1623,6 +1623,7 @@ pub async fn fetch_security_cves(
             "baseline_msrc_cves": effective.live_meta.baseline_cve_count,
             "live_msrc_delta_cves": effective.live_meta.msrc_delta_count,
             "live_cisa_kev_cves": effective.live_meta.cisa_kev_count,
+            "live_nvidia_gpu_cves": effective.live_meta.nvidia_gpu_count,
             "unified_total_cves": catalog.cves.len() + runtime_cves.len().saturating_sub(msrc_runtime_matched),
             "msrc_total_advisories": catalog.total_advisories,
             "exploited_count": catalog.exploited_count,
