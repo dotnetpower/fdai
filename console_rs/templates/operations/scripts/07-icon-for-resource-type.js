@@ -772,6 +772,16 @@
         return;
       }
       const defaultSub = liveKnownSubs[0] || "미지정";
+      const nvCveSummary = d && d.nvidia_driver_cve_summary && typeof d.nvidia_driver_cve_summary === "object"
+        ? d.nvidia_driver_cve_summary
+        : null;
+      window.__opsNvidiaCveSummary = nvCveSummary;
+      const nvAssessById = new Map();
+      if (nvCveSummary && Array.isArray(nvCveSummary.node_assessments)) {
+        nvCveSummary.node_assessments.forEach((a) => {
+          if (a && a.gpu_id) nvAssessById.set(String(a.gpu_id), a);
+        });
+      }
       const mapped = nodes.map((n, idx) => {
         const collectorSt = String(n.collector_status || "").toLowerCase();
         const powerSt = String(n.power_state || "").toLowerCase();
@@ -832,6 +842,11 @@
           rawSource: n.source || "",
           rawResourceRef: rawRef,
           vmSize: n.vm_size || "",
+          gpuVendor: n.gpu_vendor || (String(n.model || "").toLowerCase().includes("nvidia") ? "NVIDIA" : ""),
+          osType: n.os_type || "",
+          driverVersion: n.driver_version || "",
+          cudaVersion: n.cuda_version || "",
+          cveAssessment: nvAssessById.get(String(rawGpuId)) || null,
           powerState: n.power_state || "",
           isStopped,
           isStale,

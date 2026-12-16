@@ -757,6 +757,14 @@ pub fn detect_steganographic_encoding_payload(raw: &str) -> Option<&'static str>
             if trimmed.len() < 12 {
                 return false;
             }
+            // Exempt Markdown table rows and URL/filesystem paths from ASCII-art steganography FPs.
+            if (trimmed.starts_with('|') && trimmed.ends_with('|'))
+                || trimmed.starts_with("http://")
+                || trimmed.starts_with("https://")
+                || (trimmed.starts_with('/') && !trimmed.contains(' '))
+            {
+                return false;
+            }
             let art_chars = trimmed
                 .bytes()
                 .filter(|b| matches!(b, b'/' | b'\\' | b'_' | b'|' | b'(' | b')' | b'`' | b'.'))

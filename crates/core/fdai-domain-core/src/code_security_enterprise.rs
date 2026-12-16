@@ -171,10 +171,19 @@ fn tokenize_identifier(raw: &str) -> Vec<String> {
                     *tok,
                     "repo" | "prod" | "demo" | "test" | "system" | "default" | "nodepool"
                         | "azure" | "cluster" | "service" | "worker" | "runtime" | "internal"
+                        | "core" | "data" | "main" | "cloud" | "infra" | "common" | "shared"
+                        | "platform" | "client" | "server" | "backend" | "frontend"
                 )
         })
         .map(ToOwned::to_owned)
         .collect()
+}
+
+fn identifier_has_token(haystack: &str, token: &str) -> bool {
+    !token.is_empty()
+        && haystack
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| part.eq_ignore_ascii_case(token))
 }
 
 fn priority_rank(prio: &str) -> u8 {
@@ -231,16 +240,19 @@ pub fn evaluate_code_to_cloud_reachability(
         let w_id = w.resource_id.to_ascii_lowercase();
         let w_type = w.resource_type.to_ascii_lowercase();
 
+        let short_repo = repo_low.rsplit('/').next().unwrap_or(repo_low.as_str());
         let direct_repo_hit = !repo_low.is_empty()
             && (w_hint == repo_low
-                || w_name.contains(&repo_low)
-                || w_id.contains(&repo_low)
-                || w_hint.contains(&repo_low));
+                || (!short_repo.is_empty()
+                    && (w_hint == short_repo
+                        || w_name == short_repo
+                        || w_name == repo_low
+                        || w_id.ends_with(&format!("/{short_repo}")))));
 
         let token_hit = !repo_tokens.is_empty()
             && repo_tokens
                 .iter()
-                .any(|t| w_name.contains(t) || w_hint.contains(t));
+                .any(|t| identifier_has_token(&w_name, t) || identifier_has_token(&w_hint, t));
 
         let is_runtime_compute = w_type.contains("aks")
             || w_type.contains("kubernetes")
@@ -253,7 +265,7 @@ pub fn evaluate_code_to_cloud_reachability(
 
         let pkg_hit = !pkg_tokens.is_empty()
             && is_runtime_compute
-            && pkg_tokens.iter().any(|t| w_name.contains(t));
+            && pkg_tokens.iter().any(|t| identifier_has_token(&w_name, t));
 
         if direct_repo_hit || (is_runtime_compute && (token_hit || pkg_hit)) {
             let label = if w.name.trim().is_empty() {
@@ -676,11 +688,29 @@ fn is_diff_guard_protected_path(path: &str) -> bool {
         return true;
     }
     let norm = path.trim().replace('\\', "/").to_ascii_lowercase();
-    if norm.starts_with('/') || norm.contains("%2e%2e") || norm.contains("..") {
+    if norm.starts_with('/')
+        || norm.contains("%2e%2e")
+        || norm.contains("%2e.")
+        || norm.contains(".%2e")
+        || norm.contains("%2f")
+        || norm.contains("%5c")
+        || norm.contains("..")
+    {
         return true;
     }
     let p = norm.trim_start_matches("./");
+    let file_name = p.rsplit('/').next().unwrap_or(p);
+    let is_code_or_doc = file_name.ends_with(".rs")
+        || file_name.ends_with(".py")
+        || file_name.ends_with(".ts")
+        || file_name.ends_with(".tsx")
+        || file_name.ends_with(".js")
+        || file_name.ends_with(".go")
+        || file_name.ends_with(".md");
     p.starts_with(".github/workflows/")
+        || p.starts_with(".github/actions/")
+        || p == ".github/codeowners"
+        || p == "codeowners"
         || p.starts_with(".git/")
         || p.starts_with("policies/")
         || p.starts_with("migrations/")
@@ -694,7 +724,10 @@ fn is_diff_guard_protected_path(path: &str) -> bool {
         || p.ends_with(".pem")
         || p.ends_with(".key")
         || p.contains("id_rsa")
-        || p.contains("credentials")
+        || (!is_code_or_doc
+            && (file_name == "credentials"
+                || file_name.starts_with("credentials.")
+                || p.ends_with("/credentials")))
 }
 
 /// Evaluates PR Gate (`shadow` advisory vs `enforce` blocking), `diff_guard` protected paths,
@@ -786,14 +819,28 @@ pub fn mask_and_classify_secret(rule_id: &str, raw_match: &str) -> SecretFinding
     } else if rid.contains("github")
         || low_prefix.starts_with("ghp_")
         || low_prefix.starts_with("gho_")
+        || low_prefix.starts_with("ghu_")
+        || low_prefix.starts_with("ghs_")
+        || low_prefix.starts_with("ghr_")
         || low_prefix.starts_with("github_pat_")
     {
         (String::from("github_token"), true, true)
-    } else if rid.contains("aws") || low_prefix.starts_with("akia") {
+    } else if rid.contains("aws")
+        || low_prefix.starts_with("akia")
+        || low_prefix.starts_with("asia")
+    {
         (String::from("aws_access_key"), true, true)
     } else if rid.contains("private-key") || rid.contains("pem") || low_prefix.contains("begin") {
         (String::from("private_key"), false, true)
-    } else if rid.contains("jwt") || rid.contains("bearer") || rid.contains("api-key") || rid.contains("token") {
+    } else if rid.contains("jwt")
+        || rid.contains("bearer")
+        || rid.contains("api-key")
+        || rid.contains("token")
+        || low_prefix.starts_with("sk_live_")
+        || low_prefix.starts_with("xoxb-")
+        || low_prefix.starts_with("xoxp-")
+        || low_prefix.starts_with("aiza")
+    {
         (String::from("api_token"), true, true)
     } else {
         (String::from("generic_secret"), false, false)
@@ -806,6 +853,132 @@ pub fn mask_and_classify_secret(rule_id: &str, raw_match: &str) -> SecretFinding
         requires_live_validity_check: live_check,
         requires_keyvault_rotation_hil: kv_hil,
     }
+}
+
+fn normalize_spdx_atom(raw: &str) -> String {
+    let up = raw.trim().to_ascii_uppercase();
+    // Strip WITH exception suffix when comparing base license IDs only if caller denied the exact base ID.
+    let base = up
+        .split_once(" WITH ")
+        .map_or(up.as_str(), |(lhs, _)| lhs.trim());
+    base.trim_end_matches('+')
+        .trim_end_matches("-ONLY")
+        .trim_end_matches("-OR-LATER")
+        .to_string()
+}
+
+fn spdx_atom_matches_forbidden(atom: &str, forbidden_licenses: &[String]) -> Option<String> {
+    let atom_up = atom.trim().to_ascii_uppercase();
+    if atom_up.is_empty() {
+        return None;
+    }
+    let atom_base = normalize_spdx_atom(&atom_up);
+    for deny in forbidden_licenses {
+        let d_up = deny.trim().to_ascii_uppercase();
+        if d_up.is_empty() {
+            continue;
+        }
+        let d_base = normalize_spdx_atom(&d_up);
+        // Exact match OR canonical base match (e.g. `GPL-3.0-only` matches `GPL-3.0`,
+        // while `LGPL-3.0-only` NEVER false-positives against `GPL-3.0`).
+        if atom_up == d_up || (!atom_base.is_empty() && atom_base == d_base) {
+            return Some(d_up);
+        }
+    }
+    None
+}
+
+fn split_spdx_top_level<'a>(expr: &'a str, op: &str) -> Vec<&'a str> {
+    let mut parts = Vec::new();
+    let bytes = expr.as_bytes();
+    let op_bytes = op.as_bytes();
+    let mut depth = 0_usize;
+    let mut start = 0_usize;
+    let mut i = 0_usize;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' => depth = depth.saturating_add(1),
+            b')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0
+            && i + op_bytes.len() <= bytes.len()
+            && bytes[i..i + op_bytes.len()].eq_ignore_ascii_case(op_bytes)
+        {
+            parts.push(expr[start..i].trim());
+            i += op_bytes.len();
+            start = i;
+            continue;
+        }
+        i += 1;
+    }
+    parts.push(expr[start..].trim());
+    parts
+}
+
+fn strip_outer_parens(mut s: &str) -> &str {
+    loop {
+        let t = s.trim();
+        if !(t.starts_with('(') && t.ends_with(')')) {
+            return t;
+        }
+        let mut depth = 0_usize;
+        let mut balanced_outer = true;
+        for (idx, b) in t.bytes().enumerate() {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 && idx + 1 < t.len() {
+                        balanced_outer = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if balanced_outer {
+            s = &t[1..t.len() - 1];
+        } else {
+            return t;
+        }
+    }
+}
+
+/// Evaluates an SPDX boolean license expression (`OR` = consumer may choose any allowed branch;
+/// `AND` = consumer must satisfy all branches). Returns `Some(matched_deny)` iff forbidden.
+fn eval_spdx_expression_forbidden(expr: &str, forbidden_licenses: &[String]) -> Option<String> {
+    let trimmed = strip_outer_parens(expr);
+    if trimmed.is_empty() {
+        return None;
+    }
+    // Lowest precedence: OR (disjunction) — allowed if ANY branch is allowed.
+    let or_branches = split_spdx_top_level(trimmed, " OR ");
+    if or_branches.len() > 1 {
+        let mut first_deny: Option<String> = None;
+        for branch in or_branches {
+            match eval_spdx_expression_forbidden(branch, forbidden_licenses) {
+                None => return None,
+                Some(d) => {
+                    if first_deny.is_none() {
+                        first_deny = Some(d);
+                    }
+                }
+            }
+        }
+        return first_deny;
+    }
+    // Higher precedence: AND (conjunction) — forbidden if ANY branch is forbidden.
+    let and_branches = split_spdx_top_level(trimmed, " AND ");
+    if and_branches.len() > 1 {
+        for branch in and_branches {
+            if let Some(d) = eval_spdx_expression_forbidden(branch, forbidden_licenses) {
+                return Some(d);
+            }
+        }
+        return None;
+    }
+    spdx_atom_matches_forbidden(trimmed, forbidden_licenses)
 }
 
 /// Evaluates license policy deterministically for an SBOM component.
@@ -830,16 +1003,13 @@ pub fn evaluate_sbom_license_policy(
         };
     }
 
-    for deny in forbidden_licenses {
-        let d = deny.trim().to_ascii_uppercase();
-        if !d.is_empty() && lic_up.contains(&d) {
-            return SbomLicenseVerdict {
-                purl: purl.to_string(),
-                license_spdx: lic.to_string(),
-                forbidden: true,
-                reason: format!("forbidden_license_match:{d}"),
-            };
-        }
+    if let Some(matched) = eval_spdx_expression_forbidden(lic, forbidden_licenses) {
+        return SbomLicenseVerdict {
+            purl: purl.to_string(),
+            license_spdx: lic.to_string(),
+            forbidden: true,
+            reason: format!("forbidden_license_match:{matched}"),
+        };
     }
 
     SbomLicenseVerdict {
@@ -1106,5 +1276,68 @@ mod tests {
         assert_eq!(diff.persisting_count, 1);
         assert!(!diff.coverage_complete);
         assert_eq!(diff.missing_scanners, vec!["gitleaks"]);
+    }
+
+    #[test]
+    fn round3_reachability_spdx_boolean_license_diff_guard_and_secret_precision() {
+        // 1. Reachability FP fix: token "order" must NOT substring-match "border-gateway"
+        let workloads = vec![OntologyWorkloadRef {
+            resource_id: "/subscriptions/sub1/resourceGroups/rg/providers/Microsoft.App/containerApps/border-gateway".into(),
+            name: "border-gateway".into(),
+            resource_type: "compute.containerapp".into(),
+            repo_hint: "border-gateway".into(),
+            image_digest: String::new(),
+            internet_exposed: true,
+            waf_protected: false,
+            private_network_only: false,
+        }];
+        let r_fp = evaluate_code_to_cloud_reachability("org/order-service", None, &workloads);
+        assert!(!r_fp.deployed, "order-service must not substring-match border-gateway");
+
+        // 2. SPDX License FP & FN fix: LGPL-3.0 != GPL-3.0, MIT OR GPL-3.0 allowed, MIT AND GPL-3.0 blocked
+        let deny = vec![String::from("GPL-3.0"), String::from("AGPL-3.0")];
+        assert!(
+            !evaluate_sbom_license_policy("pkg:cargo/foo@1.0", "LGPL-3.0-only", &deny).forbidden,
+            "LGPL-3.0-only must not FP against GPL-3.0"
+        );
+        assert!(
+            !evaluate_sbom_license_policy("pkg:cargo/bar@1.0", "MIT OR GPL-3.0-only", &deny).forbidden,
+            "Dual-licensed MIT OR GPL-3.0-only must be allowed via MIT branch"
+        );
+        assert!(
+            evaluate_sbom_license_policy("pkg:cargo/baz@1.0", "MIT AND GPL-3.0-or-later", &deny).forbidden,
+            "Conjunctive MIT AND GPL-3.0-or-later must be blocked"
+        );
+
+        // 3. Diff guard FP fix: Rust source file containing `credentials` in name is allowed, while `.aws/credentials` is blocked
+        let policy = PrGatePolicy {
+            mode: "enforce".into(),
+            block_on_p0: true,
+            block_on_kev: true,
+            block_on_active_secret: true,
+            block_on_forbidden_license: true,
+        };
+        let ok_code = evaluate_pr_gate_and_patch_safeguards(
+            &policy,
+            &[],
+            &[String::from("src/credentials_validator.rs")],
+            "alice",
+            Some("bob"),
+        );
+        assert!(!ok_code.blocked, "Source file credentials_validator.rs must not FP diff guard");
+        let bad_cred = evaluate_pr_gate_and_patch_safeguards(
+            &policy,
+            &[],
+            &[String::from(".aws/credentials")],
+            "alice",
+            Some("bob"),
+        );
+        assert!(bad_cred.blocked, ".aws/credentials must remain blocked by diff guard");
+
+        // 4. Secret classification FN fix: ghs_ and ASIA temporary tokens
+        let ghs = mask_and_classify_secret("generic", "ghs_1234567890abcdefghij1234567890");
+        assert_eq!(ghs.secret_kind, "github_token");
+        let asia = mask_and_classify_secret("generic", "ASIAIOSFODNN7EXAMPLE");
+        assert_eq!(asia.secret_kind, "aws_access_key");
     }
 }

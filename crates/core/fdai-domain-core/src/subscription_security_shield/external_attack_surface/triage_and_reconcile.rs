@@ -518,9 +518,69 @@ fn is_iot_ot_port(port: u16) -> bool {
     matches!(port, 102 | 502 | 1883 | 8883 | 20000 | 47808)
 }
 
+fn has_ascii_word(hay: &str, token: &str) -> bool {
+    let bytes = hay.as_bytes();
+    let tlen = token.len();
+    if tlen == 0 || bytes.len() < tlen {
+        return false;
+    }
+    let mut start = 0_usize;
+    while let Some(rel) = hay[start..].find(token) {
+        let idx = start + rel;
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after_idx = idx + tlen;
+        let after_ok = after_idx == bytes.len() || !bytes[after_idx].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+fn has_path_segment(hay: &str, path_prefix: &str) -> bool {
+    let bytes = hay.as_bytes();
+    let plen = path_prefix.len();
+    if plen == 0 || bytes.len() < plen {
+        return false;
+    }
+    let mut start = 0_usize;
+    while let Some(rel) = hay[start..].find(path_prefix) {
+        let idx = start + rel;
+        let after_idx = idx + plen;
+        let after_ok = after_idx == bytes.len()
+            || matches!(
+                bytes[after_idx],
+                b'/' | b'?' | b'#' | b' ' | b'\t' | b'\n' | b'\r' | b'"' | b'\'' | b')' | b',' | b';'
+            );
+        if after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
+fn has_token_prefix(hay: &str, prefix: &str) -> bool {
+    let bytes = hay.as_bytes();
+    let plen = prefix.len();
+    if plen == 0 || bytes.len() < plen {
+        return false;
+    }
+    let mut start = 0_usize;
+    while let Some(rel) = hay[start..].find(prefix) {
+        let idx = start + rel;
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        if before_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
 fn looks_like_login_or_vpn(hay: &str) -> bool {
-    [
-        "vpn",
+    let phrase_hit = [
         "fortinet",
         "fortigate",
         "globalprotect",
@@ -530,6 +590,19 @@ fn looks_like_login_or_vpn(hay: &str) -> bool {
         "citrix",
         "netscaler",
         "sonicwall",
+        "rdweb",
+        "webmail",
+        "admin login",
+    ]
+    .iter()
+    .any(|kw| hay.contains(kw));
+    if phrase_hit {
+        return true;
+    }
+    if ["vpn", "sso"].iter().any(|w| has_ascii_word(hay, w)) {
+        return true;
+    }
+    [
         "/remote/login",
         "/owa",
         "/ecp",
@@ -538,17 +611,13 @@ fn looks_like_login_or_vpn(hay: &str) -> bool {
         "/signin",
         "/sign-in",
         "/auth",
-        "rdweb",
-        "webmail",
-        "admin login",
-        "sso",
     ]
     .iter()
-    .any(|kw| hay.contains(kw))
+    .any(|p| has_path_segment(hay, p))
 }
 
 fn looks_like_devops_or_default(hay: &str) -> bool {
-    [
+    let phrase_hit = [
         "jenkins",
         "gitlab",
         "grafana",
@@ -564,18 +633,40 @@ fn looks_like_devops_or_default(hay: &str) -> bool {
         "iis windows server",
         "tomcat",
         "/.git",
-        "/.env",
         "index of /",
-        "staging",
-        "dev-",
-        "test-",
     ]
     .iter()
-    .any(|kw| hay.contains(kw))
+    .any(|kw| hay.contains(kw));
+    if phrase_hit {
+        return true;
+    }
+    has_path_segment(hay, "/.env")
+        || hay.contains("/.env.")
+        || has_ascii_word(hay, "staging")
+        || has_token_prefix(hay, "dev-")
+        || has_token_prefix(hay, "test-")
 }
 
 fn looks_like_secret_leak(hay: &str) -> bool {
-    ["/.env", "/.git/config", "credentials", "api_key", "aws_access_key", "id_rsa", "secret_leak"]
+    has_path_segment(hay, "/.env")
+        || hay.contains("/.env.")
+        || [
+            "/.git/config",
+            "/.aws/credentials",
+            "credentials.json",
+            "credentials.yml",
+            "credentials.yaml",
+            "credentials.xml",
+            "credentials.txt",
+            "google_application_credentials",
+            "exposed_credentials",
+            "credentials_leak",
+            "leaked credentials",
+            "api_key",
+            "aws_access_key",
+            "id_rsa",
+            "secret_leak",
+        ]
         .iter()
         .any(|kw| hay.contains(kw))
 }
@@ -1213,5 +1304,28 @@ mod tests {
         );
         assert_eq!(report.summary.exposed_db_or_admin_ports, 2);
         assert_eq!(report.assessments[0].port, 5432);
+    }
+
+    #[test]
+    fn round4_easm_domain_heuristics_eliminate_sso_owasp_cors_credentials_and_latest_fps() {
+        // Login/VPN: `processor`, `crossorigin`, `/owasp`, `/authors` must NOT FP as SSO/OWA/Auth!
+        assert!(!looks_like_login_or_vpn("intel processor crossorigin-resource-policy"));
+        assert!(!looks_like_login_or_vpn("https://docs.contoso.example/owasp/top10"));
+        assert!(!looks_like_login_or_vpn("https://blog.contoso.example/authors/alice"));
+        assert!(looks_like_login_or_vpn("https://sso.contoso.example/auth/callback"));
+        assert!(looks_like_login_or_vpn("https://mail.contoso.example/owa/auth/logon.aspx"));
+
+        // Secret leak: CORS `Access-Control-Allow-Credentials` and `/.envelope` must NOT FP!
+        assert!(!looks_like_secret_leak("access-control-allow-credentials: true"));
+        assert!(!looks_like_secret_leak("https://api.contoso.example/.envelope"));
+        assert!(looks_like_secret_leak("https://api.contoso.example/.env.production"));
+        assert!(looks_like_secret_leak("https://api.contoso.example/.aws/credentials"));
+        assert!(looks_like_secret_leak("exposed credentials.json backup"));
+
+        // DevOps/Default: `latest-release`, `fastest-cdn` must NOT FP on `test-`, while `dev-api` matches!
+        assert!(!looks_like_devops_or_default("https://cdn.contoso.example/latest-release/app.js"));
+        assert!(!looks_like_devops_or_default("fastest-cdn.contoso.example"));
+        assert!(looks_like_devops_or_default("dev-shadow.contoso.example"));
+        assert!(looks_like_devops_or_default("test-portal.contoso.example"));
     }
 }

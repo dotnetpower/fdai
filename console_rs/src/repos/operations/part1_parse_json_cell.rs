@@ -1178,10 +1178,34 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
         if !resource_ref.is_empty() {
             observed_resource_refs.insert(resource_ref.to_ascii_lowercase());
         }
+        let model_str = str_field(detail, &["model"]);
+        let driver_version = {
+            let dv = str_field(detail, &["driver_version"]);
+            if dv.is_empty() {
+                str_field(detail, &["nvidia_driver_version"])
+            } else {
+                dv
+            }
+        };
+        let cuda_version = str_field(detail, &["cuda_version"]);
+        let gpu_vendor = if model_str.to_ascii_lowercase().contains("nvidia")
+            || str_field(detail, &["source"])
+                .to_ascii_lowercase()
+                .contains("nvidia")
+        {
+            "NVIDIA"
+        } else if model_str.to_ascii_lowercase().contains("amd") {
+            "AMD"
+        } else {
+            "Unknown"
+        };
         let entry = json!({
             "key": key,
             "gpu_id": gpu_id,
-            "model": str_field(detail, &["model"]),
+            "model": model_str,
+            "gpu_vendor": gpu_vendor,
+            "driver_version": if driver_version.is_empty() { Value::Null } else { json!(driver_version) },
+            "cuda_version": if cuda_version.is_empty() { Value::Null } else { json!(cuda_version) },
             "source": str_field(detail, &["source"]),
             "resource_ref": resource_ref,
             "collector_status": collector_status,
@@ -1256,11 +1280,30 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
                 }
             };
             let collector_status = if stopped { "stopped" } else { "not-measured" };
+            let gpu_vendor = if model.to_ascii_lowercase().contains("nvidia") {
+                "NVIDIA"
+            } else if model.to_ascii_lowercase().contains("amd") {
+                "AMD"
+            } else {
+                "Unknown"
+            };
+            let os_type = {
+                let o1 = str_field(&doc, &["properties", "properties", "storageProfile", "osDisk", "osType"]);
+                if !o1.is_empty() {
+                    o1
+                } else {
+                    str_field(&doc, &["properties", "storageProfile", "osDisk", "osType"])
+                }
+            };
             azure_gpu_nodes.push(json!({
                 "key": format!("inventory:gpu-vm:{vm_name}"),
                 "gpu_id": vm_name,
                 "model": model,
+                "gpu_vendor": gpu_vendor,
                 "vm_size": vm_size,
+                "os_type": if os_type.is_empty() { Value::Null } else { json!(os_type) },
+                "driver_version": Value::Null,
+                "cuda_version": Value::Null,
                 "power_state": power_state,
                 "location": location,
                 "resource_group": resource_group,

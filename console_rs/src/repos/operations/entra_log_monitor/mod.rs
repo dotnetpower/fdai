@@ -597,11 +597,35 @@ fn parse_log_analytics_table_rows(payload: &Value) -> Vec<Value> {
     out
 }
 
+fn contains_client_token(hay: &str, token: &str) -> bool {
+    if token.is_empty() || hay.len() < token.len() {
+        return false;
+    }
+    let bytes = hay.as_bytes();
+    let tlen = token.len();
+    let mut offset = 0usize;
+    while let Some(rel) = hay[offset..].find(token) {
+        let start = offset + rel;
+        let end = start + tlen;
+        let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        offset = start + 1;
+        while offset < hay.len() && !hay.is_char_boundary(offset) {
+            offset += 1;
+        }
+    }
+    false
+}
+
 fn is_legacy_auth_record(rec: &EntraSignInRecord) -> bool {
     let client = rec.client_app_used.trim().to_ascii_lowercase();
     let proto = rec.authentication_protocol.trim().to_ascii_lowercase();
     let legacy_clients = [
         "imap",
+        "imap4",
         "pop3",
         "pop",
         "smtp",
@@ -614,7 +638,10 @@ fn is_legacy_auth_record(rec: &EntraSignInRecord) -> bool {
         "authenticated smtp",
     ];
     let legacy_proto = matches!(proto.as_str(), "ropc" | "basic" | "ntlm" | "legacy");
-    legacy_proto || legacy_clients.iter().any(|tok| client.contains(tok))
+    legacy_proto
+        || legacy_clients
+            .iter()
+            .any(|tok| contains_client_token(&client, tok))
 }
 
 fn classify_signin_signal_category(signal_id: &str, kind: ActivitySignalKind) -> (&'static str, &'static str, &'static str) {
@@ -842,41 +869,55 @@ fn classify_directory_audit_event(
             || low.contains("certificates and secrets management")
             || low.contains("add owner to application")
             || low.contains("add owner to service principal")
+            || low.contains("federated identity credential")
         {
             let app_pseudo = pseudonymize_app(key, if target_raw.is_empty() { &actor_raw } else { &target_raw });
             (
                 "app_credential_change",
                 "critical",
                 "T1098.001",
-                String::from("애플리케이션 또는 서비스 주체에 신규 시크릿·인증서 또는 소유자가 추가되었습니다."),
-                String::from("A new secret, certificate, or owner was added to an application or service principal."),
-                String::from("신규 등록된 앱 자격 증명의 승인 근거를 확인하고 미인가 시크릿은 즉시 폐기하세요."),
-                String::from("Validate authorization for the newly added application credential and revoke any unapproved secrets."),
+                String::from("애플리케이션 또는 서비스 주체에 신규 시크릿·인증서·페더레이션 자격 증명 또는 소유자가 추가되었습니다."),
+                String::from("A new secret, certificate, federated identity credential, or owner was added to an application or service principal."),
+                String::from("신규 등록된 앱 자격 증명(OIDC 페더레이션 포함)의 승인 근거를 확인하고 미인가 시크릿은 즉시 폐기하세요."),
+                String::from("Validate authorization for the newly added application credential (including OIDC federation) and revoke any unapproved credentials."),
                 Some((app_pseudo, String::from("audit_credential_added"), ts_ms)),
             )
-        } else if low.contains("conditional access policy") {
-            let sev = if low.contains("delete") {
+        } else if low.contains("conditional access policy")
+            || low.contains("named location")
+            || (low.contains("domain") && low.contains("federat"))
+        {
+            let is_domain_fed = low.contains("domain") && low.contains("federat");
+            let sev = if low.contains("delete") || is_domain_fed {
                 "critical"
             } else {
                 "high"
             };
+            let mitre = if is_domain_fed { "T1484.002" } else { "T1562.001" };
             (
                 "ca_policy_change",
                 sev,
-                "T1562.001",
-                if low.contains("delete") {
+                mitre,
+                if is_domain_fed {
+                    String::from("Entra ID 도메인 페더레이션 설정 변경(Golden SAML 위험)이 감지되었습니다.")
+                } else if low.contains("named location") {
+                    String::from("조건부 액세스 신뢰 위치(Named Location) 변경이 감지되었습니다.")
+                } else if low.contains("delete") {
                     String::from("조건부 액세스(Conditional Access) 정책 삭제가 감지되었습니다.")
                 } else {
                     String::from("조건부 액세스(Conditional Access) 정책 변경이 감지되었습니다.")
                 },
-                if low.contains("delete") {
+                if is_domain_fed {
+                    String::from("Entra ID domain federation settings modification (Golden SAML risk) was detected.")
+                } else if low.contains("named location") {
+                    String::from("Conditional Access Named Location modification was detected.")
+                } else if low.contains("delete") {
                     String::from("Deletion of a Conditional Access policy was detected.")
                 } else {
                     String::from("Modification of a Conditional Access policy was detected.")
                 },
-                String::from("제외 대상 추가나 정책 비활성화 여부를 비교 검토하고 기준 정책으로 복원하세요."),
-                String::from("Diff the policy change for newly added exclusions or disabled controls and restore the baseline policy."),
-            None,
+                String::from("제외 대상·신뢰 IP·페더레이션 신뢰 변경 여부를 즉시 비교 검토하고 기준 정책으로 복원하세요."),
+                String::from("Diff the policy, trusted IP, or federation change for unauthorized exclusions or trust modifications and restore the baseline."),
+                None,
             )
         } else if low.contains("consent to application")
             || low.contains("add app role assignment")
@@ -980,6 +1021,7 @@ fn analyze_entra_payloads_with_key(
     let mut daily_map: BTreeMap<String, DailyBucket> = BTreeMap::new();
     let mut actor_map: BTreeMap<String, ActorAgg> = BTreeMap::new();
     let mut sp_track_map: BTreeMap<(String, String), SpSecretTrackerEntry> = BTreeMap::new();
+    let mut legacy_auth_buckets: BTreeMap<(String, String, bool), (u64, i64)> = BTreeMap::new();
     let mut signals: Vec<NormalizedEntraSignal> = Vec::new();
 
     for rec in &all_signin_records {
@@ -1052,25 +1094,74 @@ fn analyze_entra_payloads_with_key(
         }
 
         if is_legacy_auth_record(rec) {
-            counts.legacy_auth_hits += 1;
-            bucket.high_risk_events += 1;
+            let succeeded = rec.error_code.unwrap_or(0) == 0;
+            if succeeded {
+                counts.legacy_auth_hits += 1;
+                bucket.high_risk_events += 1;
+            }
             let actor_hmac = pseudonymize_with_key(key, "actor", &rec.user_principal_name);
             let ip_hmac = pseudonymize_with_key(key, "ip", &rec.ip_address);
+            let entry = legacy_auth_buckets
+                .entry((actor_hmac, ip_hmac, succeeded))
+                .or_insert((0, ts));
+            entry.0 += 1;
+            if ts > entry.1 {
+                entry.1 = ts;
+            }
+        }
+    }
+
+    for ((actor_hmac, ip_hmac, succeeded), (attempts, last_ts)) in legacy_auth_buckets {
+        if succeeded {
             let (s_ko, s_en, a_ko, a_en) = signin_category_copy("legacy_auth", "high");
+            let suffix_ko = if attempts > 1 {
+                format!(" (성공 {attempts}회)")
+            } else {
+                String::new()
+            };
+            let suffix_en = if attempts > 1 {
+                format!(" ({attempts} succeeded)")
+            } else {
+                String::new()
+            };
             signals.push(NormalizedEntraSignal {
-                signal_id: format!("entra-signin-legacy_auth-{actor_hmac}-{ts}"),
-                timestamp_ms: ts,
-                timestamp_utc: unix_ms_to_utc_rfc3339(ts),
+                signal_id: format!("entra-signin-legacy_auth-{actor_hmac}-{last_ts}"),
+                timestamp_ms: last_ts,
+                timestamp_utc: unix_ms_to_utc_rfc3339(last_ts),
                 plane: "entra_signin",
                 category: "legacy_auth",
                 severity: "high",
                 mitre_technique: "T1078",
                 actor_hmac,
                 ip_hmac,
-                summary_ko: s_ko,
-                summary_en: s_en,
+                summary_ko: format!("{s_ko}{suffix_ko}"),
+                summary_en: format!("{s_en}{suffix_en}"),
                 recommended_action_ko: a_ko,
                 recommended_action_en: a_en,
+            });
+        } else {
+            signals.push(NormalizedEntraSignal {
+                signal_id: format!("entra-signin-legacy_auth_blocked-{actor_hmac}-{last_ts}"),
+                timestamp_ms: last_ts,
+                timestamp_utc: unix_ms_to_utc_rfc3339(last_ts),
+                plane: "entra_signin",
+                category: "legacy_auth_blocked",
+                severity: "low",
+                mitre_technique: "T1078",
+                actor_hmac,
+                ip_hmac,
+                summary_ko: format!(
+                    "조건부 액세스 또는 인증 정책에 의해 차단된 레거시 인증 시도가 관측되었습니다. (차단 {attempts}회)"
+                ),
+                summary_en: format!(
+                    "Legacy authentication attempts were blocked by Conditional Access or sign-in policy ({attempts} blocked)."
+                ),
+                recommended_action_ko: String::from(
+                    "차단 정책은 정상 동작 중입니다. 잔존 레거시 클라이언트(IMAP/SMTP 등)를 최신 OAuth2로 전환하세요.",
+                ),
+                recommended_action_en: String::from(
+                    "Blocking policy is working as intended; migrate remaining legacy mail/script clients to modern OAuth2.",
+                ),
             });
         }
     }

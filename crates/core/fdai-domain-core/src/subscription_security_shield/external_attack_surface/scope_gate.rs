@@ -35,6 +35,14 @@ fn is_blocked_ipv4(ip: Ipv4Addr) -> Option<&'static str> {
     if a == 100 && (64..=127).contains(&b) {
         return Some("cgnat_100_64_ipv4_blocked");
     }
+    // Azure WireServer / host fabric metadata & DNS endpoint (`168.63.129.16`).
+    if a == 168 && b == 63 && c == 129 && d == 16 {
+        return Some("azure_wireserver_168_63_129_16_blocked");
+    }
+    // IETF protocol assignments (`192.0.0.0/24`) and RFC 2544 benchmarking (`198.18.0.0/15`).
+    if (a == 192 && b == 0 && c == 0) || (a == 198 && (b == 18 || b == 19)) {
+        return Some("ietf_special_purpose_ipv4_blocked");
+    }
     if ip.is_multicast() || ip.is_broadcast() {
         return Some("multicast_or_broadcast_ipv4_blocked");
     }
@@ -49,14 +57,8 @@ fn is_blocked_ipv6(ip: Ipv6Addr) -> Option<&'static str> {
         return is_blocked_ipv4(mapped);
     }
     let segs = ip.segments();
-    // NAT64 well-known prefix 64:ff9b::/96 embeds an IPv4 address in the low 32 bits.
-    if segs[0] == 0x0064
-        && segs[1] == 0xff9b
-        && segs[2] == 0
-        && segs[3] == 0
-        && segs[4] == 0
-        && segs[5] == 0
-    {
+    // Deprecated IPv4-compatible IPv6 `::a.b.c.d` (e.g., `::169.254.169.254`, `::127.0.0.1`).
+    if segs[0..6] == [0, 0, 0, 0, 0, 0] && (segs[6] != 0 || segs[7] > 1) {
         let embedded = Ipv4Addr::new(
             (segs[6] >> 8) as u8,
             (segs[6] & 0xff) as u8,
@@ -66,6 +68,34 @@ fn is_blocked_ipv6(ip: Ipv6Addr) -> Option<&'static str> {
         if let Some(reason) = is_blocked_ipv4(embedded) {
             return Some(reason);
         }
+    }
+    // NAT64 well-known (`64:ff9b::/96`) and local-use (`64:ff9b:1::/48`) prefixes embed IPv4.
+    if segs[0] == 0x0064 && segs[1] == 0xff9b && ((segs[2..6] == [0, 0, 0, 0]) || segs[2] == 1) {
+        let embedded = Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            (segs[6] & 0xff) as u8,
+            (segs[7] >> 8) as u8,
+            (segs[7] & 0xff) as u8,
+        );
+        if let Some(reason) = is_blocked_ipv4(embedded) {
+            return Some(reason);
+        }
+    }
+    // 6to4 (`2002::/16`) embeds IPv4 in segments[1..3].
+    if segs[0] == 0x2002 {
+        let embedded = Ipv4Addr::new(
+            (segs[1] >> 8) as u8,
+            (segs[1] & 0xff) as u8,
+            (segs[2] >> 8) as u8,
+            (segs[2] & 0xff) as u8,
+        );
+        if let Some(reason) = is_blocked_ipv4(embedded) {
+            return Some(reason);
+        }
+    }
+    // Teredo (`2001:0000::/32`) and IPv6 documentation (`2001:db8::/32`).
+    if segs[0] == 0x2001 && (segs[1] == 0x0000 || segs[1] == 0x0db8) {
+        return Some("special_purpose_ipv6_blocked");
     }
     if ip.is_unspecified() {
         return Some("unspecified_ipv6_blocked");
@@ -200,7 +230,12 @@ pub fn validate_authorization_scope(
         || h.ends_with(".localhost")
         || h.ends_with(".local")
         || h.ends_with(".internal")
+        || h.ends_with(".svc.cluster.local")
+        || h.ends_with(".cluster.local")
+        || h == "metadata"
+        || h == "instance-data"
         || h == "metadata.google.internal"
+        || h == "metadata.azure.internal"
     {
         return AuthorizationScopeDecision::DeniedBlockedAddress {
             reason: format!("internal_or_metadata_hostname_blocked:{h}"),
@@ -343,9 +378,9 @@ pub fn validate_sandbox_probe_url(
             reason: String::from("url_missing_authority"),
         };
     }
-    if authority.contains('@') {
+    if authority.contains('@') || authority.contains('%') {
         return AuthorizationScopeDecision::DeniedBlockedAddress {
-            reason: String::from("embedded_url_credentials_blocked"),
+            reason: String::from("embedded_url_credentials_or_percent_smuggling_blocked"),
         };
     }
     let host = if let Some(after_bracket) = authority.strip_prefix('[') {
@@ -353,6 +388,11 @@ pub fn validate_sandbox_probe_url(
     } else {
         authority.split(':').next().unwrap_or("")
     };
+    if host.trim().is_empty() {
+        return AuthorizationScopeDecision::DeniedInvalidTarget {
+            reason: String::from("url_missing_host"),
+        };
+    }
     validate_authorization_scope(host, resolved_clean, policy)
 }
 
@@ -395,5 +435,14 @@ mod tests {
         assert!(!validate_sandbox_probe_url("https://vpn.contoso.example/login", "64:ff9b::169.254.169.254", &policy).is_allowed());
         assert!(!validate_sandbox_probe_url("https://169.254.169.254\\@vpn.contoso.example/", "203.0.113.42", &policy).is_allowed());
         assert!(validate_sandbox_probe_url("HTTPS://vpn.contoso.example/login", "203.0.113.42", &policy).is_allowed());
+
+        // Round 4 SSRF hardening: Azure WireServer, IPv4-compat/6to4/Teredo IPv6, empty host, percent smuggling.
+        assert!(!validate_sandbox_probe_url("http://168.63.129.16/machine/?comp=goalstate", "168.63.129.16", &policy).is_allowed());
+        assert!(!validate_sandbox_probe_url("https://vpn.contoso.example/", "::169.254.169.254", &policy).is_allowed());
+        assert!(!validate_sandbox_probe_url("https://vpn.contoso.example/", "2002:a9fe:a9fe::1", &policy).is_allowed());
+        assert!(!validate_sandbox_probe_url("https://vpn.contoso.example/", "2001:0000:4136:e378::1", &policy).is_allowed());
+        assert!(!validate_sandbox_probe_url("https://:443/login", "203.0.113.42", &policy).is_allowed());
+        assert!(!validate_sandbox_probe_url("https://vpn.contoso.example%2f@169.254.169.254/", "203.0.113.42", &policy).is_allowed());
+        assert!(!validate_sandbox_probe_url("http://metadata.azure.internal/", "203.0.113.42", &policy).is_allowed());
     }
 }

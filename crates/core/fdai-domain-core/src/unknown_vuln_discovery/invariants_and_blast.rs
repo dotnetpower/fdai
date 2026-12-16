@@ -14,6 +14,15 @@ use super::{
     SecurityInvariantDsl,
 };
 
+fn is_attack_reachability_relation(rel: SecurityRelation) -> bool {
+    !matches!(
+        rel,
+        SecurityRelation::UnrestrictedEgressToInternet
+            | SecurityRelation::ModifiedBy
+            | SecurityRelation::LacksDataplaneDiagnosticSink
+    )
+}
+
 pub fn evaluate_security_invariants(
     dsl: &SecurityInvariantDsl,
     snapshot: &SubscriptionSecuritySnapshot,
@@ -27,7 +36,9 @@ pub fn evaluate_security_invariants(
     });
     let mut adj_map: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for e in &snapshot.edges {
-        adj_map.entry(e.from.as_str()).or_default().push(e.to.as_str());
+        if is_attack_reachability_relation(e.relation) {
+            adj_map.entry(e.from.as_str()).or_default().push(e.to.as_str());
+        }
     }
     let crown_ids: BTreeSet<&str> = snapshot
         .nodes
@@ -120,13 +131,16 @@ pub fn evaluate_security_invariants(
                     | SecurityNodeKind::ContainerCluster
             )
     });
-    let mut mi_counts: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut mi_identities: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for e in &snapshot.edges {
         if e.relation == SecurityRelation::HasIdentity {
-            *mi_counts.entry(e.from.as_str()).or_insert(0) += 1;
+            mi_identities
+                .entry(e.from.as_str())
+                .or_default()
+                .insert(e.to.as_str());
         }
     }
-    let multi_mi = mi_counts.values().any(|&c| c >= 2);
+    let multi_mi = mi_identities.values().any(|ids| ids.len() >= 2);
     results.push(InvariantViolationRecord {
         invariant_id: String::from("INV-03"),
         violated: local_auth_gap || multi_mi,

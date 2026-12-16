@@ -108,17 +108,21 @@ pub fn audit_iam_policy_escalation_and_ransomware(
     );
     let mut out = Vec::new();
 
-    if evaluate_iam_effective_permission(
-        statements,
+    const ESCALATION_ACTIONS: &[&str] = &[
         "Microsoft.Authorization/roleAssignments/write",
-        target_resource,
-        context,
-    ) || evaluate_iam_effective_permission(
-        statements,
+        "Microsoft.Authorization/roleDefinitions/write",
+        "Microsoft.Authorization/elevateAccess/Action",
         "iam:AttachRolePolicy",
-        target_resource,
-        context,
-    ) {
+        "iam:AttachUserPolicy",
+        "iam:PutRolePolicy",
+        "iam:PutUserPolicy",
+        "iam:CreatePolicyVersion",
+        "iam:SetDefaultPolicyVersion",
+    ];
+    if ESCALATION_ACTIONS
+        .iter()
+        .any(|act| evaluate_iam_effective_permission(statements, act, target_resource, context))
+    {
         out.push(ProofCarryingFindingContract::new_shadow_verified(
             format!("CLOUD-TAC-PE-{principal_id}"),
             VulnerabilityDomain::CloudFormal,
@@ -140,7 +144,17 @@ pub fn audit_iam_policy_escalation_and_ransomware(
         context,
     ) || evaluate_iam_effective_permission(
         statements,
+        "s3:DeleteObject",
+        target_resource,
+        context,
+    ) || evaluate_iam_effective_permission(
+        statements,
         "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/write",
+        target_resource,
+        context,
+    ) || evaluate_iam_effective_permission(
+        statements,
+        "Microsoft.Storage/storageAccounts/blobServices/containers/blobs/delete",
         target_resource,
         context,
     );
@@ -151,7 +165,17 @@ pub fn audit_iam_policy_escalation_and_ransomware(
         context,
     ) || evaluate_iam_effective_permission(
         statements,
+        "kms:ScheduleKeyDeletion",
+        target_resource,
+        context,
+    ) || evaluate_iam_effective_permission(
+        statements,
         "Microsoft.KeyVault/vaults/keys/create/action",
+        target_resource,
+        context,
+    ) || evaluate_iam_effective_permission(
+        statements,
+        "Microsoft.KeyVault/vaults/keys/delete",
         target_resource,
         context,
     );
@@ -199,13 +223,19 @@ pub fn prove_network_reachability_zero_packet(
         );
     }
 
-    let mut effective: BTreeMap<(&str, &str), &NetworkHopRule> = BTreeMap::new();
+    let entry_norm = entry_zone.trim().to_ascii_lowercase();
+    let target_norm = target_zone.trim().to_ascii_lowercase();
+    let mut effective: BTreeMap<(String, String), &NetworkHopRule> = BTreeMap::new();
     for r in rules {
         if r.port != port && r.port != 0 {
             continue;
         }
+        let key = (
+            r.from_zone.trim().to_ascii_lowercase(),
+            r.to_zone.trim().to_ascii_lowercase(),
+        );
         effective
-            .entry((r.from_zone.as_str(), r.to_zone.as_str()))
+            .entry(key)
             .and_modify(|curr| {
                 // Lowest priority wins; on equal priority, Deny deterministically beats Allow (Fail-Closed).
                 if r.priority < curr.priority || (r.priority == curr.priority && !r.allow && curr.allow) {
@@ -215,17 +245,17 @@ pub fn prove_network_reachability_zero_packet(
             .or_insert(r);
     }
 
-    let mut adj: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (&(src, dst), rule) in &effective {
-        if rule.allow && !(src.eq_ignore_ascii_case("internet") && rule.private_link_only) {
-            adj.entry(src).or_default().push(dst);
+    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for ((src, dst), rule) in &effective {
+        if rule.allow && !(src == "internet" && rule.private_link_only) {
+            adj.entry(src.clone()).or_default().push(dst.clone());
         }
     }
 
     let mut queue: VecDeque<Vec<String>> = VecDeque::new();
     let mut visited: BTreeSet<String> = BTreeSet::new();
-    queue.push_back(vec![entry_zone.to_owned()]);
-    visited.insert(entry_zone.to_owned());
+    queue.push_back(vec![entry_norm.clone()]);
+    visited.insert(entry_norm);
 
     let mut max_hops = 0_usize;
     let mut omitted = 0_usize;
@@ -240,13 +270,13 @@ pub fn prove_network_reachability_zero_packet(
         let Some(curr) = path.last() else {
             continue;
         };
-        if curr == target_zone {
+        if curr == &target_norm {
             let receipt = evaluate_traversal_budget(budget, max_hops, visited.len(), 1, omitted);
             return (true, path, receipt);
         }
         if hops >= budget.max_hops {
             if let Some(nexts) = adj.get(curr.as_str()) {
-                let extra = nexts.iter().filter(|n| !visited.contains(**n)).count();
+                let extra = nexts.iter().filter(|n| !visited.contains(n.as_str())).count();
                 if extra > 0 {
                     max_hops = max_hops.max(hops.saturating_add(1));
                     omitted = omitted.saturating_add(extra);
@@ -255,10 +285,10 @@ pub fn prove_network_reachability_zero_packet(
             continue;
         }
         if let Some(nexts) = adj.get(curr.as_str()) {
-            for &nxt in nexts {
-                if visited.insert(nxt.to_owned()) {
+            for nxt in nexts {
+                if visited.insert(nxt.clone()) {
                     let mut next_path = path.clone();
-                    next_path.push(nxt.to_owned());
+                    next_path.push(nxt.clone());
                     queue.push_back(next_path);
                 }
             }
@@ -477,5 +507,54 @@ mod tests {
             TraversalBudget::default(),
         );
         assert!(!reach);
+
+        // Layer 20 FP fix: mixed-case Deny rule ("Internet" -> "App", prio 100) must override Allow ("internet" -> "app", prio 200)
+        let mixed_case_rules = vec![
+            NetworkHopRule {
+                from_zone: String::from("internet"),
+                to_zone: String::from("app"),
+                port: 443,
+                priority: 200,
+                allow: true,
+                private_link_only: false,
+            },
+            NetworkHopRule {
+                from_zone: String::from("Internet"),
+                to_zone: String::from("App"),
+                port: 443,
+                priority: 100,
+                allow: false,
+                private_link_only: false,
+            },
+        ];
+        let (mixed_reach, _, _) = prove_network_reachability_zero_packet(
+            &mixed_case_rules,
+            "INTERNET",
+            "APP",
+            443,
+            TraversalBudget::default(),
+        );
+        assert!(!mixed_reach, "Mixed-case Deny rule must override lower-priority Allow rule");
+
+        // Layer 20 FN fix: AWS PutRolePolicy escalation & crypto-shredding ransomware (DeleteObject + ScheduleKeyDeletion)
+        let shred_stmts = vec![IamPolicyStatement {
+            statement_id: String::from("allow-inline-and-shred"),
+            effect: PolicyEffect::Allow,
+            actions: vec![
+                String::from("iam:PutRolePolicy"),
+                String::from("s3:DeleteObject"),
+                String::from("kms:ScheduleKeyDeletion"),
+            ],
+            resources: vec![String::from("*")],
+            required_conditions: BTreeMap::new(),
+        }];
+        let findings = audit_iam_policy_escalation_and_ransomware(
+            "role-ci",
+            &shred_stmts,
+            "arn:aws:s3:::prod-bucket/*",
+            &BTreeMap::new(),
+        );
+        assert!(findings.iter().any(|f| f.finding_id.contains("CLOUD-TAC-PE")));
+        assert!(findings.iter().any(|f| f.finding_id.contains("CLOUD-LENS-RANSOM")));
     }
 }

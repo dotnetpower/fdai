@@ -4,6 +4,59 @@
 use super::*;
 
 
+/// Returns `true` when `call_pat` (e.g. `"eval("`, `"exec("`) appears as a standalone function call
+/// rather than a method (`.eval(`), suffix of another identifier (`safe_eval(`, `my_exec(`),
+/// or function declaration (`def eval(`, `function eval(`).
+fn has_standalone_call(low: &str, call_pat: &str) -> bool {
+    let bytes = low.as_bytes();
+    let mut offset = 0usize;
+    while let Some(rel) = low[offset..].find(call_pat) {
+        let start = offset + rel;
+        let left_ok = if start == 0 {
+            true
+        } else {
+            let prev = bytes[start - 1];
+            !prev.is_ascii_alphanumeric() && prev != b'_' && prev != b'.'
+        };
+        if left_ok {
+            let prefix = low[..start].trim_end();
+            let is_decl = prefix.ends_with("def")
+                || prefix.ends_with("function")
+                || prefix.ends_with("fn");
+            if !is_decl {
+                return true;
+            }
+        }
+        offset = start + call_pat.len();
+    }
+    false
+}
+
+/// Removes ASCII spaces/tabs immediately adjacent to `=` and `:` so whitespace variants like
+/// `verify = False`, `shell = True`, `rejectUnauthorized:false`, or `innerHTML=` match deterministically.
+fn compact_assign_ws(low: &str) -> String {
+    let mut out = String::with_capacity(low.len());
+    let chars: Vec<char> = low.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '=' || c == ':' {
+            while out.ends_with(' ') || out.ends_with('\t') {
+                out.pop();
+            }
+            out.push(c);
+            i += 1;
+            while i < chars.len() && (chars[i] == ' ' || chars[i] == '\t') {
+                i += 1;
+            }
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn scan_sast_line(
     repo_id: &str,
@@ -15,6 +68,7 @@ pub(super) fn scan_sast_line(
     low: &str,
     lookahead_low: &str,
 ) -> Option<RuleFinding> {
+    let norm = compact_assign_ws(low);
     match lang {
         "Python" => {
             if (low.contains(".execute(f\"")
@@ -42,7 +96,7 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains("subprocess.") && low.contains("shell=true"))
+            if (low.contains("subprocess.") && norm.contains("shell=true"))
                 || low.contains("os.system(")
                 || low.contains("os.popen(")
             {
@@ -66,7 +120,9 @@ pub(super) fn scan_sast_line(
             if low.contains("pickle.loads(")
                 || low.contains("pickle.load(")
                 || low.contains("yaml.unsafe_load(")
-                || (low.contains("yaml.load(") && !low.contains("safeloader"))
+                || (low.contains("yaml.load(")
+                    && !low.contains("safeloader")
+                    && !low.contains("baseloader"))
             {
                 return Some(make_finding(
                     "CS-SAST",
@@ -85,7 +141,7 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("verify=false")
+            if norm.contains("verify=false")
                 && (low.contains("requests.") || low.contains("httpx.") || low.contains("session."))
             {
                 return Some(make_finding(
@@ -105,11 +161,7 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains("eval(") || low.contains("exec("))
-                && !low.contains("literal_eval(")
-                && !low.contains(".eval(")
-                && !low.contains("def eval(")
-            {
+            if has_standalone_call(low, "eval(") || has_standalone_call(low, "exec(") {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -127,7 +179,9 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("hashlib.md5(") || low.contains("hashlib.sha1(") {
+            if (low.contains("hashlib.md5(") || low.contains("hashlib.sha1("))
+                && !norm.contains("usedforsecurity=false")
+            {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -145,7 +199,7 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains(".run(") && low.contains("debug=true") {
+            if low.contains(".run(") && norm.contains("debug=true") {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -207,10 +261,11 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains(".innerhtml =") || low.contains(".outerhtml ="))
-                && !low.contains(".innerhtml = \"\"")
-                && !low.contains(".innerhtml = ''")
-                && !low.contains(".outerhtml = \"\"")
+            if (norm.contains(".innerhtml=") || norm.contains(".outerhtml="))
+                && !norm.contains(".innerhtml=\"\"")
+                && !norm.contains(".innerhtml=''")
+                && !norm.contains(".outerhtml=\"\"")
+                && !norm.contains(".outerhtml=''")
             {
                 return Some(make_finding(
                     "CS-SAST",
@@ -247,9 +302,7 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains("eval(") && !low.contains(".eval(") && !low.contains("function eval("))
-                || low.contains("new function(")
-            {
+            if has_standalone_call(low, "eval(") || low.contains("new function(") {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -267,9 +320,9 @@ pub(super) fn scan_sast_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("rejectunauthorized: false")
-                || low.contains("node_tls_reject_unauthorized = \"0\"")
-                || low.contains("node_tls_reject_unauthorized = '0'")
+            if norm.contains("rejectunauthorized:false")
+                || norm.contains("node_tls_reject_unauthorized=\"0\"")
+                || norm.contains("node_tls_reject_unauthorized='0'")
             {
                 return Some(make_finding(
                     "CS-SAST",
@@ -361,7 +414,7 @@ pub(super) fn scan_sast_line(
             }
         }
         "Go" => {
-            if low.contains("insecureskipverify: true") {
+            if norm.contains("insecureskipverify:true") {
                 return Some(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -744,9 +797,7 @@ pub(super) fn scan_sast_line_all(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains("eval(") && !low.contains(".eval(") && !low.contains("function eval("))
-                || low.contains("new function(")
-            {
+            if has_standalone_call(low, "eval(") || low.contains("new function(") {
                 push_unique(make_finding(
                     "CS-SAST",
                     repo_id,
@@ -764,10 +815,12 @@ pub(super) fn scan_sast_line_all(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains(".innerhtml =") || low.contains(".outerhtml ="))
-                && !low.contains(".innerhtml = \"\"")
-                && !low.contains(".innerhtml = ''")
-                && !low.contains(".outerhtml = \"\"")
+            let norm_js = compact_assign_ws(low);
+            if (norm_js.contains(".innerhtml=") || norm_js.contains(".outerhtml="))
+                && !norm_js.contains(".innerhtml=\"\"")
+                && !norm_js.contains(".innerhtml=''")
+                && !norm_js.contains(".outerhtml=\"\"")
+                && !norm_js.contains(".outerhtml=''")
             {
                 push_unique(make_finding(
                     "CS-SAST",

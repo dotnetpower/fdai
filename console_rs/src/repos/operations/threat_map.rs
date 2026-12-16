@@ -92,11 +92,18 @@ pub(crate) fn classify_threat_category(rule_id: &str, category: &str, text: &str
     }
     if hay.contains("malware")
         || hay.contains("ransom")
-        || hay.contains("crypto")
+        || hay.contains("cryptomin")
+        || hay.contains("cryptojack")
+        || hay.contains("xmrig")
+        || hay.contains("coinhive")
         || hay.contains("botnet")
         || hay.contains("backdoor")
         || hay.contains("trojan")
-        || hay.contains("image")
+        || hay.contains("malicious-image")
+        || hay.contains("malicious_image")
+        || hay.contains("infected-image")
+        || hay.contains("trojan-image")
+        || hay.contains("rogue-image")
     {
         return "malware";
     }
@@ -1214,6 +1221,19 @@ mod tests {
         );
         assert_eq!(
             classify_threat_category("container.cryptominer.detected", "security", "ransomware"),
+            "malware"
+        );
+        // Must NEVER misclassify TLS/cryptographic policy or VM/container image governance as malware:
+        assert_ne!(
+            classify_threat_category("tls.weak-crypto.cipher", "security", "cryptography policy"),
+            "malware"
+        );
+        assert_ne!(
+            classify_threat_category("container.image-pinning.required", "security", "base image digest"),
+            "malware"
+        );
+        assert_eq!(
+            classify_threat_category("container.malicious-image.detected", "security", "trojan-image"),
             "malware"
         );
     }

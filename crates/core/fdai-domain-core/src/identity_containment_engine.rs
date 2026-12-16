@@ -11,10 +11,19 @@ use serde::{Deserialize, Serialize};
 const HIGH_RISK_OAUTH_SCOPES: &[&str] = &[
     "Directory.ReadWrite.All",
     "RoleManagement.ReadWrite.Directory",
+    "RoleManagement.ReadWrite.All",
     "Application.ReadWrite.All",
     "Mail.ReadWrite",
+    "Mail.Read",
+    "Mail.Send",
+    "MailboxSettings.ReadWrite",
     "Files.ReadWrite.All",
+    "Sites.FullControl.All",
+    "User.ReadWrite.All",
+    "Group.ReadWrite.All",
+    "UserAuthenticationMethod.ReadWrite.All",
     "AppRoleAssignment.ReadWrite.All",
+    "full_access_as_app",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,12 +54,17 @@ pub fn evaluate_oauth_permission_grant(
     grant: &OAuthGrantObservation,
 ) -> Option<IdentityContainmentProposal> {
     let mut signals = Vec::new();
-    for scope in &grant.scopes {
-        if HIGH_RISK_OAUTH_SCOPES
-            .iter()
-            .any(|risk| scope.eq_ignore_ascii_case(risk))
-        {
-            signals.push(format!("high_risk_scope:{}", scope.trim()));
+    for raw_scope in &grant.scopes {
+        for scope in raw_scope.split_ascii_whitespace() {
+            if HIGH_RISK_OAUTH_SCOPES
+                .iter()
+                .any(|risk| scope.eq_ignore_ascii_case(risk))
+            {
+                let sig = format!("high_risk_scope:{scope}");
+                if !signals.contains(&sig) {
+                    signals.push(sig);
+                }
+            }
         }
     }
     if grant.consent_type.eq_ignore_ascii_case("AllPrincipals") && !grant.admin_approved_in_catalog {
@@ -187,16 +201,30 @@ pub fn verify_helpdesk_reset_against_ticket(
     event: &HelpdeskResetAuditEvent,
     ticket: Option<&ApprovedItsmTicket>,
 ) -> HelpdeskVerificationResult {
-    let violation = match (event.linked_ticket_id.as_deref(), ticket) {
-        (None, _) | (Some(""), _) | (_, None) => Some("missing_approved_itsm_ticket"),
+    let trimmed_linked = event
+        .linked_ticket_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let violation = match (trimmed_linked, ticket) {
+        (None, _) | (_, None) => Some("missing_approved_itsm_ticket"),
         (Some(linked_id), Some(t)) => {
-            if linked_id.trim() != t.ticket_id.trim() {
+            let ticket_id = t.ticket_id.trim();
+            let event_user = event.target_user_id.trim();
+            let ticket_user = t.target_user_id.trim();
+            if ticket_id.is_empty() {
+                Some("missing_approved_itsm_ticket")
+            } else if linked_id != ticket_id {
                 Some("ticket_id_mismatch")
-            } else if event.target_user_id.trim() != t.target_user_id.trim() {
+            } else if event_user.is_empty()
+                || ticket_user.is_empty()
+                || !event_user.eq_ignore_ascii_case(ticket_user)
+            {
                 Some("ticket_target_user_mismatch")
             } else if !t.identity_proofing_verified {
                 Some("identity_proofing_not_verified")
-            } else if event.occurred_at_unix_s < t.approved_at_unix_s
+            } else if t.expires_at_unix_s < t.approved_at_unix_s
+                || event.occurred_at_unix_s < t.approved_at_unix_s
                 || event.occurred_at_unix_s > t.expires_at_unix_s
             {
                 Some("reset_outside_ticket_window")
@@ -257,7 +285,11 @@ pub fn verify_identity_containment_effect(
     if obs.observer_principal.trim().is_empty() || obs.executor_principal.trim().is_empty() {
         return Err("missing_principal_identity");
     }
-    if obs.observer_principal.trim() == obs.executor_principal.trim() {
+    if obs
+        .observer_principal
+        .trim()
+        .eq_ignore_ascii_case(obs.executor_principal.trim())
+    {
         return Err("observer_must_be_independent_from_executor");
     }
     if obs.observed_sessions_valid_from_unix_s < obs.revocation_dispatched_unix_s {
@@ -338,6 +370,55 @@ mod tests {
         assert_eq!(
             verify_identity_containment_effect(&valid_obs),
             Ok("identity_containment_verified")
+        );
+    }
+
+    #[test]
+    fn precision_hardening_catches_space_delimited_scopes_whitespace_tickets_and_case_self_observer() {
+        // FN fix: space-delimited Entra scope string + MFA hijack scope
+        let grant = OAuthGrantObservation {
+            grant_id: String::from("grant-space-01"),
+            client_id: String::from("rogue-app-02"),
+            principal_id: String::from("user-1"),
+            consent_type: String::from("Principal"),
+            scopes: vec![String::from("User.Read UserAuthenticationMethod.ReadWrite.All offline_access")],
+            app_verified_publisher: true,
+            admin_approved_in_catalog: false,
+        };
+        let p = evaluate_oauth_permission_grant(&grant).expect("must catch space-delimited MFA hijack scope");
+        assert!(p.matched_signals.iter().any(|s| s.contains("UserAuthenticationMethod.ReadWrite.All")));
+
+        // FN fix: whitespace-only ticket_id must never match empty ticket
+        let event = HelpdeskResetAuditEvent {
+            target_user_id: String::from("user-1"),
+            actor_id: String::from("op-1"),
+            reset_kind: String::from("mfa_reset"),
+            occurred_at_unix_s: 1000,
+            linked_ticket_id: Some(String::from("   ")),
+        };
+        let blank_ticket = ApprovedItsmTicket {
+            ticket_id: String::from("  "),
+            target_user_id: String::from("user-1"),
+            approved_at_unix_s: 900,
+            expires_at_unix_s: 1100,
+            identity_proofing_verified: true,
+        };
+        let res = verify_helpdesk_reset_against_ticket(&event, Some(&blank_ticket));
+        assert!(!res.compliant);
+        assert_eq!(res.violation_reason, Some("missing_approved_itsm_ticket"));
+
+        // FN fix: case-variant self-observation must fail Heimdall independence check
+        let case_self = IdentityEffectObservation {
+            observer_principal: String::from("Thor-SP"),
+            executor_principal: String::from("thor-sp"),
+            revocation_dispatched_unix_s: 100,
+            observed_sessions_valid_from_unix_s: 105,
+            post_revoke_token_reuse_count: 0,
+            target_oauth_grant_still_present: false,
+        };
+        assert_eq!(
+            verify_identity_containment_effect(&case_self),
+            Err("observer_must_be_independent_from_executor")
         );
     }
 }

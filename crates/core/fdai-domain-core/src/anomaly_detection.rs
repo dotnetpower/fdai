@@ -69,14 +69,20 @@ impl MetricAnomalyDetector {
         let std = variance.sqrt();
         let z = if std > 1e-9 {
             (obs_val - mean) / std
-        } else if (obs_val - mean).abs() > 1e-9 {
-            if obs_val > mean {
-                6.0
-            } else {
-                -6.0
-            }
         } else {
-            return None;
+            let delta = (obs_val - mean).abs();
+            // On zero-variance (constant) baselines, suppress sub-noise float rounding jitter
+            // (< max(1e-3, 1% of |mean|)) so benign telemetry quantization never explodes to z=6.0.
+            let min_meaningful_delta = (mean.abs() * 0.01).max(1e-3);
+            if delta >= min_meaningful_delta {
+                if obs_val > mean {
+                    6.0
+                } else {
+                    -6.0
+                }
+            } else {
+                return None;
+            }
         };
         let severity = severity_from_z(Some(z));
         if severity.is_empty() {
@@ -225,5 +231,36 @@ mod tests {
         assert_eq!(severity_from_z(Some(2.2)), "medium");
         assert_eq!(severity_from_z(Some(-3.4)), "high");
         assert_eq!(severity_from_z(Some(5.0)), "critical");
+    }
+
+    #[test]
+    fn constant_baseline_suppresses_float_jitter_but_flags_real_step_change() {
+        let det = MetricAnomalyDetector { initialized: true };
+        let const_hist = vec![
+            String::from("100.0"),
+            String::from("100.0"),
+            String::from("100.0"),
+        ];
+        // 0.0001% float jitter MUST NOT explode to z=6.0 critical anomaly
+        assert!(det
+            .evaluate(
+                String::from("cpu_pct"),
+                String::from("vm-prod"),
+                const_hist.clone(),
+                String::from("100.0001"),
+                String::from("2026-12-07T00:00Z"),
+            )
+            .is_none());
+        // Real step jump (+5%) MUST still be flagged
+        let spike = det
+            .evaluate(
+                String::from("cpu_pct"),
+                String::from("vm-prod"),
+                const_hist,
+                String::from("105.0"),
+                String::from("2026-12-07T00:00Z"),
+            )
+            .expect("real step jump must trigger anomaly");
+        assert_eq!(spike.severity, "critical");
     }
 }

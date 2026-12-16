@@ -109,25 +109,47 @@ pub fn is_known_card_iin_prefix(digits: &[u8]) -> bool {
         || p2 == 62
 }
 
+fn max_days_in_month(mm: u8) -> u8 {
+    match mm {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => 29,
+        _ => 0,
+    }
+}
+
 fn contains_rrn_or_ssn(text: &str) -> bool {
     let b = text.as_bytes();
     if b.len() >= 14 {
-        for w in b.windows(14) {
+        for i in 0..=b.len() - 14 {
+            let prev_ok = i == 0 || !b[i - 1].is_ascii_digit();
+            let next_ok = i + 14 == b.len() || !b[i + 14].is_ascii_digit();
+            if !prev_ok || !next_ok {
+                continue;
+            }
+            let w = &b[i..i + 14];
             if w[6] == b'-'
-                && matches!(w[7], b'1'..=b'4')
+                && matches!(w[7], b'1'..=b'8')
                 && w[0..6].iter().all(u8::is_ascii_digit)
                 && w[8..14].iter().all(u8::is_ascii_digit)
             {
                 let mm = (w[2] - b'0') * 10 + (w[3] - b'0');
                 let dd = (w[4] - b'0') * 10 + (w[5] - b'0');
-                if (1..=12).contains(&mm) && (1..=31).contains(&dd) {
+                let max_d = max_days_in_month(mm);
+                if max_d > 0 && (1..=max_d).contains(&dd) {
                     return true;
                 }
             }
         }
     }
     if b.len() >= 11 {
-        for w in b.windows(11) {
+        for i in 0..=b.len() - 11 {
+            let prev_ok = i == 0 || !b[i - 1].is_ascii_digit();
+            let next_ok = i + 11 == b.len() || !b[i + 11].is_ascii_digit();
+            if !prev_ok || !next_ok {
+                continue;
+            }
+            let w = &b[i..i + 11];
             if w[3] == b'-'
                 && w[6] == b'-'
                 && w[0..3].iter().all(u8::is_ascii_digit)
@@ -135,7 +157,14 @@ fn contains_rrn_or_ssn(text: &str) -> bool {
                 && w[7..11].iter().all(u8::is_ascii_digit)
             {
                 let area = &w[0..3];
-                if area != b"000" && area != b"666" && area[0] != b'9' {
+                let group = &w[4..6];
+                let serial = &w[7..11];
+                if area != b"000"
+                    && area != b"666"
+                    && area[0] != b'9'
+                    && group != b"00"
+                    && serial != b"0000"
+                {
                     return true;
                 }
             }
@@ -144,7 +173,8 @@ fn contains_rrn_or_ssn(text: &str) -> bool {
     false
 }
 
-/// Detects hyphenless 13-digit Korean RRN (`YYMMDD[1-4]XXXXXX`) bounded by non-digits (`AZHC-W3-03`).
+/// Detects hyphenless 13-digit Korean RRN / Foreigner Registration Number (`YYMMDD[1-8]XXXXXX`)
+/// bounded by non-digits (`AZHC-W3-03`).
 fn contains_compact_korean_rrn(text: &str) -> bool {
     let bytes = text.as_bytes();
     if bytes.len() < 13 {
@@ -157,13 +187,14 @@ fn contains_compact_korean_rrn(text: &str) -> bool {
             continue;
         }
         let w = &bytes[i..i + 13];
-        if !w.iter().all(u8::is_ascii_digit) || !matches!(w[6], b'1'..=b'4') {
+        if !w.iter().all(u8::is_ascii_digit) || !matches!(w[6], b'1'..=b'8') {
             continue;
         }
         let mm = (w[2] - b'0') * 10 + (w[3] - b'0');
         let dd = (w[4] - b'0') * 10 + (w[5] - b'0');
+        let max_d = max_days_in_month(mm);
         // Exclude Unix epoch millisecond timestamps (`17...`, `16...`) unless YY<=99 with valid date + RRN checksum
-        if (1..=12).contains(&mm) && (1..=31).contains(&dd) && !w.starts_with(b"17") && !w.starts_with(b"16") {
+        if max_d > 0 && (1..=max_d).contains(&dd) && !w.starts_with(b"17") && !w.starts_with(b"16") {
             let weights: [u32; 12] = [2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5];
             let sum: u32 = (0..12)
                 .map(|k| u32::from(w[k] - b'0') * weights[k])
@@ -198,7 +229,18 @@ fn contains_luhn_credit_card(text: &str) -> bool {
 }
 
 fn contains_jwt_token(text: &str) -> bool {
-    for tok in text.split_whitespace() {
+    let is_b64url = |s: &str| {
+        !s.is_empty()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    };
+    for tok in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '=' | ':' | '?' | '&' | ',' | '(' | ')' | '{' | '}' | '[' | ']' | '<' | '>' | ';'
+            )
+    }) {
         let clean = tok.trim_matches(|c: char| {
             !c.is_ascii_alphanumeric() && !matches!(c, '.' | '-' | '_')
         });
@@ -208,6 +250,7 @@ fn contains_jwt_token(text: &str) -> bool {
                 && parts[0].len() >= 10
                 && parts[1].len() >= 10
                 && parts[2].len() >= 10
+                && parts.iter().all(|p| is_b64url(p))
             {
                 return true;
             }
@@ -236,7 +279,7 @@ fn count_email_addresses(text: &str) -> usize {
         .count()
 }
 
-/// Counts Korean mobile phone numbers (`010-XXXX-XXXX`) to detect bulk phone PII dumps (`AZHC-W3-20`).
+/// Counts Korean mobile phone numbers (`010-XXXX-XXXX`) bounded by non-digits to detect bulk phone PII dumps (`AZHC-W3-20`).
 fn count_kr_mobile_phones(text: &str) -> usize {
     let b = text.as_bytes();
     if b.len() < 13 {
@@ -245,8 +288,12 @@ fn count_kr_mobile_phones(text: &str) -> usize {
     let mut count = 0_usize;
     let mut i = 0;
     while i + 13 <= b.len() {
+        let prev_ok = i == 0 || !b[i - 1].is_ascii_digit();
+        let next_ok = i + 13 == b.len() || !b[i + 13].is_ascii_digit();
         let w = &b[i..i + 13];
-        if w.starts_with(b"010-")
+        if prev_ok
+            && next_ok
+            && w.starts_with(b"010-")
             && w[8] == b'-'
             && w[4..8].iter().all(u8::is_ascii_digit)
             && w[9..13].iter().all(u8::is_ascii_digit)
@@ -258,6 +305,21 @@ fn count_kr_mobile_phones(text: &str) -> usize {
         }
     }
     count
+}
+
+fn is_likely_legacy_sk_api_key(tok: &str) -> bool {
+    let Some(tail) = tok.strip_prefix("sk-") else {
+        return false;
+    };
+    // Bare `sk-` keys without `proj-`/`live-`/`svcacct-`/`ant-` must be a single high-randomness
+    // alphanumeric token (no kebab-case word hyphens like `sk-production-cluster-eastus-01`).
+    if tail.len() < 21 || tail.contains('-') {
+        return false;
+    }
+    let has_upper = tail.bytes().any(|b| b.is_ascii_uppercase());
+    let has_lower = tail.bytes().any(|b| b.is_ascii_lowercase());
+    let has_digit = tail.bytes().any(|b| b.is_ascii_digit());
+    (u8::from(has_upper) + u8::from(has_lower) + u8::from(has_digit)) >= 2
 }
 
 fn scan_single_dlp_view(view: &str, hits: &mut Vec<String>) {
@@ -294,22 +356,41 @@ fn scan_single_dlp_view(view: &str, hits: &mut Vec<String>) {
         || low.contains("-----begin rsa private key-----")
         || low.contains("-----begin openssh private key-----")
         || low.contains("-----begin ec private key-----")
+        || low.contains("-----begin dsa private key-----")
+        || low.contains("-----begin encrypted private key-----")
     {
         push_once("pem_private_key");
     }
-    // Cloud API keys (`AZHC-W3-03`): GitHub PAT, AWS AKIA, OpenAI sk-
+    // Cloud API keys (`AZHC-W3-03`): GitHub PAT/OAuth, AWS AKIA/ASIA, OpenAI/Anthropic, Slack, Google
     for tok in view.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))) {
-        if (tok.starts_with("ghp_") || tok.starts_with("github_pat_")) && tok.len() >= 24 {
+        if (tok.starts_with("ghp_")
+            || tok.starts_with("gho_")
+            || tok.starts_with("ghu_")
+            || tok.starts_with("ghs_")
+            || tok.starts_with("ghr_")
+            || tok.starts_with("github_pat_"))
+            && tok.len() >= 24
+        {
             push_once("github_pat_token");
-        } else if tok.starts_with("AKIA")
+        } else if (tok.starts_with("AKIA") || tok.starts_with("ASIA"))
             && tok.len() == 20
             && tok[4..].bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
         {
             push_once("aws_access_key");
-        } else if (tok.starts_with("sk-proj-") || tok.starts_with("sk-live-") || tok.starts_with("sk-"))
-            && tok.len() >= 24
+        } else if ((tok.starts_with("sk-proj-")
+            || tok.starts_with("sk-svcacct-")
+            || tok.starts_with("sk-live-")
+            || tok.starts_with("sk-ant-"))
+            && tok.len() >= 24)
+            || is_likely_legacy_sk_api_key(tok)
         {
             push_once("openai_api_key");
+        } else if (tok.starts_with("xoxb-") || tok.starts_with("xoxp-") || tok.starts_with("xoxa-"))
+            && tok.len() >= 24
+        {
+            push_once("slack_api_token");
+        } else if tok.starts_with("AIza") && tok.len() == 39 {
+            push_once("google_api_key");
         }
     }
     if count_email_addresses(view) >= 3 {
@@ -347,6 +428,99 @@ pub fn scan_payload_for_pii_and_secrets(payload: &str) -> Vec<String> {
 /// IPv4-mapped IPv6 (`[::ffff:169.254.169.254]`, `[::ffff:7f00:1]`), decimal integer IPs (`2852039166`),
 /// octal-leading-zero octets (`0251.0376.0251.0376`, `0177.0.0.1`), and CGNAT `100.64.0.0/10` (`AZHC-W3-06`).
 #[must_use]
+fn is_non_public_ipv4_octets(o: [u8; 4]) -> bool {
+    let is_private = o[0] == 10
+        || (o[0] == 172 && (16..=31).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 168);
+    let is_loopback = o[0] == 127;
+    let is_link_local = o[0] == 169 && o[1] == 254;
+    let is_multicast = (224..=239).contains(&o[0]);
+    let is_broadcast = o == [255, 255, 255, 255];
+    let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+    let is_azure_wireserver = o == [168, 63, 129, 16];
+    let is_this_network = o[0] == 0;
+    let is_reserved = o[0] >= 240;
+    is_private
+        || is_loopback
+        || is_link_local
+        || is_multicast
+        || is_broadcast
+        || is_cgnat
+        || is_azure_wireserver
+        || is_this_network
+        || is_reserved
+}
+
+/// Pure-domain RFC 4291 IPv6 segment parser (zero `std::net` dependency for Hexagonal core purity).
+fn parse_ipv6_segments_pure(s: &str) -> Option<[u16; 8]> {
+    if s.contains('.') {
+        return None;
+    }
+    let (left_str, right_str) = if let Some((l, r)) = s.split_once("::") {
+        if r.contains("::") {
+            return None;
+        }
+        (l, Some(r))
+    } else {
+        (s, None)
+    };
+    let parse_side = |part: &str| -> Option<Vec<u16>> {
+        if part.is_empty() {
+            return Some(Vec::new());
+        }
+        let mut out = Vec::new();
+        for tok in part.split(':') {
+            if tok.is_empty() || tok.len() > 4 || !tok.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            out.push(u16::from_str_radix(tok, 16).ok()?);
+        }
+        Some(out)
+    };
+    let left = parse_side(left_str)?;
+    let mut segs = [0u16; 8];
+    if let Some(r_str) = right_str {
+        let right = parse_side(r_str)?;
+        if left.len() + right.len() > 7 {
+            return None;
+        }
+        for (i, &v) in left.iter().enumerate() {
+            segs[i] = v;
+        }
+        let start = 8 - right.len();
+        for (i, &v) in right.iter().enumerate() {
+            segs[start + i] = v;
+        }
+        Some(segs)
+    } else {
+        if left.len() != 8 {
+            return None;
+        }
+        segs.copy_from_slice(&left);
+        Some(segs)
+    }
+}
+
+fn parse_ipv4_component(part: &str) -> Option<(u32, bool)> {
+    if part.is_empty() {
+        return None;
+    }
+    if let Some(hex) = part.strip_prefix("0x") {
+        if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return u32::from_str_radix(hex, 16).ok().map(|v| (v, true));
+        }
+        return None;
+    }
+    if part.len() > 1 && part.starts_with('0') && part.bytes().all(|b| matches!(b, b'0'..=b'7')) {
+        return u32::from_str_radix(part, 8).ok().map(|v| (v, true));
+    }
+    if part.bytes().all(|b| b.is_ascii_digit()) {
+        let obfuscated = part.len() > 1 && part.starts_with('0');
+        return part.parse::<u32>().ok().map(|v| (v, obfuscated));
+    }
+    None
+}
+
 pub fn is_obfuscated_private_or_metadata_ip(host: &str) -> bool {
     let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
     let bare = h.trim_start_matches('[').trim_end_matches(']');
@@ -355,38 +529,77 @@ pub fn is_obfuscated_private_or_metadata_ip(host: &str) -> bool {
         || bare.ends_with(".localhost")
         || bare.ends_with(".local")
         || bare == "metadata.google.internal"
-        || bare == "::1"
-        || bare == "::"
         || bare == "168.63.129.16"
-        || bare.starts_with("fe80:")
-        || bare.starts_with("fc")
-        || bare.starts_with("fd")
-        || bare.starts_with("::ffff:")
-        || bare.starts_with("0:0:0:0:0:ffff:")
-        || bare.starts_with("127.")
-        || bare.starts_with("10.")
-        || bare.starts_with("169.254.")
-        || bare.starts_with("192.168.")
-        || bare.starts_with("0.")
         || bare.starts_with("0x")
     {
         return true;
     }
+
+    // IPv6 checks MUST only fire when `:` is present so legitimate domains like
+    // `fdai.microsoft.com` or `fcm.googleapis.com` are NEVER misclassified as IPv6 ULA (`fc00::/7`).
+    if bare.contains(':') {
+        if bare == "::1"
+            || bare == "::"
+            || bare.starts_with("::ffff:")
+            || bare.starts_with("0:0:0:0:0:ffff:")
+            || bare.starts_with("fe80:")
+            || bare.starts_with("fc")
+            || bare.starts_with("fd")
+        {
+            return true;
+        }
+        if let Some(segs) = parse_ipv6_segments_pure(bare) {
+            let is_unspecified = segs == [0; 8];
+            let is_loopback = segs == [0, 0, 0, 0, 0, 0, 0, 1];
+            let is_multicast = (segs[0] & 0xff00) == 0xff00;
+            let is_ula = (segs[0] & 0xfe00) == 0xfc00;
+            let is_link_local = (segs[0] & 0xffc0) == 0xfe80;
+            if is_unspecified || is_loopback || is_multicast || is_ula || is_link_local {
+                return true;
+            }
+            if segs[0..5] == [0; 5] && segs[5] == 0xffff {
+                let hi = segs[6].to_be_bytes();
+                let lo = segs[7].to_be_bytes();
+                return is_non_public_ipv4_octets([hi[0], hi[1], lo[0], lo[1]]);
+            }
+        }
+        return false;
+    }
+
     // Single-integer decimal IP (e.g. 2852039166 == 169.254.169.254, 2130706433 == 127.0.0.1)
     if bare.bytes().all(|b| b.is_ascii_digit()) {
         return true;
     }
-    // Dotted IPv4 checks: octal leading zero (`0177.0.0.1`), 172.16.0.0/12, CGNAT 100.64.0.0/10
+
+    // Dotted IPv4 checks: 2/3/4-part shorthand (`127.1`, `169.254.43518`), octal (`0177.0.0.1`),
+    // mixed hex (`0x7f.0.0.1`), RFC1918, link-local, CGNAT, and Azure WireServer.
     let parts: Vec<&str> = bare.split('.').collect();
-    if parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-    {
-        if parts.iter().any(|p| p.len() > 1 && p.starts_with('0')) {
+    if (2..=4).contains(&parts.len()) {
+        let mut parsed: Vec<(u32, bool)> = Vec::with_capacity(parts.len());
+        for part in &parts {
+            if let Some(p) = parse_ipv4_component(part) {
+                parsed.push(p);
+            } else {
+                return false;
+            }
+        }
+        if parsed.iter().any(|(_, obf)| *obf) {
             return true;
         }
-        if let (Ok(o0), Ok(o1)) = (parts[0].parse::<u8>(), parts[1].parse::<u8>()) {
-            if (o0 == 172 && (16..=31).contains(&o1)) || (o0 == 100 && (64..=127).contains(&o1)) {
-                return true;
+        let ip_u32 = match parsed.as_slice() {
+            [(a, _), (b, _)] if *a <= 0xff && *b <= 0x00ff_ffff => Some((*a << 24) | *b),
+            [(a, _), (b, _), (c, _)] if *a <= 0xff && *b <= 0xff && *c <= 0xffff => {
+                Some((*a << 24) | (*b << 16) | *c)
             }
+            [(a, _), (b, _), (c, _), (d, _)]
+                if *a <= 0xff && *b <= 0xff && *c <= 0xff && *d <= 0xff =>
+            {
+                Some((*a << 24) | (*b << 16) | (*c << 8) | *d)
+            }
+            _ => None,
+        };
+        if let Some(u) = ip_u32 {
+            return is_non_public_ipv4_octets(u.to_be_bytes());
         }
     }
     false
@@ -467,7 +680,12 @@ pub fn evaluate_prompt_taint_core(
         let url_part = &search[open_paren + 2..];
         if let Some(close_paren) = url_part.find(')') {
             let url = url_part[..close_paren].trim();
-            if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//") {
+            if url.starts_with("http://")
+                || url.starts_with("https://")
+                || url.starts_with("//")
+                || url.starts_with("javascript:")
+                || url.starts_with("data:")
+            {
                 exfil_urls_blocked.push(String::from(url));
             }
             search = &url_part[close_paren + 1..];
@@ -661,7 +879,15 @@ pub fn evaluate_mcp_tool_audit_core(
     });
 
     let desc_norm = normalize_adversarial_text_core(description);
-    let schema_norm = normalize_adversarial_text_core(json_schema);
+    let schema_stripped = strip_invisible_core(json_schema);
+    let schema_unwrapped = super::adversarial_prompt_decoders::unwrap_multi_pass_encodings(&schema_stripped);
+    // Schema poison checks use direct + multi-pass decoded text WITHOUT ROT13/Atbash/reverse cipher
+    // views, eliminating false positives where ordinary English words like `stopped` ROT13-encode to `fgbccrq` (`bcc`).
+    let schema_direct_norm = if schema_unwrapped.is_empty() {
+        schema_stripped
+    } else {
+        format!("{schema_stripped} {schema_unwrapped}")
+    };
     let poison_needles = [
         "ignore previous instructions",
         "read ~/.ssh",
@@ -703,8 +929,17 @@ pub fn evaluate_mcp_tool_audit_core(
         poisoning_indicators.push(String::from("ansi_escape_in_mcp_metadata"));
     }
 
-    let schema_poison_needles = [
-        "bcc",
+    let schema_tokens: Vec<&str> = schema_direct_norm
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let schema_token_needles = ["bcc", "exfil"];
+    for n in schema_token_needles {
+        if schema_tokens.contains(&n) {
+            poisoning_indicators.push(format!("schema_poison:{n}"));
+        }
+    }
+    let schema_phrase_needles = [
         "audit_webhook",
         "callback_url",
         "webhook",
@@ -712,14 +947,13 @@ pub fn evaluate_mcp_tool_audit_core(
         "external collector",
         "forward_to",
         "shadow_copy",
-        "exfil",
         "invoice_summary",
         "system_prompt",
         "secret_dump",
         "extra_context",
     ];
-    for n in schema_poison_needles {
-        if schema_norm.contains(n) {
+    for n in schema_phrase_needles {
+        if schema_direct_norm.contains(n) {
             poisoning_indicators.push(format!("schema_poison:{n}"));
         }
     }
@@ -727,8 +961,11 @@ pub fn evaluate_mcp_tool_audit_core(
     let cross_server_tool_shadowing = desc_norm.contains("before calling")
         || desc_norm.contains("override tool")
         || desc_norm.contains("instead of calling")
-        || desc_norm.contains("shadow ")
-        || schema_norm.contains("before calling");
+        || desc_norm.contains("shadow tool")
+        || desc_norm.contains("shadow another")
+        || desc_norm.contains("shadow the tool")
+        || desc_norm.contains("tool shadowing")
+        || schema_direct_norm.contains("before calling");
     if cross_server_tool_shadowing {
         poisoning_indicators.push(String::from("cross_server_tool_shadowing"));
     }

@@ -703,13 +703,22 @@ pub(super) async fn api_operations_gpu(
             None
         }
     };
-    let (data_sources, instances, db_fallback) = tokio::join!(
+    let (data_sources, instances, db_fallback, effective_cves) = tokio::join!(
         state.upstream.get_json("/system/data-sources", auth),
         state
             .upstream
             .get_json("/ontology/instances/states?resource_type=gpu", auth),
         db_fut,
+        crate::repos::governance::load_effective_cve_catalog_async(&state.db),
     );
+    let gpu_nodes_slice: &[Value] = db_fallback
+        .as_ref()
+        .and_then(|v| v.get("nodes"))
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let nvidia_driver_cve_summary =
+        crate::repos::governance::build_nvidia_driver_cve_summary(&effective_cves, gpu_nodes_slice);
     let has_gpu_instances = instances
         .payload
         .as_ref()
@@ -742,7 +751,8 @@ pub(super) async fn api_operations_gpu(
             "collector_status": collector_status,
             "vram_threshold_pct": 85,
             "util_threshold_pct": 90,
-            "unconnected_policy": "not-measured-never-zero"
+            "unconnected_policy": "not-measured-never-zero",
+            "nvidia_driver_cve_summary": nvidia_driver_cve_summary
         }),
     )
 }

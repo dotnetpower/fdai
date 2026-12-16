@@ -28,10 +28,98 @@ pub struct BeaconContainmentVerdict {
     pub twin_preview: Option<ContainmentTwinPreview>,
 }
 
+const MIN_DLP_BULK_READ_SPIKE_BYTES: u64 = 10 * 1024 * 1024;
+const COLD_START_DLP_BULK_READ_BYTES: u64 = 100 * 1024 * 1024;
+
+fn normalize_fqdn(raw: &str) -> String {
+    raw.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
+fn normalize_sha256_hex(raw: &str) -> String {
+    let t = raw.trim();
+    let stripped = if t.len() >= 7 && t[..7].eq_ignore_ascii_case("sha256:") {
+        &t[7..]
+    } else {
+        t
+    };
+    stripped.trim().to_ascii_lowercase()
+}
+
+/// Returns `true` for canonical first-party Azure/Microsoft control-plane, telemetry, or
+/// cluster-internal destinations whose fixed-interval heartbeats are benign unless combined
+/// with K8s API path masquerading or high-entropy DGA subdomains.
+#[must_use]
+fn is_known_benign_periodic_destination(fqdn: &str) -> bool {
+    let h = normalize_fqdn(fqdn);
+    if h.is_empty() {
+        return false;
+    }
+    if matches!(h.as_str(), "localhost" | "127.0.0.1" | "::1") {
+        return true;
+    }
+    const BENIGN_SUFFIXES: &[&str] = &[
+        "azure.com",
+        "microsoft.com",
+        "windows.net",
+        "microsoftonline.com",
+        "trafficmanager.net",
+        "svc.cluster.local",
+        "cluster.local",
+    ];
+    BENIGN_SUFFIXES
+        .iter()
+        .any(|sfx| h == *sfx || h.ends_with(&format!(".{sfx}")))
+}
+
+fn is_sensitive_purview_label(label: &str) -> bool {
+    let norm: String = label
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let collapsed = norm
+        .split('_')
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>();
+    if collapsed.is_empty() {
+        return false;
+    }
+    let joined = collapsed.join("_");
+    if matches!(
+        joined.as_str(),
+        "confidential"
+            | "highly_confidential"
+            | "restricted"
+            | "pii"
+            | "phi"
+            | "pci"
+            | "secret"
+            | "top_secret"
+    ) {
+        return true;
+    }
+    collapsed.iter().any(|tok| {
+        matches!(
+            *tok,
+            "confidential" | "restricted" | "pii" | "phi" | "pci" | "secret"
+        )
+    })
+}
+
 /// Analyze periodic C2 beacons and K8s-API-masquerading egress with Assurance Twin blast-radius preview (T05).
 pub fn analyze_egress_beacon_causality(
     obs: &EgressBeaconObservation,
 ) -> Result<BeaconContainmentVerdict, &'static str> {
+    if !obs.domain_shannon_entropy.is_finite() || obs.domain_shannon_entropy < 0.0 {
+        return Err("domain_shannon_entropy must be finite and >= 0");
+    }
     if obs.inter_arrival_secs.len() < 4 {
         return Ok(BeaconContainmentVerdict {
             beacon_detected: false,
@@ -63,7 +151,8 @@ pub fn analyze_egress_beacon_causality(
         .sum::<f64>()
         / n;
     let cv = variance.sqrt() / mean;
-    let periodic_beacon = cv <= 0.15 && mean >= 5.0;
+    let benign_periodic_dest = is_known_benign_periodic_destination(&obs.destination_fqdn);
+    let periodic_beacon = cv <= 0.15 && mean >= 5.0 && !benign_periodic_dest;
     let high_entropy = obs.domain_shannon_entropy >= 3.8;
     let detected = periodic_beacon || obs.mimics_k8s_api_path || (cv <= 0.25 && high_entropy);
 
@@ -127,19 +216,18 @@ pub fn evaluate_updater_supply_chain_drift(
     obs: &UpdaterSupplyChainObservation,
 ) -> UpdaterDriftVerdict {
     let mut reasons = Vec::new();
-    let fqdn_allowed = obs
-        .allowed_fqdns
-        .iter()
-        .any(|f| f.eq_ignore_ascii_case(obs.observed_fqdn.trim()));
+    let observed_fqdn = normalize_fqdn(&obs.observed_fqdn);
+    let fqdn_allowed = !observed_fqdn.is_empty()
+        && obs
+            .allowed_fqdns
+            .iter()
+            .any(|f| normalize_fqdn(f) == observed_fqdn);
     if !fqdn_allowed {
         reasons.push("updater_fqdn_not_allowlisted");
     }
-    if !obs.expected_sha256.trim().is_empty()
-        && !obs
-            .expected_sha256
-            .trim()
-            .eq_ignore_ascii_case(obs.observed_sha256.trim())
-    {
+    let expected_hash = normalize_sha256_hex(&obs.expected_sha256);
+    let observed_hash = normalize_sha256_hex(&obs.observed_sha256);
+    if !expected_hash.is_empty() && expected_hash != observed_hash {
         reasons.push("updater_artifact_hash_mismatch");
     }
     if obs.tamper_events_last_24h >= 2 {
@@ -184,12 +272,13 @@ pub struct DlpContainmentVerdict {
 #[must_use]
 pub fn evaluate_dlp_exfiltration_guard(obs: &DlpExfiltrationObservation) -> DlpContainmentVerdict {
     let mut reasons = Vec::new();
-    let sensitive = matches!(
-        obs.purview_sensitivity_label.trim().to_ascii_lowercase().as_str(),
-        "confidential" | "highly_confidential" | "restricted" | "pii"
-    );
-    let spike = obs.baseline_hourly_read_bytes > 0
+    let sensitive = is_sensitive_purview_label(&obs.purview_sensitivity_label);
+    let relative_spike = obs.baseline_hourly_read_bytes > 0
+        && obs.read_volume_bytes_last_hour >= MIN_DLP_BULK_READ_SPIKE_BYTES
         && obs.read_volume_bytes_last_hour >= obs.baseline_hourly_read_bytes.saturating_mul(5);
+    let cold_start_bulk_spike = obs.baseline_hourly_read_bytes == 0
+        && obs.read_volume_bytes_last_hour >= COLD_START_DLP_BULK_READ_BYTES;
+    let spike = relative_spike || cold_start_bulk_spike;
 
     if sensitive && !obs.dlp_policy_enabled {
         reasons.push("purview_dlp_policy_disabled_on_sensitive_store");
@@ -290,5 +379,58 @@ mod tests {
         assert!(v.exfiltration_risk_high);
         assert_eq!(v.actions.len(), 2);
         assert_eq!(v.actions[0].2, AutonomyClass::A3E);
+    }
+
+    #[test]
+    fn precision_hardening_eliminates_benign_periodic_and_tiny_read_fps_and_catches_purview_cold_start_fns()
+    -> Result<(), &'static str> {
+        // FP fix: benign periodic Azure Monitor heartbeat must NOT trigger A3E C2 quarantine
+        let benign_hb = analyze_egress_beacon_causality(&EgressBeaconObservation {
+            workload_id: String::from("aks-otel-collector"),
+            destination_fqdn: String::from("telemetry.monitor.azure.com."),
+            inter_arrival_secs: vec![60.0, 60.1, 59.9, 60.0, 60.2],
+            domain_shannon_entropy: 2.8,
+            mimics_k8s_api_path: false,
+            is_kubernetes_workload: true,
+            baseline_slo_burn_pct: 0.2,
+            coupled_dependencies: 1,
+        })?;
+        assert!(!benign_hb.beacon_detected);
+
+        // FP fix: updater canonical trailing dot & sha256: prefix normalization
+        let clean_updater = evaluate_updater_supply_chain_drift(&UpdaterSupplyChainObservation {
+            updater_name: String::from("agent-updater"),
+            observed_fqdn: String::from("updates.vendor.example."),
+            allowed_fqdns: vec![String::from(" updates.vendor.example ")],
+            expected_sha256: String::from("sha256:AAAA1111"),
+            observed_sha256: String::from("aaaa1111"),
+            tamper_events_last_24h: 0,
+        });
+        assert!(!clean_updater.anomalous);
+
+        // FP fix: tiny 100B -> 600B read must NOT trigger bulk exfiltration spike
+        let tiny_read = evaluate_dlp_exfiltration_guard(&DlpExfiltrationObservation {
+            resource_id: String::from("st-small"),
+            purview_sensitivity_label: String::from("Highly Confidential"),
+            dlp_policy_enabled: true,
+            read_volume_bytes_last_hour: 600,
+            baseline_hourly_read_bytes: 100,
+            public_or_sas_exposed: false,
+        });
+        assert!(!tiny_read.exfiltration_risk_high);
+
+        // FN fix: Purview label with spaces/hierarchy + cold-start zero baseline 150 MiB dump MUST trigger
+        let cold_dump = evaluate_dlp_exfiltration_guard(&DlpExfiltrationObservation {
+            resource_id: String::from("st-archive-pii"),
+            purview_sensitivity_label: String::from("Confidential\\All Employees"),
+            dlp_policy_enabled: false,
+            read_volume_bytes_last_hour: 150 * 1024 * 1024,
+            baseline_hourly_read_bytes: 0,
+            public_or_sas_exposed: false,
+        });
+        assert!(cold_dump.exfiltration_risk_high);
+        assert!(cold_dump.reasons.contains(&"anomalous_bulk_read_spike"));
+        assert!(cold_dump.reasons.contains(&"purview_dlp_policy_disabled_on_sensitive_store"));
+        Ok(())
     }
 }

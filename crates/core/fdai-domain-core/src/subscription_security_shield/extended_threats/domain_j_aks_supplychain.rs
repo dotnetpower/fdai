@@ -59,10 +59,39 @@ fn check_det_102(ev: &ExtendedRuntimeEvent, out: &mut Vec<ExtendedThreatFinding>
     }
 }
 
+fn is_dangerous_host_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let norm = trimmed.trim_end_matches('/').to_ascii_lowercase();
+    if norm.is_empty() {
+        // Root filesystem mount `/` exposes all node secrets and kubelet state.
+        return true;
+    }
+    matches!(
+        norm.as_str(),
+        "/var"
+            | "/var/lib"
+            | "/var/lib/kubelet"
+            | "/etc"
+            | "/proc"
+            | "/sys"
+            | "/root"
+            | "/var/run/docker.sock"
+            | "/run/containerd/containerd.sock"
+            | "/var/run/crio/crio.sock"
+            | "/var/run/secrets"
+    ) || norm.starts_with("/var/lib/kubelet/pods")
+        || norm.starts_with("/etc/kubernetes")
+        || norm.starts_with("/var/run/secrets/")
+}
+
 fn check_det_103(ev: &ExtendedRuntimeEvent, out: &mut Vec<ExtendedThreatFinding>) {
-    let host_csi = attr(&ev.attributes, "host_path").contains("/var/lib/kubelet/pods");
+    let host_path = attr(&ev.attributes, "host_path");
+    let host_csi = is_dangerous_host_path(host_path);
     if attr_bool(&ev.attributes, "privileged") || host_csi {
-        out.push(make_finding("DET-103", DOM, AttackPathSeverity::Critical, &["T1611"], &ev.actor, &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false, "Privileged or kubelet hostPath Pod risks Key Vault CSI secret harvest", "privileged 또는 /var/lib/kubelet/pods hostPath Pod가 생성되어 노드 전역 KV CSI 시크릿 수확 위험이 있습니다.", vec![format!("host_path={}", attr(&ev.attributes, "host_path"))]));
+        out.push(make_finding("DET-103", DOM, AttackPathSeverity::Critical, &["T1611"], &ev.actor, &ev.target_resource, &ev.subscription_id, ev.timestamp_ms, None, false, "Privileged or sensitive hostPath Pod risks node escape / KV CSI secret harvest", "privileged 또는 민감 hostPath 마운트 Pod가 생성되어 노드 탈출 및 KV CSI 시크릿 수확 위험이 있습니다.", vec![format!("host_path={host_path}")]));
     }
 }
 
@@ -165,6 +194,15 @@ mod tests {
         let ids: BTreeSet<String> = evaluate_domain_j(&b).into_iter().map(|f| f.detector_id).collect();
         for n in 100..=110 {
             assert!(ids.contains(&format!("DET-{n:03}")), "missing DET-{n:03}");
+        }
+
+        // Round 4: root, parent kubelet, and container runtime socket hostPaths must trigger DET-103,
+        // while ordinary application data hostPaths must stay clean.
+        for dangerous in ["/", "/var/lib/kubelet", "/etc/kubernetes", "/var/run/docker.sock", "/run/containerd/containerd.sock"] {
+            assert!(is_dangerous_host_path(dangerous), "expected dangerous host_path `{dangerous}`");
+        }
+        for benign in ["", "/mnt/app-cache", "/var/log/app"] {
+            assert!(!is_dangerous_host_path(benign), "benign host_path `{benign}` must not FP");
         }
     }
 }

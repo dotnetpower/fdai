@@ -142,6 +142,12 @@ pub use assessment_interviews::{
     warm_framework_summary_shared_caches, AnalysisComponentEntry, MsrcCsafCatalogCache,
     MsrcCveEntry, MsrcProductRef, SecurityPolicyDocSummary, UnknownVulnLensEntry,
 };
+mod cve_scope_precision;
+#[allow(unused_imports)]
+use cve_scope_precision::{
+    contains_word_token, infer_canonical_azure_resource_types_expanded,
+    infer_live_cve_canonical_resource_types, is_non_azure_endpoint_or_appliance_advisory,
+};
 mod msrc_assessment;
 #[allow(unused_imports)]
 use msrc_assessment::{
@@ -174,6 +180,16 @@ mod live_cve_feed;
 pub use live_cve_feed::{
     load_effective_cve_catalog_async, load_live_cve_sync_history, spawn_live_cve_feed_sync_worker,
     trigger_live_cve_feed_sync, EffectiveCveCatalog, LiveCveFeedMeta, LiveCveSyncRunRecord,
+};
+mod nvidia_gpu_cve_feed;
+#[allow(unused_imports)]
+use nvidia_gpu_cve_feed::{
+    apply_nvidia_gpu_workload_vm_scope, classify_nvidia_advisory_os, fetch_nvd_nvidia_gpu_cves,
+    is_nvidia_gpu_driver_advisory, NVD_CVE_API_BASE_URL, NVIDIA_GPU_SOURCE_FEED,
+};
+pub use nvidia_gpu_cve_feed::{
+    build_nvidia_driver_cve_summary, infer_azure_nvidia_gpu_family, nvidia_driver_version_affected,
+    parse_nvidia_driver_version,
 };
 mod security_csaf_catalog_p2;
 pub use security_csaf_catalog_p2::fetch_security_unknown_vulns;

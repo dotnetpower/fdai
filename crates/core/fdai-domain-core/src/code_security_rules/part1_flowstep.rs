@@ -409,11 +409,28 @@ pub fn is_placeholder_or_example_value(value: &str, line: &str) -> bool {
         return true;
     }
 
-    if l_low.contains("process.env")
-        || l_low.contains("std::env::var")
-        || l_low.contains("os.environ")
-        || l_low.contains("os.getenv")
-        || l_low.contains("env!(")
+    let is_env_lookup_arg = |v: &str, l: &str| {
+        let q1 = format!("\"{v}\"");
+        let q2 = format!("'{v}'");
+        let patterns = [
+            format!("os.getenv({q1}"),
+            format!("os.getenv({q2}"),
+            format!("os.environ[{q1}]"),
+            format!("os.environ[{q2}]"),
+            format!("os.environ.get({q1}"),
+            format!("os.environ.get({q2}"),
+            format!("std::env::var({q1})"),
+            format!("env!({q1})"),
+        ];
+        patterns.iter().any(|p| l.contains(p))
+    };
+
+    if v_low.contains("process.env")
+        || v_low.contains("std::env::var")
+        || v_low.contains("os.environ")
+        || v_low.contains("os.getenv")
+        || v_low.contains("env!(")
+        || is_env_lookup_arg(&v_low, &l_low)
         || l_low.contains("example")
         || l_low.contains("placeholder")
         || l_low.contains("devonly")
@@ -553,18 +570,49 @@ pub(super) fn is_comment_line(trimmed: &str, lang: &str) -> bool {
 pub(super) fn extract_quoted_rhs(line: &str) -> Option<String> {
     let eq_pos = line.find('=').or_else(|| line.find(':'))?;
     let rhs = line.get(eq_pos + 1..)?.trim();
-    let quote = rhs.chars().next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
+    // Fast path: direct quoted literal (`key = "secret"`).
+    if let Some(quote) = rhs.chars().next().filter(|&q| q == '"' || q == '\'') {
+        let rest = rhs.get(1..)?;
+        let end = rest.find(quote)?;
+        let val = rest.get(..end)?.trim();
+        if !val.is_empty() {
+            return Some(val.to_string());
+        }
     }
-    let rest = rhs.get(1..)?;
-    let end = rest.find(quote)?;
-    let val = rest.get(..end)?.trim();
-    if val.is_empty() {
-        None
-    } else {
-        Some(val.to_string())
+    // Fallback literal path: `process.env.API_KEY || "real_secret"` or `os.getenv("API_KEY", "real_secret")`.
+    let bytes = rhs.as_bytes();
+    let mut i = 0;
+    let mut best: Option<String> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' || b == b'\'' {
+            let start = i + 1;
+            let mut j = start;
+            while j < bytes.len() && bytes[j] != b {
+                if bytes[j] == b'\\' && j + 1 < bytes.len() {
+                    j += 2;
+                } else {
+                    j += 1;
+                }
+            }
+            if j < bytes.len() {
+                if let Some(val) = rhs.get(start..j).map(str::trim).filter(|s| !s.is_empty()) {
+                    // Skip the first argument if it is obviously an env-var name (`SCREAMING_SNAKE_CASE`)
+                    let is_env_name = val.contains('_')
+                        && val
+                            .chars()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+                    if !is_env_name {
+                        best = Some(val.to_string());
+                    }
+                }
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
     }
+    best
 }
 
 pub(super) fn is_token_char(c: char) -> bool {
@@ -572,19 +620,30 @@ pub(super) fn is_token_char(c: char) -> bool {
 }
 
 pub(super) fn extract_prefixed_token<'a>(line: &'a str, prefix: &str, min_len: usize) -> Option<&'a str> {
-    let idx = line.find(prefix)?;
-    let tail = line.get(idx..)?;
-    let end = tail
-        .char_indices()
-        .find(|(_, c)| !is_token_char(*c))
-        .map(|(i, _)| i)
-        .unwrap_or(tail.len());
-    let tok = tail.get(..end)?;
-    if tok.len() >= min_len {
-        Some(tok)
-    } else {
-        None
+    let mut offset = 0;
+    while let Some(rel) = line.get(offset..)?.find(prefix) {
+        let idx = offset + rel;
+        let prev_ok = idx == 0
+            || line
+                .get(..idx)
+                .and_then(|s| s.chars().next_back())
+                .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'));
+        if prev_ok {
+            let tail = line.get(idx..)?;
+            let end = tail
+                .char_indices()
+                .find(|(_, c)| !is_token_char(*c))
+                .map(|(i, _)| i)
+                .unwrap_or(tail.len());
+            if let Some(tok) = tail.get(..end) {
+                if tok.len() >= min_len {
+                    return Some(tok);
+                }
+            }
+        }
+        offset = idx + prefix.len();
     }
+    None
 }
 
 pub(super) fn extract_dsn_password(line: &str) -> Option<&str> {
@@ -592,10 +651,17 @@ pub(super) fn extract_dsn_password(line: &str) -> Option<&str> {
         "postgres://",
         "postgresql://",
         "postgresql+psycopg://",
+        "postgresql+asyncpg://",
         "mysql://",
+        "mysql+pymysql://",
         "mongodb://",
         "mongodb+srv://",
         "redis://",
+        "rediss://",
+        "amqp://",
+        "amqps://",
+        "mssql://",
+        "sqlserver://",
     ];
     for scheme in schemes {
         if let Some(pos) = line.find(scheme) {
@@ -854,6 +920,61 @@ pub(super) fn scan_secrets_line(
     None
 }
 
+fn strip_inline_iac_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'\\' && (in_single || in_double) && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if b == b'\'' && !in_double {
+            in_single = !in_single;
+        } else if b == b'"' && !in_single {
+            in_double = !in_double;
+        } else if !in_single && !in_double {
+            if b == b'#' {
+                return line[..i].trim_end();
+            }
+            if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                return line[..i].trim_end();
+            }
+        }
+        i += 1;
+    }
+    line
+}
+
+fn compact_iac_kv(low_code: &str) -> String {
+    let mut out = String::with_capacity(low_code.len());
+    for ch in low_code.chars() {
+        if !ch.is_ascii_whitespace() && ch != '"' && ch != '\'' {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn has_pipe_to_shell(low_code: &str) -> bool {
+    if !(low_code.contains("curl ") || low_code.contains("wget ")) {
+        return false;
+    }
+    if let Some((_, rhs)) = low_code.split_once('|') {
+        let t = rhs.trim_start();
+        let after_sudo = t.strip_prefix("sudo ").map(str::trim_start).unwrap_or(t);
+        return after_sudo == "sh"
+            || after_sudo.starts_with("sh ")
+            || after_sudo == "bash"
+            || after_sudo.starts_with("bash ")
+            || after_sudo.starts_with("/bin/sh")
+            || after_sudo.starts_with("/bin/bash");
+    }
+    false
+}
+
 pub(super) fn scan_iac_line(
     repo_id: &str,
     commit_sha: &str,
@@ -863,9 +984,14 @@ pub(super) fn scan_iac_line(
     trimmed: &str,
     low: &str,
 ) -> Option<RuleFinding> {
+    let code_low = strip_inline_iac_comment(low);
+    if code_low.is_empty() {
+        return None;
+    }
+    let compact = compact_iac_kv(code_low);
     match lang {
         "Kubernetes/IaC" => {
-            if low.contains("privileged: true") {
+            if compact.contains("privileged:true") {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -883,7 +1009,7 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("allowprivilegeescalation: true") {
+            if compact.contains("allowprivilegeescalation:true") {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -901,9 +1027,9 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("hostnetwork: true")
-                || low.contains("hostpid: true")
-                || low.contains("hostipc: true")
+            if compact.contains("hostnetwork:true")
+                || compact.contains("hostpid:true")
+                || compact.contains("hostipc:true")
             {
                 return Some(make_finding(
                     "CS-IAC",
@@ -922,7 +1048,11 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low == "runasuser: 0" || low.contains("runasuser: 0 ") {
+            if compact == "runasuser:0"
+                || compact.ends_with("runasuser:0")
+                || compact.contains("runasuser:0,")
+                || compact.contains("runasuser:0}")
+            {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -940,7 +1070,9 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains("verbs:") || low.contains("resources:")) && low.contains("\"*\"") {
+            if (code_low.contains("verbs:") || code_low.contains("resources:"))
+                && (code_low.contains("\"*\"") || code_low.contains("'*'"))
+            {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -960,10 +1092,10 @@ pub(super) fn scan_iac_line(
             }
         }
         "Terraform" => {
-            if low.contains("0.0.0.0/0")
-                && (low.contains("cidr")
-                    || low.contains("source_address_prefix")
-                    || low.contains("ip_rules"))
+            if code_low.contains("0.0.0.0/0")
+                && (code_low.contains("cidr")
+                    || code_low.contains("source_address_prefix")
+                    || code_low.contains("ip_rules"))
             {
                 return Some(make_finding(
                     "CS-IAC",
@@ -982,7 +1114,7 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("public_network_access_enabled") && low.contains("true") {
+            if compact.contains("public_network_access_enabled=true") {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -1000,9 +1132,8 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains("enable_https_traffic_only")
-                || low.contains("https_traffic_only_enabled"))
-                && low.contains("false")
+            if compact.contains("enable_https_traffic_only=false")
+                || compact.contains("https_traffic_only_enabled=false")
             {
                 return Some(make_finding(
                     "CS-IAC",
@@ -1021,8 +1152,8 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("min_tls_version")
-                && (low.contains("tls1_0") || low.contains("tls1_1"))
+            if code_low.contains("min_tls_version")
+                && (code_low.contains("tls1_0") || code_low.contains("tls1_1"))
             {
                 return Some(make_finding(
                     "CS-IAC",
@@ -1041,7 +1172,7 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.contains("disable_password_authentication") && low.contains("false") {
+            if compact.contains("disable_password_authentication=false") {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -1061,7 +1192,7 @@ pub(super) fn scan_iac_line(
             }
         }
         "Dockerfile" => {
-            if low == "user root" || low == "user 0" {
+            if code_low == "user root" || code_low == "user 0" {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -1079,7 +1210,7 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.starts_with("from ") && low.contains(":latest") {
+            if code_low.starts_with("from ") && code_low.contains(":latest") {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -1097,9 +1228,7 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains("curl ") || low.contains("wget "))
-                && (low.contains("| sh") || low.contains("| bash"))
-            {
+            if has_pipe_to_shell(code_low) {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -1117,7 +1246,7 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.starts_with("add http://") {
+            if code_low.starts_with("add http://") {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -1137,7 +1266,7 @@ pub(super) fn scan_iac_line(
             }
         }
         "GitHub Actions" => {
-            if low.contains("permissions: write-all") {
+            if compact.contains("permissions:write-all") {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -1155,7 +1284,7 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if low.starts_with("pull_request_target:") || low.contains("pull_request_target") {
+            if code_low.starts_with("pull_request_target:") || code_low.contains("pull_request_target") {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,
@@ -1173,9 +1302,7 @@ pub(super) fn scan_iac_line(
                     truncate_snippet(trimmed),
                 ));
             }
-            if (low.contains("curl ") || low.contains("wget "))
-                && (low.contains("| sh") || low.contains("| bash"))
-            {
+            if has_pipe_to_shell(code_low) {
                 return Some(make_finding(
                     "CS-IAC",
                     repo_id,

@@ -74,9 +74,13 @@ pub fn audit_azure_iam_posture(bindings: &[AzureIamBindingObservation]) -> Azure
         for data_act in &b.data_actions {
             let da_lower = data_act.to_ascii_lowercase();
             if da_lower == "*"
+                || da_lower == "*/*"
+                || da_lower == "microsoft.keyvault/*"
+                || da_lower == "microsoft.keyvault/vaults/*"
                 || da_lower.contains("microsoft.keyvault/vaults/secrets/getsecret/action")
                 || da_lower.contains("microsoft.keyvault/vaults/secrets/setsecret/action")
                 || da_lower.contains("microsoft.keyvault/vaults/secrets/delete/action")
+                || da_lower.contains("microsoft.keyvault/vaults/secrets/read")
                 || da_lower.contains("microsoft.keyvault/vaults/secrets/*")
             {
                 findings.push(AzureIamAuditFinding {
@@ -96,6 +100,9 @@ pub fn audit_azure_iam_posture(bindings: &[AzureIamBindingObservation]) -> Azure
         for action in &b.actions {
             let act_lower = action.to_ascii_lowercase();
             if act_lower == "*"
+                || act_lower == "*/*"
+                || act_lower == "*/write"
+                || act_lower == "*/delete"
                 || act_lower == "microsoft.containerservice/*"
                 || act_lower == "microsoft.containerservice/managedclusters/*"
             {

@@ -30,6 +30,26 @@ pub const DISTRIBUTED_SPRAY_WINDOW_MS: i64 = 60 * 60 * 1_000;
 pub const DISTRIBUTED_SPRAY_MIN_IPS: usize = 4;
 pub const DISTRIBUTED_SPRAY_MIN_USERS: usize = 6;
 
+fn has_ascii_word_token(hay: &str, token: &str) -> bool {
+    let bytes = hay.as_bytes();
+    let tlen = token.len();
+    if tlen == 0 || bytes.len() < tlen {
+        return false;
+    }
+    let mut start = 0_usize;
+    while let Some(rel) = hay[start..].find(token) {
+        let idx = start + rel;
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after_idx = idx + tlen;
+        let after_ok = after_idx == bytes.len() || !bytes[after_idx].is_ascii_alphanumeric();
+        if before_ok && after_ok {
+            return true;
+        }
+        start = idx + 1;
+    }
+    false
+}
+
 #[must_use]
 pub fn is_ropc_protocol(rec: &EntraSignInRecord) -> bool {
     let proto = rec.authentication_protocol.trim().to_ascii_lowercase();
@@ -37,8 +57,11 @@ pub fn is_ropc_protocol(rec: &EntraSignInRecord) -> bool {
     proto == "ropc"
         || proto.contains("ropc")
         || proto.contains("resourceownerpassword")
+        || proto.contains("resource_owner_password")
+        || proto.contains("resource-owner-password")
         || client.contains("ropc")
         || client.contains("resource owner password")
+        || client.contains("resource_owner_password")
 }
 
 #[must_use]
@@ -63,7 +86,7 @@ pub fn is_ai_application_surface(rec: &EntraSignInRecord) -> bool {
         rec.app_display_name.trim().to_ascii_lowercase(),
         rec.resource_display_name.trim().to_ascii_lowercase()
     );
-    const AI_APP_TOKENS: [&str; 12] = [
+    const AI_APP_SUBSTRINGS: [&str; 10] = [
         "openai",
         "cognitive services",
         "ai foundry",
@@ -71,13 +94,25 @@ pub fn is_ai_application_surface(rec: &EntraSignInRecord) -> bool {
         "chatgpt",
         "claude",
         "anthropic",
-        "cursor",
         "perplexity",
         "copilot studio",
         "huggingface",
-        "llm",
     ];
-    AI_APP_TOKENS.iter().any(|tok| hay.contains(tok))
+    if AI_APP_SUBSTRINGS.iter().any(|tok| hay.contains(tok)) {
+        return true;
+    }
+    if has_ascii_word_token(&hay, "llm") {
+        return true;
+    }
+    if has_ascii_word_token(&hay, "cursor") {
+        const DB_CURSOR_CONTEXT: [&str; 8] = [
+            "database", "sql", "oracle", "postgres", "mysql", "redis", "jdbc", "odbc",
+        ];
+        if !DB_CURSOR_CONTEXT.iter().any(|db| has_ascii_word_token(&hay, db)) {
+            return true;
+        }
+    }
+    false
 }
 
 #[must_use]
@@ -92,25 +127,9 @@ pub fn is_script_tool_user_agent(ua: &str) -> bool {
     if low.is_empty() {
         return false;
     }
-    const BENIGN_CONNECTORS: [&str; 9] = [
-        "microsoft-graph",
-        "azure-sdk",
-        "copilot",
-        "microsoft teams",
-        "office",
-        "msal",
-        "vscode",
-        "mozilla/",
-        "edg/",
-    ];
-    if BENIGN_CONNECTORS.iter().any(|b| low.contains(b)) {
-        return false;
-    }
-    const SCRIPT_UAS: [&str; 10] = [
-        "python-requests",
-        "python-urllib",
-        "aiohttp",
-        "httpx/",
+    // High-confidence CLI / non-browser HTTP clients cannot be exempted by appending spoofed
+    // browser/app tokens like `Mozilla/5.0` or `Office`.
+    const HARD_SCRIPT_UAS: [&str; 6] = [
         "curl/",
         "wget/",
         "go-http-client",
@@ -118,7 +137,26 @@ pub fn is_script_tool_user_agent(ua: &str) -> bool {
         "httpie/",
         "powershell/",
     ];
-    SCRIPT_UAS.iter().any(|s| low.contains(s))
+    if HARD_SCRIPT_UAS.iter().any(|s| low.contains(s)) {
+        return true;
+    }
+    const PYTHON_HTTP_UAS: [&str; 4] = [
+        "python-requests",
+        "python-urllib",
+        "aiohttp",
+        "httpx/",
+    ];
+    if PYTHON_HTTP_UAS.iter().any(|s| low.contains(s)) {
+        // Only official Microsoft / Azure SDK wrappers legitimately embed Python HTTP clients.
+        const OFFICIAL_SDK_WRAPPERS: [&str; 4] = [
+            "azure-sdk",
+            "microsoft-graph",
+            "msgraph-sdk",
+            "msal",
+        ];
+        return !OFFICIAL_SDK_WRAPPERS.iter().any(|sdk| low.contains(sdk));
+    }
+    false
 }
 
 #[must_use]
@@ -834,5 +872,46 @@ mod tests {
         }
         let report = evaluate_entra_signin_records(&records, base);
         assert_eq!(report.summary.distributed_spray_waves, 0);
+    }
+
+    #[test]
+    fn round4_script_ua_spoofing_ai_surface_boundaries_and_ropc_variants() {
+        // Spoofing Mozilla/Office inside script UAs must NOT bypass script UA detection.
+        assert!(is_script_tool_user_agent("python-requests/2.31.0 (Mozilla/5.0 compatible)"));
+        assert!(is_script_tool_user_agent("curl/8.5.0 office-sync"));
+        assert!(is_script_tool_user_agent("PowerShell/7.4 Mozilla/5.0"));
+        // Legitimate official Azure/Graph Python SDK and real browsers remain benign.
+        assert!(!is_script_tool_user_agent("azsdk-python-identity/1.15 azure-sdk python-requests/2.31.0"));
+        assert!(!is_script_tool_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/130.0"));
+
+        // AI surface token boundaries: avoid substring FPs like FullMesh / Hallmark / DB Cursor.
+        let benign_fullmesh = EntraSignInRecord {
+            app_display_name: String::from("FullMesh Network Portal"),
+            resource_display_name: String::from("Hallmark HR Directory"),
+            ..EntraSignInRecord::default()
+        };
+        assert!(!is_ai_application_surface(&benign_fullmesh));
+        let benign_db_cursor = EntraSignInRecord {
+            app_display_name: String::from("PostgreSQL Database Cursor Monitor"),
+            ..EntraSignInRecord::default()
+        };
+        assert!(!is_ai_application_surface(&benign_db_cursor));
+        let real_llm = EntraSignInRecord {
+            app_display_name: String::from("Internal LLM Gateway"),
+            ..EntraSignInRecord::default()
+        };
+        assert!(is_ai_application_surface(&real_llm));
+        let real_cursor = EntraSignInRecord {
+            app_display_name: String::from("Cursor IDE"),
+            ..EntraSignInRecord::default()
+        };
+        assert!(is_ai_application_surface(&real_cursor));
+
+        // Underscore/hyphen ROPC protocol variants must be recognized.
+        let ropc_rec = EntraSignInRecord {
+            authentication_protocol: String::from("resource_owner_password"),
+            ..EntraSignInRecord::default()
+        };
+        assert!(is_ropc_protocol(&ropc_rec));
     }
 }

@@ -65,6 +65,17 @@ pub fn is_trusted_azure_backup_actor(actor_id: &str) -> bool {
     )
 }
 
+fn extract_arm_resource_group_lower(arm_id: &str) -> Option<String> {
+    let low = arm_id.trim().to_ascii_lowercase();
+    let after = low.split_once("/resourcegroups/")?.1;
+    let rg = after.split('/').next().unwrap_or("").trim();
+    if rg.is_empty() {
+        None
+    } else {
+        Some(rg.to_string())
+    }
+}
+
 /// Evaluates all malicious VM Disk/Snapshot/Image/Gallery code & data exfiltration causal chains
 /// plus fail-closed legitimate Azure Backup confounder blocking (`DISK-SNAP-03`, `DS-RT-01..21`).
 ///
@@ -265,7 +276,9 @@ pub fn evaluate_disk_snapshot_causal_exfil_chains(
                 n.public_network_access_enabled
                     || n.is_internet_exposed
                     || n.local_auth_enabled
-                    || n.tags.get("cross_subscription_source").map(String::as_str) == Some("true")
+                    || n.tags
+                        .get("cross_subscription_source")
+                        .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"))
             });
         let detail_low = sig.detail.to_ascii_lowercase();
         let cross_vm_or_copy = detail_low.contains("other-vm")
@@ -276,18 +289,27 @@ pub fn evaluate_disk_snapshot_causal_exfil_chains(
             || detail_low.contains("diskaccesses/write")
             || detail_low.contains("restorepoints/write")
             || detail_low.contains("allowall");
-        // Scoped RBAC->Snapshot causal link (`DS-RT-06`): same actor OR same target/RG OR disk/snapshot/owner/contributor role escalation
+        let target_rg = extract_arm_resource_group_lower(&tlow);
+        // Scoped RBAC->Snapshot causal link (`DS-RT-06`): same actor, same target, OR privileged
+        // disk/snapshot/contributor/owner escalation scoped to the same RG or subscription root
+        // (never lets an unrelated dev RG Contributor grant contaminate scheduled prod AzureBackup).
         let preceded_by_rbac = rbac_events.iter().any(|r| {
             let dt = sig.event_time_ms.saturating_sub(r.event_time_ms);
             let r_detail = r.detail.to_ascii_lowercase();
             let r_target = r.target_node_id.trim().to_ascii_lowercase();
+            let r_rg = extract_arm_resource_group_lower(&r_target);
+            let scope_overlaps = match (&target_rg, &r_rg) {
+                (Some(trg), Some(rrg)) => trg == rrg,
+                _ => true,
+            };
+            let privileged_role_change = r_detail.contains("snapshot")
+                || r_detail.contains("disk")
+                || r_detail.contains("contributor")
+                || r_detail.contains("owner");
             (0..=MAX_RBAC_TO_SNAPSHOT_CAUSAL_WINDOW_MS).contains(&dt)
                 && (r.actor_id.eq_ignore_ascii_case(&sig.actor_id)
                     || (!r_target.is_empty() && r_target == tlow)
-                    || r_detail.contains("snapshot")
-                    || r_detail.contains("disk")
-                    || r_detail.contains("contributor")
-                    || r_detail.contains("owner"))
+                    || (scope_overlaps && privileged_role_change))
         });
         let has_any_sas_for_actor = sas_exports.iter().any(|x| {
             x.actor_id.eq_ignore_ascii_case(&sig.actor_id)
@@ -418,10 +440,18 @@ pub fn evaluate_disk_snapshot_causal_exfil_chains(
         let tlow = clean_id.to_ascii_lowercase();
         let guard_key = format!("{clean_id}::compute_disk_snapshot_locked");
         let guard_state = guard_map.get(&guard_key).copied().flatten();
-        let unattached = node.tags.get("disk_state").map(String::as_str) == Some("unattached");
-        let cross_sub =
-            node.tags.get("cross_subscription_source").map(String::as_str) == Some("true");
-        let active_sas = node.tags.get("disk_state").map(String::as_str) == Some("activesas");
+        let unattached = node
+            .tags
+            .get("disk_state")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("unattached"));
+        let cross_sub = node
+            .tags
+            .get("cross_subscription_source")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        let active_sas = node
+            .tags
+            .get("disk_state")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("activesas"));
         let exposed = node.public_network_access_enabled
             || node.is_internet_exposed
             || node.local_auth_enabled

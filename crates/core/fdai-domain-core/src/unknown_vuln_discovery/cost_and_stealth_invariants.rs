@@ -46,6 +46,11 @@ pub fn is_off_hours_local(timestamp_ms: i64, policy: &OffHoursWindowPolicy) -> b
     }
 }
 
+fn has_sku_token_segment(low: &str, token: &str) -> bool {
+    low.split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|seg| seg == token)
+}
+
 fn is_high_cost_sku_token(sku: &str) -> bool {
     let low = sku.trim().to_ascii_lowercase();
     if low.is_empty() {
@@ -55,16 +60,13 @@ fn is_high_cost_sku_token(sku: &str) -> bool {
         || low.contains("standard_nc")
         || low.contains("standard_nd")
         || low.contains("standard_nv")
-        || low.contains("gb200")
-        || low.contains("b200")
-        || low.contains("h200")
-        || low.contains("h100")
-        || low.contains("a100")
-        || low.contains("mi300")
         || low.contains("consumption-gpu")
         || low.contains("dedicated-gpu")
         || low.contains("ultrassd_lrs")
         || low.contains("marketplace_saas")
+        || ["gb200", "b200", "h200", "h100", "a100", "mi300", "mi300x"]
+            .iter()
+            .any(|tok| has_sku_token_segment(&low, tok))
 }
 
 /// Evaluates generalized Zero-Day invariants `INV-07..INV-11` against a subscription snapshot.
@@ -113,7 +115,8 @@ pub fn evaluate_cost_and_stealth_invariants(
             .iter()
             .filter(|o| {
                 o.actor_id.eq_ignore_ascii_case(&sig.actor_id)
-                    && (o.event_time_ms - sig.event_time_ms).abs() <= HIGH_COST_BURST_WINDOW_MS
+                    && o.event_time_ms >= sig.event_time_ms
+                    && (o.event_time_ms - sig.event_time_ms) <= HIGH_COST_BURST_WINDOW_MS
             })
             .count();
         count >= HIGH_COST_BURST_THRESHOLD
@@ -196,8 +199,10 @@ pub fn evaluate_cost_and_stealth_invariants(
     let mut closed_loop_pairs = 0_usize;
     for cp in &cp_signals {
         let matched = dp_signals.iter().any(|dp| {
-            let delta = (dp.event_time_ms - cp.event_time_ms).abs();
-            delta <= snapshot.correlation_window_ms
+            // Causal direction: data-plane surge follows control-plane provisioning (allowing 60s clock skew).
+            let delta = dp.event_time_ms - cp.event_time_ms;
+            delta >= -60_000
+                && delta <= snapshot.correlation_window_ms
                 && (dp.actor_id.eq_ignore_ascii_case(&cp.actor_id)
                     || dp.target_node_id.eq_ignore_ascii_case(&cp.target_node_id))
         });
@@ -570,5 +575,45 @@ mod tests {
                 "approved GPU sku `{sku}` must not false-positive"
             );
         }
+
+        // Round 4: Non-GPU SKU containing `a1000`/`h1000` substring must NOT FP on INV-07,
+        // and data-plane surge 30m BEFORE control-plane create must NOT FP on INV-08.
+        let mut benign = SubscriptionSecuritySnapshot::new("sub-r4-cost", now);
+        let mut node = SecurityNode::hardened_default(
+            "vm-cpu-1",
+            SecurityNodeKind::ComputeWorkload,
+            "Microsoft.Compute/virtualMachines",
+            "rg-cpu",
+            "vm-cpu-1",
+        );
+        node.sku_tier = String::from("Standard_D8_A1000_v5");
+        benign.nodes.push(node);
+        benign.activity_signals.push(SecurityActivitySignal {
+            signal_id: String::from("dp-early"),
+            event_time_ms: now - 1_800_000,
+            actor_id: String::from("ops@contoso.example"),
+            target_node_id: String::from("aoai-1"),
+            kind: ActivitySignalKind::AiEndpointUsageSpike,
+            anomaly_score_x100: 300,
+            detail: String::from("earlier batch job"),
+        });
+        benign.activity_signals.push(SecurityActivitySignal {
+            signal_id: String::from("cp-later"),
+            event_time_ms: now - 60_000,
+            actor_id: String::from("ops@contoso.example"),
+            target_node_id: String::from("aoai-1"),
+            kind: ActivitySignalKind::UnapprovedAiResourceCreated,
+            anomaly_score_x100: 300,
+            detail: String::from("new resource created 29m after unrelated spike"),
+        });
+        let res = evaluate_cost_and_stealth_invariants(&dsl, &benign);
+        assert!(
+            res.iter().any(|r| r.invariant_id == "INV-07" && !r.violated),
+            "non-GPU SKU containing a1000 substring must not FP on INV-07"
+        );
+        assert!(
+            res.iter().any(|r| r.invariant_id == "INV-08" && !r.violated),
+            "data-plane spike occurring 29m BEFORE control-plane create must not FP on INV-08"
+        );
     }
 }

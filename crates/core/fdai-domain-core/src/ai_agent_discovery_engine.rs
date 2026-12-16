@@ -140,7 +140,11 @@ pub struct TenantAgentDiscoveryBatch {
 #[must_use]
 pub fn is_gpu_compute_sku(sku: &str) -> bool {
     let low = sku.trim().to_ascii_lowercase();
-    if low.is_empty() {
+    if low.is_empty()
+        || low.contains("non-gpu")
+        || low.contains("no-gpu")
+        || low.contains("cpu-only")
+    {
         return false;
     }
     low.starts_with("standard_nc")
@@ -206,9 +210,19 @@ fn extract_model_hints(display_name: &str, container_images: &[String]) -> Vec<S
         corpus.push(' ');
         corpus.push_str(&img.to_ascii_lowercase());
     }
+    let tokens: Vec<&str> = corpus
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
     let mut hints = BTreeSet::new();
     for &tok in MODEL_HINT_TOKENS {
-        if corpus.contains(tok) {
+        let matched = tokens.iter().any(|part| {
+            *part == tok
+                || part
+                    .strip_prefix(tok)
+                    .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
+        });
+        if matched {
             hints.insert(tok.to_string());
         }
     }
@@ -339,29 +353,30 @@ pub fn is_llm_config_env_key(key: &str) -> bool {
 
 fn split_host_port(target: &str) -> (String, u16) {
     let raw = target.trim();
-    let default_port = if raw.to_ascii_lowercase().starts_with("http://") {
-        80
+    let low = raw.to_ascii_lowercase();
+    let (default_port, trimmed) = if let Some(rest) = low.strip_prefix("http://") {
+        (80_u16, rest)
+    } else if let Some(rest) = low.strip_prefix("https://") {
+        (443_u16, rest)
     } else {
-        443
+        (443_u16, low.as_str())
     };
-    let trimmed = raw
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-    let host_port = trimmed.split('/').next().unwrap_or(trimmed);
+    let host_port = trimmed.split(['/', '?', '#']).next().unwrap_or(trimmed);
     if let Some(rest) = host_port.strip_prefix('[') {
         if let Some((h, after)) = rest.split_once(']') {
+            let h_clean = h.trim_end_matches('.');
             if let Some(port) = after.strip_prefix(':').and_then(|p| p.parse::<u16>().ok()) {
-                return (h.to_ascii_lowercase(), port);
+                return (h_clean.to_string(), port);
             }
-            return (h.to_ascii_lowercase(), default_port);
+            return (h_clean.to_string(), default_port);
         }
     }
     if let Some((h, p)) = host_port.rsplit_once(':') {
         if let Ok(port) = p.parse::<u16>() {
-            return (h.to_ascii_lowercase(), port);
+            return (h.trim_end_matches('.').to_string(), port);
         }
     }
-    (host_port.to_ascii_lowercase(), default_port)
+    (host_port.trim_end_matches('.').to_string(), default_port)
 }
 
 fn match_self_hosted_gpu<'a>(
@@ -1413,6 +1428,40 @@ mod tests {
         assert_eq!(
             infer_open_weight_serving_engine("sglang-router", &[], &[30000]),
             OpenWeightServingEngine::Sglang
+        );
+
+        // Layer 18 FP fix: `graphics-api` / `dolphin-web` on port 8080 must NOT match `phi` substring,
+        // and `non-gpu-pool` must NOT match `is_gpu_compute_sku`.
+        assert!(!is_gpu_compute_sku("non-gpu-pool"));
+        assert!(!is_gpu_compute_sku("cpu-only-gpu-free"));
+        let graphics_candidate = ComputeInventoryCandidate {
+            resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg-web/providers/Microsoft.App/containerApps/graphics-dolphin-api"),
+            display_name: String::from("graphics-dolphin-api"),
+            subscription_id: String::from("sub-1"),
+            resource_group: String::from("rg-web"),
+            compute_kind: AgentComputeKind::ContainerApp,
+            provider_sku: String::from("Consumption"),
+            container_images: vec![String::from("myacr.azurecr.io/sophia-graphics:1.2")],
+            private_network_refs: vec![String::from("10.1.0.50")],
+            exposed_ports: vec![8080],
+            tags: Vec::new(),
+            instance_count: 2,
+            approved_internal_endpoint: false,
+        };
+        assert!(
+            discover_self_hosted_gpu_endpoints(&[graphics_candidate], 1_700_000_000_000).is_empty(),
+            "graphics/dolphin/sophia must not FP against `phi` model hint"
+        );
+
+        // Layer 18 FN fix: uppercase scheme + trailing dot + query string must still detect external LLM
+        let classified = classify_dependency_target(
+            "HTTPS://api.openai.com./v1/chat/completions?api-version=2025",
+            LlmEndpointAuthMode::ApiKey,
+            &[],
+        );
+        assert!(
+            classified.is_some_and(|ep| ep.endpoint_kind == LlmEndpointKind::ExternalCommercialLlm),
+            "Uppercase HTTPS:// with trailing dot must still classify external commercial LLM"
         );
     }
 }
