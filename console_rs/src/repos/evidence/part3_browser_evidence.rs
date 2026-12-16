@@ -1009,6 +1009,15 @@ pub async fn fetch_reports(
     let cs_sql = "SELECT value::text FROM state_kv \
         WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 10";
+    let defender_cve_sql = "SELECT value::text FROM state_kv \
+        WHERE key = 'runtime:cloud-defender-cves:v1' LIMIT 1";
+    let scan_run_sql = "SELECT repo_id, issues_json::text FROM code_security_scan_run \
+        ORDER BY started_at DESC LIMIT 8";
+    let open_ont_sql = "SELECT \
+        count(*), \
+        count(*) FILTER (WHERE LOWER(COALESCE(severity, '')) IN ('critical', 'high', 'error')), \
+        count(*) FILTER (WHERE LOWER(rule_id) LIKE 'defender.cve.%' OR UPPER(rule_id) LIKE '%CVE-%') \
+        FROM ontology_finding WHERE state = 'open'";
 
     let (
         ret_res,
@@ -1018,6 +1027,7 @@ pub async fn fetch_reports(
         hil_top_res,
         inc_list_res,
         cs_res,
+        (defender_cve_res, scan_run_res, open_ont_res),
         rules_summary,
     ) = tokio::join!(
         db.query_single_readonly(ret_sql),
@@ -1027,6 +1037,13 @@ pub async fn fetch_reports(
         db.query_single_readonly(hil_top_sql),
         db.query_single_readonly(open_inc_sql),
         db.query_single_readonly(cs_sql),
+        async {
+            tokio::join!(
+                db.query_single_readonly(defender_cve_sql),
+                db.query_single_readonly(scan_run_sql),
+                db.query_single_readonly(open_ont_sql),
+            )
+        },
         crate::repos::governance::fetch_rules_findings_summary(db),
     );
     let (Ok(rr), Ok(cr)) = (ret_res, cnt_res) else {
@@ -1136,7 +1153,9 @@ pub async fn fetch_reports(
     };
     let integrity_alert = integrity_status == "tampered";
 
-    // Parse code security findings (critical/high vs other) honestly.
+    // Parse code security findings (critical/high vs other) honestly, falling back to
+    // `code_security_scan_run` when `runtime:code-security-issues:%` has not been populated yet,
+    // and combine with live Defender for Cloud CVE + open `ontology_finding` cloud posture signals.
     let mut cs_total: i64 = 0;
     let mut cs_crit_high: i64 = 0;
     let mut cs_measured = false;
@@ -1163,6 +1182,66 @@ pub async fn fetch_reports(
             }
         }
     }
+    if !cs_measured {
+        if let Ok(sr) = scan_run_res {
+            if !sr.rows.is_empty() {
+                cs_measured = true;
+            }
+            for row in &sr.rows {
+                let raw_txt = cell_str(row, 1);
+                if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
+                    let arr_opt = parsed
+                        .as_array()
+                        .or_else(|| parsed.get("issues").and_then(Value::as_array));
+                    if let Some(arr) = arr_opt {
+                        for item in arr {
+                            cs_total += 1;
+                            let sev = item
+                                .get("severity")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            if matches!(sev.as_str(), "critical" | "high" | "error") {
+                                cs_crit_high += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let (open_ont_total, open_ont_crit_high, open_ont_cve) = open_ont_res
+        .ok()
+        .and_then(|qr| qr.rows.first().cloned())
+        .map(|r| {
+            (
+                cell_i64(&r, 0).unwrap_or(0),
+                cell_i64(&r, 1).unwrap_or(0),
+                cell_i64(&r, 2).unwrap_or(0),
+            )
+        })
+        .unwrap_or((0, 0, 0));
+    let mut defender_cve_measured = open_ont_cve > 0;
+    let mut defender_cve_count: i64 = open_ont_cve;
+    if let Ok(df) = defender_cve_res {
+        if let Some(row) = df.rows.first() {
+            defender_cve_measured = true;
+            let raw_txt = cell_str(row, 0);
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
+                let arr_cnt = parsed
+                    .get("cves")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len() as i64)
+                    .unwrap_or(0);
+                let field_cnt = parsed.get("count").and_then(Value::as_i64).unwrap_or(0);
+                defender_cve_count = defender_cve_count.max(arr_cnt).max(field_cnt);
+            }
+        }
+    }
+    let vuln_measured = cs_measured || defender_cve_measured;
+    let vuln_crit_high = cs_crit_high + defender_cve_count;
+    let vuln_total = cs_total + defender_cve_count;
+    let effective_exposure_findings = active_findings.max(open_ont_total);
 
     // Group pending HIL approvals by rule + action so executives see actionable decision items.
     let mut hil_groups: HashMap<(String, String, String), (usize, String)> = HashMap::new();
@@ -1570,9 +1649,9 @@ pub async fn fetch_reports(
             "title": "보안 · Entra 로그인·감사 로그 종합 분석 보고서",
             "version": "v4-live",
             "category": "보안 · Entra 포렌식",
-            "status": if entra_high_risk > 0 || cs_crit_high > 0 { "검토 필요" } else if entra_measured { "수집 완료" } else { "부분 수집" },
-            "tone": if entra_high_risk > 0 || cs_crit_high > 0 { "sec" } else if entra_measured { "live" } else { "human" },
-            "avail_label": format!("{} · {} · Excel(8시트+차트) · 벡터 PDF 지원", if entra_measured { "Entra 실측 연동" } else { "Entra 권한 연결 대기" }, win_ko),
+            "status": if entra_high_risk > 0 || vuln_crit_high > 0 || open_ont_crit_high > 0 { "검토 필요" } else if entra_measured || vuln_measured || effective_exposure_findings > 0 { "수집 완료" } else { "부분 수집" },
+            "tone": if entra_high_risk > 0 || vuln_crit_high > 0 || open_ont_crit_high > 0 { "sec" } else if entra_measured || vuln_measured { "live" } else { "human" },
+            "avail_label": format!("{} · {} · Excel(8시트+차트) · 벡터 PDF 지원", if entra_measured { "Entra 실측 연동" } else if vuln_measured || effective_exposure_findings > 0 { "클라우드 보안 실측 연동" } else { "Entra 권한 연결 대기" }, win_ko),
             "prov_kind": format!("실제 보안 · Entra 로그 데이터 (읽기 전용 · Zero-PII · {scope_qualifier})"),
             "generated_at": generated_at,
             "scope_qualifier": scope_qualifier,
@@ -1583,7 +1662,7 @@ pub async fn fetch_reports(
                 } else {
                     String::from("Entra Graph(AuditLog.Read.All · Directory.Read.All) 또는 Log Analytics 읽기 권한 연결 대기 중이며, 미수집 수치는 0으로 대체하지 않고 정직하게 표시합니다.")
                 },
-                format!("코드 보안 중요·높음 {}건(전체 {}건)과 노출·사전 점검 신호 {}건을 3계층 보안 기준으로 분리해 Excel(Summary 대시보드·차트·8개 상세 시트) 및 WEF 벡터 PDF로 즉시 추출하거나 정기 이메일 발송할 수 있습니다.", fmt_ko_num(cs_crit_high), fmt_ko_num(cs_total), fmt_ko_num(active_findings))
+                format!("확인된 취약점·보안 중요·높음 {}건(코드 보안 {}건 · Defender CVE {}건)과 노출·사전 점검 신호 {}건(중요·높음 {}건)을 3계층 보안 기준으로 분리해 Excel(Summary 대시보드·차트·8개 상세 시트) 및 WEF 벡터 PDF로 즉시 추출하거나 정기 이메일 발송할 수 있습니다.", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(defender_cve_count), fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high))
             ],
             "scorecards": exec_scorecards,
             "decisions": decisions,
@@ -1597,19 +1676,19 @@ pub async fn fetch_reports(
             "metrics": [
                 { "k": "Entra 평가 이벤트", "v": if entra_measured { format!("{}건", fmt_ko_num(entra_eval_total)) } else { String::from("미수집") }, "note": if entra_measured { format!("{win_ko} 로그인 · 디렉터리 감사") } else { String::from("Graph / LA 읽기 권한 필요") }, "unavail": !entra_measured },
                 { "k": "고위험 Entra 이상 신호", "v": if entra_measured { format!("{}건", fmt_ko_num(entra_high_risk)) } else { String::from("미수집") }, "note": if entra_measured { format!("특권·앱·CA 변경 {}건 포함", fmt_ko_num(entra_priv_chg)) } else { String::from("미수집 시 0 대체 금지") }, "unavail": !entra_measured },
-                { "k": "코드 보안 중요·높음", "v": if cs_measured { format!("{}건", fmt_ko_num(cs_crit_high)) } else { String::from("미수집") }, "note": if cs_measured { format!("전체 {}건 중 (CVE·SCA 분리)", fmt_ko_num(cs_total)) } else { String::from("스캔 데이터 미수집") }, "unavail": !cs_measured },
-                { "k": "노출 위험 · 사전 점검", "v": format!("{}건", fmt_ko_num(active_findings)), "note": "공식 CVE·KEV와 분리 집계", "unavail": false }
+                { "k": "코드 보안 · Defender 취약점", "v": if vuln_measured { format!("{}건", fmt_ko_num(vuln_crit_high)) } else { String::from("미수집") }, "note": if cs_measured && defender_cve_measured { format!("코드 중요·높음 {}건 · Defender CVE {}건", fmt_ko_num(cs_crit_high), fmt_ko_num(defender_cve_count)) } else if defender_cve_measured { format!("Defender for Cloud 실측 CVE {}건", fmt_ko_num(defender_cve_count)) } else if cs_measured { format!("전체 {}건 중 (CVE·SCA 분리)", fmt_ko_num(cs_total)) } else { String::from("코드 스캔·Defender CVE 미수집") }, "unavail": !vuln_measured },
+                { "k": "노출 위험 · 사전 점검", "v": format!("{}건", fmt_ko_num(effective_exposure_findings)), "note": if open_ont_crit_high > 0 { format!("중요·높음 {}건 · 공식 CVE·KEV와 분리", fmt_ko_num(open_ont_crit_high)) } else { String::from("공식 CVE·KEV와 분리 집계") }, "unavail": false }
             ],
             "rows": [
                 { "item": "Entra 로그인 · 디렉터리 감사 자동 분석", "owner": "보안 관측 · Zero-PII", "result": if entra_measured { format!("평가 {}건 · 고위험 {}건 · 특권/앱/CA 변경 {}건", fmt_ko_num(entra_eval_total), fmt_ko_num(entra_high_risk), fmt_ko_num(entra_priv_chg)) } else { String::from("미수집 (AuditLog.Read.All · Directory.Read.All 권한 연결 대기)") }, "as_of": generated_at },
-                { "item": "코드 보안 · 확인된 취약점 (CVE·KEV)", "owner": "보안 점검", "result": if cs_measured { format!("중요·높음 {}건 / 전체 {}건", fmt_ko_num(cs_crit_high), fmt_ko_num(cs_total)) } else { String::from("스캔 미수집") }, "as_of": generated_at },
-                { "item": "노출 · 연계 위험 및 사전 점검 신호", "owner": "구성 · 노출 분석", "result": format!("주의 항목 {}건 · 진행 중 장애 {}건", fmt_ko_num(active_findings), fmt_ko_num(inc_open)), "as_of": generated_at },
+                { "item": "코드 보안 · Defender 확인된 취약점 (CVE·KEV)", "owner": "보안 점검", "result": if vuln_measured { format!("중요·높음/CVE {}건 (코드 {} / 전체 {}건 · Defender CVE {}건)", fmt_ko_num(vuln_crit_high), fmt_ko_num(cs_crit_high), fmt_ko_num(vuln_total), fmt_ko_num(defender_cve_count)) } else { String::from("스캔 미수집") }, "as_of": generated_at },
+                { "item": "노출 · 연계 위험 및 사전 점검 신호", "owner": "구성 · 노출 분석", "result": format!("주의 항목 {}건 (중요·높음 {}건) · 진행 중 장애 {}건", fmt_ko_num(effective_exposure_findings), fmt_ko_num(open_ont_crit_high), fmt_ko_num(inc_open)), "as_of": generated_at },
                 { "item": "Excel · 벡터 PDF · 정기 이메일 첨부", "owner": "보고서 내보내기", "result": "Excel 8개 상세 시트+차트 · WEF 벡터 PDF(요약/상세) · 정기 메일 발송 지원", "as_of": generated_at }
             ],
             "sources": [
                 { "name": "Entra Sign-in · Directory Audit 자동 수집", "state": if entra_measured { format!("수집 완료 · {}건", fmt_ko_num(entra_eval_total)) } else { String::from("미수집 (읽기 권한 연결 대기)") }, "tone": if entra_measured { "live" } else { "human" }, "as_of": generated_at },
-                { "name": "코드 보안 스캔 결과", "state": if cs_measured { format!("수집 완료 · 중요·높음 {} / {}건", fmt_ko_num(cs_crit_high), fmt_ko_num(cs_total)) } else { String::from("미수집") }, "tone": if cs_crit_high > 0 { "sec" } else if cs_measured { "live" } else { "neutral" }, "as_of": generated_at },
-                { "name": "연결된 자산 목록", "state": format!("수집 완료 · {} / {}개", fmt_ko_num(scoped_resources), fmt_ko_num(ontology_total)), "tone": "live", "as_of": generated_at }
+                { "name": "코드 보안 · Defender CVE 점검", "state": if vuln_measured { format!("수집 완료 · 중요·높음/CVE {}건 (Defender {}건)", fmt_ko_num(vuln_crit_high), fmt_ko_num(defender_cve_count)) } else { String::from("미수집") }, "tone": if vuln_crit_high > 0 { "sec" } else if vuln_measured { "live" } else { "neutral" }, "as_of": generated_at },
+                { "name": "연결된 자산 목록 · 규칙 평가", "state": format!("수집 완료 · {} / {}개 · 미해결 점검 {}건", fmt_ko_num(scoped_resources), fmt_ko_num(ontology_total), fmt_ko_num(effective_exposure_findings)), "tone": if open_ont_crit_high > 0 { "sec" } else { "live" }, "as_of": generated_at }
             ]
         }),
         json!({

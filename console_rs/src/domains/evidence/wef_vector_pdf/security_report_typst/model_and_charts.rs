@@ -862,12 +862,30 @@ pub(super) fn extract_pdf_model(
             || entra_state == "measured"
             || entra_state == "sample");
 
-    let confirmed_cve_count = first_u64(data, &[&["summary", "confirmed_cve_count"]])
-        .unwrap_or_else(|| risks.iter().filter(|r| r.tier_index == 1).count() as u64);
-    let exposure_risk_count = first_u64(data, &[&["summary", "exposure_risk_count"]])
-        .unwrap_or_else(|| risks.iter().filter(|r| r.tier_index == 2).count() as u64);
-    let precheck_signal_count = first_u64(data, &[&["summary", "precheck_signal_count"]])
-        .unwrap_or_else(|| risks.iter().filter(|r| r.tier_index == 3).count() as u64);
+    let confirmed_cve_count = first_u64(
+        data,
+        &[
+            &["summary", "confirmed_cve_count"],
+            &["security_summary", "confirmed_cve_count"],
+        ],
+    )
+    .unwrap_or_else(|| risks.iter().filter(|r| r.tier_index == 1).count() as u64);
+    let exposure_risk_count = first_u64(
+        data,
+        &[
+            &["summary", "exposure_risk_count"],
+            &["security_summary", "exposure_risk_count"],
+        ],
+    )
+    .unwrap_or_else(|| risks.iter().filter(|r| r.tier_index == 2).count() as u64);
+    let precheck_signal_count = first_u64(
+        data,
+        &[
+            &["summary", "precheck_signal_count"],
+            &["security_summary", "precheck_signal_count"],
+        ],
+    )
+    .unwrap_or_else(|| risks.iter().filter(|r| r.tier_index == 3).count() as u64);
 
     let mut remediations = Vec::new();
     for arr_opt in [

@@ -207,3 +207,95 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
     assert_eq!(cap_list.status(), StatusCode::OK);
     Ok(())
 }
+
+#[test]
+fn security_exports_populate_defender_cves_and_ontology_findings_without_code_scan() {
+    let deployed_payload = serde_json::json!({
+        "window": "7d",
+        "scope": "all",
+        "generated_at": "2026-12-16T05:30:00Z",
+        "security_summary": {
+            "confirmed_cve_count": 2,
+            "code_security_critical_high": 0,
+            "defender_cve_count": 2,
+            "exposure_risk_count": 3,
+            "precheck_signal_count": 1,
+            "ontology_open_findings": 4
+        },
+        "problem_resources": {
+            "code_security": [],
+            "confirmed_vulnerabilities": [
+                {
+                    "cve_id": "CVE-2025-10001",
+                    "severity": "critical",
+                    "resource": "aks-prod-krc",
+                    "summary": "Defender for Cloud ARG CVE sub-assessment",
+                    "source": "defender_for_cloud"
+                },
+                {
+                    "cve_id": "CVE-2025-10002",
+                    "severity": "high",
+                    "resource": "Azure Defender for Cloud",
+                    "summary": "Defender for Cloud ARG securityresources CVE",
+                    "source": "defender_for_cloud_securityresources"
+                }
+            ],
+            "exposure_risks": [
+                {
+                    "rule_id": "defender.assessment.storage-public-access",
+                    "severity": "high",
+                    "resource": "stprod01",
+                    "summary": "Storage account allows public blob access"
+                }
+            ],
+            "precheck_signals": [
+                {
+                    "rule_id": "azure-policy.diagnostic-settings",
+                    "severity": "medium",
+                    "resource": "kv-prod-01",
+                    "summary": "Diagnostic settings recommended"
+                }
+            ]
+        }
+    });
+    let entra_unmeasured = serde_json::json!({
+        "measurement_state": "not-measured",
+        "reason": "graph_token_unavailable",
+        "summary": {}
+    });
+
+    let xlsx_bytes =
+        crate::domains::evidence::security_report_export_xlsx::render_security_report_xlsx(
+            &deployed_payload,
+            &entra_unmeasured,
+            fdai_contracts::xlsx_workbook::WorkbookLocale::Ko,
+            false,
+            "sha256:test-deployed-defender",
+        )
+        .expect("xlsx export should succeed with Defender CVEs and no code scan");
+    assert!(xlsx_bytes.starts_with(b"PK\x03\x04"));
+    assert!(xlsx_bytes.len() > 8_000);
+
+    let composed =
+        crate::domains::evidence::wef_vector_pdf::security_report_typst::compose_security_report_typst(
+            &deployed_payload,
+            &entra_unmeasured,
+            crate::domains::evidence::wef_vector_pdf::PdfVariant::Detailed,
+            crate::domains::evidence::wef_vector_pdf::PdfLang::Ko,
+            false,
+            "sha256:test-deployed-defender",
+        );
+    let plain_src = composed.typst_source.replace('\u{200b}', "");
+    assert!(
+        plain_src.contains("CVE-2025-10001"),
+        "PDF source must include Defender CVE even when code_security is empty"
+    );
+    assert!(
+        plain_src.contains("CVE-2025-10002"),
+        "PDF source must include securityresources CVE"
+    );
+    assert!(
+        plain_src.contains("stprod01"),
+        "PDF source must include open ontology/Defender exposure risk"
+    );
+}

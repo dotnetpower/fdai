@@ -1,16 +1,20 @@
 //! One-click Azure Communication Services (ACS) Email activator (`repos::evidence::acs_email_activator`).
 //!
-//! Eliminates manual environment-variable setup for operators:
-//! 1. Checks the signed-in Azure subscription (`az account show`) and reuses any existing
-//!    `Microsoft.Communication/CommunicationServices` already linked to a verified Email domain.
-//! 2. Otherwise idempotently provisions an ACS Email Service + `AzureManagedDomain`
+//! Eliminates manual environment-variable setup for operators in both local workstations and
+//! `FROM scratch` Azure Container Apps deployments using Pure-Rust ARM REST + `KeylessAzureAdapter`:
+//! 1. Acquires a Keyless Entra bearer token (`https://management.azure.com`) via ACA Managed
+//!    Identity, AKS Workload Identity, IMDS, or local `az` CLI fallback and resolves the active
+//!    Azure subscription.
+//! 2. Reuses any existing `Microsoft.Communication/CommunicationServices` already linked to a
+//!    verified Email domain.
+//! 3. Otherwise idempotently provisions an ACS Email Service + `AzureManagedDomain`
 //!    (`DoNotReply@<domain>.azurecomm.net`) + Communication Service with `linkedDomains` via
-//!    Azure ARM REST (`az rest`, no extra CLI extension required).
-//! 3. Persists non-secret endpoint & sender into PostgreSQL `state_kv`, in-memory runtime cache
-//!    (zero restart required), and `.fdai/local-runtime.env` (`0600` atomic write when available).
+//!    direct Pure-Rust HTTPS Azure ARM REST (`api-version=2025-09-01`, zero external CLI required).
+//! 4. Persists non-secret endpoint & sender into PostgreSQL `state_kv`, in-memory runtime cache
+//!    (zero restart required), and `.fdai/local-runtime.env` (`0600` atomic write when writable).
 //!
 //! Security invariants:
-//! - Uses Keyless Azure Entra / Managed Identity authentication (`https://communication.azure.com/.default`).
+//! - Uses Keyless Azure Entra / Managed Identity authentication only.
 //! - Never creates, reads, logs, or stores ACS access keys or static secrets.
 
 use crate::db::DbHandle;
@@ -19,6 +23,13 @@ use crate::repos::evidence::email_attachment_sender::{
     persist_acs_config_to_db, PersistedAcsMailConfig,
 };
 use crate::repos::evidence::report_schedules::{format_utc_rfc3339, now_epoch_s};
+use fdai_adapter_cloud::KeylessAzureAdapter;
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full as HrFull, Limited as HrLimited};
+use fdai_http_runtime::hyper::{body::Bytes as HrBytes, Method as HrMethod, Request as HrRequest};
+use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
+use fdai_http_runtime::hyper_util::{
+    client::legacy::Client as HrClient, rt::TokioExecutor as HrTokioExecutor,
+};
 use fdai_http_runtime::ring::digest::{digest, SHA256};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -32,7 +43,11 @@ use tokio::time::{sleep, timeout};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
+const ARM_RESOURCE: &str = "https://management.azure.com";
+const ARM_SUBS_API_VERSION: &str = "2022-12-01";
+const ARM_CORE_API_VERSION: &str = "2022-09-01";
 const ACS_ARM_API_VERSION: &str = "2025-09-01";
+const MAX_ARM_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const DEFAULT_ACS_RG: &str = "rg-fdai-comm-krc";
 const DEFAULT_ACS_RG_LOCATION: &str = "koreacentral";
 const ACS_DATA_LOCATION_CANDIDATES: [&str; 3] = ["Korea", "AsiaPacific", "UnitedStates"];
@@ -117,67 +132,171 @@ fn extract_arm_segment(arm_id: &str, marker: &str) -> String {
     rest.split('/').next().unwrap_or("").to_string()
 }
 
-async fn run_az_json(args: &[&str], timeout_secs: u64) -> Result<Value, String> {
-    if cfg!(test) {
-        return Err(String::from("az_cli_skipped_in_unit_test"));
+#[must_use]
+pub fn resolve_subscription_id_from_env() -> Option<String> {
+    for key in [
+        "AZURE_SUBSCRIPTION_ID",
+        "FDAI_AZURE_SUBSCRIPTION_ID",
+        "FDAI_AZURE_SUBSCRIPTION_IDS",
+    ] {
+        if let Ok(raw) = std::env::var(key) {
+            for part in raw.split(',') {
+                let candidate = part.trim();
+                if is_valid_uuid(candidate) {
+                    return Some(candidate.to_string());
+                }
+            }
+        }
     }
-    let out = timeout(
+    None
+}
+
+async fn arm_request_json(
+    bearer: &str,
+    method: HrMethod,
+    url: &str,
+    body: Option<&Value>,
+    timeout_secs: u64,
+) -> Result<Value, String> {
+    if cfg!(test) {
+        return Err(String::from("arm_http_skipped_in_unit_test"));
+    }
+    if !url.starts_with("https://management.azure.com/") {
+        return Err(String::from("unsafe_arm_url"));
+    }
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_only()
+        .enable_http1()
+        .build();
+    let client = HrClient::builder(HrTokioExecutor::new()).build::<_, HrFull<HrBytes>>(https);
+    let payload_bytes = match body {
+        Some(v) => HrBytes::from(v.to_string().into_bytes()),
+        None => HrBytes::new(),
+    };
+    let mut req_builder = HrRequest::builder()
+        .method(method)
+        .uri(url)
+        .header("Authorization", format!("Bearer {bearer}"))
+        .header("Accept", "application/json");
+    if body.is_some() {
+        req_builder = req_builder.header("Content-Type", "application/json");
+    }
+    let req = req_builder
+        .body(HrFull::new(payload_bytes))
+        .map_err(|_| String::from("arm_request_build_failed"))?;
+
+    let resp = timeout(Duration::from_secs(timeout_secs), client.request(req))
+        .await
+        .map_err(|_| String::from("arm_request_timeout"))?
+        .map_err(|_| String::from("arm_network_error"))?;
+
+    let status = resp.status();
+    let body_bytes = timeout(
         Duration::from_secs(timeout_secs),
-        tokio::process::Command::new("az").args(args).output(),
+        HrLimited::new(resp.into_body(), MAX_ARM_RESPONSE_BYTES).collect(),
     )
     .await
-    .map_err(|_| String::from("az_cli_timeout"))?
-    .map_err(|_| String::from("az_cli_unavailable"))?;
+    .map_err(|_| String::from("arm_body_timeout"))?
+    .map_err(|_| String::from("arm_body_read_failed"))?
+    .to_bytes();
 
-    if !out.status.success() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let first_line = stderr
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("az_command_failed")
-            .trim()
-            .chars()
-            .take(220)
-            .collect::<String>();
-        return Err(first_line);
+    if !status.is_success() {
+        let detail = serde_json::from_slice::<Value>(&body_bytes)
+            .ok()
+            .and_then(|v| {
+                v.pointer("/error/code")
+                    .or_else(|| v.pointer("/error/message"))
+                    .and_then(Value::as_str)
+                    .map(|s| s.chars().take(160).collect::<String>())
+            })
+            .unwrap_or_else(|| format!("http_{}", status.as_u16()));
+        return Err(format!("arm_http_{}: {detail}", status.as_u16()));
     }
-    if out.stdout.iter().all(u8::is_ascii_whitespace) {
+    if body_bytes.iter().all(u8::is_ascii_whitespace) {
         return Ok(json!({}));
     }
-    serde_json::from_slice::<Value>(&out.stdout).map_err(|_| String::from("az_invalid_json"))
+    serde_json::from_slice::<Value>(&body_bytes).map_err(|_| String::from("arm_invalid_json"))
 }
 
-async fn az_rest_get(arm_id: &str) -> Result<Value, String> {
+async fn arm_rest_get(bearer: &str, arm_id: &str, api_version: &str) -> Result<Value, String> {
     if !is_safe_arm_id(arm_id) {
         return Err(String::from("unsafe_arm_resource_id"));
     }
-    let url = format!("https://management.azure.com{arm_id}?api-version={ACS_ARM_API_VERSION}");
-    run_az_json(&["rest", "--method", "get", "--url", &url, "-o", "json"], 20).await
+    let url = format!("{ARM_RESOURCE}{arm_id}?api-version={api_version}");
+    arm_request_json(bearer, HrMethod::GET, &url, None, 20).await
 }
 
-async fn az_rest_put(arm_id: &str, body: &Value) -> Result<Value, String> {
+async fn arm_rest_put(
+    bearer: &str,
+    arm_id: &str,
+    api_version: &str,
+    body: &Value,
+) -> Result<Value, String> {
     if !is_safe_arm_id(arm_id) {
         return Err(String::from("unsafe_arm_resource_id"));
     }
-    let url = format!("https://management.azure.com{arm_id}?api-version={ACS_ARM_API_VERSION}");
-    let body_str = body.to_string();
-    run_az_json(
-        &[
-            "rest",
-            "--method",
-            "put",
-            "--url",
-            &url,
-            "--headers",
-            "Content-Type=application/json",
-            "--body",
-            &body_str,
-            "-o",
-            "json",
-        ],
-        45,
-    )
-    .await
+    let url = format!("{ARM_RESOURCE}{arm_id}?api-version={api_version}");
+    arm_request_json(bearer, HrMethod::PUT, &url, Some(body), 45).await
+}
+
+async fn arm_rest_post(bearer: &str, arm_id: &str, api_version: &str) -> Result<Value, String> {
+    if !is_safe_arm_id(arm_id) {
+        return Err(String::from("unsafe_arm_resource_id"));
+    }
+    let url = format!("{ARM_RESOURCE}{arm_id}?api-version={api_version}");
+    arm_request_json(bearer, HrMethod::POST, &url, None, 25).await
+}
+
+async fn resolve_active_subscription(bearer: &str) -> Result<(String, String), (String, String)> {
+    let preferred_id = resolve_subscription_id_from_env();
+    let list_url = format!("{ARM_RESOURCE}/subscriptions?api-version={ARM_SUBS_API_VERSION}");
+    if let Ok(doc) = arm_request_json(bearer, HrMethod::GET, &list_url, None, 15).await {
+        if let Some(arr) = doc.get("value").and_then(Value::as_array) {
+            if let Some(pref) = preferred_id.as_deref() {
+                if let Some(matched) = arr.iter().find(|s| {
+                    s.get("subscriptionId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| id.eq_ignore_ascii_case(pref))
+                }) {
+                    let name = matched
+                        .get("displayName")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Azure Subscription")
+                        .to_string();
+                    return Ok((pref.to_string(), name));
+                }
+            }
+            if let Some(first_enabled) = arr.iter().find(|s| {
+                s.get("state")
+                    .and_then(Value::as_str)
+                    .is_none_or(|st| st.eq_ignore_ascii_case("Enabled"))
+                    && s.get("subscriptionId")
+                        .and_then(Value::as_str)
+                        .is_some_and(is_valid_uuid)
+            }) {
+                let id = first_enabled
+                    .get("subscriptionId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_string();
+                let name = first_enabled
+                    .get("displayName")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Azure Subscription")
+                    .to_string();
+                return Ok((id, name));
+            }
+        }
+    }
+    if let Some(pref) = preferred_id {
+        return Ok((pref, String::from("Azure Subscription")));
+    }
+    Err((
+        String::from("invalid_azure_subscription"),
+        String::from("Active Azure subscription ID could not be resolved via Managed Identity or environment."),
+    ))
 }
 
 fn upsert_local_runtime_env_var(
@@ -249,27 +368,30 @@ fn upsert_local_runtime_env_var(
     })
 }
 
-async fn try_discover_existing_linked_acs() -> Option<PersistedAcsMailConfig> {
-    let list = run_az_json(
-        &[
-            "resource",
-            "list",
-            "--resource-type",
-            "Microsoft.Communication/CommunicationServices",
-            "-o",
-            "json",
-        ],
-        20,
-    )
-    .await
-    .ok()?;
-    let arr = list.as_array()?;
+async fn try_discover_existing_linked_acs(
+    bearer: &str,
+    subscription_id: &str,
+) -> Option<PersistedAcsMailConfig> {
+    let list_arm_id = format!(
+        "/subscriptions/{subscription_id}/providers/Microsoft.Communication/communicationServices"
+    );
+    let list = arm_rest_get(bearer, &list_arm_id, ACS_ARM_API_VERSION)
+        .await
+        .ok()?;
+    let arr = list.get("value").and_then(Value::as_array)?;
     for item in arr {
         let Some(acs_id) = item.get("id").and_then(Value::as_str) else {
             continue;
         };
-        let Ok(acs_detail) = az_rest_get(acs_id).await else {
-            continue;
+        let host = item
+            .pointer("/properties/hostName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let acs_detail = if host.is_empty() {
+            arm_rest_get(bearer, acs_id, ACS_ARM_API_VERSION).await.ok()?
+        } else {
+            item.clone()
         };
         let host = acs_detail
             .pointer("/properties/hostName")
@@ -293,7 +415,7 @@ async fn try_discover_existing_linked_acs() -> Option<PersistedAcsMailConfig> {
             let Some(dom_id) = dom_val.as_str() else {
                 continue;
             };
-            let Ok(dom_detail) = az_rest_get(dom_id).await else {
+            let Ok(dom_detail) = arm_rest_get(bearer, dom_id, ACS_ARM_API_VERSION).await else {
                 continue;
             };
             let state = dom_detail
@@ -324,13 +446,14 @@ async fn try_discover_existing_linked_acs() -> Option<PersistedAcsMailConfig> {
 }
 
 async fn wait_for_arm_field(
+    bearer: &str,
     arm_id: &str,
     pointer: &str,
     max_attempts: usize,
     interval_secs: u64,
 ) -> Result<String, String> {
     for _ in 0..max_attempts {
-        if let Ok(doc) = az_rest_get(arm_id).await {
+        if let Ok(doc) = arm_rest_get(bearer, arm_id, ACS_ARM_API_VERSION).await {
             let prov = doc
                 .pointer("/properties/provisioningState")
                 .and_then(Value::as_str)
@@ -355,12 +478,13 @@ async fn wait_for_arm_field(
 }
 
 async fn wait_for_arm_succeeded(
+    bearer: &str,
     arm_id: &str,
     max_attempts: usize,
     interval_secs: u64,
 ) -> Result<(), String> {
     for _ in 0..max_attempts {
-        if let Ok(doc) = az_rest_get(arm_id).await {
+        if let Ok(doc) = arm_rest_get(bearer, arm_id, ACS_ARM_API_VERSION).await {
             let prov = doc
                 .pointer("/properties/provisioningState")
                 .and_then(Value::as_str)
@@ -384,225 +508,216 @@ pub async fn activate_acs_email_one_click(
     actor: &str,
     req: &AcsActivateRequest,
 ) -> Result<AcsActivationOutcome, (String, String)> {
-    let account = run_az_json(&["account", "show", "--output", "json"], 12)
+    let adapter = KeylessAzureAdapter::try_new(None).map_err(|reason| {
+        (
+            String::from("azure_adapter_init_failed"),
+            format!("Azure keyless adapter initialization failed ({reason})."),
+        )
+    })?;
+    let bearer = adapter
+        .acquire_bearer_token(ARM_RESOURCE, None)
         .await
         .map_err(|reason| {
             (
-                String::from("az_not_logged_in"),
-                format!("Azure CLI login is required before activating ACS Email ({reason})."),
+                String::from("azure_auth_unavailable"),
+                format!(
+                    "Azure Managed Identity or CLI authentication is required before activating ACS Email ({reason})."
+                ),
             )
         })?;
 
-    let subscription_id = account
-        .get("id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| is_valid_uuid(s))
-        .ok_or_else(|| {
-            (
-                String::from("invalid_azure_subscription"),
-                String::from("Active Azure subscription ID could not be verified."),
-            )
-        })?
-        .to_string();
-    let subscription_name = account
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("Azure Subscription")
-        .to_string();
+    let (subscription_id, subscription_name) = resolve_active_subscription(&bearer).await?;
 
     let now_s = now_epoch_s();
     let now_iso = format_utc_rfc3339(now_s);
 
     // Fast path: reuse an already-linked verified ACS Email service in the active subscription.
-    let (mut cfg, reused_existing) = if let Some(existing) = try_discover_existing_linked_acs().await {
-        (existing, true)
-    } else {
-        // Ensure Microsoft.Communication provider is registered.
-        let prov_state = run_az_json(
-            &[
-                "provider",
-                "show",
-                "-n",
-                "Microsoft.Communication",
-                "--query",
-                "registrationState",
-                "-o",
-                "json",
-            ],
-            15,
-        )
-        .await
-        .ok()
-        .and_then(|v| v.as_str().map(ToString::to_string))
-        .unwrap_or_default();
-        if !prov_state.eq_ignore_ascii_case("Registered") {
-            let _ = run_az_json(
-                &[
-                    "provider",
-                    "register",
-                    "-n",
-                    "Microsoft.Communication",
-                    "--wait",
-                    "-o",
-                    "json",
-                ],
-                90,
+    let (mut cfg, reused_existing) =
+        if let Some(existing) = try_discover_existing_linked_acs(&bearer, &subscription_id).await {
+            (existing, true)
+        } else {
+            // Ensure Microsoft.Communication provider is registered.
+            let prov_arm_id =
+                format!("/subscriptions/{subscription_id}/providers/Microsoft.Communication");
+            let prov_state = arm_rest_get(&bearer, &prov_arm_id, ARM_CORE_API_VERSION)
+                .await
+                .ok()
+                .and_then(|v| {
+                    v.get("registrationState")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string)
+                })
+                .unwrap_or_default();
+            if !prov_state.eq_ignore_ascii_case("Registered") {
+                let reg_arm_id = format!("{prov_arm_id}/register");
+                let _ = arm_rest_post(&bearer, &reg_arm_id, ARM_CORE_API_VERSION).await;
+                for _ in 0..15 {
+                    sleep(Duration::from_secs(3)).await;
+                    if let Ok(doc) = arm_rest_get(&bearer, &prov_arm_id, ARM_CORE_API_VERSION).await
+                    {
+                        if doc
+                            .get("registrationState")
+                            .and_then(Value::as_str)
+                            .is_some_and(|s| s.eq_ignore_ascii_case("Registered"))
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            let rg = req
+                .resource_group
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| is_safe_az_rg_name(s))
+                .unwrap_or(DEFAULT_ACS_RG)
+                .to_string();
+
+            let rg_arm_id = format!("/subscriptions/{subscription_id}/resourceGroups/{rg}");
+            let rg_body = json!({
+                "location": DEFAULT_ACS_RG_LOCATION,
+                "tags": {
+                    "purpose": "fdai-email-delivery",
+                    "managed-by": "fdai"
+                }
+            });
+            arm_rest_put(&bearer, &rg_arm_id, ARM_CORE_API_VERSION, &rg_body)
+                .await
+                .map_err(|e| {
+                    (
+                        String::from("acs_rg_create_failed"),
+                        format!("Failed to prepare resource group {rg}: {e}"),
+                    )
+                })?;
+
+            let (acs_name, email_name) = deterministic_acs_names(&subscription_id);
+            let email_arm_id = format!(
+                "/subscriptions/{subscription_id}/resourceGroups/{rg}/providers/Microsoft.Communication/emailServices/{email_name}"
+            );
+
+            let mut chosen_data_location: Option<&'static str> = None;
+            let mut last_email_err = String::new();
+            for loc in ACS_DATA_LOCATION_CANDIDATES {
+                let body = json!({
+                    "location": "global",
+                    "tags": {
+                        "purpose": "fdai-email-delivery",
+                        "managed-by": "fdai"
+                    },
+                    "properties": {
+                        "dataLocation": loc
+                    }
+                });
+                match arm_rest_put(&bearer, &email_arm_id, ACS_ARM_API_VERSION, &body).await {
+                    Ok(_) => {
+                        chosen_data_location = Some(loc);
+                        break;
+                    }
+                    Err(e) => {
+                        last_email_err = e;
+                    }
+                }
+            }
+            let data_location = chosen_data_location.ok_or_else(|| {
+                (
+                    String::from("acs_email_service_create_failed"),
+                    format!("Failed to create ACS Email Service: {last_email_err}"),
+                )
+            })?;
+
+            wait_for_arm_succeeded(&bearer, &email_arm_id, 20, 3)
+                .await
+                .map_err(|e| {
+                    (
+                        String::from("acs_email_service_provisioning_failed"),
+                        format!("ACS Email Service did not reach Succeeded state: {e}"),
+                    )
+                })?;
+
+            let domain_name = "AzureManagedDomain";
+            let domain_arm_id = format!("{email_arm_id}/domains/{domain_name}");
+            let domain_body = json!({
+                "location": "global",
+                "properties": {
+                    "domainManagement": "AzureManaged",
+                    "userEngagementTracking": "Disabled"
+                }
+            });
+            arm_rest_put(&bearer, &domain_arm_id, ACS_ARM_API_VERSION, &domain_body)
+                .await
+                .map_err(|e| {
+                    (
+                        String::from("acs_domain_create_failed"),
+                        format!("Failed to create AzureManagedDomain: {e}"),
+                    )
+                })?;
+
+            let mail_from_domain = wait_for_arm_field(
+                &bearer,
+                &domain_arm_id,
+                "/properties/mailFromSenderDomain",
+                30,
+                3,
             )
-            .await;
-        }
+            .await
+            .map_err(|e| {
+                (
+                    String::from("acs_domain_provisioning_failed"),
+                    format!("AzureManagedDomain did not finish provisioning: {e}"),
+                )
+            })?;
 
-        let rg = req
-            .resource_group
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| is_safe_az_rg_name(s))
-            .unwrap_or(DEFAULT_ACS_RG)
-            .to_string();
-
-        run_az_json(
-            &[
-                "group",
-                "create",
-                "--name",
-                &rg,
-                "--location",
-                DEFAULT_ACS_RG_LOCATION,
-                "--tags",
-                "purpose=fdai-email-delivery",
-                "managed-by=fdai",
-                "-o",
-                "json",
-            ],
-            25,
-        )
-        .await
-        .map_err(|e| {
-            (
-                String::from("acs_rg_create_failed"),
-                format!("Failed to prepare resource group {rg}: {e}"),
-            )
-        })?;
-
-        let (acs_name, email_name) = deterministic_acs_names(&subscription_id);
-        let email_arm_id = format!(
-            "/subscriptions/{subscription_id}/resourceGroups/{rg}/providers/Microsoft.Communication/emailServices/{email_name}"
-        );
-
-        let mut chosen_data_location: Option<&'static str> = None;
-        let mut last_email_err = String::new();
-        for loc in ACS_DATA_LOCATION_CANDIDATES {
-            let body = json!({
+            let acs_arm_id = format!(
+                "/subscriptions/{subscription_id}/resourceGroups/{rg}/providers/Microsoft.Communication/communicationServices/{acs_name}"
+            );
+            let acs_body = json!({
                 "location": "global",
                 "tags": {
                     "purpose": "fdai-email-delivery",
                     "managed-by": "fdai"
                 },
                 "properties": {
-                    "dataLocation": loc
+                    "dataLocation": data_location,
+                    "linkedDomains": [&domain_arm_id]
                 }
             });
-            match az_rest_put(&email_arm_id, &body).await {
-                Ok(_) => {
-                    chosen_data_location = Some(loc);
-                    break;
-                }
-                Err(e) => {
-                    last_email_err = e;
-                }
-            }
-        }
-        let data_location = chosen_data_location.ok_or_else(|| {
-            (
-                String::from("acs_email_service_create_failed"),
-                format!("Failed to create ACS Email Service: {last_email_err}"),
-            )
-        })?;
-
-        wait_for_arm_succeeded(&email_arm_id, 20, 3)
-            .await
-            .map_err(|e| {
-                (
-                    String::from("acs_email_service_provisioning_failed"),
-                    format!("ACS Email Service did not reach Succeeded state: {e}"),
-                )
-            })?;
-
-        let domain_name = "AzureManagedDomain";
-        let domain_arm_id = format!("{email_arm_id}/domains/{domain_name}");
-        let domain_body = json!({
-            "location": "global",
-            "properties": {
-                "domainManagement": "AzureManaged",
-                "userEngagementTracking": "Disabled"
-            }
-        });
-        az_rest_put(&domain_arm_id, &domain_body)
-            .await
-            .map_err(|e| {
-                (
-                    String::from("acs_domain_create_failed"),
-                    format!("Failed to create AzureManagedDomain: {e}"),
-                )
-            })?;
-
-        let mail_from_domain =
-            wait_for_arm_field(&domain_arm_id, "/properties/mailFromSenderDomain", 30, 3)
+            arm_rest_put(&bearer, &acs_arm_id, ACS_ARM_API_VERSION, &acs_body)
                 .await
                 .map_err(|e| {
                     (
-                        String::from("acs_domain_provisioning_failed"),
-                        format!("AzureManagedDomain did not finish provisioning: {e}"),
+                        String::from("acs_service_create_failed"),
+                        format!("Failed to create Communication Service: {e}"),
                     )
                 })?;
 
-        let acs_arm_id = format!(
-            "/subscriptions/{subscription_id}/resourceGroups/{rg}/providers/Microsoft.Communication/communicationServices/{acs_name}"
-        );
-        let acs_body = json!({
-            "location": "global",
-            "tags": {
-                "purpose": "fdai-email-delivery",
-                "managed-by": "fdai"
-            },
-            "properties": {
-                "dataLocation": data_location,
-                "linkedDomains": [&domain_arm_id]
-            }
-        });
-        az_rest_put(&acs_arm_id, &acs_body).await.map_err(|e| {
+            let host_name =
+                wait_for_arm_field(&bearer, &acs_arm_id, "/properties/hostName", 20, 3)
+                    .await
+                    .map_err(|e| {
+                        (
+                            String::from("acs_service_provisioning_failed"),
+                            format!("Communication Service did not finish provisioning: {e}"),
+                        )
+                    })?;
+
+            let endpoint = format!("https://{host_name}");
+            let sender = format!("DoNotReply@{mail_from_domain}");
             (
-                String::from("acs_service_create_failed"),
-                format!("Failed to create Communication Service: {e}"),
+                PersistedAcsMailConfig {
+                    endpoint,
+                    sender,
+                    resource_group: rg,
+                    acs_name,
+                    email_service_name: email_name,
+                    domain_name: domain_name.to_string(),
+                    subscription_id: subscription_id.clone(),
+                    activated_at_utc: String::new(),
+                    activated_by: String::new(),
+                },
+                false,
             )
-        })?;
-
-        let host_name = wait_for_arm_field(&acs_arm_id, "/properties/hostName", 20, 3)
-            .await
-            .map_err(|e| {
-                (
-                    String::from("acs_service_provisioning_failed"),
-                    format!("Communication Service did not finish provisioning: {e}"),
-                )
-            })?;
-
-        let endpoint = format!("https://{host_name}");
-        let sender = format!("DoNotReply@{mail_from_domain}");
-        (
-            PersistedAcsMailConfig {
-                endpoint,
-                sender,
-                resource_group: rg,
-                acs_name,
-                email_service_name: email_name,
-                domain_name: domain_name.to_string(),
-                subscription_id: subscription_id.clone(),
-                activated_at_utc: String::new(),
-                activated_by: String::new(),
-            },
-            false,
-        )
-    };
+        };
 
     cfg.activated_at_utc = now_iso;
     cfg.activated_by = actor.to_string();
@@ -678,5 +793,22 @@ mod tests {
             ),
             "fdai-email-1"
         );
+    }
+
+    #[tokio::test]
+    async fn arm_rest_rejects_unsafe_paths_without_cli() {
+        let err = arm_rest_get("fake-token", "/subscriptions/abc/../etc/passwd", ACS_ARM_API_VERSION)
+            .await
+            .expect_err("unsafe ARM path must fail closed");
+        assert_eq!(err, "unsafe_arm_resource_id");
+
+        let skipped = arm_rest_get(
+            "fake-token",
+            "/subscriptions/635f8861-9d50-4b05-b1f9-1ae35cf98389/providers/Microsoft.Communication/communicationServices",
+            ACS_ARM_API_VERSION,
+        )
+        .await
+        .expect_err("unit tests must not make live ARM network calls");
+        assert_eq!(skipped, "arm_http_skipped_in_unit_test");
     }
 }
