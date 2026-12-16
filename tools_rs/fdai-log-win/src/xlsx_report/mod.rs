@@ -320,8 +320,8 @@ pub fn build_onprem_xlsx_spec(
                 "{} | {}",
                 report.verdict.label(loc),
                 loc.pick(
-                    "Pure-Rust Offline DFIR Engine (fdai-log-win)",
-                    "Pure-Rust 오프라인 침해 포렌식 분석기 (fdai-log-win)"
+                    "Offline Intrusion & Log Analyzer (fdai-log-win)",
+                    "오프라인 침해사고 로그 분석기 (fdai-log-win)"
                 )
             ),
             organization: String::from("FDAI Security Forensics"),
@@ -414,7 +414,7 @@ fn build_executive_narrative(
 
     match loc {
         WorkbookLocale::Ko => format!(
-            "[종합 판정: {verdict_txt}] (분석 회차 #{}) 총 {}개 로그 파일에서 {}건의 이벤트를 분석한 결과, 치명적(CRITICAL) {}건, 높음(HIGH) {}건, 보통(MEDIUM) {}건의 침해 의심 징후가 탐지되었습니다. 다단계 연쇄 공격(킬체인) {}건, 재구성된 공격 스토리라인 {}건, 즉시 차단 IoC {}건이 도출되었으며, 침해 의심 호스트 {}대, 의심 계정 {}개, 의심 출발지 IP {}개(외부 공인 IP {}개)가 식별되었습니다.{missing_note}{gap_note}{privacy_note}",
+            "[종합 판정: {verdict_txt}] (분석 회차 #{}) 총 {}개 로그 파일에서 {}건의 이벤트를 분석한 결과, 치명적(CRITICAL) {}건, 높음(HIGH) {}건, 보통(MEDIUM) {}건의 침해 의심 징후가 탐지되었습니다. 다단계 연쇄 공격(킬체인) {}건, 재구성된 공격 스토리라인 {}건, 즉시 차단 IoC {}건이 도출되었으며, 침해 의심 호스트 {}대, 의심 계정 {}개, 의심 출발지 IP {}개(외부 공인 IP {}개)가 식별되었습니다.{missing_note}{gap_note}{privacy_note} [참고용 안내] {}",
             report.analysis_round.max(1),
             report.files_scanned,
             report.in_window_events,
@@ -428,9 +428,10 @@ fn build_executive_narrative(
             report.actor_profiles.len(),
             report.ip_profiles.len(),
             public_ips,
+            crate::cli_ui::DISCLAIMER_KO,
         ),
         WorkbookLocale::En => format!(
-            "[Overall Verdict: {verdict_txt}] (Round #{}) Evaluated {} events across {} files, identifying {} CRITICAL, {} HIGH, and {} MEDIUM intrusion findings. Correlated {} kill-chain(s), {} incident storyline(s), and {} containment IoC(s) across {} suspect host(s), {} suspect account(s), and {} source IP(s) ({} public).{missing_note}{gap_note}{privacy_note}",
+            "[Overall Verdict: {verdict_txt}] (Round #{}) Evaluated {} events across {} files, identifying {} CRITICAL, {} HIGH, and {} MEDIUM intrusion findings. Correlated {} kill-chain(s), {} incident storyline(s), and {} containment IoC(s) across {} suspect host(s), {} suspect account(s), and {} source IP(s) ({} public).{missing_note}{gap_note}{privacy_note} [Reference Notice] {}",
             report.analysis_round.max(1),
             report.in_window_events,
             report.files_scanned,
@@ -444,6 +445,7 @@ fn build_executive_narrative(
             report.actor_profiles.len(),
             report.ip_profiles.len(),
             public_ips,
+            crate::cli_ui::DISCLAIMER_EN,
         ),
     }
 }

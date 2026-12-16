@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod cli_ui;
 pub mod collector_script;
 pub mod corroboration;
 pub mod cp949;
@@ -31,6 +32,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
+use crate::cli_ui::{format_bytes, open_file_in_os, Palette};
 use crate::collector_script::render_windows_collector_ps1;
 use crate::detectors::{run_onprem_analysis, AnalyzeOptions};
 use crate::model::{MaskScope, OnPremAnalysisReport};
@@ -39,7 +41,7 @@ use crate::reader::{
     resolve_windows_preset_paths,
 };
 use crate::text_reports::{
-    render_csv_timeline, render_ioc_csv, render_markdown_report, render_terminal_summary,
+    render_csv_timeline, render_ioc_csv, render_markdown_report, render_terminal_summary_styled,
     write_bytes_safe, write_onprem_xlsx_report_resilient,
 };
 use crate::time_util::{parse_tz_offset_minutes, resolve_date_time_window, unix_ms_to_iso_utc};
@@ -47,8 +49,10 @@ use crate::xlsx_report::XlsxReportOptions;
 
 pub const CLI_USAGE: &str = r#"FDAI On-Premises Windows / AD / Exchange / IIS / HTTPERR Analyzer (fdai-log-win)
 
-Standalone, zero-upload, read-only Pure-Rust DFIR & Operational Health CLI for Windows servers,
-Active Directory Domain Controllers, Exchange Server, IIS W3C, and HTTP.sys (HTTPERR).
+Standalone, zero-upload, read-only offline security log & operational health analyzer for
+Windows servers, Active Directory Domain Controllers, Exchange Server, IIS W3C, and HTTPERR.
+Note: Automated analysis output is provided for diagnostic reference only; verify final
+intrusion conclusions against raw logs and corroborating evidence.
 
 USAGE:
   fdai-log-win analyze <paths...> --report-xlsx <report.xlsx> [OPTIONS]
@@ -117,73 +121,51 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
 }
 
 /// Interactive zero-argument launcher (e.g. double-clicking `fdai-log-win.exe` on Windows):
-/// 1) Auto-scans the executable's directory for log files.
-/// 2) If logs exist there, analyzes them automatically; otherwise asks the user for the target folder.
-/// 3) Prompts whether to mask IPs / accounts.
-/// 4) Writes a timestamped Excel report (with automatic locked-file suffix fallback).
+/// 1) Auto-scans the executable's directory for log files and lets the user confirm it OR pick another folder/file.
+/// 2) Prompts whether to mask IPs / accounts / hostnames.
+/// 3) Streams logs with live progress and writes a timestamped Excel report (with locked-file fallback).
+/// 4) Offers opening the Excel report directly, collecting missing logs, or merging additional server logs.
 fn run_interactive_zero_arg() -> Result<(), String> {
     let locale = WorkbookLocale::Ko;
+    let ui = Palette::auto();
     let mut stderr = io::stderr();
-    let _ = writeln!(
-        stderr,
-        "================================================================================"
-    );
-    let _ = writeln!(
-        stderr,
-        "  FDAI On-Premises 침해사고 로그 분석기 (fdai-log-win v{})",
-        env!("CARGO_PKG_VERSION")
-    );
-    let _ = writeln!(
-        stderr,
-        "  Pure-Rust 오프라인 · 읽기전용 · 무중단 예외처리 · FDAI 241규칙 + 온프레미스 120+ 탐지"
-    );
-    let _ = writeln!(
-        stderr,
-        "================================================================================"
-    );
+    let _ = write!(stderr, "{}", ui.render_startup_banner(env!("CARGO_PKG_VERSION")));
 
     let exe_dir = resolve_exe_directory();
     let auto_logs = discover_logs_in_dir(&exe_dir);
 
-    let (mut input_sources, output_dir) = if !auto_logs.is_empty() {
-        let _ = writeln!(
-            stderr,
-            "\n[자동 탐색] 실행 파일 경로({})에서 분석 가능한 로그 {}개를 자동으로 찾았습니다.",
-            exe_dir.display(),
-            auto_logs.len()
-        );
-        (vec![exe_dir.clone()], exe_dir)
-    } else {
-        let _ = writeln!(
-            stderr,
-            "\n[안내] 실행 파일 경로({})에 분석할 로그 파일이 없습니다.",
-            exe_dir.display()
-        );
-        match prompt_target_folder_interactive(&exe_dir) {
-            Some((picked_sources, out_dir)) => (picked_sources, out_dir),
+    let (mut input_sources, output_dir) =
+        match prompt_target_selection_interactive(&exe_dir, &auto_logs, &ui) {
+            Some(picked) => picked,
             None => {
-                let _ = writeln!(stderr, "[fdai-log-win] 분석을 취소하고 종료합니다.");
+                let _ = writeln!(stderr, "\n  {} 분석을 취소하고 종료합니다.", ui.muted("•"));
                 return Ok(());
             }
-        }
-    };
+        };
 
-    let mask_scope = prompt_mask_scope_interactive(locale);
+    let mask_scope = prompt_mask_scope_interactive(locale, &ui);
 
     // Multi-round interactive investigation loop:
     // After each analysis round, display any missing corroborating logs and allow the operator to:
-    //   1) Supply additional suspect log folders/files/archives (cumulative multi-source merge & re-run)
-    //   2) Press `R` to re-scan the existing folder(s) after copying newly collected logs into them
-    //   3) Press `C` to generate a 100% read-only PowerShell collection script for the missing logs
-    //   4) Press Enter or `Q` to finish
+    //   1) Press `O` to open the generated Excel report immediately
+    //   2) Supply additional suspect log folders/files/archives (cumulative multi-source merge & re-run)
+    //   3) Press `R` to re-scan the existing folder(s) after copying newly collected logs into them
+    //   4) Press `C` to generate a 100% read-only PowerShell collection script for the missing logs
+    //   5) Press Enter or `Q` to finish
     let mut round: u32 = 1;
     loop {
         let report_xlsx = build_default_xlsx_path(&output_dir, round);
         let _ = writeln!(
             stderr,
-            "\n[분석 회차 #{round}] 입력 소스 {}개 통합 분석 시작 | 출력 예정: {}",
-            input_sources.len(),
-            report_xlsx.display()
+            "\n{} {}",
+            ui.step(&format!("▸ [3/3] 로그 분석 및 보고서 생성 (회차 #{round})")),
+            ui.muted(&format!("· 입력 소스 {}개", input_sources.len()))
+        );
+        let _ = writeln!(
+            stderr,
+            "  {} {}",
+            ui.muted("저장 예정:"),
+            ui.accent(&report_xlsx.display().to_string())
         );
 
         let report = run_onprem_analysis(&AnalyzeOptions {
@@ -194,11 +176,13 @@ fn run_interactive_zero_arg() -> Result<(), String> {
             ..AnalyzeOptions::default()
         })?;
 
-        print!("{}", render_terminal_summary(&report, locale));
+        print!("{}", render_terminal_summary_styled(&report, locale, ui.color));
 
         let _ = writeln!(
             stderr,
-            "[단계 4/4] Excel 보고서 생성 중 (빈 시트 제외 · 전체 검사 체크리스트 포함)..."
+            "{} {}",
+            ui.step("[4/4]"),
+            ui.muted("Excel 보고서 생성 중 (빈 시트 제외 · 전체 검사 체크리스트 포함)...")
         );
         let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
             &report,
@@ -210,16 +194,28 @@ fn run_interactive_zero_arg() -> Result<(), String> {
             },
             &report_xlsx,
         )?;
+        let size_human = format_bytes(bytes as u64);
         println!(
-            "\n[완료 - 회차 #{round}] Excel 보고서 저장 완료: {} ({} bytes, {}개 시트, 마스킹={}, sha256={})",
-            actual_path.display(),
-            bytes,
+            "\n  {} {}\n    {} {}\n    {} {} · {}개 시트 · 마스킹: {} · SHA-256: {}",
+            ui.ok("✓"),
+            ui.bold(&format!("Excel 보고서 저장 완료 (회차 #{round})")),
+            ui.muted("파일:"),
+            ui.accent(&actual_path.display().to_string()),
+            ui.muted("정보:"),
+            size_human,
             sheets,
             mask_scope.label(locale),
-            &sha[..16.min(sha.len())]
+            ui.muted(&sha[..16.min(sha.len())]),
         );
 
-        match prompt_additional_logs_followup(&report, &output_dir, &mut input_sources, locale) {
+        match prompt_additional_logs_followup(
+            &report,
+            &output_dir,
+            Some(&actual_path),
+            &mut input_sources,
+            locale,
+            &ui,
+        ) {
             FollowupAction::ReRun => {
                 round = round.saturating_add(1);
             }
@@ -335,8 +331,10 @@ enum FollowupAction {
 fn prompt_additional_logs_followup(
     report: &OnPremAnalysisReport,
     output_dir: &Path,
+    last_xlsx_path: Option<&Path>,
     input_sources: &mut Vec<PathBuf>,
     locale: WorkbookLocale,
+    ui: &Palette,
 ) -> FollowupAction {
     let mut stderr = io::stderr();
     loop {
@@ -349,42 +347,56 @@ fn prompt_additional_logs_followup(
                 .count();
             let _ = writeln!(
                 stderr,
-                "================================================================================"
-            );
-            let _ = writeln!(
-                stderr,
-                "  [추가 로그 요청] 교차 검증을 위한 누락 로그 {}건(긴급 {}건)이 식별되었습니다.",
-                report.missing_log_requests.len(),
-                crit_cnt
-            );
-            let _ = writeln!(
-                stderr,
-                "  의심 서버의 추가 로그를 확보해 아래에 입력하면 기존 로그와 통합 재분석합니다."
-            );
-            let _ = writeln!(
-                stderr,
-                "================================================================================"
+                "{} {}",
+                ui.notice("▸ 추가 로그 교차 검증 안내"),
+                ui.muted(&format!(
+                    "(누락 로그 {}건 · 긴급 {}건 — 추가 로그 확보 후 통합 재분석 가능)",
+                    report.missing_log_requests.len(),
+                    crit_cnt
+                ))
             );
         } else {
             let _ = writeln!(
                 stderr,
-                "[추가 분석 옵션] 다른 의심 서버의 로그(폴더/파일/ZIP)를 더 합쳐서 통합 분석할 수 있습니다."
+                "{} {}",
+                ui.step("▸ 다음 작업 선택"),
+                ui.muted("(다른 서버 로그를 추가해 통합 재분석할 수도 있습니다)")
+            );
+        }
+        if let Some(xlsx) = last_xlsx_path {
+            let name = xlsx
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| xlsx.display().to_string());
+            let _ = writeln!(
+                stderr,
+                "    {}  방금 생성된 Excel 보고서 바로 열기 {}",
+                ui.ok("[O]"),
+                ui.muted(&format!("({name})"))
             );
         }
         let _ = writeln!(
             stderr,
-            "  - 추가 로그 폴더/파일(.zip/.evtx/.log) 경로 입력 (여러 경로는 `;` 구분 또는 드래그&드롭)"
+            "    {}  추가 로그 폴더/파일(.zip·.evtx·.log) 경로 입력 {}",
+            ui.accent("[경로]"),
+            ui.muted("(드래그&드롭 · 여러 경로는 `;` 구분)")
         );
         let _ = writeln!(
             stderr,
-            "  - [R] 기존 폴더에 로그를 복사한 뒤 다시 스캔하여 재분석"
+            "    {}  기존 폴더에 로그 복사 후 다시 스캔하여 재분석",
+            ui.accent("[R]")
         );
         let _ = writeln!(
             stderr,
-            "  - [C] 누락된 추가 로그를 수집하는 읽기전용 PowerShell 스크립트(.ps1) 생성"
+            "    {}  누락 로그 수집용 읽기전용 PowerShell 스크립트(.ps1) 생성",
+            ui.accent("[C]")
         );
-        let _ = writeln!(stderr, "  - [Enter] 또는 [Q] 현재 결과로 종료");
-        let _ = write!(stderr, "선택 또는 추가 로그 경로 입력 > ");
+        let _ = writeln!(
+            stderr,
+            "    {}  현재 결과로 종료",
+            ui.muted("[Enter / Q]")
+        );
+        let _ = write!(stderr, "  {} ", ui.prompt("▸ 선택 또는 추가 로그 경로 입력 >"));
         let _ = stderr.flush();
 
         let mut buf = String::new();
@@ -397,10 +409,33 @@ fn prompt_additional_logs_followup(
         {
             return FollowupAction::Done;
         }
+        if matches!(trimmed.to_ascii_lowercase().as_str(), "o" | "open") {
+            if let Some(xlsx) = last_xlsx_path {
+                match open_file_in_os(xlsx) {
+                    Ok(()) => {
+                        let _ = writeln!(
+                            stderr,
+                            "  {} Excel 보고서를 여는 중입니다: {}",
+                            ui.ok("✓"),
+                            ui.accent(&xlsx.display().to_string())
+                        );
+                    }
+                    Err(e) => {
+                        let _ = writeln!(
+                            stderr,
+                            "  {} 자동 열기에 실패했습니다 ({e}). 파일 탐색기에서 직접 열어 주세요.",
+                            ui.med("[안내]")
+                        );
+                    }
+                }
+                continue;
+            }
+        }
         if matches!(trimmed.to_ascii_lowercase().as_str(), "r" | "rescan" | "retry") {
             let _ = writeln!(
                 stderr,
-                "  -> 기존 입력 경로({}개)를 다시 스캔하여 통합 재분석을 시작합니다.",
+                "  {} 기존 입력 경로({}개)를 다시 스캔하여 통합 재분석을 시작합니다.",
+                ui.ok("✓"),
                 input_sources.len()
             );
             return FollowupAction::ReRun;
@@ -411,12 +446,16 @@ fn prompt_additional_logs_followup(
             match write_bytes_safe(&ps1_path, ps1.as_bytes()) {
                 Ok(_) => {
                     println!(
-                        "\n[수집 스크립트 생성 완료] {}\n  -> 대상 Windows 서버에서 관리자 PowerShell로 실행(100% 읽기전용)한 뒤, 생성된 폴더를 여기에 입력하세요.",
-                        ps1_path.display()
+                        "\n  {} {}\n    {} {}\n    {}",
+                        ui.ok("✓"),
+                        ui.bold("읽기전용 수집 스크립트 생성 완료"),
+                        ui.muted("파일:"),
+                        ui.accent(&ps1_path.display().to_string()),
+                        ui.muted("대상 Windows 서버에서 관리자 PowerShell로 실행한 뒤, 생성된 폴더를 여기에 입력하세요.")
                     );
                 }
                 Err(e) => {
-                    let _ = writeln!(stderr, "  -> 스크립트 저장 실패: {e}");
+                    let _ = writeln!(stderr, "  {} 스크립트 저장 실패: {e}", ui.crit("[오류]"));
                 }
             }
             continue;
@@ -428,7 +467,8 @@ fn prompt_additional_logs_followup(
             if !cand.exists() {
                 let _ = writeln!(
                     stderr,
-                    "  -> 경로를 찾을 수 없습니다: `{}`",
+                    "  {} 경로를 찾을 수 없습니다: `{}`",
+                    ui.med("[확인]"),
                     cand.display()
                 );
                 continue;
@@ -437,15 +477,17 @@ fn prompt_additional_logs_followup(
             if found.is_empty() {
                 let _ = writeln!(
                     stderr,
-                    "  -> `{}` 에서 읽을 수 있는 로그 파일을 찾지 못했습니다.",
+                    "  {} `{}` 에서 읽을 수 있는 로그 파일을 찾지 못했습니다.",
+                    ui.med("[확인]"),
                     cand.display()
                 );
                 continue;
             }
             let _ = writeln!(
                 stderr,
-                "  -> 추가 로그 소스 확인: `{}` ({}개 파일)",
-                cand.display(),
+                "  {} 추가 로그 소스 확인: {} ({}개 파일)",
+                ui.ok("✓"),
+                ui.accent(&cand.display().to_string()),
                 found.len()
             );
             valid_paths.push(cand);
@@ -454,14 +496,16 @@ fn prompt_additional_logs_followup(
         if valid_paths.is_empty() {
             let _ = writeln!(
                 stderr,
-                "  -> 유효한 추가 로그가 없습니다. 경로를 다시 입력하거나 Enter를 눌러 종료하세요."
+                "  {} 유효한 추가 로그가 없습니다. 경로를 다시 입력하거나 Enter를 눌러 종료하세요.",
+                ui.muted("•")
             );
             continue;
         }
         let added = merge_unique_paths(input_sources, valid_paths);
         let _ = writeln!(
             stderr,
-            "  -> {}개 신규 소스를 기존 로그에 병합했습니다 (총 {}개 소스). 통합 재분석을 시작합니다...",
+            "  {} {}개 신규 소스를 기존 로그에 병합했습니다 (총 {}개 소스). 통합 재분석을 시작합니다...",
+            ui.ok("✓"),
             added,
             input_sources.len()
         );
@@ -470,76 +514,193 @@ fn prompt_additional_logs_followup(
     }
 }
 
-fn prompt_target_folder_interactive(default_out_dir: &Path) -> Option<(Vec<PathBuf>, PathBuf)> {
+/// Interactive step [1/3]: shows auto-discovered logs in the executable folder (if any)
+/// while always allowing the operator to specify another folder/file path (or drag-and-drop).
+fn prompt_target_selection_interactive(
+    exe_dir: &Path,
+    auto_logs: &[PathBuf],
+    ui: &Palette,
+) -> Option<(Vec<PathBuf>, PathBuf)> {
     let mut stderr = io::stderr();
-    loop {
-        let _ = write!(
+    let _ = writeln!(stderr, "\n{}", ui.step("▸ [1/3] 분석 대상 로그 선택"));
+
+    if !auto_logs.is_empty() {
+        let _ = writeln!(
             stderr,
-            "분석할 로그 폴더/파일 경로를 입력하세요 (여러 경로는 `;` 구분 또는 드래그&드롭 가능, 종료=q): "
+            "  {} 현재 폴더에서 분석 가능한 로그 {}개를 자동으로 찾았습니다.",
+            ui.ok("✓"),
+            ui.bold(&auto_logs.len().to_string())
         );
+        let _ = writeln!(
+            stderr,
+            "    {} {}",
+            ui.muted("폴더:"),
+            ui.accent(&exe_dir.display().to_string())
+        );
+        const PREVIEW_MAX: usize = 6;
+        for path in auto_logs.iter().take(PREVIEW_MAX) {
+            let rel = path
+                .strip_prefix(exe_dir)
+                .unwrap_or(path)
+                .display()
+                .to_string();
+            let size_label = std::fs::metadata(path)
+                .map(|m| format_bytes(m.len()))
+                .unwrap_or_else(|_| String::from("-"));
+            let _ = writeln!(
+                stderr,
+                "      {} {} {}",
+                ui.muted("•"),
+                rel,
+                ui.muted(&format!("({size_label})"))
+            );
+        }
+        if auto_logs.len() > PREVIEW_MAX {
+            let _ = writeln!(
+                stderr,
+                "      {}",
+                ui.muted(&format!("… 외 {}개 파일", auto_logs.len() - PREVIEW_MAX))
+            );
+        }
+        let _ = writeln!(
+            stderr,
+            "\n  {} 이 폴더를 바로 분석하려면 {} 를 누르세요.",
+            ui.muted("안내:"),
+            ui.bold("[Enter]")
+        );
+        let _ = writeln!(
+            stderr,
+            "        다른 폴더나 파일의 로그를 분석하려면 경로를 입력하거나 탐색기에서 드래그&드롭하세요."
+        );
+        let _ = writeln!(
+            stderr,
+            "        {}",
+            ui.muted("(여러 폴더/파일은 `;` 로 구분 · 취소 = q)")
+        );
+    } else {
+        let _ = writeln!(
+            stderr,
+            "  {} 현재 실행 경로({})에 분석할 로그 파일이 없습니다.",
+            ui.med("•"),
+            ui.accent(&exe_dir.display().to_string())
+        );
+        let _ = writeln!(
+            stderr,
+            "    분석할 로그 폴더·파일(.evtx / .log / .zip 등) 경로를 입력하거나 탐색기에서 드래그&드롭하세요."
+        );
+        let _ = writeln!(
+            stderr,
+            "    {}",
+            ui.muted("(여러 서버 로그를 한 번에 분석하려면 `;` 로 구분 · 취소 = q)")
+        );
+    }
+
+    loop {
+        if !auto_logs.is_empty() {
+            let _ = write!(
+                stderr,
+                "  {} ",
+                ui.prompt("▸ Enter = 현재 폴더 분석 / 다른 경로 입력 >")
+            );
+        } else {
+            let _ = write!(stderr, "  {} ", ui.prompt("▸ 분석 대상 경로 입력 >"));
+        }
         let _ = stderr.flush();
+
         let mut buf = String::new();
         if io::stdin().read_line(&mut buf).is_err() {
             return None;
         }
         let raw_trimmed = buf.trim();
         if raw_trimmed.is_empty() {
-            let _ = writeln!(stderr, "  -> 경로가 비어 있습니다. 다시 입력하거나 q를 눌러 종료하세요.");
+            if !auto_logs.is_empty() {
+                let _ = writeln!(
+                    stderr,
+                    "  {} 현재 폴더({})의 로그 {}개를 분석 대상으로 선택했습니다.",
+                    ui.ok("✓"),
+                    ui.accent(&exe_dir.display().to_string()),
+                    auto_logs.len()
+                );
+                return Some((vec![exe_dir.to_path_buf()], exe_dir.to_path_buf()));
+            }
+            let _ = writeln!(
+                stderr,
+                "  {} 경로가 비어 있습니다. 폴더/파일 경로를 입력하거나 q를 눌러 종료하세요.",
+                ui.med("[확인]")
+            );
             continue;
         }
         if matches!(raw_trimmed.to_ascii_lowercase().as_str(), "q" | "quit" | "exit") {
             return None;
         }
-        let candidates = parse_multi_input_paths(raw_trimmed);
-        let mut valid_sources: Vec<PathBuf> = Vec::new();
-        let mut total_files = 0usize;
-        for candidate in candidates {
-            if !candidate.exists() {
-                let _ = writeln!(
-                    stderr,
-                    "  -> 경로를 찾을 수 없습니다: `{}` (오타를 확인 후 다시 입력하세요)",
-                    candidate.display()
-                );
-                continue;
-            }
-            let (found, warns) = expand_input_paths_tolerant(std::slice::from_ref(&candidate));
-            if found.is_empty() {
-                let detail = warns
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| String::from("읽을 수 있는 로그 파일이 0개입니다."));
-                let _ = writeln!(
-                    stderr,
-                    "  -> `{}` 에서 분석할 로그를 찾지 못했습니다 ({detail}).",
-                    candidate.display()
-                );
-                continue;
-            }
-            total_files += found.len();
-            valid_sources.push(candidate);
+        if let Some(picked) = validate_user_target_paths(raw_trimmed, exe_dir, ui) {
+            return Some(picked);
         }
-        if valid_sources.is_empty() {
-            let _ = writeln!(stderr, "  -> 분석 가능한 로그가 있는 경로를 다시 입력하세요.");
+    }
+}
+
+fn validate_user_target_paths(
+    raw_trimmed: &str,
+    default_out_dir: &Path,
+    ui: &Palette,
+) -> Option<(Vec<PathBuf>, PathBuf)> {
+    let mut stderr = io::stderr();
+    let candidates = parse_multi_input_paths(raw_trimmed);
+    let mut valid_sources: Vec<PathBuf> = Vec::new();
+    let mut total_files = 0usize;
+    for candidate in candidates {
+        if !candidate.exists() {
+            let _ = writeln!(
+                stderr,
+                "  {} 경로를 찾을 수 없습니다: `{}` (오타를 확인 후 다시 입력하세요)",
+                ui.med("[확인]"),
+                candidate.display()
+            );
             continue;
         }
-        let first = &valid_sources[0];
-        let out_dir = if first.is_dir() {
-            first.clone()
-        } else {
-            first
-                .parent()
-                .filter(|p| p.is_dir())
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| default_out_dir.to_path_buf())
-        };
+        let (found, warns) = expand_input_paths_tolerant(std::slice::from_ref(&candidate));
+        if found.is_empty() {
+            let detail = warns
+                .first()
+                .cloned()
+                .unwrap_or_else(|| String::from("읽을 수 있는 로그 파일이 0개입니다."));
+            let _ = writeln!(
+                stderr,
+                "  {} `{}` 에서 분석할 로그를 찾지 못했습니다 ({detail}).",
+                ui.med("[확인]"),
+                candidate.display()
+            );
+            continue;
+        }
+        total_files += found.len();
+        valid_sources.push(candidate);
+    }
+    if valid_sources.is_empty() {
         let _ = writeln!(
             stderr,
-            "  -> 대상 소스 {}개 확인 완료: 총 {}개 로그 파일 발견!",
-            valid_sources.len(),
-            total_files
+            "  {} 분석 가능한 로그가 있는 경로를 다시 입력하세요.",
+            ui.muted("•")
         );
-        return Some((valid_sources, out_dir));
+        return None;
     }
+    let first = &valid_sources[0];
+    let out_dir = if first.is_dir() {
+        first.clone()
+    } else {
+        first
+            .parent()
+            .filter(|p| p.is_dir())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| default_out_dir.to_path_buf())
+    };
+    let _ = writeln!(
+        stderr,
+        "  {} 대상 소스 {}개 확인 완료 (총 {}개 로그 파일 발견)",
+        ui.ok("✓"),
+        valid_sources.len(),
+        ui.bold(&total_files.to_string())
+    );
+    Some((valid_sources, out_dir))
 }
 
 fn current_kst_stamp() -> String {
@@ -795,12 +956,13 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         to_iso.as_deref(),
     )?;
 
+    let ui = Palette::auto();
     // Ask the operator interactively whether to mask IPs/accounts when running in a TTY
     // and no explicit masking flag was supplied (never blocks piped/CI/non-interactive runs).
     let mask_scope = match explicit_mask_scope {
         Some(scope) => scope,
         None if !non_interactive && !quiet && io::stdin().is_terminal() => {
-            prompt_mask_scope_interactive(locale)
+            prompt_mask_scope_interactive(locale, &ui)
         }
         None => MaskScope::None,
     };
@@ -830,9 +992,11 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         })?;
 
         if !quiet {
-            print!("{}", render_terminal_summary(&report, locale));
+            let stdout_color = ui.color && io::stdout().is_terminal();
+            print!("{}", render_terminal_summary_styled(&report, locale, stdout_color));
         }
 
+        let mut saved_xlsx_path: Option<PathBuf> = None;
         if let Some(ref xlsx_path) = report_xlsx {
             let target_xlsx = if round <= 1 {
                 xlsx_path.clone()
@@ -856,14 +1020,15 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             )?;
             if !quiet {
                 println!(
-                    "[fdai-log-win] Excel report written: {} ({} bytes, {} sheets, masking={}, sha256={})",
+                    "[fdai-log-win] Excel report written: {} ({}, {} sheets, masking={}, sha256={})",
                     actual_path.display(),
-                    bytes,
+                    format_bytes(bytes as u64),
                     sheets,
                     mask_scope.label(locale),
                     &sha[..16.min(sha.len())]
                 );
             }
+            saved_xlsx_path = Some(actual_path);
         }
 
         if let Some(ref md_path) = report_md {
@@ -915,7 +1080,14 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         }
 
         if !non_interactive && !quiet && io::stdin().is_terminal() && !report.missing_log_requests.is_empty() {
-            match prompt_additional_logs_followup(&report, &default_out_dir, &mut inputs, locale) {
+            match prompt_additional_logs_followup(
+                &report,
+                &default_out_dir,
+                saved_xlsx_path.as_deref(),
+                &mut inputs,
+                locale,
+                &ui,
+            ) {
                 FollowupAction::ReRun => {
                     round = round.saturating_add(1);
                     continue;
@@ -954,33 +1126,69 @@ pub fn parse_interactive_mask_choice(input: &str) -> MaskScope {
     }
 }
 
-fn prompt_mask_scope_interactive(locale: WorkbookLocale) -> MaskScope {
+fn prompt_mask_scope_interactive(locale: WorkbookLocale, ui: &Palette) -> MaskScope {
     let mut stderr = io::stderr();
     match locale {
         WorkbookLocale::Ko => {
-            let _ = writeln!(stderr, "\n[개인정보 / 민감정보 마스킹 설정]");
-            let _ = writeln!(stderr, "결과 리포트에서 IP 주소 및 계정명을 마스킹(가명화) 하시겠습니까?");
-            let _ = writeln!(stderr, "  1) 아니오 — 원본 IP·계정명 그대로 출력 (내부 포렌식 정밀 조사 권장) [기본값]");
-            let _ = writeln!(stderr, "  2) 예 (전체 마스킹) — IP 주소 + 계정명 + 호스트명 모두 가명화 (외부 공유/경영진 보고용)");
-            let _ = writeln!(stderr, "  3) IP 주소만 마스킹");
-            let _ = writeln!(stderr, "  4) 계정명만 마스킹");
-            let _ = write!(stderr, "선택 [1-4, Enter=1]: ");
+            let _ = writeln!(stderr, "\n{}", ui.step("▸ [2/3] 개인정보 · 민감정보 마스킹 설정"));
+            let _ = writeln!(
+                stderr,
+                "  {}",
+                ui.muted("보고서에 포함되는 IP 주소·계정명·호스트명의 가명화 여부를 선택하세요.")
+            );
+            let _ = writeln!(
+                stderr,
+                "    {}  {}  {}",
+                ui.ok("[1]"),
+                ui.bold("원본 그대로 출력"),
+                ui.muted("내부 포렌식·정밀 조사 권장 (기본값)")
+            );
+            let _ = writeln!(
+                stderr,
+                "    {}  전체 마스킹       {}",
+                ui.accent("[2]"),
+                ui.muted("IP·계정·호스트명 가명화 (외부 공유/경영진 보고용)")
+            );
+            let _ = writeln!(stderr, "    {}  IP 주소만 마스킹", ui.accent("[3]"));
+            let _ = writeln!(stderr, "    {}  계정명만 마스킹", ui.accent("[4]"));
+            let _ = write!(stderr, "  {} ", ui.prompt("▸ 선택 [1-4, Enter=1] >"));
         }
         WorkbookLocale::En => {
-            let _ = writeln!(stderr, "\n[PII / Sensitive Identifier Masking]");
-            let _ = writeln!(stderr, "Mask (pseudonymize) IP addresses and/or account names in the generated report?");
-            let _ = writeln!(stderr, "  1) No  — Keep raw IPs & account names (recommended for internal DFIR) [default]");
-            let _ = writeln!(stderr, "  2) Yes — Mask all (IPs + accounts + hostnames, for external/executive sharing)");
-            let _ = writeln!(stderr, "  3) Mask IP addresses only");
-            let _ = writeln!(stderr, "  4) Mask account names only");
-            let _ = write!(stderr, "Choice [1-4, Enter=1]: ");
+            let _ = writeln!(stderr, "\n{}", ui.step("▸ [2/3] PII / Sensitive Identifier Masking"));
+            let _ = writeln!(
+                stderr,
+                "  {}",
+                ui.muted("Choose whether to pseudonymize IP addresses, accounts, and hostnames in reports.")
+            );
+            let _ = writeln!(
+                stderr,
+                "    {}  {}  {}",
+                ui.ok("[1]"),
+                ui.bold("Keep raw values"),
+                ui.muted("Recommended for internal forensic review (default)")
+            );
+            let _ = writeln!(
+                stderr,
+                "    {}  Mask all         {}",
+                ui.accent("[2]"),
+                ui.muted("Pseudonymize IPs, accounts, and hostnames (external sharing)")
+            );
+            let _ = writeln!(stderr, "    {}  Mask IP addresses only", ui.accent("[3]"));
+            let _ = writeln!(stderr, "    {}  Mask account names only", ui.accent("[4]"));
+            let _ = write!(stderr, "  {} ", ui.prompt("▸ Choice [1-4, Enter=1] >"));
         }
     }
     let _ = stderr.flush();
     let mut buf = String::new();
     if io::stdin().read_line(&mut buf).is_ok() {
         let chosen = parse_interactive_mask_choice(&buf);
-        let _ = writeln!(stderr, "[fdai-log-win] Masking mode: {}\n", chosen.label(locale));
+        let _ = writeln!(
+            stderr,
+            "  {} {}: {}",
+            ui.ok("✓"),
+            locale.pick("Masking mode", "선택된 마스킹 모드"),
+            ui.bold(chosen.label(locale))
+        );
         chosen
     } else {
         MaskScope::None

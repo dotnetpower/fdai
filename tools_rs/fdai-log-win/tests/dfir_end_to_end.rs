@@ -1433,6 +1433,66 @@ fn normal_public_web_log_zero_false_positives_and_true_positives_preserved() -> 
     Ok(())
 }
 
+#[test]
+fn cli_ui_disclaimer_alignment_and_zero_rust_jargon() -> Result<(), String> {
+    use fdai_contracts::xlsx_workbook::WorkbookLocale;
+    use fdai_log_win::cli_ui::{display_width, Palette};
+    use fdai_log_win::text_reports::{render_markdown_report, render_terminal_summary_styled};
+    use fdai_log_win::xlsx_report::{build_onprem_xlsx_spec, XlsxReportOptions};
+    use fdai_log_win::CLI_USAGE;
+
+    let dir = make_temp_dir("cli_ui_polish")?;
+    let log_path = dir.join("u_ex_probe.log");
+    let content = "\
+#Software: Microsoft Internet Information Services 7.5\n\
+#Fields: date time s-ip cs-method cs-uri-stem cs-uri-query c-ip cs(User-Agent) sc-status time-taken\n\
+2026-12-15 01:00:00 10.0.0.5 GET /index.aspx - 198.51.100.10 Mozilla/5.0 200 12\n\
+2026-12-15 01:00:05 10.0.0.5 GET /catalog/Default.aspx itemId=10';declare%20@b%20cursor;select%20DB_NAME()-- 203.0.113.40 Mozilla/5.0 302 25\n";
+    fs::write(&log_path, content).map_err(|e| e.to_string())?;
+
+    let report = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![log_path],
+        quiet: true,
+        ..AnalyzeOptions::default()
+    })?;
+
+    assert!(!CLI_USAGE.contains("Pure-Rust"), "CLI_USAGE should not expose Pure-Rust jargon");
+    assert!(CLI_USAGE.contains("reference only"), "CLI_USAGE must include reference notice");
+
+    let banner = Palette::new(true).render_startup_banner("0.1.0");
+    assert!(!banner.contains("Pure-Rust"));
+    assert!(banner.contains("참고용 안내"));
+
+    for color in [false, true] {
+        for loc in [WorkbookLocale::Ko, WorkbookLocale::En] {
+            let summary = render_terminal_summary_styled(&report, loc, color);
+            assert!(!summary.contains("Pure-Rust"));
+            assert!(
+                summary.contains("참고용") || summary.contains("Reference only"),
+                "terminal summary must include reference-only notice"
+            );
+            for line in summary.lines() {
+                if line.contains('╭') || line.contains('│') || line.contains('├') || line.contains('╰') {
+                    assert_eq!(
+                        display_width(line),
+                        78,
+                        "summary box row misaligned (color={color}, loc={loc:?}): {line}"
+                    );
+                }
+            }
+        }
+    }
+
+    let md = render_markdown_report(&report, WorkbookLocale::Ko);
+    assert!(md.contains("참고용"));
+    let spec = build_onprem_xlsx_spec(&report, &XlsxReportOptions::default())?;
+    assert!(!spec.meta.subtitle.contains("Pure-Rust"));
+    assert!(spec.summary.executive_narrative.contains("참고용"));
+
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
 fn simple_b64_encode(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();

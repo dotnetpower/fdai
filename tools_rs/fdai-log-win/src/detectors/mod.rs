@@ -590,22 +590,10 @@ impl OnPremStreamingEngine {
     }
 }
 
-/// Render an ASCII progress bar `[ 12 / 48 ] ( 25.0%) #####...............`.
-fn render_progress_bar(current: usize, total: usize) -> String {
-    let pct = if total > 0 {
-        (current as f64 * 100.0) / (total as f64)
-    } else {
-        100.0
-    };
-    let width = 20usize;
-    let filled = ((pct / 100.0) * width as f64).round().clamp(0.0, width as f64) as usize;
-    let bar: String = "#".repeat(filled) + &".".repeat(width.saturating_sub(filled));
-    format!("[{:>4} / {:<4}] ({:>5.1}%) [{bar}]", current, total, pct)
-}
-
 /// Run end-to-end fault-tolerant streaming analysis across all input paths.
 /// NEVER stops on individual unreadable files, corrupt archives, bad encodings, or unexpected parser panics.
 pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport, String> {
+    let ui = crate::cli_ui::Palette::auto();
     let started = Instant::now();
     let (files, expand_warnings) = expand_input_paths_tolerant(&opts.inputs);
     if files.is_empty() {
@@ -628,7 +616,7 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
 
     for w in expand_warnings {
         if !opts.quiet {
-            eprintln!("[fdai-log-win] warning: {w}");
+            eprintln!("  {} {w}", ui.med("[주의]"));
         }
         engine.add_recovery_warning(w);
     }
@@ -639,7 +627,7 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
             Ok(m) => engine.set_ioc_matcher(m),
             Err(e) => {
                 if !opts.quiet {
-                    eprintln!("[fdai-log-win] warning: {e}");
+                    eprintln!("  {} {e}", ui.med("[주의]"));
                 }
                 engine.add_recovery_warning(e);
             }
@@ -650,7 +638,7 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
             Ok(a) => engine.set_allowlist(a),
             Err(e) => {
                 if !opts.quiet {
-                    eprintln!("[fdai-log-win] warning: {e}");
+                    eprintln!("  {} {e}", ui.med("[주의]"));
                 }
                 engine.add_recovery_warning(e);
             }
@@ -660,8 +648,9 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
     let total_files = files.len();
     if !opts.quiet {
         eprintln!(
-            "\n[단계 1/4] 총 {}개 로그 파일 스트리밍 분석 시작 (무중단 예외복구 활성)...",
-            total_files
+            "\n{} {}",
+            ui.step("[1/4]"),
+            ui.bold(&format!("총 {total_files}개 로그 파일 스트리밍 분석 시작"))
         );
     }
 
@@ -675,12 +664,11 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         if !opts.quiet {
             let elapsed_s = started.elapsed().as_secs();
             eprint!(
-                "\r  {} | {} | 누적경보: {} | 스킵: {} | {}s   ",
-                render_progress_bar(current, total_files),
-                display_name,
-                engine.total_findings(),
-                engine.skipped_files_count(),
-                elapsed_s
+                "\r  {}  {} {} {}   ",
+                ui.render_progress_bar(current, total_files),
+                ui.accent(&display_name),
+                ui.muted(&format!("· 경보 {} · 스킵 {}", engine.total_findings(), engine.skipped_files_count())),
+                ui.muted(&format!("· {elapsed_s}s")),
             );
             let _ = std::io::stderr().flush();
         }
@@ -708,19 +696,18 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
                 }
                 file_findings = file_findings.saturating_add(engine.ingest_event(&ev) as u64);
 
-                // Periodic in-file heartbeat every 10,000 events or 500ms so huge files never look frozen
+                // Periodic in-file heartbeat every 10,000 events or 400ms so huge files never look frozen
                 if !opts.quiet
                     && file_events.is_multiple_of(10_000)
                     && last_tick.elapsed().as_millis() >= 400
                 {
                     last_tick = Instant::now();
+                    let ev_str = crate::cli_ui::format_u64_commas(file_events);
                     eprint!(
-                        "\r  {} | {} ({}건 처리) | 누적경보: {} | {}s   ",
-                        render_progress_bar(current, total_files),
-                        display_name,
-                        file_events,
-                        engine.total_findings(),
-                        started.elapsed().as_secs()
+                        "\r  {}  {} {}   ",
+                        ui.render_progress_bar(current, total_files),
+                        ui.accent(&display_name),
+                        ui.muted(&format!("({ev_str}건) · 경보 {} · {}s", engine.total_findings(), started.elapsed().as_secs())),
                     );
                     let _ = std::io::stderr().flush();
                 }
@@ -820,26 +807,38 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
 
     if !opts.quiet {
         eprintln!(
-            "\r  {} | 전체 {}개 파일 완료 (누적경보: {}, 안전스킵: {}, {}s)          ",
-            render_progress_bar(total_files, total_files),
-            total_files,
-            engine.total_findings(),
-            engine.skipped_files_count(),
-            started.elapsed().as_secs()
+            "\r  {}  {} {}          ",
+            ui.render_progress_bar(total_files, total_files),
+            ui.ok(&format!("✓ 전체 {total_files}개 파일 완료")),
+            ui.muted(&format!(
+                "(경보 {} · 스킵 {} · {}s)",
+                engine.total_findings(),
+                engine.skipped_files_count(),
+                started.elapsed().as_secs()
+            ))
         );
-        eprintln!("[단계 2/4] FDAI 비시그니처 이상 탐지 · GeoIP · 킬체인 · Choke Point 상관분석 중...");
+        eprintln!(
+            "{} {}",
+            ui.step("[2/4]"),
+            ui.muted("행위 이상 탐지 · GeoIP · 킬체인 · Choke Point 상관분석 중...")
+        );
     }
 
     let report = engine.finalize(started.elapsed().as_millis() as u64);
 
     if !opts.quiet {
         eprintln!(
-            "[단계 3/4] 상관분석 완료 (스토리라인 {}건 · 킬체인 {}건 · 추출IoC {}건 · 추가로그요청 {}건 · 체크리스트 {}개)",
-            report.incident_storylines.len(),
-            report.kill_chains.len(),
-            report.extracted_iocs.len(),
-            report.missing_log_requests.len(),
-            report.inspection_checklist.len(),
+            "{} {} {}",
+            ui.step("[3/4]"),
+            ui.ok("✓ 상관분석 완료"),
+            ui.muted(&format!(
+                "(스토리라인 {} · 킬체인 {} · 추출IoC {} · 추가로그요청 {} · 검사체크리스트 {})",
+                report.incident_storylines.len(),
+                report.kill_chains.len(),
+                report.extracted_iocs.len(),
+                report.missing_log_requests.len(),
+                report.inspection_checklist.len(),
+            ))
         );
     }
 

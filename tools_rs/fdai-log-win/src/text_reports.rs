@@ -147,13 +147,18 @@ pub fn render_markdown_report(report: &OnPremAnalysisReport, loc: WorkbookLocale
         loc.pick("events", "건 이벤트")
     ));
     out.push_str(&format!(
-        "- **{}**: CRITICAL={}, HIGH={}, MEDIUM={}, LOW={} | Kill-Chains={}\n\n",
+        "- **{}**: CRITICAL={}, HIGH={}, MEDIUM={}, LOW={} | Kill-Chains={}\n",
         loc.pick("Alerts", "탐지 집계"),
         report.critical_count,
         report.high_count,
         report.medium_count,
         report.low_count,
         report.kill_chains.len()
+    ));
+    out.push_str(&format!(
+        "- **{}**: {}\n\n",
+        loc.pick("Reference Notice", "참고용 안내"),
+        loc.pick(crate::cli_ui::DISCLAIMER_EN, crate::cli_ui::DISCLAIMER_KO)
     ));
 
     if !report.kill_chains.is_empty() {
@@ -331,64 +336,137 @@ fn escape_csv_cell(s: &str) -> String {
     }
 }
 
-/// Render compact terminal summary printed after `analyze` completes.
+/// Render compact plain-text terminal summary printed after `analyze` completes.
 #[must_use]
 pub fn render_terminal_summary(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> String {
+    render_terminal_summary_styled(report, loc, false)
+}
+
+/// Render executive terminal summary with optional ANSI color & rounded borders.
+#[must_use]
+pub fn render_terminal_summary_styled(
+    report: &OnPremAnalysisReport,
+    loc: WorkbookLocale,
+    color: bool,
+) -> String {
+    use crate::cli_ui::{
+        display_width, format_u64_commas, Palette, DISCLAIMER_SHORT_EN, DISCLAIMER_SHORT_KO,
+    };
+
+    const INNER: usize = 76;
+    let ui = Palette::new(color);
     let mut out = String::new();
-    out.push_str("========================================================================\n");
-    out.push_str(&format!(
-        "  FDAI On-Premises DFIR Analyzer (fdai-log-win v{} | Round #{})\n",
-        report.tool_version,
-        report.analysis_round.max(1)
-    ));
-    out.push_str("========================================================================\n");
-    out.push_str(&format!(
-        "  {}: {}\n",
-        loc.pick("Verdict", "종합 판정"),
-        report.verdict.label(loc)
-    ));
-    out.push_str(&format!(
-        "  {}: {} files | {} events ({}ms)\n",
-        loc.pick("Scanned", "스캔 범위"),
-        report.files_scanned,
-        report.in_window_events,
-        report.elapsed_ms
-    ));
-    out.push_str(&format!(
-        "  {}: CRITICAL={} | HIGH={} | MEDIUM={} | LOW={} | Kill-Chains={}\n",
-        loc.pick("Alerts ", "탐지 현황"),
-        report.critical_count,
-        report.high_count,
-        report.medium_count,
-        report.low_count,
-        report.kill_chains.len()
-    ));
+    out.push('\n');
+    out.push_str(&ui.box_top(INNER));
+    out.push('\n');
+
+    let header_left = format!(
+        "  {}",
+        ui.title(loc.pick("FDAI On-Premises Analysis Summary", "FDAI 보안 로그 분석 결과 요약"))
+    );
+    let header_right = format!(
+        "{}  ",
+        ui.version(&format!("v{} · Round #{}", report.tool_version, report.analysis_round.max(1)))
+    );
+    let gap = INNER.saturating_sub(display_width(&header_left) + display_width(&header_right));
+    out.push_str(&ui.box_row(INNER, &format!("{header_left}{}{header_right}", " ".repeat(gap))));
+    out.push('\n');
+    out.push_str(&ui.box_divider(INNER));
+    out.push('\n');
+
+    let verdict_line = format!(
+        "  {}  {}",
+        ui.muted(loc.pick("Verdict :", "종합 판정:")),
+        ui.badge_verdict(report.verdict, loc)
+    );
+    out.push_str(&ui.box_row(INNER, &verdict_line));
+    out.push('\n');
+
+    let scan_line = format!(
+        "  {}  {} {} · {} {} {}",
+        ui.muted(loc.pick("Scanned :", "스캔 범위:")),
+        ui.bold(&format_u64_commas(report.files_scanned as u64)),
+        loc.pick("files", "개 파일"),
+        ui.bold(&format_u64_commas(report.in_window_events)),
+        loc.pick("events", "건 이벤트"),
+        ui.muted(&format!("({:.2}s)", report.elapsed_ms as f64 / 1000.0))
+    );
+    out.push_str(&ui.box_row(INNER, &scan_line));
+    out.push('\n');
+
+    let crit_txt = if report.critical_count > 0 {
+        ui.crit(&format!("CRITICAL {}", report.critical_count))
+    } else {
+        ui.muted("CRITICAL 0")
+    };
+    let high_txt = if report.high_count > 0 {
+        ui.high(&format!("HIGH {}", report.high_count))
+    } else {
+        ui.muted("HIGH 0")
+    };
+    let med_txt = if report.medium_count > 0 {
+        ui.med(&format!("MEDIUM {}", report.medium_count))
+    } else {
+        ui.muted("MEDIUM 0")
+    };
+    let low_txt = if report.low_count > 0 {
+        ui.low(&format!("LOW {}", report.low_count))
+    } else {
+        ui.muted("LOW 0")
+    };
+    let kc_txt = if !report.kill_chains.is_empty() {
+        ui.crit(&format!("Kill-Chains {}", report.kill_chains.len()))
+    } else {
+        ui.muted("Kill-Chains 0")
+    };
+    let alerts_line = format!(
+        "  {}  {crit_txt} · {high_txt} · {med_txt} · {low_txt} · {kc_txt}",
+        ui.muted(loc.pick("Alerts  :", "탐지 현황:"))
+    );
+    out.push_str(&ui.box_row(INNER, &alerts_line));
+    out.push('\n');
+
+    if report.critical_count == 0 && report.high_count == 0 && report.medium_count > 0 {
+        let ctx_line = format!(
+            "  {}",
+            ui.notice(loc.pick(
+                "ⓘ Note: Probe-level activity only (redirected/blocked web probes).",
+                "ⓘ 참고: 치명/고위험 징후 없음 — 외부 스캔·리다이렉트 시도 위주입니다."
+            ))
+        );
+        out.push_str(&ui.box_row(INNER, &ctx_line));
+        out.push('\n');
+    }
+
     if report.web_stats.total_requests > 0 {
-        out.push_str(&format!(
-            "  {}: {} reqs | {} IPs | 4xx={} | 5xx={} | Avg {:.1}ms (Max {}ms)\n",
-            loc.pick("IIS/Web", "IIS/웹 "),
-            report.web_stats.total_requests,
-            report.web_stats.unique_client_ips,
-            report.web_stats.total_4xx,
-            report.web_stats.total_5xx,
+        let web_line = format!(
+            "  {}  {} reqs · {} IPs · 4xx={} · 5xx={} · Avg {:.0}ms",
+            ui.muted(loc.pick("IIS/Web :", "IIS/웹   :")),
+            format_u64_commas(report.web_stats.total_requests),
+            format_u64_commas(report.web_stats.unique_client_ips),
+            format_u64_commas(report.web_stats.total_4xx),
+            format_u64_commas(report.web_stats.total_5xx),
             report.web_stats.avg_time_taken_ms,
-            report.web_stats.max_time_taken_ms
-        ));
+        );
+        out.push_str(&ui.box_row(INNER, &web_line));
+        out.push('\n');
     }
     if report.httperr_stats.total_errors > 0 {
-        out.push_str(&format!(
-            "  {}: {} errors | AppPoolDrops={} | MalformedProbes={} | SlowTimers={}\n",
-            loc.pick("HTTPERR", "HTTPERR"),
-            report.httperr_stats.total_errors,
+        let err_line = format!(
+            "  {}  {} errors · AppPoolDrops={} · Malformed={} · Slow={}",
+            ui.muted(loc.pick("HTTPERR :", "HTTPERR  :")),
+            format_u64_commas(report.httperr_stats.total_errors),
             report.httperr_stats.app_pool_drop_count,
             report.httperr_stats.malformed_probe_count,
             report.httperr_stats.slow_timer_count
-        ));
+        );
+        out.push_str(&ui.box_row(INNER, &err_line));
+        out.push('\n');
     }
     if report.ad_stats.total_logon_success > 0 || report.ad_stats.total_logon_failure > 0 {
-        out.push_str(&format!(
-            "  {}: OK={} | Fail={} | 4672={} | KRB(AES={}, RC4={}) | NTLM(v2={}, v1={})\n",
-            loc.pick("AD/Auth", "AD/인증"),
+        let ad_line = format!(
+            "  {}  OK={} · Fail={} · 4672={} · KRB(AES={},RC4={}) · NTLM(v2={},v1={})",
+            ui.muted(loc.pick("AD/Auth :", "AD/인증  :")),
             report.ad_stats.total_logon_success,
             report.ad_stats.total_logon_failure,
             report.ad_stats.total_privileged_4672,
@@ -396,69 +474,88 @@ pub fn render_terminal_summary(report: &OnPremAnalysisReport, loc: WorkbookLocal
             report.ad_stats.kerberos_rc4_count,
             report.ad_stats.ntlm_v2_count,
             report.ad_stats.ntlm_v1_count
-        ));
+        );
+        out.push_str(&ui.box_row(INNER, &ad_line));
+        out.push('\n');
     }
     if report.anti_forensics_detected {
-        out.push_str(&format!(
-            "  [!] {}\n",
-            loc.pick(
-                "ANTI-FORENSICS ALERT: Event log clearing or audit tampering detected!",
-                "안티포렌식 경보: 이벤트 로그 삭제 또는 감사 정책 약화가 탐지되었습니다!"
-            )
+        out.push_str(&ui.box_row(
+            INNER,
+            &format!(
+                "  {}",
+                ui.crit(loc.pick(
+                    "! ANTI-FORENSICS ALERT: Log clearing or audit tampering detected!",
+                    "! 안티포렌식 경보: 로그 삭제 또는 감사 정책 약화가 탐지되었습니다!"
+                ))
+            ),
         ));
+        out.push('\n');
     }
+    out.push_str(&ui.box_bottom(INNER));
+    out.push('\n');
+
     if !report.rule_summaries.is_empty() {
-        out.push_str("------------------------------------------------------------------------\n");
+        out.push_str(&format!(
+            "\n  {}\n",
+            ui.step(loc.pick("▸ Top Triggered Rules", "▸ 주요 탐지 규칙"))
+        ));
         for rs in report.rule_summaries.iter().take(10) {
             let spec = lookup_rule(&rs.rule_id);
-            let sev = rs.severity.unwrap_or(spec.severity).as_str().to_ascii_uppercase();
+            let sev = rs.severity.unwrap_or(spec.severity);
             out.push_str(&format!(
-                "  [{sev:<8}] {:<24} {:>5}x  {}\n",
-                rs.rule_id,
+                "    [{}] {:<24} {:>5}x  {}\n",
+                ui.severity_tag(sev),
+                ui.accent(&rs.rule_id),
                 rs.count,
                 spec.title(loc)
             ));
         }
     }
     if !report.incident_storylines.is_empty() {
-        out.push_str("------------------------------------------------------------------------\n");
         out.push_str(&format!(
-            "  {} ({}):\n",
-            loc.pick("Incident Storylines", "공격 스토리라인 요약"),
-            report.incident_storylines.len()
+            "\n  {}\n",
+            ui.step(&format!(
+                "▸ {} ({})",
+                loc.pick("Incident Storylines", "공격 스토리라인 요약"),
+                report.incident_storylines.len()
+            ))
         ));
         for st in report.incident_storylines.iter().take(4) {
             out.push_str(&format!(
-                "  * {} [{} / {}] {} ({} alerts, dwell {:.1}h)\n",
-                st.incident_id,
+                "    • {} [{} / {}] {} {}\n",
+                ui.bold(&st.incident_id),
                 st.confidence,
-                st.severity.as_str().to_ascii_uppercase(),
+                ui.severity_tag(st.severity).trim(),
                 st.attack_path_chain,
-                st.finding_count,
-                st.dwell_time_hours
+                ui.muted(&format!("({}건, 체류 {:.1}h)", st.finding_count, st.dwell_time_hours))
             ));
         }
     }
     if !report.extracted_iocs.is_empty() {
         out.push_str(&format!(
-            "  {}: {} ({} IP / {} Account / {} URI / {} Host)\n",
-            loc.pick("Extracted IoCs", "추출된 차단 IoC"),
-            report.extracted_iocs.len(),
-            report.extracted_iocs.iter().filter(|i| i.ioc_type == "IP").count(),
-            report.extracted_iocs.iter().filter(|i| i.ioc_type == "ACCOUNT").count(),
-            report.extracted_iocs.iter().filter(|i| i.ioc_type == "URI_OR_WEBSHELL").count(),
-            report.extracted_iocs.iter().filter(|i| i.ioc_type == "HOST").count(),
+            "\n  {}  {} {}\n",
+            ui.step(loc.pick("▸ Extracted IoCs:", "▸ 추출된 참고 IoC:")),
+            ui.bold(&report.extracted_iocs.len().to_string()),
+            ui.muted(&format!(
+                "({} IP / {} Account / {} URI / {} Host)",
+                report.extracted_iocs.iter().filter(|i| i.ioc_type == "IP").count(),
+                report.extracted_iocs.iter().filter(|i| i.ioc_type == "ACCOUNT").count(),
+                report.extracted_iocs.iter().filter(|i| i.ioc_type == "URI_OR_WEBSHELL").count(),
+                report.extracted_iocs.iter().filter(|i| i.ioc_type == "HOST").count(),
+            ))
         ));
     }
     if !report.missing_log_requests.is_empty() {
-        out.push_str("------------------------------------------------------------------------\n");
         out.push_str(&format!(
-            "  [!] {} ({}):\n",
-            loc.pick(
-                "ADDITIONAL LOGS REQUESTED FOR CORROBORATION",
-                "교차 검증에 필요한 추가 로그 요청 (부족한 증거)"
-            ),
-            report.missing_log_requests.len()
+            "\n  {}\n",
+            ui.notice(&format!(
+                "▸ {} ({})",
+                loc.pick(
+                    "ADDITIONAL LOGS REQUESTED FOR CORROBORATION",
+                    "교차 검증에 필요한 추가 로그 요청 (부족한 증거)"
+                ),
+                report.missing_log_requests.len()
+            ))
         ));
         for (idx, req) in report.missing_log_requests.iter().take(6).enumerate() {
             let missing_lbl = match loc {
@@ -469,17 +566,26 @@ pub fn render_terminal_summary(report: &OnPremAnalysisReport, loc: WorkbookLocal
                 WorkbookLocale::Ko => &req.trigger_summary_ko,
                 WorkbookLocale::En => &req.trigger_summary_en,
             };
+            let prio = if req.priority == "CRITICAL" {
+                ui.crit(&req.priority)
+            } else {
+                ui.high(&req.priority)
+            };
             out.push_str(&format!(
-                "  {}. [{}] {} -> {}\n",
+                "    {}. [{}] {} -> {}\n",
                 idx + 1,
-                req.priority,
-                req.target_hosts.join(", "),
-                missing_lbl
+                prio,
+                ui.accent(&req.target_hosts.join(", ")),
+                ui.bold(missing_lbl)
             ));
-            out.push_str(&format!("       근거: {trigger_lbl}\n"));
-            out.push_str(&format!("       수집: {}\n", req.collection_command));
+            out.push_str(&format!("       {} {trigger_lbl}\n", ui.muted("근거:")));
+            out.push_str(&format!("       {} {}\n", ui.muted("수집:"), req.collection_command));
         }
     }
-    out.push_str("========================================================================\n");
+    out.push_str(&format!(
+        "\n  {} {}\n",
+        ui.notice("ⓘ"),
+        ui.muted(loc.pick(DISCLAIMER_SHORT_EN, DISCLAIMER_SHORT_KO))
+    ));
     out
 }

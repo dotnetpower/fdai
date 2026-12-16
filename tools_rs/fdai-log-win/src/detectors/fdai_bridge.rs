@@ -857,7 +857,7 @@ pub fn build_inspection_checklist(
                 severity: r.severity.as_str().to_string(),
                 status: status.to_string(),
                 hit_count: hits,
-                explanation_en: format!("Evaluated via FDAI Pure-Rust Threat Signature Engine ({} / {}).", r.framework.as_str(), r.standard_ref),
+                explanation_en: format!("Evaluated via FDAI Threat Signature Engine ({} / {}).", r.framework.as_str(), r.standard_ref),
                 explanation_ko: format!("FDAI 공용 위협 시그니처 엔진({} · {})으로 이중 URL 디코딩·정규화 후 전수 검사 수행.", r.framework.as_str(), r.standard_ref),
             });
         }
