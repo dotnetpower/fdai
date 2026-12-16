@@ -27,6 +27,50 @@ pub struct DeclarativePatternMatch {
     pub summary_ko: String,
 }
 
+/// Strictly verifies whether a signal `detail` carries an affirmative `signed_cicd_pipeline`
+/// attestation marker without being negated (rejects `unsigned_cicd_pipeline`,
+/// `not_signed_cicd_pipeline`, `signed_cicd_pipeline=false`, `signed_cicd_pipeline: false`, `=0`).
+#[must_use]
+pub(crate) fn has_verified_signed_cicd_marker(detail: &str) -> bool {
+    let low = detail.to_ascii_lowercase();
+    let needle = "signed_cicd_pipeline";
+    let bytes = low.as_bytes();
+    let mut start = 0_usize;
+    while let Some(rel) = low[start..].find(needle) {
+        let idx = start + rel;
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let prefix = &low[..idx];
+        let negated_prefix = prefix.ends_with("not_")
+            || prefix.ends_with("not-")
+            || prefix.ends_with("non_")
+            || prefix.ends_with("non-")
+            || prefix.ends_with('!');
+        let after_idx = idx + needle.len();
+        let after_ok = after_idx == bytes.len()
+            || (!bytes[after_idx].is_ascii_alphanumeric() && bytes[after_idx] != b'_');
+        if before_ok && !negated_prefix && after_ok {
+            let tail = low[after_idx..]
+                .trim_start_matches(['"', '\''])
+                .trim_start();
+            let negated_value = if let Some(val_raw) =
+                tail.strip_prefix('=').or_else(|| tail.strip_prefix(':'))
+            {
+                let val = val_raw
+                    .trim_start()
+                    .trim_start_matches(['"', '\'']);
+                val.starts_with("false") || val.starts_with('0') || val.starts_with("no") || val.starts_with("off")
+            } else {
+                false
+            };
+            if !negated_value {
+                return true;
+            }
+        }
+        start = idx + 1;
+    }
+    false
+}
+
 fn eval_node(
     node: &ThreatPredicateNode,
     snapshot: &SubscriptionSecuritySnapshot,
@@ -34,35 +78,73 @@ fn eval_node(
     matched_target: &mut String,
 ) -> bool {
     match node {
-        ThreatPredicateNode::All { children } => children
-            .iter()
-            .all(|c| eval_node(c, snapshot, matched_actor, matched_target)),
-        ThreatPredicateNode::Any { children } => children
-            .iter()
-            .any(|c| eval_node(c, snapshot, matched_actor, matched_target)),
+        ThreatPredicateNode::All { children } => {
+            if children.is_empty() {
+                return false;
+            }
+            let mut cand_actor = matched_actor.clone();
+            let mut cand_target = matched_target.clone();
+            for c in children {
+                if !eval_node(c, snapshot, &mut cand_actor, &mut cand_target) {
+                    return false;
+                }
+            }
+            *matched_actor = cand_actor;
+            *matched_target = cand_target;
+            true
+        }
+        ThreatPredicateNode::Any { children } => {
+            for c in children {
+                let mut cand_actor = matched_actor.clone();
+                let mut cand_target = matched_target.clone();
+                if eval_node(c, snapshot, &mut cand_actor, &mut cand_target) {
+                    *matched_actor = cand_actor;
+                    *matched_target = cand_target;
+                    return true;
+                }
+            }
+            false
+        }
         ThreatPredicateNode::SignalCountAtLeast {
             kind,
             min_count,
             within_window_ms,
             min_anomaly_score_x100,
         } => {
+            if *min_count == 0 {
+                return false;
+            }
             let cutoff = snapshot.observed_at_ms.saturating_sub(*within_window_ms);
+            let max_ts = snapshot.observed_at_ms.saturating_add(60_000);
             let mut count = 0_usize;
+            let mut cand_actor = String::new();
+            let mut cand_target = String::new();
             for sig in &snapshot.activity_signals {
                 if sig.kind == *kind
                     && sig.anomaly_score_x100 >= *min_anomaly_score_x100
                     && sig.event_time_ms >= cutoff
+                    && sig.event_time_ms <= max_ts
                 {
                     count += 1;
-                    if matched_actor.is_empty() {
-                        *matched_actor = sig.actor_id.clone();
+                    if cand_actor.is_empty() {
+                        cand_actor = sig.actor_id.clone();
                     }
-                    if matched_target.is_empty() {
-                        *matched_target = sig.target_node_id.clone();
+                    if cand_target.is_empty() {
+                        cand_target = sig.target_node_id.clone();
                     }
                 }
             }
-            count >= *min_count
+            if count >= *min_count {
+                if matched_actor.is_empty() {
+                    *matched_actor = cand_actor;
+                }
+                if matched_target.is_empty() {
+                    *matched_target = cand_target;
+                }
+                true
+            } else {
+                false
+            }
         }
         ThreatPredicateNode::NodeKindMatches {
             kind,
@@ -139,11 +221,10 @@ fn is_inhibited_by_unless(
             }
             UnlessInhibitorKind::SignedCiCdPipeline => {
                 let all_signed = !snapshot.activity_signals.is_empty()
-                    && snapshot.activity_signals.iter().all(|s| {
-                        s.detail
-                            .to_ascii_lowercase()
-                            .contains("signed_cicd_pipeline")
-                    });
+                    && snapshot
+                        .activity_signals
+                        .iter()
+                        .all(|s| has_verified_signed_cicd_marker(&s.detail));
                 if all_signed {
                     return true;
                 }
@@ -298,5 +379,77 @@ mod tests {
             arm_resource_type: String::from("Microsoft.Fake/quantum"),
         };
         assert!(evaluate_declarative_pattern_ast(&bad, &snap).is_err());
+    }
+
+    #[test]
+    fn round4_ast_rejects_negated_signed_cicd_bypass_and_prevents_any_attribution_pollution() {
+        assert!(has_verified_signed_cicd_marker("verified signed_cicd_pipeline=true"));
+        assert!(has_verified_signed_cicd_marker("signed_cicd_pipeline"));
+        assert!(!has_verified_signed_cicd_marker("unsigned_cicd_pipeline"));
+        assert!(!has_verified_signed_cicd_marker("not_signed_cicd_pipeline"));
+        assert!(!has_verified_signed_cicd_marker("signed_cicd_pipeline=false"));
+        assert!(!has_verified_signed_cicd_marker("{\"signed_cicd_pipeline\": false}"));
+
+        // First failing child in Any must NOT pollute matched_actor with AzureBackup and suppress
+        // a real attacker matched by the second child!
+        let now = 1_760_000_000_000_i64;
+        let ast = DeclarativeThreatPatternAst {
+            schema_version: String::from(THREAT_PATTERN_AST_SCHEMA_VERSION),
+            pattern_id: String::from("ti-ast-any-attr"),
+            title_en: String::from("Any branch attribution isolation"),
+            title_ko: String::from("Any 분기 귀속 격리"),
+            severity: AttackPathSeverity::Critical,
+            mitre_techniques: vec![String::from("T1486")],
+            recommended_action_type: String::from("remediate.enable-purge-protection"),
+            root_predicate: ThreatPredicateNode::Any {
+                children: vec![
+                    // Requires 3 BackupOrRecoveryNeutralized signals; snapshot only has 1 by AzureBackup -> FAILS
+                    ThreatPredicateNode::SignalCountAtLeast {
+                        kind: ActivitySignalKind::BackupOrRecoveryNeutralized,
+                        min_count: 3,
+                        within_window_ms: 600_000,
+                        min_anomaly_score_x100: 100,
+                    },
+                    // Matches 1 CloudCmkOrCryptoTampered by spn-attacker -> SUCCEEDS
+                    ThreatPredicateNode::SignalCountAtLeast {
+                        kind: ActivitySignalKind::CloudCmkOrCryptoTampered,
+                        min_count: 1,
+                        within_window_ms: 600_000,
+                        min_anomaly_score_x100: 400,
+                    },
+                ],
+            },
+            unless_inhibitors: vec![
+                UnlessInhibitorKind::TrustedAzureBackupActor,
+                UnlessInhibitorKind::SignedCiCdPipeline,
+            ],
+            autonomy_mode: String::from("shadow"),
+            requires_hil_approval: true,
+            provenance_sources: Vec::new(),
+        };
+        let mut snap = SubscriptionSecuritySnapshot::new("sub-ast-2", now);
+        snap.activity_signals.push(SecurityActivitySignal {
+            signal_id: String::from("sig-bak"),
+            event_time_ms: now - 10_000,
+            actor_id: String::from("AzureBackup"),
+            target_node_id: String::from("rsv-1"),
+            kind: ActivitySignalKind::BackupOrRecoveryNeutralized,
+            anomaly_score_x100: 200,
+            detail: String::from("unsigned_cicd_pipeline"),
+        });
+        snap.activity_signals.push(SecurityActivitySignal {
+            signal_id: String::from("sig-atk"),
+            event_time_ms: now - 5_000,
+            actor_id: String::from("spn-attacker"),
+            target_node_id: String::from("kv-prod"),
+            kind: ActivitySignalKind::CloudCmkOrCryptoTampered,
+            anomaly_score_x100: 520,
+            detail: String::from("signed_cicd_pipeline=false"),
+        });
+        let hit = evaluate_declarative_pattern_ast(&ast, &snap)
+            .expect("valid ast")
+            .expect("real attacker in second branch must NOT be suppressed by failing first branch");
+        assert_eq!(hit.matched_actor_id, "spn-attacker");
+        assert_eq!(hit.matched_target_id, "kv-prod");
     }
 }

@@ -143,3 +143,112 @@ fn benign_production_telemetry_produces_zero_false_positives_across_all_surfaces
         );
     }
 }
+
+#[test]
+fn round4_rule_catalog_invariants_evasion_and_fp_precision() {
+    // 1. Every rule token across all banks must be lowercase, non-empty, and free of `/*` or
+    //    double-spaces so no dead/unmatchable pattern can silently enter the catalog.
+    for bank in all_rule_banks() {
+        for rule in bank {
+            for pat in rule
+                .all_of
+                .iter()
+                .chain(rule.any_of.iter())
+                .chain(rule.exclude_any.iter())
+            {
+                assert!(
+                    !pat.is_empty(),
+                    "rule {} contains an empty matcher token",
+                    rule.id
+                );
+                assert!(
+                    !pat.bytes().any(|b| b.is_ascii_uppercase()),
+                    "rule {} contains uppercase dead token `{pat}` (normalizer lowercases input)",
+                    rule.id
+                );
+                assert!(
+                    !pat.contains("/*"),
+                    "rule {} contains unmatchable `/*` token `{pat}`",
+                    rule.id
+                );
+                assert!(
+                    !pat.contains("  "),
+                    "rule {} contains unmatchable double-space token `{pat}`",
+                    rule.id
+                );
+            }
+        }
+    }
+
+    // 2. JWT alg:none base64url header (previously dead due to uppercase G/O/J in rule) must fire.
+    let jwt_hits = evaluate_threat_text(
+        ThreatSurface::L7WafHttp,
+        "GET /api/v1/admin Authorization: Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9.",
+    );
+    assert!(
+        jwt_hits.iter().any(|m| m.rule.id == "OWASP-API2-JWT-NONE"),
+        "base64url JWT alg:none token must trigger OWASP-API2-JWT-NONE"
+    );
+
+    // 3. >8KiB padded payload must still detect trailing SQLi (head+tail scan).
+    let padded_sqli = format!(
+        "GET /search?padding={} UNION SELECT password FROM users",
+        "a".repeat(MAX_NORMALIZE_BYTES + 256)
+    );
+    let padded_hits = evaluate_threat_text(ThreatSurface::L7WafHttp, &padded_sqli);
+    assert!(
+        padded_hits.iter().any(|m| m.rule.id == "OWASP-CRS-942100"),
+        "trailing SQLi past 8KiB padding must not bypass detection"
+    );
+
+    // 4. MySQL versioned executable comment `/*!50000UNION*/` must unwrap and trigger SQLi.
+    let mysql_ver = evaluate_threat_text(
+        ThreatSurface::L7WafHttp,
+        "GET /items?id=1 /*!50000UNION*/ /*!50000SELECT*/ password FROM users",
+    );
+    assert!(
+        mysql_ver.iter().any(|m| m.rule.id == "OWASP-CRS-942100"),
+        "MySQL versioned comment SQLi must trigger OWASP-CRS-942100"
+    );
+
+    // 5. Bare digits `500121` in epoch timestamps or transaction IDs must NOT FP as MFA Fatigue,
+    //    while explicit Entra errorCode=500121 must still trigger.
+    let ts_benign = evaluate_threat_text(
+        ThreatSurface::CloudIam,
+        "Entra SignIn user=ops@contoso.com ts=1750012100000 tx_id=500121 status=0 mfa=satisfied",
+    );
+    assert!(
+        ts_benign.is_empty(),
+        "bare timestamp/tx digits containing 500121 must not FP: {:?}",
+        ts_benign.iter().map(|m| m.rule.id).collect::<Vec<_>>()
+    );
+    let mfa_err = evaluate_threat_text(
+        ThreatSurface::CloudIam,
+        "Entra SignIn user=ops@contoso.com errorCode=500121 status=Failure",
+    );
+    assert!(mfa_err.iter().any(|m| m.rule.id == "MITRE-CLOUD-IAM-002"));
+
+    // 6. Benign PHP/ASPX upload endpoints & image uploads must NOT FP as WebShell upload,
+    //    while executable script filename uploads must trigger.
+    for benign_upload in [
+        "GET /upload.php HTTP/1.1 200 OK",
+        "GET /forms/upload.aspx HTTP/1.1 200 OK",
+        "POST /upload.php filename=avatar.png HTTP/1.1 200 OK",
+    ] {
+        let hits = evaluate_threat_text(ThreatSurface::L7WafHttp, benign_upload);
+        assert!(
+            !hits.iter().any(|m| m.rule.id == "OWASP-A04-WEBSHELL-UP"),
+            "benign upload `{benign_upload}` must not FP as webshell"
+        );
+    }
+    let evil_upload = evaluate_threat_text(
+        ThreatSurface::L7WafHttp,
+        "POST /api/upload filename=diagnostics.php HTTP/1.1 200 OK",
+    );
+    assert!(
+        evil_upload
+            .iter()
+            .any(|m| m.rule.id == "OWASP-A04-WEBSHELL-UP"),
+        "executable .php filename upload must trigger OWASP-A04-WEBSHELL-UP"
+    );
+}

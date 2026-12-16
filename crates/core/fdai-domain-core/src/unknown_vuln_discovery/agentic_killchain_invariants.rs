@@ -65,13 +65,22 @@ pub fn evaluate_agentic_killchain_invariants(
     let bh = &snapshot.breakout_horizon;
 
     // INV-12: Long-Horizon (24h) Failure-to-Success Breakout & Hot-CVE Adaptive Sensitivity
+    let burst_10m_cutoff = snapshot.observed_at_ms.saturating_sub(600_000);
     let inline_denied = snapshot
         .activity_signals
         .iter()
         .filter(|s| s.kind == ActivitySignalKind::DeniedProbeAttempt)
         .count();
+    let inline_denied_10m = snapshot
+        .activity_signals
+        .iter()
+        .filter(|s| {
+            s.kind == ActivitySignalKind::DeniedProbeAttempt
+                && (s.event_time_ms == 0 || s.event_time_ms >= burst_10m_cutoff)
+        })
+        .count();
     let denied_24h = bh.max_actor_denied_probes_24h.max(inline_denied);
-    let denied_burst_10m = bh.denied_burst_10m.max(inline_denied);
+    let denied_burst_10m = bh.denied_burst_10m.max(inline_denied_10m);
     let breakout_threshold = if bh.hot_cve_window_active {
         HOT_CVE_DENIED_BREAKOUT_THRESHOLD
     } else {
@@ -153,7 +162,7 @@ pub fn evaluate_agentic_killchain_invariants(
         .iter()
         .filter(|s| {
             s.kind == ActivitySignalKind::PolymorphicExecutionDrift
-                && !s.detail.to_ascii_lowercase().contains("signed_cicd_pipeline")
+                && !super::declarative_pattern_eval::has_verified_signed_cicd_marker(&s.detail)
         })
         .count();
     let pii_cadence_signals = snapshot
@@ -308,5 +317,51 @@ mod tests {
                 "expected {id} violated"
             );
         }
+    }
+
+    #[test]
+    fn round4_inv12_respects_10m_window_and_inv14_blocks_negated_signed_cicd_bypass() {
+        let now = 1_760_000_000_000_i64;
+        let dsl = SecurityInvariantDsl::default();
+        let mut snap = SubscriptionSecuritySnapshot::new("sub-r4-inv", now);
+        // 55 denied probes spread over 20 hours (all > 10 minutes old) must NOT trigger 10m rapid flood.
+        for i in 0..55_i64 {
+            snap.activity_signals.push(SecurityActivitySignal {
+                signal_id: format!("old-deny-{i}"),
+                event_time_ms: now - (i + 1) * 1_200_000,
+                actor_id: String::from("user@contoso.example"),
+                target_node_id: String::from("api-prod"),
+                kind: ActivitySignalKind::DeniedProbeAttempt,
+                anomaly_score_x100: 150,
+                detail: String::from("403 forbidden"),
+            });
+        }
+        let res_benign = evaluate_agentic_killchain_invariants(&dsl, &snap);
+        assert!(
+            res_benign
+                .iter()
+                .any(|r| r.invariant_id == "INV-12" && !r.violated),
+            "20h-spread denied probes must not FP as 10m burst flood"
+        );
+
+        // Polymorphic drift with negated `unsigned_cicd_pipeline` or `signed_cicd_pipeline=false`
+        // MUST trigger INV-14 (cannot bypass via substring match).
+        let mut poly_snap = SubscriptionSecuritySnapshot::new("sub-r4-poly", now);
+        poly_snap.activity_signals.push(SecurityActivitySignal {
+            signal_id: String::from("poly-1"),
+            event_time_ms: now - 5_000,
+            actor_id: String::from("spn-rogue"),
+            target_node_id: String::from("func-app-1"),
+            kind: ActivitySignalKind::PolymorphicExecutionDrift,
+            anomaly_score_x100: 480,
+            detail: String::from("deploy source=unsigned_cicd_pipeline signed_cicd_pipeline=false"),
+        });
+        let res_poly = evaluate_agentic_killchain_invariants(&dsl, &poly_snap);
+        assert!(
+            res_poly
+                .iter()
+                .any(|r| r.invariant_id == "INV-14" && r.violated),
+            "negated signed_cicd_pipeline marker must NOT suppress INV-14"
+        );
     }
 }

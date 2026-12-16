@@ -660,18 +660,15 @@ pub fn is_suspicious_temp_secret_name(name: &str) -> bool {
     if low.is_empty() {
         return false;
     }
-    const TEMP_PATTERNS: [&str; 9] = [
-        "-tmp-",
-        "_tmp_",
-        "-temp-",
-        "_temp_",
-        "-subenum",
-        "-verify",
-        "-ephemeral",
-        "-probe-",
-        "diag-i",
-    ];
-    TEMP_PATTERNS.iter().any(|p| low.contains(p))
+    if low.contains("diag-i") {
+        return true;
+    }
+    low.split(|c: char| !c.is_ascii_alphanumeric()).any(|seg| {
+        matches!(
+            seg,
+            "tmp" | "temp" | "subenum" | "verify" | "ephemeral" | "probe"
+        )
+    })
 }
 
 fn row_cells_to_ual_record(cols: &[String], cmap: &UalColMap, default_ts_ms: i64) -> M365AuditRecord {
@@ -1440,5 +1437,13 @@ mod tests {
         assert_eq!(rec.target_app_id, "app-obj-1234");
         assert_eq!(rec.target_hint, "PayrollConnector");
         assert!(rec.secret_display_name.contains("temp_debug_key"));
+        assert!(is_suspicious_temp_secret_name("temp_debug_key"));
+        assert!(is_suspicious_temp_secret_name("tmp-backdoor"));
+        assert!(is_suspicious_temp_secret_name("service-secret-tmp"));
+        assert!(is_suspicious_temp_secret_name("ephemeral_token"));
+        // Normal words containing temp/tmp as substrings must not FP.
+        assert!(!is_suspicious_temp_secret_name("template-prod-signing"));
+        assert!(!is_suspicious_temp_secret_name("smtp-relay-credential"));
+        assert!(!is_suspicious_temp_secret_name("attempt-counter-key"));
     }
 }

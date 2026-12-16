@@ -190,6 +190,27 @@ pub fn extract_subscription_from_arm_id(arm_id: &str) -> String {
     String::new()
 }
 
+fn is_policy_bypass_action(action: &str) -> bool {
+    let al = action.trim().to_ascii_lowercase();
+    if al == "*" || al == "microsoft.authorization/*" {
+        return true;
+    }
+    if matches!(
+        al.as_str(),
+        "microsoft.authorization/roleassignments/write"
+            | "microsoft.authorization/roleassignments/*"
+            | "microsoft.authorization/elevateaccess/action"
+    ) {
+        return true;
+    }
+    let is_policy_plane = al.starts_with("microsoft.authorization/policyassignments/")
+        || al.starts_with("microsoft.authorization/policyexemptions/")
+        || al.starts_with("microsoft.authorization/policydefinitions/")
+        || al.starts_with("microsoft.authorization/policysetdefinitions/");
+    is_policy_plane
+        && (al.ends_with("/write") || al.ends_with("/delete") || al.ends_with("/*"))
+}
+
 /// Evaluates Management Group RBAC/PIM assignments for Azure Policy bypass risk.
 #[must_use]
 pub fn audit_mg_rbac_policy_bypass(
@@ -209,16 +230,12 @@ pub fn audit_mg_rbac_policy_bypass(
         let has_policy_bypass_role = role_low == "owner"
             || role_low == "resource policy contributor"
             || role_low == "user access administrator"
-            || rec.allowed_actions.iter().any(|a| {
-                let al = a.trim().to_ascii_lowercase();
-                al == "*"
-                    || al.contains("microsoft.authorization/policyassignments/")
-                    || al.contains("microsoft.authorization/policyexemptions/")
-            });
+            || rec.allowed_actions.iter().any(|a| is_policy_bypass_action(a));
         if !has_policy_bypass_role {
             continue;
         }
-        if !seen.insert((rec.principal_id.clone(), scope_low.clone())) {
+        let principal_key = rec.principal_id.trim().to_ascii_lowercase();
+        if !seen.insert((principal_key, scope_low.clone())) {
             continue;
         }
         let score = if rec.via_nested_group { 655 } else { 610 };
@@ -674,5 +691,53 @@ mod tests {
         let report = evaluate_cross_plane_correlation(&[], &empty_win, &arm, &[], &[], &[], base + 50_000);
         assert_eq!(report.cross_sub_ai_sprawl_actors, 1);
         assert_eq!(report.post_deletion_token_survival_hits, 0);
+    }
+
+    #[test]
+    fn round4_mg_rbac_policy_bypass_excludes_readonly_and_catches_policy_def_and_role_write() {
+        let base = 1_760_000_000_000_i64;
+        let mg_scope = String::from("/providers/Microsoft.Management/managementGroups/mg-root");
+        let assignments = vec![
+            // Read-only custom auditor role must NOT FP as Policy bypass.
+            MgRbacAssignmentRecord {
+                principal_id: String::from("auditor-ro@contoso.example"),
+                principal_type: String::from("User"),
+                role_name: String::from("Custom Policy Reader"),
+                scope: mg_scope.clone(),
+                allowed_actions: vec![
+                    String::from("Microsoft.Authorization/policyAssignments/read"),
+                    String::from("Microsoft.Authorization/policyExemptions/read"),
+                ],
+                is_pim_eligible_only: false,
+                via_nested_group: false,
+            },
+            // Policy definition mutation can disable policies and MUST be flagged.
+            MgRbacAssignmentRecord {
+                principal_id: String::from("policy-mutator@contoso.example"),
+                principal_type: String::from("ServicePrincipal"),
+                role_name: String::from("Custom Policy Editor"),
+                scope: mg_scope.clone(),
+                allowed_actions: vec![String::from(
+                    "Microsoft.Authorization/policyDefinitions/write",
+                )],
+                is_pim_eligible_only: false,
+                via_nested_group: false,
+            },
+            // Duplicate principal differing only in case must be deduplicated.
+            MgRbacAssignmentRecord {
+                principal_id: String::from("POLICY-MUTATOR@CONTOSO.EXAMPLE"),
+                principal_type: String::from("ServicePrincipal"),
+                role_name: String::from("Custom Role Writer"),
+                scope: mg_scope,
+                allowed_actions: vec![String::from(
+                    "Microsoft.Authorization/roleAssignments/write",
+                )],
+                is_pim_eligible_only: false,
+                via_nested_group: false,
+            },
+        ];
+        let hits = audit_mg_rbac_policy_bypass(&assignments, base);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].actor_id, "policy-mutator@contoso.example");
     }
 }

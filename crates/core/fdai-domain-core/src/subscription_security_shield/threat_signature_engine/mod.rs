@@ -325,26 +325,32 @@ fn decode_percent_once(input: &str, max_len: usize, plus_to_space: bool) -> Stri
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn normalize_threat_payload_inner(raw: &str, plus_to_space: bool) -> String {
-    let bounded = if raw.len() > MAX_NORMALIZE_BYTES {
-        &raw[..raw.floor_char_boundary(MAX_NORMALIZE_BYTES)]
-    } else {
-        raw
-    };
+fn normalize_threat_payload_slice(bounded: &str, plus_to_space: bool) -> String {
     let pass1 = decode_percent_once(bounded, MAX_NORMALIZE_BYTES, plus_to_space);
     let pass2 = decode_percent_once(&pass1, MAX_NORMALIZE_BYTES, plus_to_space);
     let low = pass2.to_ascii_lowercase();
 
-    // Strip inline SQL block comments `/*...*/` used for WAF evasion (e.g. `UNION/**/SELECT`)
+    // Strip inline SQL block comments `/*...*/` used for WAF evasion (e.g. `UNION/**/SELECT`),
+    // while unwrapping MySQL versioned executable comments `/*!50000UNION*/` so hidden keywords
+    // remain visible to deterministic rules.
     let mut decommented = String::with_capacity(low.len());
     let mut rest = low.as_str();
     while let Some(start) = rest.find("/*") {
         decommented.push_str(&rest[..start]);
         decommented.push(' ');
-        if let Some(end) = rest[start + 2..].find("*/") {
-            rest = &rest[start + 2 + end + 2..];
+        let after_open = &rest[start + 2..];
+        if let Some(end) = after_open.find("*/") {
+            let body = &after_open[..end];
+            if let Some(ver_body) = body.strip_prefix('!') {
+                let payload = ver_body.trim_start_matches(|c: char| c.is_ascii_digit());
+                if !payload.is_empty() {
+                    decommented.push_str(payload);
+                    decommented.push(' ');
+                }
+            }
+            rest = &after_open[end + 2..];
         } else {
-            rest = &rest[start + 2..];
+            rest = after_open;
             break;
         }
     }
@@ -367,6 +373,48 @@ fn normalize_threat_payload_inner(raw: &str, plus_to_space: bool) -> String {
     compact
 }
 
+fn normalize_threat_payload_inner(raw: &str, plus_to_space: bool) -> String {
+    let bounded = if raw.len() > MAX_NORMALIZE_BYTES {
+        &raw[..raw.floor_char_boundary(MAX_NORMALIZE_BYTES)]
+    } else {
+        raw
+    };
+    normalize_threat_payload_slice(bounded, plus_to_space)
+}
+
+fn normalize_threat_payload_tail(raw: &str, plus_to_space: bool) -> Option<String> {
+    if raw.len() <= MAX_NORMALIZE_BYTES {
+        return None;
+    }
+    let tail_start = raw.ceil_char_boundary(raw.len().saturating_sub(MAX_NORMALIZE_BYTES));
+    Some(normalize_threat_payload_slice(&raw[tail_start..], plus_to_space))
+}
+
+/// Matches a rule token against normalized text. Supports an explicit `glob:prefix*suffix`
+/// syntax (matching a single non-whitespace token segment) without colliding with literal `*`
+/// characters in signatures such as `{{7*7}}` or `rbac:*`.
+fn pattern_matches_norm(norm: &str, pat: &str) -> bool {
+    if let Some(glob_spec) = pat.strip_prefix("glob:") {
+        if let Some((prefix, suffix)) = glob_spec.split_once('*') {
+            let mut search_from = 0_usize;
+            while let Some(rel) = norm[search_from..].find(prefix) {
+                let value_start = search_from + rel + prefix.len();
+                let tail = &norm[value_start..];
+                let token_end = tail
+                    .find(|c: char| c.is_whitespace() || matches!(c, '&' | ';' | ',' | '"' | '\''))
+                    .unwrap_or(tail.len());
+                let candidate = &tail[..token_end];
+                if candidate.ends_with(suffix) && candidate.len() > suffix.len() {
+                    return true;
+                }
+                search_from = value_start;
+            }
+            return false;
+        }
+    }
+    norm.contains(pat)
+}
+
 /// Bounded 2-pass URL decoding, lowercasing, inline SQL-comment stripping (`/**/` -> space),
 /// and whitespace collapsing so obfuscated evasion payloads are caught deterministically.
 #[must_use]
@@ -380,19 +428,19 @@ fn rule_matches_normalized(rule: &ThreatRuleSpec, surface: ThreatSurface, norm: 
         return false;
     }
     for ex in rule.exclude_any {
-        if norm.contains(ex) {
+        if pattern_matches_norm(norm, ex) {
             return false;
         }
     }
     for req in rule.all_of {
-        if !norm.contains(req) {
+        if !pattern_matches_norm(norm, req) {
             return false;
         }
     }
     if rule.any_of.is_empty() {
         !rule.all_of.is_empty()
     } else {
-        rule.any_of.iter().any(|tok| norm.contains(tok))
+        rule.any_of.iter().any(|tok| pattern_matches_norm(norm, tok))
     }
 }
 
@@ -404,12 +452,17 @@ pub fn evaluate_threat_text(surface: ThreatSurface, raw_text: &str) -> Vec<Threa
     if raw_text.trim().is_empty() {
         return Vec::new();
     }
-    let norm = normalize_threat_payload_inner(raw_text, false);
-    let norm_plus_space = if raw_text.contains('+') {
-        Some(normalize_threat_payload_inner(raw_text, true))
-    } else {
-        None
-    };
+    let mut views: Vec<String> = Vec::with_capacity(4);
+    views.push(normalize_threat_payload_inner(raw_text, false));
+    if let Some(tail) = normalize_threat_payload_tail(raw_text, false) {
+        views.push(tail);
+    }
+    if raw_text.contains('+') {
+        views.push(normalize_threat_payload_inner(raw_text, true));
+        if let Some(tail_plus) = normalize_threat_payload_tail(raw_text, true) {
+            views.push(tail_plus);
+        }
+    }
     let mut matches: Vec<ThreatRuleMatch> = Vec::new();
     let mut seen_ids: BTreeSet<&'static str> = BTreeSet::new();
 
@@ -418,10 +471,9 @@ pub fn evaluate_threat_text(surface: ThreatSurface, raw_text: &str) -> Vec<Threa
             if seen_ids.contains(rule.id) {
                 continue;
             }
-            let matched = rule_matches_normalized(rule, surface, &norm)
-                || norm_plus_space
-                    .as_deref()
-                    .is_some_and(|alt| rule_matches_normalized(rule, surface, alt));
+            let matched = views
+                .iter()
+                .any(|view| rule_matches_normalized(rule, surface, view));
             if matched {
                 seen_ids.insert(rule.id);
                 let excerpt: String = raw_text.trim().chars().take(180).collect();
