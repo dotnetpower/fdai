@@ -79,6 +79,23 @@ pub async fn fetch_reports_detailed(
     let cs_sql = "SELECT key, value::text FROM state_kv \
         WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 20";
+    let defender_cve_sql = "SELECT value::text FROM state_kv \
+        WHERE key = 'runtime:cloud-defender-cves:v1' LIMIT 1";
+    let scan_run_sql = "SELECT repo_id, issues_json::text FROM code_security_scan_run \
+        ORDER BY started_at DESC LIMIT 8";
+    let ont_open_sql = "SELECT \
+        rule_id, \
+        resource_ref, \
+        COALESCE(severity, 'medium'), \
+        COALESCE(NULLIF(details->>'observation', ''), NULLIF(details->>'summary', ''), NULLIF(details->>'title', ''), ''), \
+        COALESCE(details->>'source_provider', ''), \
+        COALESCE((details->'cve_ids')::text, '[]') \
+        FROM ontology_finding WHERE state = 'open' \
+        ORDER BY CASE LOWER(COALESCE(severity, '')) \
+            WHEN 'critical' THEN 0 \
+            WHEN 'high' THEN 1 \
+            WHEN 'medium' THEN 2 \
+            ELSE 3 END ASC, detected_at DESC LIMIT 120";
     let hil_sql = "SELECT \
         COALESCE(value->>'rule_id', ''), \
         COALESCE(value->>'action_type', ''), \
@@ -187,6 +204,7 @@ pub async fn fetch_reports_detailed(
 
     let (
         (cnt_res, inc_res, cs_res, hil_res, find_res, head_integrity),
+        (defender_cve_res, scan_run_res, ont_open_res),
         (type_res, rg_res, sres_res, snap_res, cov_res, agent_res, ret_res),
         (horizon_res, stages_res, rules_audit_res, exemptions_res, const_res),
         (
@@ -205,6 +223,13 @@ pub async fn fetch_reports_detailed(
                 db.query_single_readonly(hil_sql),
                 db.query_single_readonly(findings_sql),
                 check_head_integrity(db, 25),
+            )
+        },
+        async {
+            tokio::join!(
+                db.query_single_readonly(defender_cve_sql),
+                db.query_single_readonly(scan_run_sql),
+                db.query_single_readonly(ont_open_sql),
             )
         },
         async {
@@ -476,6 +501,68 @@ pub async fn fetch_reports_detailed(
             }
         }
     }
+    if code_sec_ranked.is_empty() {
+        if let Ok(sr) = scan_run_res {
+            for r in &sr.rows {
+                let repo = cell_str(r, 0);
+                let raw_txt = cell_str(r, 1);
+                if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
+                    let arr_opt = parsed
+                        .as_array()
+                        .or_else(|| parsed.get("issues").and_then(Value::as_array));
+                    if let Some(arr) = arr_opt {
+                        for item in arr {
+                            let sev = item
+                                .get("severity")
+                                .and_then(Value::as_str)
+                                .unwrap_or("medium");
+                            let sev_low = sev.to_ascii_lowercase();
+                            let rank: u8 = match sev_low.as_str() {
+                                "critical" => 1,
+                                "high" | "error" => 2,
+                                "medium" | "moderate" | "warning" => 3,
+                                _ => 4,
+                            };
+                            let sev_ko = humanize_severity_ko(sev);
+                            let rule_id = item
+                                .get("cve_id")
+                                .or_else(|| item.get("rule_id"))
+                                .or_else(|| item.get("cwe"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("CODE-SEC");
+                            let title = item
+                                .get("title")
+                                .or_else(|| item.get("message"))
+                                .or_else(|| item.get("description"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("사전 보안 점검 항목");
+                            let file_path = item
+                                .get("file_path")
+                                .or_else(|| item.get("path"))
+                                .or_else(|| item.get("package"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            code_sec_ranked.push((
+                                rank,
+                                json!({
+                                    "repo": repo,
+                                    "severity": sev,
+                                    "severity_ko": if sev_ko.is_empty() { "주의" } else { sev_ko },
+                                    "rule_id": rule_id,
+                                    "title": title,
+                                    "file_path": file_path,
+                                }),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let code_sec_crit_high_total: u64 = code_sec_ranked
+        .iter()
+        .filter(|(rank, _)| *rank <= 2)
+        .count() as u64;
     code_sec_ranked.sort_by_key(|(rank, _)| *rank);
     let code_security: Vec<Value> = code_sec_ranked
         .into_iter()
@@ -562,6 +649,188 @@ pub async fn fetch_reports_detailed(
         .take(30)
         .map(|(_, v)| v)
         .collect();
+
+    // Build canonical 3-tier security risk lists for Excel & Typst PDF exporters from
+    // Defender for Cloud CVEs, code security CVE/KEV findings, open `ontology_finding`,
+    // and `runtime:analyzer-finding-current:*` so deployed ACA environments without local
+    // code-scan artifacts still populate live cloud security posture honestly.
+    let mut confirmed_vulnerabilities: Vec<Value> = Vec::new();
+    let mut exposure_risks: Vec<Value> = Vec::new();
+    let mut precheck_signals: Vec<Value> = Vec::new();
+    let mut seen_cve_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut seen_tier2_keys: std::collections::BTreeSet<(String, String)> =
+        std::collections::BTreeSet::new();
+    let mut seen_tier3_keys: std::collections::BTreeSet<(String, String)> =
+        std::collections::BTreeSet::new();
+
+    let mut code_sec_cve_count: u64 = 0;
+    for cs in &code_security {
+        let rid = cs.get("rule_id").and_then(Value::as_str).unwrap_or("");
+        let upper = rid.to_ascii_uppercase();
+        if upper.starts_with("CVE-") || upper.contains("CVE-") || upper.contains("KEV") {
+            let norm = rid.trim().to_ascii_uppercase();
+            if seen_cve_ids.insert(norm) {
+                code_sec_cve_count += 1;
+            }
+        }
+    }
+
+    let mut ont_open_count: u64 = 0;
+    if let Ok(qr) = ont_open_res {
+        ont_open_count = qr.rows.len() as u64;
+        for r in &qr.rows {
+            let rid = cell_str(r, 0);
+            let rref = cell_str(r, 1);
+            let sev = cell_str(r, 2);
+            let obs = cell_str(r, 3);
+            let src_prov = cell_str(r, 4);
+            let cve_ids_raw = cell_str(r, 5);
+            let sev_low = sev.trim().to_ascii_lowercase();
+            let short_res = short_resource_name(&rref);
+            let summary_txt = if !obs.trim().is_empty() {
+                obs.clone()
+            } else if !rid.is_empty() {
+                humanize_rule_id_ko(&rid)
+            } else {
+                String::from("클라우드 보안 구성 점검 항목")
+            };
+            let parsed_cves: Vec<String> = serde_json::from_str::<Vec<String>>(&cve_ids_raw)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|c| !c.trim().is_empty())
+                .collect();
+            let rid_upper = rid.to_ascii_uppercase();
+            if !parsed_cves.is_empty()
+                || rid.to_ascii_lowercase().starts_with("defender.cve.")
+                || rid_upper.contains("CVE-")
+            {
+                let primary = parsed_cves
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        rid.strip_prefix("defender.cve.")
+                            .map(str::to_ascii_uppercase)
+                            .unwrap_or_else(|| rid.clone())
+                    });
+                let dedup_key = format!("{}@{}", primary.to_ascii_uppercase(), short_res);
+                if seen_cve_ids.insert(dedup_key) {
+                    confirmed_vulnerabilities.push(json!({
+                        "cve_id": primary,
+                        "severity": sev,
+                        "resource": short_res,
+                        "summary": summary_txt,
+                        "source": if src_prov.is_empty() { "defender_for_cloud" } else { src_prov.as_str() },
+                    }));
+                }
+            } else if matches!(sev_low.as_str(), "critical" | "high" | "error") {
+                if seen_tier2_keys.insert((rid.clone(), short_res.clone()))
+                    && exposure_risks.len() < 60
+                {
+                    exposure_risks.push(json!({
+                        "rule_id": rid,
+                        "severity": sev,
+                        "resource": short_res,
+                        "summary": summary_txt,
+                        "source": if src_prov.is_empty() { "ontology_finding" } else { src_prov.as_str() },
+                    }));
+                }
+            } else if seen_tier3_keys.insert((rid.clone(), short_res.clone()))
+                && precheck_signals.len() < 60
+            {
+                precheck_signals.push(json!({
+                    "rule_id": rid,
+                    "severity": sev,
+                    "resource": short_res,
+                    "summary": summary_txt,
+                    "source": if src_prov.is_empty() { "ontology_finding" } else { src_prov.as_str() },
+                }));
+            }
+        }
+    }
+
+    let mut defender_cve_kv_count: u64 = 0;
+    if let Ok(df) = defender_cve_res {
+        if let Some(row) = df.rows.first() {
+            let raw_txt = cell_str(row, 0);
+            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
+                if let Some(arr) = parsed.get("cves").and_then(Value::as_array) {
+                    defender_cve_kv_count = arr.len() as u64;
+                    for cve_val in arr {
+                        if let Some(cve_str) = cve_val.as_str().map(str::trim).filter(|s| !s.is_empty())
+                        {
+                            let upper = cve_str.to_ascii_uppercase();
+                            let already = seen_cve_ids
+                                .iter()
+                                .any(|k| k == &upper || k.starts_with(&format!("{upper}@")));
+                            if !already && seen_cve_ids.insert(upper.clone()) {
+                                confirmed_vulnerabilities.push(json!({
+                                    "cve_id": upper,
+                                    "severity": "high",
+                                    "resource": "Azure Defender for Cloud",
+                                    "summary": format!("Defender for Cloud ARG securityresources에서 관측된 공식 취약점 ({upper})"),
+                                    "source": "defender_for_cloud_securityresources",
+                                }));
+                            }
+                        }
+                    }
+                }
+                let field_cnt = parsed.get("count").and_then(Value::as_u64).unwrap_or(0);
+                defender_cve_kv_count = defender_cve_kv_count.max(field_cnt);
+            }
+        }
+    }
+
+    for af in &analyzer_findings {
+        let rid = af
+            .get("rule_id")
+            .and_then(Value::as_str)
+            .unwrap_or("PRECHECK")
+            .to_string();
+        let sev = af
+            .get("severity")
+            .and_then(Value::as_str)
+            .unwrap_or("medium")
+            .to_string();
+        let res = af
+            .get("resource_ref")
+            .and_then(Value::as_str)
+            .unwrap_or("-")
+            .to_string();
+        let sum = af
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("-")
+            .to_string();
+        if matches!(sev.to_ascii_lowercase().as_str(), "critical" | "high" | "error") {
+            if seen_tier2_keys.insert((rid.clone(), res.clone())) && exposure_risks.len() < 60 {
+                exposure_risks.push(json!({
+                    "rule_id": rid,
+                    "severity": sev,
+                    "resource": res,
+                    "summary": sum,
+                    "source": "analyzer_finding",
+                }));
+            }
+        } else if seen_tier3_keys.insert((rid.clone(), res.clone())) && precheck_signals.len() < 60
+        {
+            precheck_signals.push(json!({
+                "rule_id": rid,
+                "severity": sev,
+                "resource": res,
+                "summary": sum,
+                "source": "analyzer_finding",
+            }));
+        }
+    }
+
+    let security_summary = json!({
+        "confirmed_cve_count": code_sec_cve_count + (confirmed_vulnerabilities.len() as u64).max(defender_cve_kv_count),
+        "code_security_critical_high": code_sec_crit_high_total,
+        "defender_cve_count": defender_cve_kv_count,
+        "exposure_risk_count": exposure_risks.len() as u64,
+        "precheck_signal_count": precheck_signals.len() as u64,
+        "ontology_open_findings": ont_open_count,
+    });
 
     let denom_res = if scoped_resources > 0 {
         scoped_resources as f64
@@ -1507,9 +1776,13 @@ pub async fn fetch_reports_detailed(
             "safeguards_matrix": safeguards_matrix,
             "risk_landscape": risk_landscape,
         },
+        "security_summary": security_summary,
         "problem_resources": {
             "incidents": incidents,
             "code_security": code_security,
+            "confirmed_vulnerabilities": confirmed_vulnerabilities,
+            "exposure_risks": exposure_risks,
+            "precheck_signals": precheck_signals,
             "hil_pending": hil_pending,
             "analyzer_findings": analyzer_findings,
         },

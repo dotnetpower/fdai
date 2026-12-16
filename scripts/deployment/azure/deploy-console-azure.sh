@@ -692,6 +692,15 @@ UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query princip
 UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
 
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
+for console_ro_role in "Log Analytics Reader" "Reader"; do
+  az role assignment create \
+    --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" \
+    --assignee-principal-type ServicePrincipal \
+    --role "$console_ro_role" \
+    --scope "/subscriptions/${SUB_ID}" -o none 2>/dev/null \
+    && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CONSOLE} -> ${console_ro_role}" \
+    || echo "[deploy-console-azure] NOTE: optional read-only role '${console_ro_role}' skipped for ${UAMI_CONSOLE} (insufficient privilege or already inherited)" >&2
+done
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"
 # Strictly read-only FinOps, Monitor, Security, and Log Analytics roles so Cost Management, Azure Monitor, Defender, and KQL telemetry populate on fresh subscriptions.
@@ -1322,6 +1331,12 @@ MIG_DOCKER_EOF
       "${LLM_ENV_ARGS[@]}" \
     -o none
 
+  ENV_LAW_CUSTOMER_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null || true)"
+  CONSOLE_LAW_ENV_ARGS=()
+  if [[ -n "$ENV_LAW_CUSTOMER_ID" && "$ENV_LAW_CUSTOMER_ID" != "None" ]]; then
+    CONSOLE_LAW_ENV_ARGS=("FDAI_MONITOR_WORKSPACE_ID=${ENV_LAW_CUSTOMER_ID}")
+  fi
+
   CONSOLE_FQDN="$(az containerapp create -g "$RG" -n ca-fdai-console-v4 \
     --environment "$ENV_NAME" \
     --image "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" \
@@ -1349,6 +1364,7 @@ MIG_DOCKER_EOF
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      "${CONSOLE_LAW_ENV_ARGS[@]}" \
       "${STENCIL_ENV_ARGS[@]}" \
       "${LLM_ENV_ARGS[@]}" \
     --query properties.configuration.ingress.fqdn -o tsv)"
