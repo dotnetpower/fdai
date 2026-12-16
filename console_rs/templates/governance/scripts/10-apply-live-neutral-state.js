@@ -1511,7 +1511,12 @@
           if (nextSig) panelPayloadSig.set(panelId, nextSig);
           setGovPanelInlineNotice(panelId, "clear");
           const payload = effectivePayload;
-          if (panelId === "rules") hydrateLiveRulesFromApi(payload);
+          if (panelId === "rules") {
+            hydrateLiveRulesFromApi(payload);
+            if (typeof activeRail === "string" && activeRail === "overview" && typeof window.__loadAndRenderGovRulesOverview === "function") {
+              window.__loadAndRenderGovRulesOverview(false);
+            }
+          }
           else if (panelId === "trust-routing") hydrateLiveTrustRouting(payload);
           else if (panelId === "ontology") {
             hydrateLiveOntology(payload);
@@ -1560,6 +1565,7 @@
         }
         updateLiveStatusBadge(panelId, state, src);
       } catch (_err) {
+        if (typeof window.__fdaiReportDiag === "function") window.__fdaiReportDiag("governance", _err);
         if (reqSeq !== govPanelProbeSeq.get(panelId) || !isGovernanceLiveMode()) return;
         if (fromPulse) return;
         applyLiveNeutralState(panelId, true);

@@ -453,6 +453,126 @@ pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<u
     })
 }
 
+fn build_baseline_stewardship_projection() -> Value {
+    const PANTHEON_ORDER: [&str; 15] = [
+        "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Vidar", "Var", "Bragi", "Saga", "Mimir",
+        "Muninn", "Norns", "Njord", "Freyr", "Loki",
+    ];
+    let maintainers: Vec<String> = std::env::var("FDAI_MAINTAINERS")
+        .ok()
+        .map(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|s| !is_zero_placeholder_id(s))
+                .map(ToString::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut agents = Vec::with_capacity(PANTHEON_ORDER.len());
+    let mut assigned = 0usize;
+    let mut unassigned = 0usize;
+    let mut single_point = 0usize;
+    let mut findings: Vec<Value> = Vec::new();
+
+    for name in PANTHEON_ORDER {
+        let env_key = format!("FDAI_STEWARD_{}", name.to_ascii_uppercase());
+        let env_stewards: Vec<Value> = std::env::var(&env_key)
+            .ok()
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .filter_map(|tok| {
+                        let id = tok
+                            .strip_prefix("user:")
+                            .or_else(|| tok.strip_prefix("group:"))
+                            .unwrap_or(tok)
+                            .trim();
+                        if is_zero_placeholder_id(id) {
+                            None
+                        } else {
+                            Some(json!({ "duty": "primary", "id": id }))
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let autonomous = name == "Loki";
+        let stewards = if !env_stewards.is_empty() {
+            env_stewards
+        } else if !autonomous && !maintainers.is_empty() {
+            maintainers
+                .iter()
+                .enumerate()
+                .map(|(i, oid)| {
+                    json!({
+                        "duty": if i == 0 { "primary" } else { "backup" },
+                        "id": oid,
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let bf = stewards.len();
+        if bf == 0 {
+            if !autonomous {
+                unassigned += 1;
+                findings.push(json!({
+                    "agent": name,
+                    "code": "missing_steward",
+                    "severity": "medium",
+                    "message": "No assigned human steward; configure via Settings or FDAI_STEWARD_<AGENT>."
+                }));
+            }
+        } else {
+            assigned += 1;
+            if bf == 1 {
+                single_point += 1;
+            }
+        }
+
+        agents.push(json!({
+            "name": name,
+            "autonomous": autonomous,
+            "accept_autonomous_reason": if autonomous {
+                json!("Chaos proposals are always HIL; no standing domain owner upstream.")
+            } else {
+                Value::Null
+            },
+            "stewards": stewards,
+            "bus_factor": bf,
+            "escalation_sla": "15m",
+            "persisted_override": false
+        }));
+    }
+
+    json!({
+        "_revision": 1,
+        "map": {
+            "version": 1,
+            "hop_timeout_seconds": 900,
+            "maintainers": maintainers,
+            "agents": agents,
+        },
+        "coverage": {
+            "total_agents": PANTHEON_ORDER.len(),
+            "assigned_agents": assigned,
+            "unassigned_agents": unassigned,
+            "single_point_agents": single_point,
+            "ready": unassigned == 0 && single_point == 0,
+            "findings": findings,
+        },
+        "identity_health": {
+            "status": "baseline-config",
+            "maintainers_configured": !maintainers.is_empty(),
+        }
+    })
+}
+
 pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
     let key = pg_quote_literal("operator-projection:operations:stewardship.coverage");
     let kv_sql = format!(
@@ -477,21 +597,23 @@ pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
     let Ok(kv_res) = db.query_single_readonly(&kv_sql).await else {
         return db.not_measured("agents", "/api/v4/agents/handover", "postgres_unreachable");
     };
-    let Some(first_row) = kv_res.rows.first() else {
-        return db.not_measured(
-            "agents",
-            "/api/v4/agents/handover",
-            "stewardship_projection_not_found",
-        );
-    };
-    let raw_json = cell_str(first_row, 0);
-    let updated_at = cell_str(first_row, 1);
-    let Ok(parsed) = serde_json::from_str::<Value>(&raw_json) else {
-        return db.not_measured(
-            "agents",
-            "/api/v4/agents/handover",
-            "stewardship_projection_invalid_json",
-        );
+    let (parsed, updated_at, source_tag) = if let Some(first_row) = kv_res.rows.first() {
+        let raw_json = cell_str(first_row, 0);
+        let ts = cell_str(first_row, 1);
+        match serde_json::from_str::<Value>(&raw_json) {
+            Ok(v) => (v, ts, "postgres-direct"),
+            Err(_) => (
+                build_baseline_stewardship_projection(),
+                String::new(),
+                "stewardship-baseline",
+            ),
+        }
+    } else {
+        (
+            build_baseline_stewardship_projection(),
+            String::new(),
+            "stewardship-baseline",
+        )
     };
 
     let obs_count = db
@@ -523,7 +645,7 @@ pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
 
     let mut out = json!({
         "measurement_status": "measured",
-        "source": "postgres-direct",
+        "source": source_tag,
         "projection_key": "operator-projection:operations:stewardship.coverage",
         "updated_at": updated_at,
         "revision": parsed.get("_revision").cloned().unwrap_or(Value::Null),

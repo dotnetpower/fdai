@@ -139,8 +139,8 @@ use assessment_interviews::{
 pub use assessment_interviews::{
     csa_assessment_counts, fetch_csa_assessment, fetch_frameworks, is_csa_assessment_key,
     is_unified_interview_scope_key, load_assessment_interviews, save_assessment_interview,
-    AnalysisComponentEntry, MsrcCsafCatalogCache, MsrcCveEntry, MsrcProductRef,
-    SecurityPolicyDocSummary, UnknownVulnLensEntry,
+    warm_framework_summary_shared_caches, AnalysisComponentEntry, MsrcCsafCatalogCache,
+    MsrcCveEntry, MsrcProductRef, SecurityPolicyDocSummary, UnknownVulnLensEntry,
 };
 mod msrc_assessment;
 #[allow(unused_imports)]

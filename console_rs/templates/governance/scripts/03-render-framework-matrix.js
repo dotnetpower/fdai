@@ -443,7 +443,7 @@
         window.__renderGovRulesSideRail(secName, railKey);
       }
       if (isOverview) {
-        if (typeof window.__loadAndRenderGovRulesOverview === "function") {
+        if (activeGovernancePanelId() === "rules" && typeof window.__loadAndRenderGovRulesOverview === "function") {
           window.__loadAndRenderGovRulesOverview(false);
         }
       } else if (isFw) {

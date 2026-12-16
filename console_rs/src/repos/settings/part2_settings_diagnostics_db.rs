@@ -63,6 +63,10 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
         }
     };
 
+    let db_endpoint = db
+        .redacted_endpoint()
+        .unwrap_or_else(|| String::from("configured-postgres"));
+
     let components = vec![
         json!({
             "id": "postgres",
@@ -73,7 +77,7 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
             "detail": format!("Live connected · DB latency {db_latency_ms}ms · {db_size} · conns {active_conns}/{max_conns}"),
                 "detail_ko": format!("실시간 연결됨 · DB 응답 {db_latency_ms}ms · {db_size} · 연결 {active_conns}/{max_conns}"),
             "tech": {
-                "endpoint": "localhost:5432",
+                "endpoint": db_endpoint,
                 "database_size": db_size,
                 "db_latency_ms": db_latency_ms,
                 "connections": format!("{active_conns}/{max_conns}"),
