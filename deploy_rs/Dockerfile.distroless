@@ -6,8 +6,6 @@ ARG CARGO_PROFILE_RELEASE_LTO=thin
 ARG CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 ARG CARGO_PROFILE_RELEASE_OPT_LEVEL=3
 ENV CC_x86_64_unknown_linux_musl=musl-gcc \
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
-    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static" \
     CARGO_PROFILE_RELEASE_LTO=${CARGO_PROFILE_RELEASE_LTO} \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${CARGO_PROFILE_RELEASE_CODEGEN_UNITS} \
     CARGO_PROFILE_RELEASE_OPT_LEVEL=${CARGO_PROFILE_RELEASE_OPT_LEVEL}
@@ -136,6 +134,11 @@ RUN cargo build --release --locked --target x86_64-unknown-linux-musl \
     && for bin in /out/fdai-*; do \
          if readelf -l "$bin" | grep -q 'INTERP'; then \
            echo "ERROR: $bin is dynamically linked and cannot run in FROM scratch" >&2; \
+           exit 1; \
+         fi; \
+         rc=0; timeout 1 "$bin" --help >/dev/null 2>&1 || rc=$?; \
+         if [ "$rc" -ge 128 ]; then \
+           echo "ERROR: $bin crashed on startup with signal exit code $rc" >&2; \
            exit 1; \
          fi; \
        done
