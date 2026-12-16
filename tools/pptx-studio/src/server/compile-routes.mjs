@@ -12,6 +12,11 @@ import { listDecks } from "../deck-store.mjs";
 import { runFactCheck } from "../fact-check.mjs";
 import { collectSceneMotionSummary } from "../html/canvas-renderer.mjs";
 import {
+  auditAccessibilityAndReadability,
+  auditFactsFreshness,
+  detectLayoutDefects,
+} from "../qa/quality-gates.mjs";
+import {
   listCachedCaptures,
   loadCachedProfiles,
   loadUserSettings,
@@ -80,6 +85,63 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
       skipRasterize: true,
     });
 
+    const aspectRatio = ir.meta?.aspectRatio ?? "16:9";
+    const bgHex =
+      compiled.theme?.palette?.lt1 ??
+      compiled.theme?.colors?.bg ??
+      compiled.theme?.colors?.bgLight ??
+      "FFFFFF";
+    const defects = [];
+    let totalLayoutDefects = 0;
+    let totalContrastIssues = 0;
+    compiled.scenes.forEach((scene, slideIndex) => {
+      const primIdByName = new Map();
+      const leafCounter = { n: 0 };
+      const mapPrimIds = (prim) => {
+        if (!prim || typeof prim !== "object") return;
+        if (prim.kind === "group" && Array.isArray(prim.children)) {
+          for (const ch of prim.children) mapPrimIds(ch);
+          return;
+        }
+        const pid = `s${slideIndex + 1}-p${leafCounter.n++}`;
+        if (prim.name && !primIdByName.has(prim.name)) primIdByName.set(prim.name, pid);
+      };
+      for (const p of scene.primitives ?? []) mapPrimIds(p);
+
+      const ld = detectLayoutDefects(scene, { aspectRatio });
+      const ldList = Array.isArray(ld) ? ld : (ld?.defects ?? []);
+      totalLayoutDefects += ldList.length;
+      for (const d of ldList) {
+        const targetName = d.name ?? d.a ?? "";
+        defects.push({
+          ...d,
+          type: d.code ?? d.type ?? "layout",
+          severity: d.code === "TEXT_OVERFLOW" ? "error" : "warning",
+          message: targetName ? `${targetName} (${d.code ?? "layout"})` : (d.code ?? "layout"),
+          primId: d.primId ?? (targetName ? (primIdByName.get(targetName) ?? "") : ""),
+          slideIndex,
+        });
+      }
+      const a11y = auditAccessibilityAndReadability(scene, bgHex);
+      const a11yList = Array.isArray(a11y?.findings) ? a11y.findings : [];
+      const contrastFails = a11yList.filter((it) => it.code === "WCAG_LOW_CONTRAST");
+      totalContrastIssues += contrastFails.length;
+      for (const c of contrastFails) {
+        defects.push({
+          ...c,
+          type: c.code,
+          severity: "warning",
+          message: `${c.name ?? "텍스트"} 대비 ${c.ratio ?? "?"}:1 (권장 >= 4.5:1)`,
+          primId: c.primId ?? (c.name ? (primIdByName.get(c.name) ?? "") : ""),
+          slideIndex,
+        });
+      }
+    });
+    const rawFresh = factsDoc ? auditFactsFreshness(factsDoc, 30) : null;
+    const factsFreshness = rawFresh
+      ? { ...rawFresh, staleCount: rawFresh.expired?.length ?? 0 }
+      : null;
+
     sendJson(res, 200, {
       ok: true,
       html: compiled.htmlContent,
@@ -90,6 +152,13 @@ export async function handleCompileRoutes(req, res, pathname, { samplesRoot }) {
       },
       factReport,
       copyReport,
+      qaSummary: {
+        totalDefects: defects.length,
+        totalLayoutDefects,
+        totalContrastIssues,
+        defects: defects.slice(0, 40),
+        factsFreshness,
+      },
       motionSummary: collectSceneMotionSummary(compiled.scenes),
       slideCount: compiled.scenes.length,
     });

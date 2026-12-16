@@ -1,17 +1,23 @@
-/** Browser direct-canvas pro interactions: 8-handle resize, pointer drag + magnetic snap guides, Shift+Click multi-select align/distribute, IR Z-order/duplicate/delete, nested IR inline edit, rulers/safe-margin, Format Painter, crash recovery (ULTRA-04). */
-import { setIrFieldValue, syncSelectionOverlay } from "./selection.js";
+/** Unified Pro Canvas Direct-Manipulation Engine: archetype (elementOverrides) + custom elements drag/8-handle resize, rotation handle (Shift 15° snap), marquee multi-select + group drag, redline distance guides, Ctrl+C/V/D clipboard, Ctrl+Wheel zoom & Space+Drag pan. */
+import { selectElementNode, setIrFieldValue, syncSelectionOverlay } from "./selection.js";
+import { getStageDimensions, stepZoom } from "./stage.js";
 import { $, showToast, state } from "./state.js";
 import { pushUndoSnapshot } from "./undo.js";
 
 const PX_PER_IN = 115.2;
-const SLIDE_W_PX = 1536;
-const SLIDE_H_PX = 864;
 const SAFE_PX = 0.72 * PX_PER_IN;
 const SNAP_THRESHOLD_PX = 7;
 
 let clipboardStyle = null;
+let clipboardElement = null;
 let rulersVisible = false;
+let spacePanning = false;
 const multiSelectedIds = new Set();
+
+function getDimsPx() {
+  const d = getStageDimensions();
+  return { wPx: d.wPx || 1536, hPx: d.hPx || 864, wIn: d.wIn || 13.333, hIn: d.hIn || 7.5 };
+}
 
 function notifyDeckMutated(keepSelection = true) {
   saveCrashRecoveryDraft();
@@ -35,47 +41,79 @@ function getCustomElementByIrField(slide, irField) {
   return (slide.customElements ?? []).find((c) => c.id === id) ?? null;
 }
 
+function commitElementGeometry(slide, primId, irField, patch) {
+  if (!slide) return false;
+  const ce = getCustomElementByIrField(slide, irField);
+  if (ce) {
+    if (patch.x !== undefined) ce.x = Number(patch.x.toFixed(3));
+    if (patch.y !== undefined) ce.y = Number(patch.y.toFixed(3));
+    if (patch.w !== undefined) ce.w = Number(patch.w.toFixed(3));
+    if (patch.h !== undefined) ce.h = Number(patch.h.toFixed(3));
+    if (patch.rot !== undefined) ce.rot = Number(patch.rot.toFixed(1));
+    return true;
+  }
+  if (!primId) return false;
+  if (!slide.elementOverrides || typeof slide.elementOverrides !== "object") {
+    slide.elementOverrides = {};
+  }
+  const prev = slide.elementOverrides[primId] ?? {};
+  const next = { ...prev };
+  if (patch.x !== undefined) next.x = Number(patch.x.toFixed(3));
+  if (patch.y !== undefined) next.y = Number(patch.y.toFixed(3));
+  if (patch.w !== undefined) next.w = Number(patch.w.toFixed(3));
+  if (patch.h !== undefined) next.h = Number(patch.h.toFixed(3));
+  if (patch.rot !== undefined) next.rot = Number(patch.rot.toFixed(1));
+  slide.elementOverrides[primId] = next;
+  return true;
+}
+
 function getStageScale() {
   const board = $("canvasStageBoard");
   if (!board) return 1;
+  const { wPx } = getDimsPx();
   const rect = board.getBoundingClientRect();
-  return rect.width > 0 ? rect.width / SLIDE_W_PX : 1;
+  return rect.width > 0 ? rect.width / wPx : 1;
 }
 
 function ensureOverlayGuides() {
   const overlay = $("selectionOverlay") ?? $("canvasStageBoard");
-  if (!overlay) return { gx: null, gy: null };
-  let gx = document.getElementById("psSnapGuideX");
-  let gy = document.getElementById("psSnapGuideY");
-  if (!gx) {
-    gx = document.createElement("div");
-    gx.id = "psSnapGuideX";
-    gx.className = "ps-snap-guide-x";
-    overlay.appendChild(gx);
-  }
-  if (!gy) {
-    gy = document.createElement("div");
-    gy.id = "psSnapGuideY";
-    gy.className = "ps-snap-guide-y";
-    overlay.appendChild(gy);
-  }
-  return { gx, gy };
+  if (!overlay) return { gx: null, gy: null, mpX: null, mpY: null, rotHud: null, marquee: null };
+  const ensureEl = (id, cls) => {
+    let el = document.getElementById(id);
+    if (!el) {
+      el = document.createElement("div");
+      el.id = id;
+      el.className = cls;
+      overlay.appendChild(el);
+    }
+    return el;
+  };
+  return {
+    gx: ensureEl("psSnapGuideX", "ps-snap-guide-x"),
+    gy: ensureEl("psSnapGuideY", "ps-snap-guide-y"),
+    mpX: ensureEl("psMeasurePillX", "ps-measure-pill"),
+    mpY: ensureEl("psMeasurePillY", "ps-measure-pill"),
+    rotHud: ensureEl("psRotHud", "ps-rot-hud"),
+    marquee: ensureEl("psMarqueeBox", "ps-marquee-box"),
+  };
 }
 
 function hideSnapGuides() {
-  const gx = document.getElementById("psSnapGuideX");
-  const gy = document.getElementById("psSnapGuideY");
-  if (gx) gx.style.display = "none";
-  if (gy) gy.style.display = "none";
+  for (const id of ["psSnapGuideX", "psSnapGuideY", "psMeasurePillX", "psMeasurePillY", "psRotHud"]) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = "none";
+  }
 }
 
-function computeMagneticSnap(left, top, width, height, ignorePrimId) {
-  const xTargets = [SAFE_PX, SLIDE_W_PX / 2, SLIDE_W_PX - SAFE_PX];
-  const yTargets = [SAFE_PX, SLIDE_H_PX / 2, SLIDE_H_PX - SAFE_PX];
+function computeMagneticSnap(left, top, width, height, ignorePrimIds) {
+  const { wPx, hPx } = getDimsPx();
+  const ignoreSet = ignorePrimIds instanceof Set ? ignorePrimIds : new Set([ignorePrimIds]);
+  const xTargets = [SAFE_PX, wPx / 2, wPx - SAFE_PX];
+  const yTargets = [SAFE_PX, hPx / 2, hPx - SAFE_PX];
   const host = $("slideHost");
   if (host) {
     for (const other of host.querySelectorAll(".ps-el[data-selectable=\"true\"]")) {
-      if (other.dataset.primId === ignorePrimId) continue;
+      if (ignoreSet.has(other.dataset.primId)) continue;
       const ox = parseFloat(other.style.left) || 0;
       const oy = parseFloat(other.style.top) || 0;
       const ow = parseFloat(other.style.width) || 0;
@@ -122,15 +160,15 @@ function computeMagneticSnap(left, top, width, height, ignorePrimId) {
   }
 
   return {
-    left: Math.max(0, Math.min(SLIDE_W_PX - width, snapX)),
-    top: Math.max(0, Math.min(SLIDE_H_PX - height, snapY)),
+    left: Math.max(0, Math.min(wPx - Math.min(width, wPx), snapX)),
+    top: Math.max(0, Math.min(hPx - Math.min(height, hPx), snapY)),
     guideX,
     guideY,
   };
 }
 
-function showSnapGuides(guideX, guideY) {
-  const { gx, gy } = ensureOverlayGuides();
+function showSnapGuides(guideX, guideY, box = null) {
+  const { gx, gy, mpX, mpY } = ensureOverlayGuides();
   if (gx) {
     if (guideX !== null) {
       gx.style.left = `${guideX}px`;
@@ -147,20 +185,34 @@ function showSnapGuides(guideX, guideY) {
       gy.style.display = "none";
     }
   }
+  if (box && mpX && mpY) {
+    const leftIn = (box.left / PX_PER_IN).toFixed(2);
+    const topIn = (box.top / PX_PER_IN).toFixed(2);
+    mpX.textContent = `X ${leftIn}"`;
+    mpX.style.left = `${Math.max(4, box.left / 2 - 22)}px`;
+    mpX.style.top = `${Math.max(4, box.top + box.height / 2 - 10)}px`;
+    mpX.style.display = "block";
+    mpY.textContent = `Y ${topIn}"`;
+    mpY.style.left = `${Math.max(4, box.left + box.width / 2 - 22)}px`;
+    mpY.style.top = `${Math.max(4, box.top / 2 - 10)}px`;
+    mpY.style.display = "block";
+  }
 }
 
 function syncMultiSelectionStyles() {
   const host = $("slideHost");
   if (!host) return;
   for (const el of host.querySelectorAll(".ps-el")) {
+    const primId = el.dataset.primId || "";
     const irField = el.getAttribute("data-ir-field") || "";
-    const id = irField.startsWith("custom:") ? irField.slice(7) : "";
-    el.classList.toggle("is-multi-selected", Boolean(id) && multiSelectedIds.has(id));
+    const ceId = irField.startsWith("custom:") ? irField.slice(7) : "";
+    const selected = multiSelectedIds.has(primId) || (ceId && multiSelectedIds.has(ceId));
+    el.classList.toggle("is-multi-selected", Boolean(selected));
   }
 }
 
 function applyTextToIrField(slide, irField, nextText) {
-  if (!slide || !irField || irField === "readonly") return false;
+  if (!slide || !irField) return false;
   if (irField.startsWith("custom:")) {
     const ce = getCustomElementByIrField(slide, irField);
     if (!ce) return false;
@@ -199,15 +251,93 @@ function wireInlineTextEdit() {
 
 function wirePointerDragAndResize() {
   document.addEventListener("pointerdown", (ev) => {
-    if (state.view !== "editor") return;
+    if (state.view !== "editor" || ev.button !== 0) return;
+
+    // Spacebar + drag viewport panning
+    const wrap = $("stageCanvasWrap");
+    if (spacePanning && wrap && wrap.contains(ev.target)) {
+      ev.preventDefault();
+      wrap.classList.add("panning");
+      const startX = ev.clientX;
+      const startY = ev.clientY;
+      const origScrollL = wrap.scrollLeft;
+      const origScrollT = wrap.scrollTop;
+      const onMove = (mv) => {
+        wrap.scrollLeft = origScrollL - (mv.clientX - startX);
+        wrap.scrollTop = origScrollT - (mv.clientY - startY);
+      };
+      const onUp = () => {
+        wrap.classList.remove("panning");
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      return;
+    }
+
+    // Rotation handle (.sel-rot-handle) — works for BOTH archetype primitives and custom elements
+    const rotHandle = ev.target?.closest?.(".sel-rot-handle");
+    if (rotHandle) {
+      const sel = state.selectedElement;
+      const slide = getActiveSlide();
+      const host = $("slideHost");
+      const el = sel ? host?.querySelector(`[data-prim-id="${CSS.escape(sel.primId)}"]`) : null;
+      if (!sel || !slide || !el) return;
+
+      ev.preventDefault();
+      ev.stopPropagation();
+      const rect = el.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const { rotHud } = ensureOverlayGuides();
+      let deg = 0;
+      let rotated = false;
+
+      const onMove = (mv) => {
+        const rad = Math.atan2(mv.clientY - cy, mv.clientX - cx);
+        let nextDeg = Math.round(((rad * 180) / Math.PI + 90 + 360) % 360);
+        if (mv.shiftKey) nextDeg = Math.round(nextDeg / 15) * 15;
+        deg = nextDeg % 360;
+        rotated = true;
+        el.style.transform = `rotate(${deg}deg)`;
+        const box = {
+          left: parseFloat(el.style.left) || 0,
+          top: parseFloat(el.style.top) || 0,
+          width: parseFloat(el.style.width) || 120,
+        };
+        if (rotHud) {
+          rotHud.textContent = `${deg}°`;
+          rotHud.style.left = `${box.left + box.width / 2 - 20}px`;
+          rotHud.style.top = `${Math.max(4, box.top - 64)}px`;
+          rotHud.style.display = "block";
+        }
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        hideSnapGuides();
+        if (!rotated) return;
+        pushUndoSnapshot();
+        commitElementGeometry(slide, sel.primId, sel.irField, { rot: deg });
+        notifyDeckMutated(true);
+        showToast(`회전 (${deg}°) 저장됨`);
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      return;
+    }
+
+    // 8-handle resize — unified for BOTH archetype primitives (elementOverrides) and custom elements
     const handle = ev.target?.closest?.(".sel-handle");
     if (handle) {
       const sel = state.selectedElement;
       const slide = getActiveSlide();
-      const ce = sel ? getCustomElementByIrField(slide, sel.irField) : null;
       const host = $("slideHost");
       const el = sel ? host?.querySelector(`[data-prim-id="${CSS.escape(sel.primId)}"]`) : null;
-      if (!ce || !el) return;
+      if (!sel || !slide || !el) return;
 
       ev.preventDefault();
       ev.stopPropagation();
@@ -248,22 +378,28 @@ function wirePointerDragAndResize() {
         el.style.top = `${curT.toFixed(1)}px`;
         el.style.width = `${curW.toFixed(1)}px`;
         el.style.height = `${curH.toFixed(1)}px`;
+        showSnapGuides(null, null, { left: curL, top: curT, width: curW, height: curH });
         syncSelectionOverlay();
       };
 
       const onUp = () => {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
+        hideSnapGuides();
         if (Math.abs(curL - origL) < 1 && Math.abs(curT - origT) < 1 && Math.abs(curW - origW) < 1 && Math.abs(curH - origH) < 1) {
           return;
         }
         pushUndoSnapshot();
-        ce.x = Number((curL / PX_PER_IN).toFixed(3));
-        ce.y = Number((curT / PX_PER_IN).toFixed(3));
-        ce.w = Number((curW / PX_PER_IN).toFixed(3));
-        ce.h = Number((curH / PX_PER_IN).toFixed(3));
+        const wIn = curW / PX_PER_IN;
+        const hIn = curH / PX_PER_IN;
+        commitElementGeometry(slide, sel.primId, sel.irField, {
+          x: curL / PX_PER_IN,
+          y: curT / PX_PER_IN,
+          w: wIn,
+          h: hIn,
+        });
         notifyDeckMutated(true);
-        showToast(`크기 조정 (${ce.w}in x ${ce.h}in) 저장됨`);
+        showToast(`크기 조정 (${wIn.toFixed(2)}in x ${hIn.toFixed(2)}in) 저장됨`);
       };
 
       window.addEventListener("pointermove", onMove);
@@ -271,122 +407,194 @@ function wirePointerDragAndResize() {
       return;
     }
 
+    // Marquee rubber-band multi-select when dragging empty stage background
     const el = ev.target?.closest?.(".ps-el[data-selectable=\"true\"]");
-    if (!el || ev.button !== 0 || el.isContentEditable) return;
-    const irField = el.getAttribute("data-ir-field") || "";
-    if (!irField.startsWith("custom:")) {
-      if (!ev.shiftKey && multiSelectedIds.size > 0) {
+    const host = $("slideHost");
+    if (!el && host && host.contains(ev.target) && !ev.target?.closest?.(".ps-comment-pin")) {
+      const board = $("canvasStageBoard");
+      if (!board) return;
+      const scale = getStageScale();
+      const boardRect = board.getBoundingClientRect();
+      const startX = (ev.clientX - boardRect.left) / scale;
+      const startY = (ev.clientY - boardRect.top) / scale;
+      const { marquee } = ensureOverlayGuides();
+      let draggingMarquee = false;
+
+      const onMove = (mv) => {
+        const curX = (mv.clientX - boardRect.left) / scale;
+        const curY = (mv.clientY - boardRect.top) / scale;
+        if (!draggingMarquee && Math.hypot(curX - startX, curY - startY) < 6) return;
+        draggingMarquee = true;
+        const rx = Math.min(startX, curX);
+        const ry = Math.min(startY, curY);
+        const rw = Math.abs(curX - startX);
+        const rh = Math.abs(curY - startY);
+        if (marquee) {
+          marquee.style.left = `${rx.toFixed(1)}px`;
+          marquee.style.top = `${ry.toFixed(1)}px`;
+          marquee.style.width = `${rw.toFixed(1)}px`;
+          marquee.style.height = `${rh.toFixed(1)}px`;
+          marquee.style.display = "block";
+        }
         multiSelectedIds.clear();
+        for (const node of host.querySelectorAll(".ps-el[data-selectable=\"true\"]")) {
+          const nl = parseFloat(node.style.left) || 0;
+          const nt = parseFloat(node.style.top) || 0;
+          const nw = parseFloat(node.style.width) || 0;
+          const nh = parseFloat(node.style.height) || 0;
+          const intersects = nl < rx + rw && nl + nw > rx && nt < ry + rh && nt + nh > ry;
+          if (intersects && node.dataset.primId) {
+            multiSelectedIds.add(node.dataset.primId);
+          }
+        }
         syncMultiSelectionStyles();
-      }
+      };
+
+      const onUp = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        if (marquee) marquee.style.display = "none";
+        if (draggingMarquee && multiSelectedIds.size > 0) {
+          const firstId = [...multiSelectedIds][0];
+          const firstNode = host.querySelector(`[data-prim-id="${CSS.escape(firstId)}"]`);
+          if (firstNode) selectElementNode(firstNode);
+          showToast(`마키 다중 선택: ${multiSelectedIds.size}개 요소`);
+        }
+      };
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
       return;
     }
 
-    const ceId = irField.slice(7);
-    if (ev.shiftKey) {
-      if (multiSelectedIds.has(ceId)) multiSelectedIds.delete(ceId);
-      else multiSelectedIds.add(ceId);
+    if (!el || el.isContentEditable) return;
+    const primId = el.dataset.primId || "";
+    const irField = el.getAttribute("data-ir-field") || "";
+
+    if (ev.shiftKey && primId) {
+      if (multiSelectedIds.has(primId)) multiSelectedIds.delete(primId);
+      else multiSelectedIds.add(primId);
       syncMultiSelectionStyles();
       showToast(`멀티 선택: ${multiSelectedIds.size}개 요소`);
       return;
     }
 
+    if (!multiSelectedIds.has(primId) && multiSelectedIds.size > 0) {
+      multiSelectedIds.clear();
+      syncMultiSelectionStyles();
+    }
+
     const slide = getActiveSlide();
-    const ce = getCustomElementByIrField(slide, irField);
-    if (!ce) return;
+    if (!slide) return;
+    if (el.tagName === "IMG") ev.preventDefault();
+
+    // Unified pointer drag (supports single archetype primitive, custom element, OR multi-selected group)
+    const dragNodes = multiSelectedIds.size > 1 && multiSelectedIds.has(primId) && host
+      ? [...multiSelectedIds].map((id) => host.querySelector(`[data-prim-id="${CSS.escape(id)}"]`)).filter(Boolean)
+      : [el];
+    const ignoreIds = new Set(dragNodes.map((n) => n.dataset.primId));
+    const origins = dragNodes.map((n) => ({
+      node: n,
+      primId: n.dataset.primId || "",
+      irField: n.getAttribute("data-ir-field") || "",
+      origL: parseFloat(n.style.left) || 0,
+      origT: parseFloat(n.style.top) || 0,
+      w: parseFloat(n.style.width) || 120,
+      h: parseFloat(n.style.height) || 60,
+    }));
 
     const scale = getStageScale();
     const startX = ev.clientX;
     const startY = ev.clientY;
-    const origL = parseFloat(el.style.left) || 0;
-    const origT = parseFloat(el.style.top) || 0;
-    const w = parseFloat(el.style.width) || 120;
-    const h = parseFloat(el.style.height) || 60;
+    const lead = origins[0];
     let moved = false;
-    let curL = origL;
-    let curT = origT;
+    let deltaX = 0;
+    let deltaY = 0;
 
     const onMove = (mv) => {
       const dx = (mv.clientX - startX) / scale;
       const dy = (mv.clientY - startY) / scale;
       if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
-      const snapped = computeMagneticSnap(origL + dx, origT + dy, w, h, el.dataset.primId);
-      curL = snapped.left;
-      curT = snapped.top;
-      el.style.left = `${curL.toFixed(1)}px`;
-      el.style.top = `${curT.toFixed(1)}px`;
-      showSnapGuides(snapped.guideX, snapped.guideY);
+      const snapped = computeMagneticSnap(lead.origL + dx, lead.origT + dy, lead.w, lead.h, ignoreIds);
+      deltaX = snapped.left - lead.origL;
+      deltaY = snapped.top - lead.origT;
+      for (const item of origins) {
+        item.node.style.left = `${(item.origL + deltaX).toFixed(1)}px`;
+        item.node.style.top = `${(item.origT + deltaY).toFixed(1)}px`;
+      }
+      showSnapGuides(snapped.guideX, snapped.guideY, {
+        left: snapped.left,
+        top: snapped.top,
+        width: lead.w,
+        height: lead.h,
+      });
       syncSelectionOverlay();
     };
 
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       hideSnapGuides();
       if (!moved) return;
+      selectElementNode(lead.node);
       pushUndoSnapshot();
-      ce.x = Number((curL / PX_PER_IN).toFixed(3));
-      ce.y = Number((curT / PX_PER_IN).toFixed(3));
+      for (const item of origins) {
+        commitElementGeometry(slide, item.primId, item.irField, {
+          x: (item.origL + deltaX) / PX_PER_IN,
+          y: (item.origT + deltaY) / PX_PER_IN,
+        });
+      }
       notifyDeckMutated(true);
-      showToast(`위치 이동 (${ce.x}in, ${ce.y}in) 스냅 저장됨`);
+      if (origins.length > 1) {
+        showToast(`그룹 이동 (${origins.length}개 요소) 저장됨`);
+      } else {
+        const nx = ((lead.origL + deltaX) / PX_PER_IN).toFixed(2);
+        const ny = ((lead.origT + deltaY) / PX_PER_IN).toFixed(2);
+        showToast(`위치 이동 (${nx}in, ${ny}in) 스냅 저장됨`);
+      }
     };
 
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   });
 }
 
 function alignCustomElements(slide, mode, fallbackCe) {
-  const list = slide?.customElements ?? [];
-  const targets = multiSelectedIds.size >= 2
-    ? list.filter((c) => multiSelectedIds.has(c.id))
-    : (fallbackCe ? [fallbackCe] : []);
-  if (targets.length === 0) return false;
-
+  const list = (slide?.customElements ?? []).filter((c) => multiSelectedIds.has(c.id));
+  const targets = list.length >= 2 ? list : (fallbackCe ? [fallbackCe] : []);
+  if (targets.length === 0) return;
+  const { wIn, hIn } = getDimsPx();
   pushUndoSnapshot();
-  if (targets.length === 1) {
-    const t = targets[0];
-    if (mode === "left") t.x = 0.72;
-    else if (mode === "centerX") t.x = Number(((13.333 - (Number(t.w) || 2)) / 2).toFixed(3));
-    else if (mode === "right") t.x = Number((13.333 - 0.72 - (Number(t.w) || 2)).toFixed(3));
-    else if (mode === "top") t.y = 0.72;
-    else if (mode === "centerY") t.y = Number(((7.5 - (Number(t.h) || 1)) / 2).toFixed(3));
-    else if (mode === "bottom") t.y = Number((7.5 - 0.72 - (Number(t.h) || 1)).toFixed(3));
-  } else {
-    const xs = targets.map((t) => Number(t.x) || 0);
-    const ys = targets.map((t) => Number(t.y) || 0);
-    const rs = targets.map((t) => (Number(t.x) || 0) + (Number(t.w) || 2));
-    const bs = targets.map((t) => (Number(t.y) || 0) + (Number(t.h) || 1));
-    const minX = Math.min(...xs);
-    const maxR = Math.max(...rs);
-    const minY = Math.min(...ys);
-    const maxB = Math.max(...bs);
-    const midX = (minX + maxR) / 2;
-    const midY = (minY + maxB) / 2;
+  const minX = Math.min(...targets.map((t) => Number(t.x ?? 1)));
+  const maxR = Math.max(...targets.map((t) => Number(t.x ?? 1) + Number(t.w ?? 2)));
+  const midX = targets.length === 1 ? wIn / 2 : (minX + maxR) / 2;
+  const midY = targets.length === 1 ? hIn / 2 : targets.reduce((s, t) => s + Number(t.y ?? 1) + Number(t.h ?? 1) / 2, 0) / targets.length;
 
-    if (mode === "left") targets.forEach((t) => { t.x = Number(minX.toFixed(3)); });
-    else if (mode === "centerX") targets.forEach((t) => { t.x = Number((midX - (Number(t.w) || 2) / 2).toFixed(3)); });
-    else if (mode === "right") targets.forEach((t) => { t.x = Number((maxR - (Number(t.w) || 2)).toFixed(3)); });
-    else if (mode === "top") targets.forEach((t) => { t.y = Number(minY.toFixed(3)); });
-    else if (mode === "centerY") targets.forEach((t) => { t.y = Number((midY - (Number(t.h) || 1) / 2).toFixed(3)); });
-    else if (mode === "bottom") targets.forEach((t) => { t.y = Number((maxB - (Number(t.h) || 1)).toFixed(3)); });
-    else if (mode === "distributeX" && targets.length >= 3) {
-      const sorted = [...targets].sort((a, b) => (Number(a.x) || 0) - (Number(b.x) || 0));
-      const first = Number(sorted[0].x) || 0;
-      const last = Number(sorted[sorted.length - 1].x) || 0;
-      const step = (last - first) / (sorted.length - 1);
-      sorted.forEach((t, idx) => { t.x = Number((first + step * idx).toFixed(3)); });
-    } else if (mode === "distributeY" && targets.length >= 3) {
-      const sorted = [...targets].sort((a, b) => (Number(a.y) || 0) - (Number(b.y) || 0));
-      const first = Number(sorted[0].y) || 0;
-      const last = Number(sorted[sorted.length - 1].y) || 0;
-      const step = (last - first) / (sorted.length - 1);
-      sorted.forEach((t, idx) => { t.y = Number((first + step * idx).toFixed(3)); });
-    }
+  if (mode === "left") targets.forEach((t) => { t.x = Number((targets.length === 1 ? 0.72 : minX).toFixed(3)); });
+  if (mode === "right") targets.forEach((t) => { t.x = Number(((targets.length === 1 ? wIn - 0.72 : maxR) - Number(t.w ?? 2)).toFixed(3)); });
+  if (mode === "centerX") targets.forEach((t) => { t.x = Number((midX - Number(t.w ?? 2) / 2).toFixed(3)); });
+  if (mode === "centerY") targets.forEach((t) => { t.y = Number((midY - Number(t.h ?? 1) / 2).toFixed(3)); });
+  if (mode === "distributeX" && targets.length >= 3) {
+    const sorted = [...targets].sort((a, b) => Number(a.x ?? 0) - Number(b.x ?? 0));
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const span = Number(last.x) - Number(first.x);
+    const step = span / (sorted.length - 1);
+    sorted.forEach((t, i) => { t.x = Number((Number(first.x) + step * i).toFixed(3)); });
+  }
+  if (mode === "distributeY" && targets.length >= 3) {
+    const sorted = [...targets].sort((a, b) => Number(a.y ?? 0) - Number(b.y ?? 0));
+    const first = sorted[0];
+    const last = sorted[sorted.length - 1];
+    const span = Number(last.y) - Number(first.y);
+    const step = span / (sorted.length - 1);
+    sorted.forEach((t, i) => { t.y = Number((Number(first.y) + step * i).toFixed(3)); });
   }
   notifyDeckMutated(true);
-  return true;
+  showToast(`정렬/분배 (${mode}) 적용됨`);
 }
 
 function toggleSafeMarginOverlay(visible) {
@@ -408,18 +616,82 @@ function wireMicroNudgeAndShortcuts() {
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || document.activeElement?.isContentEditable) return;
 
-    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(ev.key)) {
+    if (ev.code === "Space" && !spacePanning) {
+      spacePanning = true;
+      $("stageCanvasWrap")?.classList.add("pan-ready");
+      return;
+    }
+
+    // Ctrl+C / Ctrl+V / Ctrl+D for custom elements
+    const mod = ev.ctrlKey || ev.metaKey;
+    if (mod && ev.key.toLowerCase() === "c") {
       const sel = state.selectedElement;
       const slide = getActiveSlide();
       const ce = sel ? getCustomElementByIrField(slide, sel.irField) : null;
-      if (!ce) return;
+      if (ce) {
+        clipboardElement = structuredClone(ce);
+        showToast("요소를 클립보드에 복사했습니다.");
+      }
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === "v" && clipboardElement) {
+      const slide = getActiveSlide();
+      if (slide) {
+        ev.preventDefault();
+        pushUndoSnapshot();
+        const clone = {
+          ...structuredClone(clipboardElement),
+          id: `ce-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          x: Number((Number(clipboardElement.x ?? 1) + 0.25).toFixed(3)),
+          y: Number((Number(clipboardElement.y ?? 1) + 0.25).toFixed(3)),
+        };
+        if (!Array.isArray(slide.customElements)) slide.customElements = [];
+        slide.customElements.push(clone);
+        clipboardElement = clone;
+        notifyDeckMutated(true);
+        showToast("요소를 붙여넣었습니다.");
+      }
+      return;
+    }
+    if (mod && ev.key.toLowerCase() === "d") {
+      const sel = state.selectedElement;
+      const slide = getActiveSlide();
+      const ce = sel ? getCustomElementByIrField(slide, sel.irField) : null;
+      if (ce && slide) {
+        ev.preventDefault();
+        pushUndoSnapshot();
+        const clone = {
+          ...structuredClone(ce),
+          id: `ce-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+          x: Number((Number(ce.x ?? 1) + 0.25).toFixed(3)),
+          y: Number((Number(ce.y ?? 1) + 0.25).toFixed(3)),
+        };
+        slide.customElements.push(clone);
+        notifyDeckMutated(true);
+        showToast("요소를 복제했습니다.");
+      }
+      return;
+    }
+
+    // Unified arrow micro-nudge (works on BOTH archetype elementOverrides AND custom elements)
+    if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(ev.key)) {
+      const sel = state.selectedElement;
+      const slide = getActiveSlide();
+      const host = $("slideHost");
+      const el = sel ? host?.querySelector(`[data-prim-id="${CSS.escape(sel.primId)}"]`) : null;
+      if (!sel || !slide || !el) return;
       ev.preventDefault();
+      const { wIn, hIn } = getDimsPx();
       const stepPx = ev.shiftKey ? 10 : 2;
       const dxIn = (ev.key === "ArrowRight" ? stepPx : (ev.key === "ArrowLeft" ? -stepPx : 0)) / PX_PER_IN;
       const dyIn = (ev.key === "ArrowDown" ? stepPx : (ev.key === "ArrowUp" ? -stepPx : 0)) / PX_PER_IN;
+      const curX = (parseFloat(el.style.left) || 0) / PX_PER_IN;
+      const curY = (parseFloat(el.style.top) || 0) / PX_PER_IN;
       pushUndoSnapshot();
-      ce.x = Number(Math.max(0.1, Math.min(12.8, (Number(ce.x) || 1) + dxIn)).toFixed(3));
-      ce.y = Number(Math.max(0.1, Math.min(7.1, (Number(ce.y) || 1) + dyIn)).toFixed(3));
+      commitElementGeometry(slide, sel.primId, sel.irField, {
+        x: Math.max(0.05, Math.min(wIn - 0.5, curX + dxIn)),
+        y: Math.max(0.05, Math.min(hIn - 0.3, curY + dyIn)),
+      });
       notifyDeckMutated(true);
       return;
     }
@@ -432,6 +704,21 @@ function wireMicroNudgeAndShortcuts() {
       showToast(rulersVisible ? "눈금자 및 안전 여백(0.72in) 표시" : "눈금자 숨김");
     }
   });
+
+  document.addEventListener("keyup", (ev) => {
+    if (ev.code === "Space" && spacePanning) {
+      spacePanning = false;
+      $("stageCanvasWrap")?.classList.remove("pan-ready", "panning");
+    }
+  });
+
+  // Ctrl/Cmd + Wheel smooth zoom on stage viewport
+  const wrap = $("stageCanvasWrap");
+  wrap?.addEventListener("wheel", (ev) => {
+    if (!ev.ctrlKey && !ev.metaKey) return;
+    ev.preventDefault();
+    stepZoom(ev.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
 }
 
 function wireContextMenu() {
@@ -447,6 +734,7 @@ function wireContextMenu() {
     menu.style.top = `${Math.min(window.innerHeight - 320, ev.clientY)}px`;
 
     const irField = target.getAttribute("data-ir-field") || "";
+    const primId = target.dataset.primId || "";
     const slide = getActiveSlide();
     const ce = getCustomElementByIrField(slide, irField);
 
@@ -468,6 +756,15 @@ function wireContextMenu() {
         showToast("서식이 적용되었습니다.");
       }],
     ];
+
+    if (primId && slide?.elementOverrides?.[primId]) {
+      actions.push(["이 요소 위치·스타일 오버라이드 초기화", () => {
+        pushUndoSnapshot();
+        delete slide.elementOverrides[primId];
+        notifyDeckMutated(true);
+        showToast("요소 오버라이드가 기본값으로 복원되었습니다.");
+      }]);
+    }
 
     if (ce && Array.isArray(slide?.customElements)) {
       actions.push(
@@ -497,17 +794,14 @@ function wireContextMenu() {
         );
       }
       actions.push(
-        ["요소 복제 (+0.25in)", () => {
+        ["복제 (Ctrl+D)", () => {
           pushUndoSnapshot();
-          const clone = JSON.parse(JSON.stringify(ce));
-          clone.id = `el-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-          clone.x = Number(Math.min(12.2, (Number(ce.x) || 1) + 0.25).toFixed(3));
-          clone.y = Number(Math.min(6.6, (Number(ce.y) || 1) + 0.25).toFixed(3));
+          const clone = { ...structuredClone(ce), id: `ce-${Date.now()}`, x: Number((Number(ce.x ?? 1) + 0.3).toFixed(2)), y: Number((Number(ce.y ?? 1) + 0.3).toFixed(2)) };
           slide.customElements.push(clone);
-          notifyDeckMutated(false);
+          notifyDeckMutated(true);
           showToast("요소가 복제되었습니다.");
         }],
-        ["요소 삭제", () => {
+        ["삭제 (Delete)", () => {
           pushUndoSnapshot();
           slide.customElements = slide.customElements.filter((c) => c.id !== ce.id);
           multiSelectedIds.delete(ce.id);
@@ -521,8 +815,10 @@ function wireContextMenu() {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.textContent = label;
-      btn.style.cssText = "display:block;width:100%;text-align:left;background:transparent;color:inherit;border:0;padding:7px 10px;border-radius:6px;cursor:pointer;";
-      btn.addEventListener("click", () => { fn(); menu.remove(); });
+      btn.style.cssText = "display:block;width:100%;text-align:left;padding:7px 10px;background:transparent;border:0;color:#F8FAFC;border-radius:6px;cursor:pointer;";
+      btn.addEventListener("mouseenter", () => { btn.style.background = "#1E293B"; });
+      btn.addEventListener("mouseleave", () => { btn.style.background = "transparent"; });
+      btn.addEventListener("click", () => { menu.remove(); fn(); });
       menu.appendChild(btn);
     }
     document.body.appendChild(menu);
@@ -536,5 +832,4 @@ export function initCanvasProInteractions() {
   wirePointerDragAndResize();
   wireMicroNudgeAndShortcuts();
   wireContextMenu();
-  window.addEventListener("beforeunload", saveCrashRecoveryDraft);
 }

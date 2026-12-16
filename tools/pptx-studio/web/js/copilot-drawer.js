@@ -8,6 +8,13 @@
 import { api } from "./api.js";
 import { getArchetypeInfo } from "./archetype-meta.js";
 import {
+  buildDiffProposalCard,
+  getActiveAiScope,
+  renderAiScopeBar,
+  tryDeterministicSlashCommand,
+  wireSlashAndMentionMenu,
+} from "./copilot-diff-pro.js";
+import {
   buildElementSuggestionCard,
   buildOutlineCard,
   buildRecommendationsCard,
@@ -63,6 +70,7 @@ function ensureCopilotRoot() {
 
     <div class="copilot-context-bar hidden" id="copilotContextBar">
       <div class="copilot-context-slide" id="copilotContextSlide"></div>
+      <div id="copilotScopeHost"></div>
       <div class="copilot-quick-chips">
         <button class="copilot-chip" type="button" data-ai-quick="layout">레이아웃 추천</button>
         <button class="copilot-chip" type="button" data-ai-quick="copy">카피 다듬기</button>
@@ -106,6 +114,7 @@ function wireCopilotRootEvents(el) {
     input.style.height = `${Math.min(116, Math.max(36, input.scrollHeight))}px`;
   };
   input?.addEventListener("input", autoResize);
+  wireSlashAndMentionMenu(el.querySelector(".copilot-composer"), input);
 
   sendBtn?.addEventListener("click", () => {
     if (activeAbort) {
@@ -144,11 +153,23 @@ function wireCopilotRootEvents(el) {
         return;
       }
       if (action === "copy") {
-        submitUserInput(`현재 ${slideNo}번 슬라이드("${slideTitle}")의 헤드라인과 본문을 임원 발표 톤(Copy-Guard 준수)에 맞게 더 간결하고 힘 있게 다듬어줘.`);
+        submitUserInput(
+          cliStatus.available
+            ? `현재 ${slideNo}번 슬라이드("${slideTitle}")의 헤드라인과 본문을 임원 발표 톤(Copy-Guard 준수)에 맞게 더 간결하고 힘 있게 다듬어줘.`
+            : "/copy",
+        );
       } else if (action === "chart") {
-        submitUserInput(`현재 ${slideNo}번 슬라이드("${slideTitle}")의 내용을 뒷받침할 핵심 데이터 차트 1개를 제안하고 바로 삽입할 수 있게 만들어줘.`);
+        submitUserInput(
+          cliStatus.available
+            ? `현재 ${slideNo}번 슬라이드("${slideTitle}")의 내용을 뒷받침할 핵심 데이터 차트 1개를 제안하고 바로 삽입할 수 있게 만들어줘.`
+            : "/chart",
+        );
       } else if (action === "notes") {
-        submitUserInput(`현재 ${slideNo}번 슬라이드("${slideTitle}")에 어울리는 30초 분량의 자연스러운 한국어 발표자 스크립트를 작성해줘.`);
+        submitUserInput(
+          cliStatus.available
+            ? `현재 ${slideNo}번 슬라이드("${slideTitle}")에 어울리는 30초 분량의 자연스러운 한국어 발표자 스크립트를 작성해줘.`
+            : "/notes",
+        );
       }
     });
   });
@@ -212,6 +233,7 @@ export function syncCopilotContext() {
     label.innerHTML = `<span class="ctx-slide-num">#${state.activeSlideIndex + 1}</span>
       <span class="ctx-slide-title">${escapeHtml(title)}</span>
       <span class="ctx-slide-arch">${escapeHtml(info.label)}</span>`;
+    renderAiScopeBar($("copilotScopeHost"));
   }
 }
 
@@ -486,6 +508,9 @@ function renderMessages() {
     if (msg.elementSuggestion) {
       box.appendChild(buildElementSuggestionCard(msg.elementSuggestion, handlers));
     }
+    if (msg.diffProposal) {
+      box.appendChild(buildDiffProposalCard(msg.diffProposal, wiredCallbacks));
+    }
 
     if (msg.role === "assistant") {
       const foot = document.createElement("div");
@@ -628,6 +653,24 @@ async function submitUserInput(overridePrompt = null, { skipPushUser = false } =
   }
   renderMessages();
 
+  // Handle /layout via local heuristic/AI recommender or deterministic offline slash commands
+  if (text.trim().toLowerCase() === "/layout") {
+    runQuickLayoutRecommendation(wiredCallbacks, { useAi: false });
+    return;
+  }
+  const deterministicReply = tryDeterministicSlashCommand(text, wiredCallbacks);
+  if (deterministicReply) {
+    messages.push(deterministicReply);
+    renderMessages();
+    return;
+  }
+
+  const aiScope = getActiveAiScope();
+  const scopedMessage =
+    aiScope.mode === "element" && aiScope.element
+      ? `[선택 요소 범위: ${aiScope.element.name} (${aiScope.element.kind}, field=${aiScope.element.irField})]\n${text}`
+      : text;
+
   activeAbort = new AbortController();
   setComposerStreaming(true, "응답 생성 중...");
   const liveBubble = createLiveStreamingBubble();
@@ -637,7 +680,7 @@ async function submitUserInput(overridePrompt = null, { skipPushUser = false } =
     const assistantMsg = await api.streamCopilotChat(
       {
         deckId: state.view === "editor" ? (state.activeDeckId || "") : "",
-        message: text,
+        message: scopedMessage,
         messages: historyForServer,
         currentIr: state.view === "editor" ? state.ir : null,
         activeSlideIndex: state.activeSlideIndex,

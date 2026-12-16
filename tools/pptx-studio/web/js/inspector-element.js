@@ -1,7 +1,10 @@
-/** Selected Element Inspector: identity, layer switcher, geometry, content editor, and PPTX motion controls. */
+/** Selected Element Inspector: identity, layer switcher, scrubbable geometry, type-specific rich editors & PPTX motion. */
+import { renderChartEditor, renderNativeTableEditor } from "./inspector-chart-table.js";
+import { renderGeometryControls } from "./inspector-geometry.js";
+import { renderCjkOverflowMeterHtml, renderMediaOrSvgRichEditor } from "./inspector-rich-editors.js";
 import { getIrFieldValue, listSelectableElements, selectElementByPrimId, setIrFieldValue } from "./selection.js";
 import { playStageMotion } from "./stage.js";
-import { $, escapeHtml, state } from "./state.js";
+import { $, escapeHtml, showToast, state } from "./state.js";
 import { pushTypingSnapshot, pushUndoSnapshot, resetTypingUndoGroup } from "./undo.js";
 
 const KIND_LABELS = {
@@ -9,6 +12,8 @@ const KIND_LABELS = {
   shape: "도형 · 카드",
   image: "이미지",
   svg: "벡터 다이어그램",
+  chart: "네이티브 차트",
+  table: "네이티브 표",
   group: "그룹",
 };
 
@@ -86,10 +91,9 @@ export function renderElementInspector(sel, callbacks, { forceSync = false } = {
 
   if ($("elInspName")) $("elInspName").textContent = sel.name;
   if ($("elKindBadge")) $("elKindBadge").textContent = KIND_LABELS[sel.kind] ?? sel.kind;
-  if ($("elGeomX")) $("elGeomX").textContent = `${sel.x}"`;
-  if ($("elGeomY")) $("elGeomY").textContent = `${sel.y}"`;
-  if ($("elGeomW")) $("elGeomW").textContent = `${sel.w}"`;
-  if ($("elGeomH")) $("elGeomH").textContent = `${sel.h}"`;
+
+  // Phase 1 Scrubbable Geometry, Safe-Margin Guard & 8-way Align/Distribute
+  renderGeometryControls(slide, sel, callbacks);
 
   // Layer quick-switcher
   const layerSelect = $("elLayerSelect");
@@ -106,7 +110,6 @@ export function renderElementInspector(sel, callbacks, { forceSync = false } = {
     };
   }
 
-  // Content editor (preserve focus if user is actively typing in this element's input)
   const metaEl = $("elInspMeta");
   const fieldsWrap = $("elEditorFields");
   const activeInput = document.activeElement;
@@ -124,104 +127,127 @@ export function renderElementInspector(sel, callbacks, { forceSync = false } = {
       const customList = Array.isArray(slide.customElements) ? slide.customElements : [];
       const customEl = customList.find((c) => c.id === customId);
       if (customEl) {
-        if (metaEl) metaEl.textContent = `사용자 삽입 요소 (${customEl.kind.toUpperCase()}) · 위치·크기·내용을 직접 조정할 수 있습니다.`;
-        fieldsWrap.innerHTML = `<div class="field-row">
+        if (metaEl) metaEl.textContent = `사용자 삽입 요소 (${customEl.kind.toUpperCase()}) · 좌표·크기·데이터를 직접 편집할 수 있습니다.`;
+        const headerWrap = document.createElement("div");
+        headerWrap.className = "field-group";
+        headerWrap.innerHTML = `<div class="field-row">
             <label>요소 이름</label>
             <input id="customElNameInput" type="text" value="${escapeHtml(customEl.name || "")}"/>
           </div>
-          <div class="geom-input-grid">
-            <div class="geom-input-cell"><span>X (in)</span><input id="customElX" type="number" step="0.1" value="${Number(customEl.x ?? 6.4).toFixed(2)}"/></div>
-            <div class="geom-input-cell"><span>Y (in)</span><input id="customElY" type="number" step="0.1" value="${Number(customEl.y ?? 1.7).toFixed(2)}"/></div>
-            <div class="geom-input-cell"><span>W (in)</span><input id="customElW" type="number" step="0.1" value="${Number(customEl.w ?? 6.0).toFixed(2)}"/></div>
-            <div class="geom-input-cell"><span>H (in)</span><input id="customElH" type="number" step="0.1" value="${Number(customEl.h ?? 4.2).toFixed(2)}"/></div>
-          </div>
-          ${customEl.kind === "callout" || customEl.kind === "badge" ? `<div class="field-row">
-            <label>표시 텍스트</label>
-            <textarea id="customElTextInput" rows="3">${escapeHtml(customEl.text || "")}</textarea>
-          </div>` : ""}
-          <button class="btn danger sm full" id="deleteCustomElBtn" type="button">이 삽입 요소 삭제</button>`;
+          ${
+            customEl.kind === "callout" || customEl.kind === "badge" || customEl.kind === "text"
+              ? `<div class="field-row">
+                  <label>표시 텍스트</label>
+                  <textarea id="customElTextInput" rows="3">${escapeHtml(customEl.text || "")}</textarea>
+                </div>`
+              : ""
+          }`;
+        fieldsWrap.appendChild(headerWrap);
 
-        const applyGeom = () => {
-          pushTypingSnapshot();
+        if (customEl.kind === "chart" || customEl.kind === "native-chart") {
+          renderChartEditor(fieldsWrap, customEl, callbacks);
+        } else if (customEl.kind === "table") {
+          renderNativeTableEditor(fieldsWrap, customEl, callbacks);
+        } else if (customEl.kind === "image" || customEl.kind === "capture" || customEl.kind === "svg") {
+          renderMediaOrSvgRichEditor(fieldsWrap, slide, sel, customEl, callbacks);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.id = "deleteCustomElBtn";
+        delBtn.type = "button";
+        delBtn.className = "btn danger sm full";
+        delBtn.textContent = "이 삽입 요소 삭제";
+        fieldsWrap.appendChild(delBtn);
+
+        const syncText = () => {
+          pushTypingSnapshot(`custom:${customEl.id}`);
           customEl.name = $("customElNameInput")?.value || customEl.name;
-          customEl.x = Number($("customElX")?.value) || customEl.x;
-          customEl.y = Number($("customElY")?.value) || customEl.y;
-          customEl.w = Number($("customElW")?.value) || customEl.w;
-          customEl.h = Number($("customElH")?.value) || customEl.h;
           if ($("customElTextInput")) customEl.text = $("customElTextInput").value;
           callbacks.onDeckMutated({ keepSelection: true });
         };
-
-        ["customElNameInput", "customElX", "customElY", "customElW", "customElH", "customElTextInput"].forEach((id) => {
-          $(id)?.addEventListener("change", applyGeom);
-        });
-        $("deleteCustomElBtn")?.addEventListener("click", () => {
+        $("customElNameInput")?.addEventListener("input", syncText);
+        $("customElTextInput")?.addEventListener("input", syncText);
+        delBtn.addEventListener("click", () => {
           pushUndoSnapshot();
           slide.customElements = customList.filter((c) => c.id !== customId);
           state.selectedElement = null;
-          callbacks.onDeckMutated({ forceSync: true });
+          callbacks.onDeckMutated({ forceSync: true, rerenderStage: true });
+          showToast("삽입 요소를 삭제했습니다.");
         });
       }
-    } else if (sel.irField === "media") {
-      if (metaEl) metaEl.textContent = "시각 에셋 (PNG/SVG) · 검수 탭의 콘솔 캡처 또는 디자인 탭에서 교체할 수 있습니다.";
-      if (sel.mediaSrc) {
-        fieldsWrap.innerHTML = `<div class="media-preview-box">
-          <img src="${escapeHtml(sel.mediaSrc)}" alt="${escapeHtml(sel.name)}"/>
-          <div class="media-preview-foot"><span>${escapeHtml(sel.w)}" × ${escapeHtml(sel.h)}"</span><span>${escapeHtml(sel.kind.toUpperCase())}</span></div>
-        </div>`;
-      }
+    } else if (sel.kind === "image") {
+      if (metaEl) metaEl.textContent = "이미지 요소 · 드래그 또는 버튼으로 즉시 교체할 수 있습니다.";
+      renderMediaOrSvgRichEditor(fieldsWrap, slide, sel, null, callbacks);
     } else if (sel.irField === "readonly" || currentVal === undefined || currentVal === null) {
-      if (metaEl) metaEl.textContent = "복합 레이아웃 요소 · 텍스트 직접 편집은 슬라이드 속성 또는 JSON 탭에서 수정하세요.";
+      if (metaEl) metaEl.textContent = "복합 아키타입 구성 요소 · 아래 슬라이드 구조 편집기 또는 표 편집기에서 항목을 직접 추가·수정할 수 있습니다.";
       if (sel.textPreview) {
-        fieldsWrap.innerHTML = `<label>렌더링된 텍스트 미리보기</label><textarea rows="3" readonly>${escapeHtml(sel.textPreview)}</textarea>`;
+        const previewBox = document.createElement("div");
+        previewBox.className = "readonly-preview";
+        previewBox.textContent = sel.textPreview;
+        fieldsWrap.appendChild(previewBox);
       }
+      if ((Array.isArray(slide.headers) || Array.isArray(slide.columns)) && Array.isArray(slide.rows)) {
+        renderNativeTableEditor(fieldsWrap, slide, callbacks);
+      }
+      const backBtn = document.createElement("button");
+      backBtn.type = "button";
+      backBtn.className = "btn xs subtle full";
+      backBtn.textContent = "슬라이드 구조 편집기로 이동";
+      backBtn.addEventListener("click", () => $("deselectElBtn")?.click());
+      fieldsWrap.appendChild(backBtn);
     } else {
-      const labelText = FIELD_LABELS[sel.irField] ?? `콘텐츠 (${sel.irField})`;
-      if (metaEl) metaEl.textContent = `IR 바인딩: ${sel.irField}${sel.morphKey ? ` · Morph 객체 (${sel.morphKey})` : ""}`;
+      const label = FIELD_LABELS[sel.irField] ?? sel.irField;
+      if (metaEl) metaEl.textContent = `IR 필드 "${sel.irField}"에 양방향 바인딩되어 실시간 반영됩니다.`;
 
       const headRow = document.createElement("div");
       headRow.className = "field-label-row";
-      headRow.innerHTML = `<label for="selectedElValueInput">${escapeHtml(labelText)}</label>
-        <div class="field-tools">
-          ${sel.irField === "title" ? `<button class="mini-pill-btn" id="elWrapAccentBtn" type="button" title="선택 영역을 *강조*로 감싸기">*강조*</button>` : ""}
-          <span class="char-counter" id="elCharCounter">${String(currentVal).length}자</span>
-        </div>`;
-      fieldsWrap.appendChild(headRow);
+      const lbl = document.createElement("label");
+      lbl.setAttribute("for", "selectedElValueInput");
+      lbl.textContent = label;
+      headRow.appendChild(lbl);
 
-      const isMultiline =
-        String(currentVal).length > 36 ||
-        String(currentVal).includes("\n") ||
-        /body|detail|title|subtitle/i.test(sel.irField);
-      const input = document.createElement(isMultiline ? "textarea" : "input");
+      const isTitle = sel.irField === "title";
+      const isLong =
+        isTitle ||
+        sel.irField === "subtitle" ||
+        sel.irField.includes("body") ||
+        sel.irField.includes("Body") ||
+        String(currentVal).length > 36;
+
+      const input = document.createElement(isLong ? "textarea" : "input");
       input.id = "selectedElValueInput";
       input.dataset.primId = sel.primId;
-      if (isMultiline) input.rows = 4;
+      if (isLong) input.rows = isTitle ? 3 : 4;
       else input.type = "text";
-      input.value = String(currentVal);
+      input.value = String(currentVal ?? "");
+
+      if (isTitle) {
+        const accentBtn = document.createElement("button");
+        accentBtn.type = "button";
+        accentBtn.className = "mini-pill-btn";
+        accentBtn.textContent = "*강조*";
+        accentBtn.title = "선택 텍스트를 강조 색상으로 감싸기";
+        accentBtn.addEventListener("click", () => wrapSelectionAccent(input));
+        headRow.appendChild(accentBtn);
+      }
+
+      fieldsWrap.appendChild(headRow);
+      fieldsWrap.appendChild(input);
+
+      const meterWrap = document.createElement("div");
+      meterWrap.innerHTML = renderCjkOverflowMeterHtml(input.value, Number(sel.w) || 6, Number(sel.h) || 1.1, isTitle ? 28 : 15);
+      fieldsWrap.appendChild(meterWrap);
 
       input.addEventListener("blur", () => resetTypingUndoGroup());
       input.addEventListener("input", () => {
         pushTypingSnapshot(`el:${state.activeSlideIndex}:${sel.irField}`);
         setIrFieldValue(slide, sel.irField, input.value);
-        const cnt = $("elCharCounter");
-        if (cnt) cnt.textContent = `${input.value.length}자`;
+        meterWrap.innerHTML = renderCjkOverflowMeterHtml(input.value, Number(sel.w) || 6, Number(sel.h) || 1.1, isTitle ? 28 : 15);
         callbacks.onDeckMutated({ keepSelection: true });
       });
-
-      fieldsWrap.appendChild(input);
-      const wrapBtn = $("elWrapAccentBtn");
-      if (wrapBtn) {
-        wrapBtn.addEventListener("click", () => wrapSelectionAccent(input));
-      }
-    }
-  } else if (isEditingSameEl) {
-    const currentVal = getIrFieldValue(slide, sel.irField);
-    if (forceSync && currentVal !== undefined && currentVal !== null) {
-      activeInput.value = String(currentVal);
     }
   }
 
-  // Element PPTX Motion Inspector
   renderElementMotionSection(slide, sel, callbacks);
 }
 
@@ -236,7 +262,7 @@ function renderElementMotionSection(slide, sel, callbacks) {
           `<button class="pill-seg-btn${motion.preset === p.id ? " active" : ""}" data-el-anim-preset="${p.id}" type="button">${p.label}</button>`,
       ).join("")}
     </div>
-    <div class="motion-sliders${motion.preset === "none" ? " is-disabled" : ""}">
+    <div class="motion-sliders">
       <div class="slider-row">
         <span class="slider-label">지연 (Delay)</span>
         <input id="elAnimDelayRange" type="range" min="0" max="1500" step="20" value="${motion.delayMs}" ${motion.preset === "none" ? "disabled" : ""}/>
@@ -263,19 +289,18 @@ function renderElementMotionSection(slide, sel, callbacks) {
   const durEl = $("elAnimDurRange");
   delayEl?.addEventListener("input", () => {
     if ($("elAnimDelayVal")) $("elAnimDelayVal").textContent = `${delayEl.value}ms`;
-  });
-  delayEl?.addEventListener("change", () => {
-    pushUndoSnapshot();
+    pushTypingSnapshot(`motion:${state.activeSlideIndex}:${sel.name}:delay`);
     writeElementMotionOverride(slide, sel, { delayMs: Number(delayEl.value) });
     callbacks.onDeckMutated({ keepSelection: true });
   });
   durEl?.addEventListener("input", () => {
     if ($("elAnimDurVal")) $("elAnimDurVal").textContent = `${durEl.value}ms`;
-  });
-  durEl?.addEventListener("change", () => {
-    pushUndoSnapshot();
+    pushTypingSnapshot(`motion:${state.activeSlideIndex}:${sel.name}:dur`);
     writeElementMotionOverride(slide, sel, { durMs: Number(durEl.value) });
     callbacks.onDeckMutated({ keepSelection: true });
   });
-  $("elPlayMotionBtn")?.addEventListener("click", () => playStageMotion());
+
+  $("elPlayMotionBtn")?.addEventListener("click", () => {
+    playStageMotion();
+  });
 }

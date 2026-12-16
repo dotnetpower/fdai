@@ -45,6 +45,7 @@ import {
   renderFreeformBlank,
   renderFullBleedPhotoOverlay,
 } from "./technical-media.mjs";
+import { resolveSlideDimensions } from "../ooxml/aspect-ratios.mjs";
 import { SLIDE_HEIGHT_IN, SLIDE_WIDTH_IN, makeFooter } from "./shared.mjs";
 
 const EDITORIAL_HELPERS = { makeFooter };
@@ -144,23 +145,85 @@ function applySlideMotionOverrides(scene, slide) {
   return scene;
 }
 
+function applySlideElementOverrides(scene, slide, slideIdx, dims) {
+  const overrides = slide?.elementOverrides;
+  if (!overrides || typeof overrides !== "object") return scene;
+  const maxW = Number(dims?.widthIn ?? SLIDE_WIDTH_IN);
+  const maxH = Number(dims?.heightIn ?? SLIDE_HEIGHT_IN);
+  const counter = { n: 0 };
+
+  const walk = (prim) => {
+    if (!prim || typeof prim !== "object") return;
+    if (prim.kind === "group" && Array.isArray(prim.children)) {
+      for (const child of prim.children) {
+        walk(child);
+      }
+      return;
+    }
+    const primId = `s${slideIdx + 1}-p${counter.n++}`;
+    const ov = overrides[primId] ?? (prim.name ? overrides[prim.name] : null);
+    if (!ov || typeof ov !== "object") return;
+    if (Number.isFinite(Number(ov.x))) prim.x = Math.max(0, Math.min(maxW - 0.5, Number(ov.x)));
+    if (Number.isFinite(Number(ov.y))) prim.y = Math.max(0, Math.min(maxH - 0.3, Number(ov.y)));
+    if (Number.isFinite(Number(ov.w))) prim.w = Math.max(0.4, Math.min(maxW, Number(ov.w)));
+    if (Number.isFinite(Number(ov.h))) prim.h = Math.max(0.25, Math.min(maxH, Number(ov.h)));
+  };
+
+  for (const prim of scene.primitives ?? []) {
+    walk(prim);
+  }
+  return scene;
+}
+
 /**
  * Render all Slide IR entries into normalized layout scenes shared by OOXML and HTML Canvas.
  */
 export function buildScenesFromIr(ir, theme) {
   const slides = ir.slides ?? [];
+  const dims = resolveSlideDimensions(ir?.meta?.aspectRatio ?? "16:9");
+  const masterHeader = typeof ir?.meta?.masterHeader === "string" ? ir.meta.masterHeader.trim() : "";
+  const masterFooter = typeof ir?.meta?.masterFooter === "string" ? ir.meta.masterFooter.trim() : "";
   return slides.map((slide, idx) => {
     const renderer = ARCHETYPE_MAP[slide.archetype];
     if (!renderer) {
       throw new Error(`Unsupported slide archetype '${slide.archetype}' on slide ${idx + 1}`);
     }
-    const rawScene = renderer(slide, idx, slides.length, theme);
+    const effectiveSlide =
+      masterFooter && !slide.footer ? { ...slide, footer: masterFooter } : slide;
+    const rawScene = renderer(effectiveSlide, idx, slides.length, theme);
     const blueprinted = applyBlueprintToScene(rawScene, theme);
-    const customPrims = buildCustomElementPrimitives(slide, theme);
+    if (masterHeader && slide.archetype !== "cover" && slide.archetype !== "closing") {
+      const isDarkSlide =
+        slide.archetype === "dark-statement" ||
+        slide.archetype === "dark-paradigm-shift" ||
+        Boolean(theme?.layout?.contentDark);
+      const headerColor = isDarkSlide
+        ? (theme?.text?.onDarkMuted ?? "94A3B8")
+        : (theme?.text?.onLightMuted ?? theme?.palette?.accent6 ?? "64748B");
+      blueprinted.primitives = [
+        ...(blueprinted.primitives ?? []),
+        {
+          kind: "text",
+          name: "Master Header",
+          x: Math.max(0.72, Number((dims.widthIn - 4.72).toFixed(3))),
+          y: 0.2,
+          w: 4.0,
+          h: 0.24,
+          align: "right",
+          valign: "top",
+          runs: [{ text: masterHeader, sizePt: 9, color: headerColor, fontRole: "body" }],
+        },
+      ];
+    }
+    const customPrims = buildCustomElementPrimitives(effectiveSlide, theme);
     if (customPrims.length > 0) {
       blueprinted.primitives = [...(blueprinted.primitives ?? []), ...customPrims];
     }
-    return applySlideMotionOverrides(blueprinted, slide);
+    if (Array.isArray(effectiveSlide.comments) && effectiveSlide.comments.length > 0) {
+      blueprinted.comments = effectiveSlide.comments;
+    }
+    applySlideElementOverrides(blueprinted, effectiveSlide, idx, dims);
+    return applySlideMotionOverrides(blueprinted, effectiveSlide);
   });
 }
 

@@ -110,7 +110,9 @@ function renderTextHtml(textSpec, theme) {
       const spans = runs
         .map((r) => {
           const run = typeof r === "string" ? { text: r } : r;
-          const sizePx = ptToPx(run.sizePt ?? textSpec.sizePt ?? 14);
+          const rawScale = Number(theme?.typography?.scale ?? 1);
+          const typoScale = Number.isFinite(rawScale) ? Math.max(0.75, Math.min(1.4, rawScale)) : 1;
+          const sizePx = ptToPx((run.sizePt ?? textSpec.sizePt ?? 14) * typoScale);
           const weight = (run.bold ?? textSpec.bold) ? 700 : 400;
           const style = (run.italic ?? textSpec.italic) ? "italic" : "normal";
           const color = cssColor(run.color ?? textSpec.color ?? "0F172A");
@@ -368,11 +370,14 @@ export function collectSceneMotionSummary(scenes = []) {
     const transType = typeof scene.transition === "string" ? scene.transition : (scene.transition?.type ?? "fade");
     const transSpeed = typeof scene.transition === "object" ? (scene.transition?.speed ?? "med") : "med";
     const items = [];
+    const morphKeySet = new Set();
     const seenGroups = new Set();
     const counter = { n: 0 };
 
     const walk = (prim, parentAnim = null) => {
       const effectiveAnim = prim.animate !== undefined ? prim.animate : parentAnim;
+      const rawName = String(prim.name ?? "");
+      if (rawName.startsWith("!!")) morphKeySet.add(rawName);
       if (prim.kind === "group") {
         const groupAnim = normalizeAnimSpec(prim.animate);
         const startIdx = counter.n;
@@ -388,6 +393,7 @@ export function collectSceneMotionSummary(scenes = []) {
             preset: groupAnim.preset,
             delayMs: groupAnim.delayMs,
             durMs: groupAnim.durMs,
+            ...(rawName.startsWith("!!") ? { morphKey: rawName } : {}),
           });
         }
         return;
@@ -402,6 +408,7 @@ export function collectSceneMotionSummary(scenes = []) {
           preset: ownAnim.preset,
           delayMs: ownAnim.delayMs,
           durMs: ownAnim.durMs,
+          ...(rawName.startsWith("!!") ? { morphKey: rawName } : {}),
         });
       }
     };
@@ -415,6 +422,7 @@ export function collectSceneMotionSummary(scenes = []) {
       slideIndex: idx,
       transition: transType,
       speed: transSpeed,
+      morphKeys: [...morphKeySet],
       items,
     };
   });

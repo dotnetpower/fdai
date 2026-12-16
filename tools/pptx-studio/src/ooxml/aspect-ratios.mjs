@@ -24,7 +24,11 @@ export function resolveSlideDimensions(aspectRatio = "16:9") {
       formatName: aspectRatio.formatName ?? "Custom",
     };
   }
-  const preset = ASPECT_RATIO_PRESETS[String(aspectRatio ?? "16:9")] ?? ASPECT_RATIO_PRESETS["16:9"];
+  const rawKey = String(aspectRatio ?? "16:9").trim();
+  const preset =
+    ASPECT_RATIO_PRESETS[rawKey] ??
+    Object.values(ASPECT_RATIO_PRESETS).find((p) => p.id.toLowerCase() === rawKey.toLowerCase()) ??
+    ASPECT_RATIO_PRESETS["16:9"];
   return {
     ...preset,
     widthEmu: inToEmu(preset.widthIn),

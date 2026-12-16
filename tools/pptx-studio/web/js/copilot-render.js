@@ -90,6 +90,7 @@ export function buildOutlineCard(msg, handlers) {
           const info = getArchetypeInfo(o.archetype);
           const title = typeof o.slide?.title === "string" ? o.slide.title : `슬라이드 ${i + 1}`;
           return `<div class="copilot-outline-row">
+            <input type="checkbox" data-outline-check="${i}" checked aria-label="슬라이드 ${i + 1} 포함"/>
             <span class="copilot-outline-num">${i + 1}</span>
             <div class="copilot-outline-body">
               <div class="copilot-outline-top">
@@ -105,14 +106,17 @@ export function buildOutlineCard(msg, handlers) {
     </div>
     <div class="copilot-proposal-actions">
       <button class="btn primary sm" type="button" data-apply-outline="replace">
-        ${isEditor ? "전체 덱에 적용" : "이 초안으로 새 덱 만들기"}
+        ${isEditor ? "선택 장표로 덱 교체" : "이 초안으로 새 덱 만들기"}
       </button>
-      ${isEditor ? `<button class="btn sm" type="button" data-apply-outline="insert">현재 슬라이드 뒤에 삽입</button>` : ""}
+      ${isEditor ? `<button class="btn sm" type="button" data-apply-outline="insert">선택 장표 삽입</button>` : ""}
     </div>`;
 
   card.querySelectorAll("[data-apply-outline]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      handlers.onApplyOutline(msg.outline, msg.deckTitle, btn.dataset.applyOutline);
+      const checks = [...card.querySelectorAll("[data-outline-check]")];
+      const selected = msg.outline.filter((_, idx) => checks[idx]?.checked !== false);
+      if (selected.length === 0) return;
+      handlers.onApplyOutline(selected, msg.deckTitle, btn.dataset.applyOutline);
     });
   });
 

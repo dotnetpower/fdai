@@ -108,7 +108,8 @@ export function openInsertProModal(defaultTab = "table") {
     if (!listEl) return;
     try {
       const res = await api.searchIcons(q, "all");
-      listEl.innerHTML = (res.icons ?? []).slice(0, 12).map((ic) =>
+      const iconItems = Array.isArray(res.items) ? res.items : (res.icons ?? []);
+      listEl.innerHTML = iconItems.slice(0, 12).map((ic) =>
         `<button type="button" data-pick-icon="${escapeHtml(ic.id)}" style="padding:5px 8px;border-radius:6px;border:1px solid #334155;background:#0F172A;color:#E2E8F0;font-size:11px;cursor:pointer;">${escapeHtml(ic.label)}</button>`
       ).join("") || "<span style='font-size:11px;color:#94A3B8;'>검색 결과 없음</span>";
       listEl.querySelectorAll("[data-pick-icon]").forEach((btn) => {

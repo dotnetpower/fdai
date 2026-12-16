@@ -1,6 +1,7 @@
 /** I/O Exporters & Importers: Structural PPTX->IR Round-Trip, Full-Scene Thumbnail Handout HTML, 1080p/4K Vector SVG ZIP, Markdown/Marp/Slidev, Live Data Binding, Interactive Offline HTML (Items 101-107). */
 import { buildScenesFromIr } from "../archetypes/renderers.mjs";
 import { renderSceneToSvg } from "../html/scene-svg-renderer.mjs";
+import { parseCommentAuthorsXml, parseCommentsXml } from "../ooxml/comments.mjs";
 import { openPptxArchiveFromBufferSync } from "../pptx-reader.mjs";
 import { resolveTheme } from "../themes.mjs";
 import { emuToIn, escXml } from "../xml-utils.mjs";
@@ -149,10 +150,28 @@ function buildSafeScenes(ir) {
 }
 
 /** Item 101: Structural round-trip reverse-import of any .pptx Buffer into editable Slide IR JSON. */
+const IMAGE_REL_RE = new RegExp("<Relationship[^>]+Id=\"([^\"]+)\"[^>]+Type=\"[^\"]*/image\"[^>]+Target=\"([^\"]+)\"", "g");
+const COMMENT_REL_RE = new RegExp("<Relationship[^>]+Id=\"([^\"]+)\"[^>]+Type=\"[^\"]*/comments\"[^>]+Target=\"([^\"]+)\"", "g");
+const EMBED_RID_RE = new RegExp("r:embed=\"([^\"]+)\"");
+const CNVPR_NAME_RE = new RegExp("<p:cNvPr[^>]*\\bname=\"([^\"]*)\"");
+const BG_SRGB_RE = new RegExp("<a:srgbClr\\b[^>]*val=\"([0-9A-Fa-f]{6})\"");
+
+function mimeForMediaPath(path) {
+  const lower = String(path ?? "").toLowerCase();
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".webp")) return "image/webp";
+  return "application/octet-stream";
+}
+
 export function importPptxToSlideIr(pptxBuffer, title = "Imported Deck") {
   const archive = openPptxArchiveFromBufferSync(pptxBuffer);
   const presXml = archive.readTextSync("ppt/presentation.xml") ?? "";
   const themeXml = archive.readTextSync("ppt/theme/theme1.xml") ?? "";
+  const authorsXml = archive.readTextSync("ppt/commentAuthors.xml") ?? "";
+  const authorsById = parseCommentAuthorsXml(authorsXml);
   const aspectRatio = detectAspectRatioFromPresentationXml(presXml);
   const extractedPalette = extractThemePalette(themeXml);
 
@@ -173,6 +192,17 @@ export function importPptxToSlideIr(pptxBuffer, title = "Imported Deck") {
       const target = m[2].startsWith("../") ? `ppt/${m[2].slice(3)}` : m[2];
       chartRelMap.set(m[1], target);
     }
+    const imageRelMap = new Map();
+    for (const m of relsXml.matchAll(IMAGE_REL_RE)) {
+      const target = m[2].startsWith("../") ? `ppt/${m[2].slice(3)}` : m[2];
+      imageRelMap.set(m[1], target);
+    }
+    let commentTarget = null;
+    for (const m of relsXml.matchAll(COMMENT_REL_RE)) {
+      commentTarget = m[2].startsWith("../") ? `ppt/${m[2].slice(3)}` : m[2];
+      break;
+    }
+
     const chartFrames = extractBlocks(xml, "p:graphicFrame").filter((f) => f.includes("drawingml/2006/chart"));
     const charts = [];
     chartFrames.forEach((frame, ci) => {
@@ -185,11 +215,41 @@ export function importPptxToSlideIr(pptxBuffer, title = "Imported Deck") {
       }
     });
 
+    const picBlocks = extractBlocks(xml, "p:pic");
+    const images = [];
+    picBlocks.forEach((pic, pi) => {
+      const embedM = pic.match(EMBED_RID_RE);
+      const target = embedM ? imageRelMap.get(embedM[1]) : null;
+      if (!target) return;
+      const imgBuf = archive.readBufferSync(target);
+      if (!imgBuf || imgBuf.length === 0) return;
+      const box = parseXfrmInches(pic, { x: 0.72, y: 1.6, w: 5.5, h: 3.6 });
+      const mime = mimeForMediaPath(target);
+      const nameM = pic.match(CNVPR_NAME_RE);
+      images.push({
+        id: `imported-img-${slideNum}-${pi + 1}`,
+        kind: "image",
+        name: nameM ? unescXml(nameM[1]) : `Imported Image ${pi + 1}`,
+        x: box.x,
+        y: box.y,
+        w: box.w,
+        h: box.h,
+        dataUrl: `data:${mime};base64,${imgBuf.toString("base64")}`,
+      });
+    });
+
+    const bgBlock = extractBlocks(xml, "p:bg")[0] ?? "";
+    const bgHexM = bgBlock.match(BG_SRGB_RE);
+    const backgroundColor = bgHexM ? bgHexM[1].toUpperCase() : null;
+
+    const commentsXml = commentTarget ? archive.readTextSync(commentTarget) : null;
+    const comments = commentsXml ? parseCommentsXml(commentsXml, authorsById) : [];
+
     const spBlocks = extractBlocks(xml, "p:sp");
     const shapeTexts = spBlocks.map((sp) => extractTagTexts(sp, "a:t").join(" ")).filter(Boolean);
     const allTexts = shapeTexts.length > 0 ? shapeTexts : extractTagTexts(xml, "a:t");
     const hidden = xml.includes("show=\"0\"");
-    const customElements = [...tables, ...charts];
+    const customElements = [...tables, ...charts, ...images];
     const archetype = idx === 0
       ? "cover"
       : (tables.length > 0 ? "comparison-table-native" : (charts.length > 0 ? "analytics-dashboard" : "visual-story-split"));
@@ -203,12 +263,16 @@ export function importPptxToSlideIr(pptxBuffer, title = "Imported Deck") {
       speakerNotes: notes,
       hidden,
     };
+    if (backgroundColor) slide.backgroundColor = backgroundColor;
     if (tables.length > 0) {
       slide.columns = tables[0].columns;
       slide.rows = tables[0].rows;
     }
     if (customElements.length > 0) {
       slide.customElements = customElements;
+    }
+    if (comments.length > 0) {
+      slide.comments = comments;
     }
     return slide;
   });

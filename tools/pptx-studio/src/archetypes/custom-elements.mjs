@@ -46,7 +46,9 @@ export function buildCustomElementPrimitives(slide, theme) {
         rows: Array.isArray(el.rows) ? el.rows : [["Metric", "100%"]],
         merges: Array.isArray(el.merges) ? el.merges : [],
         headerFill: el.headerFill ?? theme?.palette?.accent1 ?? "1D4ED8",
-        zebraFill: el.zebraFill ?? (isDark ? "1E293B" : "F8FAFC"),
+        zebra: el.zebra !== false,
+        zebraFill: el.zebra === false ? (isDark ? "0B1220" : "FFFFFF") : (el.zebraFill ?? (isDark ? "1E293B" : "F8FAFC")),
+        ...(el.animate !== undefined ? { animate: el.animate } : {}),
       });
       continue;
     }
@@ -65,7 +67,9 @@ export function buildCustomElementPrimitives(slide, theme) {
         title: spec.title ?? name,
         categories: Array.isArray(spec.categories) && spec.categories.length > 0 ? spec.categories : ["Q1", "Q2", "Q3", "Q4"],
         series: Array.isArray(spec.series) && spec.series.length > 0 ? spec.series : [{ name: "Series 1", values: [25, 40, 58, 76] }],
+        showDataLabels: spec.showDataLabels !== false,
         showLegend: spec.showLegend !== false,
+        ...(el.animate !== undefined ? { animate: el.animate } : {}),
       });
       continue;
     }
@@ -94,7 +98,7 @@ export function buildCustomElementPrimitives(slide, theme) {
         mask: "roundRect",
         cornerRadius: 3600,
         shadow: { color: "0F172A", alpha: isDark ? 0.32 : 0.12, blurPt: 14, distPt: 4, angleDeg: 90 },
-        animate: { preset: "fade-glide", delayMs: 180 + i * 60, durMs: 420 },
+        animate: el.animate !== undefined ? el.animate : { preset: "fade-glide", delayMs: 180 + i * 60, durMs: 420 },
       });
       continue;
     }
@@ -110,11 +114,11 @@ export function buildCustomElementPrimitives(slide, theme) {
         h,
         pngKey: el.captureKey ? `custom-cap-${el.id}` : `custom-img-${el.id}`,
         alt: el.caption || name,
-        fit: "cover",
+        fit: el.fit === "contain" ? "contain" : "cover",
         mask: "roundRect",
         cornerRadius: 3800,
         shadow: { color: "0F172A", alpha: isDark ? 0.36 : 0.16, blurPt: 18, distPt: 6, angleDeg: 90 },
-        animate: { preset: "fade-glide", delayMs: 180 + i * 60, durMs: 440 },
+        animate: el.animate !== undefined ? el.animate : { preset: "fade-glide", delayMs: 180 + i * 60, durMs: 440 },
       });
       continue;
     }

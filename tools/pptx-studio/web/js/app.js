@@ -11,6 +11,7 @@ import { renderDesignPanel, wireDesignPanelEvents } from "./design-panel.js";
 import { renderGates, wireGatesEvents } from "./gates-panel.js";
 import { renderHomeDecks, wireHomeEvents } from "./home.js";
 import { renderContextInspector, switchInspectorTab, wireInspectorEvents } from "./inspector.js";
+import { renderRightPanelBreadcrumb, wireRightPanelShell } from "./right-panel-shell.js";
 import { syncRibbonState, wireRibbonEvents } from "./ribbon.js";
 import { navigateToDeck, navigateToHome, parseRoute, syncSlideUrl, watchPopState } from "./router.js";
 import { clearSelection, cycleSelection, syncSelectionOverlay, wireSelectionEvents } from "./selection.js";
@@ -118,6 +119,7 @@ async function requestPreview() {
     state.lastMotionSummary = Array.isArray(data.motionSummary) ? data.motionSummary : [];
     state.lastFactReport = data.factReport;
     state.lastCopyReport = data.copyReport;
+    state.lastQaSummary = data.qaSummary ?? null;
     renderGates(callbacks);
     renderSlideList(callbacks);
     renderStageSlide(callbacks);
@@ -145,6 +147,7 @@ async function flushAutoSave() {
         pinnedCoverBgThemeId: state.pinnedCoverBgThemeId,
         exportMode: $("exportModeSelect")?.value ?? "design-dna",
         preserveTemplateBackground: Boolean($("tweakPreserveBg")?.checked),
+        customTheme: state.customThemesById.get(state.ir.theme) ?? null,
       },
       expectedRevision: state.activeDeckRevision,
     });
@@ -193,6 +196,9 @@ async function openDeckById(deckId, { slideIndex = 0, viewMode = "single", updat
     state.dirty = false;
     if (deck.settings?.pinnedCoverBgThemeId !== undefined) {
       state.pinnedCoverBgThemeId = deck.settings.pinnedCoverBgThemeId;
+    }
+    if (deck.settings?.customTheme?.id) {
+      state.customThemesById.set(deck.settings.customTheme.id, deck.settings.customTheme);
     }
     if ($("deckTitleInput")) $("deckTitleInput").value = state.ir.meta?.title ?? "Untitled Deck";
     document.title = `${state.ir.meta?.title ?? "Deck"} — FDAI PPTX Studio`;
@@ -310,6 +316,8 @@ const callbacks = {
   },
   onSelectionChanged: (sel) => {
     if (sel) switchInspectorTab("props");
+    renderRightPanelBreadcrumb(callbacks);
+    syncCopilotContext();
     renderContextInspector(callbacks, { forceSync: true });
   },
   onDeckMutated: ({ keepSelection = false, forceSync = false, rerenderStage = false } = {}) => {
@@ -474,6 +482,7 @@ async function init() {
   wireSlideNavEvents(callbacks);
   wireStageEvents(callbacks);
   wireSelectionEvents(callbacks);
+  wireRightPanelShell(callbacks);
   wireInspectorEvents(callbacks);
   mountDockedCopilot(callbacks);
   wireDesignPanelEvents(callbacks);
