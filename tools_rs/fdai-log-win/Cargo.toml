@@ -1,0 +1,25 @@
+[package]
+name = "fdai-log-win"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Standalone Pure-Rust Windows, Active Directory, and Exchange Server DFIR intrusion log analyzer CLI with executive Excel (.xlsx) reporting"
+
+[[bin]]
+name = "fdai-log-win"
+path = "src/main.rs"
+
+[lib]
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
+fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }
+fdai-xlsx-export = { path = "../../crates/adapters/fdai-xlsx-export" }
+flate2 = { workspace = true }
+ring = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

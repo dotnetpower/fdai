@@ -1080,6 +1080,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fdai-log-win"
+version = "0.1.0"
+dependencies = [
+ "fdai-contracts",
+ "fdai-domain-core",
+ "fdai-xlsx-export",
+ "flate2",
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fdai-manager"
 version = "0.1.0"
 dependencies = [

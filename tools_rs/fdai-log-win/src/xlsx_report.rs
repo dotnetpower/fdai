@@ -1,0 +1,1282 @@
+//! Executive & DFIR Analyst Excel (`.xlsx`) workbook builder for `fdai-log-win`.
+//!
+//! Produces a multi-worksheet, styled, formula-injection-safe `.xlsx` report using
+//! `fdai-contracts::xlsx_workbook::WorkbookSpec` and `fdai-xlsx-export::render_xlsx_bytes`:
+//! - Tab 0: Executive Breach Summary (Verdict, 8 KPI Cards, Highlights, Native Charts, TOC)
+//! - Sheet 1: Findings & Plain-Language Explanations (What, Impact, False-Positive Check, Remediation)
+//! - Sheet 2: Multi-Stage Kill-Chain Correlation
+//! - Sheet 3: Chronological Forensic Timeline (with EventRecordID / Line pointers)
+//! - Sheet 4: Suspect Hosts Risk Ranking
+//! - Sheet 5: Suspect Accounts & Source IPs (Public vs Private tagging)
+//! - Sheet 6: Prioritized Incident Response Remediation Plan
+//! - Sheet 7: Daily Trend & Log Coverage / File Inventory
+//! - Sheet 8: DFIR Glossary & Windows Event ID / Exchange Exploit Reference Guide
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use std::collections::BTreeSet;
+
+use fdai_contracts::xlsx_workbook::{
+    CellValue, ChartKind, ChartSeriesSpec, ChartSpec, ColumnKind, ColumnSpec, ColumnTotal,
+    DetailSheetSpec, HighlightItem, KpiCardSpec, KpiValueSource, MeasurementState, SheetCategory,
+    SummarySpec, Tone, ValueFormat, WorkbookLocale, WorkbookMeta, WorkbookSpec,
+    XLSX_WORKBOOK_SPEC_SCHEMA_VERSION,
+};
+use fdai_xlsx_export::{render_xlsx_bytes, RenderedWorkbook};
+use ring::hmac;
+
+use crate::model::{
+    BreachVerdict, ForensicFinding, OnPremAnalysisReport, Severity,
+};
+use crate::rules_catalog::{lookup_rule, RULES_CATALOG};
+use crate::time_util::unix_ms_to_iso_utc;
+
+/// Options controlling Excel report localization and optional PII masking.
+#[derive(Clone, Debug)]
+pub struct XlsxReportOptions {
+    pub locale: WorkbookLocale,
+    /// When `true`, replaces raw hostnames, accounts, and IP addresses with deterministic
+    /// per-run HMAC-SHA256 pseudonyms for safe external sharing.
+    /// Defaults to `false` for offline IR workstations so analysts see raw IOCs immediately.
+    pub mask_pii: bool,
+    pub max_timeline_rows: usize,
+    pub scope_label: Option<String>,
+}
+
+impl Default for XlsxReportOptions {
+    fn default() -> Self {
+        Self {
+            locale: WorkbookLocale::Ko,
+            mask_pii: false,
+            max_timeline_rows: 5_000,
+            scope_label: None,
+        }
+    }
+}
+
+struct Masker {
+    enabled: bool,
+    key: hmac::Key,
+}
+
+impl Masker {
+    fn new(enabled: bool, seed_rows: u64) -> Self {
+        let mut key_bytes = [0u8; 32];
+        let pid = std::process::id().to_le_bytes();
+        let rc = seed_rows.to_le_bytes();
+        for i in 0..8 {
+            key_bytes[i] = pid[i % 4] ^ 0x5a;
+            key_bytes[8 + i] = rc[i] ^ 0xa5;
+            key_bytes[16 + i] = rc[7 - i].wrapping_add(i as u8 * 17);
+            key_bytes[24 + i] = pid[3 - (i % 4)] ^ rc[i];
+        }
+        Self {
+            enabled,
+            key: hmac::Key::new(hmac::HMAC_SHA256, &key_bytes),
+        }
+    }
+
+    fn mask_token(&self, prefix: &str, raw: &str) -> String {
+        let clean = raw.trim();
+        if clean.is_empty() || clean == "-" {
+            return String::from("-");
+        }
+        if !self.enabled {
+            return clean.to_string();
+        }
+        let tag = hmac::sign(&self.key, clean.to_ascii_lowercase().as_bytes());
+        let bytes = tag.as_ref();
+        format!(
+            "{prefix}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5]
+        )
+    }
+
+    fn mask_list(&self, prefix: &str, items: &BTreeSet<String>, cap: usize) -> String {
+        if items.is_empty() {
+            return String::from("-");
+        }
+        items
+            .iter()
+            .take(cap)
+            .map(|s| self.mask_token(prefix, s))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Build a validated [`WorkbookSpec`] from an [`OnPremAnalysisReport`].
+pub fn build_onprem_xlsx_spec(
+    report: &OnPremAnalysisReport,
+    opts: &XlsxReportOptions,
+) -> Result<WorkbookSpec, String> {
+    let loc = opts.locale;
+    let masker = Masker::new(opts.mask_pii, report.total_events_seen);
+
+    let sheets = vec![
+        build_findings_guide_sheet(report, &masker, loc),
+        build_killchain_sheet(report, &masker, loc),
+        build_timeline_sheet(report, &masker, opts.max_timeline_rows, loc),
+        build_host_risk_sheet(report, &masker, loc),
+        build_actors_and_ips_sheet(report, &masker, loc),
+        build_remediation_plan_sheet(report, loc),
+        build_daily_trend_sheet(report, loc),
+        build_file_coverage_sheet(report, loc),
+        build_glossary_sheet(loc),
+    ];
+
+    let kpi_cards = build_kpi_cards(report, loc);
+    let highlights = build_highlights(report, &masker, loc);
+    let charts = build_charts(report, loc);
+    let narrative = build_executive_narrative(report, opts.mask_pii, loc);
+
+    let window_str = match (report.from_utc.as_deref(), report.to_utc.as_deref()) {
+        (Some(f), Some(t)) => format!("{f} .. {t}"),
+        (Some(f), None) => format!("{f} .. latest"),
+        (None, Some(t)) => format!("earliest .. {t}"),
+        (None, None) => loc
+            .pick("All observed timestamps (UTC)", "수집 로그 전체 기간 (UTC)")
+            .to_string(),
+    };
+
+    let scope_str = opts.scope_label.clone().unwrap_or_else(|| {
+        if opts.mask_pii {
+            loc.pick(
+                "On-Premises Windows / AD / Exchange DFIR (Sanitized Zero-PII Mode)",
+                "온프레미스 Windows / AD / Exchange 침해 분석 (PII 가명화 공유용)",
+            )
+            .to_string()
+        } else {
+            loc.pick(
+                "On-Premises Windows / AD / Exchange DFIR (Offline Forensic IOC Detail)",
+                "온프레미스 Windows / AD / Exchange 침해 분석 (오프라인 현장 IOC 상세 포함)",
+            )
+            .to_string()
+        }
+    });
+
+    let spec = WorkbookSpec {
+        schema_version: String::from(XLSX_WORKBOOK_SPEC_SCHEMA_VERSION),
+        meta: WorkbookMeta {
+            title: loc
+                .pick(
+                    "FDAI On-Premises Intrusion Analysis Report (Windows / AD / Exchange)",
+                    "FDAI 온프레미스 침해사고 로그 분석 보고서 (Windows / AD / Exchange)",
+                )
+                .to_string(),
+            subtitle: format!(
+                "{} | {}",
+                report.verdict.label(loc),
+                loc.pick(
+                    "Pure-Rust Offline DFIR Engine (fdai-log-win)",
+                    "Pure-Rust 오프라인 침해 포렌식 분석기 (fdai-log-win)"
+                )
+            ),
+            organization: String::from("FDAI Security Forensics"),
+            locale: loc,
+            window: window_str,
+            scope: scope_str,
+            generated_at: report.generated_at_utc.clone(),
+            measurement_state: MeasurementState::Measured,
+            report_id: Some(format!("fdai-log-win-{}", report.tool_version)),
+            source_digest: None,
+        },
+        summary: SummarySpec {
+            sheet_name: Some(loc.pick("00_Summary", "00_침해분석요약").to_string()),
+            executive_narrative: narrative,
+            kpi_cards,
+            highlights,
+            charts,
+            include_toc: true,
+        },
+        sheets,
+    };
+
+    spec.validate()
+        .map_err(|e| format!("failed to validate generated Excel workbook spec: {e}"))?;
+    Ok(spec)
+}
+
+/// Render an [`OnPremAnalysisReport`] directly into in-memory `.xlsx` bytes.
+pub fn render_onprem_xlsx_bytes(
+    report: &OnPremAnalysisReport,
+    opts: &XlsxReportOptions,
+) -> Result<RenderedWorkbook, String> {
+    let spec = build_onprem_xlsx_spec(report, opts)?;
+    render_xlsx_bytes(&spec).map_err(|e| format!("failed to render Excel workbook: {e}"))
+}
+
+fn build_executive_narrative(
+    report: &OnPremAnalysisReport,
+    mask_pii: bool,
+    loc: WorkbookLocale,
+) -> String {
+    let verdict_txt = report.verdict.label(loc);
+    let public_ips = report.ip_profiles.iter().filter(|i| !i.is_private).count();
+    let gap_note = if report.anti_forensics_detected {
+        loc.pick(
+            " WARNING: Anti-forensics log clearing or audit policy tampering (Event 1102/104/4719) was detected; correlate with central SIEM/DC/firewall logs immediately.",
+            " [경고] 보안 로그 삭제 또는 감사 정책 약화(Event 1102/104/4719) 흔적이 발견되었습니다. 로컬 로그가 불완전할 수 있으므로 방화벽/DC/SIEM 로그를 즉시 함께 확보하세요.",
+        )
+    } else if !report.detected_log_gaps.is_empty() {
+        loc.pick(
+            " Note: Multi-day log coverage gaps were detected; verify log rotation or missing host exports.",
+            " [참고] 수집된 로그에 일자 공백 구간이 존재합니다. 로그 로테이션 또는 누락된 서버 로그가 있는지 확인하세요.",
+        )
+    } else {
+        ""
+    };
+    let privacy_note = if mask_pii {
+        loc.pick(
+            " (Sanitized mode: hostnames, accounts, and IPs are pseudonymized.)",
+            " (가명화 모드: 호스트명, 계정, IP가 외부 공유용으로 익명 처리되었습니다.)",
+        )
+    } else {
+        loc.pick(
+            " (Offline IR mode: raw IOCs including hostnames, accounts, IPs, and command lines are shown for immediate containment.)",
+            " (현장 대응 모드: 즉시 격리·조치를 위해 실제 호스트명, 계정, IP, 명령어 및 EventRecordID가 포함되어 있습니다.)",
+        )
+    };
+
+    match loc {
+        WorkbookLocale::Ko => format!(
+            "[종합 판정: {verdict_txt}] 총 {}개 로그 파일에서 {}건의 이벤트를 분석한 결과, 치명적(CRITICAL) {}건, 높음(HIGH) {}건, 보통(MEDIUM) {}건의 침해 의심 징후가 탐지되었습니다. 다단계 연쇄 공격(킬체인) {}건이 상관분석되었으며, 침해 의심 호스트 {}대, 의심 계정 {}개, 의심 출발지 IP {}개(외부 공인 IP {}개)가 식별되었습니다. '01_탐지해설' 시트에서 각 공격의 원리와 오탐 확인 방법·즉시 조치 절차를 확인하고, '03_포렌식타임라인' 시트에서 시간순 원본 증거를 추적하세요.{gap_note}{privacy_note}",
+            report.files_scanned,
+            report.in_window_events,
+            report.critical_count,
+            report.high_count,
+            report.medium_count,
+            report.kill_chains.len(),
+            report.host_profiles.len(),
+            report.actor_profiles.len(),
+            report.ip_profiles.len(),
+            public_ips,
+        ),
+        WorkbookLocale::En => format!(
+            "[Overall Verdict: {verdict_txt}] Evaluated {} events across {} files, identifying {} CRITICAL, {} HIGH, and {} MEDIUM intrusion findings. Correlated {} multi-stage kill-chain(s) involving {} suspect host(s), {} suspect account(s), and {} source IP(s) ({} public). Review '01_Findings_Guide' for plain-language attack explanations, false-positive checks, and remediation steps, and '03_Timeline' for chronological source evidence.{gap_note}{privacy_note}",
+            report.in_window_events,
+            report.files_scanned,
+            report.critical_count,
+            report.high_count,
+            report.medium_count,
+            report.kill_chains.len(),
+            report.host_profiles.len(),
+            report.actor_profiles.len(),
+            report.ip_profiles.len(),
+            public_ips,
+        ),
+    }
+}
+
+fn build_kpi_cards(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> Vec<KpiCardSpec> {
+    let verdict_tone = match report.verdict {
+        BreachVerdict::LikelyCompromised => Tone::Critical,
+        BreachVerdict::HighRiskIndicators => Tone::Warning,
+        BreachVerdict::SuspiciousActivity => Tone::Info,
+        BreachVerdict::NoMajorIndicators => Tone::Positive,
+    };
+    let verdict_short = match report.verdict {
+        BreachVerdict::LikelyCompromised => loc.pick("LIKELY BREACH", "침해 의심 높음"),
+        BreachVerdict::HighRiskIndicators => loc.pick("HIGH RISK", "고위험 징후"),
+        BreachVerdict::SuspiciousActivity => loc.pick("SUSPICIOUS", "주의/점검 필요"),
+        BreachVerdict::NoMajorIndicators => loc.pick("CLEAN", "특이 징후 없음"),
+    };
+
+    vec![
+        KpiCardSpec {
+            label: loc.pick("Breach Verdict", "종합 침해 판정").to_string(),
+            value: KpiValueSource::Static {
+                value: CellValue::text(verdict_short),
+            },
+            format: ValueFormat::Text,
+            delta_note: format!("{} rules triggered", report.rule_summaries.len()),
+            tone: verdict_tone,
+            target_sheet_id: Some(String::from("findings_guide")),
+        },
+        KpiCardSpec {
+            label: loc.pick("CRITICAL Alerts", "치명적 (CRITICAL)").to_string(),
+            value: KpiValueSource::Static {
+                value: CellValue::Integer(report.critical_count as i64),
+            },
+            format: ValueFormat::Integer,
+            delta_note: loc.pick("Immediate containment", "즉시 격리/대응 대상").to_string(),
+            tone: if report.critical_count > 0 { Tone::Critical } else { Tone::Positive },
+            target_sheet_id: Some(String::from("findings_guide")),
+        },
+        KpiCardSpec {
+            label: loc.pick("HIGH Alerts", "높음 (HIGH)").to_string(),
+            value: KpiValueSource::Static {
+                value: CellValue::Integer(report.high_count as i64),
+            },
+            format: ValueFormat::Integer,
+            delta_note: format!("MEDIUM: {}", report.medium_count),
+            tone: if report.high_count > 0 { Tone::Warning } else { Tone::Positive },
+            target_sheet_id: Some(String::from("findings_guide")),
+        },
+        KpiCardSpec {
+            label: loc.pick("Kill-Chains", "연쇄 킬체인").to_string(),
+            value: KpiValueSource::Static {
+                value: CellValue::Integer(report.kill_chains.len() as i64),
+            },
+            format: ValueFormat::Integer,
+            delta_note: loc.pick("Multi-stage correlated", "2단계 이상 연쇄 공격").to_string(),
+            tone: if !report.kill_chains.is_empty() { Tone::Critical } else { Tone::Neutral },
+            target_sheet_id: Some(String::from("kill_chains")),
+        },
+        KpiCardSpec {
+            label: loc.pick("Suspect Hosts", "침해 의심 호스트").to_string(),
+            value: KpiValueSource::Static {
+                value: CellValue::Integer(report.host_profiles.len() as i64),
+            },
+            format: ValueFormat::Integer,
+            delta_note: loc.pick("Ranked by risk score", "위험 점수 순위").to_string(),
+            tone: if !report.host_profiles.is_empty() { Tone::Warning } else { Tone::Neutral },
+            target_sheet_id: Some(String::from("suspect_hosts")),
+        },
+        KpiCardSpec {
+            label: loc.pick("Suspect Accounts / IPs", "의심 계정 / IP").to_string(),
+            value: KpiValueSource::Static {
+                value: CellValue::text(format!(
+                    "{} / {}",
+                    report.actor_profiles.len(),
+                    report.ip_profiles.len()
+                )),
+            },
+            format: ValueFormat::Text,
+            delta_note: format!(
+                "{} {}",
+                report.ip_profiles.iter().filter(|i| !i.is_private).count(),
+                loc.pick("public IPs", "외부 공인 IP")
+            ),
+            tone: if !report.actor_profiles.is_empty() || !report.ip_profiles.is_empty() {
+                Tone::Warning
+            } else {
+                Tone::Neutral
+            },
+            target_sheet_id: Some(String::from("suspect_actors_ips")),
+        },
+        KpiCardSpec {
+            label: loc.pick("Events Analyzed", "분석 이벤트 수").to_string(),
+            value: KpiValueSource::Static {
+                value: CellValue::Integer(report.in_window_events as i64),
+            },
+            format: ValueFormat::Integer,
+            delta_note: format!(
+                "{} {} ({}ms)",
+                report.files_scanned,
+                loc.pick("files", "개 파일"),
+                report.elapsed_ms
+            ),
+            tone: Tone::Info,
+            target_sheet_id: Some(String::from("daily_trend")),
+        },
+        KpiCardSpec {
+            label: loc.pick("Log Tamper / Gaps", "로그 삭제 / 공백").to_string(),
+            value: KpiValueSource::Static {
+                value: CellValue::text(if report.anti_forensics_detected {
+                    loc.pick("TAMPERED", "삭제 탐지됨")
+                } else if !report.detected_log_gaps.is_empty() {
+                    loc.pick("GAPS FOUND", "공백 구간 있음")
+                } else {
+                    loc.pick("INTACT", "이상 없음")
+                }),
+            },
+            format: ValueFormat::Text,
+            delta_note: format!("{} {}", report.detected_log_gaps.len(), loc.pick("notices", "건 주의")),
+            tone: if report.anti_forensics_detected {
+                Tone::Critical
+            } else if !report.detected_log_gaps.is_empty() {
+                Tone::Warning
+            } else {
+                Tone::Positive
+            },
+            target_sheet_id: Some(String::from("file_coverage")),
+        },
+    ]
+}
+
+fn build_highlights(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> Vec<HighlightItem> {
+    let mut items: Vec<HighlightItem> = Vec::new();
+
+    for kc in report.kill_chains.iter().take(4) {
+        let pivot_disp = masker.mask_token(&kc.pivot_type, &kc.pivot_value);
+        items.push(HighlightItem {
+            severity: if kc.severity == Severity::Critical { Tone::Critical } else { Tone::Warning },
+            category: loc.pick("Kill-Chain", "연쇄 킬체인").to_string(),
+            headline: format!(
+                "[{}] {} ({} {})",
+                kc.chain_id,
+                pivot_disp,
+                kc.stages.len(),
+                loc.pick("stages", "단계 공격")
+            ),
+            detail: match loc {
+                WorkbookLocale::Ko => kc.narrative_ko.clone(),
+                WorkbookLocale::En => kc.narrative_en.clone(),
+            },
+            recommended_action: match loc {
+                WorkbookLocale::Ko => kc.recommended_action_ko.clone(),
+                WorkbookLocale::En => kc.recommended_action_en.clone(),
+            },
+            target_sheet_id: Some(String::from("kill_chains")),
+        });
+    }
+
+    for rs in report.rule_summaries.iter().take(6) {
+        if items.len() >= 8 {
+            break;
+        }
+        let spec = lookup_rule(&rs.rule_id);
+        let sev = rs.severity.unwrap_or(spec.severity);
+        let tone = match sev {
+            Severity::Critical => Tone::Critical,
+            Severity::High => Tone::Warning,
+            _ => Tone::Info,
+        };
+        items.push(HighlightItem {
+            severity: tone,
+            category: spec.mitre_id.to_string(),
+            headline: format!("[{}] {} ({}x)", rs.rule_id, spec.title(loc), rs.count),
+            detail: format!("{} {}", spec.what(loc), spec.impact(loc)),
+            recommended_action: spec.remediation(loc).to_string(),
+            target_sheet_id: Some(String::from("findings_guide")),
+        });
+    }
+
+    if items.is_empty() {
+        items.push(HighlightItem {
+            severity: Tone::Positive,
+            category: loc.pick("Baseline", "점검 결과").to_string(),
+            headline: loc
+                .pick(
+                    "No high-confidence intrusion signatures detected in scanned logs",
+                    "스캔한 로그에서 고위험 침해 시그니처가 탐지되지 않았습니다",
+                )
+                .to_string(),
+            detail: loc
+                .pick(
+                    "All evaluated Windows Event, Active Directory, Exchange, and IIS logs completed cleanly without matching breach rules.",
+                    "분석한 Windows 이벤트, AD, Exchange, IIS 로그에서 주요 침해 규칙과 일치하는 이벤트가 발견되지 않았습니다.",
+                )
+                .to_string(),
+            recommended_action: loc
+                .pick(
+                    "Confirm that Security.evtx, PowerShell Operational, Sysmon, IIS W3C, and Exchange HttpProxy/Cmdlet logs covering the full incident timeframe were included.",
+                    "사고 기간 전체의 Security.evtx, PowerShell Operational, Sysmon, IIS W3C, Exchange HttpProxy/Cmdlet 로그가 빠짐없이 포함되었는지 '07_스캔파일현황' 시트에서 확인하세요.",
+                )
+                .to_string(),
+            target_sheet_id: Some(String::from("file_coverage")),
+        });
+    }
+
+    items
+}
+
+fn build_charts(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> Vec<ChartSpec> {
+    let mut charts: Vec<ChartSpec> = Vec::new();
+
+    // Chart 1: Alerts by Severity
+    charts.push(ChartSpec {
+        title: loc.pick("Alerts by Severity", "심각도별 침해 탐지 건수").to_string(),
+        subtitle: Some(loc.pick("Total rule hits across all logs", "전체 로그 기준 심각도 분포").to_string()),
+        kind: ChartKind::Column,
+        categories: vec![
+            String::from("CRITICAL"),
+            String::from("HIGH"),
+            String::from("MEDIUM"),
+            String::from("LOW"),
+        ],
+        series: vec![ChartSeriesSpec {
+            name: loc.pick("Findings", "탐지 건수").to_string(),
+            values: vec![
+                report.critical_count as f64,
+                report.high_count as f64,
+                report.medium_count as f64,
+                report.low_count as f64,
+            ],
+            color_hex: Some(String::from("C0392B")),
+        }],
+        value_format: ValueFormat::Integer,
+        show_data_labels: true,
+    });
+
+    // Chart 2: Top Triggered Rules (if any)
+    if !report.rule_summaries.is_empty() {
+        let top: Vec<_> = report.rule_summaries.iter().take(8).collect();
+        charts.push(ChartSpec {
+            title: loc.pick("Top Triggered Intrusion Rules", "상위 탐지 규칙 분포").to_string(),
+            subtitle: Some(loc.pick("Most frequently matched rules", "빈도 상위 침해 규칙").to_string()),
+            kind: ChartKind::Bar,
+            categories: top.iter().map(|r| r.rule_id.clone()).collect(),
+            series: vec![ChartSeriesSpec {
+                name: loc.pick("Hits", "탐지 건수").to_string(),
+                values: top.iter().map(|r| r.count as f64).collect(),
+                color_hex: Some(String::from("D35400")),
+            }],
+            value_format: ValueFormat::Integer,
+            show_data_labels: true,
+        });
+    }
+
+    // Chart 3: Log Volume by Domain
+    if !report.domain_event_counts.is_empty() {
+        let cats: Vec<String> = report.domain_event_counts.keys().cloned().collect();
+        let vals: Vec<f64> = report.domain_event_counts.values().map(|&v| v as f64).collect();
+        charts.push(ChartSpec {
+            title: loc.pick("Scanned Events by Domain", "도메인별 분석 로그 건수").to_string(),
+            subtitle: Some(loc.pick("Coverage across AD / Exchange / IIS / Windows", "AD / Exchange / IIS / Windows 로그 커버리지").to_string()),
+            kind: ChartKind::Doughnut,
+            categories: cats,
+            series: vec![ChartSeriesSpec {
+                name: loc.pick("Events", "이벤트 수").to_string(),
+                values: vals,
+                color_hex: None,
+            }],
+            value_format: ValueFormat::Integer,
+            show_data_labels: true,
+        });
+    }
+
+    // Chart 4: Daily Intrusion Trend
+    let dated: Vec<_> = report
+        .daily_buckets
+        .iter()
+        .filter(|d| d.date_utc != "unknown")
+        .take(31)
+        .collect();
+    if !dated.is_empty() {
+        charts.push(ChartSpec {
+            title: loc.pick("Daily Critical & High Alert Trend", "일자별 침해 경보 추이").to_string(),
+            subtitle: Some(loc.pick("UTC date buckets", "UTC 일자별 CRITICAL / HIGH 추이").to_string()),
+            kind: ChartKind::Line,
+            categories: dated.iter().map(|d| d.date_utc.clone()).collect(),
+            series: vec![
+                ChartSeriesSpec {
+                    name: String::from("CRITICAL"),
+                    values: dated.iter().map(|d| d.critical_findings as f64).collect(),
+                    color_hex: Some(String::from("C0392B")),
+                },
+                ChartSeriesSpec {
+                    name: String::from("HIGH"),
+                    values: dated.iter().map(|d| d.high_findings as f64).collect(),
+                    color_hex: Some(String::from("E67E22")),
+                },
+            ],
+            value_format: ValueFormat::Integer,
+            show_data_labels: true,
+        });
+    }
+
+    charts
+}
+
+/// Sheet 1: Plain-language Findings & Explanations (the most valuable sheet for understanding results!).
+fn build_findings_guide_sheet(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let mut rows: Vec<Vec<CellValue>> = Vec::new();
+    for rs in &report.rule_summaries {
+        let spec = lookup_rule(&rs.rule_id);
+        let sev = rs.severity.unwrap_or(spec.severity);
+        let dom = rs.domain.unwrap_or(spec.domain);
+        let span = format_ts_span(rs.first_seen_ms, rs.last_seen_ms);
+        let ioc_summary = format!(
+            "Hosts: {} | Actors: {} | IPs: {}",
+            masker.mask_list("HOST", &rs.sample_hosts, 5),
+            masker.mask_list("USER", &rs.sample_actors, 5),
+            masker.mask_list("IP", &rs.sample_ips, 5),
+        );
+        rows.push(vec![
+            CellValue::text(sev.label(loc)),
+            CellValue::text(&rs.rule_id),
+            CellValue::text(dom.label(loc)),
+            CellValue::text(spec.title(loc)),
+            CellValue::text(format!("{} ({})", spec.mitre_id, spec.mitre_tactic)),
+            CellValue::Integer(rs.count as i64),
+            CellValue::text(span),
+            CellValue::text(ioc_summary),
+            CellValue::text(spec.what(loc)),
+            CellValue::text(spec.impact(loc)),
+            CellValue::text(spec.fp_check(loc)),
+            CellValue::text(spec.remediation(loc)),
+        ]);
+    }
+    if rows.is_empty() {
+        rows.push(vec![
+            CellValue::text(loc.pick("CLEAN", "정상")),
+            CellValue::text("-"),
+            CellValue::text("-"),
+            CellValue::text(loc.pick("No intrusion rules matched", "탐지된 침해 규칙 없음")),
+            CellValue::text("-"),
+            CellValue::Integer(0),
+            CellValue::text("-"),
+            CellValue::text("-"),
+            CellValue::text(loc.pick("No breach indicators observed in analyzed events.", "분석된 이벤트에서 침해 의심 패턴이 발견되지 않았습니다.")),
+            CellValue::text("-"),
+            CellValue::text(loc.pick("Verify full log retention and missing channels.", "로그 보관 기간 및 누락 채널 여부를 확인하세요.")),
+            CellValue::text(loc.pick("Maintain continuous audit logging (4688, 4104, Sysmon, IIS).", "보안 감사(4688, PowerShell 4104, Sysmon, IIS)가 활성화되어 있는지 점검하세요.")),
+        ]);
+    }
+
+    DetailSheetSpec {
+        id: String::from("findings_guide"),
+        name: loc.pick("01_Findings_Guide", "01_탐지해설").to_string(),
+        title: loc
+            .pick(
+                "Intrusion Findings with Plain-Language Explanations & Remediation",
+                "침해 탐지 항목별 상세 해설 · 오탐 확인 · 즉시 조치 가이드",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                "Each detected rule is explained in plain language: what the attack does, why it is dangerous, how to verify false positives, and exact containment steps.",
+                "탐지된 모든 규칙에 대해 '무슨 공격인지 / 왜 위험한지 / 정상 작업과 어떻게 구분하는지 / 지금 당장 무엇을 조치해야 하는지'를 쉽게 설명합니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Security,
+        columns: vec![
+            col(loc.pick("Severity", "심각도"), ColumnKind::StatusBadge, 14.0, 20.0, false, ColumnTotal::Count),
+            col(loc.pick("Rule ID", "규칙 ID"), ColumnKind::Text, 20.0, 26.0, false, ColumnTotal::None),
+            col(loc.pick("Domain", "도메인"), ColumnKind::Text, 18.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Detection Title", "탐지 항목명"), ColumnKind::Text, 30.0, 42.0, true, ColumnTotal::None),
+            col(loc.pick("MITRE ATT&CK", "MITRE ATT&CK"), ColumnKind::Text, 20.0, 30.0, true, ColumnTotal::None),
+            col(loc.pick("Hit Count", "탐지 건수"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Observed Window (UTC)", "발생 기간 (UTC)"), ColumnKind::Text, 22.0, 34.0, true, ColumnTotal::None),
+            col(loc.pick("Key IOCs (Hosts / Accounts / IPs)", "주요 식별 IOC (호스트 / 계정 / IP)"), ColumnKind::Text, 30.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("What Happened (Explanation)", "무슨 공격/행위인가 (상세 설명)"), ColumnKind::Text, 38.0, 56.0, true, ColumnTotal::None),
+            col(loc.pick("Security Impact", "왜 위험한가 (침해 영향)"), ColumnKind::Text, 32.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("False-Positive Check", "오탐 확인 포인트"), ColumnKind::Text, 30.0, 46.0, true, ColumnTotal::None),
+            col(loc.pick("Immediate Remediation", "권장 즉시 조치 (Remediation)"), ColumnKind::Text, 38.0, 58.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
+/// Sheet 2: Multi-stage Kill-Chain Correlation.
+fn build_killchain_sheet(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let mut rows: Vec<Vec<CellValue>> = Vec::new();
+    for kc in &report.kill_chains {
+        let domains = kc
+            .domains
+            .iter()
+            .map(|d| d.label(loc))
+            .collect::<Vec<_>>()
+            .join(", ");
+        rows.push(vec![
+            CellValue::text(&kc.chain_id),
+            CellValue::text(kc.severity.label(loc)),
+            CellValue::text(&kc.pivot_type),
+            CellValue::text(masker.mask_token(&kc.pivot_type, &kc.pivot_value)),
+            CellValue::text(format_ts_span(kc.start_ms, kc.end_ms)),
+            CellValue::Integer(kc.stages.len() as i64),
+            CellValue::Integer(kc.finding_count as i64),
+            CellValue::text(kc.stages.join(" -> ")),
+            CellValue::text(domains),
+            CellValue::text(kc.matched_rule_ids.join(", ")),
+            CellValue::text(match loc {
+                WorkbookLocale::Ko => &kc.narrative_ko,
+                WorkbookLocale::En => &kc.narrative_en,
+            }),
+            CellValue::text(match loc {
+                WorkbookLocale::Ko => &kc.recommended_action_ko,
+                WorkbookLocale::En => &kc.recommended_action_en,
+            }),
+        ]);
+    }
+    if rows.is_empty() {
+        rows.push(vec![
+            CellValue::text("-"),
+            CellValue::text(loc.pick("INFO", "참고")),
+            CellValue::text("-"),
+            CellValue::text("-"),
+            CellValue::text("-"),
+            CellValue::Integer(0),
+            CellValue::Integer(0),
+            CellValue::text(loc.pick("No multi-stage kill-chain correlated", "2단계 이상 연쇄 킬체인 미탐지")),
+            CellValue::text("-"),
+            CellValue::text("-"),
+            CellValue::text(loc.pick(
+                "No single IP, account, or host triggered >=2 distinct attack stages across the analyzed logs.",
+                "동일 IP, 계정, 호스트를 중심으로 2단계 이상의 서로 다른 공격 단계가 연결된 패턴은 발견되지 않았습니다.",
+            )),
+            CellValue::text(loc.pick(
+                "Still review individual Critical/High alerts in 01_Findings_Guide.",
+                "단독 CRITICAL/HIGH 경보가 있는 경우 '01_탐지해설' 시트를 별도로 점검하세요.",
+            )),
+        ]);
+    }
+
+    DetailSheetSpec {
+        id: String::from("kill_chains"),
+        name: loc.pick("02_Kill_Chains", "02_킬체인상관분석").to_string(),
+        title: loc
+            .pick(
+                "Correlated Multi-Stage Intrusion Kill-Chains",
+                "다단계 침해 킬체인 상관분석 (연쇄 공격 시나리오)",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                "Automatically links related alerts across Exchange, IIS, Windows Events, and Active Directory sharing the same attacker IP, account, or compromised host.",
+                "동일한 공격자 IP, 탈취 계정, 또는 감염 호스트를 축으로 Exchange/IIS -> Windows 프로세스/지속성 -> AD 권한 상승/DCSync/로그 삭제까지 연쇄 공격을 자동 연결합니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Security,
+        columns: vec![
+            col(loc.pick("Chain ID", "체인 ID"), ColumnKind::Text, 11.0, 14.0, false, ColumnTotal::Count),
+            col(loc.pick("Severity", "심각도"), ColumnKind::StatusBadge, 14.0, 20.0, false, ColumnTotal::None),
+            col(loc.pick("Pivot Type", "연결 축"), ColumnKind::Text, 12.0, 16.0, false, ColumnTotal::None),
+            col(loc.pick("Pivot Entity", "식별 값"), ColumnKind::Text, 18.0, 28.0, false, ColumnTotal::None),
+            col(loc.pick("Time Span (UTC)", "공격 진행 기간 (UTC)"), ColumnKind::Text, 24.0, 36.0, true, ColumnTotal::None),
+            col(loc.pick("Stages", "단계 수"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::None),
+            col(loc.pick("Alerts", "연관 경보"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
+            col(loc.pick("Attack Progression", "공격 단계 흐름"), ColumnKind::Text, 34.0, 52.0, true, ColumnTotal::None),
+            col(loc.pick("Domains", "관련 도메인"), ColumnKind::Text, 20.0, 30.0, true, ColumnTotal::None),
+            col(loc.pick("Matched Rules", "매칭 규칙 ID"), ColumnKind::Text, 24.0, 36.0, true, ColumnTotal::None),
+            col(loc.pick("Kill-Chain Narrative", "킬체인 종합 해설"), ColumnKind::Text, 40.0, 60.0, true, ColumnTotal::None),
+            col(loc.pick("Containment Action", "즉시 격리 및 차단 조치"), ColumnKind::Text, 38.0, 56.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
+/// Sheet 3: Complete Chronological Forensic Timeline.
+fn build_timeline_sheet(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    max_rows: usize,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let rows: Vec<Vec<CellValue>> = report
+        .findings
+        .iter()
+        .take(max_rows.max(1))
+        .map(|f: &ForensicFinding| {
+            let spec = lookup_rule(&f.rule_id);
+            let why = match loc {
+                WorkbookLocale::Ko => f.evidence_summary_ko.as_str(),
+                WorkbookLocale::En => f.evidence_summary_en.as_str(),
+            };
+            vec![
+                CellValue::text(&f.timestamp_utc),
+                CellValue::text(f.severity.label(loc)),
+                CellValue::text(f.domain.label(loc)),
+                CellValue::text(&f.rule_id),
+                CellValue::text(spec.title(loc)),
+                CellValue::text(&f.mitre_id),
+                CellValue::text(masker.mask_token("HOST", &f.host)),
+                CellValue::text(&f.event_or_status),
+                CellValue::text(masker.mask_token("USER", &f.actor)),
+                CellValue::text(masker.mask_token("IP", &f.source_ip)),
+                CellValue::text(&f.target),
+                CellValue::text(why),
+                CellValue::text(&f.source_file),
+                CellValue::text(&f.source_pointer),
+            ]
+        })
+        .collect();
+
+    DetailSheetSpec {
+        id: String::from("forensic_timeline"),
+        name: loc.pick("03_Timeline", "03_포렌식타임라인").to_string(),
+        title: loc
+            .pick(
+                "Chronological Forensic Intrusion Timeline",
+                "시간순 침해 포렌식 타임라인 (원본 로그 포인터 포함)",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                "Every detected forensic event sorted chronologically in UTC with exact source file and EventRecordID / line number for court-ready verification.",
+                "탐지된 모든 침해 의심 이벤트를 UTC 시간순으로 정렬하고, 원본 파일명과 EventRecordID/행 번호 포인터를 함께 기록했습니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Security,
+        columns: vec![
+            col(loc.pick("Timestamp (UTC)", "발생 시각 (UTC)"), ColumnKind::DateTime, 20.0, 24.0, false, ColumnTotal::Count),
+            col(loc.pick("Severity", "심각도"), ColumnKind::StatusBadge, 14.0, 20.0, false, ColumnTotal::None),
+            col(loc.pick("Domain", "도메인"), ColumnKind::Text, 18.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Rule ID", "규칙 ID"), ColumnKind::Text, 20.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Detection", "탐지명"), ColumnKind::Text, 26.0, 38.0, true, ColumnTotal::None),
+            col(loc.pick("MITRE", "MITRE"), ColumnKind::Text, 12.0, 16.0, false, ColumnTotal::None),
+            col(loc.pick("Host", "호스트"), ColumnKind::Text, 16.0, 26.0, false, ColumnTotal::None),
+            col(loc.pick("EventID / HTTP", "EventID / HTTP"), ColumnKind::Text, 16.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Actor / Account", "행위자 (계정)"), ColumnKind::Text, 18.0, 28.0, false, ColumnTotal::None),
+            col(loc.pick("Source IP", "출발지 IP"), ColumnKind::Text, 15.0, 20.0, false, ColumnTotal::None),
+            col(loc.pick("Target / Process / URI", "대상 (프로세스/URL/객체)"), ColumnKind::Text, 24.0, 42.0, true, ColumnTotal::None),
+            col(loc.pick("Detailed Explanation (Why Flagged)", "탐지 근거 상세 해설"), ColumnKind::Text, 42.0, 64.0, true, ColumnTotal::None),
+            col(loc.pick("Source File", "원본 로그 파일"), ColumnKind::Text, 24.0, 42.0, true, ColumnTotal::None),
+            col(loc.pick("Pointer", "위치 (RecordID/행)"), ColumnKind::Text, 16.0, 24.0, false, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
+/// Sheet 4: Suspect Hosts Risk Profiles.
+fn build_host_risk_sheet(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let rows: Vec<Vec<CellValue>> = report
+        .host_profiles
+        .iter()
+        .map(|h| {
+            let status = if h.critical_hits > 0 {
+                loc.pick("CRITICAL - ISOLATE", "치명 - 즉시 격리 검토")
+            } else if h.high_hits > 0 {
+                loc.pick("HIGH - INVESTIGATE", "높음 - 긴급 조사")
+            } else {
+                loc.pick("MEDIUM - REVIEW", "보통 - 점검 필요")
+            };
+            vec![
+                CellValue::text(masker.mask_token("HOST", &h.host)),
+                CellValue::text(status),
+                CellValue::Integer(h.risk_score as i64),
+                CellValue::Integer(h.critical_hits as i64),
+                CellValue::Integer(h.high_hits as i64),
+                CellValue::Integer(h.medium_hits as i64),
+                CellValue::Integer(h.total_events as i64),
+                CellValue::text(h.domains.iter().cloned().collect::<Vec<_>>().join(", ")),
+                CellValue::text(h.rule_ids.iter().cloned().collect::<Vec<_>>().join(", ")),
+                CellValue::text(masker.mask_list("USER", &h.actors, 8)),
+                CellValue::text(masker.mask_list("IP", &h.source_ips, 8)),
+                CellValue::text(format_ts_span(h.first_seen_ms, h.last_seen_ms)),
+            ]
+        })
+        .collect();
+
+    DetailSheetSpec {
+        id: String::from("suspect_hosts"),
+        name: loc.pick("04_Suspect_Hosts", "04_의심호스트위험도").to_string(),
+        title: loc
+            .pick("Suspect Host Risk Ranking", "침해 의심 호스트별 위험도 순위")
+            .to_string(),
+        description: loc
+            .pick(
+                "Hosts ranked by cumulative intrusion risk score (CRITICAL=100, HIGH=50, MEDIUM=20) to prioritize server isolation and forensic imaging.",
+                "누적 침해 위험 점수(CRITICAL=100, HIGH=50, MEDIUM=20) 순으로 서버를 정렬하여 격리 및 정밀 포렌식 우선순위를 제시합니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Operations,
+        columns: vec![
+            col(loc.pick("Hostname", "호스트명"), ColumnKind::Text, 20.0, 32.0, false, ColumnTotal::Count),
+            col(loc.pick("Action Priority", "대응 우선순위"), ColumnKind::StatusBadge, 18.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Risk Score", "위험 점수"), ColumnKind::DataBar, 12.0, 16.0, false, ColumnTotal::Sum),
+            col(loc.pick("CRITICAL", "CRITICAL"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("HIGH", "HIGH"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("MEDIUM", "MEDIUM"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Total Events", "전체 이벤트"), ColumnKind::Integer, 12.0, 16.0, false, ColumnTotal::Sum),
+            col(loc.pick("Domains", "탐지 도메인"), ColumnKind::Text, 20.0, 30.0, true, ColumnTotal::None),
+            col(loc.pick("Triggered Rules", "매칭 규칙"), ColumnKind::Text, 26.0, 40.0, true, ColumnTotal::None),
+            col(loc.pick("Involved Accounts", "관련 계정"), ColumnKind::Text, 24.0, 38.0, true, ColumnTotal::None),
+            col(loc.pick("Involved IPs", "관련 IP"), ColumnKind::Text, 20.0, 34.0, true, ColumnTotal::None),
+            col(loc.pick("Time Window (UTC)", "활동 기간 (UTC)"), ColumnKind::Text, 22.0, 34.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
+/// Sheet 5: Suspect Accounts & Source IPs.
+fn build_actors_and_ips_sheet(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let mut rows: Vec<Vec<CellValue>> = Vec::new();
+    for a in &report.actor_profiles {
+        rows.push(vec![
+            CellValue::text(loc.pick("Account", "계정")),
+            CellValue::text(masker.mask_token("USER", &a.actor)),
+            CellValue::text(loc.pick("AD / Local User", "AD / 로컬 계정")),
+            CellValue::Integer(a.risk_score as i64),
+            CellValue::Integer(a.finding_count as i64),
+            CellValue::Integer(a.critical_hits as i64),
+            CellValue::Integer(a.high_hits as i64),
+            CellValue::text(masker.mask_list("HOST", &a.hosts, 8)),
+            CellValue::text(masker.mask_list("IP", &a.source_ips, 8)),
+            CellValue::text(a.rule_ids.iter().cloned().collect::<Vec<_>>().join(", ")),
+            CellValue::text(format_ts_span(a.first_seen_ms, a.last_seen_ms)),
+        ]);
+    }
+    for ip in &report.ip_profiles {
+        let scope = if ip.is_private {
+            loc.pick("Internal / Private IP", "내부 사설 IP (횡적 이동 확인)")
+        } else {
+            loc.pick("External Public IP", "외부 공인 IP (방화벽 차단 검토)")
+        };
+        rows.push(vec![
+            CellValue::text(loc.pick("Source IP", "출발지 IP")),
+            CellValue::text(masker.mask_token("IP", &ip.ip)),
+            CellValue::text(scope),
+            CellValue::Integer(ip.risk_score as i64),
+            CellValue::Integer(ip.finding_count as i64),
+            CellValue::Integer(ip.critical_hits as i64),
+            CellValue::Integer(ip.high_hits as i64),
+            CellValue::text(masker.mask_list("HOST", &ip.hosts, 8)),
+            CellValue::text(masker.mask_list("USER", &ip.actors, 8)),
+            CellValue::text(ip.rule_ids.iter().cloned().collect::<Vec<_>>().join(", ")),
+            CellValue::text(format_ts_span(ip.first_seen_ms, ip.last_seen_ms)),
+        ]);
+    }
+
+    DetailSheetSpec {
+        id: String::from("suspect_actors_ips"),
+        name: loc.pick("05_Accounts_IPs", "05_의심계정및IP").to_string(),
+        title: loc
+            .pick(
+                "Suspect Accounts & Source IP Profiles",
+                "의심 계정 및 출발지 IP 위험 프로파일",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                "Lists compromised/abused accounts for immediate password reset/disable and attacker source IPs (distinguishing external public IPs from internal lateral-movement pivots).",
+                "암호 초기화·비활성화가 필요한 의심 계정과 방화벽 차단·내부 확산 추적이 필요한 출발지 IP(외부 공인 vs 내부 사설 구분)를 정리했습니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Security,
+        columns: vec![
+            col(loc.pick("Entity Type", "구분"), ColumnKind::StatusBadge, 14.0, 18.0, false, ColumnTotal::Count),
+            col(loc.pick("Account / IP", "계정 / IP"), ColumnKind::Text, 22.0, 32.0, false, ColumnTotal::None),
+            col(loc.pick("Classification", "분류 및 확인 포인트"), ColumnKind::Text, 22.0, 32.0, false, ColumnTotal::None),
+            col(loc.pick("Risk Score", "위험 점수"), ColumnKind::DataBar, 12.0, 16.0, false, ColumnTotal::Sum),
+            col(loc.pick("Total Hits", "총 탐지"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("CRITICAL", "CRITICAL"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("HIGH", "HIGH"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Affected Hosts", "접촉 호스트"), ColumnKind::Text, 24.0, 36.0, true, ColumnTotal::None),
+            col(loc.pick("Related IPs / Accounts", "연관 IP / 계정"), ColumnKind::Text, 24.0, 36.0, true, ColumnTotal::None),
+            col(loc.pick("Triggered Rules", "매칭 규칙"), ColumnKind::Text, 26.0, 40.0, true, ColumnTotal::None),
+            col(loc.pick("Time Window (UTC)", "활동 기간 (UTC)"), ColumnKind::Text, 22.0, 34.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
+/// Sheet 6: Prioritized Incident Response Remediation Plan.
+fn build_remediation_plan_sheet(
+    report: &OnPremAnalysisReport,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let mut rows: Vec<Vec<CellValue>> = Vec::new();
+    let mut step = 0i64;
+
+    if report.anti_forensics_detected {
+        step += 1;
+        rows.push(vec![
+            CellValue::Integer(step),
+            CellValue::text(loc.pick("P0 - IMMEDIATE", "P0 - 최우선 (즉시)")),
+            CellValue::text(loc.pick("Evidence Preservation", "증거 보전")),
+            CellValue::text("WIN-LOG-CLEAR-001"),
+            CellValue::text(loc.pick(
+                "Local event log clearing detected. Capture volatile memory, Volume Shadow Copies, central SIEM, firewall, and DC/Exchange logs onto read-only forensic storage before remediation alters state.",
+                "로컬 이벤트 로그 삭제가 탐지되었습니다. 서버 재부팅/조치 전에 메모리 덤프, 볼륨 섀도 복사본(VSS), 중앙 SIEM, 방화벽, DC/Exchange 로그를 읽기 전용 매체에 즉시 보전하세요.",
+            )),
+            CellValue::text(loc.pick(
+                "Verify SHA-256 hashes of collected evidence bundles.",
+                "수집된 증거 파일의 SHA-256 해시를 기록해 무결성을 확보하세요.",
+            )),
+        ]);
+    }
+
+    for rs in &report.rule_summaries {
+        step += 1;
+        let spec = lookup_rule(&rs.rule_id);
+        let sev = rs.severity.unwrap_or(spec.severity);
+        let prio = match sev {
+            Severity::Critical => loc.pick("P0 - IMMEDIATE", "P0 - 즉시 격리/조치"),
+            Severity::High => loc.pick("P1 - URGENT (24h)", "P1 - 긴급 (24시간 내)"),
+            _ => loc.pick("P2 - HARDENING", "P2 - 점검/강화"),
+        };
+        rows.push(vec![
+            CellValue::Integer(step),
+            CellValue::text(prio),
+            CellValue::text(spec.mitre_tactic),
+            CellValue::text(&rs.rule_id),
+            CellValue::text(spec.remediation(loc)),
+            CellValue::text(spec.fp_check(loc)),
+        ]);
+    }
+
+    if rows.is_empty() {
+        rows.push(vec![
+            CellValue::Integer(1),
+            CellValue::text(loc.pick("P3 - HYGIENE", "P3 - 예방 점검")),
+            CellValue::text(loc.pick("Telemetry Coverage", "로깅 커버리지")),
+            CellValue::text("-"),
+            CellValue::text(loc.pick(
+                "No active intrusion alerts detected. Ensure Process Command-Line auditing (4688), PowerShell ScriptBlock Logging (4104), Sysmon, AD DS Access (4662/5136), and Exchange HttpProxy/Cmdlet logs are enabled.",
+                "침해 경보가 없습니다. 향후 신속 대응을 위해 프로세스 명령줄 감사(4688), PowerShell ScriptBlock(4104), Sysmon, AD 4662/5136, Exchange HttpProxy/Cmdlet 로깅 활성화를 유지하세요.",
+            )),
+            CellValue::text(loc.pick("Audit GPO Advanced Audit Policy & Exchange logging retention.", "GPO 고급 감사 정책 및 Exchange 로그 보관 주기를 정기 점검하세요.")),
+        ]);
+    }
+
+    DetailSheetSpec {
+        id: String::from("remediation_plan"),
+        name: loc.pick("06_Remediation_Plan", "06_즉시조치계획").to_string(),
+        title: loc
+            .pick(
+                "Prioritized Incident Response & Remediation Checklist",
+                "우선순위별 침해사고 즉시 대응 및 복구 조치표",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                "Actionable containment, eradication, and verification checklist generated directly from the findings in this investigation.",
+                "이번 분석에서 실제 탐지된 항목을 바탕으로 즉시 실행해야 할 격리·제거·복구 체크리스트를 우선순위순으로 정리했습니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Governance,
+        columns: vec![
+            col(loc.pick("#", "순번"), ColumnKind::Integer, 6.0, 8.0, false, ColumnTotal::Count),
+            col(loc.pick("Priority", "우선순위"), ColumnKind::StatusBadge, 18.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Phase / Tactic", "단계 / 전술"), ColumnKind::Text, 20.0, 28.0, false, ColumnTotal::None),
+            col(loc.pick("Related Rule", "관련 규칙"), ColumnKind::Text, 20.0, 26.0, false, ColumnTotal::None),
+            col(loc.pick("Actionable Remediation Steps", "구체적 조치 절차"), ColumnKind::Text, 48.0, 68.0, true, ColumnTotal::None),
+            col(loc.pick("Verification / FP Check", "검증 및 오탐 확인 포인트"), ColumnKind::Text, 36.0, 52.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: false,
+    }
+}
+
+/// Sheet 7: Daily Trend & Domain Distribution.
+fn build_daily_trend_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> DetailSheetSpec {
+    let rows: Vec<Vec<CellValue>> = report
+        .daily_buckets
+        .iter()
+        .map(|d| {
+            let mut top_rules: Vec<(&String, &u64)> = d.top_rules.iter().collect();
+            top_rules.sort_by(|a, b| b.1.cmp(a.1));
+            let top_str = if top_rules.is_empty() {
+                String::from("-")
+            } else {
+                top_rules
+                    .into_iter()
+                    .take(5)
+                    .map(|(k, v)| format!("{k} ({v})"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            vec![
+                CellValue::text(&d.date_utc),
+                CellValue::Integer(d.total_events as i64),
+                CellValue::Integer(d.ad_events as i64),
+                CellValue::Integer(d.exchange_events as i64),
+                CellValue::Integer(d.iis_events as i64),
+                CellValue::Integer(d.windows_events as i64),
+                CellValue::Integer(d.critical_findings as i64),
+                CellValue::Integer(d.high_findings as i64),
+                CellValue::Integer(d.medium_findings as i64),
+                CellValue::text(top_str),
+            ]
+        })
+        .collect();
+
+    DetailSheetSpec {
+        id: String::from("daily_trend"),
+        name: loc.pick("07_Daily_Trend", "07_일자별추이").to_string(),
+        title: loc
+            .pick("Daily Event Volume & Intrusion Spike Trend", "일자별 로그 수집량 및 침해 경보 추이")
+            .to_string(),
+        description: loc
+            .pick(
+                "Shows daily event coverage across AD, Exchange, IIS, and Windows alongside Critical/High spikes to pinpoint exact breach dates.",
+                "일자별 AD/Exchange/IIS/Windows 로그 건수와 침해 경보 급증 시점을 한눈에 비교해 최초 침투일과 확산일을 특정할 수 있습니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Operations,
+        columns: vec![
+            col(loc.pick("Date (UTC)", "일자 (UTC)"), ColumnKind::Text, 14.0, 18.0, false, ColumnTotal::Count),
+            col(loc.pick("Total Events", "전체 이벤트"), ColumnKind::Integer, 13.0, 16.0, false, ColumnTotal::Sum),
+            col(loc.pick("AD Events", "AD 로그"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Exchange", "Exchange"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("IIS W3C", "IIS W3C"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Windows Event", "Windows 이벤트"), ColumnKind::Integer, 14.0, 16.0, false, ColumnTotal::Sum),
+            col(loc.pick("CRITICAL", "CRITICAL"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("HIGH", "HIGH"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("MEDIUM", "MEDIUM"), ColumnKind::Integer, 10.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Top Triggered Rules", "해당 일자 주요 탐지 규칙"), ColumnKind::Text, 32.0, 52.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
+/// Sheet 8: Scanned File Coverage & Integrity Inventory.
+fn build_file_coverage_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> DetailSheetSpec {
+    let mut rows: Vec<Vec<CellValue>> = report
+        .file_coverage
+        .iter()
+        .map(|f| {
+            let span = match (f.min_ts_ms, f.max_ts_ms) {
+                (Some(a), Some(b)) => format_ts_span(a, b),
+                _ => String::from("-"),
+            };
+            vec![
+                CellValue::text(&f.path),
+                CellValue::text(&f.format),
+                CellValue::text(&f.domain),
+                CellValue::Integer(f.events_seen as i64),
+                CellValue::Integer(f.findings_emitted as i64),
+                CellValue::text(span),
+                CellValue::Integer(f.parse_warnings as i64),
+            ]
+        })
+        .collect();
+
+    for gap in &report.detected_log_gaps {
+        rows.push(vec![
+            CellValue::text(loc.pick("[LOG COVERAGE WARNING]", "[로그 커버리지 경고]")),
+            CellValue::text("gap_check"),
+            CellValue::text("integrity"),
+            CellValue::Integer(0),
+            CellValue::Integer(0),
+            CellValue::text(gap),
+            CellValue::Integer(1),
+        ]);
+    }
+
+    DetailSheetSpec {
+        id: String::from("file_coverage"),
+        name: loc.pick("08_File_Coverage", "08_스캔파일현황").to_string(),
+        title: loc
+            .pick(
+                "Scanned Log Files, Format Detection & Integrity Coverage",
+                "분석 대상 로그 파일 현황 및 무결성/공백 점검",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                "Auditable inventory of every file and archive member read (read-only), detected format (EVTX, XML, IIS W3C, Exchange CSV, JSONL), time span, and any unreadable/gap warnings.",
+                "읽기 전용으로 스캔한 모든 파일/압축파일 멤버, 자동 판별된 포맷(EVTX/XML/IIS W3C/Exchange CSV/JSONL), 시간 범위 및 파싱/공백 경고를 기록합니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Inventory,
+        columns: vec![
+            col(loc.pick("Input Path / Archive Member", "입력 파일 / 압축 멤버"), ColumnKind::Text, 38.0, 62.0, true, ColumnTotal::Count),
+            col(loc.pick("Format", "감지 포맷"), ColumnKind::Text, 16.0, 22.0, false, ColumnTotal::None),
+            col(loc.pick("Primary Domain", "주요 도메인"), ColumnKind::Text, 18.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Events Parsed", "파싱 이벤트 수"), ColumnKind::Integer, 14.0, 18.0, false, ColumnTotal::Sum),
+            col(loc.pick("Findings", "탐지 건수"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Time Span (UTC) / Note", "로그 기간 (UTC) / 비고"), ColumnKind::Text, 30.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("Warnings", "경고"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
+/// Sheet 9: DFIR Glossary & Reference Guide (all rules + key Windows Event IDs).
+fn build_glossary_sheet(loc: WorkbookLocale) -> DetailSheetSpec {
+    let mut rows: Vec<Vec<CellValue>> = Vec::new();
+    let event_refs: &[(&str, &str, &str, &str)] = &[
+        ("Event 1102 / 104", "Windows Security/System", "Audit log cleared (Anti-forensics)", "보안/시스템 감사 로그 강제 삭제 (안티포렌식 증거 인멸)"),
+        ("Event 4624 / 4625", "Windows Security", "Logon Success / Failure (LT 3=Network, 9=NewCreds/PtH, 10=RDP)", "로그온 성공/실패 (LogonType 3=네트워크, 9=PtH 의심, 10=RDP 원격 데스크톱)"),
+        ("Event 4662", "Active Directory (DC)", "Directory Service object access - Replication GUIDs indicate DCSync", "AD 객체 접근 감사 - DS-Replication-Get-Changes GUID 호출 시 DCSync 공격"),
+        ("Event 4688 / Sysmon 1", "Windows / Sysmon", "Process creation with parent process & command line (e.g., w3wp.exe -> cmd.exe)", "프로세스 생성 (부모 프로세스 및 명령줄 - 예: w3wp.exe -> cmd.exe 웹셸 실행)"),
+        ("Event 4697 / 7045", "Windows Security/System", "New Windows service installed (PsExec, Cobalt Strike, backdoor persistence)", "신규 Windows 서비스 설치 (PsExec 횡적 이동, 백도어 지속성 등록)"),
+        ("Event 4698 / 106", "Windows TaskScheduler", "Scheduled Task registered or updated for persistent execution", "예약 작업(Scheduled Task) 생성/수정 (지속성 백도어)"),
+        ("Event 4720 / 4728 / 4732", "Active Directory / Local", "User created / added to Domain Admins or Local Administrators", "계정 생성 및 Domain Admins / Administrators 고권한 그룹 추가"),
+        ("Event 4768 / 4769", "Active Directory (Kerberos)", "Kerberos TGT / TGS ticket request (RC4 0x17 -> Kerberoasting, PreAuth=0 -> AS-REP)", "Kerberos 티켓 요청 (RC4 0x17 대량 요청=Kerberoasting, PreAuth=0=AS-REP Roasting)"),
+        ("Event 4886 / 4887 / 5136", "ADCS / Directory Service", "Certificate enrollment / template ACL / GPO / RBCD / Shadow Credentials modification", "ADCS 인증서 발급·템플릿 변조(ESC1/ESC4) 및 AD GPO/ACL/RBCD/Shadow Credentials 변조"),
+        ("Event 4104", "PowerShell Operational", "PowerShell ScriptBlock Logging (captures deobfuscated & fileless scripts)", "PowerShell ScriptBlock 전문 기록 (난독화/AMSI 우회/파일리스 악성 스크립트 포착)"),
+        ("Sysmon 10 / 11 / 12-13", "Sysmon Operational", "ProcessAccess (LSASS dump), FileCreate (webshell .aspx), Registry persistence", "Sysmon 10(LSASS 메모리 탈취), 11(웹셸 .aspx 생성), 12-13(레지스트리 지속성)"),
+        ("ProxyLogon / ProxyShell / ProxyNotShell", "Exchange / IIS W3C", "CVE-2021-26855, CVE-2021-34473, CVE-2022-41040/41082 Exchange SSRF/RCE chains", "Exchange 대표 치명 취약점 3종 (인증 우회 SSRF -> PowerShell RCE -> 웹셸 투하)"),
+    ];
+    for &(item, cat, desc_en, desc_ko) in event_refs {
+        rows.push(vec![
+            CellValue::text(item),
+            CellValue::text(cat),
+            CellValue::text(loc.pick(desc_en, desc_ko)),
+            CellValue::text(loc.pick("Reference", "주요 지표 해설")),
+        ]);
+    }
+    for r in RULES_CATALOG {
+        rows.push(vec![
+            CellValue::text(r.id),
+            CellValue::text(format!("{} | {}", r.domain.label(loc), r.mitre_id)),
+            CellValue::text(r.what(loc)),
+            CellValue::text(r.remediation(loc)),
+        ]);
+    }
+
+    DetailSheetSpec {
+        id: String::from("dfir_glossary"),
+        name: loc.pick("09_DFIR_Glossary", "09_용어및규칙사전").to_string(),
+        title: loc
+            .pick(
+                "DFIR Reference Guide: Windows Event IDs, Exchange Exploits & Full Rule Catalog",
+                "DFIR 참고 가이드: 핵심 Windows Event ID · Exchange 취약점 · 전체 탐지 규칙 사전",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                "Reference dictionary of all built-in detection rules and key Windows/AD/Exchange forensic telemetry artifacts.",
+                "본 보고서를 해석할 때 참고할 수 있는 핵심 Windows Event ID, Exchange 취약점, 그리고 내장 전체 탐지 규칙 사전입니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Governance,
+        columns: vec![
+            col(loc.pick("Artifact / Rule ID", "항목 / 규칙 ID"), ColumnKind::Text, 24.0, 32.0, false, ColumnTotal::None),
+            col(loc.pick("Category / MITRE", "분류 / MITRE"), ColumnKind::Text, 24.0, 34.0, false, ColumnTotal::None),
+            col(loc.pick("Description", "설명"), ColumnKind::Text, 46.0, 66.0, true, ColumnTotal::None),
+            col(loc.pick("Guidance / Remediation", "활용 및 조치 안내"), ColumnKind::Text, 40.0, 60.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: false,
+    }
+}
+
+fn col(
+    header: &str,
+    kind: ColumnKind,
+    min_width: f64,
+    max_width: f64,
+    wrap_text: bool,
+    total: ColumnTotal,
+) -> ColumnSpec {
+    ColumnSpec {
+        header: header.to_string(),
+        kind,
+        min_width: Some(min_width),
+        max_width: Some(max_width),
+        wrap_text,
+        total,
+    }
+}
+
+fn format_ts_span(start_ms: i64, end_ms: i64) -> String {
+    match (start_ms > 0, end_ms > 0) {
+        (true, true) if start_ms == end_ms => unix_ms_to_iso_utc(start_ms),
+        (true, true) => format!("{} ~ {}", unix_ms_to_iso_utc(start_ms), unix_ms_to_iso_utc(end_ms)),
+        (true, false) => unix_ms_to_iso_utc(start_ms),
+        (false, true) => unix_ms_to_iso_utc(end_ms),
+        (false, false) => String::from("-"),
+    }
+}

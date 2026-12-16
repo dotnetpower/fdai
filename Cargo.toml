@@ -26,6 +26,7 @@ members = [
     "lifecycle_rs/release-hub",
     "tools_rs/fdai-deployment-cli",
     "tools_rs/fdai-log",
+    "tools_rs/fdai-log-win",
     "services_rs/core-control-plane",
     "services_rs/document-ingestion-api",
     "services_rs/document-processing-worker",
