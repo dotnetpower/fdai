@@ -1453,8 +1453,10 @@ async fn handle_catalog_releases(State(st): State<Arc<LifecycleHubState>>) -> Re
         .accepted_catalog
         .as_ref()
         .map(|c| {
-            c.releases
-                .iter()
+            let mut sorted: Vec<&crate::hub_state::AcceptedCatalogRelease> = c.releases.iter().collect();
+            sorted.sort_by(|a, b| crate::hub_state::compare_semver(&b.release_id, &a.release_id));
+            sorted
+                .into_iter()
                 .filter_map(|r| {
                     let mut channels: Vec<String> = r
                         .channels
