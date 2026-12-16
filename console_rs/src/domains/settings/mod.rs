@@ -151,10 +151,10 @@ use part7_azure_scope::{
     AzureScopeEntry, AzureScopeMode, AZURE_SCOPE_KV_KEY,
 };
 mod part8_deployment_identities;
+mod part9_deployment_identity_audit;
 #[allow(unused_imports)]
 use part8_deployment_identities::{
-    api_settings_iam_identities_export, api_settings_iam_identities_get,
-    build_deployment_identities_payload, resolve_azure_role_name,
+    api_settings_iam_identities_export, api_settings_iam_identities_get, resolve_azure_role_name,
 };
 
 #[cfg(test)]

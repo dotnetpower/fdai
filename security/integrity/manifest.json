@@ -1,6 +1,6 @@
 {
   "algorithm": "sha256",
-  "file_count": 4873,
+  "file_count": 4874,
   "files": {
     ".github/instructions/agent-pantheon.instructions.md": "8313db353cd6aa5c1e57bba5e259d1a48ace7da67a15646e8e3c51cf80860921",
     ".github/instructions/agent-stewardship.instructions.md": "6d34f24fe8879f3edac388d5e7fd9ab138563ca386a5c401f72d8fc3c1698624",
@@ -188,7 +188,7 @@
     "console_rs/src/domains/overview/tests.rs": "f15aeec009b80ff673192111e01b7c60243e7a9ae1c5a097db9c0c56149bfe32",
     "console_rs/src/domains/private_aks.rs": "968cf28e07f8da3bcdeae7eee15a679f75f670ec6579fd6a0575e5ba296a077a",
     "console_rs/src/domains/service_bridge.rs": "3fb921e7b75411fc70005d2da29eeb2fefbe931178a02b0708318e0272e8df84",
-    "console_rs/src/domains/settings/mod.rs": "2cd397e9942aac3b800f539eb8db63c98172501ebedc645eaf07b87fee0f30dd",
+    "console_rs/src/domains/settings/mod.rs": "1b9d59218eead92dcf634ac620932723af065a07efad5ae2ef01d2a71426276d",
     "console_rs/src/domains/settings/part1_diagnostic_http_client.rs": "cac5a50ea95606ea1ba7316523212c5554512dc3f90955690739cb2e6518854e",
     "console_rs/src/domains/settings/part2_merge_models_catalog_and_ver.rs": "b4973dc79d3498f4ed046689a70a41df827dc8dbf5ca2a330b22dab85d932a5b",
     "console_rs/src/domains/settings/part3_settings_iam_azure_groups_ge.rs": "8cc7bb4c84f7ce19d82bbfdd8555a1dca20c3cd7cbed6fd0e3f4163ab6d1d993",
@@ -200,7 +200,8 @@
     "console_rs/src/domains/settings/part6_vm_forensic_danger_zone.rs": "e3146901c32989345b183f2e504cbd09000fc6e049deec011eb49ec2ca7f85ee",
     "console_rs/src/domains/settings/part7_azure_scope.rs": "8109bfd96cb52a5c07e1ba55abdd04f5c1e0d1e4288c7dbe936d6012c99d8bc4",
     "console_rs/src/domains/settings/part7_ocr_benchmark.rs": "9ba7ae32f874614580dda5e85d296276ccc666f1d1dfd5c655d7a6c3cb9df5bb",
-    "console_rs/src/domains/settings/part8_deployment_identities.rs": "9373c4c4b27afbe73769c3037e7fb968eee33859b7392fc661d5794101166dc8",
+    "console_rs/src/domains/settings/part8_deployment_identities.rs": "267561788dc4eb3327f6f078cb22dcaf6c2d7e21d55602050399a979ab2268f6",
+    "console_rs/src/domains/settings/part9_deployment_identity_audit.rs": "d117b9a3e3db9deb2a8aa47f3b00a7bbd91715a44c72497e9bcfe08551919db3",
     "console_rs/src/domains/settings/settings_tests_tail.rs": "7f606a0523115a5b06dc88001c204924d559a1a757d29d4d0309f9fa6c38d200",
     "console_rs/src/domains/settings/tests.rs": "c470c2b7bf7c6c6e12548c44fe8d06202ea8fdd5fd1bd71236586243f95f0dff",
     "console_rs/src/domains/subscription_shield.rs": "4744c43964b7be9ed53f94add9c60b1149165841f34253bddea3e3b17f0646fb",
@@ -523,7 +524,7 @@
     "console_rs/templates/settings/panels/settings-diagnostics.html": "0413e7678ce7cbd6df8e2aafe35df450558dfe97043797e54fd9080740eb73d5",
     "console_rs/templates/settings/panels/settings-environment.html": "aa3bc657dce15a90ffbb441e88e2577589e4e488a086da184fdc2e5bbed98233",
     "console_rs/templates/settings/panels/settings-general.html": "c6eb3462ef4bec71358df2f8344228776b24142fb50cf8e5f98c4d46e178d5c6",
-    "console_rs/templates/settings/panels/settings-iam.html": "30877cc17e1d7e0d4d2364ddc0f2235482b84cce25c38df6be9ce35d1e1f98a5",
+    "console_rs/templates/settings/panels/settings-iam.html": "dd84a49d0e82522871bdc4dc21eea3c7e668a4ea41950c8046ac31d401fa4440",
     "console_rs/templates/settings/panels/settings-integrations.html": "de57004e29c233b7a98935fbeab2728643f453e86448df46eed78312dbbfa450",
     "console_rs/templates/settings/panels/settings-memory.html": "47accd9e8d790cc46c82e957226fbc267d1cfda4fdecda8d3a886d31f4331c4b",
     "console_rs/templates/settings/panels/settings-models.html": "805107c6abf488a88e201c3127c870ee79ac678d97b5865ed9e9e425e397505a",
@@ -547,7 +548,7 @@
     "console_rs/templates/settings/scripts/08-vm-forensic-danger-zone.js": "00ba1b2d73dd816d77aa849c3aa1e6e4105b01b774ff44a3908683da0a9f70fb",
     "console_rs/templates/settings/scripts/09-azure-scope.js": "b9c339d5f29eb5ae2503c880b49cf77a029caf9efc1af0bef0c668d1e076fa66",
     "console_rs/templates/settings/scripts/10-ocr-benchmark.js": "e896c17785abde7e904baf39a2c336954963aa770f5cab6ba70163bdf474a824",
-    "console_rs/templates/settings/scripts/11-deployment-identities.js": "18e86fe114822c753de170766d96ef7dabac4a56f934568895b497535c877fea",
+    "console_rs/templates/settings/scripts/11-deployment-identities.js": "41ca1018d29fe3c36e5c15e3b78441209ecfb1e2956b86cde8526fe2cb5d014f",
     "console_rs/templates/settings/style-responsive.css": "fba7acf790e8558273f4bbec285062515150b6b08bd1c65a9d99271a160bb1e4",
     "console_rs/templates/settings/style.css": "dbab48b7a52a6babd3fe76920fdecb2f4d4261833084046bf9638c20adf069ac",
     "console_rs/tests/azure_scope_browser.check.cjs": "877a351f99b5ab245cb71745bb9fe34029106936b23f68f0431f1609125ce63d",
@@ -4876,7 +4877,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "028a3fef5f28abfe1ff5a5ef9c89a322a2d6df402bd3b6d4f5791b1ad718bac8"
   },
-  "generated_at": "2026-12-16T16:45:14Z",
+  "generated_at": "2026-12-16T18:01:59Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

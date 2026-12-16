@@ -50,7 +50,40 @@
                       <div class="sl-venue-item"><span data-i18n-en="Missing / Over-Privileged">누락 · 과권한 경고</span><strong class="cell-num" id="slIamIdAlertCount">-</strong></div>
                       <div class="sl-venue-item"><span data-i18n-en="Max Sub Role Assignments (4,000 limit)">최대 구독 역할 할당 (4,000 한도)</span><strong class="cell-num" id="slIamIdRaUtil">-</strong></div>
                     </div>
+                    <div id="slIamIdReadinessCard" style="margin-top:10px;padding:12px 14px;border:1px solid var(--border-subtle,rgba(148,163,184,0.22));border-radius:10px;display:grid;gap:10px">
+                      <div class="card-head" style="flex-wrap:wrap;gap:8px;align-items:center">
+                        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+                          <strong style="font-size:13px" data-i18n-en="Customer Deployment Readiness Gate">고객 구독 배포 승인 판정 (Go/No-Go)</strong>
+                          <span id="slIamIdVerdictBadge" class="cs-status-inline tone-neutral"><span class="cs-dot"></span>-</span>
+                          <span id="slIamIdPostureScore" class="cell-mono" style="font-size:12px;font-weight:600">- / 100</span>
+                          <span id="slIamIdFreshnessBadge" class="cs-status-inline tone-neutral"><span class="cs-dot"></span>-</span>
+                        </div>
+                        <div class="toolbar-inline" style="gap:6px;align-items:center">
+                          <span class="wb-item-sub cell-mono" id="slIamIdAuditDigest" style="font-size:11.5px">SHA-256: -</span>
+                          <button type="button" class="cs-btn cs-btn-sm" id="slIamIdCopyDigestBtn" data-action-surface="none" data-i18n-en="Copy Audit Digest">감사 해시 복사</button>
+                        </div>
+                      </div>
+                      <div id="slIamIdInvariantsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px"></div>
+                    </div>
                     <div class="wb-item-sub" id="slIamIdStatusBanner" role="status" aria-live="polite" style="margin-top:8px;padding:8px 10px;border:1px solid var(--border-subtle,rgba(148,163,184,0.22));border-radius:8px">실구독 계정 및 RBAC 대조 데이터를 불러오는 중입니다...</div>
+                    <details class="cs-disclosure" id="slIamIdSubMatrixWrap" style="margin-top:8px" hidden>
+                      <summary><span data-i18n-en="Multi-Subscription Coverage &amp; 4,000 RBAC Quota Matrix">멀티 구독 커버리지 · 4,000 RBAC 한도 매트릭스</span><span class="disc-meta" id="slIamIdSubMatrixMeta">0개 구독</span></summary>
+                      <div class="disc-body" style="padding-top:8px">
+                        <div class="table-wrap">
+                          <table class="cs-table" id="slIamIdSubMatrixTable" aria-label="구독별 RBAC 한도 및 계정 컴플라이언스 매트릭스">
+                            <thead>
+                              <tr>
+                                <th scope="col" data-i18n-en="Subscription ID (Click to Filter)">구독 ID (클릭 시 필터)</th>
+                                <th scope="col" data-i18n-en="Observed MIs">실측 MI</th>
+                                <th scope="col" data-i18n-en="Role Assignments / 4,000">역할 할당 / 4,000</th>
+                                <th scope="col" data-i18n-en="Compliance Summary">컴플라이언스 현황</th>
+                              </tr>
+                            </thead>
+                            <tbody id="slIamIdSubMatrixBody"></tbody>
+                          </table>
+                        </div>
+                      </div>
+                    </details>
                     <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px;margin-top:10px" id="slIamIdFilterBar">
                       <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-iam-id-cat="all" aria-pressed="true" data-i18n-en="All">전체</button>
                       <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="console_api" aria-pressed="false" data-i18n-en="Console &amp; API">콘솔 · API</button>
@@ -59,7 +92,17 @@
                       <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="deploy_runner" aria-pressed="false" data-i18n-en="Deploy Runner">배포기 (Runner)</button>
                       <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="platform_internal" aria-pressed="false" data-i18n-en="Platform Internal">플랫폼 내부</button>
                       <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="alerts_only" aria-pressed="false" data-i18n-en="Alerts Only">누락 · 경고만</button>
-                      <input type="search" class="cs-input sl-inline-search" id="slIamIdSearch" maxlength="160" autocomplete="off" spellcheck="false" placeholder="계정명 · 역할 · 에이전트 검색..." aria-label="배포 계정 검색" style="min-width:190px;margin-left:auto">
+                      <input type="search" class="cs-input sl-inline-search" id="slIamIdSearch" maxlength="160" autocomplete="off" spellcheck="false" placeholder="계정명 · 역할 · 에이전트 · Principal ID 검색..." aria-label="배포 계정 검색" style="min-width:190px;margin-left:auto">
+                      <select class="cs-select" id="slIamIdStatusFilter" aria-label="검증 상태 필터" style="height:32px;min-height:32px;font-size:12.5px">
+                        <option value="all" data-i18n-en="All Statuses">전체 상태</option>
+                        <option value="alerts" data-i18n-en="All Alerts (Risk / Missing)">경고 · 누락 전체</option>
+                        <option value="over_privileged" data-i18n-en="Over-Privileged">과권한 경고</option>
+                        <option value="scope_escalated" data-i18n-en="Scope Escalated">스코프 확장</option>
+                        <option value="missing_roles" data-i18n-en="Missing Roles">필수 권한 누락</option>
+                        <option value="unexpected_roles" data-i18n-en="Unexpected Roles">미계획 권한</option>
+                        <option value="verified" data-i18n-en="Verified">정상 일치</option>
+                        <option value="not_deployed" data-i18n-en="Not Deployed">미배포 / 비활성</option>
+                      </select>
                       <select class="cs-select" id="slIamIdSubFilter" aria-label="구독 필터" style="height:32px;min-height:32px;font-size:12.5px">
                         <option value="all" data-i18n-en="All Subscriptions">전체 구독</option>
                       </select>
@@ -88,8 +131,9 @@
                         <div class="insp-title" id="slIamIdDetailTitle" data-i18n-en="Account Permissions &amp; Separation Rationale">계정 상세 권한 · 분리 근거</div>
                         <div class="wb-item-sub" id="slIamIdDetailSub">-</div>
                       </div>
-                      <div class="toolbar-inline">
+                      <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
                         <button type="button" class="cs-btn cs-btn-sm" id="slIamIdCopyCliBtn" data-action-surface="none" data-i18n-en="Copy Verify CLI">검증 CLI 복사</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamIdCopyRemBtn" data-action-surface="none" data-i18n-en="Copy Remediation CLI">시정 CLI 복사</button>
                         <button type="button" class="cs-btn cs-btn-sm" id="slIamIdDetailCloseBtn" data-action-surface="none" data-i18n-en="Close">닫기</button>
                       </div>
                     </div>
