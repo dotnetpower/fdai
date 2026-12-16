@@ -855,9 +855,9 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         eprintln!(
             "{} {} {}",
             ui.step("[3/4]"),
-            ui.ok("✓ 온톨로지·상관분석 완료"),
+            ui.ok("✓ 연관 분석 완료"),
             ui.muted(&format!(
-                "(위험도 {}/100 · 에피소드 {} · 오탐억제 {} · 미탐추론 {} · 추가로그요청 {} · 체크리스트 {})",
+                "(위험도 {}/100 · 주요 사건 {}건 · 차단·정상 분류 {}건 · 다계층 연관 {}건 · 추가 로그 권장 {}건 · 검사 항목 {}건)",
                 report.ontology_inference.overall_risk_score,
                 report.ontology_inference.deduplicated_episode_count,
                 report.ontology_inference.fp_refuted_alerts,

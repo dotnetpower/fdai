@@ -106,20 +106,20 @@ impl EpistemicStatus {
     #[must_use]
     pub const fn label_ko(self) -> &'static str {
         match self {
-            Self::ConfirmedIntrusion => "확정 침해 징후 (효과 검증됨)",
-            Self::SuspectedCompromise => "침해 의심 (교차 검증 필요)",
-            Self::DeflectedProbe => "차단/리다이렉트된 외부 시도 (무영향)",
-            Self::OperationalOrBenign => "운영 노이즈 / 정상 패턴",
+            Self::ConfirmedIntrusion => "즉시 대응 필요 (침해 확인)",
+            Self::SuspectedCompromise => "정밀 점검 필요 (의심 징후)",
+            Self::DeflectedProbe => "방어 성공 · 차단됨 (영향 없음)",
+            Self::OperationalOrBenign => "일반 운영 오류 · 정상 활동",
         }
     }
 
     #[must_use]
     pub const fn label_en(self) -> &'static str {
         match self {
-            Self::ConfirmedIntrusion => "Confirmed Intrusion (Effect Verified)",
-            Self::SuspectedCompromise => "Suspected Compromise (Verify)",
-            Self::DeflectedProbe => "Deflected External Probe (No Impact)",
-            Self::OperationalOrBenign => "Operational / Benign Pattern",
+            Self::ConfirmedIntrusion => "Immediate Action (Confirmed Intrusion)",
+            Self::SuspectedCompromise => "Needs Investigation (Suspicious)",
+            Self::DeflectedProbe => "Blocked / Deflected (No Impact)",
+            Self::OperationalOrBenign => "Operational / Routine Activity",
         }
     }
 }
@@ -524,7 +524,12 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
             }
             if let Some(h) = clean_token(&f.host) {
                 hosts.insert(h.to_string());
-                let kind = infer_asset_kind(h, &dc_hosts, &domains);
+                let kind = infer_asset_kind(
+                    h,
+                    &dc_hosts,
+                    &domains,
+                    graph::is_dc_specific_rule(&f.rule_id),
+                );
                 if matches!(
                     kind,
                     OntologyNodeKind::DomainController | OntologyNodeKind::ExchangeServer
@@ -582,16 +587,16 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         let (epistemic_status, eff_sev, rationale_ko, rationale_en) = if all_deflected {
             fp_refuted_alerts = fp_refuted_alerts.saturating_add(raw_count);
             refutations.push(RefutationRecord {
-                refutation_id: format!("REF-{:03}", refutations.len() + 1),
+                refutation_id: format!("CLS-{:03}", refutations.len() + 1),
                 category: String::from("deflected_external_probe"),
                 raw_alert_count: raw_count,
                 subject: pivot_token.clone(),
                 subject_mask_kind: pivot_mask_kind.clone(),
                 reason_ko: format!(
-                    "모든 요청({raw_count}건)이 HTTP 3xx/4xx로 리다이렉트·차단되었으며, 동일 출발지의 2xx 실행 성공·내부 인증·권한 상승 인과 간선이 없어 침해 확정에서 제외했습니다."
+                    "모든 요청({raw_count}건)이 HTTP 3xx/4xx로 리다이렉트·차단되었으며, 동일 출발지의 2xx 정상 실행·내부 인증·권한 상승 기록이 없어 실제 피해 없음으로 분류했습니다."
                 ),
                 reason_en: format!(
-                    "All {raw_count} hit(s) received HTTP 3xx/4xx responses with zero corroborating 2xx execution, logon, or privilege-escalation edges; downgraded from compromise to deflected probe."
+                    "All {raw_count} request(s) received HTTP 3xx/4xx responses with no 2xx execution, logon, or privilege-escalation activity; classified as blocked with no impact."
                 ),
             });
             (
@@ -602,58 +607,58 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                     Severity::Low
                 },
                 format!(
-                    "외부 공격 시도 {raw_count}건이 모두 HTTP 3xx/4xx로 차단·리다이렉트되어 실제 실행 효과가 확인되지 않았습니다 (오탐·과탐 억제 적용)."
+                    "외부 공격 시도 {raw_count}건이 모두 HTTP 3xx/4xx로 차단·리다이렉트되어 실제 서버 실행 영향이 확인되지 않았습니다."
                 ),
                 format!(
-                    "All {raw_count} external attempt(s) were deflected with HTTP 3xx/4xx and show no execution or internal pivot effect."
+                    "All {raw_count} external attempt(s) were blocked or redirected (HTTP 3xx/4xx) with no verified server execution."
                 ),
             )
         } else if all_operational {
             fp_refuted_alerts = fp_refuted_alerts.saturating_add(raw_count);
             refutations.push(RefutationRecord {
-                refutation_id: format!("REF-{:03}", refutations.len() + 1),
+                refutation_id: format!("CLS-{:03}", refutations.len() + 1),
                 category: String::from("isolated_operational_availability"),
                 raw_alert_count: raw_count,
                 subject: pivot_token.clone(),
                 subject_mask_kind: pivot_mask_kind.clone(),
                 reason_ko: format!(
-                    "관측된 {raw_count}건 모두 HTTPERR 큐 초과·연결 중단·5xx 가용성 지표이며 악성 페이로드·실행·인증 탈취 간선이 없어 보안 침해 오탐에서 제외했습니다."
+                    "관측된 {raw_count}건 모두 HTTPERR 큐 초과·연결 중단·5xx 가용성 오류이며 악성 페이로드·실행·인증 탈취 정황이 없어 일반 운영 이슈로 분류했습니다."
                 ),
                 reason_en: format!(
-                    "All {raw_count} hit(s) are operational HTTPERR/availability signals without attack payload or credential edges; classified as operational noise rather than intrusion."
+                    "All {raw_count} event(s) are operational HTTPERR/availability errors without attack payloads or credential theft; separated from intrusion incidents."
                 ),
             });
             (
                 EpistemicStatus::OperationalOrBenign,
                 Severity::Low,
-                String::from("서비스 가용성·연결 오류(HTTPERR/5xx) 성격의 운영 신호로 보안 침해 판정에서 분리했습니다."),
-                String::from("Operational availability/queue signal separated from security intrusion verdict."),
+                String::from("서비스 가용성·연결 오류(HTTPERR/5xx) 성격의 일반 운영 신호로 보안 침해 항목에서 분리했습니다."),
+                String::from("Operational availability/queue error separated from security intrusion incidents."),
             )
         } else if all_builtin_actors {
             fp_refuted_alerts = fp_refuted_alerts.saturating_add(raw_count);
             refutations.push(RefutationRecord {
-                refutation_id: format!("REF-{:03}", refutations.len() + 1),
+                refutation_id: format!("CLS-{:03}", refutations.len() + 1),
                 category: String::from("benign_builtin_service_baseline"),
                 raw_alert_count: raw_count,
                 subject: pivot_token.clone(),
                 subject_mask_kind: pivot_mask_kind.clone(),
                 reason_ko: format!(
-                    "Windows/AD 내장 서비스·컴퓨터 계정({raw_count}건)의 단독 중위험 이벤트이며 자격증명 탈취·안티포렌식·외부 IP 간선이 없어 정상 기준선(Baseline)으로 분류했습니다."
+                    "Windows/AD 내장 서비스·컴퓨터 계정({raw_count}건)의 단독 활동이며 자격 증명 탈취·로그 삭제·외부 IP 연관성이 없어 정상 운영 활동으로 분류했습니다."
                 ),
                 reason_en: format!(
-                    "Isolated Medium event(s) ({raw_count}) by built-in OS/AD service or machine account with zero credential-theft, anti-forensics, or external-IP edges."
+                    "Isolated activity ({raw_count} events) by a built-in OS/AD service or machine account with no credential theft, log clearing, or external IP links."
                 ),
             });
             (
                 EpistemicStatus::OperationalOrBenign,
                 Severity::Low,
-                String::from("OS/AD 내장 서비스·머신 계정의 정상 운영 패턴으로 판정해 침해 오탐을 억제했습니다."),
-                String::from("Classified as built-in OS/AD service baseline to prevent operational false positives."),
+                String::from("OS/AD 내장 서비스·머신 계정의 정상 운영 활동으로 분류했습니다."),
+                String::from("Classified as routine built-in OS/AD service activity."),
             )
         } else if internal_recon_only || only_low {
             fp_refuted_alerts = fp_refuted_alerts.saturating_add(raw_count);
             refutations.push(RefutationRecord {
-                refutation_id: format!("REF-{:03}", refutations.len() + 1),
+                refutation_id: format!("CLS-{:03}", refutations.len() + 1),
                 category: if internal_recon_only {
                     String::from("internal_recon_or_healthcheck")
                 } else {
@@ -663,16 +668,16 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                 subject: pivot_token.clone(),
                 subject_mask_kind: pivot_mask_kind.clone(),
                 reason_ko: format!(
-                    "실행·권한 상승·횡적 이동 인과 간선 없는 단독 저위험/내부 정찰 신호({raw_count}건)로 침해 판정에서 분리했습니다."
+                    "실행·권한 상승·내부 확산 정황이 없는 단독 저위험/내부 점검 신호({raw_count}건)로 보안 침해 항목에서 분리했습니다."
                 ),
                 reason_en: format!(
-                    "Isolated low-risk or internal-only recon signal ({raw_count} hits) with zero execution, escalation, or lateral edges."
+                    "Isolated low-risk or internal diagnostic signal ({raw_count} events) with no execution, privilege escalation, or lateral movement."
                 ),
             });
             (
                 EpistemicStatus::OperationalOrBenign,
                 Severity::Low,
-                String::from("단일 저위험/내부 점검 신호로 다단계 연쇄나 권한 상승 인과 관계가 관측되지 않았습니다."),
+                String::from("단일 저위험/내부 점검 신호로 다단계 공격이나 권한 상승 정황이 관측되지 않았습니다."),
                 String::from("Isolated low-severity or internal recon signal without multi-stage or escalation corroboration."),
             )
         } else if has_killchain
@@ -789,12 +794,120 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         });
     }
 
-    // Add episodes for cross-layer FN inferences that had no raw finding group yet
+    // Pre-compute canonical host display names (prefer FQDN over NetBIOS shortname) and
+    // overall time span for cross-layer synthesized incidents so no episode ever shows
+    // placeholder `"cross-layer"` timestamps or empty host lists.
+    let mut global_host_display: BTreeMap<String, String> = BTreeMap::new();
+    let mut global_actors: BTreeSet<String> = BTreeSet::new();
+    let mut global_ips: BTreeSet<String> = BTreeSet::new();
+    let mut global_min_ts: Option<i64> = None;
+    let mut global_max_ts: Option<i64> = None;
+    let mut high_plus_count: usize = 0;
+    for f in input.findings {
+        if f.severity >= Severity::High && !is_deflected_http_finding(f) {
+            high_plus_count = high_plus_count.saturating_add(1);
+            if let Some(h) = clean_token(&f.host) {
+                let c = graph::canonical_host_key(h);
+                global_host_display
+                    .entry(c)
+                    .and_modify(|cur| {
+                        if h.len() > cur.len() {
+                            *cur = h.to_string();
+                        }
+                    })
+                    .or_insert_with(|| h.to_string());
+            }
+            if let Some(a) = clean_token(&f.actor) {
+                if !is_builtin_or_machine_account(a) {
+                    global_actors.insert(a.to_string());
+                }
+            }
+            if let Some(ip) = clean_token(&f.source_ip) {
+                global_ips.insert(ip.to_string());
+            }
+        }
+        if f.timestamp_ms > 0 {
+            global_min_ts = Some(global_min_ts.map_or(f.timestamp_ms, |m| m.min(f.timestamp_ms)));
+            global_max_ts = Some(global_max_ts.map_or(f.timestamp_ms, |m| m.max(f.timestamp_ms)));
+        }
+    }
+    let global_first = global_min_ts
+        .map(|ts| unix_ms_to_offset_iso(ts, input.tz_offset_min))
+        .unwrap_or_else(|| String::from("-"));
+    let global_last = global_max_ts
+        .map(|ts| unix_ms_to_offset_iso(ts, input.tz_offset_min))
+        .unwrap_or_else(|| String::from("-"));
+
+    // Add episodes for cross-layer inferences that had no raw finding group yet
     for inf in &cross_layer_inferences {
         let already = episodes
             .iter()
             .any(|e| e.pivot_token.eq_ignore_ascii_case(&inf.pivot));
         if !already {
+            // Collect hosts/timestamps from findings matching this inference's evidence layers.
+            let layer_set: BTreeSet<&str> =
+                inf.evidence_layers.iter().map(String::as_str).collect();
+            let mut inf_hosts: BTreeMap<String, String> = BTreeMap::new();
+            let mut inf_actors: BTreeSet<String> = BTreeSet::new();
+            let mut inf_ips: BTreeSet<String> = BTreeSet::new();
+            let mut inf_min_ts: Option<i64> = None;
+            let mut inf_max_ts: Option<i64> = None;
+            let mut inf_hits: u64 = 0;
+            for f in input.findings {
+                let st = graph::stage_bucket_key(&f.rule_id, &f.mitre_id);
+                if layer_set.contains(st) && !is_deflected_http_finding(f) {
+                    inf_hits = inf_hits.saturating_add(1);
+                    if let Some(h) = clean_token(&f.host) {
+                        let c = graph::canonical_host_key(h);
+                        let disp = global_host_display
+                            .get(&c)
+                            .cloned()
+                            .unwrap_or_else(|| h.to_string());
+                        inf_hosts.insert(c, disp);
+                    }
+                    if let Some(a) = clean_token(&f.actor) {
+                        if !is_builtin_or_machine_account(a) {
+                            inf_actors.insert(a.to_string());
+                        }
+                    }
+                    if let Some(ip) = clean_token(&f.source_ip) {
+                        inf_ips.insert(ip.to_string());
+                    }
+                    if f.timestamp_ms > 0 {
+                        inf_min_ts = Some(inf_min_ts.map_or(f.timestamp_ms, |m| m.min(f.timestamp_ms)));
+                        inf_max_ts = Some(inf_max_ts.map_or(f.timestamp_ms, |m| m.max(f.timestamp_ms)));
+                    }
+                }
+            }
+            let affected_hosts: Vec<String> = if inf_hosts.is_empty() {
+                global_host_display.values().take(6).cloned().collect()
+            } else {
+                inf_hosts.into_values().take(6).collect()
+            };
+            let involved_actors: Vec<String> = if inf_actors.is_empty() {
+                global_actors.iter().take(6).cloned().collect()
+            } else {
+                inf_actors.into_iter().take(6).collect()
+            };
+            let source_ips: Vec<String> = if inf_ips.is_empty() {
+                global_ips.iter().take(6).cloned().collect()
+            } else {
+                inf_ips.into_iter().take(6).collect()
+            };
+            let first_disp = inf_min_ts
+                .map(|ts| unix_ms_to_offset_iso(ts, input.tz_offset_min))
+                .unwrap_or_else(|| global_first.clone());
+            let last_disp = inf_max_ts
+                .map(|ts| unix_ms_to_offset_iso(ts, input.tz_offset_min))
+                .unwrap_or_else(|| global_last.clone());
+            let dedup_stages: Vec<String> = inf
+                .evidence_layers
+                .iter()
+                .cloned()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+
             episodes.push(OntologyEpisode {
                 episode_id: String::new(),
                 epistemic_status: EpistemicStatus::ConfirmedIntrusion,
@@ -808,21 +921,21 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                 title_en: inf.title_en.clone(),
                 pivot_token: inf.pivot.clone(),
                 pivot_mask_kind: inf.pivot_mask_kind.clone(),
-                first_seen_display: String::from("cross-layer"),
-                last_seen_display: String::from("cross-layer"),
-                raw_alert_count: 1,
-                affected_hosts: Vec::new(),
-                involved_actors: Vec::new(),
-                source_ips: Vec::new(),
-                mitre_stages: inf.evidence_layers.clone(),
+                first_seen_display: first_disp,
+                last_seen_display: last_disp,
+                raw_alert_count: inf_hits.max((high_plus_count as u64).min(2)).max(1),
+                affected_hosts,
+                involved_actors,
+                source_ips,
+                mitre_stages: dedup_stages,
                 rule_ids: vec![inf.inference_id.clone()],
                 causal_chain_ko: inf.reasoning_ko.clone(),
                 causal_chain_en: inf.reasoning_en.clone(),
                 verification_rationale_ko: String::from(
-                    "단일 규칙 임계치 미만 신호를 다중 로그 온톨로지 교차 추론으로 미탐 복구했습니다.",
+                    "서로 다른 로그 계층(웹·호스트·AD)에서 포착된 연관 신호를 종합 분석해 다단계 침해 위험으로 식별했습니다.",
                 ),
                 verification_rationale_en: String::from(
-                    "Recovered via cross-layer ontology inference from sub-threshold multi-source signals.",
+                    "Identified by correlating related signals across separate web, host, and Active Directory log layers.",
                 ),
                 recommended_first_step_ko: inf.recommended_action_ko.clone(),
                 recommended_first_step_en: inf.recommended_action_en.clone(),
@@ -913,20 +1026,12 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         .saturating_add(input.detected_log_gaps.len());
 
     let quality_summary_ko = format!(
-        "원본 경보 {raw_total}건을 인과 에피소드 {}건으로 압축(과탐 억제 {:.1}%), 오탐·무영향 경보 {fp_refuted_alerts}건 반증, 교차 계층 미탐 복구 {}건, 6대 계층 관측 커버리지 {}% · 증거 공백 {}건을 식별했습니다.",
+        "총 {raw_total}건의 탐지 이벤트를 연관 분석해 {}개의 주요 보안 사건으로 정리했습니다 (즉시 대응 {confirmed_cnt}건 · 정밀 점검 {suspected_cnt}건 · 차단·무영향 {deflected_cnt}건 · 일반 운영 {noise_cnt}건 · 로그 점검 범위 {telemetry_completeness_pct}%).",
         episodes.len(),
-        over_alert_reduction_pct,
-        cross_layer_inferences.len(),
-        telemetry_completeness_pct,
-        evidence_blind_spots,
     );
     let quality_summary_en = format!(
-        "Collapsed {raw_total} raw alerts into {} causal episode(s) ({:.1}% over-alert reduction), refuted {fp_refuted_alerts} FP/deflected hits, recovered {} cross-layer inference(s), telemetry completeness {}% ({} blind spot(s)).",
+        "Correlated {raw_total} raw detection event(s) into {} prioritized security incident(s) ({confirmed_cnt} immediate action, {suspected_cnt} investigation needed, {deflected_cnt} blocked with no impact, {noise_cnt} operational; {telemetry_completeness_pct}% log coverage).",
         episodes.len(),
-        over_alert_reduction_pct,
-        cross_layer_inferences.len(),
-        telemetry_completeness_pct,
-        evidence_blind_spots,
     );
 
     OntologyInferenceReport {
@@ -1205,7 +1310,7 @@ mod tests {
             base_verdict: BreachVerdict::HighRiskIndicators,
         });
 
-        assert!(onto.cross_layer_inferences.iter().any(|c| c.inference_id == "ONTO-FN-001"));
+        assert!(onto.cross_layer_inferences.iter().any(|c| c.inference_id == "CHAIN-001"));
         assert_eq!(onto.confirmed_intrusion_episodes, 1);
         assert_eq!(onto.calibrated_verdict, Some(BreachVerdict::LikelyCompromised));
         assert!(onto.priority_remediations.iter().any(|p| p.priority == "P0"));
@@ -1316,7 +1421,7 @@ mod tests {
         });
 
         assert!(onto.refutations.iter().any(|r| r.category == "isolated_operational_availability"));
-        assert!(onto.cross_layer_inferences.iter().any(|c| c.inference_id == "ONTO-FN-009"));
+        assert!(onto.cross_layer_inferences.iter().any(|c| c.inference_id == "CHAIN-009"));
         assert_eq!(onto.telemetry_pillars.len(), 6);
     }
 }

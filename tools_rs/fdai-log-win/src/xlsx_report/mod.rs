@@ -179,6 +179,10 @@ pub fn build_onprem_xlsx_spec(
     // that actually contain observed data or detections.
     let mut sheets: Vec<DetailSheetSpec> = Vec::new();
 
+    // Put the server-by-server problem overview right at the front for immediate readability.
+    if let Some(srv_sheet) = sheets_v4::build_server_overview_sheet(report, &masker, loc) {
+        sheets.push(srv_sheet);
+    }
     if !report.incident_storylines.is_empty() {
         sheets.push(sheets_v4::build_incident_storyline_sheet(
             report, &masker, loc,
@@ -300,11 +304,23 @@ pub fn build_onprem_xlsx_spec(
         sheets.push(build_daily_trend_sheet(report, loc));
     }
 
-    // Always-included transparent audit sheets:
+    // Always-included transparent audit & glossary sheets:
     // 1) Full Security Inspection Checklist (every rule/engine evaluated & its result)
-    // 2) Evidence Chain-of-Custody (SHA-256) & Safe Recovery / Skip Log
+    // 2) Security Terms & Attack Pattern Plain-Language Reference Guide
+    // 3) Evidence Chain-of-Custody (SHA-256) & Safe Recovery / Skip Log
     sheets.push(sheets_audit::build_inspection_checklist_sheet(report, loc));
+    sheets.push(sheets_v4::build_security_glossary_sheet(report, loc));
     sheets.push(sheets_audit::build_evidence_custody_sheet(report, loc));
+
+    // Normalize detail worksheet tab names with clean sequential 2-digit numbers (`01_`, `02_`, ...)
+    // in actual display order so workbooks never show duplicate (`01_`/`01_`) or out-of-order tabs.
+    for (idx, sheet) in sheets.iter_mut().enumerate() {
+        let bare = strip_leading_tab_number(&sheet.name);
+        let prefix = format!("{:02}_", idx + 1);
+        let max_bare = 31_usize.saturating_sub(prefix.chars().count());
+        let trimmed: String = bare.chars().take(max_bare).collect();
+        sheet.name = format!("{prefix}{trimmed}");
+    }
 
     // Reconcile KPI/highlight target_sheet_id links against actually included sheets so
     // `WorkbookSpec::validate` never fails when an optional domain sheet is cleanly omitted.
@@ -326,7 +342,7 @@ pub fn build_onprem_xlsx_spec(
         }
     }
     let charts = build_charts(report, loc);
-    let narrative = build_executive_narrative(report, opts.mask_scope.is_active(), loc);
+    let narrative = build_executive_narrative(report, &masker, opts.mask_scope.is_active(), loc);
 
     let window_str = match (report.from_utc.as_deref(), report.to_utc.as_deref()) {
         (Some(f), Some(t)) => format!("{f} .. {t} ({})", report.tz_label),
@@ -404,11 +420,69 @@ pub fn render_onprem_xlsx_bytes(
 
 fn build_executive_narrative(
     report: &OnPremAnalysisReport,
+    masker: &Masker,
     mask_pii: bool,
     loc: WorkbookLocale,
 ) -> String {
     let verdict_txt = report.verdict.label(loc);
     let public_ips = report.ip_profiles.iter().filter(|i| !i.is_private).count();
+    let log_groups = crate::glossary::summarize_analyzed_logs(report, loc);
+    let srv_rows = crate::glossary::summarize_affected_servers(report, masker, loc);
+    let log_breakdown_ko = if log_groups.is_empty() {
+        format!("총 {}개 파일", report.files_scanned)
+    } else {
+        log_groups
+            .iter()
+            .take(4)
+            .map(|g| format!("{} {}개", g.label, g.file_count))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let log_breakdown_en = if log_groups.is_empty() {
+        format!("{} file(s)", report.files_scanned)
+    } else {
+        log_groups
+            .iter()
+            .take(4)
+            .map(|g| format!("{} ({})", g.label, g.file_count))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let affected_srvs: Vec<String> = srv_rows
+        .iter()
+        .filter(|s| {
+            matches!(
+                s.status,
+                crate::glossary::ServerStatusLevel::Critical
+                    | crate::glossary::ServerStatusLevel::High
+            )
+        })
+        .take(5)
+        .map(|s| format!("{}({})", s.host_display, s.status.label(loc)))
+        .collect();
+    let srv_sentence_ko = if affected_srvs.is_empty() {
+        if srv_rows.is_empty() {
+            String::from("분석 범위에서 침해 징후가 확인된 서버는 없습니다.")
+        } else {
+            format!(
+                "분석한 총 {}대 서버에서 즉시 대응이 필요한 침해 징후는 확인되지 않았습니다.",
+                srv_rows.len()
+            )
+        }
+    } else {
+        format!(
+            "문제 확인 서버: {} (상세 내용은 '01_서버별_문제요약' 시트 참고).",
+            affected_srvs.join(", ")
+        )
+    };
+    let srv_sentence_en = if affected_srvs.is_empty() {
+        String::from("No servers showed confirmed compromise indicators in this scope.")
+    } else {
+        format!(
+            "Affected servers: {} (see '01_Server_Summary' for details).",
+            affected_srvs.join(", ")
+        )
+    };
     let gap_note = if report.anti_forensics_detected {
         loc.pick(
             " WARNING: Anti-forensics log clearing or audit policy tampering (Event 1102/104/4719) was detected; correlate with central SIEM/DC/firewall logs immediately.",
@@ -458,7 +532,7 @@ fn build_executive_narrative(
 
     match loc {
         WorkbookLocale::Ko => format!(
-            "[종합 판정: {verdict_txt}] (분석 회차 #{}) 총 {}개 로그 파일에서 {}건의 이벤트를 분석한 결과, 치명적(CRITICAL) {}건, 높음(HIGH) {}건, 보통(MEDIUM) {}건의 침해 의심 징후가 탐지되었습니다. 다단계 연쇄 공격(킬체인) {}건, 재구성된 공격 스토리라인 {}건, 즉시 차단 IoC {}건이 도출되었으며, 침해 의심 호스트 {}대, 의심 계정 {}개, 의심 출발지 IP {}개(외부 공인 IP {}개)가 식별되었습니다.{missing_note}{gap_note}{privacy_note} [참고용 안내] {}",
+            "[종합 판정: {verdict_txt}] (분석 회차 #{}) 분석 로그: {log_breakdown_ko} (총 {}개 파일 · {}건 이벤트). {srv_sentence_ko} 탐지 집계: 긴급(CRITICAL) {}건, 높음(HIGH) {}건, 보통(MEDIUM) {}건 · 연쇄 공격 {}건 · 차단 참고 IoC {}건 · 의심 계정 {}개 · 의심 IP {}개(외부 공인 IP {}개).{missing_note}{gap_note}{privacy_note} [참고용 안내] {}",
             report.analysis_round.max(1),
             report.files_scanned,
             report.in_window_events,
@@ -466,26 +540,22 @@ fn build_executive_narrative(
             report.high_count,
             report.medium_count,
             report.kill_chains.len(),
-            report.incident_storylines.len(),
             report.extracted_iocs.len(),
-            report.host_profiles.len(),
             report.actor_profiles.len(),
             report.ip_profiles.len(),
             public_ips,
             crate::cli_ui::DISCLAIMER_KO,
         ),
         WorkbookLocale::En => format!(
-            "[Overall Verdict: {verdict_txt}] (Round #{}) Evaluated {} events across {} files, identifying {} CRITICAL, {} HIGH, and {} MEDIUM intrusion findings. Correlated {} kill-chain(s), {} incident storyline(s), and {} containment IoC(s) across {} suspect host(s), {} suspect account(s), and {} source IP(s) ({} public).{missing_note}{gap_note}{privacy_note} [Reference Notice] {}",
+            "[Overall Verdict: {verdict_txt}] (Round #{}) Analyzed logs: {log_breakdown_en} ({} files, {} events). {srv_sentence_en} Findings: {} CRITICAL, {} HIGH, {} MEDIUM; {} kill-chain(s), {} containment IoC(s), {} account(s), {} source IP(s) ({} public).{missing_note}{gap_note}{privacy_note} [Reference Notice] {}",
             report.analysis_round.max(1),
-            report.in_window_events,
             report.files_scanned,
+            report.in_window_events,
             report.critical_count,
             report.high_count,
             report.medium_count,
             report.kill_chains.len(),
-            report.incident_storylines.len(),
             report.extracted_iocs.len(),
-            report.host_profiles.len(),
             report.actor_profiles.len(),
             report.ip_profiles.len(),
             public_ips,
@@ -628,7 +698,38 @@ fn build_highlights(
 ) -> Vec<HighlightItem> {
     let mut items: Vec<HighlightItem> = Vec::new();
 
-    for kc in report.kill_chains.iter().take(4) {
+    // Put affected server summaries right at the top of Executive Highlights!
+    for srv in crate::glossary::summarize_affected_servers(report, masker, loc)
+        .into_iter()
+        .filter(|s| {
+            matches!(
+                s.status,
+                crate::glossary::ServerStatusLevel::Critical
+                    | crate::glossary::ServerStatusLevel::High
+            )
+        })
+        .take(3)
+    {
+        let tone = match srv.status {
+            crate::glossary::ServerStatusLevel::Critical => Tone::Critical,
+            _ => Tone::Warning,
+        };
+        items.push(HighlightItem {
+            severity: tone,
+            category: loc.pick("Affected Server", "문제 서버 요약").to_string(),
+            headline: format!(
+                "{} — {} ({}/100)",
+                srv.host_display,
+                srv.status.label(loc),
+                srv.risk_score
+            ),
+            detail: srv.issue_summary,
+            recommended_action: srv.first_action,
+            target_sheet_id: Some(String::from("server_overview")),
+        });
+    }
+
+    for kc in report.kill_chains.iter().take(3) {
         let pivot_disp = masker.mask_token(&kc.pivot_type, &kc.pivot_value);
         items.push(HighlightItem {
             severity: if kc.severity == Severity::Critical { Tone::Critical } else { Tone::Warning },
@@ -865,30 +966,30 @@ fn build_findings_guide_sheet(
         name: loc.pick("01_Findings_Guide", "01_탐지해설").to_string(),
         title: loc
             .pick(
-                "Intrusion Findings with Plain-Language Explanations & Remediation",
-                "침해 탐지 항목별 상세 해설 · 오탐 확인 · 즉시 조치 가이드",
+                "Detected Attack Patterns — Plain-Language Guide & Remediation",
+                "탐지된 공격 패턴 상세 해설 · 정상 구분 기준 · 즉시 조치 가이드",
             )
             .to_string(),
         description: loc
             .pick(
-                "Each detected rule is explained in plain language: what the attack does, why it is dangerous, how to verify false positives, and exact containment steps.",
-                "탐지된 모든 규칙에 대해 '무슨 공격인지 / 왜 위험한지 / 정상 작업과 어떻게 구분하는지 / 지금 당장 무엇을 조치해야 하는지'를 쉽게 설명합니다.",
+                "Each detected pattern is explained in plain language: what the attack does, why it is dangerous, how to distinguish legitimate activity, and exact containment steps.",
+                "탐지된 모든 공격 패턴에 대해 '무슨 공격인지 / 왜 위험한지 / 정상 작업과 어떻게 구분하는지 / 지금 당장 무엇을 조치해야 하는지'를 알기 쉽게 설명합니다.",
             )
             .to_string(),
         category: SheetCategory::Security,
         columns: vec![
             col(loc.pick("Severity", "심각도"), ColumnKind::StatusBadge, 14.0, 20.0, false, ColumnTotal::Count),
             col(loc.pick("Rule ID", "규칙 ID"), ColumnKind::Text, 20.0, 26.0, false, ColumnTotal::None),
-            col(loc.pick("Domain", "도메인"), ColumnKind::Text, 18.0, 24.0, false, ColumnTotal::None),
-            col(loc.pick("Detection Title", "탐지 항목명"), ColumnKind::Text, 30.0, 42.0, true, ColumnTotal::None),
+            col(loc.pick("Domain", "영역"), ColumnKind::Text, 18.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Attack Pattern", "탐지 공격 패턴"), ColumnKind::Text, 30.0, 44.0, true, ColumnTotal::None),
             col(loc.pick("MITRE ATT&CK", "MITRE ATT&CK"), ColumnKind::Text, 20.0, 30.0, true, ColumnTotal::None),
             col(loc.pick("Hit Count", "탐지 건수"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
             col(loc.pick("Observed Window (UTC)", "발생 기간 (UTC)"), ColumnKind::Text, 22.0, 34.0, true, ColumnTotal::None),
-            col(loc.pick("Key IOCs (Hosts / Accounts / IPs)", "주요 식별 IOC (호스트 / 계정 / IP)"), ColumnKind::Text, 30.0, 48.0, true, ColumnTotal::None),
-            col(loc.pick("What Happened (Explanation)", "무슨 공격/행위인가 (상세 설명)"), ColumnKind::Text, 38.0, 56.0, true, ColumnTotal::None),
-            col(loc.pick("Security Impact", "왜 위험한가 (침해 영향)"), ColumnKind::Text, 32.0, 48.0, true, ColumnTotal::None),
-            col(loc.pick("False-Positive Check", "오탐 확인 포인트"), ColumnKind::Text, 30.0, 46.0, true, ColumnTotal::None),
-            col(loc.pick("Immediate Remediation", "권장 즉시 조치 (Remediation)"), ColumnKind::Text, 38.0, 58.0, true, ColumnTotal::None),
+            col(loc.pick("Key IOCs (Hosts / Accounts / IPs)", "주요 식별 IOC (서버 / 계정 / IP)"), ColumnKind::Text, 30.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("What Happened (Explanation)", "무슨 공격/행위인가 (상세 설명)"), ColumnKind::Text, 40.0, 58.0, true, ColumnTotal::None),
+            col(loc.pick("Security Impact", "왜 위험한가 (위험 영향)"), ColumnKind::Text, 34.0, 50.0, true, ColumnTotal::None),
+            col(loc.pick("Legitimate Activity Check", "정상 작업 구분 기준"), ColumnKind::Text, 32.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("Immediate Remediation", "권장 즉시 조치"), ColumnKind::Text, 40.0, 60.0, true, ColumnTotal::None),
         ],
         rows,
         freeze_header: true,
@@ -1290,7 +1391,7 @@ fn build_remediation_plan_sheet(
             col(loc.pick("Phase / Tactic", "단계 / 전술"), ColumnKind::Text, 20.0, 28.0, false, ColumnTotal::None),
             col(loc.pick("Related Rule", "관련 규칙"), ColumnKind::Text, 20.0, 26.0, false, ColumnTotal::None),
             col(loc.pick("Actionable Remediation Steps", "구체적 조치 절차"), ColumnKind::Text, 48.0, 68.0, true, ColumnTotal::None),
-            col(loc.pick("Verification / FP Check", "검증 및 오탐 확인 포인트"), ColumnKind::Text, 36.0, 52.0, true, ColumnTotal::None),
+            col(loc.pick("Verification & Legitimate Check", "검증 및 정상 작업 구분 기준"), ColumnKind::Text, 38.0, 54.0, true, ColumnTotal::None),
         ],
         rows,
         freeze_header: true,
@@ -1359,6 +1460,19 @@ fn build_daily_trend_sheet(report: &OnPremAnalysisReport, loc: WorkbookLocale) -
         rows,
         freeze_header: true,
         show_totals_row: true,
+    }
+}
+
+fn strip_leading_tab_number(name: &str) -> &str {
+    let bytes = name.as_bytes();
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_digit()
+        && bytes[1].is_ascii_digit()
+        && bytes[2] == b'_'
+    {
+        &name[3..]
+    } else {
+        name
     }
 }
 

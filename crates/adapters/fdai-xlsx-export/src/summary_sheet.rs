@@ -127,7 +127,7 @@ pub fn populate_summary_sheet(
 
         let narrative = sanitize_untrusted_text(&spec.summary.executive_narrative);
         let lines = estimate_wrapped_line_count(&narrative, 124.0);
-        let height = ((lines as f64) * 17.5 + 20.0).clamp(44.0, 102.0);
+        let height = ((lines as f64) * 18.0 + 22.0).clamp(52.0, 188.0);
         worksheet.set_row_height(cursor_row, height)?;
         paint_canvas_margins(worksheet, cursor_row, &canvas_fmt)?;
         worksheet.merge_range(
@@ -340,7 +340,7 @@ pub fn populate_summary_sheet(
             let max_lines = estimate_wrapped_line_count(&headline, 36.0)
                 .max(estimate_wrapped_line_count(&detail, 27.0))
                 .max(estimate_wrapped_line_count(&action, 27.0));
-            let row_h = ((max_lines as f64) * 16.5 + 14.0).clamp(32.0, 84.0);
+            let row_h = ((max_lines as f64) * 17.5 + 16.0).clamp(36.0, 160.0);
             worksheet.set_row_height(cursor_row, row_h)?;
             paint_canvas_margins(worksheet, cursor_row, &canvas_fmt)?;
 

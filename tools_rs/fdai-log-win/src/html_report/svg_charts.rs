@@ -10,9 +10,13 @@ use std::collections::BTreeMap;
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
+use crate::glossary::stage_label_and_explanation;
 use crate::model::{DailyBucket, OnPremAnalysisReport, Severity};
 use crate::ontology_inference::{OntologyEdge, OntologyNode, OntologyNodeKind};
 use crate::xlsx_report::Masker;
+
+const SVG_SANS: &str = "Pretendard, Segoe UI, Apple SD Gothic Neo, Malgun Gothic, Noto Sans KR, sans-serif";
+const SVG_MONO: &str = "Cascadia Code, Consolas, monospace";
 
 /// Strictly escape text interpolated into SVG/HTML attributes and nodes (XSS-proof).
 #[must_use]
@@ -68,13 +72,13 @@ pub(crate) fn render_risk_gauge_svg(score: u32, loc: WorkbookLocale) -> String {
     let filled = (ARC_LEN * (clamped as f64 / 100.0)).clamp(0.0, ARC_LEN);
     format!(
         r##"<svg viewBox="0 0 200 124" width="200" height="124" role="img" aria-label="Risk Score {clamped} out of 100">
-  <path d="M 26 102 A 74 74 0 0 1 174 102" fill="none" stroke="#e6e2d8" stroke-width="14" stroke-linecap="round"/>
+  <path d="M 26 102 A 74 74 0 0 1 174 102" fill="none" stroke="#e2e8f0" stroke-width="14" stroke-linecap="round"/>
   <path d="M 26 102 A 74 74 0 0 1 174 102" fill="none" stroke="{stroke}" stroke-width="14" stroke-linecap="round"
         stroke-dasharray="{filled:.1} {ARC_LEN:.1}"/>
-  <text x="100" y="84" text-anchor="middle" font-family="Georgia, serif" font-size="34" font-weight="700" fill="#18181b">{clamped}</text>
-  <text x="100" y="102" text-anchor="middle" font-size="11" font-weight="600" fill="{stroke}">{band}</text>
-  <text x="26" y="119" text-anchor="middle" font-size="10" fill="#71717a">0</text>
-  <text x="174" y="119" text-anchor="middle" font-size="10" fill="#71717a">100</text>
+  <text x="100" y="84" text-anchor="middle" font-family="{SVG_SANS}" font-size="33" font-weight="800" fill="#0f172a">{clamped}</text>
+  <text x="100" y="103" text-anchor="middle" font-family="{SVG_SANS}" font-size="11" font-weight="700" fill="{stroke}">{band}</text>
+  <text x="26" y="119" text-anchor="middle" font-family="{SVG_MONO}" font-size="10" fill="#64748b">0</text>
+  <text x="174" y="119" text-anchor="middle" font-family="{SVG_MONO}" font-size="10" fill="#64748b">100</text>
 </svg>"##
     )
 }
@@ -87,15 +91,24 @@ pub(crate) fn render_ontology_graph_svg(
     masker: &Masker,
     loc: WorkbookLocale,
 ) -> String {
-    if nodes.is_empty() {
+    if nodes.is_empty()
+        || (nodes.len() == 1 && nodes[0].id == "host:analyzed-scope" && edges.is_empty())
+    {
         return format!(
-            r##"<svg viewBox="0 0 960 120" width="960" height="120" role="img">
-  <rect x="8" y="8" width="944" height="104" rx="10" fill="#f5f3ee" stroke="#e6e2d8"/>
-  <text x="480" y="64" text-anchor="middle" font-size="14" fill="#52525b">{}</text>
+            r##"<svg viewBox="0 0 1120 116" width="1120" height="116" role="img" aria-label="Attack Path Relationship Diagram">
+  <rect x="6" y="6" width="1108" height="104" rx="14" fill="#f0fdfa" stroke="#99f6e4" stroke-width="1.2"/>
+  <circle cx="48" cy="58" r="16" fill="#0f766e" fill-opacity="0.14"/>
+  <path d="M 41 58 L 46 63 L 56 52" fill="none" stroke="#0f766e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="80" y="51" font-family="{SVG_SANS}" font-size="14.5" font-weight="700" fill="#0f172a">{}</text>
+  <text x="80" y="73" font-family="{SVG_SANS}" font-size="12" fill="#475569">{}</text>
 </svg>"##,
             escape_xml(loc.pick(
-                "No intrusion entities observed — analyzed logs are clean.",
-                "공격 연관 엔티티가 관측되지 않았습니다 — 분석 범위가 정상 상태입니다."
+                "No intrusion attack paths observed across analyzed logs",
+                "분석한 로그에서 외부 침투 또는 내부 확산 공격 경로가 관측되지 않았습니다"
+            )),
+            escape_xml(loc.pick(
+                "All inspected servers and requests remain within normal operating bounds. Review the 6-Layer Log Coverage below to confirm blind spots.",
+                "점검된 서버와 트래픽은 정상 운영 범위입니다. 하단 '6대 보안 로그 점검 범위'에서 미수집 로그 유무를 함께 확인하세요."
             ))
         );
     }
@@ -116,14 +129,14 @@ pub(crate) fn render_ontology_graph_svg(
         .max()
         .unwrap_or(1);
 
-    let svg_w: i32 = 1040;
-    let node_w: i32 = 204;
-    let node_h: i32 = 54;
-    let row_gap: i32 = 18;
-    let top_pad: i32 = 54;
-    let bottom_pad: i32 = 46;
+    let svg_w: i32 = 1120;
+    let node_w: i32 = 216;
+    let node_h: i32 = 56;
+    let row_gap: i32 = 22;
+    let top_pad: i32 = 56;
+    let bottom_pad: i32 = 52;
     let content_h = (max_rows as i32) * node_h + ((max_rows.saturating_sub(1)) as i32) * row_gap;
-    let svg_h = (top_pad + content_h + bottom_pad).max(190);
+    let svg_h = (top_pad + content_h + bottom_pad).max(200);
 
     let col_headers_ko = [
         "1. 출발지 / 외부 행위자",
@@ -140,7 +153,7 @@ pub(crate) fn render_ontology_graph_svg(
 
     let mut pos: BTreeMap<&str, (i32, i32)> = BTreeMap::new();
     let mut svg = format!(
-        r##"<svg viewBox="0 0 {svg_w} {svg_h}" width="{svg_w}" height="{svg_h}" role="img" aria-label="Ontology Attack Graph">
+        r##"<svg viewBox="0 0 {svg_w} {svg_h}" width="{svg_w}" height="{svg_h}" role="img" aria-label="Attack Path Relationship Diagram">
   <defs>
     <marker id="arr-crit" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#b91c1c"/>
@@ -155,7 +168,7 @@ pub(crate) fn render_ontology_graph_svg(
       <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
     </marker>
   </defs>
-  <rect x="0" y="0" width="{svg_w}" height="{svg_h}" rx="12" fill="#faf9f6" stroke="#e6e2d8"/>
+  <rect x="0" y="0" width="{svg_w}" height="{svg_h}" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
 "##
     );
 
@@ -169,7 +182,7 @@ pub(crate) fn render_ontology_graph_svg(
         };
         let header = loc.pick(col_headers_en[col_idx], col_headers_ko[col_idx]);
         svg.push_str(&format!(
-            r##"  <text x="{}" y="30" text-anchor="middle" font-size="11.5" font-weight="700" fill="#52525b">{}</text>
+            r##"  <text x="{}" y="30" text-anchor="middle" font-family="{SVG_SANS}" font-size="11.5" font-weight="700" fill="#475569">{}</text>
 "##,
             x + node_w / 2,
             escape_xml(header)
@@ -185,7 +198,12 @@ pub(crate) fn render_ontology_graph_svg(
         }
     }
 
-    for (edge_idx, edge) in edges.iter().enumerate() {
+    let node_labels: BTreeMap<&str, String> = nodes
+        .iter()
+        .map(|n| (n.id.as_str(), mask_node_label(n, masker)))
+        .collect();
+
+    for edge in edges {
         let (Some(&(x1, y1)), Some(&(x2, y2))) =
             (pos.get(edge.from_id.as_str()), pos.get(edge.to_id.as_str()))
         else {
@@ -209,24 +227,35 @@ pub(crate) fn render_ontology_graph_svg(
         } else {
             ("#a16207", "", "url(#arr-med)")
         };
-        let stroke_w = if edge.effect_verified { "2.2" } else { "1.6" };
-        svg.push_str(&format!(
-            r##"  <path d="M {sx} {sy} C {cx} {sy}, {cx} {ey}, {ex} {ey}" fill="none" stroke="{stroke}" stroke-width="{stroke_w}"{dash} marker-end="{marker}" opacity="0.9"/>
-"##
-        ));
+        let stroke_w = if edge.effect_verified { "2.3" } else { "1.7" };
+        let from_disp = node_labels
+            .get(edge.from_id.as_str())
+            .map(String::as_str)
+            .unwrap_or(&edge.from_id);
+        let to_disp = node_labels
+            .get(edge.to_id.as_str())
+            .map(String::as_str)
+            .unwrap_or(&edge.to_id);
         let lbl = loc.pick(&edge.label_en, &edge.label_ko);
-        let stagger = ((edge_idx % 3) as i32 - 1) * 8;
-        let mx = (sx + ex) / 2;
-        let my = (sy + ey) / 2 - 4 + stagger;
-        let tag = format!("{} ({}x)", lbl, edge.hit_count);
-        let pill_w = ((tag.chars().count() as i32) * 7 + 16).clamp(64, 152);
+        let edge_tip = match loc {
+            WorkbookLocale::Ko => format!(
+                "연관 경로: {from_disp} → {to_disp}\n탐지 행위: {lbl} ({}건)",
+                edge.hit_count
+            ),
+            WorkbookLocale::En => format!(
+                "Path: {from_disp} -> {to_disp}\nActivity: {lbl} ({}x)",
+                edge.hit_count
+            ),
+        };
+        // Keep the diagram crisp and overlap-free: render clean curved edges with wide invisible
+        // hover hitboxes so full relationship details appear instantaneously on hover.
         svg.push_str(&format!(
-            r##"  <rect x="{}" y="{}" width="{pill_w}" height="16" rx="4" fill="#faf9f6" fill-opacity="0.92" stroke="#e6e2d8" stroke-width="0.7"/>
-  <text x="{mx}" y="{my}" text-anchor="middle" font-size="9.5" font-weight="600" fill="{stroke}">{}</text>
+            r##"  <g class="svg-tip" data-tip="{}">
+    <path d="M {sx} {sy} C {cx} {sy}, {cx} {ey}, {ex} {ey}" fill="none" stroke="transparent" stroke-width="14"/>
+    <path d="M {sx} {sy} C {cx} {sy}, {cx} {ey}, {ex} {ey}" fill="none" stroke="{stroke}" stroke-width="{stroke_w}"{dash} marker-end="{marker}" opacity="0.88"/>
+  </g>
 "##,
-            mx - pill_w / 2,
-            my - 11,
-            escape_xml(&tag)
+            escape_xml(&edge_tip)
         ));
     }
 
@@ -240,7 +269,7 @@ pub(crate) fn render_ontology_graph_svg(
             } else if node.risk_score >= 20 {
                 ("#fefce8", "#fde68a", "#a16207")
             } else {
-                ("#f0fdf4", "#bbf7d0", "#15803d")
+                ("#f0fdfa", "#99f6e4", "#0f766e")
             };
             let kind_tag = match node.kind {
                 OntologyNodeKind::ExternalActor => loc.pick("EXTERNAL IP", "외부 IP"),
@@ -253,16 +282,20 @@ pub(crate) fn render_ontology_graph_svg(
                 OntologyNodeKind::ImpactOrEvasion => loc.pick("IMPACT", "침해 영향"),
             };
             let masked_lbl = mask_node_label(node, masker);
-            let title = truncate_label(&masked_lbl, 24);
-            let sub = format!("{kind_tag} · {}x · risk {}", node.hit_count, node.risk_score);
+            let title = truncate_label(&masked_lbl, 22);
+            let sub = format!("{kind_tag} · {}건 · 위험도 {}", node.hit_count, node.risk_score);
+            let sub_en = format!("{kind_tag} · {}x · risk {}", node.hit_count, node.risk_score);
+            let sub_disp = loc.pick(&sub_en, &sub);
+            let tip = format!("{kind_tag}: {masked_lbl}\n{sub_disp}");
             svg.push_str(&format!(
-                r##"  <g>
-    <rect x="{x}" y="{y}" width="{node_w}" height="{node_h}" rx="9" fill="{fill}" stroke="{border}" stroke-width="1.2"/>
+                r##"  <g class="svg-tip" data-tip="{}">
+    <rect x="{x}" y="{y}" width="{node_w}" height="{node_h}" rx="10" fill="{fill}" stroke="{border}" stroke-width="1.2"/>
     <circle cx="{}" cy="{}" r="4" fill="{dot_col}"/>
-    <text x="{}" y="{}" font-family="Consolas, monospace" font-size="11.5" font-weight="700" fill="#18181b">{}</text>
-    <text x="{}" y="{}" font-size="10" fill="#52525b">{}</text>
+    <text x="{}" y="{}" font-family="{SVG_MONO}" font-size="11.5" font-weight="700" fill="#0f172a">{}</text>
+    <text x="{}" y="{}" font-family="{SVG_SANS}" font-size="10" fill="#475569">{}</text>
   </g>
 "##,
+                escape_xml(&tip),
                 x + 14,
                 y + 20,
                 x + 24,
@@ -270,7 +303,7 @@ pub(crate) fn render_ontology_graph_svg(
                 escape_xml(&title),
                 x + 14,
                 y + 42,
-                escape_xml(&sub)
+                escape_xml(sub_disp)
             ));
         }
     }
@@ -332,21 +365,24 @@ pub(crate) fn render_killchain_heatmap_svg(
             ("#f5f3ee", "#e6e2d8", "#a1a1aa")
         };
         let label = loc.pick(&st.label_en, &st.label_ko);
+        let (_, stage_desc) = stage_label_and_explanation(&st.stage_key, loc);
         let sub = if st.hit_count == 0 {
-            loc.pick("Clean", "미탐지").to_string()
+            loc.pick("Clean", "이상 없음").to_string()
         } else if st.confirmed_count == 0 {
-            format!("{} ({})", st.hit_count, loc.pick("deflected", "차단"))
+            format!("{} ({})", st.hit_count, loc.pick("blocked", "차단"))
         } else {
             format!("{} ({} {})", st.hit_count, st.confirmed_count, loc.pick("active", "유효"))
         };
+        let tip = format!("{label} — {sub}\n{stage_desc}");
         svg.push_str(&format!(
-            r##"  <g>
-    <rect x="{x}" y="8" width="{cell_w}" height="94" rx="10" fill="{bg}" stroke="{border}" stroke-width="1.2"/>
-    <text x="{}" y="28" text-anchor="middle" font-size="10.5" font-weight="700" fill="#52525b">{}</text>
-    <text x="{}" y="63" text-anchor="middle" font-family="Georgia, serif" font-size="24" font-weight="700" fill="{num_col}">{}</text>
-    <text x="{}" y="86" text-anchor="middle" font-size="10" fill="#71717a">{}</text>
+            r##"  <g class="svg-tip" data-tip="{}">
+    <rect x="{x}" y="8" width="{cell_w}" height="94" rx="11" fill="{bg}" stroke="{border}" stroke-width="1.2"/>
+    <text x="{}" y="29" text-anchor="middle" font-family="{SVG_SANS}" font-size="10.5" font-weight="700" fill="#475569">{}</text>
+    <text x="{}" y="63" text-anchor="middle" font-family="{SVG_SANS}" font-size="24" font-weight="800" fill="{num_col}">{}</text>
+    <text x="{}" y="86" text-anchor="middle" font-family="{SVG_SANS}" font-size="10" fill="#64748b">{}</text>
   </g>
 "##,
+            escape_xml(&tip),
             x + cell_w / 2,
             escape_xml(label),
             x + cell_w / 2,
@@ -449,16 +485,16 @@ pub(crate) fn render_alert_compression_svg(
     let max_bar_w = 290.0_f64;
 
     let rows: [(&str, &str, u64, &str); 4] = [
-        ("원본 규칙 경보", "Raw Rule Alerts", onto.raw_alerts_evaluated, "#64748b"),
-        ("오탐 · 차단 · 노이즈 반증", "FP / Deflected Refuted", onto.fp_refuted_alerts, "#a16207"),
+        ("원본 탐지 이벤트", "Raw Detection Events", onto.raw_alerts_evaluated, "#64748b"),
+        ("방어 차단 · 일반 오류", "Blocked / Operational", onto.fp_refuted_alerts, "#a16207"),
         (
-            "침해 의심 에피소드",
-            "Suspected Episodes",
+            "정밀 점검 필요 사건",
+            "Needs Investigation",
             onto.suspected_compromise_episodes as u64,
             "#c2410c",
         ),
         (
-            "확정 침해 에피소드 (P0)",
+            "즉시 대응 침해 사건 (P0)",
             "Confirmed Intrusion (P0)",
             onto.confirmed_intrusion_episodes as u64,
             "#b91c1c",
@@ -466,19 +502,19 @@ pub(crate) fn render_alert_compression_svg(
     ];
 
     let mut svg = format!(
-        r##"<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Ontology Alert Compression and Risk Drivers">
-  <rect x="0" y="0" width="510" height="{h}" rx="12" fill="#faf9f6" stroke="#e6e2d8"/>
-  <rect x="530" y="0" width="510" height="{h}" rx="12" fill="#faf9f6" stroke="#e6e2d8"/>
-  <text x="20" y="28" font-size="12" font-weight="700" fill="#18181b">{}</text>
-  <text x="550" y="28" font-size="12" font-weight="700" fill="#18181b">{}</text>
+        r##"<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Event Summary and Risk Drivers">
+  <rect x="0" y="0" width="510" height="{h}" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <rect x="530" y="0" width="510" height="{h}" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <text x="20" y="28" font-family="{SVG_SANS}" font-size="12" font-weight="700" fill="#0f172a">{}</text>
+  <text x="550" y="28" font-family="{SVG_SANS}" font-size="12" font-weight="700" fill="#0f172a">{}</text>
 "##,
         escape_xml(loc.pick(
-            "1) Alert Noise Compression (Raw -> Ontology Episodes)",
-            "1) 과탐·오탐 압축 퍼널 (원본 경보 → 인과 에피소드)"
+            "1) Detection Event Consolidation (Raw -> Prioritized Incidents)",
+            "1) 탐지 이벤트 정리 현황 (원본 탐지 → 주요 사건)"
         )),
         escape_xml(loc.pick(
-            "2) Composite Risk Driver Breakdown (0-100)",
-            "2) 위험 지수 구성 요인 분석 (0-100)"
+            "2) Security Risk Driver Breakdown (0-100)",
+            "2) 종합 위험도 구성 요인 분석 (0–100)"
         )),
     );
 
@@ -492,10 +528,10 @@ pub(crate) fn render_alert_compression_svg(
         };
         let lbl = loc.pick(en, ko);
         svg.push_str(&format!(
-            r##"  <text x="20" y="{}" font-size="11" fill="#52525b">{}</text>
-  <rect x="172" y="{}" width="290" height="14" rx="4" fill="#ece8df"/>
-  <rect x="172" y="{}" width="{bw:.1}" height="14" rx="4" fill="{col}"/>
-  <text x="492" y="{}" text-anchor="end" font-family="Consolas, monospace" font-size="11.5" font-weight="700" fill="#18181b">{}</text>
+            r##"  <text x="20" y="{}" font-family="{SVG_SANS}" font-size="11" fill="#475569">{}</text>
+  <rect x="172" y="{}" width="290" height="14" rx="5" fill="#e2e8f0"/>
+  <rect x="172" y="{}" width="{bw:.1}" height="14" rx="5" fill="{col}"/>
+  <text x="492" y="{}" text-anchor="end" font-family="{SVG_MONO}" font-size="11.5" font-weight="700" fill="#0f172a">{}</text>
 "##,
             y + 11,
             escape_xml(lbl),
@@ -532,20 +568,20 @@ pub(crate) fn render_alert_compression_svg(
     let blind_pct = 100u32.saturating_sub(onto.telemetry_completeness_pct);
 
     let drivers: [(&str, &str, u32, &str); 4] = [
-        ("실행 · 침투 효과", "Verified Execution", exec_pct, "#b91c1c"),
-        ("킬체인 단계 확산", "Kill-Chain Depth", kc_pct, "#c2410c"),
-        ("방어회피 · 교차연쇄", "Evasion & Cross-Layer", evasion_pct, "#a16207"),
-        ("미수집 증거 공백", "Telemetry Blind Spots", blind_pct, "#1e3a8a"),
+        ("실행 · 침투 확인", "Verified Execution", exec_pct, "#b91c1c"),
+        ("공격 단계 확산", "Kill-Chain Depth", kc_pct, "#c2410c"),
+        ("방어 회피 · 연쇄", "Evasion & Chaining", evasion_pct, "#a16207"),
+        ("미수집 로그 영역", "Uncollected Logs", blind_pct, "#1d4ed8"),
     ];
     for (idx, (ko, en, pct, col)) in drivers.iter().enumerate() {
         let y = 52 + (idx as i32) * 32;
         let bw = ((*pct as f64 / 100.0) * 260.0).max(if *pct > 0 { 8.0 } else { 4.0 });
         let lbl = loc.pick(en, ko);
         svg.push_str(&format!(
-            r##"  <text x="550" y="{}" font-size="11" fill="#52525b">{}</text>
-  <rect x="708" y="{}" width="260" height="14" rx="4" fill="#ece8df"/>
-  <rect x="708" y="{}" width="{bw:.1}" height="14" rx="4" fill="{col}"/>
-  <text x="1022" y="{}" text-anchor="end" font-family="Consolas, monospace" font-size="11.5" font-weight="700" fill="#18181b">{pct}%</text>
+            r##"  <text x="550" y="{}" font-family="{SVG_SANS}" font-size="11" fill="#475569">{}</text>
+  <rect x="708" y="{}" width="260" height="14" rx="5" fill="#e2e8f0"/>
+  <rect x="708" y="{}" width="{bw:.1}" height="14" rx="5" fill="{col}"/>
+  <text x="1022" y="{}" text-anchor="end" font-family="{SVG_MONO}" font-size="11.5" font-weight="700" fill="#0f172a">{pct}%</text>
 "##,
             y + 11,
             escape_xml(lbl),
@@ -559,7 +595,7 @@ pub(crate) fn render_alert_compression_svg(
     svg
 }
 
-/// Render 6-Pillar On-Premises Telemetry Completeness & Blind-Spot SVG diagram.
+/// Render 6-Pillar On-Premises Log Coverage SVG diagram.
 #[must_use]
 pub(crate) fn render_telemetry_coverage_svg(
     report: &OnPremAnalysisReport,
@@ -577,28 +613,31 @@ pub(crate) fn render_telemetry_coverage_svg(
     let cell_w = (w - pad * 2 - gap * (count - 1)) / count;
 
     let mut svg = format!(
-        r##"<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="6-Pillar Telemetry Completeness">
+        r##"<svg viewBox="0 0 {w} {h}" width="{w}" height="{h}" role="img" aria-label="Log Coverage Matrix">
 "##
     );
     for (idx, p) in pillars.iter().enumerate() {
         let x = pad + (idx as i32) * (cell_w + gap);
         let (bg, border, dot, status_ko, status_en, dash) = match p.status.as_str() {
-            "observed" => ("#f0fdf4", "#bbf7d0", "#15803d", "관측 완료", "Observed", ""),
-            "partial" => ("#fefce8", "#fde68a", "#a16207", "부분 관측", "Partial", ""),
-            _ => ("#faf9f6", "#d4cfc3", "#71717a", "미수집 공백", "Missing", " stroke-dasharray=\"4,3\""),
+            "observed" => ("#f0fdfa", "#99f6e4", "#0f766e", "수집 완료", "Collected", ""),
+            "partial" => ("#fefce8", "#fde68a", "#a16207", "부분 수집", "Partial", ""),
+            _ => ("#f8fafc", "#cbd5e1", "#64748b", "미수집", "Not Provided", " stroke-dasharray=\"4,3\""),
         };
-        let title = truncate_label(loc.pick(&p.label_en, &p.label_ko), 18);
+        let full_title = loc.pick(&p.label_en, &p.label_ko);
+        let title = truncate_label(full_title, 16);
         let st_lbl = loc.pick(status_en, status_ko);
         let meta = format!("{} files · {} ev", p.observed_files, p.observed_events);
+        let tip = format!("{full_title} ({st_lbl})\n{meta}");
         svg.push_str(&format!(
-            r##"  <g>
-    <rect x="{x}" y="8" width="{cell_w}" height="96" rx="10" fill="{bg}" stroke="{border}" stroke-width="1.2"{dash}/>
+            r##"  <g class="svg-tip" data-tip="{}">
+    <rect x="{x}" y="8" width="{cell_w}" height="96" rx="11" fill="{bg}" stroke="{border}" stroke-width="1.2"{dash}/>
     <circle cx="{}" cy="26" r="4.5" fill="{dot}"/>
-    <text x="{}" y="30" font-size="10.5" font-weight="700" fill="{dot}">{}</text>
-    <text x="{}" y="58" font-size="11.5" font-weight="700" fill="#18181b">{}</text>
-    <text x="{}" y="82" font-family="Consolas, monospace" font-size="10" fill="#71717a">{}</text>
+    <text x="{}" y="30" font-family="{SVG_SANS}" font-size="10.5" font-weight="700" fill="{dot}">{}</text>
+    <text x="{}" y="58" font-family="{SVG_SANS}" font-size="11.5" font-weight="700" fill="#0f172a">{}</text>
+    <text x="{}" y="82" font-family="{SVG_MONO}" font-size="10" fill="#64748b">{}</text>
   </g>
 "##,
+            escape_xml(&tip),
             x + 14,
             x + 24,
             escape_xml(st_lbl),

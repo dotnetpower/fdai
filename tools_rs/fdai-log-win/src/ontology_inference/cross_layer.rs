@@ -46,7 +46,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
         if ip_deflected.contains(&ip) {
             let sample = rules.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
             out.push(CrossLayerInference {
-                inference_id: String::from("ONTO-FN-001"),
+                inference_id: String::from("CHAIN-001"),
                 severity: Severity::Critical,
                 confidence: String::from("HIGH"),
                 title_ko: format!("외부 스캔 후 실제 실행/성공 전환 연쇄 ({ip})"),
@@ -85,7 +85,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
                 "IP"
             };
             out.push(CrossLayerInference {
-                inference_id: String::from("ONTO-FN-002"),
+                inference_id: String::from("CHAIN-002"),
                 severity: Severity::Critical,
                 confidence: String::from("HIGH"),
                 title_ko: format!(
@@ -158,7 +158,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
         if hosts.len() >= 2 && touches_tier0 {
             let host_list = hosts.iter().take(4).cloned().collect::<Vec<_>>().join(" → ");
             out.push(CrossLayerInference {
-                inference_id: String::from("ONTO-FN-003"),
+                inference_id: String::from("CHAIN-003"),
                 severity: Severity::Critical,
                 confidence: String::from("HIGH"),
                 title_ko: format!("핵심 서버(DC/Exchange) 포함 다중 호스트 횡적 확산 ({actor})"),
@@ -191,16 +191,16 @@ pub(crate) fn synthesize_cross_layer_inferences(
             || !input.geo_anomalies.is_empty())
     {
         out.push(CrossLayerInference {
-            inference_id: String::from("ONTO-FN-004"),
+            inference_id: String::from("CHAIN-004"),
             severity: Severity::Critical,
             confidence: String::from("HIGH"),
             title_ko: String::from("감사 로그 삭제·약화(안티포렌식)와 이상 징후 동반 탐지"),
             title_en: String::from("Anti-Forensics Log Tampering Combined with Anomalies"),
-            pivot: String::from("AuditLog-Integrity"),
+            pivot: String::from("감사 로그 삭제 · 변조 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
             evidence_layers: vec![String::from("evasion"), String::from("execution")],
             reasoning_ko: String::from(
-                "이벤트 로그 삭제(1102/104) 또는 감사 정책 변경(4719) 흔적이 다른 이상 징후와 함께 발견되었습니다. 로컬 로그가 이미 소실되어 침해 흔적이 과소 집계되었을(미탐) 가능성이 매우 높습니다.",
+                "이벤트 로그 삭제(1102/104) 또는 감사 정책 변경(4719) 흔적이 다른 이상 징후와 함께 발견되었습니다. 로컬 로그가 일부 소실되어 실제 침해 흔적이 누락되었을 가능성이 높습니다.",
             ),
             reasoning_en: String::from(
                 "Audit log clearing (1102/104) or policy tampering (4719) co-occurred with other anomalies; local evidence is likely truncated and requires out-of-band SIEM/DC/Firewall correlation.",
@@ -226,12 +226,12 @@ pub(crate) fn synthesize_cross_layer_inferences(
     });
     if has_web_exec && has_host_ad {
         out.push(CrossLayerInference {
-            inference_id: String::from("ONTO-FN-005"),
+            inference_id: String::from("CHAIN-005"),
             severity: Severity::Critical,
             confidence: String::from("HIGH"),
             title_ko: String::from("웹/Exchange 침투에서 내부 Windows·AD 계층으로 이어지는 교차 연쇄"),
             title_en: String::from("Cross-Domain Pivot from Web/Exchange to Windows/AD Layer"),
-            pivot: String::from("Web-to-AD-Chain"),
+            pivot: String::from("웹/Exchange → 내부 AD 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
             evidence_layers: vec![
                 String::from("initial_access"),
@@ -265,9 +265,9 @@ pub(crate) fn synthesize_cross_layer_inferences(
             .first()
             .map(|b| b.actor_or_host.clone())
             .or_else(|| input.geo_anomalies.first().map(|g| g.ip.clone()))
-            .unwrap_or_else(|| String::from("Stealth-C2"));
+            .unwrap_or_else(|| String::from("은밀한 비코닝 · 이상 통신"));
         out.push(CrossLayerInference {
-            inference_id: String::from("ONTO-FN-006"),
+            inference_id: String::from("CHAIN-006"),
             severity: Severity::High,
             confidence: String::from("MEDIUM"),
             title_ko: format!("행위 이상(비코닝/엔트로피) 또는 불가능한 지리 이동 동반 탐지 ({pivot})"),
@@ -322,12 +322,12 @@ pub(crate) fn synthesize_cross_layer_inferences(
         .collect();
     if !cred_hits.is_empty() && !lat_hits.is_empty() {
         out.push(CrossLayerInference {
-            inference_id: String::from("ONTO-FN-007"),
+            inference_id: String::from("CHAIN-007"),
             severity: Severity::Critical,
             confidence: String::from("HIGH"),
             title_ko: String::from("자격증명 탈취(LSASS/NTDS/Kerberos) → 횡적 이동·지속성 확산 연쇄"),
             title_en: String::from("Credential Theft to Lateral Movement / Persistence Chain"),
-            pivot: String::from("Credential-Lateral-Chain"),
+            pivot: String::from("자격증명 탈취 → 내부 확산 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
             evidence_layers: vec![
                 String::from("priv_cred"),
@@ -370,12 +370,12 @@ pub(crate) fn synthesize_cross_layer_inferences(
     });
     if has_defense_evasion && has_impact_or_mass {
         out.push(CrossLayerInference {
-            inference_id: String::from("ONTO-FN-008"),
+            inference_id: String::from("CHAIN-008"),
             severity: Severity::Critical,
             confidence: String::from("HIGH"),
             title_ko: String::from("보안 기능 무력화(Defender/BYOVD) + 백업 삭제·랜섬웨어 전조 결합"),
             title_en: String::from("Defense Impairment Combined with Pre-Ransomware / Backup Destruction"),
-            pivot: String::from("Pre-Ransomware-Chain"),
+            pivot: String::from("보안 무력화 → 백업 파괴 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
             evidence_layers: vec![String::from("evasion"), String::from("exfil_impact")],
             reasoning_ko: String::from(
@@ -423,7 +423,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
                 Severity::High
             };
             out.push(CrossLayerInference {
-                inference_id: String::from("ONTO-FN-009"),
+                inference_id: String::from("CHAIN-009"),
                 severity: sev,
                 confidence: String::from("HIGH"),
                 title_ko: format!(
@@ -753,8 +753,8 @@ pub(crate) fn build_priority_remediations(
             } else {
                 String::from("Corroboration (Within 24 hr)")
             },
-            category_ko: String::from("증거 공백 해소 (미탐 방지)"),
-            category_en: String::from("Close Evidence Blind Spots (Anti-FN)"),
+            category_ko: String::from("추가 로그 확보 및 정밀 확인"),
+            category_en: String::from("Additional Log Collection & Verification"),
             title_ko: format!(
                 "교차 검증용 누락 로그 {}건 추가 수집 및 통합 재분석",
                 input.missing_log_requests.len()
@@ -764,10 +764,10 @@ pub(crate) fn build_priority_remediations(
                 input.missing_log_requests.len()
             ),
             why_now_ko: String::from(
-                "현재 제출된 로그만으로는 웹→호스트→AD 간 연쇄 실행 여부를 100% 단정할 수 없어 미탐 방지를 위해 추가 로그가 필요합니다.",
+                "현재 제출된 로그만으로는 웹→호스트→AD 간 연쇄 실행 여부를 완전히 단정할 수 없어 정확한 판정을 위해 추가 로그 확인이 필요합니다.",
             ),
             why_now_en: String::from(
-                "Supplied logs alone cannot rule out downstream host/AD execution; collect missing telemetry to eliminate blind spots.",
+                "Supplied logs alone cannot completely rule out downstream host/AD execution; collect missing logs for full visibility.",
             ),
             target_scope: format!("{}개 누락 로그 유형", input.missing_log_requests.len()),
             target_mask_kind: String::from("CONCEPT"),
@@ -836,10 +836,10 @@ pub(crate) fn build_priority_remediations(
             title_ko: String::from("Windows 고급 감사 정책(4688 명령줄 · PowerShell 4104 · Sysmon) 상시 유지"),
             title_en: String::from("Maintain Windows Advanced Audit Policy (4688 CLI, PS 4104, Sysmon)"),
             why_now_ko: String::from(
-                "현재 분석 범위에서 확정 침해는 확인되지 않았으나, 향후 침해사고 발생 시 미탐(FN)을 0%에 가깝게 유지하려면 핵심 감사 로그 보존이 필수입니다.",
+                "현재 분석 범위에서는 긴급 침해 징후가 확인되지 않았으나, 향후 침해사고 발생 시 빠짐없이 추적하려면 핵심 감사 로그 보존이 필수입니다.",
             ),
             why_now_en: String::from(
-                "No confirmed intrusion was detected in this scope; retaining process/script/auth telemetry keeps future false negatives near zero.",
+                "No confirmed intrusion was detected in this scope; retaining process, script, and authentication logs ensures reliable future investigations.",
             ),
             target_scope: String::from("All Windows / AD / Web Servers"),
             target_mask_kind: String::from("CONCEPT"),

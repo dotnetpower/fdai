@@ -169,11 +169,11 @@ impl BreachVerdict {
             ),
             Self::SuspiciousActivity => locale.pick(
                 "SUSPICIOUS ACTIVITY DETECTED",
-                "의심 행위 탐지 (오탐 확인 및 점검 필요)",
+                "의심 행위 탐지 (원본 로그 확인 및 점검 필요)",
             ),
             Self::NoMajorIndicators => locale.pick(
                 "NO MAJOR BREACH INDICATORS",
-                "주요 침해 징후 미탐지 (로그 공백/범위 확인 권장)",
+                "주요 침해 징후 없음 (로그 범위 확인 권장)",
             ),
         }
     }

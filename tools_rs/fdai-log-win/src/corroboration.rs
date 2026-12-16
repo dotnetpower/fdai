@@ -332,28 +332,57 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
             .take(5)
             .collect();
         let mut missing_items = Vec::new();
+        let mut collect_cmds = Vec::new();
+        let mut expected_paths = Vec::new();
         if !has_security_evtx {
             missing_items.push("Security.evtx (Event 4688/4624)");
+            collect_cmds.push(r"wevtutil epl Security .\Security.evtx /ow:true");
+            expected_paths.push(String::from(r"C:\Windows\System32\winevt\Logs\Security.evtx"));
         }
         if !has_sysmon {
             missing_items.push("Sysmon/Operational.evtx (Event 1/3/11)");
+            collect_cmds.push(r"wevtutil epl Microsoft-Windows-Sysmon/Operational .\Sysmon.evtx /ow:true");
+            expected_paths.push(String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-Sysmon%4Operational.evtx"));
         }
         if !has_powershell {
             missing_items.push("PowerShell/Operational.evtx (Event 4104)");
+            collect_cmds.push(r"wevtutil epl Microsoft-Windows-PowerShell/Operational .\PowerShell.evtx /ow:true");
+            expected_paths.push(String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-PowerShell%4Operational.evtx"));
         }
+        let (trigger_en, trigger_ko, prio) = if !has_security_evtx {
+            (
+                format!(
+                    "{} web/Exchange security finding(s) detected ({}), but host OS execution logs are missing.",
+                    web_attack_findings.len(),
+                    top_rules.join(", ")
+                ),
+                format!(
+                    "웹/Exchange 침해 의심 탐지 {}건({})이 발견되었으나, 웹서버 내부 프로세스 실행(OS) 로그가 없습니다.",
+                    web_attack_findings.len(),
+                    top_rules.join(", ")
+                ),
+                String::from("CRITICAL"),
+            )
+        } else {
+            (
+                format!(
+                    "{} web/Exchange security finding(s) detected ({}); Security log is present, but deeper Sysmon/PowerShell telemetry is recommended for complete process & script verification.",
+                    web_attack_findings.len(),
+                    top_rules.join(", ")
+                ),
+                format!(
+                    "웹/Exchange 침해 의심 탐지 {}건({})에 대해 기본 Security 로그는 확보되었으나, 정밀 프로세스·스크립트 교차 검증을 위한 Sysmon/PowerShell 로그가 추가 필요합니다.",
+                    web_attack_findings.len(),
+                    top_rules.join(", ")
+                ),
+                String::from("HIGH"),
+            )
+        };
         requests.push(MissingLogRequest {
-            priority: String::from("CRITICAL"),
+            priority: prio,
             gap_id: String::from("GAP-REQ-WEB-TO-HOST"),
-            trigger_summary_en: format!(
-                "{} web/Exchange security finding(s) detected ({}), but host OS execution logs are missing.",
-                web_attack_findings.len(),
-                top_rules.join(", ")
-            ),
-            trigger_summary_ko: format!(
-                "웹/Exchange 침해 의심 탐지 {}건({})이 발견되었으나, 웹서버 내부 프로세스 실행(OS) 로그가 없습니다.",
-                web_attack_findings.len(),
-                top_rules.join(", ")
-            ),
+            trigger_summary_en: trigger_en,
+            trigger_summary_ko: trigger_ko,
             missing_log_type_en: missing_items.join(", "),
             missing_log_type_ko: format!("웹서버 호스트 실행 로그: {}", missing_items.join(", ")),
             target_hosts: if web_hosts.is_empty() {
@@ -361,15 +390,8 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
             } else {
                 web_hosts
             },
-            expected_paths: vec![
-                String::from(r"C:\Windows\System32\winevt\Logs\Security.evtx"),
-                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-Sysmon%4Operational.evtx"),
-                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-PowerShell%4Operational.evtx"),
-                String::from(r"C:\Windows\System32\winevt\Logs\Application.evtx"),
-            ],
-            collection_command: String::from(
-                r#"wevtutil epl Security .\Security.evtx /ow:true; wevtutil epl Microsoft-Windows-Sysmon/Operational .\Sysmon.evtx /ow:true; wevtutil epl Microsoft-Windows-PowerShell/Operational .\PowerShell.evtx /ow:true"#,
-            ),
+            expected_paths,
+            collection_command: collect_cmds.join("; "),
             forensic_purpose_en: String::from(
                 "Proves whether a web exploit/webshell actually spawned w3wp.exe -> cmd.exe/powershell.exe, dropped files, or pivoted internally.",
             ),

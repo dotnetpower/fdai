@@ -11,7 +11,12 @@ use fdai_contracts::xlsx_workbook::{
     CellValue, ColumnKind, ColumnTotal, DetailSheetSpec, SheetCategory, WorkbookLocale,
 };
 
+use crate::glossary::{
+    ordered_glossary_entries, summarize_affected_servers, summarize_analyzed_logs,
+    ServerStatusLevel,
+};
 use crate::model::{OnPremAnalysisReport, Severity};
+use crate::rules_catalog::lookup_rule_display;
 use crate::xlsx_report::sheets_audit::sanitize_excel_text;
 use crate::xlsx_report::{col, Masker};
 
@@ -299,7 +304,91 @@ pub(crate) fn build_extracted_iocs_sheet(
     }
 }
 
-/// Conditional Sheet: Ontology Causal Inference Episodes & FP/FN Verification.
+/// Top Executive Sheet: Server-by-server security status, key problems, and immediate action.
+pub(crate) fn build_server_overview_sheet(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> Option<DetailSheetSpec> {
+    let srv_rows = summarize_affected_servers(report, masker, loc);
+    if srv_rows.is_empty() {
+        return None;
+    }
+    let log_groups = summarize_analyzed_logs(report, loc);
+    let log_summary = if log_groups.is_empty() {
+        format!("{} files", report.files_scanned)
+    } else {
+        log_groups
+            .iter()
+            .take(5)
+            .map(|g| format!("{} {}개", g.label, g.file_count))
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let urgent_cnt = srv_rows
+        .iter()
+        .filter(|s| matches!(s.status, ServerStatusLevel::Critical | ServerStatusLevel::High))
+        .count();
+
+    let rows: Vec<Vec<CellValue>> = srv_rows
+        .iter()
+        .map(|s| {
+            vec![
+                CellValue::text(sanitize_excel_text(&s.host_display, 80)),
+                CellValue::text(s.status.label(loc)),
+                CellValue::Integer(s.risk_score as i64),
+                CellValue::Integer(s.critical_hits as i64),
+                CellValue::Integer(s.high_hits as i64),
+                CellValue::Integer(s.medium_hits as i64),
+                CellValue::text(sanitize_excel_text(&s.issue_summary, 420)),
+                CellValue::text(sanitize_excel_text(&s.top_patterns, 280)),
+                CellValue::text(sanitize_excel_text(&s.first_action, 400)),
+            ]
+        })
+        .collect();
+
+    Some(DetailSheetSpec {
+        id: String::from("server_overview"),
+        name: loc
+            .pick("01_Server_Summary", "01_서버별_문제요약")
+            .to_string(),
+        title: loc
+            .pick(
+                "Server-by-Server Security Status & Key Problems",
+                "분석 대상 서버별 보안 상태 및 핵심 문제 요약",
+            )
+            .to_string(),
+        description: match loc {
+            WorkbookLocale::Ko => format!(
+                "분석 로그: {log_summary} (총 {}대 서버 중 {}대 조치·점검 필요)",
+                srv_rows.len(),
+                urgent_cnt
+            ),
+            WorkbookLocale::En => format!(
+                "Analyzed logs: {log_summary} ({} of {} server(s) require action or investigation)",
+                urgent_cnt,
+                srv_rows.len()
+            ),
+        },
+        category: SheetCategory::Security,
+        columns: vec![
+            col(loc.pick("Server / Host", "서버명 (호스트)"), ColumnKind::Text, 22.0, 32.0, false, ColumnTotal::Count),
+            col(loc.pick("Status", "진단 상태"), ColumnKind::StatusBadge, 18.0, 24.0, false, ColumnTotal::None),
+            col(loc.pick("Risk (0-100)", "위험도"), ColumnKind::Integer, 12.0, 14.0, false, ColumnTotal::None),
+            col(loc.pick("CRITICAL", "긴급"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
+            col(loc.pick("HIGH", "높음"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
+            col(loc.pick("MEDIUM", "보통"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
+            col(loc.pick("Key Problem Summary", "확인된 핵심 문제"), ColumnKind::Text, 42.0, 62.0, true, ColumnTotal::None),
+            col(loc.pick("Detected Attack Patterns", "주요 탐지 공격 패턴"), ColumnKind::Text, 30.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("Recommended First Action", "최우선 권장 조치"), ColumnKind::Text, 40.0, 60.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    })
+}
+
+/// Conditional Sheet: Correlated Security Incidents & Response Guide.
 pub(crate) fn build_ontology_inference_sheet(
     report: &OnPremAnalysisReport,
     masker: &Masker,
@@ -326,6 +415,16 @@ pub(crate) fn build_ontology_inference_sheet(
                 WorkbookLocale::Ko => ep.epistemic_status.label_ko(),
                 WorkbookLocale::En => ep.epistemic_status.label_en(),
             };
+            let pattern_summary = ep
+                .rule_ids
+                .iter()
+                .take(3)
+                .map(|rid| {
+                    let (t_en, t_ko, _, _, _) = lookup_rule_display(rid);
+                    format!("[{rid}] {}", loc.pick(&t_en, &t_ko))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
             let rationale = loc.pick(&ep.verification_rationale_en, &ep.verification_rationale_ko);
             let action = loc.pick(&ep.recommended_first_step_en, &ep.recommended_first_step_ko);
             vec![
@@ -336,19 +435,22 @@ pub(crate) fn build_ontology_inference_sheet(
                 CellValue::text(sanitize_excel_text(&masked_pivot, 120)),
                 CellValue::text(sanitize_excel_text(&masked_hosts, 180)),
                 CellValue::Integer(ep.raw_alert_count as i64),
-                CellValue::text(sanitize_excel_text(rationale, 360)),
-                CellValue::text(sanitize_excel_text(action, 360)),
+                CellValue::text(sanitize_excel_text(&pattern_summary, 320)),
+                CellValue::text(sanitize_excel_text(rationale, 400)),
+                CellValue::text(sanitize_excel_text(action, 400)),
             ]
         })
         .collect();
 
     DetailSheetSpec {
         id: String::from("ontology_inference"),
-        name: loc.pick("Ontology_Inference", "온톨로지_추론분석").to_string(),
+        name: loc
+            .pick("Correlated_Incidents", "연관사건_분석")
+            .to_string(),
         title: loc
             .pick(
-                "Ontology-Grounded Causal Episodes (FP Refutation / FN Synthesis / Over-Alert Compression)",
-                "온톨로지 인과 추론 공격 에피소드 (오탐 억제 · 미탐 복구 · 과탐 압축)",
+                "Correlated Security Incidents & Response Guide",
+                "연관 보안 사건 분석 및 대응 가이드",
             )
             .to_string(),
         description: loc
@@ -359,18 +461,76 @@ pub(crate) fn build_ontology_inference_sheet(
             .to_string(),
         category: SheetCategory::Governance,
         columns: vec![
-            col(loc.pick("Episode", "에피소드"), ColumnKind::StatusBadge, 12.0, 14.0, false, ColumnTotal::Count),
-            col(loc.pick("Epistemic Status", "온톨로지 판정"), ColumnKind::StatusBadge, 24.0, 32.0, true, ColumnTotal::None),
-            col(loc.pick("Risk (0-100)", "위험도"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::None),
-            col(loc.pick("Severity", "심각도"), ColumnKind::StatusBadge, 12.0, 14.0, false, ColumnTotal::None),
-            col(loc.pick("Causal Pivot", "핵심 피벗"), ColumnKind::Text, 22.0, 30.0, true, ColumnTotal::None),
-            col(loc.pick("Affected Hosts", "영향 서버"), ColumnKind::Text, 22.0, 32.0, true, ColumnTotal::None),
-            col(loc.pick("Raw Alerts", "원본 경보"), ColumnKind::Integer, 10.0, 12.0, false, ColumnTotal::Sum),
-            col(loc.pick("Ontology Rationale", "오탐/침해 판정 근거"), ColumnKind::Text, 40.0, 56.0, true, ColumnTotal::None),
-            col(loc.pick("First Response Step", "최우선 조치"), ColumnKind::Text, 38.0, 56.0, true, ColumnTotal::None),
+            col(loc.pick("Incident ID", "사건 ID"), ColumnKind::StatusBadge, 13.0, 16.0, false, ColumnTotal::Count),
+            col(loc.pick("Assessment Status", "진단 상태"), ColumnKind::StatusBadge, 24.0, 32.0, true, ColumnTotal::None),
+            col(loc.pick("Risk (0-100)", "위험도"), ColumnKind::Integer, 10.0, 13.0, false, ColumnTotal::None),
+            col(loc.pick("Severity", "심각도"), ColumnKind::StatusBadge, 12.0, 15.0, false, ColumnTotal::None),
+            col(loc.pick("Key Subject", "핵심 행위 주체"), ColumnKind::Text, 22.0, 32.0, true, ColumnTotal::None),
+            col(loc.pick("Affected Servers", "영향 서버"), ColumnKind::Text, 22.0, 34.0, true, ColumnTotal::None),
+            col(loc.pick("Matched Events", "연관 이벤트"), ColumnKind::Integer, 12.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Detected Attack Patterns", "주요 탐지 공격 패턴"), ColumnKind::Text, 32.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("Assessment Details", "분석 판정 근거"), ColumnKind::Text, 40.0, 58.0, true, ColumnTotal::None),
+            col(loc.pick("Recommended First Action", "최우선 권장 조치"), ColumnKind::Text, 40.0, 58.0, true, ColumnTotal::None),
         ],
         rows,
         freeze_header: true,
         show_totals_row: true,
+    }
+}
+
+/// Always-Included Reference Sheet: Plain-Language Security Terms, Attack Patterns & Key Event IDs.
+pub(crate) fn build_security_glossary_sheet(
+    report: &OnPremAnalysisReport,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let entries = ordered_glossary_entries(report);
+    let rows: Vec<Vec<CellValue>> = entries
+        .into_iter()
+        .map(|(entry, is_detected)| {
+            let rel_badge = if is_detected {
+                loc.pick("DETECTED IN RUN", "이번 분석 탐지")
+            } else {
+                loc.pick("REFERENCE", "기본 해설")
+            };
+            vec![
+                CellValue::text(loc.pick(entry.category_en, entry.category_ko)),
+                CellValue::text(rel_badge),
+                CellValue::text(loc.pick(entry.term_en, entry.term_ko)),
+                CellValue::text(sanitize_excel_text(loc.pick(entry.summary_en, entry.summary_ko), 500)),
+                CellValue::text(sanitize_excel_text(loc.pick(entry.risk_en, entry.risk_ko), 400)),
+                CellValue::text(sanitize_excel_text(loc.pick(entry.action_en, entry.action_ko), 420)),
+            ]
+        })
+        .collect();
+
+    DetailSheetSpec {
+        id: String::from("security_glossary"),
+        name: loc
+            .pick("Security_Glossary", "보안용어_패턴해설")
+            .to_string(),
+        title: loc
+            .pick(
+                "Security Terms, Attack Patterns & Key Windows Event ID Reference",
+                "주요 보안 용어 · 공격 패턴 · 핵심 Windows 이벤트 ID 상세 해설",
+            )
+            .to_string(),
+        description: loc
+            .pick(
+                "Plain-language explanations of report terms, attack patterns, and key Windows Event IDs. Patterns observed in this run appear near the top.",
+                "보고서에 등장하는 보안 전문 용어, 온프레미스 공격 기법, 핵심 이벤트 ID의 의미와 확인 방법을 쉽게 정리했습니다. 이번 분석에서 탐지된 항목이 상단에 표시됩니다.",
+            )
+            .to_string(),
+        category: SheetCategory::Inventory,
+        columns: vec![
+            col(loc.pick("Category", "분류"), ColumnKind::Text, 18.0, 24.0, false, ColumnTotal::Count),
+            col(loc.pick("Relevance", "분석 연관"), ColumnKind::StatusBadge, 16.0, 20.0, false, ColumnTotal::None),
+            col(loc.pick("Term / Attack Pattern", "용어 · 공격 패턴"), ColumnKind::Text, 28.0, 42.0, true, ColumnTotal::None),
+            col(loc.pick("Plain-Language Explanation", "상세 설명 (무엇인가)"), ColumnKind::Text, 44.0, 64.0, true, ColumnTotal::None),
+            col(loc.pick("Risk & Impact", "위험성 및 영향"), ColumnKind::Text, 36.0, 54.0, true, ColumnTotal::None),
+            col(loc.pick("Verification & Response", "확인 및 대응 방법"), ColumnKind::Text, 38.0, 56.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: false,
     }
 }

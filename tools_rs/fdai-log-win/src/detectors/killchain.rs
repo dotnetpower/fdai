@@ -286,7 +286,7 @@ pub fn correlate_kill_chains(findings: &[ForensicFinding]) -> Vec<KillChainMatch
                 stages_en.join(" -> ")
             );
             let narrative_ko = format!(
-                "{pivot_ko} `{pivot_val}`을(를) 중심으로 총 {}단계 침해 킬체인이 시간순 연결되었습니다({span_str}, 관련 경보 {}건): {}. 단순 오탐이 아닌 실제 해킹 침해 가능성이 매우 높습니다.",
+                "{pivot_ko} `{pivot_val}`을(를) 중심으로 총 {}단계 침해 킬체인이 시간순 연결되었습니다({span_str}, 관련 경보 {}건): {}. 실제 해킹 침해 가능성이 매우 높습니다.",
                 stages_ko.len(),
                 group.len(),
                 stages_ko.join(" -> ")

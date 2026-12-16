@@ -72,26 +72,73 @@ pub(crate) fn is_operational_availability_rule(rule_id: &str) -> bool {
         || u.contains("APP_OFFLINE")
 }
 
+/// Normalize a host/computer name so short NetBIOS names (`EXCH-MAIL01`) and FQDNs
+/// (`EXCH-MAIL01.corp.local`) merge into one canonical server key while IPv4/IPv6 addresses
+/// remain intact.
+pub(crate) fn canonical_host_key(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('.');
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.is_empty() {
+        return lower;
+    }
+    if lower.parse::<std::net::IpAddr>().is_ok() {
+        return lower;
+    }
+    lower.split('.').next().unwrap_or(&lower).to_string()
+}
+
+pub(crate) fn is_dc_specific_rule(rule_id: &str) -> bool {
+    let u = rule_id.to_ascii_uppercase();
+    u.starts_with("AD-DCSYNC")
+        || u.starts_with("AD-KERBEROAST")
+        || u.starts_with("AD-ASREPROAST")
+        || u.starts_with("AD-GOLDEN")
+        || u.starts_with("AD-ZEROLOGON")
+        || u.starts_with("AD-NOPAC")
+        || u.starts_with("AD-DCSHADOW")
+        || u.starts_with("AD-ADCS")
+        || u.starts_with("AD-ADFS")
+        || u.starts_with("AD-DSRM")
+        || u.starts_with("AD-TRUST")
+        || u.starts_with("AD-ACL-GPO")
+        || u.starts_with("AD-DC-ACCESS")
+        || u.starts_with("AD-PRIV-GROUP")
+}
+
 pub(crate) fn infer_asset_kind(
     host: &str,
     dc_hosts: &BTreeSet<String>,
     domains: &BTreeSet<LogDomain>,
+    has_dc_rule: bool,
 ) -> OntologyNodeKind {
     let lower = host.to_ascii_lowercase();
-    if dc_hosts.contains(&lower)
-        || lower.starts_with("dc")
-        || lower.contains("-dc")
-        || lower.contains("ad-dc")
-        || domains.contains(&LogDomain::ActiveDirectory)
-    {
+    let canon = canonical_host_key(host);
+    let explicit_dc = dc_hosts
+        .iter()
+        .any(|d| d.eq_ignore_ascii_case(&lower) || canonical_host_key(d) == canon);
+    let looks_like_exch = canon.contains("exch")
+        || canon.contains("mail")
+        || canon.contains("owa")
+        || domains.contains(&LogDomain::ExchangeServer);
+    let looks_like_dc_name = canon == "dc"
+        || (canon.starts_with("dc")
+            && canon.len() > 2
+            && canon[2..]
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '-' || c == '_'))
+        || canon.contains("-dc")
+        || canon.contains("_dc")
+        || canon.contains("ad-dc")
+        || canon.contains("domaincontroller");
+
+    if explicit_dc || looks_like_dc_name {
         return OntologyNodeKind::DomainController;
     }
-    if lower.contains("exch")
-        || lower.contains("mail")
-        || lower.contains("owa")
-        || domains.contains(&LogDomain::ExchangeServer)
-    {
+    if looks_like_exch {
         return OntologyNodeKind::ExchangeServer;
+    }
+    if has_dc_rule {
+        return OntologyNodeKind::DomainController;
     }
     OntologyNodeKind::ServerAsset
 }
@@ -163,57 +210,90 @@ pub(crate) fn is_high_risk_attack_mitre(mitre_id: &str) -> bool {
 }
 
 pub(crate) fn stage_bucket_key(rule_id: &str, mitre_id: &str) -> &'static str {
-    let (_ord, st, _) = killchain_stage_for_rule(rule_id);
+    let u = rule_id.to_ascii_uppercase();
+    let m = mitre_id.to_ascii_uppercase();
+
+    // 1) Explicit Impact / Ransomware / Exfiltration / C2 checks first so they are never
+    //    swallowed by combined stage labels (e.g., "Defense Evasion & Ransomware Impact").
+    if u.contains("RANSOM")
+        || u.contains("WIPER")
+        || u.contains("EXFIL")
+        || u.contains("TUNNEL")
+        || u.contains("BITLOCKER")
+        || m.starts_with("T1486")
+        || m.starts_with("T1490")
+        || m.starts_with("T1485")
+        || m.starts_with("T1489")
+        || m.starts_with("T1041")
+        || m.starts_with("T1048")
+        || m.starts_with("T1071")
+        || m.starts_with("T1567")
+    {
+        return "exfil_impact";
+    }
+
+    // 2) Defense Evasion / Anti-Forensics
+    if u.contains("LOG-CLEAR")
+        || u.contains("DEFENDER")
+        || u.contains("AMSI")
+        || u.contains("ETW")
+        || u.contains("FW-TAMPER")
+        || u.contains("EDR-")
+        || u.contains("BYOVD")
+        || u.contains("ANTIFORENSIC")
+        || u.contains("TIMESTOMP")
+        || u.contains("PSV2-DOWNGRADE")
+        || m.starts_with("T1070")
+        || m.starts_with("T1562")
+        || m.starts_with("T1014")
+    {
+        return "evasion";
+    }
+
+    // 3) Ordered kill-chain stage lookup (check credential/priv & lateral before initial/recon
+    //    because "Credential Access" contains "access" and "Discovery & Lateral" contains "discovery").
+    let (ord, st, _) = killchain_stage_for_rule(rule_id);
     if !st.is_empty() && st != "Other" {
-        let low = st.to_ascii_lowercase();
-        if low.contains("recon") || low.contains("discovery") {
-            return "recon";
-        }
-        if low.contains("initial") || low.contains("exploit") || low.contains("access") {
-            return "initial_access";
-        }
-        if low.contains("exec") || low.contains("webshell") {
-            return "execution";
-        }
-        if low.contains("persist") {
-            return "persistence";
-        }
-        if low.contains("priv") || low.contains("cred") {
-            return "priv_cred";
-        }
-        if low.contains("lateral") {
-            return "lateral";
-        }
-        if low.contains("evasion") || low.contains("anti") {
-            return "evasion";
-        }
-        if low.contains("exfil") || low.contains("impact") || low.contains("c2") {
-            return "exfil_impact";
+        match ord {
+            1 => return "initial_access",
+            2 => return "execution",
+            3 => return "persistence",
+            4 | 5 => return "priv_cred",
+            6 => {
+                if u.contains("RECON") || u.contains("PORTSCAN") || u.contains("LDAP-ENUM") {
+                    return "recon";
+                }
+                return "lateral";
+            }
+            7 => return "exfil_impact",
+            8 => return "evasion",
+            _ => {}
         }
     }
-    let m = mitre_id.to_ascii_uppercase();
-    if m.starts_with("T159") || m.starts_with("T1046") || m.starts_with("T1087") {
-        "recon"
-    } else if m.starts_with("T1190") || m.starts_with("T1110") || m.starts_with("T1078") {
-        "initial_access"
-    } else if m.starts_with("T1059") || m.starts_with("T1505") || m.starts_with("T1218") {
-        "execution"
-    } else if m.starts_with("T1053") || m.starts_with("T1543") || m.starts_with("T1547") {
-        "persistence"
-    } else if m.starts_with("T1003")
+
+    // 4) MITRE ATT&CK fallback
+    if m.starts_with("T1003")
         || m.starts_with("T1558")
         || m.starts_with("T1484")
         || m.starts_with("T1649")
         || m.starts_with("T1548")
         || m.starts_with("T1134")
+        || m.starts_with("T1555")
+        || m.starts_with("T1552")
     {
         "priv_cred"
     } else if m.starts_with("T1021") || m.starts_with("T1550") || m.starts_with("T1047") {
         "lateral"
-    } else if m.starts_with("T1070") || m.starts_with("T1562") || m.starts_with("T1014") {
-        "evasion"
+    } else if m.starts_with("T1053") || m.starts_with("T1543") || m.starts_with("T1547") || m.starts_with("T1546") {
+        "persistence"
+    } else if m.starts_with("T1059") || m.starts_with("T1505") || m.starts_with("T1218") {
+        "execution"
+    } else if m.starts_with("T159") || m.starts_with("T1046") || m.starts_with("T1087") || m.starts_with("T1018") {
+        "recon"
+    } else if m.starts_with("T1190") || m.starts_with("T1110") || m.starts_with("T1078") {
+        "initial_access"
     } else {
-        "exfil_impact"
+        "execution"
     }
 }
 
@@ -227,12 +307,27 @@ pub(crate) fn build_ontology_graph(
     let mut edges_map: BTreeMap<(String, String, String), OntologyEdge> = BTreeMap::new();
 
     let mut host_domains: BTreeMap<String, BTreeSet<LogDomain>> = BTreeMap::new();
+    let mut host_has_dc_rule: BTreeMap<String, bool> = BTreeMap::new();
+    let mut host_display: BTreeMap<String, String> = BTreeMap::new();
     for f in input.findings {
         if let Some(h) = clean_token(&f.host) {
+            let canon = canonical_host_key(h);
             host_domains
-                .entry(h.to_ascii_lowercase())
+                .entry(canon.clone())
                 .or_default()
                 .insert(f.domain);
+            if is_dc_specific_rule(&f.rule_id) {
+                host_has_dc_rule.insert(canon.clone(), true);
+            }
+            // Prefer the most complete hostname (e.g. FQDN over NetBIOS shortname) as display label.
+            host_display
+                .entry(canon)
+                .and_modify(|cur| {
+                    if h.len() > cur.len() {
+                        *cur = h.to_string();
+                    }
+                })
+                .or_insert_with(|| h.to_string());
         }
     }
 
@@ -376,13 +471,19 @@ pub(crate) fn build_ontology_graph(
             None
         };
 
-        let host_label = clean_token(&f.host).unwrap_or("target-server");
-        let host_id = format!("host:{}", host_label.to_ascii_lowercase());
+        let raw_host = clean_token(&f.host).unwrap_or("target-server");
+        let host_canon = canonical_host_key(raw_host);
+        let host_label = host_display
+            .get(&host_canon)
+            .map(String::as_str)
+            .unwrap_or(raw_host);
+        let host_id = format!("host:{host_canon}");
         let doms = host_domains
-            .get(&host_label.to_ascii_lowercase())
+            .get(&host_canon)
             .cloned()
             .unwrap_or_default();
-        let host_kind = infer_asset_kind(host_label, dc_hosts, &doms);
+        let has_dc_rule = host_has_dc_rule.get(&host_canon).copied().unwrap_or(false);
+        let host_kind = infer_asset_kind(host_label, dc_hosts, &doms, has_dc_rule);
         let (role_ko, role_en) = match host_kind {
             OntologyNodeKind::DomainController => ("AD 도메인 컨트롤러", "AD Domain Controller"),
             OntologyNodeKind::ExchangeServer => ("Exchange 메일 서버", "Exchange Server"),

@@ -776,7 +776,7 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         what_en: "Multiple distinct attack stages (e.g., Exchange/IIS Exploit -> Webshell Execution -> Credential Dump -> Lateral Movement -> AD Privilege Escalation/DCSync -> Log Clearing) were correlated to the same IP, account, or host.",
         what_ko: "동일한 공격자 IP, 계정, 또는 호스트를 중심으로 2개 이상의 서로 다른 공격 단계(초기 침투 -> 웹셸/실행 -> 자격 증명 탈취 -> 횡적 이동 -> 도메인 장악 -> 증거 인멸)가 시간순으로 연결되었습니다.",
         impact_en: "Highest confidence indicator of an active or completed hands-on-keyboard intrusion.",
-        impact_ko: "단순 스캔이나 오탐이 아닌, 실제 공격자가 개입한 진행형/완료형 해킹 침해(Hands-on-Keyboard Intrusion)일 가능성이 극도로 높습니다.",
+        impact_ko: "단순 스캔이나 일반 이벤트가 아닌, 실제 공격자가 개입한 진행형/완료형 해킹 침해(Hands-on-Keyboard Intrusion)일 가능성이 매우 높습니다.",
         fp_check_en: "Only an authorized full-scope red-team exercise should produce correlated multi-stage kill chains.",
         fp_check_ko: "사전 승인된 전사 레드팀 훈련이 아니라면 즉시 침해사고 대응(IR) 비상 절차를 개시해야 합니다.",
         remediation_en: "1) Trigger Incident Response containment: isolate affected hosts, block attacker IPs, preserve volatile & disk evidence. 2) Execute full AD/Exchange credential rotation and remediation plan.",
@@ -837,6 +837,9 @@ pub fn lookup_rule_display(rule_id: &str) -> (String, String, String, String, St
             }
         }
     }
+    if let Some(chain_meta) = lookup_chain_rule_display(rule_id) {
+        return chain_meta;
+    }
     let fb = lookup_rule(rule_id);
     (
         fb.title_en.to_string(),
@@ -845,4 +848,80 @@ pub fn lookup_rule_display(rule_id: &str) -> (String, String, String, String, St
         fb.what_en.to_string(),
         fb.what_ko.to_string(),
     )
+}
+
+fn lookup_chain_rule_display(rule_id: &str) -> Option<(String, String, String, String, String)> {
+    let (en, ko, mitre, what_en, what_ko) = match rule_id {
+        "CHAIN-001" => (
+            "Probe-to-Execution Escalation Chain",
+            "외부 스캔 후 실제 실행/침투 전환 연쇄",
+            "T1190 / T1059",
+            "External IP escalated from blocked 3xx/4xx probes to 2xx execution or internal host alerts.",
+            "동일 외부 IP가 3xx/4xx 스캔 시도 후 실제 2xx 실행 또는 내부 서버 보안 경보로 전환되었습니다.",
+        ),
+        "CHAIN-002" => (
+            "Low-and-Slow Auth Failure to Privileged/DC Logon",
+            "저빈도 로그인 실패 후 권한/DC 접속 성공 연쇄",
+            "T1110 / T1078",
+            "Repeated logon failures were followed by privileged (4672) or Domain Controller logon success.",
+            "반복 인증 실패 직후 특권 부여(4672) 또는 AD 도메인 컨트롤러 로그인 성공이 확인되었습니다.",
+        ),
+        "CHAIN-003" => (
+            "Multi-Host Lateral Spread Touching Tier-0 Assets",
+            "핵심 서버(DC/Exchange) 포함 다중 서버 횡적 확산",
+            "T1021 / T1550",
+            "One account triggered correlated alerts across multiple servers including AD DC or Exchange.",
+            "동일 계정이 AD DC·Exchange 등 핵심 자산을 포함한 복수 서버에서 연속 침해 경보를 유발했습니다.",
+        ),
+        "CHAIN-004" => (
+            "Anti-Forensics Log Tampering Combined with Anomalies",
+            "감사 로그 삭제·약화(안티포렌식)와 이상 징후 동반",
+            "T1070.001",
+            "Event log clearing (1102/104) or audit tampering co-occurred with active security alerts.",
+            "이벤트 로그 삭제(1102/104) 또는 감사 정책 약화가 다른 침해 징후와 동시에 관측되었습니다.",
+        ),
+        "CHAIN-005" => (
+            "Cross-Domain Pivot from Web/Exchange to Windows/AD Layer",
+            "웹/Exchange 침투 → 내부 Windows·AD 계층 교차 연쇄",
+            "T1190 / T1505.003",
+            "External Web/Exchange exploitation alerts correlated with internal Windows/AD execution signals.",
+            "외부 노출 웹/Exchange 침투 징후와 내부 Windows·AD 실행/권한 징후가 동일 조사 범위에서 연결되었습니다.",
+        ),
+        "CHAIN-006" => (
+            "Stealth Behavioral / Impossible Travel Correlation",
+            "비코닝·엔트로피·불가능한 지리 이동 동반 이상 행위",
+            "T1071 / T1041",
+            "Behavioral beaconing, entropy, or impossible-travel anomalies co-occurred with host/web alerts.",
+            "주기적 비코닝·고엔트로피 페이로드·불가능한 지리 이동 이상이 보안 경보와 함께 포착되었습니다.",
+        ),
+        "CHAIN-007" => (
+            "Credential Theft to Lateral Movement / Persistence Chain",
+            "자격증명 탈취(LSASS/NTDS/Kerberos) → 횡적 이동·지속성 연쇄",
+            "T1003 / T1021",
+            "Credential harvesting (LSASS/DCSync/Kerberoast) combined with remote execution or persistence.",
+            "LSASS/DCSync/Kerberoasting 자격증명 탈취와 원격 횡적 이동·서비스/예약작업 지속성이 결합되었습니다.",
+        ),
+        "CHAIN-008" => (
+            "Defense Impairment Combined with Pre-Ransomware / Backup Destruction",
+            "보안 기능 무력화(Defender/BYOVD) + 백업 삭제·랜섬웨어 전조",
+            "T1562 / T1490",
+            "Antivirus/EDR/firewall impairment co-occurred with shadow-copy deletion or destructive impact.",
+            "백신·방화벽 무력화와 볼륨 섀도 복사본/백업 삭제·랜섬웨어 전조가 동시에 관측되었습니다.",
+        ),
+        "CHAIN-009" => (
+            "Distributed Low-and-Slow Password Spray",
+            "다중 계정 대상 저빈도 패스워드 스프레이 연쇄",
+            "T1110.003",
+            "One source IP tested passwords across multiple distinct accounts below lockout thresholds.",
+            "단일 출발지 IP가 계정 잠금 임계치를 피하며 다수 계정에 저빈도 로그인 시도를 수행했습니다.",
+        ),
+        _ => return None,
+    };
+    Some((
+        en.to_string(),
+        ko.to_string(),
+        mitre.to_string(),
+        what_en.to_string(),
+        what_ko.to_string(),
+    ))
 }

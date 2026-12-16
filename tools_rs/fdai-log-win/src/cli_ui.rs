@@ -21,10 +21,10 @@ pub const DISCLAIMER_KO: &str = "본 분석 결과는 자동 로그 진단 기�
 pub const DISCLAIMER_EN: &str = "These results are an automated preliminary diagnostic reference. Confirm final intrusion conclusions and containment actions with original logs, corroborating evidence, and security analyst review.";
 
 /// Short CLI footer notice (Korean).
-pub const DISCLAIMER_SHORT_KO: &str = "참고용 결과: 자동 탐지는 오탐/미탐 가능성이 있으므로 최종 판단 전 원본 로그와 교차 확인하세요.";
+pub const DISCLAIMER_SHORT_KO: &str = "참고용 결과: 자동 분석 결과이므로 최종 판단 전 원본 로그와 함께 확인하세요.";
 
 /// Short CLI footer notice (English).
-pub const DISCLAIMER_SHORT_EN: &str = "Reference only: automated findings may contain false positives/negatives; verify against raw logs before final decisions.";
+pub const DISCLAIMER_SHORT_EN: &str = "Reference only: verify automated findings against raw logs before final decisions.";
 
 static CONSOLE_INIT: Once = Once::new();
 

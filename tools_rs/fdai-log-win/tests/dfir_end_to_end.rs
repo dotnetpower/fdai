@@ -446,18 +446,20 @@ fn full_onprem_breach_scenario_evtx_exchange_iis_xml_and_excel_report() -> Resul
         .ok_or_else(|| String::from("missing xl/workbook.xml"))?;
     for expected_tab in [
         "00_침해분석요약",
-        "01_탐지해설",
-        "02_킬체인상관분석",
-        "03_공격행위상세추적",
-        "04_암호탈취심층분석",
-        "06_포렌식타임라인",
-        "07_의심호스트위험도",
-        "08_의심계정및IP",
-        "09_IIS웹트래픽현황",
-        "13_즉시조치계획",
-        "14_일자별추이",
+        "01_서버별_문제요약",
+        "탐지해설",
+        "킬체인상관분석",
+        "공격행위상세추적",
+        "암호탈취심층분석",
+        "포렌식타임라인",
+        "의심호스트위험도",
+        "의심계정및IP",
+        "IIS웹트래픽현황",
+        "즉시조치계획",
+        "일자별추이",
         "긴급차단_병목",
         "검사_체크리스트",
+        "보안용어_패턴해설",
         "증거_파일현황",
     ] {
         assert!(
@@ -467,7 +469,7 @@ fn full_onprem_breach_scenario_evtx_exchange_iis_xml_and_excel_report() -> Resul
     }
     // Empty domain sheets with no input telemetry MUST be omitted (no meaningless blank tabs).
     assert!(
-        !workbook_xml.contains("12_HTTPERR커널오류"),
+        !workbook_xml.contains("HTTPERR커널오류"),
         "empty HTTPERR sheet must not be created when no HTTPERR logs were supplied"
     );
     assert!(
@@ -504,7 +506,8 @@ fn full_onprem_breach_scenario_evtx_exchange_iis_xml_and_excel_report() -> Resul
     let masked_wb = masked_entries
         .get("xl/workbook.xml")
         .ok_or_else(|| String::from("missing masked workbook.xml"))?;
-    assert!(masked_wb.contains("01_Findings_Guide"));
+    assert!(masked_wb.contains("01_Server_Summary"));
+    assert!(masked_wb.contains("Findings_Guide"));
     assert!(masked_wb.contains("Audit_Checklist"));
     assert!(masked_wb.contains("Evidence_Custody"));
 
@@ -1567,7 +1570,8 @@ fn ontology_inference_win110_coverage_and_editorial_html_report_end_to_end() -> 
     assert!(onto.telemetry_completeness_pct > 0);
     assert!(onto.priority_remediations.iter().any(|p| p.priority == "P0"));
 
-    // Verify standalone editorial HTML report: SVG diagrams, priority playbook, disclaimer, XSS safety, and PII masking
+    // Verify standalone HTML report: top log/server overview, SVG diagrams, glossary, fast tooltips,
+    // zero internal meta jargon, XSS safety, and PII masking.
     let html_raw = render_onprem_html_report(
         &report,
         &HtmlReportOptions {
@@ -1578,18 +1582,70 @@ fn ontology_inference_win110_coverage_and_editorial_html_report_end_to_end() -> 
     );
     assert!(html_raw.contains("Content-Security-Policy"));
     assert!(html_raw.contains("<svg viewBox=\"0 0 200 124\""));
-    assert!(html_raw.contains("Ontology Attack Graph"));
-    assert!(html_raw.contains("Ontology Alert Compression and Risk Drivers"));
+    assert!(html_raw.contains("Attack Path Relationship Diagram"));
+    assert!(html_raw.contains("Event Summary and Risk Drivers"));
     assert!(html_raw.contains("Kill-Chain Stage Heatmap"));
-    assert!(html_raw.contains("6-Pillar Telemetry Completeness"));
+    assert!(html_raw.contains("Log Coverage Matrix"));
+    assert!(html_raw.contains("id=\"overview\""));
+    assert!(html_raw.contains("id=\"glossary\""));
+    assert!(html_raw.contains("id=\"fdai-tooltip\""));
+    assert!(html_raw.contains("data-tip="));
     assert!(html_raw.contains("play-progress-fill"));
     assert!(html_raw.contains("data-ep-filter=\"confirmed\""));
     assert!(html_raw.contains("참고용 안내"));
     assert!(html_raw.contains("STEP 01"));
+    // Ensure internal meta jargon is never shown to end users in the HTML report
+    for forbidden in ["Editorial", "에디토리얼", "온톨로지", "Ontology", "과탐", "오탐", "미탐"] {
+        assert!(
+            !html_raw.contains(forbidden),
+            "HTML report must not expose internal meta jargon `{forbidden}`"
+        );
+    }
     assert!(
         !html_raw.contains("<script>alert(1)</script>"),
         "attacker XSS payload in log must be strictly escaped in HTML report"
     );
+    for raw_placeholder in ["cross-layer", "AuditLog-Integrity", "ONTO-FN-", "보안 분석 단계"] {
+        assert!(
+            !html_raw.contains(raw_placeholder),
+            "HTML report must not leak raw internal placeholder `{raw_placeholder}`"
+        );
+    }
+    assert!(
+        html_raw.contains("<code class=\"ic\">"),
+        "inline markdown backticks must render as styled <code> chips in HTML report"
+    );
+
+    // Verify Excel workbook includes server overview, correlated incidents, and glossary sheets
+    // without internal meta jargon in sheet names or titles, and with clean sequential tab numbering.
+    let xlsx_spec = fdai_log_win::xlsx_report::build_onprem_xlsx_spec(
+        &report,
+        &fdai_log_win::xlsx_report::XlsxReportOptions::default(),
+    )?;
+    assert!(
+        xlsx_spec.sheets.iter().any(|s| s.id == "server_overview"),
+        "Excel workbook must include server-by-server overview sheet"
+    );
+    assert!(
+        xlsx_spec.sheets.iter().any(|s| s.id == "security_glossary"),
+        "Excel workbook must include security glossary & pattern guide sheet"
+    );
+    for (idx, sh) in xlsx_spec.sheets.iter().enumerate() {
+        let expected_prefix = format!("{:02}_", idx + 1);
+        assert!(
+            sh.name.starts_with(&expected_prefix),
+            "Excel sheet `{}` must start with sequential prefix `{expected_prefix}`",
+            sh.name
+        );
+        for forbidden in ["Editorial", "온톨로지", "Ontology", "과탐", "오탐", "미탐"] {
+            assert!(
+                !sh.name.contains(forbidden) && !sh.title.contains(forbidden),
+                "Excel sheet `{}` / `{}` must not contain `{forbidden}`",
+                sh.name,
+                sh.title
+            );
+        }
+    }
 
     let html_masked = render_onprem_html_report(
         &report,

@@ -198,7 +198,7 @@ pub fn render_markdown_report(report: &OnPremAnalysisReport, loc: WorkbookLocale
         ));
         out.push_str(&format!("- **{}**: {}\n", loc.pick("What happened", "공격 해설"), spec.what(loc)));
         out.push_str(&format!("- **{}**: {}\n", loc.pick("Impact", "위험 영향"), spec.impact(loc)));
-        out.push_str(&format!("- **{}**: {}\n", loc.pick("FP Check", "오탐 확인"), spec.fp_check(loc)));
+        out.push_str(&format!("- **{}**: {}\n", loc.pick("Legitimate Activity Check", "정상 작업 구분 기준"), spec.fp_check(loc)));
         out.push_str(&format!("- **{}**: {}\n\n", loc.pick("Remediation", "즉시 조치"), spec.remediation(loc)));
     }
 
@@ -428,13 +428,14 @@ pub fn render_terminal_summary_styled(
 
     let onto = &report.ontology_inference;
     let onto_line = format!(
-        "  {}  Risk {}/100 · {} {} · FP-{} · FN+{}",
-        ui.muted(loc.pick("Ontology:", "온톨로지:")),
+        "  {}  {} {}/100 · {} {} · {} {}%",
+        ui.muted(loc.pick("Summary :", "연관 분석:")),
+        loc.pick("Risk", "위험도"),
         ui.bold(&onto.overall_risk_score.to_string()),
         onto.deduplicated_episode_count,
-        loc.pick("ep", "에피소드"),
-        onto.fp_refuted_alerts,
-        onto.fn_recovered_inferences,
+        loc.pick("incident(s)", "건 사건"),
+        loc.pick("Coverage", "로그점검"),
+        onto.telemetry_completeness_pct,
     );
     out.push_str(&ui.box_row(INNER, &onto_line));
     out.push('\n');
@@ -452,27 +453,48 @@ pub fn render_terminal_summary_styled(
     }
 
     if report.web_stats.total_requests > 0 {
-        let web_line = format!(
-            "  {}  {} reqs · {} IPs · 4xx={} · 5xx={} · Avg {:.0}ms",
-            ui.muted(loc.pick("IIS/Web :", "IIS/웹   :")),
-            format_u64_commas(report.web_stats.total_requests),
-            format_u64_commas(report.web_stats.unique_client_ips),
-            format_u64_commas(report.web_stats.total_4xx),
-            format_u64_commas(report.web_stats.total_5xx),
-            report.web_stats.avg_time_taken_ms,
-        );
+        let web_line = match loc {
+            WorkbookLocale::Ko => format!(
+                "  {}  요청 {}건 · 고유 IP {}개 · 4xx {}건 · 5xx {}건 · 평균 {:.0}ms",
+                ui.muted("IIS/웹   :"),
+                format_u64_commas(report.web_stats.total_requests),
+                format_u64_commas(report.web_stats.unique_client_ips),
+                format_u64_commas(report.web_stats.total_4xx),
+                format_u64_commas(report.web_stats.total_5xx),
+                report.web_stats.avg_time_taken_ms,
+            ),
+            WorkbookLocale::En => format!(
+                "  {}  {} reqs · {} IPs · 4xx={} · 5xx={} · Avg {:.0}ms",
+                ui.muted("IIS/Web :"),
+                format_u64_commas(report.web_stats.total_requests),
+                format_u64_commas(report.web_stats.unique_client_ips),
+                format_u64_commas(report.web_stats.total_4xx),
+                format_u64_commas(report.web_stats.total_5xx),
+                report.web_stats.avg_time_taken_ms,
+            ),
+        };
         out.push_str(&ui.box_row(INNER, &web_line));
         out.push('\n');
     }
     if report.httperr_stats.total_errors > 0 {
-        let err_line = format!(
-            "  {}  {} errors · AppPoolDrops={} · Malformed={} · Slow={}",
-            ui.muted(loc.pick("HTTPERR :", "HTTPERR  :")),
-            format_u64_commas(report.httperr_stats.total_errors),
-            report.httperr_stats.app_pool_drop_count,
-            report.httperr_stats.malformed_probe_count,
-            report.httperr_stats.slow_timer_count
-        );
+        let err_line = match loc {
+            WorkbookLocale::Ko => format!(
+                "  {}  오류 {}건 · 앱풀중단 {}건 · 비정상요청 {}건 · 지연 {}건",
+                ui.muted("HTTPERR  :"),
+                format_u64_commas(report.httperr_stats.total_errors),
+                report.httperr_stats.app_pool_drop_count,
+                report.httperr_stats.malformed_probe_count,
+                report.httperr_stats.slow_timer_count
+            ),
+            WorkbookLocale::En => format!(
+                "  {}  {} errors · AppPoolDrops={} · Malformed={} · Slow={}",
+                ui.muted("HTTPERR :"),
+                format_u64_commas(report.httperr_stats.total_errors),
+                report.httperr_stats.app_pool_drop_count,
+                report.httperr_stats.malformed_probe_count,
+                report.httperr_stats.slow_timer_count
+            ),
+        };
         out.push_str(&ui.box_row(INNER, &err_line));
         out.push('\n');
     }

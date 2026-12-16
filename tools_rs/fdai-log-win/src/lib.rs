@@ -14,6 +14,7 @@ pub mod corroboration;
 pub mod cp949;
 pub mod detectors;
 pub mod evtx_parser;
+pub mod glossary;
 pub mod html_report;
 pub mod model;
 pub mod ontology_inference;
@@ -65,7 +66,7 @@ USAGE:
 
 ANALYZE OPTIONS:
   --report-xlsx <path>                    Write executive Excel (.xlsx) workbook (also emits sibling .html unless --no-html)
-  --report-html <path>                    Write standalone single-file editorial HTML briefing (.html)
+  --report-html <path>                    Write standalone single-file HTML security report (.html)
   --no-html                               Skip automatic sibling .html generation when using --report-xlsx
   --report-md <path>                      Write Markdown forensic report
   --report-csv <path>                     Write RFC-4180 forensic timeline CSV
@@ -89,7 +90,7 @@ ANALYZE OPTIONS:
   --ioc-file <path>                       Offline Threat Intel IoC list (IPs/domains/hashes/URLs)
   --allowlist <path>                      Trusted scanner/NAT/maintenance IP or account allowlist
   --max-timeline <N>                      Maximum forensic timeline/attribution rows in Excel (default: 5000)
-  --scope <label>                         Custom investigation scope label shown in Excel header
+  --scope <label>                         Custom investigation scope label shown in Excel/HTML report header
   --quiet                                 Suppress stderr progress lines and interactive prompts
 
 SUPPORTED INPUTS (Read-Only, Windows Share-Mode Safe):
@@ -187,7 +188,7 @@ fn run_interactive_zero_arg() -> Result<(), String> {
             stderr,
             "{} {}",
             ui.step("[4/4]"),
-            ui.muted("Excel 보고서 및 단일 에디토리얼 HTML 브리핑 생성 중...")
+            ui.muted("Excel 보고서 및 단일 HTML 분석 보고서 생성 중...")
         );
         let (actual_path, bytes, sha, sheets) = write_onprem_xlsx_report_resilient(
             &report,
@@ -389,7 +390,7 @@ fn prompt_additional_logs_followup(
                 .unwrap_or_else(|| html.display().to_string());
             let _ = writeln!(
                 stderr,
-                "    {}  에디토리얼 HTML 브리핑 보고서 브라우저로 바로 열기 {}",
+                "    {}  HTML 정밀 분석 보고서 브라우저로 바로 열기 {}",
                 ui.ok("[H]"),
                 ui.muted(&format!("({name})"))
             );
@@ -446,7 +447,7 @@ fn prompt_additional_logs_followup(
                     Ok(()) => {
                         let _ = writeln!(
                             stderr,
-                            "  {} 에디토리얼 HTML 보고서를 브라우저에서 여는 중입니다: {}",
+                            "  {} HTML 분석 보고서를 브라우저에서 여는 중입니다: {}",
                             ui.ok("✓"),
                             ui.accent(&html.display().to_string())
                         );
@@ -1120,7 +1121,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             )?;
             if !quiet {
                 println!(
-                    "[fdai-log-win] Editorial HTML report written: {} ({}, masking={}, sha256={})",
+                    "[fdai-log-win] HTML report written: {} ({}, masking={}, sha256={})",
                     actual_html.display(),
                     format_bytes(html_bytes as u64),
                     mask_scope.label(locale),
