@@ -27,6 +27,8 @@ use crate::{
 };
 
 mod part1_panel_ids;
+mod entra_logs_api;
+use entra_logs_api::{api_operations_entra_logs, api_operations_entra_logs_refresh};
 #[cfg(test)]
 #[allow(unused_imports)]
 use part1_panel_ids::TEMPLATE;

@@ -115,7 +115,23 @@ pub(super) async fn api_evidence_reports_export_pdf(
         wef_vector_pdf::PdfLang::En => "en",
         wef_vector_pdf::PdfLang::Ko => "ko",
     };
-    let cache_key = format!("{variant_slug}:{lang_slug}:{is_sample}:{content_sha}");
+    let is_security_report = report_id.as_deref() == Some("security-posture-live");
+    let entra_snapshot = if is_security_report {
+        crate::repos::operations::entra_log_monitor::load_latest_entra_snapshot_value(
+            &state.db,
+            &win,
+            is_sample,
+        )
+        .await
+    } else {
+        Value::Null
+    };
+    let report_slug = if is_security_report {
+        "security"
+    } else {
+        "evidence"
+    };
+    let cache_key = format!("{report_slug}:{variant_slug}:{lang_slug}:{is_sample}:{content_sha}");
     let pdf_cache = PDF_RESULT_CACHE.get_or_init(|| {
         crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(60), 8)
     });
@@ -128,14 +144,25 @@ pub(super) async fn api_evidence_reports_export_pdf(
                 .map_err(|_| String::from("vector_pdf_busy_timeout"))?
                 .map_err(|_| String::from("vector_pdf_semaphore_closed"))?;
 
-            let composed = wef_vector_pdf::compose_wef_report_typst(
-                &payload,
-                variant,
-                lang,
-                is_sample,
-                &credits,
-                &content_sha,
-            );
+            let composed = if is_security_report {
+                wef_vector_pdf::compose_security_report_typst(
+                    &payload,
+                    &entra_snapshot,
+                    variant,
+                    lang,
+                    is_sample,
+                    &content_sha,
+                )
+            } else {
+                wef_vector_pdf::compose_wef_report_typst(
+                    &payload,
+                    variant,
+                    lang,
+                    is_sample,
+                    &credits,
+                    &content_sha,
+                )
+            };
             if composed.content_sha256_hint.is_empty() {
                 return Err(String::from("vector_pdf_missing_content_digest"));
             }
