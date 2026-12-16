@@ -104,7 +104,7 @@ pub(super) async fn fetch_kv_prefix_latest(
     Ok(Some((key, val, updated_at)))
 }
 
-pub(super) async fn fetch_kv_prefix_list(
+pub async fn fetch_kv_prefix_list(
     db: &DbHandle,
     prefix: &str,
     limit: usize,
@@ -191,13 +191,46 @@ pub async fn fetch_settings_summary(db: &DbHandle) -> Value {
         db.query_single_readonly(lic_sql),
         db.query_single_readonly(counts_sql),
     );
-    let (Ok(kv), Ok(ret), Ok(mcp), Ok(lic), Ok(cnt)) = (kv_r, ret_r, mcp_r, lic_r, cnt_r) else {
+    let Ok(kv) = kv_r else {
         return db.not_measured(
             "settings",
             "/api/v4/settings/summary",
             "postgres_unreachable",
         );
     };
+    let mut degraded_subsystems: Vec<&'static str> = Vec::new();
+    let ret = ret_r.ok().unwrap_or_else(|| {
+        degraded_subsystems.push("operational_retention_policy");
+        fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        }
+    });
+    let mcp = mcp_r.ok().unwrap_or_else(|| {
+        degraded_subsystems.push("mcp_catalog_state");
+        fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        }
+    });
+    let lic = lic_r.ok().unwrap_or_else(|| {
+        degraded_subsystems.push("licensing_entitlement_state");
+        fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        }
+    });
+    let cnt = cnt_r.ok().unwrap_or_else(|| {
+        degraded_subsystems.push("db_counts");
+        fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        }
+    });
 
     let db_latency_ms = started.elapsed().as_millis() as u64;
     let mcp_row = mcp.rows.first();
@@ -207,6 +240,9 @@ pub async fn fetch_settings_summary(db: &DbHandle) -> Value {
         "measurement_status": "measured",
         "measurement_state": "measured",
         "source": "postgres-direct",
+        "db_connected": true,
+        "db_degraded": !degraded_subsystems.is_empty(),
+        "degraded_subsystems": degraded_subsystems,
         "db_latency_ms": db_latency_ms,
         "db_size": cnt_row.map(|r| cell_str(r, 3)).unwrap_or_default(),
         "state_kv_total": cnt_row.and_then(|r| cell_i64(r, 2)),
@@ -236,14 +272,36 @@ pub async fn fetch_settings_overlay(db: &DbHandle) -> Option<Value> {
                    FROM mcp_catalog_state LIMIT 1";
     let actor_sql = "SELECT actor, count(*) FROM (SELECT actor FROM audit_log ORDER BY seq DESC LIMIT 20000) recent_audit GROUP BY actor ORDER BY count(*) DESC LIMIT 1";
 
-    let (Ok(rt), Ok(lic), Ok(mcp), Ok(actor)) = tokio::join!(
+    let (rt_res, lic_res, mcp_res, actor_res) = tokio::join!(
         rt_kv,
         db.query_single_readonly(lic_sql),
         db.query_single_readonly(mcp_sql),
         db.query_single_readonly(actor_sql),
-    ) else {
+    );
+    let Ok(rt) = rt_res else {
         return None;
     };
+    let lic = lic_res
+        .ok()
+        .unwrap_or_else(|| fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        });
+    let mcp = mcp_res
+        .ok()
+        .unwrap_or_else(|| fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        });
+    let actor = actor_res
+        .ok()
+        .unwrap_or_else(|| fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        });
 
     let runtime_obj = rt
         .as_ref()
@@ -275,15 +333,38 @@ pub async fn fetch_settings_general(db: &DbHandle) -> Option<Value> {
         "SELECT notice, to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM licensing_entitlement_state LIMIT 1";
 
-    let (Ok(saved_kv), Ok(rt_kv), Ok(pref_res), Ok(brief_res), Ok(lic_res)) = tokio::join!(
+    let (saved_r, rt_r, pref_r, brief_r, lic_r) = tokio::join!(
         fetch_kv_exact(db, "settings:general:v1"),
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
         db.query_single_readonly(pref_sql),
         db.query_single_readonly(brief_sql),
         db.query_single_readonly(lic_sql),
-    ) else {
+    );
+    let Ok(saved_kv) = saved_r else {
         return None;
     };
+    let rt_kv = rt_r.ok().flatten();
+    let pref_res = pref_r
+        .ok()
+        .unwrap_or_else(|| fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        });
+    let brief_res = brief_r
+        .ok()
+        .unwrap_or_else(|| fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        });
+    let lic_res = lic_r
+        .ok()
+        .unwrap_or_else(|| fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        });
 
     let pref_row = pref_res.rows.first();
     let mut locale = pref_row
@@ -486,15 +567,7 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
     let mcp_sql = "SELECT revision, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM mcp_catalog_state LIMIT 1";
 
-    let (
-        Ok(env_prof),
-        Ok(readiness),
-        Ok(rt_kv),
-        Ok(retention),
-        Ok(db_meta),
-        Ok(lic_res),
-        Ok(mcp_res),
-    ) = tokio::join!(
+    let (env_prof_r, readiness_r, rt_kv_r, retention_r, db_meta_r, lic_res_r, mcp_res_r) = tokio::join!(
         fetch_kv_prefix_latest(db, "deploy-preflight:environment-profile"),
         fetch_kv_exact(db, "runtime:startup-readiness:latest"),
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
@@ -502,10 +575,28 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
         db.query_single_readonly(db_meta_sql),
         db.query_single_readonly(lic_sql),
         db.query_single_readonly(mcp_sql),
-    )
-    else {
+    );
+    let Ok(db_meta) = db_meta_r else {
         return None;
     };
+    let env_prof = env_prof_r.ok().flatten();
+    let readiness = readiness_r.ok().flatten();
+    let rt_kv = rt_kv_r.ok().flatten();
+    let retention = retention_r.ok().unwrap_or_default();
+    let lic_res = lic_res_r
+        .ok()
+        .unwrap_or_else(|| fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        });
+    let mcp_res = mcp_res_r
+        .ok()
+        .unwrap_or_else(|| fdai_adapter_postgres::PgQueryResult {
+            rows: Vec::new(),
+            columns: Default::default(),
+            command_tag: Default::default(),
+        });
 
     let runtime_obj = rt_kv
         .as_ref()
@@ -914,7 +1005,12 @@ fn build_runtime_env_models_projection() -> Option<Value> {
         .unwrap_or(&endpoint)
         .to_string();
     let lower_dep = deployment.to_ascii_lowercase();
-    let tier = if lower_dep.contains("t1") || lower_dep.contains("narrator") || lower_dep.contains("mini") || lower_dep.contains("nano") || lower_dep.contains("luna") {
+    let tier = if lower_dep.contains("t1")
+        || lower_dep.contains("narrator")
+        || lower_dep.contains("mini")
+        || lower_dep.contains("nano")
+        || lower_dep.contains("luna")
+    {
         "T1"
     } else {
         "T2"
@@ -1190,16 +1286,16 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
                       ORDER BY rg ASC LIMIT 100";
 
     let (
-        Ok(rt_kv),
+        rt_kv_res,
         Ok(decisions_kv),
         Ok(users_kv),
         Ok(requests_kv),
         Ok(assignments_kv),
-        Ok(stewardship_kv),
-        Ok(readiness_kv),
-        Ok(actors_res),
-        Ok(total_res),
-        Ok(lic_res),
+        stewardship_kv_res,
+        readiness_kv_res,
+        actors_res,
+        total_res,
+        lic_res,
         scopes_res,
     ) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
@@ -1217,6 +1313,12 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
     else {
         return None;
     };
+    let rt_kv = rt_kv_res.ok().flatten();
+    let stewardship_kv = stewardship_kv_res.ok().flatten();
+    let readiness_kv = readiness_kv_res.ok().flatten();
+    let actors_res = actors_res.unwrap_or_default();
+    let total_res = total_res.unwrap_or_default();
+    let lic_res = lic_res.unwrap_or_default();
     let available_scopes = build_available_scopes(scopes_res.ok().as_ref());
 
     let settings_arr = rt_kv
@@ -1290,42 +1392,59 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         })
         .collect();
 
-    let managed_users: Vec<Value> = users_kv
-        .into_iter()
-        .map(|(k, v, ts)| {
-            let subject_id = v
-                .get("subject_id")
-                .and_then(Value::as_str)
-                .unwrap_or(k.strip_prefix("settings:iam:user:").unwrap_or(&k));
-            let display_name = v
-                .get("display_name")
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(subject_id);
-            let principal_kind = v
-                .get("principal_kind")
-                .and_then(Value::as_str)
-                .unwrap_or("user");
-            let role = v.get("role").and_then(Value::as_str).unwrap_or("Reader");
-            let scope = v
-                .get("scope")
-                .and_then(Value::as_str)
-                .unwrap_or("subscription");
-            let justification = v.get("justification").and_then(Value::as_str).unwrap_or("");
-            let assigned_by = v.get("assigned_by").and_then(Value::as_str).unwrap_or("");
-            json!({
+    let mut managed_users: Vec<Value> = Vec::new();
+    let mut revoked_users: Vec<Value> = Vec::new();
+    for (k, v, ts) in users_kv {
+        let subject_id = v
+            .get("subject_id")
+            .and_then(Value::as_str)
+            .unwrap_or(k.strip_prefix("settings:iam:user:").unwrap_or(&k));
+        let display_name = v
+            .get("display_name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(subject_id);
+        let principal_kind = v
+            .get("principal_kind")
+            .and_then(Value::as_str)
+            .unwrap_or("user");
+        let role = v
+            .get("previous_role")
+            .or_else(|| v.get("role"))
+            .and_then(Value::as_str)
+            .unwrap_or("Reader");
+        let scope = v
+            .get("scope")
+            .and_then(Value::as_str)
+            .unwrap_or("subscription");
+        let justification = v.get("justification").and_then(Value::as_str).unwrap_or("");
+        let assigned_by = v.get("assigned_by").and_then(Value::as_str).unwrap_or("");
+        if v.get("revoked").and_then(Value::as_bool) == Some(true) {
+            revoked_users.push(json!({
                 "key": k,
                 "subject_id": subject_id,
                 "display_name": display_name,
                 "principal_kind": principal_kind,
-                "role": role,
+                "previous_role": role,
                 "scope": scope,
-                "justification": justification,
-                "assigned_by": assigned_by,
+                "revoked_by": v.get("revoked_by").and_then(Value::as_str).unwrap_or(""),
+                "revoke_reason": v.get("revoke_reason").and_then(Value::as_str).unwrap_or(""),
                 "updated_at": ts
-            })
-        })
-        .collect();
+            }));
+            continue;
+        }
+        managed_users.push(json!({
+            "key": k,
+            "subject_id": subject_id,
+            "display_name": display_name,
+            "principal_kind": principal_kind,
+            "role": role,
+            "scope": scope,
+            "justification": justification,
+            "assigned_by": assigned_by,
+            "updated_at": ts
+        }));
+    }
 
     let mut pending_requests: Vec<Value> = Vec::new();
     let mut all_requests: Vec<Value> = Vec::new();
@@ -1350,10 +1469,13 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         let item = json!({
             "request_id": req_id,
             "requester_subject_id": v.get("requester_subject_id").and_then(Value::as_str).unwrap_or(""),
+            "requester_username": v.get("requester_username").and_then(Value::as_str).unwrap_or(""),
             "target_subject_id": v.get("target_subject_id").and_then(Value::as_str).unwrap_or(""),
+            "target_username": v.get("target_username").and_then(Value::as_str).unwrap_or(""),
             "requested_role": v.get("requested_role").and_then(Value::as_str).unwrap_or("Reader"),
             "scope": v.get("scope").and_then(Value::as_str).unwrap_or("subscription"),
             "reason": v.get("reason").and_then(Value::as_str).unwrap_or(""),
+            "source": v.get("source").and_then(Value::as_str).unwrap_or("settings-iam"),
             "status": status,
             "decided_by": decided_by,
             "decided_at": decided_at,
@@ -1365,40 +1487,52 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         all_requests.push(item);
     }
 
-    // Build 15-pantheon stewardship assignments by merging live stewardship coverage with console overrides.
+    // Build 15-pantheon stewardship assignments by merging live stewardship coverage with active console overrides.
     let mut override_map: std::collections::HashMap<(String, String), Value> =
         std::collections::HashMap::new();
-    let stewardship_overrides: Vec<Value> = assignments_kv
-        .into_iter()
-        .map(|(k, v, ts)| {
-            let agent = v
-                .get("agent")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let duty = v
-                .get("duty")
-                .and_then(Value::as_str)
-                .unwrap_or("primary")
-                .to_string();
-            let entry = json!({
+    let mut stewardship_overrides: Vec<Value> = Vec::new();
+    let mut revoked_assignments: Vec<Value> = Vec::new();
+    for (k, v, ts) in assignments_kv {
+        let agent = v
+            .get("agent")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let duty = v
+            .get("duty")
+            .and_then(Value::as_str)
+            .unwrap_or("primary")
+            .to_string();
+        if v.get("revoked").and_then(Value::as_bool) == Some(true) {
+            revoked_assignments.push(json!({
                 "key": k,
                 "agent": agent,
                 "duty": duty,
                 "assignee_id": v.get("assignee_id").and_then(Value::as_str).unwrap_or(""),
                 "assignee_name": v.get("assignee_name").and_then(Value::as_str).unwrap_or(""),
-                "role": v.get("role").and_then(Value::as_str).unwrap_or("Operator"),
-                "justification": v.get("justification").and_then(Value::as_str).unwrap_or(""),
+                "revoked_by": v.get("revoked_by").and_then(Value::as_str).unwrap_or(""),
+                "revoke_reason": v.get("revoke_reason").and_then(Value::as_str).unwrap_or(""),
                 "updated_at": ts
-            });
-            if !agent.is_empty() {
-                override_map
-                    .entry((agent.to_ascii_lowercase(), duty.to_ascii_lowercase()))
-                    .or_insert_with(|| entry.clone());
-            }
-            entry
-        })
-        .collect();
+            }));
+            continue;
+        }
+        let entry = json!({
+            "key": k,
+            "agent": agent,
+            "duty": duty,
+            "assignee_id": v.get("assignee_id").and_then(Value::as_str).unwrap_or(""),
+            "assignee_name": v.get("assignee_name").and_then(Value::as_str).unwrap_or(""),
+            "role": v.get("role").and_then(Value::as_str).unwrap_or("Operator"),
+            "justification": v.get("justification").and_then(Value::as_str).unwrap_or(""),
+            "updated_at": ts
+        });
+        if !agent.is_empty() {
+            override_map
+                .entry((agent.to_ascii_lowercase(), duty.to_ascii_lowercase()))
+                .or_insert_with(|| entry.clone());
+        }
+        stewardship_overrides.push(entry);
+    }
 
     const PANTHEON_AGENTS: [&str; 15] = [
         "Odin", "Thor", "Forseti", "Huginn", "Heimdall", "Var", "Vidar", "Bragi", "Saga", "Mimir",
@@ -1498,10 +1632,12 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
         "observed_actors": observed_actors,
         "managed_users_count": managed_users.len(),
         "managed_users": managed_users,
+        "revoked_users": revoked_users,
         "pending_requests": pending_requests,
         "access_requests": all_requests,
         "recorded_decisions": recorded_decisions,
         "stewardship_overrides": stewardship_overrides,
+        "revoked_assignments": revoked_assignments,
         "pantheon_stewards": pantheon_stewards,
         "assignment_readiness": assignment_readiness,
         "available_scopes": available_scopes,

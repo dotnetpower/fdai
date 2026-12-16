@@ -840,6 +840,145 @@
     }));
 
     // B-Option IAM management handlers: user/group assignment, 15-agent stewardship, new access request
+    const iamAssignUserCard = document.getElementById("slIamAssignUserCard");
+    const iamToggleAssignUserBtn = document.getElementById("slIamToggleAssignUserBtn");
+    const iamCloseAssignUserBtn = document.getElementById("slIamCloseAssignUserBtn");
+    const setIamAssignUserOpen = (open) => {
+      if (!iamAssignUserCard) return;
+      iamAssignUserCard.hidden = !open;
+      if (iamToggleAssignUserBtn) {
+        iamToggleAssignUserBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        iamToggleAssignUserBtn.textContent = open ? "역할 할당 폼 닫기" : "+ 역할 할당";
+      }
+      if (open) {
+        iamAssignUserCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
+      }
+    };
+    iamToggleAssignUserBtn?.addEventListener("click", () => {
+      setIamAssignUserOpen(Boolean(iamAssignUserCard?.hidden));
+    });
+    iamCloseAssignUserBtn?.addEventListener("click", () => setIamAssignUserOpen(false));
+    iamAssignUserCard?.addEventListener("click", (ev) => {
+      const chip = ev.target?.closest?.("[data-iam-user-chip]");
+      const reasonEl = document.getElementById("slIamUserReason");
+      if (!chip || !reasonEl) return;
+      reasonEl.value = chip.getAttribute("data-iam-user-chip") || "";
+      iamAssignUserCard.querySelectorAll("[data-iam-user-chip]").forEach((c) => {
+        c.classList.toggle("is-selected", c === chip);
+      });
+      reasonEl.dispatchEvent(new Event("input", { bubbles: true }));
+      reasonEl.focus();
+    });
+    function setIamRevokeUserOpen(open) {
+      const card = document.getElementById("slIamRevokeUserCard");
+      if (card) card.hidden = !open;
+      if (open) setIamAssignUserOpen(false);
+    }
+    document.getElementById("slIamCloseRevokeUserBtn")?.addEventListener("click", () => setIamRevokeUserOpen(false));
+    document.getElementById("slIamRevokeUserReason")?.addEventListener("input", (ev) => {
+      const n = String(ev.target.value || "").trim().length;
+      const cnt = document.getElementById("slIamRevokeUserReasonChar");
+      if (cnt) cnt.textContent = `${n} / 10자`;
+    });
+    document.querySelectorAll("[data-iam-revoke-user-chip]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const input = document.getElementById("slIamRevokeUserReason");
+        if (!input) return;
+        input.value = chip.getAttribute("data-iam-revoke-user-chip") || "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      });
+    });
+    document.getElementById("slIamConfirmRevokeUserBtn")?.addEventListener("click", async () => {
+      const subEl = document.getElementById("slIamRevokeUserSubject");
+      const reasonEl = document.getElementById("slIamRevokeUserReason");
+      const fb = document.getElementById("slIamRevokeUserFeedback");
+      const btn = document.getElementById("slIamConfirmRevokeUserBtn");
+      const subjectId = (subEl?.value || "").trim();
+      const reason = (reasonEl?.value || "").trim();
+      if (!subjectId) {
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "회수 대상 사용자를 먼저 선택하세요."; }
+        return;
+      }
+      if (reason.length < 10) {
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "역할 회수 사유를 최소 10자 이상 입력하세요."; }
+        reasonEl?.focus();
+        return;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        if (!isLiveMode()) {
+          const row = document.querySelector(`#slIamUserTbody tr[data-sl-item-id="user:${CSS.escape(subjectId)}"]`);
+          if (row) row.remove();
+          setIamRevokeUserOpen(false);
+          toast(`Sample 모드: ${subjectId} 역할을 화면에서 회수했습니다.`);
+          return;
+        }
+        const res = await callSettingsApi("/api/v4/settings/iam/users/revoke", "POST", {
+          subject_id: subjectId,
+          reason,
+          actor_subject_id: currentIamActorId || "console-v4-operator"
+        });
+        if (!res.ok) {
+          const msg = res.data?.message || `역할 회수가 거부되었습니다 (${res.status}).`;
+          if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = msg; }
+          toast(msg);
+          return;
+        }
+        if (fb) {
+          fb.classList.remove("sl-hint-err");
+          fb.textContent = res.data?.persisted
+            ? `${subjectId} 역할이 감사 기록과 함께 회수되었습니다.`
+            : "안전 규칙 검증 통과 (읽기 전용 보호 모드).";
+        }
+        if (reasonEl) reasonEl.value = "";
+        setIamRevokeUserOpen(false);
+        toast(`${subjectId} 역할 회수 완료`);
+        if (res.data?.persisted) await hydrateIamPanel();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById("slIamUserTable")?.addEventListener("click", (ev) => {
+      const revBtn = ev.target?.closest?.("[data-iam-revoke-user]");
+      if (revBtn) {
+        ev.stopPropagation();
+        const subId = revBtn.getAttribute("data-iam-revoke-user") || "";
+        const disp = revBtn.getAttribute("data-iam-revoke-name") || subId;
+        const role = revBtn.getAttribute("data-iam-revoke-role") || "";
+        const subEl = document.getElementById("slIamRevokeUserSubject");
+        const badgeEl = document.getElementById("slIamRevokeUserTargetBadge");
+        const fb = document.getElementById("slIamRevokeUserFeedback");
+        if (subEl) subEl.value = subId;
+        if (badgeEl) badgeEl.textContent = `${disp} · ${role}`;
+        if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = "회수 이력은 감사 로그에 영구 보존됩니다."; }
+        setIamRevokeUserOpen(true);
+        document.getElementById("slIamRevokeUserReason")?.focus();
+        return;
+      }
+      const btn = ev.target?.closest?.("[data-iam-quick-assign-user]");
+      if (!btn) return;
+      ev.stopPropagation();
+      setIamRevokeUserOpen(false);
+      setIamAssignUserOpen(true);
+      const subEl = document.getElementById("slIamUserSubject");
+      const nameEl = document.getElementById("slIamUserDisplayName");
+      const kindEl = document.getElementById("slIamUserKind");
+      const roleEl = document.getElementById("slIamUserRole");
+      if (subEl) subEl.value = btn.getAttribute("data-iam-quick-assign-user") || "";
+      if (nameEl) nameEl.value = btn.getAttribute("data-iam-quick-name") || "";
+      if (kindEl) {
+        const k = btn.getAttribute("data-iam-quick-kind") || "user";
+        if ([...kindEl.options].some((o) => o.value === k)) kindEl.value = k;
+      }
+      if (roleEl) {
+        const r = btn.getAttribute("data-iam-quick-role") || "Approver";
+        if ([...roleEl.options].some((o) => o.value === r)) roleEl.value = r;
+      }
+      document.getElementById("slIamUserReason")?.focus();
+    });
+
     const iamAssignUserBtn = document.getElementById("slIamAssignUserBtn");
     iamAssignUserBtn?.addEventListener("click", () => runWithSubmitLock(iamAssignUserBtn, async () => {
       const subEl = document.getElementById("slIamUserSubject");
@@ -905,10 +1044,21 @@
             dt.className = "cs-dot";
             sp.append(dt, document.createTextNode(principalKind === "group" ? "Entra 그룹" : "등록 사용자"));
             td4.appendChild(sp);
-            tr.append(td1, td2, td3, td4);
+            const td5 = document.createElement("td");
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "cs-btn cs-btn-sm sl-iam-row-act";
+            actBtn.setAttribute("data-iam-quick-assign-user", subjectId);
+            actBtn.setAttribute("data-iam-quick-name", displayName);
+            actBtn.setAttribute("data-iam-quick-kind", principalKind);
+            actBtn.setAttribute("data-iam-quick-role", role);
+            actBtn.textContent = "역할 변경";
+            td5.appendChild(actBtn);
+            tr.append(td1, td2, td3, td4, td5);
             tbody.prepend(tr);
             applyIamRoleFilter();
           }
+          setIamAssignUserOpen(false);
           if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = `Sample 모드: ${displayName}에 ${slHumanize.role(role)} 역할을 반영했습니다.`; }
           toast(`Sample 모드: ${displayName} → ${slHumanize.role(role)} 할당 완료`);
           return;
@@ -938,6 +1088,7 @@
           if (subEl) subEl.value = "";
           if (nameEl) nameEl.value = "";
           if (reasonEl) reasonEl.value = "";
+          setIamAssignUserOpen(false);
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();
         }
@@ -946,6 +1097,128 @@
         iamAssignUserBtn.textContent = origLabel;
       }
     }));
+
+    const iamAssignStewardCard = document.getElementById("slIamAssignStewardCard");
+    const iamToggleAssignStewardBtn = document.getElementById("slIamToggleAssignStewardBtn");
+    const iamCloseAssignStewardBtn = document.getElementById("slIamCloseAssignStewardBtn");
+    const setIamAssignStewardOpen = (open) => {
+      if (!iamAssignStewardCard) return;
+      iamAssignStewardCard.hidden = !open;
+      if (iamToggleAssignStewardBtn) {
+        iamToggleAssignStewardBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        iamToggleAssignStewardBtn.textContent = open ? "담당자 배정 폼 닫기" : "+ 담당자 배정";
+      }
+      if (open) {
+        iamAssignStewardCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
+      }
+    };
+    iamToggleAssignStewardBtn?.addEventListener("click", () => {
+      setIamAssignStewardOpen(Boolean(iamAssignStewardCard?.hidden));
+    });
+    iamCloseAssignStewardBtn?.addEventListener("click", () => setIamAssignStewardOpen(false));
+    iamAssignStewardCard?.addEventListener("click", (ev) => {
+      const chip = ev.target?.closest?.("[data-iam-steward-chip]");
+      const reasonEl = document.getElementById("slIamStewardReason");
+      if (!chip || !reasonEl) return;
+      reasonEl.value = chip.getAttribute("data-iam-steward-chip") || "";
+      iamAssignStewardCard.querySelectorAll("[data-iam-steward-chip]").forEach((c) => {
+        c.classList.toggle("is-selected", c === chip);
+      });
+      reasonEl.dispatchEvent(new Event("input", { bubbles: true }));
+      reasonEl.focus();
+    });
+    function setIamRevokeStewardOpen(open) {
+      const card = document.getElementById("slIamRevokeStewardCard");
+      if (card) card.hidden = !open;
+      if (open) setIamAssignStewardOpen(false);
+    }
+    document.getElementById("slIamCloseRevokeStewardBtn")?.addEventListener("click", () => setIamRevokeStewardOpen(false));
+    document.getElementById("slIamRevokeStewardReason")?.addEventListener("input", (ev) => {
+      const n = String(ev.target.value || "").trim().length;
+      const cnt = document.getElementById("slIamRevokeStewardReasonChar");
+      if (cnt) cnt.textContent = `${n} / 10자`;
+    });
+    document.querySelectorAll("[data-iam-revoke-steward-chip]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        const input = document.getElementById("slIamRevokeStewardReason");
+        if (!input) return;
+        input.value = chip.getAttribute("data-iam-revoke-steward-chip") || "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+      });
+    });
+    document.getElementById("slIamConfirmRevokeStewardBtn")?.addEventListener("click", async () => {
+      const agEl = document.getElementById("slIamRevokeStewardAgent");
+      const dutyEl = document.getElementById("slIamRevokeStewardDuty");
+      const reasonEl = document.getElementById("slIamRevokeStewardReason");
+      const fb = document.getElementById("slIamRevokeStewardFeedback");
+      const btn = document.getElementById("slIamConfirmRevokeStewardBtn");
+      const agent = (agEl?.value || "").trim();
+      const duty = (dutyEl?.value || "primary").trim();
+      const reason = (reasonEl?.value || "").trim();
+      if (!agent) {
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "해제할 에이전트를 먼저 선택하세요."; }
+        return;
+      }
+      if (reason.length < 10) {
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "담당 배정 해제 사유를 최소 10자 이상 입력하세요."; }
+        reasonEl?.focus();
+        return;
+      }
+      if (btn) btn.disabled = true;
+      try {
+        if (!isLiveMode()) {
+          setIamRevokeStewardOpen(false);
+          toast(`Sample 모드: ${agent} (${duty}) 담당 배정을 해제했습니다.`);
+          return;
+        }
+        const res = await callSettingsApi("/api/v4/settings/iam/assignments/revoke", "POST", {
+          agent,
+          duty,
+          reason,
+          actor_subject_id: currentIamActorId || "console-v4-operator"
+        });
+        if (!res.ok) {
+          const msg = res.data?.message || `담당 배정 해제가 거부되었습니다 (${res.status}).`;
+          if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = msg; }
+          toast(msg);
+          return;
+        }
+        if (reasonEl) reasonEl.value = "";
+        setIamRevokeStewardOpen(false);
+        toast(`${agent} (${duty}) 담당 배정 해제 완료`);
+        if (res.data?.persisted) await hydrateIamPanel();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+
+    document.getElementById("slIamStewardTable")?.addEventListener("click", (ev) => {
+      const revBtn = ev.target?.closest?.("[data-iam-revoke-steward]");
+      if (revBtn) {
+        ev.stopPropagation();
+        const ag = revBtn.getAttribute("data-iam-revoke-steward") || "Odin";
+        const duty = revBtn.getAttribute("data-iam-revoke-duty") || "primary";
+        const agEl = document.getElementById("slIamRevokeStewardAgent");
+        const dutyEl = document.getElementById("slIamRevokeStewardDuty");
+        const badgeEl = document.getElementById("slIamRevokeStewardTargetBadge");
+        if (agEl) agEl.value = ag;
+        if (dutyEl && [...dutyEl.options].some((o) => o.value === duty)) dutyEl.value = duty;
+        if (badgeEl) badgeEl.textContent = `${ag} · ${duty}`;
+        setIamRevokeStewardOpen(true);
+        document.getElementById("slIamRevokeStewardReason")?.focus();
+        return;
+      }
+      const btn = ev.target?.closest?.("[data-iam-quick-assign-steward]");
+      if (!btn) return;
+      ev.stopPropagation();
+      const ag = btn.getAttribute("data-iam-quick-assign-steward") || "Odin";
+      setIamRevokeStewardOpen(false);
+      setIamAssignStewardOpen(true);
+      const agEl = document.getElementById("slIamStewardAgent");
+      if (agEl && [...agEl.options].some((o) => o.value === ag)) agEl.value = ag;
+      document.getElementById("slIamStewardId")?.focus();
+    });
 
     const iamAssignStewardBtn = document.getElementById("slIamAssignStewardBtn");
     iamAssignStewardBtn?.addEventListener("click", () => runWithSubmitLock(iamAssignStewardBtn, async () => {
@@ -1013,6 +1286,7 @@
           if (idEl) idEl.value = "";
           if (nameEl) nameEl.value = "";
           if (reasonEl) reasonEl.value = "";
+          setIamAssignStewardOpen(false);
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();
         }
@@ -1022,15 +1296,52 @@
       }
     }));
 
+    const iamNewReqCard = document.getElementById("slIamNewReqCard");
+    const iamToggleNewReqBtn = document.getElementById("slIamToggleNewReqBtn");
+    const iamCloseNewReqBtn = document.getElementById("slIamCloseNewReqBtn");
+    const setIamNewReqOpen = (open) => {
+      if (!iamNewReqCard) return;
+      iamNewReqCard.hidden = !open;
+      if (iamToggleNewReqBtn) {
+        iamToggleNewReqBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        iamToggleNewReqBtn.textContent = open ? "신규 요청 폼 닫기" : "+ 신규 권한 요청";
+      }
+      if (open) {
+        const reqEl = document.getElementById("slIamReqRequester");
+        if (reqEl && !reqEl.value.trim() && currentIamActorId && currentIamActorId !== "console-v4-operator") {
+          reqEl.value = currentIamActorId;
+        }
+        iamNewReqCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
+      }
+    };
+    iamToggleNewReqBtn?.addEventListener("click", () => {
+      setIamNewReqOpen(Boolean(iamNewReqCard?.hidden));
+    });
+    iamCloseNewReqBtn?.addEventListener("click", () => setIamNewReqOpen(false));
+
     const iamReqReasonEl = document.getElementById("slIamReqReason");
     const iamReqCharEl = document.getElementById("slIamReqChar");
     const iamReqSubmitBtn = document.getElementById("slIamReqSubmitBtn");
     const syncNewIamReqBtn = () => {
       const len = (iamReqReasonEl?.value || "").trim().length;
-      if (iamReqCharEl) iamReqCharEl.textContent = `${len} / 20자 이상`;
-      if (iamReqSubmitBtn) iamReqSubmitBtn.disabled = len < 20;
+      const ready = len >= 20;
+      if (iamReqCharEl) {
+        iamReqCharEl.classList.toggle("is-ready", ready);
+        iamReqCharEl.textContent = ready ? `✓ 요청 사유 충족 (${len}자)` : `${len} / 20자 이상`;
+      }
+      if (iamReqSubmitBtn) iamReqSubmitBtn.disabled = !ready;
     };
     iamReqReasonEl?.addEventListener("input", syncNewIamReqBtn);
+    iamNewReqCard?.addEventListener("click", (ev) => {
+      const chip = ev.target?.closest?.("[data-iam-newreq-chip]");
+      if (!chip || !iamReqReasonEl) return;
+      iamReqReasonEl.value = chip.getAttribute("data-iam-newreq-chip") || "";
+      iamNewReqCard.querySelectorAll("[data-iam-newreq-chip]").forEach((c) => {
+        c.classList.toggle("is-selected", c === chip);
+      });
+      syncNewIamReqBtn();
+      iamReqReasonEl.focus();
+    });
     iamReqSubmitBtn?.addEventListener("click", () => runWithSubmitLock(iamReqSubmitBtn, async () => {
       const reqEl = document.getElementById("slIamReqRequester");
       const tgtEl = document.getElementById("slIamReqTarget");
@@ -1079,6 +1390,7 @@
           if (tgtEl) tgtEl.value = "";
           if (iamReqReasonEl) iamReqReasonEl.value = "";
           syncNewIamReqBtn();
+          setIamNewReqOpen(false);
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();
         }

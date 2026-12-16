@@ -1224,6 +1224,7 @@
       let checked = 0;
       for (const el of cands) {
         if (checked >= 900) break;
+        checked += 1;
         if (el.getAttribute("title") || el.getAttribute("data-ut-tip") || el.getAttribute("data-ut-title") || el.getAttribute("aria-label")) continue;
         if (el.scrollWidth <= el.clientWidth + 1 || el.clientWidth < 16) continue;
         const st = window.getComputedStyle(el);
@@ -1233,7 +1234,6 @@
             el.setAttribute("title", txt);
           }
         }
-        checked += 1;
       }
     }
     window.fdaiAutoHydrateEllipsisTitles = fdaiAutoHydrateEllipsisTitles;
@@ -1253,7 +1253,14 @@
     if (typeof window.MutationObserver === "function") {
       const moTarget = document.getElementById("fdaiMain") || document.body;
       if (moTarget) {
-        const mo = new MutationObserver(() => scheduleEllipsisHydrate());
+        const mo = new MutationObserver((records) => {
+          for (let i = 0; i < records.length; i += 1) {
+            const tEl = records[i].target instanceof Element ? records[i].target : records[i].target && records[i].target.parentElement;
+            if (tEl && tEl.closest('.chat-turn-agent[data-live="true"] [data-sse-prose]')) continue;
+            scheduleEllipsisHydrate();
+            return;
+          }
+        });
         mo.observe(moTarget, { childList: true, subtree: true });
       }
     }

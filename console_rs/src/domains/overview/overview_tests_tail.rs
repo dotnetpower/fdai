@@ -856,6 +856,31 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
 }
 
 #[test]
+fn observed_azure_resources_kpi_binds_azure_count_not_total_ontology_rows() {
+    assert!(
+        TEMPLATE.contains("if (valEl) valEl.textContent = azRes !== null ? `${azRes.toLocaleString()}개` : \"미측정\";"),
+        "Observed Azure Resources KPI card must render azure_resources as its primary value"
+    );
+    assert!(
+        !TEMPLATE.contains("if (valEl) valEl.textContent = obsRes !== null ? `${obsRes.toLocaleString()}개` : \"미측정\";"),
+        "Observed Azure Resources KPI card must not render total ontology rows (observed_resources) as the Azure resource count"
+    );
+    assert!(
+        TEMPLATE.contains("if (typeof payload.azure_resources_total === \"number\" && cards[0])"),
+        "Live pulse updates for the Observed Azure Resources KPI card must use azure_resources_total"
+    );
+    assert!(
+        !TEMPLATE.contains("const nextTxt = `${payload.ontology_resources_total.toLocaleString()}개`;"),
+        "Live pulse must not overwrite the Azure resource KPI with ontology_resources_total"
+    );
+    assert!(
+        TEMPLATE.contains("Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(obsRes)}개")
+            && TEMPLATE.contains("Azure 리소스 ${fmtNum(azTot)}개 · 온톨로지 객체 ${fmtNum(obsTot)}개"),
+        "Drawer metadata must clearly distinguish Azure resources from total ontology objects"
+    );
+}
+
+#[test]
 fn clean_resource_subpath_encoding_preserves_slashes_and_rejects_traversal() {
     let raw = "scope-ddcc51d93c16973d/resource-group/rg-fdai-sre-lab-wus3/providers/microsoft.containerservice/managedclusters/aks-store-demo";
     assert_eq!(
@@ -942,4 +967,100 @@ async fn overview_clean_resource_routes_serve_resources_and_redirect_aliases() {
         let (bad_status, _) = get_text(&app, bad_uri).await.expect("bad path resp");
         assert_eq!(bad_status, StatusCode::BAD_REQUEST, "must reject {bad_uri}");
     }
+}
+
+#[test]
+fn operating_outcomes_resolve_scope_refs_and_distinct_rule_titles() {
+    let vm_scope_ref = "resource:scope-ddcc51d93c16973d/resource-group/rg-fdai-cg17-sec/providers/microsoft.compute/virtualmachines/cg-sec-18";
+    let rg_scope_ref = "scope-ddcc51d93c16973d/resource-group/rg-vm-wus2";
+    let sub_scope_ref = "scope-ddcc51d93c16973d/subscription/00000000-0000-0000-0000-000000000001";
+
+    assert_eq!(
+        overview_repo::infer_resource_type_from_ref(vm_scope_ref, ""),
+        "compute.vm"
+    );
+    assert_eq!(
+        overview_repo::infer_resource_type_from_ref(rg_scope_ref, ""),
+        "resource-group"
+    );
+    assert_eq!(
+        overview_repo::infer_resource_type_from_ref(sub_scope_ref, ""),
+        "subscription"
+    );
+    assert_eq!(overview_repo::resource_type_label_ko(vm_scope_ref), "가상 머신");
+    assert_eq!(overview_repo::resource_type_label_ko(rg_scope_ref), "리소스 그룹");
+    assert_eq!(overview_repo::resource_type_label_ko(sub_scope_ref), "Azure 구독");
+
+    // 1. Catalog metadata hit preserves canonical Korean/English titles and category domain
+    let from_catalog = overview_repo::resolve_baseline_outcome_display(
+        "rule:compute.vm.require-diagnostic-settings",
+        vm_scope_ref,
+        Some((
+            "가상 머신 진단 로그 활성화 필수",
+            "Require diagnostic settings on VMs",
+            "compute.vm",
+            "reliability",
+        )),
+        None,
+    );
+    assert_eq!(from_catalog.name, "가상 머신 진단 로그 활성화 필수");
+    assert_eq!(from_catalog.name_en, "Require diagnostic settings on VMs");
+    assert_eq!(from_catalog.resource_type, "compute.vm");
+    assert_eq!(from_catalog.domain, "sre");
+
+    // 2. Fallback when catalog is absent still resolves human-readable Korean title & canonical type,
+    //    never leaking raw `scope-.../resource-group/...` paths.
+    let vm_fallback = overview_repo::resolve_baseline_outcome_display(
+        "rule:compute.vm.require-backup-policy",
+        vm_scope_ref,
+        None,
+        None,
+    );
+    assert_eq!(vm_fallback.resource_type, "compute.vm");
+    assert!(!vm_fallback.name.contains("scope-"));
+    assert!(!vm_fallback.name.contains("resource-group/"));
+    assert!(vm_fallback.name.contains("가상 머신"));
+
+    let rg_fallback_a = overview_repo::resolve_baseline_outcome_display(
+        "rule:resource-group.require-environment-tag",
+        rg_scope_ref,
+        None,
+        None,
+    );
+    let rg_fallback_b = overview_repo::resolve_baseline_outcome_display(
+        "rule:resource-group.require-owner-tag",
+        rg_scope_ref,
+        None,
+        None,
+    );
+    assert_eq!(rg_fallback_a.resource_type, "resource-group");
+    assert_eq!(rg_fallback_b.resource_type, "resource-group");
+    assert!(!rg_fallback_a.name.contains("scope-"));
+    assert!(!rg_fallback_b.name.contains("scope-"));
+
+    // 3. Disambiguator ensures two distinct rules with identical heuristic names stay distinguishable
+    let mut rows = vec![
+        serde_json::json!({
+            "id": "rule:resource-group.require-environment-tag",
+            "name": rg_fallback_a.name,
+            "name_en": rg_fallback_a.name_en,
+        }),
+        serde_json::json!({
+            "id": "rule:resource-group.require-owner-tag",
+            "name": rg_fallback_b.name,
+            "name_en": rg_fallback_b.name_en,
+        }),
+    ];
+    overview_repo::disambiguate_duplicate_outcome_names(&mut rows);
+    let name_a = rows[0]["name"].as_str().unwrap_or("");
+    let name_b = rows[1]["name"].as_str().unwrap_or("");
+    assert_ne!(
+        name_a, name_b,
+        "distinct rules must not render identical duplicate labels: {name_a} vs {name_b}"
+    );
+    assert!(!name_a.contains("scope-") && !name_b.contains("scope-"));
+
+    // 4. Overview JS template includes scope-ref & distinct rule-name defense-in-depth
+    assert!(TEMPLATE.contains("isEnLocale"));
+    assert!(TEMPLATE.contains("readableSlug"));
 }

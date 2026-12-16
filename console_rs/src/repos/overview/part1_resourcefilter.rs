@@ -175,9 +175,16 @@ pub fn extract_resource_from_idempotency_key(idem: &str) -> String {
 
 /// Infers canonical `resource_type` from a resource ARM/scope path or rule ID prefix when absent.
 pub fn infer_resource_type_from_ref(resource_ref: &str, rule_id: &str) -> String {
-    let r = resource_ref.trim().to_ascii_lowercase();
+    let r = resource_ref
+        .trim()
+        .strip_prefix("resource:")
+        .unwrap_or(resource_ref.trim())
+        .to_ascii_lowercase();
     if r.contains("/virtualmachinescalesets/") {
         return "compute.vm-scale-set".to_string();
+    }
+    if r.contains("/virtualmachines/") && r.contains("/extensions/") {
+        return "compute.vm-extension".to_string();
     }
     if r.contains("/virtualmachines/") {
         return "compute.vm".to_string();
@@ -185,14 +192,47 @@ pub fn infer_resource_type_from_ref(resource_ref: &str, rule_id: &str) -> String
     if r.contains("/managedclusters/") {
         return "kubernetes-cluster".to_string();
     }
+    if r.contains("/registries/") && r.contains("containerregistry") {
+        return "container-registry".to_string();
+    }
     if r.contains("/networksecuritygroups/") {
         return "network.nsg".to_string();
     }
     if r.contains("/networkinterfaces/") {
         return "network.interface".to_string();
     }
+    if r.contains("/virtualnetworks/") && r.contains("/subnets/") {
+        return "network.subnet".to_string();
+    }
+    if r.contains("/virtualnetworks/") {
+        return "network.vnet".to_string();
+    }
+    if r.contains("/publicipaddresses/") {
+        return "network.public-ip".to_string();
+    }
+    if r.contains("/privateendpoints/") {
+        return "network.private-endpoint".to_string();
+    }
+    if r.contains("/privatednszones/") {
+        return "network.private-dns-zone".to_string();
+    }
     if r.contains("/loadbalancers/") {
         return "network.load-balancer".to_string();
+    }
+    if r.contains("/natgateways/") {
+        return "network.nat-gateway".to_string();
+    }
+    if r.contains("/routetables/") {
+        return "network.route-table".to_string();
+    }
+    if r.contains("/bastionhosts/") {
+        return "network.bastion-host".to_string();
+    }
+    if r.contains("/azurefirewalls/") {
+        return "network.firewall".to_string();
+    }
+    if r.contains("/firewallpolicies/") {
+        return "network.firewall-policy".to_string();
     }
     if r.contains("/vaults/") {
         return "secret-store".to_string();
@@ -209,10 +249,65 @@ pub fn infer_resource_type_from_ref(resource_ref: &str, rule_id: &str) -> String
     if r.contains("/containerapps/") {
         return "compute.container-app".to_string();
     }
+    if r.contains("/managedenvironments/") {
+        return "compute.container-app-environment".to_string();
+    }
     if r.contains("/jobs/") {
         return "compute.container-app-job".to_string();
     }
-    let rl = rule_id.trim().to_ascii_lowercase();
+    if r.contains("/workspaces/") && r.contains("operationalinsights") {
+        return "observability.log-workspace".to_string();
+    }
+    if r.contains("/components/") && r.contains("microsoft.insights") {
+        return "observability.application-insights".to_string();
+    }
+    if r.contains("/datacollectionrules/") {
+        return "observability.data-collection-rule".to_string();
+    }
+    if r.contains("/actiongroups/") {
+        return "observability.action-group".to_string();
+    }
+    if r.contains("/userassignedidentities/") {
+        return "managed-identity".to_string();
+    }
+    if r.contains("/roleassignments/") {
+        return "authorization.role-assignment".to_string();
+    }
+    if r.contains("/serverfarms/") {
+        return "app-service-plan".to_string();
+    }
+    if r.contains("/staticsites/") {
+        return "static-web-app".to_string();
+    }
+    if r.contains("/sites/") && r.contains("microsoft.web") {
+        return "compute.function".to_string();
+    }
+    if r.contains("microsoft.eventhub/namespaces/") {
+        return "event-hub".to_string();
+    }
+    if r.contains("microsoft.apimanagement/service/") {
+        return "api-gateway".to_string();
+    }
+    if r.contains("microsoft.cognitiveservices/accounts/") {
+        return "llm-endpoint".to_string();
+    }
+    if !r.contains("/providers/")
+        && (r.contains("/resource-group/") || r.contains("/resourcegroups/"))
+    {
+        return "resource-group".to_string();
+    }
+    if !r.contains("/providers/")
+        && !r.contains("/resource-group/")
+        && !r.contains("/resourcegroups/")
+        && (r.contains("/subscription/") || r.starts_with("/subscriptions/") || r.starts_with("subscription/"))
+    {
+        return "subscription".to_string();
+    }
+    let rl = rule_id
+        .trim()
+        .strip_prefix("rule:")
+        .unwrap_or(rule_id.trim())
+        .to_ascii_lowercase();
     if rl.starts_with("compute.vm-scale-set.") {
         return "compute.vm-scale-set".to_string();
     }
@@ -231,8 +326,23 @@ pub fn infer_resource_type_from_ref(resource_ref: &str, rule_id: &str) -> String
     if rl.starts_with("network.nsg.") {
         return "network.nsg".to_string();
     }
-    if rl.starts_with("security.key-vault.") {
+    if rl.starts_with("network.interface.") {
+        return "network.interface".to_string();
+    }
+    if rl.starts_with("network.vnet.") {
+        return "network.vnet".to_string();
+    }
+    if rl.starts_with("security.key-vault.") || rl.starts_with("secret-store.") {
         return "secret-store".to_string();
+    }
+    if rl.starts_with("resource-group.") || rl.starts_with("rg.") {
+        return "resource-group".to_string();
+    }
+    if rl.starts_with("object-storage.") || rl.starts_with("storage.") {
+        return "object-storage".to_string();
+    }
+    if rl.starts_with("kubernetes-cluster.") || rl.starts_with("aks.") {
+        return "kubernetes-cluster".to_string();
     }
     String::new()
 }
@@ -346,11 +456,32 @@ pub(super) fn status_label_ko(raw: &str) -> &'static str {
 }
 
 pub fn resource_type_label_ko(raw: &str) -> String {
-    let key = raw.trim().to_ascii_lowercase().replace(' ', "-");
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix("resource:").unwrap_or(trimmed);
+    let low_raw = stripped.to_ascii_lowercase();
+    let normalized = if low_raw.starts_with("scope-")
+        || low_raw.contains("/providers/")
+        || low_raw.contains("/resource-group/")
+        || low_raw.contains("/resourcegroups/")
+        || low_raw.starts_with("/subscriptions/")
+        || low_raw.contains("/subscription/")
+    {
+        let inferred = infer_resource_type_from_ref(stripped, "");
+        if inferred.is_empty() {
+            "resource".to_string()
+        } else {
+            inferred
+        }
+    } else {
+        stripped.to_string()
+    };
+    let key = normalized.trim().to_ascii_lowercase().replace(' ', "-");
     match key.as_str() {
-        "subscription" => "Azure 구독".to_string(),
-        "resource-group" => "리소스 그룹".to_string(),
-        "kubernetes-cluster" => "Kubernetes 클러스터".to_string(),
+        "subscription" | "microsoft.resources/subscriptions" => "Azure 구독".to_string(),
+        "resource-group" | "microsoft.resources/resourcegroups" => "리소스 그룹".to_string(),
+        "kubernetes-cluster" | "microsoft.containerservice/managedclusters" => {
+            "Kubernetes 클러스터".to_string()
+        }
         "kubernetes-node-pool" => "AKS 노드 풀".to_string(),
         "compute.vm-scale-set" | "vm-scale-set" | "microsoft.compute/virtualmachinescalesets" => {
             "가상 머신 확장 집합".to_string()
@@ -362,49 +493,79 @@ pub fn resource_type_label_ko(raw: &str) -> String {
         "compute.vm-extension" | "microsoft.compute/virtualmachines/extensions" => {
             "가상 머신 확장".to_string()
         }
-        "compute.container-app" => "컨테이너 앱".to_string(),
-        "compute.container-app-job" => "컨테이너 앱 작업".to_string(),
-        "compute.container-app-environment" => "컨테이너 앱 환경".to_string(),
-        "compute.function" => "함수 앱".to_string(),
-        "container-registry" => "컨테이너 레지스트리".to_string(),
-        "postgresql-server" => "PostgreSQL 서버".to_string(),
-        "secret-store" => "키 자격 증명 모음".to_string(),
-        "object-storage" | "storage.account" => "스토리지 계정".to_string(),
-        "disk" => "관리 디스크".to_string(),
-        "network.nsg" => "네트워크 보안 그룹".to_string(),
-        "network.vnet" => "가상 네트워크".to_string(),
-        "network.subnet" => "서브넷".to_string(),
-        "network.interface" => "네트워크 인터페이스".to_string(),
-        "network.public-ip" => "공용 IP 주소".to_string(),
-        "network.private-endpoint" => "프라이빗 엔드포인트".to_string(),
-        "network.private-dns-zone" | "network.dns-zone" => "DNS 영역".to_string(),
-        "network.nat-gateway" => "NAT 게이트웨이".to_string(),
-        "network.load-balancer" => "부하 분산 장치".to_string(),
-        "network.bastion-host" => "Bastion 호스트".to_string(),
-        "network.route-table" => "라우팅 테이블".to_string(),
-        "network.firewall" => "방화벽".to_string(),
-        "network.firewall-policy" => "방화벽 정책".to_string(),
-        "api-gateway" => "API 게이트웨이".to_string(),
-        "event-hub" => "이벤트 허브".to_string(),
-        "static-web-app" => "정적 웹 앱".to_string(),
-        "app-service-plan" => "App Service 플랜".to_string(),
+        "compute.container-app" | "microsoft.app/containerapps" => "컨테이너 앱".to_string(),
+        "compute.container-app-job" | "microsoft.app/jobs" => "컨테이너 앱 작업".to_string(),
+        "compute.container-app-environment" | "microsoft.app/managedenvironments" => {
+            "컨테이너 앱 환경".to_string()
+        }
+        "compute.function" | "microsoft.web/sites" => "함수 앱".to_string(),
+        "container-registry" | "microsoft.containerregistry/registries" => {
+            "컨테이너 레지스트리".to_string()
+        }
+        "postgresql-server" | "microsoft.dbforpostgresql/flexibleservers" => {
+            "PostgreSQL 서버".to_string()
+        }
+        "secret-store" | "microsoft.keyvault/vaults" => "키 자격 증명 모음".to_string(),
+        "object-storage" | "storage.account" | "microsoft.storage/storageaccounts" => {
+            "스토리지 계정".to_string()
+        }
+        "disk" | "microsoft.compute/disks" => "관리 디스크".to_string(),
+        "network.nsg" | "microsoft.network/networksecuritygroups" => {
+            "네트워크 보안 그룹".to_string()
+        }
+        "network.vnet" | "microsoft.network/virtualnetworks" => "가상 네트워크".to_string(),
+        "network.subnet" | "microsoft.network/virtualnetworks/subnets" => "서브넷".to_string(),
+        "network.interface" | "microsoft.network/networkinterfaces" => {
+            "네트워크 인터페이스".to_string()
+        }
+        "network.public-ip" | "microsoft.network/publicipaddresses" => "공용 IP 주소".to_string(),
+        "network.private-endpoint" | "microsoft.network/privateendpoints" => {
+            "프라이빗 엔드포인트".to_string()
+        }
+        "network.private-dns-zone" | "network.dns-zone" | "microsoft.network/privatednszones" => {
+            "DNS 영역".to_string()
+        }
+        "network.nat-gateway" | "microsoft.network/natgateways" => "NAT 게이트웨이".to_string(),
+        "network.load-balancer" | "microsoft.network/loadbalancers" => {
+            "부하 분산 장치".to_string()
+        }
+        "network.bastion-host" | "microsoft.network/bastionhosts" => "Bastion 호스트".to_string(),
+        "network.route-table" | "microsoft.network/routetables" => "라우팅 테이블".to_string(),
+        "network.firewall" | "microsoft.network/azurefirewalls" => "방화벽".to_string(),
+        "network.firewall-policy" | "microsoft.network/firewallpolicies" => {
+            "방화벽 정책".to_string()
+        }
+        "api-gateway" | "microsoft.apimanagement/service" => "API 게이트웨이".to_string(),
+        "event-hub" | "microsoft.eventhub/namespaces" => "이벤트 허브".to_string(),
+        "static-web-app" | "microsoft.web/staticsites" => "정적 웹 앱".to_string(),
+        "app-service-plan" | "microsoft.web/serverfarms" => "App Service 플랜".to_string(),
         "ai-agent" | "workload-agent" | "llm-agent" => "AI 에이전트".to_string(),
         "self-hosted-llm-endpoint" => "자체 호스팅 LLM (GPU)".to_string(),
-        "llm-endpoint" => "AI 모델 엔드포인트".to_string(),
+        "llm-endpoint" | "microsoft.cognitiveservices/accounts" => {
+            "AI 모델 엔드포인트".to_string()
+        }
         "llm-model-deployment" => "AI 모델 배포".to_string(),
         "ai-project" => "AI Foundry 프로젝트".to_string(),
-        "managed-identity" => "관리 ID".to_string(),
-        "authorization.role-assignment" => "역할 할당".to_string(),
-        "log-workspace" | "observability.log-workspace" => "로그 분석 작업 영역".to_string(),
-        "application-insights" | "observability.application-insights" => {
-            "앱 성능 모니터링".to_string()
+        "managed-identity" | "microsoft.managedidentity/userassignedidentities" => {
+            "관리 ID".to_string()
         }
-        "data-collection-rule" | "observability.data-collection-rule" => {
-            "데이터 수집 규칙".to_string()
+        "authorization.role-assignment" | "microsoft.authorization/roleassignments" => {
+            "역할 할당".to_string()
         }
-        "anomaly-alert-rule" | "action-group" | "observability.action-group" => {
-            "알림 작업 그룹".to_string()
-        }
+        "log-workspace"
+        | "observability.log-workspace"
+        | "microsoft.operationalinsights/workspaces" => "로그 분석 작업 영역".to_string(),
+        "application-insights"
+        | "observability.application-insights"
+        | "microsoft.insights/components" => "앱 성능 모니터링".to_string(),
+        "data-collection-rule"
+        | "observability.data-collection-rule"
+        | "microsoft.insights/datacollectionrules" => "데이터 수집 규칙".to_string(),
+        "anomaly-alert-rule"
+        | "action-group"
+        | "observability.action-group"
+        | "microsoft.insights/actiongroups" => "알림 작업 그룹".to_string(),
+        "resource" | "azure.resource" => "운영 리소스".to_string(),
         "rule" => "운영 규칙".to_string(),
         "policyartifact" => "정책 규칙".to_string(),
         "actiontype" => "운영 조치 유형".to_string(),
@@ -418,7 +579,7 @@ pub fn resource_type_label_ko(raw: &str) -> String {
             } else if key.is_empty() {
                 "운영 리소스".to_string()
             } else {
-                raw.trim().to_string()
+                normalized.trim().to_string()
             }
         }
     }
@@ -1368,6 +1529,39 @@ pub(super) fn classify_rule_vertical(rule_ref: &str) -> &'static str {
     } else {
         "unattributed"
     }
+}
+
+pub(super) fn classify_rule_domain_with_meta(
+    rule_ref: &str,
+    category: &str,
+    resource_type: &str,
+) -> &'static str {
+    let cat = category.trim().to_ascii_lowercase();
+    if cat.contains("cost") || cat.contains("finops") || cat.contains("budget") {
+        return "cost";
+    }
+    if cat.contains("sec") || cat.contains("vuln") || cat.contains("identity") {
+        return "sec";
+    }
+    if cat.contains("config")
+        || cat.contains("governance")
+        || cat.contains("compliance")
+        || cat.contains("tag")
+        || cat.contains("change")
+    {
+        return "cfg";
+    }
+    if cat.contains("rel")
+        || cat.contains("sre")
+        || cat.contains("avail")
+        || cat.contains("resil")
+        || cat.contains("perf")
+        || cat.contains("ops")
+    {
+        return "sre";
+    }
+    let combined = format!("{rule_ref} {resource_type}");
+    classify_rule_domain(&combined)
 }
 
 pub(super) fn classify_rule_domain(rule_ref: &str) -> &'static str {

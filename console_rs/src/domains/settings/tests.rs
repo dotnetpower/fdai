@@ -1322,6 +1322,74 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
     assert_eq!(resp.status(), StatusCode::OK);
 }
 
+#[tokio::test]
+async fn settings_iam_reports_db_degraded_honestly_when_postgres_fails_while_operator_is_up() {
+    use axum::routing::get;
+    use tokio::net::TcpListener;
+
+    let mock_op = Router::new()
+        .route(
+            "/iam",
+            get(|| async { axum::Json(json!({ "roles": ["Owner", "Approver", "Reader"] })) }),
+        )
+        .route(
+            "/iam/self",
+            get(|| async {
+                axum::Json(json!({
+                    "principal": { "subject_id": "owner@org", "role": "Owner" }
+                }))
+            }),
+        );
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind ephemeral mock operator");
+    let addr = listener.local_addr().expect("mock operator local addr");
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, mock_op).await;
+    });
+
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut state = AppState::from_repo_root(root, format!("http://{addr}"));
+    // Configured PostgreSQL DSN pointing to an unreachable loopback port simulates DB outage.
+    state.db = crate::db::DbHandle::from_dsn_opt(
+        Some("postgres://fdai:fdai@127.0.0.1:59995/fdai"),
+        false,
+    );
+    let app = build_router(state);
+
+    let req = HttpRequest::builder()
+        .method("GET")
+        .uri("/api/v4/settings/iam")
+        .body(Body::empty())
+        .expect("build /api/v4/settings/iam req");
+    let resp = app.oneshot(req).await.expect("oneshot");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = read_json(resp).await.expect("valid json body");
+    assert_eq!(body["source"], json!("operator-service"));
+    assert_eq!(body["db_connected"], json!(false));
+    assert_eq!(body["db_degraded"], json!(true));
+    srv.abort();
+
+    // Template contract markers for IAM 5-subtab overhaul & honest DB-offline alert.
+    for marker in [
+        "id=\"slIamToggleAssignUserBtn\"",
+        "id=\"slIamToggleAssignStewardBtn\"",
+        "id=\"slIamReqTabCount\"",
+        "sl-iam-db-degraded",
+        "sl-iam-azure-head",
+        "data-iam-quick-assign-user",
+        "data-iam-quick-assign-steward",
+    ] {
+        assert!(
+            TEMPLATE.contains(marker),
+            "settings.html missing IAM overhaul contract marker: {marker}"
+        );
+    }
+}
+
 #[test]
 fn settings_enrichment_fills_empty_and_zero_upstream_fields_without_overwriting_populated_values() {
     // 1. General: upstream zero counts & empty arrays are enriched, while populated fields & bools stay intact.

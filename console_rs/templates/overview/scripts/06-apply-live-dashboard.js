@@ -34,6 +34,11 @@
         const failedRes = typeof data.failed_resources === "number" ? data.failed_resources : null;
         const stoppedRes = typeof data.stopped_resources === "number" ? data.stopped_resources : null;
         const unobsRes = typeof data.unobserved_resources === "number" ? data.unobserved_resources : null;
+        const healthyRes = typeof data.succeeded_resources === "number"
+          ? data.succeeded_resources
+          : (azRes !== null
+              ? Math.max(0, azRes - (failedRes || 0) - (stoppedRes || 0) - (unobsRes || 0))
+              : null);
         const covPct = typeof data.coverage_pct === "number" ? data.coverage_pct : null;
         const rulesCnt = typeof data.active_rules_count === "number" ? data.active_rules_count : null;
         const sig = data.signals || {};
@@ -50,14 +55,14 @@
 
         if (cards[0]) {
           const valEl = cards[0].querySelector('[data-ov-kpi="resources"]');
-          if (valEl) valEl.textContent = obsRes !== null ? `${obsRes.toLocaleString()}개` : "미측정";
+          if (valEl) valEl.textContent = azRes !== null ? `${azRes.toLocaleString()}개` : "미측정";
           setBadgeWithDot(
             cards[0].querySelector(".cs-badge"),
             covPct !== null ? "cs-badge tone-live" : "cs-badge",
             covPct !== null ? `커버리지 ${covPct.toFixed(1)}%` : "커버리지 미측정"
           );
           const foots = cards[0].querySelectorAll(".kpi-foot span");
-          if (foots[0]) foots[0].textContent = azRes !== null ? `Azure 리소스 ${azRes.toLocaleString()}개` : "Azure 리소스 미측정";
+          if (foots[0]) foots[0].textContent = healthyRes !== null ? `정상 ${healthyRes.toLocaleString()}개` : "정상 상태 미측정";
           const resBreakdownParts = [];
           if (failedRes !== null && failedRes > 0) resBreakdownParts.push(`실패 ${failedRes.toLocaleString()}`);
           if (stoppedRes !== null && stoppedRes > 0) resBreakdownParts.push(`중지 ${stoppedRes.toLocaleString()}`);
@@ -67,7 +72,7 @@
             title: "관측 중인 Azure 리소스 현황",
             badge: covPct !== null ? `수집률 ${covPct.toFixed(1)}%` : "실측 연동",
             tone: covPct !== null ? "live" : "neutral",
-            meta: `Azure ${fmtNum(azRes)}개 · 전체 관측 ${fmtNum(obsRes)}개`,
+            meta: `Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(obsRes)}개`,
             facts: "",
             tech: "",
             body: failedRes !== null && failedRes > 0
@@ -786,6 +791,10 @@
         const periodLabel = outPeriod === "1d" ? "1일" : outPeriod === "7d" ? "7일" : outPeriod === "90d" ? "90일" : "30일";
         const q = outSearch.trim().toLowerCase();
         const allRules = Array.isArray(data.rule_outcomes) ? data.rule_outcomes : [];
+        const isEnLocale = () => {
+          const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();
+          return docLang === "en" || docLang.startsWith("en-");
+        };
         const humanizeLiveRuleName = (r) => {
           const idStr = String(r.id || "");
           const resKo = ovHumanize.resourceType(r.resource || r.name || r.id);
@@ -802,8 +811,29 @@
           if (idStr === "llm-cost:t0-deterministic-bypass") {
             return "규칙 기반 즉시 처리 (AI 호출 절감)";
           }
+          const rawNameEn = String(r.name_en || "").trim();
+          if (isEnLocale() && rawNameEn && !/^scope-[0-9a-f]+/i.test(rawNameEn)) {
+            return rawNameEn;
+          }
           const rawName = String(r.name || "").trim();
-          if (!rawName || /^[a-z0-9_.:-]+$/i.test(rawName)) {
+          const cleanId = idStr.replace(/^rule:/i, "").trim();
+          if (!rawName || /^[a-z0-9_.:/-]+$/i.test(rawName)) {
+            const candidateId = rawName && !/^scope-[0-9a-f]+/i.test(rawName) ? rawName : cleanId;
+            if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function" && candidateId) {
+              const ruleKo = String(window.fdaiV4Humanize.ruleId(candidateId) || "").trim();
+              if (/[\uAC00-\uD7A3]/.test(ruleKo)) {
+                return ruleKo;
+              }
+            }
+            const readableSlug = candidateId
+              .replace(/^azure-builtin\.(?:-current--resourcetype---)?/i, "")
+              .replace(/[._/-]+/g, " ")
+              .trim();
+            if (readableSlug && !/^scope [0-9a-f]{8,}/i.test(readableSlug)) {
+              return resKo && resKo !== "관측 대상" && resKo !== "운영 리소스"
+                ? `${resKo} · ${readableSlug}`
+                : `${readableSlug} 운영 규칙`;
+            }
             return `${resKo} 운영 규칙`;
           }
           return rawName

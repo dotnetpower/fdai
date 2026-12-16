@@ -9,6 +9,7 @@ RUN --mount=type=cache,id=fdai-hubs-npm,target=/root/.npm \
     npm --prefix /work/lifecycle_rs/release-hub/ui ci --no-audit --no-fund \
     && npm --prefix /work/lifecycle_rs/hub/ui ci --no-audit --no-fund
 COPY lifecycle_rs/release-hub/ui ./lifecycle_rs/release-hub/ui
+COPY lifecycle_rs/hub/assets ./lifecycle_rs/hub/assets
 COPY lifecycle_rs/hub/ui ./lifecycle_rs/hub/ui
 RUN npm --prefix /work/lifecycle_rs/release-hub/ui run build \
     && npm --prefix /work/lifecycle_rs/hub/ui run build
@@ -36,6 +37,7 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     cargo build --release --locked \
       -p fdai-release-hub --bin fdai-release-hub \
       -p fdai-hub --bin fdai-hub \
+      -p fdai-agent --bin fdai-agent \
       -p fdai-deployment-cli --bin fdaictl \
       -p fdai-log --bin fdai-log \
     && CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
@@ -49,6 +51,7 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     && chmod 1777 /out-tmp \
     && cp /src/target/release/fdai-release-hub /out/fdai-release-hub \
     && cp /src/target/release/fdai-hub /out/fdai-hub \
+    && cp /src/target/release/fdai-agent /out/fdai-agent \
     && arch="$(uname -m)" \
     && case "$arch" in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) echo "Unsupported arch: $arch" >&2; exit 1 ;; esac \
     && cp /src/target/release/fdai-hub "/out-downloads/fdai-hub-linux-${arch}" \
@@ -99,3 +102,13 @@ ENV FDAI_LIFECYCLE_HUB_HOST=0.0.0.0 \
 EXPOSE 8080
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/fdai-hub"]
+
+FROM gcr.io/distroless/cc-debian12:nonroot AS lifecycle-agent
+WORKDIR /app
+COPY --from=rust-builder /out/fdai-agent /usr/local/bin/fdai-agent
+COPY --from=rust-builder --chown=65532:65532 /out-state /state
+COPY --from=rust-builder --chown=65532:65532 /out-tmp /tmp
+ENV FDAI_AGENT_KEY_FILE=/state/agent-ed25519.pkcs8 \
+    FDAI_AGENT_JOURNAL_FILE=/state/agent-journal.json
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/fdai-agent", "daemon"]

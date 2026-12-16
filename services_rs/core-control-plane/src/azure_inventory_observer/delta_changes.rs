@@ -22,6 +22,21 @@ pub(super) struct ParsedArmDeltaChange {
 
 pub(super) const DEFAULT_ARG_DELTA_MAX_ROWS: usize = 16_384;
 pub(super) const MAX_ARG_DELTA_MAX_ROWS: usize = 65_536;
+pub(super) const CHANGE_NODE_RETENTION_DAYS: u32 = 90;
+
+/// Builds a deterministic, cycle-independent `Change` node identifier for an ARM
+/// `resourcechanges` delta event so `ON CONFLICT (id) DO NOTHING` reliably deduplicates
+/// identical events re-observed across overlapping 20-minute ARG sliding windows.
+#[must_use]
+pub(super) fn deterministic_arg_change_node_id(ch: &ParsedArmDeltaChange) -> String {
+    let event_key = format!(
+        "{}|{}|{}",
+        ch.neutral_resource_id, ch.change_type, ch.change_time_iso
+    );
+    let event_digest = sha256_hex(event_key.as_bytes());
+    let resource_digest = sha256_hex(ch.neutral_resource_id.as_bytes());
+    format!("change:arg:{}:{}", &event_digest[..16], &resource_digest[..12])
+}
 
 fn inspect_arg_change_diff(changes: Option<&Value>) -> (Vec<String>, Option<bool>, Vec<u16>) {
     let Some(obj) = changes.and_then(Value::as_object) else {
@@ -502,11 +517,8 @@ pub(super) async fn persist_arg_delta_changes(
     }
     let mut changed_ids = Vec::with_capacity(parsed.len());
     if let Ok(mut client) = PgWireClient::connect(pg_cfg).await {
-        for (idx, ch) in parsed.iter().enumerate() {
-            let chg_id = format!(
-                "change:arg:{cycle_seq}:{idx}:{}",
-                &sha256_hex(ch.neutral_resource_id.as_bytes())[..12]
-            );
+        for ch in &parsed {
+            let chg_id = deterministic_arg_change_node_id(ch);
             let props = json!({
                 "name": format!("ARM {} {}", ch.change_type, ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource")),
                 "type": format!("arm.resourcechange.{}", ch.change_type),
@@ -522,19 +534,31 @@ pub(super) async fn persist_arg_delta_changes(
             let props_q = pg_quote_literal(&props.to_string());
             let rid_q = pg_quote_literal(&ch.neutral_resource_id);
             // Always persist Change node (including deletions/ephemeral resources for forensic audit),
-            // and create change_targets_resource link ONLY when target row exists (0 dangling links).
-            let sql = format!(
+            // returning id only when newly inserted so sliding-window replays do not duplicate links,
+            // telemetry points, or unauthorized-change alerts.
+            let ins_change_sql = format!(
                 "INSERT INTO ontology_resource (id, object_type, properties, created_at, updated_at) \
                  VALUES ({cid_q}, 'Change', {props_q}::jsonb, NOW(), NOW()) \
-                 ON CONFLICT (id) DO NOTHING; \
-                 INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
+                 ON CONFLICT (id) DO NOTHING \
+                 RETURNING id;"
+            );
+            let inserted_new = client
+                .simple_query(&ins_change_sql)
+                .await
+                .is_ok_and(|q| !q.rows.is_empty());
+            if !inserted_new {
+                continue;
+            }
+            // Create change_targets_resource link ONLY when target row exists (0 dangling links).
+            let ins_link_sql = format!(
+                "INSERT INTO ontology_link (link_type, from_id, to_id, properties) \
                  SELECT 'change_targets_resource', {cid_q}, r.id, '{{}}'::jsonb \
                  FROM ontology_resource r \
                  WHERE r.id = {rid_q} \
                    AND EXISTS (SELECT 1 FROM ontology_resource c WHERE c.id = {cid_q}) \
                  ON CONFLICT (from_id, link_type, to_id) DO NOTHING;"
             );
-            let _ = client.simple_query(&sql).await;
+            let _ = client.simple_query(&ins_link_sql).await;
             let val = if ch.change_type == "delete" { -1.0 } else { 1.0 };
             crate::azure_log_observer_telemetry::persist_telemetry_series_point(
                 &mut client,
@@ -602,6 +626,23 @@ pub(super) async fn persist_arg_delta_changes(
                 .await;
             }
             changed_ids.push(ch.neutral_resource_id.clone());
+        }
+        if cycle_seq > 0 && cycle_seq % 60 == 0 {
+            let prune_sql = format!(
+                "WITH expired AS ( \
+                     SELECT id FROM ontology_resource \
+                     WHERE object_type = 'Change' \
+                       AND created_at < NOW() - INTERVAL '{CHANGE_NODE_RETENTION_DAYS} days' \
+                     LIMIT 5000 \
+                 ), del_links AS ( \
+                     DELETE FROM ontology_link \
+                     WHERE from_id IN (SELECT id FROM expired) \
+                        OR to_id IN (SELECT id FROM expired) \
+                 ) \
+                 DELETE FROM ontology_resource \
+                 WHERE id IN (SELECT id FROM expired);"
+            );
+            let _ = client.simple_query(&prune_sql).await;
         }
         let _ = client.terminate().await;
     }
@@ -962,6 +1003,37 @@ use super::*;
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].change_type, "update");
         assert_eq!(parsed[0].change_time_iso, "2026-12-09T01:02:03Z");
+    }
+
+    #[test]
+    fn deterministic_arg_change_node_id_deduplicates_across_sliding_window_cycles() {
+        let ch_a = ParsedArmDeltaChange {
+            neutral_resource_id: String::from(
+                "scope-ddcc51d93c16973d/resource-group/rg-prod/providers/microsoft.app/containerapps/ca-fdai-operator",
+            ),
+            scope_prefix: String::from("scope-ddcc51d93c16973d"),
+            change_type: String::from("update"),
+            change_time_iso: String::from("2026-12-16T01:54:26.527Z"),
+            changed_by: Some(String::from("sp-deployer")),
+            changed_properties: vec![String::from("properties.provisioningState")],
+            public_exposure_observed: None,
+            exposed_ports_observed: Vec::new(),
+        };
+        let ch_replay = ch_a.clone();
+        let mut ch_later = ch_a.clone();
+        ch_later.change_time_iso = String::from("2026-12-16T01:55:27.968Z");
+        let mut ch_delete = ch_a.clone();
+        ch_delete.change_type = String::from("delete");
+
+        let id_1 = deterministic_arg_change_node_id(&ch_a);
+        let id_2 = deterministic_arg_change_node_id(&ch_replay);
+        let id_later = deterministic_arg_change_node_id(&ch_later);
+        let id_delete = deterministic_arg_change_node_id(&ch_delete);
+
+        assert!(id_1.starts_with("change:arg:"));
+        assert_eq!(id_1, id_2, "replayed ARM change must yield identical node id");
+        assert_ne!(id_1, id_later, "distinct change_time_iso must yield distinct id");
+        assert_ne!(id_1, id_delete, "distinct change_type must yield distinct id");
     }
 
     #[test]

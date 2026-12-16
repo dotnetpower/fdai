@@ -1,0 +1,763 @@
+//! Pure-Rust Azure Container Apps (ACA) `WorkloadExecutor` using Azure ARM REST API.
+//!
+//! Enforces FDAI's seven safeguards without shelling out to `az` CLI:
+//! - Deterministic dependency rollout order (`core-control-plane` -> `operator-service` -> `console-v4`)
+//! - Strict local app allowlist (`component_apps`) and digest-pinned image references (`@sha256:...`)
+//! - Pre-mutation snapshot + dry-run ARM & registry boundary verification
+//! - Template-scoped ARM PATCH that preserves secrets, ingress, custom domains, Easy Auth, and scale
+//! - Independent ARM readback + `/healthz` + `/readyz` + fail-closed Easy Auth boundary observation
+//! - Automatic reverse-order rollback with independent post-rollback health verification
+
+use crate::azure_auth::{AzureTokenProvider, ARM_RESOURCE_URI};
+use crate::executor::{format_pinned_image_ref, BoxFuture, ObservedWorkloadHealth, WorkloadExecutor};
+use crate::plan_verifier::{is_valid_component_slug, is_valid_sha256_digest, SignedUpgradePlan};
+use fdai_http_runtime::axum::body::Bytes;
+use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
+use fdai_http_runtime::hyper::Request as HyperRequest;
+use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
+use fdai_http_runtime::hyper_util::client::legacy::Client;
+use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::process::Command;
+
+const MAX_ARM_BODY_BYTES: usize = 1024 * 1024;
+const MAX_PROBE_BODY_BYTES: usize = 64 * 1024;
+const DEFAULT_ARM_BASE_URL: &str = "https://management.azure.com";
+const DEFAULT_ACA_API_VERSION: &str = "2024-03-01";
+const ROLLOUT_PRIORITY: [&str; 3] = ["core-control-plane", "operator-service", "console-v4"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AcaAppTarget {
+    pub app_name: String,
+    pub container_name: String,
+    pub health_url: Option<String>,
+    pub require_auth_boundary: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct AcaTargetConfig {
+    pub subscription_id: String,
+    pub resource_group: String,
+    pub component_apps: BTreeMap<String, AcaAppTarget>,
+    pub arm_base_url: String,
+    pub api_version: String,
+    pub schema_expand_bin: Option<String>,
+    pub poll_ready_interval_ms: u64,
+}
+
+impl AcaTargetConfig {
+    pub fn validate(&self) -> Result<(), String> {
+        if !is_valid_azure_uuid(&self.subscription_id) {
+            return Err(format!("invalid Azure subscription id '{}'", self.subscription_id));
+        }
+        if !is_valid_azure_rg(&self.resource_group) {
+            return Err(format!("invalid Azure resource group '{}'", self.resource_group));
+        }
+        if self.component_apps.is_empty() {
+            return Err(String::from("ACA target configuration must map at least one component"));
+        }
+        let base = self.arm_base_url.trim().trim_end_matches('/');
+        let scheme_ok = base.starts_with("https://")
+            || base.starts_with("http://127.0.0.1")
+            || base.starts_with("http://localhost");
+        if !scheme_ok {
+            return Err(format!("ARM base URL must use https:// or loopback (got '{base}')"));
+        }
+        for (comp, app) in &self.component_apps {
+            if !is_valid_component_slug(comp) {
+                return Err(format!("invalid component slug '{comp}'"));
+            }
+            if !is_valid_aca_name(&app.app_name) {
+                return Err(format!("invalid ACA app name '{}'", app.app_name));
+            }
+            if !is_valid_aca_name(&app.container_name) {
+                return Err(format!("invalid ACA container name '{}'", app.container_name));
+            }
+            if let Some(ref url) = app.health_url {
+                let u = url.trim();
+                let u_ok = u.starts_with("https://")
+                    || u.starts_with("http://127.0.0.1")
+                    || u.starts_with("http://localhost");
+                if !u_ok {
+                    return Err(format!("health_url must use https:// or loopback (got '{u}')"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Build default 3-service FDAI Console ACA mapping.
+    #[must_use]
+    pub fn default_console_stack(
+        subscription_id: String,
+        resource_group: String,
+        console_url: Option<String>,
+    ) -> Self {
+        let mut apps = BTreeMap::new();
+        apps.insert(
+            String::from("console-v4"),
+            AcaAppTarget {
+                app_name: String::from("ca-fdai-console-v4"),
+                container_name: String::from("ca-fdai-console-v4"),
+                health_url: console_url.map(|u| u.trim().trim_end_matches('/').to_string()),
+                require_auth_boundary: true,
+            },
+        );
+        apps.insert(
+            String::from("operator-service"),
+            AcaAppTarget {
+                app_name: String::from("ca-fdai-operator"),
+                container_name: String::from("ca-fdai-operator"),
+                health_url: None,
+                require_auth_boundary: false,
+            },
+        );
+        apps.insert(
+            String::from("core-control-plane"),
+            AcaAppTarget {
+                app_name: String::from("ca-fdai-core"),
+                container_name: String::from("ca-fdai-core"),
+                health_url: None,
+                require_auth_boundary: false,
+            },
+        );
+        Self {
+            subscription_id,
+            resource_group,
+            component_apps: apps,
+            arm_base_url: String::from(DEFAULT_ARM_BASE_URL),
+            api_version: String::from(DEFAULT_ACA_API_VERSION),
+            schema_expand_bin: None,
+            poll_ready_interval_ms: 3_000,
+        }
+    }
+}
+
+/// Parse `--aca-app component=app_name[:container_name]` specification.
+pub fn parse_aca_app_spec(raw: &str) -> Result<(String, AcaAppTarget), String> {
+    let Some((comp_raw, rhs)) = raw.split_once('=') else {
+        return Err(format!(
+            "invalid --aca-app '{raw}' (expected component=app_name[:container_name])"
+        ));
+    };
+    let comp = comp_raw.trim().to_string();
+    if !is_valid_component_slug(&comp) {
+        return Err(format!("invalid component slug '{comp}' in --aca-app"));
+    }
+    let (app_name, container_name) = match rhs.split_once(':') {
+        Some((a, c)) => (a.trim().to_string(), c.trim().to_string()),
+        None => {
+            let a = rhs.trim().to_string();
+            (a.clone(), a)
+        }
+    };
+    if !is_valid_aca_name(&app_name) || !is_valid_aca_name(&container_name) {
+        return Err(format!("invalid ACA app/container name in '{raw}'"));
+    }
+    Ok((
+        comp.clone(),
+        AcaAppTarget {
+            app_name,
+            container_name,
+            health_url: None,
+            require_auth_boundary: comp == "console-v4",
+        },
+    ))
+}
+
+fn is_valid_azure_uuid(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 36
+        && b[8] == b'-'
+        && b[13] == b'-'
+        && b[18] == b'-'
+        && b[23] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, &c)| matches!(i, 8 | 13 | 18 | 23) || c.is_ascii_hexdigit())
+}
+
+fn is_valid_azure_rg(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= 90
+        && b[0].is_ascii_alphanumeric()
+        && !s.ends_with('.')
+        && !s.contains("..")
+        && b.iter().all(|&c| {
+            c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-' | b'(' | b')')
+        })
+}
+
+fn is_valid_aca_name(s: &str) -> bool {
+    let b = s.as_bytes();
+    !b.is_empty()
+        && b.len() <= 63
+        && b[0].is_ascii_lowercase()
+        && (b[b.len() - 1].is_ascii_lowercase() || b[b.len() - 1].is_ascii_digit())
+        && b.iter()
+            .all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+fn ordered_components(keys: impl Iterator<Item = String>, reverse: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = Vec::new();
+    for k in keys {
+        if ROLLOUT_PRIORITY.contains(&k.as_str()) {
+            out.push(k);
+        } else {
+            rest.push(k);
+        }
+    }
+    out.sort_by_key(|k| {
+        ROLLOUT_PRIORITY
+            .iter()
+            .position(|p| p == k)
+            .unwrap_or(usize::MAX)
+    });
+    rest.sort();
+    out.extend(rest);
+    if reverse {
+        out.reverse();
+    }
+    out
+}
+
+fn extract_registry_host(image_or_prefix: &str) -> Option<String> {
+    let trimmed = image_or_prefix.trim();
+    let first = trimmed.split('/').next()?;
+    if first.contains('.') || first.contains(':') {
+        Some(first.to_ascii_lowercase())
+    } else {
+        None
+    }
+}
+
+pub struct AcaWorkloadExecutor {
+    config: AcaTargetConfig,
+    token_provider: Arc<dyn AzureTokenProvider>,
+}
+
+impl AcaWorkloadExecutor {
+    pub fn new(
+        config: AcaTargetConfig,
+        token_provider: Arc<dyn AzureTokenProvider>,
+    ) -> Result<Self, String> {
+        config.validate()?;
+        Ok(Self {
+            config,
+            token_provider,
+        })
+    }
+
+    fn app_arm_url(&self, app_name: &str) -> String {
+        let base = self.config.arm_base_url.trim().trim_end_matches('/');
+        format!(
+            "{base}/subscriptions/{}/resourceGroups/{}/providers/Microsoft.App/containerApps/{}?api-version={}",
+            self.config.subscription_id,
+            self.config.resource_group,
+            app_name,
+            self.config.api_version,
+        )
+    }
+
+    async fn arm_request(
+        &self,
+        method: &str,
+        url: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<(u16, Value), String> {
+        let bearer = self
+            .token_provider
+            .acquire_token(ARM_RESOURCE_URI)
+            .await?
+            .ok_or_else(|| String::from("ARM bearer token is required for ACA executor"))?;
+
+        let https = HttpsConnectorBuilder::new()
+            .with_webpki_roots()
+            .https_or_http()
+            .enable_http1()
+            .build();
+        let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
+        let mut builder = HyperRequest::builder()
+            .method(method)
+            .uri(url)
+            .header("accept", "application/json")
+            .header("authorization", format!("Bearer {bearer}"));
+        if body.is_some() {
+            builder = builder.header("content-type", "application/json");
+        }
+        let req = builder
+            .body(Full::new(Bytes::from(body.unwrap_or_default())))
+            .map_err(|e| format!("failed to build ARM request: {e}"))?;
+        let resp = tokio::time::timeout(Duration::from_secs(30), client.request(req))
+            .await
+            .map_err(|_| format!("ARM {method} {url} timed out"))?
+            .map_err(|e| format!("ARM {method} {url} failed: {e}"))?;
+        let status = resp.status().as_u16();
+        let bytes = Limited::new(resp.into_body(), MAX_ARM_BODY_BYTES)
+            .collect()
+            .await
+            .map_err(|e| format!("failed to read ARM response body: {e}"))?
+            .to_bytes();
+        let doc = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+                json!({ "raw": String::from_utf8_lossy(&bytes).into_owned() })
+            })
+        };
+        Ok((status, doc))
+    }
+
+    async fn fetch_app(&self, app_name: &str) -> Result<Value, String> {
+        let url = self.app_arm_url(app_name);
+        let (status, doc) = self.arm_request("GET", &url, None).await?;
+        if status != 200 {
+            let err_msg = doc
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("unexpected ARM status");
+            return Err(format!("ARM GET containerApp '{app_name}' failed (HTTP {status}): {err_msg}"));
+        }
+        Ok(doc)
+    }
+
+    async fn patch_app_container_image(
+        &self,
+        target: &AcaAppTarget,
+        new_image: &str,
+        timeout_secs: u64,
+    ) -> Result<String, String> {
+        let current = self.fetch_app(&target.app_name).await?;
+        let mut template = current
+            .pointer("/properties/template")
+            .cloned()
+            .ok_or_else(|| format!("ACA app '{}' missing properties.template", target.app_name))?;
+        let containers = template
+            .get_mut("containers")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| format!("ACA app '{}' missing template.containers", target.app_name))?;
+
+        let mut updated = false;
+        for c in containers.iter_mut() {
+            if c.get("name").and_then(Value::as_str) == Some(target.container_name.as_str()) {
+                c["image"] = Value::String(new_image.to_string());
+                updated = true;
+                break;
+            }
+        }
+        if !updated {
+            return Err(format!(
+                "ACA app '{}' does not contain container '{}'",
+                target.app_name, target.container_name
+            ));
+        }
+
+        let patch_body = serde_json::to_vec(&json!({
+            "properties": {
+                "template": template
+            }
+        }))
+        .map_err(|e| format!("failed to serialize ACA PATCH body: {e}"))?;
+        let url = self.app_arm_url(&target.app_name);
+        let (status, doc) = self.arm_request("PATCH", &url, Some(patch_body)).await?;
+        if !(200..300).contains(&status) {
+            let err_msg = doc
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("ARM PATCH rejected");
+            return Err(format!(
+                "ARM PATCH containerApp '{}' failed (HTTP {status}): {err_msg}",
+                target.app_name
+            ));
+        }
+
+        // Wait until provisioning succeeds and latestReadyRevisionName converges.
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(15));
+        let poll_interval = Duration::from_millis(self.config.poll_ready_interval_ms.max(10));
+        loop {
+            let live = self.fetch_app(&target.app_name).await?;
+            let prov = live
+                .pointer("/properties/provisioningState")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let latest = live
+                .pointer("/properties/latestRevisionName")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let ready = live
+                .pointer("/properties/latestReadyRevisionName")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let live_img = find_container_image(&live, &target.container_name).unwrap_or_default();
+
+            if prov == "Failed" || prov == "Canceled" {
+                return Err(format!(
+                    "ACA app '{}' entered terminal provisioningState '{prov}'",
+                    target.app_name
+                ));
+            }
+            if prov == "Succeeded" && !ready.is_empty() && ready == latest && live_img == new_image {
+                return Ok(ready.to_string());
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "ACA app '{}' timed out waiting for revision convergence (prov='{prov}', latest='{latest}', ready='{ready}')",
+                    target.app_name
+                ));
+            }
+            tokio::time::sleep(poll_interval).await;
+        }
+    }
+}
+
+fn find_container_image(app_doc: &Value, container_name: &str) -> Option<String> {
+    app_doc
+        .pointer("/properties/template/containers")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|c| c.get("name").and_then(Value::as_str) == Some(container_name))
+        .and_then(|c| c.get("image"))
+        .and_then(Value::as_str)
+        .map(String::from)
+}
+
+fn app_allows_registry(app_doc: &Value, required_host: &str) -> bool {
+    let Some(regs) = app_doc
+        .pointer("/properties/configuration/registries")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    regs.iter().any(|r| {
+        r.get("server")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.trim().eq_ignore_ascii_case(required_host))
+    })
+}
+
+async fn http_probe_status(url: &str) -> Result<u16, String> {
+    let https = HttpsConnectorBuilder::new()
+        .with_webpki_roots()
+        .https_or_http()
+        .enable_http1()
+        .build();
+    let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
+    let req = HyperRequest::builder()
+        .method("GET")
+        .uri(url)
+        .header("accept", "application/json")
+        .body(Full::new(Bytes::new()))
+        .map_err(|e| format!("failed to build probe request for {url}: {e}"))?;
+    let resp = tokio::time::timeout(Duration::from_secs(10), client.request(req))
+        .await
+        .map_err(|_| format!("health probe to {url} timed out"))?
+        .map_err(|e| format!("health probe to {url} failed: {e}"))?;
+    let status = resp.status().as_u16();
+    let _ = Limited::new(resp.into_body(), MAX_PROBE_BODY_BYTES)
+        .collect()
+        .await;
+    Ok(status)
+}
+
+async fn verify_http_health_and_boundary(target: &AcaAppTarget) -> Result<(), String> {
+    let Some(ref base) = target.health_url else {
+        return Ok(());
+    };
+    let root = base.trim().trim_end_matches('/');
+    let h_code = http_probe_status(&format!("{root}/healthz")).await?;
+    if h_code != 200 {
+        return Err(format!("{root}/healthz returned HTTP {h_code}"));
+    }
+    let r_code = http_probe_status(&format!("{root}/readyz")).await?;
+    if r_code != 200 {
+        return Err(format!("{root}/readyz returned HTTP {r_code}"));
+    }
+    if target.require_auth_boundary {
+        let meta_code = http_probe_status(&format!("{root}/api/v4/meta")).await?;
+        if meta_code == 200 || !matches!(meta_code, 302 | 401 | 403) {
+            return Err(format!(
+                "fail-closed auth boundary violated on {root}/api/v4/meta (expected 302/401/403, got HTTP {meta_code})"
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl WorkloadExecutor for AcaWorkloadExecutor {
+    fn snapshot_current_images<'a>(
+        &'a self,
+        _namespace: &'a str,
+        components: &'a [String],
+    ) -> BoxFuture<'a, Result<BTreeMap<String, String>, String>> {
+        let comps: Vec<String> = components.to_vec();
+        Box::pin(async move {
+            let mut snap = BTreeMap::new();
+            for comp in comps {
+                let target = self.config.component_apps.get(&comp).ok_or_else(|| {
+                    format!("component '{comp}' is outside local ACA app boundary")
+                })?;
+                let doc = self.fetch_app(&target.app_name).await?;
+                let img = find_container_image(&doc, &target.container_name).ok_or_else(|| {
+                    format!(
+                        "container '{}' not found in ACA app '{}'",
+                        target.container_name, target.app_name
+                    )
+                })?;
+                snap.insert(comp, img);
+            }
+            Ok(snap)
+        })
+    }
+
+    fn dry_run_upgrade<'a>(
+        &'a self,
+        _namespace: &'a str,
+        registry_prefix: &'a str,
+        target_images: &'a BTreeMap<String, String>,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let prefix = registry_prefix.to_string();
+        let images = target_images.clone();
+        Box::pin(async move {
+            if images.is_empty() {
+                return Err(String::from("dry-run rejected: target_images is empty"));
+            }
+            let ordered = ordered_components(images.keys().cloned(), false);
+            for comp in &ordered {
+                let digest = &images[comp];
+                if !is_valid_component_slug(comp) || !is_valid_sha256_digest(digest) {
+                    return Err(format!("invalid image pin {comp}@{digest}"));
+                }
+                let target = self.config.component_apps.get(comp).ok_or_else(|| {
+                    format!("dry-run rejected: component '{comp}' is outside local ACA app boundary")
+                })?;
+                let doc = self.fetch_app(&target.app_name).await?;
+                let prov = doc
+                    .pointer("/properties/provisioningState")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if prov != "Succeeded" {
+                    return Err(format!(
+                        "dry-run rejected: ACA app '{}' provisioningState is '{prov}' (expected Succeeded)",
+                        target.app_name
+                    ));
+                }
+                if find_container_image(&doc, &target.container_name).is_none() {
+                    return Err(format!(
+                        "dry-run rejected: container '{}' missing in ACA app '{}'",
+                        target.container_name, target.app_name
+                    ));
+                }
+                let new_ref = format_pinned_image_ref(&prefix, comp, digest);
+                if let Some(req_host) = extract_registry_host(&new_ref) {
+                    if !app_allows_registry(&doc, &req_host) {
+                        return Err(format!(
+                            "dry-run rejected: registry '{req_host}' is not configured on ACA app '{}'",
+                            target.app_name
+                        ));
+                    }
+                }
+            }
+            Ok(format!(
+                "aca-dry-run-ok rg={} apps={}",
+                self.config.resource_group,
+                ordered.len()
+            ))
+        })
+    }
+
+    fn apply_schema_expand<'a>(
+        &'a self,
+        plan: &'a SignedUpgradePlan,
+    ) -> BoxFuture<'a, Result<Option<u64>, String>> {
+        let target_rev = plan.target_schema_revision;
+        let bin = self.config.schema_expand_bin.clone();
+        Box::pin(async move {
+            let Some(rev) = target_rev else {
+                return Ok(None);
+            };
+            let Some(expand_bin) = bin else {
+                return Ok(Some(rev));
+            };
+            let out = Command::new(&expand_bin)
+                .arg("--target-revision")
+                .arg(rev.to_string())
+                .output()
+                .await
+                .map_err(|e| format!("failed to spawn schema expand binary '{expand_bin}': {e}"))?;
+            if !out.status.success() {
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("schema expand failed: {}", stderr.trim()));
+            }
+            Ok(Some(rev))
+        })
+    }
+
+    fn apply_upgrade<'a>(
+        &'a self,
+        _namespace: &'a str,
+        registry_prefix: &'a str,
+        target_images: &'a BTreeMap<String, String>,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let prefix = registry_prefix.to_string();
+        let images = target_images.clone();
+        Box::pin(async move {
+            let ordered = ordered_components(images.keys().cloned(), false);
+            let mut revisions = Vec::with_capacity(ordered.len());
+            for comp in ordered {
+                let digest = &images[&comp];
+                let target = self.config.component_apps.get(&comp).ok_or_else(|| {
+                    format!("component '{comp}' is outside local ACA app boundary")
+                })?;
+                let image_ref = format_pinned_image_ref(&prefix, &comp, digest);
+                let rev = self
+                    .patch_app_container_image(target, &image_ref, timeout_secs)
+                    .await?;
+                revisions.push(format!("{comp}={rev}"));
+            }
+            Ok(format!("aca-applied {}", revisions.join(",")))
+        })
+    }
+
+    fn observe_health<'a>(
+        &'a self,
+        _namespace: &'a str,
+        target_images: &'a BTreeMap<String, String>,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        let images = target_images.clone();
+        Box::pin(async move {
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(15));
+            let poll_interval = Duration::from_millis(self.config.poll_ready_interval_ms.max(10));
+            let ordered = ordered_components(images.keys().cloned(), false);
+
+            loop {
+                let mut observed = BTreeMap::new();
+                let mut all_ok = true;
+                let mut issues = Vec::new();
+
+                for comp in &ordered {
+                    let expected_digest = &images[comp];
+                    let Some(target) = self.config.component_apps.get(comp) else {
+                        all_ok = false;
+                        issues.push(format!("{comp}:outside_boundary"));
+                        continue;
+                    };
+                    match self.fetch_app(&target.app_name).await {
+                        Ok(doc) => {
+                            let prov = doc
+                                .pointer("/properties/provisioningState")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let latest = doc
+                                .pointer("/properties/latestRevisionName")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let ready = doc
+                                .pointer("/properties/latestReadyRevisionName")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let live_img =
+                                find_container_image(&doc, &target.container_name).unwrap_or_default();
+                            let digest_match = live_img.ends_with(&format!("@{expected_digest}"));
+                            observed.insert(comp.clone(), live_img);
+                            if prov != "Succeeded" || ready.is_empty() || ready != latest || !digest_match {
+                                all_ok = false;
+                                issues.push(format!(
+                                    "{comp}:not_converged(prov={prov},latest={latest},ready={ready},digest_match={digest_match})"
+                                ));
+                                continue;
+                            }
+                            if let Err(probe_err) = verify_http_health_and_boundary(target).await {
+                                all_ok = false;
+                                issues.push(format!("{comp}:{probe_err}"));
+                            }
+                        }
+                        Err(e) => {
+                            all_ok = false;
+                            issues.push(format!("{comp}:{e}"));
+                        }
+                    }
+                }
+
+                if all_ok {
+                    return Ok(ObservedWorkloadHealth {
+                        healthy: true,
+                        observed_images: observed,
+                        summary: format!(
+                            "aca-health-verified rg={} apps={}",
+                            self.config.resource_group,
+                            ordered.len()
+                        ),
+                    });
+                }
+
+                let last_summary = issues.join("; ");
+                if Instant::now() >= deadline {
+                    return Ok(ObservedWorkloadHealth {
+                        healthy: false,
+                        observed_images: observed,
+                        summary: last_summary,
+                    });
+                }
+                tokio::time::sleep(poll_interval).await;
+            }
+        })
+    }
+
+    fn rollback<'a>(
+        &'a self,
+        _namespace: &'a str,
+        previous_images: &'a BTreeMap<String, String>,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        let prev = previous_images.clone();
+        Box::pin(async move {
+            let ordered = ordered_components(prev.keys().cloned(), true);
+            let mut observed = BTreeMap::new();
+            let mut issues = Vec::new();
+            let mut all_ok = true;
+
+            for comp in &ordered {
+                let prev_img = &prev[comp];
+                let Some(target) = self.config.component_apps.get(comp) else {
+                    all_ok = false;
+                    issues.push(format!("{comp}:outside_boundary"));
+                    continue;
+                };
+                if let Err(e) = self
+                    .patch_app_container_image(target, prev_img, timeout_secs)
+                    .await
+                {
+                    all_ok = false;
+                    issues.push(format!("{comp}:rollback_patch_failed:{e}"));
+                    continue;
+                }
+                observed.insert(comp.clone(), prev_img.clone());
+                if let Err(probe_err) = verify_http_health_and_boundary(target).await {
+                    all_ok = false;
+                    issues.push(format!("{comp}:post_rollback_probe_failed:{probe_err}"));
+                }
+            }
+
+            Ok(ObservedWorkloadHealth {
+                healthy: all_ok,
+                observed_images: observed,
+                summary: if all_ok {
+                    format!(
+                        "aca-rollback-verified rg={} apps={}",
+                        self.config.resource_group,
+                        ordered.len()
+                    )
+                } else {
+                    issues.join("; ")
+                },
+            })
+        })
+    }
+}

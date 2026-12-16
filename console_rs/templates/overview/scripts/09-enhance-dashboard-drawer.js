@@ -132,9 +132,14 @@
                 const sTopR = drSection("위반 · 승인 요청 상위 규칙", `${topViol.length}건`);
                 const rList = createEl("div", "ov-dr-list");
                 topViol.forEach((r) => {
+                  const ruleTitle = r.name && !/^[a-z0-9_.:/-]+$/i.test(String(r.name).trim())
+                    ? humanizeDrawerText(r.name)
+                    : (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function"
+                      ? window.fdaiV4Humanize.ruleId(String(r.name || r.id || "").replace(/^rule:/i, ""))
+                      : humanizeDrawerText(r.name || r.id));
                   rList.appendChild(drItemLink({
                     icon: r.domain === "sec" ? "/azure-icons/key-vault.svg" : "/azure-icons/monitor.svg",
-                    title: humanizeDrawerText(r.name || r.id),
+                    title: ruleTitle || humanizeDrawerText(r.id),
                     sub: `평가 ${fmtNum(r.evaluated)}건 · 준수 ${fmtNum(r.compliant)}건 · 보류 ${fmtNum(r.abstained)}건`,
                     badge: `위반 ${fmtNum(r.violated)}건`,
                     tone: r.domain === "sec" ? "sec" : "sre",
@@ -158,7 +163,7 @@
                   { pct: (Number(matchedRule.abstained || 0) / evN) * 100, color: "var(--sig-auto)", label: `보류 ${fmtNum(matchedRule.abstained)}` },
                 ]));
                 sRule.appendChild(drStatGrid([
-                  ["대상 유형", humanizeDrawerText(matchedRule.resource || matchedRule.name || "-")],
+                  ["대상 유형", ovHumanize.resourceType(matchedRule.resource || matchedRule.name || "-")],
                   ["평가 건수", `${fmtNum(matchedRule.evaluated)}건`],
                   ["위반 · 승인 요청", `${fmtNum(matchedRule.violated)}건`],
                   ["준수 · 보류", `준수 ${fmtNum(matchedRule.compliant)}건 · 보류 ${fmtNum(matchedRule.abstained)}건`],
@@ -672,7 +677,7 @@
             if (bdg) {
               setBadgeWithDot(bdg, "cs-badge tone-live", `수집률 ${cov.toFixed(1)}%`);
             }
-            const restText = `Azure ${fmtNum(azTot)}개 · 전체 관측 ${fmtNum(obsTot)}개`;
+            const restText = `Azure 리소스 ${fmtNum(azTot)}개 · 온톨로지 객체 ${fmtNum(obsTot)}개`;
             const spans = Array.from(metaHost.children).filter((ch) => !ch.classList.contains("cs-badge"));
             if (spans.length) {
               spans[0].textContent = restText;

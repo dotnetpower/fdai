@@ -454,6 +454,26 @@
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
 
+      let pendingChunkSignals = 0;
+      let lastChunkSignalTs = 0;
+      const flushChunkSignals = (force) => {
+        if (pendingChunkSignals <= 0) return;
+        const now = Date.now();
+        if (!force && now - lastChunkSignalTs < 250) return;
+        const cnt = pendingChunkSignals;
+        pendingChunkSignals = 0;
+        lastChunkSignalTs = now;
+        if (window.fdaiV4Live && typeof window.fdaiV4Live.recordSseSignal === "function") {
+          window.fdaiV4Live.recordSseSignal({
+            weight: Math.min(2.0, cnt * 0.35),
+            count: cnt,
+            isPing: true,
+            source: "/api/v4/chat/stream",
+            kind: "delta",
+          });
+        }
+      };
+
       const processFrame = (frame) => {
         let evName = "message";
         const dataLines = [];
@@ -467,13 +487,19 @@
             if (window.fdaiV4Live && typeof window.fdaiV4Live.recordSseSignal === "function") {
               const evLow = String(evName || "").toLowerCase();
               const isChunk = evLow === "token" || evLow === "delta" || evLow === "chunk";
-              window.fdaiV4Live.recordSseSignal({
-                weight: isChunk ? 0.35 : 1.2,
-                count: 1,
-                isPing: true,
-                source: "/api/v4/chat/stream",
-                kind: evLow || "chat",
-              });
+              if (isChunk) {
+                pendingChunkSignals += 1;
+                flushChunkSignals(false);
+              } else {
+                flushChunkSignals(true);
+                window.fdaiV4Live.recordSseSignal({
+                  weight: 1.2,
+                  count: 1,
+                  isPing: true,
+                  source: "/api/v4/chat/stream",
+                  kind: evLow || "chat",
+                });
+              }
             }
             handleEvent(evName, parsedEv);
           } catch (_e) {

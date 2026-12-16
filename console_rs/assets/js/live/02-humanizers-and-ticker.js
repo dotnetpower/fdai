@@ -101,6 +101,10 @@
         if (isEnglishLocale()) return;
         for (let i = 0; i < records.length; i += 1) {
           const rec = records[i];
+          const recTargetEl = rec.target && rec.target.nodeType === 1 ? rec.target : rec.target && rec.target.parentElement;
+          if (recTargetEl && recTargetEl.closest && recTargetEl.closest('.chat-turn-agent[data-live="true"] [data-sse-prose]')) {
+            continue;
+          }
           if (rec.type === "childList" && rec.addedNodes.length > 0) {
             for (let j = 0; j < rec.addedNodes.length; j += 1) {
               const n = rec.addedNodes[j];
@@ -1506,7 +1510,12 @@
       if (!target) return;
       const mo = new MutationObserver((records) => {
         for (let i = 0; i < records.length; i += 1) {
-          if (records[i].addedNodes && records[i].addedNodes.length) {
+          const rec = records[i];
+          const tEl = rec.target && rec.target.nodeType === 1 ? rec.target : rec.target && rec.target.parentElement;
+          if (tEl && tEl.closest && tEl.closest('.chat-turn-agent[data-live="true"] [data-sse-prose]')) {
+            continue;
+          }
+          if (rec.addedNodes && rec.addedNodes.length) {
             scheduleActionAffordanceHydrate();
             return;
           }

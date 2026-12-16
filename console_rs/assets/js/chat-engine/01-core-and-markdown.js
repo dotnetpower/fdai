@@ -873,13 +873,18 @@
     flushText(n, null);
   }
 
-  function renderMarkdownToNode(container, markdownText, opts) {
-    if (!container) return;
-    const o = opts || {};
-    const raw = String(markdownText || "").replace(/\r\n/g, "\n");
+  const markdownBlockCache = typeof WeakMap === "function" ? new WeakMap() : null;
+
+  function parseMarkdownBlocks(raw) {
     const lines = raw.split("\n");
-    const frag = document.createDocumentFragment();
+    const blocks = [];
     let i = 0;
+
+    const isTableStartAt = (idx) =>
+      idx < lines.length &&
+      lines[idx].trim().startsWith("|") &&
+      idx + 1 < lines.length &&
+      /^\|\s*[-:]+/.test(lines[idx + 1].trim());
 
     while (i < lines.length) {
       const line = lines[i];
@@ -888,6 +893,8 @@
         i += 1;
         continue;
       }
+
+      const startIdx = i;
 
       // Fenced code block ```
       if (trimmed.startsWith("```")) {
@@ -900,31 +907,38 @@
         }
         if (i < lines.length) i += 1;
         const codeText = codeLines.join("\n");
-        const langInfo = resolveCodeLang(lang, codeText);
-        const copyBtn = el(
-          "button",
-          { type: "button", className: "cs-btn cs-btn-sm chat-code-copy", "aria-label": tUi(`${langInfo.label} 코드 복사`, `Copy ${langInfo.label} code`) },
-          tUi("복사", "Copy")
-        );
-        copyBtn.addEventListener("click", () => copyWithFeedback(codeText, copyBtn, tUi("복사", "Copy")));
-        const codeEl = el("code", null, codeText);
-        paintHighlight(codeEl, codeText, langInfo.key);
-        frag.appendChild(
-          el("div", { className: "chat-code-block", "data-lang": langInfo.key }, [
-            el("div", { className: "chat-code-head" }, [
-              el("span", { className: "cell-mono ed-lang", "data-lang": langInfo.key }, langInfo.label),
-              copyBtn,
-            ]),
-            el("pre", { className: "ed-hl", "data-lang": langInfo.key }, codeEl),
-          ])
-        );
+        const key = `code:${lines.slice(startIdx, i).join("\n")}`;
+        blocks.push({
+          key,
+          build: () => {
+            const langInfo = resolveCodeLang(lang, codeText);
+            const copyBtn = el(
+              "button",
+              { type: "button", className: "cs-btn cs-btn-sm chat-code-copy", "aria-label": tUi(`${langInfo.label} 코드 복사`, `Copy ${langInfo.label} code`) },
+              tUi("복사", "Copy")
+            );
+            copyBtn.addEventListener("click", () => copyWithFeedback(codeText, copyBtn, tUi("복사", "Copy")));
+            const codeEl = el("code", null, codeText);
+            paintHighlight(codeEl, codeText, langInfo.key);
+            return el("div", { className: "chat-code-block", "data-lang": langInfo.key }, [
+              el("div", { className: "chat-code-head" }, [
+                el("span", { className: "cell-mono ed-lang", "data-lang": langInfo.key }, langInfo.label),
+                copyBtn,
+              ]),
+              el("pre", { className: "ed-hl", "data-lang": langInfo.key }, codeEl),
+            ]);
+          },
+        });
         continue;
       }
 
       // Horizontal rule --- / ***
       if (/^([-*_])\1{2,}$/.test(trimmed)) {
-        frag.appendChild(el("hr", { className: "chat-md-hr" }));
         i += 1;
+        blocks.push({
+          key: `hr:${trimmed}`,
+          build: () => el("hr", { className: "chat-md-hr" }),
+        });
         continue;
       }
 
@@ -935,9 +949,15 @@
           bqLines.push(lines[i].trim().replace(/^>\s?/, ""));
           i += 1;
         }
-        const bq = el("blockquote", { className: "chat-md-quote" });
-        appendInlineMarkdown(bq, bqLines.join(" "), o.onCitationClick);
-        frag.appendChild(bq);
+        const bqText = bqLines.join(" ");
+        blocks.push({
+          key: `bq:${bqText}`,
+          build: (onCitationClick) => {
+            const bq = el("blockquote", { className: "chat-md-quote" });
+            appendInlineMarkdown(bq, bqText, onCitationClick);
+            return bq;
+          },
+        });
         continue;
       }
 
@@ -945,15 +965,21 @@
       const headMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
       if (headMatch) {
         const level = Math.min(4, Math.max(1, headMatch[1].length));
-        const hEl = el(`h${Math.min(5, level + 1)}`, { className: `chat-md-h chat-md-h${level}` });
-        appendInlineMarkdown(hEl, headMatch[2], o.onCitationClick);
-        frag.appendChild(hEl);
+        const headText = headMatch[2];
         i += 1;
+        blocks.push({
+          key: `h${level}:${headText}`,
+          build: (onCitationClick) => {
+            const hEl = el(`h${Math.min(5, level + 1)}`, { className: `chat-md-h chat-md-h${level}` });
+            appendInlineMarkdown(hEl, headText, onCitationClick);
+            return hEl;
+          },
+        });
         continue;
       }
 
       // Markdown table
-      if (trimmed.startsWith("|") && i + 1 < lines.length && /^\|\s*[-:]+/.test(lines[i + 1].trim())) {
+      if (isTableStartAt(i)) {
         const parseRow = (r) =>
           r
             .trim()
@@ -968,71 +994,91 @@
           bodyRows.push(parseRow(lines[i]));
           i += 1;
         }
-        const thead = el(
-          "thead",
-          null,
-          el(
-            "tr",
-            null,
-            headers.map((h) => {
-              const th = el("th");
-              appendInlineMarkdown(th, h, o.onCitationClick);
-              return th;
-            })
-          )
-        );
-        const tbody = el(
-          "tbody",
-          null,
-          bodyRows.map((row) =>
-            el(
-              "tr",
+        const key = `tbl:${lines.slice(startIdx, i).join("\n")}`;
+        blocks.push({
+          key,
+          build: (onCitationClick) => {
+            const thead = el(
+              "thead",
               null,
-              headers.map((hText, colIdx) => {
-                const td = el("td", { "data-label": String(hText || "") });
-                appendInlineMarkdown(td, row[colIdx] || "—", o.onCitationClick);
-                return td;
-              })
-            )
-          )
-        );
-        frag.appendChild(el("div", { className: "chat-md-table-wrap" }, el("table", { className: "chat-md-table" }, [thead, tbody])));
+              el(
+                "tr",
+                null,
+                headers.map((h) => {
+                  const th = el("th");
+                  appendInlineMarkdown(th, h, onCitationClick);
+                  return th;
+                })
+              )
+            );
+            const tbody = el(
+              "tbody",
+              null,
+              bodyRows.map((row) =>
+                el(
+                  "tr",
+                  null,
+                  headers.map((hText, colIdx) => {
+                    const td = el("td", { "data-label": String(hText || "") });
+                    appendInlineMarkdown(td, row[colIdx] || "—", onCitationClick);
+                    return td;
+                  })
+                )
+              )
+            );
+            return el("div", { className: "chat-md-table-wrap" }, el("table", { className: "chat-md-table" }, [thead, tbody]));
+          },
+        });
         continue;
       }
 
       // Unordered list
       if (/^[-*]\s+/.test(trimmed)) {
-        const ul = el("ul", { className: "chat-md-list" });
+        const items = [];
         while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
-          const li = el("li");
-          appendInlineMarkdown(li, lines[i].trim().replace(/^[-*]\s+/, ""), o.onCitationClick);
-          ul.appendChild(li);
+          items.push(lines[i].trim().replace(/^[-*]\s+/, ""));
           i += 1;
         }
-        frag.appendChild(ul);
+        const key = `ul:${items.join("\n")}`;
+        blocks.push({
+          key,
+          build: (onCitationClick) => {
+            const ul = el("ul", { className: "chat-md-list" });
+            for (let k = 0; k < items.length; k += 1) {
+              const li = el("li");
+              appendInlineMarkdown(li, items[k], onCitationClick);
+              ul.appendChild(li);
+            }
+            return ul;
+          },
+        });
         continue;
       }
 
       // Ordered list
       if (/^\d+\.\s+/.test(trimmed)) {
-        const ol = el("ol", { className: "chat-md-list" });
+        const items = [];
         while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-          const li = el("li");
-          appendInlineMarkdown(li, lines[i].trim().replace(/^\d+\.\s+/, ""), o.onCitationClick);
-          ol.appendChild(li);
+          items.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
           i += 1;
         }
-        frag.appendChild(ol);
+        const key = `ol:${items.join("\n")}`;
+        blocks.push({
+          key,
+          build: (onCitationClick) => {
+            const ol = el("ol", { className: "chat-md-list" });
+            for (let k = 0; k < items.length; k += 1) {
+              const li = el("li");
+              appendInlineMarkdown(li, items[k], onCitationClick);
+              ol.appendChild(li);
+            }
+            return ol;
+          },
+        });
         continue;
       }
 
       // Paragraph (accumulate consecutive plain lines; guaranteed to consume at least 1 line even on partial streaming tokens)
-      const isTableStartAt = (idx) =>
-        idx < lines.length &&
-        lines[idx].trim().startsWith("|") &&
-        idx + 1 < lines.length &&
-        /^\|\s*[-:]+/.test(lines[idx + 1].trim());
-
       const paraLines = [];
       while (
         i < lines.length &&
@@ -1052,22 +1098,100 @@
         paraLines.push(lines[i].trim());
         i += 1;
       }
-      const p = el("p");
-      appendInlineMarkdown(p, paraLines.join(" "), o.onCitationClick);
-      frag.appendChild(p);
+      const paraText = paraLines.join(" ");
+      blocks.push({
+        key: `p:${paraText}`,
+        build: (onCitationClick) => {
+          const p = el("p");
+          appendInlineMarkdown(p, paraText, onCitationClick);
+          return p;
+        },
+      });
     }
 
-    if (o.streaming) {
-      const caret = el("span", { className: "ed-caret", "aria-hidden": "true" });
-      const lastBlock = frag.lastElementChild;
-      if (lastBlock && (lastBlock.tagName === "P" || lastBlock.classList.contains("chat-md-h"))) {
-        lastBlock.appendChild(caret);
-      } else {
-        frag.appendChild(caret);
+    return blocks;
+  }
+
+  function attachStreamCaret(targetParent, caretNode) {
+    const lastBlock = targetParent.lastElementChild;
+    if (lastBlock && (lastBlock.tagName === "P" || lastBlock.classList.contains("chat-md-h"))) {
+      lastBlock.appendChild(caretNode);
+    } else {
+      targetParent.appendChild(caretNode);
+    }
+  }
+
+  function renderMarkdownToNode(container, markdownText, opts) {
+    if (!container) return;
+    const o = opts || {};
+    const raw = String(markdownText || "").replace(/\r\n/g, "\n");
+    const blocks = parseMarkdownBlocks(raw);
+    const prev = markdownBlockCache ? markdownBlockCache.get(container) : null;
+
+    if (prev && prev.caret && prev.caret.parentNode) {
+      prev.caret.remove();
+    }
+
+    // Incremental block-cached path: freeze unchanged prefix blocks in-place and patch only the trailing block(s).
+    if (prev && prev.blocks.length > 0 && container.childNodes.length === prev.blocks.length) {
+      let common = 0;
+      const limit = Math.min(prev.blocks.length, blocks.length);
+      while (
+        common < limit &&
+        prev.blocks[common].key === blocks[common].key &&
+        container.childNodes[common] === prev.blocks[common].node
+      ) {
+        common += 1;
+      }
+      // Verify the retained prefix matches live children before patching in place.
+      if (common > 0) {
+        while (container.childNodes.length > common) {
+          container.lastChild.remove();
+        }
+        const nextBlocks = prev.blocks.slice(0, common);
+        if (common < blocks.length) {
+          const tailFrag = document.createDocumentFragment();
+          for (let k = common; k < blocks.length; k += 1) {
+            const node = blocks[k].build(o.onCitationClick);
+            nextBlocks.push({ key: blocks[k].key, node });
+            tailFrag.appendChild(node);
+          }
+          container.appendChild(tailFrag);
+        }
+        if (o.streaming) {
+          const caret = prev.caret || el("span", { className: "ed-caret", "aria-hidden": "true" });
+          attachStreamCaret(container, caret);
+          if (markdownBlockCache) markdownBlockCache.set(container, { blocks: nextBlocks, caret });
+        } else if (markdownBlockCache) {
+          markdownBlockCache.delete(container);
+        }
+        return;
       }
     }
 
+    // Full render path (initial paint, stored turns, or non-prefix replacement)
+    const frag = document.createDocumentFragment();
+    const builtBlocks = [];
+    for (let k = 0; k < blocks.length; k += 1) {
+      const node = blocks[k].build(o.onCitationClick);
+      builtBlocks.push({ key: blocks[k].key, node });
+      frag.appendChild(node);
+    }
+
+    let caret = null;
+    if (o.streaming) {
+      caret = (prev && prev.caret) || el("span", { className: "ed-caret", "aria-hidden": "true" });
+      attachStreamCaret(frag, caret);
+    }
+
     container.replaceChildren(frag);
+    if (markdownBlockCache) {
+      if (o.streaming) {
+        markdownBlockCache.set(container, { blocks: builtBlocks, caret });
+      } else {
+        markdownBlockCache.delete(container);
+      }
+    }
   }
 
   /* 2. Answer skeleton before the first token. It exists only inside a live turn and is removed
@@ -1080,8 +1204,10 @@
     ]);
   }
 
-  /* 3. Smooth token stream buffer. requestAnimationFrame runs only while characters are pending:
-     a settled turn schedules no frame, and a hidden tab stops the loop and catches up on return. */
+  /* 3. Low-latency rAF-coalesced stream buffer.
+     - Incremental SSE tokens paint on the very next animation frame with zero artificial typewriter lag.
+     - Single-shot synthetic bursts (>= 240 chars on first chunk) glide smoothly over <= 220ms using elapsed time (dt),
+       never stalling on low-FPS displays. */
   const liveStreamBuffers = new Set();
   document.addEventListener("visibilitychange", () => {
     liveStreamBuffers.forEach((buf) => buf.onVisibility());
@@ -1094,9 +1220,16 @@
     let active = true;
     let aborted = false;
     let firstChunkReceived = false;
-    let lastRenderTs = 0;
+    let syntheticBurst = false;
+    let burstDeadlineTs = 0;
+    let lastFrameTs = 0;
     let drainResolvers = [];
     let api = null;
+
+    const nowMs = () =>
+      window.performance && typeof window.performance.now === "function"
+        ? window.performance.now()
+        : Date.now();
 
     const release = () => {
       if (api) liveStreamBuffers.delete(api);
@@ -1126,23 +1259,6 @@
       scrollIfNearBottom();
     };
 
-    const advanceStep = (remaining, finishing) => {
-      if (preferReducedMotion()) return remaining;
-      // Fast, even cadence (~700-1300 chars/sec at 60fps): never sluggish and never an instant pop
-      const minStep = finishing ? 10 : 6;
-      const maxStep = finishing ? 24 : 18;
-      const proportional = Math.ceil(remaining * (finishing ? 0.14 : 0.18));
-      let step = Math.min(remaining, Math.max(minStep, Math.min(maxStep, proportional)));
-      // Snap forward 1-3 chars to complete a word boundary when near whitespace
-      const endPos = displayedLen + step;
-      if (endPos < targetText.length) {
-        const look = targetText.slice(endPos, endPos + 4);
-        const ws = look.search(/[\s\n.,·]/);
-        if (ws > 0 && ws <= 3) step += ws;
-      }
-      return Math.min(remaining, step);
-    };
-
     const renderFrame = (ts) => {
       rafId = null;
       if (aborted) {
@@ -1152,26 +1268,39 @@
       }
       const remaining = targetText.length - displayedLen;
       if (remaining > 0) {
-        displayedLen += advanceStep(remaining, !active);
+        if (syntheticBurst && !preferReducedMotion() && active && ts < burstDeadlineTs) {
+          const dt = lastFrameTs ? Math.max(8, Math.min(80, ts - lastFrameTs)) : 16;
+          const timeLeft = Math.max(16, burstDeadlineTs - ts);
+          let step = Math.ceil((remaining * dt) / timeLeft);
+          step = Math.min(remaining, Math.max(24, step));
+          const endPos = displayedLen + step;
+          if (endPos < targetText.length) {
+            const look = targetText.slice(endPos, endPos + 6);
+            const ws = look.search(/[\s\n.,·]/);
+            if (ws > 0 && ws <= 5) step += ws;
+          }
+          displayedLen = Math.min(targetText.length, displayedLen + step);
+        } else {
+          // Real live SSE streaming: flush everything received so far on this frame (zero artificial lag)
+          syntheticBurst = false;
+          displayedLen = targetText.length;
+        }
+        lastFrameTs = ts;
         const doneNow = !active && displayedLen >= targetText.length;
-        if (!lastRenderTs || ts - lastRenderTs >= 22 || doneNow) {
-          lastRenderTs = ts;
-          renderMarkdownToNode(proseNode, targetText.slice(0, displayedLen), {
+        renderMarkdownToNode(
+          proseNode,
+          displayedLen >= targetText.length ? targetText : targetText.slice(0, displayedLen),
+          {
             streaming: !doneNow,
             onCitationClick,
-          });
-          scrollIfNearBottom();
-        }
+          }
+        );
+        scrollIfNearBottom();
         if (displayedLen < targetText.length) {
           rafId = window.requestAnimationFrame(renderFrame);
         } else if (!active) {
-          paintAll(false);
           resolveDrainers();
           release();
-        } else if (lastRenderTs !== ts) {
-          // Caught up while still streaming: paint the throttled tail, then idle until the next chunk
-          lastRenderTs = ts;
-          paintAll(true);
         }
       } else if (!active) {
         if (firstChunkReceived || targetText.length > 0) paintAll(false);
@@ -1189,12 +1318,20 @@
         if (aborted) return;
         const s = String(chunk || "");
         if (!s) return;
+        if (!firstChunkReceived && s.length >= 240 && !preferReducedMotion()) {
+          syntheticBurst = true;
+          burstDeadlineTs = nowMs() + 220;
+        } else if (firstChunkReceived && syntheticBurst) {
+          // Second incremental chunk proves live streaming; switch immediately to 0-lag flush
+          syntheticBurst = false;
+        }
         firstChunkReceived = true;
         targetText += s;
         schedule();
       },
       finish(finalAnswer, opts) {
         active = false;
+        syntheticBurst = false;
         if (aborted) return Promise.resolve();
         const forceReplace = Boolean(opts && opts.forceReplace);
         const hasFinal = typeof finalAnswer === "string" && finalAnswer.length > 0;
@@ -1202,21 +1339,14 @@
         if (contentReplaced) {
           targetText = finalAnswer;
           firstChunkReceived = true;
-          if (forceReplace || finalAnswer.length < displayedLen) {
-            displayedLen = targetText.length;
-          }
         }
-        if (contentReplaced || preferReducedMotion() || document.hidden || displayedLen >= targetText.length) {
-          stopFrame();
+        stopFrame();
+        if (firstChunkReceived || targetText.length > 0) {
           paintAll(false);
-          resolveDrainers();
-          release();
-          return Promise.resolve();
         }
-        return new Promise((resolve) => {
-          drainResolvers.push(resolve);
-          schedule();
-        });
+        resolveDrainers();
+        release();
+        return Promise.resolve();
       },
       abort(fallbackMsg) {
         aborted = true;

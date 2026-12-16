@@ -37,7 +37,9 @@ pub use rules_cache::{
     is_uuid_like, ontology_type_community, ontology_type_label_ko, resolve_ontology_display_name,
     resource_type_label_ko, spawn_rule_catalog_warmup,
 };
+pub(crate) use rules_cache::{resolve_rule_display_meta_map, RuleDisplayMeta};
 mod ontology_graph;
+mod ontology_instances_states;
 mod temporal_causal_hot_summary;
 pub(crate) use ontology_graph::{collection_label_ko, humanize_rule_title_ko};
 #[allow(unused_imports)]
@@ -48,8 +50,8 @@ use ontology_graph::{
 };
 pub use ontology_graph::{
     fetch_lineage, fetch_ontology_instances, fetch_ontology_instances_explore,
-    fetch_ontology_instances_states,
 };
+pub use ontology_instances_states::fetch_ontology_instances_states;
 mod catalog_documents;
 mod framework_live_evaluator;
 #[allow(unused_imports)]

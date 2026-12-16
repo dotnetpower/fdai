@@ -16,7 +16,7 @@
       setBadgeElement(
         badge,
         "live",
-        `실측 연결됨 · 리전 ${regionTxt} · LLM 호출 ${d.total_invocations ?? 0}건`
+        `운영 데이터 연결 · 리전 ${regionTxt} · LLM 호출 ${d.total_invocations ?? 0}건`
       );
       const savedModelPrefs = d.saved_preferences?.values || null;
       if (!isFormPanelDirty("settings-models") && savedModelPrefs && typeof savedModelPrefs.deterministic_first === "boolean") {
@@ -306,7 +306,7 @@
       setBadgeElement(
         badge,
         "live",
-        `실측 연결됨 · ${revLabel} · 정책 항목 ${d.settings_entries_count ?? 0}건 · 보존 ${d.retention_policy_count ?? 0}건`
+        `운영 데이터 연결 · ${revLabel} · 정책 항목 ${d.settings_entries_count ?? 0}건 · 보존 ${d.retention_policy_count ?? 0}건`
       );
       if (isFormPanelDirty("settings-runtime")) return res.data;
       if (d.autonomy_profile) setControlInitial(document.getElementById("slAutonomyProfile"), d.autonomy_profile);
@@ -436,429 +436,6 @@
       return res.data;
     }
 
-    async function hydrateIamPanel() {
-      if (!isLiveMode()) return null;
-      const res = await callSettingsApi("/api/v4/settings/iam", "GET");
-      if (res?.aborted) return null;
-      if (!isLiveMode()) return null;
-      if (!isMeasuredResp(res) || !res.data.data) {
-        renderIamUnmeasured(res.data?.reason || "IAM 데이터 미연결");
-        return res.data;
-      }
-      if (typeof res.data.db_writes_allowed === "boolean") {
-        syncReadonlyPills(res.data.db_writes_allowed);
-      }
-      const d = res.data.data;
-      const badge = document.getElementById("slIamBadge");
-      setBadgeElement(
-        badge,
-        "live",
-        `실측 연결됨 · 감사 기록 ${d.audit_log_total ?? 0}건 · 자가 승인 차단`
-      );
-      const managedUsers = Array.isArray(d.managed_users) ? d.managed_users : [];
-      const actors = Array.isArray(d.observed_actors) ? d.observed_actors : [];
-      const pendingReqs = Array.isArray(d.pending_requests) ? d.pending_requests : [];
-      const recDecisions = Array.isArray(d.recorded_decisions) ? d.recorded_decisions : [];
-      const pantheonStewards = Array.isArray(d.pantheon_stewards) ? d.pantheon_stewards : [];
-      const availScopes = Array.isArray(d.available_scopes) ? d.available_scopes : [];
-      if (availScopes.length > 0) {
-        const populateScopeSelect = (selId) => {
-          const sel = document.getElementById(selId);
-          if (!sel || sel.tagName !== "SELECT") return;
-          const prev = sel.value || "subscription";
-          const opts = availScopes.map((sc) => ({
-            value: String(sc.value || "subscription"),
-            label: String(sc.label || sc.value || "subscription")
-          }));
-          opts.push({ value: "__custom__", label: "직접 지정 (리소스 그룹명)..." });
-          replaceSelectOptions(sel, opts, opts.some((o) => o.value === prev) ? prev : "subscription");
-        };
-        populateScopeSelect("slIamUserScope");
-        populateScopeSelect("slIamReqScope");
-      }
-      const humanLabel = d.human_access_enabled == null ? "미수집" : (d.human_access_enabled ? "활성" : "비활성");
-
-      // Update top IAM self & summary strip
-      const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
-      currentIamActorId = d.self?.principal?.subject_id
-        ? String(d.self.principal.subject_id).trim()
-        : "console-v4-operator";
-      const selfPrincipal = d.self?.principal?.subject_id
-        ? `${d.self.principal.subject_id} (${slHumanize.role(d.self.principal.role)})`
-        : (res.data.db_writes_allowed === false ? "로컬 관리자 (읽기 전용 보호)" : "로컬 관리자 (저장 가능)");
-      setTxt("slIamSelfPrincipal", selfPrincipal);
-      setTxt("slIamHumanAccess", humanLabel);
-      setTxt("slIamManagedCount", `등록 ${managedUsers.length} · 관측 ${actors.length}`);
-      setTxt("slIamPendingSummary", `대기 ${pendingReqs.length}건`);
-      setTxt("slIamAuditTotal", `${Number(d.audit_log_total ?? 0).toLocaleString()}건`);
-
-      const titleEl = document.getElementById("slIamUsersTitle");
-      if (titleEl) {
-        titleEl.textContent = `사용자 · 관측 주체 디렉터리 (등록 ${managedUsers.length}명 · 관측 ${actors.length}개 · 인간 접근 ${humanLabel})`;
-      }
-      const col3 = document.getElementById("slIamUserTableHeadCol3");
-      if (col3) col3.textContent = "범위 · 감사 활동";
-
-      const tbody = document.getElementById("slIamUserTbody") || document.querySelector("#slIamUserTable tbody");
-      if (tbody) {
-        if (managedUsers.length > 0 || actors.length > 0) {
-          const frag = document.createDocumentFragment();
-          // 1. Console-assigned users & Entra groups first
-          managedUsers.forEach((u) => {
-            const subId = String(u.subject_id || "user");
-            const dispName = String(u.display_name || subId);
-            const role = String(u.role || "Reader");
-            const roleKo = slHumanize.role(role);
-            const kindLabel = u.principal_kind === "group" ? "Entra 그룹" : "등록 사용자";
-            const scopeKo = slHumanize.scopeLabel(u.scope || "subscription");
-            const itemId = `user:${subId}`;
-            const tr = document.createElement("tr");
-            tr.className = "sl-selectable";
-            tr.setAttribute("data-iam-role", role);
-            tr.setAttribute("data-sl-item-id", itemId);
-            tr.setAttribute("data-fdai-nav-row", "1");
-            tr.tabIndex = 0;
-
-            const tdUser = document.createElement("td");
-            tdUser.className = "cell-strong";
-            tdUser.textContent = dispName !== subId ? `${dispName} (${subId})` : subId;
-            const tdRole = document.createElement("td");
-            tdRole.className = "cell-muted";
-            tdRole.textContent = `${roleKo} (${role})`;
-            const tdScope = document.createElement("td");
-            tdScope.className = "cell-muted";
-            tdScope.textContent = `범위: ${scopeKo}`;
-            const tdSt = document.createElement("td");
-            const stBadge = document.createElement("span");
-            stBadge.className = "cs-status-inline tone-live";
-            const stDot = document.createElement("span");
-            stDot.className = "cs-dot";
-            stBadge.append(stDot, document.createTextNode(kindLabel));
-            tdSt.appendChild(stBadge);
-            tr.append(tdUser, tdRole, tdScope, tdSt);
-            frag.appendChild(tr);
-
-            slItemRegistry.set(itemId, {
-              itemId,
-              title: dispName,
-              subtitle: `사용자 · 권한 (IAM) · ${kindLabel}`,
-              badgeText: `${roleKo} (${role})`,
-              badgeTone: role === "Owner" ? "human" : "live",
-              body: u.justification ? `배정 사유: ${u.justification}` : `${dispName} 주체에 ${roleKo}(${role}) 역할이 배정되었습니다.`,
-              facts: [
-                ["대상 범위", scopeKo],
-                ["할당자 · 갱신 시각", `${u.assigned_by || "관리자"} · ${slHumanize.ts(u.updated_at)}`]
-              ],
-              techFacts: [],
-              footerLinks: [
-                { href: buildCrossPanelUrl("audit", subId), label: "운영 이력 보기 →" },
-                { href: "/settings/scope", label: "관제 범위 설정 →" }
-              ]
-            });
-          });
-          // 2. Audit-observed runtime & system actors
-          actors.slice(0, 12).forEach((a) => {
-            const rawActor = String(a.actor || "system");
-            const actorKo = slHumanize.actor(rawActor);
-            const role = String(a.role || "Operator");
-            const roleKo = slHumanize.role(role);
-            const itemId = `actor:${rawActor}`;
-            const tr = document.createElement("tr");
-            tr.className = "sl-selectable";
-            tr.setAttribute("data-iam-role", role);
-            tr.setAttribute("data-sl-item-id", itemId);
-            tr.setAttribute("data-fdai-nav-row", "1");
-            tr.tabIndex = 0;
-            const tdActor = document.createElement("td");
-            tdActor.className = "cell-strong";
-            tdActor.textContent = actorKo;
-            const tdRole = document.createElement("td");
-            tdRole.className = "cell-muted";
-            tdRole.textContent = roleKo;
-            const tdEv = document.createElement("td");
-            tdEv.className = "cell-muted";
-            tdEv.textContent = `감사 ${a.events ?? 0}건`;
-            const tdSt = document.createElement("td");
-            const stBadge = document.createElement("span");
-            stBadge.className = "cs-status-inline tone-neutral";
-            const stDot = document.createElement("span");
-            stDot.className = "cs-dot";
-            stBadge.append(stDot, document.createTextNode("감사 관측"));
-            tdSt.appendChild(stBadge);
-            tr.append(tdActor, tdRole, tdEv, tdSt);
-            frag.appendChild(tr);
-
-            const lastSeenKo = a.last_seen ? slHumanize.ts(a.last_seen) : "활동 기록 대기";
-            slItemRegistry.set(itemId, {
-              itemId,
-              title: actorKo,
-              subtitle: `사용자 · 권한 (IAM) · ${roleKo}`,
-              badgeText: "운영 이력 관측됨",
-              badgeTone: "live",
-              body: `최근 운영 이력에서 ${Number(a.events ?? 0).toLocaleString()}건의 이벤트가 관측된 주체입니다.`,
-              facts: [
-                ["역할 · 관측 건수", `${roleKo} (${role}) · ${Number(a.events ?? 0).toLocaleString()}건`],
-                ["최근 활동 시각", lastSeenKo],
-                ["권한 분리 경계", "승인자 ≠ 실행자 · 자가 승인 차단"]
-              ],
-              techFacts: [],
-              footerLinks: [
-                { href: buildCrossPanelUrl("audit", rawActor), label: "운영 이력 보기 →" }
-              ]
-            });
-          });
-          tbody.replaceChildren(frag);
-        } else {
-          tbody.replaceChildren(createEmptyTableRow(4, "등록된 사용자 또는 감사 관측 주체가 없습니다. 상단 폼에서 첫 사용자를 배정하세요."));
-        }
-        applyIamRoleFilter();
-      }
-
-      // 3. Render 15-Pantheon stewardship assignments table
-      const stBody = document.getElementById("slIamStewardTbody");
-      if (stBody && pantheonStewards.length > 0) {
-        let covered = 0, singlePt = 0, unassigned = 0;
-        const frag = document.createDocumentFragment();
-        const fmtDutyCell = (dutyObj) => {
-          if (!dutyObj || !dutyObj.assignee_id) return "미배정";
-          const id = String(dutyObj.assignee_id);
-          const nm = String(dutyObj.assignee_name || id);
-          return nm !== id ? `${nm} (${id})` : id;
-        };
-        pantheonStewards.forEach((st) => {
-          const ag = String(st.agent || "Odin");
-          const cov = String(st.coverage_status || "unassigned");
-          if (cov === "covered") covered += 1;
-          else if (cov === "single-point") singlePt += 1;
-          else unassigned += 1;
-          const itemId = `steward:${ag}`;
-          const tr = document.createElement("tr");
-          tr.className = "sl-selectable";
-          tr.setAttribute("data-sl-item-id", itemId);
-          tr.setAttribute("data-fdai-nav-row", "1");
-          tr.tabIndex = 0;
-          const tdAg = document.createElement("td");
-          tdAg.className = "cell-strong";
-          tdAg.textContent = ag;
-          const tdP = document.createElement("td");
-          tdP.className = st.primary ? "" : "cell-muted";
-          tdP.textContent = fmtDutyCell(st.primary);
-          const tdB = document.createElement("td");
-          tdB.className = st.backup ? "" : "cell-muted";
-          tdB.textContent = fmtDutyCell(st.backup);
-          const tdE = document.createElement("td");
-          tdE.className = st.escalation ? "" : "cell-muted";
-          tdE.textContent = fmtDutyCell(st.escalation);
-          const tdCov = document.createElement("td");
-          const covBadge = document.createElement("span");
-          const tone = cov === "covered" ? "live" : (cov === "single-point" ? "sre" : "neutral");
-          const lbl = cov === "covered" ? "✓ 충분" : (cov === "single-point" ? "! 단일 담당" : "- 미배정");
-          covBadge.className = `cs-status-inline tone-${tone}`;
-          const dot = document.createElement("span");
-          dot.className = "cs-dot";
-          covBadge.append(dot, document.createTextNode(lbl));
-          tdCov.appendChild(covBadge);
-          tr.append(tdAg, tdP, tdB, tdE, tdCov);
-          frag.appendChild(tr);
-
-          const missingRoles = [];
-          if (!st.primary?.assignee_id) missingRoles.push("주 담당");
-          if (!st.backup?.assignee_id) missingRoles.push("예비 담당");
-          slItemRegistry.set(itemId, {
-            itemId,
-            title: `${ag} 에이전트 담당자`,
-            subtitle: "사용자 · 권한 (IAM) · 15-판테온",
-            badgeText: lbl,
-            badgeTone: tone,
-            body: `${ag} 에이전트의 장애 알림·에스컬레이션 담당 체계입니다.`,
-            facts: [
-              ["주 담당 / 예비 담당", `${st.primary?.assignee_id ? fmtDutyCell(st.primary) : "미배정"} / ${st.backup?.assignee_id ? fmtDutyCell(st.backup) : "미배정"}`],
-              ["에스컬레이션", st.escalation?.assignee_id ? fmtDutyCell(st.escalation) : "미배정 (기본 Owner 적용)"],
-              ["보완 필요 항목", missingRoles.length ? `${missingRoles.join(" · ")} 미지정 (상단 배정 폼에서 지정)` : "이중 담당 충족"]
-            ],
-            techFacts: [],
-            footerLinks: [
-              { href: buildCrossPanelUrl("handover", ag), label: "인수인계 · 담당자 현황 →" },
-              { href: buildCrossPanelUrl("audit", ag), label: "운영 이력 보기 →" }
-            ]
-          });
-        });
-        stBody.replaceChildren(frag);
-        setTxt("slIamStewardCoverageSummary", `충분 ${covered} · 단일 ${singlePt} · 미배정 ${unassigned}`);
-      }
-      if (d.assignment_readiness) {
-        const rd = d.assignment_readiness;
-        setTxt("slIamStewardReadiness", `모드: ${rd.mode || "shadow"} · 리비전 #${rd.revision ?? "-"} · 케이스 ${rd.cases_total ?? 0}건`);
-      }
-
-      const inboxTitle = document.getElementById("slIamInboxTitle");
-      if (inboxTitle) {
-        inboxTitle.textContent = `권한 요청 · 실측 결정 이력 (대기 ${pendingReqs.length}건 · 기록 ${recDecisions.length}건)`;
-      }
-      setBadgeElement(
-        document.getElementById("slIamPendingCount"),
-        pendingReqs.length > 0 ? "human" : "neutral",
-        `대기 ${pendingReqs.length}건 · 결정 ${recDecisions.length}건`
-      );
-      const inboxList = document.getElementById("slIamInboxList");
-      if (inboxList) {
-        const frag = document.createDocumentFragment();
-        if (pendingReqs.length === 0 && recDecisions.length === 0) {
-          frag.appendChild(
-            createEmptyNoticeBox(
-              "수집된 대기 권한 요청 및 결정 이력 없음",
-              "PostgreSQL 실측 기준 대기 권한 요청 0건입니다. 상단 폼에서 새 권한 요청을 제출할 수 있으며, 자가 승인 차단·승인자 ≠ 실행자 규칙이 항상 적용됩니다."
-            )
-          );
-        } else {
-          pendingReqs.forEach((req) => {
-            const reqId = String(req.request_id || req.id || "req-live");
-            const reqRole = String(req.requested_role || req.role || "Reader");
-            const itemId = `iam-req:${reqId}`;
-            const box = document.createElement("div");
-            box.className = "sl-flat-item sl-selectable";
-            box.setAttribute("data-iam-req", reqId);
-            box.setAttribute("data-sl-item-id", itemId);
-            box.tabIndex = 0;
-            const resolvedActorId = String(req.actor_subject_id || currentIamActorId || "console-v4-operator");
-            box.setAttribute("data-iam-actor", resolvedActorId);
-            if (req.requester_subject_id) box.setAttribute("data-iam-requester", String(req.requester_subject_id));
-            if (req.target_subject_id) box.setAttribute("data-iam-target", String(req.target_subject_id));
-            const actorLower = resolvedActorId.toLowerCase();
-            const isSelfOwned = Boolean(req.self_owned)
-              || (Boolean(actorLower) && (
-                actorLower === String(req.requester_subject_id || "").trim().toLowerCase()
-                || actorLower === String(req.target_subject_id || "").trim().toLowerCase()
-              ));
-
-            const head = document.createElement("div");
-            head.className = "card-head";
-            const info = document.createElement("div");
-            const st = document.createElement("strong");
-            st.textContent = `${slHumanize.role(reqRole)} (${reqRole}) 권한 요청 · ${reqId}`;
-            const sub = document.createElement("div");
-            sub.className = "wb-item-sub";
-            sub.textContent = `대상: ${slHumanize.actor(req.target_subject_id)} · 요청자: ${slHumanize.actor(req.requester_subject_id)} · 범위: ${slHumanize.scopeLabel(req.scope || "subscription")} · 사유: ${req.reason || "-"}`;
-            info.append(st, sub);
-            const b = document.createElement("span");
-            b.className = isSelfOwned ? "cs-badge tone-sec" : "cs-badge tone-human";
-            b.setAttribute("data-iam-req-badge", "");
-            b.textContent = isSelfOwned ? "자가 승인 차단" : "검토 대기";
-            head.append(info, b);
-            box.appendChild(head);
-
-            if (isSelfOwned) {
-              const note = document.createElement("div");
-              note.className = "wb-item-sub";
-              note.textContent = "본인 요청은 자가 승인 금지 규칙에 따라 다른 소유자만 검토할 수 있습니다.";
-              box.appendChild(note);
-            } else {
-              const input = document.createElement("input");
-              input.type = "text";
-              input.className = "cs-input";
-              const charId = `slIamChar_${reqId.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
-              input.setAttribute("data-iam-reason", reqId);
-              input.setAttribute("aria-describedby", charId);
-              input.placeholder = "검토 사유 입력 (최소 20자 필수)...";
-              input.setAttribute("aria-label", `${reqId} 검토 사유`);
-              const foot = document.createElement("div");
-              foot.className = "card-head";
-              foot.style.alignItems = "center";
-              const cnt = document.createElement("span");
-              cnt.id = charId;
-              cnt.className = "cell-muted";
-              cnt.setAttribute("data-iam-char", reqId);
-              cnt.setAttribute("aria-live", "polite");
-              cnt.style.fontSize = "12px";
-              cnt.textContent = "0 / 20자 이상";
-              const tools = document.createElement("div");
-              tools.className = "toolbar-inline";
-              const rejBtn = document.createElement("button");
-              rejBtn.type = "button";
-              rejBtn.className = "cs-btn cs-btn-sm";
-              rejBtn.setAttribute("data-iam-decide", "reject");
-              rejBtn.setAttribute("data-iam-id", reqId);
-              rejBtn.setAttribute("data-action-risk", "write");
-              rejBtn.disabled = true;
-              rejBtn.textContent = "반려";
-              const appBtn = document.createElement("button");
-              appBtn.type = "button";
-              appBtn.className = "cs-btn cs-btn-sm cs-btn-accent";
-              appBtn.setAttribute("data-iam-decide", "approve");
-              appBtn.setAttribute("data-iam-id", reqId);
-              appBtn.setAttribute("data-action-risk", "write");
-              appBtn.disabled = true;
-              appBtn.textContent = "승인 제안";
-              tools.append(rejBtn, appBtn);
-              foot.append(cnt, tools);
-              box.append(input, foot);
-            }
-            frag.appendChild(box);
-            slItemRegistry.set(itemId, {
-              itemId,
-              title: `${slHumanize.role(reqRole)} 권한 요청`,
-              subtitle: "사용자 · 권한 (IAM) · 대기 요청",
-              badgeText: isSelfOwned ? "자가 승인 차단" : "검토 대기",
-              badgeTone: isSelfOwned ? "sec" : "human",
-              body: String(req.reason || "권한 부여 검토 요청입니다."),
-              facts: [
-                ["요청 역할 · 범위", `${slHumanize.role(reqRole)} (${reqRole}) · ${slHumanize.scopeLabel(req.scope || "subscription")}`],
-                ["대상 주체 · 요청자", `${slHumanize.actor(req.target_subject_id)} · 요청 ${slHumanize.actor(req.requester_subject_id)}`],
-                ["처리 조건", isSelfOwned ? "본인 요청은 승인 불가 (다른 Owner 검토 필요)" : "검토 사유 20자 이상 입력 후 승인 제안/반려 가능"]
-              ],
-              techFacts: [],
-              footerLinks: [
-                { href: buildCrossPanelUrl("audit", reqId), label: "운영 이력 보기 →" }
-              ]
-            });
-          });
-          recDecisions.forEach((rec) => {
-            const dec = rec.decision || {};
-            const reqId = String(dec.request_id || rec.key || "decision");
-            const itemId = `iam-req:${reqId}`;
-            const box = document.createElement("div");
-            box.className = "sl-flat-item sl-selectable";
-            box.setAttribute("data-sl-item-id", itemId);
-            box.tabIndex = 0;
-            const head = document.createElement("div");
-            head.className = "card-head";
-            const info = document.createElement("div");
-            const st = document.createElement("strong");
-            st.textContent = `${dec.decision === "approve" ? "권한 승인 제안 기록" : "권한 요청 반려 기록"} · ${reqId}`;
-            const sub = document.createElement("div");
-            sub.className = "wb-item-sub";
-            sub.textContent = `검토자: ${slHumanize.actor(dec.actor_subject_id)} · 시각: ${slHumanize.ts(rec.recorded_at)} · 사유: ${dec.reason || "-"}`;
-            info.append(st, sub);
-            const b = document.createElement("span");
-            b.className = "cs-status-inline";
-            setBadgeElement(b, dec.decision === "approve" ? "live" : "sec", dec.decision === "approve" ? "승인 제안됨" : "반려됨");
-            head.append(info, b);
-            box.appendChild(head);
-            frag.appendChild(box);
-            slItemRegistry.set(itemId, {
-              itemId,
-              title: dec.decision === "approve" ? "권한 승인 제안 기록" : "권한 요청 반려 기록",
-              subtitle: "사용자 · 권한 (IAM) · 결정 이력",
-              badgeText: dec.decision === "approve" ? "승인 제안됨" : "반려됨",
-              badgeTone: dec.decision === "approve" ? "live" : "sec",
-              body: String(dec.reason || "운영 이력에 기록된 권한 결정입니다."),
-              facts: [
-                ["검토자 · 결과", `${slHumanize.actor(dec.actor_subject_id)} · ${dec.decision === "approve" ? "승인 제안" : "반려"}`],
-                ["기록 시각", slHumanize.ts(rec.recorded_at)]
-              ],
-              techFacts: [],
-              footerLinks: [
-                { href: buildCrossPanelUrl("audit", reqId), label: "운영 이력 보기 →" }
-              ]
-            });
-          });
-        }
-        inboxList.replaceChildren(frag);
-      }
-      if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
-      return res.data;
-    }
-
     async function hydrateIntegrationsPanel() {
       if (!isLiveMode()) return null;
       captureSampleSnapshots();
@@ -873,7 +450,7 @@
       const badge = document.getElementById("slIntegrationsBadge");
       const mcpRev = d.mcp_catalog?.revision;
       const mcpRevTxt = mcpRev != null ? `리비전 ${mcpRev}` : "미측정";
-      setBadgeElement(badge, "live", `실측 연결됨 · MCP 카탈로그 ${mcpRevTxt} · 시크릿 미노출`);
+      setBadgeElement(badge, "live", `운영 데이터 연결 · MCP 카탈로그 ${mcpRevTxt} · 시크릿 미노출`);
       const elRev = document.getElementById("slIntMcpRev");
       if (elRev) elRev.textContent = `${mcpRevTxt} (서버 ${d.mcp_catalog?.mcp_server_count ?? 0}개)`;
       const elLinks = document.getElementById("slIntChannelLinks");
@@ -1095,7 +672,7 @@
           const b1Dot = document.createElement("span");
           b1Dot.className = "cs-dot";
           b1.appendChild(b1Dot);
-          b1.appendChild(document.createTextNode("실측 연결됨"));
+          b1.appendChild(document.createTextNode("운영 데이터 연결"));
           const b2 = document.createElement("span");
           b2.className = "sl-scope-meta";
           b2.textContent = "조회 전용 알림";
@@ -1516,11 +1093,11 @@
       }
 
       const retBadge = document.getElementById("slRetentionPolicyCountBadge");
-      setBadgeElement(retBadge, "live", `실측 연결됨 · 보존 정책 ${policies.length}건`);
+      setBadgeElement(retBadge, "live", `운영 데이터 연결 · 보존 정책 ${policies.length}건`);
       const modalRet = document.getElementById("slMemModalRetCount");
       if (modalRet) modalRet.textContent = `${policies.length}건 활성`;
       const statusBadge = document.getElementById("slMemoryStatusBadge");
-      setBadgeElement(statusBadge, "live", `실측 연결됨 · 메모 ${items.length}건 · 보존 ${policies.length}건`);
+      setBadgeElement(statusBadge, "live", `운영 데이터 연결 · 메모 ${items.length}건 · 보존 ${policies.length}건`);
 
       const tbody = document.getElementById("slRetentionPolicyBody");
       if (tbody) {

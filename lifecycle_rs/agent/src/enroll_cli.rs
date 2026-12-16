@@ -4,6 +4,7 @@
 //! request inside the installation boundary, prints the out-of-band `installation_key_id`,
 //! and submits `POST /v1/installations/{installation_id}/enrollment-request` to Lifecycle Hub.
 
+use crate::azure_auth::default_hub_token_provider;
 use fdai_http_runtime::axum::body::Bytes;
 use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
 use fdai_http_runtime::base64::Engine as _;
@@ -28,6 +29,8 @@ pub struct EnrollArgs {
     pub channel: String,
     pub region: String,
     pub version_range: String,
+    pub console_url: Option<String>,
+    pub hub_api_resource: Option<String>,
     pub key_file: Option<PathBuf>,
     pub dry_run: bool,
 }
@@ -124,6 +127,11 @@ pub fn parse_enroll_args(args: &[String]) -> Result<EnrollArgs, String> {
     let mut channel = String::from("RELEASE_CANDIDATE");
     let mut region = String::from("koreacentral");
     let mut version_range = String::from("*");
+    let mut console_url: Option<String> = None;
+    let mut hub_api_resource: Option<String> = std::env::var("FDAI_AGENT_HUB_API_RESOURCE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let mut key_file: Option<PathBuf> = None;
     let mut dry_run = false;
 
@@ -150,6 +158,14 @@ pub fn parse_enroll_args(args: &[String]) -> Result<EnrollArgs, String> {
                 version_range = args[idx + 1].clone();
                 idx += 2;
             }
+            "--console-url" if idx + 1 < args.len() => {
+                console_url = Some(args[idx + 1].trim().trim_end_matches('/').to_string());
+                idx += 2;
+            }
+            "--hub-api-resource" if idx + 1 < args.len() => {
+                hub_api_resource = Some(args[idx + 1].trim().to_string());
+                idx += 2;
+            }
             "--key-file" if idx + 1 < args.len() => {
                 key_file = Some(PathBuf::from(&args[idx + 1]));
                 idx += 2;
@@ -159,10 +175,19 @@ pub fn parse_enroll_args(args: &[String]) -> Result<EnrollArgs, String> {
                 idx += 1;
             }
             flag @ ("--hub-url" | "--installation-id" | "--channel" | "--region"
-            | "--version-range" | "--key-file") => {
+            | "--version-range" | "--console-url" | "--hub-api-resource" | "--key-file") => {
                 return Err(format!("missing value for {flag}"));
             }
             other => return Err(format!("unknown argument: {other}")),
+        }
+    }
+
+    if let Some(ref curl) = console_url {
+        let valid_scheme = curl.starts_with("https://")
+            || curl.starts_with("http://127.0.0.1")
+            || curl.starts_with("http://localhost");
+        if !valid_scheme {
+            return Err(format!("--console-url must use https:// (got: {curl})"));
         }
     }
 
@@ -176,6 +201,8 @@ pub fn parse_enroll_args(args: &[String]) -> Result<EnrollArgs, String> {
         } else {
             version_range.trim().to_string()
         },
+        console_url,
+        hub_api_resource: hub_api_resource.filter(|s| !s.is_empty()),
         key_file,
         dry_run,
     })
@@ -225,7 +252,7 @@ pub fn build_signed_enrollment(args: &EnrollArgs) -> Result<SignedEnrollmentEnve
     let pub_bytes = keypair.public_key().as_ref();
     let installation_key_id = sha256_prefix16(pub_bytes);
     let public_key_b64 = B64.encode(pub_bytes);
-    let payload = json!({
+    let mut payload = json!({
         "installation_id": args.installation_id,
         "installation_key_id": installation_key_id,
         "public_key_b64": public_key_b64,
@@ -234,6 +261,9 @@ pub fn build_signed_enrollment(args: &EnrollArgs) -> Result<SignedEnrollmentEnve
         "version_range": args.version_range,
         "schema_revision": 1,
     });
+    if let Some(ref curl) = args.console_url {
+        payload["console_url"] = json!(curl);
+    }
     let payload_bytes = serde_json::to_vec(&payload)
         .map_err(|e| format!("failed to serialize enrollment payload: {e}"))?;
     let sig = keypair.sign(&payload_bytes);
@@ -314,10 +344,25 @@ pub async fn run_enroll_cli(raw_args: &[String]) -> i32 {
         .header("content-type", "application/json")
         .header("accept", "application/json")
         .header("user-agent", "fdai-agent/0.1");
-    if let Ok(tok) = std::env::var("FDAI_HUB_BEARER_TOKEN") {
-        let trimmed = tok.trim();
-        if !trimmed.is_empty() && !trimmed.bytes().any(|b| b < 32 || b == 127) {
-            builder = builder.header("authorization", format!("Bearer {trimmed}"));
+    let mut resolved_bearer = std::env::var("FDAI_HUB_BEARER_TOKEN")
+        .or_else(|_| std::env::var("FDAI_AGENT_HUB_BEARER_TOKEN"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if resolved_bearer.is_none() {
+        if let Some(ref res) = args.hub_api_resource {
+            match default_hub_token_provider().acquire_token(res).await {
+                Ok(tok) => resolved_bearer = tok,
+                Err(e) => {
+                    eprintln!("fdai-agent enroll: failed to acquire hub bearer token: {e}");
+                    return 1;
+                }
+            }
+        }
+    }
+    if let Some(tok) = resolved_bearer {
+        if !tok.bytes().any(|b| b < 32 || b == 127) {
+            builder = builder.header("authorization", format!("Bearer {tok}"));
         }
     }
     let req = match builder.body(Full::new(Bytes::from(body_bytes))) {

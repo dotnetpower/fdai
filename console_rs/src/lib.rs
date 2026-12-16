@@ -2,6 +2,7 @@
 
 #![recursion_limit = "256"]
 
+pub mod access_gate;
 pub mod assets;
 pub mod code_security_context;
 pub mod code_security_snapshot;
@@ -692,6 +693,7 @@ async fn bridge_easy_auth_bearer(
 pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer();
     let gate_state = state.clone();
+    let access_state = state.clone();
     let auth_state = state.clone();
 
     Router::new()
@@ -754,8 +756,13 @@ pub fn build_router(state: AppState) -> Router {
             "/overview-components.html",
             get(|| async { Redirect::temporary("/components") }),
         )
+        .merge(access_gate::router())
         .merge(assets::router())
         .merge(domains::router())
+        .layer(middleware::from_fn_with_state(
+            access_state,
+            access_gate::enforce_console_access_gate,
+        ))
         .layer(middleware::from_fn_with_state(
             auth_state,
             bridge_easy_auth_bearer,

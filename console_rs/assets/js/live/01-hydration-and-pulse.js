@@ -565,7 +565,13 @@
     } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
   }
 
-  function savePulseWaveToSession() {
+  let pulseWaveSaveTimer = 0;
+  let pulseWaveLastSaveMs = 0;
+  function savePulseWaveToSessionNow() {
+    if (pulseWaveSaveTimer) {
+      window.clearTimeout(pulseWaveSaveTimer);
+      pulseWaveSaveTimer = 0;
+    }
     try {
       if (!window.sessionStorage) return;
       const nowSec = Math.floor(Date.now() / 1000);
@@ -575,8 +581,24 @@
         .sort((a, b) => a.sec - b.sec)
         .slice(-PULSE_WAVE_BUCKETS);
       window.sessionStorage.setItem(PULSE_WAVE_STORAGE_KEY, JSON.stringify(rows));
+      pulseWaveLastSaveMs = Date.now();
     } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
   }
+
+  function savePulseWaveToSession() {
+    const now = Date.now();
+    if (now - pulseWaveLastSaveMs >= 1000) {
+      savePulseWaveToSessionNow();
+      return;
+    }
+    if (!pulseWaveSaveTimer) {
+      pulseWaveSaveTimer = window.setTimeout(
+        savePulseWaveToSessionNow,
+        Math.max(100, 1000 - (now - pulseWaveLastSaveMs))
+      );
+    }
+  }
+  window.addEventListener("pagehide", savePulseWaveToSessionNow);
 
   loadPulseWaveFromSession();
 
@@ -1112,6 +1134,28 @@
     "monitoring.log-analytics": "Log Analytics 작업 영역",
     "ai.openai": "Azure OpenAI 서비스",
     "container.registry": "컨테이너 레지스트리 (ACR)",
+    "resource-group": "리소스 그룹",
+    "subscription": "Azure 구독",
+    "network.interface": "네트워크 인터페이스",
+    "network.subnet": "서브넷",
+    "network.public-ip": "공용 IP 주소",
+    "network.nat-gateway": "NAT 게이트웨이",
+    "network.route-table": "라우팅 테이블",
+    "network.bastion-host": "Bastion 호스트",
+    "network.firewall-policy": "방화벽 정책",
+    "network.private-dns-zone": "프라이빗 DNS 영역",
+    "object-storage": "스토리지 계정",
+    "secret-store": "키 자격 증명 모음 (Key Vault)",
+    "postgresql-server": "PostgreSQL 서버",
+    "disk": "관리 디스크",
+    "managed-identity": "관리 ID",
+    "authorization.role-assignment": "RBAC 역할 할당",
+    "observability.log-workspace": "로그 분석 작업 영역",
+    "observability.application-insights": "앱 성능 모니터링",
+    "observability.data-collection-rule": "데이터 수집 규칙",
+    "observability.action-group": "알림 작업 그룹",
+    "resource": "운영 리소스",
+    "azure.resource": "운영 리소스",
   };
 
   const ACTION_KIND_KO = {
@@ -1224,10 +1268,64 @@
     "unknown": "미측정",
   };
 
+  function extractResourceTypeFromScopeRef(raw) {
+    const cleaned = String(raw || "").trim().replace(/^resource:/i, "");
+    const low = cleaned.toLowerCase();
+    const isRef = low.startsWith("scope-")
+      || low.includes("/providers/")
+      || low.includes("/resource-group/")
+      || low.includes("/resourcegroups/")
+      || low.startsWith("/subscriptions/")
+      || low.includes("/subscription/");
+    if (!isRef) return "";
+    if (low.includes("/virtualmachinescalesets/")) return "compute.vm-scale-set";
+    if (low.includes("/virtualmachines/") && low.includes("/extensions/")) return "compute.vm-extension";
+    if (low.includes("/virtualmachines/")) return "compute.vm";
+    if (low.includes("/managedclusters/")) return "kubernetes-cluster";
+    if (low.includes("/registries/") && low.includes("containerregistry")) return "container.registry";
+    if (low.includes("/networksecuritygroups/")) return "network.network-security-group";
+    if (low.includes("/networkinterfaces/")) return "network.interface";
+    if (low.includes("/virtualnetworks/") && low.includes("/subnets/")) return "network.subnet";
+    if (low.includes("/virtualnetworks/")) return "network.vnet";
+    if (low.includes("/publicipaddresses/")) return "network.public-ip";
+    if (low.includes("/privateendpoints/")) return "network.private-endpoint";
+    if (low.includes("/privatednszones/")) return "network.private-dns-zone";
+    if (low.includes("/loadbalancers/")) return "network.load-balancer";
+    if (low.includes("/natgateways/")) return "network.nat-gateway";
+    if (low.includes("/routetables/")) return "network.route-table";
+    if (low.includes("/bastionhosts/")) return "network.bastion-host";
+    if (low.includes("/azurefirewalls/")) return "network.firewall";
+    if (low.includes("/firewallpolicies/")) return "network.firewall-policy";
+    if (low.includes("/vaults/")) return "secret-store";
+    if (low.includes("/storageaccounts/")) return "object-storage";
+    if (low.includes("/flexibleservers/")) return "postgresql-server";
+    if (low.includes("/disks/")) return "disk";
+    if (low.includes("/containerapps/")) return "compute.container-app";
+    if (low.includes("/jobs/")) return "compute.container-app-job";
+    if (low.includes("/workspaces/") && low.includes("operationalinsights")) return "observability.log-workspace";
+    if (low.includes("/components/") && low.includes("microsoft.insights")) return "observability.application-insights";
+    if (low.includes("/datacollectionrules/")) return "observability.data-collection-rule";
+    if (low.includes("/actiongroups/")) return "observability.action-group";
+    if (low.includes("/userassignedidentities/")) return "managed-identity";
+    if (low.includes("/roleassignments/")) return "authorization.role-assignment";
+    if (!low.includes("/providers/") && (low.includes("/resource-group/") || low.includes("/resourcegroups/"))) {
+      return "resource-group";
+    }
+    if (!low.includes("/providers/") && !low.includes("/resource-group/") && !low.includes("/resourcegroups/")
+      && (low.includes("/subscription/") || low.startsWith("/subscriptions/"))) {
+      return "subscription";
+    }
+    return "resource";
+  }
+
   function humanizeResourceType(raw) {
     const s = String(raw || "").trim();
     if (!s) return "관측 대상";
-    const key = s.toLowerCase();
+    const inferredFromRef = extractResourceTypeFromScopeRef(s);
+    if (inferredFromRef && RESOURCE_TYPE_KO[inferredFromRef]) {
+      return RESOURCE_TYPE_KO[inferredFromRef];
+    }
+    const key = s.replace(/^resource:/i, "").toLowerCase();
     if (key === "policies/**/*.rego" || key.endsWith(".rego")) return "전체 정책 규칙 (OPA Rego)";
     if (RESOURCE_TYPE_KO[key]) return RESOURCE_TYPE_KO[key];
     for (const [k, label] of Object.entries(RESOURCE_TYPE_KO)) {

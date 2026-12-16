@@ -1,0 +1,473 @@
+//! End-to-end verification of `AcaWorkloadExecutor` + `AgentReconciler` + live `fdai-hub`
+//! against mock Azure ARM Container Apps and Console health/Easy-Auth servers.
+
+use fdai_agent::aca_executor::{AcaTargetConfig, AcaWorkloadExecutor};
+use fdai_agent::azure_auth::StaticTokenProvider;
+use fdai_agent::reconciler::{AgentReconciler, ReconcileOutcome, ReconcilerConfig};
+use fdai_hub::hub_routes::build_lifecycle_hub_router_with_state;
+use fdai_hub::hub_state::{AcceptedCatalogRelease, AcceptedCatalogState, LifecycleHubState};
+use fdai_http_runtime::axum::extract::{Path, State};
+use fdai_http_runtime::axum::http::StatusCode;
+use fdai_http_runtime::axum::routing::get;
+use fdai_http_runtime::axum::{Json, Router};
+use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
+use fdai_http_runtime::base64::Engine as _;
+use fdai_http_runtime::ring::rand::SystemRandom;
+use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+const TEST_SUB: &str = "11111111-2222-3333-4444-555555555555";
+const TEST_RG: &str = "rg-fdai-aca-test";
+const TEST_REGISTRY: &str = "crtest.azurecr.io";
+
+#[derive(Clone)]
+struct MockAppState {
+    image: String,
+    rev_num: u64,
+    provisioning_state: String,
+    registries: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+struct MockArmState {
+    apps: Arc<Mutex<BTreeMap<String, MockAppState>>>,
+    patch_order: Arc<Mutex<Vec<(String, String)>>>,
+    console_healthy: Arc<AtomicBool>,
+    console_fail_open_auth: Arc<AtomicBool>,
+}
+
+async fn mock_get_app(
+    State(st): State<MockArmState>,
+    Path((_sub, _rg, app_name)): Path<(String, String, String)>,
+) -> (StatusCode, Json<Value>) {
+    let guard = st.apps.lock().unwrap();
+    let Some(app) = guard.get(&app_name) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "message": "app not found" } })),
+        );
+    };
+    let rev = format!("{app_name}--{:07}", app.rev_num);
+    let regs: Vec<Value> = app
+        .registries
+        .iter()
+        .map(|s| json!({ "server": s }))
+        .collect();
+    (
+        StatusCode::OK,
+        Json(json!({
+            "name": app_name,
+            "properties": {
+                "provisioningState": app.provisioning_state,
+                "latestRevisionName": rev,
+                "latestReadyRevisionName": rev,
+                "configuration": {
+                    "registries": regs
+                },
+                "template": {
+                    "containers": [
+                        {
+                            "name": app_name,
+                            "image": app.image
+                        }
+                    ]
+                }
+            }
+        })),
+    )
+}
+
+async fn mock_patch_app(
+    State(st): State<MockArmState>,
+    Path((_sub, _rg, app_name)): Path<(String, String, String)>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let new_img = body
+        .pointer("/properties/template/containers/0/image")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    {
+        let mut guard = st.apps.lock().unwrap();
+        let Some(app) = guard.get_mut(&app_name) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": { "message": "app not found" } })),
+            );
+        };
+        app.image = new_img.clone();
+        app.rev_num += 1;
+    }
+    if app_name == "ca-fdai-console-v4" && new_img.ends_with(":0.5.3") {
+        st.console_fail_open_auth.store(false, Ordering::SeqCst);
+        st.console_healthy.store(true, Ordering::SeqCst);
+    }
+    st.patch_order.lock().unwrap().push((app_name.clone(), new_img));
+    mock_get_app(State(st), Path((String::new(), String::new(), app_name))).await
+}
+
+async fn spawn_mock_arm_and_console(state: MockArmState) -> (String, String) {
+    let arm_router = Router::new()
+        .route(
+            "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.App/containerApps/{app}",
+            get(mock_get_app).patch(mock_patch_app),
+        )
+        .with_state(state.clone());
+    let arm_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let arm_addr = arm_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(arm_listener, arm_router).await;
+    });
+
+    let console_router = Router::new()
+        .route(
+            "/healthz",
+            get(|State(st): State<MockArmState>| async move {
+                if st.console_healthy.load(Ordering::SeqCst) {
+                    (StatusCode::OK, Json(json!({ "status": "ok" })))
+                } else {
+                    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "status": "unhealthy" })))
+                }
+            }),
+        )
+        .route(
+            "/readyz",
+            get(|State(st): State<MockArmState>| async move {
+                if st.console_healthy.load(Ordering::SeqCst) {
+                    (StatusCode::OK, Json(json!({ "status": "ready" })))
+                } else {
+                    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "status": "not_ready" })))
+                }
+            }),
+        )
+        .route(
+            "/api/v4/meta",
+            get(|State(st): State<MockArmState>| async move {
+                if st.console_fail_open_auth.load(Ordering::SeqCst) {
+                    (StatusCode::OK, Json(json!({ "leak": true })))
+                } else {
+                    (StatusCode::UNAUTHORIZED, Json(json!({ "error": "auth_required" })))
+                }
+            }),
+        )
+        .with_state(state);
+    let console_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let console_addr = console_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(console_listener, console_router).await;
+    });
+
+    (format!("http://{arm_addr}"), format!("http://{console_addr}"))
+}
+
+async fn spawn_hub_with_release(
+    installation_id: &str,
+    inst_pub_b64: &str,
+    release_id: &str,
+    images: Vec<Value>,
+) -> (String, String, String, Arc<LifecycleHubState>) {
+    let hub_state = LifecycleHubState::open_ephemeral_with_dev_channel("http://127.0.0.1:8022", true);
+    {
+        let mut data = hub_state.data.write().unwrap();
+        let mut channels = BTreeMap::new();
+        channels.insert(String::from("DEV"), vec![release_id.to_string()]);
+        data.accepted_catalog = Some(AcceptedCatalogState {
+            revision: 1,
+            sha256: format!("sha256:{}", "0".repeat(64)),
+            expires_at: String::from("2027-01-01T00:00:00Z"),
+            releases: vec![AcceptedCatalogRelease {
+                release_id: release_id.to_string(),
+                digest: format!("sha256:{}", "a".repeat(64)),
+                source_commit: String::from("0000000000000000000000000000000000000000"),
+                platform_tag: String::from("linux/amd64"),
+                channels: vec![String::from("DEV")],
+                recalled: false,
+                schema_target: Some(1),
+                schema_range: None,
+                images,
+                recall_notices: Vec::new(),
+            }],
+            channels,
+        });
+        data.installations.insert(
+            installation_id.to_string(),
+            fdai_hub::hub_state::InstallationRecord {
+                installation_id: installation_id.to_string(),
+                enrollment: String::from("enrolled"),
+                installation_key_id: String::from("test-inst-kid"),
+                installation_public_key_b64: Some(inst_pub_b64.to_string()),
+                channel: String::from("DEV"),
+                version_range: String::from("*"),
+                region: String::from("koreacentral"),
+                allowed_regions: vec![String::from("koreacentral")],
+                windows: Vec::new(),
+                plan_duration_minutes: 60,
+                product: Some(String::from("fdai-console")),
+                settings_digest: String::from("set-1"),
+                configuration_digest: String::from("cfg-1"),
+                reported_at: String::from("2026-12-16T00:00:00Z"),
+                schema_revision: 1,
+                current_release: Some(String::from("0.5.3")),
+                health: Some(String::from("healthy")),
+                entities: vec![fdai_hub::hub_state::EntityRecord {
+                    entity_id: format!("{installation_id}-core"),
+                    kind: String::from("application"),
+                    managed: true,
+                    ownership_gap: None,
+                    release_id: Some(String::from("0.5.3")),
+                    health: Some(String::from("healthy")),
+                }],
+                suppressions: Vec::new(),
+                last_evaluation: None,
+                plan_sequence: 0,
+                console_url: Some(String::from("https://console.example.test")),
+            },
+        );
+        hub_state
+            .evaluate_and_plan_locked(&mut data, installation_id)
+            .expect("evaluate plan");
+    }
+
+    let hub_key_id = hub_state.hub_key_id.clone();
+    let hub_pub_b64 = hub_state.hub_public_key_b64.clone();
+    let router = build_lifecycle_hub_router_with_state(Arc::clone(&hub_state));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, router).await;
+    });
+    (format!("http://{addr}"), hub_key_id, hub_pub_b64, hub_state)
+}
+
+fn temp_agent_files(prefix: &str) -> (PathBuf, PathBuf, String) {
+    static SEQ: AtomicU64 = AtomicU64::new(1);
+    let n = SEQ.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("fdai-aca-e2e-{prefix}-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let key_file = dir.join("agent.pkcs8");
+    let journal_file = dir.join("journal.json");
+    let rng = SystemRandom::new();
+    let doc = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
+    std::fs::write(&key_file, doc.as_ref()).unwrap();
+    let kp = Ed25519KeyPair::from_pkcs8(doc.as_ref()).unwrap();
+    let pub_b64 = B64.encode(kp.public_key().as_ref());
+    (key_file, journal_file, pub_b64)
+}
+
+fn initial_mock_apps() -> MockArmState {
+    let mut apps = BTreeMap::new();
+    for (app, img) in [
+        ("ca-fdai-core", format!("{TEST_REGISTRY}/fdai-core-control-plane:0.5.3")),
+        ("ca-fdai-operator", format!("{TEST_REGISTRY}/fdai-operator-service:0.5.3")),
+        ("ca-fdai-console-v4", format!("{TEST_REGISTRY}/fdai-console-v4:0.5.3")),
+    ] {
+        apps.insert(
+            app.to_string(),
+            MockAppState {
+                image: img,
+                rev_num: 1,
+                provisioning_state: String::from("Succeeded"),
+                registries: vec![TEST_REGISTRY.to_string()],
+            },
+        );
+    }
+    MockArmState {
+        apps: Arc::new(Mutex::new(apps)),
+        patch_order: Arc::new(Mutex::new(Vec::new())),
+        console_healthy: Arc::new(AtomicBool::new(true)),
+        console_fail_open_auth: Arc::new(AtomicBool::new(false)),
+    }
+}
+
+#[tokio::test]
+async fn aca_upgrade_full_lifecycle_succeeds_in_dependency_order_and_verifies_easy_auth() {
+    let mock_arm = initial_mock_apps();
+    let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
+    let (key_file, journal_file, inst_pub_b64) = temp_agent_files("ok");
+    let dg_core = format!("sha256:{}", "1".repeat(64));
+    let dg_op = format!("sha256:{}", "2".repeat(64));
+    let dg_con = format!("sha256:{}", "3".repeat(64));
+
+    let (hub_url, hub_key_id, hub_pub_b64, hub_state) = spawn_hub_with_release(
+        "inst-aca-1",
+        &inst_pub_b64,
+        "0.5.4",
+        vec![
+            json!({ "component": "core-control-plane", "image_digest": dg_core }),
+            json!({ "component": "operator-service", "image_digest": dg_op }),
+            json!({ "component": "console-v4", "image_digest": dg_con }),
+        ],
+    )
+    .await;
+
+    let mut aca_cfg = AcaTargetConfig::default_console_stack(
+        TEST_SUB.to_string(),
+        TEST_RG.to_string(),
+        Some(console_url),
+    );
+    aca_cfg.arm_base_url = arm_url;
+    aca_cfg.poll_ready_interval_ms = 10;
+    let executor =
+        AcaWorkloadExecutor::new(aca_cfg, Arc::new(StaticTokenProvider::new("mock-arm-token")))
+            .unwrap();
+
+    let reconciler = AgentReconciler::new(ReconcilerConfig {
+        hub_url,
+        installation_id: String::from("inst-aca-1"),
+        namespace: String::from("fdai"),
+        registry_prefix: TEST_REGISTRY.to_string(),
+        pinned_hub_key_id: hub_key_id,
+        pinned_hub_public_key_b64: hub_pub_b64,
+        allowed_entities: BTreeSet::from([String::from("inst-aca-1-core")]),
+        journal_path: journal_file,
+        key_file,
+        poll_interval_secs: 1,
+        rollout_timeout_secs: 20,
+        dry_run_only: false,
+        max_cycles: Some(1),
+    })
+    .unwrap();
+
+    let outcome = reconciler.reconcile_once(&executor).await.unwrap();
+    assert!(
+        matches!(outcome, ReconcileOutcome::Applied { ref target_release_id, .. } if target_release_id == "0.5.4"),
+        "expected Applied(0.5.4), got {outcome:?}"
+    );
+
+    // Dependency rollout order MUST be core -> operator -> console-v4.
+    let order: Vec<String> = mock_arm
+        .patch_order
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(app, _)| app.clone())
+        .collect();
+    assert_eq!(order, vec!["ca-fdai-core", "ca-fdai-operator", "ca-fdai-console-v4"]);
+
+    let data = hub_state.data.read().unwrap();
+    let inst = data.installations.get("inst-aca-1").unwrap();
+    assert_eq!(inst.current_release.as_deref(), Some("0.5.4"));
+    assert_eq!(inst.health.as_deref(), Some("healthy"));
+}
+
+#[tokio::test]
+async fn aca_upgrade_rolls_back_in_reverse_order_when_easy_auth_boundary_fails_open() {
+    let mock_arm = initial_mock_apps();
+    // Simulate a broken console revision that exposes /api/v4/meta unauthenticated (HTTP 200).
+    mock_arm.console_fail_open_auth.store(true, Ordering::SeqCst);
+    let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
+    let (key_file, journal_file, inst_pub_b64) = temp_agent_files("rb");
+
+    let (hub_url, hub_key_id, hub_pub_b64, hub_state) = spawn_hub_with_release(
+        "inst-aca-rb",
+        &inst_pub_b64,
+        "0.5.5",
+        vec![
+            json!({ "component": "core-control-plane", "image_digest": format!("sha256:{}", "4".repeat(64)) }),
+            json!({ "component": "operator-service", "image_digest": format!("sha256:{}", "5".repeat(64)) }),
+            json!({ "component": "console-v4", "image_digest": format!("sha256:{}", "6".repeat(64)) }),
+        ],
+    )
+    .await;
+
+    let mut aca_cfg = AcaTargetConfig::default_console_stack(
+        TEST_SUB.to_string(),
+        TEST_RG.to_string(),
+        Some(console_url),
+    );
+    aca_cfg.arm_base_url = arm_url;
+    aca_cfg.poll_ready_interval_ms = 10;
+    let executor =
+        AcaWorkloadExecutor::new(aca_cfg, Arc::new(StaticTokenProvider::new("mock-arm-token")))
+            .unwrap();
+
+    let reconciler = AgentReconciler::new(ReconcilerConfig {
+        hub_url,
+        installation_id: String::from("inst-aca-rb"),
+        namespace: String::from("fdai"),
+        registry_prefix: TEST_REGISTRY.to_string(),
+        pinned_hub_key_id: hub_key_id,
+        pinned_hub_public_key_b64: hub_pub_b64,
+        allowed_entities: BTreeSet::from([String::from("inst-aca-rb-core")]),
+        journal_path: journal_file,
+        key_file,
+        poll_interval_secs: 1,
+        rollout_timeout_secs: 1,
+        dry_run_only: false,
+        max_cycles: Some(1),
+    })
+    .unwrap();
+
+    let outcome = reconciler.reconcile_once(&executor).await.unwrap();
+    assert!(
+        matches!(outcome, ReconcileOutcome::RolledBack { .. }),
+        "expected RolledBack on fail-open auth boundary, got {outcome:?}"
+    );
+
+    let apps = mock_arm.apps.lock().unwrap();
+    assert_eq!(
+        apps.get("ca-fdai-console-v4").unwrap().image,
+        format!("{TEST_REGISTRY}/fdai-console-v4:0.5.3")
+    );
+    let data = hub_state.data.read().unwrap();
+    let inst = data.installations.get("inst-aca-rb").unwrap();
+    assert_eq!(inst.current_release.as_deref(), Some("0.5.3"));
+    assert!(!inst.suppressions.is_empty(), "failure rollback must add suppression");
+}
+
+#[tokio::test]
+async fn aca_dry_run_blocks_unconfigured_registry_without_mutating_apps() {
+    let mock_arm = initial_mock_apps();
+    let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
+    let (key_file, journal_file, inst_pub_b64) = temp_agent_files("dryfail");
+
+    let (hub_url, hub_key_id, hub_pub_b64, _hub_state) = spawn_hub_with_release(
+        "inst-aca-dry",
+        &inst_pub_b64,
+        "0.5.6",
+        vec![json!({ "component": "console-v4", "image_digest": format!("sha256:{}", "7".repeat(64)) })],
+    )
+    .await;
+
+    let mut aca_cfg = AcaTargetConfig::default_console_stack(
+        TEST_SUB.to_string(),
+        TEST_RG.to_string(),
+        Some(console_url),
+    );
+    aca_cfg.arm_base_url = arm_url;
+    aca_cfg.poll_ready_interval_ms = 10;
+    let executor =
+        AcaWorkloadExecutor::new(aca_cfg, Arc::new(StaticTokenProvider::new("mock-arm-token")))
+            .unwrap();
+
+    let reconciler = AgentReconciler::new(ReconcilerConfig {
+        hub_url,
+        installation_id: String::from("inst-aca-dry"),
+        namespace: String::from("fdai"),
+        registry_prefix: String::from("untrusted-registry.azurecr.io"),
+        pinned_hub_key_id: hub_key_id,
+        pinned_hub_public_key_b64: hub_pub_b64,
+        allowed_entities: BTreeSet::from([String::from("inst-aca-dry-core")]),
+        journal_path: journal_file,
+        key_file,
+        poll_interval_secs: 1,
+        rollout_timeout_secs: 10,
+        dry_run_only: false,
+        max_cycles: Some(1),
+    })
+    .unwrap();
+
+    let outcome = reconciler.reconcile_once(&executor).await.unwrap();
+    assert!(
+        matches!(outcome, ReconcileOutcome::Failed { ref reason_code, .. } if reason_code == "dry_run_failed"),
+        "expected dry_run_failed, got {outcome:?}"
+    );
+    assert!(
+        mock_arm.patch_order.lock().unwrap().is_empty(),
+        "dry-run rejection must perform zero ARM mutations"
+    );
+}

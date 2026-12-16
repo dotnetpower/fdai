@@ -42,10 +42,13 @@ pub(super) async fn api_settings_iam_azure_groups_patch(
     headers: HeaderMap,
     Json(req): Json<AzureIamGroupsPatchRequest>,
 ) -> Response {
-    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
-        Ok(actor) => actor,
-        Err((status, code)) => return settings_auth_error_response("settings-iam", status, code),
-    };
+    let verified_actor =
+        match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+            Ok(actor) => actor,
+            Err((status, code)) => {
+                return settings_auth_error_response("settings-iam", status, code)
+            }
+        };
     let workload_group = req.workload_group.trim().to_ascii_lowercase();
     let binding_mode = req.binding_mode.trim().to_ascii_lowercase();
     let custom_role_scope = req.custom_role_scope.trim().to_ascii_lowercase();
@@ -191,28 +194,63 @@ pub(super) async fn api_settings_iam(
         "direct_infra_mutation_blocked": true,
         "pim_required": false
     });
+    let db_configured = state.db.is_configured();
     if iam_up.reachable && iam_up.status == 200 {
         let mut data = json!({
             "iam": iam_up.payload.unwrap_or(Value::Null),
             "self": if self_up.reachable && self_up.status == 200 { self_up.payload.unwrap_or(Value::Null) } else { Value::Null }
         });
-        let mut db_enriched = false;
-        if state.db.is_configured() {
+        let mut db_connected = false;
+        if db_configured {
             if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
-                db_enriched = enrich_json_value(&mut data, &db_data);
+                db_connected = true;
+                let _ = enrich_json_value(&mut data, &db_data);
+                if let Some(obj) = data.as_object_mut() {
+                    for key in [
+                        "pending_requests",
+                        "access_requests",
+                        "recorded_decisions",
+                        "managed_users",
+                        "revoked_users",
+                        "revoked_assignments",
+                    ] {
+                        if !obj.contains_key(key) {
+                            if let Some(val) = db_data.get(key) {
+                                obj.insert(key.to_string(), val.clone());
+                            }
+                        }
+                    }
+                }
             }
         }
+        let self_sid = data
+            .pointer("/self/principal/subject_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let self_usr = data
+            .pointer("/self/principal/username")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let local_az = if is_placeholder_dev_principal(self_sid, self_usr) {
+            resolve_cached_local_azure_principal().await
+        } else {
+            None
+        };
+        enrich_iam_self_and_session_principals(&mut data, local_az.as_ref());
+        let db_degraded = db_configured && !db_connected;
         let mut resp = json!({
-            "source": if db_enriched { "operator-service+postgres" } else { "operator-service" },
+            "source": if db_connected { "operator-service+postgres" } else { "operator-service" },
             "domain": "settings",
             "panel": "settings-iam",
             "measurement_status": "measured",
             "measurement_state": "measured",
+            "db_connected": db_connected,
+            "db_degraded": db_degraded,
             "invariants": invariants,
             "azure_iam_groups": azure_iam_groups,
             "data": data
         });
-        if state.db.is_configured() {
+        if db_configured {
             if let Some(obj) = resp.as_object_mut() {
                 obj.insert(
                     "db_writes_allowed".to_string(),
@@ -223,8 +261,10 @@ pub(super) async fn api_settings_iam(
         return settings_json_response(StatusCode::OK, resp);
     }
 
-    if state.db.is_configured() {
-        if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+    if db_configured {
+        if let Some(mut db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+            let local_az = resolve_cached_local_azure_principal().await;
+            enrich_iam_self_and_session_principals(&mut db_data, local_az.as_ref());
             return settings_json_response(
                 StatusCode::OK,
                 json!({
@@ -233,6 +273,8 @@ pub(super) async fn api_settings_iam(
                     "panel": "settings-iam",
                     "measurement_status": "measured",
                     "measurement_state": "measured",
+                    "db_connected": true,
+                    "db_degraded": false,
                     "invariants": invariants,
                     "azure_iam_groups": azure_iam_groups,
                     "db_writes_allowed": state.db.settings_mutations_allowed(),
@@ -272,10 +314,13 @@ pub(super) async fn api_settings_iam_decision(
     headers: HeaderMap,
     Json(req): Json<IamDecisionRequest>,
 ) -> Response {
-    let verified_caller = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
-        Ok(actor) => actor,
-        Err((status, code)) => return settings_auth_error_response("settings-iam", status, code),
-    };
+    let verified_caller =
+        match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+            Ok(actor) => actor,
+            Err((status, code)) => {
+                return settings_auth_error_response("settings-iam", status, code)
+            }
+        };
     let req_id = req.request_id.trim();
     if req_id.is_empty() || req_id.len() > MAX_ID_LEN || has_control_chars(req_id) {
         return settings_json_response(
@@ -305,11 +350,12 @@ pub(super) async fn api_settings_iam_decision(
         .and_then(Value::as_str)
         .map(str::to_string);
 
-    let fallback_actor = if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
-        Some(verified_caller.as_str())
-    } else {
-        req.actor_subject_id.as_deref()
-    };
+    let fallback_actor =
+        if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
+            Some(verified_caller.as_str())
+        } else {
+            req.actor_subject_id.as_deref()
+        };
     let effective_actor = verified_actor
         .as_deref()
         .or(fallback_actor)
@@ -342,44 +388,57 @@ pub(super) async fn api_settings_iam_decision(
         );
     }
 
-    let is_self_action = req.self_owned == Some(true)
-        || (!effective_actor.is_empty()
-            && ((!requester.is_empty() && effective_actor.eq_ignore_ascii_case(requester))
-                || (!target.is_empty() && effective_actor.eq_ignore_ascii_case(target))));
+    let key_seg = sanitize_kv_segment(req_id);
+    let db_mutations_active = state.db.settings_mutations_allowed();
+    let (stored_request, existing_decision) = if db_mutations_active {
+        let req_kv_key = format!("settings:iam:request:{key_seg}");
+        let dec_kv_key = format!("settings:iam:decision:{key_seg}");
+        let (req_res, dec_res) = tokio::join!(
+            repos::settings::fetch_kv_exact(&state.db, &req_kv_key),
+            repos::settings::fetch_kv_exact(&state.db, &dec_kv_key),
+        );
+        let req_opt = match req_res {
+            Ok(v) => v.map(|(val, _)| val),
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
+        };
+        let dec_opt = match dec_res {
+            Ok(v) => v.map(|(val, _)| val),
+            Err(error) => return settings_persistence_failure("settings-iam", &error),
+        };
+        (req_opt, dec_opt)
+    } else {
+        (None, None)
+    };
 
-    if is_self_action {
-        return settings_json_response(
-            StatusCode::FORBIDDEN,
-            json!({
-                "error": "self_approval_blocked",
-                "message": "Approver, requester, and target identities must be distinct; self-approval is strictly prohibited",
-                "invariants": {
-                    "approver_ne_executor": true,
-                    "self_approval_blocked": true
+    let resolved_subjects = match validate_authoritative_decision(
+        effective_actor,
+        requester,
+        target,
+        req.self_owned == Some(true),
+        stored_request.as_ref(),
+        existing_decision.as_ref(),
+        db_mutations_active,
+    ) {
+        Ok(subjects) => subjects,
+        Err((status, code, msg)) => {
+            let mut body = json!({
+                "error": code,
+                "message": msg
+            });
+            if code == "self_approval_blocked" {
+                if let Some(obj) = body.as_object_mut() {
+                    obj.insert(
+                        "invariants".to_string(),
+                        json!({
+                            "approver_ne_executor": true,
+                            "self_approval_blocked": true
+                        }),
+                    );
                 }
-            }),
-        );
-    }
-
-    // Fail-closed: both actor and requester identities must be known so self-approval cannot be bypassed.
-    if effective_actor.is_empty() {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "actor_subject_id_required",
-                "message": "actor_subject_id (or authenticated /iam/self principal) is required to enforce approver != requester separation"
-            }),
-        );
-    }
-    if requester.is_empty() {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "requester_subject_id_required",
-                "message": "requester_subject_id is required to enforce approver != requester separation"
-            }),
-        );
-    }
+            }
+            return settings_json_response(status, body);
+        }
+    };
 
     let trimmed_reason = req.reason.trim();
     if has_control_chars(trimmed_reason) {
@@ -410,8 +469,10 @@ pub(super) async fn api_settings_iam_decision(
         "decision": req.decision,
         "reason": trimmed_reason,
         "actor_subject_id": effective_actor,
-        "requester_subject_id": requester,
-        "target_subject_id": target,
+        "requester_subject_id": resolved_subjects.requester_subject_id,
+        "target_subject_id": resolved_subjects.target_subject_id,
+        "requested_role": resolved_subjects.requested_role,
+        "scope": resolved_subjects.scope,
         "authority": "proposal_only",
         "execution_authority": false,
         "self_approval_blocked": true
@@ -419,8 +480,7 @@ pub(super) async fn api_settings_iam_decision(
 
     let upstream_ok = self_up.reachable && self_up.status == 200;
 
-    if state.db.settings_mutations_allowed() {
-        let key_seg = sanitize_kv_segment(req_id);
+    if db_mutations_active {
         let kv_key = format!("settings:iam:decision:{key_seg}");
         let idem = extract_idempotency_key(&headers, "settings-iam-decision");
         let actor_label = if effective_actor.is_empty() {
@@ -532,10 +592,13 @@ pub(super) async fn api_settings_iam_user_assign(
     headers: HeaderMap,
     Json(req): Json<IamUserAssignRequest>,
 ) -> Response {
-    let verified_caller = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
-        Ok(actor) => actor,
-        Err((status, code)) => return settings_auth_error_response("settings-iam", status, code),
-    };
+    let verified_caller =
+        match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+            Ok(actor) => actor,
+            Err((status, code)) => {
+                return settings_auth_error_response("settings-iam", status, code)
+            }
+        };
     let subject_id = req.subject_id.trim();
     if subject_id.is_empty()
         || subject_id.len() > MAX_ID_LEN
@@ -652,11 +715,12 @@ pub(super) async fn api_settings_iam_user_assign(
         .and_then(|p| p.pointer("/principal/subject_id"))
         .and_then(Value::as_str)
         .map(str::to_string);
-    let fallback_actor = if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
-        Some(verified_caller.as_str())
-    } else {
-        req.actor_subject_id.as_deref()
-    };
+    let fallback_actor =
+        if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
+            Some(verified_caller.as_str())
+        } else {
+            req.actor_subject_id.as_deref()
+        };
     let effective_actor = verified_actor
         .as_deref()
         .or(fallback_actor)
@@ -852,7 +916,7 @@ pub(super) async fn api_settings_iam_request_create(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let request_id = format!("req-iam-{}", now_ms % 100_000_000);
+    let request_id = generate_iam_request_id(now_ms);
     let record = json!({
         "request_id": request_id,
         "requester_subject_id": requester,
@@ -930,10 +994,13 @@ pub(super) async fn api_settings_iam_assignment_upsert(
     headers: HeaderMap,
     Json(req): Json<IamAssignmentUpsertRequest>,
 ) -> Response {
-    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
-        Ok(actor) => actor,
-        Err((status, code)) => return settings_auth_error_response("settings-iam", status, code),
-    };
+    let verified_actor =
+        match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
+            Ok(actor) => actor,
+            Err((status, code)) => {
+                return settings_auth_error_response("settings-iam", status, code)
+            }
+        };
     let Some(agent) = normalize_pantheon_agent(&req.agent) else {
         return settings_json_response(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -1338,12 +1405,13 @@ pub(super) async fn api_settings_integrations_patch(
     headers: HeaderMap,
     Json(req): Json<IntegrationsPatchRequest>,
 ) -> Response {
-    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
-        Ok(actor) => actor,
-        Err((status, code)) => {
-            return settings_auth_error_response("settings-integrations", status, code);
-        }
-    };
+    let verified_actor =
+        match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+            Ok(actor) => actor,
+            Err((status, code)) => {
+                return settings_auth_error_response("settings-integrations", status, code);
+            }
+        };
     let email_mode = req.email_mode.as_deref().map(str::trim);
     let ocr_provider = req.ocr_provider.as_deref().map(str::trim);
     if email_mode.is_none() && ocr_provider.is_none() && req.custom_email.is_none() {
@@ -1482,12 +1550,13 @@ pub(super) async fn api_settings_integrations_test(
     headers: HeaderMap,
     Json(req): Json<IntegrationTestRequest>,
 ) -> Response {
-    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
-        Ok(actor) => actor,
-        Err((status, code)) => {
-            return settings_auth_error_response("settings-integrations", status, code);
-        }
-    };
+    let verified_actor =
+        match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+            Ok(actor) => actor,
+            Err((status, code)) => {
+                return settings_auth_error_response("settings-integrations", status, code);
+            }
+        };
     let channel = req.channel.trim();
     if channel.is_empty() || channel.len() > MAX_ID_LEN || has_control_chars(channel) {
         return settings_json_response(
@@ -1737,22 +1806,18 @@ pub(super) async fn probe_service_healthz(name: &'static str, port: u16, base_ur
     match res {
         Ok(Ok(resp)) => {
             let code = resp.status().as_u16();
-            let parsed_body: Option<Value> = match timeout(
-                Duration::from_millis(150),
-                resp.into_body().collect(),
-            )
-            .await
-            {
-                Ok(Ok(collected)) => {
-                    let bytes = collected.to_bytes();
-                    if bytes.len() <= 8192 {
-                        serde_json::from_slice::<Value>(&bytes).ok()
-                    } else {
-                        None
+            let parsed_body: Option<Value> =
+                match timeout(Duration::from_millis(150), resp.into_body().collect()).await {
+                    Ok(Ok(collected)) => {
+                        let bytes = collected.to_bytes();
+                        if bytes.len() <= 8192 {
+                            serde_json::from_slice::<Value>(&bytes).ok()
+                        } else {
+                            None
+                        }
                     }
-                }
-                _ => None,
-            };
+                    _ => None,
+                };
             let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             let rss_mb = parsed_body
                 .as_ref()

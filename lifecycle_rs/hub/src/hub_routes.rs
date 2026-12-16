@@ -393,6 +393,20 @@ async fn handle_post_enrollment(
     if guard.installations.contains_key(&inst_id) {
         return err_resp(&HubError::conflict("installation_already_enrolled"));
     }
+    let console_url = body
+        .get("console_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.trim_end_matches('/').to_string());
+    if let Some(ref url) = console_url {
+        let valid_scheme = url.starts_with("https://")
+            || url.starts_with("http://127.0.0.1")
+            || url.starts_with("http://localhost");
+        if !valid_scheme || url.len() > 256 || url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+            return err_resp(&HubError::unprocessable("console_url_invalid"));
+        }
+    }
     let rec = PendingEnrollmentRecord {
         installation_id: inst_id.clone(),
         installation_key_id: key_id.clone(),
@@ -409,6 +423,7 @@ async fn handle_post_enrollment(
         reported_at: now_s,
         schema_revision,
         configuration_digest: cfg_dig,
+        console_url,
     };
     guard.pending_enrollments.insert(inst_id.clone(), rec.clone());
     LifecycleHubState::append_audit(&mut guard, "enrollment_requested", &inst_id, &key_id);
@@ -481,6 +496,7 @@ async fn handle_approve_enrollment(
         suppressions: Vec::new(),
         last_evaluation: None,
         plan_sequence: 0,
+        console_url: pending.console_url,
     });
     LifecycleHubState::append_audit(&mut guard, "enrollment_approved", &inst_id, key_id);
     let _ = st.evaluate_and_plan_locked(&mut guard, &inst_id);
@@ -611,6 +627,9 @@ async fn handle_post_state(
     let Some(inst) = guard.installations.get_mut(&inst_id) else {
         return err_resp(&HubError::not_found("unknown_installation"));
     };
+    if st.remote_policy.is_remote_mode() && provided_sig.is_none() {
+        return err_resp(&HubError::new(403, "agent_signature_required"));
+    }
     if let Some(sig) = provided_sig {
         let Some(pk) = inst.installation_public_key_b64.as_deref() else {
             return err_resp(&HubError::new(403, "installation_public_key_missing"));
@@ -668,6 +687,9 @@ async fn handle_post_report(
     if outcome.is_empty() { return err_resp(&HubError::unprocessable("report_invalid")); }
 
     let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
+    if st.remote_policy.is_remote_mode() && provided_sig.is_none() {
+        return err_resp(&HubError::new(403, "agent_signature_required"));
+    }
     if let Some(sig) = provided_sig {
         let Some(pk) = guard
             .installations

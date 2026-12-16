@@ -1408,7 +1408,10 @@
     [/^최신\s*([\d,]+)건\s*→$/, (_m, n) => `Latest ${n} →`],
 
     // KPI cards & numeric counters
+    [/^Azure 리소스\s+([\d,]+)개\s*·\s*온톨로지 객체\s+([\d,]+)개$/, (_m, a, b) => `${a} Azure resources · ${b} ontology objects`],
     [/^Azure 리소스\s+([\d,]+)개$/, (_m, n) => `${n} Azure resources`],
+    [/^정상\s+([\d,]+)개$/, (_m, n) => `${n} healthy`],
+    [/^정상 상태 미측정$/, () => "Healthy state not measured"],
     [/^상태 미수집\s+([\d,]+)개$/, (_m, n) => `${n} state uncollected`],
     [/^상태 미수집 리소스 안내\s*\(([^)]+)\)$/, (_m, inner) => `Uncollected Resource State Notice (${tr(inner)})`],
     [/^미관측\s*·\s*미수집 리소스 분리 안내\s*\(([^)]+)\)$/, (_m, inner) => `Unobserved / Uncollected Resources Separated (${tr(inner)})`],

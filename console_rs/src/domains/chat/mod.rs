@@ -143,7 +143,10 @@ mod part10_snapshot_staleness;
 use part10_snapshot_staleness::{
     append_stale_snapshot_banner_if_needed, append_strong_rag_evidence_if_needed,
     compute_snapshot_age_and_status, compute_snapshot_staleness_warning,
-    format_freshness_age_fields, parse_iso_utc_to_unix_secs,
+    format_freshness_age_fields, format_isolated_breakdown_suffix,
+    format_ontology_overview_fallback, parse_iso_utc_to_unix_secs,
+    resolve_azure_connectivity_counts, select_freshest_observation_iso,
+    OntologyOverviewFallbackParts,
 };
 mod part4_friendly_safe_summary_fallba;
 #[allow(unused_imports)]

@@ -1,0 +1,976 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>접근 권한 필요 · FDAI Operations Console</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
+  <link rel="stylesheet" href="/assets/fdai-console-shared.css">
+  <style>
+/*FDAI_ACCESS_STYLE*/
+  </style>
+  <!--FDAI_ACCESS_BOOTSTRAP-->
+</head>
+<body>
+  <div class="ar-nebula" aria-hidden="true">
+    <div class="ar-nebula-band"></div>
+    <div class="ar-cloud ar-cloud-a"></div>
+    <div class="ar-cloud ar-cloud-b"></div>
+    <div class="ar-cloud ar-cloud-c"></div>
+    <div class="ar-cloud ar-cloud-d"></div>
+    <canvas id="arStarCanvas"></canvas>
+    <div class="ar-nebula-grain"></div>
+    <div class="ar-nebula-vignette"></div>
+  </div>
+
+  <div class="ar-shell">
+    <header class="ar-topbar">
+      <div class="ar-brand">
+        <span class="ar-brand-mark">
+          <img src="/brand/fdai-favicon.svg" alt="" width="20" height="20">
+        </span>
+        <span class="ar-brand-text">
+          <span class="ar-brand-name">FDAI</span>
+          <span class="ar-brand-sub">Operations Console</span>
+        </span>
+      </div>
+      <div class="ar-controls">
+        <button type="button" class="ar-icon-btn" id="arThemeBtn" aria-label="테마 전환" title="테마 전환">
+          <svg id="arThemeIconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:block">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="arThemeIconMoon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display:none">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button>
+        <div class="ar-lang" role="group" aria-label="Language">
+          <button type="button" id="arLangKo" aria-pressed="true">KO</button>
+          <button type="button" id="arLangEn" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="ar-preview-banner" id="arPreviewBanner" hidden>
+      <span id="arPreviewText"></span>
+    </div>
+
+    <main class="ar-monolith" role="main" aria-labelledby="arTitle">
+      <section class="ar-pane-editorial">
+        <div class="ar-editorial-top">
+          <span class="ar-pill" id="arBadge">
+            <span class="ar-dot" id="arBadgeDot" aria-hidden="true"></span>
+            <span id="arBadgeText">접근 권한 필요</span>
+          </span>
+          <h1 class="ar-title" id="arTitle">FDAI 콘솔 접근 권한이 아직 부여되지 않았습니다</h1>
+          <p class="ar-desc" id="arDesc"></p>
+
+          <ol class="ar-steps" id="arSteps" aria-label="접근 승인 절차">
+            <li class="ar-step" id="arStep1" data-state="done">
+              <span class="ar-step-node" aria-hidden="true">1</span>
+              <div class="ar-step-body">
+                <span class="ar-step-title" id="arStep1Title"></span>
+                <span class="ar-step-sub" id="arStep1Sub"></span>
+              </div>
+            </li>
+            <li class="ar-step" id="arStep2" data-state="active">
+              <span class="ar-step-node" aria-hidden="true">2</span>
+              <div class="ar-step-body">
+                <span class="ar-step-title" id="arStep2Title"></span>
+                <span class="ar-step-sub" id="arStep2Sub"></span>
+              </div>
+            </li>
+            <li class="ar-step" id="arStep3" data-state="upcoming">
+              <span class="ar-step-node" aria-hidden="true">3</span>
+              <div class="ar-step-body">
+                <span class="ar-step-title" id="arStep3Title"></span>
+                <span class="ar-step-sub" id="arStep3Sub"></span>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <p class="ar-security-note" id="arFootNoteWrap">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+            <path d="M9 12l2 2 4-4"></path>
+          </svg>
+          <span id="arFootNote"></span>
+        </p>
+      </section>
+
+      <section class="ar-pane-action">
+        <div id="arUnauthSection" class="ar-unauth-box" hidden>
+          <h2 class="ar-unauth-heading" id="arUnauthHeading"></h2>
+          <p class="ar-unauth-copy" id="arUnauthCopy"></p>
+          <div>
+            <a class="ar-btn ar-btn-primary" id="arSignInLink" href="/.auth/login/aad?post_login_redirect_uri=/">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+                <polyline points="10 17 15 12 10 7"></polyline>
+                <line x1="15" y1="12" x2="3" y2="12"></line>
+              </svg>
+              <span id="arSignInText">Microsoft Entra ID로 로그인</span>
+            </a>
+          </div>
+        </div>
+
+        <div id="arAuthSection" class="ar-auth-stack" hidden>
+          <div>
+            <p class="ar-section-label" id="arIdentityHeading">인증된 계정 정보</p>
+            <dl class="ar-identity">
+              <div class="ar-id-cell">
+                <dt id="arLblAccount">로그인 계정</dt>
+                <dd id="arValAccount">-</dd>
+              </div>
+              <div class="ar-id-cell">
+                <dt id="arLblCurrentRole">현재 FDAI 역할</dt>
+                <dd id="arValCurrentRole">-</dd>
+              </div>
+              <div class="ar-id-cell">
+                <dt id="arLblSubject">디렉터리 개체 ID</dt>
+                <dd class="ar-oid-row">
+                  <span class="ar-mono" id="arValSubject">-</span>
+                  <button type="button" class="ar-copy-btn" id="arCopyOidBtn" hidden>복사</button>
+                </dd>
+              </div>
+              <div class="ar-id-cell">
+                <dt id="arLblRequestedRole">신청 대상 역할</dt>
+                <dd id="arValRequestedRole">Reader (조회자)</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div class="ar-status-box" id="arStatusBox" role="status" aria-live="polite" hidden>
+            <div class="ar-status-head">
+              <span class="ar-status-title" id="arStatusTitle"></span>
+              <span class="ar-pill">
+                <span class="ar-dot" id="arStatusDot" aria-hidden="true"></span>
+                <span id="arStatusPillText"></span>
+              </span>
+            </div>
+            <p class="ar-status-body" id="arStatusBody"></p>
+            <div class="ar-status-meta" id="arStatusMeta"></div>
+            <span class="ar-poll-note" id="arPollNote" hidden></span>
+          </div>
+
+          <form class="ar-form" id="arRequestForm" hidden>
+            <div class="ar-form-label-row">
+              <label for="arReasonInput" id="arLblReason">권한 신청 사유 (선택)</label>
+              <span class="ar-char-count" id="arCharCount">0 / 500</span>
+            </div>
+            <textarea id="arReasonInput" maxlength="500" autocomplete="off"></textarea>
+            <div class="ar-form-foot">
+              <span class="ar-hint" id="arReasonHint"></span>
+              <button type="submit" class="ar-btn ar-btn-primary" id="arSubmitBtn">Reader 권한 신청</button>
+            </div>
+          </form>
+
+          <div class="ar-alert" id="arErrorBox" role="alert" hidden></div>
+
+          <div class="ar-actions">
+            <div class="ar-actions-left">
+              <button type="button" class="ar-btn" id="arCheckBtn">권한 다시 확인</button>
+              <a class="ar-btn" id="arRefreshLoginLink" href="/.auth/login/aad?post_login_redirect_uri=/">권한 갱신 (재로그인)</a>
+            </div>
+            <a class="ar-btn ar-btn-ghost" id="arSignOutLink" href="/.auth/logout?post_logout_redirect_uri=/">다른 계정으로 로그인 / 로그아웃</a>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+  (() => {
+    const $ = (id) => document.getElementById(id);
+
+    function resolveInitialTheme() {
+      const qs = new URLSearchParams(window.location.search).get("theme");
+      if (qs === "dark" || qs === "light") return qs;
+      try {
+        const stored = localStorage.getItem("fdai_v4_theme");
+        if (stored === "dark" || stored === "light") return stored;
+      } catch (_) {}
+      return "dark";
+    }
+
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      const sun = $("arThemeIconSun");
+      const moon = $("arThemeIconMoon");
+      if (sun && moon) {
+        sun.style.display = theme === "dark" ? "block" : "none";
+        moon.style.display = theme === "dark" ? "none" : "block";
+      }
+      if (typeof window.__arRedrawStars === "function") {
+        window.__arRedrawStars(true);
+      }
+    }
+
+    let currentTheme = resolveInitialTheme();
+    applyTheme(currentTheme);
+
+    /* Procedural high-DPI volumetric nebula filaments, galactic dust band & starfield */
+    (function initStarfield() {
+      const canvas = $("arStarCanvas");
+      if (!canvas || !canvas.getContext) return;
+      const ctx = canvas.getContext("2d");
+      const nebulaOffscreen = document.createElement("canvas");
+      const nebCtx = nebulaOffscreen.getContext("2d");
+      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      let width = 0;
+      let height = 0;
+      let dpr = 1;
+      let rafId = 0;
+      let stars = [];
+
+      function seededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return () => {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      function paintOffscreenNebula() {
+        if (!nebCtx || width <= 0 || height <= 0) return;
+        nebulaOffscreen.width = Math.max(1, Math.floor(width));
+        nebulaOffscreen.height = Math.max(1, Math.floor(height));
+        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+        const rand = seededRandom(847291);
+        nebCtx.clearRect(0, 0, width, height);
+
+        /* Sweeping diagonal galactic nebula plumes (Carina / Orion inspired) */
+        const darkClouds = [
+          { x: 0.14, y: 0.18, rx: 0.42, ry: 0.24, rot: -0.45, color: [45, 212, 191], a: 0.16 },
+          { x: 0.26, y: 0.30, rx: 0.34, ry: 0.18, rot: -0.38, color: [56, 139, 253], a: 0.18 },
+          { x: 0.52, y: 0.46, rx: 0.48, ry: 0.15, rot: -0.34, color: [110, 148, 255], a: 0.11 },
+          { x: 0.78, y: 0.62, rx: 0.38, ry: 0.22, rot: -0.30, color: [147, 94, 248], a: 0.19 },
+          { x: 0.86, y: 0.24, rx: 0.28, ry: 0.16, rot: -0.52, color: [216, 120, 212], a: 0.13 },
+          { x: 0.68, y: 0.36, rx: 0.24, ry: 0.12, rot: -0.26, color: [244, 196, 138], a: 0.08 },
+          { x: 0.22, y: 0.78, rx: 0.32, ry: 0.17, rot: -0.22, color: [34, 184, 207], a: 0.12 }
+        ];
+        const lightClouds = [
+          { x: 0.14, y: 0.18, rx: 0.42, ry: 0.24, rot: -0.45, color: [20, 184, 166], a: 0.11 },
+          { x: 0.26, y: 0.30, rx: 0.34, ry: 0.18, rot: -0.38, color: [59, 130, 246], a: 0.10 },
+          { x: 0.52, y: 0.46, rx: 0.48, ry: 0.15, rot: -0.34, color: [124, 114, 232], a: 0.08 },
+          { x: 0.78, y: 0.62, rx: 0.38, ry: 0.22, rot: -0.30, color: [139, 92, 246], a: 0.11 },
+          { x: 0.86, y: 0.24, rx: 0.28, ry: 0.16, rot: -0.52, color: [219, 112, 186], a: 0.09 },
+          { x: 0.68, y: 0.36, rx: 0.24, ry: 0.12, rot: -0.26, color: [232, 164, 98], a: 0.06 }
+        ];
+        const plumes = isDark ? darkClouds : lightClouds;
+
+        nebCtx.globalCompositeOperation = isDark ? "screen" : "multiply";
+        for (let i = 0; i < plumes.length; i++) {
+          const p = plumes[i];
+          /* Layer 5 organic sub-puffs per plume for authentic gaseous filament texture */
+          for (let j = 0; j < 5; j++) {
+            const jx = (p.x + (rand() - 0.5) * 0.11) * width;
+            const jy = (p.y + (rand() - 0.5) * 0.09) * height;
+            const rx = Math.max(width, height) * p.rx * (0.58 + rand() * 0.56);
+            const ry = Math.max(width, height) * p.ry * (0.52 + rand() * 0.54);
+            const alpha = p.a * (0.48 + rand() * 0.52) * 0.48;
+            nebCtx.save();
+            nebCtx.translate(jx, jy);
+            nebCtx.rotate(p.rot + (rand() - 0.5) * 0.28);
+            nebCtx.scale(1, ry / Math.max(1, rx));
+            const g = nebCtx.createRadialGradient(0, 0, 0, 0, 0, rx);
+            g.addColorStop(0, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," + alpha.toFixed(3) + ")");
+            g.addColorStop(0.45, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," + (alpha * 0.38).toFixed(3) + ")");
+            g.addColorStop(1, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + ",0)");
+            nebCtx.fillStyle = g;
+            nebCtx.beginPath();
+            nebCtx.arc(0, 0, rx, 0, Math.PI * 2);
+            nebCtx.fill();
+            nebCtx.restore();
+          }
+        }
+
+        /* Fine luminous stardust cluster along the diagonal galactic plane */
+        nebCtx.globalCompositeOperation = "source-over";
+        const dustCount = Math.min(300, Math.max(140, Math.round((width * height) / 4800)));
+        for (let i = 0; i < dustCount; i++) {
+          const u = rand();
+          const spread = (rand() + rand() - 1) * 0.26;
+          const x = u * width;
+          const y = (0.14 + u * 0.68 + spread) * height;
+          const r = 0.35 + rand() * 0.65;
+          const a = (0.08 + rand() * 0.34) * (isDark ? 1 : 0.36);
+          nebCtx.fillStyle = isDark
+            ? "rgba(218,232,255," + a.toFixed(3) + ")"
+            : "rgba(68,94,162," + a.toFixed(3) + ")";
+          nebCtx.beginPath();
+          nebCtx.arc(x, y, r, 0, Math.PI * 2);
+          nebCtx.fill();
+        }
+      }
+
+      function buildStars() {
+        const rand = seededRandom(20260719);
+        const area = Math.max(1, width * height);
+        const count = Math.min(165, Math.max(80, Math.round(area / 9600)));
+        const darkPalette = [
+          [242, 247, 255],
+          [194, 224, 255],
+          [224, 212, 255],
+          [174, 242, 232],
+          [255, 234, 198]
+        ];
+        const lightPalette = [
+          [54, 88, 168],
+          [94, 72, 166],
+          [24, 126, 134],
+          [78, 102, 148]
+        ];
+        stars = [];
+        for (let i = 0; i < count; i++) {
+          const isHero = i < 8;
+          const baseRadius = isHero ? (1.25 + rand() * 0.7) : (0.45 + rand() * 1.0);
+          stars.push({
+            x: rand() * width,
+            y: rand() * height,
+            r: baseRadius,
+            phase: rand() * Math.PI * 2,
+            speed: 0.35 + rand() * 0.85,
+            baseAlpha: isHero ? (0.72 + rand() * 0.24) : (0.20 + rand() * 0.56),
+            darkRgb: darkPalette[Math.floor(rand() * darkPalette.length)],
+            lightRgb: lightPalette[Math.floor(rand() * lightPalette.length)],
+            hero: isHero
+          });
+        }
+      }
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = Math.max(1, Math.floor(width * dpr));
+        canvas.height = Math.max(1, Math.floor(height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        paintOffscreenNebula();
+        buildStars();
+        drawFrame(performance.now());
+      }
+
+      function drawFrame(now) {
+        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+        const t = now * 0.001;
+        ctx.clearRect(0, 0, width, height);
+        ctx.drawImage(nebulaOffscreen, 0, 0, width, height);
+
+        for (let i = 0; i < stars.length; i++) {
+          const s = stars[i];
+          const twinkle = reducedMotion ? 1 : (0.72 + 0.28 * Math.sin(t * s.speed + s.phase));
+          const alpha = s.baseAlpha * twinkle * (isDark ? 1 : 0.38);
+          const rgb = isDark ? s.darkRgb : s.lightRgb;
+          const color = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha.toFixed(3) + ")";
+
+          if (s.hero) {
+            const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r * 7.2);
+            glow.addColorStop(0, "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + (alpha * 0.52).toFixed(3) + ")");
+            glow.addColorStop(1, "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ",0)");
+            ctx.fillStyle = glow;
+            ctx.beginPath();
+            ctx.arc(s.x, s.y, s.r * 7.2, 0, Math.PI * 2);
+            ctx.fill();
+
+            /* Delicate 4-point optical diffraction cross */
+            const ray = s.r * 5.6;
+            ctx.strokeStyle = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + (alpha * 0.44).toFixed(3) + ")";
+            ctx.lineWidth = 0.65;
+            ctx.beginPath();
+            ctx.moveTo(s.x - ray, s.y);
+            ctx.lineTo(s.x + ray, s.y);
+            ctx.moveTo(s.x, s.y - ray);
+            ctx.lineTo(s.x, s.y + ray);
+            ctx.stroke();
+          }
+
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function tick(now) {
+        if (document.hidden || reducedMotion) {
+          rafId = 0;
+          return;
+        }
+        drawFrame(now);
+        rafId = window.requestAnimationFrame(tick);
+      }
+
+      function start() {
+        if (reducedMotion || document.hidden || rafId) return;
+        rafId = window.requestAnimationFrame(tick);
+      }
+
+      window.__arRedrawStars = (rebuildNebula) => {
+        if (rebuildNebula) paintOffscreenNebula();
+        drawFrame(performance.now());
+      };
+      window.addEventListener("resize", resize, { passive: true });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          if (rafId) {
+            window.cancelAnimationFrame(rafId);
+            rafId = 0;
+          }
+        } else {
+          drawFrame(performance.now());
+          start();
+        }
+      });
+
+      resize();
+      start();
+    })();
+
+    const COPY = {
+      ko: {
+        pageTitle: "접근 권한 필요 · FDAI Operations Console",
+        themeToggle: "다크 / 라이트 테마 전환",
+        badgeAuth: "접근 권한 필요",
+        badgePending: "승인 검토 대기 중",
+        badgeApproved: "승인 완료 · 재로그인 필요",
+        badgeRejected: "요청 반려됨",
+        badgeUnauth: "로그인 필요",
+        titleAuth: "FDAI 콘솔 접근 권한이 아직 부여되지 않았습니다",
+        titlePending: "권한 승인 요청이 검토 대기 중입니다",
+        titleApproved: "접근 권한이 승인되었습니다",
+        titleUnauth: "FDAI 운영 콘솔에 로그인하세요",
+        descAuth: "Microsoft Entra ID 인증은 완료되었으나 이 계정에 할당된 FDAI 앱 역할이 없습니다. 오른쪽에서 읽기 전용(Reader) 권한을 신청하면 소유자(Owner) 검토 후 콘솔에 접속할 수 있습니다.",
+        descPending: "제출된 Reader 권한 요청을 소유자(Owner)가 검토할 수 있도록 전달했습니다. 역할이 할당되면 재로그인으로 즉시 콘솔에 진입할 수 있습니다.",
+        descApproved: "소유자가 요청을 승인했습니다. Entra ID 앱 역할이 반영된 새 세션을 받으려면 '권한 갱신 (재로그인)'을 선택하세요.",
+        descUnauth: "조직의 Microsoft Entra ID 계정으로 로그인하세요. 계정에 아직 FDAI 역할이 없다면 이 화면에서 바로 접근 권한을 신청할 수 있습니다.",
+        unauthHeading: "조직 계정 인증",
+        unauthCopy: "FDAI 운영 콘솔은 Microsoft Entra ID 앱 역할을 기준으로 최소 권한 접근을 적용합니다. 로그인 후 권한 상태를 자동으로 확인합니다.",
+        signIn: "Microsoft Entra ID로 로그인",
+        identityHeading: "인증된 계정 정보",
+        lblAccount: "로그인 계정",
+        lblCurrentRole: "현재 FDAI 역할",
+        valNoRole: "없음 (미할당)",
+        lblSubject: "디렉터리 개체 ID",
+        lblRequestedRole: "신청 대상 역할",
+        valRequestedRole: "Reader (조회자 · 읽기 전용)",
+        copyBtn: "복사",
+        copiedBtn: "복사됨",
+        lblReason: "권한 신청 사유 (선택)",
+        reasonPlaceholder: "예: 구독 운영 현황 및 보안 점검 결과를 확인하기 위해 조회자(Reader) 권한을 신청합니다.",
+        reasonHint: "자체 권한 신청은 최소 권한 원칙에 따라 Reader 역할로 제출됩니다.",
+        submitBtn: "Reader 권한 신청",
+        submittingBtn: "신청 제출 중...",
+        checkBtn: "권한 다시 확인",
+        checkingBtn: "권한 확인 중...",
+        refreshLogin: "권한 갱신 (재로그인)",
+        signOut: "다른 계정으로 로그인 / 로그아웃",
+        statusPendingPill: "승인 대기 중",
+        statusPendingTitle: "권한 신청이 정상적으로 접수되었습니다",
+        statusPendingBody: "소유자(Owner)가 콘솔의 '설정 · 사용자 및 권한 · 권한 요청 승인 대기'에서 요청을 검토합니다. 역할 부여 완료 후 '권한 갱신 (재로그인)'을 눌러 접속하세요.",
+        statusApprovedPill: "승인 완료",
+        statusApprovedTitle: "권한 요청이 승인되었습니다",
+        statusApprovedBody: "소유자가 요청을 승인했습니다. Entra ID 앱 역할이 계정에 반영되었다면 '권한 갱신 (재로그인)'을 눌러 새 토큰으로 콘솔에 진입하세요.",
+        statusRejectedPill: "반려됨",
+        statusRejectedTitle: "이전 권한 요청이 반려되었습니다",
+        statusRejectedBody: "검토 사유를 확인한 뒤 필요하면 아래에서 새 권한 요청을 다시 제출할 수 있습니다.",
+        metaRequestId: "요청 ID",
+        metaCreatedAt: "신청 시각",
+        metaReviewerNote: "검토 사유",
+        metaReason: "신청 사유",
+        pollNote: "승인 상태를 15초마다 자동으로 확인하고 있습니다.",
+        step1DoneTitle: "Microsoft Entra ID 인증 완료",
+        step1DoneSub: "디렉터리 계정이 정상적으로 확인되었습니다.",
+        step1ActiveTitle: "Microsoft Entra ID 로그인",
+        step1ActiveSub: "조직 계정으로 로그인해 접근 상태를 확인합니다.",
+        step2Title: "Reader 권한 신청 및 Owner 검토",
+        step2SubDefault: "최소 권한(Reader)으로 요청을 제출하면 소유자가 검토합니다.",
+        step2SubPending: "요청이 접수되어 소유자 검토를 기다리고 있습니다.",
+        step2SubApproved: "소유자 승인이 완료되었습니다.",
+        step3Title: "역할 반영 후 콘솔 접속",
+        step3Sub: "Entra ID 앱 역할 할당 후 권한 갱신으로 진입합니다.",
+        footNote: "역할이 할당되지 않은 계정은 운영 대시보드·리소스 목록·실시간 스트림에 접근할 수 없도록 서버에서 차단됩니다. 요청자 본인은 자가 승인할 수 없습니다.",
+        errGeneric: "요청 처리 중 오류가 발생했습니다. 잠시 후 다시 시도하세요.",
+        errPersistOff: "현재 환경에서는 권한 신청 저장소가 읽기 전용입니다. 관리자에게 직접 Entra ID 앱 역할 할당을 요청하세요.",
+        previewNotice: "로컬 개발 미리보기 모드 · 실제 프로덕션 접근 제어에는 영향이 없습니다.",
+      },
+      en: {
+        pageTitle: "Access Required · FDAI Operations Console",
+        themeToggle: "Toggle dark or light theme",
+        badgeAuth: "Access Required",
+        badgePending: "Pending Owner Review",
+        badgeApproved: "Approved · Refresh Sign-in",
+        badgeRejected: "Request Rejected",
+        badgeUnauth: "Sign-in Required",
+        titleAuth: "You do not have access to FDAI Console yet",
+        titlePending: "Your access request is awaiting review",
+        titleApproved: "Your access request has been approved",
+        titleUnauth: "Sign in to FDAI Operations Console",
+        descAuth: "Your Microsoft Entra ID sign-in succeeded, but no FDAI App Role is assigned to this account. Submit a least-privilege Reader request on the right for Owner review.",
+        descPending: "Your Reader access request has been queued for an Owner to review. Once your role is assigned, refresh sign-in to enter the console.",
+        descApproved: "An Owner approved your request. Click 'Refresh sign-in' to obtain a fresh Entra ID token with your assigned FDAI App Role.",
+        descUnauth: "Sign in with your organization's Microsoft Entra ID account. If no FDAI App Role is assigned yet, you can request access immediately from this page.",
+        unauthHeading: "Organization sign-in",
+        unauthCopy: "FDAI Operations Console enforces least-privilege access via Microsoft Entra ID App Roles. Your current role assignment is verified right after sign-in.",
+        signIn: "Sign in with Microsoft Entra ID",
+        identityHeading: "Authenticated principal",
+        lblAccount: "Signed-in account",
+        lblCurrentRole: "Assigned FDAI role",
+        valNoRole: "None (unassigned)",
+        lblSubject: "Directory object ID",
+        lblRequestedRole: "Requested role",
+        valRequestedRole: "Reader (read-only)",
+        copyBtn: "Copy",
+        copiedBtn: "Copied",
+        lblReason: "Justification (optional)",
+        reasonPlaceholder: "Example: Requesting Reader access to review Azure operational posture and audit evidence.",
+        reasonHint: "Self-service requests are always scoped to the least-privilege Reader role.",
+        submitBtn: "Request Reader Access",
+        submittingBtn: "Submitting...",
+        checkBtn: "Check access again",
+        checkingBtn: "Checking...",
+        refreshLogin: "Refresh sign-in",
+        signOut: "Sign out / Switch account",
+        statusPendingPill: "Pending review",
+        statusPendingTitle: "Your access request has been submitted",
+        statusPendingBody: "An Owner can review your request under Settings · Identity & Access · Access Requests. After approval and Entra App Role assignment, click 'Refresh sign-in' to enter the console.",
+        statusApprovedPill: "Approved",
+        statusApprovedTitle: "Your access request was approved",
+        statusApprovedBody: "An Owner approved your request. Once the Entra App Role is assigned to your account, click 'Refresh sign-in' to obtain a fresh session token.",
+        statusRejectedPill: "Rejected",
+        statusRejectedTitle: "Your previous access request was rejected",
+        statusRejectedBody: "Review the feedback below. You may submit a new Reader access request if needed.",
+        metaRequestId: "Request ID",
+        metaCreatedAt: "Submitted",
+        metaReviewerNote: "Reviewer note",
+        metaReason: "Reason",
+        pollNote: "Checking approval status automatically every 15 seconds.",
+        step1DoneTitle: "Microsoft Entra ID verified",
+        step1DoneSub: "Your directory identity has been authenticated.",
+        step1ActiveTitle: "Sign in with Microsoft Entra ID",
+        step1ActiveSub: "Authenticate with your organization account.",
+        step2Title: "Request Reader access & Owner review",
+        step2SubDefault: "Submit a least-privilege Reader request for Owner approval.",
+        step2SubPending: "Request recorded and waiting in the Owner IAM queue.",
+        step2SubApproved: "Approved by an Owner.",
+        step3Title: "Refresh session & enter console",
+        step3Sub: "Once the Entra App Role is assigned, refresh sign-in.",
+        footNote: "Accounts without an FDAI App Role are blocked server-side from dashboards, inventory search, and live telemetry streams. Self-approval is prohibited.",
+        errGeneric: "Failed to process the request. Please try again shortly.",
+        errPersistOff: "Request persistence is read-only in this environment. Contact an Owner to assign your Entra ID App Role directly.",
+        previewNotice: "Local development preview mode · does not alter production enforcement.",
+      },
+    };
+
+    function detectInitialLang() {
+      const qs = new URLSearchParams(window.location.search).get("lang");
+      if (qs === "en" || qs === "ko") return qs;
+      try {
+        const stored = localStorage.getItem("fdai_v4_lang");
+        if (stored === "en" || stored === "ko") return stored;
+      } catch (_) {}
+      return (navigator.language || "ko").toLowerCase().startsWith("en") ? "en" : "ko";
+    }
+
+    let lang = detectInitialLang();
+    let state = (window.__FDAI_ACCESS_SELF__ && typeof window.__FDAI_ACCESS_SELF__ === "object")
+      ? window.__FDAI_ACCESS_SELF__
+      : { authenticated: false, can_access_console: false, enforcement_active: true, principal: null, request: null };
+    let pollTimer = null;
+
+    /* Local dev-only preview support (?preview=roleless|pending|approved|rejected|unauth)
+       Strictly disabled whenever enforcement_active is true. */
+    const previewParam = (!state.enforcement_active)
+      ? (new URLSearchParams(window.location.search).get("preview") || "").toLowerCase()
+      : "";
+    if (previewParam && !state.enforcement_active) {
+      const samplePrincipal = {
+        subject_id: "999a9408-3355-492e-9a44-f79e52d3ce2c",
+        username: "operator.preview@contoso.com",
+        roles: []
+      };
+      if (previewParam === "unauth") {
+        state = { ...state, authenticated: false, can_access_console: false, principal: null, request: null };
+      } else if (previewParam === "pending") {
+        state = {
+          ...state,
+          authenticated: true,
+          can_access_console: false,
+          principal: samplePrincipal,
+          request: {
+            request_id: "req-iam-self-20261216-01",
+            status: "pending",
+            created_at: "2026-12-16T00:05:12Z",
+            reason: "Azure 운영 현황 및 보안 점검 결과를 확인하기 위해 조회자(Reader) 권한을 신청합니다."
+          }
+        };
+      } else if (previewParam === "approved") {
+        state = {
+          ...state,
+          authenticated: true,
+          can_access_console: false,
+          principal: samplePrincipal,
+          request: {
+            request_id: "req-iam-self-20261216-01",
+            status: "approved",
+            created_at: "2026-12-16T00:05:12Z",
+            reviewer_note: "운영 감사 확인 목적 Reader 역할 승인 완료"
+          }
+        };
+      } else if (previewParam === "rejected") {
+        state = {
+          ...state,
+          authenticated: true,
+          can_access_console: false,
+          principal: samplePrincipal,
+          request: {
+            request_id: "req-iam-self-20261216-01",
+            status: "rejected",
+            created_at: "2026-12-16T00:05:12Z",
+            reviewer_note: "소속 팀 및 담당 구독 범위를 사유에 함께 기재해 주세요."
+          }
+        };
+      } else {
+        state = { ...state, authenticated: true, can_access_console: false, principal: samplePrincipal, request: null };
+      }
+    }
+
+    function setError(msg) {
+      const box = $("arErrorBox");
+      if (!msg) {
+        box.hidden = true;
+        box.textContent = "";
+      } else {
+        box.textContent = msg;
+        box.hidden = false;
+      }
+    }
+
+    function updateCharCount() {
+      const input = $("arReasonInput");
+      const counter = $("arCharCount");
+      if (input && counter) {
+        counter.textContent = input.value.length + " / 500";
+      }
+    }
+
+    function addMetaChip(container, label, value, mono) {
+      if (!value) return;
+      const span = document.createElement("span");
+      const strong = document.createElement("strong");
+      strong.textContent = label + ": ";
+      span.appendChild(strong);
+      const val = document.createElement(mono ? "code" : "span");
+      if (mono) val.className = "ar-mono";
+      val.textContent = value;
+      span.appendChild(val);
+      container.appendChild(span);
+    }
+
+    function updateStepper(c, mode) {
+      const s1 = $("arStep1");
+      const s2 = $("arStep2");
+      const s3 = $("arStep3");
+
+      if (mode === "unauth") {
+        s1.dataset.state = "active";
+        s2.dataset.state = "upcoming";
+        s3.dataset.state = "upcoming";
+        $("arStep1Title").textContent = c.step1ActiveTitle;
+        $("arStep1Sub").textContent = c.step1ActiveSub;
+        $("arStep2Title").textContent = c.step2Title;
+        $("arStep2Sub").textContent = c.step2SubDefault;
+        $("arStep3Title").textContent = c.step3Title;
+        $("arStep3Sub").textContent = c.step3Sub;
+        return;
+      }
+
+      s1.dataset.state = "done";
+      $("arStep1Title").textContent = c.step1DoneTitle;
+      $("arStep1Sub").textContent = c.step1DoneSub;
+      $("arStep2Title").textContent = c.step2Title;
+      $("arStep3Title").textContent = c.step3Title;
+      $("arStep3Sub").textContent = c.step3Sub;
+
+      if (mode === "approved") {
+        s2.dataset.state = "done";
+        s3.dataset.state = "active";
+        $("arStep2Sub").textContent = c.step2SubApproved;
+      } else if (mode === "pending") {
+        s2.dataset.state = "active";
+        s3.dataset.state = "upcoming";
+        $("arStep2Sub").textContent = c.step2SubPending;
+      } else {
+        s2.dataset.state = "active";
+        s3.dataset.state = "upcoming";
+        $("arStep2Sub").textContent = c.step2SubDefault;
+      }
+    }
+
+    function render() {
+      const c = COPY[lang] || COPY.ko;
+      document.documentElement.lang = lang;
+      document.title = c.pageTitle;
+      $("arLangKo").setAttribute("aria-pressed", String(lang === "ko"));
+      $("arLangEn").setAttribute("aria-pressed", String(lang === "en"));
+      $("arThemeBtn").setAttribute("aria-label", c.themeToggle);
+      $("arThemeBtn").setAttribute("title", c.themeToggle);
+      $("arFootNote").textContent = c.footNote;
+
+      const previewBanner = $("arPreviewBanner");
+      if (previewParam && !state.enforcement_active) {
+        previewBanner.hidden = false;
+        $("arPreviewText").textContent = c.previewNotice;
+      } else {
+        previewBanner.hidden = true;
+      }
+
+      if (state.can_access_console && (state.enforcement_active || !previewParam)) {
+        window.location.replace("/overview/dashboard");
+        return;
+      }
+
+      const unauthSec = $("arUnauthSection");
+      const authSec = $("arAuthSection");
+
+      if (!state.authenticated) {
+        $("arBadgeText").textContent = c.badgeUnauth;
+        $("arBadgeDot").className = "ar-dot is-neutral";
+        $("arTitle").textContent = c.titleUnauth;
+        $("arDesc").textContent = c.descUnauth;
+        $("arUnauthHeading").textContent = c.unauthHeading;
+        $("arUnauthCopy").textContent = c.unauthCopy;
+        $("arSignInText").textContent = c.signIn;
+        if (state.login_url) $("arSignInLink").href = state.login_url;
+        unauthSec.hidden = false;
+        authSec.hidden = true;
+        updateStepper(c, "unauth");
+        stopPolling();
+        return;
+      }
+
+      unauthSec.hidden = true;
+      authSec.hidden = false;
+
+      $("arIdentityHeading").textContent = c.identityHeading;
+      $("arLblAccount").textContent = c.lblAccount;
+      $("arLblCurrentRole").textContent = c.lblCurrentRole;
+      $("arLblSubject").textContent = c.lblSubject;
+      $("arLblRequestedRole").textContent = c.lblRequestedRole;
+      $("arValRequestedRole").textContent = c.valRequestedRole;
+
+      const principal = state.principal || {};
+      const subjectId = principal.subject_id || "";
+      $("arValAccount").textContent = principal.username || subjectId || "-";
+      $("arValSubject").textContent = subjectId || "-";
+      const copyBtn = $("arCopyOidBtn");
+      if (subjectId && navigator.clipboard) {
+        copyBtn.hidden = false;
+        copyBtn.textContent = c.copyBtn;
+      } else {
+        copyBtn.hidden = true;
+      }
+
+      const roles = Array.isArray(principal.roles) ? principal.roles : [];
+      $("arValCurrentRole").textContent = roles.length > 0 ? roles.join(", ") : c.valNoRole;
+
+      $("arLblReason").textContent = c.lblReason;
+      $("arReasonInput").placeholder = c.reasonPlaceholder;
+      $("arReasonHint").textContent = c.reasonHint;
+      $("arSubmitBtn").textContent = c.submitBtn;
+      $("arCheckBtn").textContent = c.checkBtn;
+      $("arRefreshLoginLink").textContent = c.refreshLogin;
+      $("arSignOutLink").textContent = c.signOut;
+      if (state.refresh_login_url) $("arRefreshLoginLink").href = state.refresh_login_url;
+      if (state.sign_out_url) $("arSignOutLink").href = state.sign_out_url;
+      updateCharCount();
+
+      const req = state.request;
+      const statusBox = $("arStatusBox");
+      const reqForm = $("arRequestForm");
+      const pollNote = $("arPollNote");
+      const meta = $("arStatusMeta");
+      meta.textContent = "";
+
+      if (req && req.status) {
+        statusBox.hidden = false;
+        const st = String(req.status).toLowerCase();
+        if (st === "approved") {
+          $("arBadgeText").textContent = c.badgeApproved;
+          $("arBadgeDot").className = "ar-dot is-ok";
+          $("arTitle").textContent = c.titleApproved;
+          $("arDesc").textContent = c.descApproved;
+          $("arStatusTitle").textContent = c.statusApprovedTitle;
+          $("arStatusBody").textContent = c.statusApprovedBody;
+          $("arStatusPillText").textContent = c.statusApprovedPill;
+          $("arStatusDot").className = "ar-dot is-ok";
+          reqForm.hidden = true;
+          pollNote.hidden = true;
+          updateStepper(c, "approved");
+          stopPolling();
+        } else if (st === "rejected") {
+          $("arBadgeText").textContent = c.badgeRejected;
+          $("arBadgeDot").className = "ar-dot is-danger";
+          $("arTitle").textContent = c.titleAuth;
+          $("arDesc").textContent = c.descAuth;
+          $("arStatusTitle").textContent = c.statusRejectedTitle;
+          $("arStatusBody").textContent = c.statusRejectedBody;
+          $("arStatusPillText").textContent = c.statusRejectedPill;
+          $("arStatusDot").className = "ar-dot is-danger";
+          reqForm.hidden = false;
+          pollNote.hidden = true;
+          updateStepper(c, "rejected");
+          stopPolling();
+        } else {
+          $("arBadgeText").textContent = c.badgePending;
+          $("arBadgeDot").className = "ar-dot";
+          $("arTitle").textContent = c.titlePending;
+          $("arDesc").textContent = c.descPending;
+          $("arStatusTitle").textContent = c.statusPendingTitle;
+          $("arStatusBody").textContent = c.statusPendingBody;
+          $("arStatusPillText").textContent = c.statusPendingPill;
+          $("arStatusDot").className = "ar-dot";
+          reqForm.hidden = true;
+          pollNote.textContent = c.pollNote;
+          pollNote.hidden = false;
+          updateStepper(c, "pending");
+          if (!previewParam) startPolling();
+        }
+        addMetaChip(meta, c.metaRequestId, req.request_id, true);
+        addMetaChip(meta, c.metaCreatedAt, req.created_at, false);
+        addMetaChip(meta, c.metaReason, req.reason, false);
+        addMetaChip(meta, c.metaReviewerNote, req.reviewer_note, false);
+      } else {
+        $("arBadgeText").textContent = c.badgeAuth;
+        $("arBadgeDot").className = "ar-dot";
+        $("arTitle").textContent = c.titleAuth;
+        $("arDesc").textContent = c.descAuth;
+        statusBox.hidden = true;
+        pollNote.hidden = true;
+        reqForm.hidden = false;
+        updateStepper(c, "roleless");
+        stopPolling();
+      }
+    }
+
+    function startPolling() {
+      if (pollTimer) return;
+      pollTimer = window.setInterval(() => { void refreshStatus(true); }, 15000);
+    }
+
+    function stopPolling() {
+      if (!pollTimer) return;
+      window.clearInterval(pollTimer);
+      pollTimer = null;
+    }
+
+    async function refreshStatus(silent) {
+      const c = COPY[lang] || COPY.ko;
+      const btn = $("arCheckBtn");
+      if (!silent) {
+        btn.disabled = true;
+        btn.textContent = c.checkingBtn;
+        setError("");
+      }
+      try {
+        const res = await fetch("/api/v4/auth/self", {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        state = await res.json();
+        render();
+      } catch (_) {
+        if (!silent) setError(c.errGeneric);
+      } finally {
+        if (!silent) {
+          btn.disabled = false;
+          btn.textContent = (COPY[lang] || COPY.ko).checkBtn;
+        }
+      }
+    }
+
+    $("arRequestForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const c = COPY[lang] || COPY.ko;
+      const btn = $("arSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = c.submittingBtn;
+      setError("");
+      try {
+        const reason = $("arReasonInput").value.trim();
+        const res = await fetch("/api/v4/auth/access-requests/self", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ message: reason }),
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (payload && payload.error === "persistence_disabled") {
+            setError(c.errPersistOff);
+          } else {
+            setError((payload && payload.message) || c.errGeneric);
+          }
+          return;
+        }
+        if (payload && payload.request) {
+          state.request = payload.request;
+          $("arReasonInput").value = "";
+          render();
+        } else {
+          await refreshStatus(false);
+        }
+      } catch (_) {
+        setError(c.errGeneric);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = (COPY[lang] || COPY.ko).submitBtn;
+      }
+    });
+
+    $("arReasonInput").addEventListener("input", updateCharCount);
+    $("arCheckBtn").addEventListener("click", () => { void refreshStatus(false); });
+
+    $("arCopyOidBtn").addEventListener("click", async () => {
+      const subjectId = (state.principal && state.principal.subject_id) || "";
+      if (!subjectId || !navigator.clipboard) return;
+      const c = COPY[lang] || COPY.ko;
+      try {
+        await navigator.clipboard.writeText(subjectId);
+        const btn = $("arCopyOidBtn");
+        btn.textContent = c.copiedBtn;
+        window.setTimeout(() => {
+          btn.textContent = (COPY[lang] || COPY.ko).copyBtn;
+        }, 1600);
+      } catch (_) {}
+    });
+
+    $("arThemeBtn").addEventListener("click", () => {
+      currentTheme = currentTheme === "dark" ? "light" : "dark";
+      try { localStorage.setItem("fdai_v4_theme", currentTheme); } catch (_) {}
+      applyTheme(currentTheme);
+    });
+
+    $("arLangKo").addEventListener("click", () => {
+      lang = "ko";
+      try { localStorage.setItem("fdai_v4_lang", "ko"); } catch (_) {}
+      render();
+    });
+
+    $("arLangEn").addEventListener("click", () => {
+      lang = "en";
+      try { localStorage.setItem("fdai_v4_lang", "en"); } catch (_) {}
+      render();
+    });
+
+    render();
+  })();
+  </script>
+</body>
+</html>

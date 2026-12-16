@@ -72,6 +72,17 @@ use part3_settings_iam_azure_groups_ge::{
     IamAccessRequestCreate, IamAssignmentUpsertRequest, IamDecisionRequest, IamUserAssignRequest,
     IntegrationTestRequest, IntegrationsPatchRequest, ASSIGNABLE_IAM_ROLES, PANTHEON_AGENT_NAMES,
 };
+mod part3b_iam_lifecycle;
+#[allow(unused_imports)]
+use part3b_iam_lifecycle::{
+    api_settings_iam_assignment_revoke, api_settings_iam_user_revoke,
+    enrich_iam_self_and_session_principals, generate_iam_request_id, highest_iam_role,
+    is_iam_record_revoked, is_placeholder_dev_principal,
+    parse_signed_in_azure_principal_from_claims_and_account, validate_authoritative_decision,
+    validate_revoke_reason, validate_user_revocation, IamAssignmentRevokeRequest,
+    IamUserRevokeRequest, ResolvedDecisionSubjects,
+};
+pub(crate) use part3b_iam_lifecycle::resolve_cached_local_azure_principal;
 mod part4_settings_diagnostics;
 #[allow(unused_imports)]
 use part4_settings_diagnostics::{
@@ -83,10 +94,6 @@ mod part5_slack_oauth_and_webhooks;
 mod part6_vm_forensic_danger_zone;
 mod part7_ocr_benchmark;
 #[allow(unused_imports)]
-use part7_ocr_benchmark::{
-    api_settings_integrations_ocr_benchmark, api_settings_integrations_ocr_samples,
-};
-#[allow(unused_imports)]
 use part5_slack_oauth_and_webhooks::{
     api_settings_a1_channel_get, api_settings_a1_channel_patch,
     api_settings_integrations_webhook_delete, api_settings_integrations_webhook_register,
@@ -96,9 +103,9 @@ use part5_slack_oauth_and_webhooks::{
     build_slack_manifest_create_url, build_slack_manifest_yaml, build_slack_oauth_summary,
     detect_env_notification_webhooks, detect_local_fdai_notification_webhooks,
     detect_provider_from_url, env_var_name_for_provider, is_safe_https_oauth_redirect_uri,
-    is_valid_slack_channel_id, is_valid_slack_client_id, mask_client_id,
-    merge_configured_webhooks, parse_env_file_value, percent_encode_rfc3986,
-    resolve_slack_oauth_state, sanitize_manifest_app_name, A1ChannelPatchRequest, SlackOauthCallbackQuery,
+    is_valid_slack_channel_id, is_valid_slack_client_id, mask_client_id, merge_configured_webhooks,
+    parse_env_file_value, percent_encode_rfc3986, resolve_slack_oauth_state,
+    sanitize_manifest_app_name, A1ChannelPatchRequest, SlackOauthCallbackQuery,
     SlackOauthConfigPatchRequest, SlackOauthStartRequest, WebhookDeleteRequest,
     WebhookRegisterRequest, A1_BIDIRECTIONAL_KV_KEY, SLACK_OAUTH_CALLBACK_PATH, SLACK_OAUTH_KV_KEY,
     SLACK_OAUTH_SCOPE, WEBHOOKS_KV_KEY,
@@ -108,6 +115,10 @@ use part6_vm_forensic_danger_zone::{
     api_settings_iam_vm_forensic_evaluate, api_settings_iam_vm_forensic_get,
     api_settings_iam_vm_forensic_patch, settings_auth_error_response,
     verify_settings_mutation_auth, VmForensicEvaluateRequest, VM_FORENSIC_DANGER_ZONE_KV_KEY,
+};
+#[allow(unused_imports)]
+use part7_ocr_benchmark::{
+    api_settings_integrations_ocr_benchmark, api_settings_integrations_ocr_samples,
 };
 mod part5b_slack_direct_tokens;
 #[allow(unused_imports)]

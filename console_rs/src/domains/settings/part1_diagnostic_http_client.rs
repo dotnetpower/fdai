@@ -320,12 +320,20 @@ pub fn router() -> Router<AppState> {
             post(api_settings_iam_user_assign),
         )
         .route(
+            "/api/v4/settings/iam/users/revoke",
+            post(api_settings_iam_user_revoke),
+        )
+        .route(
             "/api/v4/settings/iam/requests",
             post(api_settings_iam_request_create),
         )
         .route(
             "/api/v4/settings/iam/assignments",
             post(api_settings_iam_assignment_upsert),
+        )
+        .route(
+            "/api/v4/settings/iam/assignments/revoke",
+            post(api_settings_iam_assignment_revoke),
         )
         .route(
             "/api/v4/settings/iam/decisions",
@@ -948,11 +956,14 @@ pub(super) async fn api_settings_summary(
                 "data_sources": if ds_up.reachable && ds_up.status == 200 { ds_up.payload.unwrap_or(Value::Null) } else { Value::Null }
             }
         });
-        if state.db.is_configured() {
+        let db_configured = state.db.is_configured();
+        let mut db_connected = false;
+        if db_configured {
             let mut pg_sum = repos::settings::fetch_settings_summary(&state.db).await;
             let is_pg_measured =
                 pg_sum.get("measurement_status").and_then(Value::as_str) == Some("measured");
             if is_pg_measured {
+                db_connected = true;
                 if let Some(pg_obj) = pg_sum.as_object_mut() {
                     pg_obj.remove("source");
                     pg_obj.remove("measurement_status");
@@ -969,6 +980,13 @@ pub(super) async fn api_settings_summary(
                     }
                 }
             }
+        }
+        if let Some(obj) = resp.as_object_mut() {
+            obj.insert("db_connected".to_string(), json!(db_connected));
+            obj.insert(
+                "db_degraded".to_string(),
+                json!(db_configured && !db_connected),
+            );
         }
         return settings_json_response(StatusCode::OK, resp);
     }
@@ -1029,9 +1047,12 @@ pub(super) async fn api_settings_general_get(
     let up = state.upstream.get_json("/me/context", auth).await;
     if up.reachable && up.status == 200 {
         if let Some(mut payload) = up.payload {
+            let db_configured = state.db.is_configured();
+            let mut db_connected = false;
             let mut db_enriched = false;
-            if state.db.is_configured() {
+            if db_configured {
                 if let Some(db_data) = repos::settings::fetch_settings_general(&state.db).await {
+                    db_connected = true;
                     db_enriched = enrich_json_value(&mut payload, &db_data);
                     // User-persisted console preferences (`settings:general:v1`) take precedence
                     // over upstream default values so saved settings survive reloads.
@@ -1073,6 +1094,8 @@ pub(super) async fn api_settings_general_get(
                 "panel": "settings-general",
                 "measurement_status": "measured",
                 "measurement_state": "measured",
+                "db_connected": db_connected,
+                "db_degraded": db_configured && !db_connected,
                 "scopes": scopes,
                 "validation_rules": validation_rules,
                 "data": payload
@@ -1344,9 +1367,12 @@ pub(super) async fn api_settings_environment(
             "data_sources": ds_up.payload.unwrap_or(Value::Null),
             "routes": if routes_up.reachable && routes_up.status == 200 { routes_up.payload.unwrap_or(Value::Null) } else { Value::Null }
         });
+        let db_configured = state.db.is_configured();
+        let mut db_connected = false;
         let mut db_enriched = false;
-        if state.db.is_configured() {
+        if db_configured {
             if let Some(db_data) = repos::settings::fetch_settings_environment(&state.db).await {
+                db_connected = true;
                 db_enriched = enrich_json_value(&mut data, &db_data);
             }
         }
@@ -1358,6 +1384,8 @@ pub(super) async fn api_settings_environment(
                 "panel": "settings-environment",
                 "measurement_status": "measured",
                 "measurement_state": "measured",
+                "db_connected": db_connected,
+                "db_degraded": db_configured && !db_connected,
                 "no_zero_for_unmeasured": true,
                 "data": data
             }),
@@ -1634,7 +1662,13 @@ pub(super) async fn api_settings_models_validate_t2(
     headers: HeaderMap,
     Json(req): Json<ValidateT2Request>,
 ) -> Response {
-    let verified_actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+    let verified_actor = match verify_settings_mutation_auth(
+        &headers,
+        state.db.is_configured(),
+        false,
+    )
+    .await
+    {
         Ok(actor) => actor,
         Err((status, code)) => {
             return settings_json_response(

@@ -484,11 +484,9 @@ impl KeylessAzureAdapter {
                 } else if let Some(aca) = try_aca_identity_endpoint_token(resource).await? {
                     (aca, String::from("azure-aca-managed-identity"))
                 } else {
-                    let imds_url = imds_override.map(String::from).unwrap_or_else(|| {
-                        format!(
-                            "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={resource}"
-                        )
-                    });
+                    let imds_url = imds_override
+                        .map(String::from)
+                        .unwrap_or_else(|| build_default_imds_token_url(resource));
                     let tok = fetch_imds_token(&imds_url).await.map_err(|e| {
                         format!("FDAI Managed Identity / Workload Identity를 사용할 수 없습니다 ({e}). 로컬 개발 환경에서는 '로그인 사용자 권한'을 선택하세요.")
                     })?;
@@ -511,11 +509,9 @@ impl KeylessAzureAdapter {
                     let tok = fetch_az_cli_token(resource).await?;
                     (tok, String::from("az-cli-signed-in-user"))
                 } else {
-                    let imds_url = imds_override.map(String::from).unwrap_or_else(|| {
-                        format!(
-                            "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={resource}"
-                        )
-                    });
+                    let imds_url = imds_override
+                        .map(String::from)
+                        .unwrap_or_else(|| build_default_imds_token_url(resource));
                     if let Ok(tok) = fetch_imds_token(&imds_url).await {
                         (tok, String::from("azure-imds-managed-identity"))
                     } else {
@@ -963,10 +959,16 @@ impl KeylessAzureAdapter {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0);
+        let effective_total_ms = model_routing_policy::normalize_streaming_passive_total_ms(
+            elapsed_ms,
+            ttft_ms,
+            acc.completion_tokens,
+            acc.text.chars().count(),
+        );
         model_routing_policy::record_passive_outcome_with_ttft(
             &cfg.deployment,
             status.as_u16(),
-            Some(elapsed_ms),
+            Some(effective_total_ms),
             ttft_ms,
             now_s,
         );
@@ -1624,11 +1626,46 @@ fn form_encode(s: &str) -> String {
     out
 }
 
+/// Resolve the User-Assigned Managed Identity `client_id` from standard Azure/FDAI env vars.
+/// Azure Container Apps Terraform (`infra/services/core-control-plane`) injects `FDAI_MI_CLIENT_ID`
+/// alongside multiple UAMI bindings, so honoring it prevents HTTP 400 ambiguous-identity errors.
+fn resolve_managed_identity_client_id_from(
+    azure_client_id: Option<&str>,
+    fdai_azure_client_id: Option<&str>,
+    fdai_mi_client_id: Option<&str>,
+) -> Option<String> {
+    [azure_client_id, fdai_azure_client_id, fdai_mi_client_id]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .map(String::from)
+}
+
+fn resolve_managed_identity_client_id() -> Option<String> {
+    let az = std::env::var("AZURE_CLIENT_ID").ok();
+    let fdai_az = std::env::var("FDAI_AZURE_CLIENT_ID").ok();
+    let fdai_mi = std::env::var("FDAI_MI_CLIENT_ID").ok();
+    resolve_managed_identity_client_id_from(az.as_deref(), fdai_az.as_deref(), fdai_mi.as_deref())
+}
+
+fn build_default_imds_token_url(resource: &str) -> String {
+    let mut url = format!(
+        "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource={}",
+        form_encode(resource)
+    );
+    if let Some(cid) = resolve_managed_identity_client_id() {
+        url.push_str("&client_id=");
+        url.push_str(&form_encode(&cid));
+    }
+    url
+}
+
 async fn try_workload_identity_token(resource: &str) -> Result<Option<CachedToken>, String> {
     let Ok(token_file) = std::env::var("AZURE_FEDERATED_TOKEN_FILE") else {
         return Ok(None);
     };
-    let Ok(client_id) = std::env::var("AZURE_CLIENT_ID") else {
+    let Some(client_id) = resolve_managed_identity_client_id() else {
         return Ok(None);
     };
     let Ok(tenant_id) = std::env::var("AZURE_TENANT_ID") else {
@@ -1701,11 +1738,7 @@ async fn try_aca_identity_endpoint_token(resource: &str) -> Result<Option<Cached
     if ep.is_empty() || hdr.is_empty() {
         return Ok(None);
     }
-    let client_id = std::env::var("AZURE_CLIENT_ID")
-        .or_else(|_| std::env::var("FDAI_AZURE_CLIENT_ID"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let client_id = resolve_managed_identity_client_id();
     let sep = if ep.contains('?') { '&' } else { '?' };
     let mut url = format!(
         "{ep}{sep}api-version=2019-08-01&resource={}",
@@ -1910,5 +1943,20 @@ mod tests {
         Ok(())
     }
 
-
+    #[test]
+    fn managed_identity_client_id_honors_fdai_mi_client_id_for_azure_aca() {
+        assert_eq!(
+            resolve_managed_identity_client_id_from(None, None, Some("  mi-aca-1234  ")),
+            Some(String::from("mi-aca-1234"))
+        );
+        assert_eq!(
+            resolve_managed_identity_client_id_from(Some("az-1"), None, Some("mi-aca-1234")),
+            Some(String::from("az-1"))
+        );
+        assert_eq!(
+            resolve_managed_identity_client_id_from(Some("   "), Some("fdai-az-2"), Some("mi-3")),
+            Some(String::from("fdai-az-2"))
+        );
+        assert_eq!(resolve_managed_identity_client_id_from(Some(""), None, Some("  ")), None);
+    }
 }

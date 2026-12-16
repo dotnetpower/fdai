@@ -586,6 +586,8 @@
         azure_resources_total,
         resource_groups_total,
         connected_nodes,
+        azure_connected_nodes,
+        isolated_by_type,
         broken_links,
         links_total,
         distinct_link_types,

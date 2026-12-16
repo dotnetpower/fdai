@@ -471,15 +471,33 @@ pub async fn query_chat_evidence_with_form(
                          ), \
                          inv_snap AS ( \
                              SELECT \
+                                 completed_at AS ts, \
                                  COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS completed_at, \
                                  COALESCE(source, '') AS source \
                              FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1 \
+                         ), \
+                         obs_snap AS ( \
+                             SELECT \
+                                 updated_at AS ts, \
+                                 COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS verified_at, \
+                                 COALESCE(NULLIF(trim(value->>'lane'), ''), 'azure_inventory_observer') AS source \
+                             FROM state_kv \
+                             WHERE (key = 'inventory-observer:latest-status' AND COALESCE(value->>'synced_at', '') <> '') \
+                                OR (key = 'observation-campaign:source:inventory' AND lower(COALESCE(value->>'status', '')) IN ('healthy', 'ok')) \
+                             ORDER BY updated_at DESC LIMIT 1 \
+                         ), \
+                         best_snap AS ( \
+                             SELECT completed_at AS snap_at, source AS snap_source FROM ( \
+                                 SELECT ts, completed_at, source FROM inv_snap \
+                                 UNION ALL \
+                                 SELECT ts, verified_at AS completed_at, source FROM obs_snap \
+                             ) s WHERE completed_at <> '' ORDER BY ts DESC NULLS LAST LIMIT 1 \
                          ) \
                          SELECT \
                              r.total_all, r.azure_res, r.rules_cnt, r.policies_cnt, r.focus_cost_cnt, r.distinct_types, \
                              0::bigint, r.rg_cnt, \
-                             COALESCE((SELECT completed_at FROM inv_snap), ''), \
-                             COALESCE((SELECT source FROM inv_snap), ''), \
+                             COALESCE((SELECT snap_at FROM best_snap), ''), \
+                             COALESCE((SELECT snap_source FROM best_snap), ''), \
                              r.oldest_res, r.newest_res, r.updated_24h, \
                              a.audits_24h, \
                              (SELECT count(*) FROM operational_state_transition WHERE recorded_at >= now() - interval '24 hours'), \
@@ -696,9 +714,9 @@ pub async fn query_chat_evidence_with_form(
     let links_count_fingerprint = cell_i64(cr, 24).unwrap_or(0);
     let hil_pending_total = cell_i64(cr, 25).unwrap_or(0);
 
-    // Fingerprint-validated in-memory snapshot cache (instant invalidation on any DB resource/link/doc change)
+    // Fingerprint-validated in-memory snapshot cache (instant invalidation on any DB resource/link/doc/observer change)
     let snap_fingerprint = format!(
-        "{resources_total}|{newest_resource_updated_at}|{knowledge_chunks_total}|{document_versions_total}|{catalog_documents_total}|{rules_total}|{links_count_fingerprint}"
+        "{resources_total}|{newest_resource_updated_at}|{latest_snapshot_at}|{knowledge_chunks_total}|{document_versions_total}|{catalog_documents_total}|{rules_total}|{links_count_fingerprint}"
     );
     let cached_hit: Option<CachedChatSnapshot> = {
         let guard = chat_snapshot_cache().read().await;
@@ -736,11 +754,28 @@ pub async fn query_chat_evidence_with_form(
                           FROM ontology_link l \
                           LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
                           LEFT JOIN ontology_resource rt ON rt.id = l.to_id";
-    let connected_nodes_sql = "SELECT count(*) FROM ( \
+    let connected_nodes_sql = "WITH linked AS ( \
                                    SELECT from_id AS nid FROM ontology_link \
                                    UNION \
                                    SELECT to_id AS nid FROM ontology_link \
-                               ) u";
+                               ) \
+                               SELECT \
+                                   count(l.nid) AS total_connected, \
+                                   count(l.nid) FILTER (WHERE r.object_type = 'Resource' AND r.id NOT LIKE 'doc:%') AS azure_connected \
+                               FROM ontology_resource r \
+                               LEFT JOIN linked l ON l.nid = r.id";
+    let isolated_by_type_sql = "WITH linked AS ( \
+                                    SELECT from_id AS nid FROM ontology_link \
+                                    UNION \
+                                    SELECT to_id AS nid FROM ontology_link \
+                                ) \
+                                SELECT r.object_type, count(*) \
+                                FROM ontology_resource r \
+                                LEFT JOIN linked l ON l.nid = r.id \
+                                WHERE l.nid IS NULL \
+                                GROUP BY r.object_type \
+                                ORDER BY 2 DESC, 1 ASC \
+                                LIMIT 12";
     let link_types_sql = "SELECT DISTINCT link_type FROM ontology_link ORDER BY link_type ASC LIMIT 80";
     let sample_links_sql = "SELECT link_type, from_id, to_id FROM ontology_link \
                             ORDER BY CASE link_type WHEN 'attached_to' THEN 0 WHEN 'depends_on' THEN 1 \
@@ -783,6 +818,7 @@ pub async fn query_chat_evidence_with_form(
             rule_findings_q,
             links_cnt_q,
             connected_q,
+            isolated_types_q,
             link_types_q,
             sample_links_q,
         ) = tokio::join!(
@@ -793,6 +829,7 @@ pub async fn query_chat_evidence_with_form(
             db.query_single_readonly(rule_findings_sql),
             db.query_single_readonly(links_meta_sql),
             db.query_single_readonly(connected_nodes_sql),
+            db.query_single_readonly(isolated_by_type_sql),
             db.query_single_readonly(link_types_sql),
             db.query_single_readonly(sample_links_sql),
         );
@@ -803,11 +840,29 @@ pub async fn query_chat_evidence_with_form(
         let links_total = cell_i64(&lmr, 0).unwrap_or(0);
         let distinct_link_types = cell_i64(&lmr, 1).unwrap_or(0);
         let broken_links = cell_i64(&lmr, 2).unwrap_or(0);
-        let snap_connected_nodes = connected_q
+        let conn_row = connected_q
             .ok()
             .and_then(|r| r.rows.into_iter().next())
-            .and_then(|row| cell_i64(&row, 0))
-            .unwrap_or(0);
+            .unwrap_or_default();
+        let snap_connected_nodes = cell_i64(&conn_row, 0).unwrap_or(0);
+        let snap_azure_connected_nodes = cell_i64(&conn_row, 1).unwrap_or(0);
+        let isolated_by_type: Vec<(String, i64)> = isolated_types_q
+            .ok()
+            .map(|r| {
+                r.rows
+                    .iter()
+                    .filter_map(|row| {
+                        let ot = cell_str(row, 0);
+                        let cnt = cell_i64(row, 1).unwrap_or(0);
+                        if ot.trim().is_empty() || cnt <= 0 {
+                            None
+                        } else {
+                            Some((ot, cnt))
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let observed_resource_groups: Vec<ChatResourceGroupRow> = rg_q
             .ok()
             .map(|r| {
@@ -1031,6 +1086,8 @@ pub async fn query_chat_evidence_with_form(
             distinct_link_types,
             broken_links,
             connected_nodes: snap_connected_nodes,
+            azure_connected_nodes: snap_azure_connected_nodes,
+            isolated_by_type,
             observed_resource_groups,
             resource_type_counts,
             location_counts,
@@ -1052,6 +1109,8 @@ pub async fn query_chat_evidence_with_form(
     } else {
         snapshot.connected_nodes
     };
+    let azure_connected_nodes = snapshot.azure_connected_nodes;
+    let isolated_by_type = snapshot.isolated_by_type;
     let links_total = snapshot.links_total;
     let distinct_link_types = snapshot.distinct_link_types;
     let broken_links = snapshot.broken_links;
