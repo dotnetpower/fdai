@@ -1,0 +1,393 @@
+//! Extended On-Premises Windows Server 110-Pattern Coverage Detector (`win110_coverage`).
+//!
+//! Closes the remaining 15 high-impact attack pattern families across the 110-pattern
+//! Windows / AD / IIS / MSSQL / Evasion / Tunneling / Ransomware-Wiper checklist with
+//! strict multi-signal predicates (process + suspicious arguments/paths/status codes) to
+//! prevent false positives on normal administrative or developer activity.
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use crate::detectors::active_directory::make_finding;
+use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
+
+/// High-precision detector covering extended Windows Server 110 attack patterns.
+#[derive(Default)]
+pub struct Win110CoverageDetector;
+
+fn host_or_unknown(ev: &OnPremEvent) -> String {
+    if ev.computer.trim().is_empty() {
+        String::from("unknown")
+    } else {
+        ev.computer.clone()
+    }
+}
+
+fn event_or_status_label(ev: &OnPremEvent) -> String {
+    if let Some(st) = ev.http_status {
+        format!("HTTP {st}")
+    } else if let Some(eid) = ev.event_id {
+        format!("Event {eid}")
+    } else if !ev.httperr_reason.is_empty() {
+        ev.httperr_reason.clone()
+    } else {
+        String::from("Match")
+    }
+}
+
+impl Win110CoverageDetector {
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn process(&mut self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
+        let domain = ev.domain.unwrap_or(LogDomain::GenericOnPrem);
+        let low_raw = ev.raw_excerpt.to_ascii_lowercase();
+        let low_cmd = ev.command_line.to_ascii_lowercase();
+        let low_proc = ev.process_name.to_ascii_lowercase();
+        let low_uri = ev.http_uri.to_ascii_lowercase();
+        let low_query = ev.http_query.to_ascii_lowercase();
+        let text = if !low_cmd.is_empty() {
+            format!("{low_proc} {low_cmd} {low_raw}")
+        } else {
+            format!("{low_proc} {low_raw}")
+        };
+        let ev_lbl = event_or_status_label(ev);
+
+        // 1. Pattern #9: SharePoint & Groupware RCE / Auth-Bypass (HTTP status-tiered to avoid FP)
+        if matches!(domain, LogDomain::IisW3c | LogDomain::ExchangeServer) && !low_uri.is_empty() {
+            let is_sp_exploit = (low_uri.contains("/_layouts/15/toolpane.aspx")
+                && (ev.http_method.eq_ignore_ascii_case("POST") || low_query.contains("displaymode=edit")))
+                || (low_uri.contains("/_vti_bin/")
+                    && (low_query.contains("cmd=")
+                        || low_raw.contains("objectstateformatter")
+                        || low_raw.contains("typeconfuse")
+                        || low_raw.contains("spcustomaction")
+                        || low_raw.contains("exceldataconnect")))
+                || (low_uri.contains("/_layouts/")
+                    && (low_uri.contains("picker.aspx") || low_uri.contains("uploadex.aspx"))
+                    && (low_raw.contains("system.diagnostics.process") || low_query.contains("..")));
+            if is_sp_exploit {
+                let st = ev.http_status.unwrap_or(0);
+                let sev = if (400..500).contains(&st) {
+                    Severity::Low
+                } else if (300..400).contains(&st) {
+                    Severity::Medium
+                } else {
+                    Severity::Critical
+                };
+                out.push(make_finding(
+                    ev,
+                    "WEB-SHAREPOINT-EXPLOIT-001",
+                    domain,
+                    sev,
+                    ev_lbl.clone(),
+                    ev.http_uri.clone(),
+                    format!("SharePoint/Groupware RCE or auth-bypass attempt targeting `{}` (HTTP {st}).", ev.http_uri),
+                    format!("SharePoint/그룹웨어 취약점 악용 시도(`{}`, HTTP {st})가 탐지되었습니다.", ev.http_uri),
+                ));
+            }
+        }
+
+        // 2. Patterns #13-#14: MSSQL CLR Unsafe Assembly & SQL Agent Job OS Execution
+        let is_mssql_clr = (text.contains("create assembly")
+            && (text.contains("from 0x")
+                || text.contains("permission_set = unsafe")
+                || text.contains("permission_set=unsafe")
+                || text.contains("external_access")))
+            || (text.contains("sp_add_jobstep")
+                && (text.contains("cmdexec") || text.contains("powershell") || text.contains("activescripting")));
+        if is_mssql_clr {
+            out.push(make_finding(
+                ev,
+                "DB-MSSQL-CLR-AGENT-002",
+                LogDomain::DatabaseAudit,
+                Severity::Critical,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("MSSQL unsafe CLR assembly registration or SQL Server Agent CmdExec/PowerShell job creation detected."),
+                String::from("MS-SQL 비안전 CLR 어셈블리 등록 또는 SQL Agent Job(CmdExec/PowerShell)을 통한 OS 명령 실행 시도가 탐지되었습니다."),
+            ));
+        }
+
+        // 3. Pattern #15: IIS Native / Managed Module Backdoor Installation
+        let is_iis_module_backdoor = (text.contains("appcmd")
+            && (text.contains("install module") || text.contains("add module")))
+            || text.contains("install-webglobalmodule")
+            || (text.contains("globalmodules")
+                && (text.contains("\\temp\\")
+                    || text.contains("\\users\\")
+                    || text.contains("\\programdata\\")
+                    || text.contains("\\inetpub\\")));
+        if is_iis_module_backdoor {
+            out.push(make_finding(
+                ev,
+                "WEB-IIS-MODULE-BACKDOOR-001",
+                LogDomain::IisW3c,
+                Severity::Critical,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("IIS global/native module installation via `appcmd` or suspicious non-system path detected (potential IIS backdoor)."),
+                String::from("`appcmd`/비표준 경로를 통한 IIS 네이티브·관리 모듈 백도어 등록 시도가 탐지되었습니다."),
+            ));
+        }
+
+        // Skip process/host/AD rules on pure web access records to avoid noise from arbitrary URL strings
+        if matches!(domain, LogDomain::IisW3c | LogDomain::HttpErr) {
+            return;
+        }
+
+        // 4. Patterns #25-#28: Extended LoLBins (CMSTP, InstallUtil, MSBuild, Forfiles, Pcalua)
+        let is_cmstp = text.contains("cmstp") && (text.contains("/ni") || text.contains("/s")) && text.contains(".inf");
+        let is_installutil = text.contains("installutil")
+            && (text.contains("/logfile=") || text.contains("/u"))
+            && (text.contains("\\temp\\") || text.contains("\\users\\") || text.contains("\\programdata\\") || text.contains("http"));
+        let is_msbuild_abuse = text.contains("msbuild")
+            && (text.contains("\\temp\\") || text.contains("\\users\\public\\") || text.contains("\\programdata\\") || text.contains(".xml") || text.contains(".txt"))
+            && !text.contains("\\program files\\microsoft visual studio\\");
+        let is_forfiles_proxy = text.contains("forfiles")
+            && text.contains("/c")
+            && (text.contains("cmd") || text.contains("powershell") || text.contains("mshta") || text.contains("rundll32"));
+        let is_pcalua_proxy = text.contains("pcalua") && text.contains(" -a ");
+        if is_cmstp || is_installutil || is_msbuild_abuse || is_forfiles_proxy || is_pcalua_proxy {
+            out.push(make_finding(
+                ev,
+                "WIN-LOLBIN-EXTENDED-001",
+                LogDomain::WindowsEvent,
+                Severity::High,
+                ev_lbl.clone(),
+                if !ev.command_line.is_empty() { ev.command_line.clone() } else { ev.process_name.clone() },
+                String::from("Suspicious signed Windows binary proxy execution (`cmstp`, `installutil`, `msbuild`, `forfiles /c`, or `pcalua -a`) detected."),
+                String::from("정상 서명 바이너리(`cmstp`·`installutil`·`msbuild`·`forfiles /c`·`pcalua -a`)를 악용한 우회 코드 실행이 탐지되었습니다."),
+            ));
+        }
+
+        // 5. Patterns #37-#38: COM Hijacking & Print Monitor DLL Persistence
+        let is_com_hijack = text.contains("\\classes\\clsid\\")
+            && (text.contains("inprocserver32") || text.contains("localserver32") || text.contains("treatas"))
+            && (text.contains("\\users\\") || text.contains("\\appdata\\") || text.contains("\\temp\\") || text.contains("\\programdata\\"));
+        let is_print_monitor = text.contains("\\control\\print\\monitors\\") && text.contains(".dll");
+        if is_com_hijack || is_print_monitor {
+            out.push(make_finding(
+                ev,
+                "WIN-COM-PRINTMON-PERSIST-001",
+                LogDomain::WindowsEvent,
+                Severity::High,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("COM CLSID InprocServer32/TreatAs hijacking or Print Monitor DLL persistence registry modification detected."),
+                String::from("COM 객체 하이재킹(CLSID/InprocServer32) 또는 Print Monitor DLL 등록 기반 지속성 확보 시도가 탐지되었습니다."),
+            ));
+        }
+
+        // 6. Patterns #41-#43: Potato Family & PrintSpoofer SeImpersonate Privilege Escalation
+        let is_potato = text.contains("juicypotato")
+            || text.contains("rottenpotato")
+            || text.contains("roguepotato")
+            || text.contains("sweetpotato")
+            || text.contains("godpotato")
+            || text.contains("printspoofer")
+            || text.contains("efspotato")
+            || text.contains("badpotato");
+        if is_potato {
+            out.push(make_finding(
+                ev,
+                "WIN-POTATO-PRIVESC-001",
+                LogDomain::WindowsEvent,
+                Severity::Critical,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("SeImpersonatePrivilege token theft / SYSTEM escalation tool (Potato family or PrintSpoofer) detected."),
+                String::from("SeImpersonatePrivilege 토큰 탈취(Potato 계열 또는 PrintSpoofer)를 통한 SYSTEM 권한 상승 공격이 탐지되었습니다."),
+            ));
+        }
+
+        // 7. Patterns #45-#47: AlwaysInstallElevated, UAC Bypass (Fodhelper/Eventvwr/Sdclt), Remote MSI
+        let is_uac_msi = text.contains("alwaysinstallelevated")
+            || text.contains("ms-settings\\shell\\open\\command")
+            || text.contains("mscfile\\shell\\open\\command")
+            || (text.contains("fodhelper") && (text.contains("reg add") || text.contains("curver")))
+            || (text.contains("msiexec")
+                && (text.contains("/q") || text.contains("/quiet"))
+                && (text.contains("http://") || text.contains("https://") || text.contains("\\\\")));
+        if is_uac_msi {
+            out.push(make_finding(
+                ev,
+                "WIN-PRIVESC-UAC-MSI-001",
+                LogDomain::WindowsEvent,
+                Severity::High,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("UAC bypass registry hijack (`ms-settings`/`mscfile`), `AlwaysInstallElevated` abuse, or silent remote MSI execution detected."),
+                String::from("UAC 우회 레지스트리 변조(Fodhelper/Eventvwr), AlwaysInstallElevated 악용 또는 원격 무음 MSI 실행이 탐지되었습니다."),
+            ));
+        }
+
+        // 8. Patterns #55 & #58: SYSVOL GPP cPassword & Stored Remote Tool / Browser Credential Theft
+        let is_cred_ext = (text.contains("cpassword") && (text.contains("sysvol") || text.contains("groups.xml")))
+            || text.contains("confcons.xml")
+            || text.contains("lazagne")
+            || text.contains("sharpchrome")
+            || text.contains("hackbrowserdata")
+            || (text.contains("vaultcmd") && text.contains("/listcreds"))
+            || (text.contains("winscp.ini") && (text.contains("findstr") || text.contains("select-string") || text.contains("type ")));
+        if is_cred_ext {
+            out.push(make_finding(
+                ev,
+                "WIN-CRED-HARVEST-EXT-001",
+                LogDomain::WindowsEvent,
+                Severity::High,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("SYSVOL GPP `cPassword` decryption or stored browser/mRemoteNG/WinSCP/Vault credential harvesting detected."),
+                String::from("SYSVOL 구형 GPO `cPassword` 추출 또는 브라우저·mRemoteNG·WinSCP·자격증명 관리자 저장 비밀번호 탈취 시도가 탐지되었습니다."),
+            ));
+        }
+
+        // 9. Patterns #59-#60: BYOVD (Vulnerable Kernel Driver) & RunAsPPL Bypass
+        let is_byovd = text.contains("rtcore64.sys")
+            || text.contains("dbutil_2_3.sys")
+            || text.contains("zam64.sys")
+            || text.contains("zamguard64.sys")
+            || text.contains("truesight.sys")
+            || text.contains("mimidrv.sys")
+            || text.contains("gdrv.sys")
+            || text.contains("iqvw64e.sys")
+            || text.contains("edrsilencer")
+            || text.contains("ppldump")
+            || text.contains("pplblade")
+            || (text.contains("runasppl") && (text.contains(" 0") || text.contains("=0") || text.contains("delete")));
+        if is_byovd {
+            out.push(make_finding(
+                ev,
+                "WIN-BYOVD-PPL-BYPASS-001",
+                LogDomain::WindowsEvent,
+                Severity::Critical,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("Known Bring-Your-Own-Vulnerable-Driver (BYOVD) EDR killer or LSASS RunAsPPL protection bypass detected."),
+                String::from("취약 커널 드라이버(BYOVD) 기반 EDR 강제 종료 또는 LSASS 보호(RunAsPPL) 우회 시도가 탐지되었습니다."),
+            ));
+        }
+
+        // 10. Patterns #65 & #72: EventLog Thread Suspension & Timestomping
+        let is_logkill_timestomp = text.contains("phant0m")
+            || text.contains("invoke-phantom")
+            || (ev.event_id == Some(2) && ev.channel.to_ascii_lowercase().contains("sysmon"))
+            || text.contains("timestomp")
+            || (text.contains(".creationtime") && text.contains("get-date"));
+        if is_logkill_timestomp {
+            out.push(make_finding(
+                ev,
+                "WIN-EVASION-LOGKILL-TIMESTOMP-001",
+                LogDomain::WindowsEvent,
+                Severity::High,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("Windows EventLog service thread suspension (`Phant0m`) or file timestamp manipulation (Timestomping) detected."),
+                String::from("EventLog 스레드 정지(로그 기록 중단) 또는 파일 타임스탬프 변조(Timestomping) 안티포렌식 기법이 탐지되었습니다."),
+            ));
+        }
+
+        // 11. Patterns #82-#83: Skeleton Key DC Injection & Silver Ticket Abuse
+        let is_skeleton_silver = text.contains("misc::skeleton")
+            || (text.contains("skeleton") && (text.contains("lsass") || text.contains("mimikatz")))
+            || (text.contains("kerberos::golden") && text.contains("/service:"));
+        if is_skeleton_silver {
+            out.push(make_finding(
+                ev,
+                "AD-SILVER-SKELETON-001",
+                LogDomain::ActiveDirectory,
+                Severity::Critical,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("Active Directory Skeleton Key LSASS memory backdoor or Silver Ticket forging indicator detected."),
+                String::from("Active Directory Skeleton Key 메모리 백도어 주입 또는 Silver Ticket 위조 흔적이 탐지되었습니다."),
+            ));
+        }
+
+        // 12. Pattern #87: DCOM Lateral Movement Extended (ShellWindows / ShellBrowserWindow)
+        let is_dcom_ext = text.contains("shellwindows")
+            || text.contains("shellbrowserwindow")
+            || text.contains("9ba05972-f6a8-11cf-a442-00a0c90a8f39")
+            || text.contains("c08afd90-f2a1-11d1-8455-00a0c91f3880")
+            || (text.contains("excel.application") && text.contains("registerxll"));
+        if is_dcom_ext {
+            out.push(make_finding(
+                ev,
+                "WIN-DCOM-LATERAL-EXT-001",
+                LogDomain::WindowsEvent,
+                Severity::High,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("DCOM lateral execution object (`ShellWindows`, `ShellBrowserWindow`, or `Excel.Application` XLL) detected."),
+                String::from("DCOM 원격 실행 객체(ShellWindows / ShellBrowserWindow / Excel XLL)를 이용한 측면 이동이 탐지되었습니다."),
+            ));
+        }
+
+        // 13. Patterns #91-#92: LLMNR / NBT-NS Poisoning (Responder) & IPv6 DNS Takeover (mitm6)
+        let is_poison = text.contains("responder.py")
+            || text.contains("invoke-inveigh")
+            || text.contains("inveigh.exe")
+            || text.contains("mitm6")
+            || text.contains("ntlmrelayx");
+        if is_poison {
+            out.push(make_finding(
+                ev,
+                "NET-POISON-RESPONDER-MITM6-001",
+                LogDomain::EdgeNetworkVpn,
+                Severity::Critical,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("Internal network credential poisoning tool (`Responder`, `Inveigh`, `mitm6`, or `ntlmrelayx`) detected."),
+                String::from("내부망 LLMNR/NBT-NS 스푸핑(Responder/Inveigh), IPv6 DNS 탈취(mitm6) 또는 NTLM Relay 도구가 탐지되었습니다."),
+            ));
+        }
+
+        // 14. Patterns #98-#100 & #107: Reverse Proxy Tunneling & Bulk Cloud Exfiltration
+        let is_tunnel_exfil = (text.contains("chisel") && (text.contains("client") || text.contains(" r:") || text.contains("server")))
+            || text.contains("frpc")
+            || text.contains("htran")
+            || text.contains("trycloudflare.com")
+            || (text.contains("rclone") && (text.contains("copy") || text.contains("sync") || text.contains("mega") || text.contains("s3:")))
+            || text.contains("megasync")
+            || text.contains("megacmd")
+            || (text.contains("ssh") && (text.contains(" -r ") || text.contains(" -l ")) && text.contains("3389"));
+        if is_tunnel_exfil {
+            out.push(make_finding(
+                ev,
+                "NET-TUNNEL-EXFIL-EXT-001",
+                LogDomain::EdgeNetworkVpn,
+                Severity::Critical,
+                ev_lbl.clone(),
+                host_or_unknown(ev),
+                String::from("Covert reverse tunneling (`chisel`, `frpc`, `htran`, `trycloudflare.com`, SSH-RDP forwarding) or bulk exfiltration (`rclone`/`megasync`) detected."),
+                String::from("내부망 우회 터널링(`chisel`·`frpc`·`trycloudflare.com`·SSH RDP 포워딩) 또는 대량 외부 유출(`rclone`·`MegaSync`) 도구가 탐지되었습니다."),
+            ));
+        }
+
+        // 15. Patterns #109-#110: Ransomware Execution & Wiper / MBR Overwrite
+        let is_ransom_wiper = text.contains("lockbit")
+            || text.contains("blackcat")
+            || text.contains("akira_ransom")
+            || text.contains("weaxor")
+            || text.contains("caddywiper")
+            || text.contains("hermeticwiper")
+            || text.contains("whispergate")
+            || text.contains("\\\\.\\physicaldrive0")
+            || (text.contains("diskpart") && text.contains("clean all"))
+            || (text.contains("sdelete") && text.contains(" -p "));
+        if is_ransom_wiper {
+            out.push(make_finding(
+                ev,
+                "WIN-RANSOM-WIPER-MBR-001",
+                LogDomain::WindowsEvent,
+                Severity::Critical,
+                ev_lbl,
+                host_or_unknown(ev),
+                String::from("Ransomware family indicator or destructive disk/MBR wiper activity (`\\\\.\\PhysicalDrive0`, `diskpart clean all`, `sdelete`) detected."),
+                String::from("랜섬웨어 실행 징후 또는 시스템 파괴형 와이퍼/MBR 덮어쓰기(`\\\\.\\PhysicalDrive0`, `diskpart clean all`) 행위가 탐지되었습니다."),
+            ));
+        }
+    }
+}

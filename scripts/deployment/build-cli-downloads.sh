@@ -41,12 +41,13 @@ esac
 cd "$REPO_ROOT"
 
 if [[ "$BUILD_LINUX" -eq 1 ]]; then
-  echo "[cli-dist] Building release Linux (${LINUX_ARCH}) binaries: fdaictl, fdai-log..."
+  echo "[cli-dist] Building release Linux (${LINUX_ARCH}) binaries: fdaictl, fdai-log, fdai-log-win..."
   cargo build --release --locked ${OFFLINE_FLAG} \
     -p fdai-deployment-cli --bin fdaictl \
-    -p fdai-log --bin fdai-log
+    -p fdai-log --bin fdai-log \
+    -p fdai-log-win --bin fdai-log-win
 
-  for bin in fdaictl fdai-log; do
+  for bin in fdaictl fdai-log fdai-log-win; do
     src="${TARGET_DIR}/release/${bin}"
     dst="${OUT_DIR}/${bin}-linux-${LINUX_ARCH}"
     cp -f "$src" "$dst"
@@ -62,15 +63,16 @@ if [[ "$BUILD_WINDOWS" -eq 1 ]]; then
     echo "[cli-dist] ERROR: x86_64-w64-mingw32-gcc not found. Install mingw-w64 or pass --linux-only." >&2
     exit 1
   fi
-  echo "[cli-dist] Building release Windows (x86_64-pc-windows-gnu) binaries: fdaictl.exe, fdai-log.exe..."
+  echo "[cli-dist] Building release Windows (x86_64-pc-windows-gnu) binaries: fdaictl.exe, fdai-log.exe, fdai-log-win.exe..."
   CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
   CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc \
   AR_x86_64_pc_windows_gnu=x86_64-w64-mingw32-ar \
   cargo build --release --locked ${OFFLINE_FLAG} --target x86_64-pc-windows-gnu \
     -p fdai-deployment-cli --bin fdaictl \
-    -p fdai-log --bin fdai-log
+    -p fdai-log --bin fdai-log \
+    -p fdai-log-win --bin fdai-log-win
 
-  for bin in fdaictl fdai-log; do
+  for bin in fdaictl fdai-log fdai-log-win; do
     src="${TARGET_DIR}/x86_64-pc-windows-gnu/release/${bin}.exe"
     dst="${OUT_DIR}/${bin}-windows-x86_64.exe"
     cp -f "$src" "$dst"

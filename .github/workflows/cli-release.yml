@@ -59,9 +59,10 @@ jobs:
           set -euo pipefail
           cargo build --release --locked --target "${{ matrix.target }}" \
             -p fdai-deployment-cli --bin fdaictl \
-            -p fdai-log --bin fdai-log
+            -p fdai-log --bin fdai-log \
+            -p fdai-log-win --bin fdai-log-win
           mkdir -p dist
-          for bin in fdaictl fdai-log; do
+          for bin in fdaictl fdai-log fdai-log-win; do
             cp "target/${{ matrix.target }}/release/${bin}" "dist/${bin}-${{ matrix.slug }}"
             strip "dist/${bin}-${{ matrix.slug }}" || true
             chmod 0755 "dist/${bin}-${{ matrix.slug }}"
@@ -73,11 +74,13 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          cargo test --locked -p fdai-log-win
           cargo build --release --locked --target "${{ matrix.target }}" `
             -p fdai-deployment-cli --bin fdaictl `
-            -p fdai-log --bin fdai-log
+            -p fdai-log --bin fdai-log `
+            -p fdai-log-win --bin fdai-log-win
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          foreach ($bin in @("fdaictl", "fdai-log")) {
+          foreach ($bin in @("fdaictl", "fdai-log", "fdai-log-win")) {
             Copy-Item -Force "target\${{ matrix.target }}\release\${bin}.exe" "dist\${bin}-${{ matrix.slug }}.exe"
           }
           Get-ChildItem dist | Format-Table Name, Length

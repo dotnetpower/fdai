@@ -5,6 +5,7 @@ pub mod higher_order_monitor;
 pub mod aks_outbound_connector;
 pub mod change_management;
 pub mod azure_iam_groups;
+pub mod azure_identity_manifest;
 pub mod external_attack_surface;
 pub mod ai_agent_discovery;
 pub mod subscription_security;

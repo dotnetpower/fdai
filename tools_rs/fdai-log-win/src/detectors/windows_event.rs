@@ -1,0 +1,692 @@
+//! Windows Event Log (Security, System, PowerShell Operational, Sysmon, TaskScheduler,
+//! TerminalServices/RDP, Windows Defender) intrusion & anti-forensics detector.
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use crate::detectors::active_directory::{make_finding, non_empty, truncate_one_line};
+use crate::model::{is_private_or_loopback_ip, ForensicFinding, LogDomain, OnPremEvent, Severity};
+
+#[derive(Default)]
+pub struct WindowsEventDetector {
+    pub anti_forensics_detected: bool,
+}
+
+impl WindowsEventDetector {
+    pub fn evaluate(&mut self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
+        let Some(eid) = ev.event_id else {
+            // Check raw text lines (e.g. PowerShell transcript / syslog) for critical Windows IOCs
+            self.check_command_payload(ev, None, out);
+            return;
+        };
+
+        let ch_low = ev.channel.to_ascii_lowercase();
+        let is_sysmon = ch_low.contains("sysmon") || ev.provider.to_ascii_lowercase().contains("sysmon");
+        let is_defender = ch_low.contains("defender") || ev.provider.to_ascii_lowercase().contains("defender");
+        let is_rdp = ch_low.contains("terminalservices") || ch_low.contains("remotedesktop");
+        let is_task = ch_low.contains("taskscheduler");
+
+        // 1. Anti-forensics: Audit log cleared / Audit policy disabled
+        if eid == 1102 || (eid == 104 && !is_sysmon) || eid == 4719 {
+            self.anti_forensics_detected = true;
+            let detail_en = match eid {
+                1102 => format!("Windows Security audit log was CLEARED on `{}` by `{}`.", non_empty(&ev.computer, "host"), non_empty(ev.effective_actor(), "unknown")),
+                104 => format!("Windows event channel `{}` was CLEARED on `{}`.", ev.field_ci("Channel").unwrap_or(&ev.channel), non_empty(&ev.computer, "host")),
+                _ => format!("Windows Audit Policy was modified/weakened (Event 4719) on `{}` by `{}`.", non_empty(&ev.computer, "host"), non_empty(ev.effective_actor(), "unknown")),
+            };
+            let detail_ko = match eid {
+                1102 => format!("`{}` 서버의 Windows 보안 감사 로그가 `{}` 계정에 의해 강제 삭제(Event 1102)되었습니다. 안티포렌식 증거 인멸 징후입니다.", non_empty(&ev.computer, "host"), non_empty(ev.effective_actor(), "unknown")),
+                104 => format!("`{}` 서버의 이벤트 로그 채널(`{}`)이 강제 삭제(Event 104)되었습니다.", non_empty(&ev.computer, "host"), ev.field_ci("Channel").unwrap_or(&ev.channel)),
+                _ => format!("`{}` 서버의 Windows 감사 정책이 변경/약화(Event 4719)되었습니다(행위자: `{}`).", non_empty(&ev.computer, "host"), non_empty(ev.effective_actor(), "unknown")),
+            };
+            out.push(make_finding(
+                ev,
+                "WIN-LOG-CLEAR-001",
+                LogDomain::WindowsEvent,
+                Severity::Critical,
+                format!("{eid} (Anti-Forensics)"),
+                ev.channel.clone(),
+                detail_en,
+                detail_ko,
+            ));
+            return;
+        }
+
+        // 2. Service Installation (System 7045 / Security 4697)
+        if eid == 7045 || eid == 4697 {
+            self.check_service_install(ev, eid, out);
+            return;
+        }
+
+        // 3. Scheduled Task Persistence (4698 / 4702 / TaskScheduler 106, 140)
+        if eid == 4698 || eid == 4702 || (is_task && matches!(eid, 106 | 140)) {
+            self.check_scheduled_task(ev, eid, out);
+            return;
+        }
+
+        // 4. Process Creation (Security 4688 / Sysmon 1) & PowerShell ScriptBlock (4104 / 4103)
+        if eid == 4688 || (is_sysmon && eid == 1) || eid == 4104 || eid == 4103 {
+            self.check_webshell_child_process(ev, eid, out);
+            self.check_command_payload(ev, Some(eid), out);
+            return;
+        }
+
+        // 5. Sysmon 10 (LSASS ProcessAccess)
+        if is_sysmon && eid == 10 {
+            let target_img = ev
+                .field_ci("TargetImage")
+                .unwrap_or(&ev.target_object)
+                .to_ascii_lowercase();
+            let granted = ev
+                .field_ci("GrantedAccess")
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let src_img = ev
+                .field_ci("SourceImage")
+                .unwrap_or(&ev.process_name)
+                .to_ascii_lowercase();
+            if target_img.ends_with("\\lsass.exe")
+                && !src_img.contains("msmpeng.exe")
+                && !src_img.contains("csrss.exe")
+                && !src_img.contains("wininit.exe")
+                && matches!(
+                    granted.as_str(),
+                    "0x1010" | "0x1410" | "0x1438" | "0x143a" | "0x1fffff" | "0x1038" | "0x1f0fff"
+                )
+            {
+                out.push(make_finding(
+                    ev,
+                    "AD-CRED-DUMP-010",
+                    LogDomain::ActiveDirectory,
+                    Severity::Critical,
+                    format!("Sysmon 10 (LSASS {granted})"),
+                    ev.process_name.clone(),
+                    format!(
+                        "Process `{}` opened `lsass.exe` with credential-read access mask `{granted}` on `{}`.",
+                        ev.process_name,
+                        non_empty(&ev.computer, "host")
+                    ),
+                    format!(
+                        "`{}` 호스트에서 `{}` 프로세스가 `lsass.exe` 메모리에 자격 증명 탈취 권한(`{granted}`)으로 접근했습니다.",
+                        non_empty(&ev.computer, "host"),
+                        ev.process_name
+                    ),
+                ));
+            }
+            return;
+        }
+
+        // 6. Sysmon Persistence / Webshell Drop (11: FileCreate, 12/13: Registry, 19/20/21: WMI)
+        if is_sysmon && matches!(eid, 11 | 12 | 13 | 19 | 20 | 21) {
+            self.check_sysmon_persistence(ev, eid, out);
+            return;
+        }
+
+        // 7. Windows Defender Tampering / Malware Detection (5001, 5007, 1116, 1117)
+        if (is_defender && matches!(eid, 5001 | 5007 | 1116 | 1117)) || eid == 5001 || eid == 5007 {
+            self.check_defender_events(ev, eid, out);
+            return;
+        }
+
+        // 8. Lateral Movement: SMB Admin Share (5140/5145), External RDP (4624 LT10 / 1149 / 21), Explicit Creds (4648)
+        if matches!(eid, 5140 | 5145) {
+            self.check_smb_admin_share(ev, eid, out);
+        } else if (eid == 4624 && ev.logon_type == Some(10)) || (is_rdp && matches!(eid, 1149 | 21)) {
+            self.check_suspicious_rdp(ev, eid, out);
+        } else if eid == 4648 {
+            self.check_explicit_credentials(ev, out);
+        }
+    }
+
+    fn check_service_install(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let svc_name = ev
+            .field_ci("ServiceName")
+            .unwrap_or(&ev.target_object)
+            .to_string();
+        let img = ev
+            .field_ci("ImagePath")
+            .or_else(|| ev.field_ci("ServiceFileName"))
+            .unwrap_or(&ev.command_line);
+        let low = format!("{} {}", svc_name, img).to_ascii_lowercase();
+
+        let suspicious = low.contains("cmd.exe")
+            || low.contains("cmd /c")
+            || low.contains("powershell")
+            || low.contains("pwsh")
+            || low.contains("psexesvc")
+            || low.contains("paexec")
+            || low.contains("csexec")
+            || low.contains("\\\\.\\pipe\\")
+            || low.contains("%comspec%")
+            || low.contains("\\temp\\")
+            || low.contains("\\users\\public\\")
+            || low.contains("\\perflogs\\")
+            || low.contains("mshta")
+            || low.contains("rundll32")
+            || low.contains("base64")
+            || low.contains("-enc");
+
+        if suspicious {
+            let sev = if low.contains("\\\\.\\pipe\\") || low.contains("-enc") || low.contains("psexesvc") {
+                Severity::Critical
+            } else {
+                Severity::High
+            };
+            out.push(make_finding(
+                ev,
+                "WIN-SVC-PERSIST-002",
+                LogDomain::WindowsEvent,
+                sev,
+                format!("{eid} (Service Install)"),
+                svc_name.clone(),
+                format!(
+                    "Suspicious Windows service `{svc_name}` installed on `{}` executing `{}`.",
+                    non_empty(&ev.computer, "host"),
+                    truncate_one_line(img, 180)
+                ),
+                format!(
+                    "`{}` 서버에 의심 서비스 `{svc_name}`가 등록되었습니다(실행 경로: `{}`). 원격 명령 실행(PsExec/Cobalt Strike) 또는 백도어 지속성 여부를 즉시 확인하세요.",
+                    non_empty(&ev.computer, "host"),
+                    truncate_one_line(img, 180)
+                ),
+            ));
+        }
+    }
+
+    fn check_scheduled_task(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let task_name = ev
+            .field_ci("TaskName")
+            .unwrap_or(&ev.target_object)
+            .to_string();
+        let body = format!(
+            "{} {} {}",
+            task_name,
+            ev.field_ci("TaskContent").unwrap_or(""),
+            ev.raw_excerpt
+        )
+        .to_ascii_lowercase();
+
+        let suspicious = body.contains("powershell")
+            || body.contains("cmd.exe")
+            || body.contains("mshta")
+            || body.contains("rundll32")
+            || body.contains("regsvr32")
+            || body.contains("wscript")
+            || body.contains("cscript")
+            || body.contains("\\users\\public\\")
+            || body.contains("\\temp\\")
+            || body.contains("http://")
+            || body.contains("https://")
+            || body.contains("-enc");
+
+        if suspicious {
+            out.push(make_finding(
+                ev,
+                "WIN-SCHTASK-003",
+                LogDomain::WindowsEvent,
+                Severity::High,
+                format!("{eid} (Scheduled Task)"),
+                task_name.clone(),
+                format!(
+                    "Suspicious Scheduled Task `{task_name}` registered/modified on `{}`.",
+                    non_empty(&ev.computer, "host")
+                ),
+                format!(
+                    "`{}` 서버에 의심 스크립트/LOLBin을 호출하는 예약 작업 `{task_name}`이 등록/수정되었습니다.",
+                    non_empty(&ev.computer, "host")
+                ),
+            ));
+        }
+    }
+
+    fn check_webshell_child_process(
+        &self,
+        ev: &OnPremEvent,
+        eid: u32,
+        out: &mut Vec<ForensicFinding>,
+    ) {
+        let parent = ev.parent_process.to_ascii_lowercase();
+        let child = ev.process_name.to_ascii_lowercase();
+        let is_web_parent = parent.ends_with("w3wp.exe")
+            || parent.ends_with("umworkerprocess.exe")
+            || parent.ends_with("msexchangefrontendtransport.exe")
+            || parent.ends_with("msexchangeowaapppool.exe")
+            || parent.ends_with("httpd.exe")
+            || parent.ends_with("tomcat9.exe")
+            || parent.ends_with("java.exe") && parent.contains("tomcat");
+        if !is_web_parent {
+            return;
+        }
+        let is_shell_child = child.ends_with("cmd.exe")
+            || child.ends_with("powershell.exe")
+            || child.ends_with("pwsh.exe")
+            || child.ends_with("whoami.exe")
+            || child.ends_with("net.exe")
+            || child.ends_with("net1.exe")
+            || child.ends_with("nltest.exe")
+            || child.ends_with("certutil.exe")
+            || child.ends_with("bitsadmin.exe")
+            || child.ends_with("curl.exe")
+            || child.ends_with("mshta.exe")
+            || child.ends_with("rundll32.exe")
+            || child.ends_with("csc.exe") && ev.command_line.to_ascii_lowercase().contains("\\temp\\");
+
+        if is_shell_child {
+            out.push(make_finding(
+                ev,
+                "WIN-WEBSHELL-PROC-004",
+                LogDomain::WindowsEvent,
+                Severity::Critical,
+                format!("{eid} (Webshell Child Process)"),
+                format!("{} -> {}", ev.parent_process, ev.process_name),
+                format!(
+                    "ACTIVE WEBSHELL RCE: Web worker `{}` spawned `{}` with command `{}` on `{}`.",
+                    ev.parent_process,
+                    ev.process_name,
+                    truncate_one_line(&ev.command_line, 180),
+                    non_empty(&ev.computer, "host")
+                ),
+                format!(
+                    "웹셸 원격 명령 실행(RCE) 확정 징후: `{}` 서버에서 웹 프로세스(`{}`)가 하위 셸(`{}`)을 실행했습니다(명령: `{}`).",
+                    non_empty(&ev.computer, "host"),
+                    ev.parent_process,
+                    ev.process_name,
+                    truncate_one_line(&ev.command_line, 180)
+                ),
+            ));
+        }
+    }
+
+    fn check_command_payload(
+        &mut self,
+        ev: &OnPremEvent,
+        eid: Option<u32>,
+        out: &mut Vec<ForensicFinding>,
+    ) {
+        let cmd = if !ev.command_line.is_empty() {
+            ev.command_line.as_str()
+        } else {
+            ev.raw_excerpt.as_str()
+        };
+        if cmd.len() < 8 {
+            return;
+        }
+        let low = cmd.to_ascii_lowercase();
+        let ev_tag = eid.map(|id| id.to_string()).unwrap_or_else(|| String::from("Text"));
+
+        // Anti-forensics command line (`wevtutil cl` / `Clear-EventLog`)
+        if (low.contains("wevtutil") && (low.contains(" cl ") || low.contains(" clear-log ")))
+            || low.contains("clear-eventlog")
+            || low.contains("remove-eventlog")
+        {
+            self.anti_forensics_detected = true;
+            out.push(make_finding(
+                ev,
+                "WIN-LOG-CLEAR-001",
+                LogDomain::WindowsEvent,
+                Severity::Critical,
+                format!("{ev_tag} (Log Clear Cmd)"),
+                non_empty(&ev.process_name, "wevtutil").to_string(),
+                format!("Event log clearing command executed: `{}`", truncate_one_line(cmd, 180)),
+                format!("이벤트 로그 강제 삭제 명령(`{}`)이 실행되었습니다. 흔적 은폐 시도입니다.", truncate_one_line(cmd, 180)),
+            ));
+            return;
+        }
+
+        // Ransomware shadow copy / backup destruction
+        if (low.contains("vssadmin") && low.contains("delete") && low.contains("shadows"))
+            || (low.contains("wmic") && low.contains("shadowcopy") && low.contains("delete"))
+            || (low.contains("wbadmin") && low.contains("delete"))
+            || (low.contains("bcdedit") && (low.contains("recoveryenabled no") || low.contains("ignoreallfailures")))
+        {
+            out.push(make_finding(
+                ev,
+                "WIN-RANSOM-006",
+                LogDomain::WindowsEvent,
+                Severity::Critical,
+                format!("{ev_tag} (Ransomware Recovery Kill)"),
+                non_empty(&ev.process_name, "vssadmin").to_string(),
+                format!(
+                    "Ransomware recovery-inhibition command detected on `{}`: `{}`",
+                    non_empty(&ev.computer, "host"),
+                    truncate_one_line(cmd, 180)
+                ),
+                format!(
+                    "`{}` 서버에서 랜섬웨어 복구 무력화(섀도 복사본/백업 삭제) 명령(`{}`)이 실행되었습니다. 즉시 격리가 필요합니다.",
+                    non_empty(&ev.computer, "host"),
+                    truncate_one_line(cmd, 180)
+                ),
+            ));
+            return;
+        }
+
+        // Defender tampering via PowerShell
+        if low.contains("set-mppreference") && low.contains("disablerealtimemonitoring")
+            || low.contains("add-mppreference") && low.contains("exclusionpath")
+        {
+            out.push(make_finding(
+                ev,
+                "WIN-DEFENDER-TAMPER-007",
+                LogDomain::WindowsEvent,
+                Severity::Critical,
+                format!("{ev_tag} (Defender Tamper Cmd)"),
+                String::from("Windows Defender"),
+                format!("Defender protection disabled or exclusion added: `{}`", truncate_one_line(cmd, 180)),
+                format!("Windows Defender 실시간 보호 중지 또는 검사 예외 경로 추가 명령(`{}`)이 실행되었습니다.", truncate_one_line(cmd, 180)),
+            ));
+            return;
+        }
+
+        // Encoded PowerShell, AMSI bypass, download cradles, LOLBins
+        let is_encoded_ps = (low.contains("powershell") || low.contains("pwsh") || eid == Some(4104))
+            && (low.contains(" -enc ")
+                || low.contains(" -encodedcommand ")
+                || low.contains("frombase64string")
+                || low.contains("amsiutils")
+                || low.contains("amsiinitfailed")
+                || low.contains("downloadstring(")
+                || low.contains("downloadfile(")
+                || low.contains("invoke-expression")
+                || low.contains("iex(")
+                || low.contains("iex ")
+                || low.contains("invoke-mimikatz")
+                || low.contains("reflection.assembly") && low.contains("load("));
+
+        let is_lolbin = (low.contains("certutil") && (low.contains("-urlcache") || low.contains("-decode")))
+            || (low.contains("mshta") && (low.contains("http://") || low.contains("https://") || low.contains("vbscript:") || low.contains("javascript:")))
+            || (low.contains("regsvr32") && low.contains("/i:http"))
+            || (low.contains("bitsadmin") && low.contains("/transfer"))
+            || (low.contains("rundll32") && (low.contains("javascript:") || low.contains("comsvcs")))
+            || (low.contains("wmic") && low.contains("process call create"));
+
+        if is_encoded_ps || is_lolbin {
+            let sev = if low.contains("amsi") || low.contains("mimikatz") || low.contains("downloadstring") {
+                Severity::Critical
+            } else {
+                Severity::High
+            };
+            out.push(make_finding(
+                ev,
+                "WIN-PROC-LOLBIN-005",
+                LogDomain::WindowsEvent,
+                sev,
+                format!("{ev_tag} (PowerShell / LOLBin)"),
+                non_empty(&ev.process_name, "PowerShell/LOLBin").to_string(),
+                format!(
+                    "Suspicious encoded PowerShell or LOLBin execution on `{}`: `{}`",
+                    non_empty(&ev.computer, "host"),
+                    truncate_one_line(cmd, 180)
+                ),
+                format!(
+                    "`{}` 서버에서 난독화 PowerShell 또는 LOLBin 악용 명령(`{}`)이 탐지되었습니다.",
+                    non_empty(&ev.computer, "host"),
+                    truncate_one_line(cmd, 180)
+                ),
+            ));
+        }
+    }
+
+    fn check_sysmon_persistence(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let target = ev.target_object.to_ascii_lowercase();
+        match eid {
+            11 => {
+                // Webshell file drop in IIS/Exchange webroot
+                let is_web_ext = target.ends_with(".aspx")
+                    || target.ends_with(".ashx")
+                    || target.ends_with(".asmx")
+                    || target.ends_with(".jsp")
+                    || target.ends_with(".php");
+                let is_web_path = target.contains("\\inetpub\\")
+                    || target.contains("\\frontend\\httpproxy\\")
+                    || target.contains("\\owa\\auth\\")
+                    || target.contains("\\ecp\\")
+                    || target.contains("\\aspnet_client\\");
+                if is_web_ext && is_web_path {
+                    out.push(make_finding(
+                        ev,
+                        "WIN-SYSMON-PERSIST-009",
+                        LogDomain::WindowsEvent,
+                        Severity::Critical,
+                        String::from("Sysmon 11 (Webshell Drop)"),
+                        ev.target_object.clone(),
+                        format!(
+                            "Web script `{}` created inside IIS/Exchange webroot by `{}`.",
+                            ev.target_object, ev.process_name
+                        ),
+                        format!(
+                            "`{}` 프로세스가 IIS/Exchange 웹 경로에 의심 웹 스크립트(`{}`)를 생성했습니다. 웹셸 투하 가능성이 매우 높습니다.",
+                            ev.process_name, ev.target_object
+                        ),
+                    ));
+                }
+            }
+            12 | 13 => {
+                if target.contains("\\currentversion\\run")
+                    || target.contains("\\image file execution options\\")
+                    || target.contains("\\control\\lsa\\security packages")
+                    || target.contains("\\control\\lsa\\notification packages")
+                    || target.contains("\\winlogon\\shell")
+                    || target.contains("\\winlogon\\userinit")
+                {
+                    out.push(make_finding(
+                        ev,
+                        "WIN-SYSMON-PERSIST-009",
+                        LogDomain::WindowsEvent,
+                        Severity::High,
+                        format!("Sysmon {eid} (Registry Persist)"),
+                        ev.target_object.clone(),
+                        format!(
+                            "Persistence registry key modified by `{}`: `{}`",
+                            ev.process_name, ev.target_object
+                        ),
+                        format!(
+                            "`{}` 프로세스가 자동 실행/인증 지속성 레지스트리 키(`{}`)를 수정했습니다.",
+                            ev.process_name, ev.target_object
+                        ),
+                    ));
+                }
+            }
+            19..=21 => {
+                out.push(make_finding(
+                    ev,
+                    "WIN-SYSMON-PERSIST-009",
+                    LogDomain::WindowsEvent,
+                    Severity::Critical,
+                    format!("Sysmon {eid} (WMI Persistence)"),
+                    ev.target_object.clone(),
+                    format!("WMI Event Subscription persistence registered on `{}`.", non_empty(&ev.computer, "host")),
+                    format!("`{}` 서버에 WMI 이벤트 구독 기반 영구 백도어(Sysmon {eid})가 등록되었습니다.", non_empty(&ev.computer, "host")),
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    fn check_defender_events(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let low = ev.raw_excerpt.to_ascii_lowercase();
+        let should_alert = match eid {
+            5001 | 1116 | 1117 => true,
+            5007 => low.contains("exclusions\\paths")
+                || low.contains("exclusions\\extensions")
+                || low.contains("disablerealtimemonitoring")
+                || low.contains("inetpub")
+                || low.contains(".aspx"),
+            _ => false,
+        };
+        if !should_alert {
+            return;
+        }
+        out.push(make_finding(
+            ev,
+            "WIN-DEFENDER-TAMPER-007",
+            LogDomain::WindowsEvent,
+            Severity::Critical,
+            format!("Defender {eid}"),
+            ev.field_ci("Threat Name")
+                .or_else(|| ev.field_ci("New Value"))
+                .unwrap_or("Windows Defender")
+                .to_string(),
+            format!(
+                "Windows Defender security alert/tampering (Event {eid}) on `{}`: {}",
+                non_empty(&ev.computer, "host"),
+                truncate_one_line(&ev.raw_excerpt, 180)
+            ),
+            format!(
+                "`{}` 서버에서 Windows Defender 보안 경보 또는 무력화(Event {eid})가 기록되었습니다: {}",
+                non_empty(&ev.computer, "host"),
+                truncate_one_line(&ev.raw_excerpt, 180)
+            ),
+        ));
+    }
+
+    fn check_smb_admin_share(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let share = ev.field_ci("ShareName").unwrap_or("").to_ascii_lowercase();
+        let rel = ev
+            .field_ci("RelativeTargetName")
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let access_mask = ev.field_ci("AccessMask").unwrap_or("").to_ascii_lowercase();
+        let access_list = ev.field_ci("AccessList").unwrap_or("").to_ascii_lowercase();
+        let is_admin_share = share.contains("admin$") || share.contains("c$") || share.contains("ipc$");
+        let is_sysvol_write = (share.contains("sysvol") || share.contains("netlogon"))
+            && (access_list.contains("writedata")
+                || access_list.contains("4417")
+                || access_mask == "0x2"
+                || access_mask == "0x12019f");
+        let is_coercion_pipe = rel.contains("efsrpc")
+            || rel.contains("lsarpc")
+            || rel.contains("spoolss")
+            || rel.contains("netdfs")
+            || rel.contains("netlogon")
+            || rel.contains("samr")
+            || rel.contains("winreg");
+        let is_exec_drop = rel.ends_with(".exe")
+            || rel.ends_with(".dll")
+            || rel.ends_with(".ps1")
+            || rel.ends_with(".bat")
+            || rel.ends_with(".aspx")
+            || rel.contains("psexesvc")
+            || rel.contains("svcctl")
+            || rel.contains("atsvc");
+
+        if eid == 5145 && is_coercion_pipe && share.contains("ipc$") {
+            out.push(make_finding(
+                ev,
+                "AD-COERCION-016",
+                LogDomain::ActiveDirectory,
+                Severity::High,
+                format!("5145 (RPC Coercion/Relay Pipe: {rel})"),
+                format!("{share}\\{rel}"),
+                format!(
+                    "Sensitive RPC named pipe `{share}\\{rel}` accessed from `{}` by `{}` — associated with PetitPotam/PrinterBug/DFSCoerce NTLM Relay, Zerologon, or remote SAM/registry dumping.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+                format!(
+                    "`{}` IP에서 `{}` 계정이 민감 RPC 파이프(`{share}\\{rel}`)에 접근했습니다. PetitPotam/PrinterBug 인증 강제(NTLM Relay), 원격 SAM 열거 또는 레지스트리 덤프 시도 여부를 확인하세요.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+            ));
+            return;
+        }
+
+        if eid == 5145 && is_sysvol_write {
+            out.push(make_finding(
+                ev,
+                "AD-ACL-GPO-008",
+                LogDomain::ActiveDirectory,
+                Severity::Critical,
+                String::from("5145 (SYSVOL/NETLOGON Write)"),
+                format!("{share}\\{rel}"),
+                format!(
+                    "Write access to `{share}\\{rel}` from `{}` by `{}` — potential GPO / logon script domain-wide backdoor.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+                format!(
+                    "`{}` IP에서 `{}` 계정이 `{share}\\{rel}`에 쓰기 접근을 수행했습니다. 도메인 전체에 배포되는 GPO/로그온 스크립트 백도어 삽입 여부를 즉시 확인하세요.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+            ));
+            return;
+        }
+
+        if is_admin_share && (eid == 5145 && is_exec_drop) {
+            out.push(make_finding(
+                ev,
+                "WIN-LATERAL-008",
+                LogDomain::WindowsEvent,
+                Severity::High,
+                format!("{eid} (SMB Admin Share Drop)"),
+                format!("{share}\\{rel}"),
+                format!(
+                    "Executable/RPC lateral movement object `{share}\\{rel}` accessed from `{}` by `{}`.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+                format!(
+                    "`{}` IP에서 `{}` 계정이 관리자 공유 폴더(`{share}\\{rel}`)로 실행 파일 또는 원격 서비스 파이프에 접근했습니다.",
+                    ev.source_ip,
+                    ev.effective_actor()
+                ),
+            ));
+        }
+    }
+
+    fn check_suspicious_rdp(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
+        let ip = ev.source_ip.trim();
+        if ip.is_empty() || is_private_or_loopback_ip(ip) {
+            return;
+        }
+        out.push(make_finding(
+            ev,
+            "WIN-LATERAL-008",
+            LogDomain::WindowsEvent,
+            Severity::High,
+            format!("{eid} (Public IP RDP)"),
+            non_empty(&ev.computer, "RDP-Host").to_string(),
+            format!(
+                "RDP logon/session on `{}` originated directly from public IP `{ip}` as `{}`.",
+                non_empty(&ev.computer, "host"),
+                ev.effective_actor()
+            ),
+            format!(
+                "외부 공인 IP `{ip}`에서 `{}` 서버로 직접 RDP 접속(계정: `{}`)이 발생했습니다. 비인가 원격 제어 여부를 즉시 확인하세요.",
+                non_empty(&ev.computer, "host"),
+                ev.effective_actor()
+            ),
+        ));
+    }
+
+    fn check_explicit_credentials(&self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
+        let target_srv = ev
+            .field_ci("TargetServerName")
+            .unwrap_or(&ev.target_object)
+            .to_ascii_lowercase();
+        let target_u = ev.target_user.to_ascii_lowercase();
+        if target_srv.is_empty() || target_srv == "localhost" || target_u.ends_with('$') {
+            return;
+        }
+        if target_u.contains("admin") || target_srv.contains("dc") || target_srv.contains("exch") {
+            out.push(make_finding(
+                ev,
+                "WIN-LATERAL-008",
+                LogDomain::WindowsEvent,
+                Severity::Medium,
+                String::from("4648 (Explicit Cred Pivot)"),
+                format!("{} -> {}", ev.target_user, target_srv),
+                format!(
+                    "Account `{}` used explicit credentials for `{}` to connect to `{target_srv}`.",
+                    ev.effective_actor(),
+                    ev.target_user
+                ),
+                format!(
+                    "`{}` 계정이 `{}` 자격 증명을 명시적으로 사용해 `{target_srv}` 서버로 접속을 시도했습니다(횡적 이동 피벗 확인 필요).",
+                    ev.effective_actor(),
+                    ev.target_user
+                ),
+            ));
+        }
+    }
+}

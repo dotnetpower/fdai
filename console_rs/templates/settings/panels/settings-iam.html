@@ -23,7 +23,82 @@
                   <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-assignments" data-iam-subtab="iam-assignments">운영 에이전트 담당자</button>
                   <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-requests" data-iam-subtab="iam-requests">권한 요청 · 승인 대기<span class="sl-iam-tab-badge" id="slIamReqTabCount" hidden>0</span></button>
                   <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-azure" data-iam-subtab="iam-azure">Azure IAM 권한 그룹</button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-identities" data-iam-subtab="iam-identities" data-i18n-en="Deployment Identities &amp; RBAC">배포 계정 · 실권한 현황</button>
                   <button type="button" role="tab" class="cs-subtab" aria-selected="false" aria-controls="slIamPanel-matrix" data-iam-subtab="iam-matrix">권한 매트릭스 · 불변식</button>
+                </div>
+                <div id="slIamPanel-identities" role="tabpanel" data-iam-subpanel="iam-identities" style="display:grid;gap:14px" hidden>
+                  <div class="settings-group" id="slIamIdentitiesSection">
+                    <div class="card-head" style="flex-wrap:wrap;gap:10px">
+                      <div>
+                        <div class="insp-title" id="slIamIdTitle" data-i18n-en="Customer Subscription Deployment Identities (MI) &amp; Live RBAC Verification">고객 구독 배포 계정(MI) · 실권한 검증</div>
+                        <div class="wb-item-sub" id="slIamIdDesc" data-i18n-en="Reconciles expected least-privilege roles against live customer subscription RBAC assignments across Console Web, Observers, Thor Executors, and Deploy Runner. Read-only verification only; never mutates Azure IAM.">콘솔 웹, 로그·비용 관측기, Thor 실행기, 배포기(Deploy Runner) 등 모든 계정의 설계 권한과 고객 구독 실제 RBAC 할당을 대조합니다. 콘솔은 읽기 전용 검증만 수행하며 Azure 권한을 직접 변경하지 않습니다.</div>
+                      </div>
+                      <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
+                        <select class="cs-select" id="slIamIdModeSelect" aria-label="배포 계정 보기 모드" style="height:32px;min-height:32px;font-size:12.5px">
+                          <option value="live" selected data-i18n-en="Live Subscription Verification">실구독 할당 검증 (Live)</option>
+                          <option value="blueprint" data-i18n-en="Pre-Deploy Blueprint Spec">배포 예정 명세 (Blueprint)</option>
+                        </select>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamIdRefreshBtn" data-action-surface="none" data-i18n-en="Refresh">다시 조회</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamIdExportCsvBtn" data-action-surface="download" data-i18n-en="Export CSV">CSV 명세서</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamIdExportJsonBtn" data-action-surface="download" data-i18n-en="Export JSON">JSON 내보내기</button>
+                      </div>
+                    </div>
+                    <div class="sl-venue-strip" id="slIamIdSummaryStrip" role="status" aria-live="polite" style="margin-top:10px">
+                      <div class="sl-venue-item"><span data-i18n-en="Blueprint Accounts">설계 계정</span><strong class="cell-num" id="slIamIdTotalCount">-</strong></div>
+                      <div class="sl-venue-item"><span data-i18n-en="Observed MIs">실측 탐지 MI</span><strong class="cell-num" id="slIamIdObservedCount">-</strong></div>
+                      <div class="sl-venue-item"><span data-i18n-en="Verified">정상 일치</span><strong class="cell-num" id="slIamIdVerifiedCount">-</strong></div>
+                      <div class="sl-venue-item"><span data-i18n-en="Missing / Over-Privileged">누락 · 과권한 경고</span><strong class="cell-num" id="slIamIdAlertCount">-</strong></div>
+                      <div class="sl-venue-item"><span data-i18n-en="Max Sub Role Assignments (4,000 limit)">최대 구독 역할 할당 (4,000 한도)</span><strong class="cell-num" id="slIamIdRaUtil">-</strong></div>
+                    </div>
+                    <div class="wb-item-sub" id="slIamIdStatusBanner" role="status" aria-live="polite" style="margin-top:8px;padding:8px 10px;border:1px solid var(--border-subtle,rgba(148,163,184,0.22));border-radius:8px">실구독 계정 및 RBAC 대조 데이터를 불러오는 중입니다...</div>
+                    <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px;margin-top:10px" id="slIamIdFilterBar">
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" data-iam-id-cat="all" aria-pressed="true" data-i18n-en="All">전체</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="console_api" aria-pressed="false" data-i18n-en="Console &amp; API">콘솔 · API</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="observation_log_read" aria-pressed="false" data-i18n-en="Observation &amp; Logs">관측 · 로그 · 비용</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="resource_mutation_thor" aria-pressed="false" data-i18n-en="Resource Mutation (Thor)">리소스 변경 (Thor)</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="deploy_runner" aria-pressed="false" data-i18n-en="Deploy Runner">배포기 (Runner)</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="platform_internal" aria-pressed="false" data-i18n-en="Platform Internal">플랫폼 내부</button>
+                      <button type="button" class="cs-btn cs-btn-sm" data-iam-id-cat="alerts_only" aria-pressed="false" data-i18n-en="Alerts Only">누락 · 경고만</button>
+                      <input type="search" class="cs-input sl-inline-search" id="slIamIdSearch" maxlength="160" autocomplete="off" spellcheck="false" placeholder="계정명 · 역할 · 에이전트 검색..." aria-label="배포 계정 검색" style="min-width:190px;margin-left:auto">
+                      <select class="cs-select" id="slIamIdSubFilter" aria-label="구독 필터" style="height:32px;min-height:32px;font-size:12.5px">
+                        <option value="all" data-i18n-en="All Subscriptions">전체 구독</option>
+                      </select>
+                    </div>
+                    <div class="table-wrap" style="margin-top:10px">
+                      <table class="cs-table" id="slIamIdentitiesTable" aria-label="고객 구독 배포 계정 및 실권한 대조 표">
+                        <thead>
+                          <tr>
+                            <th scope="col" data-i18n-en="Account / Managed Identity">계정 · 관리 ID</th>
+                            <th scope="col" data-i18n-en="Category / Agents">분류 · 에이전트</th>
+                            <th scope="col" data-i18n-en="Write Boundary">쓰기 경계</th>
+                            <th scope="col" data-i18n-en="Expected Roles (Scope)">설계 기대 권한 (범위)</th>
+                            <th scope="col" data-i18n-en="Live Assigned Roles">고객 구독 실측 권한</th>
+                            <th scope="col" data-i18n-en="Verification">검증 상태</th>
+                          </tr>
+                        </thead>
+                        <tbody id="slIamIdentitiesTbody">
+                          <tr><td colspan="6" class="cell-muted">배포 계정 목록을 불러오는 중...</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                  <div class="settings-group" id="slIamIdDetailCard" hidden>
+                    <div class="card-head" style="flex-wrap:wrap;gap:8px">
+                      <div>
+                        <div class="insp-title" id="slIamIdDetailTitle" data-i18n-en="Account Permissions &amp; Separation Rationale">계정 상세 권한 · 분리 근거</div>
+                        <div class="wb-item-sub" id="slIamIdDetailSub">-</div>
+                      </div>
+                      <div class="toolbar-inline">
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamIdCopyCliBtn" data-action-surface="none" data-i18n-en="Copy Verify CLI">검증 CLI 복사</button>
+                        <button type="button" class="cs-btn cs-btn-sm" id="slIamIdDetailCloseBtn" data-action-surface="none" data-i18n-en="Close">닫기</button>
+                      </div>
+                    </div>
+                    <div id="slIamIdDetailBody" style="display:grid;gap:10px;margin-top:10px"></div>
+                  </div>
+                  <details class="cs-disclosure" id="slIamIdUnmatchedWrap" hidden>
+                    <summary><span id="slIamIdUnmatchedTitle" data-i18n-en="Unmatched FDAI Managed Identities (Drift Review)">매니페스트 외 탐지된 FDAI 관리 ID (드리프트 검토)</span><span class="disc-meta" id="slIamIdUnmatchedMeta">0건</span></summary>
+                    <div class="disc-body" id="slIamIdUnmatchedBody" style="padding-top:8px"></div>
+                  </details>
                 </div>
                 <div id="slIamPanel-matrix" role="tabpanel" data-iam-subpanel="iam-matrix" style="display:grid;gap:14px" hidden>
                 <div class="settings-group sl-readonly-group">

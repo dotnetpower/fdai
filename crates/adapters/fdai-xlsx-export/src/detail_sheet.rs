@@ -67,7 +67,7 @@ pub fn render_detail_sheet(
     worksheet.set_row_height(0, 24.0)?;
     let back_label = theme
         .locale
-        .pick("<- Back to Summary", "<- Summary로 돌아가기");
+        .pick("<- Back to Summary", "← 요약(Summary)으로 돌아가기");
     let back_formula = format!(
         "HYPERLINK(\"#{}!A1\",\"{}\")",
         quote_excel_sheet_name(summary_excel_name),
@@ -94,8 +94,7 @@ pub fn render_detail_sheet(
         worksheet.write_string_with_format(1, 0, &safe_title, &banner_fmt)?;
     }
 
-    // Row 2: Sheet Description Subtitle
-    worksheet.set_row_height(2, 24.0)?;
+    // Row 2: Sheet Description Subtitle (dynamically sized so multi-line Korean descriptions never clip)
     let desc_fmt = theme.detail_banner_desc();
     let desc_text = if sheet.description.trim().is_empty() {
         format!(
@@ -106,6 +105,10 @@ pub fn render_detail_sheet(
     } else {
         sanitize_untrusted_text(&sheet.description)
     };
+    let total_table_w: f64 = col_widths.iter().sum::<f64>().max(60.0);
+    let desc_lines = estimate_wrapped_line_count(&desc_text, total_table_w);
+    let desc_height = ((desc_lines as f64) * 16.5 + 14.0).clamp(28.0, 62.0);
+    worksheet.set_row_height(2, desc_height)?;
     if !use_constant_memory && last_col > 0 {
         worksheet.merge_range(2, 0, 2, last_col, &desc_text, &desc_fmt)?;
     } else {
@@ -227,9 +230,9 @@ pub fn render_detail_sheet(
         }
 
         let row_height = if max_lines <= 1 {
-            25.0
+            26.0
         } else {
-            ((max_lines as f64) * 16.5 + 10.0).min(96.0)
+            ((max_lines as f64) * 17.5 + 12.0).min(210.0)
         };
         worksheet.set_row_height(excel_row, row_height)?;
     }

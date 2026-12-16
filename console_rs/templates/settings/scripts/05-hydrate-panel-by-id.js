@@ -48,6 +48,9 @@
           else if (pid === "settings-runtime") await hydrateRuntimePanel();
           else if (pid === "settings-iam") {
             const iamJobs = [hydrateIamPanel(), hydrateAzureIamGroups()];
+            if (window.fdaiSettingsDeploymentIdentities?.hydrate) {
+              iamJobs.push(window.fdaiSettingsDeploymentIdentities.hydrate({ signal: ctrl.signal }));
+            }
             if (window.fdaiSettingsVmForensic?.hydrate) {
               iamJobs.push(window.fdaiSettingsVmForensic.hydrate({ signal: ctrl.signal }));
             }

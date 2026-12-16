@@ -150,6 +150,12 @@ use part7_azure_scope::{
     api_settings_azure_scope_resource_groups, api_settings_azure_scope_subscriptions,
     AzureScopeEntry, AzureScopeMode, AZURE_SCOPE_KV_KEY,
 };
+mod part8_deployment_identities;
+#[allow(unused_imports)]
+use part8_deployment_identities::{
+    api_settings_iam_identities_export, api_settings_iam_identities_get,
+    build_deployment_identities_payload, resolve_azure_role_name,
+};
 
 #[cfg(test)]
 mod tests;
