@@ -1922,62 +1922,18 @@ pub(super) fn build_db_grounded_reply_with_focus(
                 ev.audits_total
             )
         }
-    } else if is_en {
-        let isolated_nodes = ev.resources_total.saturating_sub(ev.connected_nodes);
-        let loc_summary = ev
-            .location_counts
-            .iter()
-            .take(6)
-            .map(|(loc, cnt)| {
-                format!(
-                    "`{}`: {cnt}",
-                    if loc.is_empty() {
-                        "unspecified"
-                    } else {
-                        loc.as_str()
-                    }
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-        format!(
-            "### Ontology & Operations Overview\n\n\
-             Observed **{} total ontology nodes** (**{} Azure resources**, **{} connected**, **{} isolated**) and **{} links** (**{} broken**) [1][2].\n\n\
-             - **Region distribution**: {loc_summary}\n\
-             - **Governance & risk**: {} active rules · {} policy artifacts · {} incidents · {} pending approvals (HIL)\n\
-             - **Audit ledger**: {} recorded entries (read-only boundary enforced; state changes require human approval in `/operations/hil-queue`) [3].",
-            ev.resources_total,
-            ev.azure_resources_total,
-            ev.connected_nodes,
-            isolated_nodes,
-            ev.links_total,
-            ev.broken_links,
-            ev.rules_total,
-            ev.policies_total,
-            ev.incidents_total,
-            ev.hil_pending_total,
-            ev.audits_total
-        )
     } else {
-        let isolated_nodes = ev.resources_total.saturating_sub(ev.connected_nodes);
-        format!(
-            "### 온톨로지 · 운영 현황 요약\n\n\
-             {match_note} 결과, 전체 온톨로지 리소스 **{}건**(Azure 실측 리소스 **{}건** · 연결 노드 **{}개** · 고립 노드 **{}개**)과 관계 **{}건**(단절 링크 **{}건**)을 확인했습니다 [1].\n\n\
-             - **온톨로지 계통**: {link_summary} [2]\n\
-             - **정책 · 규칙**: 활성 규칙 {}개 · 정책 {}개 · 승인 대기 {}건\n\
-             - **인시던트**: {}건: {incident_summary}\n\
-             - **최근 감사 활동**: {latest_audit_sentence} (총 {}건) [3]{resource_table}{incident_table}",
-            ev.resources_total,
-            ev.azure_resources_total,
-            ev.connected_nodes,
-            isolated_nodes,
-            ev.links_total,
-            ev.broken_links,
-            ev.rules_total,
-            ev.policies_total,
-            ev.hil_pending_total,
-            ev.incidents_total,
-            ev.audits_total
+        format_ontology_overview_fallback(
+            ev,
+            is_en,
+            &OntologyOverviewFallbackParts {
+                match_note: &match_note,
+                link_summary: &link_summary,
+                incident_summary: &incident_summary,
+                latest_audit_sentence: &latest_audit_sentence,
+                resource_table: &resource_table,
+                incident_table: &incident_table,
+            },
         )
     };
 

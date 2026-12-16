@@ -93,6 +93,76 @@ pub(super) fn compound_iam_and_absent_azure_resource_preserves_absence_proof_rec
     );
 }
 
+#[test]
+pub(super) fn observer_verified_heartbeat_prevents_false_staleness_and_isolates_breakdown() {
+    // 1. Quiet Azure subscription (last ARM mutation 30h ago, healthy observer heartbeat just now) -> fresh
+    let now_s = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0_i64, |d| d.as_secs() as i64);
+    let fresh_s = now_s - 60;
+    let days = fresh_s.div_euclid(86_400);
+    let rem = fresh_s.rem_euclid(86_400);
+    let (h, m, s) = (rem / 3_600, (rem % 3_600) / 60, rem % 60);
+    // Howard Hinnant civil_from_days
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if month <= 2 { 1 } else { 0 };
+    let fresh_iso = format!("{year:04}-{month:02}-{day:02}T{h:02}:{m:02}:{s:02}Z");
+
+    assert_eq!(
+        select_freshest_observation_iso("2020-01-01T00:00:00Z", &fresh_iso),
+        fresh_iso.as_str()
+    );
+    assert_eq!(
+        select_freshest_observation_iso("2026-12-15T00:00:00Z", "2026-11-07T01:58:57Z"),
+        "2026-12-15T00:00:00Z"
+    );
+
+    let mut ev = ChatDbEvidence::default();
+    ev.resources_total = 44_646;
+    ev.azure_resources_total = 612;
+    ev.connected_nodes = 42_950;
+    ev.azure_connected_nodes = 612;
+    ev.isolated_by_type = vec![
+        (String::from("Change"), 1_623),
+        (String::from("ActionType"), 42),
+        (String::from("CostObservation"), 30),
+        (String::from("SignalType"), 1),
+    ];
+    ev.newest_resource_updated_at = String::from("2020-01-01T00:00:00Z");
+    ev.latest_snapshot_at = fresh_iso.clone();
+    ev.latest_snapshot_source = String::from("arm-fast");
+
+    let req = parse_stream_request(&json!({ "prompt": "/ontology 현재 관측 중인 리소스 계통과 연결 상태 분석해 줘" }));
+    let (ctx, v_ctx, v_in, _fc) =
+        build_epistemic_and_verification_payload(&req, &ev, None, None, &[], None);
+    assert!(!v_in.snapshot_stale, "fresh observer heartbeat must clear false staleness");
+    assert_eq!(v_ctx["snapshot_stale"], false);
+    assert!(ctx.contains("freshness_status=fresh"));
+    assert!(ctx.contains("azure_connected=612, azure_isolated=0"));
+    assert!(ctx.contains("isolated_by_type=[Change=1623, ActionType=42, CostObservation=30, SignalType=1]"));
+    assert!(ctx.contains("Ontology Isolation Breakdown Note:"));
+
+    let mut t0_body = String::from("### 온톨로지 · 운영 현황 요약\n");
+    append_stale_snapshot_banner_if_needed(&mut t0_body, "2020-01-01T00:00:00Z", &fresh_iso, false);
+    assert!(!t0_body.contains("지연된 온톨로지 스냅샷"));
+
+    // 2. Observer actually stopped -> both timestamps stale -> warning STILL triggers
+    let mut ev_down = ev.clone();
+    ev_down.latest_snapshot_at = String::from("2020-01-02T00:00:00Z");
+    let (ctx_down, _vc_down, v_in_down, _) =
+        build_epistemic_and_verification_payload(&req, &ev_down, None, None, &[], None);
+    assert!(v_in_down.snapshot_stale, "stopped observer must still trigger staleness warning");
+    assert!(ctx_down.contains("[STALE_EVIDENCE_WARNING:"));
+}
+
 #[tokio::test]
 pub(super) async fn constitutional_bundle_accepts_soft_annotated_vclaim_status_as_verified() {
     let state = offline_test_state();

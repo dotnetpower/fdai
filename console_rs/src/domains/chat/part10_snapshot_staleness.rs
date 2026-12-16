@@ -94,6 +94,41 @@ pub(super) fn compute_snapshot_age_and_status(
     Some((age_mins, status))
 }
 
+/// Pick the more recent verified UTC timestamp between the newest mutated `Resource` row
+/// (`newest_resource_iso`) and the latest healthy inventory observer / active snapshot timestamp
+/// (`latest_snapshot_iso`). Stable Azure subscriptions with zero ARM deltas still refresh
+/// `state_kv` on every healthy observer cycle, whereas an actually stopped/failing observer
+/// lets both timestamps age past the staleness threshold.
+#[must_use]
+pub(crate) fn select_freshest_observation_iso<'a>(
+    newest_resource_iso: &'a str,
+    latest_snapshot_iso: &'a str,
+) -> &'a str {
+    let r = newest_resource_iso.trim();
+    let s = latest_snapshot_iso.trim();
+    match (
+        parse_iso_utc_to_unix_secs(r),
+        parse_iso_utc_to_unix_secs(s),
+    ) {
+        (Some(rs), Some(ss)) => {
+            if ss >= rs {
+                s
+            } else {
+                r
+            }
+        }
+        (Some(_), None) => r,
+        (None, Some(_)) => s,
+        (None, None) => {
+            if !r.is_empty() {
+                r
+            } else {
+                s
+            }
+        }
+    }
+}
+
 /// Format compact `(age_label, freshness_status)` for `Observation Freshness:` evidence lines.
 #[must_use]
 pub(super) fn format_freshness_age_fields(
@@ -103,11 +138,7 @@ pub(super) fn format_freshness_age_fields(
     let now_s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0_i64, |d| d.as_secs() as i64);
-    let target = if !newest_iso.is_empty() {
-        newest_iso
-    } else {
-        fallback_iso
-    };
+    let target = select_freshest_observation_iso(newest_iso, fallback_iso);
     match compute_snapshot_age_and_status(target, now_s) {
         Some((mins, st)) => (format!("{mins}m"), st),
         None => (String::from("unknown"), "unknown"),
@@ -147,6 +178,141 @@ pub(super) fn compute_snapshot_staleness_warning(
     }
 }
 
+/// Compute `(azure_connected_nodes, azure_isolated_nodes)` for active Azure ARM `Resource` nodes,
+/// keeping them distinct from non-Resource ontology history/catalog nodes.
+#[must_use]
+pub(super) fn resolve_azure_connectivity_counts(ev: &crate::repos::chat::ChatDbEvidence) -> (i64, i64) {
+    let az_conn = if ev.azure_connected_nodes > 0
+        || ev.isolated_by_type.iter().any(|(t, _)| t == "Resource")
+    {
+        ev.azure_connected_nodes.min(ev.azure_resources_total)
+    } else if ev.connected_nodes > 0 && ev.azure_resources_total > 0 {
+        ev.connected_nodes.min(ev.azure_resources_total)
+    } else {
+        0
+    };
+    let az_iso = ev.azure_resources_total.saturating_sub(az_conn);
+    (az_conn, az_iso)
+}
+
+/// Format compact non-Resource isolated object_type breakdown suffix for T0 replies and `/ontology`.
+#[must_use]
+pub(super) fn format_isolated_breakdown_suffix(
+    isolated_by_type: &[(String, i64)],
+    english: bool,
+) -> String {
+    if isolated_by_type.is_empty() {
+        return String::new();
+    }
+    let parts = isolated_by_type
+        .iter()
+        .take(4)
+        .map(|(ot, cnt)| {
+            if english {
+                format!("{ot} {cnt}")
+            } else {
+                format!("{ot} {cnt}건")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if english {
+        format!(" ({parts})")
+    } else {
+        format!(" — {parts}")
+    }
+}
+
+pub(super) struct OntologyOverviewFallbackParts<'a> {
+    pub(super) match_note: &'a str,
+    pub(super) link_summary: &'a str,
+    pub(super) incident_summary: &'a str,
+    pub(super) latest_audit_sentence: &'a str,
+    pub(super) resource_table: &'a str,
+    pub(super) incident_table: &'a str,
+}
+
+/// Render the default ontology & operations overview fallback reply (`part8_db_grounded_reply`),
+/// keeping active Azure ARM resource connectivity distinct from history/catalog isolated nodes.
+#[must_use]
+pub(super) fn format_ontology_overview_fallback(
+    ev: &crate::repos::chat::ChatDbEvidence,
+    is_en: bool,
+    parts: &OntologyOverviewFallbackParts<'_>,
+) -> String {
+    let OntologyOverviewFallbackParts {
+        match_note,
+        link_summary,
+        incident_summary,
+        latest_audit_sentence,
+        resource_table,
+        incident_table,
+    } = parts;
+    let isolated_nodes = ev.resources_total.saturating_sub(ev.connected_nodes);
+    let (azure_connected, azure_isolated) = resolve_azure_connectivity_counts(ev);
+    let iso_detail = format_isolated_breakdown_suffix(&ev.isolated_by_type, is_en);
+    if is_en {
+        let loc_summary = ev
+            .location_counts
+            .iter()
+            .take(6)
+            .map(|(loc, cnt)| {
+                format!(
+                    "`{}`: {cnt}",
+                    if loc.is_empty() {
+                        "unspecified"
+                    } else {
+                        loc.as_str()
+                    }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        format!(
+            "### Ontology & Operations Overview\n\n\
+             Observed **{} total ontology nodes** (**{} connected**, **{} unlinked history/catalog nodes**{iso_detail}) with **{} Azure resources** (**{} connected**, **{} isolated**) and **{} links** (**{} broken**) [1][2].\n\n\
+             - **Region distribution**: {loc_summary}\n\
+             - **Governance & risk**: {} active rules · {} policy artifacts · {} incidents · {} pending approvals (HIL)\n\
+             - **Audit ledger**: {} recorded entries (read-only boundary enforced; state changes require human approval in `/operations/hil-queue`) [3].",
+            ev.resources_total,
+            ev.connected_nodes,
+            isolated_nodes,
+            ev.azure_resources_total,
+            azure_connected,
+            azure_isolated,
+            ev.links_total,
+            ev.broken_links,
+            ev.rules_total,
+            ev.policies_total,
+            ev.incidents_total,
+            ev.hil_pending_total,
+            ev.audits_total
+        )
+    } else {
+        format!(
+            "### 온톨로지 · 운영 현황 요약\n\n\
+             {match_note} 결과, 전체 온톨로지 노드 **{}건**(연결 **{}개** · 이력/카탈로그 미연결 **{}개**{iso_detail}), Azure 실측 리소스 **{}건**(연결 **{}개** · 고립 **{}개**), 관계 링크 **{}건**(단절 링크 **{}건**)을 확인했습니다 [1].\n\n\
+             - **온톨로지 계통**: {link_summary} [2]\n\
+             - **정책 · 규칙**: 활성 규칙 {}개 · 정책 {}개 · 승인 대기 {}건\n\
+             - **인시던트**: {}건: {incident_summary}\n\
+             - **최근 감사 활동**: {latest_audit_sentence} (총 {}건) [3]{resource_table}{incident_table}",
+            ev.resources_total,
+            ev.connected_nodes,
+            isolated_nodes,
+            ev.azure_resources_total,
+            azure_connected,
+            azure_isolated,
+            ev.links_total,
+            ev.broken_links,
+            ev.rules_total,
+            ev.policies_total,
+            ev.hil_pending_total,
+            ev.incidents_total,
+            ev.audits_total
+        )
+    }
+}
+
 /// Append a concise operator-facing freshness notice onto T0 deterministic DB replies (`W3-03`)
 /// whenever the newest observed ontology snapshot is older than 15 minutes.
 pub(super) fn append_stale_snapshot_banner_if_needed(
@@ -162,11 +328,7 @@ pub(super) fn append_stale_snapshot_banner_if_needed(
     let now_s = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0_i64, |d| d.as_secs() as i64);
-    let target = if !newest_iso.is_empty() {
-        newest_iso
-    } else {
-        fallback_iso
-    };
+    let target = select_freshest_observation_iso(newest_iso, fallback_iso);
     let Some((age_mins, status)) = compute_snapshot_age_and_status(target, now_s) else {
         return;
     };

@@ -481,23 +481,46 @@ pub(super) fn try_build_t0_deterministic_fast_path(
     if req.prompt.trim().eq_ignore_ascii_case("/ontology") {
         if let Some(e) = ev {
             let isolated = e.resources_total.saturating_sub(e.connected_nodes);
-            let snap = format_iso_utc_to_kst(&e.newest_resource_updated_at);
+            let az_connected = if e.azure_connected_nodes > 0 || e.isolated_by_type.iter().any(|(t, _)| t == "Resource") {
+                e.azure_connected_nodes.min(e.azure_resources_total)
+            } else {
+                e.connected_nodes.min(e.azure_resources_total)
+            };
+            let az_isolated = e.azure_resources_total.saturating_sub(az_connected);
+            let iso_detail = if e.isolated_by_type.is_empty() {
+                String::new()
+            } else {
+                let parts = e
+                    .isolated_by_type
+                    .iter()
+                    .take(4)
+                    .map(|(ot, cnt)| format!("{ot} {cnt}"))
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                format!(" ({parts})")
+            };
+            let freshest_iso = super::select_freshest_observation_iso(
+                &e.newest_resource_updated_at,
+                &e.latest_snapshot_at,
+            );
+            let snap = format_iso_utc_to_kst(freshest_iso);
             let md = format!(
                 "### 온톨로지 리소스 · 계통 구조 요약 (`/ontology` · {snap})\n\n\
                  | 항목 | 실측 수치 |\n\
                  | --- | ---: |\n\
-                 | 전체 온톨로지 노드 | {}건 |\n\
-                 | Azure ARM 실측 리소스 | {}건 ({}개 리소스 그룹 · {}개 유형) |\n\
-                 | 연결 노드 / 고립 노드 | {}개 / {}개 |\n\
+                 | 전체 온톨로지 노드 | {}건 (연결 {}개 · 미연결 {}개{iso_detail}) |\n\
+                 | Azure ARM 실측 리소스 | {}건 ({}개 리소스 그룹 · {}개 유형 · 연결 {}개 / 고립 {}개) |\n\
                  | 전체 관계 링크 / 단절 링크 | {}건 / {}건 |\n\
                  | 활성 규칙 / 정책 / 통제 항목 | {}개 / {}개 / {}개 |\n\n\
                  - 상세 계통 탐색은 거버넌스 온톨로지(`/governance/ontology`)에서 확인할 수 있습니다.",
                 e.resources_total,
+                e.connected_nodes,
+                isolated,
                 e.azure_resources_total,
                 e.resource_groups_total,
                 e.resource_type_counts.len(),
-                e.connected_nodes,
-                isolated,
+                az_connected,
+                az_isolated,
                 e.links_total,
                 e.broken_links,
                 e.rules_total,

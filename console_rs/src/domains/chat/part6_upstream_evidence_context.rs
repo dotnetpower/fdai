@@ -47,6 +47,24 @@ pub(super) fn build_upstream_evidence_context(
         || iam_prompt;
 
     let isolated_nodes = ev.resources_total.saturating_sub(ev.connected_nodes);
+    let azure_connected_nodes = if ev.azure_connected_nodes > 0 || ev.isolated_by_type.iter().any(|(t, _)| t == "Resource") {
+        ev.azure_connected_nodes.min(ev.azure_resources_total)
+    } else if ev.connected_nodes > 0 && ev.azure_resources_total > 0 {
+        ev.connected_nodes.min(ev.azure_resources_total)
+    } else {
+        0
+    };
+    let azure_isolated_nodes = ev.azure_resources_total.saturating_sub(azure_connected_nodes);
+    let isolated_breakdown_str = if ev.isolated_by_type.is_empty() {
+        String::from("none")
+    } else {
+        ev.isolated_by_type
+            .iter()
+            .take(6)
+            .map(|(ot, cnt)| format!("{ot}={cnt}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     let latest_audit_seq_label = ev
         .latest_audit_seq
         .or_else(|| ev.recent_audits.first().map(|a| a.seq))
@@ -161,14 +179,17 @@ pub(super) fn build_upstream_evidence_context(
     }
 
     lines.push(format!(
-        "Ledger Totals: azure_subscriptions={}, azure_arm_resources={} (azure_resource_groups={}, distinct_azure_types={}), total_ontology_nodes={} (includes non-Azure/synthetic ontology nodes), connected_nodes={}, isolated_nodes={}, broken_links={}, failed_resources={}, stopped_or_deallocated={}{}, hil_pending={}, governance_docs=(uploaded={}, chunks={}, catalog={}), framework_controls={}, ontology_links={}, active_rules={}, policies={}, audit_log={} (latest_seq={}), incidents={}, outbound_deliveries={}, llm_invocations={}",
+        "Ledger Totals: azure_subscriptions={}, azure_arm_resources={} (azure_connected={}, azure_isolated={}, azure_resource_groups={}, distinct_azure_types={}), total_ontology_nodes={} (includes non-Azure/history/catalog ontology nodes), connected_nodes={}, isolated_nodes={} (isolated_by_type=[{}]), broken_links={}, failed_resources={}, stopped_or_deallocated={}{}, hil_pending={}, governance_docs=(uploaded={}, chunks={}, catalog={}), framework_controls={}, ontology_links={}, active_rules={}, policies={}, audit_log={} (latest_seq={}), incidents={}, outbound_deliveries={}, llm_invocations={}",
         distinct_subscriptions,
         ev.azure_resources_total,
+        azure_connected_nodes,
+        azure_isolated_nodes,
         ev.resource_groups_total,
         ev.resource_type_counts.len(),
         ev.resources_total,
         ev.connected_nodes,
         isolated_nodes,
+        isolated_breakdown_str,
         ev.broken_links,
         ev.failed_resources_total,
         ev.stopped_or_deallocated_total,
@@ -187,16 +208,28 @@ pub(super) fn build_upstream_evidence_context(
         ev.deliveries_total,
         ev.llm_invocations_total
     ));
+    if ev.azure_resources_total > 0 && azure_isolated_nodes == 0 && isolated_nodes > 0 {
+        lines.push(format!(
+            "Ontology Isolation Breakdown Note: All {} active Azure ARM resources are connected (azure_isolated=0). The {} isolated ontology nodes are non-Azure metadata/historical records ([{}]: e.g., Change/CostObservation history of retired resources whose links were pruned to keep broken_links=0, or unbound static ActionType/SignalType catalog entries). Never say Azure resources are isolated; distinguish active Azure resources from non-Resource ontology nodes.",
+            ev.azure_resources_total,
+            isolated_nodes,
+            isolated_breakdown_str
+        ));
+    }
 
     if !ev.newest_resource_updated_at.is_empty() || !ev.latest_snapshot_at.is_empty() {
+        let freshest_iso =
+            select_freshest_observation_iso(&ev.newest_resource_updated_at, &ev.latest_snapshot_at);
         let (age_lbl, fresh_st) =
             format_freshness_age_fields(&ev.newest_resource_updated_at, &ev.latest_snapshot_at);
         lines.push(format!(
-            "Observation Freshness: newest_resource_updated={} ({}), age_minutes={}, freshness_status={}, oldest_resource_updated={} ({}), active_snapshot={} (source={}), updated_last_24h={}, audits_last_24h={}, transitions_last_24h={}",
-            if ev.newest_resource_updated_at.is_empty() { "unknown" } else { ev.newest_resource_updated_at.as_str() },
-            fmt_kst(&ev.newest_resource_updated_at),
+            "Observation Freshness: latest_verified_observation={} ({}), age_minutes={}, freshness_status={}, last_resource_mutation={} ({}), oldest_resource_updated={} ({}), latest_observer_sync={} (source={}), updated_last_24h={}, audits_last_24h={}, transitions_last_24h={}",
+            if freshest_iso.is_empty() { "unknown" } else { freshest_iso },
+            fmt_kst(freshest_iso),
             age_lbl,
             fresh_st,
+            if ev.newest_resource_updated_at.is_empty() { "unknown" } else { ev.newest_resource_updated_at.as_str() },
+            fmt_kst(&ev.newest_resource_updated_at),
             if ev.oldest_resource_updated_at.is_empty() { "unknown" } else { ev.oldest_resource_updated_at.as_str() },
             fmt_kst(&ev.oldest_resource_updated_at),
             if ev.latest_snapshot_at.is_empty() { "unknown" } else { ev.latest_snapshot_at.as_str() },

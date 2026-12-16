@@ -1245,11 +1245,13 @@ pub(super) fn build_epistemic_and_verification_payload(
     let base_ctx = build_upstream_evidence_context(req, ev);
     let is_en_ep =
         is_english_dominant_prompt(&req.prompt) || is_english_dominant_prompt(&req.raw_prompt);
-    let snapshot_kst = if !ev.newest_resource_updated_at.is_empty() {
+    let freshest_obs_iso =
+        select_freshest_observation_iso(&ev.newest_resource_updated_at, &ev.latest_snapshot_at);
+    let snapshot_kst = if !freshest_obs_iso.is_empty() {
         if is_en_ep {
-            crate::repos::chat::format_iso_utc_to_kst_en(&ev.newest_resource_updated_at)
+            crate::repos::chat::format_iso_utc_to_kst_en(freshest_obs_iso)
         } else {
-            format_iso_utc_to_kst(&ev.newest_resource_updated_at)
+            format_iso_utc_to_kst(freshest_obs_iso)
         }
     } else if !ev.latest_audit_at.is_empty() {
         if is_en_ep {
@@ -1431,11 +1433,8 @@ pub(super) fn build_epistemic_and_verification_payload(
     let now_unix_s = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0_i64, |d| d.as_secs() as i64);
-    let newest_iso_for_stale = if !ev.newest_resource_updated_at.is_empty() {
-        ev.newest_resource_updated_at.as_str()
-    } else {
-        ev.latest_snapshot_at.as_str()
-    };
+    let newest_iso_for_stale =
+        select_freshest_observation_iso(&ev.newest_resource_updated_at, &ev.latest_snapshot_at);
     let stale_meta = compute_snapshot_age_and_status(newest_iso_for_stale, now_unix_s);
     let snapshot_stale = stale_meta.is_some_and(|(_, st)| st != "fresh");
     let snapshot_age_minutes = stale_meta.map(|(m, _)| m);

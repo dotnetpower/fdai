@@ -259,6 +259,11 @@
       const dup = Number(st.duplicate_links || 0);
       const azTot = Number(st.azure_resource_total || 0);
       const azConn = Number(st.azure_resource_connected || 0);
+      const azIso = Number(st.azure_resource_isolated != null ? st.azure_resource_isolated : Math.max(0, azTot - azConn));
+      const isoByTypePreview = (Array.isArray(st.isolated_by_type) ? st.isolated_by_type : [])
+        .slice(0, 4)
+        .map((t) => `${hResourceType(t.object_type)} ${Number(t.count || 0).toLocaleString("ko-KR")}건`)
+        .join(" · ");
 
       const integBadge = document.getElementById("govOntologyIntegrityBadge");
       setBadgeEl(
@@ -304,10 +309,17 @@
         "ontology", 2,
         `${pct}%`,
         `운영 온톨로지 · 연결률 ${conn.toLocaleString("ko-KR")} / ${totRes.toLocaleString("ko-KR")}`,
-        `전체 연결률|${pct}% (${conn.toLocaleString("ko-KR")}건 연결);고립 인스턴스|${iso.toLocaleString("ko-KR")}건;Azure 리소스 연결|${azConn.toLocaleString("ko-KR")} / ${azTot.toLocaleString("ko-KR")}건 (${azConnPct});상위 객체 유형|${byTypePreview}`,
-        `전체 온톨로지 인스턴스의 ${pct}%가 다른 엔티티와 검증된 링크로 연결되어 있으며, Azure 클라우드 리소스는 ${azConn.toLocaleString("ko-KR")}/${azTot.toLocaleString("ko-KR")}건(${azConnPct}) 연결 상태입니다.`,
+        `전체 연결률|${pct}% (${conn.toLocaleString("ko-KR")}건 연결);Azure 리소스 연결|${azConn.toLocaleString("ko-KR")} / ${azTot.toLocaleString("ko-KR")}건 (${azConnPct} · 고립 ${azIso.toLocaleString("ko-KR")}건);이력·카탈로그 미연결|${iso.toLocaleString("ko-KR")}건${isoByTypePreview ? ` (${isoByTypePreview})` : ""};상위 객체 유형|${byTypePreview}`,
+        azIso === 0 && iso > 0
+          ? `활성 Azure 클라우드 리소스 ${azTot.toLocaleString("ko-KR")}건은 100% 연결(고립 0건)되어 있으며, 미연결 ${iso.toLocaleString("ko-KR")}건은 삭제 리소스 이력·정적 카탈로그 노드(${isoByTypePreview || "비-리소스 메타"})입니다.`
+          : `전체 온톨로지 인스턴스의 ${pct}%가 다른 엔티티와 검증된 링크로 연결되어 있으며, Azure 클라우드 리소스는 ${azConn.toLocaleString("ko-KR")}/${azTot.toLocaleString("ko-KR")}건(${azConnPct}) 연결 상태입니다.`,
         null,
-        { href: "/governance/architecture", hrefLabel: "토폴로지 연결 상태 보기", badge: iso === 0 ? "고립 0건" : `고립 ${iso}건`, tone: iso === 0 ? "live" : "sre" }
+        {
+          href: "/governance/architecture",
+          hrefLabel: "토폴로지 연결 상태 보기",
+          badge: azIso === 0 ? "Azure 고립 0건" : `Azure 고립 ${azIso}건`,
+          tone: azIso === 0 ? "live" : "sre"
+        }
       );
       setPanelStatPillMeta(
         "ontology", 3,
