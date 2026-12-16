@@ -46,6 +46,7 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
        cargo build --release --locked --target x86_64-pc-windows-gnu \
          -p fdai-deployment-cli --bin fdaictl \
          -p fdai-log --bin fdai-log \
+         -p fdai-log-win --bin fdai-log-win \
     && install -d /out /out-downloads /out-state /out-tmp \
     && chmod 0755 /out-downloads /out-state \
     && chmod 1777 /out-tmp \
@@ -68,8 +69,9 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
                   "/out-downloads/fdai-log-linux-${arch}" \
     && cp /src/target/x86_64-pc-windows-gnu/release/fdaictl.exe /out-downloads/fdaictl-windows-x86_64.exe \
     && cp /src/target/x86_64-pc-windows-gnu/release/fdai-log.exe /out-downloads/fdai-log-windows-x86_64.exe \
-    && x86_64-w64-mingw32-strip /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe \
-    && chmod 0644 /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe
+    && cp /src/target/x86_64-pc-windows-gnu/release/fdai-log-win.exe /out-downloads/fdai-log-win-windows-x86_64.exe \
+    && x86_64-w64-mingw32-strip /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe /out-downloads/fdai-log-win-windows-x86_64.exe \
+    && chmod 0644 /out-downloads/fdaictl-windows-x86_64.exe /out-downloads/fdai-log-windows-x86_64.exe /out-downloads/fdai-log-win-windows-x86_64.exe
 
 FROM gcr.io/distroless/cc-debian12:nonroot AS release-hub
 WORKDIR /app
