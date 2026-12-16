@@ -1636,8 +1636,12 @@ pub(super) async fn record_saga_audit_entry(
     let sql = format!(
         "BEGIN; \
          SELECT pg_advisory_xact_lock({SAGA_AUDIT_ADVISORY_LOCK_KEY}); \
-         INSERT INTO audit_log (correlation_id, actor, action_kind, mode, entry, entry_hash) \
-         VALUES ({}, 'fdai.pantheon.saga', {}, {}, {}::jsonb, {}); \
+         INSERT INTO audit_log (event_id, correlation_id, actor, action_kind, mode, entry, previous_hash, entry_hash) \
+         VALUES ( \
+           gen_random_uuid(), {}, 'fdai.pantheon.saga', {}, {}, {}::jsonb, \
+           COALESCE((SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1), '0000000000000000000000000000000000000000000000000000000000000000'), \
+           {} \
+         ); \
          COMMIT;",
         pg_quote_literal(correlation_id),
         pg_quote_literal(action_kind),

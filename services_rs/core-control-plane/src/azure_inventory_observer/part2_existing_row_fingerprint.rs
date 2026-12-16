@@ -1033,7 +1033,7 @@ pub(super) async fn persist_observed_rows(
         changed_resource_ids.push(del_id.clone());
     }
     if !changed_resource_ids.is_empty() {
-        if let Ok(mut chg_client) = PgWireClient::connect(&pg_cfg).await {
+        if let Ok(mut chg_client) = PgWireClient::checkout_pooled(&pg_cfg).await {
             for (idx, rid) in changed_resource_ids
                 .iter()
                 .take(MAX_PERSISTED_CHANGE_NODES)
@@ -1067,7 +1067,7 @@ pub(super) async fn persist_observed_rows(
                 );
                 let _ = chg_client.simple_query(&ins_chg_and_lnk).await;
             }
-            let _ = chg_client.terminate().await;
+            PgWireClient::checkin_pooled(&pg_cfg, chg_client).await;
         }
     }
 

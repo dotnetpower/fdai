@@ -853,7 +853,7 @@ pub async fn evaluate_live(
     ) = if let Some(hit) = cached_hit {
         hit
     } else {
-        let onto_inv_sql = "SELECT 'ontology-live:' || COALESCE(max(revision), 1)::text AS snapshot_id, \
+        let onto_inv_sql = "SELECT 'ontology-live:' || COALESCE(revision, 1)::text AS snapshot_id, \
                                 id AS resource_id, \
                                 COALESCE(NULLIF(properties->>'type', ''), NULLIF(properties->'properties'->>'providerType', ''), object_type) AS resource_type, \
                                 COALESCE(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS last_seen_iso, \
@@ -868,7 +868,6 @@ pub async fn evaluate_live(
                                 END::text AS doc_json \
                                 FROM ontology_resource \
                                 WHERE object_type = 'Resource' \
-                                GROUP BY id, object_type, properties, updated_at \
                                 ORDER BY updated_at DESC NULLS LAST \
                                 LIMIT 2500";
         let snap_inv_sql = "SELECT r.snapshot_id, r.resource_id, r.resource_type, \
@@ -883,7 +882,7 @@ pub async fn evaluate_live(
                                 LIMIT 2500";
 
         let links_sql = "SELECT from_id, link_type, to_id FROM ontology_link LIMIT 4000";
-        let audit_sql = "SELECT seq, action_kind, mode, outcome, \
+        let audit_sql = "SELECT seq, action_kind, mode, COALESCE(NULLIF(entry->>'outcome', ''), mode) AS outcome, \
                              COALESCE(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') AS ts \
                              FROM audit_log ORDER BY seq DESC LIMIT 30";
 

@@ -422,15 +422,11 @@ impl AzureInventoryObserverState {
         let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
             return Vec::new();
         };
-        let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
-            return Vec::new();
-        };
-        let res = client
-            .simple_query(
-                "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
-            )
-            .await;
-        let _ = client.terminate().await;
+        let res = PgWireClient::query_once(
+            &pg_cfg,
+            "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+        )
+        .await;
         let Ok(q) = res else {
             return Vec::new();
         };

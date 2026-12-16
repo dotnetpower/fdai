@@ -624,7 +624,7 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
     let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
         return Vec::new();
     };
-    let Ok(mut client) = PgWireClient::connect(&pg_cfg).await else {
+    let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await else {
         return Vec::new();
     };
     let count_sql = format!(
@@ -710,7 +710,7 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
             }
         }
     }
-    let _ = client.terminate().await;
+    PgWireClient::checkin_pooled(&pg_cfg, client).await;
     out
 }
 

@@ -516,7 +516,7 @@ pub(super) async fn persist_arg_delta_changes(
         let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&delta_alerts);
     }
     let mut changed_ids = Vec::with_capacity(parsed.len());
-    if let Ok(mut client) = PgWireClient::connect(pg_cfg).await {
+    if let Ok(mut client) = PgWireClient::checkout_pooled(pg_cfg).await {
         for ch in &parsed {
             let chg_id = deterministic_arg_change_node_id(ch);
             let props = json!({
@@ -644,7 +644,7 @@ pub(super) async fn persist_arg_delta_changes(
             );
             let _ = client.simple_query(&prune_sql).await;
         }
-        let _ = client.terminate().await;
+        PgWireClient::checkin_pooled(pg_cfg, client).await;
     }
     changed_ids
 }
@@ -853,7 +853,7 @@ pub(super) async fn persist_cloud_security_posture_findings(
     if findings.is_empty() && live_cves.is_empty() && !defender_complete && !policy_complete {
         return (0, 0);
     }
-    let Ok(mut client) = PgWireClient::connect(pg_cfg).await else {
+    let Ok(mut client) = PgWireClient::checkout_pooled(pg_cfg).await else {
         return (0, 0);
     };
     let mut existing_open: BTreeSet<(String, String)> = BTreeSet::new();
@@ -886,16 +886,23 @@ pub(super) async fn persist_cloud_security_posture_findings(
             "cve_ids": f.cve_ids,
             "execution_authority": false,
         });
+        let rref_lit = pg_quote_literal(&f.resource_ref);
         let ins_sql = format!(
             "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) \
-             VALUES ({}, {}, {}, 'open', {}::jsonb, {}::timestamptz)",
+             SELECT {}, r.id, {}, 'open', {}::jsonb, {}::timestamptz \
+             FROM ontology_resource r WHERE r.id = {} \
+             RETURNING id",
             pg_quote_literal(&f.rule_id),
-            pg_quote_literal(&f.resource_ref),
             pg_quote_literal(&f.severity),
             pg_quote_literal(&details.to_string()),
             pg_quote_literal(now_iso),
+            rref_lit,
         );
-        if client.simple_query(&ins_sql).await.is_ok() {
+        if client
+            .simple_query(&ins_sql)
+            .await
+            .is_ok_and(|q| !q.rows.is_empty())
+        {
             inserted += 1;
             existing_open.insert((f.rule_id.clone(), f.resource_ref.clone()));
             let alert_sev = crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(&f.severity);
@@ -971,7 +978,7 @@ pub(super) async fn persist_cloud_security_posture_findings(
         let _ = client.simple_query(&kv_sql).await;
     }
 
-    let _ = client.terminate().await;
+    PgWireClient::checkin_pooled(pg_cfg, client).await;
     (inserted, live_cves.len())
 }
 

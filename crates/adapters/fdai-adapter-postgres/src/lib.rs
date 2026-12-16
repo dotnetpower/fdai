@@ -19,7 +19,8 @@ use tokio_rustls::TlsConnector;
 const PG_IO_TIMEOUT: Duration = Duration::from_secs(15);
 const PG_POOL_MAX_IDLE_PER_DSN: usize = 24;
 const PG_POOL_MAX_DSN_KEYS: usize = 32;
-const PG_POOL_IDLE_TTL: Duration = Duration::from_secs(60);
+const PG_POOL_IDLE_TTL: Duration = Duration::from_secs(180);
+const PG_POOL_PING_AFTER: Duration = Duration::from_secs(15);
 const PG_READ_BUF_CAPACITY: usize = 16 * 1024;
 const PG_MAX_FRAME_BYTES: i32 = 16 * 1024 * 1024;
 const MAX_QUERY_ROWS: usize = 250_000;
@@ -631,13 +632,14 @@ impl PgWireClient {
         }
     }
 
-    async fn pop_pooled(key: &str) -> Option<Self> {
+    async fn pop_pooled_with_age(key: &str) -> Option<(Self, Duration)> {
         let mut guard = pg_idle_pool().lock().await;
         let found = if let Some(list) = guard.get_mut(key) {
             let mut hit = None;
             while let Some(entry) = list.pop() {
-                if entry.returned_at.elapsed() < PG_POOL_IDLE_TTL {
-                    hit = Some(entry.client);
+                let age = entry.returned_at.elapsed();
+                if age < PG_POOL_IDLE_TTL {
+                    hit = Some((entry.client, age));
                     break;
                 }
             }
@@ -649,6 +651,32 @@ impl PgWireClient {
             guard.remove(key);
         }
         found
+    }
+
+    async fn pop_pooled(key: &str) -> Option<Self> {
+        Self::pop_pooled_with_age(key).await.map(|(c, _)| c)
+    }
+
+    /// Checks out a warm idle connection from the process-wide pool, validating older
+    /// sockets with a lightweight `SELECT 1` before returning, or opens a fresh connection.
+    pub async fn checkout_pooled(cfg: &PgConnectionConfig) -> Result<Self, String> {
+        let key = pg_pool_key(cfg);
+        while let Some((mut pooled, age)) = Self::pop_pooled_with_age(&key).await {
+            if age < PG_POOL_PING_AFTER {
+                return Ok(pooled);
+            }
+            if pooled.simple_query("SELECT 1").await.is_ok() && pooled.tx_status == b'I' {
+                return Ok(pooled);
+            }
+            let _ = pooled.terminate().await;
+        }
+        Self::connect(cfg).await
+    }
+
+    /// Returns a clean idle connection to the process-wide pool for reuse instead of
+    /// tearing down the TCP+SCRAM session.
+    pub async fn checkin_pooled(cfg: &PgConnectionConfig, client: Self) {
+        Self::return_pooled(pg_pool_key(cfg), client).await;
     }
 
     async fn return_pooled(key: String, client: Self) {
@@ -942,5 +970,70 @@ mod startup_timeout_tests {
         let msg = String::from_utf8_lossy(&encode_startup_message("fdai", "fdai")).into_owned();
         assert!(msg.contains("statement_timeout=8000"));
         assert!(msg.contains("lock_timeout=3000"));
+    }
+
+    #[tokio::test]
+    async fn checkout_and_checkin_pooled_reuses_single_tcp_connection() -> Result<(), String> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepts_srv = Arc::clone(&accepts);
+        let srv = tokio::spawn(async move {
+            if let Ok((mut s, _)) = listener.accept().await {
+                accepts_srv.fetch_add(1, Ordering::SeqCst);
+                let mut hdr = [0_u8; 4];
+                if s.read_exact(&mut hdr).await.is_err() {
+                    return;
+                }
+                let len = i32::from_be_bytes(hdr) as usize;
+                let mut body = vec![0_u8; len.saturating_sub(4)];
+                let _ = s.read_exact(&mut body).await;
+                let _ = s
+                    .write_all(&encode_typed_msg(b'R', &0_i32.to_be_bytes()))
+                    .await;
+                let _ = s.write_all(&encode_typed_msg(b'Z', b"I")).await;
+                for _ in 0..2 {
+                    let mut qtag = [0_u8; 5];
+                    if s.read_exact(&mut qtag).await.is_err() || qtag[0] != b'Q' {
+                        break;
+                    }
+                    let qlen = i32::from_be_bytes([qtag[1], qtag[2], qtag[3], qtag[4]]) as usize;
+                    let mut qbody = vec![0_u8; qlen.saturating_sub(4)];
+                    let _ = s.read_exact(&mut qbody).await;
+                    let mut row_desc = vec![0_u8, 1];
+                    row_desc.extend_from_slice(b"ok\0");
+                    row_desc.extend_from_slice(&[0_u8; 18]);
+                    let _ = s.write_all(&encode_typed_msg(b'T', &row_desc)).await;
+                    let mut data = vec![0_u8, 1];
+                    data.extend_from_slice(&1_i32.to_be_bytes());
+                    data.push(b'1');
+                    let _ = s.write_all(&encode_typed_msg(b'D', &data)).await;
+                    let _ = s.write_all(&encode_typed_msg(b'C', b"SELECT 1\0")).await;
+                    let _ = s.write_all(&encode_typed_msg(b'Z', b"I")).await;
+                }
+            }
+        });
+        let cfg = PgConnectionConfig::from_dsn(&format!(
+            "postgres://app:secret@127.0.0.1:{port}/fdai?sslmode=disable"
+        ))?;
+        let mut c1 = PgWireClient::checkout_pooled(&cfg).await?;
+        let r1 = c1.simple_query("SELECT 1 AS ok").await?;
+        assert_eq!(r1.rows, vec![vec![Some(String::from("1"))]]);
+        PgWireClient::checkin_pooled(&cfg, c1).await;
+
+        let mut c2 = PgWireClient::checkout_pooled(&cfg).await?;
+        let r2 = c2.simple_query("SELECT 1 AS ok").await?;
+        assert_eq!(r2.rows, vec![vec![Some(String::from("1"))]]);
+        let _ = c2.terminate().await;
+        let _ = srv.await;
+        assert_eq!(
+            accepts.load(Ordering::SeqCst),
+            1,
+            "second checkout must reuse the pooled TCP connection without a new handshake"
+        );
+        Ok(())
     }
 }

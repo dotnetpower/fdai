@@ -284,14 +284,17 @@ pub(super) async fn forseti_evaluate_with_opa(
                 "category": rule.category,
                 "execution_authority": false,
             });
+            let rref_lit = pg_quote_literal(&proj.resource_ref);
             let ins_sql = format!(
                 "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) \
-                 VALUES ({}, {}, {}, 'open', {}::jsonb, {}::timestamptz)",
+                 SELECT {}, r.id, {}, 'open', {}::jsonb, {}::timestamptz \
+                 FROM ontology_resource r WHERE r.id = {} \
+                 RETURNING id",
                 pg_quote_literal(&rule.rule_id),
-                pg_quote_literal(&proj.resource_ref),
                 pg_quote_literal(&rule.severity),
                 pg_quote_literal(&details.to_string()),
                 pg_quote_literal(now_iso),
+                rref_lit,
             );
             let _ = client.simple_query(&ins_sql).await;
             let alert_sev = crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(&rule.severity);
