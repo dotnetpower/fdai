@@ -21,6 +21,8 @@ fn remote_policy(service_id: &str, public_catalog_export: bool) -> HubRemotePoli
         agent_role: String::from("Agent.Access"),
         service_role: String::from("Catalog.Read"),
         service_object_ids: BTreeSet::new(),
+        publisher_role: String::from("Release.Publish"),
+        publisher_object_ids: BTreeSet::new(),
         agent_bindings: BTreeMap::new(),
     }
 }

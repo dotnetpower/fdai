@@ -1135,10 +1135,43 @@ impl ReleaseHubState {
     }
 }
 
+fn parse_ed25519_key_material(raw: &str) -> Option<Ed25519KeyPair> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let normalized = trimmed.replace("\\n", "\n");
+    let b64_body: String = if normalized.contains("-----BEGIN") {
+        normalized
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with("-----BEGIN") && !l.starts_with("-----END"))
+            .collect()
+    } else {
+        normalized.chars().filter(|c| !c.is_whitespace()).collect()
+    };
+    let bytes = B64.decode(b64_body.as_bytes()).ok()?;
+    if bytes.len() == 32 {
+        return Ed25519KeyPair::from_seed_unchecked(&bytes).ok();
+    }
+    Ed25519KeyPair::from_pkcs8(&bytes)
+        .or_else(|_| Ed25519KeyPair::from_pkcs8_maybe_unchecked(&bytes))
+        .ok()
+}
+
 fn load_or_generate_ed25519(path: Option<&Path>) -> Result<Ed25519KeyPair, String> {
+    for env_name in ["FDAI_HUB_DEVELOPMENT_SIGNING_KEY", "FDAI_RELEASE_HUB_SIGNING_KEY"] {
+        if let Ok(raw) = std::env::var(env_name) {
+            if let Some(kp) = parse_ed25519_key_material(&raw) {
+                return Ok(kp);
+            }
+        }
+    }
     if let Some(p) = path {
         if let Ok(bytes) = fs::read(p) {
-            if let Ok(kp) = Ed25519KeyPair::from_pkcs8(&bytes) {
+            if let Ok(kp) = Ed25519KeyPair::from_pkcs8(&bytes)
+                .or_else(|_| Ed25519KeyPair::from_pkcs8_maybe_unchecked(&bytes))
+            {
                 return Ok(kp);
             }
         }
@@ -1269,5 +1302,27 @@ mod tests {
             release_channels,
             vec!["DEV", "RELEASE_CANDIDATE", "RELEASE", "custom-pilot"]
         );
+    }
+
+    #[test]
+    fn parse_ed25519_key_material_loads_pkcs8_pem_and_raw_seed_deterministically() {
+        let rng = SystemRandom::new();
+        let doc = Ed25519KeyPair::generate_pkcs8(&rng).expect("pkcs8");
+        let expected_kp = Ed25519KeyPair::from_pkcs8(doc.as_ref()).expect("kp");
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            B64.encode(doc.as_ref())
+        );
+        let parsed = parse_ed25519_key_material(&pem).expect("pem parse");
+        assert_eq!(parsed.public_key().as_ref(), expected_kp.public_key().as_ref());
+
+        // Single-line escaped newline variant from env injection
+        let escaped = pem.replace('\n', "\\n");
+        let parsed_esc = parse_ed25519_key_material(&escaped).expect("escaped pem");
+        assert_eq!(parsed_esc.public_key().as_ref(), expected_kp.public_key().as_ref());
+
+        // 32-byte raw seed base64
+        let seed_b64 = B64.encode([42_u8; 32]);
+        assert!(parse_ed25519_key_material(&seed_b64).is_some());
     }
 }
