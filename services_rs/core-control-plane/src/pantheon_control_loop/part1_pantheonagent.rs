@@ -409,12 +409,16 @@ impl PantheonControlLoopState {
                     env.payload.get("gate_route").and_then(Value::as_str).unwrap_or("abstain"),
                     env.payload.get("rule_id").and_then(Value::as_str).unwrap_or("")
                 );
-                let is_cycle_summary = env
+                let payload_kind = env
                     .payload
                     .get("kind")
                     .and_then(Value::as_str)
-                    .is_some_and(|k| k == "cycle_summary");
-                if !is_cycle_summary && !resource_ref.is_empty() {
+                    .unwrap_or("");
+                let bypass_verdict_dedup = matches!(
+                    payload_kind,
+                    "cycle_summary" | "incident.open" | "incident.transition"
+                );
+                if !bypass_verdict_dedup && !resource_ref.is_empty() {
                     if last_verdict_sig.get(&resource_ref) == Some(&verdict_sig) {
                         continue;
                     }
@@ -846,6 +850,34 @@ impl PantheonControlLoopState {
                     duration_ms,
                 );
 
+                // Project active actionable findings (`critical`/`high`/`medium`) into canonical
+                // `incident.open` / `incident.transition` envelopes through Saga's audit chain.
+                match canonical_incident_projection::build_canonical_incident_envelopes_from_db(
+                    dsn, &now_iso,
+                )
+                .await
+                {
+                    Ok(inc_envs) if !inc_envs.is_empty() => {
+                        let count = inc_envs.len();
+                        for inc_env in inc_envs {
+                            let _ = self.bus.publish(
+                                PantheonAgent::Forseti,
+                                TOPIC_OBJECT_VERDICT,
+                                inc_env,
+                            );
+                        }
+                        eprintln!(
+                            "[pantheon:Forseti] published {count} canonical incident lifecycle envelope(s) to Saga"
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!(
+                            "[pantheon:Forseti] canonical incident projection reconcile skipped: {e}"
+                        );
+                    }
+                }
+
                 let mut s = self.snapshot.write().await;
                 s.running = false;
                 s.last_cycle_at = Some(now_iso);
@@ -861,6 +893,22 @@ impl PantheonControlLoopState {
             }
             Err(err) => {
                 eprintln!("[pantheon:Forseti] T0 OPA/Rego cycle error: {err}");
+                // Even if OPA evaluation abstained/errored, still reconcile canonical incidents
+                // from observed `ontology_finding` rows (e.g., Defender / Azure Policy findings).
+                if let Ok(inc_envs) =
+                    canonical_incident_projection::build_canonical_incident_envelopes_from_db(
+                        dsn, &now_iso,
+                    )
+                    .await
+                {
+                    for inc_env in inc_envs {
+                        let _ = self.bus.publish(
+                            PantheonAgent::Forseti,
+                            TOPIC_OBJECT_VERDICT,
+                            inc_env,
+                        );
+                    }
+                }
                 let mut s = self.snapshot.write().await;
                 s.running = false;
                 s.last_cycle_at = Some(now_iso);

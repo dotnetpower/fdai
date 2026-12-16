@@ -41,7 +41,8 @@ pub(super) fn num_field(val: &Value, path: &[&str]) -> Option<f64> {
 pub async fn fetch_summary(db: &DbHandle) -> Value {
     let inc_sql = "SELECT count(*), \
                    SUM(CASE WHEN projected_state NOT IN ('resolved', 'closed') THEN 1 ELSE 0 END) \
-                   FROM operator_incident_projection";
+                   FROM operator_incident_projection \
+                   WHERE valid_to_seq IS NULL AND has_canonical_incident";
     let hil_sql = "SELECT count(*) FROM state_kv kv \
                    WHERE kv.key LIKE 'hil_park:%' \
                      AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
@@ -230,7 +231,9 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
         "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id), \
                    COALESCE(canonical_opened_at, '') \
-                   FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 12";
+                   FROM operator_incident_projection \
+                   WHERE valid_to_seq IS NULL AND has_canonical_incident \
+                   ORDER BY last_seq DESC LIMIT 12";
     let hil_cnt_sql = "SELECT count(*) FROM state_kv kv \
                        WHERE kv.key LIKE 'hil_park:%' \
                          AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
@@ -673,7 +676,9 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     let inc_sql =
         "SELECT correlation_id, projected_state, projected_vertical, projected_severity, \
                    COALESCE(canonical_incident_number, canonical_incident_id, correlation_id) \
-                   FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 10";
+                   FROM operator_incident_projection \
+                   WHERE valid_to_seq IS NULL AND has_canonical_incident \
+                   ORDER BY last_seq DESC LIMIT 10";
     let hil_cnt_sql = "SELECT count(*) FROM state_kv kv \
                        WHERE kv.key LIKE 'hil_park:%' \
                          AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
@@ -1400,7 +1405,10 @@ pub async fn fetch_incidents_filtered_scoped(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all"));
     let sub_scope = sub_clean.map(crate::repos::overview::subscription_scope_hash);
-    let mut clauses: Vec<String> = Vec::new();
+    let mut clauses: Vec<String> = vec![
+        String::from("valid_to_seq IS NULL"),
+        String::from("has_canonical_incident"),
+    ];
     if let Some(q) = search.map(str::trim).filter(|s| !s.is_empty()) {
         let pat = quote_like_contains(q);
         clauses.push(format!(
@@ -1495,6 +1503,15 @@ pub async fn fetch_incidents_filtered_scoped(
             let summary = first_entry
                 .map(|e| str_field(e, &["summary"]))
                 .unwrap_or_default();
+            let resource = first_entry
+                .map(|e| str_field(e, &["target_ref", "resource_id", "resource_ref"]))
+                .unwrap_or_default();
+            let subscription = first_entry
+                .map(|e| str_field(e, &["subscription"]))
+                .unwrap_or_default();
+            let rule_id = first_entry
+                .map(|e| str_field(e, &["rule_id"]))
+                .unwrap_or_default();
             let actor = history
                 .as_array()
                 .and_then(|arr| arr.first())
@@ -1530,6 +1547,10 @@ pub async fn fetch_incidents_filtered_scoped(
                 "opened_at": cell_str(row, 8),
                 "title": title,
                 "summary": summary,
+                "resource": resource,
+                "target_ref": resource,
+                "subscription": subscription,
+                "rule_id": rule_id,
                 "lead_agent": actor,
                 "history": history,
                 "interventions": extra_interventions
