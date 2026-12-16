@@ -223,6 +223,20 @@ pub(super) async fn api_settings_iam(
                 }
             }
         }
+        let self_sid = data
+            .pointer("/self/principal/subject_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let self_usr = data
+            .pointer("/self/principal/username")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let local_az = if is_placeholder_dev_principal(self_sid, self_usr) {
+            resolve_cached_local_azure_principal().await
+        } else {
+            None
+        };
+        enrich_iam_self_and_session_principals(&mut data, local_az.as_ref());
         let db_degraded = db_configured && !db_connected;
         let mut resp = json!({
             "source": if db_connected { "operator-service+postgres" } else { "operator-service" },
@@ -248,7 +262,9 @@ pub(super) async fn api_settings_iam(
     }
 
     if db_configured {
-        if let Some(db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+        if let Some(mut db_data) = repos::settings::fetch_settings_iam(&state.db).await {
+            let local_az = resolve_cached_local_azure_principal().await;
+            enrich_iam_self_and_session_principals(&mut db_data, local_az.as_ref());
             return settings_json_response(
                 StatusCode::OK,
                 json!({

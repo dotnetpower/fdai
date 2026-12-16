@@ -75,11 +75,14 @@ use part3_settings_iam_azure_groups_ge::{
 mod part3b_iam_lifecycle;
 #[allow(unused_imports)]
 use part3b_iam_lifecycle::{
-    api_settings_iam_assignment_revoke, api_settings_iam_user_revoke, generate_iam_request_id,
-    is_iam_record_revoked, validate_authoritative_decision, validate_revoke_reason,
-    validate_user_revocation, IamAssignmentRevokeRequest, IamUserRevokeRequest,
-    ResolvedDecisionSubjects,
+    api_settings_iam_assignment_revoke, api_settings_iam_user_revoke,
+    enrich_iam_self_and_session_principals, generate_iam_request_id, highest_iam_role,
+    is_iam_record_revoked, is_placeholder_dev_principal,
+    parse_signed_in_azure_principal_from_claims_and_account, validate_authoritative_decision,
+    validate_revoke_reason, validate_user_revocation, IamAssignmentRevokeRequest,
+    IamUserRevokeRequest, ResolvedDecisionSubjects,
 };
+pub(crate) use part3b_iam_lifecycle::resolve_cached_local_azure_principal;
 mod part4_settings_diagnostics;
 #[allow(unused_imports)]
 use part4_settings_diagnostics::{

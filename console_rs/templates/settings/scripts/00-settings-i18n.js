@@ -1778,6 +1778,11 @@
     "요청 역할: 전체": "Requested Role: All",
     "선택한 검색어 또는 역할 조건에 일치하는 대기 권한 요청이 없습니다.":
       "No pending permission requests match the search query or role filter.",
+    "현재 접속 (Azure CLI)": "Signed In (Azure CLI)",
+    "현재 접속 (Entra ID)": "Signed In (Entra ID)",
+    "구독 전체 · Azure CLI 세션": "Whole Subscription · Azure CLI Session",
+    "구독 전체 · Entra ID 세션": "Whole Subscription · Entra ID Session",
+    "역할 등록": "Register Role",
   };
 
   if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {

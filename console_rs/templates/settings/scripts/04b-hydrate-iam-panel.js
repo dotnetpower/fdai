@@ -28,6 +28,7 @@
           `운영 데이터 연결 · 감사 기록 ${auditCountFmt}건 · 자가 승인 차단`
         );
       }
+      const sessionPrincipals = Array.isArray(d.session_principals) ? d.session_principals : [];
       const managedUsers = Array.isArray(d.managed_users) ? d.managed_users : [];
       const actors = Array.isArray(d.observed_actors) ? d.observed_actors : [];
       const pendingReqs = Array.isArray(d.pending_requests) ? d.pending_requests : [];
@@ -67,6 +68,21 @@
         return s;
       };
 
+      const resolveSelfTopRole = (principal) => {
+        if (!principal || typeof principal !== "object") return "Operator";
+        if (typeof principal.role === "string" && principal.role.trim()) {
+          return principal.role.trim();
+        }
+        const roles = Array.isArray(principal.roles) ? principal.roles : [];
+        const order = ["Owner", "Approver", "Contributor", "Reader"];
+        for (const candidate of order) {
+          if (roles.some((r) => String(r || "").trim().toLowerCase() === candidate.toLowerCase())) {
+            return candidate;
+          }
+        }
+        return roles[0] ? String(roles[0]).trim() : "Operator";
+      };
+
       // Update top IAM self & summary strip
       const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
       currentIamActorId = d.self?.principal?.subject_id
@@ -76,18 +92,31 @@
         || d.self?.principal?.display_name
         || d.self?.principal?.subject_id
         || "";
+      const selfTopRole = resolveSelfTopRole(d.self?.principal);
       const selfPrincipal = selfPrincipalRaw
-        ? `${shortSubjectId(selfPrincipalRaw)} (${slHumanize.role(d.self.principal.role)})`
+        ? `${shortSubjectId(selfPrincipalRaw)} (${slHumanize.role(selfTopRole)})`
         : (res.data.db_writes_allowed === false ? "로컬 관리자 (읽기 전용 보호)" : "로컬 관리자 (저장 가능)");
       const selfEl = document.getElementById("slIamSelfPrincipal");
       if (selfEl) {
         selfEl.textContent = selfPrincipal;
-        if (d.self?.principal?.subject_id) selfEl.title = String(d.self.principal.subject_id);
+        const titleParts = [];
+        if (d.self?.principal?.username) titleParts.push(String(d.self.principal.username));
+        if (d.self?.principal?.subject_id && d.self.principal.subject_id !== d.self.principal.username) {
+          titleParts.push(`OID: ${d.self.principal.subject_id}`);
+        }
+        if (d.self?.principal?.subscription_name) {
+          titleParts.push(`구독: ${d.self.principal.subscription_name}`);
+        }
+        if (titleParts.length > 0) selfEl.title = titleParts.join(" · ");
       }
       setTxt("slIamHumanAccess", humanLabel);
       setTxt(
         "slIamManagedCount",
-        dbDegraded ? "미수집 (저장소 미연결)" : `등록 ${managedUsers.length} · 관측 ${actors.length}`
+        dbDegraded
+          ? "미수집 (저장소 미연결)"
+          : (sessionPrincipals.length > 0
+            ? `접속 ${sessionPrincipals.length} · 등록 ${managedUsers.length} · 관측 ${actors.length}`
+            : `등록 ${managedUsers.length} · 관측 ${actors.length}`)
       );
       setTxt(
         "slIamPendingSummary",
@@ -117,15 +146,92 @@
 
       const titleEl = document.getElementById("slIamUsersTitle");
       if (titleEl) {
-        titleEl.textContent = `사용자 · 관측 주체 디렉터리 (등록 ${managedUsers.length}명 · 관측 ${actors.length}개 · 담당자 접근 ${humanLabel})`;
+        titleEl.textContent = sessionPrincipals.length > 0
+          ? `사용자 · 관측 주체 디렉터리 (접속 ${sessionPrincipals.length}명 · 등록 ${managedUsers.length}명 · 관측 ${actors.length}개 · 담당자 접근 ${humanLabel})`
+          : `사용자 · 관측 주체 디렉터리 (등록 ${managedUsers.length}명 · 관측 ${actors.length}개 · 담당자 접근 ${humanLabel})`;
       }
       const col3 = document.getElementById("slIamUserTableHeadCol3");
       if (col3) col3.textContent = "범위 · 감사 활동";
 
       const tbody = document.getElementById("slIamUserTbody") || document.querySelector("#slIamUserTable tbody");
       if (tbody) {
-        if (managedUsers.length > 0 || actors.length > 0) {
+        if (sessionPrincipals.length > 0 || managedUsers.length > 0 || actors.length > 0) {
           const frag = document.createDocumentFragment();
+          // 0. Active verified signed-in administrator / session principal (Azure CLI or Entra ID)
+          sessionPrincipals.forEach((sp) => {
+            const usr = String(sp.username || sp.subject_id || "admin");
+            const subId = String(sp.subject_id || usr);
+            const dispName = String(sp.display_name || usr);
+            const role = resolveSelfTopRole(sp);
+            const roleKo = slHumanize.role(role);
+            const authSrc = String(sp.auth_source || "entra-id");
+            const sourceLabel = authSrc === "azure-cli" ? "현재 접속 (Azure CLI)" : "현재 접속 (Entra ID)";
+            const scopeText = sp.subscription_name
+              ? `구독 전체 · ${sp.subscription_name}`
+              : (authSrc === "azure-cli" ? "구독 전체 · Azure CLI 세션" : "구독 전체 · Entra ID 세션");
+            const itemId = `session:${subId}`;
+            const tr = document.createElement("tr");
+            tr.className = "sl-selectable";
+            tr.setAttribute("data-iam-role", role);
+            tr.setAttribute("data-iam-session", "1");
+            tr.setAttribute("data-sl-item-id", itemId);
+            tr.setAttribute("data-fdai-nav-row", "1");
+            tr.tabIndex = 0;
+
+            const tdUser = document.createElement("td");
+            tdUser.className = "cell-strong";
+            tdUser.textContent = dispName && dispName.toLowerCase() !== usr.toLowerCase()
+              ? `${dispName} (${usr})`
+              : usr;
+            if (subId !== usr) tdUser.title = `OID: ${subId}`;
+            const tdRole = document.createElement("td");
+            tdRole.className = "cell-muted";
+            tdRole.textContent = `${roleKo} (${role})`;
+            const tdScope = document.createElement("td");
+            tdScope.className = "cell-muted";
+            tdScope.textContent = scopeText;
+            const tdSt = document.createElement("td");
+            const stBadge = document.createElement("span");
+            stBadge.className = "cs-status-inline tone-live";
+            const stDot = document.createElement("span");
+            stDot.className = "cs-dot";
+            stBadge.append(stDot, document.createTextNode(sourceLabel));
+            tdSt.appendChild(stBadge);
+            const tdAct = document.createElement("td");
+            const actWrap = document.createElement("div");
+            actWrap.className = "sl-iam-row-actions";
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "cs-btn cs-btn-sm sl-iam-row-act";
+            actBtn.setAttribute("data-iam-quick-assign-user", usr);
+            actBtn.setAttribute("data-iam-quick-name", dispName);
+            actBtn.setAttribute("data-iam-quick-kind", "user");
+            actBtn.setAttribute("data-iam-quick-role", role);
+            actBtn.textContent = "역할 등록";
+            actWrap.append(actBtn);
+            tdAct.appendChild(actWrap);
+            tr.append(tdUser, tdRole, tdScope, tdSt, tdAct);
+            frag.appendChild(tr);
+
+            slItemRegistry.set(itemId, {
+              itemId,
+              title: usr,
+              subtitle: `사용자 · 권한 (IAM) · ${sourceLabel}`,
+              badgeText: `${roleKo} (${role})`,
+              badgeTone: role === "Owner" ? "human" : "live",
+              body: `현재 콘솔에 로그인된 관리자 주체입니다. 필요 시 '역할 등록'으로 권한 저장소(state_kv)에 영구 역할 레코드를 등록할 수 있습니다.`,
+              facts: [
+                ["계정 · 식별자", subId !== usr ? `${usr} (${shortSubjectId(subId)})` : usr],
+                ["인증 출처 · 범위", `${sourceLabel} · ${scopeText}`],
+                ["권한 분리 경계", "승인자 ≠ 실행자 · 자가 승인 차단 · 본인 소유자 회수 차단"]
+              ],
+              techFacts: sp.tenant_id ? [["Tenant ID", String(sp.tenant_id)]] : [],
+              footerLinks: [
+                { href: buildCrossPanelUrl("audit", usr), label: "운영 이력 보기 →" },
+                { href: "/settings/scope", label: "관제 범위 설정 →" }
+              ]
+            });
+          });
           // 1. Console-assigned users & Entra groups first
           managedUsers.forEach((u) => {
             const subId = String(u.subject_id || "user");

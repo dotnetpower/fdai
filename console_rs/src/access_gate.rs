@@ -359,13 +359,18 @@ async fn find_latest_self_request(state: &AppState, subject_id: &str) -> Option<
 
 async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value {
     if !is_console_access_gate_enforced(state) {
+        let local_az = crate::domains::settings::resolve_cached_local_azure_principal().await;
+        let (subject_id, username) = match local_az {
+            Some(ref az) => (az.subject_id.as_str(), az.username.as_str()),
+            None => ("local-dev-operator", "local-dev@localhost"),
+        };
         return json!({
             "authenticated": true,
             "can_access_console": true,
             "enforcement_active": false,
             "principal": {
-                "subject_id": "local-dev-operator",
-                "username": "local-dev@localhost",
+                "subject_id": subject_id,
+                "username": username,
                 "roles": ["Owner"]
             },
             "request": null,
