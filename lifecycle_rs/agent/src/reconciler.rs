@@ -1,6 +1,10 @@
 //! Outbound Lifecycle Hub polling, cryptographic Plan verification, 7-safeguard rollout/rollback,
 //! independent health observation, and signed report/state delivery for `fdai-agent`.
 
+use crate::aca_executor::{parse_aca_app_spec, AcaTargetConfig, AcaWorkloadExecutor};
+use crate::azure_auth::{
+    default_arm_token_provider, default_hub_token_provider, AzureTokenProvider, NoopTokenProvider,
+};
 use crate::executor::{KubectlExecutor, WorkloadExecutor};
 use crate::journal::{AgentTransitionJournal, TransitionPhase, TransitionRecord};
 use crate::plan_verifier::{
@@ -22,6 +26,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
@@ -75,6 +80,8 @@ pub enum ReconcileOutcome {
 pub struct AgentReconciler {
     config: ReconcilerConfig,
     keypair: Ed25519KeyPair,
+    hub_token_provider: Arc<dyn AzureTokenProvider>,
+    hub_api_resource: Option<String>,
 }
 
 fn now_unix_secs() -> u64 {
@@ -131,6 +138,7 @@ async fn http_request(
     url: &str,
     body: Option<Vec<u8>>,
     extra_header: Option<(&str, &str)>,
+    bearer_token: Option<&str>,
 ) -> Result<(u16, Vec<u8>), String> {
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
@@ -147,6 +155,12 @@ async fn http_request(
     }
     if let Some((k, v)) = extra_header {
         builder = builder.header(k, v);
+    }
+    if let Some(tok) = bearer_token {
+        let trimmed = tok.trim();
+        if !trimmed.is_empty() && !trimmed.bytes().any(|b| b < 32 || b == 127) {
+            builder = builder.header("authorization", format!("Bearer {trimmed}"));
+        }
     }
     let req = builder
         .body(Full::new(Bytes::from(body.unwrap_or_default())))
@@ -187,7 +201,29 @@ impl AgentReconciler {
         Ok(Self {
             config: normalized,
             keypair,
+            hub_token_provider: Arc::new(NoopTokenProvider),
+            hub_api_resource: None,
         })
+    }
+
+    #[must_use]
+    pub fn with_hub_auth(
+        mut self,
+        provider: Arc<dyn AzureTokenProvider>,
+        hub_api_resource: Option<String>,
+    ) -> Self {
+        self.hub_token_provider = provider;
+        self.hub_api_resource = hub_api_resource
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self
+    }
+
+    async fn resolve_hub_bearer(&self) -> Result<Option<String>, String> {
+        let Some(ref res) = self.hub_api_resource else {
+            return Ok(None);
+        };
+        self.hub_token_provider.acquire_token(res).await
     }
 
     #[must_use]
@@ -201,7 +237,8 @@ impl AgentReconciler {
             "{}/v1/installations/{}/plan",
             self.config.hub_url, self.config.installation_id
         );
-        let (status, bytes) = http_request("GET", &url, None, None).await?;
+        let bearer = self.resolve_hub_bearer().await?;
+        let (status, bytes) = http_request("GET", &url, None, None, bearer.as_deref()).await?;
         if status == 204 {
             return Ok(None);
         }
@@ -247,11 +284,13 @@ impl AgentReconciler {
         );
         let body = serde_json::to_vec(&payload)
             .map_err(|e| format!("failed to serialize plan report: {e}"))?;
+        let bearer = self.resolve_hub_bearer().await?;
         let (status, resp_bytes) = http_request(
             "POST",
             &url,
             Some(body),
             Some(("x-fdai-agent-signature", sig.as_str())),
+            bearer.as_deref(),
         )
         .await?;
         if status != 200 && status != 202 {
@@ -261,7 +300,7 @@ impl AgentReconciler {
         Ok(())
     }
 
-    async fn post_signed_state(
+    pub async fn post_signed_state(
         &self,
         current_release: Option<&str>,
         health: &str,
@@ -289,11 +328,13 @@ impl AgentReconciler {
         );
         let body = serde_json::to_vec(&payload)
             .map_err(|e| format!("failed to serialize state update: {e}"))?;
+        let bearer = self.resolve_hub_bearer().await?;
         let (status, resp_bytes) = http_request(
             "POST",
             &url,
             Some(body),
             Some(("x-fdai-agent-signature", sig.as_str())),
+            bearer.as_deref(),
         )
         .await?;
         if status != 200 && status != 202 {
@@ -665,7 +706,7 @@ impl AgentReconciler {
 pub async fn fetch_hub_public_key(hub_url: &str) -> Result<(String, String), String> {
     let base = validate_hub_url(hub_url)?;
     let url = format!("{base}/v1/hub/public-key");
-    let (status, bytes) = http_request("GET", &url, None, None).await?;
+    let (status, bytes) = http_request("GET", &url, None, None, None).await?;
     if status != 200 {
         return Err(format!("GET {url} returned HTTP {status}"));
     }
@@ -682,16 +723,24 @@ pub async fn fetch_hub_public_key(hub_url: &str) -> Result<(String, String), Str
     Ok((key_id.to_string(), pk.to_string()))
 }
 
+fn env_non_empty(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
 pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!(
             "fdai-agent {} {}\n\n\
              Usage:\n  \
-             fdai-agent {} --hub-url <url> --installation-id <id> --namespace <ns> \\\n    \
-             --hub-key-id <kid> --hub-public-key-b64 <b64> [--registry <prefix>] \\\n    \
-             [--allowed-entity <id>]... [--key-file <path>] [--journal-file <path>] \\\n    \
-             [--kubeconfig <path>] [--poll-interval-secs <n>] [--rollout-timeout-secs <n>] \\\n    \
-             [--max-cycles <n>] [--dry-run]\n",
+             fdai-agent {} --hub-url <url> --installation-id <id> [--runtime k8s|aca] \\\n    \
+             --hub-key-id <kid> --hub-public-key-b64 <b64> [--hub-api-resource <uri>] \\\n    \
+             [--registry <prefix>] [--allowed-entity <id>]... [--key-file <path>] [--journal-file <path>] \\\n    \
+             [--namespace <ns>] [--kubeconfig <path>] \\\n    \
+             [--aca-subscription-id <uuid> --aca-resource-group <rg> [--aca-app <comp=app[:container]>]... --aca-console-url <https://...>] \\\n    \
+             [--poll-interval-secs <n>] [--rollout-timeout-secs <n>] [--max-cycles <n>] [--dry-run]\n",
             if daemon_mode { "daemon" } else { "reconcile" },
             env!("CARGO_PKG_VERSION"),
             if daemon_mode { "daemon" } else { "reconcile" },
@@ -699,26 +748,54 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
         return 0;
     }
 
-    let mut hub_url = String::new();
-    let mut installation_id = String::new();
-    let mut namespace = String::from("fdai");
-    let mut registry_prefix = String::new();
-    let mut hub_key_id = String::new();
-    let mut hub_public_key_b64 = String::new();
-    let mut allowed_entities = BTreeSet::new();
-    let mut key_file: Option<PathBuf> = None;
-    let mut journal_path: Option<PathBuf> = None;
-    let mut kubeconfig: Option<String> = None;
-    let mut schema_expand_bin: Option<String> = None;
-    let mut poll_interval_secs: u64 = 30;
-    let mut rollout_timeout_secs: u64 = 300;
+    let mut runtime = env_non_empty("FDAI_AGENT_RUNTIME").unwrap_or_else(|| String::from("k8s"));
+    let mut hub_url = env_non_empty("FDAI_AGENT_HUB_URL").unwrap_or_default();
+    let mut hub_api_resource = env_non_empty("FDAI_AGENT_HUB_API_RESOURCE");
+    let mut installation_id = env_non_empty("FDAI_AGENT_INSTALLATION_ID").unwrap_or_default();
+    let mut namespace = env_non_empty("FDAI_AGENT_NAMESPACE").unwrap_or_else(|| String::from("fdai"));
+    let mut registry_prefix = env_non_empty("FDAI_AGENT_REGISTRY").unwrap_or_default();
+    let mut hub_key_id = env_non_empty("FDAI_AGENT_HUB_KEY_ID").unwrap_or_default();
+    let mut hub_public_key_b64 = env_non_empty("FDAI_AGENT_HUB_PUBLIC_KEY_B64").unwrap_or_default();
+    let mut allowed_entities: BTreeSet<String> = env_non_empty("FDAI_AGENT_ALLOWED_ENTITIES")
+        .map(|s| {
+            s.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut key_file: Option<PathBuf> = env_non_empty("FDAI_AGENT_KEY_FILE").map(PathBuf::from);
+    let mut journal_path: Option<PathBuf> =
+        env_non_empty("FDAI_AGENT_JOURNAL_FILE").map(PathBuf::from);
+    let mut kubeconfig: Option<String> = env_non_empty("FDAI_AGENT_KUBECONFIG");
+    let mut schema_expand_bin: Option<String> = env_non_empty("FDAI_AGENT_SCHEMA_EXPAND_BIN");
+    let mut aca_subscription_id = env_non_empty("FDAI_AGENT_ACA_SUBSCRIPTION_ID").unwrap_or_default();
+    let mut aca_resource_group = env_non_empty("FDAI_AGENT_ACA_RESOURCE_GROUP").unwrap_or_default();
+    let mut aca_console_url = env_non_empty("FDAI_AGENT_ACA_CONSOLE_URL");
+    let mut aca_arm_base_url = env_non_empty("FDAI_AGENT_ACA_ARM_BASE_URL");
+    let mut aca_app_specs: Vec<String> = env_non_empty("FDAI_AGENT_ACA_APPS")
+        .map(|s| {
+            s.split([';', ','])
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut poll_interval_secs: u64 = env_non_empty("FDAI_AGENT_POLL_INTERVAL_SECS")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(30);
+    let mut rollout_timeout_secs: u64 = env_non_empty("FDAI_AGENT_ROLLOUT_TIMEOUT_SECS")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(300);
     let mut max_cycles: Option<u64> = if daemon_mode { None } else { Some(1) };
     let mut dry_run_only = false;
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--runtime" if i + 1 < args.len() => { runtime = args[i + 1].clone(); i += 2; }
             "--hub-url" if i + 1 < args.len() => { hub_url = args[i + 1].clone(); i += 2; }
+            "--hub-api-resource" if i + 1 < args.len() => { hub_api_resource = Some(args[i + 1].clone()); i += 2; }
             "--installation-id" if i + 1 < args.len() => { installation_id = args[i + 1].clone(); i += 2; }
             "--namespace" if i + 1 < args.len() => { namespace = args[i + 1].clone(); i += 2; }
             "--registry" if i + 1 < args.len() => { registry_prefix = args[i + 1].clone(); i += 2; }
@@ -729,6 +806,11 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
             "--journal-file" if i + 1 < args.len() => { journal_path = Some(PathBuf::from(&args[i + 1])); i += 2; }
             "--kubeconfig" if i + 1 < args.len() => { kubeconfig = Some(args[i + 1].clone()); i += 2; }
             "--schema-expand-bin" if i + 1 < args.len() => { schema_expand_bin = Some(args[i + 1].clone()); i += 2; }
+            "--aca-subscription-id" if i + 1 < args.len() => { aca_subscription_id = args[i + 1].clone(); i += 2; }
+            "--aca-resource-group" if i + 1 < args.len() => { aca_resource_group = args[i + 1].clone(); i += 2; }
+            "--aca-console-url" if i + 1 < args.len() => { aca_console_url = Some(args[i + 1].clone()); i += 2; }
+            "--aca-app" if i + 1 < args.len() => { aca_app_specs.push(args[i + 1].clone()); i += 2; }
+            "--aca-arm-base-url" if i + 1 < args.len() => { aca_arm_base_url = Some(args[i + 1].clone()); i += 2; }
             "--poll-interval-secs" if i + 1 < args.len() => {
                 let Ok(v) = args[i + 1].parse::<u64>() else { eprintln!("invalid --poll-interval-secs"); return 2; };
                 poll_interval_secs = v;
@@ -783,20 +865,62 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
     };
 
     let reconciler = match AgentReconciler::new(cfg) {
-        Ok(r) => r,
+        Ok(r) => r.with_hub_auth(default_hub_token_provider(), hub_api_resource),
         Err(err) => {
             eprintln!("fdai-agent configuration error: {err}");
             return 2;
         }
     };
-    let executor = KubectlExecutor {
-        kubectl_bin: String::from("kubectl"),
-        kubeconfig,
-        schema_expand_bin,
+
+    let executor: Box<dyn WorkloadExecutor> = match runtime.trim().to_ascii_lowercase().as_str() {
+        "aca" | "container-apps" => {
+            let mut aca_cfg = AcaTargetConfig::default_console_stack(
+                aca_subscription_id,
+                aca_resource_group,
+                aca_console_url.clone(),
+            );
+            if !aca_app_specs.is_empty() {
+                aca_cfg.component_apps.clear();
+                for spec in &aca_app_specs {
+                    match parse_aca_app_spec(spec) {
+                        Ok((comp, mut target)) => {
+                            if comp == "console-v4" {
+                                target.health_url = aca_console_url.clone();
+                            }
+                            aca_cfg.component_apps.insert(comp, target);
+                        }
+                        Err(e) => {
+                            eprintln!("fdai-agent ACA config error: {e}");
+                            return 2;
+                        }
+                    }
+                }
+            }
+            if let Some(base) = aca_arm_base_url {
+                aca_cfg.arm_base_url = base;
+            }
+            aca_cfg.schema_expand_bin = schema_expand_bin;
+            match AcaWorkloadExecutor::new(aca_cfg, default_arm_token_provider()) {
+                Ok(ex) => Box::new(ex),
+                Err(e) => {
+                    eprintln!("fdai-agent ACA executor error: {e}");
+                    return 2;
+                }
+            }
+        }
+        "k8s" | "aks" => Box::new(KubectlExecutor {
+            kubectl_bin: String::from("kubectl"),
+            kubeconfig,
+            schema_expand_bin,
+        }),
+        other => {
+            eprintln!("unsupported --runtime '{other}' (expected k8s or aca)");
+            return 2;
+        }
     };
 
     if daemon_mode {
-        match reconciler.run_poll_loop(&executor).await {
+        match reconciler.run_poll_loop(executor.as_ref()).await {
             Ok(_) => 0,
             Err(err) => {
                 eprintln!("fdai-agent daemon error: {err}");
@@ -804,7 +928,7 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
             }
         }
     } else {
-        match reconciler.reconcile_once(&executor).await {
+        match reconciler.reconcile_once(executor.as_ref()).await {
             Ok(outcome) => {
                 println!("{outcome:?}");
                 match outcome {

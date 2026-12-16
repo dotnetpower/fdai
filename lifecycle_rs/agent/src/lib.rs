@@ -1,3 +1,5 @@
+pub mod aca_executor;
+pub mod azure_auth;
 pub mod enroll_cli;
 pub mod executor;
 pub mod journal;

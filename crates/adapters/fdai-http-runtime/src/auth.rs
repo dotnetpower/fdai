@@ -118,6 +118,19 @@ pub struct VerifiedOperatorIdentity {
     pub authenticated_via_credential: bool,
 }
 
+/// Verified Entra/local principal for Release Hub and Lifecycle Hub endpoints.
+/// Preserves raw Entra `roles` claims (such as `Agent.Access` or `Catalog.Read`)
+/// without weakening Operator API's strict `Reader`-only workload contract.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifiedHubPrincipal {
+    pub subject_id: String,
+    pub principal_kind: OperatorPrincipalKind,
+    pub username: Option<String>,
+    pub authorized_party: Option<String>,
+    pub app_roles: BTreeSet<String>,
+    pub authenticated_via_credential: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalAzureCliProfile {
     pub oid: String,
@@ -282,8 +295,27 @@ impl OperatorAuthenticator {
             return Ok(Self::new(AuthMode::DevMode));
         }
 
-        let tenant = non_empty(env_map, "FDAI_ENTRA_TENANT_ID");
-        let audience = non_empty(env_map, "FDAI_API_AUDIENCE");
+        let remote_cfg_auth = non_empty(env_map, "FDAI_HUB_REMOTE_CONFIG")
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|doc| doc.get("auth").cloned());
+        let tenant = non_empty(env_map, "FDAI_ENTRA_TENANT_ID").or_else(|| {
+            remote_cfg_auth
+                .as_ref()
+                .and_then(|a| a.get("tenant_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        });
+        let audience = non_empty(env_map, "FDAI_API_AUDIENCE").or_else(|| {
+            remote_cfg_auth
+                .as_ref()
+                .and_then(|a| a.get("audience"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        });
         if let (Some(tenant_id), Some(aud)) = (tenant, audience) {
             let issuer = non_empty(env_map, "FDAI_ENTRA_ISSUER")
                 .unwrap_or_else(|| format!("https://login.microsoftonline.com/{tenant_id}/v2.0"));
@@ -438,6 +470,60 @@ impl OperatorAuthenticator {
                     }
                     Err(err) => Err(err),
                 }
+            }
+        }
+    }
+
+    /// Authenticate a Release Hub or Lifecycle Hub caller while preserving raw Entra
+    /// app roles (for example `Agent.Access` or `Catalog.Read`) on workload tokens.
+    pub async fn authenticate_hub_principal(
+        &self,
+        authorization_header: Option<&str>,
+        allowed_workload_roles: &[&str],
+    ) -> Result<VerifiedHubPrincipal, AuthError> {
+        match &self.mode {
+            AuthMode::EntraJwt(cfg) => {
+                let token = extract_bearer(authorization_header)?;
+                let now_epoch = unix_now_secs();
+                let header = decode_jwt_header(token)?;
+                if header.alg != "RS256" {
+                    return Err(AuthError::Unauthenticated(String::from(
+                        "Entra token verification failed: unsupported alg (RS256 required)",
+                    )));
+                }
+                let (keys, from_cache) = self.load_jwks_keys(cfg, header.kid.as_deref(), false).await?;
+                match verify_hub_jwt_with_keys(token, &keys, cfg, now_epoch, allowed_workload_roles) {
+                    Ok(id) => Ok(id),
+                    Err(first_err) if from_cache && cfg.static_jwks_json.is_none() => {
+                        let (fresh_keys, _) =
+                            self.load_jwks_keys(cfg, header.kid.as_deref(), true).await?;
+                        verify_hub_jwt_with_keys(
+                            token,
+                            &fresh_keys,
+                            cfg,
+                            now_epoch,
+                            allowed_workload_roles,
+                        )
+                        .map_err(|_| first_err)
+                    }
+                    Err(err) => Err(err),
+                }
+            }
+            _ => {
+                let id = self.authenticate(authorization_header).await?;
+                Ok(VerifiedHubPrincipal {
+                    subject_id: id.principal.subject_id,
+                    principal_kind: id.principal.principal_kind,
+                    username: id.username,
+                    authorized_party: id.authorized_party,
+                    app_roles: id
+                        .principal
+                        .roles
+                        .iter()
+                        .map(|r| r.as_str().to_string())
+                        .collect(),
+                    authenticated_via_credential: id.authenticated_via_credential,
+                })
             }
         }
     }
@@ -640,6 +726,189 @@ pub fn verify_entra_jwt_with_keys(
     build_verified_identity_from_claims(&claims, &cfg.group_ids)
 }
 
+/// Verify an RS256 Entra JWT for Release Hub / Lifecycle Hub callers, allowing
+/// explicitly scoped workload app roles such as `Agent.Access` and `Catalog.Read`.
+pub fn verify_hub_jwt_with_keys(
+    token: &str,
+    keys: &[JwkRsaKey],
+    cfg: &EntraJwtConfig,
+    now_epoch: i64,
+    allowed_workload_roles: &[&str],
+) -> Result<VerifiedHubPrincipal, AuthError> {
+    let mut parts = token.split('.');
+    let (Some(h_b64), Some(p_b64), Some(s_b64), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Entra token verification failed: token must contain 3 JWT segments",
+        )));
+    };
+    let header = decode_jwt_header(token)?;
+    if header.alg != "RS256" {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Entra token verification failed: RS256 required",
+        )));
+    }
+    let sig_bytes = URL_SAFE_NO_PAD.decode(s_b64).map_err(|_| {
+        AuthError::Unauthenticated(String::from(
+            "Entra token verification failed: invalid signature encoding",
+        ))
+    })?;
+    let signing_input = format!("{h_b64}.{p_b64}");
+
+    let candidates: Vec<&JwkRsaKey> = keys
+        .iter()
+        .filter(|k| {
+            k.kty == "RSA"
+                && header
+                    .kid
+                    .as_deref()
+                    .is_none_or(|wanted| k.kid.as_deref() == Some(wanted))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Entra token verification failed: no matching RSA signing key",
+        )));
+    }
+
+    let mut sig_valid = false;
+    for jwk in candidates {
+        let (Some(n_b64), Some(e_b64)) = (jwk.n.as_deref(), jwk.e.as_deref()) else {
+            continue;
+        };
+        let (Ok(n_bytes), Ok(e_bytes)) = (URL_SAFE_NO_PAD.decode(n_b64), URL_SAFE_NO_PAD.decode(e_b64))
+        else {
+            continue;
+        };
+        let pubkey = RsaPublicKeyComponents {
+            n: n_bytes.as_slice(),
+            e: e_bytes.as_slice(),
+        };
+        if pubkey
+            .verify(&RSA_PKCS1_2048_8192_SHA256, signing_input.as_bytes(), &sig_bytes)
+            .is_ok()
+        {
+            sig_valid = true;
+            break;
+        }
+    }
+    if !sig_valid {
+        return Err(AuthError::Unauthenticated(String::from(
+            "Entra token verification failed: InvalidSignatureError",
+        )));
+    }
+
+    let payload_bytes = URL_SAFE_NO_PAD.decode(p_b64).map_err(|_| {
+        AuthError::Unauthenticated(String::from(
+            "Entra token verification failed: malformed payload",
+        ))
+    })?;
+    let claims: Value = serde_json::from_slice(&payload_bytes).map_err(|_| {
+        AuthError::Unauthenticated(String::from(
+            "Entra token verification failed: invalid payload JSON",
+        ))
+    })?;
+
+    validate_time_iss_aud(&claims, cfg, now_epoch)?;
+    build_verified_hub_principal_from_claims(&claims, allowed_workload_roles)
+}
+
+fn parse_raw_roles_claim(raw: Option<&Value>) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    match raw {
+        Some(Value::String(s)) => {
+            for tok in s.split_whitespace() {
+                let t = tok.trim();
+                if !t.is_empty() && t.len() <= 128 {
+                    out.insert(t.to_string());
+                }
+            }
+        }
+        Some(Value::Array(arr)) => {
+            for v in arr {
+                if let Some(s) = v.as_str() {
+                    let t = s.trim();
+                    if !t.is_empty() && t.len() <= 128 {
+                        out.insert(t.to_string());
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+fn build_verified_hub_principal_from_claims(
+    claims: &Value,
+    allowed_workload_roles: &[&str],
+) -> Result<VerifiedHubPrincipal, AuthError> {
+    let oid = claims
+        .get("oid")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AuthError::Unauthenticated(String::from("invalid claims: missing non-empty oid")))?;
+
+    if claims.get("hasgroups").and_then(Value::as_bool) == Some(true)
+        || claims
+            .get("_claim_names")
+            .and_then(Value::as_object)
+            .is_some_and(|m| m.contains_key("groups"))
+    {
+        return Err(AuthError::Unauthenticated(String::from(
+            "invalid claims: group overage cannot establish exact groups",
+        )));
+    }
+
+    let groups = parse_groups_claim(claims.get("groups"))?;
+    let app_roles = parse_raw_roles_claim(claims.get("roles"));
+    let azp = parse_authorized_party(claims)?;
+    let kind = classify_hub_principal_kind(claims, oid, &app_roles, azp.as_deref())?;
+
+    if kind == OperatorPrincipalKind::Workload {
+        if !groups.is_empty() {
+            return Err(AuthError::Unauthenticated(String::from(
+                "invalid claims: workload principals MUST NOT carry group claims",
+            )));
+        }
+        let has_allowed = app_roles
+            .iter()
+            .any(|r| allowed_workload_roles.iter().any(|allowed| r == allowed));
+        if !has_allowed {
+            return Err(AuthError::Forbidden(String::from(
+                "workload principal lacks required hub app role",
+            )));
+        }
+        return Ok(VerifiedHubPrincipal {
+            subject_id: oid.to_string(),
+            principal_kind: OperatorPrincipalKind::Workload,
+            username: None,
+            authorized_party: azp,
+            app_roles,
+            authenticated_via_credential: true,
+        });
+    }
+
+    let username = ["email", "preferred_username", "upn"].iter().find_map(|k| {
+        claims
+            .get(*k)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 320 && !s.contains('\0'))
+            .map(String::from)
+    });
+
+    Ok(VerifiedHubPrincipal {
+        subject_id: oid.to_string(),
+        principal_kind: OperatorPrincipalKind::Human,
+        username,
+        authorized_party: azp,
+        app_roles,
+        authenticated_via_credential: true,
+    })
+}
+
 fn audience_matches_entra(claim_aud: &str, expected_aud: &str) -> bool {
     if claim_aud == expected_aud {
         return true;
@@ -837,6 +1106,40 @@ fn parse_groups_claim(raw: Option<&Value>) -> Result<BTreeSet<String>, AuthError
         }
     }
     Ok(set)
+}
+
+fn classify_hub_principal_kind(
+    claims: &Value,
+    oid: &str,
+    app_roles: &BTreeSet<String>,
+    azp: Option<&str>,
+) -> Result<OperatorPrincipalKind, AuthError> {
+    if claims.get("idtyp").is_some()
+        || claims
+            .get("scp")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    {
+        return classify_principal_kind(claims);
+    }
+    let has_user_claim = ["upn", "preferred_username", "email", "unique_name"]
+        .iter()
+        .any(|k| {
+            claims
+                .get(*k)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        });
+    let sub_matches_oid = claims
+        .get("sub")
+        .and_then(Value::as_str)
+        .is_some_and(|s| s == oid);
+    if !has_user_claim && sub_matches_oid && azp.is_some() && !app_roles.is_empty() {
+        return Ok(OperatorPrincipalKind::Workload);
+    }
+    Err(AuthError::Unauthenticated(String::from(
+        "invalid claims: missing principal type",
+    )))
 }
 
 fn classify_principal_kind(claims: &Value) -> Result<OperatorPrincipalKind, AuthError> {
@@ -1497,5 +1800,47 @@ mod tests {
             .expect("Federation minted assertion should pass APPROVAL_ROLES");
         assert_eq!(fed_id.principal.subject_id, "oid-fed-3");
         assert!(fed_id.principal.roles.contains(&OperatorRole::Owner));
+    }
+
+    #[test]
+    fn hub_principal_accepts_entra_managed_identity_without_idtyp_only_when_strict_app_invariants_hold() {
+        let mi_claims = serde_json::json!({
+            "oid": "00000000-0000-4000-8000-000000000001",
+            "sub": "00000000-0000-4000-8000-000000000001",
+            "appid": "00000000-0000-4000-8000-000000000002",
+            "roles": ["Agent.Access"]
+        });
+        let p = build_verified_hub_principal_from_claims(&mi_claims, &["Agent.Access"])
+            .expect("strict Entra Managed Identity app-only claims should authenticate as Workload");
+        assert_eq!(p.principal_kind, OperatorPrincipalKind::Workload);
+        assert_eq!(p.subject_id, "00000000-0000-4000-8000-000000000001");
+        assert!(p.app_roles.contains("Agent.Access"));
+
+        // Reject when sub != oid (could be pairwise user token without idtyp)
+        let mismatched_sub = serde_json::json!({
+            "oid": "oid-1",
+            "sub": "pairwise-sub-1",
+            "appid": "client-1",
+            "roles": ["Agent.Access"]
+        });
+        assert!(build_verified_hub_principal_from_claims(&mismatched_sub, &["Agent.Access"]).is_err());
+
+        // Reject when user identity claim (upn) is present without idtyp
+        let user_claim = serde_json::json!({
+            "oid": "oid-1",
+            "sub": "oid-1",
+            "appid": "client-1",
+            "upn": "user@contoso.com",
+            "roles": ["Agent.Access"]
+        });
+        assert!(build_verified_hub_principal_from_claims(&user_claim, &["Agent.Access"]).is_err());
+
+        // Reject when appid/azp is missing
+        let missing_azp = serde_json::json!({
+            "oid": "oid-1",
+            "sub": "oid-1",
+            "roles": ["Agent.Access"]
+        });
+        assert!(build_verified_hub_principal_from_claims(&missing_azp, &["Agent.Access"]).is_err());
     }
 }

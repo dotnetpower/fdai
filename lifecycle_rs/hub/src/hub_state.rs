@@ -353,6 +353,8 @@ pub struct PendingEnrollmentRecord {
     pub reported_at: String,
     pub schema_revision: u64,
     pub configuration_digest: String,
+    #[serde(default)]
+    pub console_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -379,6 +381,8 @@ pub struct InstallationRecord {
     pub suppressions: Vec<SuppressionRecord>,
     pub last_evaluation: Option<EvaluationRecord>,
     pub plan_sequence: u64,
+    #[serde(default)]
+    pub console_url: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1210,6 +1214,25 @@ impl LifecycleHubState {
         "up_to_date"
     }
 
+    fn resolve_console_url(inst: &InstallationRecord) -> Option<String> {
+        if let Some(ref url) = inst.console_url {
+            let trimmed = url.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        std::env::var("FDAI_LIFECYCLE_HUB_INSTALLATION_CONSOLE_URLS")
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|doc| {
+                doc.get(&inst.installation_id)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            })
+    }
+
     #[must_use]
     pub fn build_installation_summary(data: &PersistedLifecycleHubData, inst: &InstallationRecord) -> Value {
         let open_plan = data.plans.values().find(|p| p.installation_id == inst.installation_id && p.is_open());
@@ -1225,13 +1248,14 @@ impl LifecycleHubState {
             .or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref()));
         let report_freshness = Self::compute_report_freshness(data, inst);
         let lifecycle_stage = Self::compute_lifecycle_stage(inst, open_plan, target_release);
+        let console_url = Self::resolve_console_url(inst);
         json!({
             "installation_id": inst.installation_id,
             "channel": inst.channel,
             "version_range": inst.version_range,
             "region": inst.region,
             "product": inst.product,
-            "console_url": Value::Null,
+            "console_url": console_url,
             "reported_at": inst.reported_at,
             "entity_count": inst.entities.len(),
             "current_release": inst.current_release,
@@ -1265,6 +1289,7 @@ impl LifecycleHubState {
             .or_else(|| inst.last_evaluation.as_ref().and_then(|e| e.target_release_id.as_deref()));
         let report_freshness = Self::compute_report_freshness(data, inst);
         let lifecycle_stage = Self::compute_lifecycle_stage(inst, open_plan_rec, target_release);
+        let console_url = Self::resolve_console_url(inst);
         let mut reports: Vec<&PlanReportRecord> = data
             .plans
             .values()
@@ -1276,7 +1301,7 @@ impl LifecycleHubState {
         json!({
             "installation_id": inst.installation_id,
             "enrollment": inst.enrollment,
-            "console_url": Value::Null,
+            "console_url": console_url,
             "product": inst.product,
             "report_freshness": report_freshness,
             "lifecycle_stage": lifecycle_stage,

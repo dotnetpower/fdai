@@ -1,11 +1,11 @@
 //! Production RemoteAuth, TrustedHost/Redirect, Correlation-ID, Metrics Guard, and PostgreSQL Hub Ledger.
 
-use crate::auth::{AuthError, OperatorAuthenticator};
+use crate::auth::{AuthError, OperatorAuthenticator, OperatorPrincipalKind};
 use axum::http::header::{self, HeaderName};
 use axum::http::{HeaderMap, Method, StatusCode};
 use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,7 +13,7 @@ use subtle::ConstantTimeEq as _;
 
 static CORRELATION_SEQ: AtomicU64 = AtomicU64::new(1);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct HubRemotePolicy {
     pub service_id: String,
     pub remote_origin: Option<String>,
@@ -25,44 +25,131 @@ pub struct HubRemotePolicy {
     pub allowed_hosts: BTreeSet<String>,
     pub redirect_hosts: BTreeSet<String>,
     pub metrics_bearer: Option<String>,
+    /// Required Entra App Role for Lifecycle Agent workload tokens (default `Agent.Access`).
+    pub agent_role: String,
+    /// Required Entra App Role for Release Hub service-to-service readers (default `Catalog.Read`).
+    pub service_role: String,
+    /// Optional Entra principal OID allowlist for Release Hub service-to-service readers.
+    pub service_object_ids: BTreeSet<String>,
+    /// Per-installation Entra principal OID bindings for Lifecycle Agents.
+    /// When non-empty, an Agent token may only access an installation explicitly bound to its OID.
+    pub agent_bindings: BTreeMap<String, BTreeSet<String>>,
+}
+
+fn parse_agent_bindings_str(raw: &str) -> BTreeMap<String, BTreeSet<String>> {
+    let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for entry in raw.split([';', ',']) {
+        let trimmed = entry.trim();
+        let Some((inst, oids)) = trimmed.split_once('=') else {
+            continue;
+        };
+        let inst_id = inst.trim();
+        if inst_id.is_empty() {
+            continue;
+        }
+        let slot = out.entry(inst_id.to_string()).or_default();
+        for oid in oids.split('|') {
+            let norm = oid.trim().to_ascii_lowercase();
+            if !norm.is_empty() {
+                slot.insert(norm);
+            }
+        }
+    }
+    out
 }
 
 impl HubRemotePolicy {
     #[must_use]
     pub fn from_env(service_id: &str) -> Self {
+        let remote_cfg_auth = std::env::var("FDAI_HUB_REMOTE_CONFIG")
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .and_then(|doc| doc.get("auth").cloned());
+
         let origin_env = match service_id {
             "release-hub" => std::env::var("FDAI_RELEASE_HUB_REMOTE_ORIGIN").ok(),
             "hub" => std::env::var("FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN").ok(),
             _ => None,
         }
         .or_else(|| std::env::var("FDAI_HUB_REMOTE_ORIGIN").ok())
+        .or_else(|| {
+            remote_cfg_auth
+                .as_ref()
+                .and_then(|a| a.get("origin"))
+                .and_then(Value::as_str)
+                .map(String::from)
+        })
         .map(|s| s.trim().trim_end_matches('/').to_string())
         .filter(|s| !s.is_empty());
 
         let tenant_id = std::env::var("FDAI_ENTRA_TENANT_ID")
             .ok()
+            .or_else(|| {
+                remote_cfg_auth
+                    .as_ref()
+                    .and_then(|a| a.get("tenant_id"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         let spa_client_id = std::env::var("FDAI_HUB_SPA_CLIENT_ID")
-            .or_else(|_| std::env::var("FDAI_API_AUDIENCE"))
             .ok()
+            .or_else(|| {
+                remote_cfg_auth
+                    .as_ref()
+                    .and_then(|a| a.get("spa_client_id"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .or_else(|| std::env::var("FDAI_API_AUDIENCE").ok())
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         let operator_scope = std::env::var("FDAI_HUB_OPERATOR_SCOPE")
             .ok()
+            .or_else(|| {
+                remote_cfg_auth
+                    .as_ref()
+                    .and_then(|a| a.get("operator_scope"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        let operator_ids: BTreeSet<String> = std::env::var("FDAI_HUB_OPERATOR_IDS")
+        let mut operator_ids: BTreeSet<String> = std::env::var("FDAI_HUB_OPERATOR_IDS")
             .unwrap_or_default()
             .split(',')
             .map(|s| s.trim().to_ascii_lowercase())
             .filter(|s| !s.is_empty())
             .collect();
+        if operator_ids.is_empty() {
+            if let Some(arr) = remote_cfg_auth
+                .as_ref()
+                .and_then(|a| a.get("operator_ids"))
+                .and_then(Value::as_array)
+            {
+                for v in arr {
+                    if let Some(s) = v.as_str() {
+                        let norm = s.trim().to_ascii_lowercase();
+                        if !norm.is_empty() {
+                            operator_ids.insert(norm);
+                        }
+                    }
+                }
+            }
+        }
 
         let public_catalog_export = std::env::var("FDAI_HUB_PUBLIC_CATALOG_EXPORT")
             .ok()
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+            .unwrap_or_else(|| {
+                remote_cfg_auth
+                    .as_ref()
+                    .and_then(|a| a.get("public_catalog_export"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            });
 
         let mut allowed_hosts: BTreeSet<String> = std::env::var("FDAI_HUB_ALLOWED_HOSTS")
             .unwrap_or_default()
@@ -87,6 +174,76 @@ impl HubRemotePolicy {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
+        let agent_role = std::env::var("FDAI_HUB_AGENT_ROLE")
+            .ok()
+            .or_else(|| {
+                remote_cfg_auth
+                    .as_ref()
+                    .and_then(|a| a.get("agent_role"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| String::from("Agent.Access"));
+
+        let service_role = std::env::var("FDAI_HUB_SERVICE_ROLE")
+            .ok()
+            .or_else(|| {
+                remote_cfg_auth
+                    .as_ref()
+                    .and_then(|a| a.get("service_role"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| String::from("Catalog.Read"));
+
+        let mut service_object_ids: BTreeSet<String> = std::env::var("FDAI_HUB_SERVICE_OBJECT_IDS")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if let Some(soid) = remote_cfg_auth
+            .as_ref()
+            .and_then(|a| a.get("service_object_id"))
+            .and_then(Value::as_str)
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+        {
+            service_object_ids.insert(soid);
+        }
+
+        let mut agent_bindings = std::env::var("FDAI_HUB_AGENT_BINDINGS")
+            .map(|raw| parse_agent_bindings_str(&raw))
+            .unwrap_or_default();
+        if let Some(obj) = remote_cfg_auth
+            .as_ref()
+            .and_then(|a| a.get("agent_bindings"))
+            .and_then(Value::as_object)
+        {
+            for (inst_id, val) in obj {
+                let slot = agent_bindings.entry(inst_id.clone()).or_default();
+                if let Some(s) = val.as_str() {
+                    let norm = s.trim().to_ascii_lowercase();
+                    if !norm.is_empty() {
+                        slot.insert(norm);
+                    }
+                } else if let Some(arr) = val.as_array() {
+                    for item in arr {
+                        if let Some(s) = item.as_str() {
+                            let norm = s.trim().to_ascii_lowercase();
+                            if !norm.is_empty() {
+                                slot.insert(norm);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let local_cli_active = std::env::var("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
             .ok()
             .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
@@ -110,6 +267,10 @@ impl HubRemotePolicy {
             allowed_hosts,
             redirect_hosts,
             metrics_bearer,
+            agent_role,
+            service_role,
+            service_object_ids,
+            agent_bindings,
         }
     }
 
@@ -227,6 +388,36 @@ fn is_valid_download_segment(seg: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
+/// Classify Lifecycle Hub endpoints callable by an installation-bound Lifecycle Agent
+/// (`Agent.Access` workload token). Returns `Some(None)` for public-key discovery,
+/// `Some(Some(installation_id))` for installation-scoped Agent routes, or `None` for
+/// operator-only routes.
+fn classify_lifecycle_agent_route<'a>(method: &Method, path: &'a str) -> Option<Option<&'a str>> {
+    if matches!(*method, Method::GET | Method::HEAD) && path == "/v1/hub/public-key" {
+        return Some(None);
+    }
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    match (method, segs.as_slice()) {
+        (&Method::GET | &Method::HEAD, ["v1", "installations", inst_id, "plan"]) => {
+            Some(Some(*inst_id))
+        }
+        (
+            &Method::POST,
+            ["v1", "installations", inst_id, "state" | "enrollment" | "enrollment-request"],
+        ) => Some(Some(*inst_id)),
+        (&Method::POST, ["v1", "enrollments", inst_id, "requests"]) => Some(Some(*inst_id)),
+        (&Method::POST, ["v1", "installations", inst_id, "plans", _plan_id, "reports"]) => {
+            Some(Some(*inst_id))
+        }
+        _ => None,
+    }
+}
+
+fn is_release_hub_service_read_route(method: &Method, path: &str) -> bool {
+    matches!(*method, Method::GET | Method::HEAD)
+        && (path.starts_with("/v1/catalog/") || path == "/v2/" || path.starts_with("/v2/"))
+}
+
 /// Enforce Entra RS256 JWT / Bearer authentication when remote mode is active.
 /// Returns `Ok(Some(principal))` if authenticated via Bearer token, `Ok(None)` if local/public,
 /// or `Err((status, reason))` if denied (fail-closed 401/403).
@@ -276,10 +467,66 @@ pub async fn enforce_hub_remote_auth(
         }
     }
     let auth_hdr = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
-    match authenticator.authenticate(auth_hdr).await {
+    let expected_workload_role = if is_release_hub {
+        if policy.service_role.is_empty() {
+            "Catalog.Read"
+        } else {
+            policy.service_role.as_str()
+        }
+    } else if policy.agent_role.is_empty() {
+        "Agent.Access"
+    } else {
+        policy.agent_role.as_str()
+    };
+    match authenticator
+        .authenticate_hub_principal(auth_hdr, &[expected_workload_role])
+        .await
+    {
         Ok(id) => {
+            let principal_low = id.subject_id.to_ascii_lowercase();
+            if id.principal_kind == OperatorPrincipalKind::Workload {
+                if is_release_hub {
+                    if !is_release_hub_service_read_route(method, path) {
+                        return Err((
+                            StatusCode::FORBIDDEN,
+                            String::from("service_route_forbidden"),
+                        ));
+                    }
+                    if !policy.service_object_ids.is_empty()
+                        && !policy.service_object_ids.contains(&principal_low)
+                    {
+                        return Err((
+                            StatusCode::FORBIDDEN,
+                            String::from("service_principal_not_allowlisted"),
+                        ));
+                    }
+                    return Ok(Some(id.subject_id));
+                }
+                let Some(maybe_inst_id) = classify_lifecycle_agent_route(method, path) else {
+                    return Err((
+                        StatusCode::FORBIDDEN,
+                        String::from("agent_route_forbidden"),
+                    ));
+                };
+                if let Some(inst_id) = maybe_inst_id {
+                    if !policy.agent_bindings.is_empty() {
+                        let Some(allowed_oids) = policy.agent_bindings.get(inst_id) else {
+                            return Err((
+                                StatusCode::FORBIDDEN,
+                                String::from("agent_installation_unbound"),
+                            ));
+                        };
+                        if !allowed_oids.contains(&principal_low) {
+                            return Err((
+                                StatusCode::FORBIDDEN,
+                                String::from("agent_installation_mismatch"),
+                            ));
+                        }
+                    }
+                }
+                return Ok(Some(id.subject_id));
+            }
             if !policy.operator_ids.is_empty() {
-                let principal_low = id.principal.subject_id.to_ascii_lowercase();
                 let name_low = id.username.as_deref().unwrap_or("").to_ascii_lowercase();
                 if !policy.operator_ids.contains(&principal_low)
                     && (name_low.is_empty() || !policy.operator_ids.contains(&name_low))
@@ -287,7 +534,7 @@ pub async fn enforce_hub_remote_auth(
                     return Err((StatusCode::FORBIDDEN, String::from("operator_not_allowlisted")));
                 }
             }
-            Ok(Some(id.principal.subject_id))
+            Ok(Some(id.subject_id))
         }
         Err(AuthError::Unauthenticated(m)) => Err((StatusCode::UNAUTHORIZED, m)),
         Err(AuthError::Forbidden(m)) => Err((StatusCode::FORBIDDEN, m)),
@@ -425,6 +672,10 @@ mod tests {
             allowed_hosts: allowed.iter().map(|s| s.to_ascii_lowercase()).collect(),
             redirect_hosts: BTreeSet::new(),
             metrics_bearer: Some(String::from("test-metrics-token")),
+            agent_role: String::from("Agent.Access"),
+            service_role: String::from("Catalog.Read"),
+            service_object_ids: BTreeSet::new(),
+            agent_bindings: BTreeMap::new(),
         }
     }
 
@@ -485,6 +736,58 @@ mod tests {
         );
         assert!(!check_metrics_bearer(&h_bad, &policy));
         Ok(())
+    }
+
+    #[test]
+    fn lifecycle_agent_route_classification_and_bindings_enforce_strict_boundary() {
+        assert_eq!(
+            classify_lifecycle_agent_route(&Method::GET, "/v1/hub/public-key"),
+            Some(None)
+        );
+        assert_eq!(
+            classify_lifecycle_agent_route(&Method::GET, "/v1/installations/console1/plan"),
+            Some(Some("console1"))
+        );
+        assert_eq!(
+            classify_lifecycle_agent_route(&Method::POST, "/v1/installations/console1/state"),
+            Some(Some("console1"))
+        );
+        assert_eq!(
+            classify_lifecycle_agent_route(
+                &Method::POST,
+                "/v1/installations/console1/plans/plan-1/reports"
+            ),
+            Some(Some("console1"))
+        );
+        assert_eq!(
+            classify_lifecycle_agent_route(
+                &Method::POST,
+                "/v1/installations/console1/enrollment-request"
+            ),
+            Some(Some("console1"))
+        );
+        // Operator-only routes MUST never be classified as Agent routes.
+        assert_eq!(
+            classify_lifecycle_agent_route(
+                &Method::POST,
+                "/v1/installations/console1/enrollment/approve"
+            ),
+            None
+        );
+        assert_eq!(classify_lifecycle_agent_route(&Method::GET, "/v1/audit"), None);
+        assert_eq!(
+            classify_lifecycle_agent_route(&Method::POST, "/v1/catalog/import"),
+            None
+        );
+
+        let bindings = parse_agent_bindings_str("console1=oid-a|OID-B;console2=oid-c");
+        assert!(bindings["console1"].contains("oid-a"));
+        assert!(bindings["console1"].contains("oid-b"));
+        assert!(bindings["console2"].contains("oid-c"));
+
+        assert!(is_release_hub_service_read_route(&Method::GET, "/v1/catalog/export"));
+        assert!(is_release_hub_service_read_route(&Method::GET, "/v2/fdai/console-v4/manifests/0.5.3"));
+        assert!(!is_release_hub_service_read_route(&Method::POST, "/v1/releases/0.5.3/publish"));
     }
 }
 

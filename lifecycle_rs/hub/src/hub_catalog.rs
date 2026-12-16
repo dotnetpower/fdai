@@ -772,6 +772,7 @@ pub fn provision_from_release_catalog(
             suppressions: Vec::new(),
             last_evaluation: None,
             plan_sequence: 0,
+            console_url: None,
         });
     }
     let accepted_rel = AcceptedCatalogRelease {

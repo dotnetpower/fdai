@@ -17,6 +17,10 @@ fn remote_policy(service_id: &str, public_catalog_export: bool) -> HubRemotePoli
         allowed_hosts: BTreeSet::new(),
         redirect_hosts: BTreeSet::new(),
         metrics_bearer: None,
+        agent_role: String::from("Agent.Access"),
+        service_role: String::from("Catalog.Read"),
+        service_object_ids: BTreeSet::new(),
+        agent_bindings: BTreeMap::new(),
     }
 }
 
