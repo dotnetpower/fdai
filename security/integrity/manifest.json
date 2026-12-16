@@ -263,7 +263,7 @@
     "console_rs/src/repos/governance/framework_live_evaluator.rs": "c121fb3fd2819b0c70c629eeab1adac5b4362a11f592355f0081787105e5103c",
     "console_rs/src/repos/governance/live_cve_feed.rs": "4750b6b81c4f594b6313710f271f3b6b467ff0efcc95f244de20b30e12893dbd",
     "console_rs/src/repos/governance/mod.rs": "2d86c47ee95f661298c469fabb2b8976832e64b9ada0afbee9b53b9a575d6fbd",
-    "console_rs/src/repos/governance/msrc_assessment.rs": "fb441d5c9dcf87ab6ba327d5a7e784007ac83720c6be3f73db7ded1ed1cb0f44",
+    "console_rs/src/repos/governance/msrc_assessment.rs": "724b88327285dbef3051bac6775b44afdb3d064a3e2e2daacf74e21f484bd2f8",
     "console_rs/src/repos/governance/ontology_graph.rs": "2155e8992edd7c7d8560a4391edd07c004e7816261cc1ef04a24e8cdaba1d753",
     "console_rs/src/repos/governance/ontology_instances_states.rs": "f76f9f3a9121203d2944296176219e021c90cde88feb5672d699ab10e5db2899",
     "console_rs/src/repos/governance/rules_cache.rs": "cc267a68d4aabddd49412966cd743d521f36f58242ca9d7fd2ed6313dcf5ba84",
@@ -4873,7 +4873,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "028a3fef5f28abfe1ff5a5ef9c89a322a2d6df402bd3b6d4f5791b1ad718bac8"
   },
-  "generated_at": "2026-12-16T06:07:05Z",
+  "generated_at": "2026-12-16T06:38:02Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

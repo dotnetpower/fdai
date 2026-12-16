@@ -604,12 +604,11 @@ pub(super) fn collect_runtime_cve_rows_from_ops_security(
 
     let mut runtime_cve_rows: Vec<Value> = Vec::new();
     let mut seen_rt_cves: HashSet<String> = HashSet::new();
-    let Some(issues) = ops_sec
+    let issues: &[Value] = ops_sec
         .get("code_security_issues")
         .and_then(Value::as_array)
-    else {
-        return runtime_cve_rows;
-    };
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
 
     let q_low = clean_opt(search).map(str::to_ascii_lowercase);
     let sev_filter = clean_opt(severity).map(str::to_ascii_lowercase);
@@ -755,6 +754,76 @@ pub(super) fn collect_runtime_cve_rows_from_ops_security(
                 "operations_link": format!("/operations/code-security?item={}", encode_query_component(&issue_id))
             }));
         }
+    }
+
+    // Surface cloud-observed runtime CVEs (e.g. Defender for Cloud ARG securityresources)
+    // even when local code-security scans have not run in a deployed environment.
+    let mut remaining_cloud_cves: Vec<String> = runtime_cves
+        .iter()
+        .filter(|cid| !seen_rt_cves.contains(*cid))
+        .cloned()
+        .collect();
+    remaining_cloud_cves.sort();
+    for cve_id in remaining_cloud_cves {
+        if !seen_rt_cves.insert(cve_id.clone()) {
+            continue;
+        }
+        let (title_ko, title_en, sev, kev, cvss_val, pri) =
+            if let Some(msrc_hit) = msrc_title_by_cve.get(cve_id.as_str()) {
+                (
+                    humanize_msrc_title_ko(&msrc_hit.title, &msrc_hit.primary_product_name),
+                    msrc_hit.title.clone(),
+                    msrc_hit.severity.to_ascii_lowercase(),
+                    msrc_hit.exploit_status == "exploited",
+                    msrc_hit.cvss_base_score,
+                    msrc_hit.priority_tier.clone(),
+                )
+            } else {
+                (
+                    format!("Defender for Cloud 실측 취약점 ({cve_id})"),
+                    format!("Defender for Cloud observed vulnerability ({cve_id})"),
+                    "high".to_string(),
+                    false,
+                    0.0,
+                    "P1".to_string(),
+                )
+            };
+        if let Some(ref q) = q_low {
+            let blob = format!(
+                "{cve_id} {title_ko} {title_en} defender for cloud azure securityresources"
+            )
+            .to_ascii_lowercase();
+            if !blob.contains(q.as_str()) {
+                continue;
+            }
+        }
+        if let Some(ref sl) = sev_filter {
+            if sl != "all" && sev != *sl {
+                continue;
+            }
+        }
+        runtime_cve_rows.push(json!({
+            "cve_id": cve_id,
+            "issue_id": format!("defender:{cve_id}"),
+            "rule_id": "defender-for-cloud-cve",
+            "weakness_class": "cloud-defender-cve",
+            "title": title_ko,
+            "title_ko": title_ko,
+            "title_en": title_en,
+            "severity": sev,
+            "confidence": "measured",
+            "repo": "Azure Defender for Cloud",
+            "file_path": "",
+            "package": "",
+            "language": "",
+            "producer": "Azure Defender for Cloud",
+            "severity_rationale": "Observed via Azure Resource Graph Defender for Cloud securityresources",
+            "priority": pri,
+            "known_exploited": kev,
+            "cvss_score": if cvss_val > 0.0 { json!(cvss_val) } else { Value::Null },
+            "source": "defender-for-cloud",
+            "operations_link": "/operations/vulnerability-risk"
+        }));
     }
 
     runtime_cve_rows.sort_by_key(|v| {
@@ -1556,6 +1625,43 @@ mod tests {
         let extra = build_extra_runtime_cve_entries(&rows, &msrc_ids, Some("urgent"), None);
         assert_eq!(extra.len(), 1);
         assert_eq!(extra[0]["cve_id"], "CVE-2026-77701");
+        assert_eq!(extra[0]["runtime_detected"], true);
+    }
+
+    #[test]
+    fn collect_runtime_cve_rows_includes_cloud_defender_cves_when_code_scan_empty() {
+        let ops_sec = json!({ "measurement_status": "measured", "code_security_issues": [] });
+        let empty_catalog = MsrcCsafCatalogCache {
+            source_revision: "test".to_string(),
+            advisories_digest: "test".to_string(),
+            crosswalk_digest: "test".to_string(),
+            loaded_at_unix: 0,
+            total_advisories: 0,
+            exploited_count: 0,
+            publicly_disclosed_count: 0,
+            critical_count: 0,
+            high_count: 0,
+            medium_count: 0,
+            low_count: 0,
+            product_mapping_count: 0,
+            cves: Vec::new(),
+        };
+        let mut runtime_cves = HashSet::new();
+        runtime_cves.insert("CVE-2026-125634".to_string());
+        let rows = collect_runtime_cve_rows_from_ops_security(
+            &ops_sec,
+            &empty_catalog,
+            None,
+            None,
+            &mut runtime_cves,
+        );
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["cve_id"], "CVE-2026-125634");
+        assert_eq!(rows[0]["source"], "defender-for-cloud");
+        let empty_msrc = HashSet::new();
+        let extra = build_extra_runtime_cve_entries(&rows, &empty_msrc, None, None);
+        assert_eq!(extra.len(), 1);
+        assert_eq!(extra[0]["cve_id"], "CVE-2026-125634");
         assert_eq!(extra[0]["runtime_detected"], true);
     }
 
