@@ -1107,6 +1107,153 @@
     :root[data-contrast="high"] body[data-domain="evidence"] .ev-rca-tl-src {
       color: var(--cs-text);
     }
+
+    /* Section 07: Scheduled Report Email Delivery form & ACS one-click activation bar */
+    .ev-sched-acs-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 11px 14px;
+      margin: 6px 0 12px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius, 4px);
+      background: var(--cs-shade);
+    }
+    .ev-sched-acs-banner[hidden] {
+      display: none !important;
+    }
+    .ev-sched-acs-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1 1 320px;
+    }
+    .ev-sched-acs-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--cs-text);
+      line-height: 1.4;
+    }
+    .ev-sched-acs-sub {
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      line-height: 1.45;
+    }
+    .ev-sched-form {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius, 4px);
+      margin-bottom: 14px;
+      min-width: 0;
+    }
+    .ev-sched-row {
+      display: grid;
+      gap: 10px;
+      min-width: 0;
+      align-items: end;
+    }
+    .ev-sched-row-report {
+      grid-template-columns: minmax(260px, 2.1fr) minmax(140px, 1fr) minmax(220px, 1.4fr);
+    }
+    .ev-sched-row-cadence {
+      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    }
+    .ev-sched-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--cs-text);
+      min-width: 0;
+    }
+    .ev-sched-field[hidden] {
+      display: none !important;
+    }
+    .ev-sched-field .cs-input,
+    .ev-sched-field .cs-select {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      box-sizing: border-box;
+    }
+    .ev-sched-pair {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 6px;
+      min-width: 0;
+    }
+    .ev-sched-checks {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      min-height: 36px;
+      min-width: 0;
+    }
+    .ev-sched-check-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      white-space: nowrap;
+      font-size: 12.5px;
+      color: var(--cs-text);
+    }
+    .ev-sched-footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--cs-hairline-soft);
+      min-width: 0;
+    }
+    .ev-sched-meta-col {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1 1 320px;
+    }
+    .ev-sched-auto-name {
+      font-size: 12.5px;
+      color: var(--cs-text-soft);
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    .ev-sched-auto-name strong {
+      color: var(--cs-text);
+      font-weight: 600;
+    }
+    @media (max-width: 960px) {
+      .ev-sched-row-report {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      }
+      .ev-sched-row-report > :first-child {
+        grid-column: 1 / -1;
+      }
+    }
+    @media (max-width: 640px) {
+      .ev-sched-row-report,
+      .ev-sched-row-cadence {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+    :root[data-theme="dark"] .ev-sched-acs-banner {
+      background: var(--cs-card);
+      border-color: var(--cs-hairline);
+    }
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-sched-acs-banner,
+    :root[data-contrast="high"] body[data-domain="evidence"] .ev-sched-form {
+      border-color: var(--cs-text);
+    }
     :root[data-contrast="high"] body[data-domain="evidence"] .cs-btn,
     :root[data-contrast="high"] body[data-domain="evidence"] .cs-select,
     :root[data-contrast="high"] body[data-domain="evidence"] .cs-input,

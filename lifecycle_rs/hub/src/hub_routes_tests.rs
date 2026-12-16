@@ -243,3 +243,52 @@ async fn signed_plan_embeds_target_images_and_verifies_signed_agent_reports() {
 
     srv.abort();
 }
+
+#[tokio::test]
+async fn catalog_releases_returns_newest_semver_first() {
+    let st = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    {
+        let mut g = st.data.write().expect("write");
+        let mk = |id: &str| crate::hub_state::AcceptedCatalogRelease {
+            release_id: String::from(id),
+            digest: sha256_hex(id.as_bytes()),
+            source_commit: String::from("abcdef0123456789abcdef0123456789abcdef01"),
+            platform_tag: format!("v{id}"),
+            channels: vec![String::from("RELEASE_CANDIDATE"), String::from("RELEASE")],
+            schema_target: Some(1),
+            schema_range: None,
+            images: Vec::new(),
+            recall_notices: Vec::new(),
+            recalled: false,
+        };
+        g.accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
+            revision: 10,
+            sha256: sha256_hex(b"cat-v10"),
+            expires_at: String::from("2099-01-01T00:00:00Z"),
+            releases: vec![mk("0.5.0"), mk("0.5.2"), mk("0.5.10"), mk("0.5.4"), mk("0.5.5-rc.1"), mk("0.5.5")],
+            channels: BTreeMap::from([(
+                String::from("RELEASE"),
+                vec![String::from("0.5.0"), String::from("0.5.10"), String::from("0.5.4"), String::from("0.5.5")],
+            )]),
+        });
+    }
+    let app = build_lifecycle_hub_router_with_state(st.clone());
+    let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else { return; };
+    let Ok(addr) = listener.local_addr() else { return; };
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+
+    let (status, body) = send_req(addr.port(), "GET", "/v1/catalog/releases", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let doc: Value = serde_json::from_slice(&body).expect("json");
+    let ids: Vec<&str> = doc["releases"]
+        .as_array()
+        .expect("releases array")
+        .iter()
+        .filter_map(|r| r["release_id"].as_str())
+        .collect();
+    assert_eq!(ids, vec!["0.5.10", "0.5.5", "0.5.5-rc.1", "0.5.4", "0.5.2", "0.5.0"]);
+
+    srv.abort();
+}

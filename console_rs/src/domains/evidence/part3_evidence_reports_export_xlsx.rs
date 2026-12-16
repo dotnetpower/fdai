@@ -110,19 +110,67 @@ pub(super) async fn api_evidence_reports_export_xlsx(
     let xlsx_cache = XLSX_RESULT_CACHE.get_or_init(|| {
         crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(60), 8)
     });
-    let cache_key = format!("evidence:{lang_slug}:{is_sample}:{content_sha}");
+    let is_security_report = report_id.as_deref() == Some("security-posture-live");
+    let entra_snapshot = if is_security_report {
+        crate::repos::operations::entra_log_monitor::load_latest_entra_snapshot_value(
+            &state.db,
+            &win,
+            is_sample,
+        )
+        .await
+    } else {
+        Value::Null
+    };
+    let site_captures = if is_security_report {
+        let capture_dir =
+            crate::repos::evidence::site_login_probe::default_capture_dir(&state.workspace_root);
+        crate::repos::evidence::site_login_probe::load_latest_site_login_captures(
+            &state.db,
+            &capture_dir,
+        )
+        .await
+    } else {
+        Value::Null
+    };
+    let mut payload = payload;
+    if is_security_report {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(String::from("site_login_captures"), site_captures.clone());
+        }
+    }
+    let capture_ts = site_captures
+        .get("captured_at_utc")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let report_slug = if is_security_report {
+        "security"
+    } else {
+        "evidence"
+    };
+    let cache_key = format!("{report_slug}:{lang_slug}:{is_sample}:{content_sha}:{capture_ts}");
 
     let payload_for_render = payload.clone();
+    let entra_for_render = entra_snapshot.clone();
     let content_sha_for_spec = content_sha.clone();
     let xlsx_result: Result<hyper::body::Bytes, String> = xlsx_cache
         .get_or_try_load(cache_key, false, || async move {
             let rendered = tokio::task::spawn_blocking(move || {
-                let spec = build_evidence_report_workbook_spec(
-                    &payload_for_render,
-                    locale,
-                    is_sample,
-                    &content_sha_for_spec,
-                );
+                let spec = if is_security_report {
+                    super::security_report_export_xlsx::build_security_report_workbook_spec(
+                        &payload_for_render,
+                        &entra_for_render,
+                        locale,
+                        is_sample,
+                        &content_sha_for_spec,
+                    )
+                } else {
+                    build_evidence_report_workbook_spec(
+                        &payload_for_render,
+                        locale,
+                        is_sample,
+                        &content_sha_for_spec,
+                    )
+                };
                 render_xlsx_bytes(&spec).map(|r| r.bytes)
             })
             .await
@@ -187,7 +235,7 @@ pub(super) async fn api_evidence_reports_export_xlsx(
 
 /// Pure mapper transforming an Evidence detailed-report JSON payload into a canonical
 /// [`WorkbookSpec`] with a Summary executive dashboard and 4 structured detail sheets.
-pub(super) fn build_evidence_report_workbook_spec(
+pub(crate) fn build_evidence_report_workbook_spec(
     payload: &Value,
     locale: WorkbookLocale,
     is_sample: bool,

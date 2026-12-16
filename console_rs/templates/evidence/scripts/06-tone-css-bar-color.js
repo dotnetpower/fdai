@@ -1319,7 +1319,8 @@
           : ((window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko");
         var xlsxMode = isEvidenceLiveMode() ? "live" : "sample";
         var safeWin = String(repState.win || "7d").replace(/[^a-zA-Z0-9_-]/g, "");
-        var filename = "fdai-evidence-report-" + safeWin + "-" + xlsxLang + ".xlsx";
+        var isSecRep = rep && rep.id === "security-posture-live";
+        var filename = (isSecRep ? "fdai-security-entra-report-" : "fdai-evidence-report-") + safeWin + "-" + xlsxLang + ".xlsx";
         var xlsxUrl = "/api/v4/evidence/reports/export.xlsx?lang=" + encodeURIComponent(xlsxLang) +
           "&window=" + encodeURIComponent(repState.win || "7d") +
           "&scope=" + encodeURIComponent(repState.scope || "all") +

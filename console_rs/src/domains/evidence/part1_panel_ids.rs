@@ -123,6 +123,39 @@ pub fn router() -> Router<AppState> {
             "/api/v4/evidence/reports/export.xlsx",
             get(api_evidence_reports_export_xlsx),
         )
+        .route(
+            "/api/v4/evidence/reports/schedules",
+            get(api_evidence_report_schedules_list).post(api_evidence_report_schedules_create),
+        )
+        .route(
+            "/api/v4/evidence/reports/schedules/acs-activate",
+            post(api_evidence_report_schedules_acs_activate),
+        )
+        .route(
+            "/api/v4/evidence/reports/schedules/{schedule_id}",
+            patch(api_evidence_report_schedules_patch)
+                .delete(api_evidence_report_schedules_delete),
+        )
+        .route(
+            "/api/v4/evidence/reports/schedules/{schedule_id}/run-now",
+            post(api_evidence_report_schedules_run_now),
+        )
+        .route(
+            "/demo-sites/login/{site_id}",
+            get(page_demo_login_site),
+        )
+        .route(
+            "/api/v4/evidence/site-login-captures",
+            get(api_evidence_site_login_captures),
+        )
+        .route(
+            "/api/v4/evidence/site-login-captures/scan",
+            post(api_evidence_site_login_captures_scan),
+        )
+        .route(
+            "/api/v4/evidence/site-login-captures/{site_id}/screenshot.png",
+            get(api_evidence_site_login_screenshot),
+        )
 }
 
 pub(super) async fn page_evidence(State(state): State<AppState>) -> Response {

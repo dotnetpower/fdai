@@ -1205,3 +1205,213 @@ table.t a:hover {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Plan rollout progress stepper, live poll pill, and target workloads */
+.lc-poll-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.lc-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--cs-text-soft);
+  flex-shrink: 0;
+}
+.lc-live-dot.is-pulsing {
+  background: #16a34a;
+  box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.45);
+  animation: lc-pulse-dot 1.8s infinite;
+}
+@keyframes lc-pulse-dot {
+  0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.45); }
+  70% { box-shadow: 0 0 0 6px rgba(22, 163, 74, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lc-live-dot.is-pulsing {
+    animation: none;
+  }
+}
+
+.lc-plan-progress-card {
+  margin: 0 0 18px;
+  padding: 16px 18px;
+  background: var(--cs-card);
+  border: 1px solid var(--cs-hairline);
+  border-radius: 10px;
+  box-shadow: var(--lc-shadow-xs);
+}
+.lc-plan-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+.lc-plan-progress-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.lc-plan-progress-title h2 {
+  font-size: 1rem;
+  font-weight: 600;
+  margin: 0;
+}
+.lc-plan-progress-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: var(--cs-type-label-size);
+  color: var(--cs-text-soft);
+}
+.lc-plan-stepper {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.lc-plan-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 8px;
+  background: var(--cs-shade);
+}
+.lc-plan-step.is-active {
+  background: var(--cs-card);
+  border-color: var(--lc-accent);
+}
+.lc-plan-step-marker {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+  border: 1px solid var(--cs-hairline);
+  color: var(--cs-text-soft);
+  background: var(--cs-card);
+}
+.lc-plan-step.is-done .lc-plan-step-marker {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #ffffff;
+}
+.lc-plan-step.is-active .lc-plan-step-marker {
+  background: var(--lc-accent);
+  border-color: var(--lc-accent);
+  color: #ffffff;
+}
+.lc-plan-step.is-failed .lc-plan-step-marker {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+.lc-plan-step-body {
+  min-width: 0;
+}
+.lc-plan-step-title {
+  font-size: var(--cs-type-compact-size);
+  font-weight: 600;
+  color: var(--cs-text);
+}
+.lc-plan-step-detail {
+  margin-top: 2px;
+  font-size: var(--cs-type-label-size);
+  color: var(--cs-text-soft);
+  overflow-wrap: anywhere;
+}
+.lc-plan-step-time {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--cs-text-soft);
+}
+.lc-plan-guidance {
+  margin: 0;
+  font-size: var(--cs-type-compact-size);
+  color: var(--cs-text-soft);
+  line-height: 1.5;
+}
+
+.lc-plan-workloads {
+  margin: 18px 0;
+  padding: 14px 16px;
+  background: var(--cs-card);
+  border: 1px solid var(--cs-hairline);
+  border-radius: 10px;
+}
+.lc-plan-workloads-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+.lc-plan-workload-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.lc-plan-workload-item {
+  display: grid;
+  grid-template-columns: 24px minmax(150px, 210px) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 6px;
+  background: var(--cs-shade);
+}
+.lc-plan-workload-order {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--cs-card);
+  border: 1px solid var(--cs-hairline);
+  color: var(--cs-text-soft);
+}
+.lc-plan-workload-name {
+  font-weight: 600;
+}
+.lc-plan-workload-digest {
+  color: var(--cs-text-soft);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 960px) {
+  .lc-plan-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .lc-plan-stepper {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lc-plan-workload-item {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+  .lc-plan-workload-digest {
+    grid-column: 2;
+  }
+}

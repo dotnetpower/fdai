@@ -11,7 +11,7 @@
 #   scripts/deployment/azure/publish-console-release.sh \
 #     --release-hub-url <https://...> \
 #     --acr <source-acr-name> \
-#     --version <semver> \
+#     --version <semver|auto> \
 #     [--image-tag <tag>] \
 #     [--mirror-acr <target-acr-name>] \
 #     [--schema-target <int>] \
@@ -63,20 +63,74 @@ if [[ -z "$RELEASE_HUB_URL" || -z "$ACR_NAME" || -z "$VERSION" ]]; then
   echo "ERROR: --release-hub-url, --acr, and --version are required" >&2
   exit 2
 fi
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-  echo "ERROR: --version must be canonical SemVer (got '$VERSION')" >&2
-  exit 2
-fi
 if [[ ! "$SCHEMA_TARGET" =~ ^[0-9]+$ ]]; then
   echo "ERROR: --schema-target must be a non-negative integer" >&2
   exit 2
 fi
-IMAGE_TAG="${IMAGE_TAG:-$VERSION}"
-LABEL="${LABEL:-FDAI Console Stack ${VERSION}}"
 
 for cmd in az jq curl; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: required command '$cmd' not found" >&2; exit 1; }
 done
+
+# Acquire Entra Bearer token up front when Release Hub is in remote-auth mode (used for both auto-version and API calls).
+AUTH_CFG="$(curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/auth/config" 2>/dev/null || echo '{}')"
+RH_PROFILE="$(printf '%s' "$AUTH_CFG" | jq -r '.profile // "local-development"')"
+RH_AUDIENCE="$(printf '%s' "$AUTH_CFG" | jq -r '.audience // empty')"
+AUTH_HEADER=()
+if [[ -n "${FDAI_RELEASE_HUB_BEARER_TOKEN:-}" ]]; then
+  AUTH_HEADER=(-H "Authorization: Bearer ${FDAI_RELEASE_HUB_BEARER_TOKEN}")
+elif [[ "$RH_PROFILE" != "local-development" && -n "$RH_AUDIENCE" ]]; then
+  ACCOUNT_TYPE="$(az account show --query user.type -o tsv 2>/dev/null || echo 'user')"
+  if [[ "$ACCOUNT_TYPE" == "servicePrincipal" ]]; then
+    RH_TOKEN="$(az account get-access-token --scope "api://${RH_AUDIENCE}/.default" --query accessToken -o tsv 2>/dev/null \
+      || az account get-access-token --resource "api://${RH_AUDIENCE}" --query accessToken -o tsv)"
+  else
+    RH_TOKEN="$(az account get-access-token --scope "api://${RH_AUDIENCE}/Hub.Access" --query accessToken -o tsv 2>/dev/null \
+      || az account get-access-token --scope "api://${RH_AUDIENCE}/.default" --query accessToken -o tsv 2>/dev/null \
+      || az account get-access-token --resource "api://${RH_AUDIENCE}" --query accessToken -o tsv)"
+  fi
+  AUTH_HEADER=(-H "Authorization: Bearer ${RH_TOKEN}")
+fi
+
+rh_api() {
+  local method="$1" path="$2" body="${3:-}"
+  if [[ -n "$body" ]]; then
+    curl --proto '=https' --tlsv1.2 -fsS -m 30 -X "$method" \
+      "${AUTH_HEADER[@]}" \
+      -H "Content-Type: application/json" \
+      -H "Origin: ${RELEASE_HUB_URL}" \
+      --data-binary "$body" \
+      "${RELEASE_HUB_URL}${path}"
+  else
+    curl --proto '=https' --tlsv1.2 -fsS -m 30 -X "$method" \
+      "${AUTH_HEADER[@]}" \
+      -H "Accept: application/json" \
+      "${RELEASE_HUB_URL}${path}"
+  fi
+}
+
+if [[ "$VERSION" == "auto" ]]; then
+  CAT_PROBE="$(rh_api GET "/v1/catalog" 2>/dev/null || curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/v1/catalog/export")"
+  NEXT_VER="$(printf '%s' "$CAT_PROBE" | jq -r '
+    [.releases[]?.id | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | split(".") | map(tonumber)]
+    | if length == 0 then "0.1.0"
+      else (max | "\(.[0]).\(.[1]).\(.[2] + 1)")
+      end
+  ')"
+  if [[ -z "$NEXT_VER" || ! "$NEXT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "ERROR: unable to compute next patch version from Release Hub catalog" >&2
+    exit 1
+  fi
+  VERSION="$NEXT_VER"
+  echo "[publish-console-release] Auto-selected next patch version: ${VERSION}"
+fi
+
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+  echo "ERROR: --version must be canonical SemVer or 'auto' (got '$VERSION')" >&2
+  exit 2
+fi
+IMAGE_TAG="${IMAGE_TAG:-$VERSION}"
+LABEL="${LABEL:-FDAI Console Stack ${VERSION}}"
 
 ACR_LOGIN="$(az acr show -n "$ACR_NAME" --query loginServer -o tsv)"
 if [[ -z "$ACR_LOGIN" ]]; then
@@ -163,36 +217,6 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "$MANIFEST_JSON" | jq .
   exit 0
 fi
-
-# Acquire Entra Bearer token when Release Hub is in remote-auth mode.
-AUTH_CFG="$(curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/auth/config" 2>/dev/null || echo '{}')"
-RH_PROFILE="$(printf '%s' "$AUTH_CFG" | jq -r '.profile // "local-development"')"
-RH_AUDIENCE="$(printf '%s' "$AUTH_CFG" | jq -r '.audience // empty')"
-AUTH_HEADER=()
-if [[ -n "${FDAI_RELEASE_HUB_BEARER_TOKEN:-}" ]]; then
-  AUTH_HEADER=(-H "Authorization: Bearer ${FDAI_RELEASE_HUB_BEARER_TOKEN}")
-elif [[ "$RH_PROFILE" != "local-development" && -n "$RH_AUDIENCE" ]]; then
-  RH_TOKEN="$(az account get-access-token --scope "api://${RH_AUDIENCE}/Hub.Access" --query accessToken -o tsv 2>/dev/null \
-    || az account get-access-token --resource "api://${RH_AUDIENCE}" --query accessToken -o tsv)"
-  AUTH_HEADER=(-H "Authorization: Bearer ${RH_TOKEN}")
-fi
-
-rh_api() {
-  local method="$1" path="$2" body="${3:-}"
-  if [[ -n "$body" ]]; then
-    curl --proto '=https' --tlsv1.2 -fsS -m 30 -X "$method" \
-      "${AUTH_HEADER[@]}" \
-      -H "Content-Type: application/json" \
-      -H "Origin: ${RELEASE_HUB_URL}" \
-      --data-binary "$body" \
-      "${RELEASE_HUB_URL}${path}"
-  else
-    curl --proto '=https' --tlsv1.2 -fsS -m 30 -X "$method" \
-      "${AUTH_HEADER[@]}" \
-      -H "Accept: application/json" \
-      "${RELEASE_HUB_URL}${path}"
-  fi
-}
 
 # 1. Upload OCI manifest pointers for each component.
 for comp in core-control-plane operator-service console-v4; do

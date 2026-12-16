@@ -4,6 +4,7 @@ import { releaseChannelsFor } from "../channels";
 import { ChannelBadges, ChannelSummary } from "../components/channel-badges";
 import { Link } from "../components/link";
 import { connectionSourceLabel, releaseStateLabel, tr, useHubLocale } from "../locale";
+import { sortReleasesDesc } from "../release-order";
 import { deployPath } from "../router";
 
 export type ReleaseConnection = {
@@ -64,14 +65,17 @@ export type ReleaseCatalogPreview = {
 export async function provisionFromReleaseHub(
   installationId: string,
   releaseId: string | null = null,
+  channel: string | null = null,
 ): Promise<ReleaseProvisionReceipt> {
+  const payload: Record<string, unknown> = {
+    installation_id: installationId,
+    release_id: releaseId,
+    apply_state: false,
+  };
+  if (channel) payload.channel = channel;
   return request<ReleaseProvisionReceipt>("/v1/release-hub/provision", {
     method: "POST",
-    body: JSON.stringify({
-      installation_id: installationId,
-      release_id: releaseId,
-      apply_state: false,
-    }),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -122,7 +126,7 @@ export function ReleaseConnectionPanel(
       const data = await request<ReleaseCatalogPreview>("/v1/release-hub/catalog", {
         signal: AbortSignal.timeout(4_000),
       });
-      const safeReleases = Array.isArray(data.releases) ? data.releases : [];
+      const safeReleases = sortReleasesDesc(Array.isArray(data.releases) ? data.releases : []);
       setPreview({ ...data, releases: safeReleases, release_count: Number(data.release_count ?? safeReleases.length) });
       if (data.error) setPreviewError(`Release Hub preview unavailable (${data.error}).`);
       const firstPublished = safeReleases.find((item) => item.state === "published")?.id ?? "";

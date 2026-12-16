@@ -3,6 +3,7 @@ import {
   type AccountInfo,
 } from "@azure/msal-browser";
 import "./auth.css";
+import { mountAuthNebula } from "./login-nebula";
 
 export type EntraDetectedAccount = {
   principal: string;
@@ -30,7 +31,19 @@ let authorization: (() => Promise<string>) | undefined;
 let activeMsalClient: PublicClientApplication | null = null;
 let activeMsalOrigin: string | null = null;
 let currentEntraSession: EntraSessionStatus | null = null;
+let disposeAuthNebula: (() => void) | null = null;
 const entraListeners = new Set<() => void>();
+
+function ensureAuthNebula(): void {
+  if (disposeAuthNebula || typeof document === "undefined") return;
+  disposeAuthNebula = mountAuthNebula(document);
+}
+
+function clearAuthNebula(): void {
+  if (!disposeAuthNebula) return;
+  disposeAuthNebula();
+  disposeAuthNebula = null;
+}
 
 export function isRemoteMsalSession(): boolean {
   return activeMsalClient !== null;
@@ -277,6 +290,7 @@ function renderEntraSignInScreen(
   let errorMsg = "";
 
   applyAuthTheme(theme);
+  ensureAuthNebula();
 
   const renderScreen = () => {
     const t = (en: string, ko: string) => (locale === "ko" ? ko : en);
@@ -374,10 +388,15 @@ function renderEntraSignInScreen(
 
     const note = document.createElement("p");
     note.className = "auth-subtitle";
-    note.textContent = t(
-      "Authenticate with an approved Microsoft Entra ID operator account to manage signed releases, Stencil profiles, and trust keys.",
-      "승인된 Microsoft Entra ID 운영자 계정으로 로그인해 서명 릴리스, Stencil 프로필, 신뢰 키를 안전하게 관리하세요.",
-    );
+    note.textContent = isLifecycle
+      ? t(
+          "Authenticate with an approved Microsoft Entra ID operator account to manage installations, signed updates, and lifecycle governance.",
+          "승인된 Microsoft Entra ID 운영자 계정으로 로그인해 설치 환경, 서명 업데이트, 라이프사이클 거버넌스를 안전하게 관리하세요.",
+        )
+      : t(
+          "Authenticate with an approved Microsoft Entra ID operator account to manage signed releases, Stencil profiles, and trust keys.",
+          "승인된 Microsoft Entra ID 운영자 계정으로 로그인해 서명 릴리스, Stencil 프로필, 신뢰 키를 안전하게 관리하세요.",
+        );
 
     // Primary Entra ID CTA
     const button = document.createElement("button");
@@ -413,7 +432,7 @@ function renderEntraSignInScreen(
 
     // The sign-in gate only exists in the remote-development profile; say so before sign-in.
     const trustNote = document.createElement("p");
-    trustNote.className = "auth-subtitle";
+    trustNote.className = "auth-footnote";
     trustNote.textContent = t(
       "Remote development profile. This is not a production trust root.",
       "원격 개발 프로필입니다. 프로덕션 신뢰 루트가 아닙니다.",
@@ -436,6 +455,7 @@ export async function initializeAuth(root: HTMLElement): Promise<boolean> {
     throw new Error("Invalid authentication configuration.");
   }
   if (config.profile === "local-development") {
+    clearAuthNebula();
     root?.classList?.remove("auth-shell", "auth-shell-entra", "auth-shell-page");
     if ("entra" in config && typeof config.entra === "object" && config.entra !== null) {
       setEntraSession(config.entra as EntraSessionStatus);
@@ -496,6 +516,7 @@ export async function initializeAuth(root: HTMLElement): Promise<boolean> {
     });
     return false;
   }
+  clearAuthNebula();
   root?.classList?.remove("auth-shell", "auth-shell-entra", "auth-shell-page");
   activeMsalClient = client;
   activeMsalOrigin = config.origin;

@@ -300,7 +300,13 @@ pub fn build_release_hub_preview_from_doc(
             if !allow_dev && ch.eq_ignore_ascii_case("DEV") {
                 continue;
             }
-            filtered_channels.insert(ch.clone(), ids.clone());
+            if let Some(arr) = ids.as_array() {
+                let mut sorted_ids: Vec<String> = arr.iter().filter_map(Value::as_str).map(String::from).collect();
+                sorted_ids.sort_by(|a, b| crate::hub_state::compare_semver(b, a));
+                filtered_channels.insert(ch.clone(), json!(sorted_ids));
+            } else {
+                filtered_channels.insert(ch.clone(), ids.clone());
+            }
         }
     }
     if let Some(arr) = raw_releases {
@@ -340,6 +346,11 @@ pub fn build_release_hub_preview_from_doc(
             normalized_releases.push(item);
         }
     }
+    normalized_releases.sort_by(|a, b| {
+        let a_id = a.get("id").and_then(Value::as_str).unwrap_or("");
+        let b_id = b.get("id").and_then(Value::as_str).unwrap_or("");
+        crate::hub_state::compare_semver(b_id, a_id)
+    });
     let release_count = normalized_releases.len();
     let now_s = format_utc_rfc3339_now();
     let expired = doc

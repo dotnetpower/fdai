@@ -333,14 +333,81 @@ pub struct LiveSelfKnowledgeStore {
     pub(super) last_compile_ms: Arc<AtomicU64>,
 }
 
+struct CachedInitialSelfKnowledge {
+    fingerprint: String,
+    catalog: CompiledSelfKnowledgeCatalog,
+    fp_cache: BTreeMap<PathBuf, FileFingerprintCacheEntry>,
+}
+
+const MAX_PROCESS_INITIAL_CATALOG_CACHE_ENTRIES: usize = 16;
+
+fn process_initial_catalog_cache() -> &'static Mutex<BTreeMap<PathBuf, CachedInitialSelfKnowledge>> {
+    static CACHE: std::sync::OnceLock<Mutex<BTreeMap<PathBuf, CachedInitialSelfKnowledge>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
 impl LiveSelfKnowledgeStore {
     pub fn new(workspace_root: PathBuf) -> Self {
         let t0 = Instant::now();
-        let mut cache = BTreeMap::new();
+        let cached_seed = {
+            let guard = process_initial_catalog_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guard
+                .get(&workspace_root)
+                .map(|entry| (entry.fingerprint.clone(), entry.fp_cache.clone()))
+        };
+        let mut cache = cached_seed
+            .as_ref()
+            .map(|(_, fp_cache)| fp_cache.clone())
+            .unwrap_or_default();
         let fp = compute_workspace_knowledge_fingerprint_cached(&workspace_root, &mut cache);
+        if let Some((cached_fp, _)) = cached_seed {
+            if cached_fp == fp {
+                let maybe_catalog = {
+                    let guard = process_initial_catalog_cache()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    guard
+                        .get(&workspace_root)
+                        .filter(|entry| entry.fingerprint == fp)
+                        .map(|entry| entry.catalog.clone())
+                };
+                if let Some(initial) = maybe_catalog {
+                    let compile_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(0);
+                    return Self {
+                        workspace_root,
+                        inner: Arc::new(RwLock::new(initial)),
+                        recompile_lock: Arc::new(Mutex::new(())),
+                        fp_cache: Arc::new(Mutex::new(cache)),
+                        recompiled_count: Arc::new(AtomicU64::new(1)),
+                        last_compile_ms: Arc::new(AtomicU64::new(compile_ms)),
+                    };
+                }
+            }
+        }
         let mut initial = compile_workspace_self_knowledge(&workspace_root);
-        initial.fingerprint = fp;
+        initial.fingerprint = fp.clone();
         let compile_ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(0);
+        {
+            let mut guard = process_initial_catalog_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if guard.len() >= MAX_PROCESS_INITIAL_CATALOG_CACHE_ENTRIES
+                && !guard.contains_key(&workspace_root)
+            {
+                guard.clear();
+            }
+            guard.insert(
+                workspace_root.clone(),
+                CachedInitialSelfKnowledge {
+                    fingerprint: fp,
+                    catalog: initial.clone(),
+                    fp_cache: cache.clone(),
+                },
+            );
+        }
         Self {
             workspace_root,
             inner: Arc::new(RwLock::new(initial)),

@@ -13,3 +13,5 @@ pub use part1_credititem::{
 use part1_credititem::{fmt_iso_compact, fmt_num, has_hangul};
 mod part2_compose_wef_report_typst;
 pub use part2_compose_wef_report_typst::compose_wef_report_typst;
+pub mod security_report_typst;
+pub use security_report_typst::compose_security_report_typst_with_captures;

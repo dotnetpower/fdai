@@ -15,7 +15,7 @@ use axum::{
     extract::State,
     http::{header, HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, patch, post},
     Json, Router,
 };
 use serde_json::{json, Value};
@@ -55,10 +55,24 @@ use part2_evidence_reports_export_pdf::{
     source_status_json, upstream_unavailable_reason, validate_enum_param, validate_limit_param,
     validate_optional_identifier, validate_search_query, validate_u64_param, ValidationError,
 };
-mod part3_evidence_reports_export_xlsx;
+pub(crate) mod part3_evidence_reports_export_xlsx;
 use part3_evidence_reports_export_xlsx::api_evidence_reports_export_xlsx;
+pub(crate) mod security_report_export_xlsx;
+mod report_schedules;
+use report_schedules::{
+    api_evidence_report_schedules_acs_activate, api_evidence_report_schedules_create,
+    api_evidence_report_schedules_delete, api_evidence_report_schedules_list,
+    api_evidence_report_schedules_patch, api_evidence_report_schedules_run_now,
+};
+mod site_login_probe_api;
+use site_login_probe_api::{
+    api_evidence_site_login_captures, api_evidence_site_login_captures_scan,
+    api_evidence_site_login_screenshot, page_demo_login_site,
+};
 
 pub(crate) mod wef_vector_pdf;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_security_reports_and_schedules;

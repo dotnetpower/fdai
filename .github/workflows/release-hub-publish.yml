@@ -1,0 +1,178 @@
+name: release-hub-publish
+run-name: "Publish Console Release (${{ inputs.version || 'auto' }} -> ${{ inputs.promote_channel || 'RELEASE' }})"
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "deny.toml"
+      - "console_rs/**"
+      - "crates/**"
+      - "services_rs/core-control-plane/**"
+      - "services_rs/operator-service/**"
+      - "deploy_rs/Dockerfile.distroless"
+      - "scripts/deployment/azure/publish-console-release.sh"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "SemVer release ID (leave empty or 'auto' to increment next patch from Release Hub)"
+        type: string
+        required: false
+        default: "auto"
+      promote_channel:
+        description: "Highest channel to promote the signed release to"
+        type: choice
+        options:
+          - DEV
+          - RELEASE_CANDIDATE
+          - RELEASE
+        default: RELEASE
+      deploy_console_directly:
+        description: "Also roll out the signed digests directly to configured Console ACA apps (false = wait for manual approval in Lifecycle Hub)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-hub-publish-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish-console-release:
+    name: Build, sign, and publish Console release to Release Hub
+    runs-on: ubuntu-24.04
+    environment: release-hub-publish
+    timeout-minutes: 60
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      vars.RELEASE_HUB_AUTO_PUBLISH == 'true'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Validate environment configuration
+        env:
+          CLIENT_ID: ${{ vars.RELEASE_HUB_AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.RELEASE_HUB_AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.RELEASE_HUB_AZURE_SUBSCRIPTION_ID }}
+          HUB_URL: ${{ vars.RELEASE_HUB_URL }}
+          ACR_NAME: ${{ vars.RELEASE_HUB_ACR_NAME }}
+        run: |
+          set -euo pipefail
+          for name in CLIENT_ID TENANT_ID SUBSCRIPTION_ID HUB_URL ACR_NAME; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "ERROR: Environment variable RELEASE_HUB_${name} is not configured in the 'release-hub-publish' environment." >&2
+              exit 1
+            fi
+          done
+
+      - name: Authenticate to Azure with GitHub OIDC
+        env:
+          CLIENT_ID: ${{ vars.RELEASE_HUB_AZURE_CLIENT_ID }}
+          TENANT_ID: ${{ vars.RELEASE_HUB_AZURE_TENANT_ID }}
+          SUBSCRIPTION_ID: ${{ vars.RELEASE_HUB_AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -euo pipefail
+          set +x
+          OIDC_TOKEN="$(curl --proto '=https' --tlsv1.2 -fsS \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=api://AzureADTokenExchange" \
+            | jq -r '.value')"
+          if [[ -z "$OIDC_TOKEN" || "$OIDC_TOKEN" == "null" ]]; then
+            echo "ERROR: Failed to obtain GitHub OIDC federated token." >&2
+            exit 1
+          fi
+          echo "::add-mask::${OIDC_TOKEN}"
+          az login --service-principal \
+            --username "$CLIENT_ID" \
+            --tenant "$TENANT_ID" \
+            --federated-token "$OIDC_TOKEN" \
+            -o none
+          az account set --subscription "$SUBSCRIPTION_ID"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+
+      - name: Build, mirror, sign, and publish Console release
+        id: publish
+        env:
+          RELEASE_HUB_URL: ${{ vars.RELEASE_HUB_URL }}
+          RELEASE_HUB_ACR_NAME: ${{ vars.RELEASE_HUB_ACR_NAME }}
+          RELEASE_HUB_MIRROR_ACR_NAME: ${{ vars.RELEASE_HUB_MIRROR_ACR_NAME }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_CHANNEL: ${{ inputs.promote_channel }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          VERSION_ARG="${INPUT_VERSION:-auto}"
+          CHANNEL="${INPUT_CHANNEL:-RELEASE}"
+          SHORT_SHA="${GIT_SHA:0:10}"
+
+          ARGS=(
+            --release-hub-url "$RELEASE_HUB_URL"
+            --acr "$RELEASE_HUB_ACR_NAME"
+            --version "$VERSION_ARG"
+            --reason "CI/CD signed release from commit ${SHORT_SHA}"
+          )
+          if [[ -n "${RELEASE_HUB_MIRROR_ACR_NAME:-}" ]]; then
+            ARGS+=(--mirror-acr "$RELEASE_HUB_MIRROR_ACR_NAME")
+          fi
+          case "$CHANNEL" in
+            DEV) ;;
+            RELEASE_CANDIDATE)
+              ARGS+=(--promote RELEASE_CANDIDATE)
+              ;;
+            RELEASE)
+              ARGS+=(--promote RELEASE_CANDIDATE --promote RELEASE)
+              ;;
+            *)
+              echo "ERROR: Unsupported promote_channel '${CHANNEL}'" >&2
+              exit 2
+              ;;
+          esac
+
+          OUTPUT="$(bash scripts/deployment/azure/publish-console-release.sh "${ARGS[@]}" | tee /dev/stderr)"
+          PUBLISHED_VER="$(printf '%s\n' "$OUTPUT" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | tail -n 1)"
+          if [[ -z "$PUBLISHED_VER" && "$VERSION_ARG" != "auto" ]]; then
+            PUBLISHED_VER="$VERSION_ARG"
+          fi
+          echo "published_version=${PUBLISHED_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Optional direct CD rollout to Console ACA apps
+        if: ${{ inputs.deploy_console_directly == true }}
+        env:
+          RELEASE_HUB_URL: ${{ vars.RELEASE_HUB_URL }}
+          PUBLISHED_VER: ${{ steps.publish.outputs.published_version }}
+          TARGET_RG: ${{ vars.CONSOLE_RESOURCE_GROUP }}
+          TARGET_ACR: ${{ vars.RELEASE_HUB_MIRROR_ACR_NAME || vars.RELEASE_HUB_ACR_NAME }}
+          CORE_APP: ${{ vars.CONSOLE_CORE_APP }}
+          OPERATOR_APP: ${{ vars.CONSOLE_OPERATOR_APP }}
+          CONSOLE_APP: ${{ vars.CONSOLE_WEB_APP }}
+        run: |
+          set -euo pipefail
+          for v in PUBLISHED_VER TARGET_RG TARGET_ACR CORE_APP OPERATOR_APP CONSOLE_APP; do
+            if [[ -z "${!v:-}" ]]; then
+              echo "ERROR: Direct CD requires ${v} to be configured in the 'release-hub-publish' environment." >&2
+              exit 1
+            fi
+          done
+          ACR_LOGIN="$(az acr show -n "$TARGET_ACR" --query loginServer -o tsv)"
+          EXPORT_JSON="$(curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/v1/catalog/export")"
+          MANIFEST="$(printf '%s' "$EXPORT_JSON" | jq -r --arg v "$PUBLISHED_VER" '.releases[] | select(.id == $v) | .manifest')"
+          DG_CORE="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "core-control-plane") | .image_digest')"
+          DG_OP="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "operator-service") | .image_digest')"
+          DG_WEB="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "console-v4") | .image_digest')"
+
+          az containerapp update -g "$TARGET_RG" -n "$CORE_APP" --image "${ACR_LOGIN}/fdai-core-control-plane@${DG_CORE}" -o none
+          az containerapp update -g "$TARGET_RG" -n "$OPERATOR_APP" --image "${ACR_LOGIN}/fdai-operator-service@${DG_OP}" -o none
+          az containerapp update -g "$TARGET_RG" -n "$CONSOLE_APP" --image "${ACR_LOGIN}/fdai-console-v4@${DG_WEB}" -o none
+          echo "Direct CD rolled out release ${PUBLISHED_VER} to ${CORE_APP}, ${OPERATOR_APP}, ${CONSOLE_APP}."

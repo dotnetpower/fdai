@@ -115,7 +115,53 @@ pub(super) async fn api_evidence_reports_export_pdf(
         wef_vector_pdf::PdfLang::En => "en",
         wef_vector_pdf::PdfLang::Ko => "ko",
     };
-    let cache_key = format!("{variant_slug}:{lang_slug}:{is_sample}:{content_sha}");
+    let is_security_report = report_id.as_deref() == Some("security-posture-live");
+    let entra_snapshot = if is_security_report {
+        crate::repos::operations::entra_log_monitor::load_latest_entra_snapshot_value(
+            &state.db,
+            &win,
+            is_sample,
+        )
+        .await
+    } else {
+        Value::Null
+    };
+    let (site_captures, site_pngs) = if is_security_report {
+        let capture_dir =
+            crate::repos::evidence::site_login_probe::default_capture_dir(&state.workspace_root);
+        let snap = crate::repos::evidence::site_login_probe::load_latest_site_login_captures(
+            &state.db,
+            &capture_dir,
+        )
+        .await;
+        let pngs = crate::repos::evidence::site_login_probe::load_captured_site_pngs(
+            &snap,
+            &capture_dir,
+        )
+        .await;
+        (snap, pngs)
+    } else {
+        (Value::Null, Vec::new())
+    };
+    let mut payload = payload;
+    if is_security_report {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(String::from("site_login_captures"), site_captures.clone());
+        }
+    }
+    let capture_ts = site_captures
+        .get("captured_at_utc")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let report_slug = if is_security_report {
+        "security"
+    } else {
+        "evidence"
+    };
+    let cache_key = format!(
+        "{report_slug}:{variant_slug}:{lang_slug}:{is_sample}:{content_sha}:{capture_ts}:{}",
+        site_pngs.len()
+    );
     let pdf_cache = PDF_RESULT_CACHE.get_or_init(|| {
         crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(60), 8)
     });
@@ -128,14 +174,26 @@ pub(super) async fn api_evidence_reports_export_pdf(
                 .map_err(|_| String::from("vector_pdf_busy_timeout"))?
                 .map_err(|_| String::from("vector_pdf_semaphore_closed"))?;
 
-            let composed = wef_vector_pdf::compose_wef_report_typst(
-                &payload,
-                variant,
-                lang,
-                is_sample,
-                &credits,
-                &content_sha,
-            );
+            let composed = if is_security_report {
+                wef_vector_pdf::compose_security_report_typst_with_captures(
+                    &payload,
+                    &entra_snapshot,
+                    variant,
+                    lang,
+                    is_sample,
+                    &content_sha,
+                    site_pngs,
+                )
+            } else {
+                wef_vector_pdf::compose_wef_report_typst(
+                    &payload,
+                    variant,
+                    lang,
+                    is_sample,
+                    &credits,
+                    &content_sha,
+                )
+            };
             if composed.content_sha256_hint.is_empty() {
                 return Err(String::from("vector_pdf_missing_content_digest"));
             }

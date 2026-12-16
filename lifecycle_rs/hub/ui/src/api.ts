@@ -165,6 +165,8 @@ export interface PlanDetail {
   sequence: number;
   plan_type: string;
   target_release_id: string;
+  target_release_digest?: string;
+  target_images?: Record<string, string>;
   source_state_digest: string;
   configuration_digest: string;
   hub_key_id: string;
@@ -202,6 +204,7 @@ export interface ReleaseInventoryItem {
   schema_range: { minimum: number; maximum: number } | null;
   images: readonly { section: string; component: string; image_digest: string }[];
   recall_notices: readonly { sequence: number; action: string; notice_digest: string }[];
+  recalled?: boolean;
   installed_count?: number;
   targeted_count?: number;
   installed_installation_ids?: readonly string[];

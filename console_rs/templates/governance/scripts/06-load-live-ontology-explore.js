@@ -1707,7 +1707,7 @@
         };
 
         const mountOntoInstAc = () => {
-          if (inp.dataset.csAcMounted === "1" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
+          if (inp.dataset.csAcMountKind === "custom" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
           window.fdaiMountResourceAutocomplete({
             input: inp,
             emptyText: "일치하는 실측 온톨로지 리소스가 없습니다.",
@@ -1772,6 +1772,12 @@
               inp.value = nm;
               if (resetBtn) resetBtn.hidden = false;
               if (isGovernanceLiveMode()) {
+                const prevRoot = window.__ontoExploreLatest?.root;
+                if (prevRoot?.id && it.id && prevRoot.id !== it.id) {
+                  window.__ontoCenterHist = Array.isArray(window.__ontoCenterHist) ? window.__ontoCenterHist : [];
+                  window.__ontoCenterHist.push({ id: prevRoot.id, name: prevRoot.display_name || prevRoot.name || shortRefName(prevRoot.id) });
+                  if (backBtn) backBtn.hidden = false;
+                }
                 if (activeGovernancePanelId() === "ontology" && it.id) selSetItem(it.id);
                 loadLiveOntologyExplore(it.id);
               } else {

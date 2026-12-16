@@ -86,6 +86,11 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/v4/operations/gpu", get(api_operations_gpu))
         .route("/api/v4/operations/security", get(api_operations_security))
+        .route("/api/v4/operations/entra-logs", get(api_operations_entra_logs))
+        .route(
+            "/api/v4/operations/entra-logs/refresh",
+            post(api_operations_entra_logs_refresh),
+        )
         .route("/api/v4/operations/threat-map", get(api_operations_threat_map))
         .route(
             "/api/v4/operations/easm/status",

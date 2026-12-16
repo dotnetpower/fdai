@@ -7,6 +7,7 @@ import { Link } from "../components/link";
 import { formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
+import { compareSemver } from "../release-order";
 import { deployPath, installationPath } from "../router";
 
 function InventoryHeader({ title, reload, loading }: {
@@ -50,15 +51,16 @@ function TrustedReleasesPage() {
         if (releases.length === 0) {
           return <p class="empty">{tr(locale, "The verified catalog contains no releases.", "검증된 카탈로그에 릴리스가 없습니다.")}</p>;
         }
+        const orderedReleases = [...releases].sort((a, b) => compareSemver(b.release_id, a.release_id));
         const channelMap: Record<string, string[]> = {};
-        for (const rel of releases) {
+        for (const rel of orderedReleases) {
           for (const ch of rel.channels) {
             (channelMap[ch] ??= []).push(rel.release_id);
           }
         }
         const visibleReleases = selectedChannel
-          ? releases.filter((rel) => rel.channels.includes(selectedChannel))
-          : releases;
+          ? orderedReleases.filter((rel) => rel.channels.includes(selectedChannel))
+          : orderedReleases;
         return <>
           <ChannelSummary
             channels={channelMap}

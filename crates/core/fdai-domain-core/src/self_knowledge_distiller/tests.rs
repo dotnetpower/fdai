@@ -351,3 +351,44 @@ fn single_flight_concurrent_refresh_compiles_once_per_doc_update() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn initial_workspace_cache_reuses_unchanged_catalog_and_invalidates_on_disk_edit() {
+    let root = make_temp_workspace("initial_cache_reuse");
+    fs::create_dir_all(root.join("docs/roadmap/interfaces")).unwrap();
+    let doc_path = root.join("docs/roadmap/interfaces/cache-reuse.md");
+    fs::write(
+        &doc_path,
+        "# Cache Reuse (CRU)\n\nInitial alpha body for initial cache check.\n",
+    )
+    .unwrap();
+
+    let first = LiveSelfKnowledgeStore::new(root.clone());
+    assert_eq!(first.recompiled_count(), 1);
+    let first_snap = first.snapshot();
+    assert_eq!(first_snap.revision, 1);
+
+    let second = LiveSelfKnowledgeStore::new(root.clone());
+    assert_eq!(second.recompiled_count(), 1);
+    let second_snap = second.snapshot();
+    assert_eq!(second_snap.revision, 1);
+    assert_eq!(second_snap.fingerprint, first_snap.fingerprint);
+
+    fs::write(
+        &doc_path,
+        "# Cache Reuse (CRU)\n\nUpdated beta body after workspace edit.\n",
+    )
+    .unwrap();
+    let third = LiveSelfKnowledgeStore::new(root.clone());
+    assert_eq!(third.recompiled_count(), 1);
+    let third_snap = third.snapshot();
+    assert_ne!(third_snap.fingerprint, first_snap.fingerprint);
+    let hits = query_self_knowledge(&third_snap, "CRU가 뭐야?", 3);
+    assert!(
+        hits.iter()
+            .any(|h| h.atom.core_definition_ko.contains("Updated beta body")),
+        "new store must invalidate initial cache when disk files changed"
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

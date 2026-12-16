@@ -1,3 +1,75 @@
+    (function bindOntologyKgAutocomplete() {
+      const kgInp = document.getElementById("fdaiOntologyKgSearch");
+      if (!kgInp) return;
+      const collectKgAcItems = (rawQ) => {
+        const q = String(rawQ || "").trim().toLowerCase();
+        const isLive = isGovernanceLiveMode();
+        const sourceNodes = isLive && Array.isArray(liveOntologyGraphData?.nodes)
+          ? liveOntologyGraphData.nodes
+          : Array.from(document.querySelectorAll("#fdaiOntologyKgDatalist option")).map((o) => ({
+            id: o.value,
+            label: o.value,
+            name: o.value,
+            kind: "concept"
+          }));
+        const matched = sourceNodes.filter((n) => {
+          const nid = String(n?.id || n?.name || "");
+          const lbl = String(n?.label || n?.name || nid);
+          const ko = typeof humanizeSchemaTypeKo === "function" ? humanizeSchemaTypeKo(lbl) : lbl;
+          if (!q) return true;
+          return `${nid} ${lbl} ${ko} ${n?.domain || ""} ${n?.kind || ""}`.toLowerCase().includes(q);
+        }).slice(0, 20);
+        const items = matched.map((n) => {
+          const nid = String(n?.id || n?.name || "");
+          const lbl = String(n?.label || n?.name || nid);
+          const ko = typeof humanizeSchemaTypeKo === "function" ? humanizeSchemaTypeKo(lbl) : lbl;
+          return {
+            id: nid,
+            name: lbl,
+            rawType: String(n?.kind || "ontology"),
+            typeLabel: ko !== lbl ? ko : String(n?.domain || "운영 개념"),
+            resourceGroup: String(n?.domain || ""),
+            subHint: nid !== lbl ? nid : "",
+            icon: typeof iconForSchemaType === "function" ? safeAssetPath(iconForSchemaType(lbl)) : "/azure-icons/resource-graph.svg"
+          };
+        });
+        return {
+          heading: q ? `온톨로지 개념 검색 (${items.length}건)` : `온톨로지 개념 (${items.length}건)`,
+          items,
+          notMeasured: false,
+          needsRemote: false
+        };
+      };
+      const mountKgAc = () => {
+        if (kgInp.dataset.csAcMountKind === "custom" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
+        window.fdaiMountResourceAutocomplete({
+          input: kgInp,
+          emptyText: "일치하는 온톨로지 개념 노드가 없습니다.",
+          fetchSync: (rawQ) => collectKgAcItems(rawQ),
+          fetchItems: async (rawQ) => collectKgAcItems(rawQ),
+          onSelect: (it) => {
+            if (!it) return;
+            kgInp.value = String(it.name || it.id || "");
+            if (isGovernanceLiveMode() && liveOntologyGraphData) {
+              liveKgSelectedId = String(it.id || it.name);
+              liveKgFocusMode = "ego";
+              renderLiveOntologyKnowledgeGraph(liveOntologyGraphData);
+            } else {
+              document.getElementById("fdaiOntologyKgFind")?.click();
+            }
+          }
+        });
+        return true;
+      };
+      if (!mountKgAc()) {
+        document.addEventListener("DOMContentLoaded", () => mountKgAc(), { once: true });
+        window.addEventListener("fdai:panelchange", () => mountKgAc());
+        kgInp.addEventListener("focus", () => {
+          if (mountKgAc()) kgInp.dispatchEvent(new Event("focus"));
+        }, { once: true });
+      }
+    })();
+
     function hydrateLiveOntology(payload) {
       if (!isGovernanceLiveMode() || !payload) return;
       const totalRes = payload.total_count ?? payload.total;

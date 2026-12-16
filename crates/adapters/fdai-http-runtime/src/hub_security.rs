@@ -32,6 +32,10 @@ pub struct HubRemotePolicy {
     pub service_role: String,
     /// Optional Entra principal OID allowlist for Release Hub service-to-service readers.
     pub service_object_ids: BTreeSet<String>,
+    /// Required Entra App Role for Release Hub CI/CD release publishers (default `Release.Publish`).
+    pub publisher_role: String,
+    /// Strict Entra principal OID allowlist for Release Hub CI/CD release publishers (fail-closed if empty).
+    pub publisher_object_ids: BTreeSet<String>,
     /// Per-installation Entra principal OID bindings for Lifecycle Agents.
     /// When non-empty, an Agent token may only access an installation explicitly bound to its OID.
     pub agent_bindings: BTreeMap<String, BTreeSet<String>>,
@@ -228,6 +232,41 @@ impl HubRemotePolicy {
             service_object_ids.insert(soid);
         }
 
+        let publisher_role = std::env::var("FDAI_HUB_PUBLISHER_ROLE")
+            .ok()
+            .or_else(|| {
+                remote_cfg_auth
+                    .as_ref()
+                    .and_then(|a| a.get("publisher_role"))
+                    .and_then(Value::as_str)
+                    .map(String::from)
+            })
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| String::from("Release.Publish"));
+
+        let mut publisher_object_ids: BTreeSet<String> =
+            std::env::var("FDAI_HUB_PUBLISHER_OBJECT_IDS")
+                .unwrap_or_default()
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+        if let Some(arr) = remote_cfg_auth
+            .as_ref()
+            .and_then(|a| a.get("publisher_object_ids"))
+            .and_then(Value::as_array)
+        {
+            for item in arr {
+                if let Some(s) = item.as_str() {
+                    let norm = s.trim().to_ascii_lowercase();
+                    if !norm.is_empty() {
+                        publisher_object_ids.insert(norm);
+                    }
+                }
+            }
+        }
+
         let mut agent_bindings = std::env::var("FDAI_HUB_AGENT_BINDINGS")
             .map(|raw| parse_agent_bindings_str(&raw))
             .unwrap_or_default();
@@ -283,6 +322,8 @@ impl HubRemotePolicy {
             agent_role,
             service_role,
             service_object_ids,
+            publisher_role,
+            publisher_object_ids,
             agent_bindings,
         }
     }
@@ -467,6 +508,30 @@ fn is_release_hub_service_read_route(method: &Method, path: &str) -> bool {
         && (path.starts_with("/v1/catalog/") || path == "/v2/" || path.starts_with("/v2/"))
 }
 
+/// Classify Release Hub routes callable by an allowlisted CI/CD publisher workload
+/// (`Release.Publish` app role + explicit `FDAI_HUB_PUBLISHER_OBJECT_IDS` OID match).
+/// Strictly scoped to reading catalog state, uploading OCI manifest pointers, and
+/// registering/publishing/promoting releases — never key rotation, revocation, or admin APIs.
+fn is_release_hub_publisher_route(method: &Method, path: &str) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD) && (path == "/v1/catalog" || path.starts_with("/v1/catalog/")) {
+        return true;
+    }
+    let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    match (method, segs.as_slice()) {
+        (&Method::PUT, ["v2", ns, repo, "manifests", reference])
+            if !ns.is_empty() && !repo.is_empty() && !reference.is_empty() =>
+        {
+            true
+        }
+        (&Method::POST, ["v1", "releases", release_id, "register" | "publish" | "promote"])
+            if !release_id.is_empty() =>
+        {
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Enforce Entra RS256 JWT / Bearer authentication when remote mode is active.
 /// Returns `Ok(Some(principal))` if authenticated via Bearer token, `Ok(None)` if local/public,
 /// or `Err((status, reason))` if denied (fail-closed 401/403).
@@ -516,25 +581,59 @@ pub async fn enforce_hub_remote_auth(
         }
     }
     let auth_hdr = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
-    let expected_workload_role = if is_release_hub {
-        if policy.service_role.is_empty() {
-            "Catalog.Read"
-        } else {
-            policy.service_role.as_str()
-        }
-    } else if policy.agent_role.is_empty() {
+    let service_role = if policy.service_role.is_empty() {
+        "Catalog.Read"
+    } else {
+        policy.service_role.as_str()
+    };
+    let publisher_role = if policy.publisher_role.is_empty() {
+        "Release.Publish"
+    } else {
+        policy.publisher_role.as_str()
+    };
+    let agent_role = if policy.agent_role.is_empty() {
         "Agent.Access"
     } else {
         policy.agent_role.as_str()
     };
+    let allowed_workload_roles: Vec<&str> = if is_release_hub {
+        if policy.publisher_object_ids.is_empty() {
+            vec![service_role]
+        } else {
+            vec![service_role, publisher_role]
+        }
+    } else {
+        vec![agent_role]
+    };
     match authenticator
-        .authenticate_hub_principal(auth_hdr, &[expected_workload_role])
+        .authenticate_hub_principal(auth_hdr, &allowed_workload_roles)
         .await
     {
         Ok(id) => {
             let principal_low = id.subject_id.to_ascii_lowercase();
             if id.principal_kind == OperatorPrincipalKind::Workload {
                 if is_release_hub {
+                    let has_publisher_role = id
+                        .app_roles
+                        .iter()
+                        .any(|r| r.eq_ignore_ascii_case(publisher_role));
+                    if has_publisher_role
+                        && !policy.publisher_object_ids.is_empty()
+                        && policy.publisher_object_ids.contains(&principal_low)
+                        && is_release_hub_publisher_route(method, path)
+                    {
+                        return Ok(Some(id.subject_id));
+                    }
+                    let has_service_role = id
+                        .app_roles
+                        .iter()
+                        .any(|r| r.eq_ignore_ascii_case(service_role));
+                    if !has_service_role {
+                        return Err((
+                            StatusCode::FORBIDDEN,
+                            String::from("publisher_route_or_principal_forbidden"),
+                        ));
+                    }
                     if !is_release_hub_service_read_route(method, path) {
                         return Err((
                             StatusCode::FORBIDDEN,
@@ -725,6 +824,8 @@ mod tests {
             agent_role: String::from("Agent.Access"),
             service_role: String::from("Catalog.Read"),
             service_object_ids: BTreeSet::new(),
+            publisher_role: String::from("Release.Publish"),
+            publisher_object_ids: BTreeSet::new(),
             agent_bindings: BTreeMap::new(),
         }
     }
@@ -838,6 +939,16 @@ mod tests {
         assert!(is_release_hub_service_read_route(&Method::GET, "/v1/catalog/export"));
         assert!(is_release_hub_service_read_route(&Method::GET, "/v2/fdai/console-v4/manifests/0.5.3"));
         assert!(!is_release_hub_service_read_route(&Method::POST, "/v1/releases/0.5.3/publish"));
+
+        // Release.Publish CI/CD routes are tightly scoped to catalog reads, OCI manifest PUT, and release register/publish/promote.
+        assert!(is_release_hub_publisher_route(&Method::GET, "/v1/catalog"));
+        assert!(is_release_hub_publisher_route(&Method::PUT, "/v2/fdai/console-v4/manifests/0.5.5"));
+        assert!(is_release_hub_publisher_route(&Method::POST, "/v1/releases/0.5.5/register"));
+        assert!(is_release_hub_publisher_route(&Method::POST, "/v1/releases/0.5.5/publish"));
+        assert!(is_release_hub_publisher_route(&Method::POST, "/v1/releases/0.5.5/promote"));
+        assert!(!is_release_hub_publisher_route(&Method::POST, "/v1/releases/0.5.5/revoke"));
+        assert!(!is_release_hub_publisher_route(&Method::POST, "/v1/keys/rotate"));
+        assert!(!is_release_hub_publisher_route(&Method::GET, "/v1/audit"));
     }
 
     #[test]

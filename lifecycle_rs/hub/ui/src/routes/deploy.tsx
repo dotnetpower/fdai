@@ -8,6 +8,13 @@ import {
   type ReleaseInventoryItem,
 } from "../api";
 import { releaseChannelsFor, visibleStandardChannels } from "../channels";
+import {
+  classifyVersionChange,
+  filterReleasesForChannel,
+  selectDefaultBootstrapRelease,
+  selectDefaultUpgradeRelease,
+  sortReleasesDesc,
+} from "../release-order";
 import { Badge } from "../components/badge";
 import { ChannelBadges } from "../components/channel-badges";
 import { Link } from "../components/link";
@@ -152,20 +159,10 @@ export function DeployPage() {
     void hubApi.listReleases().then((res) => {
       if (!active) return;
       setAcceptedReleases(res.releases);
-      if (res.releases.length > 0) {
-        const firstId = res.releases[0]!.release_id;
-        setBsReleaseId((prev) => prev || firstId);
-        setUpReleaseId((prev) => prev || firstId);
-      }
     }).catch(() => undefined);
     void request<ReleaseCatalogPreview>("/v1/release-hub/catalog").then((raw) => {
       if (!active) return;
       setReleasePreview(raw);
-      const firstPub = (raw.releases ?? []).find((r) => r.state === "published")?.id ?? "";
-      if (firstPub) {
-        setBsReleaseId((prev) => prev || firstPub);
-        setUpReleaseId((prev) => prev || firstPub);
-      }
     }).catch(() => undefined);
     return () => {
       active = false;
@@ -191,38 +188,82 @@ export function DeployPage() {
 
   const selectableReleases = useMemo(() => {
     if (acceptedReleases.length > 0) {
-      return acceptedReleases.map((r) => ({
-        id: r.release_id,
-        channels: [...r.channels],
-        platform_tag: r.platform_tag,
-        installed_count: r.installed_count ?? 0,
-        targeted_count: r.targeted_count ?? 0,
-      }));
+      return sortReleasesDesc(
+        acceptedReleases.map((r) => ({
+          id: r.release_id,
+          channels: [...r.channels],
+          platform_tag: r.platform_tag,
+          installed_count: r.installed_count ?? 0,
+          targeted_count: r.targeted_count ?? 0,
+          recalled: r.recalled === true,
+        })),
+      );
     }
-    return (releasePreview?.releases ?? [])
-      .filter((r) => r.state === "published")
-      .map((r) => ({
-        id: r.id,
-        channels: releaseChannelsFor(r.id, releasePreview),
-        platform_tag: releasePreview?.release_details?.[r.id]?.stencil_id ?? "",
-        installed_count: 0,
-        targeted_count: 0,
-      }));
+    return sortReleasesDesc(
+      (releasePreview?.releases ?? [])
+        .filter((r) => r.state === "published")
+        .map((r) => ({
+          id: r.id,
+          channels: releaseChannelsFor(r.id, releasePreview),
+          platform_tag: releasePreview?.release_details?.[r.id]?.stencil_id ?? "",
+          installed_count: 0,
+          targeted_count: 0,
+          recalled: false,
+        })),
+    );
   }, [acceptedReleases, releasePreview]);
 
-  const filteredBsReleases = useMemo(() => {
-    const matches = selectableReleases.filter((r) => r.channels.includes(bsChannel));
-    return matches.length > 0 ? matches : selectableReleases;
-  }, [selectableReleases, bsChannel]);
+  const filteredBsReleases = useMemo(
+    () => filterReleasesForChannel(selectableReleases, bsChannel),
+    [selectableReleases, bsChannel],
+  );
 
   const selectedUpInstallation = useMemo(
     () => installations.find((inst) => inst.installation_id === upInstallationId) ?? null,
     [installations, upInstallationId],
   );
 
+  const effectiveUpChannel = upChannel || selectedUpInstallation?.channel || "RELEASE_CANDIDATE";
+
+  const filteredUpReleases = useMemo(
+    () => filterReleasesForChannel(selectableReleases, effectiveUpChannel),
+    [selectableReleases, effectiveUpChannel],
+  );
+
+  useEffect(() => {
+    if (filteredBsReleases.length === 0) return;
+    if (!bsReleaseId || !filteredBsReleases.some((r) => r.id === bsReleaseId)) {
+      const next = selectDefaultBootstrapRelease(selectableReleases, bsChannel);
+      if (next) setBsReleaseId(next);
+    }
+  }, [filteredBsReleases, selectableReleases, bsChannel, bsReleaseId]);
+
+  useEffect(() => {
+    if (filteredUpReleases.length === 0) return;
+    if (!upReleaseId || !filteredUpReleases.some((r) => r.id === upReleaseId)) {
+      const next = selectDefaultUpgradeRelease(
+        selectableReleases,
+        effectiveUpChannel,
+        selectedUpInstallation?.current_release,
+      );
+      if (next) setUpReleaseId(next);
+    }
+  }, [
+    filteredUpReleases,
+    selectableReleases,
+    effectiveUpChannel,
+    selectedUpInstallation?.current_release,
+    upReleaseId,
+  ]);
+
   const selectedUpRelease = useMemo(
-    () => selectableReleases.find((r) => r.id === upReleaseId) ?? null,
-    [selectableReleases, upReleaseId],
+    () => filteredUpReleases.find((r) => r.id === upReleaseId) ?? selectableReleases.find((r) => r.id === upReleaseId) ?? null,
+    [filteredUpReleases, selectableReleases, upReleaseId],
+  );
+
+  const upVersionChange = useMemo(
+    () => classifyVersionChange(selectedUpInstallation?.current_release, upReleaseId),
+    [selectedUpInstallation?.current_release, upReleaseId],
   );
 
   const setupWizardLaunchOptions = useMemo<SetupWizardLaunchOptions>(() => {
@@ -282,15 +323,17 @@ export function DeployPage() {
   }
 
   async function handleIssueUpgradePlan() {
-    if (!upInstallationId || !upReleaseId || upBusy) return;
+    if (!upInstallationId || !upReleaseId || upBusy || upVersionChange === "downgrade" || upVersionChange === "same") {
+      return;
+    }
     setUpBusy(true);
     setUpError("");
     setUpReceipt(null);
     try {
-      if (upChannel && selectedUpInstallation && upChannel !== selectedUpInstallation.channel) {
-        await hubApi.updateInstallationChannel(upInstallationId, upChannel);
+      if (effectiveUpChannel && selectedUpInstallation && effectiveUpChannel !== selectedUpInstallation.channel) {
+        await hubApi.updateInstallationChannel(upInstallationId, effectiveUpChannel);
       }
-      const receipt = await provisionFromReleaseHub(upInstallationId, upReleaseId);
+      const receipt = await provisionFromReleaseHub(upInstallationId, upReleaseId, effectiveUpChannel);
       setUpReceipt(receipt);
       const refreshed = await hubApi.listInstallations().catch(() => null);
       if (refreshed) setInstallations(refreshed.installations);
@@ -696,7 +739,15 @@ export function DeployPage() {
                       const id = e.currentTarget.value;
                       setUpInstallationId(id);
                       const inst = installations.find((item) => item.installation_id === id);
-                      if (inst) setUpChannel(inst.channel);
+                      if (inst) {
+                        setUpChannel(inst.channel);
+                        const recommended = selectDefaultUpgradeRelease(
+                          selectableReleases,
+                          inst.channel,
+                          inst.current_release,
+                        );
+                        if (recommended) setUpReleaseId(recommended);
+                      }
                     }}
                   >
                     {installations.map((inst) => (
@@ -718,11 +769,15 @@ export function DeployPage() {
                     value={upReleaseId}
                     onChange={(e) => setUpReleaseId(e.currentTarget.value)}
                   >
-                    {selectableReleases.map((rel) => (
-                      <option key={rel.id} value={rel.id}>
-                        v{rel.id} ({rel.channels.map(shortChannelTag).join(" · ")})
-                      </option>
-                    ))}
+                    {filteredUpReleases.length === 0 ? (
+                      <option value="">{tr(locale, "No releases in channel", "채널에 사용 가능한 버전 없음")}</option>
+                    ) : (
+                      filteredUpReleases.map((rel) => (
+                        <option key={rel.id} value={rel.id}>
+                          v{rel.id} ({rel.channels.map(shortChannelTag).join(" · ")})
+                        </option>
+                      ))
+                    )}
                   </select>
                 </label>
 
@@ -730,8 +785,17 @@ export function DeployPage() {
                   <span>{tr(locale, "Subscription channel", "구독 채널")}</span>
                   <select
                     class="input"
-                    value={upChannel || selectedUpInstallation?.channel || "RELEASE_CANDIDATE"}
-                    onChange={(e) => setUpChannel(e.currentTarget.value)}
+                    value={effectiveUpChannel}
+                    onChange={(e) => {
+                      const nextCh = e.currentTarget.value;
+                      setUpChannel(nextCh);
+                      const recommended = selectDefaultUpgradeRelease(
+                        selectableReleases,
+                        nextCh,
+                        selectedUpInstallation?.current_release,
+                      );
+                      if (recommended) setUpReleaseId(recommended);
+                    }}
                   >
                     {availableChannels.map((ch) => (
                       <option key={ch} value={ch}>
@@ -759,6 +823,15 @@ export function DeployPage() {
                     </strong>
                     <span class="soft" aria-hidden="true">→</span>
                     <strong class="mono">{upReleaseId ? `v${upReleaseId}` : "–"}</strong>
+                    {upVersionChange === "upgrade" && (
+                      <Badge variant="ok">{tr(locale, "Upgrade", "업그레이드")}</Badge>
+                    )}
+                    {upVersionChange === "same" && (
+                      <Badge variant="mute">{tr(locale, "Already installed", "현재 설치 버전")}</Badge>
+                    )}
+                    {upVersionChange === "downgrade" && (
+                      <Badge variant="warn">{tr(locale, "Downgrade blocked", "다운그레이드 제한")}</Badge>
+                    )}
                     <Badge variant={freshnessBadgeVariant(resolveReportFreshness(selectedUpInstallation))}>
                       {freshnessLabel(resolveReportFreshness(selectedUpInstallation), locale)}
                     </Badge>
@@ -769,6 +842,24 @@ export function DeployPage() {
                       <ChannelBadges channels={selectedUpRelease.channels} />
                     </div>
                   )}
+                  {upVersionChange === "same" && upReleaseId && (
+                    <p class="note stack-xs">
+                      {tr(
+                        locale,
+                        `This environment is already running v${upReleaseId}. Adopt a newer catalog release or pick a higher version to issue an upgrade plan.`,
+                        `이 환경은 이미 v${upReleaseId} 버전을 실행 중입니다. 더 높은 버전이 카탈로그에 수락되면 업그레이드 계획을 보낼 수 있습니다.`,
+                      )}
+                    </p>
+                  )}
+                  {upVersionChange === "downgrade" && upReleaseId && selectedUpInstallation.current_release && (
+                    <p class="banner warn stack-xs" role="status">
+                      {tr(
+                        locale,
+                        `v${upReleaseId} is lower than the currently running v${selectedUpInstallation.current_release}. Downgrades cannot be sent as upgrade plans; use the rollback workflow in Environment details if you need to revert.`,
+                        `선택한 v${upReleaseId}은 현재 실행 중인 v${selectedUpInstallation.current_release}보다 낮은 버전입니다. 다운그레이드는 업그레이드 계획으로 전송할 수 없으며, 이전 버전 복원이 필요하면 환경 상세의 롤백 절차를 사용하세요.`,
+                      )}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -776,16 +867,26 @@ export function DeployPage() {
                 <button
                   type="button"
                   class="btn primary"
-                  disabled={upBusy || !upInstallationId || !upReleaseId}
+                  disabled={
+                    upBusy ||
+                    !upInstallationId ||
+                    !upReleaseId ||
+                    upVersionChange === "downgrade" ||
+                    upVersionChange === "same"
+                  }
                   onClick={() => void handleIssueUpgradePlan()}
                 >
                   {upBusy
                     ? tr(locale, "Sending upgrade plan...", "업데이트 계획 전송 중...")
-                    : tr(
-                        locale,
-                        `Send update to v${upReleaseId}`,
-                        `v${upReleaseId} 업데이트 계획 보내기`,
-                      )}
+                    : upVersionChange === "same" && upReleaseId
+                      ? tr(locale, `Already on v${upReleaseId}`, `이미 v${upReleaseId} 적용됨`)
+                      : upVersionChange === "downgrade"
+                        ? tr(locale, "Downgrade not allowed here", "다운그레이드 계획 전송 불가")
+                        : tr(
+                            locale,
+                            `Send update to v${upReleaseId}`,
+                            `v${upReleaseId} 업데이트 계획 보내기`,
+                          )}
                 </button>
                 {selectedUpInstallation && (
                   <Link href={installationPath(selectedUpInstallation.installation_id)} class="btn">
