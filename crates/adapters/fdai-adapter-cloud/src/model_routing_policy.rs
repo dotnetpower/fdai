@@ -872,6 +872,36 @@ pub fn record_passive_outcome(
     record_passive_outcome_with_ttft(deployment, status_code, total_ms, None, now_secs);
 }
 
+/// Reference output-token budget used to normalize streaming completion duration against
+/// interactive T1 latency SLOs so fast long-form replies are not misclassified as stalls.
+pub const STREAM_PASSIVE_LATENCY_REF_TOKENS: u64 = 150;
+
+/// Normalizes observed streaming completion latency to a standard interactive output budget
+/// (`STREAM_PASSIVE_LATENCY_REF_TOKENS`) when `ttft_ms` is measured and the response exceeded
+/// that token budget. Short responses and non-streaming calls retain raw `elapsed_ms`.
+#[must_use]
+pub fn normalize_streaming_passive_total_ms(
+    elapsed_ms: u64,
+    ttft_ms: Option<u64>,
+    completion_tokens: Option<u64>,
+    text_chars: usize,
+) -> u64 {
+    let Some(ttft) = ttft_ms else {
+        return elapsed_ms;
+    };
+    let est_tokens = completion_tokens
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| ((text_chars as u64) / 3).max(1));
+    if est_tokens <= STREAM_PASSIVE_LATENCY_REF_TOKENS {
+        return elapsed_ms;
+    }
+    let gen_ms = elapsed_ms.saturating_sub(ttft);
+    let normalized_gen_ms = gen_ms
+        .saturating_mul(STREAM_PASSIVE_LATENCY_REF_TOKENS)
+        / est_tokens;
+    ttft.saturating_add(normalized_gen_ms)
+}
+
 /// Records an observed live inference outcome with optional Time-To-First-Token (`ttft_ms`).
 pub fn record_passive_outcome_with_ttft(
     deployment: &str,
@@ -1369,5 +1399,35 @@ mod tests {
         let dec = select_profile_deployment(ModelTaskProfile::T1Standard, &cands, None, now, None);
         assert_eq!(dec.selected_deployment.as_deref(), Some("fdai-t1-gpt-oss-120b"));
         assert_eq!(dec.reason, "priority_fallback");
+    }
+
+    #[test]
+    fn normalize_streaming_passive_total_ms_preserves_fast_long_streams_and_catches_stalls() {
+        let now = 60_000_u64;
+        // Fast long-form stream: 859 output tokens at ~165 tok/s (ttft 900ms, total 6117ms)
+        let fast_long_eff = normalize_streaming_passive_total_ms(6_117, Some(900), Some(859), 1_595);
+        assert!(fast_long_eff < 2_500, "expected fast long stream within SLO, got {fast_long_eff}ms");
+        let dep_fast_long = "test-passive-fast-long-luna-v1";
+        record_passive_outcome_with_ttft(dep_fast_long, 200, Some(fast_long_eff), Some(900), now);
+        record_passive_outcome_with_ttft(dep_fast_long, 200, Some(fast_long_eff), Some(950), now + 2);
+        assert!(!is_deployment_passive_unhealthy_for_profile(
+            dep_fast_long,
+            ModelTaskProfile::T1Standard,
+            now + 5,
+        ));
+
+        // Short response (<= 150 tokens) keeps raw elapsed_ms unchanged
+        assert_eq!(normalize_streaming_passive_total_ms(2_039, Some(1_780), Some(104), 180), 2_039);
+
+        // Genuinely stalled long stream (300 tokens taking 18s -> ~9s normalized) still fails over
+        let stalled_eff = normalize_streaming_passive_total_ms(18_000, Some(2_000), Some(300), 900);
+        assert!(stalled_eff > 5_000, "expected stalled stream to breach SLO, got {stalled_eff}ms");
+        let dep_stalled = "test-passive-stalled-long-v1";
+        record_passive_outcome_with_ttft(dep_stalled, 200, Some(stalled_eff), Some(2_000), now);
+        assert!(is_deployment_passive_unhealthy_for_profile(
+            dep_stalled,
+            ModelTaskProfile::T1Standard,
+            now + 5,
+        ));
     }
 }

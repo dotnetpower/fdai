@@ -38,7 +38,10 @@
     };
     const domObs = new MutationObserver((records) => {
       for (let i = 0; i < records.length; i += 1) {
-        const added = records[i].addedNodes;
+        const rec = records[i];
+        const tEl = rec.target instanceof Element ? rec.target : rec.target && rec.target.parentElement;
+        if (tEl && tEl.closest('.chat-turn-agent[data-live="true"] [data-sse-prose]')) continue;
+        const added = rec.addedNodes;
         for (let j = 0; j < added.length; j += 1) {
           const n = added[j];
           if (n instanceof SVGSVGElement || (n instanceof Element && n.querySelector("svg"))) {
@@ -1416,7 +1419,10 @@
     };
     const obs = new MutationObserver((records) => {
       for (let i = 0; i < records.length; i += 1) {
-        const added = records[i].addedNodes;
+        const rec = records[i];
+        const tEl = rec.target instanceof Element ? rec.target : rec.target && rec.target.parentElement;
+        if (tEl && tEl.closest('.chat-turn-agent[data-live="true"] [data-sse-prose]')) continue;
+        const added = rec.addedNodes;
         for (let j = 0; j < added.length; j += 1) {
           const n = added[j];
           if (n instanceof SVGSVGElement || (n instanceof Element && n.querySelector("svg"))) {
@@ -1696,7 +1702,10 @@
       const a11yQueue = new Set();
       window.__fdaiA11yObs = new MutationObserver((records) => {
         for (let i = 0; i < records.length; i += 1) {
-          const added = records[i].addedNodes;
+          const rec = records[i];
+          const tEl = rec.target instanceof Element ? rec.target : rec.target && rec.target.parentElement;
+          if (tEl && tEl.closest('.chat-turn-agent[data-live="true"] [data-sse-prose]')) continue;
+          const added = rec.addedNodes;
           for (let j = 0; j < added.length; j += 1) {
             if (added[j] instanceof Element) a11yQueue.add(added[j]);
           }
