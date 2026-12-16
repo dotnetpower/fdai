@@ -159,6 +159,7 @@ impl ExchangeDetector {
 
     fn check_webshell_access(&self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
         let uri = ev.http_uri.to_ascii_lowercase();
+        let query = ev.http_query.to_ascii_lowercase();
         let ua = ev.user_agent.to_ascii_lowercase();
         let method = ev.http_method.to_ascii_uppercase();
         let status = ev.http_status.unwrap_or(0);
@@ -171,35 +172,85 @@ impl ExchangeDetector {
             return;
         }
 
+        let file_name = uri.rsplit('/').next().unwrap_or("");
+
         let in_high_risk_dir = uri.starts_with("/owa/auth/")
             || uri.starts_with("/aspnet_client/")
             || uri.starts_with("/ecp/auth/")
             || uri.starts_with("/owa/auth/current/");
 
-        let known_shell_name = uri.contains("erroree.aspx")
-            || uri.contains("aspnet_client/system_web/")
-            || uri.contains("shell.aspx")
-            || uri.contains("cmd.aspx")
-            || uri.contains("webshell")
-            || uri.contains("one.aspx")
-            || uri.contains("sup.aspx")
-            || uri.contains("outlooken.aspx")
-            || uri.contains("discover.aspx");
+        let in_drop_or_upload_dir = uri.contains("/uploads/")
+            || uri.contains("/upload/")
+            || uri.contains("/temp/")
+            || uri.contains("/tmp/")
+            || uri.contains("/images/")
+            || uri.contains("/img/")
+            || uri.contains("/files/")
+            || uri.contains("/wp-content/uploads/");
 
-        let suspicious_ua = ua.contains("antsword")
+        // Match exact path-segment filenames so legitimate business pages like
+        // `find-pw-cjone.aspx` or `EventZone.aspx` are never false-positived by `one.aspx`.
+        let known_shell_name = matches!(
+            file_name,
+            "erroree.aspx"
+                | "shell.aspx"
+                | "cmd.aspx"
+                | "webshell.aspx"
+                | "one.aspx"
+                | "sup.aspx"
+                | "outlooken.aspx"
+                | "discover.aspx"
+                | "c99.aspx"
+                | "r57.aspx"
+                | "b374k.aspx"
+                | "chopper.aspx"
+                | "ant.aspx"
+                | "godzilla.aspx"
+                | "behinder.aspx"
+        ) || uri.contains("/aspnet_client/system_web/")
+            || file_name.contains("webshell");
+
+        let webshell_tool_ua = ua.contains("antsword")
             || ua.contains("godzilla")
             || ua.contains("behinder")
-            || ua.contains("chinachopper")
-            || ua.contains("python-requests")
-            || ua.contains("curl/")
-            || ua.contains("go-http-client")
-            || ua.contains("exchangeservicesclient") && method == "POST";
+            || ua.contains("chinachopper");
 
-        if (in_high_risk_dir && (status == 200 || method == "POST")) || known_shell_name || (suspicious_ua && status == 200) {
-            let sev = if status == 200 || known_shell_name {
+        let generic_script_ua = ua.contains("python-requests")
+            || ua.contains("curl/")
+            || ua.contains("go-http-client");
+
+        let exchange_client_post = ua.contains("exchangeservicesclient")
+            && method == "POST"
+            && (uri.contains("/owa/") || uri.contains("/ecp/") || uri.contains("/ews/"));
+
+        let has_exec_query = query.contains("cmd=")
+            || query.contains("exec=")
+            || query.contains("command=")
+            || query.contains("powershell")
+            || query.contains("whoami")
+            || query.contains("eval(");
+
+        let suspicious_ua_hit = (webshell_tool_ua && (status == 200 || method == "POST"))
+            || (exchange_client_post && status == 200)
+            || (generic_script_ua
+                && (status == 200 || method == "POST")
+                && (in_high_risk_dir
+                    || in_drop_or_upload_dir
+                    || (method == "POST" && has_exec_query)));
+
+        let high_risk_dir_hit = in_high_risk_dir && (status == 200 || method == "POST");
+
+        if high_risk_dir_hit || known_shell_name || suspicious_ua_hit {
+            let sev = if high_risk_dir_hit
+                || (known_shell_name && (status == 200 || method == "POST"))
+                || (webshell_tool_ua && status == 200)
+            {
                 Severity::Critical
-            } else {
+            } else if (known_shell_name && (300..400).contains(&status)) || suspicious_ua_hit {
                 Severity::High
+            } else {
+                // 4xx probes for known webshell filenames (file not present)
+                Severity::Medium
             };
             out.push(make_finding(
                 ev,

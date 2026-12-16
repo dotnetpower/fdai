@@ -18,7 +18,7 @@ use flate2::read::DeflateDecoder;
 
 use fdai_log_win::detectors::{run_onprem_analysis, AnalyzeOptions};
 use fdai_log_win::evtx_parser::{EVTX_CHUNK_HEADER_SIZE, EVTX_CHUNK_SIZE, EVTX_FILE_HEADER_SIZE};
-use fdai_log_win::model::BreachVerdict;
+use fdai_log_win::model::{BreachVerdict, Severity};
 use fdai_log_win::run_cli;
 use fdai_log_win::time_util::{parse_flexible_timestamp_ms, unix_ms_to_filetime, unix_ms_to_iso_utc};
 
@@ -1305,6 +1305,131 @@ fn v4_corroboration_missing_logs_multi_round_merge_storyline_iocs_and_artifacts(
 
     let _ = fs::remove_dir_all(&dir_r1);
     let _ = fs::remove_dir_all(&dir_r2);
+    Ok(())
+}
+
+#[test]
+fn normal_public_web_log_zero_false_positives_and_true_positives_preserved() -> Result<(), String> {
+    let dir = std::env::temp_dir().join("fdai_log_win_web_precision_test");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    // 1. Clean public IIS 7.5 log (no cs(Referer) column):
+    //    - `*one.aspx` business pages (`find-pw-sampleone.aspx`, `EventZone.aspx`)
+    //    - public page GET with `Go-http-client/1.1`
+    //    - internal `/24` SOAP `.asmx` POST x6 & normal form POST x6 without cs(Referer) column
+    //    - slow (6.5s) benign query x6 without SQL metacharacters
+    let mut clean_log = String::from(
+        "#Software: Microsoft Internet Information Services 7.5\n\
+         #Version: 1.0\n\
+         #Fields: date time s-ip cs-method cs-uri-stem cs-uri-query s-port cs-username c-ip cs(User-Agent) sc-status sc-substatus sc-win32-status sc-bytes cs-bytes time-taken\n\
+         2026-12-15 01:00:00 198.51.100.20 GET /account/login/find-pw-sampleone.aspx - 80 - 203.0.113.10 Mozilla/5.0 200 0 0 4096 200 12\n\
+         2026-12-15 01:00:01 198.51.100.20 GET /events/EventZone.aspx - 80 - 203.0.113.11 Mozilla/5.0+(compatible;+bingbot/2.0) 302 0 0 512 180 8\n\
+         2026-12-15 01:00:02 198.51.100.20 GET /news/detail-view.aspx - 80 - 203.0.113.12 Go-http-client/1.1 200 0 0 8192 150 15\n",
+    );
+    for i in 0..6 {
+        clean_log.push_str(&format!(
+            "2026-12-15 01:01:0{i} 198.51.100.20 POST /services/Booking.asmx - 80 - 198.51.100.15 Mozilla/4.0 200 0 0 1024 400 20\n"
+        ));
+        clean_log.push_str(&format!(
+            "2026-12-15 01:02:0{i} 198.51.100.20 POST /user/popup/send-code.aspx - 80 - 203.0.113.13 Mozilla/5.0 200 0 0 512 300 25\n"
+        ));
+        clean_log.push_str(&format!(
+            "2026-12-15 01:03:0{i} 198.51.100.20 GET /catalog/items.aspx category=10&page=2 80 - 203.0.113.14 Mozilla/5.0 200 0 0 4096 200 6500\n"
+        ));
+    }
+    let clean_path = dir.join("u_ex_clean.log");
+    fs::write(&clean_path, &clean_log).map_err(|e| e.to_string())?;
+
+    let clean_report = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![clean_path],
+        quiet: true,
+        ..AnalyzeOptions::default()
+    })?;
+    assert_eq!(
+        clean_report.verdict,
+        BreachVerdict::NoMajorIndicators,
+        "clean public web log must not raise false alarms, findings={:?}",
+        clean_report.findings
+    );
+    assert!(
+        clean_report.findings.is_empty(),
+        "expected 0 false positives on clean IIS log, got: {:?}",
+        clean_report
+            .findings
+            .iter()
+            .map(|f| (&f.rule_id, &f.target))
+            .collect::<Vec<_>>()
+    );
+
+    // 2. Append HTTP 302 redirected external SQLi probe -> MUST be detected as Medium (not Critical/LikelyCompromised)
+    let mut probe_log = clean_log.clone();
+    for i in 0..4 {
+        probe_log.push_str(&format!(
+            "2026-12-15 01:10:0{i} 198.51.100.20 GET /catalog/Default.aspx itemId=10';declare%20@b%20cursor;select%20DB_NAME()%20union%20select%201-- 80 - 203.0.113.99 Mozilla/5.0 302 0 0 320 400 18\n"
+        ));
+    }
+    let probe_path = dir.join("u_ex_probe302.log");
+    fs::write(&probe_path, &probe_log).map_err(|e| e.to_string())?;
+    let probe_report = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![probe_path],
+        quiet: true,
+        ..AnalyzeOptions::default()
+    })?;
+    assert_eq!(probe_report.critical_count, 0, "HTTP 302 SQLi probe must not inflate CRITICAL count");
+    assert_eq!(probe_report.verdict, BreachVerdict::SuspiciousActivity);
+    assert!(
+        probe_report
+            .findings
+            .iter()
+            .any(|f| f.rule_id == "OWASP-CRS-942100"
+                && f.severity == Severity::Medium
+                && f.outcome.contains("Redirected / Unconfirmed (HTTP 302)")),
+        "HTTP 302 SQLi probe must be recorded as Medium + Redirected: {:?}",
+        probe_report.findings
+    );
+
+    // 3. True positives MUST still trigger accurately:
+    //    - exact filename `/owa/auth/one.aspx` (HTTP 200) -> EXCH-WEBSHELL-004 CRITICAL
+    //    - Referer-less POST 200 to `/uploads/hidden.aspx` when `cs(Referer)` column IS present -> WEB-BEHAVIORAL-WEBSHELL-007 HIGH
+    //    - time-based Blind SQLi with SQL markers (`%27` / `SLEEP(`) x5 -> WEB-BLIND-SQLI-TIMING-006 HIGH
+    //    - SQLi receiving HTTP 200 -> OWASP-CRS-942100 CRITICAL
+    let mut attack_log = String::from(
+        "#Software: Microsoft Internet Information Services 10.0\n\
+         #Fields: date time s-ip cs-method cs-uri-stem cs-uri-query c-ip cs(User-Agent) cs(Referer) sc-status time-taken\n\
+         2026-12-15 02:00:00 10.0.0.5 GET /owa/auth/one.aspx - 203.0.113.55 Mozilla/5.0 - 200 12\n\
+         2026-12-15 02:00:05 10.0.0.5 GET /catalog/Default.aspx itemId=10';declare%20@b%20cursor;select%20DB_NAME()%20union%20select%201-- 203.0.113.55 Mozilla/5.0 - 200 45\n",
+    );
+    for i in 0..5 {
+        attack_log.push_str(&format!(
+            "2026-12-15 02:01:0{i} 10.0.0.5 POST /uploads/hidden.aspx - 203.0.113.55 python-requests/2.31 - 200 18\n"
+        ));
+        attack_log.push_str(&format!(
+            "2026-12-15 02:02:0{i} 10.0.0.5 GET /search.aspx id=1%27%20AND%20SLEEP(5)-- 203.0.113.55 Mozilla/5.0 - 200 5200\n"
+        ));
+    }
+    let attack_path = dir.join("u_ex_true_attack.log");
+    fs::write(&attack_path, &attack_log).map_err(|e| e.to_string())?;
+    let attack_report = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![attack_path],
+        quiet: true,
+        ..AnalyzeOptions::default()
+    })?;
+    assert_eq!(attack_report.verdict, BreachVerdict::LikelyCompromised);
+    for expected in [
+        "EXCH-WEBSHELL-004",
+        "WEB-BEHAVIORAL-WEBSHELL-007",
+        "WEB-BLIND-SQLI-TIMING-006",
+        "OWASP-CRS-942100",
+    ] {
+        assert!(
+            attack_report.rule_summaries.iter().any(|r| r.rule_id == expected),
+            "true positive rule `{expected}` must still fire: {:?}",
+            attack_report.rule_summaries.iter().map(|r| &r.rule_id).collect::<Vec<_>>()
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
     Ok(())
 }
 

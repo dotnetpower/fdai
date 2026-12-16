@@ -1054,10 +1054,16 @@ fn infer_attack_outcome(ev: &OnPremEvent) -> String {
         );
     }
     if let Some(st) = ev.http_status {
-        return if (200..400).contains(&st) {
+        return if (200..300).contains(&st) {
             format!("Success (HTTP {st})")
+        } else if (300..400).contains(&st) {
+            format!("Redirected / Unconfirmed (HTTP {st})")
         } else if matches!(st, 401 | 403) {
             format!("Auth/Access Denied (HTTP {st})")
+        } else if matches!(st, 400 | 404 | 405 | 406 | 414 | 429) {
+            format!("Blocked / Not Found (HTTP {st})")
+        } else if st >= 500 {
+            format!("Server Error — Verify Impact (HTTP {st})")
         } else {
             format!("Error/Blocked (HTTP {st})")
         };

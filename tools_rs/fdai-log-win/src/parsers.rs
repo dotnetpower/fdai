@@ -784,12 +784,23 @@ fn parse_w3c_line(
         return None;
     }
     let mut map: BTreeMap<String, String> = BTreeMap::new();
+    let mut has_referer_col = false;
     for (i, f) in fields.iter().enumerate() {
+        let key_lc = f.to_ascii_lowercase();
+        if key_lc == "cs(referer)" || key_lc == "referer" {
+            has_referer_col = true;
+        }
         if let Some(&val) = cols.get(i) {
             if val != "-" && !val.is_empty() {
-                map.insert(f.to_ascii_lowercase(), val.to_string());
+                if key_lc == "cs(referer)" {
+                    map.insert(String::from("referer"), val.to_string());
+                }
+                map.insert(key_lc, val.to_string());
             }
         }
+    }
+    if has_referer_col {
+        map.insert(String::from("__has_referer_col"), String::from("1"));
     }
     let date_s = map.get("date").map(String::as_str).unwrap_or("");
     let time_s = map.get("time").map(String::as_str).unwrap_or("");

@@ -210,10 +210,33 @@ fn threat_match_to_finding(
     matched_excerpt: &str,
     decoded_blob: Option<&str>,
 ) -> ForensicFinding {
-    let sev = match rule.severity.as_str() {
+    let base_sev = match rule.severity.as_str() {
         "critical" => Severity::Critical,
         "high" => Severity::High,
         _ => Severity::Medium,
+    };
+    let is_web_domain = matches!(
+        domain,
+        LogDomain::IisW3c | LogDomain::ExchangeServer | LogDomain::HttpErr
+    );
+    let (sev, status_note_en, status_note_ko) = match (is_web_domain && decoded_blob.is_none(), ev.http_status) {
+        (true, Some(st)) if (300..400).contains(&st) => {
+            let adjusted = match base_sev {
+                Severity::Critical => Severity::Medium,
+                Severity::High | Severity::Medium | Severity::Low => Severity::Low,
+            };
+            (
+                adjusted,
+                format!(" [HTTP {st} redirect — unconfirmed external probe]"),
+                format!(" [HTTP {st} 리다이렉트 응답 — 침투 성공 미확인 외부 시도]"),
+            )
+        }
+        (true, Some(st)) if (400..500).contains(&st) => (
+            Severity::Low,
+            format!(" [HTTP {st} blocked/not-found — deflected external scan]"),
+            format!(" [HTTP {st} 차단/미존재 — 방어된 외부 스캔 시도]"),
+        ),
+        _ => (base_sev, String::new(), String::new()),
     };
     let (en_msg, ko_msg) = if let Some(blob) = decoded_blob {
         (
@@ -236,7 +259,7 @@ fn threat_match_to_finding(
     } else {
         (
             format!(
-                "[FDAI {} | {}] {} matched (MITRE {}): {}",
+                "[FDAI {} | {}] {} matched (MITRE {}){status_note_en}: {}",
                 rule.framework.as_str(),
                 rule.standard_ref,
                 rule.title,
@@ -244,7 +267,7 @@ fn threat_match_to_finding(
                 truncate_snippet(matched_excerpt, 180)
             ),
             format!(
-                "[FDAI 표준 시그니처 {} | {}] '{}' 공격 패턴 탐지 (MITRE {}): {}",
+                "[FDAI 표준 시그니처 {} | {}] '{}' 공격 패턴 탐지 (MITRE {}){status_note_ko}: {}",
                 rule.framework.as_str(),
                 rule.standard_ref,
                 rule.title,

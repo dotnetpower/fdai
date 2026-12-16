@@ -774,7 +774,11 @@ impl OnPremInfraDetector {
             }
         }
         if let Some(tt_ms) = ev.time_taken_ms {
-            if (4_800..=35_000).contains(&tt_ms) && !ev.http_query.is_empty() && !ev.source_ip.is_empty() {
+            if (4_800..=35_000).contains(&tt_ms)
+                && !ev.http_query.is_empty()
+                && !ev.source_ip.is_empty()
+                && has_blind_sqli_query_markers(&ev.http_query)
+            {
                 let key = (ev.source_ip.clone(), low_uri.to_string());
                 if self.blind_sqli_slow.len() < MAX_STATE_KEYS {
                     let cnt = self.blind_sqli_slow.entry(key.clone()).or_insert(0);
@@ -787,8 +791,8 @@ impl OnPremInfraDetector {
                             Severity::High,
                             format!("Repeated Slow Query Timing Anomaly ({tt_ms}ms x{cnt})"),
                             ev.http_uri.clone(),
-                            format!("IP `{}` triggered {cnt}+ repeated 5s~35s query delays on `{}` (possible time-based Blind SQLi).", ev.source_ip, ev.http_uri),
-                            format!("IP `{}`가 `{}` 쿼리에서 5~35초 지연 응답을 {cnt}회 이상 반복 유발했습니다 (시간 기반 Blind SQL Injection 의심).", ev.source_ip, ev.http_uri),
+                            format!("IP `{}` triggered {cnt}+ repeated 5s~35s query delays on `{}` with SQL-like query markers (possible time-based Blind SQLi).", ev.source_ip, ev.http_uri),
+                            format!("IP `{}`가 SQL 구문·메타문자가 포함된 `{}` 쿼리에서 5~35초 지연 응답을 {cnt}회 이상 반복 유발했습니다 (시간 기반 Blind SQL Injection 의심).", ev.source_ip, ev.http_uri),
                         ));
                     }
                 }
@@ -796,14 +800,26 @@ impl OnPremInfraDetector {
         }
 
         // GAP-056: Behavioral Custom Webshell (POST 200 OK without Referer to rare dynamic script from <=2 IPs)
-        if ev.http_method.eq_ignore_ascii_case("POST")
+        // Only evaluate Referer absence when the log actually contains a Referer column (IIS logs without
+        // `cs(Referer)` in `#Fields:` cannot distinguish Referer-less requests from normal browser form POSTs).
+        let referer_observable =
+            ev.channel != "IIS-W3C" || ev.field_ci("__has_referer_col").is_some();
+        let referer_empty = ev
+            .field_ci("referer")
+            .or_else(|| ev.field_ci("cs(referer)"))
+            .unwrap_or("")
+            .is_empty();
+        let is_same_subnet_backend = same_ipv4_slash24(&ev.source_ip, &ev.computer);
+        let is_drop_or_unusual_ua = is_webshell_drop_path(low_uri) || is_non_browser_ua(&ev.user_agent);
+        if referer_observable
+            && referer_empty
+            && !is_same_subnet_backend
+            && ev.http_method.eq_ignore_ascii_case("POST")
             && ev.http_status == Some(200)
             && (low_uri.ends_with(".aspx")
                 || low_uri.ends_with(".ashx")
-                || low_uri.ends_with(".asmx")
                 || low_uri.ends_with(".jsp")
                 || low_uri.ends_with(".php"))
-            && ev.field_ci("referer").unwrap_or("").is_empty()
             && !ev.source_ip.is_empty()
             && self.rare_script_posts.len() < MAX_STATE_KEYS
         {
@@ -812,7 +828,8 @@ impl OnPremInfraDetector {
                 entry.0.insert(ev.source_ip.clone());
             }
             entry.1 = entry.1.saturating_add(1);
-            if entry.1 >= 4 && entry.0.len() <= 2 && self.webshell_beh_alerted.insert(low_uri.to_string()) {
+            let threshold = if is_drop_or_unusual_ua { 4 } else { 10 };
+            if entry.1 >= threshold && entry.0.len() <= 2 && self.webshell_beh_alerted.insert(low_uri.to_string()) {
                 out.push(make_finding(
                     ev,
                     "WEB-BEHAVIORAL-WEBSHELL-007",
@@ -1450,4 +1467,90 @@ fn evict_ts_before(q: &mut VecDeque<i64>, now_ms: i64, window_ms: i64) {
             break;
         }
     }
+}
+
+/// Check whether an HTTP query string carries SQL metacharacters or time-delay indicators
+/// before attributing repeated 5s~35s server latency to time-based Blind SQL Injection.
+fn has_blind_sqli_query_markers(query: &str) -> bool {
+    let low = query.to_ascii_lowercase();
+    [
+        "'",
+        "\"",
+        ";",
+        "--",
+        "/*",
+        "*/",
+        "%27",
+        "%22",
+        "%3b",
+        "%2d%2d",
+        "sleep(",
+        "waitfor",
+        "delay",
+        "benchmark(",
+        "pg_sleep",
+        "dbms_pipe",
+        "case ",
+        "case%20",
+        "if(",
+        "select ",
+        "select%20",
+        "union",
+        "@@",
+        "char(",
+        "cast(",
+        "convert(",
+    ]
+    .iter()
+    .any(|m| low.contains(m))
+}
+
+/// Return true when both strings are IPv4 addresses sharing the same `/24` prefix
+/// (typical internal backend-to-frontend SOAP/API traffic on the same server subnet).
+fn same_ipv4_slash24(a: &str, b: &str) -> bool {
+    let parse_v4 = |s: &str| -> Option<[u8; 4]> {
+        let host = s.split(':').next().unwrap_or(s).trim();
+        let mut parts = host.split('.');
+        let o1 = parts.next()?.parse::<u8>().ok()?;
+        let o2 = parts.next()?.parse::<u8>().ok()?;
+        let o3 = parts.next()?.parse::<u8>().ok()?;
+        let o4 = parts.next()?.parse::<u8>().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Some([o1, o2, o3, o4])
+    };
+    match (parse_v4(a), parse_v4(b)) {
+        (Some(x), Some(y)) => x[0] == y[0] && x[1] == y[1] && x[2] == y[2],
+        _ => false,
+    }
+}
+
+fn is_webshell_drop_path(low_uri: &str) -> bool {
+    low_uri.contains("/uploads/")
+        || low_uri.contains("/upload/")
+        || low_uri.contains("/images/")
+        || low_uri.contains("/img/")
+        || low_uri.contains("/files/")
+        || low_uri.contains("/temp/")
+        || low_uri.contains("/tmp/")
+        || low_uri.contains("/aspnet_client/")
+        || low_uri.contains("/owa/")
+        || low_uri.contains("/ecp/")
+        || low_uri.contains("/wp-content/uploads/")
+}
+
+fn is_non_browser_ua(ua: &str) -> bool {
+    let low = ua.trim().to_ascii_lowercase();
+    low.is_empty()
+        || low == "-"
+        || low.contains("python")
+        || low.contains("curl/")
+        || low.contains("wget/")
+        || low.contains("go-http-client")
+        || low.contains("antsword")
+        || low.contains("godzilla")
+        || low.contains("behinder")
+        || low.contains("chopper")
+        || low.contains("powershell")
 }
