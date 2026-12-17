@@ -14,6 +14,9 @@ spec:
     spec:
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -24,6 +27,18 @@ spec:
           env:
             - name: FDAI_REPO_ROOT
               value: "/app"
+            - name: HOME
+              value: "/tmp"
+            - name: XDG_CONFIG_HOME
+              value: "/tmp/.config"
+            - name: XDG_CACHE_HOME
+              value: "/tmp/.cache"
+            - name: CHROME_BIN
+              value: "/usr/bin/chromium"
+            - name: FDAI_CHROMIUM_BIN
+              value: "/usr/bin/chromium"
+            - name: FDAI_SITE_CAPTURE_DIR
+              value: "/tmp/fdai-site-login-captures"
             - name: FDAI_CONSOLE_V4_HOST
               value: "0.0.0.0"
             - name: FDAI_CONSOLE_V4_PORT
@@ -94,11 +109,11 @@ spec:
             periodSeconds: 5
           resources:
             requests:
-              cpu: "250m"
-              memory: "256Mi"
+              cpu: "500m"
+              memory: "512Mi"
             limits:
-              cpu: "1000m"
-              memory: "1Gi"
+              cpu: "1500m"
+              memory: "2Gi"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -109,4 +124,5 @@ spec:
               mountPath: /tmp
       volumes:
         - name: console-tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 1Gi

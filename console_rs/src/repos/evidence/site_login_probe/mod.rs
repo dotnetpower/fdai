@@ -10,6 +10,8 @@
 pub mod demo_sites;
 
 use crate::db::{cell_str, DbHandle};
+use fdai_http_runtime::base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use fdai_http_runtime::base64::Engine as _;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Empty as HrEmpty, Limited as HrLimited};
 use fdai_http_runtime::hyper::{body::Bytes as HrBytes, Method as HrMethod, Request as HrRequest};
 use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
@@ -23,16 +25,22 @@ use std::collections::HashMap;
 use std::env;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::process::Command;
 use tokio::time::timeout;
 
 pub const SITE_LOGIN_CAPTURES_KV_KEY: &str = "runtime:evidence:site-login-captures:v1";
+pub const SITE_LOGIN_CAPTURE_PNG_KV_PREFIX: &str = "runtime:evidence:site-login-captures:png:";
 const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
+const MAX_PERSISTED_PNG_BYTES: usize = 2 * 1024 * 1024;
 const HTTP_PROBE_TIMEOUT_SECS: u64 = 10;
-const CHROMIUM_CAPTURE_TIMEOUT_SECS: u64 = 20;
+const CHROMIUM_CAPTURE_TIMEOUT_SECS: u64 = 30;
 const MAX_ONTOLOGY_SITES: usize = 6;
 const MAX_HTTP_REDIRECTS: usize = 2;
+const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+static TEMP_NONCE_SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SiteSecurityHeaders {
@@ -117,6 +125,20 @@ pub struct HttpProbeOutput {
     pub transport_error: Option<String>,
 }
 
+fn is_writable_capture_dir(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let nonce = TEMP_NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!(".fdai-write-probe-{}-{nonce}", std::process::id()));
+    if std::fs::write(&probe, b"ok").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
+}
+
 pub fn default_capture_dir(repo_root: &Path) -> PathBuf {
     if let Ok(custom) = env::var("FDAI_SITE_CAPTURE_DIR") {
         let trimmed = custom.trim();
@@ -125,7 +147,7 @@ pub fn default_capture_dir(repo_root: &Path) -> PathBuf {
         }
     }
     let fdai_dir = repo_root.join(".fdai").join("site-login-captures");
-    if repo_root.exists() {
+    if repo_root.exists() && is_writable_capture_dir(&fdai_dir) {
         fdai_dir
     } else {
         env::temp_dir().join("fdai-site-login-captures")
@@ -182,10 +204,15 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn find_chromium_binary() -> Option<PathBuf> {
-    if let Ok(explicit) = env::var("FDAI_CHROMIUM_BIN") {
-        let p = PathBuf::from(explicit.trim());
-        if p.is_file() {
-            return Some(p);
+    for env_key in ["FDAI_CHROMIUM_BIN", "CHROME_BIN"] {
+        if let Ok(explicit) = env::var(env_key) {
+            let trimmed = explicit.trim();
+            if !trimmed.is_empty() {
+                let p = PathBuf::from(trimmed);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
         }
     }
 
@@ -763,11 +790,58 @@ pub fn evaluate_login_screen(
     )
 }
 
+struct TempProfileGuard(PathBuf);
+
+impl Drop for TempProfileGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn build_chromium_capture_args(
+    chromium_bin: &Path,
+    profile_dir: &Path,
+    url: &str,
+    dest_png: &Path,
+) -> Vec<String> {
+    let is_headless_shell = chromium_bin
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.contains("headless-shell") || n.contains("headless_shell"))
+        .unwrap_or(false);
+
+    let mut args = Vec::with_capacity(20);
+    if !is_headless_shell {
+        args.push(String::from("--headless=new"));
+    }
+    args.extend([
+        String::from("--disable-gpu"),
+        String::from("--no-sandbox"),
+        String::from("--disable-setuid-sandbox"),
+        String::from("--disable-dev-shm-usage"),
+        String::from("--no-first-run"),
+        String::from("--no-default-browser-check"),
+        String::from("--disable-background-networking"),
+        String::from("--disable-extensions"),
+        String::from("--disable-sync"),
+        String::from("--metrics-recording-only"),
+        String::from("--mute-audio"),
+        String::from("--hide-scrollbars"),
+        String::from("--window-size=1280,800"),
+        String::from("--virtual-time-budget=2500"),
+        format!("--user-data-dir={}", profile_dir.join("user-data").display()),
+        format!("--crash-dumps-dir={}", profile_dir.join("crashes").display()),
+        format!("--screenshot={}", dest_png.display()),
+        url.to_string(),
+    ]);
+    args
+}
+
 async fn capture_screenshot_png(
     chromium_bin: &Path,
     url: &str,
     dest_png: &Path,
-) -> Result<(u64, String), String> {
+) -> Result<(Vec<u8>, String), String> {
     if let Some(parent) = dest_png.parent() {
         tokio::fs::create_dir_all(parent)
             .await
@@ -775,27 +849,29 @@ async fn capture_screenshot_png(
     }
     let _ = tokio::fs::remove_file(dest_png).await;
 
-    let screenshot_arg = format!("--screenshot={}", dest_png.display());
-    let is_headless_shell = chromium_bin
-        .file_name()
-        .and_then(|n| n.to_str())
-        .map(|n| n.contains("headless-shell") || n.contains("headless_shell"))
-        .unwrap_or(false);
-
-    let mut cmd = Command::new(chromium_bin);
-    if !is_headless_shell {
-        cmd.arg("--headless=new");
+    let nonce = TEMP_NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let profile_dir = env::temp_dir().join(format!(
+        "fdai-chromium-profile-{}-{nonce}",
+        std::process::id()
+    ));
+    let config_dir = profile_dir.join("config");
+    let cache_dir = profile_dir.join("cache");
+    let user_data_dir = profile_dir.join("user-data");
+    let crash_dir = profile_dir.join("crashes");
+    for dir in [&profile_dir, &config_dir, &cache_dir, &user_data_dir, &crash_dir] {
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| format!("chromium_profile_dir_error: {e}"))?;
     }
-    cmd.args([
-        "--disable-gpu",
-        "--no-sandbox",
-        "--disable-dev-shm-usage",
-        "--hide-scrollbars",
-        "--window-size=1280,800",
-        "--virtual-time-budget=2500",
-    ]);
-    cmd.arg(&screenshot_arg);
-    cmd.arg(url);
+    let _profile_guard = TempProfileGuard(profile_dir.clone());
+
+    let args = build_chromium_capture_args(chromium_bin, &profile_dir, url, dest_png);
+    let mut cmd = Command::new(chromium_bin);
+    cmd.kill_on_drop(true);
+    cmd.env("HOME", &profile_dir);
+    cmd.env("XDG_CONFIG_HOME", &config_dir);
+    cmd.env("XDG_CACHE_HOME", &cache_dir);
+    cmd.args(&args);
 
     let out = timeout(
         Duration::from_secs(CHROMIUM_CAPTURE_TIMEOUT_SECS),
@@ -810,11 +886,114 @@ async fn capture_screenshot_png(
         let snippet: String = stderr.chars().take(160).collect();
         format!("screenshot_not_written (exit={:?}): {snippet}", out.status.code())
     })?;
-    if bytes.len() < 128 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+    if bytes.len() < 128 || !bytes.starts_with(PNG_MAGIC) {
         return Err(String::from("invalid_png_output"));
     }
     let digest_hex = sha256_hex(&bytes);
-    Ok((bytes.len() as u64, format!("sha256:{digest_hex}")))
+    Ok((bytes, format!("sha256:{digest_hex}")))
+}
+
+pub fn png_kv_key(site_id: &str) -> Option<String> {
+    if !is_safe_site_id(site_id) {
+        return None;
+    }
+    Some(format!("{SITE_LOGIN_CAPTURE_PNG_KV_PREFIX}{site_id}"))
+}
+
+pub fn encode_persisted_png_record(
+    site_id: &str,
+    bytes: &[u8],
+    sha256: &str,
+    captured_at_utc: &str,
+) -> Result<String, String> {
+    if !is_safe_site_id(site_id) {
+        return Err(String::from("invalid_site_id"));
+    }
+    if bytes.len() < 128 || bytes.len() > MAX_PERSISTED_PNG_BYTES || !bytes.starts_with(PNG_MAGIC) {
+        return Err(String::from("invalid_png_bytes"));
+    }
+    let payload = json!({
+        "schema_version": "v4",
+        "site_id": site_id,
+        "sha256": sha256,
+        "bytes": bytes.len(),
+        "captured_at_utc": captured_at_utc,
+        "png_base64": BASE64_STANDARD.encode(bytes),
+    });
+    serde_json::to_string(&payload).map_err(|e| format!("encode_png_json_error: {e}"))
+}
+
+pub fn decode_persisted_png_record(raw_json: &str) -> Option<(Vec<u8>, Option<String>)> {
+    let val: Value = serde_json::from_str(raw_json).ok()?;
+    let b64 = val.get("png_base64").and_then(Value::as_str)?;
+    let bytes = BASE64_STANDARD.decode(b64.trim()).ok()?;
+    if bytes.len() < 128 || bytes.len() > MAX_PERSISTED_PNG_BYTES || !bytes.starts_with(PNG_MAGIC) {
+        return None;
+    }
+    let sha = val
+        .get("sha256")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    Some((bytes, sha))
+}
+
+async fn persist_captured_site_png(
+    db: &DbHandle,
+    site_id: &str,
+    bytes: &[u8],
+    sha256: &str,
+    captured_at_utc: &str,
+) {
+    let Some(key) = png_kv_key(site_id) else {
+        return;
+    };
+    if let Ok(payload_json) = encode_persisted_png_record(site_id, bytes, sha256, captured_at_utc) {
+        let _ = db.upsert_threat_telemetry_kv(&key, &payload_json).await;
+    }
+}
+
+pub async fn load_captured_site_png_bytes(
+    db: &DbHandle,
+    capture_dir: &Path,
+    site_id: &str,
+    expected_sha256: Option<&str>,
+) -> Option<Vec<u8>> {
+    if !is_safe_site_id(site_id) {
+        return None;
+    }
+    let expected = expected_sha256.map(str::trim).filter(|s| !s.is_empty());
+    let local_path = capture_dir.join(format!("{site_id}.png"));
+    let mut local_fallback: Option<Vec<u8>> = None;
+
+    if let Ok(bytes) = tokio::fs::read(&local_path).await {
+        if bytes.len() >= 128 && bytes.starts_with(PNG_MAGIC) {
+            let matches_expected = match expected {
+                Some(exp) => format!("sha256:{}", sha256_hex(&bytes)) == exp,
+                None => true,
+            };
+            if matches_expected {
+                return Some(bytes);
+            }
+            local_fallback = Some(bytes);
+        }
+    }
+
+    if let Some(key) = png_kv_key(site_id) {
+        let sql = format!("SELECT value::text FROM state_kv WHERE key = '{key}' LIMIT 1");
+        if let Ok(qr) = db.query_single_readonly(&sql).await {
+            if let Some(row) = qr.rows.first() {
+                let raw = cell_str(row, 0);
+                if let Some((bytes, _sha)) = decode_persisted_png_record(&raw) {
+                    if tokio::fs::create_dir_all(capture_dir).await.is_ok() {
+                        let _ = tokio::fs::write(&local_path, &bytes).await;
+                    }
+                    return Some(bytes);
+                }
+            }
+        }
+    }
+
+    local_fallback
 }
 
 pub async fn run_site_login_capture_scan(
@@ -857,21 +1036,33 @@ pub async fn run_site_login_capture_scan(
             findings,
         ) = evaluate_login_screen(&http, &cand.target_url);
 
+        let captured_at_utc = now_iso8601_utc();
         let file_name = format!("{}.png", cand.site_id);
         let dest_png = capture_dir.join(&file_name);
         let (capture_state, screenshot_file, screenshot_sha256, screenshot_bytes, screenshot_api_url) =
             if let Some(bin) = chromium.as_deref() {
                 match capture_screenshot_png(bin, &cand.target_url, &dest_png).await {
-                    Ok((len, sha)) => (
-                        String::from("captured"),
-                        Some(file_name),
-                        Some(sha),
-                        len,
-                        Some(format!(
-                            "/api/v4/evidence/site-login-captures/{}/screenshot.png",
-                            cand.site_id
-                        )),
-                    ),
+                    Ok((png_bytes, sha)) => {
+                        let len = png_bytes.len() as u64;
+                        persist_captured_site_png(
+                            db,
+                            &cand.site_id,
+                            &png_bytes,
+                            &sha,
+                            &captured_at_utc,
+                        )
+                        .await;
+                        (
+                            String::from("captured"),
+                            Some(file_name),
+                            Some(sha),
+                            len,
+                            Some(format!(
+                                "/api/v4/evidence/site-login-captures/{}/screenshot.png",
+                                cand.site_id
+                            )),
+                        )
+                    }
                     Err(err) => (
                         format!("capture_failed:{err}"),
                         None,
@@ -909,7 +1100,7 @@ pub async fn run_site_login_capture_scan(
             screenshot_sha256,
             screenshot_bytes,
             screenshot_api_url,
-            captured_at_utc: now_iso8601_utc(),
+            captured_at_utc,
         });
     }
 
@@ -989,6 +1180,7 @@ pub async fn load_latest_site_login_captures(
 }
 
 pub async fn load_captured_site_pngs(
+    db: &DbHandle,
     snapshot: &Value,
     capture_dir: &Path,
 ) -> Vec<(String, Vec<u8>)> {
@@ -1008,11 +1200,10 @@ pub async fn load_captured_site_pngs(
         if !is_safe_site_id(site_id) || file.is_empty() || file.contains('/') || file.contains("..") {
             continue;
         }
-        let path = capture_dir.join(file);
-        if let Ok(bytes) = tokio::fs::read(&path).await {
-            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-                assets.push((format!("captures/{site_id}.png"), bytes));
-            }
+        let expected_sha = item.get("screenshot_sha256").and_then(Value::as_str);
+        if let Some(bytes) = load_captured_site_png_bytes(db, capture_dir, site_id, expected_sha).await
+        {
+            assets.push((format!("captures/{site_id}.png"), bytes));
         }
     }
     assets
@@ -1096,5 +1287,82 @@ mod tests {
         );
         assert_eq!(broken.0, "issue");
         assert!(broken.3 <= 20);
+    }
+
+    #[test]
+    fn chromium_args_include_readonly_container_and_sandbox_flags() {
+        let profile = Path::new("/tmp/fdai-chromium-profile-test");
+        let dest = Path::new("/tmp/fdai-site-login-captures/portal-healthy.png");
+        let args = build_chromium_capture_args(
+            Path::new("/usr/bin/chromium"),
+            profile,
+            "http://127.0.0.1:5290/demo-sites/login/portal-healthy",
+            dest,
+        );
+        assert!(args.iter().any(|a| a == "--headless=new"));
+        assert!(args.iter().any(|a| a == "--no-sandbox"));
+        assert!(args.iter().any(|a| a == "--disable-setuid-sandbox"));
+        assert!(args.iter().any(|a| a == "--disable-dev-shm-usage"));
+        assert!(args
+            .iter()
+            .any(|a| a == "--user-data-dir=/tmp/fdai-chromium-profile-test/user-data"));
+        assert!(args
+            .iter()
+            .any(|a| a == "--crash-dumps-dir=/tmp/fdai-chromium-profile-test/crashes"));
+        assert!(args
+            .iter()
+            .any(|a| a == "--screenshot=/tmp/fdai-site-login-captures/portal-healthy.png"));
+
+        let hs_args = build_chromium_capture_args(
+            Path::new("/opt/chrome-headless-shell"),
+            profile,
+            "https://portal.example.com/login",
+            dest,
+        );
+        assert!(!hs_args.iter().any(|a| a == "--headless=new"));
+    }
+
+    #[test]
+    fn persisted_png_record_roundtrips_and_rejects_invalid_bytes() {
+        let mut fake_png = Vec::from(*PNG_MAGIC);
+        fake_png.extend_from_slice(&[0x42; 256]);
+        let sha = format!("sha256:{}", sha256_hex(&fake_png));
+        let encoded = encode_persisted_png_record(
+            "portal-healthy",
+            &fake_png,
+            &sha,
+            "2026-12-17T00:00:00Z",
+        )
+        .expect("valid png should encode");
+        let (decoded, decoded_sha) =
+            decode_persisted_png_record(&encoded).expect("valid record should decode");
+        assert_eq!(decoded, fake_png);
+        assert_eq!(decoded_sha.as_deref(), Some(sha.as_str()));
+
+        assert!(encode_persisted_png_record(
+            "portal-healthy",
+            b"not-a-png-payload",
+            &sha,
+            "2026-12-17T00:00:00Z"
+        )
+        .is_err());
+        assert_eq!(png_kv_key("../bad"), None);
+        assert_eq!(
+            png_kv_key("onto-app-01").as_deref(),
+            Some("runtime:evidence:site-login-captures:png:onto-app-01")
+        );
+    }
+
+    #[test]
+    fn default_capture_dir_falls_back_to_temp_when_repo_root_unwritable() {
+        let missing = Path::new("/nonexistent-fdai-readonly-root");
+        let resolved = default_capture_dir(missing);
+        if env::var("FDAI_SITE_CAPTURE_DIR")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .is_none()
+        {
+            assert_eq!(resolved, env::temp_dir().join("fdai-site-login-captures"));
+        }
     }
 }

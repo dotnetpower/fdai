@@ -135,6 +135,7 @@ pub(super) async fn api_evidence_reports_export_pdf(
         )
         .await;
         let pngs = crate::repos::evidence::site_login_probe::load_captured_site_pngs(
+            &state.db,
             &snap,
             &capture_dir,
         )

@@ -8,8 +8,8 @@
 
 use super::*;
 use crate::repos::evidence::site_login_probe::{
-    default_capture_dir, demo_sites, is_safe_site_id, load_latest_site_login_captures,
-    run_site_login_capture_scan,
+    default_capture_dir, demo_sites, is_safe_site_id, load_captured_site_png_bytes,
+    load_latest_site_login_captures, run_site_login_capture_scan,
 };
 use axum::extract::Path;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -34,7 +34,12 @@ fn resolve_loopback_base_url(headers: &HeaderMap) -> String {
             return format!("http://{host}");
         }
     }
-    String::from("http://127.0.0.1:5290")
+    let port = std::env::var("FDAI_CONSOLE_V4_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .filter(|&p| p > 0)
+        .unwrap_or(5290);
+    format!("http://127.0.0.1:{port}")
 }
 
 pub(super) async fn page_demo_login_site(Path(site_id): Path<String>) -> Response {
@@ -79,9 +84,24 @@ pub(super) async fn api_evidence_site_login_screenshot(
         );
     }
     let capture_dir = default_capture_dir(&state.workspace_root);
-    let path = capture_dir.join(format!("{trimmed}.png"));
-    match tokio::fs::read(&path).await {
-        Ok(bytes) if bytes.starts_with(b"\x89PNG\r\n\x1a\n") => {
+    let snapshot = load_latest_site_login_captures(&state.db, &capture_dir).await;
+    let expected_sha = snapshot
+        .get("items")
+        .and_then(Value::as_array)
+        .and_then(|items| {
+            items.iter().find(|it| {
+                it.get("site_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id == trimmed)
+            })
+        })
+        .and_then(|it| it.get("screenshot_sha256").and_then(Value::as_str))
+        .map(str::to_string);
+
+    match load_captured_site_png_bytes(&state.db, &capture_dir, trimmed, expected_sha.as_deref())
+        .await
+    {
+        Some(bytes) => {
             let mut resp = (StatusCode::OK, bytes).into_response();
             let hdrs = resp.headers_mut();
             hdrs.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/png"));
@@ -92,7 +112,7 @@ pub(super) async fn api_evidence_site_login_screenshot(
             );
             resp
         }
-        _ => json_api_response(
+        None => json_api_response(
             StatusCode::NOT_FOUND,
             json!({
                 "schema_version": SCHEMA_VERSION,
