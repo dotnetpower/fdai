@@ -56,6 +56,9 @@ async fn remote_auth_allows_safe_release_hub_downloads_and_blocks_traversal_and_
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-log-win/windows-x86_64", true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-log-win/windows-x86_64-zip", true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::HEAD, "/v1/downloads/fdai-log-win/windows-x86_64-zip", true).await.is_ok());
+    assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.exe", true).await.is_ok());
+    assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.zip", true).await.is_ok());
+    assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::HEAD, "/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.zip", true).await.is_ok());
 
     assert!(enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, "/setup", false).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &lh_policy, &headers, &Method::GET, "/setup/setup.js", false).await.is_ok());
@@ -64,6 +67,10 @@ async fn remote_auth_allows_safe_release_hub_downloads_and_blocks_traversal_and_
         (&rh_policy, Method::GET, "/v1/downloads/FDAI-HUB/linux-x86_64", true),
         (&rh_policy, Method::GET, "/v1/downloads/FDAI-HUB/", true),
         (&rh_policy, Method::GET, "/v1/downloads/fdai-hub/linux-x86_64/extra", true),
+        (&rh_policy, Method::GET, "/v1/downloads/fdai-log-win/.hidden", true),
+        (&rh_policy, Method::GET, "/v1/downloads/fdai-log-win/bad..name.zip", true),
+        (&rh_policy, Method::GET, "/v1/downloads/fdai-log-win/trailing.", true),
+        (&rh_policy, Method::GET, "/v1/downloads/fdai-log-win/UPPER.EXE", true),
         (&rh_policy, Method::GET, "/v1/downloads/..%2fetc/passwd", true),
         (&rh_policy, Method::POST, "/v1/downloads/", true),
         (&rh_policy, Method::POST, "/v1/downloads/fdai-log-win/", true),

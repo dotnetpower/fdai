@@ -64,7 +64,8 @@ if [[ "$BUILD_LINUX" -eq 1 ]]; then
   echo "[fdai-log-win] Building release Linux (${LINUX_ARCH}) binary v${VERSION}..."
   cargo build --release --locked ${OFFLINE_FLAG} -p fdai-log-win --bin fdai-log-win
   src="${TARGET_DIR}/release/fdai-log-win"
-  dst="${OUT_DIR}/fdai-log-win-linux-${LINUX_ARCH}"
+  rm -f "${OUT_DIR}/fdai-log-win-linux-${LINUX_ARCH}" "${OUT_DIR}"/fdai-log-win-*-linux-"${LINUX_ARCH}"
+  dst="${OUT_DIR}/fdai-log-win-${VERSION}-linux-${LINUX_ARCH}"
   cp -f "$src" "$dst"
   if command -v strip >/dev/null 2>&1; then
     strip "$dst" || true
@@ -91,7 +92,8 @@ if [[ "$BUILD_WINDOWS" -eq 1 ]]; then
     -p fdai-log-win --bin fdai-log-win
 
   src="${TARGET_DIR}/x86_64-pc-windows-gnu/release/fdai-log-win.exe"
-  dst="${OUT_DIR}/fdai-log-win-windows-x86_64.exe"
+  rm -f "${OUT_DIR}/fdai-log-win-windows-x86_64.exe" "${OUT_DIR}"/fdai-log-win-*-windows-x86_64.exe
+  dst="${OUT_DIR}/fdai-log-win-${VERSION}-windows-x86_64.exe"
   cp -f "$src" "$dst"
   if command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
     x86_64-w64-mingw32-strip "$dst" || true

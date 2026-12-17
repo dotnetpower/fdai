@@ -478,6 +478,19 @@ fn is_valid_download_segment(seg: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
 }
 
+fn is_valid_download_artifact_segment(seg: &str) -> bool {
+    !seg.is_empty()
+        && seg.len() <= 96
+        && !seg.starts_with('.')
+        && !seg.ends_with('.')
+        && !seg.contains("..")
+        && seg.bytes().all(|b| {
+            b.is_ascii_lowercase()
+                || b.is_ascii_digit()
+                || matches!(b, b'-' | b'_' | b'.')
+        })
+}
+
 /// Classify Lifecycle Hub endpoints callable by an installation-bound Lifecycle Agent
 /// (`Agent.Access` workload token). Returns `Some(None)` for public-key discovery,
 /// `Some(Some(installation_id))` for installation-scoped Agent routes, or `None` for
@@ -578,7 +591,8 @@ pub async fn enforce_hub_remote_auth(
                     matches!(
                         (p.next(), p.next(), p.next(), p.next(), p.next(), p.next()),
                         (Some(""), Some("v1"), Some("downloads"), Some(tool), Some(target), None)
-                            if is_valid_download_segment(tool) && is_valid_download_segment(target)
+                            if is_valid_download_segment(tool)
+                                && is_valid_download_artifact_segment(target)
                     )
                 });
         let is_public_get = matches!(*method, Method::GET | Method::HEAD)

@@ -49,6 +49,12 @@ cd "$REPO_ROOT"
 
 if [[ "$BUMP_LOG_WIN" -eq 1 && -f "${REPO_ROOT}/scripts/deployment/bump-fdai-log-win-version.sh" ]]; then
   LOG_WIN_VERSION="$(bash "${REPO_ROOT}/scripts/deployment/bump-fdai-log-win-version.sh")"
+elif [[ -f "${REPO_ROOT}/scripts/deployment/bump-fdai-log-win-version.sh" ]]; then
+  LOG_WIN_VERSION="$(bash "${REPO_ROOT}/scripts/deployment/bump-fdai-log-win-version.sh" --current)"
+else
+  LOG_WIN_VERSION=""
+fi
+if [[ -n "$LOG_WIN_VERSION" ]]; then
   printf '%s\n' "$LOG_WIN_VERSION" > "${OUT_DIR}/fdai-log-win.version"
 fi
 
@@ -61,7 +67,12 @@ if [[ "$BUILD_LINUX" -eq 1 ]]; then
 
   for bin in fdaictl fdai-log fdai-log-win; do
     src="${TARGET_DIR}/release/${bin}"
-    dst="${OUT_DIR}/${bin}-linux-${LINUX_ARCH}"
+    if [[ "$bin" == "fdai-log-win" && -n "$LOG_WIN_VERSION" ]]; then
+      rm -f "${OUT_DIR}/fdai-log-win-linux-${LINUX_ARCH}" "${OUT_DIR}"/fdai-log-win-*-linux-"${LINUX_ARCH}"
+      dst="${OUT_DIR}/fdai-log-win-${LOG_WIN_VERSION}-linux-${LINUX_ARCH}"
+    else
+      dst="${OUT_DIR}/${bin}-linux-${LINUX_ARCH}"
+    fi
     cp -f "$src" "$dst"
     if command -v strip >/dev/null 2>&1; then
       strip "$dst" || true
@@ -86,7 +97,12 @@ if [[ "$BUILD_WINDOWS" -eq 1 ]]; then
 
   for bin in fdaictl fdai-log fdai-log-win; do
     src="${TARGET_DIR}/x86_64-pc-windows-gnu/release/${bin}.exe"
-    dst="${OUT_DIR}/${bin}-windows-x86_64.exe"
+    if [[ "$bin" == "fdai-log-win" && -n "$LOG_WIN_VERSION" ]]; then
+      rm -f "${OUT_DIR}/fdai-log-win-windows-x86_64.exe" "${OUT_DIR}"/fdai-log-win-*-windows-x86_64.exe
+      dst="${OUT_DIR}/fdai-log-win-${LOG_WIN_VERSION}-windows-x86_64.exe"
+    else
+      dst="${OUT_DIR}/${bin}-windows-x86_64.exe"
+    fi
     cp -f "$src" "$dst"
     if command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
       x86_64-w64-mingw32-strip "$dst" || true
