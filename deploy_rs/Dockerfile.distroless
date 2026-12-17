@@ -158,7 +158,36 @@ COPY --from=builder /src/migrations /app/migrations
 ENV FDAI_REPO_ROOT=/app
 USER 65532:65532
 
-FROM runtime-base AS console
+FROM debian:bookworm-slim AS console-runtime-base
+WORKDIR /app
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        chromium \
+        fontconfig \
+        fonts-liberation \
+        fonts-noto-cjk \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 65532 nonroot \
+    && useradd -u 65532 -g 65532 -d /tmp -s /usr/sbin/nologin nonroot \
+    && install -d -m 1777 -o 65532 -g 65532 /tmp/fdai-site-login-captures /tmp/.config /tmp/.cache
+COPY --from=builder /src/rule-catalog /app/rule-catalog
+COPY --from=builder /src/config /app/config
+COPY --from=builder /src/policies /app/policies
+COPY --from=builder /src/docs/roadmap /app/docs/roadmap
+COPY --from=builder /src/migrations /app/migrations
+ENV FDAI_REPO_ROOT=/app \
+    HOME=/tmp \
+    XDG_CONFIG_HOME=/tmp/.config \
+    XDG_CACHE_HOME=/tmp/.cache \
+    CHROME_BIN=/usr/bin/chromium \
+    FDAI_CHROMIUM_BIN=/usr/bin/chromium \
+    FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures
+USER 65532:65532
+
+FROM console-runtime-base AS console
 COPY --from=builder /out/fdai-console-v4 /app/fdai-console-v4
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure

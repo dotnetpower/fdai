@@ -90,6 +90,38 @@ fn is_always_public_path(path: &str) -> bool {
         || path.starts_with("/.auth/")
 }
 
+fn is_internal_loopback_demo_probe(path: &str, headers: &HeaderMap) -> bool {
+    if !path.starts_with("/demo-sites/login/") {
+        return false;
+    }
+    for proxy_hdr in [
+        "x-forwarded-for",
+        "x-forwarded-host",
+        "x-forwarded-proto",
+        "forwarded",
+    ] {
+        if headers.contains_key(proxy_hdr) {
+            return false;
+        }
+    }
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+    else {
+        return false;
+    };
+    let is_loopback_host = host == "127.0.0.1"
+        || host.starts_with("127.0.0.1:")
+        || host == "localhost"
+        || host.starts_with("localhost:");
+    is_loopback_host
+        && host.len() <= 64
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b':')
+}
+
 fn has_valid_operator_control_token(headers: &HeaderMap) -> bool {
     let Some(expected) = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
         .ok()
@@ -220,7 +252,7 @@ pub async fn enforce_console_access_gate(
     }
 
     let path = req.uri().path().to_string();
-    if is_always_public_path(&path) {
+    if is_always_public_path(&path) || is_internal_loopback_demo_probe(&path, req.headers()) {
         return next.run(req).await;
     }
 
@@ -847,5 +879,47 @@ mod tests {
                 .unwrap();
             assert_eq!(ok_resp.status(), StatusCode::OK, "expected 200 on {pub_path}");
         }
+
+        // Internal loopback self-probe for demo login sites passes without external proxy headers
+        let loopback_demo = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/demo-sites/login/portal-healthy")
+                    .header(header::HOST, "127.0.0.1:5290")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(loopback_demo.status(), StatusCode::OK);
+
+        // External / proxied unauthenticated requests to demo login sites remain gated
+        let proxied_demo = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/demo-sites/login/portal-healthy")
+                    .header(header::HOST, "127.0.0.1:5290")
+                    .header("x-forwarded-for", "203.0.113.10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(proxied_demo.status(), StatusCode::SEE_OTHER);
+
+        let external_host_demo = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/demo-sites/login/portal-healthy")
+                    .header(header::HOST, "console.example.com")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(external_host_demo.status(), StatusCode::SEE_OTHER);
     }
 }

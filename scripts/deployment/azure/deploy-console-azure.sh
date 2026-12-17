@@ -685,12 +685,38 @@ COPY docs/roadmap /app/docs/roadmap
 ENV FDAI_REPO_ROOT=/app
 USER nonroot:nonroot
 
-FROM base AS console
+FROM debian:bookworm-slim AS console
+WORKDIR /app
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        chromium \
+        fontconfig \
+        fonts-liberation \
+        fonts-noto-cjk \
+    && fc-cache -f \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 65532 nonroot \
+    && useradd -u 65532 -g 65532 -d /tmp -s /usr/sbin/nologin nonroot \
+    && install -d -m 1777 -o 65532 -g 65532 /tmp/fdai-site-login-captures /tmp/.config /tmp/.cache
+COPY rule-catalog /app/rule-catalog
+COPY config /app/config
+COPY policies /app/policies
+COPY docs/roadmap /app/docs/roadmap
 COPY fdai-console-v4 /app/fdai-console-v4
 COPY console_rs/assets /app/console_rs/assets
 COPY tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
-ENV FDAI_CONSOLE_V4_HOST=0.0.0.0
-ENV FDAI_CONSOLE_V4_PORT=5290
+ENV FDAI_REPO_ROOT=/app \
+    HOME=/tmp \
+    XDG_CONFIG_HOME=/tmp/.config \
+    XDG_CACHE_HOME=/tmp/.cache \
+    CHROME_BIN=/usr/bin/chromium \
+    FDAI_CHROMIUM_BIN=/usr/bin/chromium \
+    FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
+    FDAI_CONSOLE_V4_HOST=0.0.0.0 \
+    FDAI_CONSOLE_V4_PORT=5290
+USER 65532:65532
 EXPOSE 5290
 ENTRYPOINT ["/app/fdai-console-v4", "--host", "0.0.0.0", "--port", "5290"]
 
@@ -1446,10 +1472,16 @@ MIG_DOCKER_EOF
     --user-assigned "$UAMI_CONSOLE_ID" \
     --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
     --ingress external --target-port 5290 \
-    --min-replicas 1 --max-replicas 3 --cpu 0.5 --memory 1.0Gi \
+    --min-replicas 1 --max-replicas 3 --cpu 1.0 --memory 2.0Gi \
     --secrets "fdai-database-url=${FDAI_DB_DSN}" "easy-auth-assertion-key=${ASSERT_KEY}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
     --env-vars \
       FDAI_REPO_ROOT=/app \
+      HOME=/tmp \
+      XDG_CONFIG_HOME=/tmp/.config \
+      XDG_CACHE_HOME=/tmp/.cache \
+      CHROME_BIN=/usr/bin/chromium \
+      FDAI_CHROMIUM_BIN=/usr/bin/chromium \
+      FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
       FDAI_OPERATOR_URL=http://ca-fdai-operator \
       FDAI_CORE_URL=http://ca-fdai-core \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
@@ -1811,6 +1843,12 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v4 \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-easy-auth-secret \
   --from=secret/fdai-control-token-secret \
+  HOME=/tmp \
+  XDG_CONFIG_HOME=/tmp/.config \
+  XDG_CACHE_HOME=/tmp/.cache \
+  CHROME_BIN=/usr/bin/chromium \
+  FDAI_CHROMIUM_BIN=/usr/bin/chromium \
+  FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \

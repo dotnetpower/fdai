@@ -858,7 +858,8 @@ pub async fn execute_schedule_delivery(
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         let capture_dir = super::site_login_probe::default_capture_dir(&cwd);
         let snap = super::site_login_probe::load_latest_site_login_captures(db, &capture_dir).await;
-        let pngs = super::site_login_probe::load_captured_site_pngs(&snap, &capture_dir).await;
+        let pngs =
+            super::site_login_probe::load_captured_site_pngs(db, &snap, &capture_dir).await;
         if let Some(obj) = payload.as_object_mut() {
             obj.insert(String::from("site_login_captures"), snap);
         }
