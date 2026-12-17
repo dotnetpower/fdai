@@ -5,7 +5,7 @@
 
 use crate::hub_downloads_index::{
     artifact_download_filename, render_root_index_response, render_tool_index_response,
-    PublishedBinary, RootMetaSizes, DOWNLOADS_INDEX_CSS,
+    PublishedBinary, DOWNLOADS_INDEX_CSS,
 };
 use crate::hub_routes::{build_response, etag_matches, json_resp};
 use crate::hub_state::{
@@ -36,6 +36,13 @@ pub const ALLOWED_DOWNLOAD_TOOLS: &[&str] = &[
     "fdai-console-v4",
     "fdai-hub",
     "fdaictl",
+    "fdai-log",
+    "fdai-log-win",
+];
+
+/// Tools visibly listed in the public `/v1/downloads/` directory index.
+/// Other `ALLOWED_DOWNLOAD_TOOLS` remain downloadable by direct installer URLs.
+pub const PUBLIC_INDEX_DOWNLOAD_TOOLS: &[&str] = &[
     "fdai-log",
     "fdai-log-win",
 ];
@@ -1037,23 +1044,11 @@ async fn handle_downloads_index_root(
     let base_url = resolve_public_base_url(&headers, &st);
     let (version, channel) = latest_release_info(&st);
     let rows = collect_published_binaries(&base_url).await;
-    let (_, manifest_bytes, sig, checksums) = build_signed_manifest_parts(&st, &base_url).await;
-    let sig_doc = format!(
-        "key_id={}\nalgorithm=ed25519\nsignature_b64={}\n",
-        st.key_id, sig
-    );
-    let meta_sizes = RootMetaSizes {
-        checksums_bytes: checksums.len() as u64,
-        manifest_bytes: manifest_bytes.len() as u64,
-        manifest_sig_bytes: sig_doc.len() as u64,
-        updated_unix_secs: now_unix_secs(),
-    };
     render_root_index_response(
         &base_url,
         &version,
         &channel,
         &rows,
-        meta_sizes,
         &headers,
         method == Method::HEAD,
     )
@@ -1068,7 +1063,7 @@ fn validate_tool_slug(tool: &str) -> Result<&'static str, (StatusCode, &'static 
     {
         return Err((StatusCode::BAD_REQUEST, "invalid_tool_slug"));
     }
-    ALLOWED_DOWNLOAD_TOOLS
+    PUBLIC_INDEX_DOWNLOAD_TOOLS
         .iter()
         .copied()
         .find(|t| *t == trimmed)
@@ -1088,7 +1083,7 @@ async fn handle_downloads_index_tool(
                 status,
                 &json!({
                     "error": code,
-                    "allowed_tools": ALLOWED_DOWNLOAD_TOOLS,
+                    "allowed_tools": PUBLIC_INDEX_DOWNLOAD_TOOLS,
                 }),
                 &[],
                 method == Method::HEAD,
@@ -1395,9 +1390,15 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let exe_bytes = b"MZ-signed-fdai-log-win-test-payload";
         let zip_bytes = b"PK\x03\x04-encrypted-zip-test-payload";
+        let log_bytes = b"ELF-fdai-log-test-payload";
+        let ctl_bytes = b"ELF-fdaictl-test-payload";
         fs::write(tmp.join("fdai-log-win.version"), "0.1.1\n").unwrap();
         fs::write(tmp.join("fdai-log-win-0.1.1-windows-x86_64.exe"), exe_bytes).unwrap();
         fs::write(tmp.join("fdai-log-win-0.1.1-windows-x86_64.zip"), zip_bytes).unwrap();
+        fs::write(tmp.join("fdai-log.version"), "0.1.0\n").unwrap();
+        fs::write(tmp.join("fdai-log-0.1.0-linux-x86_64"), log_bytes).unwrap();
+        fs::write(tmp.join("fdaictl-linux-x86_64"), ctl_bytes).unwrap();
+        fs::write(tmp.join("fdai-hub-linux-x86_64"), ctl_bytes).unwrap();
 
         let headers = HeaderMap::new();
         // Both canonical target slug AND versioned filename URL resolve to the versioned file
@@ -1472,18 +1473,22 @@ mod tests {
             r.tool == "fdai-log" && r.target == "windows-x86_64-zip"
         }));
 
-        let meta_sizes = RootMetaSizes {
-            checksums_bytes: 512,
-            manifest_bytes: 2048,
-            manifest_sig_bytes: 128,
-            updated_unix_secs: 1_797_471_199,
-        };
+        // Direct downloads for non-indexed installer tools still work
+        let ctl_resp = serve_download_from_dir(
+            Some(tmp.as_path()),
+            "fdaictl",
+            "linux-x86_64",
+            Method::GET,
+            &headers,
+        )
+        .await;
+        assert_eq!(ctl_resp.status(), StatusCode::OK);
+
         let root_html_resp = render_root_index_response(
             "https://hub.msfdai.com",
             "0.1.1",
             "RELEASE",
             &published,
-            meta_sizes,
             &headers,
             false,
         );
@@ -1498,8 +1503,14 @@ mod tests {
         assert!(root_html.contains("<h1>Index of /v1/downloads</h1>"));
         assert!(root_html.contains("Last modified"));
         assert!(root_html.contains("<pre>"));
+        assert!(root_html.contains("<a href=\"/v1/downloads/fdai-log/\">fdai-log/</a>"));
         assert!(root_html.contains("<a href=\"/v1/downloads/fdai-log-win/\">fdai-log-win/</a>"));
-        assert!(root_html.contains("/v1/downloads/checksums.txt"));
+        assert!(!root_html.contains("fdai-hub/"));
+        assert!(!root_html.contains("fdaictl/"));
+        assert!(!root_html.contains("fdai-console-v4/"));
+        assert!(!root_html.contains("checksums.txt"));
+        assert!(!root_html.contains("/v1/downloads/manifest"));
+        assert!(!root_html.contains("manifest.sig"));
         assert!(!root_html.contains("class=\"card\""));
 
         let mut json_headers = HeaderMap::new();
@@ -1509,7 +1520,6 @@ mod tests {
             "0.1.1",
             "RELEASE",
             &published,
-            meta_sizes,
             &json_headers,
             false,
         );
@@ -1521,7 +1531,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(root_json["schema_version"], "fdai.release-downloads-index.v1");
-        assert_eq!(root_json["published_file_count"], 2);
+        assert_eq!(root_json["published_file_count"], 3);
+        let dir_tools: Vec<&str> = root_json["directories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|d| d["tool"].as_str())
+            .collect();
+        assert_eq!(dir_tools, vec!["fdai-log", "fdai-log-win"]);
+        assert_eq!(root_json["files"].as_array().unwrap().len(), 0);
 
         let tool_html_resp = render_tool_index_response(
             "https://hub.msfdai.com",
@@ -1552,7 +1570,16 @@ mod tests {
         assert!(tool_html.contains("SignPath Foundation"));
         assert!(!root_html.contains("<h2>Code signing policy</h2>"));
 
+        assert!(validate_tool_slug("fdai-log").is_ok());
         assert!(validate_tool_slug("fdai-log-win").is_ok());
+        assert_eq!(
+            validate_tool_slug("fdaictl").err().map(|(s, _)| s),
+            Some(StatusCode::NOT_FOUND)
+        );
+        assert_eq!(
+            validate_tool_slug("fdai-hub").err().map(|(s, _)| s),
+            Some(StatusCode::NOT_FOUND)
+        );
         assert_eq!(
             validate_tool_slug("unknown-tool").err().map(|(s, _)| s),
             Some(StatusCode::NOT_FOUND)
@@ -1577,7 +1604,14 @@ mod tests {
 
         let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
 
-        for path in ["/v1/downloads", "/v1/downloads/", "/v1/downloads/fdai-log-win", "/v1/downloads/fdai-log-win/"] {
+        for path in [
+            "/v1/downloads",
+            "/v1/downloads/",
+            "/v1/downloads/fdai-log",
+            "/v1/downloads/fdai-log/",
+            "/v1/downloads/fdai-log-win",
+            "/v1/downloads/fdai-log-win/",
+        ] {
             let resp = client
                 .request(
                     HyperRequest::builder()
@@ -1595,6 +1629,24 @@ mod tests {
                 .and_then(|v| v.to_str().ok())
                 .unwrap_or("");
             assert!(ct.starts_with("text/html"), "expected text/html for {path}, got {ct}");
+        }
+
+        for hidden_dir in ["/v1/downloads/fdaictl/", "/v1/downloads/fdai-hub/", "/v1/downloads/not-a-tool/"] {
+            let hidden_resp = client
+                .request(
+                    HyperRequest::builder()
+                        .method("GET")
+                        .uri(format!("http://127.0.0.1:{port}{hidden_dir}"))
+                        .body(Full::new(Bytes::new()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                hidden_resp.status(),
+                StatusCode::NOT_FOUND,
+                "expected 404 for {hidden_dir}"
+            );
         }
 
         let css_resp = client

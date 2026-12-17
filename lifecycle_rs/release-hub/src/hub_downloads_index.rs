@@ -1,9 +1,9 @@
 //! Allowlisted classic FTP-style virtual directory index (`/v1/downloads/` and
 //! `/v1/downloads/{tool}/`) for FDAI Release Hub. Never performs raw `read_dir` on disk;
-//! exposes only allowlisted `ALLOWED_DOWNLOAD_TOOLS` x `ALLOWED_DOWNLOAD_TARGETS` artifacts
-//! validated through symlink-safe resolution plus signed verification metadata.
+//! exposes only `PUBLIC_INDEX_DOWNLOAD_TOOLS` x `ALLOWED_DOWNLOAD_TARGETS` artifacts
+//! validated through symlink-safe resolution.
 
-use crate::hub_downloads::{ALLOWED_DOWNLOAD_TARGETS, ALLOWED_DOWNLOAD_TOOLS};
+use crate::hub_downloads::{ALLOWED_DOWNLOAD_TARGETS, PUBLIC_INDEX_DOWNLOAD_TOOLS};
 use crate::hub_routes::{build_response, json_resp};
 use crate::hub_state::format_unix_rfc3339;
 use fdai_http_runtime::axum::http::{header, HeaderMap, StatusCode};
@@ -49,14 +49,6 @@ pub(crate) struct PublishedBinary {
     pub(crate) sha256: Option<String>,
     pub(crate) size_bytes: Option<u64>,
     pub(crate) mtime_secs: Option<u64>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RootMetaSizes {
-    pub(crate) checksums_bytes: u64,
-    pub(crate) manifest_bytes: u64,
-    pub(crate) manifest_sig_bytes: u64,
-    pub(crate) updated_unix_secs: u64,
 }
 
 fn html_escape(input: &str) -> String {
@@ -209,18 +201,16 @@ pub(crate) fn render_root_index_response(
     release_version: &str,
     channel: &str,
     rows: &[PublishedBinary],
-    meta_sizes: RootMetaSizes,
     headers: &HeaderMap,
     head_only: bool,
 ) -> Response {
-    let mut sorted_tools: Vec<&str> = ALLOWED_DOWNLOAD_TOOLS.to_vec();
+    let mut sorted_tools: Vec<&str> = PUBLIC_INDEX_DOWNLOAD_TOOLS.to_vec();
     sorted_tools.sort_unstable();
 
     let mut dir_entries_json: Vec<Value> = Vec::with_capacity(sorted_tools.len());
     let mut ftp_rows: Vec<(String, String, String, String)> = Vec::new();
     let mut total_published_files: usize = 0;
     let mut total_published_bytes: u64 = 0;
-    let mut global_latest_mtime: u64 = 0;
 
     for tool in sorted_tools {
         let mut available_count: usize = 0;
@@ -258,9 +248,6 @@ pub(crate) fn render_root_index_response(
             }
         }
 
-        if tool_latest_mtime > global_latest_mtime {
-            global_latest_mtime = tool_latest_mtime;
-        }
         total_published_files += available_count;
         total_published_bytes = total_published_bytes.saturating_add(tool_bytes);
 
@@ -287,58 +274,7 @@ pub(crate) fn render_root_index_response(
         }));
     }
 
-    let meta_mtime = if global_latest_mtime > 0 {
-        global_latest_mtime
-    } else {
-        meta_sizes.updated_unix_secs
-    };
-    let meta_mtime_str = format_ftp_mtime(meta_mtime);
-
-    let meta_entries: [(&str, &str, u64, &str); 3] = [
-        (
-            "checksums.txt",
-            "/v1/downloads/checksums.txt",
-            meta_sizes.checksums_bytes,
-            "text/plain",
-        ),
-        (
-            "manifest",
-            "/v1/downloads/manifest",
-            meta_sizes.manifest_bytes,
-            "application/json",
-        ),
-        (
-            "manifest.sig",
-            "/v1/downloads/manifest.sig",
-            meta_sizes.manifest_sig_bytes,
-            "text/plain",
-        ),
-    ];
-
-    for (name, path, sz, _) in &meta_entries {
-        ftp_rows.push((
-            (*path).to_string(),
-            (*name).to_string(),
-            meta_mtime_str.clone(),
-            format_ftp_size(*sz),
-        ));
-    }
-
     if prefers_json(headers) {
-        let meta_files_json: Vec<Value> = meta_entries
-            .iter()
-            .map(|(name, path, sz, ct)| {
-                json!({
-                    "name": name,
-                    "type": "file",
-                    "content_type": ct,
-                    "path": path,
-                    "url": format!("{base_url}{path}"),
-                    "size_bytes": sz,
-                    "last_modified": (meta_mtime > 0).then(|| format_unix_rfc3339(meta_mtime)),
-                })
-            })
-            .collect();
         let payload = json!({
             "schema_version": "fdai.release-downloads-index.v1",
             "path": "/v1/downloads/",
@@ -348,7 +284,7 @@ pub(crate) fn render_root_index_response(
             "published_file_count": total_published_files,
             "total_size_bytes": total_published_bytes,
             "directories": dir_entries_json,
-            "files": meta_files_json,
+            "files": [],
         });
         return json_resp(StatusCode::OK, &payload, &[], head_only);
     }
@@ -468,6 +404,7 @@ pub(crate) fn render_tool_index_response(
              <p>Free code signing provided by <a href=\"https://about.signpath.io\" rel=\"noopener noreferrer\">SignPath.io</a>, \
              certificate by <a href=\"https://signpath.org\" rel=\"noopener noreferrer\">SignPath Foundation</a>. \
              This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. \
+             Licensed under <a href=\"https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/LICENSE\" rel=\"noopener noreferrer\">Apache-2.0</a>. \
              See the <a href=\"https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/README.md#code-signing-policy\" rel=\"noopener noreferrer\">full code signing policy</a>.</p>\n\
              </section>\n",
         )
