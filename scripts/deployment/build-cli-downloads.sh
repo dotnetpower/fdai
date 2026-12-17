@@ -13,6 +13,11 @@ OUT_DIR="${FDAI_RELEASE_HUB_BIN_DIR:-${REPO_ROOT}/.fdai/release-hub-downloads}"
 BUILD_LINUX=1
 BUILD_WINDOWS=1
 OFFLINE_FLAG=""
+BUMP_LOG_WIN=1
+
+if [[ "${CI:-}" == "true" || "${CI:-}" == "1" || "${FDAI_NO_VERSION_BUMP:-0}" == "1" ]]; then
+  BUMP_LOG_WIN=0
+fi
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -20,8 +25,10 @@ while [[ $# -gt 0 ]]; do
     --linux-only) BUILD_WINDOWS=0; shift ;;
     --windows-only) BUILD_LINUX=0; shift ;;
     --offline) OFFLINE_FLAG="--offline"; shift ;;
+    --bump) BUMP_LOG_WIN=1; shift ;;
+    --no-bump) BUMP_LOG_WIN=0; shift ;;
     -h|--help)
-      echo "Usage: $0 [--out-dir <dir>] [--linux-only|--windows-only] [--offline]"
+      echo "Usage: $0 [--out-dir <dir>] [--linux-only|--windows-only] [--offline] [--bump|--no-bump]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -39,6 +46,11 @@ case "$host_arch" in
 esac
 
 cd "$REPO_ROOT"
+
+if [[ "$BUMP_LOG_WIN" -eq 1 && -f "${REPO_ROOT}/scripts/deployment/bump-fdai-log-win-version.sh" ]]; then
+  LOG_WIN_VERSION="$(bash "${REPO_ROOT}/scripts/deployment/bump-fdai-log-win-version.sh")"
+  printf '%s\n' "$LOG_WIN_VERSION" > "${OUT_DIR}/fdai-log-win.version"
+fi
 
 if [[ "$BUILD_LINUX" -eq 1 ]]; then
   echo "[cli-dist] Building release Linux (${LINUX_ARCH}) binaries: fdaictl, fdai-log, fdai-log-win..."

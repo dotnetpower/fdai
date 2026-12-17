@@ -25,7 +25,7 @@ endif
 
 .PHONY: dev-up dev-down dev-logs dev-nuke help rust-fullstack-up rust-fullstack-down \
 	modules build build-core build-console build-services build-hubs build-security \
-	build-benchmarks build-tools build-analyzer build-analyzer-lite build-all \
+	build-benchmarks build-tools build-fdai-log-win build-analyzer build-analyzer-lite build-all \
 	check-modules lint-fast test-modules \
 	console-v4-up release-hub-up lifecycle-hub-up lint format test test-timings xtask check-migrations gates check \
 	leaderboard-list leaderboard-scaffold leaderboard-validate leaderboard-probe leaderboard-eval-all \
@@ -106,6 +106,9 @@ build-benchmarks: ## build leaderboard-kit, cybergym, sregym, and evaluation-sdk
 
 build-tools: ## build fdai-deployment-cli and fdai-xtask
 	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) tools
+
+build-fdai-log-win: ## auto-bump patch version and build release Linux+Windows fdai-log-win binaries
+	@bash scripts/deployment/build-fdai-log-win.sh
 
 build-analyzer: ## build standalone vulnerability analyzer (override ANALYZER_FEATURES="lang-python,lang-cpp")
 	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) --analyzer-features "$(ANALYZER_FEATURES)" analyzer

@@ -1462,9 +1462,12 @@ fn cli_ui_disclaimer_alignment_and_zero_rust_jargon() -> Result<(), String> {
     assert!(!CLI_USAGE.contains("Pure-Rust"), "CLI_USAGE should not expose Pure-Rust jargon");
     assert!(CLI_USAGE.contains("reference only"), "CLI_USAGE must include reference notice");
 
-    let banner = Palette::new(true).render_startup_banner("0.1.0");
+    let pkg_ver = env!("CARGO_PKG_VERSION");
+    assert_eq!(report.tool_version, pkg_ver);
+    let banner = Palette::new(true).render_startup_banner(pkg_ver);
     assert!(!banner.contains("Pure-Rust"));
     assert!(banner.contains("참고용 안내"));
+    assert!(banner.contains(&format!("fdai-log-win v{pkg_ver}")));
 
     for color in [false, true] {
         for loc in [WorkbookLocale::Ko, WorkbookLocale::En] {
