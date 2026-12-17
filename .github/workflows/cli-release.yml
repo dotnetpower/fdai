@@ -275,7 +275,9 @@ jobs:
           (github.event_name == 'workflow_dispatch' && inputs.publish_github_release && inputs.release_tag != '')
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          TARGET_SHA: ${{ github.sha }}
           SIGNED_STATUS: ${{ needs.sign-fdai-log-win.result }}
         shell: bash
         run: |
@@ -301,11 +303,13 @@ jobs:
           - **License (\`fdai-log-win\`):** [Apache License, Version 2.0](https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/LICENSE)
           - **Full policy:** [\`tools_rs/fdai-log-win/README.md#code-signing-policy\`](https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/README.md#code-signing-policy)
           EOF
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" bundle/* --clobber
-            gh release edit "$TAG" --notes-file "$NOTES_FILE"
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" bundle/* --repo "$GH_REPO" --clobber
+            gh release edit "$TAG" --repo "$GH_REPO" --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" bundle/* \
+              --repo "$GH_REPO" \
+              --target "$TARGET_SHA" \
               --title "FDAI Standalone CLI ($TAG)" \
               --notes-file "$NOTES_FILE"
           fi
