@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { AUTH_NEBULA_CLASS, mountAuthNebula } from "./login-nebula";
+import { AUTH_NEBULA_CLASS, mountAuthNebula, renderNebulaCloudPixels } from "./login-nebula";
 
 const source = (relative: string) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
@@ -74,6 +74,30 @@ describe("Hub sign-in WebGL nebula backdrop", () => {
 
   it("uses zero inline styles for strict style-src 'self' CSP compliance", () => {
     expect(source("./login-nebula.ts")).not.toMatch(/\.style\b|cssText|innerHTML/);
+  });
+
+  it("avoids WebGL contexts and continuous requestAnimationFrame loops for GPU-free rendering", () => {
+    const code = source("./login-nebula.ts").replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "");
+    expect(code).not.toMatch(/getContext\(\s*["']webgl/);
+    expect(code).not.toMatch(/\brequestAnimationFrame\b/);
+  });
+
+  it("renders Orion-style nebula cloud pixels deterministically in a single fast pass", () => {
+    const w = 128;
+    const h = 72;
+    const pixels = renderNebulaCloudPixels(w, h, 1.15);
+    expect(pixels).toHaveLength(w * h * 4);
+    let maxLuma = 0;
+    let minLuma = 255;
+    for (let i = 0; i < pixels.length; i += 4) {
+      expect(pixels[i + 3]).toBe(255);
+      const luma = 0.2126 * pixels[i]! + 0.7152 * pixels[i + 1]! + 0.0722 * pixels[i + 2]!;
+      if (luma > maxLuma) maxLuma = luma;
+      if (luma < minLuma) minLuma = luma;
+    }
+    // Deep-space dark edges contrasted with luminous nebula clouds
+    expect(minLuma).toBeLessThan(40);
+    expect(maxLuma).toBeGreaterThan(110);
   });
 
   it("uses self-contained --auth-* tokens in dark and light themes without relying solely on --rh-*", () => {
