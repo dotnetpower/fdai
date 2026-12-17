@@ -69,24 +69,74 @@ END
     }
 
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
-    if target_env != "gnu" {
+    if target_env == "gnu" {
+        let windres_candidates = ["x86_64-w64-mingw32-windres", "windres"];
+        for tool in windres_candidates {
+            let status = Command::new(tool)
+                .arg(&rc_path)
+                .arg("-O")
+                .arg("coff")
+                .arg("-o")
+                .arg(&obj_path)
+                .status();
+            if let Ok(exit) = status {
+                if exit.success() && obj_path.exists() {
+                    println!("cargo:rustc-link-arg-bin=fdai-log-win={}", obj_path.display());
+                    return;
+                }
+            }
+        }
         return;
     }
 
-    let windres_candidates = ["x86_64-w64-mingw32-windres", "windres"];
-    for tool in windres_candidates {
-        let status = Command::new(tool)
-            .arg(&rc_path)
-            .arg("-O")
-            .arg("coff")
-            .arg("-o")
-            .arg(&obj_path)
-            .status();
-        if let Ok(exit) = status {
-            if exit.success() && obj_path.exists() {
-                println!("cargo:rustc-link-arg-bin=fdai-log-win={}", obj_path.display());
-                return;
+    if target_env == "msvc" {
+        let res_path = out_dir.join("fdai_log_win_version.res");
+        let mut rc_candidates: Vec<PathBuf> = vec![
+            PathBuf::from("rc.exe"),
+            PathBuf::from("rc"),
+            PathBuf::from("llvm-rc.exe"),
+            PathBuf::from("llvm-rc"),
+        ];
+        if let Some(sdk_rc) = discover_windows_kit_rc() {
+            rc_candidates.insert(0, sdk_rc);
+        }
+        for tool in rc_candidates {
+            let status = Command::new(&tool)
+                .arg("/nologo")
+                .arg("/fo")
+                .arg(&res_path)
+                .arg(&rc_path)
+                .status();
+            if let Ok(exit) = status {
+                if exit.success() && res_path.exists() {
+                    println!("cargo:rustc-link-arg-bin=fdai-log-win={}", res_path.display());
+                    return;
+                }
             }
         }
     }
+}
+
+fn discover_windows_kit_rc() -> Option<PathBuf> {
+    let program_files_x86 = env::var_os("ProgramFiles(x86)")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)"));
+    let kits_bin = program_files_x86.join("Windows Kits").join("10").join("bin");
+    let entries = fs::read_dir(kits_bin).ok()?;
+    let mut versions: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    versions.sort();
+    versions.reverse();
+    for version_dir in versions {
+        for arch in ["x64", "arm64", "x86"] {
+            let candidate = version_dir.join(arch).join("rc.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }

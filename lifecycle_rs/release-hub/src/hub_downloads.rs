@@ -1548,6 +1548,9 @@ mod tests {
         assert!(tool_html.contains(
             "<a href=\"/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.zip\">fdai-log-win-0.1.1-windows-x86_64.zip</a>"
         ));
+        assert!(tool_html.contains("<h2>Code signing policy</h2>"));
+        assert!(tool_html.contains("SignPath Foundation"));
+        assert!(!root_html.contains("<h2>Code signing policy</h2>"));
 
         assert!(validate_tool_slug("fdai-log-win").is_ok());
         assert_eq!(

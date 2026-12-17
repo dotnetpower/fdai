@@ -163,7 +163,11 @@ fn format_ftp_row(
     )
 }
 
-fn render_ftp_document(index_path: &str, rows: &[(String, String, String, String)]) -> String {
+fn render_ftp_document(
+    index_path: &str,
+    rows: &[(String, String, String, String)],
+    footer_html: Option<&str>,
+) -> String {
     let longest_label = rows
         .iter()
         .map(|(_, label, _, _)| label.chars().count())
@@ -182,6 +186,7 @@ fn render_ftp_document(index_path: &str, rows: &[(String, String, String, String
     }
     pre.push_str("<hr>");
     let path_esc = html_escape(index_path);
+    let footer = footer_html.unwrap_or("");
     format!(
         "<!DOCTYPE html>\n\
          <html lang=\"en\">\n\
@@ -193,6 +198,7 @@ fn render_ftp_document(index_path: &str, rows: &[(String, String, String, String
          <body>\n\
          <h1>Index of {path_esc}</h1>\n\
          <pre>{pre}</pre>\n\
+         {footer}\
          </body>\n\
          </html>\n"
     )
@@ -347,7 +353,7 @@ pub(crate) fn render_root_index_response(
         return json_resp(StatusCode::OK, &payload, &[], head_only);
     }
 
-    let html = render_ftp_document("/v1/downloads", &ftp_rows);
+    let html = render_ftp_document("/v1/downloads", &ftp_rows, None);
     build_response(
         StatusCode::OK,
         "text/html; charset=utf-8",
@@ -455,7 +461,20 @@ pub(crate) fn render_tool_index_response(
     ftp_rows.extend(file_rows);
 
     let index_path = format!("/v1/downloads/{tool}");
-    let html = render_ftp_document(&index_path, &ftp_rows);
+    let footer_html = if tool == "fdai-log-win" {
+        Some(
+            "<section aria-label=\"Code signing policy\">\n\
+             <h2>Code signing policy</h2>\n\
+             <p>Free code signing provided by <a href=\"https://about.signpath.io\" rel=\"noopener noreferrer\">SignPath.io</a>, \
+             certificate by <a href=\"https://signpath.org\" rel=\"noopener noreferrer\">SignPath Foundation</a>. \
+             This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. \
+             See the <a href=\"https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/README.md#code-signing-policy\" rel=\"noopener noreferrer\">full code signing policy</a>.</p>\n\
+             </section>\n",
+        )
+    } else {
+        None
+    };
+    let html = render_ftp_document(&index_path, &ftp_rows, footer_html);
 
     build_response(
         StatusCode::OK,
