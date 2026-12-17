@@ -9,7 +9,10 @@ Parameters
 
 Licensor:             FDAI maintainers
 
-Licensed Work:        FDAI - autonomous cloud operations control plane
+Licensed Work:        FDAI - autonomous cloud operations control plane,
+                      excluding `tools_rs/fdai-log-win` (which is licensed
+                      separately under the Apache License, Version 2.0; see
+                      `tools_rs/fdai-log-win/LICENSE`).
                       The Licensed Work is (c) 2026 FDAI maintainers.
 
 Additional Use Grant: None. Any production use of the Licensed Work requires a

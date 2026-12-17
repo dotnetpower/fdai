@@ -226,6 +226,11 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 ## 라이센스
 
-Business Source License 1.1 (BSL 1.1)에 따라 라이선스됩니다. 상업적 사용에는 별도의
-라이선스가 필요하므로 유지관리자에게 문의하세요. 자세한 내용은 [LICENSE](LICENSE)를
-참조하세요.
+[`tools_rs/fdai-log-win`](tools_rs/fdai-log-win/)을 제외한 FDAI 전체는
+Business Source License 1.1 (BSL 1.1)에 따라 라이선스됩니다. BSL 1.1 적용
+대상 작업물의 상업적 사용에는 별도의 라이선스가 필요하므로 유지관리자에게
+문의하세요. 자세한 내용은 [LICENSE](LICENSE)를 참조하세요.
+
+예외: [`tools_rs/fdai-log-win`](tools_rs/fdai-log-win/)은 BSL 1.1 적용에서
+제외되며 Apache License, Version 2.0에 따라 별도 라이선스됩니다
+([`tools_rs/fdai-log-win/LICENSE`](tools_rs/fdai-log-win/LICENSE) 참조).

@@ -28,16 +28,39 @@ All committers, reviewers, and approvers use multi-factor authentication (MFA) o
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
+## License
+
+`tools_rs/fdai-log-win` is explicitly excluded from the root repository's
+Business Source License 1.1 ([`../../LICENSE`](../../LICENSE)) and is licensed
+separately under the **Apache License, Version 2.0** (see [`LICENSE`](LICENSE)).
+
 ## SignPath Foundation Onboarding & Release Checklist
 
-### 1. OSI License Prerequisite (Single-Repository Review Constraint)
+### 1. OSI License Scope & Internal Crate Dependency Constraint
 
-SignPath Foundation requires every signed project and its components to use an [OSI-approved Open Source license](https://opensource.org/licenses) with no commercial dual-licensing or proprietary components.
+SignPath Foundation requires signed projects and their components to use an
+[OSI-approved Open Source license](https://opensource.org/licenses) without
+commercial dual-licensing or proprietary/non-OSS components.
 
-Because `dotnetpower/fdai` currently declares **Business Source License 1.1** in the root [`LICENSE`](../../LICENSE) (which is not an OSI-approved Open Source license), staying inside this single repository without splitting requires a license decision before SignPath Foundation approval:
-
-1. **To pass SignPath Foundation free OSS review in this repository:** Change the repository's [`LICENSE`](../../LICENSE) to an OSI-approved license (such as **Apache-2.0** or **MIT**) without commercial dual-licensing, and ensure at least one public GitHub Release containing `fdai-log-win-windows-x86_64.exe` exists before applying at `https://signpath.org`.
-2. **If BSL 1.1 must remain unchanged in this repository:** SignPath Foundation's free OSS subscription terms do not accept BSL 1.1. In that case, keep this single repository and switch only the signing step in `.github/workflows/cli-release.yml` to a commercial/individual CA certificate (such as Certum Individual Cloud Code Signing).
+- **Package carve-out applied:** `tools_rs/fdai-log-win` declares
+  `license = "Apache-2.0"` ([`Cargo.toml`](Cargo.toml) and [`LICENSE`](LICENSE))
+  and is explicitly excluded from the root repository's **BSL 1.1**
+  [`LICENSE`](../../LICENSE).
+- **Important build-dependency caveat to verify before SignPath review:**
+  [`Cargo.toml`](Cargo.toml) currently links three internal workspace crates
+  (`fdai-contracts`, `fdai-domain-core`, and `fdai-xlsx-export`) that remain
+  under the root **BSL 1.1** license. Because SignPath Foundation's terms
+  prohibit non-OSS components inside signed binaries and review the repository's
+  overall licensing:
+  1. **To make `fdai-log-win.exe` 100% Apache-2.0 self-contained:** Remove or
+     replace the static dependencies on BSL 1.1 workspace crates
+     (`fdai-contracts`, `fdai-domain-core`, `fdai-xlsx-export`) so every line
+     compiled into `fdai-log-win.exe` is under an OSI-approved license.
+  2. **If SignPath Foundation declines due to the root BSL 1.1 monorepo or
+     linked BSL 1.1 crates:** Keep this single repository and BSL 1.1 intact,
+     and switch only the `sign-fdai-log-win` job in
+     `.github/workflows/cli-release.yml` to a commercial/individual CA
+     certificate (such as Certum Individual Cloud Code Signing).
 
 ### 2. SignPath Artifact Configuration (File Metadata Restrictions)
 

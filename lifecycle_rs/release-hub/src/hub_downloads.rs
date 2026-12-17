@@ -1568,6 +1568,8 @@ mod tests {
         ));
         assert!(tool_html.contains("<h2>Code signing policy</h2>"));
         assert!(tool_html.contains("SignPath Foundation"));
+        assert!(tool_html.contains("tools_rs/fdai-log-win/LICENSE"));
+        assert!(tool_html.contains("Apache-2.0"));
         assert!(!root_html.contains("<h2>Code signing policy</h2>"));
 
         assert!(validate_tool_slug("fdai-log").is_ok());
