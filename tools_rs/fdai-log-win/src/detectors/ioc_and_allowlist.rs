@@ -120,24 +120,77 @@ impl OfflineIocMatcher {
     }
 }
 
-/// Operator-supplied allowlist (`--allowlist`) for trusted scanners, backup servers, and NAT IPs.
+/// Operator-supplied allowlist (`--allowlist`) and enterprise AD baseline profile (`--profile`).
 #[derive(Clone, Debug, Default)]
 pub struct OperatorAllowlist {
     pub ips: BTreeSet<String>,
     pub actors: BTreeSet<String>,
+    /// Enterprise AD baseline profile: known Domain Controllers (`dc:DC01`)
+    pub dc_hosts: BTreeSet<String>,
+    /// Known shared Exchange / VDI / NAT / proxy relay hosts or IPs (`relay:`/`exchange:`/`vdi:`/`nat:`)
+    pub relay_hosts: BTreeSet<String>,
+    /// Authorized IAM / SharePoint / Entra Connect DirSync accounts (`sync_account:` — allowed `1131f6aa` read)
+    pub sync_accounts: BTreeSet<String>,
+    /// Authorized backup service accounts (`backup_account:`) and backup process names (`backup_process:`)
+    pub backup_accounts: BTreeSet<String>,
+    pub backup_processes: BTreeSet<String>,
     pub confounder_ctx: SecurityConfounderContext,
 }
 
 impl OperatorAllowlist {
     pub fn load_from_path(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("failed to read allowlist `{}`: {e}", path.display()))?;
+            .map_err(|e| format!("failed to read allowlist/profile `{}`: {e}", path.display()))?;
         Ok(Self::parse_text(&text))
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.ips.extend(other.ips);
+        self.actors.extend(other.actors);
+        self.dc_hosts.extend(other.dc_hosts);
+        self.relay_hosts.extend(other.relay_hosts);
+        self.sync_accounts.extend(other.sync_accounts);
+        self.backup_accounts.extend(other.backup_accounts);
+        self.backup_processes.extend(other.backup_processes);
+        self.confounder_ctx
+            .ci_runner_ip_prefixes
+            .extend(other.confounder_ctx.ci_runner_ip_prefixes);
     }
 
     #[must_use]
     pub fn parse_text(text: &str) -> Self {
         let mut al = Self::default();
+        let trimmed = text.trim();
+        if trimmed.starts_with('{') {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                let push_list = |key: &str, dest: &mut BTreeSet<String>| {
+                    if let Some(arr) = val.get(key).and_then(|v| v.as_array()) {
+                        for item in arr {
+                            if let Some(s) = item.as_str() {
+                                let clean = s.trim().to_ascii_lowercase();
+                                if !clean.is_empty() {
+                                    dest.insert(clean);
+                                }
+                            }
+                        }
+                    }
+                };
+                push_list("ips", &mut al.ips);
+                push_list("actors", &mut al.actors);
+                push_list("users", &mut al.actors);
+                push_list("dc_hosts", &mut al.dc_hosts);
+                push_list("exchange_hosts", &mut al.relay_hosts);
+                push_list("vdi_hosts", &mut al.relay_hosts);
+                push_list("relay_hosts", &mut al.relay_hosts);
+                push_list("nat_ips", &mut al.relay_hosts);
+                push_list("sync_accounts", &mut al.sync_accounts);
+                push_list("backup_accounts", &mut al.backup_accounts);
+                push_list("backup_processes", &mut al.backup_processes);
+                al.confounder_ctx.ci_runner_ip_prefixes = al.ips.iter().cloned().collect();
+                return al;
+            }
+        }
+
         let mut ip_prefixes = Vec::new();
         for raw_line in text.lines() {
             let line = raw_line.trim();
@@ -149,8 +202,26 @@ impl OperatorAllowlist {
                 let clean = ip.trim().to_string();
                 ip_prefixes.push(clean.clone());
                 al.ips.insert(clean);
-            } else if let Some(user) = low.strip_prefix("user:").or_else(|| low.strip_prefix("account:")) {
+            } else if let Some(user) = low
+                .strip_prefix("user:")
+                .or_else(|| low.strip_prefix("account:"))
+            {
                 al.actors.insert(user.trim().to_string());
+            } else if let Some(dc) = low.strip_prefix("dc:") {
+                al.dc_hosts.insert(dc.trim().to_string());
+            } else if let Some(relay) = low
+                .strip_prefix("relay:")
+                .or_else(|| low.strip_prefix("exchange:"))
+                .or_else(|| low.strip_prefix("vdi:"))
+                .or_else(|| low.strip_prefix("nat:"))
+            {
+                al.relay_hosts.insert(relay.trim().to_string());
+            } else if let Some(sync) = low.strip_prefix("sync_account:") {
+                al.sync_accounts.insert(sync.trim().to_string());
+            } else if let Some(bk) = low.strip_prefix("backup_account:") {
+                al.backup_accounts.insert(bk.trim().to_string());
+            } else if let Some(bp) = low.strip_prefix("backup_process:") {
+                al.backup_processes.insert(bp.trim().to_string());
             } else if is_ipv4_literal(&low) {
                 ip_prefixes.push(low.clone());
                 al.ips.insert(low);
@@ -162,7 +233,38 @@ impl OperatorAllowlist {
         al
     }
 
-    /// Returns true if a Medium/Low finding should be suppressed due to explicit allowlist or
+    /// Returns true if an account is registered as an authorized IAM/SharePoint DirSync account
+    /// (suppresses `1131f6aa`-only High alert, never suppresses `1131f6ad` hash-replication Critical).
+    #[must_use]
+    pub fn is_authorized_sync_account(&self, actor: &str) -> bool {
+        let low = actor.trim().to_ascii_lowercase();
+        let short = low.rsplit('\\').next().unwrap_or(&low);
+        self.sync_accounts.contains(&low) || self.sync_accounts.contains(short)
+    }
+
+    /// Returns true if a host or IP is registered as an enterprise Exchange/VDI/NAT relay.
+    #[must_use]
+    pub fn is_registered_relay(&self, ip_or_host: &str) -> bool {
+        let low = ip_or_host.trim().to_ascii_lowercase();
+        !low.is_empty() && self.relay_hosts.contains(&low)
+    }
+
+    /// Returns true if an actor/process matches an authorized enterprise backup profile.
+    #[must_use]
+    pub fn is_authorized_backup(&self, actor: &str, proc_name: &str) -> bool {
+        let a_low = actor.trim().to_ascii_lowercase();
+        let a_short = a_low.rsplit('\\').next().unwrap_or(&a_low);
+        let p_low = proc_name.trim().to_ascii_lowercase();
+        (!a_low.is_empty()
+            && (self.backup_accounts.contains(&a_low) || self.backup_accounts.contains(a_short)))
+            || (!p_low.is_empty()
+                && self
+                    .backup_processes
+                    .iter()
+                    .any(|bp| !bp.is_empty() && p_low.contains(bp)))
+    }
+
+    /// Returns true if a Medium/Low/High finding should be suppressed due to explicit allowlist or
     /// FDAI `is_confounded_runner_or_maintenance` match (Critical findings are never silently hidden).
     #[must_use]
     pub fn should_suppress(&self, f: &ForensicFinding, ua: &str) -> bool {
@@ -171,10 +273,21 @@ impl OperatorAllowlist {
         }
         let ip_low = f.source_ip.trim().to_ascii_lowercase();
         let actor_low = f.actor.trim().to_ascii_lowercase();
+        let host_low = f.source_host.trim().to_ascii_lowercase();
         if !ip_low.is_empty() && self.ips.contains(&ip_low) {
             return true;
         }
         if !actor_low.is_empty() && self.actors.contains(&actor_low) {
+            return true;
+        }
+        if f.rule_id == "AD-DCSYNC-001" && self.is_authorized_sync_account(&f.actor) {
+            return true;
+        }
+        if matches!(
+            f.rule_id.as_str(),
+            "AD-SPRAY-006" | "EXCH-SPRAY-HARVEST-006" | "EDGE-VPN-SPRAY-001"
+        ) && (self.is_registered_relay(&ip_low) || self.is_registered_relay(&host_low))
+        {
             return true;
         }
         if !self.confounder_ctx.ci_runner_ip_prefixes.is_empty()

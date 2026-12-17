@@ -590,6 +590,62 @@ fn parse_json_line(line: &str, source_file: &str, line_no: u64) -> Vec<OnPremEve
 
 fn json_value_to_event(v: &Value, source_file: &str, line_no: u64) -> Option<OnPremEvent> {
     let obj = v.as_object()?;
+
+    // Native Round-2 ingestion for read-only PowerShell live triage snapshots (`fdai.triage.v1`)
+    if obj.get("schema").and_then(Value::as_str) == Some("fdai.triage.v1") {
+        let ts_ms = obj
+            .get("timestamp_utc")
+            .and_then(Value::as_str)
+            .and_then(parse_flexible_timestamp_ms)
+            .unwrap_or(0);
+        let mut fields = BTreeMap::new();
+        for (k, val) in obj {
+            if let Some(s) = scalar_to_string(val) {
+                fields.insert(k.clone(), s);
+            }
+        }
+        let host = obj
+            .get("host")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let actor = obj
+            .get("actor")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let source_ip = obj
+            .get("source_ip")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let target_object = obj
+            .get("target")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let detail = obj
+            .get("detail")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        return Some(OnPremEvent {
+            timestamp_ms: ts_ms,
+            domain: Some(LogDomain::WindowsEvent),
+            channel: String::from("fdai-triage"),
+            provider: String::from("FDAI-Live-Triage"),
+            computer: host,
+            actor,
+            source_ip,
+            target_object,
+            fields,
+            raw_excerpt: truncate_str(&detail, 1200),
+            source_file: source_file.to_string(),
+            source_pointer: format!("L{line_no}"),
+            ..OnPremEvent::default()
+        });
+    }
+
     let mut ev = OnPremEvent {
         source_file: source_file.to_string(),
         source_pointer: format!("L{line_no}"),

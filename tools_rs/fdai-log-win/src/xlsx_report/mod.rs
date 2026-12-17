@@ -911,6 +911,54 @@ fn build_charts(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> Vec<Chart
     charts
 }
 
+fn format_sample_evidence_cell(
+    samples: &[crate::model::SampleEvidence],
+    masker: &Masker,
+) -> String {
+    if samples.is_empty() {
+        return String::from("-");
+    }
+    let mut lines = Vec::with_capacity(samples.len().min(3));
+    for s in samples.iter().take(3) {
+        let mut parts: Vec<String> = Vec::new();
+        if !s.timestamp_utc.is_empty() && s.timestamp_utc != "unknown" {
+            parts.push(s.timestamp_utc.clone());
+        }
+        if let Some(eid) = s.event_id {
+            parts.push(format!("EID={eid}"));
+        }
+        if !s.channel.is_empty() {
+            parts.push(format!("Ch={}", s.channel));
+        }
+        if !s.host.is_empty() {
+            parts.push(format!("Host={}", masker.mask_host(&s.host)));
+        }
+        if !s.actor.is_empty() {
+            parts.push(format!("Actor={}", masker.mask_account(&s.actor)));
+        }
+        if !s.source_ip.is_empty() {
+            parts.push(format!("IP={}", masker.mask_ip(&s.source_ip)));
+        }
+        if !s.process_name.is_empty() {
+            parts.push(format!("Proc={}", s.process_name));
+        }
+        if !s.target_object.is_empty() {
+            parts.push(format!("Target={}", s.target_object));
+        }
+        if !s.access_mask.is_empty() {
+            parts.push(format!("Access={}", s.access_mask));
+        }
+        if !s.guid.is_empty() {
+            parts.push(format!("GUID={}", s.guid));
+        }
+        if !s.status_code.is_empty() {
+            parts.push(format!("Status={}", s.status_code));
+        }
+        lines.push(parts.join(" | "));
+    }
+    lines.join("\n")
+}
+
 /// Sheet 1: Plain-language Findings & Explanations (the most valuable sheet for understanding results!).
 fn build_findings_guide_sheet(
     report: &OnPremAnalysisReport,
@@ -920,6 +968,8 @@ fn build_findings_guide_sheet(
     let mut rows: Vec<Vec<CellValue>> = Vec::new();
     for rs in &report.rule_summaries {
         let spec = lookup_rule(&rs.rule_id);
+        let (disp_en, disp_ko, disp_mitre, disp_what_en, disp_what_ko) =
+            lookup_rule_display(&rs.rule_id);
         let sev = rs.severity.unwrap_or(spec.severity);
         let dom = rs.domain.unwrap_or(spec.domain);
         let span = format_ts_span(rs.first_seen_ms, rs.last_seen_ms);
@@ -929,16 +979,18 @@ fn build_findings_guide_sheet(
             masker.mask_list("USER", &rs.sample_actors, 5),
             masker.mask_list("IP", &rs.sample_ips, 5),
         );
+        let evidence_cell = format_sample_evidence_cell(&rs.sample_evidence, masker);
         rows.push(vec![
             CellValue::text(sev.label(loc)),
             CellValue::text(&rs.rule_id),
             CellValue::text(dom.label(loc)),
-            CellValue::text(spec.title(loc)),
-            CellValue::text(format!("{} ({})", spec.mitre_id, spec.mitre_tactic)),
+            CellValue::text(loc.pick(&disp_en, &disp_ko)),
+            CellValue::text(format!("{disp_mitre} ({})", spec.mitre_tactic)),
             CellValue::Integer(rs.count as i64),
             CellValue::text(span),
             CellValue::text(ioc_summary),
-            CellValue::text(spec.what(loc)),
+            CellValue::text(evidence_cell),
+            CellValue::text(loc.pick(&disp_what_en, &disp_what_ko)),
             CellValue::text(spec.impact(loc)),
             CellValue::text(spec.fp_check(loc)),
             CellValue::text(spec.remediation(loc)),
@@ -952,6 +1004,7 @@ fn build_findings_guide_sheet(
             CellValue::text(loc.pick("No intrusion rules matched", "탐지된 침해 규칙 없음")),
             CellValue::text("-"),
             CellValue::Integer(0),
+            CellValue::text("-"),
             CellValue::text("-"),
             CellValue::text("-"),
             CellValue::text(loc.pick("No breach indicators observed in analyzed events.", "분석된 이벤트에서 침해 의심 패턴이 발견되지 않았습니다.")),
@@ -986,6 +1039,7 @@ fn build_findings_guide_sheet(
             col(loc.pick("Hit Count", "탐지 건수"), ColumnKind::Integer, 11.0, 14.0, false, ColumnTotal::Sum),
             col(loc.pick("Observed Window (UTC)", "발생 기간 (UTC)"), ColumnKind::Text, 22.0, 34.0, true, ColumnTotal::None),
             col(loc.pick("Key IOCs (Hosts / Accounts / IPs)", "주요 식별 IOC (서버 / 계정 / IP)"), ColumnKind::Text, 30.0, 48.0, true, ColumnTotal::None),
+            col(loc.pick("Representative Raw Sample Evidence (3-5s Check)", "대표 원본 증거 발췌 (정탐/오탐 즉시 검증)"), ColumnKind::Text, 42.0, 66.0, true, ColumnTotal::None),
             col(loc.pick("What Happened (Explanation)", "무슨 공격/행위인가 (상세 설명)"), ColumnKind::Text, 40.0, 58.0, true, ColumnTotal::None),
             col(loc.pick("Security Impact", "왜 위험한가 (위험 영향)"), ColumnKind::Text, 34.0, 50.0, true, ColumnTotal::None),
             col(loc.pick("Legitimate Activity Check", "정상 작업 구분 기준"), ColumnKind::Text, 32.0, 48.0, true, ColumnTotal::None),

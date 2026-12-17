@@ -155,6 +155,24 @@ pub fn render_markdown_report(report: &OnPremAnalysisReport, loc: WorkbookLocale
         report.low_count,
         report.kill_chains.len()
     ));
+    if report.duplicate_files_skipped > 0 || report.duplicate_events_skipped > 0 {
+        out.push_str(&format!(
+            "- **{}**: {} {} / {} {}\n",
+            loc.pick("Deduplication", "자동 중복 제거"),
+            report.duplicate_files_skipped,
+            loc.pick("duplicate file/archive member(s) skipped", "개 중복 파일·압축 멤버 제외"),
+            report.duplicate_events_skipped,
+            loc.pick("overlapping EVTX record(s) skipped", "건 중복 EVTX 레코드 제외"),
+        ));
+    }
+    if !report.ontology_inference.pre_ransomware_stages.is_empty() {
+        out.push_str(&format!(
+            "- **{}**: {}/6 {}\n",
+            loc.pick("Pre-Ransomware Stages Observed", "랜섬웨어 전조 킬체인 관측"),
+            report.ontology_inference.pre_ransomware_stages.len(),
+            loc.pick("stage(s) active — run --emit-triage-script for read-only live host check", "개 단계 관측 — --emit-triage-script로 읽기전용 현장 조사 권장"),
+        ));
+    }
     out.push_str(&format!(
         "- **{}**: {}\n\n",
         loc.pick("Reference Notice", "참고용 안내"),

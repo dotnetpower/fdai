@@ -248,6 +248,131 @@ impl OnPremEvent {
     }
 }
 
+/// Representative raw-field forensic sample attached to a rule summary or incident episode
+/// so an operator can verify true-positive vs false-positive within 5 seconds.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SampleEvidence {
+    pub timestamp_utc: String,
+    #[serde(default)]
+    pub event_id: Option<u32>,
+    #[serde(default)]
+    pub channel: String,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default)]
+    pub actor: String,
+    #[serde(default)]
+    pub source_ip: String,
+    #[serde(default)]
+    pub process_name: String,
+    #[serde(default)]
+    pub target_object: String,
+    #[serde(default)]
+    pub access_mask: String,
+    #[serde(default)]
+    pub guid: String,
+    #[serde(default)]
+    pub status_code: String,
+    #[serde(default)]
+    pub source_file: String,
+    #[serde(default)]
+    pub excerpt: String,
+}
+
+impl SampleEvidence {
+    /// Extract structured high-signal verification fields from a normalized [`OnPremEvent`].
+    #[must_use]
+    pub fn from_event(ev: &OnPremEvent, timestamp_utc: &str) -> Self {
+        let access_mask = ev
+            .field_ci("AccessMask")
+            .or_else(|| ev.field_ci("AccessList"))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let guid = ev
+            .field_ci("Properties")
+            .or_else(|| ev.field_ci("ObjectType"))
+            .and_then(extract_guid_snippet)
+            .unwrap_or_default();
+        let status_code = if !ev.sub_status.is_empty() && ev.sub_status != "0x0" {
+            if !ev.status_code.is_empty() && ev.status_code != ev.sub_status {
+                format!("{}/{}", ev.status_code, ev.sub_status)
+            } else {
+                ev.sub_status.clone()
+            }
+        } else if !ev.status_code.is_empty() {
+            ev.status_code.clone()
+        } else if let Some(st) = ev.http_status {
+            format!("HTTP {st}")
+        } else {
+            String::new()
+        };
+        let target_object = if !ev.target_object.is_empty() {
+            ev.target_object.clone()
+        } else if !ev.http_uri.is_empty() {
+            ev.http_uri.clone()
+        } else {
+            ev.field_ci("RelativeTargetName")
+                .or_else(|| ev.field_ci("ShareName"))
+                .or_else(|| ev.field_ci("ObjectName"))
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        let process_name = if !ev.process_name.is_empty() {
+            ev.process_name.clone()
+        } else if !ev.command_line.is_empty() {
+            truncate_chars(&ev.command_line, 140)
+        } else {
+            String::new()
+        };
+        let excerpt_src = if !ev.command_line.is_empty() {
+            ev.command_line.as_str()
+        } else {
+            ev.raw_excerpt.as_str()
+        };
+        Self {
+            timestamp_utc: timestamp_utc.to_string(),
+            event_id: ev.event_id,
+            channel: ev.channel.clone(),
+            host: ev.computer.clone(),
+            actor: ev.effective_actor().to_string(),
+            source_ip: ev.source_ip.clone(),
+            process_name: truncate_chars(&process_name, 140),
+            target_object: truncate_chars(&target_object, 180),
+            access_mask: truncate_chars(&access_mask, 80),
+            guid,
+            status_code: truncate_chars(&status_code, 48),
+            source_file: ev.source_file.clone(),
+            excerpt: truncate_chars(excerpt_src, 220),
+        }
+    }
+}
+
+fn extract_guid_snippet(s: &str) -> Option<String> {
+    for tok in s.split(|c: char| !c.is_ascii_hexdigit() && c != '-') {
+        if tok.len() == 36
+            && tok.as_bytes().get(8) == Some(&b'-')
+            && tok.as_bytes().get(13) == Some(&b'-')
+            && tok.as_bytes().get(18) == Some(&b'-')
+            && tok.as_bytes().get(23) == Some(&b'-')
+        {
+            return Some(tok.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    let trimmed = s.trim();
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_string();
+    }
+    let mut out: String = trimmed.chars().take(max_chars).collect();
+    out.push_str("...");
+    out
+}
+
 /// Individual forensic finding emitted by deterministic or stateful intrusion detectors.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ForensicFinding {
@@ -272,6 +397,8 @@ pub struct ForensicFinding {
     pub evidence_summary_ko: String,
     pub source_file: String,
     pub source_pointer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sample_evidence: Option<SampleEvidence>,
 }
 
 /// Structured Who / When / From-Server -> To-Server / How / Outcome forensic attribution record.
@@ -311,6 +438,8 @@ pub struct RuleHitSummary {
     pub sample_actors: BTreeSet<String>,
     pub sample_ips: BTreeSet<String>,
     pub sample_targets: BTreeSet<String>,
+    #[serde(default)]
+    pub sample_evidence: Vec<SampleEvidence>,
 }
 
 /// Correlated multi-stage intrusion kill-chain discovered across logs/domains.
@@ -791,6 +920,10 @@ pub struct OnPremAnalysisReport {
     pub elapsed_ms: u64,
     pub files_scanned: usize,
     pub skipped_files_count: usize,
+    #[serde(default)]
+    pub duplicate_files_skipped: usize,
+    #[serde(default)]
+    pub duplicate_events_skipped: u64,
     pub total_events_seen: u64,
     pub in_window_events: u64,
     pub skipped_out_of_window: u64,

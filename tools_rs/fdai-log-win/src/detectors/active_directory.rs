@@ -22,6 +22,8 @@ pub struct ActiveDirectoryDetector {
     ip_enum_users: BTreeMap<String, BTreeSet<String>>,
     /// Source IP -> failure count & last fail timestamp (for Breakout detection).
     ip_fail_counts: BTreeMap<String, (u32, i64)>,
+    /// Source IP -> successful logon count (for relay/VDI/Exchange failure-ratio calibration).
+    ip_success_counts: BTreeMap<String, u32>,
     /// IPs already alerted for spray / enum (to avoid alert storms).
     spray_alerted_ips: BTreeSet<String>,
     /// Account -> distinct RC4 SPNs requested (Event 4769).
@@ -108,32 +110,77 @@ impl ActiveDirectoryDetector {
         }
 
         // DS-Replication-Get-Changes / Get-Changes-All / Get-Changes-In-Filtered-Set GUIDs
-        let has_repl_guid = combined.contains("1131f6ad-9c07-11d1-f79f-00c04fc2dcd2")
-            || combined.contains("1131f6aa-9c07-11d1-f79f-00c04fc2dcd2")
-            || combined.contains("89e95b76-444d-4c62-991a-0facbeda640c")
+        // Differentiate full password-hash replication (`1131f6ad` / `89e95b76`: CRITICAL) from
+        // directory-change read (`1131f6aa` only — commonly SharePoint/IAM DirSync: HIGH verification).
+        let has_get_changes_all = combined.contains("1131f6ad-9c07-11d1-f79f-00c04fc2dcd2")
+            || combined.contains("ds-replication-get-changes-all");
+        let has_get_changes_filtered = combined.contains("89e95b76-444d-4c62-991a-0facbeda640c");
+        let has_get_changes_only = combined.contains("1131f6aa-9c07-11d1-f79f-00c04fc2dcd2")
             || combined.contains("ds-replication-get-changes");
-        if !has_repl_guid {
+        if !has_get_changes_all && !has_get_changes_filtered && !has_get_changes_only {
             return;
         }
         // Domain Controller machine accounts legitimately end with '$' (skip normal DC$ sync unless suspicious)
         if actor_short.ends_with('$') && !actor_short.to_ascii_lowercase().contains("msol") {
             return;
         }
+        let (sev, guid_code, guid_label, en_msg, ko_msg) = if has_get_changes_all {
+            (
+                Severity::Critical,
+                "1131f6ad-9c07-11d1-f79f-00c04fc2dcd2",
+                "4662 (DCSync Get-Changes-All: 1131f6ad)",
+                format!(
+                    "Non-DC account `{actor}` invoked `DS-Replication-Get-Changes-All` (GUID `1131f6ad-9c07-11d1-f79f-00c04fc2dcd2`) on `{}` — full domain password hash replication (DCSync).",
+                    non_empty(&ev.computer, "DC")
+                ),
+                format!(
+                    "DC 머신 계정이 아닌 `{actor}`가 `{}`에서 암호 해시 복제 권한 `DS-Replication-Get-Changes-All` (GUID `1131f6ad`)을 호출했습니다. 확정급 DCSync 자격증명 탈취 시도로 즉시 차단이 필요합니다.",
+                    non_empty(&ev.computer, "DC")
+                ),
+            )
+        } else if has_get_changes_filtered {
+            (
+                Severity::Critical,
+                "89e95b76-444d-4c62-991a-0facbeda640c",
+                "4662 (DCSync Filtered-Set: 89e95b76)",
+                format!(
+                    "Non-DC account `{actor}` invoked `DS-Replication-Get-Changes-In-Filtered-Set` (GUID `89e95b76-444d-4c62-991a-0facbeda640c`) on `{}` — secret attribute replication.",
+                    non_empty(&ev.computer, "DC")
+                ),
+                format!(
+                    "DC 머신 계정이 아닌 `{actor}`가 `{}`에서 필터 비밀 복제 권한 `DS-Replication-Get-Changes-In-Filtered-Set` (GUID `89e95b76`)을 호출했습니다. 비인가 DCSync 여부를 즉시 검증하세요.",
+                    non_empty(&ev.computer, "DC")
+                ),
+            )
+        } else {
+            (
+                Severity::High,
+                "1131f6aa-9c07-11d1-f79f-00c04fc2dcd2",
+                "4662 (AD Dir-Changes Read: 1131f6aa)",
+                format!(
+                    "Non-DC account `{actor}` invoked `DS-Replication-Get-Changes` ONLY (GUID `1131f6aa-9c07-11d1-f79f-00c04fc2dcd2`, without `1131f6ad` hash-read) on `{}` — verify whether authorized IAM/SharePoint/Entra DirSync service account vs DCSync recon.",
+                    non_empty(&ev.computer, "DC")
+                ),
+                format!(
+                    "`{actor}`가 `{}`에서 디렉터리 변경 읽기 권한 `DS-Replication-Get-Changes` (GUID `1131f6aa` 단독, 암호 해시 복제 `1131f6ad` 미포함)을 호출했습니다. SharePoint User Profile Sync·IAM 동기화 공식 계정 여부를 확인하고 미인가 계정이면 즉시 권한을 회수하세요.",
+                    non_empty(&ev.computer, "DC")
+                ),
+            )
+        };
+        let tgt = if ev.target_object.is_empty() {
+            format!("GUID={guid_code}")
+        } else {
+            format!("{} [GUID={guid_code}]", ev.target_object)
+        };
         out.push(make_finding(
             ev,
             "AD-DCSYNC-001",
             LogDomain::ActiveDirectory,
-            Severity::Critical,
-            String::from("4662 (DS Replication)"),
-            ev.target_object.clone(),
-            format!(
-                "Non-DC account `{actor}` invoked AD Directory Replication GUID on `{}` (classic DCSync credential extraction).",
-                non_empty(&ev.computer, "DC")
-            ),
-            format!(
-                "DC 머신 계정이 아닌 `{actor}` 계정이 `{}`에서 AD 디렉터리 복제 권한(DCSync GUID)을 호출했습니다. 도메인 전체 암호 해시 탈취 시도로 즉시 확인이 필요합니다.",
-                non_empty(&ev.computer, "DC")
-            ),
+            sev,
+            String::from(guid_label),
+            tgt,
+            en_msg,
+            ko_msg,
         ));
     }
 
@@ -317,6 +364,7 @@ impl ActiveDirectoryDetector {
         let ip = ev.source_ip.trim();
         let target = non_empty(&ev.target_user, ev.effective_actor());
         let sub_low = ev.sub_status.trim().to_ascii_lowercase();
+        let status_low = ev.status_code.trim().to_ascii_lowercase();
 
         // Policy-violation logon failure (`0xC000006F` outside logon hours / `0xC0000070` unauthorized workstation)
         if matches!(sub_low.as_str(), "0xc000006f" | "0xc0000070") {
@@ -336,15 +384,32 @@ impl ActiveDirectoryDetector {
             ));
         }
 
-        if ip.is_empty() || ip == "-" || ip == "127.0.0.1" || ip == "::1" {
+        // Skip non-IP placeholders (`WORKSTATION`, `local`, `-`, `::`, `0.0.0.0`, `localhost`, hostnames)
+        if !is_valid_network_source_ip(ip) {
             return;
         }
+
+        // Exclude routine operational/expired/disabled/already-locked status codes from password-spray counting.
+        // Only bad-password (`0xC000006A`), unknown-user (`0xC0000064`/`0x6`), Kerberos pre-auth fail (`0x18`),
+        // or unspecified failure statuses count as active credential guessing.
+        let eff_code = if !sub_low.is_empty() && sub_low != "0x0" {
+            sub_low.as_str()
+        } else {
+            status_low.as_str()
+        };
+        if matches!(
+            eff_code,
+            "0xc0000071" | "0xc0000072" | "0xc0000193" | "0xc0000234" | "0xc000006e"
+        ) {
+            return;
+        }
+
         if self.ip_failed_users.len() < MAX_TRACKED_STATE {
             self.ip_failed_users
                 .entry(ip.to_string())
                 .or_default()
                 .insert(target.to_ascii_lowercase());
-            if matches!(sub_low.as_str(), "0xc0000064" | "0x6") {
+            if matches!(eff_code, "0xc0000064" | "0x6") {
                 self.ip_enum_users
                     .entry(ip.to_string())
                     .or_default()
@@ -358,6 +423,17 @@ impl ActiveDirectoryDetector {
         let distinct_users = self.ip_failed_users.get(ip).map(BTreeSet::len).unwrap_or(0);
         let enum_users = self.ip_enum_users.get(ip).map(BTreeSet::len).unwrap_or(0);
         let total_fails = self.ip_fail_counts.get(ip).map(|v| v.0).unwrap_or(0);
+        let total_ok = self.ip_success_counts.get(ip).copied().unwrap_or(0);
+
+        // Identify enterprise relay / mail / VDI gateways where normal successful logins overwhelmingly
+        // outnumber typo failures (`ok >= 50 && ok >= fails * 5`) or Workstation/Caller is an Exchange/VDI host.
+        let src_host_low = ev.source_host.to_ascii_lowercase();
+        let is_likely_enterprise_relay = (total_ok >= 50 && total_ok >= total_fails.saturating_mul(5))
+            || src_host_low.starts_with("exch")
+            || src_host_low.starts_with("vdi")
+            || src_host_low.starts_with("citrix")
+            || src_host_low.contains("mailgw")
+            || src_host_low.contains("proxy");
 
         if enum_users >= SPRAY_DISTINCT_USERS_THRESHOLD
             && self.spray_alerted_ips.insert(format!("enum:{ip}"))
@@ -378,27 +454,61 @@ impl ActiveDirectoryDetector {
             ));
         }
 
-        if (distinct_users >= SPRAY_DISTINCT_USERS_THRESHOLD || total_fails >= BRUTE_FORCE_FAIL_THRESHOLD)
+        let effective_distinct_threshold = if is_likely_enterprise_relay {
+            SPRAY_DISTINCT_USERS_THRESHOLD.saturating_mul(4)
+        } else {
+            SPRAY_DISTINCT_USERS_THRESHOLD
+        };
+        let effective_fail_threshold = if is_likely_enterprise_relay {
+            BRUTE_FORCE_FAIL_THRESHOLD.saturating_mul(5)
+        } else {
+            BRUTE_FORCE_FAIL_THRESHOLD
+        };
+        if (distinct_users >= effective_distinct_threshold || total_fails >= effective_fail_threshold)
+            && !(total_ok >= 100 && total_ok >= total_fails.saturating_mul(10))
             && self.spray_alerted_ips.insert(ip.to_string())
         {
+            let sev = if is_likely_enterprise_relay {
+                Severity::Medium
+            } else {
+                Severity::High
+            };
+            let relay_note_en = if is_likely_enterprise_relay {
+                format!(" [Relay/Gateway context: {total_ok} successes also observed from `{ip}` — verify upstream client IP on Exchange/VDI/NAT]")
+            } else {
+                String::new()
+            };
+            let relay_note_ko = if is_likely_enterprise_relay {
+                format!(" [중계/메일/VDI 추정: `{ip}`에서 정상 로그인 {total_ok}건도 동반 관측됨 — 원 출발지 클라이언트 IP를 중계 서버 로그에서 확인하세요]")
+            } else {
+                String::new()
+            };
             out.push(make_finding(
                 ev,
                 "AD-SPRAY-006",
                 LogDomain::ActiveDirectory,
-                Severity::High,
-                format!("{eid} (Auth Failure Burst)"),
+                sev,
+                format!("{eid} (Auth Failure Burst, Code={})", if eff_code.is_empty() { "fail" } else { eff_code }),
                 format!("{distinct_users} accounts / {total_fails} fails"),
                 format!(
-                    "Source IP `{ip}` triggered {total_fails} auth failures across {distinct_users} distinct AD accounts (Password Spray / Brute-Force)."
+                    "Source IP `{ip}` triggered {total_fails} bad-credential auth failures across {distinct_users} distinct AD accounts (Password Spray / Brute-Force).{relay_note_en}"
                 ),
                 format!(
-                    "출발지 IP `{ip}`에서 서로 다른 {distinct_users}개 AD 계정에 대해 총 {total_fails}회 인증 실패가 집중 발생했습니다(패스워드 스프레이 / 무차별 대입)."
+                    "출발지 IP `{ip}`에서 서로 다른 {distinct_users}개 AD 계정에 대해 총 {total_fails}회 유효 암호 불일치 실패가 집중 발생했습니다(패스워드 스프레이 / 무차별 대입).{relay_note_ko}"
                 ),
             ));
         }
     }
 
-    fn check_pth_and_breakout(&self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
+    fn check_pth_and_breakout(&mut self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
+        let ip_clean = ev.source_ip.trim();
+        if is_valid_network_source_ip(ip_clean) && self.ip_success_counts.len() < MAX_TRACKED_STATE {
+            let c = self
+                .ip_success_counts
+                .entry(ip_clean.to_string())
+                .or_insert(0);
+            *c = c.saturating_add(1);
+        }
         let lt = ev.logon_type.unwrap_or(0);
         let auth_pkg = ev
             .field_ci("AuthenticationPackageName")
@@ -673,6 +783,9 @@ impl ActiveDirectoryDetector {
             || obj.contains("\\security")
             || obj.contains("ntds.dit");
         if (is_vss && is_cred_hive) || obj.contains("\\ntds\\ntds.dit") {
+            if is_legitimate_dc_backup_ntds_access(ev) {
+                return;
+            }
             out.push(make_finding(
                 ev,
                 "AD-SHADOWCOPY-019",
@@ -1073,13 +1186,15 @@ pub(crate) fn make_finding(
     let spec = lookup_rule(rule_id);
     let method = infer_attack_method(ev, &event_or_status);
     let outcome = infer_attack_outcome(ev);
+    let timestamp_utc = if ev.timestamp_ms > 0 {
+        unix_ms_to_iso_utc(ev.timestamp_ms)
+    } else {
+        String::from("unknown")
+    };
+    let sample_evidence = Some(crate::model::SampleEvidence::from_event(ev, &timestamp_utc));
     ForensicFinding {
         timestamp_ms: ev.timestamp_ms,
-        timestamp_utc: if ev.timestamp_ms > 0 {
-            unix_ms_to_iso_utc(ev.timestamp_ms)
-        } else {
-            String::from("unknown")
-        },
+        timestamp_utc,
         rule_id: rule_id.to_string(),
         domain,
         severity,
@@ -1099,6 +1214,7 @@ pub(crate) fn make_finding(
         evidence_summary_ko: summary_ko,
         source_file: ev.source_file.clone(),
         source_pointer: ev.source_pointer.clone(),
+        sample_evidence,
     }
 }
 
@@ -1177,6 +1293,84 @@ fn infer_attack_outcome(ev: &OnPremEvent) -> String {
         Some(4688 | 1 | 4104 | 4103) => String::from("Executed (Process/Script)"),
         _ => String::from("Observed"),
     }
+}
+
+/// Returns true only for real routable/private IPv4 or IPv6 literals, excluding placeholders
+/// such as `WORKSTATION`, `local`, `-`, `::`, `0.0.0.0`, `127.0.0.1`, `::1`, or hostnames.
+pub(crate) fn is_valid_network_source_ip(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty()
+        || s == "-"
+        || s == "::"
+        || s == "::1"
+        || s == "0.0.0.0"
+        || s == "127.0.0.1"
+        || s.eq_ignore_ascii_case("localhost")
+        || s.eq_ignore_ascii_case("local")
+        || s.eq_ignore_ascii_case("workstation")
+        || s.eq_ignore_ascii_case("unknown")
+        || s.eq_ignore_ascii_case("n/a")
+    {
+        return false;
+    }
+    let clean = s.strip_prefix("::ffff:").unwrap_or(s);
+    clean.parse::<std::net::IpAddr>().is_ok()
+}
+
+/// Distinguish legitimate Domain Controller self-backup (`DC$` / `SYSTEM` running Windows Backup
+/// `wbengine.exe`, `vssvc.exe`, `lsass.exe`, or authorized enterprise backup daemons) from
+/// interactive credential extraction tools (`ntdsutil`, `esentutl`, `vssadmin`, `powershell`, etc.).
+pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
+    let cmd_low = ev.command_line.to_ascii_lowercase();
+    let proc_low = ev.process_name.to_ascii_lowercase();
+    let raw_low = ev.raw_excerpt.to_ascii_lowercase();
+    let combined = format!("{proc_low} {cmd_low}");
+
+    let attack_tools = [
+        "ntdsutil",
+        "esentutl",
+        "vssadmin",
+        "wmic",
+        "powershell",
+        "pwsh",
+        "cmd.exe",
+        "diskshadow",
+        "robocopy",
+        "xcopy",
+        "impacket",
+        "secretsdump",
+        "mimikatz",
+        "7z.exe",
+        "7za.exe",
+        "python",
+    ];
+    if attack_tools.iter().any(|t| combined.contains(t) || raw_low.contains(t)) {
+        return false;
+    }
+
+    let actor = ev.effective_actor();
+    let actor_short = actor.rsplit('\\').next().unwrap_or(actor).trim();
+    let is_dc_or_system = actor_short.ends_with('$')
+        || actor_short.eq_ignore_ascii_case("system")
+        || actor_short.eq_ignore_ascii_case("nt authority\\system");
+
+    let legit_backup_procs = [
+        "wbengine.exe",
+        "vssvc.exe",
+        "lsass.exe",
+        "svchost.exe",
+        "veeam",
+        "beremote.exe",
+        "dpmra.exe",
+        "cvd.exe",
+        "clbackup.exe",
+        "ntbackup.exe",
+    ];
+    let has_legit_proc = legit_backup_procs
+        .iter()
+        .any(|p| proc_low.contains(p) || raw_low.contains(p));
+
+    is_dc_or_system && has_legit_proc
 }
 
 pub(crate) fn non_empty<'a>(primary: &'a str, fallback: &'a str) -> &'a str {

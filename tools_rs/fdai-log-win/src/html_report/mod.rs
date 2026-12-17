@@ -157,6 +157,67 @@ fn render_rich_text(text: &str) -> String {
     out
 }
 
+/// Render up to 5 representative raw-field evidence samples in a compact collapsible HTML panel
+/// so an operator can verify true-positive vs false-positive within 5 seconds.
+fn render_sample_evidence_html(
+    samples: &[crate::model::SampleEvidence],
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> String {
+    if samples.is_empty() {
+        return String::new();
+    }
+    let mut rows = String::new();
+    for s in samples.iter().take(5) {
+        let mut fields: Vec<String> = Vec::new();
+        if !s.timestamp_utc.is_empty() && s.timestamp_utc != "unknown" {
+            fields.push(format!("<strong>Time:</strong> {}", escape_xml(&s.timestamp_utc)));
+        }
+        if let Some(eid) = s.event_id {
+            fields.push(format!("<strong>EventID:</strong> {eid}"));
+        }
+        if !s.channel.is_empty() {
+            fields.push(format!("<strong>Channel:</strong> {}", escape_xml(&s.channel)));
+        }
+        if !s.host.is_empty() {
+            fields.push(format!("<strong>Host:</strong> {}", escape_xml(&masker.mask_host(&s.host))));
+        }
+        if !s.actor.is_empty() {
+            fields.push(format!("<strong>Actor:</strong> {}", escape_xml(&masker.mask_account(&s.actor))));
+        }
+        if !s.source_ip.is_empty() {
+            fields.push(format!("<strong>IP:</strong> {}", escape_xml(&masker.mask_ip(&s.source_ip))));
+        }
+        if !s.process_name.is_empty() {
+            fields.push(format!("<strong>Process:</strong> {}", escape_xml(&s.process_name)));
+        }
+        if !s.target_object.is_empty() {
+            fields.push(format!("<strong>Target:</strong> {}", escape_xml(&s.target_object)));
+        }
+        if !s.access_mask.is_empty() {
+            fields.push(format!("<strong>AccessMask:</strong> {}", escape_xml(&s.access_mask)));
+        }
+        if !s.guid.is_empty() {
+            fields.push(format!("<strong>GUID:</strong> {}", escape_xml(&s.guid)));
+        }
+        if !s.status_code.is_empty() {
+            fields.push(format!("<strong>Status:</strong> {}", escape_xml(&s.status_code)));
+        }
+        rows.push_str(&format!(
+            "<li class=\"mono\" style=\"font-size:11.5px;line-height:1.5;margin:4px 0;word-break:break-all;\">{}</li>",
+            fields.join(" · ")
+        ));
+    }
+    format!(
+        r##"<details style="margin-top:8px;border:1px solid #e2e8f0;border-radius:8px;padding:6px 10px;background:#f8fafc;">
+  <summary style="cursor:pointer;font-size:12px;font-weight:600;color:#334155;">{} ({})</summary>
+  <ul style="margin:6px 0 2px 16px;padding:0;">{rows}</ul>
+</details>"##,
+        escape_xml(loc.pick("Sample Raw Evidence (5s Verification)", "대표 원본 증거 발췌 (원본 필드 5초 검증)")),
+        samples.len().min(5),
+    )
+}
+
 /// Build a natural top-of-report executive sentence describing what logs were analyzed and which
 /// servers have problems.
 fn build_hero_summary(
@@ -514,7 +575,79 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
     }
     html.push_str("  </section>\n");
 
-    // KPI Strip (clean practical operational metrics — zero meta jargon)
+    // Automatic Deduplication Notice (when sibling .evtx + .evtx.zip or overlapping EVTX records were skipped)
+    if report.duplicate_files_skipped > 0 || report.duplicate_events_skipped > 0 {
+        html.push_str(&format!(
+            r##"  <div class="panel" style="margin-bottom:16px;">
+    <strong>{}</strong>: {}
+  </div>
+"##,
+            escape_xml(loc.pick("Automatic Deduplication Applied", "자동 중복 제거 적용 안내")),
+            escape_xml(loc.pick(
+                &format!(
+                    "Skipped {} duplicate file/archive member(s) (e.g., sibling .evtx + .evtx.zip) and {} overlapping EVTX record(s) to guarantee accurate non-duplicated metrics.",
+                    report.duplicate_files_skipped, report.duplicate_events_skipped
+                ),
+                &format!(
+                    "동일 폴더 내 중복 파일/압축 아카이브 멤버(.evtx + .evtx.zip 등) {}건 및 중복 EVTX 레코드 {}건을 자동 제외하여 2배 중복 계수를 방지했습니다.",
+                    report.duplicate_files_skipped, report.duplicate_events_skipped
+                ),
+            )),
+        ));
+    }
+
+    // Pre-Ransomware 6-Stage Early-Warning & Read-Only PowerShell Investigation Toolkit
+    if !onto.pre_ransomware_stages.is_empty() {
+        let mut stage_chips = String::new();
+        let observed_keys: std::collections::BTreeSet<&str> = onto
+            .pre_ransomware_stages
+            .iter()
+            .filter_map(|s| s.split('|').next())
+            .collect();
+        let all_stages = [
+            ("recon_spray", "1. AD 정찰·열거", "1. AD Recon/Spray"),
+            ("cred_tier0", "2. 자격증명·Tier-0", "2. Creds/Tier-0"),
+            ("defense_evasion", "3. 백신·백업 무력화", "3. Defense/Backup"),
+            ("rmm_exfil", "4. RMM·유출", "4. RMM/Exfil"),
+            ("mass_deploy_prep", "5. GPO·SYSVOL 배포준비", "5. GPO/Lateral Prep"),
+            ("encryption_impact", "6. 암호화·파괴", "6. Encryption/Wiper"),
+        ];
+        for (k, ko, en) in all_stages {
+            let hit = observed_keys.contains(k);
+            let cls = if hit { "pill pill-crit" } else { "pill pill-ok" };
+            let state = if hit {
+                loc.pick("Observed", "관측됨")
+            } else {
+                loc.pick("Not seen", "미관측")
+            };
+            stage_chips.push_str(&format!(
+                r##"<span class="{cls}"><span class="dot"></span>{} · {}</span> "##,
+                escape_xml(loc.pick(en, ko)),
+                escape_xml(state),
+            ));
+        }
+        html.push_str(&format!(
+            r##"  <div class="panel" style="margin-bottom:16px;">
+    <h3 class="panel-title">{} ({}/6)</h3>
+    <div class="tag-strip" style="margin-bottom:10px;">{stage_chips}</div>
+    <p class="muted" style="margin:0 0 8px 0;">{}</p>
+    <div class="mono" style="font-size:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;overflow-x:auto;white-space:pre-wrap;">{}</div>
+  </div>
+"##,
+            escape_xml(loc.pick(
+                "Pre-Ransomware Kill-Chain Early-Warning Tracker & Read-Only Triage Toolkit",
+                "랜섬웨어 전조 6단계 조기경보 현황 · 읽기전용 PowerShell 현장 조사 가이드"
+            )),
+            onto.pre_ransomware_stages.len(),
+            escape_xml(loc.pick(
+                "Generate and execute the 100% read-only tailored PowerShell triage & additional log collection scripts on Domain Controllers/suspect hosts, then ingest the resulting folder in Round 2:",
+                "아래 명령으로 의심 계정·IP·호스트가 자동 반영된 100% 읽기전용 PowerShell 현장 조사 및 추가 로그 수집 스크립트를 생성·실행한 뒤, 생성 폴더를 Round-2 재분석에 투입하세요:"
+            )),
+            escape_xml(
+                "fdai-log-win.exe analyze <logs_dir> --emit-collect-script collect_extra.ps1 --emit-triage-script investigate_incident.ps1\n# Round-2 unified re-analysis after running scripts on DC / target servers:\nfdai-log-win.exe analyze <logs_dir> --extra-input <fdai_triage_folder> --report-xlsx round2_report.xlsx"
+            ),
+        ));
+    }
     html.push_str(&format!(
         r##"  <div class="kpi-grid">
     <div class="kpi-card">
@@ -873,6 +1006,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
         <div class="tag-strip">{tags_html}</div>
         <div class="ep-rationale"><strong>{}:</strong> {}</div>
         <div style="font-size:13.5px;"><strong>{}:</strong> {}</div>
+        {}
       </article>
 "##,
                 escape_xml(&ep.episode_id),
@@ -893,6 +1027,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
                 render_rich_text(&rationale),
                 escape_xml(loc.pick("Recommended First Action", "권장 1차 조치")),
                 render_rich_text(&first_step),
+                render_sample_evidence_html(&ep.sample_evidence, &masker, loc),
             ));
         }
     }
@@ -971,6 +1106,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
               <div><strong class="tip-trigger" tabindex="0" data-tip="{}">{}</strong></div>
               <div class="pattern-detail-sub">{}</div>
               <div class="pattern-meta-row"><span><strong>{}:</strong> {}</span></div>
+              {}
             </td>
             <td>
               <div class="pattern-detail-sub" style="margin-top:0;"><strong>{}:</strong> {}</div>
@@ -988,6 +1124,7 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
                 render_rich_text(what_txt),
                 escape_xml(loc.pick("Risk", "위험 영향")),
                 render_rich_text(impact_txt),
+                render_sample_evidence_html(&rs.sample_evidence, &masker, loc),
                 escape_xml(loc.pick("Check", "정상 구분")),
                 render_rich_text(check_txt),
                 escape_xml(loc.pick("Action", "권장 조치")),
