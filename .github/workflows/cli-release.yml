@@ -119,6 +119,7 @@ jobs:
             Copy-Item -Force "target\x86_64-pc-windows-msvc\release\${bin}.exe" "dist\${bin}-windows-x86_64.exe"
           }
           Copy-Item -Force $exePath "dist\fdai-log-win-${winVersion}-windows-x86_64.exe"
+          Compress-Archive -Force -Path $exePath -DestinationPath "dist\fdai-log-win-${winVersion}-windows-x86_64.zip"
           Set-Content -NoNewline -Encoding ascii -Path "dist\fdai-log-win.version" -Value "$winVersion`n"
           Copy-Item -Force $exePath "unsigned-signpath\fdai-log-win.exe"
 
@@ -275,13 +276,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          SIGNED_STATUS: ${{ needs.sign-fdai-log-win.result }}
         shell: bash
         run: |
           set -euo pipefail
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+          SIGNING_LINE="Windows Authenticode signing status for this release: unsigned pre-onboarding build."
+          if [ "$SIGNED_STATUS" = "success" ]; then
+            SIGNING_LINE="Windows Authenticode signing status for this release: signed and RFC 3161 timestamped via SignPath Foundation."
+          fi
+          cat >"$NOTES_FILE" <<EOF
+          Standalone Pure-Rust \`fdaictl\`, \`fdai-log\`, and \`fdai-log-win\` binaries for Linux (x86_64, aarch64) and Windows (x86_64) with \`SHA256SUMS.txt\` and Release Hub drop-in bundle.
+
+          ${SIGNING_LINE}
+
+          ## Code signing policy
+
+          Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+          - **Committers and reviewers:** [FDAI maintainers (\`@dotnetpower\`)](https://github.com/dotnetpower)
+          - **Approvers:** [Repository owner (\`@dotnetpower\`)](https://github.com/dotnetpower)
+          - **Privacy policy:** \`fdai-log-win\` will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+          - **License (\`fdai-log-win\`):** [Apache License, Version 2.0](https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/LICENSE)
+          - **Full policy:** [\`tools_rs/fdai-log-win/README.md#code-signing-policy\`](https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/README.md#code-signing-policy)
+          EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" bundle/* --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" bundle/* \
               --title "FDAI Standalone CLI ($TAG)" \
-              --notes "Standalone Pure-Rust fdaictl and fdai-log binaries for Linux (x86_64, aarch64) and Windows (x86_64) with SHA256SUMS.txt and Release Hub drop-in bundle."
+              --notes-file "$NOTES_FILE"
           fi

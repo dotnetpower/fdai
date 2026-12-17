@@ -77,22 +77,28 @@ commercial dual-licensing or proprietary/non-OSS components.
 
 Configure the SignPath Artifact Configuration (`fdai-log-win-exe`) to sign `fdai-log-win.exe` with Authenticode + RFC 3161 timestamping and enforce `ProductName = "FDAI On-Premises Security Log Analyzer"`.
 
-### 3. GitHub Environment Setup (`signpath-release`)
+### 3. GitHub Environment & Repository Variable Setup (`signpath-release`)
 
-Create a GitHub Environment named `signpath-release` with the following secrets and variables:
+Create a GitHub Environment named `signpath-release` (with required reviewers / MFA recommended) and configure the following secrets and variables:
 
-| Type | Name | Example / Notes |
-| --- | --- | --- |
-| Secret | `SIGNPATH_API_TOKEN` | SignPath CI user API token |
-| Variable | `SIGNPATH_ORGANIZATION_ID` | SignPath Organization GUID |
-| Variable | `SIGNPATH_PROJECT_SLUG` | `fdai-log-win` (default) |
-| Variable | `SIGNPATH_SIGNING_POLICY_SLUG` | `release-signing` (default) |
-| Variable | `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` | `fdai-log-win-exe` (default) |
-| Variable | `SIGNPATH_ENABLED` | `true` (auto-signs on `cli-v*` tags) |
+| Scope | Type | Name | Example / Notes |
+| --- | --- | --- | --- |
+| Environment (`signpath-release`) | Secret | `SIGNPATH_API_TOKEN` | SignPath CI user API token |
+| Environment (`signpath-release`) | Variable | `SIGNPATH_ORGANIZATION_ID` | SignPath Organization GUID |
+| Environment (`signpath-release`) | Variable | `SIGNPATH_PROJECT_SLUG` | `fdai-log-win` (default) |
+| Environment (`signpath-release`) | Variable | `SIGNPATH_SIGNING_POLICY_SLUG` | `release-signing` (default) |
+| Environment (`signpath-release`) | Variable | `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` | `fdai-log-win-exe` (default) |
+| **Repository** (Actions variable) | Variable | `SIGNPATH_ENABLED` | `true` — evaluated in job-level `if:` to auto-sign on `cli-v*` tags (environment-scoped variables are not readable in job-level `if:`) |
 
-### 4. Signing & Deploying to `hub.msfdai.com`
+### 4. Initial Release, SignPath Application, & Deploying to `hub.msfdai.com`
 
-1. Trigger **Actions → `cli-release`** with `sign_with_signpath = true` (or push a `cli-v*` tag once `SIGNPATH_ENABLED=true`).
-2. Approve the pending signing request in the SignPath web UI (MFA required).
-3. The workflow automatically verifies `Get-AuthenticodeSignature` (`Status == Valid` + RFC 3161 timestamp), overlays the signed `fdai-log-win-<version>-windows-x86_64.exe` and `.zip`, recomputes `SHA256SUMS.txt`, and builds `fdai-cli-release-hub-bundle.tar.gz`.
-4. Extract `fdai-cli-release-hub-bundle.tar.gz` into `hub.msfdai.com`'s `FDAI_RELEASE_HUB_BIN_DIR` (e.g. `/app/downloads`) so `/v1/downloads/fdai-log-win/` serves the signed Windows executable and updated checksums/manifest.
+1. **Initial public release (required before SignPath Foundation review):** Run **Actions → `cli-release`** with `release_tag = cli-v0.1.1`, `publish_github_release = true`, and `sign_with_signpath = false`. This publishes `fdai-log-win-0.1.1-windows-x86_64.exe`/`.zip` and the required `Code signing policy` section on the GitHub Release page.
+2. **Apply to SignPath Foundation (`https://signpath.org`):** Submit `https://github.com/dotnetpower/fdai` (referencing `tools_rs/fdai-log-win` Apache-2.0 license, the `cli-v0.1.1` release, and `https://hub.msfdai.com/v1/downloads/fdai-log-win/`).
+3. **Run signed releases after approval:** Configure the `signpath-release` environment above and trigger **Actions → `cli-release`** with `sign_with_signpath = true` (or push a `cli-v*` tag once Repository variable `SIGNPATH_ENABLED=true`).
+4. Approve the pending signing request in the SignPath web UI (MFA required).
+5. The workflow automatically verifies `Get-AuthenticodeSignature` (`Status == Valid` + RFC 3161 timestamp), overlays the signed `fdai-log-win-<version>-windows-x86_64.exe` and `.zip`, recomputes `SHA256SUMS.txt`, and builds `fdai-cli-release-hub-bundle.tar.gz`.
+6. Extract `fdai-cli-release-hub-bundle.tar.gz` into `hub.msfdai.com`'s `FDAI_RELEASE_HUB_BIN_DIR` (e.g. `/app/downloads`) so `/v1/downloads/fdai-log-win/` serves the signed Windows executable and updated checksums/manifest.
+
+### 5. Fallback if SignPath Foundation Declines (BSL 1.1 Monorepo / Internal Crate Link)
+
+If SignPath Foundation declines the free OSS application due to the root BSL 1.1 license or the statically linked BSL 1.1 internal crates, keep the single repository, BSL 1.1, PE `VERSIONINFO` build step, and Release Hub bundling unchanged, and replace only the `sign-fdai-log-win` job in `.github/workflows/cli-release.yml` with a commercial/individual cloud code-signing CA (such as Certum Individual Cloud Code Signing via SimplySign / `signtool.exe` with RFC 3161 timestamping).
