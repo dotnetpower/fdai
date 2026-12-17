@@ -55,6 +55,7 @@ pub mod visibility_kev_edr_engine;
 pub mod egress_updater_dlp_engine;
 pub mod dr_cleanroom_ai_governance;
 pub mod edge_devpc_living_rules;
+pub mod gpu_driver_verification;
 pub use fdai_contracts::ServiceKind;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

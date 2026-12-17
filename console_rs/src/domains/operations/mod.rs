@@ -29,6 +29,11 @@ use crate::{
 mod part1_panel_ids;
 mod entra_logs_api;
 use entra_logs_api::{api_operations_entra_logs, api_operations_entra_logs_refresh};
+mod gpu_probe_api;
+use gpu_probe_api::{
+    api_operations_gpu_driver_observations_ingest, api_operations_gpu_driver_policy,
+    api_operations_gpu_driver_probe_dry_run, api_operations_gpu_driver_probe_execute,
+};
 #[cfg(test)]
 #[allow(unused_imports)]
 use part1_panel_ids::TEMPLATE;

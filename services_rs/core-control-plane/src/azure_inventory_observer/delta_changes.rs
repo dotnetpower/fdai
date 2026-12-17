@@ -977,6 +977,12 @@ pub(super) async fn persist_cloud_security_posture_findings(
         );
         let _ = client.simple_query(&kv_sql).await;
     }
+    let _ = crate::gpu_driver_telemetry_sync::extract_and_persist_defender_gpu_drivers(
+        &mut client,
+        defender_rows,
+        now_iso,
+    )
+    .await;
 
     PgWireClient::checkin_pooled(pg_cfg, client).await;
     (inserted, live_cves.len())

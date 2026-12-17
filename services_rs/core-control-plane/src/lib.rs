@@ -7,6 +7,7 @@ pub mod azure_hot_causal_agent_orchestrator;
 pub mod azure_inventory_observer;
 pub mod azure_log_observer;
 pub mod azure_log_observer_telemetry;
+pub mod gpu_driver_telemetry_sync;
 pub mod observation_campaign_collectors;
 pub mod catalog_materializer;
 pub mod effect_observation_gateway;

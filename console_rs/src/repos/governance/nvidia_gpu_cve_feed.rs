@@ -1090,6 +1090,11 @@ pub fn build_nvidia_driver_cve_summary(
 
     let mut nvidia_node_count = 0usize;
     let mut driver_measured_count = 0usize;
+    let mut epistemic_verified_vulnerable = 0usize;
+    let mut epistemic_verified_patched = 0usize;
+    let mut epistemic_unmeasured = 0usize;
+    let mut epistemic_stale = 0usize;
+    let mut epistemic_conflicting = 0usize;
     let mut node_assessments: Vec<Value> = Vec::new();
 
     for node in gpu_nodes {
@@ -1108,11 +1113,27 @@ pub fn build_nvidia_driver_cve_summary(
             .get("gpu_id")
             .and_then(Value::as_str)
             .unwrap_or("gpu-node");
-        let driver_ver = node
-            .get("driver_version")
+        let provenance = node.get("driver_provenance");
+        let prov_epistemic = provenance
+            .and_then(|p| p.get("epistemic_state"))
             .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+            .unwrap_or("");
+        let ext_signal_only = provenance
+            .and_then(|p| p.get("extension_signal_only"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let is_conflicting = prov_epistemic == "conflicting_evidence";
+        let is_stale_prov = prov_epistemic == "stale_evidence"
+            || node.get("stale").and_then(Value::as_bool) == Some(true);
+
+        let driver_ver = if is_conflicting || is_stale_prov || ext_signal_only {
+            None
+        } else {
+            node.get("driver_version")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
 
         let mut matched_vulnerable: Vec<String> = Vec::new();
         let mut matched_patched_count = 0usize;
@@ -1131,16 +1152,30 @@ pub fn build_nvidia_driver_cve_summary(
             }
         }
 
-        let assessment_status = if nvidia_cves.is_empty() {
-            "feed_not_synced"
+        let (assessment_status, epistemic_state) = if is_conflicting {
+            epistemic_conflicting += 1;
+            ("conflicting_evidence", "conflicting_evidence")
+        } else if is_stale_prov {
+            epistemic_stale += 1;
+            ("stale_driver_evidence", "stale_evidence")
+        } else if nvidia_cves.is_empty() {
+            epistemic_unmeasured += 1;
+            ("feed_not_synced", "unmeasured")
+        } else if ext_signal_only {
+            epistemic_unmeasured += 1;
+            ("extension_signal_only_unmeasured", "unmeasured")
         } else if driver_ver.is_none() {
-            "driver_version_unmeasured"
+            epistemic_unmeasured += 1;
+            ("driver_version_unmeasured", "unmeasured")
         } else if !matched_vulnerable.is_empty() {
-            "vulnerable_driver_branch"
+            epistemic_verified_vulnerable += 1;
+            ("vulnerable_driver_branch", "verified_vulnerable")
         } else if matched_patched_count > 0 {
-            "patched_driver_branch"
+            epistemic_verified_patched += 1;
+            ("patched_driver_branch", "verified_patched")
         } else {
-            "manual_branch_review"
+            epistemic_unmeasured += 1;
+            ("manual_branch_review", "unmeasured")
         };
 
         node_assessments.push(json!({
@@ -1149,6 +1184,8 @@ pub fn build_nvidia_driver_cve_summary(
             "vm_size": vm_size,
             "driver_version": driver_ver,
             "assessment_status": assessment_status,
+            "epistemic_state": epistemic_state,
+            "driver_provenance": provenance.cloned().unwrap_or(Value::Null),
             "vulnerable_cves": matched_vulnerable,
             "patched_checked_count": matched_patched_count,
             "governance_link": "/governance/rules?view=security&search=NVIDIA"
@@ -1182,6 +1219,19 @@ pub fn build_nvidia_driver_cve_summary(
         "kev_count": kev_count,
         "nvidia_gpu_node_count": nvidia_node_count,
         "driver_measured_node_count": driver_measured_count,
+        "epistemic_counts": {
+            "verified_vulnerable": epistemic_verified_vulnerable,
+            "verified_patched": epistemic_verified_patched,
+            "unmeasured": epistemic_unmeasured,
+            "stale_evidence": epistemic_stale,
+            "conflicting_evidence": epistemic_conflicting
+        },
+        "safety_posture": {
+            "zero_touch_default": true,
+            "auto_patch_disabled": true,
+            "auto_reboot_disabled": true,
+            "tier4_opt_in_default_off": true
+        },
         "governance_cve_url": "/governance/rules?view=security&search=NVIDIA",
         "top_cves": top_cves,
         "node_assessments": node_assessments
@@ -1505,9 +1555,54 @@ mod tests {
         let assessments = summary["node_assessments"].as_array().expect("assessments");
         assert_eq!(assessments.len(), 3);
         assert_eq!(assessments[0]["assessment_status"], "vulnerable_driver_branch");
+        assert_eq!(assessments[0]["epistemic_state"], "verified_vulnerable");
         assert_eq!(assessments[0]["vulnerable_cves"][0], "CVE-2025-23244");
         assert_eq!(assessments[1]["assessment_status"], "patched_driver_branch");
+        assert_eq!(assessments[1]["epistemic_state"], "verified_patched");
         assert_eq!(assessments[2]["assessment_status"], "driver_version_unmeasured");
+        assert_eq!(assessments[2]["epistemic_state"], "unmeasured");
+        assert_eq!(summary["safety_posture"]["zero_touch_default"], true);
+        assert_eq!(summary["safety_posture"]["auto_patch_disabled"], true);
+        assert_eq!(summary["safety_posture"]["auto_reboot_disabled"], true);
+        assert_eq!(summary["safety_posture"]["tier4_opt_in_default_off"], true);
+
+        // Verify fail-closed epistemic handling for conflicting, stale, and Tier 3 extension-only nodes
+        let edge_nodes = vec![
+            json!({
+                "gpu_id": "vm-conflict",
+                "model": "NVIDIA H100",
+                "gpu_vendor": "NVIDIA",
+                "driver_version": "550.163.01",
+                "driver_provenance": { "epistemic_state": "conflicting_evidence", "extension_signal_only": false }
+            }),
+            json!({
+                "gpu_id": "vm-stale",
+                "model": "NVIDIA H100",
+                "gpu_vendor": "NVIDIA",
+                "driver_version": "550.163.01",
+                "stale": true,
+                "driver_provenance": { "epistemic_state": "stale_evidence", "extension_signal_only": false }
+            }),
+            json!({
+                "gpu_id": "vm-ext-only",
+                "model": "NVIDIA H100",
+                "gpu_vendor": "NVIDIA",
+                "driver_version": null,
+                "driver_provenance": { "epistemic_state": "unmeasured", "extension_signal_only": true, "extension_version": "1.12" }
+            }),
+        ];
+        let edge_summary = build_nvidia_driver_cve_summary(&effective, &edge_nodes);
+        let edge_assess = edge_summary["node_assessments"].as_array().expect("edge assessments");
+        assert_eq!(edge_assess[0]["assessment_status"], "conflicting_evidence");
+        assert_eq!(edge_assess[0]["epistemic_state"], "conflicting_evidence");
+        assert!(edge_assess[0]["driver_version"].is_null());
+        assert_eq!(edge_assess[1]["assessment_status"], "stale_driver_evidence");
+        assert_eq!(edge_assess[1]["epistemic_state"], "stale_evidence");
+        assert_eq!(edge_assess[2]["assessment_status"], "extension_signal_only_unmeasured");
+        assert_eq!(edge_assess[2]["epistemic_state"], "unmeasured");
+        assert_eq!(edge_summary["epistemic_counts"]["conflicting_evidence"], 1);
+        assert_eq!(edge_summary["epistemic_counts"]["stale_evidence"], 1);
+        assert_eq!(edge_summary["epistemic_counts"]["unmeasured"], 1);
     }
 
     #[test]

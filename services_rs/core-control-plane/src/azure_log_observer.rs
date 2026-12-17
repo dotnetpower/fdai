@@ -484,7 +484,13 @@ impl AzureLogObserverState {
                         let partial = health.has_partial_error || health.truncated;
                         let part_err = if partial { health.error_message.or(health.error_code) } else { None };
                         let (rows, errs, tbls) = parse_log_analytics_summary(&val);
-                        let has_guest_rows = tbls.iter().any(|(k, _, _)| matches!(k.as_str(), "Syslog" | "Event" | "Heartbeat" | "Perf"));
+                        let has_guest_rows = tbls.iter().any(|(k, _, _)| matches!(k.as_str(), "Syslog" | "Event" | "Heartbeat" | "Perf" | "ConfigurationData"));
+                        if has_guest_rows {
+                            let gpu_body = crate::gpu_driver_telemetry_sync::build_log_analytics_gpu_driver_request_body();
+                            if let Ok(gpu_val) = http_json_request(Method::POST, &url, &active_tok, Some(gpu_body)).await {
+                                let _ = crate::gpu_driver_telemetry_sync::extract_and_persist_log_analytics_gpu_drivers(&dsn_c, &gpu_val, &format_utc_rfc3339_now()).await;
+                            }
+                        }
                         if errs > 0 || has_guest_rows {
                             let scoped_body = json!({
                                 "query": crate::azure_log_observer_telemetry::build_resource_scoped_log_error_kql(),

@@ -1328,32 +1328,106 @@
           const kevCnt = nvSum ? Number(nvSum.kev_count || 0) : 0;
           const assessStatus = assess ? String(assess.assessment_status || "") : "";
           const vulnList = assess && Array.isArray(assess.vulnerable_cves) ? assess.vulnerable_cves : [];
-          const statusLabel = assessStatus === "vulnerable_driver_branch"
-            ? `취약 드라이버 브랜치 확인 (${vulnList.length}건: ${vulnList.slice(0, 3).join(", ")})`
-            : assessStatus === "patched_driver_branch"
-              ? `패치 브랜치 확인 (${Number(assess.patched_checked_count || 0)}건 대조 통과)`
-              : assessStatus === "driver_version_unmeasured"
-                ? "Azure NVIDIA GPU VM 식별됨 · 드라이버 버전 미측정 (nvidia-smi / 수집기 확인 필요)"
-                : totalCves > 0
-                  ? "드라이버 브랜치 수동 확인 필요"
-                  : "NVIDIA CVE 피드 동기화 대기 중 (거버넌스에서 실시간 동기화 실행)";
+          const prov = cur.driverProvenance || (assess && assess.driver_provenance) || null;
+          const tierLabelMap = {
+            tier0_defender_arg: "Tier 0 · Defender for Cloud ARG (Zero-Touch)",
+            tier1_log_analytics: "Tier 1 · Azure Monitor Log Analytics (Zero-Touch)",
+            tier2_dcgm_prometheus: "Tier 2 · DCGM Exporter / Prometheus (읽기 전용)",
+            tier3_arm_extension_signal: "Tier 3 · ARM VM 확장 보조신호 (1.x ≠ 커널 드라이버, 패치 판정 불가)",
+            tier4_opt_in_hitl_probe: "Tier 4 · Opt-In 승인 1줄 읽기 전용 조회",
+          };
+          const tierKey = prov && prov.source_tier ? String(prov.source_tier) : "";
+          const provenanceLabel = tierLabelMap[tierKey] || "수집 출처 대기 중 (Zero-Touch 읽기 전용 기본)";
+          const conflicts = prov && Array.isArray(prov.conflicting_sources) ? prov.conflicting_sources : [];
+          const conflictDetail = conflicts.length
+            ? conflicts.map((s) => `${s.source_provider || s.source_tier}: ${s.driver_version || "?"}`).join(" vs ")
+            : "";
+          const statusLabel = assessStatus === "conflicting_evidence"
+            ? `출처 불일치 (안전 보류 · 수동 확인 필요: ${conflictDetail || "다중 소스 버전 상이"})`
+            : assessStatus === "stale_driver_evidence"
+              ? "관측 만료 (24시간 TTL 초과 · 신규 수집 대기)"
+              : assessStatus === "extension_signal_only_unmeasured"
+                ? `ARM 확장(${prov && prov.extension_version ? prov.extension_version : "설치됨"})만 확인됨 · 커널 드라이버 버전 미측정 (패치 판정 불가)`
+                : assessStatus === "vulnerable_driver_branch"
+                  ? `취약 드라이버 브랜치 확인 (${vulnList.length}건: ${vulnList.slice(0, 3).join(", ")})`
+                  : assessStatus === "patched_driver_branch"
+                    ? `패치 브랜치 확인 (${Number(assess.patched_checked_count || 0)}건 대조 통과)`
+                    : assessStatus === "driver_version_unmeasured"
+                      ? "Azure NVIDIA GPU VM 식별됨 · 드라이버 버전 미측정 (Zero-Touch 수집기 연결 또는 Opt-In Dry-Run 확인)"
+                      : totalCves > 0
+                        ? "드라이버 브랜치 수동 확인 필요"
+                        : "NVIDIA CVE 피드 동기화 대기 중 (거버넌스에서 실시간 동기화 실행)";
+          const vmTouchLabel = prov && prov.vm_touched
+            ? "승인 후 1줄 읽기 전용 조회 (원시 출력 미보관)"
+            : "VM 직접 접근 없음 (Zero-Touch · 자동 패치/재부팅 차단)";
           const topList = nvSum && Array.isArray(nvSum.top_cves) ? nvSum.top_cves.slice(0, 3) : [];
           return domEl(
             "div",
             { className: "insp-card" },
-            domEl("div", { className: "insp-title", text: "NVIDIA GPU 드라이버 CVE 점검" }),
+            domEl("div", { className: "insp-title", text: "NVIDIA GPU 드라이버 CVE 점검 · 안전 프로비넌스" }),
             cur.vmSize ? mkKv("Azure VM SKU", `${cur.vmSize}${cur.osType ? ` (${cur.osType})` : ""}`) : null,
-            mkKv("드라이버 버전", cur.driverVersion ? `${cur.driverVersion}${cur.cudaVersion ? ` · CUDA ${cur.cudaVersion}` : ""}` : "미측정 (게스트 수집기 필요)"),
+            mkKv("드라이버 버전", cur.driverVersion ? `${cur.driverVersion}${cur.cudaVersion ? ` · CUDA ${cur.cudaVersion}` : ""}` : "미측정 (실측 전 패치 단정 금지)"),
+            mkKv("수집 계층 · 출처", provenanceLabel),
+            mkKv("안전 보증", vmTouchLabel),
             mkKv("동기화 NVIDIA CVE", totalCves > 0 ? `${totalCves.toLocaleString("ko-KR")}건 (치명 ${critCnt} · 높음 ${highCnt}${kevCnt > 0 ? ` · KEV ${kevCnt}` : ""})` : "0건 (피드 동기화 필요)"),
-            mkKv("브랜치 대조 상태", statusLabel),
+            mkKv("인식론 대조 상태", statusLabel),
             ...topList.map((c) => mkKv(c.cve_id || "CVE", `${String(c.severity || "").toUpperCase()} (CVSS ${Number(c.cvss_base_score || 0).toFixed(1)}) · ${c.primary_product_name || "NVIDIA GPU Driver"}`)),
             domEl(
               "div",
-              { style: "margin-top:8px;" },
+              { className: "toolbar-inline", style: "margin-top:8px;flex-wrap:wrap;gap:6px;" },
               domEl("a", {
                 className: "cs-btn cs-btn-sm",
                 attrs: { href: (nvSum && nvSum.governance_cve_url) || "/governance/rules?view=security&search=NVIDIA" },
                 text: "거버넌스 NVIDIA GPU CVE 전체 보기",
+              }),
+              domEl("button", {
+                type: "button",
+                className: "cs-btn cs-btn-sm",
+                attrs: { "data-action-surface": "sidebar" },
+                text: "안전 조회 미리보기 (Dry-Run)",
+                on: {
+                  click: async () => {
+                    try {
+                      const res = await fetch("/api/v4/operations/gpu/driver-probe/dry-run", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ targets: [cur.id] }),
+                      });
+                      const data = await res.json();
+                      const plan = data && data.plan ? data.plan : {};
+                      const cmds = plan.whitelisted_commands && typeof plan.whitelisted_commands === "object"
+                        ? Object.values(plan.whitelisted_commands)[0]
+                        : "nvidia-smi --query-gpu=driver_version,name --format=csv,noheader";
+                      const denials = Array.isArray(plan.denial_reasons) && plan.denial_reasons.length
+                        ? plan.denial_reasons.join(" | ")
+                        : "승인 대기 가능 (Opt-In 활성화됨)";
+                      openDetailDrawer(
+                        "Tier 4 안전 드라이버 조회 미리보기 (Dry-Run)",
+                        `대상 노드: ${cur.displayName || cur.id} · VM 접근 없음`,
+                        [
+                          ["실행 여부", "Dry-Run 미리보기 전용 (VM 명령 미실행)"],
+                          ["Opt-In 정책", plan.opt_in_enabled ? "활성화됨 (승인 필요)" : "기본 OFF (Zero-Touch 보호 중)"],
+                          ["고정 1줄 명령", String(cmds || "nvidia-smi --query-gpu=driver_version,name --format=csv,noheader")],
+                          ["안전 제한", `타임아웃 최대 ${plan.timeout_secs || 15}초 · 쿨다운 1시간 · 배치 상한 ${plan.max_blast_radius_vms || 5}대`],
+                          ["중지 VM 보호", Array.isArray(plan.skipped_stopped_targets) && plan.skipped_stopped_targets.length ? `자동 제외 (${plan.skipped_stopped_targets.join(", ")})` : "중지 VM 깨우지 않음"],
+                          ["드라이버/재부팅", "자동 패치 금지 · 재부팅 금지 · 원시 stdout 미보관"],
+                          ["Dry-Run Digest", plan.dry_run_digest || "-"],
+                          ["가드 판정", denials],
+                        ],
+                        "실제 VM에서 조회를 수행하려면 Opt-In 정책을 명시적으로 켜고, Dry-Run Digest에 대해 실행자와 분리된 인간 승인자가 승인해야 합니다. 자동 패치나 재부팅은 수행하지 않습니다.",
+                        { itemId: cur.id, badgeText: "Dry-Run · 읽기 전용", badgeTone: "live", techFacts: [], footerLinks: [] }
+                      );
+                    } catch (_err) {
+                      openDetailDrawer(
+                        "Tier 4 안전 드라이버 조회 미리보기",
+                        `대상 노드: ${cur.displayName || cur.id}`,
+                        [["상태", "Dry-Run API 조회 실패 (VM 변경 없음)"]],
+                        "네트워크 또는 백엔드 연결을 확인해 주세요.",
+                        { itemId: cur.id, badgeText: "오류", badgeTone: "neutral", techFacts: [], footerLinks: [] }
+                      );
+                    }
+                  },
+                },
               })
             )
           );
