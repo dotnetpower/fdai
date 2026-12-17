@@ -3,6 +3,9 @@
 //! exact tuple checksums (`GET /v1/downloads/checksums.txt`), and bounded, symlink-safe
 //! Pure-Rust binary distribution (`GET /v1/downloads/{tool}/{target}`).
 
+use crate::hub_downloads_index::{
+    render_root_index_response, render_tool_index_response, DOWNLOADS_INDEX_CSS,
+};
 use crate::hub_routes::{build_response, etag_matches, json_resp};
 use crate::hub_state::{
     canonical_json_bytes, format_unix_rfc3339, now_unix_secs, sha256_hex, ReleaseHubState,
@@ -924,6 +927,84 @@ async fn serve_download_from_dir(
     )
 }
 
+async fn handle_downloads_index_css(method: Method) -> Response {
+    build_response(
+        StatusCode::OK,
+        "text/css; charset=utf-8",
+        DOWNLOADS_INDEX_CSS.as_bytes().to_vec(),
+        &[],
+        method == Method::HEAD,
+    )
+}
+
+async fn handle_downloads_index_root(
+    State(st): State<Arc<ReleaseHubState>>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let base_url = resolve_public_base_url(&headers, &st);
+    let (version, channel) = latest_release_info(&st);
+    let rows = collect_published_binaries(&base_url).await;
+    render_root_index_response(
+        &base_url,
+        &version,
+        &channel,
+        &rows,
+        &headers,
+        method == Method::HEAD,
+    )
+}
+
+fn validate_tool_slug(tool: &str) -> Result<&'static str, (StatusCode, &'static str)> {
+    let trimmed = tool.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err((StatusCode::BAD_REQUEST, "invalid_tool_slug"));
+    }
+    ALLOWED_DOWNLOAD_TOOLS
+        .iter()
+        .copied()
+        .find(|t| *t == trimmed)
+        .ok_or((StatusCode::NOT_FOUND, "download_directory_not_found"))
+}
+
+async fn handle_downloads_index_tool(
+    State(st): State<Arc<ReleaseHubState>>,
+    AxPath(tool): AxPath<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let valid_tool = match validate_tool_slug(&tool) {
+        Ok(t) => t,
+        Err((status, code)) => {
+            return json_resp(
+                status,
+                &json!({
+                    "error": code,
+                    "allowed_tools": ALLOWED_DOWNLOAD_TOOLS,
+                }),
+                &[],
+                method == Method::HEAD,
+            );
+        }
+    };
+    let base_url = resolve_public_base_url(&headers, &st);
+    let (version, channel) = latest_release_info(&st);
+    let rows = collect_published_binaries(&base_url).await;
+    render_tool_index_response(
+        &base_url,
+        &version,
+        &channel,
+        valid_tool,
+        &rows,
+        &headers,
+        method == Method::HEAD,
+    )
+}
+
 async fn handle_download_binary(
     AxPath((tool, target)): AxPath<(String, String)>,
     method: Method,
@@ -942,6 +1023,18 @@ pub fn build_downloads_routes() -> Router<Arc<ReleaseHubState>> {
             get(handle_powershell_install_script).head(handle_powershell_install_script),
         )
         .route(
+            "/v1/downloads",
+            get(handle_downloads_index_root).head(handle_downloads_index_root),
+        )
+        .route(
+            "/v1/downloads/",
+            get(handle_downloads_index_root).head(handle_downloads_index_root),
+        )
+        .route(
+            "/v1/downloads/index.css",
+            get(handle_downloads_index_css).head(handle_downloads_index_css),
+        )
+        .route(
             "/v1/downloads/manifest",
             get(handle_downloads_manifest).head(handle_downloads_manifest),
         )
@@ -952,6 +1045,14 @@ pub fn build_downloads_routes() -> Router<Arc<ReleaseHubState>> {
         .route(
             "/v1/downloads/checksums.txt",
             get(handle_downloads_checksums).head(handle_downloads_checksums),
+        )
+        .route(
+            "/v1/downloads/{tool}",
+            get(handle_downloads_index_tool).head(handle_downloads_index_tool),
+        )
+        .route(
+            "/v1/downloads/{tool}/",
+            get(handle_downloads_index_tool).head(handle_downloads_index_tool),
         )
         .route(
             "/v1/downloads/{tool}/{target}",
@@ -1254,6 +1355,161 @@ mod tests {
             t == "fdai-log" && tgt == "windows-x86_64-zip"
         }));
 
+        let root_html_resp = render_root_index_response(
+            "https://hub.msfdai.com",
+            "0.1.1",
+            "RELEASE",
+            &published,
+            &headers,
+            false,
+        );
+        assert_eq!(root_html_resp.status(), StatusCode::OK);
+        let root_html = String::from_utf8(
+            fdai_http_runtime::axum::body::to_bytes(root_html_resp.into_body(), 65536)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(root_html.contains("Index of <a href=\"/v1/downloads/\">/v1/downloads/</a>"));
+        assert!(root_html.contains("/v1/downloads/fdai-log-win/"));
+        assert!(root_html.contains("fdai-log-win-windows-x86_64.exe"));
+        assert!(root_html.contains("fdai-log-win-windows-x86_64.zip"));
+        assert!(root_html.contains("/v1/downloads/checksums.txt"));
+
+        let mut json_headers = HeaderMap::new();
+        json_headers.insert(header::ACCEPT, header::HeaderValue::from_static("application/json"));
+        let root_json_resp = render_root_index_response(
+            "https://hub.msfdai.com",
+            "0.1.1",
+            "RELEASE",
+            &published,
+            &json_headers,
+            false,
+        );
+        assert_eq!(root_json_resp.status(), StatusCode::OK);
+        let root_json: Value = serde_json::from_slice(
+            &fdai_http_runtime::axum::body::to_bytes(root_json_resp.into_body(), 65536)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(root_json["schema_version"], "fdai.release-downloads-index.v1");
+        assert_eq!(root_json["published_file_count"], 2);
+
+        let tool_html_resp = render_tool_index_response(
+            "https://hub.msfdai.com",
+            "0.1.1",
+            "RELEASE",
+            "fdai-log-win",
+            &published,
+            &headers,
+            false,
+        );
+        assert_eq!(tool_html_resp.status(), StatusCode::OK);
+        let tool_html = String::from_utf8(
+            fdai_http_runtime::axum::body::to_bytes(tool_html_resp.into_body(), 65536)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(tool_html.contains("../ (Parent Directory)"));
+        assert!(tool_html.contains("/v1/downloads/fdai-log-win/windows-x86_64"));
+        assert!(tool_html.contains("/v1/downloads/fdai-log-win/windows-x86_64-zip"));
+
+        assert!(validate_tool_slug("fdai-log-win").is_ok());
+        assert_eq!(
+            validate_tool_slug("unknown-tool").err().map(|(s, _)| s),
+            Some(StatusCode::NOT_FOUND)
+        );
+        assert_eq!(
+            validate_tool_slug("INVALID_TOOL").err().map(|(s, _)| s),
+            Some(StatusCode::BAD_REQUEST)
+        );
+
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn release_hub_router_serves_downloads_directory_listing_and_css() {
+        let state = ReleaseHubState::open_ephemeral();
+        let app = build_release_hub_router_with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+
+        for path in ["/v1/downloads", "/v1/downloads/", "/v1/downloads/fdai-log-win", "/v1/downloads/fdai-log-win/"] {
+            let resp = client
+                .request(
+                    HyperRequest::builder()
+                        .method("GET")
+                        .uri(format!("http://127.0.0.1:{port}{path}"))
+                        .body(Full::new(Bytes::new()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {path}");
+            let ct = resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert!(ct.starts_with("text/html"), "expected text/html for {path}, got {ct}");
+        }
+
+        let css_resp = client
+            .request(
+                HyperRequest::builder()
+                    .method("GET")
+                    .uri(format!("http://127.0.0.1:{port}/v1/downloads/index.css"))
+                    .body(Full::new(Bytes::new()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(css_resp.status(), StatusCode::OK);
+        assert!(css_resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .starts_with("text/css"));
+
+        // Verify static /v1/downloads/manifest still resolves ahead of /{tool}
+        let manifest_resp = client
+            .request(
+                HyperRequest::builder()
+                    .method("GET")
+                    .uri(format!("http://127.0.0.1:{port}/v1/downloads/manifest"))
+                    .body(Full::new(Bytes::new()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(manifest_resp.status(), StatusCode::OK);
+        assert_eq!(
+            manifest_resp.headers().get("content-type").and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+
+        let missing_resp = client
+            .request(
+                HyperRequest::builder()
+                    .method("GET")
+                    .uri(format!("http://127.0.0.1:{port}/v1/downloads/not-a-tool/"))
+                    .body(Full::new(Bytes::new()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+
+        server.abort();
     }
 }

@@ -558,10 +558,29 @@ pub async fn enforce_hub_remote_auth(
             && !path.contains("..")
             && !path.contains('%')
             && matches!(
-                (parts.next(), parts.next(), parts.next(), parts.next(), parts.next(), parts.next()),
-                (Some(""), Some("v1"), Some("downloads"), Some(tool), Some(target), None)
-                    if is_valid_download_segment(tool) && is_valid_download_segment(target)
-            );
+                (
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next(),
+                    parts.next()
+                ),
+                (Some(""), Some("v1"), Some("downloads"), Some(tool), None, None)
+                    | (Some(""), Some("v1"), Some("downloads"), Some(tool), Some(""), None)
+                    if is_valid_download_segment(tool)
+            )
+            || (path.starts_with("/v1/downloads/")
+                && !path.contains("..")
+                && !path.contains('%')
+                && {
+                    let mut p = path.split('/');
+                    matches!(
+                        (p.next(), p.next(), p.next(), p.next(), p.next(), p.next()),
+                        (Some(""), Some("v1"), Some("downloads"), Some(tool), Some(target), None)
+                            if is_valid_download_segment(tool) && is_valid_download_segment(target)
+                    )
+                });
         let is_public_get = matches!(*method, Method::GET | Method::HEAD)
             && (matches!(
                 path,
@@ -571,6 +590,9 @@ pub async fn enforce_hub_remote_auth(
                     | "/install"
                     | "/install.sh"
                     | "/install.ps1"
+                    | "/v1/downloads"
+                    | "/v1/downloads/"
+                    | "/v1/downloads/index.css"
                     | "/v1/downloads/manifest"
                     | "/v1/downloads/manifest.sig"
                     | "/v1/downloads/checksums.txt"
