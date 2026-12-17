@@ -232,7 +232,7 @@ ENV FDAI_SYSTEM_KNOWLEDGE_SERVICE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_SYSTEM_KNOWLEDG
 EXPOSE 8016
 ENTRYPOINT ["/app/fdai-system-knowledge-service", "--host", "0.0.0.0", "--port", "8016"]
 
-FROM console-runtime-base AS all-in-one
+FROM runtime-base AS all-in-one
 COPY --from=builder /out/fdai-operator-service /app/fdai-operator-service
 COPY --from=builder /out/fdai-document-ingestion-api /app/fdai-document-ingestion-api
 COPY --from=builder /out/fdai-document-processing-worker /app/fdai-document-processing-worker
