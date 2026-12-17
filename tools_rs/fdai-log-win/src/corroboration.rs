@@ -881,6 +881,87 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
         });
     }
 
+    // 14. Pre-Ransomware High-Signal Channel Blind-Spot Detection (Defender / SMBServer / TaskScheduler / BITS / RDPClient / CodeIntegrity)
+    let has_pre_ransom_trigger = input.findings.iter().any(|f| {
+        f.severity >= Severity::High
+            && (f.rule_id.starts_with("RANSOM-PRE-")
+                || matches!(
+                    f.rule_id.as_str(),
+                    "AD-DCSYNC-001"
+                        | "AD-GPO-TASK-DEPLOY-036"
+                        | "AD-SHADOWCOPY-019"
+                        | "AD-ZEROLOGON-032"
+                        | "AD-PRIV-GROUP-004"
+                        | "INFRA-SMB-RANSOM-SPIKE-004"
+                        | "WIN-RANSOM-WIPER-MBR-001"
+                        | "WIN-PSEXEC-LATERAL-004"
+                        | "WIN-LOG-CLEAR-001"
+                ))
+    });
+    let has_defender_evtx = has_file_hint(input.file_coverage, &["defender"])
+        || has_event_id(input.event_id_counts, 5001)
+        || has_event_id(input.event_id_counts, 5007)
+        || has_event_id(input.event_id_counts, 1116);
+    let has_smb_audit = has_file_hint(input.file_coverage, &["smbserver", "smbclient"]);
+    let has_tasksched = has_file_hint(input.file_coverage, &["taskscheduler"])
+        || has_event_id(input.event_id_counts, 106)
+        || has_event_id(input.event_id_counts, 200);
+    let has_rdp_client = has_file_hint(input.file_coverage, &["rdpclient"]);
+    let has_codeintegrity = has_file_hint(input.file_coverage, &["codeintegrity", "applocker"]);
+
+    if has_pre_ransom_trigger
+        && (!has_defender_evtx || !has_smb_audit || !has_tasksched || !has_rdp_client || !has_codeintegrity)
+    {
+        let mut missing_pr = Vec::new();
+        if !has_defender_evtx {
+            missing_pr.push("Windows Defender/Operational (5001/5007/1116)");
+        }
+        if !has_smb_audit {
+            missing_pr.push("SMBServer/Security & Audit");
+        }
+        if !has_tasksched {
+            missing_pr.push("TaskScheduler/Operational (106/200)");
+        }
+        if !has_rdp_client {
+            missing_pr.push("TerminalServices-RDPClient/Operational (outbound RDP)");
+        }
+        if !has_codeintegrity {
+            missing_pr.push("CodeIntegrity/Operational (BYOVD driver loads)");
+        }
+        requests.push(MissingLogRequest {
+            priority: String::from("CRITICAL"),
+            gap_id: String::from("GAP-REQ-RANSOMWARE-PRECURSOR"),
+            trigger_summary_en: String::from(
+                "High-risk AD / Pre-Ransomware precursor indicators were detected, but key ransomware-investigation EVTX channels are absent.",
+            ),
+            trigger_summary_ko: String::from(
+                "AD 핵심 자산·랜섬웨어 전조 의심 신호가 탐지되었으나, 랜섬웨어 사전 준비(Defender 예외·SMB 스테이징·예약작업·아웃바운드 RDP·BYOVD)를 확정할 핵심 EVTX 채널이 누락되었습니다.",
+            ),
+            missing_log_type_en: missing_pr.join(", "),
+            missing_log_type_ko: format!("랜섬웨어 전조 정밀 검증 채널: {}", missing_pr.join(", ")),
+            target_hosts: vec![String::from("(Domain Controllers, File/Backup Servers & Jump Hosts)")],
+            expected_paths: vec![
+                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-Windows Defender%4Operational.evtx"),
+                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-SMBServer%4Security.evtx"),
+                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-SMBServer%4Audit.evtx"),
+                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-TaskScheduler%4Operational.evtx"),
+                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-Bits-Client%4Operational.evtx"),
+                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-TerminalServices-RDPClient%4Operational.evtx"),
+                String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-CodeIntegrity%4Operational.evtx"),
+                String::from(r"C:\Windows\System32\winevt\Logs\Application.evtx"),
+            ],
+            collection_command: String::from(
+                r#"fdai-log-win analyze <logs> --emit-collect-script collect_extra.ps1 --emit-triage-script investigate_incident.ps1"#,
+            ),
+            forensic_purpose_en: String::from(
+                "Confirms or rules out active pre-ransomware preparation: AV exclusions, BYOVD EDR killers, SMB payload staging, GPO task execution, and outbound lateral RDP pivots.",
+            ),
+            forensic_purpose_ko: String::from(
+                "백신 예외 추가·BYOVD EDR 무력화·SMB 페이로드 배포·GPO 예약작업 실행·아웃바운드 RDP 확산을 확정/배제하여 암호화 직전 골든타임 대응을 가능하게 합니다.",
+            ),
+        });
+    }
+
     // Sort strictly by priority: CRITICAL > HIGH > MEDIUM, then gap_id
     let prio_rank = |p: &str| -> u8 {
         match p {

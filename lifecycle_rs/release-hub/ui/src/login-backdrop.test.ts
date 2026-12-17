@@ -96,6 +96,7 @@ describe("Release Hub sign-in backdrop", () => {
     for (const declaration of ["display: block;", "position: fixed;", "pointer-events: none;", "overflow: hidden;", "z-index: 0;"]) {
       expect(gated).toContain(declaration);
     }
+    expect(block("#app.auth-shell.auth-shell-entra ~ .rh-login-aurora {")).toContain("display: none;");
     const card = block("#app.auth-shell {");
     expect(card).toContain("position: relative;");
     expect(card).toContain("z-index: 1;");

@@ -33,7 +33,7 @@ body:has(> #app.auth-shell) {
   isolation: isolate;
 }
 
-/* Dynamic procedural WebGL nebula backdrop (ported from GitHub Pages landing shader) */
+/* GPU-free static procedural 2D Canvas nebula backdrop with rich CSS deep-space fallback */
 .auth-nebula-backdrop {
   position: fixed;
   inset: 0;
@@ -42,9 +42,9 @@ body:has(> #app.auth-shell) {
   pointer-events: none;
   user-select: none;
   contain: strict;
-  /* Deep-space nebula fallback when WebGL is unavailable */
+  /* Deep-space Orion nebula fallback before canvas paint or when canvas is unavailable */
   background:
-    radial-gradient(62% 50% at 50% 18%, rgba(168, 122, 46, 0.34) 0%, rgba(78, 124, 212, 0.22) 34%, transparent 72%),
+    radial-gradient(58% 48% at 50% 20%, rgba(186, 136, 54, 0.36) 0%, rgba(86, 136, 224, 0.24) 36%, transparent 72%),
     radial-gradient(54% 48% at 16% 84%, rgba(210, 62, 100, 0.32) 0%, transparent 66%),
     radial-gradient(52% 46% at 84% 78%, rgba(20, 152, 142, 0.30) 0%, transparent 68%),
     linear-gradient(180deg, #060816 0%, #04050e 100%);
@@ -160,8 +160,8 @@ body:has(> #app.auth-shell) {
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   #app.auth-shell.auth-shell-entra {
     background: var(--auth-card-glass);
-    -webkit-backdrop-filter: blur(24px) saturate(155%);
-    backdrop-filter: blur(24px) saturate(155%);
+    -webkit-backdrop-filter: blur(10px) saturate(120%);
+    backdrop-filter: blur(10px) saturate(120%);
   }
 }
 

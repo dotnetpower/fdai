@@ -526,7 +526,9 @@ impl DbHandle {
         let valid_prefix = key.starts_with("runtime:threat-event:")
             || key.starts_with("runtime:threat-surface-coverage:")
             || key.starts_with("runtime:entra-log-analysis:")
-            || key.starts_with("runtime:evidence:site-login-captures:");
+            || key.starts_with("runtime:evidence:site-login-captures:")
+            || key.starts_with("runtime:gpu-observation:driver:")
+            || key.starts_with("runtime:gpu-probe-audit:");
         if !valid_prefix
             || key.len() > 200
             || key.chars().any(|c| c.is_control() || c.is_whitespace())

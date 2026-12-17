@@ -915,6 +915,13 @@ fn lookup_chain_rule_display(rule_id: &str) -> Option<(String, String, String, S
             "One source IP tested passwords across multiple distinct accounts below lockout thresholds.",
             "단일 출발지 IP가 계정 잠금 임계치를 피하며 다수 계정에 저빈도 로그인 시도를 수행했습니다.",
         ),
+        "CHAIN-010" => (
+            "Pre-Ransomware 6-Stage Kill-Chain Early Warning",
+            "랜섬웨어 전조 다단계 킬체인 조기경보",
+            "T1486 / T1490 / T1562",
+            "Multiple pre-ransomware stages (AD Recon, Credential/Tier-0, Defense/Backup Sabotage, RMM/Exfil, GPO/SYSVOL Staging, or Mass Encryption) were correlated across the investigated window.",
+            "랜섬웨어 배포 직전에 나타나는 다단계 전조(AD 정찰·자격증명 탈취·백신/백업 무력화·RMM/유출·GPO/SYSVOL 배포 준비·암호화)가 동일 조사 범위에서 연쇄 관측되었습니다.",
+        ),
         _ => return None,
     };
     Some((

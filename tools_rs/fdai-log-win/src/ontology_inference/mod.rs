@@ -31,7 +31,8 @@ use crate::rules_catalog::lookup_rule;
 use crate::time_util::unix_ms_to_offset_iso;
 
 use cross_layer::{
-    build_priority_remediations, evaluate_telemetry_pillars, synthesize_cross_layer_inferences,
+    assess_pre_ransomware_stages, build_priority_remediations, evaluate_telemetry_pillars,
+    is_tier0_infra_account, synthesize_cross_layer_inferences,
 };
 use graph::{
     build_ontology_graph, build_stage_metrics, clean_token, infer_asset_kind,
@@ -178,6 +179,8 @@ pub struct OntologyEpisode {
     pub verification_rationale_en: String,
     pub recommended_first_step_ko: String,
     pub recommended_first_step_en: String,
+    #[serde(default)]
+    pub sample_evidence: Vec<crate::model::SampleEvidence>,
 }
 
 /// Cross-layer false-negative recovery inference synthesized by ontology reasoning.
@@ -275,6 +278,8 @@ pub struct OntologyInferenceReport {
     pub telemetry_completeness_pct: u32,
     #[serde(default)]
     pub telemetry_pillars: Vec<TelemetryPillarStatus>,
+    #[serde(default)]
+    pub pre_ransomware_stages: Vec<String>,
     pub quality_summary_ko: String,
     pub quality_summary_en: String,
     pub stage_metrics: Vec<KillChainStageMetric>,
@@ -749,10 +754,27 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
             "{pivot_token} -> {host_summary} ({raw_count} raw hits -> 1 episode, {} stage(s))",
             stages.len()
         );
+        let is_tier0_pivot = is_tier0_infra_account(&pivot_token, &dc_hosts);
         let (first_step_ko, first_step_en) = match epistemic_status {
+            EpistemicStatus::ConfirmedIntrusion if is_tier0_pivot => (
+                format!(
+                    "[핵심 인프라 보호 주의] `{pivot_token}`은 DC/Exchange/시스템 계정으로 즉시 차단·비활성화 시 전사 장애가 발생합니다. 먼저 {host_summary}의 실행 프로세스·위임·백업 작업을 검증하고, 침해 확정 시 네트워크 세그먼트 격리 및 안전 암호 순환 절차를 수행하세요."
+                ),
+                format!(
+                    "[Tier-0 Infra Guard] Do NOT blindly disable `{pivot_token}` (DC/Exchange/system account — causes outage). First verify active processes/delegation/backup jobs on {host_summary}, then apply segmented containment and safe credential rotation if compromise is confirmed."
+                ),
+            ),
             EpistemicStatus::ConfirmedIntrusion => (
                 format!("즉시 {host_summary} 격리 점검 및 {pivot_token} 차단·계정 세션 무효화 후 포렌식 증거 보전"),
                 format!("Immediately isolate/inspect {host_summary}, block {pivot_token}, revoke sessions, and preserve evidence"),
+            ),
+            EpistemicStatus::SuspectedCompromise if is_tier0_pivot => (
+                format!(
+                    "[핵심 인프라 검증] `{pivot_token}`을 비활성화하지 말고 {host_summary}의 원본 이벤트(프로세스명·AccessMask·GUID)·예약 작업·백업 이력과 대조하여 정상 운영 여부를 확인하세요."
+                ),
+                format!(
+                    "[Tier-0 Verification] Keep `{pivot_token}` enabled while verifying raw ProcessName/AccessMask/GUID and scheduled/backup tasks on {host_summary}."
+                ),
             ),
             EpistemicStatus::SuspectedCompromise => (
                 format!("{host_summary}의 원본 이벤트/프로세스·방화벽 로그를 교차 확인하여 실제 실행 여부 판별"),
@@ -767,6 +789,30 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                 String::from("Verify scheduled operational/availability pattern and add to allowlist if authorized"),
             ),
         };
+
+        // Capture up to 5 diverse raw-field evidence samples (prioritizing highest severity first)
+        let mut ep_samples: Vec<crate::model::SampleEvidence> = Vec::new();
+        let mut sorted_items: Vec<&ForensicFinding> = cluster.items.to_vec();
+        sorted_items.sort_by_key(|a| std::cmp::Reverse(a.severity));
+        for item in sorted_items {
+            if ep_samples.len() >= 5 {
+                break;
+            }
+            if let Some(se) = &item.sample_evidence {
+                let dup = ep_samples.iter().any(|prev| {
+                    prev.event_id == se.event_id
+                        && prev.host == se.host
+                        && prev.actor == se.actor
+                        && prev.target_object == se.target_object
+                        && prev.access_mask == se.access_mask
+                        && prev.guid == se.guid
+                        && prev.status_code == se.status_code
+                });
+                if !dup || ep_samples.is_empty() {
+                    ep_samples.push(se.clone());
+                }
+            }
+        }
 
         episodes.push(OntologyEpisode {
             episode_id: String::new(),
@@ -791,6 +837,7 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
             verification_rationale_en: rationale_en,
             recommended_first_step_ko: first_step_ko,
             recommended_first_step_en: first_step_en,
+            sample_evidence: ep_samples,
         });
     }
 
@@ -853,9 +900,15 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
             let mut inf_min_ts: Option<i64> = None;
             let mut inf_max_ts: Option<i64> = None;
             let mut inf_hits: u64 = 0;
+            let mut inf_samples: Vec<crate::model::SampleEvidence> = Vec::new();
             for f in input.findings {
                 let st = graph::stage_bucket_key(&f.rule_id, &f.mitre_id);
                 if layer_set.contains(st) && !is_deflected_http_finding(f) {
+                    if inf_samples.len() < 5 {
+                        if let Some(se) = &f.sample_evidence {
+                            inf_samples.push(se.clone());
+                        }
+                    }
                     inf_hits = inf_hits.saturating_add(1);
                     if let Some(h) = clean_token(&f.host) {
                         let c = graph::canonical_host_key(h);
@@ -939,6 +992,7 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                 ),
                 recommended_first_step_ko: inf.recommended_action_ko.clone(),
                 recommended_first_step_en: inf.recommended_action_en.clone(),
+                sample_evidence: inf_samples,
             });
         }
     }
@@ -1034,6 +1088,11 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         episodes.len(),
     );
 
+    let pre_ransomware_stages: Vec<String> = assess_pre_ransomware_stages(input.findings)
+        .into_iter()
+        .map(|(k, ko, en, rules)| format!("{k}|{ko}|{en}|{}", rules.join(",")))
+        .collect();
+
     OntologyInferenceReport {
         overall_risk_score,
         calibrated_verdict,
@@ -1049,6 +1108,7 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         evidence_blind_spots,
         telemetry_completeness_pct,
         telemetry_pillars,
+        pre_ransomware_stages,
         quality_summary_ko,
         quality_summary_en,
         stage_metrics,
@@ -1214,6 +1274,7 @@ mod tests {
             evidence_summary_ko: String::new(),
             source_file: String::from("sample.log"),
             source_pointer: String::from("line 1"),
+            sample_evidence: None,
         }
     }
 

@@ -462,7 +462,210 @@ pub(crate) fn synthesize_cross_layer_inferences(
         }
     }
 
+    // ONTO-FN-010: Pre-Ransomware 6-Stage Kill-Chain Early Warning
+    let pr_stages = assess_pre_ransomware_stages(input.findings);
+    let has_late_stage = pr_stages.iter().any(|(k, _, _, _)| {
+        matches!(k.as_str(), "defense_evasion" | "mass_deploy_prep" | "encryption_impact")
+    });
+    if pr_stages.len() >= 2 && (has_late_stage || pr_stages.len() >= 3) {
+        let stage_labels_ko: Vec<&str> = pr_stages.iter().map(|(_, ko, _, _)| ko.as_str()).collect();
+        let stage_labels_en: Vec<&str> = pr_stages.iter().map(|(_, _, en, _)| en.as_str()).collect();
+        let sample_rules: Vec<String> = pr_stages
+            .iter()
+            .flat_map(|(_, _, _, rs)| rs.iter().take(2).cloned())
+            .take(6)
+            .collect();
+        let sev = if pr_stages.len() >= 3
+            || pr_stages
+                .iter()
+                .any(|(k, _, _, _)| matches!(k.as_str(), "mass_deploy_prep" | "encryption_impact"))
+        {
+            Severity::Critical
+        } else {
+            Severity::High
+        };
+        out.push(CrossLayerInference {
+            inference_id: String::from("CHAIN-010"),
+            severity: sev,
+            confidence: String::from("HIGH"),
+            title_ko: format!(
+                "랜섬웨어 전조 다단계 킬체인 조기경보 ({}/6단계 관측)",
+                pr_stages.len()
+            ),
+            title_en: format!(
+                "Pre-Ransomware Kill-Chain Early Warning ({}/6 Stages Observed)",
+                pr_stages.len()
+            ),
+            pivot: String::from("Pre-Ransomware-KillChain"),
+            pivot_mask_kind: String::from("CONCEPT"),
+            evidence_layers: vec![
+                String::from("priv_cred"),
+                String::from("defense_evasion"),
+                String::from("lateral"),
+                String::from("impact_exfil"),
+            ],
+            reasoning_ko: format!(
+                "랜섬웨어 배포 직전에 나타나는 6개 전조 단계 중 {}개 단계([{}])가 동시·연속 관측되었습니다(관련 규칙: {}). 암호화 개시 전 골든타임 내 SYSVOL·백업·EDR·특권 계정을 즉시 점검해야 합니다.",
+                pr_stages.len(),
+                stage_labels_ko.join(" → "),
+                sample_rules.join(", ")
+            ),
+            reasoning_en: format!(
+                "Observed {} of 6 Pre-Ransomware Kill-Chain stages ([{}]) across rules [{}]. Immediate pre-encryption containment of SYSVOL/GPO, backups, EDR exclusions, and Tier-0 accounts is required.",
+                pr_stages.len(),
+                stage_labels_en.join(" -> "),
+                sample_rules.join(", ")
+            ),
+            recommended_action_ko: String::from(
+                "1) SYSVOL ScheduledTasks.xml·GPO 스크립트 및 백업 격리 상태 즉시 확인 2) Defender 예외경로·RMM 서비스·활성 SMB/RDP 세션 점검 3) `--emit-triage-script`로 생성된 읽기전용 PowerShell 현장 조사 스크립트 실행 후 Round-2 재분석"
+            ),
+            recommended_action_en: String::from(
+                "1) Audit SYSVOL ScheduledTasks.xml/GPO scripts and immutable backup health 2) Inspect Defender exclusions, active RMM agents, and SMB/RDP sessions 3) Run the generated read-only PowerShell triage script (`--emit-triage-script`) and ingest Round-2 snapshot"
+            ),
+        });
+    }
+
     out
+}
+
+/// Evaluate which of the 6 canonical Pre-Ransomware Kill-Chain stages have active non-deflected signals.
+/// Returns `Vec<(stage_key, label_ko, label_en, matched_rule_ids)>`.
+pub(crate) fn assess_pre_ransomware_stages(
+    findings: &[crate::model::ForensicFinding],
+) -> Vec<(String, String, String, Vec<String>)> {
+    let stage_defs: [(&str, &str, &str); 6] = [
+        ("recon_spray", "1. AD 정찰·계정열거", "1. AD Recon & Spray"),
+        ("cred_tier0", "2. 자격증명·Tier-0 탈취", "2. Credential & Tier-0"),
+        ("defense_evasion", "3. 백신·백업·복구 무력화", "3. Defense & Backup Sabotage"),
+        ("rmm_exfil", "4. RMM 장악·이중협박 유출", "4. RMM & Exfiltration"),
+        ("mass_deploy_prep", "5. GPO/SYSVOL·측면 배포준비", "5. Mass GPO/Lateral Prep"),
+        ("encryption_impact", "6. 대량 암호화·파괴 징후", "6. Encryption / Wiper Impact"),
+    ];
+    let mut hits: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for f in findings {
+        if is_deflected_http_finding(f) {
+            continue;
+        }
+        let r = f.rule_id.as_str();
+        let stage = if matches!(
+            r,
+            "AD-SPRAY-006" | "AD-LDAP-DNS-022" | "WIN-AD-RECON-001" | "AD-RECON-BLOODHOUND-024"
+        ) || r.contains("BLOODHOUND")
+            || r.contains("ADFIND")
+        {
+            Some("recon_spray")
+        } else if matches!(
+            r,
+            "AD-DCSYNC-001"
+                | "AD-SHADOWCOPY-019"
+                | "AD-CRED-DUMP-010"
+                | "AD-DPAPI-017"
+                | "AD-KERBEROAST-002"
+                | "AD-GOLDEN-TICKET-020"
+                | "AD-ZEROLOGON-032"
+                | "AD-PRIV-GROUP-004"
+                | "AD-ADCS-ESC-008"
+                | "AD-COERCION-RELAY-CHAIN-033"
+                | "WIN-LSASS-DUMP-001"
+        ) || r.contains("LSASS")
+            || r.contains("NTDS")
+            || r.contains("DCSYNC")
+        {
+            Some("cred_tier0")
+        } else if matches!(
+            r,
+            "RANSOM-PRE-DEFENDER-TAMPER-001"
+                | "RANSOM-PRE-BACKUP-STOP-002"
+                | "RANSOM-PRE-SAFEBOOT-004"
+                | "RANSOM-PRE-TRIAGE-ARTIFACT-006"
+                | "WIN-LOG-CLEAR-001"
+                | "WIN-AUDIT-TAMPER-003"
+                | "WIN-DEFENDER-DISABLE-006"
+                | "WIN-BYOVD-DRIVER-001"
+        ) || r.contains("VSS")
+            || r.contains("DEFENDER")
+            || r.contains("BYOVD")
+        {
+            Some("defense_evasion")
+        } else if matches!(
+            r,
+            "RANSOM-PRE-RMM-ABUSE-003" | "NET-TUNNEL-EXFIL-EXT-001"
+        ) || r.contains("RCLONE")
+            || r.contains("EXFIL")
+        {
+            Some("rmm_exfil")
+        } else if matches!(
+            r,
+            "AD-GPO-TASK-DEPLOY-036"
+                | "RANSOM-PRE-SYSVOL-STAGE-005"
+                | "WIN-PSEXEC-LATERAL-004"
+                | "WIN-SMB-ADMIN-SHARE-008"
+                | "WIN-WMI-LATERAL-001"
+                | "WIN-WINRM-LATERAL-001"
+        ) || r.contains("PSEXEC")
+            || r.contains("GPO-TASK")
+        {
+            Some("mass_deploy_prep")
+        } else if matches!(
+            r,
+            "INFRA-SMB-RANSOM-SPIKE-004" | "WIN-RANSOM-WIPER-MBR-001"
+        ) || r.contains("RANSOM-SPIKE")
+            || r.contains("WIPER")
+        {
+            Some("encryption_impact")
+        } else {
+            None
+        };
+        if let Some(st) = stage {
+            hits.entry(st).or_default().insert(f.rule_id.clone());
+        }
+    }
+    let mut out = Vec::new();
+    for (k, ko, en) in stage_defs {
+        if let Some(rules) = hits.get(k) {
+            out.push((
+                k.to_string(),
+                ko.to_string(),
+                en.to_string(),
+                rules.iter().cloned().collect(),
+            ));
+        }
+    }
+    out
+}
+
+/// Identify Tier-0 / core enterprise infrastructure accounts (`DC$`, `EX$`, `krbtgt`, `SYSTEM`,
+/// or machine accounts matching known DC hostnames) that MUST NEVER receive naive "block/disable account" advice.
+pub(crate) fn is_tier0_infra_account(token: &str, dc_hosts: &BTreeSet<String>) -> bool {
+    let raw = token.trim();
+    if raw.is_empty() {
+        return false;
+    }
+    let short = raw.rsplit('\\').next().unwrap_or(raw).to_ascii_lowercase();
+    if matches!(
+        short.as_str(),
+        "system" | "local service" | "network service" | "krbtgt" | "administrator"
+    ) {
+        return true;
+    }
+    if let Some(stem) = short.strip_suffix('$') {
+        if dc_hosts
+            .iter()
+            .any(|dc| dc.to_ascii_lowercase().starts_with(stem) || stem.starts_with(&dc.to_ascii_lowercase()))
+        {
+            return true;
+        }
+        if stem.starts_with("dc")
+            || stem.contains("-dc")
+            || stem.starts_with("ad")
+            || stem.starts_with("exch")
+            || (stem.starts_with("ex") && stem.len() >= 3 && stem.as_bytes()[2].is_ascii_digit())
+            || stem.contains("mail")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Evaluate 6 canonical on-premises telemetry pillars so evidence blind spots are
@@ -569,12 +772,18 @@ pub(crate) fn evaluate_telemetry_pillars(
                 format!("{files}개 파일 ({events}건) 정상 관측 완료"),
                 format!("{files} file(s) ({events} events) observed"),
             )
-        } else if files > 0 || domain_hit {
+        } else if files > 0 {
             observed_pillars += 1;
             (
                 String::from("partial"),
                 format!("{files}개 파일 부분 관측 (교차 로그 보강 권장)"),
                 format!("{files} file(s) partially observed (corroboration advised)"),
+            )
+        } else if domain_hit {
+            (
+                String::from("missing"),
+                String::from("직접 로그 미제출 (타 채널 간접 신호만 관측 — 해당 원본 로그 수집 필요)"),
+                String::from("Not supplied directly (indirect signals only — collect raw logs)"),
             )
         } else {
             (
@@ -627,6 +836,17 @@ pub(crate) fn build_priority_remediations(
         } else {
             ep.pivot_mask_kind.clone()
         };
+        let is_tier0_pivot = is_tier0_infra_account(&ep.pivot_token, &BTreeSet::new());
+        let step3_ko = if is_tier0_pivot {
+            String::from("핵심 인프라 계정(DC$/EX$/SYSTEM)은 즉시 비활성화 금지 — 호스트 프로세스·권한 위임·SYSVOL·백업 무결성 검증 후 침해 확정 시 안전 암호 순환 및 세그먼트 격리")
+        } else {
+            String::from("연관 계정 암호 재설정·활성 세션 강제 종료 및 방화벽/EDR 차단 규칙 즉시 적용")
+        };
+        let step3_en = if is_tier0_pivot {
+            String::from("Do NOT disable Tier-0 infra account (DC$/EX$/SYSTEM) blindly — verify host processes/delegation/SYSVOL/backups first, then perform segmented containment and safe credential rotation if confirmed")
+        } else {
+            String::from("Reset impacted credentials, revoke active sessions, and apply firewall/EDR containment blocks")
+        };
         plan.push(RemediationPriorityItem {
             order,
             priority: String::from("P0"),
@@ -643,12 +863,12 @@ pub(crate) fn build_priority_remediations(
             concrete_steps_ko: vec![
                 ep.recommended_first_step_ko.clone(),
                 String::from("조치 전 메모리 덤프 및 원본 이벤트(.evtx)·웹로그 사본을 읽기전용으로 별도 보전"),
-                String::from("연관 계정 암호 재설정·활성 세션 강제 종료 및 방화벽/EDR 차단 규칙 즉시 적용"),
+                step3_ko,
             ],
             concrete_steps_en: vec![
                 ep.recommended_first_step_en.clone(),
                 String::from("Preserve volatile memory and read-only copies of raw .evtx / web logs before remediation"),
-                String::from("Reset impacted credentials, revoke active sessions, and apply firewall/EDR containment blocks"),
+                step3_en,
             ],
             verification_check_ko: String::from("격리·차단 후 30분간 동일 피벗(IP/계정)의 신규 인증·웹 실행 이벤트 0건 확인"),
             verification_check_en: String::from("Verify zero new auth/execution events from this pivot for 30 minutes post-containment"),

@@ -17,10 +17,11 @@ pub mod fdai_bridge;
 pub mod ioc_and_allowlist;
 pub mod killchain;
 pub mod onprem_infra;
+pub mod ransomware_precursor;
 pub mod win110_coverage;
 pub mod windows_event;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
@@ -30,7 +31,9 @@ use crate::corroboration::{
     build_host_time_coverage, derive_missing_log_requests, record_host_time_coverage,
     CorroborationInput, HostCoverageAccum,
 };
-use crate::detectors::active_directory::ActiveDirectoryDetector;
+use crate::detectors::active_directory::{
+    is_legitimate_dc_backup_ntds_access, ActiveDirectoryDetector,
+};
 use crate::detectors::exchange::ExchangeDetector;
 use crate::detectors::fdai_bridge::{
     build_inspection_checklist, compute_choke_points, evaluate_fdai_signatures_full,
@@ -47,7 +50,10 @@ use crate::model::{
     AttackAttribution, DailyBucket, FileCoverageEntry, ForensicFinding, LogDomain,
     OnPremAnalysisReport, OnPremEvent, RuleHitSummary, Severity,
 };
-use crate::reader::{compute_file_sha256, expand_input_paths_tolerant, stream_input_path};
+use crate::reader::{
+    compute_file_hashes, expand_input_paths_tolerant, is_archive_path, stream_input_path_dedup,
+    DedupIndex,
+};
 use crate::stats::ad_stats::AdAccessProfiler;
 use crate::stats::beacon_entropy::BeaconAndEntropyTracker;
 use crate::stats::web_stats::{HttpErrAccumulator, WebStatsAccumulator};
@@ -59,6 +65,10 @@ use crate::time_util::{
 pub const WIN_REPORT_SCHEMA_VERSION: &str = "fdai.log_win_dfir.v4";
 const MAX_FORENSIC_TIMELINE_ITEMS: usize = 5_000;
 const MAX_TRACKED_HOSTS: usize = 16_384;
+const MAX_EVTX_DEDUP_RECORDS: usize = 250_000;
+const MIN_CRITICAL_PER_RULE_QUOTA: usize = 40;
+const MIN_OTHER_PER_RULE_QUOTA: usize = 15;
+const PARALLEL_BUFFERED_FILE_LIMIT_BYTES: u64 = 32 * 1024 * 1024;
 
 /// High-volume benign Windows OS telemetry events that carry zero command execution, HTTP traffic,
 /// authentication failures, or credential access (e.g., Schannel TLS handshakes, WFP filter info,
@@ -94,6 +104,7 @@ pub struct AnalyzeOptions {
     pub max_timeline_rows: usize,
     pub ioc_file: Option<PathBuf>,
     pub allowlist_file: Option<PathBuf>,
+    pub profile_file: Option<PathBuf>,
     pub analysis_round: u32,
     pub quiet: bool,
 }
@@ -111,6 +122,7 @@ impl Default for AnalyzeOptions {
             max_timeline_rows: MAX_FORENSIC_TIMELINE_ITEMS,
             ioc_file: None,
             allowlist_file: None,
+            profile_file: None,
             analysis_round: 1,
             quiet: false,
         }
@@ -148,6 +160,10 @@ pub struct OnPremStreamingEngine {
     medium_count: u64,
     low_count: u64,
     skipped_files_count: usize,
+    duplicate_files_skipped: usize,
+    duplicate_events_skipped: u64,
+    seen_evtx_records: BTreeSet<(String, String, u64, i64)>,
+    rule_stored_counts: BTreeMap<String, usize>,
     recovery_warnings: Vec<String>,
     domain_event_counts: BTreeMap<String, u64>,
     event_id_u32_counts: BTreeMap<u32, u64>,
@@ -208,6 +224,10 @@ impl OnPremStreamingEngine {
             medium_count: 0,
             low_count: 0,
             skipped_files_count: 0,
+            duplicate_files_skipped: 0,
+            duplicate_events_skipped: 0,
+            seen_evtx_records: BTreeSet::new(),
+            rule_stored_counts: BTreeMap::new(),
             recovery_warnings: Vec::new(),
             domain_event_counts: BTreeMap::new(),
             event_id_u32_counts: BTreeMap::new(),
@@ -251,8 +271,32 @@ impl OnPremStreamingEngine {
         self.skipped_files_count
     }
 
+    pub fn add_duplicate_file_skipped(&mut self) {
+        self.duplicate_files_skipped = self.duplicate_files_skipped.saturating_add(1);
+    }
+
     /// Feed a single normalized [`OnPremEvent`] through all applicable detectors & stats accumulators.
     pub fn ingest_event(&mut self, ev: &OnPremEvent) -> usize {
+        // Record-level EVTX deduplication safety net (prevents 2x counting across overlapping
+        // rolling archives or .evtx + .evtx.gz/.tar pairs with identical EventRecordID).
+        if let Some(rec_id) = ev.record_id {
+            if rec_id > 0 && ev.timestamp_ms > 0 && !ev.channel.is_empty() {
+                let key = (
+                    ev.computer.to_ascii_lowercase(),
+                    ev.channel.to_ascii_lowercase(),
+                    rec_id,
+                    ev.timestamp_ms,
+                );
+                if self.seen_evtx_records.contains(&key) {
+                    self.duplicate_events_skipped =
+                        self.duplicate_events_skipped.saturating_add(1);
+                    return 0;
+                }
+                if self.seen_evtx_records.len() < MAX_EVTX_DEDUP_RECORDS {
+                    self.seen_evtx_records.insert(key);
+                }
+            }
+        }
         self.total_events_seen = self.total_events_seen.saturating_add(1);
         if !self.in_window(ev.timestamp_ms) {
             self.skipped_out_of_window = self.skipped_out_of_window.saturating_add(1);
@@ -355,6 +399,24 @@ impl OnPremStreamingEngine {
         // Zero-loss full evaluation of ALL 241 FDAI `threat_signature_engine` rules + Base64 decoding
         // (no 20-keyword filter, no `emitted.is_empty()` short-circuit, multi-match preserved).
         evaluate_fdai_signatures_full(ev, domain, &mut emitted);
+
+        // Deduplicate overlapping NTDS/ShadowCopy rules on the same event and suppress benign DC self-backup.
+        let has_shadowcopy_019 = emitted.iter().any(|f| f.rule_id == "AD-SHADOWCOPY-019");
+        let is_benign_dc_backup = is_legitimate_dc_backup_ntds_access(ev)
+            || self
+                .allowlist
+                .is_authorized_backup(ev.effective_actor(), &ev.process_name);
+        if has_shadowcopy_019 || is_benign_dc_backup {
+            emitted.retain(|f| {
+                if f.rule_id == "SIGMA-AD-NTDS-004" {
+                    return false;
+                }
+                if is_benign_dc_backup && f.rule_id == "AD-SHADOWCOPY-019" {
+                    return false;
+                }
+                true
+            });
+        }
 
         // Apply operator allowlist & NAT-proxy false-positive suppression on non-Critical spray alerts.
         let ua = ev.user_agent.as_str();
@@ -465,17 +527,89 @@ impl OnPremStreamingEngine {
         if !f.target.is_empty() && summary.sample_targets.len() < 8 {
             summary.sample_targets.insert(f.target.clone());
         }
+        if summary.sample_evidence.len() < 5 {
+            if let Some(ev_sample) = &f.sample_evidence {
+                let is_distinct = !summary.sample_evidence.iter().any(|prev| {
+                    prev.host == ev_sample.host
+                        && prev.actor == ev_sample.actor
+                        && prev.source_ip == ev_sample.source_ip
+                        && prev.target_object == ev_sample.target_object
+                        && prev.event_id == ev_sample.event_id
+                        && prev.access_mask == ev_sample.access_mask
+                        && prev.guid == ev_sample.guid
+                        && prev.status_code == ev_sample.status_code
+                });
+                if is_distinct || summary.sample_evidence.is_empty() {
+                    summary.sample_evidence.push(ev_sample.clone());
+                }
+            }
+        }
 
-        // Severity-preserving bounded reservoir so Critical/High evidence is never evicted by Medium noise.
+        // Stratified per-rule & severity-guaranteed reservoir:
+        // Exact totals remain in `total_findings` / `rule_summaries`, while `findings` guarantees
+        // every distinct rule (especially rare Critical/High rules like Zerologon, DCSync, Ransom Spike,
+        // Priv Group, DC RDP, Pre-Ransomware) keeps a dedicated quota and is NEVER evicted by a noisy rule.
+        let rule_quota = if f.severity == Severity::Critical {
+            MIN_CRITICAL_PER_RULE_QUOTA
+        } else {
+            MIN_OTHER_PER_RULE_QUOTA
+        };
+        let cur_rule_stored = self
+            .rule_stored_counts
+            .get(&f.rule_id)
+            .copied()
+            .unwrap_or(0);
+
         if self.findings.len() < self.max_findings {
+            *self.rule_stored_counts.entry(f.rule_id.clone()).or_insert(0) += 1;
             self.findings.push(f);
-        } else if f.severity >= Severity::High {
-            if let Some(evict_idx) = self
-                .findings
-                .iter()
-                .position(|existing| existing.severity < f.severity)
-            {
-                self.findings[evict_idx] = f;
+        } else {
+            let needs_quota_slot = cur_rule_stored < rule_quota;
+            if needs_quota_slot || f.severity >= Severity::High {
+                // Find the most over-quota victim rule (prefer lowest severity first, then largest excess above quota).
+                let mut best_victim_idx: Option<usize> = None;
+                let mut best_victim_key: (u8, usize) = (u8::MAX, 0);
+                for (idx, existing) in self.findings.iter().enumerate() {
+                    if existing.rule_id == f.rule_id {
+                        continue;
+                    }
+                    let ex_quota = if existing.severity == Severity::Critical {
+                        MIN_CRITICAL_PER_RULE_QUOTA
+                    } else {
+                        MIN_OTHER_PER_RULE_QUOTA
+                    };
+                    let ex_count = self
+                        .rule_stored_counts
+                        .get(&existing.rule_id)
+                        .copied()
+                        .unwrap_or(0);
+                    let excess = ex_count.saturating_sub(ex_quota);
+                    if excess == 0 && existing.severity >= f.severity {
+                        continue;
+                    }
+                    let sev_rank = match existing.severity {
+                        Severity::Low => 0,
+                        Severity::Medium => 1,
+                        Severity::High => 2,
+                        Severity::Critical => 3,
+                    };
+                    // Higher priority to evict: lower severity first, then larger excess above quota.
+                    let is_better = best_victim_idx.is_none()
+                        || sev_rank < best_victim_key.0
+                        || (sev_rank == best_victim_key.0 && excess > best_victim_key.1);
+                    if is_better {
+                        best_victim_idx = Some(idx);
+                        best_victim_key = (sev_rank, excess);
+                    }
+                }
+                if let Some(evict_idx) = best_victim_idx {
+                    let old_rule = self.findings[evict_idx].rule_id.clone();
+                    if let Some(c) = self.rule_stored_counts.get_mut(&old_rule) {
+                        *c = c.saturating_sub(1);
+                    }
+                    *self.rule_stored_counts.entry(f.rule_id.clone()).or_insert(0) += 1;
+                    self.findings[evict_idx] = f;
+                }
             }
         }
     }
@@ -648,6 +782,8 @@ impl OnPremStreamingEngine {
             elapsed_ms,
             files_scanned: self.file_coverage.len(),
             skipped_files_count: self.skipped_files_count,
+            duplicate_files_skipped: self.duplicate_files_skipped,
+            duplicate_events_skipped: self.duplicate_events_skipped,
             total_events_seen: self.total_events_seen,
             in_window_events: self.in_window_events,
             skipped_out_of_window: self.skipped_out_of_window,
@@ -689,15 +825,163 @@ impl OnPremStreamingEngine {
 
 /// Run end-to-end fault-tolerant streaming analysis across all input paths.
 /// NEVER stops on individual unreadable files, corrupt archives, bad encodings, or unexpected parser panics.
+struct FileStreamMeta<'a> {
+    last_domain: LogDomain,
+    file_events: u64,
+    file_findings: u64,
+    min_ts: Option<i64>,
+    max_ts: Option<i64>,
+    sha256_hex: &'a str,
+    file_size_bytes: u64,
+}
+
+fn record_stream_summaries(
+    engine: &mut OnPremStreamingEngine,
+    streams: Vec<crate::reader::StreamSummary>,
+    meta: &FileStreamMeta<'_>,
+) {
+    for s in streams {
+        if s.deduplicated {
+            engine.add_duplicate_file_skipped();
+            engine.add_file_coverage(FileCoverageEntry {
+                path: s.entry_id,
+                format: s.format,
+                detected_version: s.detected_version,
+                domain: String::from("deduplicated"),
+                events_seen: 0,
+                findings_emitted: 0,
+                min_ts_ms: None,
+                max_ts_ms: None,
+                parse_warnings: 0,
+                recognized_headers: 0,
+                unmapped_headers: Vec::new(),
+                timestamp_parse_pct: 0.0,
+                proxy_header_detected: false,
+                sha256_hex: meta.sha256_hex.to_string(),
+                file_size_bytes: meta.file_size_bytes,
+                status: String::from("deduplicated"),
+                error_note: String::from(
+                    "Automatic deduplication: identical archive member already analyzed",
+                ),
+            });
+            continue;
+        }
+        let ts_pct = if s.events_seen > 0 {
+            (s.timestamps_parsed as f64 * 100.0) / (s.events_seen as f64)
+        } else {
+            0.0
+        };
+        let status = if s.parse_warnings > 0 {
+            String::from("partial")
+        } else {
+            String::from("ok")
+        };
+        let note = if s.parse_warnings > 0 {
+            format!("{} malformed record(s) safely skipped", s.parse_warnings)
+        } else {
+            String::new()
+        };
+        engine.add_file_coverage(FileCoverageEntry {
+            path: s.entry_id,
+            format: s.format,
+            detected_version: s.detected_version,
+            domain: meta.last_domain.as_str().to_string(),
+            events_seen: s.events_seen,
+            findings_emitted: meta.file_findings,
+            min_ts_ms: meta.min_ts,
+            max_ts_ms: meta.max_ts,
+            parse_warnings: s.parse_warnings,
+            recognized_headers: s.recognized_headers,
+            unmapped_headers: s.unmapped_headers,
+            timestamp_parse_pct: ts_pct,
+            proxy_header_detected: s.proxy_header_detected,
+            sha256_hex: meta.sha256_hex.to_string(),
+            file_size_bytes: meta.file_size_bytes,
+            status,
+            error_note: note,
+        });
+    }
+}
+
+fn record_file_error(
+    engine: &mut OnPremStreamingEngine,
+    path: &std::path::Path,
+    meta: &FileStreamMeta<'_>,
+    err: String,
+    is_panic: bool,
+) {
+    let warn_msg = if is_panic {
+        format!(
+            "recovered from unexpected parser panic on `{}` (file safely skipped)",
+            path.display()
+        )
+    } else {
+        format!("skipped `{}`: {err}", path.display())
+    };
+    engine.add_recovery_warning(warn_msg.clone());
+    engine.add_file_coverage(FileCoverageEntry {
+        path: path.display().to_string(),
+        format: if is_panic {
+            String::from("recovered_panic")
+        } else {
+            String::from("unreadable")
+        },
+        detected_version: if is_panic {
+            String::from("Skipped (Panic Isolated)")
+        } else {
+            String::from("Skipped (Safe Recovery)")
+        },
+        domain: String::from("skipped"),
+        events_seen: meta.file_events,
+        findings_emitted: meta.file_findings,
+        min_ts_ms: meta.min_ts,
+        max_ts_ms: meta.max_ts,
+        parse_warnings: 1,
+        recognized_headers: 0,
+        unmapped_headers: Vec::new(),
+        timestamp_parse_pct: 0.0,
+        proxy_header_detected: false,
+        sha256_hex: meta.sha256_hex.to_string(),
+        file_size_bytes: meta.file_size_bytes,
+        status: String::from("skipped"),
+        error_note: if is_panic { warn_msg } else { err },
+    });
+}
+
 pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport, String> {
     let ui = crate::cli_ui::Palette::auto();
     let started = Instant::now();
-    let (files, expand_warnings) = expand_input_paths_tolerant(&opts.inputs);
+    let (mut files, expand_warnings) = expand_input_paths_tolerant(&opts.inputs);
     if files.is_empty() {
         if let Some(first_warn) = expand_warnings.first() {
             return Err(first_warn.clone());
         }
         return Err(String::from("no readable log files found in input paths"));
+    }
+
+    // Sort uncompressed files BEFORE compressed archives (`.zip`, `.tar.gz`, `.gz`) so extracted
+    // `.evtx` files register their CRC32+size before sibling `.evtx.zip` archives are visited.
+    files.sort_by(|a, b| is_archive_path(a).cmp(&is_archive_path(b)).then_with(|| a.cmp(b)));
+
+    let mut combined_allowlist = OperatorAllowlist::default();
+    let mut startup_warnings = expand_warnings;
+    if let Some(al_path) = &opts.allowlist_file {
+        match OperatorAllowlist::load_from_path(al_path) {
+            Ok(a) => combined_allowlist.merge(a),
+            Err(e) => startup_warnings.push(e),
+        }
+    }
+    if let Some(prof_path) = &opts.profile_file {
+        match OperatorAllowlist::load_from_path(prof_path) {
+            Ok(p) => combined_allowlist.merge(p),
+            Err(e) => startup_warnings.push(e),
+        }
+    }
+    let mut merged_dc_hosts = opts.dc_hosts.clone();
+    for dc in &combined_allowlist.dc_hosts {
+        if !merged_dc_hosts.iter().any(|x| x.eq_ignore_ascii_case(dc)) {
+            merged_dc_hosts.push(dc.clone());
+        }
     }
 
     let mut engine = OnPremStreamingEngine::with_config(
@@ -706,33 +990,22 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         opts.max_timeline_rows,
         opts.tz_offset_min,
         &opts.tz_label,
-        &opts.dc_hosts,
+        &merged_dc_hosts,
         opts.top_n,
     );
     engine.set_analysis_round(opts.analysis_round);
+    engine.set_allowlist(combined_allowlist);
 
-    for w in expand_warnings {
+    for w in startup_warnings {
         if !opts.quiet {
             eprintln!("  {} {w}", ui.med("[주의]"));
         }
         engine.add_recovery_warning(w);
     }
 
-    // Load optional offline IoC file & allowlist fault-tolerantly (warnings only, never aborts)
     if let Some(ioc_path) = &opts.ioc_file {
         match OfflineIocMatcher::load_from_path(ioc_path) {
             Ok(m) => engine.set_ioc_matcher(m),
-            Err(e) => {
-                if !opts.quiet {
-                    eprintln!("  {} {e}", ui.med("[주의]"));
-                }
-                engine.add_recovery_warning(e);
-            }
-        }
-    }
-    if let Some(al_path) = &opts.allowlist_file {
-        match OperatorAllowlist::load_from_path(al_path) {
-            Ok(a) => engine.set_allowlist(a),
             Err(e) => {
                 if !opts.quiet {
                     eprintln!("  {} {e}", ui.med("[주의]"));
@@ -751,8 +1024,206 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         );
     }
 
+    // Parallel SHA-256 + CRC32 pre-hashing across bounded OS threads (zero extra dependencies)
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 6))
+        .unwrap_or(2);
+    let file_hashes: Vec<(String, u32, u64)> = if total_files >= 2 && workers > 1 {
+        let mut results: Vec<(String, u32, u64)> = vec![(String::new(), 0, 0); total_files];
+        let chunk_sz = total_files.div_ceil(workers);
+        std::thread::scope(|s| {
+            let mut handles = Vec::new();
+            for (chunk_idx, res_chunk) in results.chunks_mut(chunk_sz).enumerate() {
+                let start = chunk_idx * chunk_sz;
+                let path_slice = &files[start..start + res_chunk.len()];
+                handles.push(s.spawn(move || {
+                    for (slot, p) in res_chunk.iter_mut().zip(path_slice.iter()) {
+                        *slot = compute_file_hashes(p);
+                    }
+                }));
+            }
+            for h in handles {
+                let _ = h.join();
+            }
+        });
+        results
+    } else {
+        files.iter().map(|p| compute_file_hashes(p)).collect()
+    };
+
+    let mut dedup = DedupIndex::default();
+    let mut active_indices: Vec<usize> = Vec::with_capacity(total_files);
     for (idx, path) in files.iter().enumerate() {
-        let current = idx + 1;
+        let (ref sha256_hex, crc32, file_size_bytes) = file_hashes[idx];
+        if !is_archive_path(path)
+            && dedup.check_and_register_file(sha256_hex, crc32, file_size_bytes)
+        {
+            engine.add_duplicate_file_skipped();
+            engine.add_file_coverage(FileCoverageEntry {
+                path: path.display().to_string(),
+                format: String::from("deduplicated_file"),
+                detected_version: String::from("Skipped exact duplicate (matched SHA-256)"),
+                domain: String::from("deduplicated"),
+                events_seen: 0,
+                findings_emitted: 0,
+                min_ts_ms: None,
+                max_ts_ms: None,
+                parse_warnings: 0,
+                recognized_headers: 0,
+                unmapped_headers: Vec::new(),
+                timestamp_parse_pct: 0.0,
+                proxy_header_detected: false,
+                sha256_hex: sha256_hex.clone(),
+                file_size_bytes,
+                status: String::from("deduplicated"),
+                error_note: String::from(
+                    "Automatic deduplication: identical content already analyzed",
+                ),
+            });
+            continue;
+        }
+        active_indices.push(idx);
+    }
+
+    let mut processed = total_files.saturating_sub(active_indices.len());
+    let mut pos = 0usize;
+    while pos < active_indices.len() {
+        let idx = active_indices[pos];
+        let path = &files[idx];
+        let (_, _, fsize) = file_hashes[idx];
+
+        // Parallel batch parsing for small/medium uncompressed files (<= 32 MiB)
+        if workers > 1
+            && !is_archive_path(path)
+            && path.as_os_str() != "-"
+            && fsize <= PARALLEL_BUFFERED_FILE_LIMIT_BYTES
+        {
+            let mut batch_idxs = vec![idx];
+            let mut look = pos + 1;
+            while batch_idxs.len() < workers && look < active_indices.len() {
+                let next_idx = active_indices[look];
+                let next_path = &files[next_idx];
+                let (_, _, next_sz) = file_hashes[next_idx];
+                if !is_archive_path(next_path)
+                    && next_path.as_os_str() != "-"
+                    && next_sz <= PARALLEL_BUFFERED_FILE_LIMIT_BYTES
+                {
+                    batch_idxs.push(next_idx);
+                    look += 1;
+                } else {
+                    break;
+                }
+            }
+
+            if batch_idxs.len() >= 2 {
+                type BatchRes =
+                    Result<(Vec<crate::reader::StreamSummary>, Vec<OnPremEvent>), String>;
+                let mut batch_out: Vec<Option<std::thread::Result<BatchRes>>> =
+                    (0..batch_idxs.len()).map(|_| None).collect();
+                std::thread::scope(|s| {
+                    let mut handles = Vec::with_capacity(batch_idxs.len());
+                    for &bidx in &batch_idxs {
+                        let p = &files[bidx];
+                        handles.push(s.spawn(move || {
+                            catch_unwind(AssertUnwindSafe(|| {
+                                let mut evs = Vec::new();
+                                let sums =
+                                    stream_input_path_dedup(p, None, |ev| evs.push(ev))?;
+                                Ok((sums, evs))
+                            }))
+                        }));
+                    }
+                    for (slot, h) in batch_out.iter_mut().zip(handles) {
+                        *slot = Some(h.join().unwrap_or_else(Err));
+                    }
+                });
+
+                for (&bidx, res_opt) in batch_idxs.iter().zip(batch_out) {
+                    processed += 1;
+                    let bpath = &files[bidx];
+                    let (ref sha256_hex, _, file_size_bytes) = file_hashes[bidx];
+                    if !opts.quiet {
+                        let display_name = bpath
+                            .file_name()
+                            .map(|s| s.to_string_lossy().to_string())
+                            .unwrap_or_else(|| bpath.display().to_string());
+                        eprint!(
+                            "\r  {}  {} {} {}   ",
+                            ui.render_progress_bar(processed, total_files),
+                            ui.accent(&display_name),
+                            ui.muted(&format!(
+                                "· 경보 {} · 스킵 {}",
+                                engine.total_findings(),
+                                engine.skipped_files_count()
+                            )),
+                            ui.muted(&format!("· {}s", started.elapsed().as_secs())),
+                        );
+                        let _ = std::io::stderr().flush();
+                    }
+                    match res_opt.unwrap_or_else(|| Ok(Err(String::from("worker aborted")))) {
+                        Ok(Ok((streams, evs))) => {
+                            let mut meta = FileStreamMeta {
+                                last_domain: LogDomain::GenericOnPrem,
+                                file_events: evs.len() as u64,
+                                file_findings: 0,
+                                min_ts: None,
+                                max_ts: None,
+                                sha256_hex,
+                                file_size_bytes,
+                            };
+                            for ev in &evs {
+                                if ev.timestamp_ms > 0 {
+                                    meta.min_ts = Some(
+                                        meta.min_ts.map_or(ev.timestamp_ms, |m| m.min(ev.timestamp_ms)),
+                                    );
+                                    meta.max_ts = Some(
+                                        meta.max_ts.map_or(ev.timestamp_ms, |m| m.max(ev.timestamp_ms)),
+                                    );
+                                }
+                                if let Some(d) = ev.domain {
+                                    meta.last_domain = d;
+                                }
+                                meta.file_findings = meta
+                                    .file_findings
+                                    .saturating_add(engine.ingest_event(ev) as u64);
+                            }
+                            record_stream_summaries(&mut engine, streams, &meta);
+                        }
+                        Ok(Err(err)) => {
+                            let meta = FileStreamMeta {
+                                last_domain: LogDomain::GenericOnPrem,
+                                file_events: 0,
+                                file_findings: 0,
+                                min_ts: None,
+                                max_ts: None,
+                                sha256_hex,
+                                file_size_bytes,
+                            };
+                            record_file_error(&mut engine, bpath, &meta, err, false);
+                        }
+                        Err(_) => {
+                            let meta = FileStreamMeta {
+                                last_domain: LogDomain::GenericOnPrem,
+                                file_events: 0,
+                                file_findings: 0,
+                                min_ts: None,
+                                max_ts: None,
+                                sha256_hex,
+                                file_size_bytes,
+                            };
+                            record_file_error(&mut engine, bpath, &meta, String::new(), true);
+                        }
+                    }
+                }
+                pos = look;
+                continue;
+            }
+        }
+
+        // Zero-buffer streaming path for large files (> 32 MiB) and archives (with ZIP dedup)
+        processed += 1;
+        let current = processed;
+        let (ref sha256_hex, _, file_size_bytes) = file_hashes[idx];
         let display_name = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
@@ -764,47 +1235,58 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
                 "\r  {}  {} {} {}   ",
                 ui.render_progress_bar(current, total_files),
                 ui.accent(&display_name),
-                ui.muted(&format!("· 경보 {} · 스킵 {}", engine.total_findings(), engine.skipped_files_count())),
+                ui.muted(&format!(
+                    "· 경보 {} · 스킵 {}",
+                    engine.total_findings(),
+                    engine.skipped_files_count()
+                )),
                 ui.muted(&format!("· {elapsed_s}s")),
             );
             let _ = std::io::stderr().flush();
         }
 
-        // Compute SHA-256 Chain-of-Custody hash safely before parsing
-        let (sha256_hex, file_size_bytes) = compute_file_sha256(path);
-
-        let mut min_ts: Option<i64> = None;
-        let mut max_ts: Option<i64> = None;
-        let mut file_findings: u64 = 0;
-        let mut file_events: u64 = 0;
-        let mut last_domain = LogDomain::GenericOnPrem;
+        let mut meta = FileStreamMeta {
+            last_domain: LogDomain::GenericOnPrem,
+            file_events: 0,
+            file_findings: 0,
+            min_ts: None,
+            max_ts: None,
+            sha256_hex,
+            file_size_bytes,
+        };
         let mut last_tick = Instant::now();
 
-        // Panic-isolated per-file streaming so NO corrupt file can ever terminate the run!
         let stream_outcome = catch_unwind(AssertUnwindSafe(|| {
-            stream_input_path(path, |ev| {
-                file_events = file_events.saturating_add(1);
+            stream_input_path_dedup(path, Some(&mut dedup), |ev| {
+                meta.file_events = meta.file_events.saturating_add(1);
                 if ev.timestamp_ms > 0 {
-                    min_ts = Some(min_ts.map_or(ev.timestamp_ms, |m| m.min(ev.timestamp_ms)));
-                    max_ts = Some(max_ts.map_or(ev.timestamp_ms, |m| m.max(ev.timestamp_ms)));
+                    meta.min_ts =
+                        Some(meta.min_ts.map_or(ev.timestamp_ms, |m| m.min(ev.timestamp_ms)));
+                    meta.max_ts =
+                        Some(meta.max_ts.map_or(ev.timestamp_ms, |m| m.max(ev.timestamp_ms)));
                 }
                 if let Some(d) = ev.domain {
-                    last_domain = d;
+                    meta.last_domain = d;
                 }
-                file_findings = file_findings.saturating_add(engine.ingest_event(&ev) as u64);
+                meta.file_findings = meta
+                    .file_findings
+                    .saturating_add(engine.ingest_event(&ev) as u64);
 
-                // Periodic in-file heartbeat every 10,000 events or 400ms so huge files never look frozen
                 if !opts.quiet
-                    && file_events.is_multiple_of(10_000)
+                    && meta.file_events.is_multiple_of(10_000)
                     && last_tick.elapsed().as_millis() >= 400
                 {
                     last_tick = Instant::now();
-                    let ev_str = crate::cli_ui::format_u64_commas(file_events);
+                    let ev_str = crate::cli_ui::format_u64_commas(meta.file_events);
                     eprint!(
                         "\r  {}  {} {}   ",
                         ui.render_progress_bar(current, total_files),
                         ui.accent(&display_name),
-                        ui.muted(&format!("({ev_str}건) · 경보 {} · {}s", engine.total_findings(), started.elapsed().as_secs())),
+                        ui.muted(&format!(
+                            "({ev_str}건) · 경보 {} · {}s",
+                            engine.total_findings(),
+                            started.elapsed().as_secs()
+                        )),
                     );
                     let _ = std::io::stderr().flush();
                 }
@@ -812,94 +1294,22 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         }));
 
         match stream_outcome {
-            Ok(Ok(streams)) => {
-                for s in streams {
-                    let ts_pct = if s.events_seen > 0 {
-                        (s.timestamps_parsed as f64 * 100.0) / (s.events_seen as f64)
-                    } else {
-                        0.0
-                    };
-                    let status = if s.parse_warnings > 0 {
-                        String::from("partial")
-                    } else {
-                        String::from("ok")
-                    };
-                    let note = if s.parse_warnings > 0 {
-                        format!("{} malformed record(s) safely skipped", s.parse_warnings)
-                    } else {
-                        String::new()
-                    };
-                    engine.add_file_coverage(FileCoverageEntry {
-                        path: s.entry_id,
-                        format: s.format,
-                        detected_version: s.detected_version,
-                        domain: last_domain.as_str().to_string(),
-                        events_seen: s.events_seen,
-                        findings_emitted: file_findings,
-                        min_ts_ms: min_ts,
-                        max_ts_ms: max_ts,
-                        parse_warnings: s.parse_warnings,
-                        recognized_headers: s.recognized_headers,
-                        unmapped_headers: s.unmapped_headers,
-                        timestamp_parse_pct: ts_pct,
-                        proxy_header_detected: s.proxy_header_detected,
-                        sha256_hex: sha256_hex.clone(),
-                        file_size_bytes,
-                        status,
-                        error_note: note,
-                    });
-                }
-            }
-            Ok(Err(err)) => {
-                let warn_msg = format!("skipped `{}`: {err}", path.display());
-                engine.add_recovery_warning(warn_msg);
-                engine.add_file_coverage(FileCoverageEntry {
-                    path: path.display().to_string(),
-                    format: String::from("unreadable"),
-                    detected_version: String::from("Skipped (Safe Recovery)"),
-                    domain: String::from("skipped"),
-                    events_seen: file_events,
-                    findings_emitted: file_findings,
-                    min_ts_ms: min_ts,
-                    max_ts_ms: max_ts,
-                    parse_warnings: 1,
-                    recognized_headers: 0,
-                    unmapped_headers: Vec::new(),
-                    timestamp_parse_pct: 0.0,
-                    proxy_header_detected: false,
-                    sha256_hex,
-                    file_size_bytes,
-                    status: String::from("skipped"),
-                    error_note: err,
-                });
-            }
-            Err(_) => {
-                let warn_msg = format!(
-                    "recovered from unexpected parser panic on `{}` (file safely skipped)",
-                    path.display()
-                );
-                engine.add_recovery_warning(warn_msg.clone());
-                engine.add_file_coverage(FileCoverageEntry {
-                    path: path.display().to_string(),
-                    format: String::from("recovered_panic"),
-                    detected_version: String::from("Skipped (Panic Isolated)"),
-                    domain: String::from("skipped"),
-                    events_seen: file_events,
-                    findings_emitted: file_findings,
-                    min_ts_ms: min_ts,
-                    max_ts_ms: max_ts,
-                    parse_warnings: 1,
-                    recognized_headers: 0,
-                    unmapped_headers: Vec::new(),
-                    timestamp_parse_pct: 0.0,
-                    proxy_header_detected: false,
-                    sha256_hex,
-                    file_size_bytes,
-                    status: String::from("skipped"),
-                    error_note: warn_msg,
-                });
-            }
+            Ok(Ok(streams)) => record_stream_summaries(&mut engine, streams, &meta),
+            Ok(Err(err)) => record_file_error(&mut engine, path, &meta, err, false),
+            Err(_) => record_file_error(&mut engine, path, &meta, String::new(), true),
         }
+        pos += 1;
+    }
+
+    if engine.duplicate_files_skipped > 0 || engine.duplicate_events_skipped > 0 {
+        let dup_note = format!(
+            "Automatic deduplication skipped {} duplicate file/archive member(s) and {} overlapping EVTX record(s) to prevent double-counting.",
+            engine.duplicate_files_skipped, engine.duplicate_events_skipped
+        );
+        if !opts.quiet {
+            eprintln!("\n  {} {dup_note}", ui.accent("[중복 제거]"));
+        }
+        engine.add_recovery_warning(dup_note);
     }
 
     if !opts.quiet {
@@ -908,8 +1318,9 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
             ui.render_progress_bar(total_files, total_files),
             ui.ok(&format!("✓ 전체 {total_files}개 파일 완료")),
             ui.muted(&format!(
-                "(경보 {} · 스킵 {} · {}s)",
+                "(경보 {} · 중복제거 {} · 스킵 {} · {}s)",
                 engine.total_findings(),
+                engine.duplicate_files_skipped,
                 engine.skipped_files_count(),
                 started.elapsed().as_secs()
             ))

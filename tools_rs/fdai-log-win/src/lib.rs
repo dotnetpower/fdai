@@ -36,7 +36,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
 use crate::cli_ui::{format_bytes, open_file_in_os, Palette};
-use crate::collector_script::render_windows_collector_ps1;
+use crate::collector_script::{render_windows_collector_ps1, render_windows_triage_ps1};
 use crate::detectors::{run_onprem_analysis, AnalyzeOptions};
 use crate::html_report::{write_onprem_html_report_resilient, HtmlReportOptions};
 use crate::model::{MaskScope, OnPremAnalysisReport};
@@ -74,6 +74,7 @@ ANALYZE OPTIONS:
   --extra-input <path>                    Additional suspect log file/folder/archive to merge (repeatable)
   --export-ioc <path.csv>                 Export deduplicated actionable IoCs (IP/Account/URI/Host) as CSV
   --emit-collect-script <path.ps1>        Write read-only PowerShell script to collect missing corroborating logs
+  --emit-triage-script <path.ps1>         Write tailored read-only PowerShell Pre-Ransomware & AD live triage script
   --windows-preset <list>                 Auto-discover live Windows read-only paths: events,ad,exchange,iis,httperr,all
   --date <YYYY-MM-DD | START..END | all>  Filter by UTC date or inclusive date range
   --time-range <HH:MM-HH:MM>              Optional UTC time range within selected date(s)
@@ -89,6 +90,7 @@ ANALYZE OPTIONS:
   --non-interactive, -y                   Never prompt interactively; defaults to no masking unless --mask-pii
   --ioc-file <path>                       Offline Threat Intel IoC list (IPs/domains/hashes/URLs)
   --allowlist <path>                      Trusted scanner/NAT/maintenance IP or account allowlist
+  --profile <path>                        Enterprise AD baseline profile (JSON or key:value: dc/exchange/vdi/nat/sync_account/backup_account)
   --max-timeline <N>                      Maximum forensic timeline/attribution rows in Excel (default: 5000)
   --scope <label>                         Custom investigation scope label shown in Excel/HTML report header
   --quiet                                 Suppress stderr progress lines and interactive prompts
@@ -865,6 +867,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut report_json: Option<PathBuf> = None;
     let mut export_ioc: Option<PathBuf> = None;
     let mut emit_collect_script: Option<PathBuf> = None;
+    let mut emit_triage_script: Option<PathBuf> = None;
     let mut locale = WorkbookLocale::Ko;
     let mut explicit_mask_scope: Option<MaskScope> = None;
     let mut non_interactive = false;
@@ -875,6 +878,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut scope_label: Option<String> = None;
     let mut ioc_file: Option<PathBuf> = None;
     let mut allowlist_file: Option<PathBuf> = None;
+    let mut profile_file: Option<PathBuf> = None;
     let mut quiet = false;
 
     let mut i = 0usize;
@@ -951,6 +955,10 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                 i += 1;
                 emit_collect_script = Some(PathBuf::from(take_val(args, i, "--emit-collect-script")?));
             }
+            "--emit-triage-script" => {
+                i += 1;
+                emit_triage_script = Some(PathBuf::from(take_val(args, i, "--emit-triage-script")?));
+            }
             "--lang" => {
                 i += 1;
                 let v = take_val(args, i, "--lang")?;
@@ -993,6 +1001,10 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             "--allowlist" => {
                 i += 1;
                 allowlist_file = Some(PathBuf::from(take_val(args, i, "--allowlist")?));
+            }
+            "--profile" => {
+                i += 1;
+                profile_file = Some(PathBuf::from(take_val(args, i, "--profile")?));
             }
             "--quiet" => quiet = true,
             s if s.starts_with('-') && s != "-" => {
@@ -1048,6 +1060,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             max_timeline_rows,
             ioc_file: ioc_file.clone(),
             allowlist_file: allowlist_file.clone(),
+            profile_file: profile_file.clone(),
             analysis_round: round,
             quiet,
         })?;
@@ -1175,6 +1188,17 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                 println!(
                     "[fdai-log-win] Read-only collector script written: {}",
                     ps1_path.display()
+                );
+            }
+        }
+
+        if let Some(ref triage_path) = emit_triage_script {
+            let ps1 = render_windows_triage_ps1(&report);
+            write_bytes_safe(triage_path, ps1.as_bytes())?;
+            if !quiet {
+                println!(
+                    "[fdai-log-win] Tailored read-only live triage script written: {}",
+                    triage_path.display()
                 );
             }
         }

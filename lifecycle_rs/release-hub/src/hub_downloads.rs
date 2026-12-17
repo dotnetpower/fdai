@@ -3,6 +3,10 @@
 //! exact tuple checksums (`GET /v1/downloads/checksums.txt`), and bounded, symlink-safe
 //! Pure-Rust binary distribution (`GET /v1/downloads/{tool}/{target}`).
 
+use crate::hub_downloads_index::{
+    artifact_download_filename, render_root_index_response, render_tool_index_response,
+    PublishedBinary, DOWNLOADS_INDEX_CSS,
+};
 use crate::hub_routes::{build_response, etag_matches, json_resp};
 use crate::hub_state::{
     canonical_json_bytes, format_unix_rfc3339, now_unix_secs, sha256_hex, ReleaseHubState,
@@ -32,6 +36,13 @@ pub const ALLOWED_DOWNLOAD_TOOLS: &[&str] = &[
     "fdai-console-v4",
     "fdai-hub",
     "fdaictl",
+    "fdai-log",
+    "fdai-log-win",
+];
+
+/// Tools visibly listed in the public `/v1/downloads/` directory index.
+/// Other `ALLOWED_DOWNLOAD_TOOLS` remain downloadable by direct installer URLs.
+pub const PUBLIC_INDEX_DOWNLOAD_TOOLS: &[&str] = &[
     "fdai-log",
     "fdai-log-win",
 ];
@@ -151,30 +162,87 @@ pub fn validate_download_slugs(
     Ok((valid_tool, valid_target))
 }
 
-fn resolve_artifact_file(bin_dir: &Path, tool: &str, target: &str) -> Option<(PathBuf, u64, u128)> {
+fn is_valid_artifact_version(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.len() < 3 || trimmed.len() > 32 || !trimmed.contains('.') || trimmed.contains("..") {
+        return false;
+    }
+    let bytes = trimmed.as_bytes();
+    if !bytes[0].is_ascii_digit() || !bytes[bytes.len() - 1].is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes.iter().all(|b| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'-')
+    })
+}
+
+fn resolve_tool_version(bin_dir: &Path, tool: &str) -> Option<String> {
     let base = fs::canonicalize(bin_dir).ok()?;
-    let candidate = if let Some(base_target) = target.strip_suffix("-zip") {
-        let zip_cand = base.join(format!("{tool}-{base_target}.zip"));
-        if fs::symlink_metadata(&zip_cand).is_ok() {
-            zip_cand
-        } else {
-            let alt_zip = base.join(format!("{tool}-{target}.zip"));
-            if fs::symlink_metadata(&alt_zip).is_ok() {
-                alt_zip
-            } else {
-                base.join(format!("{tool}-{target}"))
+    let ver_file = base.join(format!("{tool}.version"));
+    let lmeta = fs::symlink_metadata(&ver_file).ok()?;
+    if lmeta.file_type().is_symlink() || !lmeta.is_file() || lmeta.len() > 64 {
+        return None;
+    }
+    let canonical = fs::canonicalize(&ver_file).ok()?;
+    if !canonical.starts_with(&base) {
+        return None;
+    }
+    let content = fs::read_to_string(&canonical).ok()?;
+    let trimmed = content.trim();
+    if is_valid_artifact_version(trimmed) {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn resolve_target_from_slug_or_filename(
+    bin_dir: Option<&Path>,
+    valid_tool: &'static str,
+    target_or_filename: &str,
+) -> Result<(&'static str, Option<String>), &'static str> {
+    let tool_version = bin_dir.and_then(|dir| resolve_tool_version(dir, valid_tool));
+    if let Some(&exact_target) = ALLOWED_DOWNLOAD_TARGETS
+        .iter()
+        .find(|&&allowed| allowed == target_or_filename)
+    {
+        return Ok((exact_target, tool_version));
+    }
+    for &candidate_target in ALLOWED_DOWNLOAD_TARGETS {
+        if let Some(ref ver) = tool_version {
+            if artifact_download_filename(valid_tool, candidate_target, Some(ver.as_str()))
+                == target_or_filename
+            {
+                return Ok((candidate_target, tool_version));
             }
         }
-    } else if target.starts_with("windows-") {
-        let exe_cand = base.join(format!("{tool}-{target}.exe"));
-        if fs::symlink_metadata(&exe_cand).is_ok() {
-            exe_cand
-        } else {
-            base.join(format!("{tool}-{target}"))
+        if artifact_download_filename(valid_tool, candidate_target, None) == target_or_filename {
+            return Ok((candidate_target, tool_version));
         }
+    }
+    Err("unsupported_download_target")
+}
+
+fn resolve_artifact_file(bin_dir: &Path, tool: &str, target: &str) -> Option<(PathBuf, u64, u128)> {
+    let base = fs::canonicalize(bin_dir).ok()?;
+    let tool_version = resolve_tool_version(&base, tool);
+    let mut candidates: Vec<PathBuf> = Vec::with_capacity(4);
+    if let Some(ref ver) = tool_version {
+        candidates.push(base.join(artifact_download_filename(tool, target, Some(ver.as_str()))));
+    }
+    if let Some(base_target) = target.strip_suffix("-zip") {
+        candidates.push(base.join(format!("{tool}-{base_target}.zip")));
+        candidates.push(base.join(format!("{tool}-{target}.zip")));
+        candidates.push(base.join(format!("{tool}-{target}")));
+    } else if target.starts_with("windows-") {
+        candidates.push(base.join(format!("{tool}-{target}.exe")));
+        candidates.push(base.join(format!("{tool}-{target}")));
     } else {
-        base.join(format!("{tool}-{target}"))
-    };
+        candidates.push(base.join(format!("{tool}-{target}")));
+    }
+    let candidate = candidates
+        .into_iter()
+        .find(|p| fs::symlink_metadata(p).is_ok())?;
     // Explicitly reject symlinks before canonicalization (fail-closed against symlink escapes).
     let lmeta = fs::symlink_metadata(&candidate).ok()?;
     if lmeta.file_type().is_symlink() || !lmeta.is_file() {
@@ -474,29 +542,43 @@ fn configured_bin_dir() -> Option<PathBuf> {
 
 async fn collect_published_binaries_from(
     bin_dir: Option<&Path>,
-) -> Vec<(String, String, Option<(String, u64)>)> {
+) -> Vec<PublishedBinary> {
     let mut rows = Vec::new();
     for &tool in ALLOWED_DOWNLOAD_TOOLS {
+        let version = bin_dir.and_then(|dir| resolve_tool_version(dir, tool));
         for &target in ALLOWED_DOWNLOAD_TARGETS {
-            let meta = if let Some(dir) = bin_dir {
-                if let Some((path, size, mtime)) = resolve_artifact_file(dir, tool, target) {
-                    cached_artifact_meta(path, size, mtime).await
+            let resolved = if let Some(dir) = bin_dir {
+                if let Some((path, size, mtime_nanos)) = resolve_artifact_file(dir, tool, target) {
+                    cached_artifact_meta(path, size, mtime_nanos)
+                        .await
+                        .map(|(sha, sz)| (sha, sz, (mtime_nanos / 1_000_000_000) as u64))
                 } else {
                     None
                 }
             } else {
                 None
             };
-            if target.ends_with("-zip") && meta.is_none() {
+            if target.ends_with("-zip") && resolved.is_none() {
                 continue;
             }
-            rows.push((tool.to_string(), target.to_string(), meta));
+            let (sha256, size_bytes, mtime_secs) = match resolved {
+                Some((sha, sz, mtime)) => (Some(sha), Some(sz), Some(mtime)),
+                None => (None, None, None),
+            };
+            rows.push(PublishedBinary {
+                tool: tool.to_string(),
+                target: target.to_string(),
+                version: version.clone(),
+                sha256,
+                size_bytes,
+                mtime_secs,
+            });
         }
     }
     rows
 }
 
-async fn collect_published_binaries(base_url: &str) -> Vec<(String, String, Option<(String, u64)>)> {
+async fn collect_published_binaries(base_url: &str) -> Vec<PublishedBinary> {
     let _ = base_url;
     let bin_dir = configured_bin_dir();
     collect_published_binaries_from(bin_dir.as_deref()).await
@@ -510,18 +592,22 @@ async fn build_signed_manifest_parts(
     let rows = collect_published_binaries(base_url).await;
     let mut binaries = Vec::with_capacity(rows.len());
     let mut checksums = String::new();
-    for (tool, target, meta) in rows {
-        let (available, sha256, size_bytes) = match meta {
-            Some((digest, sz)) => {
-                checksums.push_str(&format!("{digest}  {tool}-{target}\n"));
+    for row in rows {
+        let fname = artifact_download_filename(&row.tool, &row.target, row.version.as_deref());
+        let (available, sha256, size_bytes) = match (row.sha256, row.size_bytes) {
+            (Some(digest), Some(sz)) => {
+                checksums.push_str(&format!("{digest}  {}-{}\n", row.tool, row.target));
                 (true, Value::String(digest), Value::Number(sz.into()))
             }
-            None => (false, Value::Null, Value::Null),
+            _ => (false, Value::Null, Value::Null),
         };
         binaries.push(json!({
-            "tool": tool,
-            "target": target,
-            "download_url": format!("{base_url}/v1/downloads/{tool}/{target}"),
+            "tool": row.tool,
+            "target": row.target,
+            "version": row.version,
+            "filename": fname,
+            "download_url": format!("{base_url}/v1/downloads/{}/{}", row.tool, row.target),
+            "versioned_download_url": format!("{base_url}/v1/downloads/{}/{}", row.tool, fname),
             "available": available,
             "sha256": sha256,
             "size_bytes": size_bytes,
@@ -823,13 +909,13 @@ async fn serve_download_from_dir(
     method: Method,
     headers: &HeaderMap,
 ) -> Response {
-    let (valid_tool, valid_target) = match validate_download_slugs(tool, target) {
-        Ok(pair) => pair,
-        Err(code) => {
+    let valid_tool = match ALLOWED_DOWNLOAD_TOOLS.iter().copied().find(|&t| t == tool) {
+        Some(t) => t,
+        None => {
             return json_resp(
                 StatusCode::BAD_REQUEST,
                 &json!({
-                    "error": code,
+                    "error": "unsupported_download_tool",
                     "allowed_tools": ALLOWED_DOWNLOAD_TOOLS,
                     "allowed_targets": ALLOWED_DOWNLOAD_TARGETS,
                 }),
@@ -838,6 +924,22 @@ async fn serve_download_from_dir(
             );
         }
     };
+    let (valid_target, tool_version) =
+        match resolve_target_from_slug_or_filename(bin_dir, valid_tool, target) {
+            Ok(pair) => pair,
+            Err(code) => {
+                return json_resp(
+                    StatusCode::BAD_REQUEST,
+                    &json!({
+                        "error": code,
+                        "allowed_tools": ALLOWED_DOWNLOAD_TOOLS,
+                        "allowed_targets": ALLOWED_DOWNLOAD_TARGETS,
+                    }),
+                    &[],
+                    false,
+                );
+            }
+        };
     let sem = download_semaphore();
     let Ok(_permit) = sem.try_acquire_owned() else {
         return json_resp(
@@ -871,13 +973,13 @@ async fn serve_download_from_dir(
         );
     };
     let etag = format!("\"sha256:{digest}\"");
-    let (content_type, download_filename) = if let Some(base_target) = valid_target.strip_suffix("-zip") {
-        ("application/zip", format!("{valid_tool}-{base_target}.zip"))
-    } else if valid_target.starts_with("windows-") {
-        ("application/octet-stream", format!("{valid_tool}-{valid_target}.exe"))
+    let content_type = if valid_target.ends_with("-zip") {
+        "application/zip"
     } else {
-        ("application/octet-stream", format!("{valid_tool}-{valid_target}"))
+        "application/octet-stream"
     };
+    let download_filename =
+        artifact_download_filename(valid_tool, valid_target, tool_version.as_deref());
     let disposition = format!("attachment; filename=\"{download_filename}\"");
     if etag_matches(headers, &etag) {
         return build_response(
@@ -924,6 +1026,84 @@ async fn serve_download_from_dir(
     )
 }
 
+async fn handle_downloads_index_css(method: Method) -> Response {
+    build_response(
+        StatusCode::OK,
+        "text/css; charset=utf-8",
+        DOWNLOADS_INDEX_CSS.as_bytes().to_vec(),
+        &[],
+        method == Method::HEAD,
+    )
+}
+
+async fn handle_downloads_index_root(
+    State(st): State<Arc<ReleaseHubState>>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let base_url = resolve_public_base_url(&headers, &st);
+    let (version, channel) = latest_release_info(&st);
+    let rows = collect_published_binaries(&base_url).await;
+    render_root_index_response(
+        &base_url,
+        &version,
+        &channel,
+        &rows,
+        &headers,
+        method == Method::HEAD,
+    )
+}
+
+fn validate_tool_slug(tool: &str) -> Result<&'static str, (StatusCode, &'static str)> {
+    let trimmed = tool.trim();
+    if trimmed.is_empty()
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err((StatusCode::BAD_REQUEST, "invalid_tool_slug"));
+    }
+    PUBLIC_INDEX_DOWNLOAD_TOOLS
+        .iter()
+        .copied()
+        .find(|t| *t == trimmed)
+        .ok_or((StatusCode::NOT_FOUND, "download_directory_not_found"))
+}
+
+async fn handle_downloads_index_tool(
+    State(st): State<Arc<ReleaseHubState>>,
+    AxPath(tool): AxPath<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> Response {
+    let valid_tool = match validate_tool_slug(&tool) {
+        Ok(t) => t,
+        Err((status, code)) => {
+            return json_resp(
+                status,
+                &json!({
+                    "error": code,
+                    "allowed_tools": PUBLIC_INDEX_DOWNLOAD_TOOLS,
+                }),
+                &[],
+                method == Method::HEAD,
+            );
+        }
+    };
+    let base_url = resolve_public_base_url(&headers, &st);
+    let (version, channel) = latest_release_info(&st);
+    let rows = collect_published_binaries(&base_url).await;
+    render_tool_index_response(
+        &base_url,
+        &version,
+        &channel,
+        valid_tool,
+        &rows,
+        &headers,
+        method == Method::HEAD,
+    )
+}
+
 async fn handle_download_binary(
     AxPath((tool, target)): AxPath<(String, String)>,
     method: Method,
@@ -942,6 +1122,18 @@ pub fn build_downloads_routes() -> Router<Arc<ReleaseHubState>> {
             get(handle_powershell_install_script).head(handle_powershell_install_script),
         )
         .route(
+            "/v1/downloads",
+            get(handle_downloads_index_root).head(handle_downloads_index_root),
+        )
+        .route(
+            "/v1/downloads/",
+            get(handle_downloads_index_root).head(handle_downloads_index_root),
+        )
+        .route(
+            "/v1/downloads/index.css",
+            get(handle_downloads_index_css).head(handle_downloads_index_css),
+        )
+        .route(
             "/v1/downloads/manifest",
             get(handle_downloads_manifest).head(handle_downloads_manifest),
         )
@@ -952,6 +1144,14 @@ pub fn build_downloads_routes() -> Router<Arc<ReleaseHubState>> {
         .route(
             "/v1/downloads/checksums.txt",
             get(handle_downloads_checksums).head(handle_downloads_checksums),
+        )
+        .route(
+            "/v1/downloads/{tool}",
+            get(handle_downloads_index_tool).head(handle_downloads_index_tool),
+        )
+        .route(
+            "/v1/downloads/{tool}/",
+            get(handle_downloads_index_tool).head(handle_downloads_index_tool),
         )
         .route(
             "/v1/downloads/{tool}/{target}",
@@ -1190,70 +1390,312 @@ mod tests {
         fs::create_dir_all(&tmp).unwrap();
         let exe_bytes = b"MZ-signed-fdai-log-win-test-payload";
         let zip_bytes = b"PK\x03\x04-encrypted-zip-test-payload";
-        fs::write(tmp.join("fdai-log-win-windows-x86_64.exe"), exe_bytes).unwrap();
-        fs::write(tmp.join("fdai-log-win-windows-x86_64.zip"), zip_bytes).unwrap();
+        let log_bytes = b"ELF-fdai-log-test-payload";
+        let ctl_bytes = b"ELF-fdaictl-test-payload";
+        fs::write(tmp.join("fdai-log-win.version"), "0.1.1\n").unwrap();
+        fs::write(tmp.join("fdai-log-win-0.1.1-windows-x86_64.exe"), exe_bytes).unwrap();
+        fs::write(tmp.join("fdai-log-win-0.1.1-windows-x86_64.zip"), zip_bytes).unwrap();
+        fs::write(tmp.join("fdai-log.version"), "0.1.0\n").unwrap();
+        fs::write(tmp.join("fdai-log-0.1.0-linux-x86_64"), log_bytes).unwrap();
+        fs::write(tmp.join("fdaictl-linux-x86_64"), ctl_bytes).unwrap();
+        fs::write(tmp.join("fdai-hub-linux-x86_64"), ctl_bytes).unwrap();
 
         let headers = HeaderMap::new();
-        let exe_resp = serve_download_from_dir(
-            Some(tmp.as_path()),
-            "fdai-log-win",
-            "windows-x86_64",
-            Method::GET,
-            &headers,
-        )
-        .await;
-        assert_eq!(exe_resp.status(), StatusCode::OK);
-        assert_eq!(
-            exe_resp
-                .headers()
-                .get("content-disposition")
-                .and_then(|v| v.to_str().ok()),
-            Some("attachment; filename=\"fdai-log-win-windows-x86_64.exe\"")
-        );
-        let exe_body = fdai_http_runtime::axum::body::to_bytes(exe_resp.into_body(), 1024)
-            .await
-            .unwrap();
-        assert_eq!(exe_body.as_ref(), exe_bytes);
+        // Both canonical target slug AND versioned filename URL resolve to the versioned file
+        for exe_slug in ["windows-x86_64", "fdai-log-win-0.1.1-windows-x86_64.exe"] {
+            let exe_resp = serve_download_from_dir(
+                Some(tmp.as_path()),
+                "fdai-log-win",
+                exe_slug,
+                Method::GET,
+                &headers,
+            )
+            .await;
+            assert_eq!(exe_resp.status(), StatusCode::OK);
+            assert_eq!(
+                exe_resp
+                    .headers()
+                    .get("content-disposition")
+                    .and_then(|v| v.to_str().ok()),
+                Some("attachment; filename=\"fdai-log-win-0.1.1-windows-x86_64.exe\"")
+            );
+            let exe_body = fdai_http_runtime::axum::body::to_bytes(exe_resp.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(exe_body.as_ref(), exe_bytes);
+        }
 
-        let zip_resp = serve_download_from_dir(
-            Some(tmp.as_path()),
-            "fdai-log-win",
-            "windows-x86_64-zip",
-            Method::GET,
-            &headers,
-        )
-        .await;
-        assert_eq!(zip_resp.status(), StatusCode::OK);
-        assert_eq!(
-            zip_resp
-                .headers()
-                .get("content-type")
-                .and_then(|v| v.to_str().ok()),
-            Some("application/zip")
-        );
-        assert_eq!(
-            zip_resp
-                .headers()
-                .get("content-disposition")
-                .and_then(|v| v.to_str().ok()),
-            Some("attachment; filename=\"fdai-log-win-windows-x86_64.zip\"")
-        );
-        let zip_body = fdai_http_runtime::axum::body::to_bytes(zip_resp.into_body(), 1024)
-            .await
-            .unwrap();
-        assert_eq!(zip_body.as_ref(), zip_bytes);
+        for zip_slug in ["windows-x86_64-zip", "fdai-log-win-0.1.1-windows-x86_64.zip"] {
+            let zip_resp = serve_download_from_dir(
+                Some(tmp.as_path()),
+                "fdai-log-win",
+                zip_slug,
+                Method::GET,
+                &headers,
+            )
+            .await;
+            assert_eq!(zip_resp.status(), StatusCode::OK);
+            assert_eq!(
+                zip_resp
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok()),
+                Some("application/zip")
+            );
+            assert_eq!(
+                zip_resp
+                    .headers()
+                    .get("content-disposition")
+                    .and_then(|v| v.to_str().ok()),
+                Some("attachment; filename=\"fdai-log-win-0.1.1-windows-x86_64.zip\"")
+            );
+            let zip_body = fdai_http_runtime::axum::body::to_bytes(zip_resp.into_body(), 1024)
+                .await
+                .unwrap();
+            assert_eq!(zip_body.as_ref(), zip_bytes);
+        }
 
         let published = collect_published_binaries_from(Some(tmp.as_path())).await;
-        assert!(published.iter().any(|(t, tgt, m)| {
-            t == "fdai-log-win" && tgt == "windows-x86_64" && m.is_some()
+        assert!(published.iter().any(|r| {
+            r.tool == "fdai-log-win"
+                && r.target == "windows-x86_64"
+                && r.version.as_deref() == Some("0.1.1")
+                && r.sha256.is_some()
+                && r.mtime_secs.is_some()
         }));
-        assert!(published.iter().any(|(t, tgt, m)| {
-            t == "fdai-log-win" && tgt == "windows-x86_64-zip" && m.is_some()
+        assert!(published.iter().any(|r| {
+            r.tool == "fdai-log-win"
+                && r.target == "windows-x86_64-zip"
+                && r.version.as_deref() == Some("0.1.1")
+                && r.sha256.is_some()
         }));
-        assert!(!published.iter().any(|(t, tgt, _)| {
-            t == "fdai-log" && tgt == "windows-x86_64-zip"
+        assert!(!published.iter().any(|r| {
+            r.tool == "fdai-log" && r.target == "windows-x86_64-zip"
         }));
 
+        // Direct downloads for non-indexed installer tools still work
+        let ctl_resp = serve_download_from_dir(
+            Some(tmp.as_path()),
+            "fdaictl",
+            "linux-x86_64",
+            Method::GET,
+            &headers,
+        )
+        .await;
+        assert_eq!(ctl_resp.status(), StatusCode::OK);
+
+        let root_html_resp = render_root_index_response(
+            "https://hub.msfdai.com",
+            "0.1.1",
+            "RELEASE",
+            &published,
+            &headers,
+            false,
+        );
+        assert_eq!(root_html_resp.status(), StatusCode::OK);
+        let root_html = String::from_utf8(
+            fdai_http_runtime::axum::body::to_bytes(root_html_resp.into_body(), 65536)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(root_html.contains("<h1>Index of /v1/downloads</h1>"));
+        assert!(root_html.contains("Last modified"));
+        assert!(root_html.contains("<pre>"));
+        assert!(root_html.contains("<a href=\"/v1/downloads/fdai-log/\">fdai-log/</a>"));
+        assert!(root_html.contains("<a href=\"/v1/downloads/fdai-log-win/\">fdai-log-win/</a>"));
+        assert!(!root_html.contains("fdai-hub/"));
+        assert!(!root_html.contains("fdaictl/"));
+        assert!(!root_html.contains("fdai-console-v4/"));
+        assert!(!root_html.contains("checksums.txt"));
+        assert!(!root_html.contains("/v1/downloads/manifest"));
+        assert!(!root_html.contains("manifest.sig"));
+        assert!(!root_html.contains("class=\"card\""));
+
+        let mut json_headers = HeaderMap::new();
+        json_headers.insert(header::ACCEPT, header::HeaderValue::from_static("application/json"));
+        let root_json_resp = render_root_index_response(
+            "https://hub.msfdai.com",
+            "0.1.1",
+            "RELEASE",
+            &published,
+            &json_headers,
+            false,
+        );
+        assert_eq!(root_json_resp.status(), StatusCode::OK);
+        let root_json: Value = serde_json::from_slice(
+            &fdai_http_runtime::axum::body::to_bytes(root_json_resp.into_body(), 65536)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(root_json["schema_version"], "fdai.release-downloads-index.v1");
+        assert_eq!(root_json["published_file_count"], 3);
+        let dir_tools: Vec<&str> = root_json["directories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|d| d["tool"].as_str())
+            .collect();
+        assert_eq!(dir_tools, vec!["fdai-log", "fdai-log-win"]);
+        assert_eq!(root_json["files"].as_array().unwrap().len(), 0);
+
+        let tool_html_resp = render_tool_index_response(
+            "https://hub.msfdai.com",
+            "0.1.1",
+            "RELEASE",
+            "fdai-log-win",
+            &published,
+            &headers,
+            false,
+        );
+        assert_eq!(tool_html_resp.status(), StatusCode::OK);
+        let tool_html = String::from_utf8(
+            fdai_http_runtime::axum::body::to_bytes(tool_html_resp.into_body(), 65536)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(tool_html.contains("<h1>Index of /v1/downloads/fdai-log-win</h1>"));
+        assert!(tool_html.contains("<a href=\"/v1/downloads/\">Parent Directory</a>"));
+        assert!(tool_html.contains(
+            "<a href=\"/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.exe\">fdai-log-win-0.1.1-windows-x86_64.exe</a>"
+        ));
+        assert!(tool_html.contains(
+            "<a href=\"/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.zip\">fdai-log-win-0.1.1-windows-x86_64.zip</a>"
+        ));
+        assert!(!tool_html.contains("Code signing policy"));
+        assert!(!tool_html.contains("SignPath"));
+        assert!(!root_html.contains("Code signing policy"));
+
+        assert!(validate_tool_slug("fdai-log").is_ok());
+        assert!(validate_tool_slug("fdai-log-win").is_ok());
+        assert_eq!(
+            validate_tool_slug("fdaictl").err().map(|(s, _)| s),
+            Some(StatusCode::NOT_FOUND)
+        );
+        assert_eq!(
+            validate_tool_slug("fdai-hub").err().map(|(s, _)| s),
+            Some(StatusCode::NOT_FOUND)
+        );
+        assert_eq!(
+            validate_tool_slug("unknown-tool").err().map(|(s, _)| s),
+            Some(StatusCode::NOT_FOUND)
+        );
+        assert_eq!(
+            validate_tool_slug("INVALID_TOOL").err().map(|(s, _)| s),
+            Some(StatusCode::BAD_REQUEST)
+        );
+
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[tokio::test]
+    async fn release_hub_router_serves_downloads_directory_listing_and_css() {
+        let state = ReleaseHubState::open_ephemeral();
+        let app = build_release_hub_router_with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
+
+        for path in [
+            "/v1/downloads",
+            "/v1/downloads/",
+            "/v1/downloads/fdai-log",
+            "/v1/downloads/fdai-log/",
+            "/v1/downloads/fdai-log-win",
+            "/v1/downloads/fdai-log-win/",
+        ] {
+            let resp = client
+                .request(
+                    HyperRequest::builder()
+                        .method("GET")
+                        .uri(format!("http://127.0.0.1:{port}{path}"))
+                        .body(Full::new(Bytes::new()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {path}");
+            let ct = resp
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            assert!(ct.starts_with("text/html"), "expected text/html for {path}, got {ct}");
+        }
+
+        for hidden_dir in ["/v1/downloads/fdaictl/", "/v1/downloads/fdai-hub/", "/v1/downloads/not-a-tool/"] {
+            let hidden_resp = client
+                .request(
+                    HyperRequest::builder()
+                        .method("GET")
+                        .uri(format!("http://127.0.0.1:{port}{hidden_dir}"))
+                        .body(Full::new(Bytes::new()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                hidden_resp.status(),
+                StatusCode::NOT_FOUND,
+                "expected 404 for {hidden_dir}"
+            );
+        }
+
+        let css_resp = client
+            .request(
+                HyperRequest::builder()
+                    .method("GET")
+                    .uri(format!("http://127.0.0.1:{port}/v1/downloads/index.css"))
+                    .body(Full::new(Bytes::new()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(css_resp.status(), StatusCode::OK);
+        assert!(css_resp
+            .headers()
+            .get("content-type")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .starts_with("text/css"));
+
+        // Verify static /v1/downloads/manifest still resolves ahead of /{tool}
+        let manifest_resp = client
+            .request(
+                HyperRequest::builder()
+                    .method("GET")
+                    .uri(format!("http://127.0.0.1:{port}/v1/downloads/manifest"))
+                    .body(Full::new(Bytes::new()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(manifest_resp.status(), StatusCode::OK);
+        assert_eq!(
+            manifest_resp.headers().get("content-type").and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+
+        let missing_resp = client
+            .request(
+                HyperRequest::builder()
+                    .method("GET")
+                    .uri(format!("http://127.0.0.1:{port}/v1/downloads/not-a-tool/"))
+                    .body(Full::new(Bytes::new()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+
+        server.abort();
     }
 }

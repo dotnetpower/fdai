@@ -24,7 +24,7 @@ pub(super) const PANELS: [&str; 15] = [
     "change-calendar",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 23] = [
+pub(super) const API_ENDPOINTS: [&str; 27] = [
     "/api/v4/operations/summary",
     "/api/v4/operations/live",
     "/api/v4/operations/live/stream",
@@ -35,6 +35,10 @@ pub(super) const API_ENDPOINTS: [&str; 23] = [
     "/api/v4/operations/alert-quality",
     "/api/v4/operations/detection-readiness",
     "/api/v4/operations/gpu",
+    "/api/v4/operations/gpu/driver-policy",
+    "/api/v4/operations/gpu/driver-probe/dry-run",
+    "/api/v4/operations/gpu/driver-probe/execute",
+    "/api/v4/operations/gpu/driver-observations/ingest",
     "/api/v4/operations/security",
     "/api/v4/operations/threat-map",
     "/api/v4/operations/baselines",
@@ -85,6 +89,22 @@ pub fn router() -> Router<AppState> {
             get(api_operations_detection_readiness),
         )
         .route("/api/v4/operations/gpu", get(api_operations_gpu))
+        .route(
+            "/api/v4/operations/gpu/driver-policy",
+            get(api_operations_gpu_driver_policy),
+        )
+        .route(
+            "/api/v4/operations/gpu/driver-probe/dry-run",
+            post(api_operations_gpu_driver_probe_dry_run),
+        )
+        .route(
+            "/api/v4/operations/gpu/driver-probe/execute",
+            post(api_operations_gpu_driver_probe_execute),
+        )
+        .route(
+            "/api/v4/operations/gpu/driver-observations/ingest",
+            post(api_operations_gpu_driver_observations_ingest),
+        )
         .route("/api/v4/operations/security", get(api_operations_security))
         .route("/api/v4/operations/entra-logs", get(api_operations_entra_logs))
         .route(

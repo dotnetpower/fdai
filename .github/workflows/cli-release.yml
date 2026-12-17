@@ -17,6 +17,11 @@ on:
         type: boolean
         required: false
         default: false
+      sign_with_signpath:
+        description: "Submit fdai-log-win.exe for Windows Authenticode signing via SignPath Foundation (requires 'signpath-release' environment)."
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: cli-release-${{ github.ref }}
@@ -26,7 +31,7 @@ permissions:
   contents: read
 
 jobs:
-  build-cli:
+  build-cli-unix:
     name: Build ${{ matrix.slug }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -37,15 +42,9 @@ jobs:
           - slug: linux-x86_64
             runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            ext: ""
           - slug: linux-aarch64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
-            ext: ""
-          - slug: windows-x86_64
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            ext: ".exe"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +52,6 @@ jobs:
           persist-credentials: false
 
       - name: Build release binaries (Unix)
-        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
@@ -69,22 +67,6 @@ jobs:
           done
           ls -lh dist/
 
-      - name: Build release binaries (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          cargo test --locked -p fdai-log-win
-          cargo build --release --locked --target "${{ matrix.target }}" `
-            -p fdai-deployment-cli --bin fdaictl `
-            -p fdai-log --bin fdai-log `
-            -p fdai-log-win --bin fdai-log-win
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          foreach ($bin in @("fdaictl", "fdai-log", "fdai-log-win")) {
-            Copy-Item -Force "target\${{ matrix.target }}\release\${bin}.exe" "dist\${bin}-${{ matrix.slug }}.exe"
-          }
-          Get-ChildItem dist | Format-Table Name, Length
-
       - name: Upload platform binary artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -92,9 +74,160 @@ jobs:
           path: dist/*
           retention-days: 30
 
+  build-cli-windows:
+    name: Build windows-x86_64
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      fdai_log_win_version: ${{ steps.build_windows.outputs.fdai_log_win_version }}
+      fdai_log_win_unsigned_artifact_id: ${{ steps.upload_fdai_log_win_unsigned.outputs.artifact-id }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build release binaries (Windows)
+        id: build_windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cargo test --locked -p fdai-log-win
+          cargo build --release --locked --target x86_64-pc-windows-msvc `
+            -p fdai-deployment-cli --bin fdaictl `
+            -p fdai-log --bin fdai-log `
+            -p fdai-log-win --bin fdai-log-win
+
+          $cargoToml = Get-Content -Raw "tools_rs\fdai-log-win\Cargo.toml"
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Failed to parse version from tools_rs/fdai-log-win/Cargo.toml"
+          }
+          $winVersion = $Matches[1]
+          "fdai_log_win_version=$winVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+          $exePath = "target\x86_64-pc-windows-msvc\release\fdai-log-win.exe"
+          $vi = (Get-Item $exePath).VersionInfo
+          Write-Host "PE ProductName   : $($vi.ProductName)"
+          Write-Host "PE ProductVersion: $($vi.ProductVersion)"
+          Write-Host "PE FileVersion   : $($vi.FileVersion)"
+          if ([string]::IsNullOrWhiteSpace($vi.ProductName) -or $vi.ProductVersion -ne $winVersion) {
+            throw "Missing or mismatched PE VERSIONINFO on fdai-log-win.exe (required by SignPath Foundation). Expected ProductVersion='$winVersion', got '$($vi.ProductVersion)'."
+          }
+
+          New-Item -ItemType Directory -Force -Path dist, unsigned-signpath | Out-Null
+          foreach ($bin in @("fdaictl", "fdai-log", "fdai-log-win")) {
+            Copy-Item -Force "target\x86_64-pc-windows-msvc\release\${bin}.exe" "dist\${bin}-windows-x86_64.exe"
+          }
+          Copy-Item -Force $exePath "dist\fdai-log-win-${winVersion}-windows-x86_64.exe"
+          Compress-Archive -Force -Path $exePath -DestinationPath "dist\fdai-log-win-${winVersion}-windows-x86_64.zip"
+          Set-Content -NoNewline -Encoding ascii -Path "dist\fdai-log-win.version" -Value "$winVersion`n"
+          Copy-Item -Force $exePath "unsigned-signpath\fdai-log-win.exe"
+
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload platform binary artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cli-windows-x86_64
+          path: dist/*
+          retention-days: 30
+
+      - name: Upload unsigned fdai-log-win.exe for SignPath
+        id: upload_fdai_log_win_unsigned
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fdai-log-win-windows-x86_64-unsigned
+          path: unsigned-signpath/fdai-log-win.exe
+          retention-days: 14
+
+  sign-fdai-log-win:
+    name: Sign fdai-log-win.exe via SignPath Foundation
+    needs: [build-cli-windows]
+    runs-on: windows-latest
+    environment: signpath-release
+    timeout-minutes: 40
+    if: >-
+      inputs.sign_with_signpath == true ||
+      (startsWith(github.ref, 'refs/tags/cli-v') && vars.SIGNPATH_ENABLED == 'true')
+    steps:
+      - name: Validate SignPath environment configuration
+        shell: pwsh
+        env:
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_API_TOKEN_SET: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_ORGANIZATION_ID)) {
+            throw "Missing repository/environment variable SIGNPATH_ORGANIZATION_ID in 'signpath-release'."
+          }
+          if ($env:SIGNPATH_API_TOKEN_SET -ne "true") {
+            throw "Missing secret SIGNPATH_API_TOKEN in 'signpath-release'."
+          }
+
+      - name: Submit signing request to SignPath Foundation
+        id: signpath
+        uses: signpath/github-action-submit-signing-request@a2c5b60d9c75f073142b653c354b632eedce097b # v3.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'fdai-log-win' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'fdai-log-win-exe' }}
+          github-artifact-id: ${{ needs.build-cli-windows.outputs.fdai_log_win_unsigned_artifact_id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: "1800"
+          output-artifact-directory: signed-raw
+
+      - name: Verify Authenticode signature and stage Release Hub files
+        shell: pwsh
+        env:
+          WIN_VERSION: ${{ needs.build-cli-windows.outputs.fdai_log_win_version }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $signedExe = Get-ChildItem -Path signed-raw -Filter "fdai-log-win.exe" -Recurse | Select-Object -First 1
+          if ($null -eq $signedExe) {
+            throw "Signed fdai-log-win.exe was not found under signed-raw/."
+          }
+
+          $sig = Get-AuthenticodeSignature -FilePath $signedExe.FullName
+          Write-Host "Authenticode Status : $($sig.Status)"
+          Write-Host "Signer Subject      : $($sig.SignerCertificate.Subject)"
+          Write-Host "Signer Issuer       : $($sig.SignerCertificate.Issuer)"
+          Write-Host "Signer Thumbprint   : $($sig.SignerCertificate.Thumbprint)"
+          Write-Host "Timestamp Cert      : $($sig.TimeStamperCertificate.Subject)"
+          if ($sig.Status -ne "Valid") {
+            throw "Authenticode signature verification failed: $($sig.Status) ($($sig.StatusMessage))"
+          }
+          if ($null -eq $sig.TimeStamperCertificate) {
+            throw "Authenticode signature is missing an RFC 3161 timestamp certificate."
+          }
+
+          New-Item -ItemType Directory -Force -Path signed-dist | Out-Null
+          $versionedExe = "signed-dist\fdai-log-win-$($env:WIN_VERSION)-windows-x86_64.exe"
+          $legacyExe = "signed-dist\fdai-log-win-windows-x86_64.exe"
+          $versionedZip = "signed-dist\fdai-log-win-$($env:WIN_VERSION)-windows-x86_64.zip"
+
+          Copy-Item -Force $signedExe.FullName $versionedExe
+          Copy-Item -Force $signedExe.FullName $legacyExe
+          Compress-Archive -Force -Path $signedExe.FullName -DestinationPath $versionedZip
+          Set-Content -NoNewline -Encoding ascii -Path "signed-dist\fdai-log-win.version" -Value "$($env:WIN_VERSION)`n"
+          Get-ChildItem signed-dist | Format-Table Name, Length
+
+      - name: Upload signed fdai-log-win Windows artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: signed-fdai-log-win-windows-x86_64
+          path: signed-dist/*
+          retention-days: 30
+
   package-and-publish:
     name: Package Release Hub bundle and optional GitHub Release
-    needs: [build-cli]
+    needs: [build-cli-unix, build-cli-windows, sign-fdai-log-win]
+    if: >-
+      always() &&
+      needs.build-cli-unix.result == 'success' &&
+      needs.build-cli-windows.result == 'success' &&
+      (needs.sign-fdai-log-win.result == 'success' || needs.sign-fdai-log-win.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -106,6 +239,13 @@ jobs:
           pattern: cli-*
           path: staging
           merge-multiple: true
+
+      - name: Overlay SignPath-signed fdai-log-win Windows artifacts
+        if: ${{ needs.sign-fdai-log-win.result == 'success' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: signed-fdai-log-win-windows-x86_64
+          path: staging
 
       - name: Generate SHA256SUMS and Release Hub drop-in archive
         shell: bash
@@ -136,13 +276,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
+          SIGNED_STATUS: ${{ needs.sign-fdai-log-win.result }}
         shell: bash
         run: |
           set -euo pipefail
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+          SIGNING_LINE="Windows Authenticode signing status for this release: unsigned pre-onboarding build."
+          if [ "$SIGNED_STATUS" = "success" ]; then
+            SIGNING_LINE="Windows Authenticode signing status for this release: signed and RFC 3161 timestamped via SignPath Foundation."
+          fi
+          cat >"$NOTES_FILE" <<EOF
+          Standalone Pure-Rust \`fdaictl\`, \`fdai-log\`, and \`fdai-log-win\` binaries for Linux (x86_64, aarch64) and Windows (x86_64) with \`SHA256SUMS.txt\` and Release Hub drop-in bundle.
+
+          ${SIGNING_LINE}
+
+          ## Code signing policy
+
+          Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+          - **Committers and reviewers:** [FDAI maintainers (\`@dotnetpower\`)](https://github.com/dotnetpower)
+          - **Approvers:** [Repository owner (\`@dotnetpower\`)](https://github.com/dotnetpower)
+          - **Privacy policy:** \`fdai-log-win\` will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+          - **License (\`fdai-log-win\`):** [Apache License, Version 2.0](https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/LICENSE)
+          - **Full policy:** [\`tools_rs/fdai-log-win/README.md#code-signing-policy\`](https://github.com/dotnetpower/fdai/blob/main/tools_rs/fdai-log-win/README.md#code-signing-policy)
+          EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" bundle/* --clobber
+            gh release edit "$TAG" --notes-file "$NOTES_FILE"
           else
             gh release create "$TAG" bundle/* \
               --title "FDAI Standalone CLI ($TAG)" \
-              --notes "Standalone Pure-Rust fdaictl and fdai-log binaries for Linux (x86_64, aarch64) and Windows (x86_64) with SHA256SUMS.txt and Release Hub drop-in bundle."
+              --notes-file "$NOTES_FILE"
           fi

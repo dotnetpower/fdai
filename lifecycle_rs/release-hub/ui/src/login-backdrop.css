@@ -35,6 +35,11 @@
   contain: strict;
   background: var(--rh-aurora-base);
 }
+/* When the shared Entra nebula backdrop owns the stage, hide the duplicate aurora layer so its
+   infinite CSS keyframes and large composited surfaces never burn GPU/CPU behind the nebula. */
+#app.auth-shell.auth-shell-entra ~ .rh-login-aurora {
+  display: none;
+}
 :root[data-theme="dark"] #app.auth-shell ~ .rh-login-aurora {
   --rh-aurora-base: radial-gradient(120% 100% at 50% 0%, #1b2042 0%, #0f1226 52%, #080a14 100%);
   --rh-aurora-teal: rgba(45, 212, 191, 0.42);

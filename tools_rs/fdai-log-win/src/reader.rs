@@ -9,11 +9,13 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use flate2::read::{DeflateDecoder, MultiGzDecoder};
+use flate2::Crc;
 
 use crate::evtx_parser::{is_evtx_magic, stream_evtx_reader};
 use crate::model::OnPremEvent;
@@ -34,6 +36,53 @@ pub struct StreamSummary {
     pub unmapped_headers: Vec<String>,
     pub timestamps_parsed: u64,
     pub proxy_header_detected: bool,
+    pub deduplicated: bool,
+}
+
+/// Cross-file and archive-member content deduplication index.
+/// Eliminates 2x double counting when extracted `.evtx` files sit alongside their original
+/// `.evtx.zip` archives or copied duplicate files in the same evidence folder.
+#[derive(Clone, Debug, Default)]
+pub struct DedupIndex {
+    pub seen_sha256: BTreeSet<String>,
+    pub seen_crc_size: BTreeSet<(u32, u64)>,
+}
+
+impl DedupIndex {
+    /// Register a plain file's `(sha256, crc32, size)` and return `true` if it is a duplicate.
+    pub fn check_and_register_file(&mut self, sha256: &str, crc32: u32, size: u64) -> bool {
+        if size == 0 || sha256 == "-" || sha256 == "stdin" {
+            return false;
+        }
+        let is_dup_sha = !self.seen_sha256.insert(sha256.to_string());
+        let is_dup_crc = crc32 != 0 && !self.seen_crc_size.insert((crc32, size));
+        is_dup_sha || is_dup_crc
+    }
+
+    /// Check whether a ZIP archive member `(crc32, uncompressed_size)` was already processed
+    /// (e.g. as an extracted sibling `.evtx` file or inside an earlier archive).
+    pub fn check_and_register_zip_member(&mut self, crc32: u32, uncomp_size: u64) -> bool {
+        if uncomp_size == 0 || crc32 == 0 {
+            return false;
+        }
+        !self.seen_crc_size.insert((crc32, uncomp_size))
+    }
+}
+
+/// Returns `true` when `path` is a compressed/container archive that should be scanned after
+/// uncompressed sibling files so `.evtx` + `.evtx.zip` pairs deduplicate before decompression.
+#[must_use]
+pub fn is_archive_path(path: &Path) -> bool {
+    let low = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    low.ends_with(".zip")
+        || low.ends_with(".tar.gz")
+        || low.ends_with(".tgz")
+        || low.ends_with(".tar")
+        || low.ends_with(".gz")
+        || low.ends_with(".gzip")
 }
 
 /// Open a file strictly read-only, enabling full Windows sharing mode so active OS/IIS/Exchange
@@ -81,6 +130,7 @@ pub fn resolve_windows_preset_paths(preset: &str) -> Vec<PathBuf> {
             for name in [
                 "Security.evtx",
                 "System.evtx",
+                "Application.evtx",
                 "Directory Service.evtx",
                 "DNS Server.evtx",
                 "AD FS%4Admin.evtx",
@@ -89,9 +139,15 @@ pub fn resolve_windows_preset_paths(preset: &str) -> Vec<PathBuf> {
                 "Microsoft-Windows-WMI-Activity%4Operational.evtx",
                 "Microsoft-Windows-TerminalServices-RemoteConnectionManager%4Operational.evtx",
                 "Microsoft-Windows-TerminalServices-LocalSessionManager%4Operational.evtx",
+                "Microsoft-Windows-TerminalServices-RDPClient%4Operational.evtx",
                 "Microsoft-Windows-PowerShell%4Operational.evtx",
                 "Microsoft-Windows-Sysmon%4Operational.evtx",
                 "Microsoft-Windows-TaskScheduler%4Operational.evtx",
+                "Microsoft-Windows-Windows Defender%4Operational.evtx",
+                "Microsoft-Windows-SMBServer%4Security.evtx",
+                "Microsoft-Windows-SMBServer%4Audit.evtx",
+                "Microsoft-Windows-Bits-Client%4Operational.evtx",
+                "Microsoft-Windows-CodeIntegrity%4Operational.evtx",
             ] {
                 candidates.push(winevt.join(name));
             }
@@ -190,17 +246,18 @@ pub fn discover_logs_in_dir(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Compute SHA-256 hex digest and byte length for a physical file using forensic share-mode read.
-/// Never fails: returns `("-", 0)` if the path is stdin or temporarily unreadable.
+/// Compute SHA-256 hex digest, IEEE CRC-32, and byte length in a single streaming read.
+/// Never fails: returns `("-", 0, 0)` if the path is stdin or temporarily unreadable.
 #[must_use]
-pub fn compute_file_sha256(path: &Path) -> (String, u64) {
+pub fn compute_file_hashes(path: &Path) -> (String, u32, u64) {
     if path.as_os_str() == "-" {
-        return (String::from("stdin"), 0);
+        return (String::from("stdin"), 0, 0);
     }
     let Ok(mut file) = open_forensic_readonly(path) else {
-        return (String::from("-"), 0);
+        return (String::from("-"), 0, 0);
     };
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut crc = Crc::new();
     let mut buf = [0u8; 64 * 1024];
     let mut total: u64 = 0;
     loop {
@@ -208,9 +265,10 @@ pub fn compute_file_sha256(path: &Path) -> (String, u64) {
             Ok(0) => break,
             Ok(n) => {
                 ctx.update(&buf[..n]);
+                crc.update(&buf[..n]);
                 total = total.saturating_add(n as u64);
             }
-            Err(_) => return (String::from("-"), total),
+            Err(_) => return (String::from("-"), 0, total),
         }
     }
     let digest = ctx.finish();
@@ -219,7 +277,15 @@ pub fn compute_file_sha256(path: &Path) -> (String, u64) {
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    (hex, total)
+    (hex, crc.sum(), total)
+}
+
+/// Compute SHA-256 hex digest and byte length for a physical file using forensic share-mode read.
+/// Never fails: returns `("-", 0)` if the path is stdin or temporarily unreadable.
+#[must_use]
+pub fn compute_file_sha256(path: &Path) -> (String, u64) {
+    let (hex, _crc, len) = compute_file_hashes(path);
+    (hex, len)
 }
 
 fn collect_dir_files_tolerant(
@@ -370,6 +436,19 @@ pub fn is_skipped_non_log_entry(path_or_name: &str) -> bool {
 /// parsed [`OnPremEvent`] and returning per-stream coverage summaries.
 pub fn stream_input_path<F>(
     path: &Path,
+    on_event: F,
+) -> Result<Vec<StreamSummary>, String>
+where
+    F: FnMut(OnPremEvent),
+{
+    stream_input_path_dedup(path, None, on_event)
+}
+
+/// Stream all events from a physical path while skipping archive members whose `(crc32, size)`
+/// was already processed via an extracted sibling file or earlier archive.
+pub fn stream_input_path_dedup<F>(
+    path: &Path,
+    dedup: Option<&mut DedupIndex>,
     mut on_event: F,
 ) -> Result<Vec<StreamSummary>, String>
 where
@@ -411,11 +490,19 @@ where
         return Ok(summaries);
     }
     if name_low.ends_with(".zip") {
-        visit_zip_archive(path, &entry_id, &mut |eid, logical, r| {
-            let sum = stream_leaf_reader(eid, logical, r, &mut on_event)?;
-            summaries.push(sum);
-            Ok(())
-        })?;
+        let mut dedup_summaries = Vec::new();
+        visit_zip_archive(
+            path,
+            &entry_id,
+            dedup,
+            &mut dedup_summaries,
+            &mut |eid, logical, r| {
+                let sum = stream_leaf_reader(eid, logical, r, &mut on_event)?;
+                summaries.push(sum);
+                Ok(())
+            },
+        )?;
+        summaries.extend(dedup_summaries);
         return Ok(summaries);
     }
     if name_low.ends_with(".gz") || name_low.ends_with(".gzip") {
@@ -481,6 +568,7 @@ where
             unmapped_headers: Vec::new(),
             timestamps_parsed: ts_ok,
             proxy_header_detected: false,
+            deduplicated: false,
         });
     }
 
@@ -568,6 +656,7 @@ where
         unmapped_headers: parser.unmapped_headers.clone(),
         timestamps_parsed,
         proxy_header_detected: parser.proxy_header_detected,
+        deduplicated: false,
     })
 }
 
@@ -670,6 +759,7 @@ where
         unmapped_headers: parser.unmapped_headers.clone(),
         timestamps_parsed,
         proxy_header_detected: parser.proxy_header_detected,
+        deduplicated: false,
     })
 }
 
@@ -878,6 +968,8 @@ fn read_exact_or_eof<R: Read>(r: &mut R, buf: &mut [u8]) -> Result<usize, String
 fn visit_zip_archive<F>(
     path: &Path,
     archive_id: &str,
+    mut dedup: Option<&mut DedupIndex>,
+    summaries: &mut Vec<StreamSummary>,
     on_stream: &mut F,
 ) -> Result<(), String>
 where
@@ -931,8 +1023,9 @@ where
             break;
         }
         let method = read_le_u16(&cd, pos + 10);
+        let crc32 = read_le_u32(&cd, pos + 16);
         let mut comp_size = u64::from(read_le_u32(&cd, pos + 20));
-        let uncomp_size = u64::from(read_le_u32(&cd, pos + 24));
+        let mut uncomp_size = u64::from(read_le_u32(&cd, pos + 24));
         let name_len = read_le_u16(&cd, pos + 28) as usize;
         let extra_len = read_le_u16(&cd, pos + 30) as usize;
         let comment_len = read_le_u16(&cd, pos + 32) as usize;
@@ -945,7 +1038,12 @@ where
         let name_str = String::from_utf8_lossy(&cd[name_start..name_end]).to_string();
 
         if comp_size == 0xffff_ffff || uncomp_size == 0xffff_ffff || local_off == 0xffff_ffff {
-            parse_zip64_extra(&cd[extra_start..extra_end], uncomp_size, &mut comp_size, &mut local_off);
+            parse_zip64_extra(
+                &cd[extra_start..extra_end],
+                &mut uncomp_size,
+                &mut comp_size,
+                &mut local_off,
+            );
         }
         pos = extra_end.saturating_add(comment_len);
 
@@ -960,6 +1058,20 @@ where
         }
         if method != 0 && method != 8 {
             continue;
+        }
+
+        let member_id = format!("{archive_id}::{clean_name}");
+        if let Some(ref mut d) = dedup {
+            if d.check_and_register_zip_member(crc32, uncomp_size) {
+                summaries.push(StreamSummary {
+                    entry_id: member_id,
+                    format: String::from("deduplicated_zip_member"),
+                    detected_version: String::from("Skipped duplicate archive member (matched sibling CRC32+size)"),
+                    deduplicated: true,
+                    ..StreamSummary::default()
+                });
+                continue;
+            }
         }
 
         // Read local header to find exact compressed data start
@@ -983,7 +1095,6 @@ where
         file.seek(SeekFrom::Start(data_start))
             .map_err(|e| format!("zip data seek error: {e}"))?;
 
-        let member_id = format!("{archive_id}::{clean_name}");
         let logical_low = clean_name.to_ascii_lowercase();
         let limited = (&mut file).take(comp_size);
         if method == 0 {
@@ -1028,7 +1139,7 @@ fn resolve_zip64_eocd(
     Ok((read_le_u64(&rec, 40), read_le_u64(&rec, 48)))
 }
 
-fn parse_zip64_extra(extra: &[u8], uncomp_32: u64, comp_size: &mut u64, local_off: &mut u64) {
+fn parse_zip64_extra(extra: &[u8], uncomp_size: &mut u64, comp_size: &mut u64, local_off: &mut u64) {
     let mut i = 0usize;
     while i + 4 <= extra.len() {
         let tag = read_le_u16(extra, i);
@@ -1037,7 +1148,8 @@ fn parse_zip64_extra(extra: &[u8], uncomp_32: u64, comp_size: &mut u64, local_of
         let data_end = data_start.saturating_add(sz).min(extra.len());
         if tag == 0x0001 {
             let mut cur = data_start;
-            if uncomp_32 == 0xffff_ffff && cur + 8 <= data_end {
+            if *uncomp_size == 0xffff_ffff && cur + 8 <= data_end {
+                *uncomp_size = read_le_u64(extra, cur);
                 cur += 8;
             }
             if *comp_size == 0xffff_ffff && cur + 8 <= data_end {

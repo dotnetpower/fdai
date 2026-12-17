@@ -8,6 +8,7 @@
 #![deny(clippy::all)]
 
 use crate::detectors::active_directory::make_finding;
+use crate::detectors::ransomware_precursor::contains_ascii_token;
 use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 
 /// High-precision detector covering extended Windows Server 110 attack patterns.
@@ -359,14 +360,50 @@ impl Win110CoverageDetector {
         }
 
         // 14. Patterns #98-#100 & #107: Reverse Proxy Tunneling & Bulk Cloud Exfiltration
-        let is_tunnel_exfil = (text.contains("chisel") && (text.contains("client") || text.contains(" r:") || text.contains("server")))
-            || text.contains("frpc")
-            || text.contains("htran")
-            || text.contains("trycloudflare.com")
-            || (text.contains("rclone") && (text.contains("copy") || text.contains("sync") || text.contains("mega") || text.contains("s3:")))
-            || text.contains("megasync")
-            || text.contains("megacmd")
-            || (text.contains("ssh") && (text.contains(" -r ") || text.contains(" -l ")) && text.contains("3389"));
+        // Strictly scope to execution / network / proxy / DNS / PowerShell / Sysmon events AND enforce
+        // ASCII word boundaries so substrings like `htran` or `frpc` inside random Security XML never FP.
+        let is_exec_or_net_ctx = matches!(
+            ev.event_id,
+            Some(1 | 3 | 11 | 22 | 4103 | 4104 | 4688 | 4697 | 4698 | 7045)
+        ) || !low_cmd.is_empty()
+            || !low_proc.is_empty()
+            || !low_uri.is_empty()
+            || matches!(
+                domain,
+                LogDomain::EdgeNetworkVpn
+                    | LogDomain::LinuxSystem
+                    | LogDomain::IisW3c
+                    | LogDomain::ExchangeServer
+            );
+        let tunnel_hay = if !low_cmd.is_empty() {
+            format!("{low_proc} {low_cmd}")
+        } else if !low_uri.is_empty() {
+            format!("{low_uri} {low_query}")
+        } else if !low_proc.is_empty() {
+            format!("{low_proc} {low_raw}")
+        } else {
+            low_raw.clone()
+        };
+        let is_tunnel_exfil = is_exec_or_net_ctx
+            && ((contains_ascii_token(&tunnel_hay, "chisel")
+                && (contains_ascii_token(&tunnel_hay, "client")
+                    || tunnel_hay.contains(" r:")
+                    || contains_ascii_token(&tunnel_hay, "server")))
+                || contains_ascii_token(&tunnel_hay, "frpc")
+                || contains_ascii_token(&tunnel_hay, "frps")
+                || contains_ascii_token(&tunnel_hay, "htran")
+                || contains_ascii_token(&tunnel_hay, "ligolo")
+                || tunnel_hay.contains("trycloudflare.com")
+                || (contains_ascii_token(&tunnel_hay, "rclone")
+                    && (contains_ascii_token(&tunnel_hay, "copy")
+                        || contains_ascii_token(&tunnel_hay, "sync")
+                        || contains_ascii_token(&tunnel_hay, "mega")
+                        || tunnel_hay.contains("s3:")))
+                || contains_ascii_token(&tunnel_hay, "megasync")
+                || contains_ascii_token(&tunnel_hay, "megacmd")
+                || (contains_ascii_token(&tunnel_hay, "ssh")
+                    && (tunnel_hay.contains(" -r ") || tunnel_hay.contains(" -l "))
+                    && tunnel_hay.contains("3389")));
         if is_tunnel_exfil {
             out.push(make_finding(
                 ev,
@@ -375,8 +412,8 @@ impl Win110CoverageDetector {
                 Severity::Critical,
                 ev_lbl.clone(),
                 host_or_unknown(ev),
-                String::from("Covert reverse tunneling (`chisel`, `frpc`, `htran`, `trycloudflare.com`, SSH-RDP forwarding) or bulk exfiltration (`rclone`/`megasync`) detected."),
-                String::from("내부망 우회 터널링(`chisel`·`frpc`·`trycloudflare.com`·SSH RDP 포워딩) 또는 대량 외부 유출(`rclone`·`MegaSync`) 도구가 탐지되었습니다."),
+                String::from("Covert reverse tunneling (`chisel`, `frpc`, `htran`, `ligolo`, `trycloudflare.com`, SSH-RDP forwarding) or bulk exfiltration (`rclone`/`megasync`) detected."),
+                String::from("내부망 우회 터널링(`chisel`·`frpc`·`htran`·`ligolo`·`trycloudflare.com`·SSH RDP 포워딩) 또는 대량 외부 유출(`rclone`·`MegaSync`) 도구가 탐지되었습니다."),
             ));
         }
 

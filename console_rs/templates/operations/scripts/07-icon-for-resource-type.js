@@ -846,6 +846,7 @@
           osType: n.os_type || "",
           driverVersion: n.driver_version || "",
           cudaVersion: n.cuda_version || "",
+          driverProvenance: n.driver_provenance || null,
           cveAssessment: nvAssessById.get(String(rawGpuId)) || null,
           powerState: n.power_state || "",
           isStopped,
@@ -889,8 +890,11 @@
           ? Math.round(tempNodes.reduce((s, n) => s + n.temp, 0) / tempNodes.length)
           : null;
         const findingCnt = conn.filter((n) => n.tone === "sre" || n.tone === "sec").length;
+        const epCounts = nvCveSummary && nvCveSummary.epistemic_counts ? nvCveSummary.epistemic_counts : null;
+        const conflictCnt = epCounts ? Number(epCounts.conflicting_evidence || 0) : 0;
         gpuCovEl.replaceChildren(
           mkBadge(conn.length > 0 ? "live" : "neutral", `수집 정상 ${conn.length} / ${mapped.length} 노드`, true),
+          mkBadge(conflictCnt > 0 ? "sre" : "live", conflictCnt > 0 ? `드라이버 출처 불일치 ${conflictCnt}건 (수동 확인)` : "Zero-Touch 읽기 전용 · 자동 변경 없음", true),
           domEl("span", { className: "ops-coverage-item" }, mkIcon("/azure-icons/vm-scale-sets.svg"), "평균 VRAM 점유 ", domEl("strong", { text: avgVram === null ? "미수집" : `${avgVram}%` })),
           domEl("span", { className: "ops-coverage-item" }, "이상 징후 ", domEl("strong", { text: conn.length === 0 ? "미수집" : `${findingCnt}건` }), ` (${avgTemp === null ? "온도 미수집" : `평균 ${avgTemp}°C`})`),
           mkBadge("neutral", unconn > 0 ? `미연결 ${unconn}노드 (미수집)` : `모든 노드 연결됨 · 표본 ${d.sample_count || mapped.length}건`, true)

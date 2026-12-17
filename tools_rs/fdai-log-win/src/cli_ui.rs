@@ -405,13 +405,16 @@ mod tests {
 
     #[test]
     fn startup_banner_has_aligned_box_rows_and_no_rust_jargon() {
-        let plain = Palette::new(false).render_startup_banner("0.1.0");
-        assert!(!plain.contains("Pure-Rust"));
-        assert!(!plain.contains("Rust"));
-        assert!(plain.contains("참고용"));
-        for line in plain.lines() {
-            if line.starts_with('╭') || line.starts_with('│') || line.starts_with('╰') {
-                assert_eq!(display_width(line), 78, "misaligned box line: {line}");
+        for ver in [env!("CARGO_PKG_VERSION"), "0.1.0", "0.1.12", "1.23.456"] {
+            let plain = Palette::new(false).render_startup_banner(ver);
+            assert!(!plain.contains("Pure-Rust"));
+            assert!(!plain.contains("Rust"));
+            assert!(plain.contains("참고용"));
+            assert!(plain.contains(&format!("fdai-log-win v{ver}")));
+            for line in plain.lines() {
+                if line.starts_with('╭') || line.starts_with('│') || line.starts_with('╰') {
+                    assert_eq!(display_width(line), 78, "misaligned box line ({ver}): {line}");
+                }
             }
         }
     }

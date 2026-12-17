@@ -1130,6 +1130,8 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
     let mut latest_by_gpu: BTreeMap<String, Value> = BTreeMap::new();
     let mut observed_resource_refs: std::collections::BTreeSet<String> =
         std::collections::BTreeSet::new();
+    let mut driver_observations: Vec<fdai_domain_core::gpu_driver_verification::GpuDriverObservation> =
+        Vec::new();
     let mut samples: Vec<Value> = Vec::new();
     let mut synthetic_filtered: usize = 0;
 
@@ -1142,6 +1144,14 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
         if is_synthetic_gpu_observation(&key, &parsed, detail) {
             synthetic_filtered += 1;
             continue;
+        }
+        if let Some(obs) = super::gpu_driver_probe::parse_gpu_driver_observation_from_kv_row(
+            &key,
+            &parsed,
+            &updated_at,
+            age_secs,
+        ) {
+            driver_observations.push(obs);
         }
         let gpu_id = {
             let id = str_field(detail, &["gpu_id"]);
@@ -1233,6 +1243,7 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
 
     let mut azure_gpu_nodes: Vec<Value> = Vec::new();
     let mut seen_azure_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut arm_docs_by_ref: BTreeMap<String, Value> = BTreeMap::new();
     for query_res in [onto_res, snap_res] {
         let Ok(qr) = query_res else {
             continue;
@@ -1240,13 +1251,18 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
         for row in &qr.rows {
             let res_id = cell_str(row, 0);
             let res_id_low = res_id.to_ascii_lowercase();
-            if res_id.is_empty()
-                || seen_azure_ids.contains(&res_id_low)
+            if res_id.is_empty() {
+                continue;
+            }
+            let doc = parse_json_cell(row, 1);
+            arm_docs_by_ref
+                .entry(res_id_low.clone())
+                .or_insert_with(|| doc.clone());
+            if seen_azure_ids.contains(&res_id_low)
                 || observed_resource_refs.contains(&res_id_low)
             {
                 continue;
             }
-            let doc = parse_json_cell(row, 1);
             let updated_at = cell_str(row, 2);
             let vm_size = extract_gpu_vm_sku(&doc);
             let Some(model) = infer_azure_gpu_model(&vm_size) else {
@@ -1331,6 +1347,14 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
 
     let mut nodes: Vec<Value> = azure_gpu_nodes;
     nodes.extend(latest_by_gpu.into_values());
+
+    let tier4_policy = super::gpu_driver_probe::load_tier4_probe_policy(db).await;
+    super::gpu_driver_probe::enrich_gpu_nodes_with_driver_provenance(
+        &mut nodes,
+        &driver_observations,
+        &arm_docs_by_ref,
+        tier4_policy.opt_in_enabled,
+    );
 
     let any_live_connected = nodes.iter().any(|n| {
         n.get("collector_status").and_then(Value::as_str) == Some("ready")

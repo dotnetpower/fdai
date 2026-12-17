@@ -97,6 +97,17 @@ impl OnPremInfraDetector {
 
         // 5. Edge VPN / Firewall / Virtualization / Backup / SCCM / SMB-NAS / Vault / BMC / K8s (`GAP-089`..`GAP-106`)
         self.eval_edge_infra(ev, domain, &low, out);
+
+        // 6. Pre-Ransomware Kill-Chain Signals & Round-2 Live Triage Ingestion
+        crate::detectors::ransomware_precursor::evaluate_pre_ransomware_and_triage(
+            ev,
+            domain,
+            &low.cmd,
+            &low.raw,
+            &low.proc,
+            &low.target,
+            out,
+        );
     }
 
     // =========================================================================
@@ -281,22 +292,60 @@ impl OnPremInfraDetector {
             ));
         }
 
-        // GAP-013: Zerologon (CVE-2020-1472)
+        // GAP-013: Zerologon (CVE-2020-1472) — strictly separate confirmed anonymous DC machine
+        // password reset (`4742 Anonymous`) from legacy vulnerable Netlogon channel alerts (`5805`/`5829`).
         let is_netlogon_sys = ch_low.is_empty()
             || ch_low == "system"
             || ev.provider.to_ascii_lowercase().contains("netlogon");
-        if (is_sec_or_empty && eid == Some(4742) && low_raw.contains("anonymous logon") && ev.target_user.ends_with('$'))
-            || (is_netlogon_sys && matches!(eid, Some(5805 | 5829)))
+        if is_sec_or_empty
+            && eid == Some(4742)
+            && (low_raw.contains("anonymous logon")
+                || ev.actor.eq_ignore_ascii_case("anonymous logon")
+                || ev.actor.eq_ignore_ascii_case("nt authority\\anonymous logon"))
+            && ev.target_user.ends_with('$')
         {
             out.push(make_finding(
                 ev,
                 "AD-ZEROLOGON-032",
                 LogDomain::ActiveDirectory,
                 Severity::Critical,
-                format!("Zerologon DC Machine Account Abuse (Event {:?})", eid),
+                String::from("Confirmed Zerologon DC Machine Reset (Event 4742 Anonymous)"),
                 ev.target_user.clone(),
-                String::from("Anonymous/vulnerable Netlogon secure channel or DC machine account reset detected (CVE-2020-1472 Zerologon)."),
-                String::from("익명 계정에 의한 DC 머신 계정 변경 또는 취약 Netlogon 채널(CVE-2020-1472 Zerologon) 징후가 탐지되었습니다."),
+                format!(
+                    "ANONYMOUS LOGON modified DC/computer account `{}` (Event 4742) — confirmed CVE-2020-1472 Zerologon exploitation.",
+                    ev.target_user
+                ),
+                format!(
+                    "익명 계정(ANONYMOUS LOGON)이 머신 계정 `{}`을 변경했습니다(Event 4742). CVE-2020-1472 Zerologon 확정 침해 징후로 즉각 대응이 필요합니다.",
+                    ev.target_user
+                ),
+            ));
+        } else if is_netlogon_sys && matches!(eid, Some(5805 | 5829)) {
+            let sev = Severity::High;
+            let label = if eid == Some(5829) {
+                "Vulnerable Netlogon Channel Allowed (Event 5829 — Legacy Device Hardening)"
+            } else {
+                "Netlogon Machine Session Setup Failed (Event 5805)"
+            };
+            out.push(make_finding(
+                ev,
+                "AD-NETLOGON-LEGACY-5829",
+                LogDomain::ActiveDirectory,
+                sev,
+                String::from(label),
+                if !ev.target_user.is_empty() {
+                    ev.target_user.clone()
+                } else {
+                    ev.computer.clone()
+                },
+                format!(
+                    "Netlogon Event {:?} observed on `{}` — non-compliant/legacy device used vulnerable Netlogon secure channel (not confirmed Zerologon breach; enforce `FullSecureChannelProtection` and remediate legacy device).",
+                    eid, ev.computer
+                ),
+                format!(
+                    "`{}`에서 Netlogon Event {:?}가 발생했습니다. 확정 Zerologon 침해가 아닌 레거시 장비(NAS/Linux/구형 OS 등)의 취약 Netlogon 보안 채널 경고로, 장비 패치 및 `FullSecureChannelProtection` 강제 적용이 필요합니다.",
+                    ev.computer, eid
+                ),
             ));
         }
 
@@ -370,17 +419,60 @@ impl OnPremInfraDetector {
             ));
         }
 
-        // GAP-020: GPO SYSVOL Immediate Scheduled Task ransomware distribution
-        if matches!(eid, Some(5136 | 5145)) && (low_raw.contains("scheduledtasks.xml") || low_target.contains("scheduledtasks.xml")) {
+        // GAP-020: GPO SYSVOL Immediate Scheduled Task / Policy Script Write (ransomware mass deployment).
+        // CRITICAL: Event 5145 MUST verify actual write/modify bits in `AccessMask`/`AccessList`;
+        // ordinary domain PCs read `ScheduledTasks.xml` every 90 minutes via ReadData (`0x1`/`0x20080`/`0x120089`).
+        let rel_target_low = ev
+            .field_ci("RelativeTargetName")
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let share_low = ev.field_ci("ShareName").unwrap_or("").to_ascii_lowercase();
+        let gpo_path = format!("{low_target} {rel_target_low}");
+        let is_gpo_deploy_target = gpo_path.contains("scheduledtasks.xml")
+            || ((share_low.contains("sysvol") || gpo_path.contains("sysvol") || gpo_path.contains("policies\\{"))
+                && (gpo_path.contains("services.xml")
+                    || gpo_path.contains("scripts\\startup")
+                    || gpo_path.contains("scripts\\logon")
+                    || gpo_path.contains("scripts\\shutdown")
+                    || gpo_path.contains("groups.xml")));
+        let is_confirmed_gpo_write = match eid {
+            Some(5145) => {
+                is_gpo_deploy_target
+                    && crate::detectors::ransomware_precursor::has_write_or_modify_access(ev)
+            }
+            Some(5136) => {
+                (is_gpo_deploy_target || low_raw.contains("scheduledtasks.xml"))
+                    && !ev
+                        .field_ci("OperationType")
+                        .unwrap_or("")
+                        .eq_ignore_ascii_case("read")
+            }
+            _ => false,
+        };
+        if is_confirmed_gpo_write {
+            let mask_disp = ev
+                .field_ci("AccessMask")
+                .or_else(|| ev.field_ci("AccessList"))
+                .unwrap_or("write");
             out.push(make_finding(
                 ev,
                 "AD-GPO-TASK-DEPLOY-036",
                 LogDomain::ActiveDirectory,
                 Severity::Critical,
-                String::from("SYSVOL GPO Immediate Scheduled Task Write"),
-                ev.target_object.clone(),
-                String::from("Modification to SYSVOL `ScheduledTasks.xml` detected (classic enterprise-wide GPO ransomware deployment)."),
-                String::from("SYSVOL 내 `ScheduledTasks.xml` 수정이 탐지되었습니다. GPO를 이용한 전사 동시 랜섬웨어 배포 대표 기법입니다."),
+                format!("SYSVOL GPO Policy Write (Event {:?}, Access={mask_disp})", eid),
+                if !ev.target_object.is_empty() {
+                    ev.target_object.clone()
+                } else {
+                    ev.field_ci("RelativeTargetName").unwrap_or("SYSVOL").to_string()
+                },
+                format!(
+                    "Verified write/modify access (`{mask_disp}`) to SYSVOL GPO execution object `{}` by `{actor}` — classic enterprise-wide ransomware GPO deployment.",
+                    if !ev.target_object.is_empty() { &ev.target_object } else { "ScheduledTasks.xml" }
+                ),
+                format!(
+                    "계정 `{actor}`가 SYSVOL GPO 실행 객체(`{}`)에 쓰기/변조 권한(`{mask_disp}`)으로 접근했습니다. 일반 PC의 정상 90분 GPO 읽기(ReadData)가 아닌 실제 수정 행위로, 도메인 전체 랜섬웨어 배포 여부를 즉시 검증하세요.",
+                    if !ev.target_object.is_empty() { &ev.target_object } else { "ScheduledTasks.xml" }
+                ),
             ));
         }
     }
@@ -1366,8 +1458,28 @@ impl OnPremInfraDetector {
         }
 
         // GAP-101: SMB / NAS Mass File Encryption / Delete Spike (`5145`/`4663`)
+        // Strictly parse `AccessMask` write/delete bits or `AccessList` tokens — NEVER match substring `"0x2"`,
+        // which falsely hits `0x20080` (ReadAttributes), `0x20000` (READ_CONTROL), LogonId, or HandleId!
+        let ransom_ext_target = {
+            let rel = ev
+                .field_ci("RelativeTargetName")
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let tgt = format!("{low_target} {rel}");
+            tgt.contains(".lockbit")
+                || tgt.contains(".encrypted")
+                || tgt.contains(".akira")
+                || tgt.contains(".blackcat")
+                || tgt.contains(".alphv")
+                || tgt.contains(".medusa")
+                || tgt.contains(".rhysida")
+                || tgt.contains(".qilin")
+                || tgt.contains(".locked")
+                || tgt.contains(".crypted")
+        };
         if matches!(ev.event_id, Some(5145 | 4663))
-            && (low_raw.contains("writedata") || low_raw.contains("delete") || low_raw.contains("0x2") || low_raw.contains(".lockbit") || low_raw.contains(".encrypted") || low_raw.contains(".akira"))
+            && (crate::detectors::ransomware_precursor::has_write_or_modify_access(ev)
+                || ransom_ext_target)
         {
             let key = (ev.effective_actor().to_ascii_lowercase(), ev.computer.to_ascii_lowercase());
             if !key.0.is_empty() && self.smb_write_burst.len() < MAX_STATE_KEYS {
@@ -1375,15 +1487,24 @@ impl OnPremInfraDetector {
                 evict_ts_before(q, ev.timestamp_ms, WINDOW_1M_MS);
                 q.push_back(ev.timestamp_ms);
                 if q.len() >= 40 && self.smb_burst_alerted.insert(key.clone()) {
+                    // Preserve actual Windows/AD domain instead of misattributing Security 5145 to VirtualizationBackup.
+                    let emit_domain = match domain {
+                        LogDomain::ActiveDirectory => LogDomain::ActiveDirectory,
+                        _ => LogDomain::WindowsEvent,
+                    };
+                    let mask_disp = ev
+                        .field_ci("AccessMask")
+                        .or_else(|| ev.field_ci("AccessList"))
+                        .unwrap_or("write/delete");
                     out.push(make_finding(
                         ev,
                         "INFRA-SMB-RANSOM-SPIKE-004",
-                        LogDomain::VirtualizationBackup,
+                        emit_domain,
                         Severity::Critical,
-                        format!("SMB/NAS Mass File Write/Delete Spike ({}/min)", q.len()),
+                        format!("SMB/NAS Mass File Write/Delete Spike ({}/min, Access={mask_disp})", q.len()),
                         ev.computer.clone(),
-                        format!("Actor `{}` performed {}+ rapid file write/delete operations on `{}` within 60s (active ransomware encryption spike).", key.0, q.len(), key.1),
-                        format!("계정 `{}`이 서버 `{}`에서 1분 내 {}건 이상의 대량 파일 쓰기/삭제를 수행했습니다 (랜섬웨어 대량 암호화 진행 의심).", key.0, key.1, q.len()),
+                        format!("Actor `{}` performed {}+ verified write/delete SMB file operations (`{mask_disp}`) on `{}` within 60s (active ransomware encryption spike).", key.0, q.len(), key.1),
+                        format!("계정 `{}`이 서버 `{}`에서 1분 내 {}건 이상의 쓰기/삭제 권한(`{mask_disp}`) 대량 파일 작업을 수행했습니다 (랜섬웨어 대량 암호화 진행 의심).", key.0, key.1, q.len()),
                     ));
                 }
             }
