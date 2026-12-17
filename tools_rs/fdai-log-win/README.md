@@ -30,14 +30,14 @@ This program will not transfer any information to other networked systems unless
 
 ## SignPath Foundation Onboarding & Release Checklist
 
-### 1. OSI License Prerequisite (Required Before Applying)
+### 1. OSI License Prerequisite (Single-Repository Review Constraint)
 
 SignPath Foundation requires every signed project and its components to use an [OSI-approved Open Source license](https://opensource.org/licenses) with no commercial dual-licensing or proprietary components.
 
-Because the parent `dotnetpower/fdai` repository currently uses **Business Source License 1.1** (`LICENSE`), complete one of the following before submitting the SignPath Foundation application:
+Because `dotnetpower/fdai` currently declares **Business Source License 1.1** in the root [`LICENSE`](../../LICENSE) (which is not an OSI-approved Open Source license), staying inside this single repository without splitting requires a license decision before SignPath Foundation approval:
 
-1. **Recommended (cleanest for SignPath review):** Publish `fdai-log-win` and its required shared crates (`fdai-contracts`, `fdai-domain-core` security/log modules, `fdai-xlsx-export`) in a dedicated public GitHub repository licensed under **Apache-2.0** or **MIT** (with at least one prior public GitHub Release of the unsigned `.exe`), and run the `.github/workflows/cli-release.yml` signing workflow from that OSI-licensed repository; **or**
-2. Relicense the entire public repository under an OSI-approved license (such as Apache-2.0 or MIT).
+1. **To pass SignPath Foundation free OSS review in this repository:** Change the repository's [`LICENSE`](../../LICENSE) to an OSI-approved license (such as **Apache-2.0** or **MIT**) without commercial dual-licensing, and ensure at least one public GitHub Release containing `fdai-log-win-windows-x86_64.exe` exists before applying at `https://signpath.org`.
+2. **If BSL 1.1 must remain unchanged in this repository:** SignPath Foundation's free OSS subscription terms do not accept BSL 1.1. In that case, keep this single repository and switch only the signing step in `.github/workflows/cli-release.yml` to a commercial/individual CA certificate (such as Certum Individual Cloud Code Signing).
 
 ### 2. SignPath Artifact Configuration (File Metadata Restrictions)
 

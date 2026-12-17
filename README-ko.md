@@ -1,7 +1,7 @@
 ---
 translation_of: README.md
 translation_source_sha: 463c67f0c4214f4c7e2e6f5b95d03b711cd5de92
-translation_revised: 2026-11-27
+translation_revised: 2026-12-17
 ---
 
 # FDAI
@@ -211,6 +211,18 @@ make rust-fullstack-down
 | 단계별 출시 계획 (P0 -> P4) | [docs/roadmap/README-ko.md](docs/roadmap/README-ko.md) |
 | 위험 분류 (auto vs 사람 승인 vs deny) | [docs/roadmap/decisioning/risk-classification-ko.md](docs/roadmap/decisioning/risk-classification-ko.md) |
 | Shadow-then-enforce 승격 | [docs/user-guide/concepts/shadow-then-enforce-ko.md](docs/user-guide/concepts/shadow-then-enforce-ko.md) |
+
+## Code signing policy
+
+`fdai-log-win` Windows 릴리스 바이너리는 [`.github/workflows/cli-release.yml`](.github/workflows/cli-release.yml)의 자동화 CI 워크플로를 통해 서명됩니다.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committers and reviewers:** [FDAI maintainers (`@dotnetpower`)](https://github.com/dotnetpower)
+- **Approvers:** [Repository owner (`@dotnetpower`)](https://github.com/dotnetpower)
+- **Privacy policy:** `fdai-log-win`은 사용자나 설치·운영 담당자가 명시적으로 요청하지 않는 한 어떤 정보도 다른 네트워크 시스템으로 전송하지 않습니다.
+
+전체 정책 및 아티팩트 검증 세부 사항은 [`tools_rs/fdai-log-win/README.md#code-signing-policy`](tools_rs/fdai-log-win/README.md#code-signing-policy)를 참조하세요.
 
 ## 라이센스
 

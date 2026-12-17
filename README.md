@@ -211,6 +211,18 @@ lives in a separate fork, wired through the composition root
 | Risk classification (auto vs human approval vs deny) | [docs/roadmap/decisioning/risk-classification.md](docs/roadmap/decisioning/risk-classification.md) |
 | Shadow-then-enforce promotion | [docs/user-guide/concepts/shadow-then-enforce.md](docs/user-guide/concepts/shadow-then-enforce.md) |
 
+## Code signing policy
+
+Windows release binaries for `fdai-log-win` are signed using the automated CI workflow in [`.github/workflows/cli-release.yml`](.github/workflows/cli-release.yml).
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committers and reviewers:** [FDAI maintainers (`@dotnetpower`)](https://github.com/dotnetpower)
+- **Approvers:** [Repository owner (`@dotnetpower`)](https://github.com/dotnetpower)
+- **Privacy policy:** `fdai-log-win` will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+See [`tools_rs/fdai-log-win/README.md#code-signing-policy`](tools_rs/fdai-log-win/README.md#code-signing-policy) for the full policy and artifact verification details.
+
 ## License
 
 Licensed under the Business Source License 1.1 (BSL 1.1). Commercial use requires
