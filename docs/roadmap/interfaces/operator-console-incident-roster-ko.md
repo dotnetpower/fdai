@@ -1,8 +1,8 @@
 ---
 title: Operator Console - Incident Roster and Fix History
 translation_of: operator-console-incident-roster.md
-translation_source_sha: 77306f83e15d66e8d9c4903004e2dfb0d2be226f
-translation_revised: 2026-11-30
+translation_source_sha: 40ffb454e6d261293f3209b6cc76773f4dc3e988
+translation_revised: 2026-12-19
 ---
 
 # Operator Console - 인시던트 명단 and Fix 이력
@@ -81,6 +81,16 @@ Core는 대상과 변경 불가능한 원본 요청을 함께 사용해 인시�
 요청이 재전달되면 동일한 인시던트를 재사용하지만, 같은 리소스에 대해 나중에 확인한 요청은
 별도의 인시던트 에피소드를 생성할 수 있습니다.
 
+Rust 인시던트 목록은 PostgreSQL에서 조회 결과를 가져오지 못하면 빈 목록 대신 HTTP `503`과
+`not-measured`를 반환합니다. Console이 인시던트 생성 요청을 Operator에 직접 전달하는 경우,
+유효한 인시던트 ID가 포함된 명시적 생성 응답이나 저장된 기존 요청을 확인하는 응답만 성공으로
+처리합니다. 연결 오류, HTTP `202`, 불완전한 성공 응답으로는 생성 여부를 확인할 수 없습니다.
+Console은 이러한 응답을 받은 뒤 별도의 데이터베이스 쓰기로 재시도하지 않습니다.
+
+Console이 데이터베이스에 직접 쓰는 경로에서 `idempotency_key`가 없으면, 요청이 같은
+밀리초에 도착해도 각각 새 인시던트 생성으로 처리합니다. 변경하지 않은 요청을 재시도할 때
+인시던트를 추가로 만들지 않으려면, 같은 인증된 운영자 계정으로 동일한 키를 보내세요.
+
 누락된 값은 `incident_details_required`, 취소는
 `incident_creation_cancelled`를 반환합니다. 관련 없는 액션 명령은 기존
 Bragi-to-Huginn 타입이 지정된 제안 경로를 계속 사용합니다. 허용 목록에 포함된 에이전트는
@@ -107,6 +117,13 @@ temporal Incident 변환 결과 행을 사용하지 않습니다. Temporal 변�
 Incident ID, 표시 번호, 열린 시각, 최신 수명 주기 상태, 선택적 ticket ID를 표시용 이력
 100건과 별도로 영속하므로 오래된 열기 항목이 이력 범위 밖으로 밀려나도 실제 Incident의
 identity가 사라지지 않습니다.
+
+Rust 정본 인시던트 소비자는 브로커 스트림, 토픽, 파티션별 체크포인트를 PostgreSQL에 저장합니다.
+처음 시작할 때는 기존과 같이 스트림의 현재 끝에서 시작합니다. 재시작하면 저장된 위치를 사용하며,
+Saga가 정본 이벤트를 기록했거나 현재 조회 모델에서 같은 인시던트가 이미 열렸음을 확인한 경우에만
+다음 위치로 이동합니다. PostgreSQL을 사용할 수 없거나 체크포인트가 Kafka의 보존 범위를 벗어나면
+이벤트를 건너뛰지 않습니다. 체크포인트는 권한을 부여하지 않으며 다른 이벤트의 소비 방식도
+바꾸지 않습니다.
 
 변환 결과는 최상위 상관관계가 없는 행의 `event_id`가 이미 알려진 상관관계와 같거나
 명시적인 Incident 수명 주기 링크가 정확히 하나의 상관관계로 확인될 때만 해당 행을 연결할

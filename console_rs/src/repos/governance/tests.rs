@@ -3,6 +3,52 @@
 use super::*;
 
 #[test]
+fn rule_activation_readback_prefers_individual_and_respects_disabled_mode() {
+    let row = |key: &str, value: &str| vec![Some(key.to_string()), Some(value.to_string())];
+    let overrides = rules_cache::parse_activation_overrides(&[
+        row(
+            "operator-state:governance:rule-activation:fixture-rule",
+            r#"{"enabled":true,"mode":"Disabled"}"#,
+        ),
+        row(
+            "operator-state:governance:rule-activations",
+            r#"{"activations":{"fixture-rule":{"enabled":true},"bulk-only":{"enabled":true}}}"#,
+        ),
+    ])
+    .expect("valid activation settings");
+    assert_eq!(overrides["fixture-rule"]["enabled"], false);
+    assert_eq!(overrides["bulk-only"]["enabled"], true);
+}
+
+#[test]
+fn rule_activation_readback_never_uses_partial_or_malformed_settings() {
+    let mut rows: Vec<_> = (0..5_000)
+        .map(|index| {
+            vec![
+                Some(format!("operator-state:governance:rule-activation:fixture-{index}")),
+                Some(r#"{"enabled":false}"#.to_string()),
+            ]
+        })
+        .collect();
+    let overrides = rules_cache::parse_activation_overrides(&rows).expect("supported settings");
+    assert_eq!(overrides["fixture-4999"]["enabled"], false);
+    rows.push(vec![
+        Some("operator-state:governance:rule-activation:one-too-many".to_string()),
+        Some(r#"{"enabled":true}"#.to_string()),
+    ]);
+    assert_eq!(
+        rules_cache::parse_activation_overrides(&rows),
+        Err("rule_activation_overrides_limit_exceeded")
+    );
+    rows.truncate(1);
+    rows[0][1] = Some(r#"{"enabled":"false"}"#.to_string());
+    assert_eq!(
+        rules_cache::parse_activation_overrides(&rows),
+        Err("invalid_rule_activation_override")
+    );
+}
+
+#[test]
 fn parse_rule_catalog_snapshot_computes_counts_and_deterministic_sort() {
     let raw = r#"{
             "rules": [

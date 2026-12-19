@@ -617,6 +617,40 @@ async fn operations_redteam_security_headers_and_input_guards() -> Result<(), St
     Ok(())
 }
 
+#[test]
+fn manual_incident_replay_keeps_one_identity_per_authenticated_actor_and_key() {
+    use super::part1_panel_ids::manual_incident_write_identity;
+
+    let first = manual_incident_write_identity("operator-one", Some("request-1")).unwrap();
+    assert_eq!(first.1, "request-1");
+    assert_eq!(
+        first,
+        manual_incident_write_identity("operator-one", Some("request-1")).unwrap()
+    );
+    assert_ne!(
+        first.0,
+        manual_incident_write_identity("operator-one", Some("request-2")).unwrap().0
+    );
+    assert_ne!(
+        first.0,
+        manual_incident_write_identity("operator-two", Some("request-1")).unwrap().0
+    );
+}
+
+#[test]
+fn keyless_manual_incident_requests_get_distinct_incident_and_audit_identities() {
+    use super::part1_panel_ids::manual_incident_write_identity;
+
+    let first = manual_incident_write_identity("operator-one", None).unwrap();
+    let second = manual_incident_write_identity("operator-one", None).unwrap();
+    assert_ne!(first.0, second.0);
+    assert_ne!(first.1, second.1);
+    let keyed = manual_incident_write_identity("operator-one", Some(&first.1)).unwrap();
+    assert_ne!(keyed.0, first.0, "a client key cannot reproduce a keyless Incident ID");
+}
+
+mod incident_delivery;
+
 #[tokio::test]
 async fn operations_create_incident_validates_and_proxies() -> Result<(), String> {
     // Short summary rejected with 400
@@ -675,7 +709,22 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
     // Proxies to upstream when reachable
     let mock_up = Router::new().route(
         "/incidents",
-        post(|| async { Json(json!({ "id": "INC-2026-501", "status": "investigating" })) }),
+        get(|| async { Json(json!({"handler": "get_incidents", "role_guard": "reader"})) }).post(
+            |Json(body): Json<Value>| async move {
+                match body["idempotency_key"].as_str() {
+                    Some("missing-receipt") => (StatusCode::OK, Json(json!({"handler": "create"}))),
+                    Some("accepted-only") => (StatusCode::ACCEPTED, Json(json!({"id": "fixture"}))),
+                    Some("persisted-false") => (
+                        StatusCode::CREATED,
+                        Json(json!({"id": "fixture", "persisted": false})),
+                    ),
+                    _ => (
+                        StatusCode::CREATED,
+                        Json(json!({"id": "INC-2026-501", "status": "investigating"})),
+                    ),
+                }
+            },
+        ),
     );
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -702,7 +751,7 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
             .to_string(),
         ))
         .map_err(|e| e.to_string())?;
-    let resp_ok = send_oneshot(app_ok, req_ok).await;
+    let resp_ok = send_oneshot(app_ok.clone(), req_ok).await;
     assert_eq!(resp_ok.status(), StatusCode::CREATED);
     let ok_json = read_json(resp_ok).await?;
     assert_eq!(ok_json.get("recorded").and_then(Value::as_bool), Some(true));
@@ -710,6 +759,35 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
         ok_json.get("origin").and_then(Value::as_str),
         Some("human-manual")
     );
+
+    for key in ["missing-receipt", "accepted-only", "persisted-false"] {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v4/operations/incidents")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({
+                "title": "Synthetic incident",
+                "severity": "high",
+                "subscription": "fixture-scope",
+                "resource": "fixture-resource",
+                "vertical": "sre",
+                "summary": "Synthetic incident for confirmation verification.",
+                "idempotency_key": key,
+            }).to_string()))
+            .map_err(|e| e.to_string())?;
+        let response = send_oneshot(app_ok.clone(), req).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{key}");
+        let body = read_json(response).await?;
+        assert_eq!(body["recorded"], false);
+        assert_eq!(body["reason"], "incident_creation_outcome_unknown");
+    }
+
+    let roster = Request::builder()
+        .uri("/api/v4/operations/incidents")
+        .body(Body::empty())
+        .map_err(|e| e.to_string())?;
+    let body = read_json(send_oneshot(app_ok, roster).await).await?;
+    assert_eq!(body["measurement_status"], "not-measured");
 
     handle.abort();
     Ok(())

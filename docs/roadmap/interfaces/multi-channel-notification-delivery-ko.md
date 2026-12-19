@@ -1,8 +1,8 @@
 ---
 title: 다중 채널 알림 전달
 translation_of: multi-channel-notification-delivery.md
-translation_source_sha: 3e12702cb3241a97e77a7ec19dbc323746ae14dd
-translation_revised: 2026-11-30
+translation_source_sha: 995ba61597be90a9524f4db28380823e02f24442
+translation_revised: 2026-12-19
 ---
 # 다중 채널 알림 전달
 
@@ -182,6 +182,20 @@ dispatch:<audit_id>            targets = [teams-ops-primary, slack-ops, email-on
 
 워크플로 트리거의 HTTP 성공은 요청 수락을 증명할 뿐 메시지 게시를 증명하지 않으므로 `accepted`와
 `delivered`는 계속 구분합니다.
+
+### Finding 기반 운영 알림
+
+Forseti가 심각도 `high` 또는 `critical`인 Finding을 새로 열면 PostgreSQL이 Finding, Console 알림,
+외부 발송 대기 기록을 한 트랜잭션으로 저장합니다. 기록마다 구성된 채널 바인딩 하나를 식별하고
+발송 대상과 생성된 메시지의 지문을 남깁니다. 웹훅 URL이나 이메일 수신자를 발송 설정으로 저장하지
+않습니다. 발송 전에 바인딩이나 메시지가 달라지면 작업자가 다른 대상으로 보내지 않고 해당 기록을
+발송 포기로 처리합니다.
+
+작업자는 제한된 임대 기간으로 대기 기록을 선점하고 기존 알림 빈도와 회로 차단 제한을 적용합니다.
+서버가 HTTP `429`로 요청을 명시적으로 거부한 경우에만 횟수와 만료 시각 범위 안에서 다시 시도합니다.
+응답이 유실되거나 발송 임대가 만료되면 재발송하지 않고 `ambiguous`로 기록합니다. HTTP 성공은
+`accepted`이며 전달이 확인되었다는 뜻은 아닙니다. 확인 기한까지 독립적인 전달 확인이 없으면
+작업자가 `ambiguous`로 기록합니다.
 
 ## 4. 집계 결과
 

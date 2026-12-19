@@ -492,7 +492,15 @@ pub(super) fn single_upstream_response(
     db_fallback: Option<Value>,
     extra: Value,
 ) -> Response {
-    if is_measured(&outcome) {
+    let apparent_success = is_measured(&outcome);
+    let invalid_incident_projection = panel == "incidents"
+        && apparent_success
+        && !outcome.payload.as_ref().is_some_and(|body| {
+            body["measurement_status"] != "not-measured"
+                && body["measurement_state"] != "not-measured"
+                && (body.is_array() || body["items"].is_array() || body["incidents"].is_array())
+        });
+    if apparent_success && !invalid_incident_projection {
         if let Some(mut payload) = outcome.payload {
             if let (Some(ref db_val), Some(map)) = (&db_fallback, payload.as_object_mut()) {
                 enrich_upstream_object_from_db(panel, map, db_val);
@@ -531,7 +539,11 @@ pub(super) fn single_upstream_response(
         }
     }
 
-    let reason = not_measured_reason(&outcome);
+    let reason = if invalid_incident_projection {
+        "operator-service returned no incident projection"
+    } else {
+        not_measured_reason(&outcome)
+    };
     let mut env = state
         .upstream
         .not_measured_envelope("operations", endpoint, reason);
@@ -1293,6 +1305,32 @@ pub(super) fn default_incident_vertical() -> String {
     "sre".to_string()
 }
 
+pub(super) fn manual_incident_id(actor: &str, request_key: &str) -> String {
+    let input = json!([actor, request_key]).to_string();
+    format!(
+        "INC-V4-{}",
+        fdai_contracts::digest::sha256_hex_raw(input.as_bytes())
+    )
+}
+
+pub(super) fn manual_incident_write_identity(
+    actor: &str,
+    request_key: Option<&str>,
+) -> Result<(String, String), &'static str> {
+    use fdai_http_runtime::ring::rand::{SecureRandom as _, SystemRandom};
+
+    if let Some(key) = request_key {
+        return Ok((manual_incident_id(actor, key), key.to_string()));
+    }
+
+    let mut random = [0; 16];
+    SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| "incident_identity_generation_failed")?;
+    let nonce = fdai_contracts::digest::hex_lower(&random);
+    Ok((format!("INC-V4-{nonce}"), format!("inc-create-{nonce}")))
+}
+
 pub(super) async fn api_operations_create_incident(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -1472,7 +1510,23 @@ pub(super) async fn api_operations_create_incident(
         .post_json("/incidents", payload_body, auth)
         .await;
 
-    if up.reachable && (200..300).contains(&up.status) {
+    let successful_reply = up.reachable && (200..300).contains(&up.status);
+    let confirmed = successful_reply
+        && up.payload.as_ref().is_some_and(|body| {
+            let valid_identity = body
+                .get("incident_id")
+                .or_else(|| body.get("id"))
+                .and_then(Value::as_str)
+                .is_some_and(is_safe_path_segment);
+            let no_negative_indicator = ["recorded", "persisted"]
+                .iter()
+                .all(|flag| body.get(*flag).is_none_or(|value| value.as_bool() == Some(true)));
+            let confirmed_status = up.status == 201
+                || (up.status == 200
+                    && (body["recorded"] == true || body["persisted"] == true));
+            valid_identity && no_negative_indicator && confirmed_status
+        });
+    if confirmed {
         return json_no_store_response(
             StatusCode::CREATED,
             json!({
@@ -1494,7 +1548,8 @@ pub(super) async fn api_operations_create_incident(
         );
     }
 
-    if (!up.reachable || matches!(up.status, 404 | 405 | 501)) && state.db.mutations_allowed() {
+    // A transport failure can occur after Operator has committed the incident.
+    if up.reachable && matches!(up.status, 404 | 405 | 501) && state.db.mutations_allowed() {
         let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
             Ok(a) => a,
             Err((status, code)) => {
@@ -1520,14 +1575,25 @@ pub(super) async fn api_operations_create_incident(
             }
         };
         let ts = now_unix_ms();
-        let inc_id = format!("INC-V4-{ts}");
-        let idem = req
-            .idempotency_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("inc-create-{ts}"));
+        let supplied_key = req.idempotency_key.as_deref().map(str::trim);
+        let (inc_id, idem) = match manual_incident_write_identity(&actor, supplied_key) {
+            Ok(identity) => identity,
+            Err(code) => {
+                eprintln!("{code}");
+                return json_no_store_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    json!({
+                        "domain": "operations",
+                        "panel": "incidents",
+                        "recorded": false,
+                        "persisted": false,
+                        "fail_closed": true,
+                        "execution_authority": false,
+                        "error": code,
+                    }),
+                );
+            }
+        };
         let kv_key = format!("console_v4:operations:incident:{inc_id}");
         let stored = json!({
             "id": inc_id,
@@ -1544,13 +1610,7 @@ pub(super) async fn api_operations_create_incident(
         });
         match state
             .db
-            .execute_audited_kv_mutation(
-                &kv_key,
-                &stored.to_string(),
-                &actor,
-                "operations.incident.create",
-                &idem,
-            )
+            .create_audited_manual_incident(&kv_key, &stored.to_string(), &actor, &idem)
             .await
         {
             Ok(receipt) => {
@@ -1579,7 +1639,11 @@ pub(super) async fn api_operations_create_incident(
             }
             Err(code) => {
                 return json_no_store_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    if code == "incident_idempotency_conflict" {
+                        StatusCode::CONFLICT
+                    } else {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    },
                     json!({
                         "source": "postgres-direct",
                         "domain": "operations",
@@ -1624,7 +1688,11 @@ pub(super) async fn api_operations_create_incident(
             "observed_unix_ms": now_unix_ms(),
             "upstream_reachable": up.reachable,
             "upstream_status": up.status,
-            "reason": not_measured_reason(&up),
+            "reason": if !up.reachable || successful_reply {
+                "incident_creation_outcome_unknown"
+            } else {
+                not_measured_reason(&up)
+            },
             "data": up.payload
         }),
     )

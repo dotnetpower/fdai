@@ -182,6 +182,20 @@ Per-channel state:
 `accepted` and `delivered` stay distinct because an HTTP success from a workflow trigger proves
 acceptance of a request, not publication of a message.
 
+### Finding-driven operational alerts
+
+For newly opened high or critical Forseti findings, PostgreSQL commits the Finding, Console alert,
+and pending external delivery records in one transaction. Each record identifies one configured
+binding and fingerprints its destination and rendered payload. It does not store webhook URLs or
+email recipients as routing configuration. If the binding or payload changes before delivery,
+the worker abandons the record rather than redirecting it.
+
+The worker claims pending records under a bounded lease and uses the existing alert burst and
+circuit limits. It retries only explicit HTTP `429` rejections, with a bounded attempt count and
+expiry. A lost acknowledgement or expired sending lease becomes `ambiguous`, not another send.
+An HTTP success is `accepted`, never proof of delivery. If no independent confirmation arrives
+before the confirmation deadline, the worker records `ambiguous`.
+
 ## 4. Aggregate outcome
 
 | Outcome | Condition | Follow-up |

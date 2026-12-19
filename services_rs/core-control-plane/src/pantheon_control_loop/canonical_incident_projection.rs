@@ -588,35 +588,57 @@ pub async fn build_canonical_incident_envelopes_from_db(
         });
     }
 
-    let proj_sql = "SELECT correlation_id, COALESCE(projected_state, 'open'), \
+    let correlation_ids: BTreeSet<_> = findings
+        .iter()
+        .filter(|finding| !finding.rule_id.trim().is_empty() && !finding.resource_ref.trim().is_empty())
+        .map(|finding| {
+            let scope = extract_scope_key(finding.resource_ref.trim());
+            canonical_incident_identity(&finding.rule_id, &scope).0
+        })
+        .collect();
+    if correlation_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    // The operator roster's latest rows are not authoritative for an older correlation.
+    let projection_keys = correlation_ids
+        .iter()
+        .map(|id| pg_quote_literal(id))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let proj_sql = format!(
+        "SELECT correlation_id, COALESCE(projected_state, 'open'), \
                     COALESCE(canonical_incident_id, ''), \
                     COALESCE(canonical_incident_number, ''), \
                     COALESCE(history->0->'entry'->>'rule_id', ''), \
                     COALESCE(history->0->'entry'->>'scope_key', '') \
                     FROM operator_incident_projection \
                     WHERE valid_to_seq IS NULL AND has_canonical_incident \
-                    ORDER BY last_seq DESC LIMIT 200";
-    let mut existing: Vec<ExistingCanonicalProjection> = Vec::new();
-    if let Ok(proj_res) = client.simple_query(proj_sql).await {
-        for row in &proj_res.rows {
-            let cell = |idx: usize| -> String {
-                row.get(idx)
-                    .and_then(|v| v.as_deref())
-                    .unwrap_or("")
-                    .trim()
-                    .to_string()
-            };
-            let corr = cell(0);
-            if !corr.is_empty() {
-                existing.push(ExistingCanonicalProjection {
-                    correlation_id: corr,
-                    projected_state: cell(1),
-                    canonical_incident_id: cell(2),
-                    canonical_incident_number: cell(3),
-                    rule_id: cell(4),
-                    scope_key: cell(5),
-                });
-            }
+                    AND correlation_id IN ({projection_keys})"
+    );
+    let proj_res = client
+        .simple_query(&proj_sql)
+        .await
+        .map_err(|_| String::from("canonical_incident_projection_read_failed"))?;
+    let mut existing = Vec::with_capacity(proj_res.rows.len());
+    for row in &proj_res.rows {
+        let cell = |idx: usize| -> String {
+            row.get(idx)
+                .and_then(|v| v.as_deref())
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        let corr = cell(0);
+        if !corr.is_empty() {
+            existing.push(ExistingCanonicalProjection {
+                correlation_id: corr,
+                projected_state: cell(1),
+                canonical_incident_id: cell(2),
+                canonical_incident_number: cell(3),
+                rule_id: cell(4),
+                scope_key: cell(5),
+            });
         }
     }
 

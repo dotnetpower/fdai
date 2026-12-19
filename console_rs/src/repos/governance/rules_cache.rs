@@ -1150,6 +1150,9 @@ pub(super) fn extract_sub_and_rg(id: &str, props: &Value) -> (String, String) {
 }
 
 const RULE_OVERRIDES_CACHE_TTL_SECS: u64 = 20;
+const RULE_ACTIVATIONS_KEY: &str = "operator-state:governance:rule-activations";
+const RULE_ACTIVATION_KEY_PREFIX: &str = "operator-state:governance:rule-activation:";
+const MAX_RULE_ACTIVATION_OVERRIDES: usize = 5_000;
 static RULE_OVERRIDES_CACHE: OnceLock<RwLock<Option<(u64, Instant, Arc<Map<String, Value>>)>>> =
     OnceLock::new();
 
@@ -1162,9 +1165,67 @@ pub(super) fn invalidate_rule_overrides_cache() {
     }
 }
 
-pub(super) async fn load_rule_overrides(db: &DbHandle) -> Arc<Map<String, Value>> {
+pub(super) fn parse_activation_overrides(
+    rows: &[Vec<Option<String>>],
+) -> Result<Map<String, Value>, &'static str> {
+    if rows.len() > MAX_RULE_ACTIVATION_OVERRIDES + 1 {
+        return Err("rule_activation_overrides_limit_exceeded");
+    }
+
+    fn normalize(mut value: Value) -> Result<Value, &'static str> {
+        let fields = value
+            .as_object_mut()
+            .ok_or("invalid_rule_activation_override")?;
+        if fields
+            .get("mode")
+            .and_then(Value::as_str)
+            .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("disabled"))
+        {
+            fields.insert("enabled".to_string(), Value::Bool(false));
+        } else if fields.get("enabled").and_then(Value::as_bool).is_none() {
+            return Err("invalid_rule_activation_override");
+        }
+        Ok(value)
+    }
+
+    let mut bulk = Map::new();
+    let mut individual = Map::new();
+    for row in rows {
+        let [Some(key), Some(raw)] = row.as_slice() else {
+            return Err("invalid_rule_activation_row");
+        };
+        let value: Value =
+            serde_json::from_str(raw).map_err(|_| "invalid_rule_activation_json")?;
+        if key == RULE_ACTIVATIONS_KEY {
+            let Value::Object(mut entry) = value else {
+                return Err("invalid_bulk_rule_activations");
+            };
+            let Some(Value::Object(entries)) = entry.remove("activations") else {
+                return Err("invalid_bulk_rule_activations");
+            };
+            for (id, value) in entries {
+                bulk.insert(id, normalize(value)?);
+            }
+        } else {
+            let id = key
+                .strip_prefix(RULE_ACTIVATION_KEY_PREFIX)
+                .filter(|id| !id.is_empty())
+                .ok_or("invalid_rule_activation_key")?;
+            individual.insert(id.to_string(), normalize(value)?);
+        }
+    }
+    if individual.len() > MAX_RULE_ACTIVATION_OVERRIDES {
+        return Err("rule_activation_overrides_limit_exceeded");
+    }
+    bulk.extend(individual);
+    Ok(bulk)
+}
+
+pub(super) async fn load_rule_overrides(
+    db: &DbHandle,
+) -> Result<Arc<Map<String, Value>>, &'static str> {
     if !db.is_configured() {
-        return Arc::new(Map::new());
+        return Ok(Arc::new(Map::new()));
     }
     let scope_key = db.cache_scope_key();
     let cache = RULE_OVERRIDES_CACHE.get_or_init(|| RwLock::new(None));
@@ -1172,46 +1233,25 @@ pub(super) async fn load_rule_overrides(db: &DbHandle) -> Arc<Map<String, Value>
         if let Some((cached_scope, ts, map)) = guard.as_ref() {
             if *cached_scope == scope_key && ts.elapsed().as_secs() < RULE_OVERRIDES_CACHE_TTL_SECS
             {
-                return Arc::clone(map);
+                return Ok(Arc::clone(map));
             }
         }
     }
-    let mut overrides = Map::new();
-    let bulk_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-state:governance:rule-activations' LIMIT 1";
-    let single_sql = "SELECT key, value::text FROM state_kv \
-                      WHERE key LIKE 'operator-state:governance:rule-activation:%' \
-                      ORDER BY updated_at ASC LIMIT 500";
-    let (bulk_res, single_res) = tokio::join!(
-        db.query_single_readonly(bulk_sql),
-        db.query_single_readonly(single_sql),
+    let sql = format!(
+        "SELECT key, value::text FROM state_kv WHERE key = {} OR key LIKE {} LIMIT {}",
+        pg_quote_literal(RULE_ACTIVATIONS_KEY),
+        pg_quote_literal(&format!("{RULE_ACTIVATION_KEY_PREFIX}%")),
+        MAX_RULE_ACTIVATION_OVERRIDES + 2,
     );
-    if let Ok(res) = bulk_res {
-        if let Some(raw) = res.rows.first().map(|r| cell_str(r, 0)) {
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
-                if let Some(map) = parsed.get("activations").and_then(Value::as_object) {
-                    for (k, v) in map {
-                        overrides.insert(k.clone(), v.clone());
-                    }
-                }
-            }
-        }
-    }
-    if let Ok(res) = single_res {
-        for row in &res.rows {
-            let key = cell_str(row, 0);
-            let raw = cell_str(row, 1);
-            if let Some(rule_id) = key.strip_prefix("operator-state:governance:rule-activation:") {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&raw) {
-                    overrides.insert(rule_id.to_string(), parsed);
-                }
-            }
-        }
-    }
-    let shared = Arc::new(overrides);
+    let result = db
+        .query_single_readonly(&sql)
+        .await
+        .map_err(|_| "rule_activation_overrides_read_failed")?;
+    let shared = Arc::new(parse_activation_overrides(&result.rows)?);
     if let Ok(mut w) = cache.write() {
         *w = Some((scope_key, Instant::now(), Arc::clone(&shared)));
     }
-    shared
+    Ok(shared)
 }
 
 #[derive(Clone, Debug, Default)]

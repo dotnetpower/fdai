@@ -283,12 +283,12 @@ else
     echo "pre-push: validating committed HEAD in an isolated worktree..."
   fi
   cd "$validation_root" || exit 1
-  # Git exports repository-local variables to hooks. Clear them only after the
-  # detached worktree exists so every nested Git command resolves from that
-  # worktree instead of mutating the branch that invoked this hook.
-  mapfile -t repository_local_git_env < <(git rev-parse --local-env-vars)
-  unset "${repository_local_git_env[@]}"
 fi
+
+# Tests can initialize their own Git repositories even when validation reuses
+# the active checkout. Do not let a Git subprocess inherit the push context.
+mapfile -t repository_local_git_env < <(git rev-parse --local-env-vars)
+unset "${repository_local_git_env[@]}"
 
 # ---------------------------------------------------------------------------
 # 2. Merge-conflict marker guard.
