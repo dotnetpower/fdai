@@ -22,6 +22,9 @@ use fdai_log_win::model::{BreachVerdict, Severity};
 use fdai_log_win::run_cli;
 use fdai_log_win::time_util::{parse_flexible_timestamp_ms, unix_ms_to_filetime, unix_ms_to_iso_utc};
 
+mod common;
+use common::build_stored_zip;
+
 static TEST_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn make_temp_dir(label: &str) -> Result<PathBuf, String> {
@@ -544,61 +547,6 @@ fn clean_benign_logs_produce_zero_false_positives() -> Result<(), String> {
 
     let _ = fs::remove_dir_all(&dir);
     Ok(())
-}
-
-/// Build a minimal valid Stored ZIP archive containing `(name, bytes)` members.
-fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut cd = Vec::new();
-    for &(name, data) in entries {
-        let local_off = out.len() as u32;
-        let nb = name.as_bytes();
-        // Local file header
-        out.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
-        out.extend_from_slice(&20u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // method=0 (stored)
-        out.extend_from_slice(&0u32.to_le_bytes()); // mod time/date
-        out.extend_from_slice(&0u32.to_le_bytes()); // crc32 (unused by reader)
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(nb.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(nb);
-        out.extend_from_slice(data);
-
-        // Central directory header
-        cd.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02]);
-        cd.extend_from_slice(&20u16.to_le_bytes());
-        cd.extend_from_slice(&20u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u32.to_le_bytes());
-        cd.extend_from_slice(&0u32.to_le_bytes());
-        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        cd.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        cd.extend_from_slice(&(nb.len() as u16).to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u16.to_le_bytes());
-        cd.extend_from_slice(&0u32.to_le_bytes());
-        cd.extend_from_slice(&local_off.to_le_bytes());
-        cd.extend_from_slice(nb);
-    }
-    let cd_off = out.len() as u32;
-    let cd_size = cd.len() as u32;
-    out.extend_from_slice(&cd);
-    // EOCD
-    out.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
-    out.extend_from_slice(&cd_size.to_le_bytes());
-    out.extend_from_slice(&cd_off.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
 }
 
 #[test]

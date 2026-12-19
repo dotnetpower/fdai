@@ -77,6 +77,8 @@ is not skipped. When stream, host, hour, or report caps exclude evidence, `INT-C
 host/deduplication and finding-reservoir limits emit recovery warnings; endpoint process/file
 limits emit `WIN-SYS-COVERAGE-034` once. PowerShell scans the head and tail of oversized blocks
 and reports when the middle was omitted.
+ZIP and TAR archives reject more than 100,000 entries instead of silently omitting the remainder;
+the archive is reported as a collection error, and the caller must not treat it as complete.
 The generated collector accepts `-MaxDays N` (default 30; `0` collects all available files), and
 writes `collection-failures.txt` for unavailable channels, empty exports, and copy failures.
 `collection-manifest.json` records the host, optional `-Role`, requested groups, and per-channel

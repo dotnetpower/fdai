@@ -1025,7 +1025,9 @@ where
         }
         count += 1;
         if count > MAX_ARCHIVE_ENTRIES {
-            break;
+            return Err(format!(
+                "zip archive `{archive_id}` exceeded entry limit ({MAX_ARCHIVE_ENTRIES})"
+            ));
         }
         let method = read_le_u16(&cd, pos + 10);
         let crc32 = read_le_u32(&cd, pos + 16);

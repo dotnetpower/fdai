@@ -67,6 +67,7 @@ pub const RELEASE_MILESTONES: &[ReleaseMilestone] = &[
         summary_ko: "EVTX 체크섬·레코드 누락·번호 재시작·로그 공백·수집 범위를 검사해 증거가 부족하면 '이상 없음' 대신 '증거 불충분'으로 판정합니다. Sysmon·PowerShell·4688 기반 엔드포인트 공격 기법 탐지 9개 규칙군과 공개 공격 EVTX 코퍼스 측정 도구를 추가했습니다.",
         summary_en: "Checks EVTX checksums, record loss, numbering restarts, silent windows, and telemetry coverage, and reports 'evidence insufficient' instead of 'no major indicators' when the logs cannot support it. Adds nine endpoint technique rule families over Sysmon, PowerShell, and 4688, plus a measurement harness for public attack EVTX corpora.",
         highlights_ko: &[
+            "ZIP·TAR 아카이브가 100,000개 항목을 초과하면 나머지를 조용히 생략하지 않고 명시적인 수집 오류를 반환합니다. ZIP 경계와 초과 사례를 쌍으로 검증합니다.",
             "온톨로지 P0: IP·계정 허용목록을 스프레이 계열로 제한하고 유형별 IoC, 실제 Windows 루트, 의미 있는 고볼륨 이벤트를 구분합니다. 증거 추적·보고 상한 초과는 명시적으로 표시하며 수집기는 -MaxDays 0 전체 수집, collection-failures.txt 실패 기록, collection-manifest.json 호스트·역할·채널 결과 및 audit-policy.txt 감사 정책 스냅샷을 지원합니다. 단독 감사 삭제는 자체를 근거로 확정하지 않고 저활동 호스트의 프로세스 감사 공백도 표시합니다. PowerShell 큰 블록은 앞·뒤를 검사하고 중간 생략 및 엔드포인트 추적 한도를 기록합니다.",
             "EVTX 청크 체크섬·기록 개수·손상 레코드 복구 검사와 증거 충분성 3단계(충분/일부 훼손/불충분) 판정 추가",
             "EventRecordID 연속성·번호 재시작·호스트별 로그 공백·감사 정책 사각지대·수집 계층 범위 검사 추가",
@@ -82,6 +83,7 @@ pub const RELEASE_MILESTONES: &[ReleaseMilestone] = &[
             "설치 프로그램의 경로와 이름만으로 보호 모듈 기록 경보를 억제하지 않습니다. 유효 서명과 공급자 Signer 또는 Publisher 일치가 필요하며 Company가 있으면 충돌하지 않아야 합니다. 시스템 유틸리티가 비시스템 경로에서 실행되면 경보를 유지합니다. SYSTEM의 단일 감사 정책 제거는 Critical로 유지하고, 같은 호스트의 10초 이내 서로 다른 5개 범주 제거만 Low 검토 항목으로 집계합니다.",
         ],
         highlights_en: &[
+            "ZIP and TAR archives exceeding 100,000 entries now return an explicit collection error instead of silently omitting the remainder; paired tests cover the ZIP boundary and overflow.",
             "Ontology P0: scoped IP/account suppression to spray rules, typed IoCs, rooted Windows paths, and meaningful high-volume fields; evidence caps are explicit, and the collector supports -MaxDays 0, collection-failures.txt, collection-manifest.json host/role/channel results and audit-policy.txt snapshots. Isolated audit removal cannot corroborate itself, and low-activity process-audit gaps are visible. Oversized PowerShell blocks retain head/tail inspection and report omitted middle and endpoint tracking caps.",
             "Added EVTX chunk checksum, record accounting, and corrupt-record recovery checks with a three-level evidence sufficiency verdict",
             "Added record-ID continuity, numbering restart, per-host silent window, audit blind spot, and telemetry coverage checks",
