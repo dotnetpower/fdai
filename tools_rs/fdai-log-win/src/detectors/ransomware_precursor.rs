@@ -29,6 +29,41 @@ use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 /// `0x20000` (`READ_CONTROL`), `0x20080` (`READ_CONTROL | ReadAttributes`), or `0x120089` (ReadAndExecute).
 const WRITE_MODIFY_ACCESS_MASK: u32 = 0x500D_0116;
 
+/// Event 5007 records every Defender configuration read or change, including engine ring updates
+/// and defaults being materialized at first boot. Only a change that adds an exclusion, turns a
+/// protection off, or lowers Tamper Protection is a weakening.
+fn defender_configuration_weakened(ev: &OnPremEvent, low_raw: &str) -> bool {
+    let (Some(old), Some(new)) = (ev.field_ci("Old Value"), ev.field_ci("New Value")) else {
+        return low_raw.contains("\\exclusions\\")
+            || low_raw.contains("disablerealtimemonitoring")
+            || low_raw.contains("disablebehaviormonitoring")
+            || low_raw.contains("disableioavprotection")
+            || low_raw.contains("disablescriptscanning");
+    };
+    let (old, new) = (old.to_ascii_lowercase(), new.to_ascii_lowercase());
+    let value_of = |s: &str| s.rsplit('=').next().unwrap_or("").trim().to_string();
+    let (old_value, new_value) = (value_of(&old), value_of(&new));
+    if new.contains("\\exclusions\\") {
+        return old_value != new_value;
+    }
+    let disables = [
+        "\\disablerealtimemonitoring",
+        "\\disablebehaviormonitoring",
+        "\\disableioavprotection",
+        "\\disablescriptscanning",
+        "\\disableantispyware",
+        "\\disableantivirus",
+        "\\disableonaccessprotection",
+    ];
+    if disables.iter().any(|d| new.contains(d)) {
+        return new_value == "0x1" && old_value != "0x1";
+    }
+    if new.contains("\\tamperprotection") {
+        return new_value == "0x0" && !old_value.is_empty() && old_value != "0x0";
+    }
+    false
+}
+
 /// Parse a Windows hex (`0x...`) or decimal `AccessMask` string into `u32`.
 #[must_use]
 pub fn parse_access_mask(raw: &str) -> Option<u32> {
@@ -84,6 +119,21 @@ pub fn has_write_or_modify_access(ev: &OnPremEvent) -> bool {
 /// Ensures `htran`, `frpc`, `rclone`, `anydesk`, etc. match standalone tokens rather than
 /// accidental substrings inside unrelated identifiers, GUIDs, or base64 blobs.
 #[must_use]
+/// The vulnerable drivers are also shipped by their vendors: an installer launches a helper named
+/// after its driver, and the driver loads from the system driver store or the product directory.
+/// Abuse installs the same file from a user-writable path or service command, so a launcher
+/// named after the driver, or one under a protected directory, is not an indicator.
+fn vendor_driver_context(process: &str, text: &str, driver: &str) -> bool {
+    let image = process.rsplit('\\').next().unwrap_or("");
+    let launcher = image.strip_suffix(".exe").is_some_and(|stem| stem == driver);
+    let protected = text.contains("\\windows\\system32\\drivers\\")
+        || text.contains("\\program files");
+    let service_install = ["sc create", "sc.exe create", "new-service", "binpath", "type= kernel"]
+        .iter()
+        .any(|v| text.contains(v));
+    (launcher || protected) && !service_install
+}
+
 pub fn contains_ascii_token(haystack: &str, token: &str) -> bool {
     if token.is_empty() || haystack.len() < token.len() {
         return false;
@@ -181,14 +231,7 @@ pub fn evaluate_pre_ransomware_and_triage(
     if is_defender_ch {
         let is_tamper_eid = match eid {
             Some(5001 | 5010 | 5012) => true,
-            Some(5007) => {
-                low_raw.contains("exclusions")
-                    || low_raw.contains("disablerealtimemonitoring")
-                    || low_raw.contains("disablebehaviormonitoring")
-                    || low_raw.contains("disableioavprotection")
-                    || low_raw.contains("disablescriptscanning")
-                    || low_raw.contains("tamperprotection")
-            }
+            Some(5007) => defender_configuration_weakened(ev, low_raw),
             Some(1116 | 1117) => true,
             _ => false,
         };
@@ -248,7 +291,7 @@ pub fn evaluate_pre_ransomware_and_triage(
         ]
         .iter()
         .copied()
-        .find(|drv| contains_ascii_token(&ps_or_cmd, drv));
+        .find(|drv| contains_ascii_token(&ps_or_cmd, drv) && !vendor_driver_context(low_proc, &ps_or_cmd, drv));
         if is_mp_tamper || byovd_driver.is_some() {
             let detail_tag = byovd_driver.unwrap_or("MpPreference-Tamper");
             out.push(make_finding(
@@ -386,9 +429,9 @@ pub fn evaluate_pre_ransomware_and_triage(
             .find(|t| contains_ascii_token(&rmm_hay, t))
         {
             let sev = if matches!(eid, Some(4697 | 7045 | 4698)) {
-                Severity::Critical
-            } else {
                 Severity::High
+            } else {
+                Severity::Medium
             };
             out.push(make_finding(
                 ev,

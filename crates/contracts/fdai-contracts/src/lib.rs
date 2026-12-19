@@ -1,5 +1,6 @@
 pub mod console_menu_catalog;
 pub mod azure_resource_hot_causal;
+pub mod invariant_defense;
 pub mod code_security_hot;
 pub mod higher_order_monitor;
 pub mod aks_outbound_connector;

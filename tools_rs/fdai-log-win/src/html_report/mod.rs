@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+mod integrity_panel;
 mod styles;
 mod svg_charts;
 
@@ -58,6 +59,7 @@ fn verdict_pill_class(v: BreachVerdict) -> &'static str {
         BreachVerdict::HighRiskIndicators => "pill-high",
         BreachVerdict::SuspiciousActivity => "pill-med",
         BreachVerdict::NoMajorIndicators => "pill-ok",
+        BreachVerdict::InsufficientEvidence => "pill-med",
     }
 }
 
@@ -1476,7 +1478,66 @@ pub fn render_onprem_html_report(report: &OnPremAnalysisReport, opts: &HtmlRepor
             render_rich_text(action),
         ));
     }
+    html.push_str(&integrity_panel::render(&report.evidence_integrity, loc));
     html.push_str("    </div>\n  </section>\n");
+
+    // Invariant Defense Proof-Carrying 4-State Verdict, Min-Cut & Canary Section
+    let sd = &report.invariant_defense;
+    if !sd.consolidated_incidents.is_empty()
+        || !sd.epistemic_probe_plans.is_empty()
+        || !sd.blind_spots.is_empty()
+    {
+        html.push_str(&format!(
+            r##"  <section class="card" id="invariant-defense">
+    <div class="sec-head">
+      <h2>{}</h2>
+      <span class="chip">PROVEN_VIOLATION: {} · EPISTEMIC_INCONCLUSIVE: {} · PROVEN_BENIGN: {} · BLIND_SPOT: {} · W1={:.2} · Invariants={}</span>
+    </div>
+    <table class="tbl">
+      <thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead>
+      <tbody>
+"##,
+            escape_xml(loc.pick(
+                "Invariant Defense — Proof-Carrying 4-State Verdicts & Min-Cut Containment",
+                "불변식 기반 정밀 탐지 — 증명서 기반 4상태 판정 · 최소 차단 경로",
+            )),
+            sd.confirmed_attack_count,
+            sd.abstained_probe_count,
+            sd.refuted_benign_count,
+            sd.blind_spot_count,
+            sd.topology_betti.exact_wasserstein_1_distance,
+            sd.formal_invariants_hold,
+            escape_xml(loc.pick("Incident", "인시던트")),
+            escape_xml(loc.pick("4-State Verdict", "4상태 판정")),
+            escape_xml(loc.pick("Proof Witnesses / e-value", "증명서 / e-value")),
+            escape_xml(loc.pick("Min-Cut Containment", "최소 차단 경로")),
+            escape_xml(loc.pick("Root-Cause Summary", "근본원인 요약")),
+        ));
+        for inc in &sd.consolidated_incidents {
+            let cut_txt = inc.containment_plan.as_ref().map_or_else(
+                || String::from("-"),
+                |p| {
+                    format!(
+                        "{} cut(s), residual={} (global_dinic={})",
+                        p.cuts.len(),
+                        p.residual_attack_paths_after,
+                        p.is_global_dinic_min_cut
+                    )
+                },
+            );
+            let nar = loc.pick(&inc.narrative_en, &inc.narrative_ko);
+            html.push_str(&format!(
+                "        <tr><td>{}</td><td><span class=\"badge\">{}</span></td><td>{} witness(es) · e={:.1}</td><td>{}</td><td>{}</td></tr>\n",
+                escape_xml(&inc.incident_id),
+                escape_xml(inc.decision.epistemic_code()),
+                inc.proof_witnesses.len(),
+                inc.aci_e_value,
+                escape_xml(&cut_txt),
+                escape_xml(nar),
+            ));
+        }
+        html.push_str("      </tbody>\n    </table>\n  </section>\n");
+    }
 
     // Colophon + Singleton Instant Tooltip Element + Vanilla JS (zero external scripts)
     html.push_str(&format!(

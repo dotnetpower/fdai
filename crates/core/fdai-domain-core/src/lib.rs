@@ -1,6 +1,7 @@
 pub mod closed_loop_assurance;
 pub mod adversarial_multimodel_debate_hot;
 pub mod azure_resource_hot_causal_shield;
+pub mod invariant_defense;
 pub mod code_security_hot_ontology;
 pub mod code_security_ontology_bridge;
 pub mod model_panel_ab_calibration;

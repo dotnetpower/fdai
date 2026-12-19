@@ -16,6 +16,7 @@
 
 mod sheets_audit;
 mod sheets_forensic;
+mod sheets_integrity;
 mod sheets_v4;
 mod sheets_web;
 
@@ -182,6 +183,18 @@ pub fn build_onprem_xlsx_spec(
     // Put the server-by-server problem overview right at the front for immediate readability.
     if let Some(srv_sheet) = sheets_v4::build_server_overview_sheet(report, &masker, loc) {
         sheets.push(srv_sheet);
+    }
+    if sheets_integrity::has_integrity_content(report) {
+        sheets.push(sheets_integrity::build_evidence_integrity_sheet(
+            report, &masker, loc,
+        ));
+    }
+    if !report.invariant_defense.consolidated_incidents.is_empty()
+        || !report.invariant_defense.blind_spots.is_empty()
+    {
+        sheets.push(sheets_v4::build_invariant_defense_sheet(
+            report, &masker, loc,
+        ));
     }
     if !report.incident_storylines.is_empty() {
         sheets.push(sheets_v4::build_incident_storyline_sheet(
@@ -570,12 +583,14 @@ fn build_kpi_cards(report: &OnPremAnalysisReport, loc: WorkbookLocale) -> Vec<Kp
         BreachVerdict::HighRiskIndicators => Tone::Warning,
         BreachVerdict::SuspiciousActivity => Tone::Info,
         BreachVerdict::NoMajorIndicators => Tone::Positive,
+        BreachVerdict::InsufficientEvidence => Tone::Warning,
     };
     let verdict_short = match report.verdict {
         BreachVerdict::LikelyCompromised => loc.pick("LIKELY BREACH", "침해 의심 높음"),
         BreachVerdict::HighRiskIndicators => loc.pick("HIGH RISK", "고위험 징후"),
         BreachVerdict::SuspiciousActivity => loc.pick("SUSPICIOUS", "주의/점검 필요"),
-        BreachVerdict::NoMajorIndicators => loc.pick("CLEAN", "특이 징후 없음"),
+        BreachVerdict::NoMajorIndicators => loc.pick("NO MAJOR INDICATORS", "주요 징후 없음"),
+        BreachVerdict::InsufficientEvidence => loc.pick("INSUFFICIENT EVIDENCE", "증거 불충분"),
     };
 
     vec![

@@ -78,7 +78,9 @@ pub fn render_windows_collector_ps1(report: &OnPremAnalysisReport) -> String {
     out.push_str("#        folder back into fdai-log-win.exe for unified multi-source re-analysis.\r\n");
     out.push_str("# ==============================================================================\r\n\r\n");
 
+    out.push_str("param([ValidateRange(0,36500)][int]$MaxDays = 30, [string]$Role = 'unknown')\r\n");
     out.push_str("$ErrorActionPreference = 'Continue'\r\n");
+    out.push_str("$CollectionDays = $MaxDays\r\n");
     out.push_str("$HostName = $env:COMPUTERNAME\r\n");
     out.push_str("$Stamp = Get-Date -Format 'yyyyMMdd_HHmmss'\r\n");
     out.push_str("$BaseDir = if ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }\r\n");
@@ -86,34 +88,54 @@ pub fn render_windows_collector_ps1(report: &OnPremAnalysisReport) -> String {
     out.push_str("New-Item -ItemType Directory -Path $OutDir -Force | Out-Null\r\n");
     out.push_str("Write-Host \"[FDAI Collector] Output folder: $OutDir\" -ForegroundColor Cyan\r\n\r\n");
 
+    out.push_str("$FailureFile = Join-Path $OutDir 'collection-failures.txt'\r\n");
+    out.push_str("$CollectionResults = [System.Collections.Generic.List[object]]::new()\r\n");
+    out.push_str("$RequestedGroups = @()\r\n");
+    if want_security { out.push_str("$RequestedGroups += 'security'\r\n"); }
+    if want_ad { out.push_str("$RequestedGroups += 'ad'\r\n"); }
+    if want_iis_httperr { out.push_str("$RequestedGroups += 'iis'\r\n"); }
+    if want_exchange { out.push_str("$RequestedGroups += 'exchange'\r\n"); }
+    if want_network_dns { out.push_str("$RequestedGroups += 'network-dns'\r\n"); }
+    out.push_str("function Record-CollectionResult([string]$Target, [string]$Kind, [string]$Status, [string]$Reason) { $CollectionResults.Add([pscustomobject]@{target=$Target; kind=$Kind; status=$Status; reason=$Reason; timeUtc=(Get-Date).ToUniversalTime().ToString('o')}) }\r\n");
+    out.push_str("function Write-CollectionFailure([string]$Target, [string]$Reason, [string]$Kind='source') { $line = ('[FAIL] ' + $Target + ': ' + $Reason); Record-CollectionResult $Target $Kind 'failed' $Reason; Add-Content -LiteralPath $FailureFile -Value $line; Write-Host $line -ForegroundColor Yellow }\r\n");
     out.push_str("function Export-EvtxSafe([string]$Channel, [string]$FileName) {\r\n");
     out.push_str("    $dest = Join-Path $OutDir $FileName\r\n");
     out.push_str("    try {\r\n");
-    out.push_str("        $null = wevtutil gl \"$Channel\" 2>$null\r\n");
-    out.push_str("        if ($LASTEXITCODE -eq 0) {\r\n");
-    out.push_str("            wevtutil epl \"$Channel\" \"$dest\" /ow:true 2>$null\r\n");
-    out.push_str("            if (Test-Path $dest) { Write-Host \"  [OK] $Channel -> $FileName\" -ForegroundColor Green }\r\n");
-    out.push_str("        }\r\n");
+    out.push_str("        $null = wevtutil gl \"$Channel\" 2>&1\r\n");
+    out.push_str("        if ($LASTEXITCODE -ne 0) { Write-CollectionFailure $Channel 'channel unavailable or access denied' 'channel'; return }\r\n");
+    out.push_str("        $export = wevtutil epl \"$Channel\" \"$dest\" /ow:true 2>&1\r\n");
+    out.push_str("        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dest)) { Write-CollectionFailure $Channel ('export failed: ' + ($export -join ' ')) 'channel'; return }\r\n");
+    out.push_str("        $info = Get-Item -LiteralPath $dest -ErrorAction Stop\r\n");
+    out.push_str("        if ($info.Length -eq 0) { Write-CollectionFailure $Channel 'empty export' 'channel'; return }\r\n");
+    out.push_str("        Record-CollectionResult $Channel 'channel' 'ok' ''; Write-Host \"  [OK] $Channel -> $FileName\" -ForegroundColor Green\r\n");
     out.push_str("    } catch {\r\n");
+    out.push_str("        Write-CollectionFailure $Channel $_.Exception.Message 'channel'\r\n");
     out.push_str("        Write-Host \"  [SKIP] $Channel ($($_.Exception.Message))\" -ForegroundColor Yellow\r\n");
     out.push_str("    }\r\n");
     out.push_str("}\r\n\r\n");
 
     out.push_str("function Copy-DirSafe([string]$Src, [string]$SubName, [int]$MaxDays = 30) {\r\n");
-    out.push_str("    if (-not (Test-Path $Src)) { return }\r\n");
+    out.push_str("    if (-not (Test-Path $Src)) { Write-CollectionFailure $Src 'directory unavailable'; return }\r\n");
     out.push_str("    $dest = Join-Path $OutDir $SubName\r\n");
     out.push_str("    New-Item -ItemType Directory -Path $dest -Force | Out-Null\r\n");
-    out.push_str("    $cutoff = (Get-Date).AddDays(-$MaxDays)\r\n");
-    out.push_str("    Get-ChildItem -Path $Src -File -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $cutoff } | ForEach-Object {\r\n");
+    out.push_str("    $cutoff = if ($CollectionDays -eq 0) { [datetime]::MinValue } else { (Get-Date).AddDays(-$CollectionDays) }\r\n");
+    out.push_str("    $failed = 0\r\n");
+    out.push_str("    $enumErrors = @()\r\n");
+    out.push_str("    try { $items = @(Get-ChildItem -Path $Src -File -Recurse -ErrorAction SilentlyContinue -ErrorVariable +enumErrors | Where-Object { $_.LastWriteTime -ge $cutoff }) } catch { Write-CollectionFailure $Src $_.Exception.Message; return }\r\n");
+    out.push_str("    $enumErrors | ForEach-Object { Write-CollectionFailure $Src $_.Exception.Message }\r\n");
+    out.push_str("    $failed = $enumErrors.Count\r\n");
+    out.push_str("    if ($items.Count -eq 0 -and $enumErrors.Count -eq 0) { Write-CollectionFailure $Src 'no files in requested window' }\r\n");
+    out.push_str("    $items | ForEach-Object {\r\n");
+    out.push_str("        $source = $_.FullName\r\n");
     out.push_str("        try {\r\n");
-    out.push_str("            $rel = $_.FullName.Substring($Src.Length).TrimStart('\\','/')\r\n");
+    out.push_str("            $rel = $source.Substring($Src.Length).TrimStart('\\','/')\r\n");
     out.push_str("            $target = Join-Path $dest $rel\r\n");
     out.push_str("            $parent = Split-Path $target -Parent\r\n");
     out.push_str("            if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }\r\n");
-    out.push_str("            Copy-Item -LiteralPath $_.FullName -Destination $target -Force -ErrorAction SilentlyContinue\r\n");
-    out.push_str("        } catch {}\r\n");
+    out.push_str("            Copy-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop\r\n");
+    out.push_str("        } catch { $failed++; Write-CollectionFailure $source $_.Exception.Message }\r\n");
     out.push_str("    }\r\n");
-    out.push_str("    Write-Host \"  [OK] Copied $Src -> $SubName\" -ForegroundColor Green\r\n");
+    out.push_str("    if ($failed -eq 0 -and $items.Count -gt 0) { Write-Host \"  [OK] Copied $Src -> $SubName\" -ForegroundColor Green } elseif ($items.Count -gt 0) { Write-Host \"  [PARTIAL] Copied readable files from $Src -> $SubName\" -ForegroundColor Yellow }\r\n");
     out.push_str("}\r\n\r\n");
 
     if want_security {
@@ -197,6 +219,9 @@ pub fn render_windows_collector_ps1(report: &OnPremAnalysisReport) -> String {
     }
     out.push_str("\r\n");
 
+    out.push_str("try { $audit = auditpol /get /category:* 2>&1; if ($LASTEXITCODE -eq 0) { $audit | Out-File -FilePath (Join-Path $OutDir 'audit-policy.txt') -Encoding utf8; Record-CollectionResult 'auditpol' 'audit' 'ok' '' } else { Write-CollectionFailure 'auditpol' ($audit -join ' ') 'audit' } } catch { Write-CollectionFailure 'auditpol' $_.Exception.Message 'audit' }\r\n");
+    out.push_str("$manifest = [ordered]@{host=$HostName; role=$Role; maxDays=$CollectionDays; requestedGroups=$RequestedGroups; results=$CollectionResults.ToArray()}\r\n");
+    out.push_str("$manifest | ConvertTo-Json -Depth 6 | Out-File -FilePath (Join-Path $OutDir 'collection-manifest.json') -Encoding utf8\r\n");
     out.push_str("# 7) Evidence Integrity: Record SHA-256 Chain-of-Custody Manifest\r\n");
     out.push_str("$Manifest = Join-Path $OutDir 'SHA256_MANIFEST.txt'\r\n");
     out.push_str("Get-ChildItem -Path $OutDir -File -Recurse | Where-Object { $_.Name -ne 'SHA256_MANIFEST.txt' } | ForEach-Object {\r\n");
@@ -208,6 +233,27 @@ pub fn render_windows_collector_ps1(report: &OnPremAnalysisReport) -> String {
     out.push_str("Write-Host \"[DONE] Collected logs saved to: $OutDir\" -ForegroundColor Green\r\n");
     out.push_str("Write-Host \"       Pass this folder into fdai-log-win.exe to run unified re-analysis.\" -ForegroundColor Cyan\r\n");
     out
+}
+
+#[cfg(test)]
+#[test]
+fn collector_preserves_failures_and_requested_window() {
+    let report = crate::detectors::OnPremStreamingEngine::new(None, None, 20).finalize(0);
+    let script = render_windows_collector_ps1(&report);
+    assert!(script.contains("param([ValidateRange(0,36500)][int]$MaxDays = 30, [string]$Role = 'unknown')"));
+    assert!(script.contains("collection-manifest.json"));
+    assert!(script.contains("requestedGroups=$RequestedGroups"));
+    assert!(script.contains("Record-CollectionResult $Channel 'channel' 'ok'"));
+    assert!(script.contains("auditpol /get /category:*"));
+    assert!(script.contains("$CollectionDays -eq 0"));
+    assert!(script.contains("collection-failures.txt"));
+    assert!(script.contains("channel unavailable or access denied"));
+    assert!(script.contains("empty export"));
+    assert!(script.contains("Write-CollectionFailure $source $_.Exception.Message"));
+    assert!(script.contains("Copy-Item -LiteralPath $source -Destination $target -Force -ErrorAction Stop"));
+    assert!(script.contains("-ErrorAction SilentlyContinue -ErrorVariable +enumErrors"));
+    assert!(script.contains("$failed = $enumErrors.Count"));
+    assert!(script.contains("[PARTIAL]"));
 }
 
 /// Escape a dynamic string safely for inclusion inside a PowerShell single-quoted literal `'...'`.
@@ -475,6 +521,27 @@ pub fn render_windows_triage_ps1(report: &OnPremAnalysisReport) -> String {
     out.push_str("    $nlFull = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\Netlogon\\Parameters' -Name FullSecureChannelProtection -ErrorAction SilentlyContinue).FullSecureChannelProtection\r\n");
     out.push_str("    \"Host=$HostName RunAsPPL=$ppl FullSecureChannelProtection=$nlFull SuspectHosts=$($SuspectHosts -join ',')\" | Out-File (Join-Path $OutDir 'hardening_posture.txt') -Encoding utf8\r\n");
     out.push_str("} catch {}\r\n\r\n");
+
+    // Active Inference Max-EIG Epistemic Probes (100% Read-Only; execution_authority=false)
+    if !report.invariant_defense.epistemic_probe_plans.is_empty() {
+        out.push_str("# [Max-EIG] Active Inference Read-Only Epistemic Corroboration Probes\r\n");
+        out.push_str("Write-Host '[Max-EIG] Running highest-information-gain read-only corroboration probes...' -ForegroundColor Cyan\r\n");
+        for probe in report.invariant_defense.epistemic_probe_plans.iter().take(6) {
+            out.push_str(&format!(
+                "# Probe {} | EIG={:.3} bits | Scope={} | H0={} vs H1={}\r\n",
+                probe.probe_id,
+                probe.expected_information_gain_bits,
+                probe.target_scope,
+                probe.ambiguity_hypothesis_a,
+                probe.ambiguity_hypothesis_b
+            ));
+            out.push_str(&format!(
+                "try {{ {} }} catch {{}}\r\n",
+                probe.read_only_command_or_query
+            ));
+        }
+        out.push_str("\r\n");
+    }
 
     // SHA-256 Chain of Custody
     out.push_str("# Chain-of-Custody SHA-256 Manifest\r\n");

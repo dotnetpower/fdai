@@ -37,6 +37,8 @@ pub struct StreamSummary {
     pub timestamps_parsed: u64,
     pub proxy_header_detected: bool,
     pub deduplicated: bool,
+    /// Structural integrity facts for binary `.evtx` inputs (`None` for text formats).
+    pub evtx_integrity: Option<crate::evtx_parser::EvtxIntegrity>,
 }
 
 /// Cross-file and archive-member content deduplication index.
@@ -569,6 +571,7 @@ where
             timestamps_parsed: ts_ok,
             proxy_header_detected: false,
             deduplicated: false,
+            evtx_integrity: Some(stats.integrity),
         });
     }
 
@@ -657,6 +660,7 @@ where
         timestamps_parsed,
         proxy_header_detected: parser.proxy_header_detected,
         deduplicated: false,
+        evtx_integrity: None,
     })
 }
 
@@ -760,6 +764,7 @@ where
         timestamps_parsed,
         proxy_header_detected: parser.proxy_header_detected,
         deduplicated: false,
+        evtx_integrity: None,
     })
 }
 
@@ -1020,7 +1025,9 @@ where
         }
         count += 1;
         if count > MAX_ARCHIVE_ENTRIES {
-            break;
+            return Err(format!(
+                "zip archive `{archive_id}` exceeded entry limit ({MAX_ARCHIVE_ENTRIES})"
+            ));
         }
         let method = read_le_u16(&cd, pos + 10);
         let crc32 = read_le_u32(&cd, pos + 16);

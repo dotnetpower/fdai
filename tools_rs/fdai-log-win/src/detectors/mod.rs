@@ -12,6 +12,8 @@
 #![deny(clippy::all)]
 
 pub mod active_directory;
+pub mod endpoint_script_rules;
+pub mod endpoint_techniques;
 pub mod exchange;
 pub mod fdai_bridge;
 pub mod ioc_and_allowlist;
@@ -73,16 +75,32 @@ const PARALLEL_BUFFERED_FILE_LIMIT_BYTES: u64 = 32 * 1024 * 1024;
 /// High-volume benign Windows OS telemetry events that carry zero command execution, HTTP traffic,
 /// authentication failures, or credential access (e.g., Schannel TLS handshakes, WFP filter info,
 /// and CryptoAPI key-file info). Skipping redundant 241-rule string scans on these preserves
-/// 100% detection fidelity while accelerating 500k+ EVTX analysis by ~5x-10x.
+/// bounded fast-path evidence while accelerating 500k+ EVTX analysis.
 #[inline]
 fn is_benign_high_vol_windows_telemetry(ev: &OnPremEvent) -> bool {
     let Some(eid) = ev.event_id else {
         return false;
     };
-    if !ev.command_line.is_empty() || !ev.http_uri.is_empty() {
+    if matches!(eid, 12..=14) && ev.channel.to_ascii_lowercase().contains("sysmon")
+        && ev.target_object.to_ascii_lowercase().starts_with("hklm\\schema\\wcm://")
+        && ev.command_line.is_empty() && ev.http_uri.is_empty() && ev.source_ip.is_empty() {
+        let process = ev.process_name.to_ascii_lowercase();
+        let root = process.split_once(':').map_or(process.as_str(), |(_, rest)| rest);
+        let name = root.rsplit('\\').next().unwrap_or("");
+        if (root.starts_with("\\windows\\system32\\") || root.starts_with("\\windows\\servicing\\"))
+            && matches!(name, "poqexec.exe" | "trustedinstaller.exe" | "tiworker.exe" | "dism.exe" | "wusa.exe") {
+            return true;
+        }
+    }
+    if !ev.command_line.is_empty() || !ev.http_uri.is_empty() || !ev.source_ip.is_empty()
+        || !ev.target_object.is_empty() || !ev.process_name.is_empty() || !ev.user_agent.is_empty()
+        || !ev.actor.is_empty() {
         return false;
     }
     match eid {
+        // Component servicing imports its configuration schema under `HKLM\Schema\wcm://`; those
+        // keys mirror setting names such as AppInit_DLLs without configuring anything.
+        12..=14 => false,
         36867 | 36868 | 36875 | 36880 => ev.provider.eq_ignore_ascii_case("Schannel"),
         5156 | 5447 | 5449 | 5058 | 5061 => {
             ev.channel.eq_ignore_ascii_case("Security")
@@ -106,6 +124,8 @@ pub struct AnalyzeOptions {
     pub allowlist_file: Option<PathBuf>,
     pub profile_file: Option<PathBuf>,
     pub analysis_round: u32,
+    pub execution_plane: fdai_contracts::invariant_defense::ExecutionPlane,
+    pub probe_results_file: Option<PathBuf>,
     pub quiet: bool,
 }
 
@@ -124,6 +144,8 @@ impl Default for AnalyzeOptions {
             allowlist_file: None,
             profile_file: None,
             analysis_round: 1,
+            execution_plane: fdai_contracts::invariant_defense::ExecutionPlane::OnPremOfflineDfir,
+            probe_results_file: None,
             quiet: false,
         }
     }
@@ -147,6 +169,7 @@ pub struct OnPremStreamingEngine {
     ad_profiler: AdAccessProfiler,
     beacon_entropy: BeaconAndEntropyTracker,
     fdai_bridge: FdaiBehavioralBridge,
+    invariant_acc: crate::invariant_defense::OnPremInvariantAccumulator,
     ioc_matcher: OfflineIocMatcher,
     allowlist: OperatorAllowlist,
     nat_tracker: NatProxyTracker,
@@ -165,6 +188,9 @@ pub struct OnPremStreamingEngine {
     seen_evtx_records: BTreeSet<(String, String, u64, i64)>,
     rule_stored_counts: BTreeMap<String, usize>,
     recovery_warnings: Vec<String>,
+    dedup_cap_warned: bool,
+    host_cap_warned: bool,
+    finding_cap_warned: bool,
     domain_event_counts: BTreeMap<String, u64>,
     event_id_u32_counts: BTreeMap<u32, u64>,
     event_id_counts: BTreeMap<String, u64>,
@@ -176,6 +202,7 @@ pub struct OnPremStreamingEngine {
     daily_buckets: BTreeMap<String, DailyBucket>,
     findings: Vec<ForensicFinding>,
     file_coverage: Vec<FileCoverageEntry>,
+    integrity: crate::integrity::EvidenceIntegrityTracker,
 }
 
 impl OnPremStreamingEngine {
@@ -211,6 +238,10 @@ impl OnPremStreamingEngine {
             ad_profiler: AdAccessProfiler::new(tz_offset_min, dc_hosts),
             beacon_entropy: BeaconAndEntropyTracker::default(),
             fdai_bridge: FdaiBehavioralBridge::new(tz_offset_min),
+            invariant_acc: crate::invariant_defense::OnPremInvariantAccumulator::new(
+                fdai_contracts::invariant_defense::ExecutionPlane::OnPremOfflineDfir,
+                dc_hosts,
+            ),
             ioc_matcher: OfflineIocMatcher::default(),
             allowlist: OperatorAllowlist::default(),
             nat_tracker: NatProxyTracker::default(),
@@ -229,6 +260,9 @@ impl OnPremStreamingEngine {
             seen_evtx_records: BTreeSet::new(),
             rule_stored_counts: BTreeMap::new(),
             recovery_warnings: Vec::new(),
+            dedup_cap_warned: false,
+            host_cap_warned: false,
+            finding_cap_warned: false,
             domain_event_counts: BTreeMap::new(),
             event_id_u32_counts: BTreeMap::new(),
             event_id_counts: BTreeMap::new(),
@@ -240,11 +274,26 @@ impl OnPremStreamingEngine {
             daily_buckets: BTreeMap::new(),
             findings: Vec::new(),
             file_coverage: Vec::new(),
+            integrity: crate::integrity::EvidenceIntegrityTracker::default(),
         }
     }
 
     pub fn set_analysis_round(&mut self, round: u32) {
         self.analysis_round = round.max(1);
+    }
+
+    pub fn set_execution_plane(
+        &mut self,
+        plane: fdai_contracts::invariant_defense::ExecutionPlane,
+    ) {
+        self.invariant_acc.set_plane(plane);
+    }
+
+    pub fn set_probe_observations(
+        &mut self,
+        obs: Vec<fdai_contracts::invariant_defense::ProbeObservationResult>,
+    ) {
+        self.invariant_acc.set_probe_observations(obs);
     }
 
     pub fn set_ioc_matcher(&mut self, matcher: OfflineIocMatcher) {
@@ -277,10 +326,16 @@ impl OnPremStreamingEngine {
 
     /// Feed a single normalized [`OnPremEvent`] through all applicable detectors & stats accumulators.
     pub fn ingest_event(&mut self, ev: &OnPremEvent) -> usize {
+        // Integrity accounting sees every record, including duplicates and out-of-window ones.
+        self.integrity.observe_event(ev);
         // Record-level EVTX deduplication safety net (prevents 2x counting across overlapping
         // rolling archives or .evtx + .evtx.gz/.tar pairs with identical EventRecordID).
         if let Some(rec_id) = ev.record_id {
-            if rec_id > 0 && ev.timestamp_ms > 0 && !ev.channel.is_empty() {
+            if rec_id > 0
+                && ev.timestamp_ms > 0
+                && !ev.channel.trim().is_empty()
+                && !ev.computer.trim().is_empty()
+            {
                 let key = (
                     ev.computer.to_ascii_lowercase(),
                     ev.channel.to_ascii_lowercase(),
@@ -294,6 +349,9 @@ impl OnPremStreamingEngine {
                 }
                 if self.seen_evtx_records.len() < MAX_EVTX_DEDUP_RECORDS {
                     self.seen_evtx_records.insert(key);
+                } else if !self.dedup_cap_warned {
+                    self.dedup_cap_warned = true;
+                    self.add_recovery_warning(format!("EVTX deduplication tracking cap ({MAX_EVTX_DEDUP_RECORDS}) reached; additional distinct records are not deduplicated."));
                 }
             }
         }
@@ -322,7 +380,7 @@ impl OnPremStreamingEngine {
             *self.event_id_counts.entry(key).or_insert(0) += 1;
         }
 
-        if !ev.computer.trim().is_empty() && self.host_event_counts.len() < MAX_TRACKED_HOSTS {
+        if !ev.computer.trim().is_empty() && (self.host_event_counts.len() < MAX_TRACKED_HOSTS || self.host_event_counts.contains_key(&ev.computer)) {
             if let Some(c) = self.host_event_counts.get_mut(&ev.computer) {
                 *c += 1;
             } else {
@@ -334,6 +392,9 @@ impl OnPremStreamingEngine {
                 domain,
                 ev.timestamp_ms,
             );
+        } else if !ev.computer.trim().is_empty() && !self.host_cap_warned {
+            self.host_cap_warned = true;
+            self.add_recovery_warning(format!("Host tracking cap ({MAX_TRACKED_HOSTS}) reached; additional distinct hosts are not included in host coverage."));
         }
 
         let date_key = if ev.timestamp_ms > 0 {
@@ -406,9 +467,15 @@ impl OnPremStreamingEngine {
             || self
                 .allowlist
                 .is_authorized_backup(ev.effective_actor(), &ev.process_name);
-        if has_shadowcopy_019 || is_benign_dc_backup {
+        // The signature also matches the bare shadow-copy device name, which every backup and VSS
+        // event carries; an NTDS extraction finding needs the directory database or its tooling.
+        let mentions_ntds = {
+            let hay = format!("{} {}", ev.command_line, ev.raw_excerpt).to_ascii_lowercase();
+            hay.contains("ntds") || hay.contains("ifm")
+        };
+        if has_shadowcopy_019 || is_benign_dc_backup || !mentions_ntds {
             emitted.retain(|f| {
-                if f.rule_id == "SIGMA-AD-NTDS-004" {
+                if f.rule_id == "SIGMA-AD-NTDS-004" && (has_shadowcopy_019 || is_benign_dc_backup || !mentions_ntds) {
                     return false;
                 }
                 if is_benign_dc_backup && f.rule_id == "AD-SHADOWCOPY-019" {
@@ -439,8 +506,9 @@ impl OnPremStreamingEngine {
             true
         });
 
-        // Feed FDAI GeoIP + unknown_vuln_discovery behavioral bridge
+        // Feed FDAI GeoIP + unknown_vuln_discovery behavioral bridge + Invariant Defense core
         self.fdai_bridge.observe_event(ev, domain, &emitted);
+        self.invariant_acc.observe_event(ev, is_benign_dc_backup);
 
         let count = emitted.len();
         if count > 0 {
@@ -564,6 +632,10 @@ impl OnPremStreamingEngine {
             *self.rule_stored_counts.entry(f.rule_id.clone()).or_insert(0) += 1;
             self.findings.push(f);
         } else {
+            if !self.finding_cap_warned {
+                self.finding_cap_warned = true;
+                self.add_recovery_warning(format!("Finding timeline cap ({}) reached; totals and per-rule summaries remain complete, but some details are omitted.", self.max_findings));
+            }
             let needs_quota_slot = cur_rule_stored < rule_quota;
             if needs_quota_slot || f.severity >= Severity::High {
                 // Find the most over-quota victim rule (prefer lowest severity first, then largest excess above quota).
@@ -612,6 +684,10 @@ impl OnPremStreamingEngine {
                 }
             }
         }
+    }
+
+    pub fn add_evtx_integrity(&mut self, path: &str, integrity: crate::evtx_parser::EvtxIntegrity) {
+        self.integrity.add_evtx_file(path, integrity);
     }
 
     pub fn add_file_coverage(&mut self, entry: FileCoverageEntry) {
@@ -704,7 +780,12 @@ impl OnPremStreamingEngine {
         });
 
         let daily_buckets: Vec<DailyBucket> = self.daily_buckets.into_values().collect();
-        let detected_log_gaps = detect_log_gaps(&daily_buckets, self.win.anti_forensics_detected);
+        let detected_log_gaps = detect_log_gaps(
+            &daily_buckets,
+            self.win.anti_forensics_detected,
+            &self.integrity.host_day_gaps(),
+            self.integrity.has_host_days(),
+        );
 
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -750,6 +831,16 @@ impl OnPremStreamingEngine {
             self.win.anti_forensics_detected,
         );
 
+        let mut evidence_integrity = self.integrity.finalize();
+        let mut detected_log_gaps = detected_log_gaps;
+        for issue in evidence_integrity
+            .issues
+            .iter()
+            .filter(|i| i.severity >= crate::model::Severity::Medium)
+        {
+            detected_log_gaps.push(format!("[{}] {}", issue.issue_id, issue.detail_en));
+        }
+
         let ontology_inference = crate::ontology_inference::run_ontology_inference(
             &crate::ontology_inference::OntologyInput {
                 findings: &self.findings,
@@ -767,7 +858,31 @@ impl OnPremStreamingEngine {
                 base_verdict,
             },
         );
-        let verdict = ontology_inference.calibrated_verdict.unwrap_or(base_verdict);
+        let unobserved_layers: Vec<(String, String)> = ontology_inference
+            .telemetry_pillars
+            .iter()
+            .filter(|p| p.status == "missing")
+            .map(|p| (p.label_en.clone(), p.label_ko.clone()))
+            .collect();
+        evidence_integrity.apply_coverage(
+            ontology_inference.telemetry_completeness_pct,
+            &unobserved_layers,
+        );
+        let invariant_defense = self
+            .invariant_acc
+            .finalize(&host_time_coverage, self.win.anti_forensics_detected);
+
+        let mut verdict = ontology_inference.calibrated_verdict.unwrap_or(base_verdict);
+        if invariant_defense.confirmed_attack_count > 0
+            && verdict == crate::model::BreachVerdict::NoMajorIndicators
+        {
+            verdict = crate::model::BreachVerdict::LikelyCompromised;
+        }
+        if evidence_integrity.level == crate::integrity::EvidenceSufficiency::Insufficient
+            && verdict == crate::model::BreachVerdict::NoMajorIndicators
+        {
+            verdict = crate::model::BreachVerdict::InsufficientEvidence;
+        }
 
         OnPremAnalysisReport {
             schema: String::from(WIN_REPORT_SCHEMA_VERSION),
@@ -816,6 +931,8 @@ impl OnPremStreamingEngine {
             extracted_iocs,
             host_time_coverage,
             ontology_inference,
+            evidence_integrity,
+            invariant_defense,
             ad_stats,
             web_stats,
             httperr_stats,
@@ -841,6 +958,9 @@ fn record_stream_summaries(
     meta: &FileStreamMeta<'_>,
 ) {
     for s in streams {
+        if let Some(integrity) = s.evtx_integrity.clone() {
+            engine.add_evtx_integrity(&s.entry_id, integrity);
+        }
         if s.deduplicated {
             engine.add_duplicate_file_skipped();
             engine.add_file_coverage(FileCoverageEntry {
@@ -994,6 +1114,19 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         opts.top_n,
     );
     engine.set_analysis_round(opts.analysis_round);
+    engine.set_execution_plane(opts.execution_plane);
+    if let Some(probe_path) = opts.probe_results_file.as_deref() {
+        let raw = std::fs::read_to_string(probe_path)
+            .map_err(|e| format!("failed to read --ingest-probe-result `{}`: {e}", probe_path.display()))?;
+        let obs: Vec<fdai_contracts::invariant_defense::ProbeObservationResult> =
+            serde_json::from_str(&raw).map_err(|e| {
+                format!(
+                    "failed to parse probe observation results JSON `{}`: {e}",
+                    probe_path.display()
+                )
+            })?;
+        engine.set_probe_observations(obs);
+    }
     engine.set_allowlist(combined_allowlist);
 
     for w in startup_warnings {
@@ -1354,12 +1487,36 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
     Ok(report)
 }
 
-fn detect_log_gaps(daily: &[DailyBucket], anti_forensics: bool) -> Vec<String> {
+fn detect_log_gaps(
+    daily: &[DailyBucket],
+    anti_forensics: bool,
+    host_gaps: &[crate::integrity::HostDayGap],
+    host_days_known: bool,
+) -> Vec<String> {
     let mut warnings = Vec::new();
     if anti_forensics {
         warnings.push(String::from(
             "Anti-forensics indicator detected (Event 1102/104 log clear or 4719 audit policy change). Local logs may be incomplete.",
         ));
+    }
+    if host_days_known {
+        // Per-host coverage: a host that goes silent while its peers keep logging points at that
+        // host's log source, while a silence shared by every host is a collection or rotation gap.
+        let mut shared: BTreeSet<(String, String)> = BTreeSet::new();
+        for gap in host_gaps {
+            if gap.peers_active {
+                warnings.push(format!(
+                    "Host `{}` has no logs for {} day(s) between {} and {} while other hosts kept logging (verify log source, rotation, or tampering).",
+                    gap.host, gap.missing_days, gap.from_day, gap.to_day
+                ));
+            } else if shared.insert((gap.from_day.clone(), gap.to_day.clone())) {
+                warnings.push(format!(
+                    "No host logged for {} day(s) between {} and {} (verify collection scope or log rotation).",
+                    gap.missing_days, gap.from_day, gap.to_day
+                ));
+            }
+        }
+        return warnings;
     }
     let dated: Vec<&DailyBucket> = daily.iter().filter(|d| d.date_utc != "unknown").collect();
     if dated.len() >= 2 {
@@ -1381,4 +1538,75 @@ fn detect_log_gaps(daily: &[DailyBucket], anti_forensics: bool) -> Vec<String> {
         }
     }
     warnings
+}
+
+#[cfg(test)]
+mod record_dedup_tests {
+    use super::*;
+
+    #[test]
+    fn ontology_allowlist_never_hides_non_spray_findings() {
+        let event = OnPremEvent { source_ip: "198.51.100.7".into(), actor: "operator".into(), ..OnPremEvent::default() };
+        let allow = OperatorAllowlist::parse_text("198.51.100.7\noperator\n");
+        let finding = |rule: &str, severity| crate::detectors::active_directory::make_finding(&event, rule, LogDomain::WindowsEvent, severity, "x".into(), "x".into(), "x".into(), "x".into());
+        assert!(allow.should_suppress(&finding("AD-SPRAY-006", Severity::High), ""));
+        assert!(!allow.should_suppress(&finding("WIN-SYS-EXEC-025", Severity::High), ""));
+        assert!(!allow.should_suppress(&finding("WIN-SYS-MODULE-032", Severity::Medium), ""));
+        assert!(!allow.should_suppress(&finding("WIN-SYS-CRED-028", Severity::Critical), ""));
+    }
+
+    #[test]
+    fn ontology_high_volume_skip_preserves_meaningful_fields() {
+        let mut ev = OnPremEvent { event_id: Some(36880), provider: "Schannel".into(), ..OnPremEvent::default() };
+        assert!(is_benign_high_vol_windows_telemetry(&ev));
+        ev.source_ip = "198.51.100.7".into();
+        assert!(!is_benign_high_vol_windows_telemetry(&ev));
+        ev.source_ip.clear(); ev.target_object = "certificate".into();
+        assert!(!is_benign_high_vol_windows_telemetry(&ev));
+        ev.target_object.clear(); ev.actor = "operator".into();
+        assert!(!is_benign_high_vol_windows_telemetry(&ev));
+        ev.actor.clear(); ev.command_line = "cmd.exe".into();
+        assert!(!is_benign_high_vol_windows_telemetry(&ev));
+        ev.command_line.clear(); ev.event_id = Some(5156); ev.channel = "Security".into();
+        assert!(is_benign_high_vol_windows_telemetry(&ev));
+        ev.target_object = "network".into();
+        assert!(!is_benign_high_vol_windows_telemetry(&ev));
+        ev.event_id = Some(13); ev.channel = "Microsoft-Windows-Sysmon/Operational".into();
+        ev.target_object = "HKLM\\Schema\\wcm://test".into(); ev.process_name = "C:\\Windows\\System32\\poqexec.exe".into();
+        assert!(is_benign_high_vol_windows_telemetry(&ev));
+        ev.process_name = "C:\\Users\\operator\\Temp\\Windows\\System32\\poqexec.exe".into();
+        assert!(!is_benign_high_vol_windows_telemetry(&ev));
+    }
+
+    #[test]
+    fn ontology_engine_caps_warn_once_without_losing_totals() {
+        let mut engine = OnPremStreamingEngine::new(None, None, 1);
+        let event = OnPremEvent::default();
+        let finding = crate::detectors::active_directory::make_finding(&event, "WIN-SYS-EXEC-025", LogDomain::WindowsEvent, Severity::Low, "x".into(), "x".into(), "x".into(), "x".into());
+        for _ in 0..101 { engine.record_finding(finding.clone(), "unknown"); }
+        assert_eq!(engine.total_findings(), 101);
+        assert_eq!(engine.recovery_warnings.iter().filter(|w| w.contains("Finding timeline cap")).count(), 1);
+    }
+
+    #[test]
+    fn hostless_exports_do_not_suppress_unrelated_records_with_same_id_and_time() {
+        let mut engine = OnPremStreamingEngine::new(None, None, 100);
+        let event = |host: &str, channel: &str| OnPremEvent {
+            computer: host.to_string(),
+            channel: channel.to_string(),
+            record_id: Some(42),
+            timestamp_ms: 1_700_000_000_000,
+            event_id: Some(4624),
+            ..OnPremEvent::default()
+        };
+        engine.ingest_event(&event("", "Security"));
+        engine.ingest_event(&event(" ", "Security"));
+        engine.ingest_event(&event("HOST1", "Security"));
+        engine.ingest_event(&event("host1", "security"));
+        engine.ingest_event(&event("HOST2", "Security"));
+        engine.ingest_event(&event("HOST2", ""));
+        let report = engine.finalize(0);
+        assert_eq!(report.in_window_events, 5);
+        assert_eq!(report.duplicate_events_skipped, 1);
+    }
 }

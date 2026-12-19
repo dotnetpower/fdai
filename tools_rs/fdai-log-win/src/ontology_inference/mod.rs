@@ -359,7 +359,8 @@ fn time_windows_overlap(
         (Some(a_min), Some(a_max), Some(b_min), Some(b_max)) => {
             a_min.saturating_sub(pad_ms) <= b_max && b_min.saturating_sub(pad_ms) <= a_max
         }
-        _ => true,
+        // Unknown time never justifies merging two groups into one campaign.
+        _ => false,
     }
 }
 
@@ -415,19 +416,24 @@ fn stitch_causal_clusters<'a>(findings: &'a [ForensicFinding]) -> Vec<RawCluster
     }
 
     for indices in actor_to_groups.values().chain(ext_ip_to_groups.values()) {
-        if indices.len() < 2 {
+        let mut members: Vec<usize> = indices.clone();
+        members.sort_unstable();
+        members.dedup();
+        members.truncate(256);
+        if members.len() < 2 {
             continue;
         }
-        let first = indices[0];
-        for &other in &indices[1..] {
-            if first != other
-                && time_windows_overlap(
-                    (groups[first].min_ts, groups[first].max_ts),
-                    (groups[other].min_ts, groups[other].max_ts),
+        // Every pair must be temporally close; chaining through one anchor group would let a
+        // shared NAT address or service account glue unrelated incidents together.
+        for (pos, &a) in members.iter().enumerate() {
+            for &b in &members[pos + 1..] {
+                if time_windows_overlap(
+                    (groups[a].min_ts, groups[a].max_ts),
+                    (groups[b].min_ts, groups[b].max_ts),
                     CAUSAL_STITCH_WINDOW_MS,
-                )
-            {
-                dsu.union(first, other);
+                ) {
+                    dsu.union(a, b);
+                }
             }
         }
     }
@@ -688,8 +694,10 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         } else if has_killchain
             || has_fn_escalation
             || (verified_exec_cnt > 0
-                && (max_sev == Severity::Critical || stages.len() >= 2 || touches_tier0))
-            || (input.anti_forensics_detected && max_sev >= Severity::High)
+                && (max_sev == Severity::Critical
+                    || stages.len() >= 2
+                    || (touches_tier0 && domains.len() >= 2)))
+
         {
             (
                 EpistemicStatus::ConfirmedIntrusion,
@@ -841,18 +849,11 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         });
     }
 
-    // Pre-compute canonical host display names (prefer FQDN over NetBIOS shortname) and
-    // overall time span for cross-layer synthesized incidents so no episode ever shows
-    // placeholder `"cross-layer"` timestamps or empty host lists.
+    // Canonical host display names (prefer FQDN over NetBIOS shortname). Cross-layer episodes only
+    // ever list hosts, actors, and IPs that tie to their own pivot, never unrelated global ones.
     let mut global_host_display: BTreeMap<String, String> = BTreeMap::new();
-    let mut global_actors: BTreeSet<String> = BTreeSet::new();
-    let mut global_ips: BTreeSet<String> = BTreeSet::new();
-    let mut global_min_ts: Option<i64> = None;
-    let mut global_max_ts: Option<i64> = None;
-    let mut high_plus_count: usize = 0;
     for f in input.findings {
         if f.severity >= Severity::High && !is_deflected_http_finding(f) {
-            high_plus_count = high_plus_count.saturating_add(1);
             if let Some(h) = clean_token(&f.host) {
                 let c = graph::canonical_host_key(h);
                 global_host_display
@@ -864,27 +865,8 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                     })
                     .or_insert_with(|| h.to_string());
             }
-            if let Some(a) = clean_token(&f.actor) {
-                if !is_builtin_or_machine_account(a) {
-                    global_actors.insert(a.to_string());
-                }
-            }
-            if let Some(ip) = clean_token(&f.source_ip) {
-                global_ips.insert(ip.to_string());
-            }
-        }
-        if f.timestamp_ms > 0 {
-            global_min_ts = Some(global_min_ts.map_or(f.timestamp_ms, |m| m.min(f.timestamp_ms)));
-            global_max_ts = Some(global_max_ts.map_or(f.timestamp_ms, |m| m.max(f.timestamp_ms)));
         }
     }
-    let global_first = global_min_ts
-        .map(|ts| unix_ms_to_offset_iso(ts, input.tz_offset_min))
-        .unwrap_or_else(|| String::from("-"));
-    let global_last = global_max_ts
-        .map(|ts| unix_ms_to_offset_iso(ts, input.tz_offset_min))
-        .unwrap_or_else(|| String::from("-"));
-
     // Add episodes for cross-layer inferences that had no raw finding group yet
     for inf in &cross_layer_inferences {
         let already = episodes
@@ -903,7 +885,10 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
             let mut inf_samples: Vec<crate::model::SampleEvidence> = Vec::new();
             for f in input.findings {
                 let st = graph::stage_bucket_key(&f.rule_id, &f.mitre_id);
-                if layer_set.contains(st) && !is_deflected_http_finding(f) {
+                if layer_set.contains(st)
+                    && !is_deflected_http_finding(f)
+                    && graph::finding_ties_to_pivot(f, &inf.pivot)
+                {
                     if inf_samples.len() < 5 {
                         if let Some(se) = &f.sample_evidence {
                             inf_samples.push(se.clone());
@@ -932,27 +917,15 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                     }
                 }
             }
-            let affected_hosts: Vec<String> = if inf_hosts.is_empty() {
-                global_host_display.values().take(6).cloned().collect()
-            } else {
-                inf_hosts.into_values().take(6).collect()
-            };
-            let involved_actors: Vec<String> = if inf_actors.is_empty() {
-                global_actors.iter().take(6).cloned().collect()
-            } else {
-                inf_actors.into_iter().take(6).collect()
-            };
-            let source_ips: Vec<String> = if inf_ips.is_empty() {
-                global_ips.iter().take(6).cloned().collect()
-            } else {
-                inf_ips.into_iter().take(6).collect()
-            };
+            let affected_hosts: Vec<String> = inf_hosts.into_values().take(6).collect();
+            let involved_actors: Vec<String> = inf_actors.into_iter().take(6).collect();
+            let source_ips: Vec<String> = inf_ips.into_iter().take(6).collect();
             let first_disp = inf_min_ts
                 .map(|ts| unix_ms_to_offset_iso(ts, input.tz_offset_min))
-                .unwrap_or_else(|| global_first.clone());
+                .unwrap_or_else(|| String::from("-"));
             let last_disp = inf_max_ts
                 .map(|ts| unix_ms_to_offset_iso(ts, input.tz_offset_min))
-                .unwrap_or_else(|| global_last.clone());
+                .unwrap_or_else(|| String::from("-"));
             let dedup_stages: Vec<String> = inf
                 .evidence_layers
                 .iter()
@@ -960,23 +933,26 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
+            // Only an inference that rests on a verified, ordered effect may be called confirmed;
+            // weaker cross-layer inferences stay suspected and need operator verification.
+            let corroborated = inf.severity == Severity::Critical;
 
             episodes.push(OntologyEpisode {
                 episode_id: String::new(),
-                epistemic_status: EpistemicStatus::ConfirmedIntrusion,
-                severity: inf.severity,
-                risk_score: if inf.severity == Severity::Critical {
-                    92
+                epistemic_status: if corroborated {
+                    EpistemicStatus::ConfirmedIntrusion
                 } else {
-                    78
+                    EpistemicStatus::SuspectedCompromise
                 },
+                severity: inf.severity,
+                risk_score: if corroborated { 88 } else { 62 },
                 title_ko: inf.title_ko.clone(),
                 title_en: inf.title_en.clone(),
                 pivot_token: inf.pivot.clone(),
                 pivot_mask_kind: inf.pivot_mask_kind.clone(),
                 first_seen_display: first_disp,
                 last_seen_display: last_disp,
-                raw_alert_count: inf_hits.max((high_plus_count as u64).min(2)).max(1),
+                raw_alert_count: inf_hits,
                 affected_hosts,
                 involved_actors,
                 source_ips,
@@ -1196,11 +1172,12 @@ fn calibrate_verdict(
     cross_layer: &[CrossLayerInference],
     anti_forensics: bool,
 ) -> BreachVerdict {
-    if confirmed_cnt > 0
-        || anti_forensics
-        || cross_layer.iter().any(|c| c.severity == Severity::Critical)
-    {
+    if confirmed_cnt > 0 || cross_layer.iter().any(|c| c.severity == Severity::Critical) {
         return BreachVerdict::LikelyCompromised;
+    }
+    // A log clear or audit-policy change is serious but is not by itself proof of compromise.
+    if anti_forensics {
+        return base.max_risk(BreachVerdict::HighRiskIndicators).min_unconfirmed_risk();
     }
     if suspected_cnt > 0 || cross_layer.iter().any(|c| c.severity == Severity::High) {
         return match base {
@@ -1216,12 +1193,17 @@ fn calibrate_verdict(
 
 trait VerdictRank {
     fn max_risk(self, other: Self) -> Self;
+    fn min_unconfirmed_risk(self) -> Self;
 }
 
 impl VerdictRank for BreachVerdict {
+    fn min_unconfirmed_risk(self) -> Self {
+        if self == Self::LikelyCompromised { Self::HighRiskIndicators } else { self }
+    }
     fn max_risk(self, other: Self) -> Self {
         let rank = |v: BreachVerdict| match v {
             BreachVerdict::NoMajorIndicators => 0,
+            BreachVerdict::InsufficientEvidence => 1,
             BreachVerdict::SuspiciousActivity => 1,
             BreachVerdict::HighRiskIndicators => 2,
             BreachVerdict::LikelyCompromised => 3,
@@ -1235,8 +1217,17 @@ impl VerdictRank for BreachVerdict {
 }
 
 #[cfg(test)]
+mod hardening_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ontology_isolated_anti_forensics_needs_independent_confirmation() {
+        assert_eq!(calibrate_verdict(BreachVerdict::LikelyCompromised, 0, 1, 0, &[], true), BreachVerdict::HighRiskIndicators);
+        assert_eq!(calibrate_verdict(BreachVerdict::HighRiskIndicators, 1, 1, 0, &[], true), BreachVerdict::LikelyCompromised);
+        assert_eq!(calibrate_verdict(BreachVerdict::HighRiskIndicators, 0, 1, 0, &[], false), BreachVerdict::HighRiskIndicators);
+    }
     use crate::model::AdAccessPatternRow;
 
     struct SampleSpec<'a> {

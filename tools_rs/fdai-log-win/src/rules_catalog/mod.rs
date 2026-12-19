@@ -11,15 +11,20 @@
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
+mod endpoint_technique_rules;
 mod extended_rules;
 
 use crate::model::{LogDomain, Severity};
 
+pub use endpoint_technique_rules::ENDPOINT_TECHNIQUE_RULES_CATALOG;
 pub use extended_rules::EXTENDED_RULES_CATALOG;
 
 /// Iterate over every built-in on-premises rule across core and extended banks.
 pub fn all_onprem_rules() -> impl Iterator<Item = &'static RuleSpec> {
-    RULES_CATALOG.iter().chain(EXTENDED_RULES_CATALOG.iter())
+    RULES_CATALOG
+        .iter()
+        .chain(EXTENDED_RULES_CATALOG.iter())
+        .chain(ENDPOINT_TECHNIQUE_RULES_CATALOG.iter())
 }
 
 /// Static metadata & analyst guidance for a single intrusion detection rule.

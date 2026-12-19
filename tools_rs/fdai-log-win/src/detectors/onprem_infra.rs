@@ -14,6 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::detectors::active_directory::make_finding;
+use crate::detectors::win110_coverage::routine_timestamp_writer;
 use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 
 const WINDOW_5M_MS: i64 = 5 * 60 * 1000;
@@ -24,6 +25,7 @@ const MAX_STATE_KEYS: usize = 4_096;
 /// Unified stateful detector covering high-ROI on-premises server attack patterns with sliding time windows.
 #[derive(Default)]
 pub struct OnPremInfraDetector {
+    installer_processes: crate::detectors::win110_coverage::InstallerProcesses,
     /// Sliding-window SSH/VPN/MSSQL/SMTP failures by source IP: `ip -> deque<(ts_ms, actor)>`
     auth_fails_by_ip: BTreeMap<String, VecDeque<(i64, String)>>,
     auth_brute_alerted: BTreeSet<(String, String)>,
@@ -64,7 +66,13 @@ struct LoweredEvent {
 }
 
 impl OnPremInfraDetector {
-    pub fn evaluate(&mut self, ev: &OnPremEvent, domain: LogDomain, out: &mut Vec<ForensicFinding>) {
+    pub fn evaluate(
+        &mut self,
+        ev: &OnPremEvent,
+        domain: LogDomain,
+        out: &mut Vec<ForensicFinding>,
+    ) {
+        self.installer_processes.observe(ev);
         let low = LoweredEvent {
             cmd: ev.command_line.to_ascii_lowercase(),
             raw: ev.raw_excerpt.to_ascii_lowercase(),
@@ -535,7 +543,38 @@ impl OnPremInfraDetector {
         }
 
         // GAP-027: Sysmon Event 8 (CreateRemoteThread) / 25 (ProcessTampering)
-        if matches!(eid, Some(8 | 25)) && ev.channel.to_ascii_lowercase().contains("sysmon") {
+        // The session manager, service host, and Sysmon create threads in other processes as part
+        // of normal console, service, and telemetry handling.
+        let routine_thread_creator = eid == Some(8) && {
+            let source = ev.process_name.to_ascii_lowercase().replace('/', "\\");
+            let base = source.rsplit('\\').next().unwrap_or("");
+            (source.starts_with("c:\\windows\\")
+                && matches!(
+                    base,
+                    "csrss.exe"
+                        | "svchost.exe"
+                        | "winlogon.exe"
+                        | "wininit.exe"
+                        | "services.exe"
+                        | "smss.exe"
+                        | "lsass.exe"
+                        | "sysmon.exe"
+                        | "sysmon64.exe"
+                ))
+                || (base == "msmpeng.exe"
+                    && source
+                        .starts_with("c:\\programdata\\microsoft\\windows defender\\platform\\")
+                    && source.split('\\').count() == 7)
+        };
+        let unscoped_locked_tamper = eid == Some(25)
+            && matches!(ev.process_name.trim().to_ascii_lowercase().as_str(), "" | "<unknown process>" | "unknown process")
+            && (ev.field_ci("Type").unwrap_or("").to_ascii_lowercase().contains("image is locked for access")
+                || low_raw.contains("type=image is locked for access"));
+        if matches!(eid, Some(8 | 25))
+            && !routine_thread_creator
+            && !unscoped_locked_tamper
+            && ev.channel.to_ascii_lowercase().contains("sysmon")
+        {
             out.push(make_finding(
                 ev,
                 "WIN-PROC-INJECT-012",
@@ -644,8 +683,17 @@ impl OnPremInfraDetector {
         }
 
         // GAP-031: WinRM Remoting (`91`/`169`) & PowerShell v2 Downgrade (`-version 2` / EngineVersion 2.0)
-        if low_cmd.contains("-version 2") || low_cmd.contains("-v 2")
-            || (eid == Some(400) && low_raw.contains("engineversion=2.0"))
+        // Event 400 with EngineVersion 2.0 is a downgrade only when the host is newer; a native
+        // 2.0 host (for example Windows 7) reports HostVersion 2.0 as well.
+        let engine_v2_under_newer_host = eid == Some(400)
+            && low_raw.contains("engineversion=2.0")
+            && low_raw
+                .split("hostversion=")
+                .nth(1)
+                .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+                .and_then(|major| major.parse::<u32>().ok())
+                .is_some_and(|major| major > 2);
+        if low_cmd.contains("-version 2") || low_cmd.contains("-v 2") || engine_v2_under_newer_host
         {
             out.push(make_finding(
                 ev,
@@ -662,7 +710,11 @@ impl OnPremInfraDetector {
         // GAP-032 & GAP-033: WMI (`WmiPrvSE` child / `5861`) & DCOM (`MMC20.Application`, `ShellWindows`)
         if (low_parent.contains("wmiprvse.exe")
             && (low_proc.contains("cmd.exe") || low_proc.contains("powershell") || low_proc.contains("mshta")))
-            || (eid == Some(5861) && ev.channel.to_ascii_lowercase().contains("wmi"))
+            || (eid == Some(5861)
+                && ev.channel.to_ascii_lowercase().contains("wmi")
+                && !(low_raw.contains("scm event log consumer")
+                    && !low_raw.contains("commandlineeventconsumer")
+                    && !low_raw.contains("activescripteventconsumer")))
             || low_cmd.contains("mmc20.application")
             || low_cmd.contains("9ba05972-f6a8-11cf-a442-00a0c90a8f39")
             || (low_parent.contains("mmc.exe") && low_cmd.contains("-embedding"))
@@ -714,8 +766,9 @@ impl OnPremInfraDetector {
         }
 
         // GAP-036, 037, 038, 039: AMSI/ETW patch, Firewall Off, Sysmon/EDR Unload, USN Delete/Timestomp
-        if low_cmd.contains("amsiscanbuffer") || low_cmd.contains("etweventwrite")
-            || low_raw.contains("enablescriptblocklogging") && low_raw.contains("0")
+        if low_cmd.contains("amsiscanbuffer")
+            || low_cmd.contains("etweventwrite")
+            || script_block_logging_disabled(ev)
         {
             out.push(make_finding(
                 ev,
@@ -728,8 +781,9 @@ impl OnPremInfraDetector {
                 String::from("AMSI/ETW 메모리 패칭(`AmsiScanBuffer`/`EtwEventWrite`) 또는 PowerShell 로깅 비활성화 시도가 탐지되었습니다."),
             ));
         }
+        let firewall_channel = ev.channel.to_ascii_lowercase().contains("firewall");
         if low_cmd.contains("advfirewall set") && low_cmd.contains("state off")
-            || (matches!(eid, Some(2003..=2006)) && ev.channel.to_ascii_lowercase().contains("firewall"))
+            || ((firewall_channel || eid == Some(4950)) && firewall_event_weakens_exposure(ev, eid))
         {
             out.push(make_finding(
                 ev,
@@ -742,16 +796,26 @@ impl OnPremInfraDetector {
                 String::from("Windows 방화벽 비활성화 또는 인바운드 허용 규칙 무단 변경이 탐지되었습니다."),
             ));
         }
+        // Sysmon event 4 records every service start at boot; only a stop is tampering evidence.
+        // Event 16 is a configuration change, which administrators also make, so it ranks lower.
+        let sysmon_channel = ev.channel.to_ascii_lowercase().contains("sysmon");
+        let sysmon_stopped = eid == Some(4)
+            && sysmon_channel
+            && ev
+                .field_ci("State")
+                .is_some_and(|s| s.eq_ignore_ascii_case("stopped"));
+        let sysmon_reconfigured = eid == Some(16) && sysmon_channel;
         if low_cmd.contains("fltmc unload")
             || low_cmd.contains("sysmon -u")
             || low_cmd.contains("sysmon64 -u")
-            || (matches!(eid, Some(4 | 16)) && ev.channel.to_ascii_lowercase().contains("sysmon"))
+            || sysmon_stopped
+            || sysmon_reconfigured
         {
             out.push(make_finding(
                 ev,
                 "WIN-EDR-SYSMON-KILL-022",
                 LogDomain::WindowsEvent,
-                Severity::Critical,
+                if sysmon_reconfigured { Severity::Medium } else { Severity::Critical },
                 String::from("Sysmon / EDR Filter Driver Unload or Tamper"),
                 ev.command_line.clone(),
                 String::from("Security telemetry tampering detected (`fltmc unload`, `Sysmon -u`, or Sysmon state/config change)."),
@@ -759,7 +823,11 @@ impl OnPremInfraDetector {
             ));
         }
         if low_cmd.contains("fsutil usn deletejournal")
-            || (eid == Some(2) && ev.channel.to_ascii_lowercase().contains("sysmon"))
+            || (eid == Some(2)
+                && ev.channel.to_ascii_lowercase().contains("sysmon")
+                && !routine_timestamp_writer(low_proc)
+                && !crate::detectors::win110_coverage::routine_notepad_localization(ev)
+                && !self.installer_processes.is_routine_timestamp(ev))
         {
             out.push(make_finding(
                 ev,
@@ -805,8 +873,9 @@ impl OnPremInfraDetector {
         out: &mut Vec<ForensicFinding>,
     ) {
         // GAP-047: IIS Native Module Backdoor
-        if (low_cmd.contains("appcmd") && low_cmd.contains("install module"))
-            || low_raw.contains("applicationhost.config") && low_raw.contains("globalmodules")
+        if !crate::detectors::win110_coverage::routine_iis_module_registration(ev)
+            && ((low_cmd.contains("appcmd") && low_cmd.contains("install module"))
+            || low_raw.contains("applicationhost.config") && low_raw.contains("globalmodules"))
         {
             out.push(make_finding(
                 ev,
@@ -1633,6 +1702,133 @@ impl OnPremInfraDetector {
                 ),
             ));
         }
+    }
+}
+
+fn script_block_logging_disabled(ev: &OnPremEvent) -> bool {
+    let key = ev.target_object.to_ascii_lowercase();
+    if key.ends_with("\\enablescriptblocklogging") {
+        let event = ev.field_ci("EventType").unwrap_or("").to_ascii_lowercase();
+        let value = ev
+            .field_ci("Details")
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if ev.event_id == Some(13)
+            && matches!(
+                value.as_str(),
+                "0" | "0x0" | "0x00000000" | "dword (0x00000000)"
+            )
+        {
+            return true;
+        }
+        if ev.event_id == Some(12) && event == "deletevalue" {
+            let writer = ev
+                .process_name
+                .rsplit(['\\', '/'])
+                .next()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            return !matches!(writer.as_str(), "svchost.exe" | "mmc.exe" | "gpupdate.exe");
+        }
+    }
+    let cmd = ev.command_line.to_ascii_lowercase();
+    if !cmd.contains("enablescriptblocklogging") {
+        return false;
+    }
+    let zero = |s: &str| {
+        let s = s.trim().trim_matches(|c| c == '"' || c == '\'');
+        matches!(s, "0" | "0x0" | "0x00000000")
+    };
+    cmd.split_once("enablescriptblocklogging")
+        .is_some_and(|(_, rest)| {
+            let rest = rest
+                .trim_start()
+                .trim_start_matches(['=', ':'])
+                .trim_start();
+            rest.split(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .is_some_and(zero)
+        })
+        || cmd
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|w| w[0] == "-value" && zero(w[1]))
+}
+
+/// Windows Firewall logs every rule add, change, and delete, and installers do all three
+/// routinely. Only deleting every rule (2033) or allowing inbound traffic from a user-writable
+/// program, or to a remote-administration port from any address, widens exposure.
+fn firewall_event_weakens_exposure(ev: &OnPremEvent, eid: Option<u32>) -> bool {
+    let modifier = ev
+        .field_ci("ModifyingApplication")
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let file = modifier.rsplit('\\').next().unwrap_or("");
+    // A user-writable or script-host modifier is how an intruder edits the firewall; installers
+    // and services modify it from protected directories.
+    let untrusted_modifier = crate::detectors::endpoint_techniques::user_writable(&modifier)
+        || matches!(
+            file,
+            "powershell.exe" | "pwsh.exe" | "cmd.exe" | "wscript.exe" | "cscript.exe" | "mshta.exe"
+        );
+    match eid {
+        // The firewall service resets its own dynamic store through a service host under a
+        // per-service SID (`S-1-5-80-`); any other identity clearing every rule is tampering.
+        Some(2033) => {
+            let user = ev.field_ci("ModifyingUser").unwrap_or("").to_ascii_lowercase();
+            !(modifier.ends_with("\\windows\\system32\\svchost.exe") && user.starts_with("s-1-5-80-"))
+        }
+        // A rule delete (2006) carries no action, so it is evidence only when an untrusted tool
+        // performs it; the same tool editing a profile (2003) to turn it off is the stronger case.
+        Some(2006 | 2052) => untrusted_modifier,
+        // Event 2002 is a global setting, 2003 a profile setting, and 4950 the audited form.
+        Some(2002 | 2003 | 4950) => {
+            let text = |k: &str| ev.field_ci(k).unwrap_or("").trim().to_ascii_lowercase();
+            let (kind, value) = (text("SettingType"), text("SettingValue"));
+            let off = matches!(value.as_str(), "0" | "0x0" | "no" | "false" | "disabled")
+                || (!value.is_empty() && value.trim_start_matches("0x").chars().all(|c| c == '0'));
+            let enable_setting = kind == "1" || kind.contains("enable windows");
+            let inbound_allowed = kind.contains("default inbound") && value == "allow";
+            (enable_setting && off) || inbound_allowed
+        }
+        // 2004/2005 are rule added/modified; newer builds log the same fields as 2071/2097/2099.
+        Some(2004 | 2005 | 2071 | 2097 | 2099) => {
+            let field = |k: &str| ev.field_ci(k).unwrap_or("").trim().to_ascii_lowercase();
+            let (inbound, allow) = (field("Direction") == "1", field("Action") == "3");
+            if !(inbound && allow) {
+                return false;
+            }
+            let app = field("ApplicationPath");
+            let remote = field("RemoteAddresses");
+            let any_remote = remote.is_empty() || remote == "*" || remote == "any";
+            let admin_port = field("LocalPorts").split(',').any(|p| {
+                matches!(
+                    p.trim(),
+                    "22" | "23" | "135" | "139" | "445" | "3389" | "5985" | "5986"
+                )
+            });
+            // Predefined Windows rules name a protected-directory program or service; a port-only
+            // or user-path rule is how an administrator or an intruder opens a management port.
+            let smb_only = field("LocalPorts")
+                .split(',')
+                .all(|p| matches!(p.trim(), "137" | "138" | "139" | "445"));
+            let vendor_program = (app == "system" && smb_only)
+                || app.contains("\\windows\\system32\\")
+                || app.contains("\\windows\\syswow64\\")
+                || app.contains("\\program files");
+            // Predefined rules carry a descriptive id such as `FPS-SMB-In-TCP`; rules created by
+            // `netsh` or a console get a GUID.
+            let rule_id = field("RuleId");
+            let predefined = !untrusted_modifier
+                && !rule_id.is_empty()
+                && !rule_id.trim_matches(|c| c == '{' || c == '}').split('-').map(str::len).eq([8, 4, 4, 4, 12]);
+            crate::detectors::endpoint_techniques::user_writable(&app)
+                || (admin_port && any_remote && !vendor_program && !predefined)
+        }
+        _ => false,
     }
 }
 
