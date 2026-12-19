@@ -188,6 +188,7 @@ impl Palette {
             BreachVerdict::HighRiskIndicators => self.paint("1;38;5;208", label),
             BreachVerdict::SuspiciousActivity => self.paint("1;38;5;221", label),
             BreachVerdict::NoMajorIndicators => self.paint("1;38;5;78", label),
+            BreachVerdict::InsufficientEvidence => self.paint("1;38;5;221", label),
         }
     }
 

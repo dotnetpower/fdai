@@ -16,6 +16,11 @@ use super::{
     RemediationPriorityItem, TelemetryPillarStatus,
 };
 
+/// Longest gap between a deflected probe and a later verified effect that still counts as one chain.
+const PROBE_TO_EFFECT_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
+/// Longest span within which failures followed by a success form a password-guessing chain.
+const SPRAY_TO_LOGON_WINDOW_MS: i64 = 6 * 60 * 60 * 1000;
+
 /// Synthesize cross-layer false-negative recovery inferences that isolated single rules miss.
 pub(crate) fn synthesize_cross_layer_inferences(
     input: &OntologyInput<'_>,
@@ -23,27 +28,40 @@ pub(crate) fn synthesize_cross_layer_inferences(
 ) -> Vec<CrossLayerInference> {
     let mut out = Vec::new();
 
-    // ONTO-FN-001: Probe-to-Breach Escalation (same External IP had 3xx/4xx probe AND 2xx/5xx or AD/Host hit)
-    let mut ip_deflected: BTreeSet<String> = BTreeSet::new();
-    let mut ip_confirmed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // ONTO-FN-001: Probe-to-Breach Escalation. The same external IP must first be deflected (3xx/4xx)
+    // and LATER, within the window, produce a verified execution/effect. Unordered or untimed
+    // co-occurrence is not an escalation: internet scanners routinely hit 404s and valid pages.
+    let mut ip_deflected: BTreeMap<String, i64> = BTreeMap::new();
+    let mut ip_confirmed: BTreeMap<String, Vec<(String, i64)>> = BTreeMap::new();
     for f in input.findings {
         let Some(ip) = clean_token(&f.source_ip) else {
             continue;
         };
-        if is_private_or_loopback_ip(ip) {
+        if is_private_or_loopback_ip(ip) || f.timestamp_ms <= 0 {
             continue;
         }
         if is_deflected_http_finding(f) {
-            ip_deflected.insert(ip.to_string());
+            ip_deflected
+                .entry(ip.to_string())
+                .and_modify(|t| *t = (*t).min(f.timestamp_ms))
+                .or_insert(f.timestamp_ms);
         } else if is_confirmed_execution_or_effect(f) {
             ip_confirmed
                 .entry(ip.to_string())
                 .or_default()
-                .push(f.rule_id.clone());
+                .push((f.rule_id.clone(), f.timestamp_ms));
         }
     }
-    for (ip, rules) in ip_confirmed {
-        if ip_deflected.contains(&ip) {
+    for (ip, hits) in ip_confirmed {
+        let Some(&probe_ts) = ip_deflected.get(&ip) else {
+            continue;
+        };
+        let rules: Vec<String> = hits
+            .iter()
+            .filter(|(_, ts)| *ts > probe_ts && *ts - probe_ts <= PROBE_TO_EFFECT_WINDOW_MS)
+            .map(|(rule, _)| rule.clone())
+            .collect();
+        if !rules.is_empty() {
             let sample = rules.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
             out.push(CrossLayerInference {
                 inference_id: String::from("CHAIN-001"),
@@ -72,9 +90,12 @@ pub(crate) fn synthesize_cross_layer_inferences(
 
     // ONTO-FN-002: Low-and-Slow AD Spray -> Auth Success -> Privilege / DC Access
     for row in &input.ad_stats.dc_access_matrix {
-        if row.failure_count >= 3
+        if row.failure_count >= 5
             && row.success_count >= 1
             && (row.privileged_4672_count >= 1 || row.is_dc_target)
+            && row.first_failure_ms > 0
+            && row.last_success_ms > row.first_failure_ms
+            && row.last_success_ms - row.first_failure_ms <= SPRAY_TO_LOGON_WINDOW_MS
         {
             let pivot = clean_token(&row.actor)
                 .or_else(|| clean_token(&row.source_ip))
@@ -86,7 +107,13 @@ pub(crate) fn synthesize_cross_layer_inferences(
             };
             out.push(CrossLayerInference {
                 inference_id: String::from("CHAIN-002"),
-                severity: Severity::Critical,
+                // A short run of typos before a correct password is routine; only a privileged
+                // logon on a domain controller after sustained guessing is treated as critical.
+                severity: if row.privileged_4672_count >= 1 && row.is_dc_target {
+                    Severity::Critical
+                } else {
+                    Severity::High
+                },
                 confidence: String::from("HIGH"),
                 title_ko: format!(
                     "저빈도 로그인 실패 후 권한/DC 접속 성공 ({pivot} → {})",
@@ -186,7 +213,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
 
     // ONTO-FN-004: Anti-Forensics + Weak Signal Elevation
     if input.anti_forensics_detected
-        && (!input.findings.is_empty()
+        && (input.findings.iter().any(|finding| finding.rule_id != "WIN-LOG-CLEAR-001")
             || !input.behavioral_anomalies.is_empty()
             || !input.geo_anomalies.is_empty())
     {
@@ -402,6 +429,14 @@ pub(crate) fn synthesize_cross_layer_inferences(
         let Some(ip) = clean_token(&row.source_ip) else {
             continue;
         };
+        // The rule is about one network source; a host name or the loopback address is the machine
+        // itself (console and service logons), not a sprayer.
+        if !ip
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|addr| !addr.is_loopback() && !addr.is_unspecified())
+        {
+            continue;
+        }
         let Some(acct) = clean_token(&row.actor) else {
             continue;
         };

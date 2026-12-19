@@ -13,7 +13,38 @@ use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 
 /// High-precision detector covering extended Windows Server 110 attack patterns.
 #[derive(Default)]
-pub struct Win110CoverageDetector;
+pub struct Win110CoverageDetector {
+    installer_processes: InstallerProcesses,
+}
+
+pub(crate) fn routine_iis_module_registration(ev: &OnPremEvent) -> bool {
+    let cmd = ev.command_line.to_ascii_lowercase();
+    if !cmd.contains("appcmd") || !cmd.contains("install module") {
+        return false;
+    }
+    let process = ev.process_name.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    let parent = ev.parent_process.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+    let image = cmd
+        .split_whitespace()
+        .find_map(|arg| arg.strip_prefix("-image:"))
+        .unwrap_or("")
+        .trim_matches('"');
+    (process == "iissetup.exe" || (process == "appcmd.exe" && parent == "iissetup.exe"))
+        && (image.starts_with("c:\\windows\\system32\\inetsrv\\")
+            || image.starts_with("%windir%\\system32\\inetsrv\\")
+            || image.starts_with("%%windir%%\\system32\\inetsrv\\"))
+}
+
+pub(crate) fn is_detection_signature_artifact(ev: &OnPremEvent) -> bool {
+    if ev.event_id != Some(11) {
+        return false;
+    }
+    let target = ev.target_object.to_ascii_lowercase();
+    (target.contains("\\signatures\\") || target.contains("\\sigma-rules\\"))
+        && [".yml", ".yms", ".yaml", ".json", ".md", ".txt"]
+            .iter()
+            .any(|ext| target.ends_with(ext))
+}
 
 fn host_or_unknown(ev: &OnPremEvent) -> String {
     if ev.computer.trim().is_empty() {
@@ -38,10 +69,11 @@ fn event_or_status_label(ev: &OnPremEvent) -> String {
 impl Win110CoverageDetector {
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
 
     pub fn process(&mut self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
+        self.installer_processes.observe(ev);
         let domain = ev.domain.unwrap_or(LogDomain::GenericOnPrem);
         let low_raw = ev.raw_excerpt.to_ascii_lowercase();
         let low_cmd = ev.command_line.to_ascii_lowercase();
@@ -112,14 +144,15 @@ impl Win110CoverageDetector {
         }
 
         // 3. Pattern #15: IIS Native / Managed Module Backdoor Installation
-        let is_iis_module_backdoor = (text.contains("appcmd")
-            && (text.contains("install module") || text.contains("add module")))
-            || text.contains("install-webglobalmodule")
-            || (text.contains("globalmodules")
-                && (text.contains("\\temp\\")
-                    || text.contains("\\users\\")
-                    || text.contains("\\programdata\\")
-                    || text.contains("\\inetpub\\")));
+        let is_iis_module_backdoor = !routine_iis_module_registration(ev)
+            && ((low_cmd.contains("appcmd")
+                && (low_cmd.contains("install module") || low_cmd.contains("add module")))
+                || low_cmd.contains("install-webglobalmodule")
+                || (low_raw.contains("globalmodules")
+                    && (low_raw.contains("\\temp\\")
+                        || low_raw.contains("\\users\\")
+                        || low_raw.contains("\\programdata\\")
+                        || low_raw.contains("\\inetpub\\"))));
         if is_iis_module_backdoor {
             out.push(make_finding(
                 ev,
@@ -166,7 +199,9 @@ impl Win110CoverageDetector {
         // 5. Patterns #37-#38: COM Hijacking & Print Monitor DLL Persistence
         let is_com_hijack = text.contains("\\classes\\clsid\\")
             && (text.contains("inprocserver32") || text.contains("localserver32") || text.contains("treatas"))
-            && (text.contains("\\users\\") || text.contains("\\appdata\\") || text.contains("\\temp\\") || text.contains("\\programdata\\"));
+            && (text.contains("\\users\\") || text.contains("\\appdata\\") || text.contains("\\temp\\") || text.contains("\\programdata\\"))
+            && !text.contains("\\appdata\\local\\microsoft\\")
+            && !text.contains("\\appdata\\local\\programs\\");
         let is_print_monitor = text.contains("\\control\\print\\monitors\\") && text.contains(".dll");
         if is_com_hijack || is_print_monitor {
             out.push(make_finding(
@@ -190,7 +225,7 @@ impl Win110CoverageDetector {
             || text.contains("printspoofer")
             || text.contains("efspotato")
             || text.contains("badpotato");
-        if is_potato {
+        if is_potato && !is_detection_signature_artifact(ev) {
             out.push(make_finding(
                 ev,
                 "WIN-POTATO-PRIVESC-001",
@@ -272,25 +307,16 @@ impl Win110CoverageDetector {
         }
 
         // 10. Patterns #65 & #72: EventLog Thread Suspension & Timestomping
-        let is_benign_timestomp_proc = low_proc.ends_with("chrome.exe")
-            || low_proc.ends_with("msedge.exe")
-            || low_proc.ends_with("firefox.exe")
-            || low_proc.ends_with("msiexec.exe")
-            || low_proc.ends_with("tiworker.exe")
-            || low_proc.ends_with("trustedinstaller.exe")
-            || low_proc.ends_with("robocopy.exe")
-            || low_proc.ends_with("git.exe")
-            || low_proc.ends_with("cargo.exe")
-            || low_proc.ends_with("7z.exe")
-            || low_proc.ends_with("explorer.exe")
-            || low_proc.ends_with("onedrive.exe");
+        let is_benign_timestomp_proc = routine_timestamp_writer(&low_proc) || routine_notepad_localization(ev);
         let is_logkill_timestomp = text.contains("phant0m")
             || text.contains("invoke-phantom")
             || (ev.event_id == Some(2)
                 && ev.channel.to_ascii_lowercase().contains("sysmon")
-                && !is_benign_timestomp_proc)
+                && !is_benign_timestomp_proc
+                && !self.installer_processes.is_routine_timestamp(ev))
             || text.contains("timestomp")
-            || (text.contains(".creationtime") && text.contains("get-date"));
+            || (assigns_file_timestamp(&text)
+                && (text.contains("get-date") || text.contains("[datetime]")));
         if is_logkill_timestomp {
             out.push(make_finding(
                 ev,
@@ -322,11 +348,12 @@ impl Win110CoverageDetector {
         }
 
         // 12. Pattern #87: DCOM Lateral Movement Extended (ShellWindows / ShellBrowserWindow)
-        let is_dcom_ext = text.contains("shellwindows")
-            || text.contains("shellbrowserwindow")
-            || text.contains("9ba05972-f6a8-11cf-a442-00a0c90a8f39")
-            || text.contains("c08afd90-f2a1-11d1-8455-00a0c91f3880")
-            || (text.contains("excel.application") && text.contains("registerxll"));
+        let is_dcom_ext = !matches!(ev.event_id, Some(10010))
+            && (text.contains("shellwindows")
+                || text.contains("shellbrowserwindow")
+                || text.contains("9ba05972-f6a8-11cf-a442-00a0c90a8f39")
+                || text.contains("c08afd90-f2a1-11d1-8455-00a0c91f3880")
+                || (text.contains("excel.application") && text.contains("registerxll")));
         if is_dcom_ext {
             out.push(make_finding(
                 ev,
@@ -441,4 +468,143 @@ impl Win110CoverageDetector {
             ));
         }
     }
+}
+
+#[derive(Default)]
+pub(crate) struct InstallerProcesses {
+    known: std::collections::BTreeSet<String>,
+}
+
+impl InstallerProcesses {
+    fn key(ev: &OnPremEvent) -> Option<String> {
+        let guid = ev.field_ci("ProcessGuid").unwrap_or("").trim();
+        if !guid.is_empty() && guid != "-" {
+            return Some(guid.to_ascii_lowercase());
+        }
+        let pid = ev.field_ci("ProcessId").unwrap_or("").trim();
+        if pid.is_empty() || pid == "0" || pid == "-" || ev.process_name.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "{}|{}|{}",
+            ev.computer.to_ascii_lowercase(),
+            pid,
+            ev.process_name.to_ascii_lowercase()
+        ))
+    }
+
+    pub(crate) fn observe(&mut self, ev: &OnPremEvent) {
+        if ev.event_id != Some(1) || !ev.channel.to_ascii_lowercase().contains("sysmon") {
+            return;
+        }
+        let description = ev
+            .field_ci("Description")
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let product = ev.field_ci("Product").unwrap_or("").to_ascii_lowercase();
+        let parent = ev
+            .parent_process
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let metadata_installer = ["installer", "setup", "updater"]
+            .iter()
+            .any(|v| description.contains(v) || product.contains(v));
+        let original = ev
+            .field_ci("OriginalFileName")
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if metadata_installer
+            || parent == "ninite.exe"
+            || (original == "7zs.sfx.exe" && parent.contains("install"))
+        {
+            if let Some(key) = Self::key(ev) {
+                if self.known.len() < 4096 {
+                    self.known.insert(key);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn is_routine_timestamp(&self, ev: &OnPremEvent) -> bool {
+        if ev.event_id != Some(2) || !Self::key(ev).is_some_and(|key| self.known.contains(&key)) {
+            return false;
+        }
+        let target = ev.target_object.to_ascii_lowercase();
+        target.starts_with("c:\\program files\\")
+            || target.starts_with("c:\\program files (x86)\\")
+            || (target.contains("\\appdata\\local\\temp\\") && target.ends_with(".tmp"))
+    }
+}
+
+/// True when a process that changes file creation times (Sysmon 2) is routine: installers,
+/// browsers, and servicing components set creation times while extracting or updating files.
+/// Script hosts and shells stay reportable even from trusted directories.
+pub(crate) fn routine_notepad_localization(ev: &OnPremEvent) -> bool {
+    if ev.event_id != Some(2) { return false; }
+    let process = ev.process_name.to_ascii_lowercase().replace('/', "\\");
+    let target = ev.target_object.to_ascii_lowercase().replace('/', "\\");
+    if !process.contains("\\appdata\\local\\temp\\") || process.rsplit('\\').next() != Some("target.exe") {
+        return false;
+    }
+    let Some((_, tail)) = target.split_once("\\appdata\\local\\temp\\") else { return false; };
+    let Some((temp, rest)) = tail.split_once('\\') else { return false; };
+    let Some((folder, file)) = rest.split_once('\\') else { return false; };
+    temp.starts_with("ns") && temp.ends_with(".tmp") && folder == "npplocalization"
+        && file.ends_with(".xml") && !file.contains('\\') && file.len() > 4
+}
+
+pub(crate) fn routine_timestamp_writer(low_proc: &str) -> bool {
+    const SCRIPT_HOSTS: [&str; 8] = [
+        "powershell.exe",
+        "pwsh.exe",
+        "cmd.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "mshta.exe",
+        "rundll32.exe",
+        "regsvr32.exe",
+    ];
+    const NAMED: [&str; 9] = [
+        "msiexec.exe",
+        "tiworker.exe",
+        "trustedinstaller.exe",
+        "robocopy.exe",
+        "git.exe",
+        "cargo.exe",
+        "7z.exe",
+        "explorer.exe",
+        "onedrive.exe",
+    ];
+    let proc = low_proc.replace('/', "\\");
+    let base = proc.rsplit('\\').next().unwrap_or("");
+    if SCRIPT_HOSTS.contains(&base) {
+        return false;
+    }
+    if NAMED.contains(&base) || matches!(base, "chrome.exe" | "msedge.exe" | "firefox.exe") {
+        return true;
+    }
+    let trusted_dir = proc.starts_with("c:\\windows\\")
+        || proc.starts_with("c:\\program files\\")
+        || proc.starts_with("c:\\program files (x86)\\")
+        || proc.contains("\\appdata\\local\\programs\\");
+    let installer_name = ["setup", "install", "update", "unins", "stub"]
+        .iter()
+        .any(|marker| base.contains(marker))
+        || (base.chars().any(|c| c.is_ascii_digit())
+            && ["win32", "win64", "x64", "x86"].iter().any(|marker| base.contains(marker)));
+    trusted_dir || installer_name
+}
+
+/// True when a script assigns (rather than merely reads) a file timestamp property.
+fn assigns_file_timestamp(text: &str) -> bool {
+    [".creationtime", ".lastwritetime", ".lastaccesstime"]
+        .iter()
+        .any(|prop| {
+            text.match_indices(prop).any(|(at, _)| {
+                let rest = text[at + prop.len()..].trim_start();
+                rest.starts_with('=') && !rest.starts_with("==")
+            })
+        })
 }

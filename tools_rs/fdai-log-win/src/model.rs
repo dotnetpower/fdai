@@ -153,6 +153,9 @@ pub enum BreachVerdict {
     HighRiskIndicators,
     SuspiciousActivity,
     NoMajorIndicators,
+    /// The logs are too damaged, tampered with, or incomplete for the absence of findings to
+    /// mean "clean".
+    InsufficientEvidence,
 }
 
 impl BreachVerdict {
@@ -174,6 +177,10 @@ impl BreachVerdict {
             Self::NoMajorIndicators => locale.pick(
                 "NO MAJOR BREACH INDICATORS",
                 "주요 침해 징후 없음 (로그 범위 확인 권장)",
+            ),
+            Self::InsufficientEvidence => locale.pick(
+                "INSUFFICIENT EVIDENCE (NOT CLEARED)",
+                "증거 불충분 (정상으로 확정할 수 없음)",
             ),
         }
     }
@@ -737,6 +744,12 @@ pub struct AdAccessPatternRow {
     pub failure_count: u64,
     pub privileged_4672_count: u64,
     pub off_hours_count: u64,
+    /// Earliest failed authentication (UTC ms, 0 when unknown).
+    #[serde(default)]
+    pub first_failure_ms: i64,
+    /// Latest successful authentication (UTC ms, 0 when unknown).
+    #[serde(default)]
+    pub last_success_ms: i64,
     pub distinct_targets_for_actor: usize,
     pub first_seen_display: String,
     pub last_seen_display: String,
@@ -961,6 +974,10 @@ pub struct OnPremAnalysisReport {
     pub host_time_coverage: Vec<HostTimeCoverage>,
     #[serde(default)]
     pub ontology_inference: crate::ontology_inference::OntologyInferenceReport,
+    #[serde(default)]
+    pub evidence_integrity: crate::integrity::EvidenceIntegrityReport,
+    #[serde(default)]
+    pub invariant_defense: fdai_contracts::invariant_defense::InvariantDefenseReport,
     pub ad_stats: AdOperationalStats,
     pub web_stats: WebOperationalStats,
     pub httperr_stats: HttpErrStats,

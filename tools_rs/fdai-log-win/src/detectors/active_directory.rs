@@ -526,8 +526,13 @@ impl ActiveDirectoryDetector {
         let key_len = ev.field_ci("KeyLength").unwrap_or("").trim();
         let actor = non_empty(&ev.target_user, ev.effective_actor());
 
+        // Anonymous logons always report an NTLMv1-style package with an empty session key; that is
+        // the protocol's null-session shape, not a downgrade or a replayed hash.
+        let actor_lc = actor.to_ascii_lowercase();
+        let anonymous = actor_lc == "anonymous logon" || actor_lc.ends_with("\\anonymous logon");
+
         // Weak NTLMv1 / LM protocol downgrade detection (trivially crackable offline / relayable)
-        if lm_pkg.contains("ntlm v1") || (lm_pkg == "lm") {
+        if !anonymous && (lm_pkg.contains("ntlm v1") || (lm_pkg == "lm")) {
             out.push(make_finding(
                 ev,
                 "AD-NTLMV1-021",
@@ -554,7 +559,12 @@ impl ActiveDirectoryDetector {
             let within_30m = ev.timestamp_ms == 0
                 || *reset_ms == 0
                 || (ev.timestamp_ms - *reset_ms).abs() <= 1_800_000;
-            if within_30m && matches!(lt, 2 | 3 | 10) {
+            // Setup resets the first local account as the machine account and then logs it on at
+            // the console, so a local interactive logon after a machine-account reset is routine.
+            let first_logon_after_setup = reset_by.trim_end().ends_with('$')
+                && lt == 2
+                && matches!(ev.source_ip.trim(), "" | "127.0.0.1" | "::1");
+            if within_30m && matches!(lt, 2 | 3 | 10) && !first_logon_after_setup {
                 out.push(make_finding(
                     ev,
                     "AD-PRIV-GROUP-004",
@@ -579,7 +589,7 @@ impl ActiveDirectoryDetector {
         let is_pth_ntlm3 = lt == 3
             && (auth_pkg.contains("ntlm") || logon_proc.contains("ntlmssp"))
             && key_len == "0"
-            && !actor.eq_ignore_ascii_case("anonymous logon")
+            && !anonymous
             && !actor.ends_with('$');
 
         if is_pth_type9 || is_pth_ntlm3 {
@@ -958,11 +968,34 @@ impl ActiveDirectoryDetector {
             .keys()
             .any(|u| member.to_ascii_lowercase().contains(u));
         let actor = ev.effective_actor();
+        // The machine account adding a local member is the operating system provisioning its own
+        // first accounts (setup, OOBE, imaging), not a person escalating privileges.
+        let host_prefix = ev
+            .computer
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let actor_low = actor.to_ascii_lowercase();
+        let own_machine_account = actor_low.ends_with('$')
+            && (actor_low.starts_with("workgroup\\")
+                || (!host_prefix.is_empty()
+                    && actor_low.trim_end_matches('$').ends_with(&host_prefix)));
+        let local_group = group_low == "administrators" || group_low == "remote desktop users";
+        let severity = if own_machine_account && local_group && !rapid_backdoor {
+            Severity::Low
+        } else if local_group && !rapid_backdoor {
+            // A person adding a local member is routine administration; domain-level groups and
+            // an account added right after its creation stay Critical.
+            Severity::High
+        } else {
+            Severity::Critical
+        };
         out.push(make_finding(
             ev,
             "AD-PRIV-ESC-007",
             LogDomain::ActiveDirectory,
-            Severity::Critical,
+            severity,
             format!("{eid} (Privileged Group Add)"),
             format!("{member} -> {group}"),
             format!(

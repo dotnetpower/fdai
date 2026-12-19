@@ -16,12 +16,15 @@ pub mod detectors;
 pub mod evtx_parser;
 pub mod glossary;
 pub mod html_report;
+pub mod integrity;
+pub mod manual;
 pub mod model;
 pub mod ontology_inference;
 pub mod parsers;
 pub mod parsers_multi_os;
 pub mod reader;
 pub mod rules_catalog;
+pub mod invariant_defense;
 pub mod stats;
 pub mod storyline;
 pub mod text_reports;
@@ -62,6 +65,7 @@ USAGE:
   fdai-log-win analyze <paths...> --report-xlsx <report.xlsx> [OPTIONS]
   fdai-log-win analyze --windows-preset <events|ad|exchange|iis|httperr|all> --report-xlsx <report.xlsx> [OPTIONS]
   fdai-log-win inspect <paths...> [--json] [--quiet]
+  fdai-log-win manual [--out <fdai-log-win-manual.html>] [--lang <ko|en>]
   fdai-log-win presets
 
 ANALYZE OPTIONS:
@@ -73,6 +77,9 @@ ANALYZE OPTIONS:
   --report-json <path>                    Write full structured JSON report (fdai.log_win_dfir.v4)
   --extra-input <path>                    Additional suspect log file/folder/archive to merge (repeatable)
   --export-ioc <path.csv>                 Export deduplicated actionable IoCs (IP/Account/URI/Host) as CSV
+  --export-invariant-receipts <path>      Export verified ConservationViolationReceipts JSON for hybrid Cloud fusion
+  --ingest-probe-result <path>            Feed back read-only probe results JSON for Closed-Loop Bayesian convergence
+  --mode <offline-dfir|live-companion>    Execution plane mode (default: offline-dfir Mode A; live-companion Mode B)
   --emit-collect-script <path.ps1>        Write read-only PowerShell script to collect missing corroborating logs
   --emit-triage-script <path.ps1>         Write tailored read-only PowerShell Pre-Ransomware & AD live triage script
   --windows-preset <list>                 Auto-discover live Windows read-only paths: events,ad,exchange,iis,httperr,all
@@ -122,6 +129,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     match args[0].as_str() {
         "analyze" => run_analyze_cmd(&args[1..]),
         "inspect" => run_inspect_cmd(&args[1..]),
+        "manual" => run_manual_cmd(&args[1..]),
         "presets" => run_presets_cmd(),
         other if !other.starts_with('-') => run_analyze_cmd(args),
         other => Err(format!("unknown subcommand `{other}` (use --help)")),
@@ -787,6 +795,48 @@ fn build_default_collector_script_path(dir: &Path) -> PathBuf {
     dir.join(format!("fdai_collect_additional_logs_{suffix}.ps1"))
 }
 
+fn run_manual_cmd(args: &[String]) -> Result<(), String> {
+    let mut out_path: Option<PathBuf> = None;
+    let mut locale = WorkbookLocale::Ko;
+    let mut quiet = false;
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" | "-o" => {
+                i += 1;
+                out_path = Some(PathBuf::from(take_val(args, i, "--out")?));
+            }
+            "--lang" => {
+                i += 1;
+                let v = take_val(args, i, "--lang")?;
+                locale = WorkbookLocale::parse_code(&v)?;
+            }
+            "--quiet" | "-q" => quiet = true,
+            other if !other.starts_with('-') && out_path.is_none() => {
+                out_path = Some(PathBuf::from(other));
+            }
+            other => return Err(format!("unknown manual option `{other}` (use --help)")),
+        }
+        i += 1;
+    }
+
+    let target = out_path.unwrap_or_else(|| {
+        PathBuf::from(format!(
+            "fdai-log-win-{}-manual.html",
+            env!("CARGO_PKG_VERSION")
+        ))
+    });
+    let bytes = crate::manual::write_manual_html(&target, locale)?;
+    if !quiet {
+        println!(
+            "Wrote standalone single-file HTML manual ({} bytes): {}",
+            bytes,
+            target.display()
+        );
+    }
+    Ok(())
+}
+
 fn run_presets_cmd() -> Result<(), String> {
     println!("Windows Live Read-Only Log Presets (--windows-preset):");
     for name in ["events", "ad", "iis", "httperr", "exchange", "all"] {
@@ -879,6 +929,9 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut ioc_file: Option<PathBuf> = None;
     let mut allowlist_file: Option<PathBuf> = None;
     let mut profile_file: Option<PathBuf> = None;
+    let mut export_invariant_receipts: Option<PathBuf> = None;
+    let mut probe_results_file: Option<PathBuf> = None;
+    let mut execution_plane = fdai_contracts::invariant_defense::ExecutionPlane::OnPremOfflineDfir;
     let mut quiet = false;
 
     let mut i = 0usize;
@@ -950,6 +1003,39 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             "--export-ioc" => {
                 i += 1;
                 export_ioc = Some(PathBuf::from(take_val(args, i, "--export-ioc")?));
+            }
+            "--export-invariant-receipts" => {
+                i += 1;
+                export_invariant_receipts = Some(PathBuf::from(take_val(
+                    args,
+                    i,
+                    "--export-invariant-receipts",
+                )?));
+            }
+            "--ingest-probe-result" => {
+                i += 1;
+                probe_results_file = Some(PathBuf::from(take_val(
+                    args,
+                    i,
+                    "--ingest-probe-result",
+                )?));
+            }
+            "--mode" => {
+                i += 1;
+                let v = take_val(args, i, "--mode")?.to_ascii_lowercase();
+                execution_plane = match v.as_str() {
+                    "offline-dfir" | "mode-a" | "offline" => {
+                        fdai_contracts::invariant_defense::ExecutionPlane::OnPremOfflineDfir
+                    }
+                    "live-companion" | "mode-b" | "companion" => {
+                        fdai_contracts::invariant_defense::ExecutionPlane::OnPremLiveCompanion
+                    }
+                    _ => {
+                        return Err(format!(
+                            "invalid --mode `{v}` (expected offline-dfir or live-companion)"
+                        ));
+                    }
+                };
             }
             "--emit-collect-script" => {
                 i += 1;
@@ -1062,6 +1148,8 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             allowlist_file: allowlist_file.clone(),
             profile_file: profile_file.clone(),
             analysis_round: round,
+            execution_plane,
+            probe_results_file: probe_results_file.clone(),
             quiet,
         })?;
 
@@ -1177,6 +1265,22 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                     "[fdai-log-win] Actionable IoC CSV written: {} ({} IoCs)",
                     ioc_out_path.display(),
                     report.extracted_iocs.len()
+                );
+            }
+        }
+
+        if let Some(ref rec_out_path) = export_invariant_receipts {
+            let receipts = crate::invariant_defense::collect_exportable_conservation_receipts(
+                &report.invariant_defense,
+            );
+            let json = serde_json::to_string_pretty(&receipts)
+                .map_err(|e| format!("failed to serialize invariant receipts: {e}"))?;
+            write_bytes_safe(rec_out_path, json.as_bytes())?;
+            if !quiet {
+                println!(
+                    "[fdai-log-win] Invariant conservation receipts written: {} ({} receipts)",
+                    rec_out_path.display(),
+                    receipts.len()
                 );
             }
         }

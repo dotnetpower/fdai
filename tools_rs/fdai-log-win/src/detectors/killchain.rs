@@ -42,6 +42,7 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         | "WIN-PS-DECODED-001"
         | "WIN-PRINTNIGHTMARE-010"
         | "WIN-PROC-INJECT-012"
+        | "WIN-SYS-EXEC-025"
         | "LIN-REVSHELL-009"
         | "LIN-FILELESS-DROP-010"
         | "LIN-WEBDAEMON-SHELL-013"
@@ -61,6 +62,8 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         | "WIN-DLL-SIDELOAD-011"
         | "WIN-SVC-TAMPER-013"
         | "WIN-ADV-PERSIST-015"
+        | "WIN-SYS-PERSIST-027"
+        | "WIN-SYS-NET-033"
         | "WIN-PIVOT-TUNNEL-019"
         | "WEB-IIS-NATIVE-MODULE-001"
         | "EXCH-TRANSPORT-AGENT-007"
@@ -93,6 +96,7 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         | "AD-HYBRID-ENTRA-029"
         | "AD-COERCION-RELAY-CHAIN-033"
         | "WIN-LSA-WDIGEST-014"
+        | "WIN-SYS-CRED-028"
         | "DB-MSSQL-NTLM-COERCE-003"
         | "INFRA-VAULT-PAM-ABUSE-005"
         | "EXCH-SPRAY-HARVEST-006" => (
@@ -102,6 +106,8 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         ),
         "AD-PRIV-ESC-007"
         | "AD-PRIV-GROUP-004"
+        | "WIN-SYS-UAC-026"
+        | "WIN-SYS-MODULE-032"
         | "AD-ACL-GPO-008"
         | "AD-LDAP-DNS-022"
         | "AD-MAQ-RBCD-023"
@@ -125,6 +131,8 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         | "AD-ACCT-HOP-015"
         | "AD-PTT-DRIFT-034"
         | "WIN-WMI-DCOM-LATERAL-017"
+        | "WIN-SYS-LATERAL-031"
+        | "WIN-SYS-DISC-030"
         | "WIN-RDP-HIJACK-018"
         | "NET-INTERNAL-PORTSCAN-002" => (
             6,
@@ -144,6 +152,7 @@ pub fn killchain_stage_for_rule(rule_id: &str) -> (u8, &'static str, &'static st
         | "WIN-RANSOM-006"
         | "WIN-PSV2-DOWNGRADE-016"
         | "WIN-AMSI-ETW-BYPASS-020"
+        | "WIN-SYS-EVASION-029"
         | "WIN-FW-TAMPER-021"
         | "WIN-EDR-SYSMON-KILL-022"
         | "WIN-ANTIFORENSICS-USN-023"

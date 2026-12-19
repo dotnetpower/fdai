@@ -34,6 +34,8 @@ struct AccessAgg {
     off_hours_count: u64,
     first_seen_ms: i64,
     last_seen_ms: i64,
+    first_failure_ms: i64,
+    last_success_ms: i64,
 }
 
 #[derive(Default)]
@@ -308,8 +310,16 @@ impl AdAccessProfiler {
             }
             if matches!(eid, 4624 | 4648) || is_rdp_eid || is_winrm_eid {
                 agg.success_count += 1;
+                if ev.timestamp_ms > agg.last_success_ms {
+                    agg.last_success_ms = ev.timestamp_ms;
+                }
             } else if matches!(eid, 4625 | 4771 | 4776) {
                 agg.failure_count += 1;
+                if ev.timestamp_ms > 0
+                    && (agg.first_failure_ms == 0 || ev.timestamp_ms < agg.first_failure_ms)
+                {
+                    agg.first_failure_ms = ev.timestamp_ms;
+                }
             } else if eid == 4672 {
                 agg.privileged_4672_count += 1;
             }
@@ -582,6 +592,8 @@ impl AdAccessProfiler {
                     failure_count: agg.failure_count,
                     privileged_4672_count: agg.privileged_4672_count,
                     off_hours_count: agg.off_hours_count,
+                    first_failure_ms: agg.first_failure_ms,
+                    last_success_ms: agg.last_success_ms,
                     distinct_targets_for_actor: distinct_targets,
                     first_seen_display: if agg.first_seen_ms > 0 {
                         unix_ms_to_offset_iso(agg.first_seen_ms, self.tz_offset_min)

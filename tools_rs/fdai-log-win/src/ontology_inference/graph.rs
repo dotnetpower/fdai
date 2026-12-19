@@ -44,7 +44,6 @@ pub(crate) fn is_builtin_or_machine_account(actor: &str) -> bool {
         "system"
             | "local service"
             | "network service"
-            | "anonymous logon"
             | "s-1-5-18"
             | "s-1-5-19"
             | "s-1-5-20"
@@ -91,6 +90,52 @@ pub(crate) fn canonical_host_key(raw: &str) -> String {
     lower.split('.').next().unwrap_or(&lower).to_string()
 }
 
+/// Exchange rules describing exploitation, webshell, or cmdlet abuse rather than a mere probe.
+pub(crate) fn is_exchange_exploit_rule(rule_id: &str) -> bool {
+    let u = rule_id.to_ascii_uppercase();
+    u.starts_with("EXCH-PROXY") || u.starts_with("EXCH-WEBSHELL") || u.starts_with("EXCH-CMDLET")
+}
+
+fn short_identity(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower.rsplit('\\').next().unwrap_or(&lower).to_string()
+}
+
+/// `true` when a finding's actor, source IP, or host is the given inference pivot.
+pub(crate) fn finding_ties_to_pivot(f: &ForensicFinding, pivot: &str) -> bool {
+    let p = short_identity(pivot);
+    if p.is_empty() {
+        return false;
+    }
+    let same = |raw: &str| clean_token(raw).is_some_and(|v| short_identity(v) == p);
+    same(&f.actor)
+        || same(&f.source_ip)
+        || clean_token(&f.host)
+            .is_some_and(|h| canonical_host_key(h) == canonical_host_key(pivot))
+}
+
+/// Split a host name into lowercase alphanumeric tokens (`EXCH-MAIL01.corp` -> exch, mail01, corp).
+fn host_tokens(canon: &str) -> Vec<&str> {
+    canon
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect()
+}
+
+fn token_is_exchange_name(t: &str) -> bool {
+    let alpha_len = t.find(|c: char| c.is_ascii_digit()).unwrap_or(t.len());
+    let (stem, digits) = t.split_at(alpha_len);
+    matches!(stem, "exch" | "exchange" | "owa" | "mbx" | "mail" | "ex")
+        && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+fn token_is_dc_name(t: &str) -> bool {
+    let alpha_len = t.find(|c: char| c.is_ascii_digit()).unwrap_or(t.len());
+    let (stem, digits) = t.split_at(alpha_len);
+    matches!(stem, "dc" | "pdc" | "bdc" | "adds" | "domaincontroller")
+        && digits.chars().all(|c| c.is_ascii_digit())
+}
+
 pub(crate) fn is_dc_specific_rule(rule_id: &str) -> bool {
     let u = rule_id.to_ascii_uppercase();
     u.starts_with("AD-DCSYNC")
@@ -120,20 +165,9 @@ pub(crate) fn infer_asset_kind(
     let explicit_dc = dc_hosts
         .iter()
         .any(|d| d.eq_ignore_ascii_case(&lower) || canonical_host_key(d) == canon);
-    let looks_like_exch = canon.contains("exch")
-        || canon.contains("mail")
-        || canon.contains("owa")
-        || domains.contains(&LogDomain::ExchangeServer);
-    let looks_like_dc_name = canon == "dc"
-        || (canon.starts_with("dc")
-            && canon.len() > 2
-            && canon[2..]
-                .chars()
-                .all(|c| c.is_ascii_digit() || c == '-' || c == '_'))
-        || canon.contains("-dc")
-        || canon.contains("_dc")
-        || canon.contains("ad-dc")
-        || canon.contains("domaincontroller");
+    let looks_like_exch = domains.contains(&LogDomain::ExchangeServer)
+        || host_tokens(&canon).into_iter().any(token_is_exchange_name);
+    let looks_like_dc_name = host_tokens(&canon).into_iter().any(token_is_dc_name);
 
     if explicit_dc || looks_like_dc_name {
         return OntologyNodeKind::DomainController;
@@ -153,6 +187,11 @@ pub(crate) fn is_deflected_http_finding(f: &ForensicFinding) -> bool {
         LogDomain::IisW3c | LogDomain::HttpErr | LogDomain::ExchangeServer
     );
     if !is_web_domain {
+        return false;
+    }
+    // Exchange exploit chains routinely answer with redirects, 401s, or 500s while still reaching
+    // the backend, so a status code alone never proves these were blocked.
+    if is_exchange_exploit_rule(&f.rule_id) {
         return false;
     }
     let outcome_l = f.outcome.to_ascii_lowercase();
@@ -178,7 +217,7 @@ pub(crate) fn is_deflected_http_finding(f: &ForensicFinding) -> bool {
 /// server-side exploit response (excluding operational 5xx health errors), or
 /// high-confidence host/AD/Exchange compromise.
 pub(crate) fn is_confirmed_execution_or_effect(f: &ForensicFinding) -> bool {
-    if is_deflected_http_finding(f) || is_operational_availability_rule(&f.rule_id) {
+    if is_deflected_http_finding(f) || is_operational_availability_rule(&f.rule_id) || f.rule_id == "WIN-LOG-CLEAR-001" {
         return false;
     }
     let outcome_l = f.outcome.to_ascii_lowercase();

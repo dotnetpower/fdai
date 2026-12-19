@@ -388,6 +388,103 @@ pub(crate) fn build_server_overview_sheet(
     })
 }
 
+/// Conditional Sheet: Invariant Defense 4-State Proof-Carrying Verdicts & Min-Cut Containment.
+pub(crate) fn build_invariant_defense_sheet(
+    report: &OnPremAnalysisReport,
+    masker: &Masker,
+    loc: WorkbookLocale,
+) -> DetailSheetSpec {
+    let sd = &report.invariant_defense;
+    let mut rows: Vec<Vec<CellValue>> = sd
+        .consolidated_incidents
+        .iter()
+        .map(|inc| {
+            let cut_summary = inc.containment_plan.as_ref().map_or_else(
+                || String::from("-"),
+                |p| {
+                    let edges: Vec<String> = p
+                        .cuts
+                        .iter()
+                        .map(|c| format!("{}->{} ({})", c.source_node, c.target_node, c.action_kind))
+                        .collect();
+                    format!(
+                        "[dinic={}] {} (residual_paths={})",
+                        p.is_global_dinic_min_cut,
+                        edges.join(" | "),
+                        p.residual_attack_paths_after
+                    )
+                },
+            );
+            let nar = match loc {
+                WorkbookLocale::Ko => &inc.narrative_ko,
+                WorkbookLocale::En => &inc.narrative_en,
+            };
+            vec![
+                CellValue::text(sanitize_excel_text(&inc.incident_id, 40)),
+                CellValue::text(String::from(inc.decision.epistemic_code())),
+                CellValue::text(sanitize_excel_text(&masker.mask_account(&inc.root_cause_pivot), 80)),
+                CellValue::text(sanitize_excel_text(&masker.mask_host(&inc.patient_zero_entity), 80)),
+                CellValue::Integer(inc.proof_witnesses.len() as i64),
+                CellValue::Integer(inc.merged_raw_signal_count as i64),
+                CellValue::text(sanitize_excel_text(&cut_summary, 280)),
+                CellValue::text(sanitize_excel_text(nar, 420)),
+            ]
+        })
+        .collect();
+
+    for bs in &sd.blind_spots {
+        let rat = match loc {
+            WorkbookLocale::Ko => &bs.rationale_ko,
+            WorkbookLocale::En => &bs.rationale_en,
+        };
+        rows.push(vec![
+            CellValue::text(sanitize_excel_text(&bs.blind_spot_id, 40)),
+            CellValue::text(String::from("OBSERVABILITY_BLIND_SPOT")),
+            CellValue::text(String::from("-")),
+            CellValue::text(sanitize_excel_text(&masker.mask_host(&bs.scope_entity), 80)),
+            CellValue::Integer(0),
+            CellValue::Integer(0),
+            CellValue::text(sanitize_excel_text(&bs.recommended_observer_or_canary, 280)),
+            CellValue::text(sanitize_excel_text(rat, 420)),
+        ]);
+    }
+
+    DetailSheetSpec {
+        id: String::from("invariant_defense"),
+        name: loc.pick("Invariant_Verdict", "불변식판정").to_string(),
+        title: loc
+            .pick(
+                "Invariant Defense — Proof-Carrying 4-State Verdicts & Min-Cut Containment",
+                "불변식 기반 정밀 탐지 — 증명서 기반 4상태 판정 및 최소 차단 경로",
+            )
+            .to_string(),
+        description: format!(
+            "PROVEN_VIOLATION={} · EPISTEMIC_INCONCLUSIVE={} · PROVEN_BENIGN={} · BLIND_SPOT={} · W1={:.2} · Canaries={} · FormalInvariants={}",
+            sd.confirmed_attack_count,
+            sd.abstained_probe_count,
+            sd.refuted_benign_count,
+            sd.blind_spot_count,
+            sd.topology_betti.exact_wasserstein_1_distance,
+            sd.stackelberg_canaries.len(),
+            sd.formal_invariants_hold
+        ),
+        category: SheetCategory::Security,
+        columns: vec![
+            col(loc.pick("Incident ID", "인시던트 ID"), ColumnKind::Text, 18.0, 24.0, false, ColumnTotal::Count),
+            col(loc.pick("4-State Verdict", "4상태 판정"), ColumnKind::StatusBadge, 24.0, 28.0, false, ColumnTotal::None),
+            col(loc.pick("Root-Cause Pivot", "근본원인 피벗"), ColumnKind::Text, 22.0, 32.0, false, ColumnTotal::None),
+            col(loc.pick("Patient Zero", "최초 감염 지점"), ColumnKind::Text, 22.0, 30.0, false, ColumnTotal::None),
+            col(loc.pick("Proof Witnesses", "증명서 수"), ColumnKind::Integer, 12.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Merged Signals", "병합 원시신호"), ColumnKind::Integer, 12.0, 14.0, false, ColumnTotal::Sum),
+            col(loc.pick("Min-Cut Plan", "최소 차단 계획"), ColumnKind::Text, 38.0, 56.0, true, ColumnTotal::None),
+            col(loc.pick("Proof-Carrying Summary", "증명 요약"), ColumnKind::Text, 46.0, 68.0, true, ColumnTotal::None),
+        ],
+        rows,
+        freeze_header: true,
+        show_totals_row: true,
+    }
+}
+
 /// Conditional Sheet: Correlated Security Incidents & Response Guide.
 pub(crate) fn build_ontology_inference_sheet(
     report: &OnPremAnalysisReport,

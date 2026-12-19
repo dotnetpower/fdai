@@ -20,16 +20,70 @@ pub struct WindowsEventDetector {
     /// Deferred `SYSTEM` Event 4719 audit-removal records awaiting confirmation that GPO/MDM did
     /// not immediately re-enable the same subcategory within `AUDIT_POLICY_REAPPLY_WINDOW_MS`.
     pending_system_4719: BTreeMap<(String, String), Vec<(i64, ForensicFinding)>>,
+    endpoint: crate::detectors::endpoint_techniques::EndpointState,
 }
 
 impl WindowsEventDetector {
     /// Emit any un-reapplied `Event 4719` audit policy removals once log streaming completes.
+    ///
+    /// Only five distinct removals in one host and ten-second window qualify as a bulk review;
+    /// a single or isolated removal remains Critical and sets anti-forensics.
     pub fn finalize(&mut self, out: &mut Vec<ForensicFinding>) {
         let pending = std::mem::take(&mut self.pending_system_4719);
-        for (_key, items) in pending {
-            for (_ts, f) in items {
-                self.anti_forensics_detected = true;
-                out.push(f);
+        let mut by_host: BTreeMap<String, Vec<(i64, String, ForensicFinding)>> = BTreeMap::new();
+        for ((host, subcategory), items) in pending {
+            by_host.entry(host).or_default().extend(items.into_iter().map(|(ts, f)| (ts, subcategory.clone(), f)));
+        }
+        for (host, mut findings) in by_host {
+            findings.sort_by_key(|(ts, _, _)| *ts);
+            let mut bulk = vec![false; findings.len()];
+            if !host.is_empty() {
+                let mut counts = BTreeMap::<&str, usize>::new();
+                let mut coverage = vec![0isize; findings.len() + 1];
+                let mut end = 0;
+                for (i, (start, category, _)) in findings.iter().enumerate() {
+                    while end < findings.len() && findings[end].0 - *start <= AUDIT_POLICY_REAPPLY_WINDOW_MS {
+                        *counts.entry(findings[end].1.as_str()).or_default() += 1;
+                        end += 1;
+                    }
+                    if counts.len() >= 5 {
+                        coverage[i] += 1;
+                        coverage[end] -= 1;
+                    }
+                    if let Some(count) = counts.get_mut(category.as_str()) {
+                        *count -= 1;
+                        if *count == 0 { counts.remove(category.as_str()); }
+                    }
+                }
+                let mut active = 0;
+                for (i, flag) in bulk.iter_mut().enumerate() {
+                    active += coverage[i];
+                    *flag = active > 0;
+                }
+            }
+            let mut reset = None;
+            let mut reset_categories = std::collections::BTreeSet::new();
+            for ((_, category, finding), grouped) in findings.into_iter().zip(bulk) {
+                if !grouped {
+                    self.anti_forensics_detected = true;
+                    out.push(finding);
+                } else {
+                    reset_categories.insert(category);
+                    if reset.is_none() { reset = Some(finding); }
+                }
+            }
+            if let Some(mut first) = reset {
+                let count = reset_categories.len();
+                first.severity = Severity::Low;
+                first.evidence_summary_en = format!(
+                    "Audit policy was reset by a system identity on `{}`: {count} distinct subcategory removal(s) were not re-enabled within {}s (Event 4719). Confirm it was a planned policy refresh.",
+                    first.host, AUDIT_POLICY_REAPPLY_WINDOW_MS / 1000
+                );
+                first.evidence_summary_ko = format!(
+                    "`{}`에서 시스템 계정이 감사 정책을 초기화했습니다. 서로 다른 하위 범주 {count}건의 제거가 {}초 안에 다시 켜지지 않았습니다(Event 4719). 계획된 정책 갱신인지 확인하십시오.",
+                    first.host, AUDIT_POLICY_REAPPLY_WINDOW_MS / 1000
+                );
+                out.push(first);
             }
         }
     }
@@ -44,6 +98,7 @@ impl WindowsEventDetector {
         let ch_low = ev.channel.to_ascii_lowercase();
         let prov_low = ev.provider.to_ascii_lowercase();
         let is_sysmon = ch_low.contains("sysmon") || prov_low.contains("sysmon");
+        crate::detectors::endpoint_techniques::evaluate(&mut self.endpoint, ev, eid, out);
         let is_defender = ch_low.contains("defender") || prov_low.contains("defender");
         let is_rdp = ch_low.contains("terminalservices") || ch_low.contains("remotedesktop");
         let is_task = ch_low.contains("taskscheduler");
@@ -95,7 +150,12 @@ impl WindowsEventDetector {
         }
 
         // 4. Process Creation (Security 4688 / Sysmon 1) & PowerShell ScriptBlock (4104 / 4103)
-        if eid == 4688 || (is_sysmon && eid == 1) || eid == 4104 || eid == 4103 {
+        if eid == 4688
+            || (is_sysmon && eid == 1)
+            || eid == 4104
+            || eid == 4103
+            || (eid == 800 && prov_low.contains("powershell"))
+        {
             self.check_webshell_child_process(ev, eid, out);
             self.check_command_payload(ev, Some(eid), out);
             return;
@@ -115,10 +175,41 @@ impl WindowsEventDetector {
                 .field_ci("SourceImage")
                 .unwrap_or(&ev.process_name)
                 .to_ascii_lowercase();
+            // System components routinely open LSASS with query rights; they only count as benign
+            // from their system locations, so a same-named copy elsewhere is still reported.
+            let system_location = ["\\windows\\system32\\", "\\windows\\syswow64\\", "\\program files\\", "\\program files (x86)\\", "\\programdata\\microsoft\\windows defender\\"]
+                .iter()
+                .any(|d| src_img.contains(d));
+            let src_name = src_img.rsplit('\\').next().unwrap_or("");
+            // Security products scan LSASS with full access from their own protected directory;
+            // writing there needs administrator rights, so a user-path copy is still reported.
+            let security_product = ["\\program files\\", "\\program files (x86)\\"]
+                .iter()
+                .any(|d| src_img.contains(d))
+                && [
+                    "avira", "avast", "\\avg\\", "kaspersky", "eset", "sophos", "bitdefender",
+                    "malwarebytes", "crowdstrike", "sentinelone", "symantec", "mcafee",
+                    "trend micro", "cylance", "carbon black", "trellix", "f-secure", "webroot",
+                    "cybereason", "elastic",
+                ]
+                .iter()
+                .any(|v| src_img.contains(v));
+            let routine_system_source = security_product
+                || (system_location
+                    && matches!(
+                        src_name,
+                        "wmiprvse.exe" | "svchost.exe" | "taskmgr.exe" | "vmtoolsd.exe" | "werfault.exe" | "lsm.exe" | "services.exe" | "smss.exe" | "nissrv.exe" | "msiexec.exe"
+                    ));
+            // Inspection tools read every process; that is dual-use, not credential theft by itself.
+            let inspection_tool = matches!(
+                src_name,
+                "procexp.exe" | "procexp64.exe" | "procmon.exe" | "procmon64.exe" | "processhacker.exe" | "perfmon.exe"
+            );
             if target_img.ends_with("\\lsass.exe")
                 && !src_img.contains("msmpeng.exe")
                 && !src_img.contains("csrss.exe")
                 && !src_img.contains("wininit.exe")
+                && !routine_system_source
                 && matches!(
                     granted.as_str(),
                     "0x1010" | "0x1410" | "0x1438" | "0x143a" | "0x1fffff" | "0x1038" | "0x1f0fff"
@@ -128,7 +219,7 @@ impl WindowsEventDetector {
                     ev,
                     "AD-CRED-DUMP-010",
                     LogDomain::ActiveDirectory,
-                    Severity::Critical,
+                    if inspection_tool { Severity::Low } else { Severity::Critical },
                     format!("Sysmon 10 (LSASS {granted})"),
                     ev.process_name.clone(),
                     format!(
@@ -368,8 +459,12 @@ impl WindowsEventDetector {
         eid: Option<u32>,
         out: &mut Vec<ForensicFinding>,
     ) {
+        let joined_fields: String;
         let cmd = if !ev.command_line.is_empty() {
             ev.command_line.as_str()
+        } else if eid == Some(800) && ev.raw_excerpt.is_empty() {
+            joined_fields = ev.fields.values().cloned().collect::<Vec<_>>().join(" ");
+            joined_fields.as_str()
         } else {
             ev.raw_excerpt.as_str()
         };
@@ -444,8 +539,7 @@ impl WindowsEventDetector {
 
         // Encoded PowerShell, AMSI bypass, download cradles, LOLBins
         let is_encoded_ps = (low.contains("powershell") || low.contains("pwsh") || eid == Some(4104))
-            && (low.contains(" -enc ")
-                || low.contains(" -encodedcommand ")
+            && ((has_encoded_flag(&low) && !encoded_payloads_are_script_paths(cmd))
                 || low.contains("frombase64string")
                 || low.contains("amsiutils")
                 || low.contains("amsiinitfailed")
@@ -526,12 +620,94 @@ impl WindowsEventDetector {
                 }
             }
             12 | 13 => {
-                if target.contains("\\currentversion\\run")
+                let writer = ev
+                    .process_name
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let written = ev.field_ci("Details").unwrap_or("").to_ascii_lowercase();
+                let routine_install = matches!(
+                    writer.as_str(),
+                    "msiexec.exe" | "trustedinstaller.exe" | "tiworker.exe"
+                ) && (written.contains("\\program files") || written.contains("\\windows\\"));
+                let runtime_runonce = ev.process_name.to_ascii_lowercase().replace('/', "\\");
+                let runtime_runonce = runtime_runonce.starts_with("c:\\windows\\temp\\")
+                    && runtime_runonce.contains("\\.be\\")
+                    && writer.starts_with("windowsdesktop-runtime-")
+                    && writer.ends_with(".exe")
+                    && target.split_once("\\currentversion").is_some_and(|(_, tail)| {
+                        tail == "\\runonce" || tail.starts_with("\\runonce\\")
+                    })
+                    && !["powershell", "cmd.exe", "wscript", "rundll32"]
+                        .iter().any(|bad| written.contains(bad));
+                // The session manager creates registry links at boot, and an installed program
+                // registers its own binary from its installation directory.
+                let session_manager_link =
+                    writer == "smss.exe" && target.ends_with("\\symboliclinkvalue");
+                let office_ifeo = if writer == "integrator.exe"
+                    && (ev
+                        .process_name
+                        .to_ascii_lowercase()
+                        .starts_with("c:\\program files\\microsoft office\\root\\integration\\")
+                        || ev.process_name.to_ascii_lowercase().starts_with(
+                            "c:\\program files (x86)\\microsoft office\\root\\integration\\",
+                        )) {
+                    let key = target
+                        .rsplit_once("\\image file execution options\\")
+                        .map(|(_, rest)| rest);
+                    key.is_some_and(|rest| {
+                        let name = rest.split('\\').next().unwrap_or("");
+                        let office_binary = name.starts_with("mso") && name.ends_with(".exe")
+                            || matches!(
+                                name,
+                                "outlook.exe"
+                                    | "excel.exe"
+                                    | "winword.exe"
+                                    | "powerpnt.exe"
+                                    | "onenote.exe"
+                                    | "msaccess.exe"
+                                    | "mspub.exe" | "scanost.exe" | "scanpst.exe"
+                                    | "visio.exe"
+                                    | "orgchart.exe"
+                            );
+                        let mitigation = rest.ends_with("\\mitigationoptions") || rest == name;
+                        office_binary
+                            && mitigation
+                            && (target.contains("\\clicktorunstore\\")
+                                || !target.contains("\\debugger"))
+                    })
+                } else {
+                    false
+                };
+                let own_program_dir = ev
+                    .process_name
+                    .to_ascii_lowercase()
+                    .replace('/', "\\")
+                    .rsplit_once('\\')
+                    .is_some_and(|(dir, _)| {
+                        (dir.starts_with("c:\\program files")) && written.contains(dir)
+                    });
+                let autorun_key = ["\\run", "\\runonce", "\\runservices", "\\runonceex"]
+                    .iter()
+                    .any(|name| {
+                        target
+                            .split_once("\\currentversion")
+                            .is_some_and(|(_, tail)| {
+                                tail == *name || tail.starts_with(&format!("{name}\\"))
+                            })
+                    });
+                if !routine_install
+                    && !runtime_runonce
+                    && !session_manager_link
+                    && !office_ifeo
+                    && !own_program_dir
+                    && (autorun_key
                     || target.contains("\\image file execution options\\")
                     || target.contains("\\control\\lsa\\security packages")
                     || target.contains("\\control\\lsa\\notification packages")
                     || target.contains("\\winlogon\\shell")
-                    || target.contains("\\winlogon\\userinit")
+                    || target.contains("\\winlogon\\userinit"))
                 {
                     out.push(make_finding(
                         ev,
@@ -572,7 +748,7 @@ impl WindowsEventDetector {
     /// - `SYSTEM` / machine-account (`HOST$`) removals (`%%8448` / `%%8450`) that are immediately
     ///   re-applied with `%%8449` / `%%8451` for the same `(host, subcategory)` within 10s are
     ///   standard Windows Group Policy / MDM refresh pairs.
-    /// - Any non-SYSTEM removal or any un-reapplied removal still fires `WIN-LOG-CLEAR-001` (Critical).
+    /// - Any non-SYSTEM or isolated unreapplied removal fires `WIN-LOG-CLEAR-001` (Critical).
     fn handle_audit_policy_change_4719(&mut self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
         let changes_raw = ev
             .field_ci("AuditPolicyChanges")
@@ -797,8 +973,13 @@ impl WindowsEventDetector {
     }
 
     fn check_suspicious_rdp(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
-        let ip = ev.source_ip.trim();
-        if ip.is_empty() || is_private_or_loopback_ip(ip) {
+        let raw_ip = ev.source_ip.trim();
+        let ip = match raw_ip.rsplit_once(':') {
+            Some((host, port)) if !host.contains(':') && port.chars().all(|c| c.is_ascii_digit()) => host,
+            _ => raw_ip.trim_matches(|c| c == '[' || c == ']'),
+        };
+        // `LOCAL`, host names, and `-` are not network origins.
+        if ip.parse::<std::net::IpAddr>().is_err() || is_private_or_loopback_ip(ip) {
             return;
         }
         out.push(make_finding(
@@ -872,4 +1053,47 @@ impl WindowsEventDetector {
             ));
         }
     }
+}
+
+fn has_encoded_flag(low: &str) -> bool {
+    low.contains(" -enc ") || low.contains(" -encodedcommand ")
+}
+
+/// A provisioning tool wraps `script.ps1 -Param value` in `-EncodedCommand` to avoid quoting; that
+/// conceals nothing because the script itself is logged. A payload with command chaining, a URL,
+/// or anything that is not a script launch stays suspicious.
+fn encoded_payloads_are_script_paths(cmd: &str) -> bool {
+    let low = cmd.to_ascii_lowercase();
+    let mut seen = false;
+    for flag in [" -encodedcommand ", " -enc "] {
+        let mut from = 0;
+        while let Some(i) = low[from..].find(flag) {
+            let start = from + i + flag.len();
+            from = start;
+            let token = cmd[start..]
+                .split(|c: char| c.is_whitespace() || matches!(c, '<' | '"' | '\''))
+                .next()
+                .unwrap_or("");
+            let Some(bytes) = crate::parsers_multi_os::decode_base64_bytes(token) else {
+                return false;
+            };
+            let text: String = char::decode_utf16(
+                bytes.chunks(2).filter_map(|b| <[u8; 2]>::try_from(b).ok().map(u16::from_le_bytes)),
+            )
+            .map(|c| c.unwrap_or('\u{fffd}'))
+            .collect();
+            let launch = text.trim().to_ascii_lowercase();
+            let (script, args) = launch.split_once(char::is_whitespace).unwrap_or((&launch, ""));
+            let bare_path = script.ends_with(".ps1")
+                && (script.contains(":/") || script.contains(":\\"))
+                && !args.contains(['|', ';', '&', '`'])
+                && !args.contains("://")
+                && !args.contains("iex");
+            if !bare_path {
+                return false;
+            }
+            seen = true;
+        }
+    }
+    seen
 }

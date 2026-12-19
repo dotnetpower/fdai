@@ -28,6 +28,236 @@ All committers, reviewers, and approvers use multi-factor authentication (MFA) o
 
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
+## Detection guarantees and limits
+
+`fdai-log-win` is deterministic: it contains no language model, so it cannot invent evidence. It can
+still be wrong, so every conclusion states how far the supplied logs support it.
+
+- **Evidence integrity gates "clean".** Each `.evtx` file header, chunk header, and record checksum is verified,
+  records the chunk headers claim exist are compared with the records recovered, corrupt record
+  frames are resynchronized instead of dropping the rest of a chunk, `EventRecordID` continuity is
+  checked per host and channel, long silences while peer hosts kept logging are flagged, and
+  hosts that log logons but never process creation (4688 / Sysmon 1) are reported as a blind spot.
+  A missing checksum in an offline file or a checksum mismatch in a dirty file degrades evidence;
+  the dirty flag is not proof that tampering did not occur. An invalid file-header checksum is
+  reported at High severity, including when a trailing chunk and its declared count were both removed.
+  Overlapping EventRecordIDs are deduplicated only when host, channel, and timestamp are all known;
+  hostless exports cannot suppress another source's record.
+  The result is `evidence_integrity` in the JSON report (`sufficient`, `degraded`, `insufficient`).
+  When evidence is `insufficient` and nothing was found, the verdict is `InsufficientEvidence`,
+  never "no major indicators". Numbering that restarts (a replaced or silently emptied log) is
+  reported as `INT-SEQ-RESTART` instead of as lost records, and when fewer than half of the six
+  telemetry layers were supplied the level drops to `degraded` (`INT-COVERAGE`) because an absence
+  of findings says nothing about the layers that were not supplied.
+- **"Confirmed" needs corroboration.** A single high-severity rule hit, a log clear, or an
+  audit-policy change is reported as suspected or high-risk, not as a confirmed intrusion. The
+  finding may stay Critical, but an isolated log clear or audit-policy removal alone is not an
+  independent execution/effect; it cannot corroborate itself. Low-activity hosts with any logon
+  and no process-creation event receive a Low evidence-coverage issue.
+- **Chains are ordered.** A probe-to-exploit chain needs a blocked probe followed by a verified
+  effect from the same source within 24 hours. A password-guessing chain needs at least five
+  failures followed by a success within six hours. Unknown timestamps never create a chain or
+  merge incidents.
+- **Attribution follows the pivot.** A cross-layer episode lists only the hosts, accounts, and
+  addresses that tie to its own pivot.
+- **Exchange exploit rules are never "blocked".** ProxyLogon, ProxyShell, ProxyNotShell, webshell,
+  and cmdlet-abuse findings are not downgraded because of a 3xx/4xx/5xx status.
+- **Asset roles are name-token based and conservative.** Provide `--dc-hosts` or `--profile` for
+  authoritative Domain Controller and Exchange roles; names such as `mailer-proxy` are not treated
+  as Exchange.
+
+Ontology-based hardening keeps observation, inference and verdict separate. The general operator
+IP/account allowlist suppresses only spray/brute-force rules; it cannot hide unrelated High or
+Medium findings. Offline IoCs accept `ip`, `domain`, `url`, `hash`, and `filename` types (for example
+`attacker.example,domain`); typed fields match exactly, and untyped text uses token boundaries.
+System-process names are trusted only under rooted Windows system directories; a nested temporary
+copy is reportable. High-volume telemetry with a command, target, process, IP, actor, or user-agent
+is not skipped. When stream, host, hour, or report caps exclude evidence, `INT-CAP` or
+`INT-REPORT-CAP` explicitly degrades sufficiency instead of implying complete coverage. Engine
+host/deduplication and finding-reservoir limits emit recovery warnings; endpoint process/file
+limits emit `WIN-SYS-COVERAGE-034` once. PowerShell scans the head and tail of oversized blocks
+and reports when the middle was omitted.
+The generated collector accepts `-MaxDays N` (default 30; `0` collects all available files), and
+writes `collection-failures.txt` for unavailable channels, empty exports, and copy failures.
+`collection-manifest.json` records the host, optional `-Role`, requested groups, and per-channel
+success/failure; `audit-policy.txt` records the local `auditpol /get /category:*` snapshot when
+available. These are collection facts, not proof that a role's required audit policy is enabled.
+
+### Ontology hardening rollout
+
+1. **Evidence first:** preserve collection failures and explicit caps; do not turn missing evidence
+   into a clean verdict. Retain the host, channel, event time, source and exclusion reason.
+2. **Meaning and correlation:** scope allowlists to rule families; type IoCs; anchor process paths;
+   require independent effect evidence for cross-layer inference and preserve ambiguous events.
+3. **Operational gates:** verify role-specific audit policy and retention, trusted forwarding and
+   clock offset, approved maintenance windows, and independent EDR/backup/DB/edge exports. These
+   cannot be inferred from an offline file. Add labeled host/OS/role-specific benign and attack
+   controls before changing thresholds or claiming field precision.
+4. **Release gate:** keep paired regressions and corpus recall separate from detection false
+   positives and from alert volume; preserve report truncation and abstention explicitly. Do not
+   claim universal 100% detection from finite captures or from structural checksums alone.
+
+The 55-item ROI backlog is tracked by implementation boundary: 1-5 evidence/collection, 6-10
+identity/time/suppression/IoC, 11-20 path/audit/correlation/caps, 21-29 endpoint/AD/EDR,
+30-41 Exchange/IIS/RDP/WMI/OS, 42-47 SQL/backup/Linux/edge/virtualization/containers, and
+48-55 collection/reporting/quality. The collector, explicit caps, typed IoC, rooted paths, and
+isolated anti-forensics verdict are implemented; role-specific policy, external inventory and
+labeled operational data still require operator evidence. Existing detectors are not a claim
+of field precision for each domain.
+
+Known limits: checks are structural and rule-based, not proof of absence; a file that Windows marks
+dirty (still open for writing) only reports stale checksums; record-ID gaps can also come from a
+rotated archive that was not supplied; endpoint technique rules (`WIN-SYS-*`) need Sysmon or
+process-creation auditing and only see what those sources record.
+
+### Endpoint technique coverage
+
+The `WIN-SYS-*` rule families cover process lineage and command-line techniques (Sysmon 1, Security
+4688), registry and file persistence (Sysmon 11/12/13), module and driver loading (Sysmon 6/7),
+process access, named pipes, network and DNS (Sysmon 3/10/17/18/22), PowerShell script blocks
+(4104/800), and a few Security/System events. Rules key on structure (parent and child, signed
+state, path class, registry key plus value, `OriginalFileName`, integrity-level jumps) so routine
+administration stays silent.
+
+### Measuring detection quality
+
+`cargo test -p fdai-log-win --test evaluation` scores labeled synthetic cases for precision and
+recall. To score a real corpus, point `FDAI_LOG_WIN_EVAL_CORPUS` at a directory containing
+`manifest.json` (`[{"file": "sample.evtx", "label": "attack"}, ...]`) and optionally set
+`FDAI_LOG_WIN_EVAL_MIN_PRECISION` and `FDAI_LOG_WIN_EVAL_MIN_RECALL` (defaults 0.90 and 0.80).
+
+To survey a directory of real attack-technique `.evtx` captures (for example the public
+`EVTX-ATTACK-SAMPLES` set, which is GPL-licensed and must not be committed here), set
+`FDAI_LOG_WIN_EVAL_EVTX_DIR` and run `cargo test -p fdai-log-win --test evaluation real_evtx --
+--nocapture`. Every file there is malicious, so the survey reports parse success, EVTX integrity
+false positives, and recall only; precision still needs a labeled benign corpus. Optional floors:
+`FDAI_LOG_WIN_EVAL_EVTX_MIN_PARSE` (default 0.99) and `FDAI_LOG_WIN_EVAL_EVTX_MIN_DETECT`
+(default 0.0). On the 278-file public set, all files parsed, no intact file was flagged by the
+checksum or record-accounting checks, and the share of files with at least one finding rose from
+41% to 94.2% (262 files, 243 with an alert-level verdict) with the endpoint technique rules; two
+earlier detections (`bits_openvpn`, ordinary BITS traffic to CDN hosts, and an MSI install flagged
+only for its file creation times) were dropped on purpose when those rules stopped flagging routine
+behavior. The 16 files without a finding are captures
+whose only signal is an event that a legitimate action produces too, so flagging them would only add
+false positives:
+
+| Reason | Files | Why no rule fires |
+| --- | --- | --- |
+| Event Log service crash or restart without a stop record | 2 | The capture holds service `running` records or a named-pipe event, not the stop or the crash report. |
+| RDP connection telemetry from private addresses | 5 | Terminal Services 1149, RdpCoreTs 104 and 168, a SharpRDP Sysmon trace, WinRM 169; the source is an internal address. |
+| Sysmon network, pipe, and registry telemetry | 3 | One or two `srvsvc` pipe connects by the system process, and machine-account secret rotation, look like normal system activity. A burst of six or more distinct pipes within a minute is reported instead. |
+| Target-side artifacts of a remote action | 6 | A WMI provider host start, a local-path MSI transaction, an MSI install whose only signal was routine file creation times, an ETW RPC trace without the Netlogon interface, an SMB connect from the system process, and ordinary BITS jobs. |
+
+### Measuring false positives on real benign logs
+
+Set `FDAI_LOG_WIN_EVAL_BENIGN_EVTX_DIR` to a directory of ordinary Windows logs (the sample set of
+the Apache-2.0 `evtx` parser project works; files whose name contains `bad` or `dirty` are skipped
+as intentionally corrupted fixtures) and run `cargo test -p fdai-log-win --test evaluation
+real_benign -- --nocapture`. Add `FDAI_LOG_WIN_EVAL_BENIGN_VERBOSE=1` to print every Medium-or-higher
+finding and the basis of each alert verdict. Optional caps: `FDAI_LOG_WIN_EVAL_BENIGN_MAX_ALERT_RATE`
+and `FDAI_LOG_WIN_EVAL_BENIGN_MAX_MEDIUM_PER_1000`.
+
+Two public sets are used. The Apache-2.0 `evtx` parser sample set gave the first measurement
+(30 files, 85,385 events, 199 Medium-or-higher findings, 2.33 per 1,000 events). Fixing what it
+exposed brought that set to 18 findings (0.21 per 1,000 events), but a second, larger set showed the
+first set had been overfitted: the Apache-2.0 `evtx-baseline` goodware logs (Windows 7, 10, Server
+2022, and a Server 2022 domain controller, 322 files, 132,984 events) produced 968 findings (7.28 per
+1,000 events) and 24 alert-level files. Triage found general defects rather than tuning gaps:
+
+- Boot-configuration values were read with the Yes and No codes reversed, so a normal boot looked
+  like test signing while real kernel debugging was missed.
+- Every Windows Firewall rule add, change, and delete (768 findings) was treated as tampering.
+- Defender configuration events were treated as tampering whether or not protection was weakened.
+- A local console session reporting the address `LOCAL` was treated as a public RDP source, the same
+  class as a host name or loopback address being counted as a password-spray source.
+- Native PowerShell 2.0 hosts were treated as downgrade attacks, and the built-in WMI event-log
+  consumer as a persistence subscription.
+- The Event Log service stopping at shutdown, a bulk audit-policy reset by the system identity, the
+  spooler registering print components, setup-time boot programs, and the HomeGroup account were
+  treated as evasion or persistence. An unrelated Windows Store `AddKey` event matched a cloud
+  credential rule, and a script that only read file timestamps matched timestomping.
+- The exact Discord per-user Run-key updater command and the Windows Desktop Runtime installer RunOnce lifecycle are treated as installer activity; other Run-key payloads and IFEO writes remain high-severity persistence signals.
+- Sysmon 25 `Image is locked for access` without a resolvable process is not evidence of process replacement; known-process tampering and image replacement remain critical.
+- Notepad++ installer localization XML under its own temporary extraction directory is not timestomping; other temporary targets and script-host timestamp changes remain reportable.
+- The system spooler creating built-in fax and TCP/IP print-monitor keys is routine; monitor value changes and other writers remain reportable.
+- Vendor updater exemptions for writes to protected install directories require an installer basename, a vendor directory component, and explicit valid-signature evidence with a matching Signer or Publisher; any supplied Company must agree; unsigned and spoofed installer paths remain high-severity module planting. System utilities copied outside their protected Windows paths cannot suppress this finding.
+- Isolated or unreapplied SYSTEM audit-policy removals remain Critical and set anti-forensics; only five distinct removals on the same host within ten seconds qualify as a Low bulk review item. A matching reapply still cancels the removal.
+- Earlier fixes: shadow-copy device names matched as NTDS extraction, anonymous logons as NTLMv1 or
+  pass-the-hash, the system account provisioning the first administrator, Sysmon service starts,
+  ordinary service-account logons as privilege jumps, and RDP time-zone events as log clears.
+
+After the fixes the larger set yields 2 findings (0.015 per 1,000 events) and 2 of 322 files (0.6%)
+with an alert-level verdict, and the four Sysmon logs of 60 MB or more that were kept out of that
+set (two are measured below) fell from 400 to 232 findings per two files after the same kind of
+triage. The remaining ones are observations to review rather than detection
+errors: Defender Tamper Protection toggled off in a lab VM, and the Event Log service stopping in a
+Windows 7 image-preparation log with no shutdown record. The first set keeps a few more such observations: RDP sessions from
+a public address, a remote-support service installed on a workstation, a service started from a
+temporary test directory, a person adding a local administrator, and an Active Directory incident
+capture. Suppress known-good ones with the allowlist.
+
+A third measurement used the full v0.8.5 release of the same `evtx-baseline` project, which adds
+more hosts: 639 analyzable files below 100 MB, 262,950 events. It first produced 38 Medium-or-higher
+findings (0.145 per 1,000 events, 13 alert-level files) and exposed three more general defects: the
+firewall service resetting its own dynamic store through a service host (2033), a provisioning tool
+wrapping `script.ps1 -Param value` in `-EncodedCommand`, and two more software vendors' CDNs in BITS
+jobs. After fixing them and the defects below it yields 23 findings (0.087 per 1,000 events) and 10 alert-level files
+(1.6%). What remains are observations a reviewer should see: RDP from a public address, an audited
+LSASS handle opened with read rights by an editor (the same mask a credential dumper uses), a
+remote-support service, an installer service started from a temporary folder, Defender protection toggles, and a system log
+clear in an evaluation image. An antivirus vendor's own driver name no longer counts as a vulnerable-driver indicator when the image is that vendor's launcher or sits under the drivers or Program Files directories, unless the command installs a kernel service; likewise a security product under Program Files reading LSASS is exempt, while a same-named binary in a user-writable folder is still reported. The audited LSASS handle from a user-installed editor is deliberately kept: it carries the same access mask a dumper requests.
+
+The large Sysmon logs are a harder test: they record software installs on a developer workstation
+and a freshly built server, which look like attacks to any rule that cannot see the installer's
+intent. Triage found more general defects (servicing writes under `HKLM\Schema\wcm://` that mirror
+setting names such as `AppInit_DLLs`, the console subsystem and service host creating threads,
+installers and browsers changing file creation times, the .NET native-image cache counted as
+unsigned code, and the session manager creating registry links at boot). What remains there is
+installer behavior from a user-writable path, such as an installer writing modules into program
+directories and the same modules being loaded unsigned, which is indistinguishable from a dropper
+without publisher or reputation data, so it stays reported.
+
+Scale was measured with the release build: a 129 MB Sysmon log took 9.2 s at 37 MB resident memory,
+a 222 MB log 15.3 s at 47 MB, a 799 MB log (749,437 events) 58.7 s at 71 MB, and a 2.3 GB log
+(1,441,177 events) 162 s at 119 MB, so memory grows far slower than the log and throughput stays
+near 14 MB/s. The 2.3 GB log, an installer-heavy workstation capture, emitted 440,990 findings of
+which 200 are Medium or higher (0.139 per 1,000 events); the rest are low-severity observations.
+Surveying all eight logs above 100 MB (6,348,289 events; the survey keeps at most 200 Medium-or-higher findings per file) gave 1,367 Medium-or-higher findings, 0.215 per 1,000 events, and every file is alert-level after the LSASS path exceptions. These are installer, update, and rule-testing stress captures, so the rate is an upper bound for a quiet host. The survey exposed another general defect: the WMI provider host, the Windows Installer, and similar system components opening LSASS were reported unless run from their own system folders.
+
+Raw-event triage also found normal IIS setup registering built-in native modules, non-executable detection-signature files named after tools, Defender's platform engine creating remote threads, Office's integrator setting IFEO mitigation options (including scanost and scanpst), and generic installer executables changing package timestamps. The same-vendor DLLs of an installed program and Microsoft .NET assemblies extracted beside a setup frontend may have an unavailable signature; invalid signatures and different vendor paths remain reportable. These exclusions require process, path, and event semantics: arbitrary IIS module paths, user-path copies of the same binaries, non-installer timestamp changes, and executable attack artifacts remain reportable. The `WIN-SYS-LATERAL-031` samples were SMB share and anonymous-share policy writes, not the named-pipe burst; no pipe-burst false positive was observed in the large set. The 1,367 count is capped per file and can remain unchanged when lower-priority findings backfill a corrected rule.
+
+Named-pipe burst detection retains the one-minute event-time window across out-of-order records
+from overlapping inputs and keeps distinct pipe names when duplicate connections fill the bounded
+buffer. Events more than a minute behind the latest observed connection do not change that window.
+
+A 551 MB domain-controller log took 38.8 s at 68 MB (428,776 events), a 1.7 GB workstation log 133 s at 75 MB (1,725,102 events), and a 2.2 GB server log 167 s at 96 MB (1,393,959 events).
+
+Fixing the timestamp rule dropped one more attack capture: `Exec_sysmon_meterpreter_reversetcp_msipackage`
+had been flagged only because `msiexec` changed file creation times, which every MSI install does,
+so attack coverage would be 258 of 278 files; the detections added afterwards (a crash of the Event Log service reported through the error-reporting host, a Control Panel applet opened from a user-writable path, a Remote Desktop `MS_T120` channel probe, and a burst of distinct named-pipe connects by the system process) bring it to 262 of 278 files (94.2%).
+
+Rules that depend on value semantics were checked against the raw events. Windows Firewall rule
+additions and changes (2004, 2005) that expose a management port or a user-path program are
+reported (the Windows 11 build adds 2097, 2071, and 2099 for added and modified rules), as are a profile turned off or the default inbound action set to allow (2002, 2003, 4950), a rule deleted by a
+script host or user-path program (2006, 2052), and all rules deleted by anything other than the firewall
+service's own service-host identity (2033). The 2002, 2003, and 4950 layout follows the vendor documentation; no
+sample with those events exists in either corpus, so it is covered by a synthetic case only. A rule
+whose id is not a GUID is treated as a predefined Windows rule only when the modifying program is
+also not a script host or user-writable, so a forged predefined id from an intruder's tool is still
+reported. A bulk audit-policy reset by the
+system identity is kept at Low severity because it cannot be told from an intruder who holds that
+identity.
+
+Both sets are small and come from a handful of hosts, so the rates are regression guards and defect
+finders, not estimates of field precision. Labeled cases in
+`sysmon_labeled_cases_measure_precision_and_recall` and
+`host_event_labeled_cases_keep_routine_noise_below_the_alert_threshold` keep each fixed defect from
+returning: every benign look-alike is paired with the real technique, so a fix that silences the
+rule altogether fails too. Each fix was reverted on its own to confirm that exactly its case fails.
+Extend them whenever a rule is added. Set `FDAI_LOG_WIN_EVAL_BENIGN_DUMP_RULE` to a comma-separated
+list of rule ids or finding-status substrings to print up to three raw samples per rule and status in each file, and the survey prints
+the top benign finding rules at the end.
+
 ## License
 
 `tools_rs/fdai-log-win` is explicitly excluded from the root repository's

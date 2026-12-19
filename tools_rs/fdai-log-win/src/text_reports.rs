@@ -137,6 +137,20 @@ pub fn render_markdown_report(report: &OnPremAnalysisReport, loc: WorkbookLocale
         )
     ));
     out.push_str(&format!("- **{}**: {}\n", loc.pick("Verdict", "종합 판정"), report.verdict.label(loc)));
+    out.push_str(&format!(
+        "- **{}**: {} — {}\n",
+        loc.pick("Evidence integrity", "증거 무결성"),
+        loc.pick(report.evidence_integrity.level.label_en(), report.evidence_integrity.level.label_ko()),
+        loc.pick(&report.evidence_integrity.summary_en, &report.evidence_integrity.summary_ko)
+    ));
+    for issue in report.evidence_integrity.issues.iter().take(10) {
+        out.push_str(&format!(
+            "  - `{}` [{}] {}\n",
+            issue.issue_id,
+            issue.severity.as_str(),
+            loc.pick(&issue.detail_en, &issue.detail_ko)
+        ));
+    }
     out.push_str(&format!("- **{}**: {}\n", loc.pick("Generated (UTC)", "생성 시각 (UTC)"), report.generated_at_utc));
     out.push_str(&format!(
         "- **{}**: {} {} / {} {}\n",
@@ -154,6 +168,17 @@ pub fn render_markdown_report(report: &OnPremAnalysisReport, loc: WorkbookLocale
         report.medium_count,
         report.low_count,
         report.kill_chains.len()
+    ));
+    let sd = &report.invariant_defense;
+    out.push_str(&format!(
+        "- **{}**: Confirmed={}, Abstained(Max-EIG)={}, RefutedBenign={}, Compression={:.2}x, TwinInvariants={}, InvariantsHold={}\n",
+        loc.pick("Invariant Defense", "불변식 기반 통합 판정"),
+        sd.confirmed_attack_count,
+        sd.abstained_probe_count,
+        sd.refuted_benign_count,
+        sd.over_alert_compression_ratio,
+        sd.twin_invariants.len(),
+        sd.invariants_hold()
     ));
     if report.duplicate_files_skipped > 0 || report.duplicate_events_skipped > 0 {
         out.push_str(&format!(
@@ -400,6 +425,18 @@ pub fn render_terminal_summary_styled(
     out.push_str(&ui.box_row(INNER, &verdict_line));
     out.push('\n');
 
+    if report.evidence_integrity.level != crate::integrity::EvidenceSufficiency::Sufficient {
+        let integrity_line = format!(
+            "  {}  {}",
+            ui.muted(loc.pick("Evidence:", "증거 상태:")),
+            loc.pick(
+                report.evidence_integrity.level.label_en(),
+                report.evidence_integrity.level.label_ko()
+            )
+        );
+        out.push_str(&ui.box_row(INNER, &integrity_line));
+        out.push('\n');
+    }
     let scan_line = format!(
         "  {}  {} {} · {} {} {}",
         ui.muted(loc.pick("Scanned :", "스캔 범위:")),

@@ -27,6 +27,70 @@ pub struct EvtxStreamStats {
     pub chunks_read: u64,
     pub records_parsed: u64,
     pub parse_warnings: u64,
+    pub integrity: EvtxIntegrity,
+}
+
+/// Structural integrity facts observed while streaming one `.evtx` file.
+///
+/// A checksum stored as zero is reported as `*_absent` (unverifiable). A dirty flag is not proof
+/// that checksum mismatches are benign; they are retained separately as unverifiable evidence.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EvtxIntegrity {
+    pub chunks_total: u64,
+    pub declared_chunks: u64,
+    pub file_header_crc_failure: bool,
+    pub file_header_crc_absent: bool,
+    pub header_crc_failures: u64,
+    pub header_crc_absent: u64,
+    pub data_crc_failures: u64,
+    pub data_crc_absent: u64,
+    pub crc_stale_in_dirty_file: u64,
+    pub unparsable_chunks: u64,
+    pub truncated_chunks: u64,
+    /// Records the chunk headers claim exist (`last_record_id - first_record_id + 1`).
+    pub records_expected: u64,
+    /// Record frames whose magic and size were valid.
+    pub records_framed: u64,
+    /// Framed records whose BinXML payload did not decode into an event.
+    pub records_undecoded: u64,
+    pub file_dirty: bool,
+}
+
+impl EvtxIntegrity {
+    /// Records the chunk headers claim exist but that were not even framed (cut off or erased).
+    #[must_use]
+    pub fn records_unframed(&self) -> u64 {
+        self.records_expected.saturating_sub(self.records_framed)
+    }
+
+    /// Total records that could not be turned into events for any structural reason.
+    #[must_use]
+    pub fn records_lost(&self) -> u64 {
+        self.records_unframed().saturating_add(self.records_undecoded)
+    }
+
+    /// `true` when a structural defect or unverifiable offline checksum was observed.
+    #[must_use]
+    pub fn has_hard_defect(&self) -> bool {
+        self.file_header_crc_failure
+            || (self.file_header_crc_absent && !self.file_dirty)
+            || self.header_crc_failures > 0
+            || self.data_crc_failures > 0
+            || self.crc_stale_in_dirty_file > 0
+            || (!self.file_dirty && self.header_crc_absent.saturating_add(self.data_crc_absent) > 0)
+            || self.unparsable_chunks > 0
+            || self.truncated_chunks > 0
+            || self.records_lost() > 0
+            || (self.declared_chunks > 0 && self.chunks_total < self.declared_chunks)
+    }
+}
+
+fn crc32_ieee(parts: &[&[u8]]) -> u32 {
+    let mut crc = flate2::Crc::new();
+    for p in parts {
+        crc.update(p);
+    }
+    crc.sum()
 }
 
 /// Check if an 8-byte buffer starts with the Windows `.evtx` magic header (`ElfFile\0`).
@@ -52,6 +116,14 @@ where
     }
 
     let mut stats = EvtxStreamStats::default();
+    stats.integrity.file_dirty = read_le_u32(&header, 120).is_some_and(|flags| flags & 0x1 != 0);
+    stats.integrity.declared_chunks = read_le_u16(&header, 42).map_or(0, u64::from);
+    match read_le_u32(&header, 124) {
+        Some(0) | None => stats.integrity.file_header_crc_absent = true,
+        Some(stored) => {
+            stats.integrity.file_header_crc_failure = crc32_ieee(&[&header[..120]]) != stored;
+        }
+    }
     let mut chunk_buf = vec![0u8; EVTX_CHUNK_SIZE];
 
     loop {
@@ -65,9 +137,14 @@ where
                 continue;
             }
             stats.parse_warnings = stats.parse_warnings.saturating_add(1);
+            stats.integrity.unparsable_chunks = stats.integrity.unparsable_chunks.saturating_add(1);
             continue;
         }
         stats.chunks_read = stats.chunks_read.saturating_add(1);
+        stats.integrity.chunks_total = stats.integrity.chunks_total.saturating_add(1);
+        if read_n < EVTX_CHUNK_SIZE {
+            stats.integrity.truncated_chunks = stats.integrity.truncated_chunks.saturating_add(1);
+        }
         parse_evtx_chunk(
             &chunk_buf[..read_n],
             source_file,
@@ -77,6 +154,38 @@ where
     }
 
     Ok(stats)
+}
+
+/// Verify the chunk header and event-record checksums (MS-EVEN6 chunk layout).
+fn verify_chunk_checksums(chunk: &[u8], limit: usize, integrity: &mut EvtxIntegrity) {
+    if chunk.len() < EVTX_CHUNK_SIZE {
+        return;
+    }
+    let stored_header = read_le_u32(chunk, 124).unwrap_or(0);
+    let stored_data = read_le_u32(chunk, 52).unwrap_or(0);
+    let mut stale = false;
+    if stored_header == 0 {
+        integrity.header_crc_absent = integrity.header_crc_absent.saturating_add(1);
+    } else if crc32_ieee(&[&chunk[..120], &chunk[128..EVTX_CHUNK_HEADER_SIZE]]) != stored_header {
+        stale = true;
+        if !integrity.file_dirty {
+            integrity.header_crc_failures = integrity.header_crc_failures.saturating_add(1);
+        }
+    }
+    if stored_data == 0 {
+        integrity.data_crc_absent = integrity.data_crc_absent.saturating_add(1);
+    } else if limit > EVTX_CHUNK_HEADER_SIZE
+        && limit <= chunk.len()
+        && crc32_ieee(&[&chunk[EVTX_CHUNK_HEADER_SIZE..limit]]) != stored_data
+    {
+        stale = true;
+        if !integrity.file_dirty {
+            integrity.data_crc_failures = integrity.data_crc_failures.saturating_add(1);
+        }
+    }
+    if stale && integrity.file_dirty {
+        integrity.crc_stale_in_dirty_file = integrity.crc_stale_in_dirty_file.saturating_add(1);
+    }
 }
 
 fn read_full_or_eof<R: Read + ?Sized>(reader: &mut R, buf: &mut [u8]) -> Result<usize, String> {
@@ -90,6 +199,27 @@ fn read_full_or_eof<R: Read + ?Sized>(reader: &mut R, buf: &mut [u8]) -> Result<
         }
     }
     Ok(total)
+}
+
+/// Find the next structurally valid record frame at or after `from` (magic, plausible size, and
+/// a trailing copy of the size), or `None` when the remainder of the chunk holds no record.
+fn resync_record_frame(chunk: &[u8], from: usize, limit: usize) -> Option<usize> {
+    let end = limit.min(chunk.len());
+    let mut p = from;
+    while p + 28 <= end {
+        if read_le_u32(chunk, p) == Some(EVTX_RECORD_MAGIC) {
+            if let Some(size) = read_le_u32(chunk, p + 4).map(|v| v as usize) {
+                if size >= 28
+                    && p + size <= chunk.len()
+                    && read_le_u32(chunk, p + size - 4).map(|v| v as usize) == Some(size)
+                {
+                    return Some(p);
+                }
+            }
+        }
+        p += 1;
+    }
+    None
 }
 
 fn parse_evtx_chunk<F>(
@@ -110,20 +240,38 @@ fn parse_evtx_chunk<F>(
 
     let mut pos = EVTX_CHUNK_HEADER_SIZE;
     let mut seen_in_chunk = 0usize;
+    verify_chunk_checksums(chunk, limit, &mut stats.integrity);
+    let first_id = read_le_u64(chunk, 24).unwrap_or(0);
+    let last_id = read_le_u64(chunk, 32).unwrap_or(0);
+    if first_id > 0 && last_id >= first_id && last_id - first_id < (MAX_CHUNK_RECORDS as u64) {
+        stats.integrity.records_expected = stats
+            .integrity
+            .records_expected
+            .saturating_add(last_id - first_id + 1);
+    }
     while pos + 28 <= limit && seen_in_chunk < MAX_CHUNK_RECORDS {
-        let Some(magic) = read_le_u32(chunk, pos) else {
-            break;
+        let framed = read_le_u32(chunk, pos)
+            .filter(|m| *m == EVTX_RECORD_MAGIC)
+            .and_then(|_| read_le_u32(chunk, pos + 4))
+            .map(|v| v as usize)
+            .filter(|size| *size >= 28 && pos + *size <= chunk.len());
+        let size = match framed {
+            Some(size) => size,
+            None => {
+                if chunk[pos..limit.min(pos + 64)].iter().all(|&b| b == 0) {
+                    break;
+                }
+                stats.parse_warnings = stats.parse_warnings.saturating_add(1);
+                // Corruption or tampering mid-chunk: resynchronize on the next record whose
+                // leading and trailing size fields agree so later records are not silently lost.
+                let Some(next) = resync_record_frame(chunk, pos + 1, limit) else {
+                    break;
+                };
+                pos = next;
+                continue;
+            }
         };
-        if magic != EVTX_RECORD_MAGIC {
-            break;
-        }
-        let Some(size) = read_le_u32(chunk, pos + 4).map(|v| v as usize) else {
-            break;
-        };
-        if size < 28 || pos + size > chunk.len() {
-            stats.parse_warnings = stats.parse_warnings.saturating_add(1);
-            break;
-        }
+        stats.integrity.records_framed = stats.integrity.records_framed.saturating_add(1);
         let record_id = read_le_u64(chunk, pos + 8).unwrap_or(0);
         let written_ft = read_le_u64(chunk, pos + 16).unwrap_or(0);
         let binxml_start = pos + 24;
@@ -138,6 +286,8 @@ fn parse_evtx_chunk<F>(
         if let Some(ev) = collector.into_event() {
             stats.records_parsed = stats.records_parsed.saturating_add(1);
             on_event(ev);
+        } else {
+            stats.integrity.records_undecoded = stats.integrity.records_undecoded.saturating_add(1);
         }
 
         pos += size;
@@ -300,6 +450,24 @@ fn field_ci_map<'a>(fields: &'a BTreeMap<String, String>, key: &str) -> Option<&
         .map(|(_, v)| v.as_str())
 }
 
+/// User name and client address from the positional `<string>` payload of SQL Server event 18456.
+fn sql_login_failure(payload: &str) -> (String, String) {
+    let user = payload
+        .split("<string>")
+        .nth(1)
+        .and_then(|s| s.split("</string>").next())
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let client = payload
+        .split("[CLIENT:")
+        .nth(1)
+        .and_then(|s| s.split(']').next())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.eq_ignore_ascii_case("<local machine>"))
+        .unwrap_or_default();
+    (user, client)
+}
+
 /// Populate canonical actor, target_user, source_ip, source_host, auth_package, sub_status,
 /// process, command_line, logon_type, and domain from Windows EventData / UserData key-value fields
 /// across Windows Server 2008 R2 through 2025, Sysmon, RDP, NTLM, WinRM, and WMI schemas.
@@ -329,6 +497,20 @@ pub fn normalize_windows_event_fields(ev: &mut OnPremEvent) {
         }
         if ev.source_ip.is_empty() && !p3.is_empty() {
             ev.source_ip = clean_ip(&p3);
+        }
+    }
+
+    if ev.event_id == Some(18456) {
+        let payload = pick(&ev.fields, &["Data1", "Data"]);
+        let (user, client) = sql_login_failure(&payload);
+        if ev.actor.is_empty() && !user.is_empty() {
+            ev.actor = user.clone();
+        }
+        if ev.target_user.is_empty() && !user.is_empty() {
+            ev.target_user = user;
+        }
+        if ev.source_ip.is_empty() && !client.is_empty() {
+            ev.source_ip = clean_ip(&client);
         }
     }
 
@@ -1224,6 +1406,8 @@ pub mod test_evtx_builder {
             pos = body_pos + 4;
         }
         chunk[48..52].copy_from_slice(&(pos as u32).to_le_bytes());
+        let header_crc = crc32_ieee(&[&out[..120]]);
+        out[124..128].copy_from_slice(&header_crc.to_le_bytes());
         out
     }
 
@@ -1292,5 +1476,21 @@ pub mod test_evtx_builder {
         write_bytes(buf, pos, &[0x02]);
         write_inline_utf16_val(buf, pos, val);
         write_bytes(buf, pos, &[0x04]);
+    }
+}
+
+#[cfg(test)]
+mod sql_login_tests {
+    use super::sql_login_failure;
+
+    #[test]
+    fn sql_login_failure_payload_yields_user_and_client() {
+        let (user, client) = sql_login_failure(
+            "<string>sa</string> <string> Reason: Password did not match.</string> <string> [CLIENT: 10.0.2.17]</string>",
+        );
+        assert_eq!((user.as_str(), client.as_str()), ("sa", "10.0.2.17"));
+        let (_, local) =
+            sql_login_failure("<string>sa</string> <string> [CLIENT: <local machine>]</string>");
+        assert!(local.is_empty());
     }
 }

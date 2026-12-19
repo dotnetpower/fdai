@@ -96,6 +96,32 @@ pub fn assemble_signature_candidate(ev: &OnPremEvent) -> String {
     parts.join(" ")
 }
 
+/// Whether an event text names a cloud or federated identity provider.
+fn has_cloud_identity_context(candidate: &str) -> bool {
+    let low = candidate.to_ascii_lowercase();
+    [
+        "entra",
+        "azure",
+        "microsoft.graph",
+        "graph.microsoft",
+        "directoryaudit",
+        "signinlogs",
+        "cloudtrail",
+        "amazonaws",
+        "googleapis",
+        "gserviceaccount",
+        "o365",
+        "office 365",
+        "okta",
+        "oauth",
+        "ad fs",
+        "adfs",
+        "service principal",
+    ]
+    .iter()
+    .any(|marker| low.contains(marker))
+}
+
 /// Evaluate ALL 241 FDAI `threat_signature_engine` rules without keyword pre-filter, without
 /// `emitted.is_empty()` short-circuit, and without single-match truncation (`GAP-107`..`GAP-110`, `GAP-115`).
 pub fn evaluate_fdai_signatures_full(
@@ -103,6 +129,9 @@ pub fn evaluate_fdai_signatures_full(
     domain: LogDomain,
     out: &mut Vec<ForensicFinding>,
 ) {
+    if crate::detectors::win110_coverage::is_detection_signature_artifact(ev) {
+        return;
+    }
     let candidate = assemble_signature_candidate(ev);
     if candidate.len() < 8 {
         return;
@@ -133,6 +162,14 @@ pub fn evaluate_fdai_signatures_full(
             && !candidate.contains("/ecp/")
             && !candidate.contains("/owa/")
             && !candidate.contains("/_layouts/")
+        {
+            continue;
+        }
+        // Cloud-identity rules match control-plane verbs such as `AddKey`, which Windows
+        // components also log; require evidence of a cloud identity plane in the event itself.
+        if m.rule.surface == ThreatSurface::CloudIam
+            && surface != ThreatSurface::CloudIam
+            && !has_cloud_identity_context(&candidate)
         {
             continue;
         }

@@ -76,6 +76,7 @@ fn build_synthetic_evtx(events: &[SyntheticEvtxSpec<'_>]) -> Vec<u8> {
         pos = cur + 4;
     }
     chunk[48..52].copy_from_slice(&(pos as u32).to_le_bytes());
+    seal_file_header(&mut out);
     out
 }
 
@@ -1784,4 +1785,195 @@ fn simple_b64_encode(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Stamp chunk-header record ids and valid CRC32 checksums onto a synthetic single-chunk `.evtx`.
+fn seal_chunk(evtx: &mut [u8], first_id: u64, last_id: u64) {
+    seal_file_header(evtx);
+    let chunk = &mut evtx[EVTX_FILE_HEADER_SIZE..];
+    chunk[24..32].copy_from_slice(&first_id.to_le_bytes());
+    chunk[32..40].copy_from_slice(&last_id.to_le_bytes());
+    let free = u32::from_le_bytes([chunk[48], chunk[49], chunk[50], chunk[51]]) as usize;
+    let mut data = flate2::Crc::new();
+    data.update(&chunk[EVTX_CHUNK_HEADER_SIZE..free]);
+    chunk[52..56].copy_from_slice(&data.sum().to_le_bytes());
+    let mut header = flate2::Crc::new();
+    header.update(&chunk[..120]);
+    header.update(&chunk[128..EVTX_CHUNK_HEADER_SIZE]);
+    chunk[124..128].copy_from_slice(&header.sum().to_le_bytes());
+}
+
+fn seal_file_header(evtx: &mut [u8]) {
+    let mut crc = flate2::Crc::new();
+    crc.update(&evtx[..120]);
+    evtx[124..128].copy_from_slice(&crc.sum().to_le_bytes());
+}
+
+type SecurityEvent = (u64, i64, u32, &'static str, &'static str, &'static str, &'static [(&'static str, &'static str)]);
+
+fn security_events(ids: &[u64]) -> Vec<SecurityEvent> {
+    const DATA: &[(&str, &str)] = &[("TargetUserName", "alice"), ("IpAddress", "10.1.1.5")];
+    ids.iter()
+        .map(|&id| {
+            (
+                id,
+                1_765_800_000_000 + id as i64 * 1000,
+                4624,
+                "Security",
+                "Microsoft-Windows-Security-Auditing",
+                "SRV1",
+                DATA,
+            )
+        })
+        .collect()
+}
+
+fn analyze_evtx(label: &str, bytes: &[u8]) -> Result<fdai_log_win::model::OnPremAnalysisReport, String> {
+    let dir = make_temp_dir(label)?;
+    let path = dir.join("Security.evtx");
+    fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    let report = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![path],
+        max_timeline_rows: 100,
+        quiet: true,
+        ..AnalyzeOptions::default()
+    })?;
+    let _ = fs::remove_dir_all(&dir);
+    Ok(report)
+}
+
+#[test]
+fn intact_evtx_is_sufficient_and_bit_flipped_chunk_is_reported_as_tampered() -> Result<(), String> {
+    use fdai_log_win::integrity::EvidenceSufficiency;
+    let mut intact = build_synthetic_evtx(&security_events(&[1, 2, 3]));
+    seal_chunk(&mut intact, 1, 3);
+    let ok = analyze_evtx("evtx-intact", &intact)?;
+    let structural: Vec<_> = ok
+        .evidence_integrity
+        .issues
+        .iter()
+        .filter(|i| i.issue_id != "INT-COVERAGE" && i.issue_id != "INT-AUDIT-PROC")
+        .collect();
+    assert!(structural.is_empty(), "{structural:?}");
+    assert!(ok.evidence_integrity.issues.iter().any(|i| i.issue_id == "INT-AUDIT-PROC" && i.severity == fdai_log_win::model::Severity::Low));
+    // A lone Security log is structurally intact but covers one of six layers.
+    assert_eq!(ok.evidence_integrity.level, EvidenceSufficiency::Degraded);
+    assert!(ok.evidence_integrity.coverage_pct < 50);
+    assert_eq!(ok.evidence_integrity.records_lost, 0);
+
+    let mut tampered = intact.clone();
+    // Flip a byte inside the first record's BinXML payload without re-sealing the checksums.
+    tampered[EVTX_FILE_HEADER_SIZE + EVTX_CHUNK_HEADER_SIZE + 40] ^= 0x01;
+    let bad = analyze_evtx("evtx-tampered", &tampered)?;
+    assert!(
+        bad.evidence_integrity.issues.iter().any(|i| i.issue_id == "INT-EVTX-CRC"),
+        "{:?}",
+        bad.evidence_integrity.issues
+    );
+    assert_ne!(bad.evidence_integrity.level, EvidenceSufficiency::Sufficient);
+    Ok(())
+}
+
+#[test]
+fn evtx_dirty_flag_cannot_hide_corruption_or_missing_checksums() -> Result<(), String> {
+    use fdai_log_win::evtx_parser::stream_evtx_reader;
+    let mut intact = build_synthetic_evtx(&security_events(&[1, 2, 3]));
+    seal_chunk(&mut intact, 1, 3);
+    let mut tampered = intact.clone();
+    tampered[120] = 1;
+    assert_eq!(tampered[124..128], intact[124..128]);
+    tampered[EVTX_FILE_HEADER_SIZE + EVTX_CHUNK_HEADER_SIZE + 40] ^= 1;
+    let mut events = Vec::new();
+    let stats = stream_evtx_reader(&mut tampered.as_slice(), "dirty.evtx", |e| events.push(e))?;
+    assert!(stats.integrity.file_dirty);
+    assert!(!stats.integrity.file_header_crc_failure);
+    assert!(stats.integrity.crc_stale_in_dirty_file > 0);
+    assert_eq!(stats.integrity.data_crc_failures, 0);
+    let report = analyze_evtx("evtx-dirty-tampered", &tampered)?;
+    assert!(report.evidence_integrity.issues.iter().any(|i| i.issue_id == "INT-EVTX-STALE" && i.severity == Severity::Medium));
+    assert_eq!(report.evidence_integrity.evtx_files_with_defects, 1);
+
+    let mut absent = intact;
+    absent[EVTX_FILE_HEADER_SIZE + 52..EVTX_FILE_HEADER_SIZE + 56].fill(0);
+    absent[EVTX_FILE_HEADER_SIZE + 124..EVTX_FILE_HEADER_SIZE + 128].fill(0);
+    let report = analyze_evtx("evtx-absent-crc", &absent)?;
+    assert!(report.evidence_integrity.issues.iter().any(|i| i.issue_id == "INT-EVTX-NOCRC" && i.severity == Severity::Medium));
+    assert_eq!(report.evidence_integrity.evtx_files_with_defects, 1);
+    Ok(())
+}
+
+#[test]
+fn evtx_file_header_checksum_detects_deleted_last_chunk_and_absent_header_crc() -> Result<(), String> {
+    use fdai_log_win::evtx_parser::stream_evtx_reader;
+    let mut first = build_synthetic_evtx(&security_events(&[1, 2, 3]));
+    seal_chunk(&mut first, 1, 3);
+    let mut second = build_synthetic_evtx(&security_events(&[4, 5, 6]));
+    seal_chunk(&mut second, 4, 6);
+    let mut intact = first;
+    intact.extend_from_slice(&second[EVTX_FILE_HEADER_SIZE..]);
+    intact[42..44].copy_from_slice(&2u16.to_le_bytes());
+    seal_file_header(&mut intact);
+    let good = stream_evtx_reader(&mut intact.as_slice(), "intact.evtx", |_| {})?;
+    assert_eq!(good.integrity.declared_chunks, 2);
+    assert_eq!(good.integrity.chunks_total, 2);
+    assert!(!good.integrity.file_header_crc_failure);
+
+    let mut deleted = intact[..EVTX_FILE_HEADER_SIZE + EVTX_CHUNK_SIZE].to_vec();
+    deleted[42..44].copy_from_slice(&1u16.to_le_bytes());
+    let bad = stream_evtx_reader(&mut deleted.as_slice(), "deleted.evtx", |_| {})?;
+    assert!(bad.integrity.file_header_crc_failure);
+    assert_eq!(bad.integrity.declared_chunks, bad.integrity.chunks_total);
+    let report = analyze_evtx("evtx-deleted-chunk", &deleted)?;
+    assert!(report.evidence_integrity.issues.iter().any(|i| i.issue_id == "INT-EVTX-FILECRC" && i.severity == Severity::High));
+    assert_eq!(report.evidence_integrity.evtx_files_with_defects, 1);
+
+    let mut absent = intact;
+    absent[124..128].fill(0);
+    let report = analyze_evtx("evtx-absent-file-crc", &absent)?;
+    assert!(report.evidence_integrity.issues.iter().any(|i| i.issue_id == "INT-EVTX-FILECRC" && i.severity == Severity::Medium));
+    Ok(())
+}
+
+#[test]
+fn mostly_missing_records_make_the_evidence_insufficient_instead_of_clean() -> Result<(), String> {
+    use fdai_log_win::integrity::EvidenceSufficiency;
+    let ids: Vec<u64> = (1..=25).collect();
+    let mut evtx = build_synthetic_evtx(&security_events(&ids));
+    // Chunk header claims 100 records exist but only 25 survive.
+    seal_chunk(&mut evtx, 1, 100);
+    let report = analyze_evtx("evtx-erased", &evtx)?;
+    assert_eq!(report.total_findings, 0);
+    assert_eq!(report.evidence_integrity.level, EvidenceSufficiency::Insufficient);
+    assert_eq!(report.evidence_integrity.records_lost, 75);
+    assert_eq!(report.verdict, BreachVerdict::InsufficientEvidence);
+    let spec = fdai_log_win::xlsx_report::build_onprem_xlsx_spec(
+        &report,
+        &fdai_log_win::xlsx_report::XlsxReportOptions::default(),
+    )?;
+    let sheet = spec
+        .sheets
+        .iter()
+        .find(|s| s.id == "evidence_integrity")
+        .ok_or("workbook must carry the evidence integrity sheet when evidence is insufficient")?;
+    assert!(sheet.rows.len() >= 2, "level row plus at least one issue row");
+    Ok(())
+}
+
+#[test]
+fn record_id_gap_is_degraded_and_gap_after_log_clear_is_insufficient() -> Result<(), String> {
+    use fdai_log_win::integrity::EvidenceSufficiency;
+    let mut evtx = build_synthetic_evtx(&security_events(&[1, 2, 3, 10, 11, 12]));
+    seal_chunk(&mut evtx, 1, 12);
+    let gap = analyze_evtx("evtx-gap", &evtx)?;
+    assert_eq!(gap.evidence_integrity.sequence_gap_records, 6);
+    assert_eq!(gap.evidence_integrity.level, EvidenceSufficiency::Degraded);
+
+    let mut events = security_events(&[1, 2, 3, 10, 11]);
+    events.push((12, 1_765_800_100_000, 1102, "Security", "Microsoft-Windows-Eventlog", "SRV1", &[("SubjectUserName", "alice")]));
+    let mut cleared = build_synthetic_evtx(&events);
+    seal_chunk(&mut cleared, 1, 12);
+    let report = analyze_evtx("evtx-cleared", &cleared)?;
+    assert_eq!(report.evidence_integrity.level, EvidenceSufficiency::Insufficient);
+    assert!(report.anti_forensics_detected);
+    Ok(())
 }
