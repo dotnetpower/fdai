@@ -199,6 +199,7 @@ pub(super) fn spawn_outbox_relay_and_consumer(bus: PantheonEventBus) {
         return;
     };
     if let Some(dsn) = bus.database_url.clone() {
+        super::canonical_incident_cursor::spawn(bus.clone(), broker_addr.clone(), &dsn);
         let broker_relay = broker_addr.clone();
         tokio::spawn(async move {
             let Ok(pg_cfg) = PgConnectionConfig::from_dsn(&dsn) else {
@@ -214,6 +215,7 @@ pub(super) fn spawn_outbox_relay_and_consumer(bus: PantheonEventBus) {
     }
 
     let consumer_bus = bus.clone();
+    let canonical_cursor_enabled = bus.database_url.is_some();
     let topic = bus.objects_topic.clone();
     tokio::spawn(async move {
         let kafka_cfg = KafkaBrokerConfig {
@@ -239,12 +241,20 @@ pub(super) fn spawn_outbox_relay_and_consumer(bus: PantheonEventBus) {
                     Err(_) => continue,
                 },
             };
-            if let Ok(batch) = client.fetch_records_v0(&topic, 0, start_off, 256 * 1024).await {
-                next_offset = Some(batch.next_offset.max(start_off));
-                for rec in batch.records {
-                    if let Ok(env) = serde_json::from_slice::<PantheonEnvelope>(&rec.value) {
-                        consumer_bus.inject_external_envelope(env);
+            let batch = match client.fetch_records_v4(&topic, 0, start_off, 256 * 1024).await {
+                Ok(batch) => batch,
+                Err(_) => {
+                    eprintln!("pantheon_kafka_consumer_fetch_failed");
+                    continue;
+                }
+            };
+            next_offset = Some(batch.next_offset.max(start_off));
+            for rec in batch.records {
+                if let Ok(env) = serde_json::from_slice::<PantheonEnvelope>(&rec.value) {
+                    if canonical_cursor_enabled && super::canonical_incident_cursor::owns_envelope(&env) {
+                        continue;
                     }
+                    consumer_bus.inject_external_envelope(env);
                 }
             }
         }

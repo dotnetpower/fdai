@@ -74,6 +74,18 @@ Core derives Incident identity from both the target and the immutable source req
 one confirmation reuses the same Incident, while a later confirmed request for the same resource
 can open a distinct incident episode.
 
+The Rust incident list returns `not-measured` with HTTP `503` if PostgreSQL cannot supply the
+projection; it does not substitute an empty list. When the Console's direct creation proxy uses
+an Operator endpoint, it accepts a successful receipt only with a valid Incident ID and an explicit
+creation response or persisted replay. A transport failure, HTTP `202`, or an incomplete success
+body leaves creation unconfirmed. The Console never retries those responses as a separate database
+write.
+
+When the Console direct database path receives no `idempotency_key`, it treats each
+request as a new creation, even if requests arrive in the same millisecond. To retry
+an unchanged request without creating another Incident, supply and reuse the same
+key for the same authenticated operator.
+
 Missing values return `incident_details_required`; cancellation returns
 `incident_creation_cancelled`. An unrelated action command continues through
 the existing Bragi-to-Huginn typed proposal path. An allowlisted agent uses the
@@ -101,6 +113,13 @@ lifecycle directly from their bounded evidence readers; those correlations do no
 Incident projection rows. The temporal projection retains a durable canonical Incident id, display number, opening
 time, latest lifecycle state, and optional ticket id independently from its 100-row presentation
 history, so an old opening row cannot make a real Incident lose its identity.
+
+The Rust canonical Incident consumer stores its checkpoint in PostgreSQL for each broker stream,
+topic, and partition. On first startup it starts at the current end of the stream, as before. On
+restart it uses the stored checkpoint and advances only after Saga has recorded the canonical
+event or the current projection proves that a competing open is already covered. If storage is
+unavailable or the checkpoint is outside Kafka retention, it does not skip ahead. The checkpoint
+does not grant authority or change how other event types are consumed.
 
 The projection can attach a row without a top-level correlation only when its `event_id` equals an
 already-known correlation, or when an explicit incident lifecycle link resolves to exactly one

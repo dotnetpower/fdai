@@ -377,6 +377,9 @@ impl PantheonControlLoopState {
         self.spawn_saga_agent();
         self.spawn_forseti_agent();
         self.spawn_huginn_agent();
+        if let Some(dsn) = self.config.database_url.as_deref() {
+            crate::operational_alert_dispatcher::spawn_finding_delivery_worker(dsn);
+        }
         outbox_bridge::spawn_outbox_relay_and_consumer(self.bus.clone());
         self.roster.spawn_event_subscribers(&self.bus);
     }
@@ -426,10 +429,10 @@ impl PantheonControlLoopState {
                 }
 
                 match saga_append_audit_entry(dsn, &env).await {
-                    Ok((seq, entry_hash)) => {
+                    Ok(Some((seq, entry_hash, appended))) => {
                         {
                             let mut s = snapshot.write().await;
-                            s.saga_audit_entries_written += 1;
+                            s.saga_audit_entries_written += u64::from(appended);
                             s.saga_last_seq = Some(seq);
                         }
                         let audit_env = PantheonEnvelope {
@@ -453,6 +456,7 @@ impl PantheonControlLoopState {
                         };
                         let _ = bus.publish(PantheonAgent::Saga, TOPIC_OBJECT_AUDIT, audit_env);
                     }
+                    Ok(None) => {}
                     Err(err) => {
                         eprintln!("[pantheon:Saga] audit_log append failed (fail-safe shadow maintained): {err}");
                     }

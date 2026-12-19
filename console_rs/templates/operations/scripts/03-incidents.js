@@ -1128,6 +1128,7 @@
     const incCreateOfflineNotice = document.getElementById("incCreateOfflineNotice");
     let pendingDraftPayload = null;
     let incCreateInFlight = false;
+    let incCreateAttempt = null;
 
     function openIncCreateModal() {
       if (!incCreateModal) return;
@@ -1305,14 +1306,19 @@
         const live = window.fdaiV4Live;
         if (isLiveDataMode()) {
           if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
+          const fingerprint = JSON.stringify(payload);
+          if (incCreateAttempt?.fingerprint !== fingerprint) {
+            incCreateAttempt = { fingerprint, key: crypto.randomUUID() };
+          }
           const res = await live.fetchJson("/api/v4/operations/incidents", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify(payload),
+            body: JSON.stringify({ ...payload, idempotency_key: incCreateAttempt.key }),
           });
           if (res.ok && res.data?.recorded) {
             const upstreamId = res.data?.data?.id || res.data?.data?.incident_id || null;
             appendCreatedIncident(Object.assign({}, payload, { id: upstreamId }), "live");
+            incCreateAttempt = null;
             showToast("새 인시던트가 운영 원장에 정식 등록되었습니다.");
             opsPanelFetchedAt.delete("incidents");
             probeActivePanelApi("incidents", { force: true });

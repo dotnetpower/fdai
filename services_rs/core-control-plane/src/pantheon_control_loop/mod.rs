@@ -48,6 +48,7 @@ pub use part2_forseti_evaluate_with_opa::{evaluate_forseti_verdict_hot};
 #[allow(unused_imports)]
 use part2_forseti_evaluate_with_opa::{forseti_evaluate_with_opa, saga_append_audit_entry, upsert_state_kv, normalize_severity, severity_rank, sha256_hex, deterministic_uuid_v4, current_unix_secs};
 pub mod canonical_incident_projection;
+mod canonical_incident_cursor;
 pub mod outbox_bridge;
 pub mod pantheon_roster_workers;
 

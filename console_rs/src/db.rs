@@ -350,6 +350,37 @@ impl DbHandle {
         action_kind: &str,
         idempotency_key: &str,
     ) -> Result<Value, String> {
+        self.write_audited_kv(key, payload_json, actor, action_kind, idempotency_key, false)
+            .await
+    }
+
+    pub(crate) async fn create_audited_manual_incident(
+        &self,
+        key: &str,
+        payload_json: &str,
+        actor: &str,
+        idempotency_key: &str,
+    ) -> Result<Value, String> {
+        self.write_audited_kv(
+            key,
+            payload_json,
+            actor,
+            "operations.incident.create",
+            idempotency_key,
+            true,
+        )
+        .await
+    }
+
+    async fn write_audited_kv(
+        &self,
+        key: &str,
+        payload_json: &str,
+        actor: &str,
+        action_kind: &str,
+        idempotency_key: &str,
+        create_incident: bool,
+    ) -> Result<Value, String> {
         let is_settings_key = key.starts_with("settings:");
         let can_write = if is_settings_key {
             self.allow_mutations || self.allow_settings_writes
@@ -386,7 +417,8 @@ impl DbHandle {
             .map_err(|_| String::from("db_semaphore_closed"))?;
         let q_key = pg_quote_literal(key);
         let q_val = pg_quote_literal(payload_json);
-        let audit_key = format!("console-audit:{action_kind}:{idempotency_key}");
+        let audit_ref = if create_incident { key } else { idempotency_key };
+        let audit_key = format!("console-audit:{action_kind}:{audit_ref}");
         let audit_record = json!({
             "schema_version": "1.0.0",
             "key": key,
@@ -397,17 +429,24 @@ impl DbHandle {
         });
         let q_audit_key = pg_quote_literal(&audit_key);
         let q_audit_val = pg_quote_literal(&audit_record.to_string());
-        let sql = format!(
-            "BEGIN; \
-             INSERT INTO state_kv (key, value, updated_at) VALUES ({q_key}, {q_val}::jsonb, NOW()) \
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
-             INSERT INTO state_kv (key, value, updated_at) VALUES ({q_audit_key}, {q_audit_val}::jsonb, NOW()) \
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
-             COMMIT;"
-        );
-        tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
+        let sql = if create_incident {
+            Self::manual_incident_insert_sql(&q_key, &q_val, &q_audit_key, &q_audit_val)
+        } else {
+            format!(
+                "BEGIN; \
+                 INSERT INTO state_kv (key, value, updated_at) VALUES ({q_key}, {q_val}::jsonb, NOW()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
+                 INSERT INTO state_kv (key, value, updated_at) VALUES ({q_audit_key}, {q_audit_val}::jsonb, NOW()) \
+                 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
+                 COMMIT;"
+            )
+        };
+        let result = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
             .await
             .map_err(|_| String::from("pg_mutation_timeout"))??;
+        if create_incident && result.rows.is_empty() {
+            return Err(String::from("incident_idempotency_conflict"));
+        }
         Ok(json!({
             "persisted": true,
             "key": key,
@@ -418,6 +457,28 @@ impl DbHandle {
             "audit_enqueued": true,
             "audit_key": audit_key
         }))
+    }
+
+    fn manual_incident_insert_sql(
+        q_key: &str,
+        q_val: &str,
+        q_audit_key: &str,
+        q_audit_val: &str,
+    ) -> String {
+        // The conflict action obtains the original row even when the first request
+        // commits while this statement is waiting for its unique key.
+        format!(
+            "WITH recorded AS ( \
+                 INSERT INTO state_kv (key, value, updated_at) VALUES ({q_key}, {q_val}::jsonb, NOW()) \
+                 ON CONFLICT (key) DO UPDATE SET value = state_kv.value \
+                 WHERE state_kv.value - 'observed_unix_ms' = EXCLUDED.value - 'observed_unix_ms' \
+                 RETURNING key \
+             ), audited AS ( \
+                 INSERT INTO state_kv (key, value, updated_at) \
+                 SELECT {q_audit_key}, {q_audit_val}::jsonb, NOW() FROM recorded \
+                 ON CONFLICT (key) DO NOTHING \
+             ) SELECT key FROM recorded"
+        )
     }
 
     /// Executes a strictly bounded loopback-only transactional DML batch scoped exclusively to
@@ -497,6 +558,22 @@ impl DbHandle {
     /// `code_security_*` tables (never allows `DROP`/`TRUNCATE`/`ALTER` or remote DBs).
     pub async fn execute_code_security_dml(&self, sql: &str) -> Result<PgQueryResult, String> {
         validate_code_security_dml_sql(sql)?;
+        self.execute_validated_code_security_dml(sql).await
+    }
+
+    pub(crate) async fn execute_code_security_finding_dml(
+        &self,
+        sql: &str,
+    ) -> Result<PgQueryResult, String> {
+        validate_code_security_dml_sql(sql)?;
+        let body = sql
+            .strip_prefix("BEGIN;")
+            .ok_or_else(|| String::from("finding_transaction_required"))?;
+        let guarded = format!("{}{body}", fdai_adapter_postgres::BEGIN_FINDING_WRITE_SQL);
+        self.execute_validated_code_security_dml(&guarded).await
+    }
+
+    async fn execute_validated_code_security_dml(&self, sql: &str) -> Result<PgQueryResult, String> {
         if !(self.allow_mutations || self.allow_settings_writes) {
             return Err(String::from("db_writes_disabled"));
         }

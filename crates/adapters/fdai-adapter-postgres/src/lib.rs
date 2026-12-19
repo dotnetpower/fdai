@@ -27,6 +27,11 @@ const MAX_QUERY_ROWS: usize = 250_000;
 const MAX_QUERY_COLUMNS: usize = 4_096;
 const MAX_ERROR_DRAIN_FRAMES: usize = 64;
 
+// Keep the deployed lock key: every writer checks the open pair after acquiring it.
+pub const BEGIN_FINDING_WRITE_SQL: &str =
+    "BEGIN ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = '5s'; \
+     SELECT pg_advisory_xact_lock(hashtext('fdai:forseti:finding-reconcile')::bigint);";
+
 struct PooledPgConn {
     client: PgWireClient,
     returned_at: Instant,

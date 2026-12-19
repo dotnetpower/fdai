@@ -1281,7 +1281,9 @@ async fn project_attack_paths_to_canonical_ontology(
     }
     sql.push_str(" COMMIT;");
     if count > 0 {
-        let _ = db.execute_code_security_dml(&sql).await;
+        if db.execute_code_security_finding_dml(&sql).await.is_err() {
+            eprintln!("code_security_finding_projection_failed");
+        }
     }
 }
 

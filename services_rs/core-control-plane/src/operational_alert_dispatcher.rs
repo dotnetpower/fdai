@@ -10,6 +10,9 @@
 //!    `execution_authority = false`).
 //! 4. Operator HTTP endpoints (`GET /internal/alerts/status`, `GET /internal/alerts/recent`,
 //!    `POST /internal/alerts/ack`).
+//!
+//! Forseti persists each new high-severity Finding and its Console alert together before
+//! applying the external dispatch gate. That commit is not a receipt for external delivery.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
@@ -772,7 +775,7 @@ pub fn build_alert_delivery_receipt_sql(
         "latency_ms": outcome.latency_ms,
         "duplicate_risk": false,
         "created_at": now_iso,
-        "terminal_at": now_iso,
+        "terminal_at": (state != "accepted").then_some(now_iso),
         "execution_authority": false,
         "secrets_exposed": false,
     });
@@ -808,14 +811,20 @@ pub fn build_channel_breaker_upsert_sql(
     });
     let k_q = pg_quote_literal(&kv_key);
     let v_q = pg_quote_literal(&kv_val.to_string());
+    let upsert_kv = format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_q}, {v_q}::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW();"
+    );
+    if matches!(clean_ch, "webhook" | "email") {
+        // The conversation breaker table only admits web, Slack, and Teams.
+        return upsert_kv;
+    }
     let aid_q = pg_quote_literal(&adapter_id);
     let ch_q = pg_quote_literal(clean_ch);
     let mode_q = pg_quote_literal(mode);
     let reason_q = pg_quote_literal(reason);
     format!(
-        "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_q}, {v_q}::jsonb, NOW()) \
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW(); \
-         INSERT INTO conversation_adapter_breaker (adapter_id, channel_kind, mode, failure_timestamps, revision, updated_at, updated_by, reason) \
+        "{upsert_kv} INSERT INTO conversation_adapter_breaker (adapter_id, channel_kind, mode, failure_timestamps, revision, updated_at, updated_by, reason) \
          VALUES ({aid_q}, {ch_q}, {mode_q}, '[]'::jsonb, 1, NOW(), 'core-alert-dispatcher', {reason_q}) \
          ON CONFLICT (adapter_id) DO UPDATE SET mode = EXCLUDED.mode, revision = conversation_adapter_breaker.revision + 1, updated_at = NOW(), updated_by = 'core-alert-dispatcher', reason = EXCLUDED.reason;"
     )
@@ -915,22 +924,49 @@ async fn post_webhook_bounded(url: &str, payload: &Value) -> WebhookDispatchOutc
     }
 }
 
-async fn execute_alert_pg_sql(pg_client: Option<&mut PgWireClient>, sql: &str) {
+async fn execute_alert_pg_sql(
+    pg_client: Option<&mut PgWireClient>,
+    sql: &str,
+) -> Result<(), &'static str> {
     if let Some(client) = pg_client {
-        let _ = client.simple_query(sql).await;
-    } else if let Ok(dsn) =
-        std::env::var("FDAI_DATABASE_URL").or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
-    {
-        if let Ok(cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim()) {
-            if let Ok(mut c) = PgWireClient::connect(&cfg).await {
-                let _ = c.simple_query(sql).await;
-                let _ = c.terminate().await;
-            }
-        }
+        return client
+            .simple_query(sql)
+            .await
+            .map(|_| ())
+            .map_err(|_| "alert_database_write_failed");
     }
+    let dsn = std::env::var("FDAI_DATABASE_URL")
+        .or_else(|_| std::env::var("FDAI_STATE_STORE_DSN"))
+        .map_err(|_| "alert_database_unconfigured")?;
+    let cfg = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn.trim())
+        .map_err(|_| "alert_database_config_invalid")?;
+    let mut client = PgWireClient::connect(&cfg)
+        .await
+        .map_err(|_| "alert_database_connection_failed")?;
+    client
+        .simple_query(sql)
+        .await
+        .map(|_| ())
+        .map_err(|_| "alert_database_write_failed")
+}
+
+fn alert_delivery_id(channel: &str, binding: &str, alert_id: &str, now_secs: u64) -> String {
+    format!("dlv-{channel}-{binding}-{alert_id}-{now_secs}")
 }
 
 pub async fn dispatch_operational_alert(
+    pg_client: Option<&mut PgWireClient>,
+    event: OperationalAlertEvent,
+) -> AlertDeltaDecision {
+    dispatch_alert(pg_client, event).await
+}
+
+mod finding_delivery;
+pub(crate) use finding_delivery::{
+    enqueue_finding_deliveries, record_committed_finding_alert, spawn_finding_delivery_worker,
+};
+
+async fn dispatch_alert(
     mut pg_client: Option<&mut PgWireClient>,
     event: OperationalAlertEvent,
 ) -> AlertDeltaDecision {
@@ -985,78 +1021,14 @@ pub async fn dispatch_operational_alert(
     };
 
     let persist_sql = build_operational_alert_persist_sql(&alert_id, &event);
-    execute_alert_pg_sql(pg_client.as_deref_mut(), &persist_sql).await;
+    if let Err(code) = execute_alert_pg_sql(pg_client.as_deref_mut(), &persist_sql).await {
+        eprintln!("[operational-alert-dispatcher] alert={alert_id} stage=console_persist code={code}");
+    }
 
     let mut webhook_ok = false;
     if event.severity >= AlertSeverity::High && allow_webhook_burst {
-        let console_base = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
-            .ok()
-            .or_else(|| std::env::var("FDAI_CONSOLE_ORIGIN").ok());
-        let console_url = build_console_alert_deep_link(console_base.as_deref(), &alert_id, &event);
-        let webhook_payload = json!({
-            "text": format!(
-                "[FDAI {}] {} ({}) — {} | target={} | detail={}",
-                event.severity.as_str().to_ascii_uppercase(),
-                event.title,
-                event.alert_kind,
-                event.summary,
-                event.resource_id,
-                console_url
-            ),
-            "alert_id": alert_id,
-            "severity": event.severity.as_str(),
-            "source": event.source,
-            "alert_kind": event.alert_kind,
-            "resource_id": event.resource_id,
-            "recommended_guard": event.recommended_guard,
-            "console_url": console_url,
-            "observed_at": event.observed_at,
-            "execution_authority": false,
-        });
-        let mut seen_urls = std::collections::BTreeSet::<String>::new();
-        let mut dispatch_targets: Vec<(&'static str, String, Value)> = Vec::new();
-        for (env_key, channel) in [
-            ("FDAI_ALERT_WEBHOOK_URL", "webhook"),
-            ("FDAI_SLACK_OPS_WEBHOOK_URL", "slack"),
-            ("FDAI_SLACK_WEBHOOK_URL", "slack"),
-        ] {
-            if let Ok(raw_url) = std::env::var(env_key) {
-                let trimmed = raw_url.trim().to_string();
-                if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
-                    dispatch_targets.push((channel, trimmed, webhook_payload.clone()));
-                }
-            }
-        }
-        for env_key in ["FDAI_TEAMS_OPS_ENDPOINT", "FDAI_TEAMS_WEBHOOK_URL"] {
-            if let Ok(teams_url) = std::env::var(env_key) {
-                let trimmed = teams_url.trim().to_string();
-                if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
-                    let card = build_teams_adaptive_card_payload(&alert_id, &event, &console_url);
-                    dispatch_targets.push(("teams", trimmed, card));
-                }
-            }
-        }
-        if let Ok(email_url) = std::env::var("FDAI_EMAIL_WEBHOOK_URL") {
-            let trimmed = email_url.trim().to_string();
-            if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
-                let mut recipients: Vec<String> = std::env::var("FDAI_ALERT_EMAIL_TO")
-                    .unwrap_or_default()
-                    .split([',', ';'])
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty() && s.contains('@'))
-                    .collect();
-                if recipients.is_empty() {
-                    if let Some(custom_email) = load_console_custom_alert_email().await {
-                        recipients.push(custom_email);
-                    }
-                }
-                let mail_payload =
-                    build_email_relay_payload(&alert_id, &event, &console_url, &recipients);
-                dispatch_targets.push(("email", trimmed, mail_payload));
-            }
-        }
-
-        for (channel, url, payload) in dispatch_targets {
+        let dispatch_targets = collect_alert_targets(&alert_id, &event).await;
+        for (channel, binding, url, payload) in dispatch_targets {
             let circuit_open = ledger()
                 .lock()
                 .map(|mut g| is_channel_circuit_open(&mut g, channel, now_secs))
@@ -1083,11 +1055,8 @@ pub async fn dispatch_operational_alert(
                 .lock()
                 .map(|mut g| record_channel_outcome(&mut g, channel, &outcome, now_secs, &now_iso))
                 .unwrap_or_else(|_| (String::from("closed"), String::from("ledger_poisoned")));
-            let delivery_id = format!(
-                "dlv-{channel}-{alert_id}-{}",
-                now_secs
-            );
-            let delivery_state = if outcome.ok { "delivered" } else { "failed" };
+            let delivery_id = alert_delivery_id(channel, binding, &alert_id, now_secs);
+            let delivery_state = if outcome.ok { "accepted" } else { "failed" };
             let receipt_sql = build_alert_delivery_receipt_sql(
                 &delivery_id,
                 &alert_id,
@@ -1100,7 +1069,9 @@ pub async fn dispatch_operational_alert(
             let breaker_sql =
                 build_channel_breaker_upsert_sql(channel, &breaker_mode, &breaker_reason, &now_iso);
             let combined_sql = format!("{receipt_sql} {breaker_sql}");
-            execute_alert_pg_sql(pg_client.as_deref_mut(), &combined_sql).await;
+            if let Err(code) = execute_alert_pg_sql(pg_client.as_deref_mut(), &combined_sql).await {
+                eprintln!("[operational-alert-dispatcher] alert={alert_id} delivery={delivery_id} stage=receipt_persist code={code}");
+            }
         }
     }
 
@@ -1124,6 +1095,82 @@ pub async fn dispatch_operational_alert(
         });
     }
     decision
+}
+
+type AlertTarget = (&'static str, &'static str, String, Value);
+
+async fn collect_alert_targets(alert_id: &str, event: &OperationalAlertEvent) -> Vec<AlertTarget> {
+    let console_base = std::env::var("FDAI_CONSOLE_PUBLIC_URL")
+        .ok()
+        .or_else(|| std::env::var("FDAI_CONSOLE_ORIGIN").ok());
+    let console_url = build_console_alert_deep_link(console_base.as_deref(), alert_id, event);
+    let webhook_payload = json!({
+        "text": format!(
+            "[FDAI {}] {} ({}) — {} | target={} | detail={}",
+            event.severity.as_str().to_ascii_uppercase(),
+            event.title,
+            event.alert_kind,
+            event.summary,
+            event.resource_id,
+            console_url
+        ),
+        "alert_id": alert_id,
+        "severity": event.severity.as_str(),
+        "source": event.source,
+        "alert_kind": event.alert_kind,
+        "resource_id": event.resource_id,
+        "recommended_guard": event.recommended_guard,
+        "console_url": console_url,
+        "observed_at": event.observed_at,
+        "execution_authority": false,
+    });
+    let mut seen_urls = std::collections::BTreeSet::<String>::new();
+    let mut dispatch_targets = Vec::new();
+    for (env_key, channel, binding) in [
+        ("FDAI_ALERT_WEBHOOK_URL", "webhook", "default"),
+        ("FDAI_SLACK_OPS_WEBHOOK_URL", "slack", "ops"),
+        ("FDAI_SLACK_WEBHOOK_URL", "slack", "default"),
+    ] {
+        if let Ok(raw_url) = std::env::var(env_key) {
+            let trimmed = raw_url.trim().to_string();
+            if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
+                dispatch_targets.push((channel, binding, trimmed, webhook_payload.clone()));
+            }
+        }
+    }
+    for (env_key, binding) in [
+        ("FDAI_TEAMS_OPS_ENDPOINT", "ops"),
+        ("FDAI_TEAMS_WEBHOOK_URL", "default"),
+    ] {
+        if let Ok(teams_url) = std::env::var(env_key) {
+            let trimmed = teams_url.trim().to_string();
+            if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
+                let card = build_teams_adaptive_card_payload(alert_id, event, &console_url);
+                dispatch_targets.push(("teams", binding, trimmed, card));
+            }
+        }
+    }
+    if let Ok(email_url) = std::env::var("FDAI_EMAIL_WEBHOOK_URL") {
+        let trimmed = email_url.trim().to_string();
+        if !trimmed.is_empty() && seen_urls.insert(trimmed.clone()) {
+            let mut recipients: Vec<String> = std::env::var("FDAI_ALERT_EMAIL_TO")
+                .unwrap_or_default()
+                .split([',', ';'])
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && s.contains('@'))
+                .collect();
+            if recipients.is_empty() {
+                if let Some(custom_email) = load_console_custom_alert_email().await {
+                    recipients.push(custom_email);
+                }
+            }
+            let mail_payload =
+                build_email_relay_payload(alert_id, event, &console_url, &recipients);
+            dispatch_targets.push(("email", "default", trimmed, mail_payload));
+        }
+    }
+
+    dispatch_targets
 }
 
 async fn require_alert_operator(
@@ -1298,6 +1345,40 @@ pub fn build_operational_alert_routes() -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_receipts_for_distinct_bindings_of_the_same_channel_do_not_collide() {
+        let alert = "alert-test";
+        for channel in ["slack", "teams"] {
+            let ops = alert_delivery_id(channel, "ops", alert, 1000);
+            let default = alert_delivery_id(channel, "default", alert, 1000);
+            assert_ne!(ops, default);
+            assert_eq!(ops, alert_delivery_id(channel, "ops", alert, 1000));
+        }
+    }
+
+    #[test]
+    fn provider_acceptance_does_not_close_the_delivery_receipt() {
+        let outcome = WebhookDispatchOutcome {
+            ok: true,
+            http_status: Some(202),
+            error_code: None,
+            error_detail: None,
+            latency_ms: 10,
+            permanent_client_error: false,
+        };
+        let sql = build_alert_delivery_receipt_sql(
+            "delivery-test",
+            "alert-test",
+            "teams",
+            "accepted",
+            &outcome,
+            "scope-test",
+            "2026-01-01T00:00:00Z",
+        );
+        assert!(sql.contains(r#""state":"accepted""#));
+        assert!(sql.contains(r#""terminal_at":null"#));
+    }
 
     #[test]
     fn alert_delta_gate_suppresses_repeats_and_immediately_emits_escalations() {

@@ -1,5 +1,324 @@
 
+use super::part2_forseti_evaluate_with_opa::read_rule_activation_overrides;
 use super::*;
+use tokio::io::AsyncReadExt;
+use tokio::net::{TcpListener, TcpStream};
+
+async fn reply_pg(
+    socket: &mut TcpStream,
+    tag: u8,
+    payload: &[u8],
+) -> std::io::Result<()> {
+    socket.write_u8(tag).await?;
+    socket.write_u32((payload.len() + 4) as u32).await?;
+    socket.write_all(payload).await
+}
+
+async fn script_pg_queries(
+    listener: TcpListener,
+    queries: &[(&str, Option<&[&str]>)],
+) -> std::io::Result<()> {
+    let (mut socket, _) = listener.accept().await?;
+    let len = socket.read_u32().await? as usize;
+    socket.read_exact(&mut vec![0; len - 4]).await?;
+    reply_pg(&mut socket, b'R', &0_i32.to_be_bytes()).await?;
+    reply_pg(&mut socket, b'Z', b"I").await?;
+    for (query, row) in queries.iter().copied() {
+        assert_eq!(socket.read_u8().await?, b'Q');
+        let len = socket.read_u32().await? as usize;
+        let mut sql = vec![0; len - 4];
+        socket.read_exact(&mut sql).await?;
+        assert!(String::from_utf8_lossy(&sql).contains(query));
+        if let Some(row) = row {
+            if !row.is_empty() {
+                let mut data = (row.len() as u16).to_be_bytes().to_vec();
+                for cell in row {
+                    data.extend_from_slice(&(cell.len() as u32).to_be_bytes());
+                    data.extend_from_slice(cell.as_bytes());
+                }
+                reply_pg(&mut socket, b'D', &data).await?;
+            }
+            reply_pg(&mut socket, b'C', b"SELECT 0\0").await?;
+        } else {
+            reply_pg(&mut socket, b'E', b"SERROR\0C42501\0Mtest query rejected\0\0").await?;
+        }
+        reply_pg(&mut socket, b'Z', b"I").await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn rule_activation_read_failure_abstains_instead_of_evaluating_catalog_defaults()
+-> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let dsn = format!("postgres://test@{}/test?sslmode=disable", listener.local_addr()?);
+    let (result, server) = tokio::time::timeout(
+        Duration::from_secs(3),
+        async {
+            tokio::join!(
+                forseti_evaluate_with_opa(
+                    &dsn,
+                    Some(Path::new("unused-opa")),
+                    Path::new(env!("CARGO_MANIFEST_DIR")),
+                    None,
+                    "2026-01-01T00:00:00Z",
+                ),
+                script_pg_queries(
+                    listener,
+                    &[("operator-state:governance:rule-activation", None)],
+                ),
+            )
+        },
+    )
+    .await?;
+    server?;
+    assert_eq!(result.err().as_deref(), Some("rule_activation_overrides_read_failed"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn incident_projection_read_failure_does_not_produce_incident_envelopes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let dsn = format!("postgres://test@{}/test?sslmode=disable", listener.local_addr()?);
+    let finding = ["fixture-rule", "scope-fixture/vm", "medium", "open", "", "", "", "", ""];
+    let queries = [
+        ("FROM ontology_finding", Some(finding.as_slice())),
+        ("FROM operator_incident_projection", None),
+    ];
+    let (result, server) = tokio::time::timeout(
+        Duration::from_secs(3),
+        async {
+            tokio::join!(
+                canonical_incident_projection::build_canonical_incident_envelopes_from_db(
+                    &dsn,
+                    "2026-01-01T00:00:00Z",
+                ),
+                script_pg_queries(listener, &queries),
+            )
+        },
+    )
+    .await?;
+    server?;
+    assert_eq!(
+        result.err().as_deref(),
+        Some("canonical_incident_projection_read_failed")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn saga_reuses_the_recorded_incident_receipt_on_replay()
+-> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let dsn = format!("postgres://test@{}/test?sslmode=disable", listener.local_addr()?);
+    let envelope = PantheonEnvelope {
+        event_id: deterministic_uuid_v4("fixture-incident-replay"),
+        correlation_id: String::from("fixture-correlation"),
+        idempotency_key: String::from("fixture-idempotency"),
+        topic: String::from(TOPIC_OBJECT_VERDICT),
+        publisher: String::from(PantheonAgent::Forseti.as_str()),
+        emitted_at: String::from("2026-01-01T00:00:00Z"),
+        payload: json!({"action_kind": "incident.open"}),
+    };
+    let receipt = ["12", "recorded-entry-hash", "true"];
+    let queries = [
+        ("BEGIN", Some(&[][..])),
+        ("pg_advisory_xact_lock", Some(&[][..])),
+        ("FROM audit_log WHERE event_id", Some(receipt.as_slice())),
+        ("COMMIT", Some(&[][..])),
+    ];
+    let (result, server) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            saga_append_audit_entry(&dsn, &envelope),
+            script_pg_queries(listener, &queries),
+        )
+    }).await?;
+    server?;
+    assert_eq!(result?, Some((12, String::from("recorded-entry-hash"), false)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn canonical_incident_exact_projection_ignores_roster_recency()
+-> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let dsn = format!("postgres://test@{}/test?sslmode=disable", listener.local_addr()?);
+    let finding = ["fixture-rule", "scope-fixture/vm", "medium", "open", "", "", "", "", ""];
+    let (correlation, id, number) =
+        canonical_incident_projection::canonical_incident_identity("fixture-rule", "scope-fixture");
+    let exact_lookup = format!("AND correlation_id IN ('{correlation}')");
+    let existing = [correlation.as_str(), "open", id.as_str(), number.as_str(), "fixture-rule", "scope-fixture"];
+    let queries = [
+        ("FROM ontology_finding", Some(finding.as_slice())),
+        (exact_lookup.as_str(), Some(existing.as_slice())),
+        ("operator-projection:operations:scope.effective", Some(&[][..])),
+    ];
+    let (result, server) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(
+            canonical_incident_projection::build_canonical_incident_envelopes_from_db(
+                &dsn, "2026-01-01T00:00:00Z",
+            ),
+            script_pg_queries(listener, &queries),
+        )
+    }).await?;
+    server?;
+    assert!(result?.is_empty(), "existing open incident must not be re-created");
+    Ok(())
+}
+
+#[tokio::test]
+async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    let Some(opa) = resolve_opa_binary() else {
+        return Ok(());
+    };
+    let policies = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../policies");
+    let resource_id = "scope-test/resource-group/rg-1/vm-1";
+    let filter = BTreeSet::from([String::from(resource_id)]);
+    let resource = json!({"name":"vm-1", "type":"compute.vm", "properties":{"tags":{}}}).to_string();
+    let finding_id = "00000000-0000-0000-0000-000000000001";
+    for (enabled, already_open, cross_producer_open, severity, rejection) in [
+        (true, false, false, "medium", None),
+        (true, true, false, "high", None),
+        (true, false, true, "high", None),
+        (false, false, false, "medium", None),
+        (
+            true,
+            false,
+            false,
+            "medium",
+            Some(("INSERT INTO ontology_finding", "finding_insert_failed")),
+        ),
+        (
+            true,
+            false,
+            false,
+            "high",
+            Some(("fdai_operational_alerts", "finding_console_alert_write_failed")),
+        ),
+        (
+            true,
+            false,
+            false,
+            "high",
+            Some(("COMMIT", "finding_reconciliation_commit_failed")),
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let dsn = format!("postgres://test@{addr}/test?sslmode=disable");
+        let version = format!("finding-reconcile-{addr}-{enabled}-{already_open}-{severity}");
+        let catalog_version = [version.as_str(), "1", "1"];
+        let rules = json!([{
+            "id": "test-rego", "resource_type": "compute.vm", "severity": severity, "origin": "active",
+            "check_logic": {"kind": "rego", "reference": "policies/compute/vm_environment_tag_required.rego"}
+        }]).to_string();
+        let catalog = [version.as_str(), "1", "1", &rules];
+        let ontology_row = [resource_id, &resource];
+        let existing = [finding_id, "test-rego", resource_id];
+        let inserted = [finding_id];
+        let activation = json!({"enabled": enabled}).to_string();
+        let activation_row = [
+            "operator-state:governance:rule-activation:test-rego",
+            &activation,
+        ];
+        let mut queries: Vec<(&str, Option<&[&str]>)> = vec![
+            ("rule-activation:", Some(&activation_row)),
+            ("current_database()", Some(&catalog_version)),
+            ("value->'rules'", Some(&catalog)),
+            ("FROM ontology_resource", Some(&ontology_row)),
+            ("pg_advisory_xact_lock", Some(&[])),
+            ("FROM ontology_finding", Some(if already_open { &existing } else { &[] })),
+        ];
+        if enabled && !already_open {
+            if cross_producer_open {
+                queries.push(("AND NOT EXISTS (SELECT 1 FROM ontology_finding", Some(&[])));
+                queries.push(("SELECT 1 FROM ontology_finding", Some(&["1"])));
+            } else {
+                queries.push(("INSERT INTO ontology_finding", Some(&inserted)));
+            }
+            if severity == "high" && !cross_producer_open {
+                queries.push(("fdai_operational_alerts", Some(&[])));
+            }
+        }
+        queries.extend([("COMMIT", Some(&[][..])), ("observation-campaign:source:rules", Some(&[][..]))]);
+        if let Some((rejected, _)) = rejection {
+            let index = queries.iter().position(|(query, _)| *query == rejected).unwrap();
+            queries[index].1 = None;
+            queries.truncate(index + 1);
+        }
+        let (result, server) = tokio::time::timeout(Duration::from_secs(8), async {
+            tokio::join!(
+                forseti_evaluate_with_opa(&dsn, Some(&opa), &policies, Some(&filter), "2026-01-01T00:00:00Z"),
+                script_pg_queries(listener, &queries),
+            )
+        }).await?;
+        server?;
+        if let Some((_, expected)) = rejection {
+            assert_eq!(result.err().as_deref(), Some(expected));
+        } else {
+            let report = result?;
+            assert_eq!(report.open_findings, usize::from(enabled));
+            assert_eq!(
+                report.newly_opened,
+                usize::from(enabled && !already_open && !cross_producer_open)
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn individual_rule_toggles_override_bulk_regardless_of_read_order() -> Result<(), String> {
+    let rows = [
+        vec![
+            Some(String::from("operator-state:governance:rule-activation:rule-a")),
+            Some(json!({"enabled": false}).to_string()),
+        ],
+        vec![
+            Some(String::from("operator-state:governance:rule-activation:rule-b")),
+            Some(json!({"enabled": true}).to_string()),
+        ],
+        vec![
+            Some(String::from(RULE_ACTIVATIONS_KV_KEY)),
+            Some(json!({"activations": {
+                "rule-a": {"enabled": true},
+                "rule-b": {"enabled": true, "mode": "Disabled"},
+                "rule-c": {"enabled": true, "mode": "Disabled"}
+            }}).to_string()),
+        ],
+    ];
+    let toggles = read_rule_activation_overrides(&rows)?;
+    assert_eq!(
+        toggles,
+        BTreeMap::from([
+            (String::from("rule-a"), false),
+            (String::from("rule-b"), true),
+            (String::from("rule-c"), false),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn incomplete_rule_toggles_are_not_treated_as_catalog_defaults() {
+    let malformed = vec![
+        Some(String::from(RULE_ACTIVATIONS_KV_KEY)),
+        Some(json!({"activations": {"rule-a": {"enabled": "false"}}}).to_string()),
+    ];
+    assert!(read_rule_activation_overrides(&[malformed]).is_err());
+    let rows: Vec<_> = (0..5_001)
+        .map(|index| {
+            vec![
+                Some(format!("operator-state:governance:rule-activation:rule-{index}")),
+                Some(json!({"enabled": false}).to_string()),
+            ]
+        })
+        .collect();
+    assert!(read_rule_activation_overrides(&rows[..5_000]).is_ok());
+    assert!(read_rule_activation_overrides(&rows).is_err());
+}
 
 #[test]
 fn single_writer_topic_ownership_is_strictly_enforced() {

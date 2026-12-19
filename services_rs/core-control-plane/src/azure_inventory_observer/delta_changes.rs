@@ -860,7 +860,9 @@ pub(super) async fn persist_cloud_security_posture_findings(
     if let Ok(q) = client
         .simple_query(
             "SELECT rule_id, resource_ref FROM ontology_finding \
-             WHERE state = 'open' AND (rule_id LIKE 'defender.%' OR rule_id LIKE 'azure-policy.%') \
+             WHERE state = 'open' \
+               AND details->>'source_provider' IN ('defender_for_cloud', 'azure_policy') \
+               AND (rule_id LIKE 'defender.%' OR rule_id LIKE 'azure-policy.%') \
              LIMIT 20000",
         )
         .await
@@ -887,22 +889,38 @@ pub(super) async fn persist_cloud_security_posture_findings(
             "execution_authority": false,
         });
         let rref_lit = pg_quote_literal(&f.resource_ref);
+        let rule_lit = pg_quote_literal(&f.rule_id);
         let ins_sql = format!(
             "INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, details, detected_at) \
-             SELECT {}, r.id, {}, 'open', {}::jsonb, {}::timestamptz \
-             FROM ontology_resource r WHERE r.id = {} \
+             SELECT {rule_lit}, r.id, {}, 'open', {}::jsonb, {}::timestamptz \
+             FROM ontology_resource r WHERE r.id = {rref_lit} \
+               AND NOT EXISTS (SELECT 1 FROM ontology_finding \
+                 WHERE rule_id = {rule_lit} AND resource_ref = r.id AND state = 'open') \
              RETURNING id",
-            pg_quote_literal(&f.rule_id),
             pg_quote_literal(&f.severity),
             pg_quote_literal(&details.to_string()),
             pg_quote_literal(now_iso),
-            rref_lit,
         );
         if client
-            .simple_query(&ins_sql)
+            .simple_query(fdai_http_runtime::pg_adapter::BEGIN_FINDING_WRITE_SQL)
             .await
-            .is_ok_and(|q| !q.rows.is_empty())
+            .is_err()
         {
+            eprintln!("azure_posture_finding_transaction_begin_failed");
+            return (inserted, 0);
+        }
+        let result = match client.simple_query(&ins_sql).await {
+            Ok(result) => result,
+            Err(_) => {
+                eprintln!("azure_posture_finding_insert_failed");
+                return (inserted, 0);
+            }
+        };
+        if client.simple_query("COMMIT").await.is_err() {
+            eprintln!("azure_posture_finding_commit_unconfirmed");
+            return (inserted, 0);
+        }
+        if !result.rows.is_empty() {
             inserted += 1;
             existing_open.insert((f.rule_id.clone(), f.resource_ref.clone()));
             let alert_sev = crate::operational_alert_dispatcher::AlertSeverity::parse_lossy(&f.severity);
@@ -949,7 +967,8 @@ pub(super) async fn persist_cloud_security_posture_findings(
             }
             let res_sql = format!(
                 "UPDATE ontology_finding SET state = 'resolved' \
-                 WHERE state = 'open' AND rule_id = {} AND resource_ref = {}",
+                 WHERE state = 'open' AND rule_id = {} AND resource_ref = {} \
+                   AND details->>'source_provider' IN ('defender_for_cloud', 'azure_policy')",
                 pg_quote_literal(rule_id),
                 pg_quote_literal(resource_ref),
             );

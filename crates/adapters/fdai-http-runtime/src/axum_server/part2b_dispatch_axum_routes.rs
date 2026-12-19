@@ -874,29 +874,20 @@ pub(super) async fn dispatch_axum_request_tail(
             json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
         }
         ("GET", "/incidents") => {
-            let body = match state.infra.query_incidents(&query_str, &now_iso).await {
-                Some(live) => live,
-                None => serde_json::json!({
-                    "items": [],
-                    "next_cursor": null,
-                    "metrics": {
-                        "source": "rust-axum-state",
-                        "snapshot_seq": 0,
-                        "denominator": 0,
-                        "matched_total": 0,
-                        "truncated": false,
-                        "window_from": null,
-                        "window_to": null,
-                        "cohorts": {"agent_mitigated":0,"agent_assisted":0,"human_mitigated":0,"pending":0,"integrity_excluded":0},
-                        "drilldown": {"agent_mitigated":[],"agent_assisted":[],"human_mitigated":[],"pending":[],"integrity_excluded":[]},
-                        "drilldown_truncated": {"agent_mitigated":false,"agent_assisted":false,"human_mitigated":false,"pending":false,"integrity_excluded":false},
-                        "median_time_to_mitigate_seconds": null,
-                        "time_to_mitigate_sample_size": 0,
-                        "terminal_rule": "resolved_and_independently_verified"
-                    }
-                }),
-            };
-            json_api_response(StatusCode::OK, &body, entitlement, &[], head_only)
+            match state.infra.query_incidents(&query_str, &now_iso).await {
+                Some(body) => json_api_response(StatusCode::OK, &body, entitlement, &[], head_only),
+                None => json_api_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    &serde_json::json!({
+                        "reason": "incident_projection_unavailable",
+                        "measurement_status": "not-measured",
+                        "execution_authority": false,
+                    }),
+                    entitlement,
+                    &[],
+                    head_only,
+                ),
+            }
         }
         ("GET", "/hil-queue") => {
             let body = serde_json::json!({"items": [], "total": 0, "detail_level": "full"});

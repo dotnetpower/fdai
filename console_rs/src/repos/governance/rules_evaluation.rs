@@ -482,7 +482,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     let lim = clamp_limit(limit, if summary_only { 30 } else { 100 }, 200);
     let off = offset.unwrap_or(0).min(100_000);
 
-    let (snap_res, overrides_map, outcomes_map, onto_index) = tokio::join!(
+    let (snap_res, overrides_res, outcomes_map, onto_index) = tokio::join!(
         load_rule_catalog_snapshot(db),
         load_rule_overrides(db),
         load_baseline_outcomes(db),
@@ -584,6 +584,10 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         );
     };
 
+    let overrides_map = match overrides_res {
+        Ok(overrides) => overrides,
+        Err(reason) => return db.not_measured("governance", "/api/v4/governance/rules", reason),
+    };
     let total_all = snap.details_total + sub_shield_total;
     let mandatory_total = snap.details_mandatory + sub_shield_total;
     let non_mandatory_active = if overrides_map.is_empty() {
