@@ -43,6 +43,10 @@ Pure-Rust stack with `make rust-fullstack-up`.
 
 When Entra variables are unset, Release Hub binds to loopback and responds with
 `{"profile":"local-development"}` on `/auth/config`. No Azure login is required for local use.
+The local HTTP Hub doesn't query the customer installation registry. On **Deployment management >
+Customer installations**, select **Open production customer installations** to open the corresponding
+page on the production Hub. For the required HTTPS, Entra, and registry configuration, see
+[Enable the customer installation registry preview](../../infra/release-hub/README.md#enable-the-customer-installation-registry-preview).
 
 ## Developing the Release Hub UI
 

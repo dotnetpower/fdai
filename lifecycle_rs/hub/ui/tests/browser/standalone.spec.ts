@@ -73,3 +73,56 @@ for (const product of ["lifecycle", "release"]) {
     });
   }
 }
+
+for (const mode of ["local-development", "remote"] as const) {
+  test(`Release Hub customer installations in ${mode} mode`, async ({ page }) => {
+    const local = mode === "local-development";
+    const origin = local ? "http://127.0.0.1:8022" : "https://hub.test";
+    const registryRequests: string[] = [];
+    await page.route("**/*", async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      expect(url.origin).toBe(origin);
+      if (url.pathname === "/auth/config") {
+        return route.fulfill({ json: { profile: "local-development" } });
+      }
+      if (url.pathname === "/v1/auth/session") {
+        return route.fulfill({ json: { signed_in: false, workstation_accounts: [] } });
+      }
+      if (url.pathname === "/v1/catalog") {
+        return route.fulfill({ json: {
+          revision: 1, updated_at: "2026-01-01T00:00:00Z", expires_at: "2026-01-02T00:00:00Z",
+          expired: false, mode, key_id: "example", releases: [], channels: {}, events: [],
+        } });
+      }
+      if (url.pathname === "/v1/customer-installations") {
+        registryRequests.push(`${request.method()} ${url.search}`);
+        return route.fulfill({ status: 503, json: { error: "Registry unavailable." } });
+      }
+      const file = url.pathname.startsWith("/assets/") ? url.pathname : "/index.html";
+      return route.fulfill({
+        body: await readFile(resolve("../../release-hub/ui/dist", `.${file}`)),
+        contentType: file.endsWith(".js") ? "text/javascript" :
+          file.endsWith(".css") ? "text/css" : "text/html",
+      });
+    });
+
+    await page.goto(`${origin}/#/customer-installations`);
+    await expect(page.getByRole("heading", { name: "Customer installations" })).toBeVisible();
+    const registryRefresh = page.locator(".page-head").getByRole("button", { name: "Refresh", exact: true });
+    if (local) {
+      await expect(page.getByRole("status").filter({
+        hasText: "Customer installations aren't available in the local HTTP Hub.",
+      })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Open production customer installations" }))
+        .toHaveAttribute("href", "https://hub.msfdai.com/#/customer-installations");
+      await expect(registryRefresh).toHaveCount(0);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      expect(registryRequests).toEqual([]);
+    } else {
+      await expect(page.getByRole("alert")).toContainText("Customer installations unavailable.");
+      await expect(registryRefresh).toBeEnabled();
+      expect(registryRequests).toEqual(["GET ?offset=0"]);
+    }
+  });
+}
