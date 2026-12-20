@@ -455,6 +455,7 @@ pub struct ReleaseHubState {
     pub public_key_pem: String,
     pub public_key_bytes: Vec<u8>,
     keypair: Option<Ed25519KeyPair>,
+    pub(crate) serial_publisher: Result<Option<crate::key_serial::SerialPublisher>, &'static str>,
     pub data: RwLock<PersistedReleaseHubData>,
     pub entra_session: RwLock<Option<ActiveEntraSession>>,
     pub mode: String,
@@ -537,6 +538,8 @@ impl ReleaseHubState {
         };
         let authenticator = fdai_http_runtime::OperatorAuthenticator::from_env()
             .unwrap_or_else(|_| fdai_http_runtime::OperatorAuthenticator::new(fdai_http_runtime::AuthMode::FailClosedUnconfigured));
+        let serial_publisher =
+            crate::key_serial::SerialPublisher::from_env(remote_policy.remote_origin.as_deref());
         Arc::new(Self {
             state_path,
             pg_ledger,
@@ -548,6 +551,7 @@ impl ReleaseHubState {
             public_key_pem,
             public_key_bytes: pub_bytes,
             keypair,
+            serial_publisher,
             data: RwLock::new(data),
             entra_session: RwLock::new(None),
             mode,

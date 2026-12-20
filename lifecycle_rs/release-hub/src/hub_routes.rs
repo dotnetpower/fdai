@@ -205,7 +205,22 @@ async fn handle_auth_config(State(st): State<Arc<ReleaseHubState>>) -> Response 
     json_resp(StatusCode::OK, &st.remote_policy.auth_config_json(None), &[], false)
 }
 
-async fn handle_public_key(State(st): State<Arc<ReleaseHubState>>, method: Method) -> Response {
+#[derive(serde::Deserialize)]
+struct PublicKeyQuery {
+    serial: Option<String>,
+}
+
+async fn handle_public_key(
+    State(st): State<Arc<ReleaseHubState>>,
+    fdai_http_runtime::axum::extract::Query(query): fdai_http_runtime::axum::extract::Query<PublicKeyQuery>,
+    method: Method,
+) -> Response {
+    let (serial_binding, serial_error) =
+        match crate::key_serial::publish(&st, query.serial.as_deref()).await {
+            Ok(binding) => (binding, None),
+            Err(error) if query.serial.is_some() => return err_resp(&error),
+            Err(error) => (None, Some(error.message)),
+        };
     json_resp(
         StatusCode::OK,
         &json!({
@@ -214,6 +229,8 @@ async fn handle_public_key(State(st): State<Arc<ReleaseHubState>>, method: Metho
             "public_key_b64": st.public_key_b64,
             "public_key_pem": st.public_key_pem,
             "root_version": 1,
+            "serial_binding": serial_binding,
+            "serial_error": serial_error,
         }),
         &[],
         method == Method::HEAD,
