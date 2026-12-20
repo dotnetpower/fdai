@@ -147,6 +147,9 @@ pub fn evaluate_fdai_signatures_full(
 
     let surface = threat_surface_for_domain(domain);
     let mut emitted_rule_ids: BTreeSet<&'static str> = BTreeSet::new();
+    // Sysmon file writes and deletes cannot establish a browser credential store read.
+    let file_operation = ev.is_sysmon_file_operation();
+    let source_supports = |rule_id: &str| !file_operation || rule_id != "SIGMA-EDR-STEALER-018";
 
     // Single-pass zero-loss evaluation across ALL 241 FDAI rules (`ThreatSurface::Any` covers
     // both primary `surface` and secondary surfaces in one normalization pass instead of two).
@@ -180,7 +183,7 @@ pub fn evaluate_fdai_signatures_full(
     let mut decoded_hit_count = 0usize;
     for blob in &decoded_blobs {
         for m in evaluate_threat_text(ThreatSurface::Any, blob) {
-            if emitted_rule_ids.insert(m.rule.id) {
+            if source_supports(m.rule.id) && emitted_rule_ids.insert(m.rule.id) {
                 decoded_hit_count += 1;
                 out.push(threat_match_to_finding(
                     ev,
@@ -194,7 +197,7 @@ pub fn evaluate_fdai_signatures_full(
     }
 
     for m in hits {
-        if emitted_rule_ids.insert(m.rule.id) {
+        if source_supports(m.rule.id) && emitted_rule_ids.insert(m.rule.id) {
             out.push(threat_match_to_finding(
                 ev,
                 domain,

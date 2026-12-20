@@ -663,6 +663,34 @@ fn push_file_issues(issues: &mut Vec<IntegrityIssue>, path: &str, f: &EvtxIntegr
 const COVERAGE_DEGRADED_BELOW_PCT: u32 = 50;
 
 impl EvidenceIntegrityReport {
+    pub(crate) fn apply_input_gaps(&mut self, mut gaps: Vec<IntegrityIssue>) {
+        if gaps.is_empty() {
+            return;
+        }
+        gaps.append(&mut self.issues);
+        if gaps.len() > MAX_REPORTED_ISSUES {
+            let omitted = gaps.len() - (MAX_REPORTED_ISSUES - 1);
+            gaps.truncate(MAX_REPORTED_ISSUES - 1);
+            gaps.push(IntegrityIssue {
+                issue_id: "INT-REPORT-CAP".into(),
+                severity: Severity::High,
+                host: String::new(),
+                channel: String::new(),
+                source: String::new(),
+                count: omitted as u64,
+                first_ts_ms: None,
+                last_ts_ms: None,
+                detail_ko: "입력 증거 결손의 상세 보고 한도를 초과했습니다.".into(),
+                detail_en: "Additional input gaps exceeded the detail reporting limit.".into(),
+            });
+        }
+        self.issues = gaps;
+        self.level = EvidenceSufficiency::Insufficient;
+        (self.summary_ko, self.summary_en) = summarize(
+            self.level, &self.issues, self.records_lost, self.sequence_gap_records,
+        );
+    }
+
     /// Fold telemetry-layer coverage into the verdict: evidence that is structurally intact but
     /// covers only a few layers cannot support a "nothing found" conclusion for the rest.
     pub fn apply_coverage(&mut self, coverage_pct: u32, unobserved: &[(String, String)]) {

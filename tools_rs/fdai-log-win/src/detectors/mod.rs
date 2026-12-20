@@ -12,6 +12,7 @@
 #![deny(clippy::all)]
 
 pub mod active_directory;
+mod collection_evidence;
 pub mod endpoint_script_rules;
 pub mod endpoint_techniques;
 pub mod exchange;
@@ -118,6 +119,8 @@ pub struct AnalyzeOptions {
     pub tz_offset_min: i32,
     pub tz_label: String,
     pub dc_hosts: Vec<String>,
+    /// Explicit host/channel pairs that must have dated evidence in the analysis window.
+    pub required_channels: Vec<(String, String)>,
     pub top_n: usize,
     pub max_timeline_rows: usize,
     pub ioc_file: Option<PathBuf>,
@@ -138,6 +141,7 @@ impl Default for AnalyzeOptions {
             tz_offset_min: 0,
             tz_label: String::from("UTC"),
             dc_hosts: Vec::new(),
+            required_channels: Vec::new(),
             top_n: 20,
             max_timeline_rows: MAX_FORENSIC_TIMELINE_ITEMS,
             ioc_file: None,
@@ -188,6 +192,8 @@ pub struct OnPremStreamingEngine {
     seen_evtx_records: BTreeSet<(String, String, u64, i64)>,
     rule_stored_counts: BTreeMap<String, usize>,
     recovery_warnings: Vec<String>,
+    input_gaps: Vec<crate::integrity::IntegrityIssue>,
+    missing_required_channels: BTreeSet<(String, String)>,
     dedup_cap_warned: bool,
     host_cap_warned: bool,
     finding_cap_warned: bool,
@@ -260,6 +266,8 @@ impl OnPremStreamingEngine {
             seen_evtx_records: BTreeSet::new(),
             rule_stored_counts: BTreeMap::new(),
             recovery_warnings: Vec::new(),
+            input_gaps: Vec::new(),
+            missing_required_channels: BTreeSet::new(),
             dedup_cap_warned: false,
             host_cap_warned: false,
             finding_cap_warned: false,
@@ -361,6 +369,12 @@ impl OnPremStreamingEngine {
             return 0;
         }
         self.in_window_events = self.in_window_events.saturating_add(1);
+        if ev.timestamp_ms > 0 && !self.missing_required_channels.is_empty() {
+            self.missing_required_channels.remove(&(
+                ev.computer.trim().to_ascii_lowercase(),
+                ev.channel.trim().to_ascii_lowercase(),
+            ));
+        }
 
         let domain = ev.domain.unwrap_or(LogDomain::GenericOnPrem);
         let dom_str = domain.as_str();
@@ -473,9 +487,12 @@ impl OnPremStreamingEngine {
             let hay = format!("{} {}", ev.command_line, ev.raw_excerpt).to_ascii_lowercase();
             hay.contains("ntds") || hay.contains("ifm")
         };
-        if has_shadowcopy_019 || is_benign_dc_backup || !mentions_ntds {
+        let ntds_registry_mention = ev.is_sysmon() && matches!(ev.event_id, Some(12..=14));
+        let omit_ntds_signature =
+            has_shadowcopy_019 || is_benign_dc_backup || !mentions_ntds || ntds_registry_mention;
+        if omit_ntds_signature {
             emitted.retain(|f| {
-                if f.rule_id == "SIGMA-AD-NTDS-004" && (has_shadowcopy_019 || is_benign_dc_backup || !mentions_ntds) {
+                if f.rule_id == "SIGMA-AD-NTDS-004" {
                     return false;
                 }
                 if is_benign_dc_backup && f.rule_id == "AD-SHADOWCOPY-019" {
@@ -832,6 +849,39 @@ impl OnPremStreamingEngine {
         );
 
         let mut evidence_integrity = self.integrity.finalize();
+        for (host, channel) in self.missing_required_channels {
+            let mut issue = collection_evidence::gap(
+                "INT-REQUIRED-CHANNEL",
+                1,
+                "No dated events from this required host and channel were observed in the selected window.",
+                "선택한 기간에 이 필수 호스트와 채널에서 시각을 확인할 수 있는 이벤트가 관측되지 않았습니다.",
+            );
+            issue.host = host;
+            issue.channel = channel;
+            self.input_gaps.push(issue);
+        }
+        if self.in_window_events == 0 {
+            self.input_gaps.push(collection_evidence::gap(
+                "INT-NO-EVENTS", 0,
+                "No events were recovered in the selected scope and time range.",
+                "선택한 범위와 기간에 복구한 이벤트가 없습니다.",
+            ));
+        }
+        if self.skipped_files_count > 0 {
+            self.input_gaps.push(collection_evidence::gap(
+                "INT-INPUT-SKIPPED", self.skipped_files_count as u64,
+                "One or more inputs could not be read. Review the input coverage and recovery warnings.",
+                "읽지 못한 입력이 있습니다. 입력 범위와 복구 경고를 확인하세요.",
+            ));
+        }
+        let untracked_file_activity = self.infra.untracked_file_activity();
+        if untracked_file_activity > 0 {
+            self.input_gaps.push(collection_evidence::gap(
+                "INT-FILE-ACTIVITY", untracked_file_activity,
+                "Some file activity could not be correlated because of late arrival, missing identity or time, or the tracking limit.",
+                "역순 도착, 식별자 또는 시각 누락, 추적 한도로 인해 일부 파일 활동을 연결하지 못했습니다.",
+            ));
+        }
         let mut detected_log_gaps = detected_log_gaps;
         for issue in evidence_integrity
             .issues
@@ -868,9 +918,8 @@ impl OnPremStreamingEngine {
             ontology_inference.telemetry_completeness_pct,
             &unobserved_layers,
         );
-        let invariant_defense = self
-            .invariant_acc
-            .finalize(&host_time_coverage, self.win.anti_forensics_detected);
+        evidence_integrity.apply_input_gaps(self.input_gaps);
+        let invariant_defense = self.invariant_acc.finalize(&host_time_coverage);
 
         let mut verdict = ontology_inference.calibrated_verdict.unwrap_or(base_verdict);
         if invariant_defense.confirmed_attack_count > 0
@@ -996,10 +1045,15 @@ fn record_stream_summaries(
         } else {
             String::from("ok")
         };
-        let note = if s.parse_warnings > 0 {
-            format!("{} malformed record(s) safely skipped", s.parse_warnings)
-        } else {
+        let note = if s.parse_warnings == 0 {
             String::new()
+        } else if s.evtx_integrity.is_some() {
+            format!(
+                "{} EVTX record parsing warning(s); see evidence integrity for record loss",
+                s.parse_warnings
+            )
+        } else {
+            format!("{} malformed record(s) safely skipped", s.parse_warnings)
         };
         engine.add_file_coverage(FileCoverageEntry {
             path: s.entry_id,
@@ -1071,7 +1125,30 @@ fn record_file_error(
 pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport, String> {
     let ui = crate::cli_ui::Palette::auto();
     let started = Instant::now();
+    if opts.required_channels.len() > 512 {
+        return Err(String::from("at most 512 required host and channel pairs are supported"));
+    }
+    let mut required_channels = BTreeSet::new();
+    for (host, channel) in &opts.required_channels {
+        let host = host.trim();
+        let channel = channel.trim();
+        if matches!(host, "" | "-") || matches!(channel, "" | "-")
+            || [host, channel].iter().any(|value| value.len() > 255 || value.chars().any(char::is_control))
+        {
+            return Err(String::from("required host and channel must be nonempty, at most 255 bytes, and contain no control characters"));
+        }
+        required_channels.insert((host.to_ascii_lowercase(), channel.to_ascii_lowercase()));
+    }
     let (mut files, expand_warnings) = expand_input_paths_tolerant(&opts.inputs);
+    let mut input_gaps = Vec::new();
+    files.retain(|path| !collection_evidence::consume_sidecar(path, &mut input_gaps));
+    if !expand_warnings.is_empty() {
+        input_gaps.push(collection_evidence::gap(
+            "INT-INPUT-EXPAND", expand_warnings.len() as u64,
+            "One or more requested paths could not be enumerated. Review the recovery warnings.",
+            "열거할 수 없는 요청 경로가 있습니다. 복구 경고를 확인하세요.",
+        ));
+    }
     if files.is_empty() {
         if let Some(first_warn) = expand_warnings.first() {
             return Err(first_warn.clone());
@@ -1113,6 +1190,8 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
         &merged_dc_hosts,
         opts.top_n,
     );
+    engine.input_gaps = input_gaps;
+    engine.missing_required_channels = required_channels;
     engine.set_analysis_round(opts.analysis_round);
     engine.set_execution_plane(opts.execution_plane);
     if let Some(probe_path) = opts.probe_results_file.as_deref() {

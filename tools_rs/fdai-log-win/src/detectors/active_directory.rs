@@ -1121,12 +1121,20 @@ impl ActiveDirectoryDetector {
     }
 
     fn check_text_ad_indicators(&self, ev: &OnPremEvent, out: &mut Vec<ForensicFinding>) {
-        let text = format!("{} {}", ev.command_line, ev.raw_excerpt).to_ascii_lowercase();
+        let text = if ev.is_sysmon() {
+            if ev.event_id != Some(1) {
+                return;
+            }
+            format!("{} {}", ev.command_line, ev.process_name)
+        } else {
+            format!("{} {}", ev.command_line, ev.raw_excerpt)
+        }
+        .to_ascii_lowercase();
         if text.len() < 8 {
             return;
         }
         // Credential dump indicators (NTDS.dit / SAM / LSASS / Mimikatz / bypass dumpers)
-        if text.contains("ntdsutil") && (text.contains("ifm") || text.contains("ntds"))
+        if text.contains("ntdsutil") && (text.contains("ifm") || text.contains("ntds.dit"))
             || text.contains("reg save hklm\\sam")
             || text.contains("reg.exe save hklm\\sam")
             || text.contains("reg save hklm\\system")

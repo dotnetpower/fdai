@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fdai_log_win::detectors::{run_onprem_analysis, AnalyzeOptions};
-use fdai_log_win::model::{BreachVerdict, OnPremAnalysisReport};
+use fdai_log_win::model::{BreachVerdict, OnPremAnalysisReport, Severity};
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -224,6 +224,40 @@ fn sysmon_body(events: &[(u32, Vec<(&str, &str)>)]) -> String {
     }
     out.push_str("</Events>");
     out
+}
+
+#[test]
+fn process_access_with_unresolved_frames_is_not_execution() -> Result<(), String> {
+    const RULE: &str = "WIN-PROC-INJECT-012";
+    let dir = temp_dir("process-access")?;
+    let target = r"C:\Windows\System32\notepad.exe";
+    let common = [("TargetImage", target), ("GrantedAccess", "0x1fffff"), ("CallTrace", "UNKNOWN")];
+    for (source, expected) in [
+        (r"C:\Windows\System32\services.exe", None),
+        (r"C:\Users\test\AppData\Local\Temp\helper.exe", Some(Severity::Medium)),
+    ] {
+        let mut fields = common.to_vec();
+        fields.push(("SourceImage", source));
+        let path = dir.join("Sysmon.xml");
+        fs::write(&path, sysmon_body(&[(10, fields)])).map_err(|e| e.to_string())?;
+        let report = analyze_path(&path)?;
+        let hit = report.findings.iter().find(|finding| finding.rule_id == RULE);
+        assert_eq!(hit.map(|finding| finding.severity), expected);
+        assert_eq!(report.ontology_inference.confirmed_intrusion_episodes, 0);
+    }
+    let path = dir.join("RepeatedSysmon.xml");
+    let source = r"C:\Users\test\AppData\Local\Temp\helper.exe";
+    let mut first = common.to_vec();
+    first.push(("SourceImage", source));
+    let mut second = first.clone();
+    second[0].1 = r"C:\Windows\System32\conhost.exe";
+    fs::write(&path, sysmon_body(&[(10, first.clone()), (10, first), (10, second)]))
+        .map_err(|e| e.to_string())?;
+    let report = analyze_path(&path)?;
+    assert_eq!(report.in_window_events, 3);
+    assert_eq!(report.findings.iter().filter(|finding| finding.rule_id == RULE).count(), 2);
+    fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 struct SysmonCase {
@@ -1509,6 +1543,133 @@ fn audit_policy_report(name: &str, events: &[(u32, &str, &str, &str)]) -> Result
     let report = analyze_path(&path);
     let _ = fs::remove_dir_all(&dir);
     report
+}
+
+#[test]
+fn observation_json_routes_positive_and_incomplete_evidence_without_leaking_details() -> Result<(), String> {
+    let dir = temp_dir("observation-json")?;
+    let input = dir.join("private-audit.xml");
+    let raw_path = dir.join("restricted.json");
+    let observation_path = dir.join("observation.json");
+    let body = event_xml(
+        "Microsoft-Windows-Security-Auditing", "Security", 4719, 0,
+        &[("SubjectUserSid", "S-1-5-21-1001"), ("SubjectUserName", "sensitive-test-account"),
+            ("SubcategoryId", "%%12544"), ("AuditPolicyChanges", "%%8448")],
+    );
+    fs::write(&input, format!("<Events>{body}</Events>")).map_err(|e| e.to_string())?;
+    let result = fdai_log_win::run_cli(&[
+        "analyze".into(), input.display().to_string(), "--quiet".into(),
+        "--require-channel".into(), "missing.example.test=Security".into(),
+        "--report-json".into(), raw_path.display().to_string(),
+        "--report-observation-json".into(), observation_path.display().to_string(),
+    ])
+    .and_then(|()| {
+        let raw = fs::read_to_string(&raw_path).map_err(|e| e.to_string())?;
+        let observation = fs::read_to_string(&observation_path).map_err(|e| e.to_string())?;
+        Ok((raw, observation))
+    });
+    fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    let (raw, observation) = result?;
+    assert!(raw.contains("sensitive-test-account"));
+    assert!(raw.contains("missing.example.test"));
+    assert!(!observation.contains("sensitive-test-account"));
+    assert!(!observation.contains("missing.example.test"));
+    assert!(!observation.contains("private-audit.xml"));
+    let doc: serde_json::Value = serde_json::from_str(&observation).map_err(|e| e.to_string())?;
+    assert_eq!(doc["schema"], "fdai.log_win_observation.v1");
+    assert_eq!(doc["assessment"], "high_risk_indicators");
+    assert_eq!(doc["confirmation"], "not_independently_verified");
+    assert_eq!(doc["evidence_sufficiency"], "insufficient");
+    assert_eq!(doc["security_review"], true);
+    assert_eq!(doc["collection_review"], true);
+    assert_eq!(doc["finding_counts"]["critical"], 1);
+    Ok(())
+}
+
+#[test]
+fn endpoint_artifact_names_do_not_prove_commands_or_database_audit_activity() -> Result<(), String> {
+    let dir = temp_dir("artifact-names")?;
+    let input = dir.join("mixed.xml");
+    let body = [
+        sysmon_event(11, 0, &[
+            ("Image", r"C:\Windows\explorer.exe"),
+            ("TargetFilename", r"C:\Reference\mimikatz_xp_cmdshell_uselogoncredential_appinit_dlls_rtcore64.yml"),
+        ]),
+        sysmon_event(13, 1, &[
+            ("Image", r"C:\Windows\System32\poqexec.exe"),
+            ("TargetObject", r"HKLM\COMPONENTS\Windows\ntdsutil\Version"),
+        ]),
+        sysmon_event(1, 2, &[("Image", r"C:\Tools\mimikatz.exe")]),
+        event_xml("MSSQL$INSTANCE", "Application", 33205, 3, &[
+            ("statement", "xp_cmdshell"), ("succeeded", "false"),
+        ]),
+        sysmon_event(6, 4, &[("ImageLoaded", r"C:\Staging\rtcore64.sys")]),
+        sysmon_event(13, 5, &[
+            ("TargetObject", r"HKLM\System\CurrentControlSet\Control\SecurityProviders\WDigest\UseLogonCredential"),
+            ("Details", "DWORD (0x00000001)"),
+        ]),
+        sysmon_event(10, 6, &[
+            ("SourceImage", r"C:\Tools\inventory.exe"),
+            ("TargetImage", r"C:\Windows\System32\lsass.exe"),
+            ("GrantedAccess", "0x1410"),
+        ]),
+        sysmon_event(11, 7, &[
+            ("Image", r"C:\Windows\explorer.exe"),
+            ("TargetFilename", r"C:\Reference\lockbit_caddywiper.yml"),
+        ]),
+        sysmon_event(1, 8, &[
+            ("Image", r"C:\Windows\notepad.exe"),
+            ("CommandLine", r"notepad.exe C:\Reference\blackcat.yml"),
+        ]),
+        event_xml("Example-Provider", "Application", 4688, 9, &[
+            ("NewProcessName", r"C:\Test\weaxor.exe"),
+        ]),
+        sysmon_event(1, 10, &[("Image", r"C:\Test\lockbit.exe")]),
+        sysmon_event(11, 11, &[
+            ("Image", r"C:\Program Files\Browser\browser.exe"),
+            ("TargetFilename", r"C:\Users\Example\AppData\Local\Google\Chrome\User Data\Default\Login Data"),
+        ]),
+        event_xml("Microsoft-Windows-Security-Auditing", "Security", 4663, 12, &[
+            ("ProcessName", r"C:\Test\reader.exe"),
+            ("ObjectType", "File"),
+            ("ObjectName", r"C:\Users\Example\AppData\Roaming\Browser\key4.db"),
+            ("AccessMask", "0x1"),
+        ]),
+        sysmon_event(11, 13, &[
+            ("Image", r"C:\Windows\explorer.exe"),
+            ("TargetFilename", r"C:\Reference\frpc-rtcore64.sys.yml"),
+        ]),
+        sysmon_event(3, 14, &[
+            ("Image", r"C:\Test\frpc.exe"),
+            ("DestinationIp", "203.0.113.10"),
+            ("DestinationPort", "443"),
+        ]),
+    ].concat();
+    fs::write(&input, format!("<Events>{body}</Events>")).map_err(|e| e.to_string())?;
+    let report = analyze_path(&input);
+    fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    let report = report?;
+    for (rule, expected_events) in [
+        ("AD-CRED-DUMP-010", &[1, 10][..]),
+        ("DB-MSSQL-XPCMDSHELL-002", &[33205][..]),
+        ("RANSOM-PRE-DEFENDER-TAMPER-001", &[6][..]),
+        ("WIN-LSA-WDIGEST-014", &[13][..]),
+        ("WIN-ADV-PERSIST-015", &[][..]),
+        ("WIN-RANSOM-WIPER-MBR-001", &[1][..]),
+        ("SIGMA-EDR-STEALER-018", &[4663][..]),
+        ("NET-TUNNEL-EXFIL-EXT-001", &[3][..]),
+        ("WIN-BYOVD-PPL-BYPASS-001", &[6][..]),
+    ] {
+        let event_ids: Vec<_> = report.findings.iter().filter(|f| f.rule_id == rule)
+            .filter_map(|f| f.sample_evidence.as_ref()?.event_id)
+            .collect();
+        assert_eq!(event_ids, expected_events, "{rule}");
+    }
+    assert!(report.findings.iter().any(|f| f.rule_id == "AD-CRED-DUMP-010"
+        && f.severity == Severity::High && f.event_or_status.starts_with("Sysmon 10")));
+    assert!(report.findings.iter().any(|f| f.rule_id == "WIN-RANSOM-WIPER-MBR-001"
+        && f.severity == Severity::High));
+    Ok(())
 }
 
 #[test]

@@ -230,6 +230,15 @@ pub struct OnPremEvent {
 }
 
 impl OnPremEvent {
+    pub(crate) fn is_sysmon(&self) -> bool {
+        self.provider.eq_ignore_ascii_case("Microsoft-Windows-Sysmon")
+            || self.channel.eq_ignore_ascii_case("Microsoft-Windows-Sysmon/Operational")
+    }
+
+    pub(crate) fn is_sysmon_file_operation(&self) -> bool {
+        matches!(self.event_id, Some(11 | 15 | 23 | 26..=29)) && self.is_sysmon()
+    }
+
     /// Look up an EventData/parsed field case-insensitively.
     #[must_use]
     pub fn field_ci(&self, key: &str) -> Option<&str> {

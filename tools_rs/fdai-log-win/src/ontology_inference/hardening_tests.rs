@@ -60,6 +60,111 @@ fn web(ts: i64, ip: &str, outcome: &str, status: &str, sev: Severity) -> Forensi
     })
 }
 
+#[test]
+fn ransomware_stage_summary_across_unrelated_hosts_does_not_confirm_an_incident() {
+    let findings: Vec<_> = [
+        ("AD-SPRAY-006", "dc.example.test", "audit"),
+        ("RANSOM-PRE-BACKUP-STOP-002", "backup.example.test", "maintenance"),
+        ("AD-GPO-TASK-DEPLOY-036", "member.example.test", "deployment"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (rule_id, host, actor))| finding(Spec {
+        ts: T0 + i as i64 * 48 * HOUR,
+        sev: Severity::Medium,
+        domain: LogDomain::WindowsEvent,
+        rule_id,
+        mitre_id: "",
+        host,
+        actor,
+        source_ip: "",
+        outcome: "Observed",
+        status: "",
+    }))
+    .collect();
+    let report = run(&findings, &AdOperationalStats::default(), false);
+    assert!(report.cross_layer_inferences.iter().any(|i| i.inference_id == "CHAIN-010"));
+    assert_eq!(report.calibrated_verdict, Some(BreachVerdict::HighRiskIndicators));
+    assert_eq!(report.confirmed_intrusion_episodes, 0);
+}
+
+#[test]
+fn report_wide_signal_combinations_do_not_confirm_unrelated_episodes() {
+    let findings: Vec<_> = [
+        (LogDomain::IisW3c, "OWASP-CRS-942100", "T1190", "web.example.test", "Server Error (HTTP 500)"),
+        (LogDomain::WindowsEvent, "WIN-CREDENTIAL-OBSERVATION", "T1003", "member.example.test", "Observed"),
+        (LogDomain::WindowsEvent, "WIN-REMOTE-ACTIVITY", "T1021", "other.example.test", "Observed"),
+        (LogDomain::WindowsEvent, "WIN-DEFENSE-CONFIG", "T1562", "av.example.test", "Observed"),
+        (LogDomain::VirtualizationBackup, "BACKUP-ACTIVITY", "T1490", "backup.example.test", "Observed"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, (domain, rule_id, mitre_id, host, outcome))| finding(Spec {
+        ts: T0 + i as i64 * 48 * HOUR,
+        sev: Severity::High,
+        domain,
+        rule_id,
+        mitre_id,
+        host,
+        actor: "",
+        source_ip: "",
+        outcome,
+        status: "",
+    }))
+    .collect();
+    let report = run(&findings, &AdOperationalStats::default(), true);
+    for id in ["CHAIN-004", "CHAIN-005", "CHAIN-007", "CHAIN-008"] {
+        assert!(report.cross_layer_inferences.iter().any(|i|
+            i.inference_id == id && i.severity == Severity::High && i.confidence == "LOW"
+        ), "missing review lead: {id}");
+    }
+    assert_eq!(report.calibrated_verdict, Some(BreachVerdict::HighRiskIndicators));
+    assert_eq!(report.confirmed_intrusion_episodes, 0);
+}
+
+#[test]
+fn matching_account_names_across_servers_only_warrant_investigation() {
+    let findings: Vec<_> = [
+        (T0, "dc.example.test"),
+        (T0 + 48 * HOUR, "member.example.test"),
+    ]
+    .into_iter()
+    .map(|(ts, host)| {
+        finding(Spec {
+            ts,
+            sev: Severity::Medium,
+            domain: LogDomain::WindowsEvent,
+            rule_id: "WIN-REMOTE-ACTIVITY",
+            mitre_id: "T1021",
+            host,
+            actor: "maintenance",
+            source_ip: "",
+            outcome: "Observed",
+            status: "",
+        })
+    })
+    .collect();
+    let report = run(&findings, &AdOperationalStats::default(), false);
+    assert!(has_chain(&report, "CHAIN-003"));
+    assert_eq!(report.confirmed_intrusion_episodes, 0);
+    assert_eq!(
+        report.calibrated_verdict,
+        Some(BreachVerdict::HighRiskIndicators)
+    );
+    assert!(
+        report
+            .priority_remediations
+            .iter()
+            .any(|item| item.priority == "P1")
+    );
+    assert!(
+        report
+            .priority_remediations
+            .iter()
+            .all(|item| item.priority != "P0")
+    );
+}
+
 fn run(
     findings: &[ForensicFinding],
     ad: &AdOperationalStats,

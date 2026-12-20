@@ -289,26 +289,26 @@ pub fn correlate_kill_chains(findings: &[ForensicFinding]) -> Vec<KillChainMatch
             };
 
             let narrative_en = format!(
-                "Correlated {}-stage intrusion chain pivoting on {pivot_type} `{pivot_val}` ({span_str}, {} alerts): {}.",
+                "Review lead: {} stage categories share {pivot_type} `{pivot_val}` ({span_str}, {} alerts): {}. The report-wide grouping does not verify event order or causation.",
                 stages_en.len(),
                 group.len(),
-                stages_en.join(" -> ")
+                stages_en.join("; ")
             );
             let narrative_ko = format!(
-                "{pivot_ko} `{pivot_val}`을(를) 중심으로 총 {}단계 침해 킬체인이 시간순 연결되었습니다({span_str}, 관련 경보 {}건): {}. 실제 해킹 침해 가능성이 매우 높습니다.",
+                "검토 단서: {pivot_ko} `{pivot_val}`에 해당하는 {}개 단계의 신호가 있습니다({span_str}, 경보 {}건): {}. 보고서 전체 집계로 사건 순서나 인과관계는 확인하지 못합니다.",
                 stages_ko.len(),
                 group.len(),
-                stages_ko.join(" -> ")
+                stages_ko.join("; ")
             );
             let action_en = match pivot_type {
-                "source_ip" => format!("Block `{pivot_val}` immediately at perimeter/internal firewall and inspect all hosts it touched."),
-                "actor" => format!("Disable `{pivot_val}`, revoke Kerberos/NTLM sessions, reset password, and audit all hosts accessed by this account."),
-                _ => format!("Isolate host `{pivot_val}` from the network, preserve volatile memory & EVTX/IIS logs, and hunt for webshells/persistence."),
+                "source_ip" => format!("Compare original network and authentication logs for `{pivot_val}` before deciding on containment."),
+                "actor" => format!("Check account identity, authorized activity and sessions for `{pivot_val}` before deciding on containment."),
+                _ => format!("Preserve original telemetry for `{pivot_val}` and verify which alerts belong to the same incident."),
             };
             let action_ko = match pivot_type {
-                "source_ip" => format!("출발지 IP `{pivot_val}`을(를) 방화벽에서 즉시 차단하고, 이 IP가 접촉한 모든 서버의 웹셸/프로세스/로그온 흔적을 전수 조사하세요."),
-                "actor" => format!("계정 `{pivot_val}`을(를) 즉시 비활성화·암호 초기화하고, 해당 계정이 접근한 모든 서버 및 그룹 권한 변경 내역을 원복하세요."),
-                _ => format!("호스트 `{pivot_val}`을(를) 즉시 네트워크 격리한 뒤 메모리·로그 증거를 보전하고 웹셸·서비스·예약작업 백도어를 제거하세요."),
+                "source_ip" => format!("차단을 결정하기 전에 `{pivot_val}`의 원본 네트워크 및 인증 로그를 대조하세요."),
+                "actor" => format!("대응을 결정하기 전에 `{pivot_val}`의 계정 ID, 승인된 작업 및 세션을 확인하세요."),
+                _ => format!("`{pivot_val}`의 원본 로그를 보존하고 어떤 경보가 동일 사건에 속하는지 확인하세요."),
             };
 
             chains.push(KillChainMatch {

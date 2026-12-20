@@ -219,16 +219,16 @@ impl WindowsEventDetector {
                     ev,
                     "AD-CRED-DUMP-010",
                     LogDomain::ActiveDirectory,
-                    if inspection_tool { Severity::Low } else { Severity::Critical },
+                    if inspection_tool { Severity::Low } else { Severity::High },
                     format!("Sysmon 10 (LSASS {granted})"),
                     ev.process_name.clone(),
                     format!(
-                        "Process `{}` opened `lsass.exe` with credential-read access mask `{granted}` on `{}`.",
+                        "Process `{}` opened `lsass.exe` with access mask `{granted}` on `{}`. This records access rights, not a memory read or dump.",
                         ev.process_name,
                         non_empty(&ev.computer, "host")
                     ),
                     format!(
-                        "`{}` 호스트에서 `{}` 프로세스가 `lsass.exe` 메모리에 자격 증명 탈취 권한(`{granted}`)으로 접근했습니다.",
+                        "`{}` 호스트에서 `lsass.exe`를 연 프로세스 `{}`에 접근 권한 `{granted}`가 기록됐습니다. 실제 메모리 읽기나 덤프는 확인되지 않았습니다.",
                         non_empty(&ev.computer, "host"),
                         ev.process_name
                     ),

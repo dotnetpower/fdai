@@ -5,8 +5,9 @@
 //! ("1 Core x 3 Execution Planes"), propagating `corroboration.rs` clock-skew and telemetry-coverage
 //! uncertainty intervals so that:
 //! - Missing DC / Security EVTX coverage triggers Honest Abstention + Max-EIG PowerShell probes
-//! - Genuine Golden Tickets, Token/Process Privilege Jumps, NTFS Timestomps, Log-Wipe Residuals,
-//!   LOTL Campaigns, and Confounder Spoofing are caught via conservation laws and structural intent scoring
+//! - Kerberos anomalies, privilege jumps, timestomp candidates, and other signals are
+//!   evaluated by conservation laws and structural intent scoring
+//! - Windows log-clear records cannot prove malicious audit suppression on their own
 //! - Multi-host/multi-event campaigns consolidate into 1 root-cause incident + 1 surgical Min-Cut plan
 //! - Wire-portable `ConservationViolationReceipt`s export cleanly for Hybrid On-Prem <-> Cloud fusion.
 
@@ -31,7 +32,7 @@ use crate::model::{is_private_or_loopback_ip, HostTimeCoverage, LogDomain, OnPre
 const MAX_AUX_RESERVOIR_EVENTS: usize = 16_384;
 
 /// 2-tier unlimited streaming accumulator inside `OnPremStreamingEngine`:
-/// - Tier 1 (unbounded sketch): tracks full-corpus per-host audit/shadow/3rd-party mass, TGT 4768 & ADCS 4886/4887
+/// - Tier 1 (unbounded sketch): tracks TGT 4768 & ADCS 4886/4887 across the corpus
 ///   birth lineage, cumulative actor info extraction, and EVTX/USN record monotonicity across millions of events.
 /// - Tier 2 (priority-preserving reservoir): retains 100% of hard conservation violations permanently while
 ///   keeping bounded auxiliary signals and Closed-Loop probe observations.
@@ -44,10 +45,6 @@ pub struct OnPremInvariantAccumulator {
     benign_baseline_events: Vec<TelemetryEvent>,
     tgt_4768_seen_for_actor: BTreeSet<String>,
     adcs_cert_issued_for_actor: BTreeSet<String>,
-    any_4768_in_corpus: bool,
-    anti_forensic_hosts: BTreeSet<String>,
-    shadow_activity_by_host: BTreeMap<String, f64>,
-    audit_activity_by_host: BTreeMap<String, f64>,
     total_events_sketched: u64,
     probe_observations: Vec<ProbeObservationResult>,
     twin_nodes: BTreeMap<String, TwinNode>,
@@ -80,10 +77,6 @@ impl OnPremInvariantAccumulator {
             benign_baseline_events: Vec::new(),
             tgt_4768_seen_for_actor: BTreeSet::new(),
             adcs_cert_issued_for_actor: BTreeSet::new(),
-            any_4768_in_corpus: false,
-            anti_forensic_hosts: BTreeSet::new(),
-            shadow_activity_by_host: BTreeMap::new(),
-            audit_activity_by_host: BTreeMap::new(),
             total_events_sketched: 0,
             probe_observations: Vec::new(),
             twin_nodes: BTreeMap::new(),
@@ -121,26 +114,6 @@ impl OnPremInvariantAccumulator {
         let actor_low = actor.to_ascii_lowercase();
         let domain = ev.domain.unwrap_or(LogDomain::GenericOnPrem);
         let eid = ev.event_id;
-
-        // Track shadow vs primary Security audit counts per host for Law 4 residual detection.
-        match domain {
-            LogDomain::WindowsEvent | LogDomain::ActiveDirectory => {
-                *self.audit_activity_by_host.entry(host.clone()).or_insert(0.0) += 1.0;
-            }
-            LogDomain::IisW3c
-            | LogDomain::ExchangeServer
-            | LogDomain::EdgeNetworkVpn
-            | LogDomain::HttpErr => {
-                let bytes_unit = ((ev.sc_bytes.unwrap_or(0) + ev.cs_bytes.unwrap_or(0)) as f64
-                    / (1024.0 * 1024.0))
-                    .max(1.0);
-                *self
-                    .shadow_activity_by_host
-                    .entry(host.clone())
-                    .or_insert(0.0) += bytes_unit;
-            }
-            _ => {}
-        }
 
         let is_dc = self.dc_hosts_lower.contains(&host_low)
             || host_low.starts_with("dc")
@@ -197,7 +170,6 @@ impl OnPremInvariantAccumulator {
 
         // Kerberos TGT 4768 tracking (Law 1B + PKINIT / RC4 downgrade check)
         if eid == Some(4768) {
-            self.any_4768_in_corpus = true;
             if !actor_low.is_empty() {
                 self.tgt_4768_seen_for_actor.insert(actor_low.clone());
             }
@@ -249,36 +221,22 @@ impl OnPremInvariantAccumulator {
         let is_tgs_or_krb_logon = eid == Some(4769)
             || (eid == Some(4624) && ev.auth_package.to_ascii_lowercase().contains("kerberos"));
         let is_krb_rc4_or_pac = is_tgs_or_krb_logon && is_kerberos_rc4_or_pac_anomaly(ev);
-        // Event ids 1102/4719 belong to the Security log and 104 to the System log; other channels
-        // reuse those numbers for unrelated events (RDP time-zone bias is also event 104).
+        // Only a log-clear record establishes the operation. Utility and policy-change
+        // mentions are handled as separate review signals by the Windows event detector.
         let channel_low = ev.channel.to_ascii_lowercase();
         let provider_low = ev.provider.to_ascii_lowercase();
-        let security_log = channel_low.is_empty() || channel_low == "security";
-        // A SYSTEM-identity 4719 is a policy refresh or reset, which the detector reports as a
-        // review item; only a named account weakening auditing is treated as anti-forensics.
-        let system_identity = ev
-            .field_ci("SubjectUserSid")
-            .is_some_and(|sid| sid.trim().eq_ignore_ascii_case("S-1-5-18"))
-            || is_system_machine_account(&actor_low);
-        let log_cleared = match eid {
-            Some(1102) => security_log,
-            Some(4719) => security_log && !system_identity,
+        let eventlog_provider = matches!(provider_low.as_str(), "microsoft-windows-eventlog" | "eventlog");
+        let is_log_clear = match eid {
+            Some(1102) => {
+                (channel_low == "security" || (channel_low.is_empty() && eventlog_provider))
+                    && (provider_low.is_empty() || eventlog_provider)
+            }
             Some(104) => {
-                (channel_low.is_empty() || channel_low == "system")
-                    && (provider_low.is_empty() || provider_low.contains("eventlog"))
+                (channel_low == "system" || (channel_low.is_empty() && eventlog_provider))
+                    && (provider_low.is_empty() || eventlog_provider)
             }
             _ => false,
         };
-        let is_anti_forensics = log_cleared
-            || cmd_low.contains("wevtutil")
-            || cmd_low.contains("vssadmin") && cmd_low.contains("delete")
-            || cmd_low.contains("wbadmin") && cmd_low.contains("delete")
-            || cmd_low.contains("amsi") && cmd_low.contains("bypass")
-            || cmd_low.contains("etw") && cmd_low.contains("patch");
-        if is_anti_forensics {
-            self.anti_forensic_hosts.insert(host.clone());
-        }
-
         let is_priv_jump = (matches!(eid, Some(4688 | 1))
             && is_web_or_office_parent(&parent_low)
             && is_shell_or_lolbin(&proc_low, &cmd_low))
@@ -301,7 +259,7 @@ impl OnPremInvariantAccumulator {
             .filter(|s| !s.is_empty())
             .map(String::from);
 
-        let lotl_tokens = extract_lotl_tokens(&proc_low, &cmd_low, &ev.target_object, eid);
+        let lotl_tokens = extract_lotl_tokens(&proc_low, &cmd_low, &ev.target_object);
 
         let bytes_transferred = ev.sc_bytes.unwrap_or(0) + ev.cs_bytes.unwrap_or(0);
         let is_external_secret_egress = !ev.source_ip.is_empty()
@@ -322,7 +280,6 @@ impl OnPremInvariantAccumulator {
         };
 
         let is_hard_violation = is_krb_rc4_or_pac
-            || is_anti_forensics
             || is_priv_jump
             || is_timestomp_candidate
             || is_external_secret_egress
@@ -330,6 +287,7 @@ impl OnPremInvariantAccumulator {
             || (is_tgs_or_krb_logon && !self.tgt_4768_seen_for_actor.contains(&actor_low));
 
         let is_signal = is_hard_violation
+            || is_log_clear
             || is_tgs_or_krb_logon
             || !lotl_tokens.is_empty()
             || info_bits_extracted > 0.0
@@ -410,8 +368,8 @@ impl OnPremInvariantAccumulator {
 
         let action_kind = if is_tgs_or_krb_logon {
             String::from("kerberos_tgs_4769")
-        } else if is_anti_forensics {
-            format!("anti_forensics_{}", eid.unwrap_or(0))
+        } else if is_log_clear {
+            String::from("windows_event_log_cleared")
         } else if is_timestomp_candidate {
             String::from("file_timestomp_ntfs")
         } else if is_priv_jump {
@@ -434,16 +392,6 @@ impl OnPremInvariantAccumulator {
         } else {
             host.clone()
         };
-
-        let third_party_units = self.shadow_activity_by_host.get(&host).copied().filter(|&v| v > 1.0);
-        let physical_units = if is_anti_forensics {
-            third_party_units.unwrap_or(0.0).max(10.0)
-        } else if is_external_secret_egress {
-            ((bytes_transferred as f64) / (1024.0 * 1024.0)).max(50.0)
-        } else {
-            0.0
-        };
-        let logged_units = 0.0;
 
         let session_luid = ev
             .field_ci("TargetLogonId")
@@ -485,9 +433,11 @@ impl OnPremInvariantAccumulator {
             destination_trust: if is_external_secret_egress { 0 } else { 2 },
             prior_birth_token_present: prior_birth,
             secondary_timestamp_ms: secondary_ts,
-            physical_activity_units: physical_units,
-            audit_logged_units: logged_units,
-            anti_forensics_signal: is_anti_forensics,
+            // Submitted logs do not provide a like-for-like, independent volume measurement.
+            physical_activity_units: 0.0,
+            audit_logged_units: 0.0,
+            // A log clear is observable without establishing malicious audit suppression.
+            anti_forensics_signal: false,
             confounder_claim,
             pivot_keys,
             causal_parent_ids: Vec::new(),
@@ -499,7 +449,7 @@ impl OnPremInvariantAccumulator {
                 .and_then(|v| v.parse::<u32>().ok())
                 .unwrap_or(0),
             information_bits_extracted: info_bits_extracted,
-            third_party_observer_units: if is_anti_forensics { third_party_units } else { None },
+            third_party_observer_units: None,
             sequence_record_id: seq_record_id,
             canary_token_id,
             session_or_luid_id: session_luid,
@@ -518,11 +468,7 @@ impl OnPremInvariantAccumulator {
     /// Run the shared Zero-I/O `InvariantDefenseEngine` with clock-skew & coverage propagation
     /// from `corroboration.rs`'s `HostTimeCoverage`.
     #[must_use]
-    pub fn finalize(
-        self,
-        host_time_coverage: &[HostTimeCoverage],
-        global_anti_forensics: bool,
-    ) -> InvariantDefenseReport {
+    pub fn finalize(self, host_time_coverage: &[HostTimeCoverage]) -> InvariantDefenseReport {
         let mut skew_map: BTreeMap<String, ClockSkewInterval> = BTreeMap::new();
 
         for htc in host_time_coverage {
@@ -535,13 +481,12 @@ impl OnPremInvariantAccumulator {
                 2_000 // standard NTP tolerance
             };
 
-            let host_af = global_anti_forensics || self.anti_forensic_hosts.contains(&htc.host);
-            let coverage_ratio = if self.any_4768_in_corpus {
-                0.96
-            } else if htc.domains.iter().any(|d| d.contains("Active Directory") || d.contains("Windows")) {
-                // Security/AD logs exist but NO 4768 TGTs were collected in this bundle ->
-                // mark partial Kerberos coverage so missing-TGT triggers Honest Abstention (0% FP)
-                // unless anti-forensics was observed!
+            // Finding a ticket issuance in an export does not establish complete audit coverage.
+            let coverage_ratio = if htc
+                .domains
+                .iter()
+                .any(|d| d.contains("Active Directory") || d.contains("Windows"))
+            {
                 0.45
             } else {
                 0.35
@@ -554,7 +499,7 @@ impl OnPremInvariantAccumulator {
                     skew_lower_bound_ms: -skew_radius_ms,
                     skew_upper_bound_ms: skew_radius_ms,
                     coverage_ratio_01: coverage_ratio,
-                    anti_forensics_observed: host_af,
+                    anti_forensics_observed: false,
                 },
             );
         }
@@ -568,6 +513,23 @@ impl OnPremInvariantAccumulator {
 
         let mut merged_events = self.hard_violation_events;
         merged_events.extend(self.aux_events);
+
+        // The shared engine otherwise defaults to full coverage for hosts missing from the map.
+        for event in &merged_events {
+            let host = &event.host_or_resource_id;
+            if !skew_map.contains_key(host) {
+                skew_map.insert(
+                    host.clone(),
+                    ClockSkewInterval {
+                        host_or_plane: host.clone(),
+                        skew_lower_bound_ms: -2_000,
+                        skew_upper_bound_ms: 2_000,
+                        coverage_ratio_01: 0.35,
+                        anti_forensics_observed: false,
+                    },
+                );
+            }
+        }
 
         let mut input = InvariantDefenseInput::new(self.plane, merged_events);
         input.skew_map = skew_map;
@@ -682,12 +644,7 @@ fn extract_secondary_artifact_ts_ms(ev: &OnPremEvent) -> Option<i64> {
     None
 }
 
-fn extract_lotl_tokens(
-    proc_low: &str,
-    cmd_low: &str,
-    target_obj: &str,
-    eid: Option<u32>,
-) -> Vec<String> {
+fn extract_lotl_tokens(proc_low: &str, cmd_low: &str, target_obj: &str) -> Vec<String> {
     let hay = format!("{} {} {}", proc_low, cmd_low, target_obj.to_ascii_lowercase());
     let mut out = Vec::new();
     for tok in [
@@ -716,9 +673,6 @@ fn extract_lotl_tokens(
             out.push(String::from(tok));
         }
     }
-    if eid == Some(1102) {
-        out.push(String::from("clear_log"));
-    }
     out
 }
 
@@ -740,47 +694,77 @@ mod tests {
     }
 
     #[test]
-    fn onprem_golden_ticket_vs_partial_coverage_abstention_verifies_decisions() {
-        // Corpus A: DC01 has 4768 TGTs for normal users, so coverage is high -> forged admin 4769 without 4768 CONFIRMS
-        let mut acc_high = OnPremInvariantAccumulator::new(
-            ExecutionPlane::OnPremOfflineDfir,
-            &[String::from("DC01")],
-        );
-        acc_high.observe_event(&base_event("DC01", "normal_user", 4768, 100_000), false);
-        acc_high.observe_event(&base_event("DC01", "forged_admin", 4769, 105_000), false);
-        let htc = vec![HostTimeCoverage {
-            host: String::from("DC01"),
-            total_events: 2,
-            domains: vec![String::from("Active Directory")],
-            min_ts_ms: Some(100_000),
-            max_ts_ms: Some(105_000),
-            min_ts_utc: String::from("2026-12-17T00:00:00Z"),
-            max_ts_utc: String::from("2026-12-17T00:00:05Z"),
-            clock_skew_warning: String::new(),
-        }];
-        let rep_high = acc_high.finalize(&htc, false);
-        assert!(rep_high.invariants_hold());
-        assert_eq!(rep_high.confirmed_attack_count, 1);
-        assert_eq!(
-            rep_high.consolidated_incidents[0].conservation_receipts[0].law,
-            ConservationLawKind::InformationFlowNonInterference
-        );
+    fn log_configuration_query_does_not_produce_a_physical_residual() {
+        let mut acc = OnPremInvariantAccumulator::new(ExecutionPlane::OnPremOfflineDfir, &[]);
+        let mut query = base_event("MEMBER01", "maintainer", 1, 1_760_000_000_000);
+        query.domain = Some(LogDomain::WindowsEvent);
+        query.channel = String::from("Microsoft-Windows-Sysmon/Operational");
+        query.process_name = String::from(r"C:\Windows\System32\wevtutil.exe");
+        query.command_line = String::from("wevtutil gl Security");
+        acc.observe_event(&query, false);
 
-        // Corpus B: NO 4768 events collected anywhere in partial export -> Honest Abstention + Max-EIG probe
-        let mut acc_partial = OnPremInvariantAccumulator::new(
-            ExecutionPlane::OnPremOfflineDfir,
-            &[String::from("DC01")],
+        let report = acc.finalize(&[]);
+        assert_eq!(report.confirmed_attack_count, 0);
+        assert!(
+            collect_exportable_conservation_receipts(&report)
+                .iter()
+                .all(|r| r.law != ConservationLawKind::PhysicalLogResidual)
         );
-        acc_partial.observe_event(&base_event("DC01", "alice", 4769, 105_000), false);
-        let rep_partial = acc_partial.finalize(&htc, false);
-        assert!(rep_partial.invariants_hold());
-        assert_eq!(rep_partial.confirmed_attack_count, 0);
-        assert_eq!(rep_partial.abstained_probe_count, 1);
-        assert_eq!(
-            rep_partial.consolidated_incidents[0].decision,
-            InvariantDecision::AbstainNeedsProbe
-        );
-        assert!(!rep_partial.epistemic_probe_plans.is_empty());
+    }
+
+    #[test]
+    fn incomplete_kerberos_export_abstains_despite_tgt_or_log_clear() {
+        for (tgt_host, include_coverage, log_clear_host) in [
+            (None, true, None),
+            (Some("DC01"), true, None),
+            (Some("DC02"), true, None),
+            (None, true, Some("DC02")),
+            (None, true, Some("DC01")),
+            (None, false, None),
+        ] {
+            let mut acc = OnPremInvariantAccumulator::new(
+                ExecutionPlane::OnPremOfflineDfir,
+                &[String::from("DC01"), String::from("DC02")],
+            );
+            if let Some(host) = tgt_host {
+                acc.observe_event(&base_event(host, "bob", 4768, 100_000), false);
+            }
+            if let Some(host) = log_clear_host {
+                acc.observe_event(&base_event(host, "maintainer", 1102, 100_000), false);
+            }
+            acc.observe_event(&base_event("DC01", "alice", 4769, 105_000), false);
+            let htc = HostTimeCoverage {
+                host: String::from("DC01"),
+                total_events: if tgt_host == Some("DC01") { 2 } else { 1 },
+                domains: vec![String::from("Active Directory")],
+                min_ts_ms: Some(100_000),
+                max_ts_ms: Some(105_000),
+                min_ts_utc: String::new(),
+                max_ts_utc: String::new(),
+                clock_skew_warning: String::new(),
+            };
+            let coverage = if include_coverage {
+                std::slice::from_ref(&htc)
+            } else {
+                &[]
+            };
+            let report = acc.finalize(coverage);
+            assert!(report.invariants_hold());
+            assert!(
+                collect_exportable_conservation_receipts(&report)
+                    .iter()
+                    .all(|r| r.law != ConservationLawKind::InformationFlowNonInterference),
+                "Unexpected Kerberos receipt: TGT host {tgt_host:?}, host coverage {include_coverage}, log clear host {log_clear_host:?}"
+            );
+            assert_eq!(report.confirmed_attack_count, 0);
+            assert!(
+                report.consolidated_incidents.iter().any(|incident| {
+                    incident.decision == InvariantDecision::AbstainNeedsProbe
+                        && !incident.epistemic_probes.is_empty()
+                }),
+                "A missing TGT must remain a request for more evidence"
+            );
+        }
     }
 
     #[test]
@@ -827,7 +811,7 @@ mod tests {
             clock_skew_warning: String::new(),
         }];
 
-        let rep = acc.finalize(&htc, true);
+        let rep = acc.finalize(&htc);
         assert!(rep.invariants_hold());
         assert_eq!(
             rep.confirmed_attack_count, 1,

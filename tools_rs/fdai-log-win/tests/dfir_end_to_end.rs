@@ -550,6 +550,39 @@ fn clean_benign_logs_produce_zero_false_positives() -> Result<(), String> {
 }
 
 #[test]
+fn recorded_log_clear_warns_without_confirming_intrusion() -> Result<(), String> {
+    let dir = make_temp_dir("log-clear-observation")?;
+    let log_path = dir.join("security.evtx");
+    let evtx = build_synthetic_evtx(&[(
+        1,
+        1_760_000_000_000,
+        1102,
+        "Security",
+        "Microsoft-Windows-Eventlog",
+        "DC01",
+        &[("SubjectUserName", "maintainer")],
+    )]);
+    fs::write(&log_path, evtx).map_err(|e| e.to_string())?;
+    let result = run_onprem_analysis(&AnalyzeOptions {
+        inputs: vec![log_path.clone()],
+        quiet: true,
+        ..AnalyzeOptions::default()
+    });
+    fs::remove_file(&log_path).map_err(|e| e.to_string())?;
+    fs::remove_dir(&dir).map_err(|e| e.to_string())?;
+    let report = result?;
+
+    assert!(report.findings.iter().any(|f| f.rule_id == "WIN-LOG-CLEAR-001"));
+    assert_eq!(report.invariant_defense.confirmed_attack_count, 0);
+    assert_eq!(report.ontology_inference.confirmed_intrusion_episodes, 0);
+    assert!(fdai_log_win::invariant_defense::collect_exportable_conservation_receipts(
+        &report.invariant_defense
+    )
+    .is_empty());
+    Ok(())
+}
+
+#[test]
 fn zip_archive_with_evtx_spray_breakout_pth_adcs_sysmon_and_date_filter() -> Result<(), String> {
     let dir = make_temp_dir("zip-advanced")?;
     let day1 = parse_flexible_timestamp_ms("2026-12-14T12:00:00Z")
@@ -1513,14 +1546,20 @@ fn ontology_inference_win110_coverage_and_editorial_html_report_end_to_end() -> 
         "benign Visual Studio MSBuild must NOT false-positive"
     );
 
-    // Verify Ontology Inference produced confirmed episodes, cross-layer inferences, graph, telemetry pillars, and P0 playbook
+    // Unattested inputs may warrant urgent review, but do not confirm an incident.
     let onto = &report.ontology_inference;
     assert!(onto.overall_risk_score >= 80, "risk score should be critical: {}", onto.overall_risk_score);
-    assert!(onto.confirmed_intrusion_episodes >= 1);
+    assert_eq!(onto.confirmed_intrusion_episodes, 0);
+    assert!(onto.suspected_compromise_episodes > 0);
     assert!(!onto.nodes.is_empty() && !onto.edges.is_empty());
     assert_eq!(onto.telemetry_pillars.len(), 6);
     assert!(onto.telemetry_completeness_pct > 0);
-    assert!(onto.priority_remediations.iter().any(|p| p.priority == "P0"));
+    assert!(onto.priority_remediations.iter().any(|p| p.priority == "P1"));
+    assert!(
+        onto.priority_remediations
+            .iter()
+            .all(|p| p.category_en != "Confirmed Intrusion Containment")
+    );
 
     // Verify standalone HTML report: top log/server overview, SVG diagrams, glossary, fast tooltips,
     // zero internal meta jargon, XSS safety, and PII masking.
@@ -1819,6 +1858,22 @@ fn intact_evtx_is_sufficient_and_bit_flipped_chunk_is_reported_as_tampered() -> 
         bad.evidence_integrity.issues
     );
     assert_ne!(bad.evidence_integrity.level, EvidenceSufficiency::Sufficient);
+    Ok(())
+}
+
+#[test]
+fn framed_evtx_record_without_decodable_event_is_reported_as_partial() -> Result<(), String> {
+    let mut evtx = build_synthetic_evtx(&security_events(&[1, 2]));
+    let first_payload = EVTX_FILE_HEADER_SIZE + EVTX_CHUNK_HEADER_SIZE + 24;
+    evtx[first_payload] = 0; // BinXML end-of-stream marker before any event fields.
+    seal_chunk(&mut evtx, 1, 2);
+
+    let report = analyze_evtx("evtx-undecoded", &evtx)?;
+    let coverage = &report.file_coverage[0];
+    assert_eq!(coverage.events_seen, 1);
+    assert_eq!(coverage.parse_warnings, 1);
+    assert_eq!(coverage.status, "partial");
+    assert_eq!(report.evidence_integrity.records_lost, 1);
     Ok(())
 }
 

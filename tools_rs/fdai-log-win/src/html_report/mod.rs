@@ -265,7 +265,7 @@ fn build_hero_summary(
             };
             let srv_part = if !crit_servers.is_empty() {
                 format!(
-                    " {} 서버에서 즉시 대응이 필요한 침해 징후가 확인되었으며{} 아래 우선순위 조치 로드맵에 따라 즉시 격리 및 점검이 필요합니다.",
+                    " {} 서버에서 긴급 검증이 필요한 보안 신호가 관측됐습니다.{} 격리 여부를 결정하기 전에 원본 증거와 승인된 작업을 확인하세요.",
                     crit_servers.join(", "),
                     if high_servers.is_empty() {
                         String::new()
@@ -307,7 +307,7 @@ fn build_hero_summary(
             };
             let srv_part = if !crit_servers.is_empty() {
                 format!(
-                    " Immediate intrusion indicators were confirmed on {} — follow the P0 containment roadmap below.",
+                    " Security indicators on {} require urgent verification. Check original evidence and authorization before deciding on containment.",
                     crit_servers.join(", ")
                 )
             } else if !high_servers.is_empty() {

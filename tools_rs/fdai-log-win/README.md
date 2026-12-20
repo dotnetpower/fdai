@@ -41,6 +41,8 @@ still be wrong, so every conclusion states how far the supplied logs support it.
   A missing checksum in an offline file or a checksum mismatch in a dirty file degrades evidence;
   the dirty flag is not proof that tampering did not occur. An invalid file-header checksum is
   reported at High severity, including when a trailing chunk and its declared count were both removed.
+  An EVTX record frame that yields no event counts as a parsing warning and as record loss.
+  The input is shown as partial, including when no events can be recovered.
   Overlapping EventRecordIDs are deduplicated only when host, channel, and timestamp are all known;
   hostless exports cannot suppress another source's record.
   The result is `evidence_integrity` in the JSON report (`sufficient`, `degraded`, `insufficient`).
@@ -84,6 +86,153 @@ writes `collection-failures.txt` for unavailable channels, empty exports, and co
 `collection-manifest.json` records the host, optional `-Role`, requested groups, and per-channel
 success/failure; `audit-policy.txt` records the local `auditpol /get /category:*` snapshot when
 available. These are collection facts, not proof that a role's required audit policy is enabled.
+
+### Operational acceptance plan
+
+Use the offline report for investigation, not as the sole basis for declaring an incident or
+changing a host.
+
+Ontology episodes generated from submitted logs remain suspected even when they warrant urgent
+verification and a `likely_compromised` assessment. The `confirmed_intrusion_episodes` field is
+retained for report compatibility; these inputs cannot provide independent confirmation.
+
+Production alerting needs the following gates, in order:
+
+| Gate | Acceptance evidence |
+| --- | --- |
+| Evidence semantics | Denied or permitted share access checks do not count as completed file changes. Repeated access to one file and events separated by more than the correlation window do not count as distinct changes within that window. Missing or empty submitted evidence cannot produce a negative assessment. |
+| Incident confidence | Calibrate against separately labeled healthy, maintenance, and incident windows from each server role. Distinguish an access grant, a process action, an observed file change, and independently verified impact. Keep role and time boundaries when combining evidence. |
+| Continuous collection | Prove host, role, channel, time range, freshness, origin, and retention for each required source. Test gaps, rotation, backpressure, restart, and duplicate delivery through the chosen Windows Event Forwarding or Azure Monitor path. Collect application, endpoint, and backup evidence separately where needed. |
+| Notification delivery | Start in observation mode. Deliver sanitized, deduplicated observations through an authenticated route with durable delivery receipts. Test missing evidence, outage, retry, role isolation, and the full path from event creation to operator-visible alert. |
+| Production readiness | Measure missed incidents, false alerts per host-day, p95 event-to-alert time, and lead time before independently verified impact. Sign off per server role against a frozen, representative corpus and a production-like pilot. Published sample results don't replace site-specific validation. |
+
+Track CVE applicability and patch state separately from exploit observations. Product build,
+installed role, and patch inventory are required to determine whether a CVE affects a server.
+Matching account names across servers are investigation leads, not evidence of lateral movement.
+Ransomware or disk-operation indicators from process and script fields warrant review;
+a matching name in a file or registry record is not process or file-impact evidence.
+Sysmon file operations alone do not establish a browser credential store read, driver load,
+tunnel connection, or data transfer.
+The offline invariant adapter does not invent activity counts for audit gaps. A recorded log
+clear remains a review alert and can indicate missing evidence, but it does not by itself
+confirm malicious suppression or establish an intrusion.
+An observed Kerberos ticket issuance does not establish complete audit coverage, even on the
+same domain controller. A log clear is not proof that an unobserved ticket was never issued.
+No finite corpus can establish perfect detection or prove the absence of an incident.
+
+For a pilot, record the expected host list, required channels and audit policies per role,
+and the observation window before collection. Do not infer coverage from the input files alone.
+Use independent endpoint and retained file evidence to validate file impact, and keep an approved
+maintenance and backup schedule as a negative control. Measure an initial p95 alert delivery
+target of five minutes while all required sources are healthy. Also demonstrate that every
+tested required-source loss becomes inconclusive and that retries do not deliver duplicate alerts.
+Agree on incident recall and the alert budget per host-day before evaluating a held-out corpus.
+
+Use separate acceptance cases for the different decisions the operator needs to make:
+
+| Case | Evidence to collect | Passing result |
+| --- | --- | --- |
+| Healthy operation and approved maintenance | Per-role logs from domain controllers, member/file servers, and each deployed product. Include updates, backups, restore tests, and security scans. | No incident confirmations in the labeled negative controls. Record review alerts per host-day separately. |
+| Possible intrusion | Windows Security and System events, Sysmon or endpoint telemetry, and the involved product audit logs. Retain original records and host, session, and event time identifiers. | Distinguish a denied action, an observed action, and independently verified effects. An unrelated server or time window cannot corroborate an incident. |
+| Ransomware risk and impact | File-server and endpoint records for the affected paths, plus independently retained file changes or restore comparisons. | A change burst is an investigation lead. Confirm impact only when the separate file evidence establishes damage, and measure any lead time against that evidence. |
+| CVE exposure versus observed activity | Trusted product edition, build, patch inventory, and relevant exposure or mitigation settings. Collect audit records separately. | Affected build and observed suspicious activity are distinct answers. Missing inventory leaves applicability unknown, even if no suspicious events appear. |
+| Collection interruption | Exercise Windows Event Forwarding or the selected collector with disabled auditing, backlog, rotation, clock drift, host restart, and disconnects. | Every tested required-source loss is visible and cannot produce a clean assessment. Reconnect and replay preserve evidence without multiplying incidents. |
+| Notification delivery | Exercise the selected authenticated destination with invalid credentials, interruption, service restart, and duplicate retry. Measure from event time to the destination receipt. | Unacknowledged notifications stay pending or failed. Repeated deliveries of the same identifier produce no duplicate alert at the receiver. Measure p95 against the five-minute target. |
+
+Passing a local replay does not approve collection or delivery for production. Record results for
+the exact version, server roles, audit configuration, retention, and notification route before
+using alerts for incident response. Until then, use observation mode and human review.
+
+The file-activity rule reports operations on distinct targets within 60 seconds. It uses Windows
+Security event 4663 for audited file rights, or Sysmon event 23/26 for observed deletions
+(40 distinct targets). Sysmon event 11 creation or overwrite bursts are separate review leads
+(100 distinct targets). It does not
+use event 5145 access checks as proof of writes, and it does not verify encryption. Late records
+outside the retained window are reported as a coverage gap, not grouped into the current window.
+Process access with an unresolved call stack is not evidence that code was injected. Repeated
+injection-capable access observations for the same source and target image on one host are
+coalesced per analysis. Actual thread creation and process tampering are evaluated separately.
+The report-wide ransomware stage summary is a review lead. It does not establish a shared
+host or time window and cannot confirm an incident on its own.
+The same limit applies to report-wide combinations of audit changes and anomalies, web
+and host activity, credential and remote activity, and defense impairment and potential impact.
+Shared host, account, or IP identifiers in a report-wide kill-chain summary do not prove event
+ordering or causation. For Sysmon, a process handle with memory-read rights is not a credential
+dump. File names and registry object names are not executed commands. SQL Server audit mentions
+of command or OLE automation are review signals, not proof that a server child process ran.
+
+Pass the extracted collector directory to keep its collection manifest and failure log with the
+events. Recorded failures and a selected window with no recovered events prevent a negative
+assessment. A successful manifest does not independently attest the completeness of the inputs.
+
+Use `--require-channel FILE01.example.test=Security` to require dated events from an explicit
+host and channel in the selected analysis window. Repeat the option for each required pair.
+An event from a different host or outside the window cannot satisfy the requirement. This checks
+presence, not transport authenticity, completeness, or freshness within the window.
+
+For a local observation-mode handoff, use `--report-observation-json observation.json`.
+This output uses the `fdai.log_win_observation.v1` schema. It reports the assessment,
+aggregate finding counts, and separate `security_review` and `collection_review` flags.
+Both flags can be true when a positive finding survives a collection gap.
+The summary omits host and account identifiers, source paths, and raw event text. Keep it
+separate from `--report-json`, which writes full forensic evidence and does not apply report
+masking. Write each run to a distinct path in an operator-controlled directory and consume the
+summary only after the command succeeds. The summary does not independently verify an
+incident, deliver a notification, or acknowledge receipt.
+
+#### Queueing observations and recording receipts
+
+Use an operator-protected local directory on a filesystem that supports hard links, such as
+local NTFS. The producer is responsible for writing the observation once per immutable capture
+batch and remembering its batch ID. Use a fresh random 128-bit ID in lowercase hexadecimal for
+each batch. Use the same ID, observation, and receiver key on retry.
+
+```text
+fdai-log-win outbox enqueue <directory> <batch-id> observation.json receiver-key.hex
+fdai-log-win outbox status <directory> <batch-id>
+fdai-log-win outbox acknowledge <directory> receipt.json
+```
+
+`enqueue` accepts only the minimal observation schema and pins the destination's raw Ed25519
+public key (64 lowercase hexadecimal characters). Keep the private key at the receiver.
+Enqueue writes `<batch-id>.observation.json` atomically without replacing an existing record.
+A conflicting payload or key for the same batch ID is an error. The CLI prints `pending` until
+it verifies an acknowledgment for that record. Keep the directory and public key input protected
+from untrusted writers. After a restart, resume with the same directory and batch ID. A staging
+file left by an interrupted process is not a published record.
+
+An external delivery adapter sends the exact envelope bytes. The receiver should durably
+deduplicate by batch ID and envelope digest before acknowledging. It signs these UTF-8 bytes
+using Ed25519, with a newline after every line, including the final digest line:
+
+```text
+fdai.log_win_observation_receipt.v1
+<batch-id>
+<lowercase SHA-256 of exact envelope bytes>
+```
+
+Return the receipt as JSON with `schema` (`fdai.log_win_observation_receipt.v1`),
+`batch_id`, `envelope_sha256`, and `signature` (128 lowercase hexadecimal characters).
+`acknowledge` checks the pinned key and record digest before writing
+`<batch-id>.receipt.json`. `status` revalidates the stored receipt and returns an error if it
+is corrupt. A valid receipt proves acknowledgment by that key, not that an administrator read
+the alert or that an incident occurred. The outbox does not collect logs, send network requests,
+or replace the pilot checks for collector and delivery behavior.
+
+#### Public replay evidence
+
+The [Nextron v0.8.5 Azure Windows Server 2022 baseline](https://github.com/NextronSystems/evtx-baseline/releases/tag/v0.8.5)
+Sysmon export contained 1,393,959 events. In a before-and-after run of the same file,
+findings fell from 4,928 to 4,752, Critical findings from 145 to 17, and episodes
+classified as confirmed by the analyzer from five to three. It still reported
+`likely_compromised` with degraded evidence. The remaining Critical findings include
+security-rule filenames, browser profile file creation, and process thread or tampering
+events. This baseline does not pass the incident-confirmation gate.
+
+The pinned [Splunk Conti Sysmon sample](https://github.com/splunk/attack_data/blob/5950536c6392deaf5332da997ce41c48f4ac4e05/datasets/malware/conti/inf1/windows-sysmon.log)
+retained all 4,037 events and one file-activity review signal, with no episode classified as
+confirmed. The sample does not contain independent before-and-after file contents, so it
+cannot validate encryption impact or alert lead time.
 
 ### Ontology hardening rollout
 

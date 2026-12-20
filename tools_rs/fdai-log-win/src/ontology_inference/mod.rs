@@ -90,6 +90,7 @@ pub enum EpistemicStatus {
     OperationalOrBenign,
     DeflectedProbe,
     SuspectedCompromise,
+    /// Retained for prior reports; the offline analyzer has no independent confirmation source.
     ConfirmedIntrusion,
 }
 
@@ -490,12 +491,14 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         .collect();
     let fn_pivots: BTreeSet<String> = cross_layer_inferences
         .iter()
+        .filter(|x| x.severity == Severity::Critical)
         .map(|x| x.pivot.trim().to_ascii_lowercase())
         .collect();
 
     let mut episodes: Vec<OntologyEpisode> = Vec::new();
     let mut refutations: Vec<RefutationRecord> = Vec::new();
     let mut fp_refuted_alerts = 0u64;
+    let mut urgent_review = false;
 
     for mut cluster in stitched_clusters {
         cluster.items.sort_by_key(|f| f.timestamp_ms);
@@ -691,28 +694,28 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                 String::from("단일 저위험/내부 점검 신호로 다단계 공격이나 권한 상승 정황이 관측되지 않았습니다."),
                 String::from("Isolated low-severity or internal recon signal without multi-stage or escalation corroboration."),
             )
-        } else if has_killchain
-            || has_fn_escalation
+        } else if has_fn_escalation
             || (verified_exec_cnt > 0
                 && (max_sev == Severity::Critical
                     || stages.len() >= 2
                     || (touches_tier0 && domains.len() >= 2)))
 
         {
+            urgent_review = true;
             (
-                EpistemicStatus::ConfirmedIntrusion,
-                if max_sev == Severity::Critical || has_killchain || touches_tier0 {
+                EpistemicStatus::SuspectedCompromise,
+                if has_fn_escalation || max_sev == Severity::Critical || has_killchain || touches_tier0 {
                     Severity::Critical
                 } else {
                     Severity::High
                 },
                 format!(
-                    "실행/권한 효과({verified_exec_cnt}건) 또는 다단계 킬체인·교차 계층 인과 관계({}개 단계, 대상 호스트 {}대)가 확인되어 즉시 대응이 필요한 침해 징후로 판정했습니다.",
+                    "실행·권한 효과 신호({verified_exec_cnt}건) 또는 교차 계층의 고위험 근거가 있습니다({}개 단계, 호스트 {}대). 원본 증거로 실제 침해 여부를 확인하세요.",
                     stages.len(),
                     hosts.len().max(1)
                 ),
                 format!(
-                    "Verified execution/effect ({verified_exec_cnt} hits) or multi-stage cross-layer causality ({} stage(s), {} host(s)) confirms high-priority intrusion risk.",
+                    "Execution/effect indicators ({verified_exec_cnt} hits) or high-risk cross-layer evidence warrant urgent review ({} stage(s), {} host(s)). Verify the actual incident against original evidence.",
                     stages.len(),
                     hosts.len().max(1)
                 ),
@@ -722,10 +725,10 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                 EpistemicStatus::SuspectedCompromise,
                 max_sev.max(Severity::Medium),
                 format!(
-                    "{raw_count}건의 의심 징후가 관측되었으나 단일 로그 계층 기반이므로 원본 로그 및 추가 호스트/보안 로그 교차 검증이 필요합니다."
+                    "의심 징후 {raw_count}건이 관측됐습니다. 원본 로그와 추가 호스트·보안 로그를 대조해 관련성 및 실제 영향 여부를 확인하세요."
                 ),
                 format!(
-                    "{raw_count} suspicious hit(s) observed in a single log layer; cross-check against raw logs and corroborating host/security telemetry."
+                    "{raw_count} suspicious hit(s) observed. Compare original logs and corroborating host/security telemetry to verify relationships and impact."
                 ),
             )
         };
@@ -933,19 +936,14 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            // Only an inference that rests on a verified, ordered effect may be called confirmed;
-            // weaker cross-layer inferences stay suspected and need operator verification.
-            let corroborated = inf.severity == Severity::Critical;
+            let critical = inf.severity == Severity::Critical;
+            urgent_review |= critical;
 
             episodes.push(OntologyEpisode {
                 episode_id: String::new(),
-                epistemic_status: if corroborated {
-                    EpistemicStatus::ConfirmedIntrusion
-                } else {
-                    EpistemicStatus::SuspectedCompromise
-                },
+                epistemic_status: EpistemicStatus::SuspectedCompromise,
                 severity: inf.severity,
-                risk_score: if corroborated { 88 } else { 62 },
+                risk_score: if critical { 88 } else { 62 },
                 title_ko: inf.title_ko.clone(),
                 title_en: inf.title_en.clone(),
                 pivot_token: inf.pivot.clone(),
@@ -1018,7 +1016,7 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
 
     // 6. Overall Risk Score (0..100) & Calibrated Verdict
     let max_ep_risk = episodes.iter().map(|e| e.risk_score).max().unwrap_or(0);
-    let overall_risk_score = if confirmed_cnt > 0 {
+    let overall_risk_score = if urgent_review {
         max_ep_risk
             .max(if input.anti_forensics_detected { 95 } else { 80 })
             .min(100)
@@ -1034,7 +1032,7 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
 
     let calibrated_verdict = Some(calibrate_verdict(
         input.base_verdict,
-        confirmed_cnt,
+        urgent_review,
         suspected_cnt,
         deflected_cnt,
         &cross_layer_inferences,
@@ -1056,11 +1054,11 @@ pub fn run_ontology_inference(input: &OntologyInput<'_>) -> OntologyInferenceRep
         .saturating_add(input.detected_log_gaps.len());
 
     let quality_summary_ko = format!(
-        "총 {raw_total}건의 탐지 이벤트를 연관 분석해 {}개의 주요 보안 사건으로 정리했습니다 (즉시 대응 {confirmed_cnt}건 · 정밀 점검 {suspected_cnt}건 · 차단·무영향 {deflected_cnt}건 · 일반 운영 {noise_cnt}건 · 로그 점검 범위 {telemetry_completeness_pct}%).",
+        "탐지 이벤트 {raw_total}건을 {}개 검토 항목으로 묶었습니다 (독립 확인 {confirmed_cnt}건 · 침해 의심 {suspected_cnt}건 · 차단·무영향 {deflected_cnt}건 · 일반 운영 {noise_cnt}건 · 로그 점검 범위 {telemetry_completeness_pct}%).",
         episodes.len(),
     );
     let quality_summary_en = format!(
-        "Correlated {raw_total} raw detection event(s) into {} prioritized security incident(s) ({confirmed_cnt} immediate action, {suspected_cnt} investigation needed, {deflected_cnt} blocked with no impact, {noise_cnt} operational; {telemetry_completeness_pct}% log coverage).",
+        "Grouped {raw_total} detection event(s) into {} review episodes ({confirmed_cnt} independently confirmed, {suspected_cnt} suspected, {deflected_cnt} blocked with no impact, {noise_cnt} operational; {telemetry_completeness_pct}% log coverage).",
         episodes.len(),
     );
 
@@ -1166,13 +1164,13 @@ fn compute_episode_risk_score(
 
 fn calibrate_verdict(
     base: BreachVerdict,
-    confirmed_cnt: usize,
+    urgent_review: bool,
     suspected_cnt: usize,
     deflected_cnt: usize,
     cross_layer: &[CrossLayerInference],
     anti_forensics: bool,
 ) -> BreachVerdict {
-    if confirmed_cnt > 0 || cross_layer.iter().any(|c| c.severity == Severity::Critical) {
+    if urgent_review || cross_layer.iter().any(|c| c.severity == Severity::Critical) {
         return BreachVerdict::LikelyCompromised;
     }
     // A log clear or audit-policy change is serious but is not by itself proof of compromise.
@@ -1224,9 +1222,9 @@ mod tests {
     use super::*;
     #[test]
     fn ontology_isolated_anti_forensics_needs_independent_confirmation() {
-        assert_eq!(calibrate_verdict(BreachVerdict::LikelyCompromised, 0, 1, 0, &[], true), BreachVerdict::HighRiskIndicators);
-        assert_eq!(calibrate_verdict(BreachVerdict::HighRiskIndicators, 1, 1, 0, &[], true), BreachVerdict::LikelyCompromised);
-        assert_eq!(calibrate_verdict(BreachVerdict::HighRiskIndicators, 0, 1, 0, &[], false), BreachVerdict::HighRiskIndicators);
+        assert_eq!(calibrate_verdict(BreachVerdict::LikelyCompromised, false, 1, 0, &[], true), BreachVerdict::HighRiskIndicators);
+        assert_eq!(calibrate_verdict(BreachVerdict::HighRiskIndicators, true, 1, 0, &[], true), BreachVerdict::LikelyCompromised);
+        assert_eq!(calibrate_verdict(BreachVerdict::HighRiskIndicators, false, 1, 0, &[], false), BreachVerdict::HighRiskIndicators);
     }
     use crate::model::AdAccessPatternRow;
 
@@ -1317,7 +1315,7 @@ mod tests {
     }
 
     #[test]
-    fn probe_to_200_execution_is_recovered_as_critical_fn_inference() {
+    fn probe_followed_by_http_success_warrants_urgent_verification() {
         let mut f1 = sample_finding(SampleSpec {
             ts: 1_765_800_000_000,
             sev: Severity::Medium,
@@ -1363,9 +1361,12 @@ mod tests {
         });
 
         assert!(onto.cross_layer_inferences.iter().any(|c| c.inference_id == "CHAIN-001"));
-        assert_eq!(onto.confirmed_intrusion_episodes, 1);
+        assert_eq!(onto.confirmed_intrusion_episodes, 0);
         assert_eq!(onto.calibrated_verdict, Some(BreachVerdict::LikelyCompromised));
-        assert!(onto.priority_remediations.iter().any(|p| p.priority == "P0"));
+        assert!(onto.priority_remediations.iter().all(|p| p.priority != "P0"));
+        assert!(onto.priority_remediations.iter().any(|p| {
+            p.priority == "P1" && p.sla_en == "Urgent Verification (Within 15 min)"
+        }));
     }
 
     #[test]
@@ -1422,8 +1423,9 @@ mod tests {
             assert_eq!(stitched.raw_alert_count, 2);
             assert!(stitched.affected_hosts.iter().any(|h| h == "EXCH-01"));
             assert!(stitched.affected_hosts.iter().any(|h| h == "DC-01"));
-            assert_eq!(stitched.epistemic_status, EpistemicStatus::ConfirmedIntrusion);
+            assert_eq!(stitched.epistemic_status, EpistemicStatus::SuspectedCompromise);
         }
+        assert_eq!(onto.calibrated_verdict, Some(BreachVerdict::LikelyCompromised));
     }
 
     #[test]

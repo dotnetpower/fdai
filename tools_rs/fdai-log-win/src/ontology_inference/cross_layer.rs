@@ -76,13 +76,13 @@ pub(crate) fn synthesize_cross_layer_inferences(
                     "동일 외부 IP({ip})가 차단/리다이렉트(3xx/4xx) 스캔을 수행한 뒤 2xx 실행 또는 내부 보안 경보({sample})로 전환되었습니다. 단순 스캐너가 아닌 실제 침투 성공 가능성이 높습니다."
                 ),
                 reasoning_en: format!(
-                    "External IP {ip} transitioned from deflected HTTP 3xx/4xx probes into verified execution/host hits ({sample}), indicating active exploitation rather than benign scanning."
+                    "External IP {ip} appeared in deflected probes and later execution or host indicators ({sample}). Verify that they are related and that any activity was unauthorized."
                 ),
                 recommended_action_ko: format!(
-                    "경계 방화벽/WAF에서 {ip} 즉시 차단 및 해당 시간대 웹·프로세스·세션 전수 점검"
+                    "{ip}의 요청과 해당 시간대 웹·프로세스·세션 기록을 대조하여 비인가 실행 및 영향을 확인하세요."
                 ),
                 recommended_action_en: format!(
-                    "Block {ip} at perimeter/WAF immediately and inspect web/process/session telemetry in that window"
+                    "Compare requests from {ip} with web, process, and session telemetry before deciding on containment."
                 ),
             });
         }
@@ -147,11 +147,11 @@ pub(crate) fn synthesize_cross_layer_inferences(
                     row.is_dc_target
                 ),
                 recommended_action_ko: format!(
-                    "계정 `{}` 즉시 암호 재설정·Kerberos TGT 무효화 및 출발지 `{}` 원격 접속 경위 확인",
+                    "계정 `{}`의 승인된 접속 이력과 출발지 `{}`의 원격 세션을 대조한 뒤 대응 여부를 결정하세요.",
                     row.actor, row.source_ip
                 ),
                 recommended_action_en: format!(
-                    "Reset password and revoke Kerberos TGT for `{}` immediately; verify logon origin `{}`",
+                    "Verify authorized logons for `{}` and inspect sessions from `{}` before deciding on credential action.",
                     row.actor, row.source_ip
                 ),
             });
@@ -161,7 +161,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
         }
     }
 
-    // ONTO-FN-003: Multi-Host Lateral Blast Radius (same non-builtin actor touching >= 2 servers including DC/Exchange)
+    // ONTO-FN-003: A shared account name across hosts does not establish identity or a session.
     let mut actor_hosts: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for f in input.findings {
         if f.severity < Severity::Medium || is_deflected_http_finding(f) {
@@ -186,32 +186,32 @@ pub(crate) fn synthesize_cross_layer_inferences(
             let host_list = hosts.iter().take(4).cloned().collect::<Vec<_>>().join(" → ");
             out.push(CrossLayerInference {
                 inference_id: String::from("CHAIN-003"),
-                severity: Severity::Critical,
-                confidence: String::from("HIGH"),
-                title_ko: format!("핵심 서버(DC/Exchange) 포함 다중 호스트 횡적 확산 ({actor})"),
-                title_en: format!("Multi-Host Lateral Spread Touching Tier-0 Assets ({actor})"),
+                severity: Severity::High,
+                confidence: String::from("LOW"),
+                title_ko: format!("여러 서버에서 관측된 같은 계정 이름 ({actor})"),
+                title_en: format!("Matching Account Name Across Servers ({actor})"),
                 pivot: actor.clone(),
                 pivot_mask_kind: String::from("USER"),
-                evidence_layers: vec![String::from("lateral"), String::from("priv_cred")],
+                evidence_layers: vec![String::from("lateral")],
                 reasoning_ko: format!(
-                    "계정 `{actor}`가 핵심 자산(DC/Exchange)을 포함한 {}개 호스트({host_list})에서 연속 경보를 발생시켜 횡적 이동 및 권한 확대 위험이 높습니다.",
+                    "계정 이름 `{actor}`가 서버 {}대({host_list})에서 관측됐습니다. 동일 계정, 시간상 연관성 또는 횡적 이동은 확인되지 않았습니다.",
                     hosts.len()
                 ),
                 reasoning_en: format!(
-                    "Account `{actor}` triggered correlated alerts across {} hosts including Tier-0 assets ({host_list}), signaling active lateral movement.",
+                    "Alerts on {} hosts ({host_list}) share the account name `{actor}`. Account identity, timing, and lateral movement are unverified.",
                     hosts.len()
                 ),
                 recommended_action_ko: format!(
-                    "계정 `{actor}` 즉시 비활성화, 연관 호스트({host_list}) 원격 세션 강제 종료 및 지속성(서비스/예약작업) 점검"
+                    "서버({host_list})의 계정 `{actor}`에 대해 SID, 로그인 출발지, 세션 시각과 승인된 운영 작업을 대조하세요."
                 ),
                 recommended_action_en: format!(
-                    "Disable `{actor}`, terminate active sessions on ({host_list}), and inspect services/scheduled tasks"
+                    "Compare SIDs, logon origins, session times, and approved maintenance for `{actor}` on ({host_list})."
                 ),
             });
         }
     }
 
-    // ONTO-FN-004: Anti-Forensics + Weak Signal Elevation
+    // ONTO-FN-004: Report-wide audit loss and anomaly review lead.
     if input.anti_forensics_detected
         && (input.findings.iter().any(|finding| finding.rule_id != "WIN-LOG-CLEAR-001")
             || !input.behavioral_anomalies.is_empty()
@@ -219,29 +219,29 @@ pub(crate) fn synthesize_cross_layer_inferences(
     {
         out.push(CrossLayerInference {
             inference_id: String::from("CHAIN-004"),
-            severity: Severity::Critical,
-            confidence: String::from("HIGH"),
+            severity: Severity::High,
+            confidence: String::from("LOW"),
             title_ko: String::from("감사 로그 삭제·약화(안티포렌식)와 이상 징후 동반 탐지"),
             title_en: String::from("Anti-Forensics Log Tampering Combined with Anomalies"),
             pivot: String::from("감사 로그 삭제 · 변조 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
             evidence_layers: vec![String::from("evasion"), String::from("execution")],
             reasoning_ko: String::from(
-                "이벤트 로그 삭제(1102/104) 또는 감사 정책 변경(4719) 흔적이 다른 이상 징후와 함께 발견되었습니다. 로컬 로그가 일부 소실되어 실제 침해 흔적이 누락되었을 가능성이 높습니다.",
+                "이벤트 로그 삭제(1102/104) 또는 감사 정책 변경(4719)과 다른 이상 징후가 보고서에 포함되어 있습니다. 동일 호스트와 시간대의 관련성은 확인하지 않았습니다.",
             ),
             reasoning_en: String::from(
-                "Audit log clearing (1102/104) or policy tampering (4719) co-occurred with other anomalies; local evidence is likely truncated and requires out-of-band SIEM/DC/Firewall correlation.",
+                "The report contains audit log clearing (1102/104) or policy changes (4719) and other anomalies. A shared host and time window have not been established.",
             ),
             recommended_action_ko: String::from(
-                "대상 서버 즉시 네트워크 격리, 중앙 SIEM·방화벽·AD DC 원본 로그 확보 및 메모리/디스크 포렌식 착수",
+                "중앙 수집 로그와 변경 기록으로 감사 공백과 이상 징후의 호스트 및 시간대를 확인하세요.",
             ),
             recommended_action_en: String::from(
-                "Isolate host immediately, collect central SIEM/Firewall/DC logs, and initiate memory/disk forensics",
+                "Check the affected hosts and times against centrally collected logs and change records.",
             ),
         });
     }
 
-    // ONTO-FN-005: Cross-Domain Web-to-Host/AD Pivot
+    // ONTO-FN-005: Report-wide web and host/AD review lead.
     let has_web_exec = input.findings.iter().any(|f| {
         matches!(f.domain, LogDomain::IisW3c | LogDomain::ExchangeServer)
             && is_confirmed_execution_or_effect(f)
@@ -254,10 +254,10 @@ pub(crate) fn synthesize_cross_layer_inferences(
     if has_web_exec && has_host_ad {
         out.push(CrossLayerInference {
             inference_id: String::from("CHAIN-005"),
-            severity: Severity::Critical,
-            confidence: String::from("HIGH"),
-            title_ko: String::from("웹/Exchange 침투에서 내부 Windows·AD 계층으로 이어지는 교차 연쇄"),
-            title_en: String::from("Cross-Domain Pivot from Web/Exchange to Windows/AD Layer"),
+            severity: Severity::High,
+            confidence: String::from("LOW"),
+            title_ko: String::from("웹·Exchange 및 Windows·AD 신호 검토"),
+            title_en: String::from("Web/Exchange and Windows/AD Signals for Review"),
             pivot: String::from("웹/Exchange → 내부 AD 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
             evidence_layers: vec![
@@ -266,16 +266,16 @@ pub(crate) fn synthesize_cross_layer_inferences(
                 String::from("lateral"),
             ],
             reasoning_ko: String::from(
-                "외부 노출 웹/Exchange 계층의 고위험 침투 징후와 내부 Windows/Sysmon/AD 계층의 고위험 실행·권한 징후가 동일 분석 범위에서 함께 관측되었습니다.",
+                "보고서에 웹·Exchange와 Windows·AD의 고위험 신호가 모두 있습니다. 호스트 간 이동이나 사건 순서를 확인한 것은 아닙니다.",
             ),
             reasoning_en: String::from(
-                "High-severity Web/Exchange exploitation findings co-occur with Windows/Sysmon/AD execution/privilege alerts in the same investigation window.",
+                "The report contains high-severity Web/Exchange and Windows/AD findings. Movement between systems and event ordering have not been established.",
             ),
             recommended_action_ko: String::from(
-                "DMZ 웹/Exchange 서버와 내부 AD DC 간 통신 차단 점검, 웹쉘 경로 삭제 및 영향 계정 자격증명 전면 교체",
+                "서버 연결 관계를 확인하고 원본 로그에서 요청, 프로세스 실행 및 계정 활동을 대조하세요.",
             ),
             recommended_action_en: String::from(
-                "Audit DMZ Web/Exchange-to-DC traffic, purge webshells, and rotate impacted credentials",
+                "Check server relationships and compare requests, process activity, and account activity in the original logs.",
             ),
         });
     }
@@ -321,7 +321,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
         });
     }
 
-    // ONTO-FN-007: Credential Theft -> Lateral Movement / Remote Execution Escalation
+    // ONTO-FN-007: Report-wide credential and remote activity review lead.
     let cred_hits: Vec<&str> = input
         .findings
         .iter()
@@ -350,10 +350,10 @@ pub(crate) fn synthesize_cross_layer_inferences(
     if !cred_hits.is_empty() && !lat_hits.is_empty() {
         out.push(CrossLayerInference {
             inference_id: String::from("CHAIN-007"),
-            severity: Severity::Critical,
-            confidence: String::from("HIGH"),
-            title_ko: String::from("자격증명 탈취(LSASS/NTDS/Kerberos) → 횡적 이동·지속성 확산 연쇄"),
-            title_en: String::from("Credential Theft to Lateral Movement / Persistence Chain"),
+            severity: Severity::High,
+            confidence: String::from("LOW"),
+            title_ko: String::from("자격증명 접근 및 원격 활동 신호 검토"),
+            title_en: String::from("Credential Access and Remote Activity Signals for Review"),
             pivot: String::from("자격증명 탈취 → 내부 확산 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
             evidence_layers: vec![
@@ -362,27 +362,27 @@ pub(crate) fn synthesize_cross_layer_inferences(
                 String::from("persistence"),
             ],
             reasoning_ko: format!(
-                "자격증명 탈취 신호 {}건({})과 원격 횡적이동·지속성 확보 신호 {}건({})이 동일 조사 구간에서 결합되었습니다. 도메인 전역 장악(Domain Dominance) 직전 단계일 가능성이 높습니다.",
+                "보고서에 자격증명 접근 신호 {}건({})과 원격 활동 또는 지속성 신호 {}건({})이 있습니다. 동일 계정이나 사건에 속하는지는 확인하지 않았습니다.",
                 cred_hits.len(),
                 cred_hits.iter().take(2).copied().collect::<Vec<_>>().join(", "),
                 lat_hits.len(),
                 lat_hits.iter().take(2).copied().collect::<Vec<_>>().join(", "),
             ),
             reasoning_en: format!(
-                "{} credential theft alert(s) combined with {} lateral/persistence signal(s) in the same scope, indicating imminent domain-wide escalation.",
+                "The report contains {} credential access alert(s) and {} remote activity or persistence signal(s). A shared identity or incident has not been established.",
                 cred_hits.len(),
                 lat_hits.len(),
             ),
             recommended_action_ko: String::from(
-                "krbtgt 이중 재설정 검토, 영향 호스트 즉시 격리 및 관리자 그룹/예약작업/신규 서비스 전수 감사",
+                "원본 로그에서 계정, 네트워크 세션, 호스트 및 사건 순서가 일치하는지 확인하세요.",
             ),
             recommended_action_en: String::from(
-                "Evaluate double krbtgt reset, isolate affected hosts immediately, and audit admin groups, tasks, and services",
+                "Use original logs to verify account identity, network sessions, hosts, and event ordering.",
             ),
         });
     }
 
-    // ONTO-FN-008: Defense Impairment (Defender/AMSI/BYOVD/Firewall) -> Pre-Ransomware / Destructive Impact
+    // ONTO-FN-008: Report-wide defense impairment and potential impact review lead.
     let has_defense_evasion = input.findings.iter().any(|f| {
         let m = f.mitre_id.to_ascii_uppercase();
         f.severity >= Severity::High && (m.starts_with("T1562") || m.starts_with("T1014"))
@@ -398,24 +398,24 @@ pub(crate) fn synthesize_cross_layer_inferences(
     if has_defense_evasion && has_impact_or_mass {
         out.push(CrossLayerInference {
             inference_id: String::from("CHAIN-008"),
-            severity: Severity::Critical,
-            confidence: String::from("HIGH"),
+            severity: Severity::High,
+            confidence: String::from("LOW"),
             title_ko: String::from("보안 기능 무력화(Defender/BYOVD) + 백업 삭제·랜섬웨어 전조 결합"),
             title_en: String::from("Defense Impairment Combined with Pre-Ransomware / Backup Destruction"),
             pivot: String::from("보안 무력화 → 백업 파괴 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
             evidence_layers: vec![String::from("evasion"), String::from("exfil_impact")],
             reasoning_ko: String::from(
-                "백신/EDR·방화벽 무력화(T1562/BYOVD)와 섀도 복사본 삭제·GPO 변조·랜섬웨어/와이퍼 징후(T1490/T1486/T1484)가 동시 관측되었습니다. 즉각적인 망 분리 및 오프라인 백업 보호가 필요합니다.",
+                "보고서에 보안 기능 약화와 복구 방해 또는 잠재적 파일 피해 신호가 모두 있습니다. 동일 호스트나 시간대인지, 파일이나 백업에 실제 피해가 있었는지는 확인하지 않았습니다.",
             ),
             reasoning_en: String::from(
-                "Security-control tampering (T1562/BYOVD) co-occurred with shadow-copy deletion, GPO abuse, or ransomware/wiper indicators — immediate network containment and immutable backup protection are urgent.",
+                "The report contains defense impairment and possible recovery or file impact signals. A shared host, time window, and actual file or backup damage have not been established.",
             ),
             recommended_action_ko: String::from(
-                "즉시 영향 세그먼트 및 AD DC/백업 서버 네트워크 격리, 오프라인·불변 백업 저장소 분리 확인",
+                "변경 기록을 대조하고 별도 파일 및 백업 기록으로 피해 여부를 확인하세요.",
             ),
             recommended_action_en: String::from(
-                "Immediately isolate impacted network segments, protect AD DC and backup repositories, and verify immutable offline backups",
+                "Compare change records and independently verify file and backup state before deciding on containment.",
             ),
         });
     }
@@ -483,11 +483,11 @@ pub(crate) fn synthesize_cross_layer_inferences(
                     accounts.len()
                 ),
                 recommended_action_ko: format!(
-                    "출발지 `{ip}` 접근 차단 및 대상 계정 {}개(특히 성공 기록 계정) 암호 재설정·MFA 점검",
+                    "출발지 `{ip}` 및 대상 계정 {}개의 인증 기록을 대조하고 성공한 세션이 승인된 접속인지 확인하세요.",
                     accounts.len()
                 ),
                 recommended_action_en: format!(
-                    "Block source `{ip}` and audit/reset the {} targeted accounts (prioritizing any with successful logons)",
+                    "Review `{ip}` and the {} targeted accounts; verify whether successful sessions were authorized before containment.",
                     accounts.len()
                 ),
             });
@@ -497,7 +497,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
         }
     }
 
-    // ONTO-FN-010: Pre-Ransomware 6-Stage Kill-Chain Early Warning
+    // This summary can combine unrelated hosts and time ranges. It is an investigative lead.
     let pr_stages = assess_pre_ransomware_stages(input.findings);
     let has_late_stage = pr_stages.iter().any(|(k, _, _, _)| {
         matches!(k.as_str(), "defense_evasion" | "mass_deploy_prep" | "encryption_impact")
@@ -510,19 +510,10 @@ pub(crate) fn synthesize_cross_layer_inferences(
             .flat_map(|(_, _, _, rs)| rs.iter().take(2).cloned())
             .take(6)
             .collect();
-        let sev = if pr_stages.len() >= 3
-            || pr_stages
-                .iter()
-                .any(|(k, _, _, _)| matches!(k.as_str(), "mass_deploy_prep" | "encryption_impact"))
-        {
-            Severity::Critical
-        } else {
-            Severity::High
-        };
         out.push(CrossLayerInference {
             inference_id: String::from("CHAIN-010"),
-            severity: sev,
-            confidence: String::from("HIGH"),
+            severity: Severity::High,
+            confidence: String::from("LOW"),
             title_ko: format!(
                 "랜섬웨어 전조 다단계 킬체인 조기경보 ({}/6단계 관측)",
                 pr_stages.len()
@@ -540,15 +531,15 @@ pub(crate) fn synthesize_cross_layer_inferences(
                 String::from("impact_exfil"),
             ],
             reasoning_ko: format!(
-                "랜섬웨어 배포 직전에 나타나는 6개 전조 단계 중 {}개 단계([{}])가 동시·연속 관측되었습니다(관련 규칙: {}). 암호화 개시 전 골든타임 내 SYSVOL·백업·EDR·특권 계정을 즉시 점검해야 합니다.",
+                "제출된 로그에서 랜섬웨어 조사에 참고할 단계 6개 중 {}개([{}])가 나타났습니다(관련 규칙: {}). 같은 호스트와 기간의 사건인지, 실제 피해가 있었는지는 확인되지 않았습니다.",
                 pr_stages.len(),
-                stage_labels_ko.join(" → "),
+                stage_labels_ko.join(", "),
                 sample_rules.join(", ")
             ),
             reasoning_en: format!(
-                "Observed {} of 6 Pre-Ransomware Kill-Chain stages ([{}]) across rules [{}]. Immediate pre-encryption containment of SYSVOL/GPO, backups, EDR exclusions, and Tier-0 accounts is required.",
+                "Observed {} of 6 ransomware-related stages ([{}]) across rules [{}] in the submitted logs. This summary does not establish a common host, time window, or verified impact.",
                 pr_stages.len(),
-                stage_labels_en.join(" -> "),
+                stage_labels_en.join(", "),
                 sample_rules.join(", ")
             ),
             recommended_action_ko: String::from(
@@ -641,11 +632,7 @@ pub(crate) fn assess_pre_ransomware_stages(
             || r.contains("GPO-TASK")
         {
             Some("mass_deploy_prep")
-        } else if matches!(
-            r,
-            "INFRA-SMB-RANSOM-SPIKE-004" | "WIN-RANSOM-WIPER-MBR-001"
-        ) || r.contains("RANSOM-SPIKE")
-            || r.contains("WIPER")
+        } else if r.contains("WIPER")
         {
             Some("encryption_impact")
         } else {
@@ -953,8 +940,16 @@ pub(crate) fn build_priority_remediations(
         plan.push(RemediationPriorityItem {
             order,
             priority: String::from("P1"),
-            sla_ko: String::from("긴급 검증 (1시간 이내)"),
-            sla_en: String::from("Urgent Verification (Within 1 hr)"),
+            sla_ko: String::from(if ep.severity == Severity::Critical {
+                "긴급 검증 (15분 이내)"
+            } else {
+                "검증 (1시간 이내)"
+            }),
+            sla_en: String::from(if ep.severity == Severity::Critical {
+                "Urgent Verification (Within 15 min)"
+            } else {
+                "Verification (Within 1 hr)"
+            }),
             category_ko: String::from("침해 의심 정밀 대조"),
             category_en: String::from("Suspected Compromise Verification"),
             title_ko: format!("[{}] {}", ep.episode_id, ep.title_ko),

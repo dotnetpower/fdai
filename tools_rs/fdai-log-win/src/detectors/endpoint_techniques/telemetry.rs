@@ -286,15 +286,16 @@ pub(super) fn access_rules(c: &Ctx<'_>, out: &mut Vec<Hit>) {
     let injection_mask =
         u32::from_str_radix(granted.trim_start_matches("0x"), 16).is_ok_and(|m| m & 0x2a == 0x2a);
     if !target.ends_with("\\lsass.exe")
+        && !target.is_empty()
         && source != target
         && injection_mask
-        && (user_writable(&source) || trace.contains("unknown"))
+        && user_writable(&source)
     {
         out.push(hit(
             "WIN-PROC-INJECT-012",
-            Severity::High,
-            "Process opened with write, thread-creation, and operation rights from an untrusted source",
-            "신뢰되지 않은 출처가 쓰기·스레드 생성·작업 권한으로 프로세스 열기",
+            Severity::Medium,
+            "Process opened with injection-capable rights from a user-writable location; execution not verified",
+            "사용자 쓰기 가능 경로의 프로세스가 주입에 쓰일 수 있는 권한으로 접근했습니다. 실행 여부는 확인되지 않았습니다.",
             &c.target,
         ));
     }
@@ -321,9 +322,9 @@ pub(super) fn access_rules(c: &Ctx<'_>, out: &mut Vec<Hit>) {
     {
         out.push(hit(
             "WIN-PROC-INJECT-012",
-            Severity::High,
-            "User-path process opened a system process with full access",
-            "사용자 경로 프로세스가 시스템 프로세스를 전체 권한으로 열기",
+            Severity::Medium,
+            "User-path process opened a system process with full access; execution not verified",
+            "사용자 경로의 프로세스가 시스템 프로세스에 전체 권한으로 접근했습니다. 실행 여부는 확인되지 않았습니다.",
             &c.target,
         ));
     } else if user_writable(&source)

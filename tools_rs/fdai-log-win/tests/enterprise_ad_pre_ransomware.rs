@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 use fdai_log_win::detectors::{run_onprem_analysis, AnalyzeOptions, OnPremStreamingEngine};
 use fdai_log_win::html_report::{render_onprem_html_report, HtmlReportOptions};
-use fdai_log_win::model::{LogDomain, MaskScope, OnPremEvent, Severity};
+use fdai_log_win::model::{BreachVerdict, LogDomain, MaskScope, OnPremEvent, Severity};
 use fdai_log_win::rules_catalog::lookup_rule_display;
 use fdai_log_win::run_cli;
 use fdai_log_win::xlsx_report::{build_onprem_xlsx_spec, XlsxReportOptions};
@@ -30,6 +30,45 @@ fn make_temp_dir(tag: &str) -> Result<PathBuf, String> {
     ));
     fs::create_dir_all(&dir).map_err(|e| format!("failed to create temp dir: {e}"))?;
     Ok(dir)
+}
+
+#[test]
+fn cli_requires_coverage_for_each_host_and_channel_in_the_window() -> Result<(), String> {
+    let dir = make_temp_dir("required-channel")?;
+    let input = dir.join("bundle.xml");
+    let output = dir.join("report.json");
+    let event = |host, time| format!(
+        r#"<Event><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><TimeCreated SystemTime="{time}"/><Channel>Security</Channel><Computer>{host}</Computer></System><EventData><Data Name="NewProcessName">C:\Windows\System32\notepad.exe</Data></EventData></Event>"#
+    );
+    for (dc_time, missing) in [("2026-12-16T03:01:00Z", false), ("2026-12-15T03:01:00Z", true)] {
+        fs::write(&input, format!("<Events>\n{}\n{}\n</Events>",
+            event("MEMBER01.example.test", "2026-12-16T03:00:00Z"),
+            event("DC01.example.test", dc_time),
+        )).map_err(|e| e.to_string())?;
+        run_cli(&[
+            "analyze".into(), input.display().to_string(),
+            "--date".into(), "2026-12-16".into(),
+            "--require-channel".into(), "member01.example.test=Security".into(),
+            "--require-channel".into(), "dc01.example.test=Security".into(),
+            "--report-json".into(), output.display().to_string(), "--quiet".into(),
+        ])?;
+        let report: fdai_log_win::model::OnPremAnalysisReport =
+            serde_json::from_slice(&fs::read(&output).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        let expected = if missing { BreachVerdict::InsufficientEvidence } else { BreachVerdict::NoMajorIndicators };
+        assert_eq!(report.verdict, expected);
+        let gaps: Vec<_> = report.evidence_integrity.issues.iter()
+            .filter(|issue| issue.issue_id == "INT-REQUIRED-CHANNEL").collect();
+        if missing {
+            assert_eq!(gaps.len(), 1);
+            assert_eq!(gaps[0].host, "dc01.example.test");
+            assert_eq!(gaps[0].channel, "security");
+        } else {
+            assert!(gaps.is_empty());
+        }
+    }
+    fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 fn build_stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -171,7 +210,7 @@ fn p0_dedup_write_mask_token_boundary_and_stratified_cap_regression() -> Result<
             .collect::<Vec<_>>()
     );
 
-    // 3. Real True Positives: Write-verified GPO ScheduledTasks.xml + Write-verified SMB spike + Token-bounded frpc exec
+    // 3. GPO access signal, observed file activity, and token-bounded process execution.
     let attack_dir = dir.join("attack_p0");
     fs::create_dir_all(&attack_dir).map_err(|e| e.to_string())?;
     let mut attack_xml = String::from("<Events>\n");
@@ -181,7 +220,7 @@ fn p0_dedup_write_mask_token_boundary_and_stratified_cap_regression() -> Result<
     );
     for i in 0..45 {
         attack_xml.push_str(&format!(
-            r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>5145</EventID><EventRecordID>{}</EventRecordID><TimeCreated SystemTime="2026-12-16T03:01:{:02}.000Z"/><Channel>Security</Channel><Computer>SYN-FS01.lab.example</Computer></System><EventData><Data Name="SubjectUserName">syn_encryptor</Data><Data Name="ShareName">\\*\Finance</Data><Data Name="RelativeTargetName">doc_{i}.xlsx</Data><Data Name="AccessMask">0x10002</Data><Data Name="AccessList">%%4417</Data><Data Name="IpAddress">10.99.2.99</Data></EventData></Event>
+            r#"<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event"><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4663</EventID><EventRecordID>{}</EventRecordID><TimeCreated SystemTime="2026-12-16T03:01:{:02}.000Z"/><Channel>Security</Channel><Computer>SYN-FS01.lab.example</Computer></System><EventData><Data Name="SubjectUserName">syn_writer</Data><Data Name="ObjectType">File</Data><Data Name="ObjectName">C:\Lab\doc_{i}.xlsx</Data><Data Name="AccessMask">0x10002</Data></EventData></Event>
 "#,
             3100 + i,
             i % 60
@@ -199,7 +238,7 @@ fn p0_dedup_write_mask_token_boundary_and_stratified_cap_regression() -> Result<
     })?;
     let rules: BTreeSet<&str> = attack_rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
     assert!(rules.contains("AD-GPO-TASK-DEPLOY-036"), "verified write 5145 must trigger GPO deploy");
-    assert!(rules.contains("INFRA-SMB-RANSOM-SPIKE-004"), "verified write burst must trigger SMB spike");
+    assert!(rules.contains("INFRA-SMB-RANSOM-SPIKE-004"), "distinct audited file writes must trigger a file activity signal");
     assert!(rules.contains("NET-TUNNEL-EXFIL-EXT-001"), "token-bounded frpc.exe 4688 must trigger tunnel rule");
 
     // Verify INFRA-SMB-RANSOM-SPIKE-004 is NOT misattributed to VirtualizationBackup and no 0-file pillar says partial
@@ -211,9 +250,120 @@ fn p0_dedup_write_mask_token_boundary_and_stratified_cap_regression() -> Result<
         assert_ne!(
             f.domain,
             LogDomain::VirtualizationBackup,
-            "Windows Security 5145 SMB spike must not be attributed to VirtualizationBackup"
+            "Windows Security 4663 file activity must not be attributed to VirtualizationBackup"
         );
     }
+
+    fn file_burst_requires_audited_operations_on_distinct_targets_in_event_time() {
+        const RULE: &str = "INFRA-SMB-RANSOM-SPIKE-004";
+        let run = |event_id, spacing, same_file, reverse, mask: &str| {
+            let mut engine = OnPremStreamingEngine::new(None, None, 100);
+            let sequence: Vec<i64> = if reverse { (0..40).rev().collect() } else { (0..40).collect() };
+            for i in sequence {
+                let file = if same_file { 0 } else { i };
+                let event = OnPremEvent {
+                    computer: "FILE01.example.test".into(),
+                    channel: "Security".into(),
+                    provider: "Microsoft-Windows-Security-Auditing".into(),
+                    actor: "lab-writer".into(),
+                    domain: Some(LogDomain::WindowsEvent),
+                    event_id: Some(event_id),
+                    timestamp_ms: 1_700_000_000_000 + i * spacing,
+                    fields: [
+                        ("ObjectType".into(), "File".into()),
+                        ("ObjectName".into(), format!("C:\\Lab\\document-{file}.encrypted")),
+                        ("RelativeTargetName".into(), format!("document-{file}.encrypted")),
+                        ("AccessMask".into(), mask.into()),
+                        ("AccessReason".into(), "Denied by share access policy".into()),
+                    ].into(),
+                    ..OnPremEvent::default()
+                };
+                engine.ingest_event(&event);
+            }
+            engine.finalize(0)
+        };
+        for report in [
+            run(5145, 1_000, false, false, "0x2"),
+            run(4663, 1_000, true, false, "0x2"),
+            run(4663, 1_000, false, false, "0x20080"),
+            run(4663, 180_000, false, true, "0x2"),
+        ] {
+            assert!(!report.findings.iter().any(|f| f.rule_id == RULE));
+        }
+        for reverse in [false, true] {
+            let report = run(4663, 1_000, false, reverse, "0x2");
+            assert_eq!(report.findings.iter().filter(|f| f.rule_id == RULE).count(), 1);
+            assert_ne!(report.verdict, BreachVerdict::LikelyCompromised);
+            assert_eq!(report.ontology_inference.confirmed_intrusion_episodes, 0);
+        }
+        for (event_id, total, one_process, expected) in [
+            (11, 40, true, false), (11, 100, true, true),
+            (23, 40, false, false), (26, 40, true, true),
+        ] {
+            let mut engine = OnPremStreamingEngine::new(None, None, 100);
+            for i in 0..total {
+                let process_id = if one_process { 1 } else { i + 1 };
+                engine.ingest_event(&OnPremEvent {
+                    computer: "FILE01.example.test".into(),
+                    channel: "Microsoft-Windows-Sysmon/Operational".into(),
+                    provider: "Microsoft-Windows-Sysmon".into(),
+                    domain: Some(LogDomain::WindowsEvent),
+                    event_id: Some(event_id),
+                    timestamp_ms: 1_700_000_000_000 + i * 500,
+                    fields: [
+                        ("ProcessGuid".into(), format!("{{00000000-0000-0000-0000-{process_id:012}}}")),
+                        ("TargetFilename".into(), format!("C:\\Lab\\document-{i}.txt")),
+                    ].into(),
+                    ..OnPremEvent::default()
+                });
+            }
+            let report = engine.finalize(0);
+            assert_eq!(report.findings.iter().any(|f| f.rule_id == RULE), expected);
+            assert_eq!(report.ontology_inference.confirmed_intrusion_episodes, 0);
+        }
+    }
+
+    fn collection_failure_and_empty_window_cannot_look_clear() -> Result<(), String> {
+        let dir = make_temp_dir("collection-evidence")?;
+        let input = dir.join("Security.xml");
+        fs::write(
+            &input,
+            r#"<Event><System><Provider Name="Microsoft-Windows-Security-Auditing"/><EventID>4688</EventID><EventRecordID>1</EventRecordID><TimeCreated SystemTime="2026-12-16T03:00:00.000Z"/><Channel>Security</Channel><Computer>FILE01.example.test</Computer></System><EventData><Data Name="NewProcessName">C:\Windows\System32\notepad.exe</Data></EventData></Event>"#,
+        ).map_err(|e| e.to_string())?;
+        let options = AnalyzeOptions {
+            inputs: vec![dir.clone()],
+            quiet: true,
+            ..AnalyzeOptions::default()
+        };
+        for status in ["ok", "failed"] {
+            let manifest = format!(
+                "\u{feff}{{\"host\":\"FILE01.example.test\",\"results\":[{{\"target\":\"Sysmon\",\"status\":\"{status}\"}}]}}"
+            );
+            fs::write(dir.join("collection-manifest.json"), manifest)
+                .map_err(|e| e.to_string())?;
+            let report = run_onprem_analysis(&options)?;
+            assert_eq!(report.in_window_events, 1, "metadata must not be counted as an event");
+            if status == "failed" {
+                assert_eq!(report.verdict, BreachVerdict::InsufficientEvidence);
+                assert!(report.evidence_integrity.issues.iter().any(|issue| {
+                    issue.issue_id == "INT-COLLECTION" && issue.host == "FILE01.example.test" && issue.channel == "Sysmon"
+                }));
+            } else {
+                assert_eq!(report.verdict, BreachVerdict::NoMajorIndicators);
+            }
+        }
+        let empty = run_onprem_analysis(&AnalyzeOptions {
+            inputs: vec![input],
+            from_ms: Some(1_900_000_000_000),
+            ..options
+        })?;
+        assert_eq!(empty.verdict, BreachVerdict::InsufficientEvidence);
+        assert!(empty.evidence_integrity.issues.iter().any(|issue| issue.issue_id == "INT-NO-EVENTS"));
+        fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    file_burst_requires_audited_operations_on_distinct_targets_in_event_time();
+    collection_failure_and_empty_window_cannot_look_clear()?;
     for pillar in &attack_rep.ontology_inference.telemetry_pillars {
         assert!(
             !(pillar.observed_files == 0 && pillar.status == "partial"),
@@ -447,7 +597,7 @@ fn p2_pre_ransomware_killchain_sample_evidence_ps_triage_round2_and_catalog_100p
         rep.ontology_inference
             .cross_layer_inferences
             .iter()
-            .any(|c| c.inference_id == "CHAIN-010"),
+            .any(|c| c.inference_id == "CHAIN-010" && c.severity == Severity::High && c.confidence == "LOW"),
         "expected ONTO-FN-010 (CHAIN-010) pre-ransomware early warning"
     );
     assert!(

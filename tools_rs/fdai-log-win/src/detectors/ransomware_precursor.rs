@@ -220,9 +220,14 @@ pub fn evaluate_pre_ransomware_and_triage(
     } else {
         low_proc.to_string()
     };
-    let is_exec_ctx = matches!(eid, Some(1 | 4103 | 4104 | 4688 | 4697 | 4698 | 7045))
-        || !low_cmd.is_empty()
-        || !low_proc.is_empty();
+    let is_sysmon = ev.is_sysmon();
+    let is_exec_ctx = if is_sysmon {
+        eid == Some(1)
+    } else {
+        matches!(eid, Some(1 | 4103 | 4104 | 4688 | 4697 | 4698 | 7045))
+            || !low_cmd.is_empty()
+            || !low_proc.is_empty()
+    };
 
     // -------------------------------------------------------------------------
     // 1. RANSOM-PRE-DEFENDER-TAMPER-001: Defender / EDR Tampering & BYOVD
@@ -267,8 +272,16 @@ pub fn evaluate_pre_ransomware_and_triage(
                 ),
             ));
         }
-    } else if is_exec_ctx {
-        let ps_or_cmd = format!("{exec_text} {low_raw}");
+    } else if is_exec_ctx || (is_sysmon && eid == Some(6)) {
+        let ps_or_cmd = if is_sysmon {
+            if eid == Some(6) {
+                ev.field_ci("ImageLoaded").unwrap_or(low_target).to_ascii_lowercase()
+            } else {
+                exec_text.clone()
+            }
+        } else {
+            format!("{exec_text} {low_raw}")
+        };
         let is_mp_tamper = (ps_or_cmd.contains("add-mppreference")
             && (ps_or_cmd.contains("exclusionpath")
                 || ps_or_cmd.contains("exclusionprocess")
