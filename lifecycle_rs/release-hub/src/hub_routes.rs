@@ -986,6 +986,7 @@ async fn handle_registry_images(State(st): State<Arc<ReleaseHubState>>) -> Respo
 }
 
 pub fn build_release_hub_router_with_state(state: Arc<ReleaseHubState>) -> Router {
+    let storage_routes = crate::storage_installations::routes(Arc::clone(&state));
     Router::new()
         .route("/healthz", get(handle_healthz).head(handle_healthz))
         .route("/readyz", get(handle_readyz).head(handle_readyz))
@@ -1010,6 +1011,7 @@ pub fn build_release_hub_router_with_state(state: Arc<ReleaseHubState>) -> Route
         .merge(build_downloads_routes())
         .merge(build_stencil_and_customer_routes())
         .merge(crate::customer_installations::routes())
+        .merge(storage_routes)
         .route("/v1/releases/{release_id}/{action}", post(handle_release_action))
         .route("/v1/capabilities/{*tail}", post(handle_capability_action))
         .layer(fdai_http_runtime::axum::middleware::from_fn_with_state(

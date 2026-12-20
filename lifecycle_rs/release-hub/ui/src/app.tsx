@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { DeploymentRequests } from "./deployment-requests";
 import { CustomerInstallations } from "./customer-installations";
+import { StorageInstallations } from "./storage-installations";
 import { nextSuggestedSemVer, ReleaseLineageSection } from "./release-lineage";
 import { ReleaseWorkspace } from "./release-workspace";
 import { editionOverviewPath, editionReleasePath, OperationalEdition } from "./operational-edition";
@@ -1396,17 +1397,8 @@ export function App() {
       </nav>}
       {(route === "/stencils" || route === "/releases") && <a class="rh-legacy-return" href="#/edition">{t("← Release lineage", "← 릴리스 계통")}</a>}
       {route === "/deployment-requests" && <DeploymentRequests catalog={catalog} locale={locale} refreshGeneration={refreshGeneration} />}
-      {route === "/customer-installations" && (source.mode === "local" && window.location.protocol === "http:" ? <>
-        <div class="page-head"><div><h1>{t("Customer installations", "고객 설치본")}</h1></div></div>
-        <p class="note" role="status">{t(
-          "Customer installations aren't available in the local HTTP Hub. Use a Release Hub configured with HTTPS, Microsoft Entra ID, and the customer registry.",
-          "로컬 HTTP 허브에서는 고객 설치본을 관리할 수 없습니다. HTTPS, Microsoft Entra ID, 고객 레지스트리가 설정된 릴리스 허브를 사용하세요.",
-        )}{" "}
-          <a href={`${source.alternate}#/customer-installations`} referrerPolicy="no-referrer">
-            {t("Open production customer installations", "운영 허브에서 고객 설치본 열기")}
-          </a>
-        </p>
-      </> : <CustomerInstallations locale={locale} />)}
+      {route === "/customer-installations" && (source.mode === "local" && window.location.protocol === "http:"
+        ? <StorageInstallations locale={locale} /> : <CustomerInstallations locale={locale} />)}
       {!catalog && !error && <p role="status" class="empty">{t("Loading release catalog...", "릴리스 카탈로그 불러오는 중...")}</p>}
       {catalog && <>
         {isInitialCatalog(catalog) && <p class="note" role="status">{t(

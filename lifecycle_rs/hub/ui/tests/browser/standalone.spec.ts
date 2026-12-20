@@ -99,6 +99,22 @@ for (const mode of ["local-development", "remote"] as const) {
         registryRequests.push(`${request.method()} ${url.search}`);
         return route.fulfill({ status: 503, json: { error: "Registry unavailable." } });
       }
+      if (url.pathname === "/v1/customer-installations/storage/session") {
+        return route.fulfill({ json: { session_token: "example-capability" } });
+      }
+      if (url.pathname === "/v1/customer-installations/storage") {
+        expect(request.headers()["authorization"]).toBe("Bearer example-capability");
+        return route.fulfill({ json: {
+          schema_version: "fdai.release.installation-storage.v1",
+          source_origin: "https://hub.msfdai.com", storage_backend: "blob",
+          revision: 4, etag: "example-etag", has_more: false,
+          installations: [{
+            installation_id: "example-installation", customer_principal: "example",
+            allowed_stencil_ids: ["lite"], allowed_channels: ["DEV"],
+            registered_at: "2026-01-01T00:00:00Z", expires_at: "2027-01-01T00:00:00Z",
+          }],
+        } });
+      }
       const file = url.pathname.startsWith("/assets/") ? url.pathname : "/index.html";
       return route.fulfill({
         body: await readFile(resolve("../../release-hub/ui/dist", `.${file}`)),
@@ -111,12 +127,10 @@ for (const mode of ["local-development", "remote"] as const) {
     await expect(page.getByRole("heading", { name: "Customer installations" })).toBeVisible();
     const registryRefresh = page.locator(".page-head").getByRole("button", { name: "Refresh", exact: true });
     if (local) {
-      await expect(page.getByRole("status").filter({
-        hasText: "Customer installations aren't available in the local HTTP Hub.",
-      })).toBeVisible();
-      await expect(page.getByRole("link", { name: "Open production customer installations" }))
-        .toHaveAttribute("href", "https://hub.msfdai.com/#/customer-installations");
-      await expect(registryRefresh).toHaveCount(0);
+      await expect(page.getByRole("status").filter({ hasText: "https://hub.msfdai.com / Blob" })).toBeVisible();
+      await expect(page.getByRole("row", { name: /example-installation/ })).toBeVisible();
+      await expect(registryRefresh).toBeEnabled();
+      await expect(page.getByRole("link", { name: "Open production customer installations" })).toHaveCount(0);
       await expect(page.getByRole("alert")).toHaveCount(0);
       expect(registryRequests).toEqual([]);
     } else {

@@ -7,6 +7,8 @@ pub mod hub_routes;
 pub mod hub_state;
 pub mod hub_stencil_routes;
 mod key_serial;
+mod storage_http;
+mod storage_installations;
 pub mod stencils;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;

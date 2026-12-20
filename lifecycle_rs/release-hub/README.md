@@ -43,10 +43,20 @@ Pure-Rust stack with `make rust-fullstack-up`.
 
 When Entra variables are unset, Release Hub binds to loopback and responds with
 `{"profile":"local-development"}` on `/auth/config`. No Azure login is required for local use.
-The local HTTP Hub doesn't query the customer installation registry. On **Deployment management >
-Customer installations**, select **Open production customer installations** to open the corresponding
-page on the production Hub. For the required HTTPS, Entra, and registry configuration, see
-[Enable the customer installation registry preview](../../infra/release-hub/README.md#enable-the-customer-installation-registry-preview).
+On **Deployment management > Customer installations**, the local HTTP Hub reads production
+installation distribution grants through the authenticated `hub.msfdai.com` storage read API.
+The current workstation's Azure CLI identity must already have Hub access. The browser receives
+only a local session capability; production bearer tokens remain on the local server.
+No Entra registration, selected subscription, storage firewall, or private DNS setting is changed.
+
+The production `GET /v1/customer-installations/storage` API reads the configured
+`FDAI_RELEASE_HUB_BLOB_CONTAINER_URL` and `FDAI_RELEASE_HUB_BLOB_STATE_NAME` (default:
+`state/release-hub-state.json`) with the Hub's existing managed identity. It returns only the
+stored `stencil_grants` projection, snapshot revision, and ETag. Private entitlement envelopes,
+deployment requests, and signing keys are excluded. Registration is not evidence of deployment
+success or a reported version. Reads never copy state into the local catalog or write a Blob.
+Missing state, identity, permission, or connectivity is an explicit error, not an empty result.
+The HTTPS operator enrollment and serial-management screen remains unchanged.
 
 ## Developing the Release Hub UI
 
