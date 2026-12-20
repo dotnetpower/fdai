@@ -80,6 +80,20 @@ type ConfirmationState = {
 const time = (value: string) => new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC");
 const locationRoute = () => decodeURI(location.hash.slice(1) || "/edition");
 
+const LOCAL_RELEASE_HUB = "http://127.0.0.1:8022";
+const PRODUCTION_RELEASE_HUB = "https://hub.msfdai.com";
+
+export function releaseHubSource(origin: string) {
+  const url = new URL(origin);
+  if (url.origin === PRODUCTION_RELEASE_HUB) {
+    return { mode: "production", alternate: `${LOCAL_RELEASE_HUB}/` } as const;
+  }
+  if (["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    return { mode: "local", alternate: `${PRODUCTION_RELEASE_HUB}/` } as const;
+  }
+  return { mode: "current", alternate: null } as const;
+}
+
 export function releaseNavGroup(route: string): "/edition" | "/channels" | "/trust" | null {
   if (route === "/edition" || route.startsWith("/edition/") || route === "/stencils" || route.startsWith("/releases")) return "/edition";
   if (route === "/channels" || route === "/deployment-requests" || route === "/customer-installations") return "/channels";
@@ -964,6 +978,7 @@ export function App() {
     }
   }
   const t = (en: string, ko: string) => (locale === "ko" ? ko : en);
+  const source = releaseHubSource(window.location.origin);
 
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [entraStatus, setEntraStatus] = useState<EntraSessionStatus | null>(null);
@@ -1278,12 +1293,23 @@ export function App() {
       <header class="workspace-bar">
         <div class="workspace-bar-left">
           <strong class="workspace-title">{t("FDAI Release Hub", "FDAI 릴리스 허브")}</strong>
+          <span class="live-pill">
+            {source.mode === "local" ? t("Local data", "로컬 데이터")
+              : source.mode === "production" ? t("Production data", "운영 데이터")
+              : t("Current Hub data", "현재 허브 데이터")}
+          </span>
           {catalog && <span class={`live-pill ${expired ? "is-warn" : "is-live"}`}>
             <span class={`status-dot ${expired ? "is-warn" : "is-live"}`} aria-hidden="true" />
             <span>{t(`Rev ${catalog.revision} · ${catalog.releases.length} releases`, `리비전 ${catalog.revision} · 릴리스 ${catalog.releases.length}건`)}</span>
           </span>}
         </div>
         <div class="actions workspace-bar-actions">
+          {source.alternate && (
+            <a class="top-action-btn" href={source.alternate} referrerPolicy="no-referrer">
+              {source.mode === "local" ? t("Open production Hub", "운영 허브 열기")
+                : t("Open local Hub", "로컬 허브 열기")}
+            </a>
+          )}
           {entraStatus?.authenticated && entraStatus.session ? (
             <span class="entra-pill">
               <span class="status-dot is-live" aria-hidden="true" />

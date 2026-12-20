@@ -74,6 +74,12 @@ only when set, so an older image keeps parsing an unchanged configuration. Adopt
 
 ## Enable the customer installation registry preview
 
+The workspace header identifies the current data source. From a loopback Release Hub, select
+**Open production Hub** to visit `https://hub.msfdai.com`. From that Hub, select **Open local Hub**
+to return to `http://127.0.0.1:8022`. This opens the other Hub at its own address. Catalogs,
+customer records, and sign-in sessions remain separate. Switching doesn't copy data or send
+credentials to another origin, and the local Hub must already be running to open it.
+
 The **Deployment management > Customer installations** screen separates installation enrollment
 and reported-version history from self-reported deployment requests. Apply the schema with
 `fdai-release-hub --migrate-customer-installations` in the Release Hub's approved database
