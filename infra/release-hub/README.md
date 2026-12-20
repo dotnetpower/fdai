@@ -72,6 +72,25 @@ only when set, so an older image keeps parsing an unchanged configuration. Adopt
 (`review` or `auto`, and their expiring authorization) belong to each
 [Lifecycle Hub deployment](../lifecycle-hub/README.md#pull-only-catalog-adoption).
 
+## Enable the customer installation registry preview
+
+The **Deployment management > Customer installations** screen separates installation enrollment
+and reported-version history from self-reported deployment requests. Apply the schema with
+`fdai-release-hub --migrate-customer-installations` in the Release Hub's approved database
+environment. This idempotent command uses `FDAI_RELEASE_HUB_DATABASE_URL`; it doesn't select a
+generic or local runtime database as a fallback. Run it before enabling access to the registry.
+
+The preview requires the configured HTTPS origin, Entra, PostgreSQL, and a
+`FDAI_CUSTOMER_REGISTRY_ISSUER_IDS` allowlist of Entra object IDs. An allowlisted human
+Contributor or Owner may issue, list and revoke serials. The serial appears once and expires
+after one day if unclaimed. The list retains only its suffix. An enrolled installation can send
+version and image-digest observations with its own credential and bound tenant and subscription.
+The history is attributed to that installation, not independently verified Azure ownership.
+
+The repository does not yet connect either installer or scheduled Lifecycle Hub checks to this
+preview. Enrollment doesn't mint or activate an entitlement. The existing public catalog and
+signature checks do not change. See [Customer installation serial design](../../docs/roadmap/deployment/hub-managed-lifecycle-entitlement.md#customer-installation-serial).
+
 ## Install the signed root
 
 Signed roles need an offline-signed root. Run the ceremony outside this repository with

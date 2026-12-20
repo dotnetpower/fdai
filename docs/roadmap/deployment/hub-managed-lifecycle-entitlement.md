@@ -7,8 +7,10 @@ This decision defines how a future Hub-managed installation receives entitlement
 the Hub a licensing authority. It preserves the existing installation/deployment-bound entitlement
 and original Trial anchor through upgrades, imports and recovery.
 
-> **Status:** Direct/offline full-entitlement transport and local acceptance have source
-> implementations. Hub API/Plan integration, rotation and installed qualification remain open.
+> **Status:** The Release Hub registry preview supports serial issuance, enrollment and reported
+> version history. Neither installer nor the scheduled update check is connected to that
+> registry yet. The [implementation ledger](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md)
+> distinguishes earlier entitlement delivery work from the open native runtime integration.
 
 ## Design at a glance
 
@@ -20,6 +22,38 @@ content. Direct installation/offline handoff remains possible under the same ver
 A Release, Plan, channel subscription, configuration revision, Hub signature or enrollment does
 not create a license. License eligibility never grants execution, approval, promotion or policy
 authority, and it never exceeds the Release maximum or constitutional hard constraints.
+
+## Customer installation serial
+
+The Release Hub operator issues an installation serial from **Deployment management > Customer
+installations**. A customer can have multiple serials. The operator doesn't need to know the
+Azure tenant or subscription when issuing one. The customer enters only that serial in either the
+Lifecycle Hub installer or the Console installer. An existing installation can use the same flow
+without redeployment. The public Release signing-key identifier is separate and cannot be
+redeemed.
+
+The serial is a private enrollment code, not a Release public-key lookup or a license. Display it
+only at issuance. Redeem it over the independently trusted Hub origin with bounded attempts, and
+exchange it for a private installation credential. Bind redemption to one approved installation,
+Azure tenant and subscription. An exact retry is safe; a second installation or changed target
+cannot take over the binding. Mask the serial in history. Do not send it on recurring update
+checks or store it in URLs, logs or public catalogs.
+
+The authorized licensing issuer still issues the installation-bound entitlement. The Hub can
+look up the associated opaque carrier for this installation, but cannot mint a license. Only
+verified local acceptance changes the [Console's Trial expiry notice](../fork-and-sequencing/capability-licensing.md#trial-expiry-watermark).
+Registration alone, a failed redemption, or an unreachable issuer doesn't clear the notice.
+Serial-free Trial-eligible editions keep their original 30-day Trial anchor. After expiry,
+observation continues and acting work remains unavailable until a valid entitlement allows it.
+
+Each authorized Lifecycle Hub update check reports the bound tenant and subscription, the
+installation identity, and the locally observed Release version and image digest. Release Hub
+keeps that observation private, with its source and observation time, and lists it separately
+from the eligible signed update. Check and download do not change the recorded installed
+version. An install or rollback changes it only after workload readback. A missing, stale or
+failed observation isn't a newer installed version. The report isn't Azure ownership proof or
+permission to apply an update. Existing approval, signature, channel, expiry and recall checks
+continue to apply.
 
 ## Existing authority and compatibility
 

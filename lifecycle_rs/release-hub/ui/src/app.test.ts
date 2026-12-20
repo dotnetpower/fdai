@@ -32,6 +32,7 @@ describe("grouped navigation with retained legacy routes", () => {
     }
     expect(releaseNavGroup("/channels")).toBe("/channels");
     expect(releaseNavGroup("/deployment-requests")).toBe("/channels");
+    expect(releaseNavGroup("/customer-installations")).toBe("/channels");
     expect(releaseNavGroup("/trust")).toBe("/trust");
     expect(releaseNavGroup("/activity")).toBe("/trust");
     expect(releaseNavGroup("/unknown")).toBeNull();
