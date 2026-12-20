@@ -108,7 +108,7 @@
       "id": "pr-delivery-daemon",
       "paths": [
         ".github/skills/pr-delivery/**",
-        "scripts/automation/pr_delivery_daemon*.py"
+        "tools_rs/fdai-xtask/src/pr_delivery.rs"
       ],
       "must_read": [
         ".github/copilot-instructions.md",
@@ -116,7 +116,7 @@
         ".github/skills/pr-delivery/SKILL.md"
       ],
       "validate": [
-        "cargo run --offline -p fdai-xtask -- verify"
+        "cargo test --locked --offline -p fdai-xtask --bin fdai-xtask pr_delivery"
       ]
     },
     {
