@@ -592,12 +592,11 @@ mod tests {
             2048,
         );
         assert!(m2);
-        assert_eq!(payload["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["messages"].as_array().map(Vec::len), Some(1));
         assert_eq!(payload["messages"][0]["role"], "user");
         assert!(payload["messages"][0]["content"]
             .as_str()
-            .unwrap()
-            .contains("System rules"));
+            .is_some_and(|content| content.contains("System rules")));
 
         // Subsequent request starts directly at "low" and folds system role up front
         let mut next = serde_json::json!({
@@ -619,7 +618,7 @@ mod tests {
             },
         );
         assert_eq!(meta2.effective_reasoning_effort.as_deref(), Some("low"));
-        assert_eq!(next["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(next["messages"].as_array().map(Vec::len), Some(1));
         reset_capabilities_for_test(dep);
     }
 

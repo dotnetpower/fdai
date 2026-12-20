@@ -402,10 +402,7 @@ pub fn select_profile_deployment(
                     return false;
                 }
             }
-            if profile.is_t1() && is_deep_reasoning_family(&c.family) {
-                return false;
-            }
-            true
+            !(profile.is_t1() && is_deep_reasoning_family(&c.family))
         })
         .map(|c| (family_priority_rank(profile, &c.family), c))
         .collect();
@@ -1139,10 +1136,8 @@ mod tests {
         dep: &str,
         fam: &str,
         pub_name: &str,
-        ttft: u64,
-        total: u64,
-        fails: u64,
-        succs: u64,
+        (ttft, total): (u64, u64),
+        (fails, succs): (u64, u64),
         open_until: u64,
         last_status: Option<u16>,
     ) -> CandidateTelemetry {
@@ -1165,9 +1160,9 @@ mod tests {
         // gpt-4.1-nano is faster (946ms) than gpt-6-luna (1428ms), but for t1.standard
         // gpt-6-luna is priority #1 and within SLO (<= 2500ms), so it stays pinned for prompt caching.
         let cands = vec![
-            mk_cand("fdai-t1-gpt-4.1-nano", "gpt-4.1-nano", "OpenAI", 766, 946, 0, 4, 0, Some(200)),
-            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", 1181, 1428, 0, 4, 0, Some(200)),
-            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", 923, 1148, 0, 4, 0, Some(200)),
+            mk_cand("fdai-t1-gpt-4.1-nano", "gpt-4.1-nano", "OpenAI", (766, 946), (0, 4), 0, Some(200)),
+            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", (1181, 1428), (0, 4), 0, Some(200)),
+            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", (923, 1148), (0, 4), 0, Some(200)),
         ];
         let dec = select_profile_deployment(ModelTaskProfile::T1Standard, &cands, None, 10_000, None);
         assert_eq!(dec.selected_deployment.as_deref(), Some("fdai-t1-gpt-6-luna"));
@@ -1183,8 +1178,8 @@ mod tests {
     fn cost_safe_failover_rejects_expensive_inversion_allows_same_tier_peer() {
         let now = 10_000_u64;
         let candidates = vec![
-            mk_cand("dep-gpt-5.4", "gpt-5.4", "OpenAI", 400, 800, 0, 3, 0, Some(200)),
-            mk_cand("dep-gpt-5.4-nano", "gpt-5.4-nano", "OpenAI", 450, 900, 0, 3, 0, Some(200)),
+            mk_cand("dep-gpt-5.4", "gpt-5.4", "OpenAI", (400, 800), (0, 3), 0, Some(200)),
+            mk_cand("dep-gpt-5.4-nano", "gpt-5.4-nano", "OpenAI", (450, 900), (0, 3), 0, Some(200)),
         ];
         let decision = select_profile_deployment_cost_safe(
             ModelTaskProfile::T1Fast,
@@ -1209,7 +1204,7 @@ mod tests {
     }
 
     #[test]
-    fn passive_slo_breach_and_ttft_trigger_unhealthy_with_cooldown_expiry() {
+    fn passive_slo_breach_and_ttft_trigger_unhealthy_with_cooldown_expiry() -> Result<(), String> {
         let now = 50_000_u64;
         let dep_slow = "test-passive-slow-luna-v1";
         let dep_fast = "test-passive-fast-mini-v1";
@@ -1261,8 +1256,9 @@ mod tests {
             None,
             None,
         )
-        .expect("must fail over to healthy candidate");
+        .ok_or("must fail over to healthy candidate")?;
         assert_eq!(picked_dep, "test-failover-gpt-5.6-luna");
+        Ok(())
     }
 
     #[test]
@@ -1285,8 +1281,8 @@ mod tests {
 
         // 1. Primary gets HTTP 429 -> immediate failover to #2 (gpt-5.6-luna).
         let cands_429 = vec![
-            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", 1100, 1400, 1, 0, now + 120, Some(429)),
-            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", 920, 1150, 0, 3, 0, Some(200)),
+            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", (1100, 1400), (1, 0), now + 120, Some(429)),
+            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", (920, 1150), (0, 3), 0, Some(200)),
         ];
         let after_429 = select_profile_deployment(
             ModelTaskProfile::T1Standard,
@@ -1301,8 +1297,8 @@ mod tests {
 
         // 2. 150s later (< 300s cooldown), primary looks fast again -> hysteresis holds #2 (no flapping).
         let cands_early = vec![
-            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", 900, 1300, 0, 3, 0, Some(200)),
-            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", 950, 1200, 0, 5, 0, Some(200)),
+            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", (900, 1300), (0, 3), 0, Some(200)),
+            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", (950, 1200), (0, 5), 0, Some(200)),
         ];
         let hold = select_profile_deployment(
             ModelTaskProfile::T1Standard,
@@ -1331,9 +1327,9 @@ mod tests {
     #[test]
     fn isolates_deep_reasoning_from_t1_and_enforces_mixed_model_publisher_exclusion() {
         let cands = vec![
-            mk_cand("fdai-t1-mai-thinking-1", "MAI-Thinking-1", "Microsoft", 7600, 7650, 0, 2, 0, Some(200)),
-            mk_cand("fdai-t1-phi-4-reasoning", "Phi-4-reasoning", "Microsoft", 1777, 11559, 0, 2, 0, Some(200)),
-            mk_cand("t2.reasoner.primary", "gpt-5.4", "OpenAI", 1200, 2200, 0, 2, 0, Some(200)),
+            mk_cand("fdai-t1-mai-thinking-1", "MAI-Thinking-1", "Microsoft", (7600, 7650), (0, 2), 0, Some(200)),
+            mk_cand("fdai-t1-phi-4-reasoning", "Phi-4-reasoning", "Microsoft", (1777, 11559), (0, 2), 0, Some(200)),
+            mk_cand("t2.reasoner.primary", "gpt-5.4", "OpenAI", (1200, 2200), (0, 2), 0, Some(200)),
         ];
         // T1 must reject deep-reasoning models; only non-deep-reasoning survives (none here except gpt-5.4).
         assert!(is_deep_reasoning_family("MAI-Thinking-1"));
@@ -1356,8 +1352,8 @@ mod tests {
     fn fails_closed_when_all_circuits_are_open() {
         let now = 20_000_u64;
         let cands = vec![
-            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", 1100, 1400, 2, 0, now + 120, Some(429)),
-            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", 900, 1200, 2, 0, now + 60, Some(503)),
+            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", (1100, 1400), (2, 0), now + 120, Some(429)),
+            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", (900, 1200), (2, 0), now + 60, Some(503)),
         ];
         let dec = select_profile_deployment(ModelTaskProfile::T1Standard, &cands, None, now, None);
         assert_eq!(dec.selected_deployment, None);
@@ -1392,9 +1388,9 @@ mod tests {
     fn cross_region_failover_selects_eastus2_backup_when_primary_region_breaches_slo() {
         let now = 40_000_u64;
         let cands = vec![
-            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", 2200, 3900, 0, 2, 0, Some(200)),
-            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", 1900, 3200, 0, 2, 0, Some(200)),
-            mk_cand("fdai-t1-gpt-oss-120b", "gpt-oss-120b", "OpenAI-OSS", 1140, 1426, 0, 2, 0, Some(200)),
+            mk_cand("fdai-t1-gpt-6-luna", "gpt-6-luna", "OpenAI", (2200, 3900), (0, 2), 0, Some(200)),
+            mk_cand("fdai-t1-gpt-5.6-luna", "gpt-5.6-luna", "OpenAI", (1900, 3200), (0, 2), 0, Some(200)),
+            mk_cand("fdai-t1-gpt-oss-120b", "gpt-oss-120b", "OpenAI-OSS", (1140, 1426), (0, 2), 0, Some(200)),
         ];
         let dec = select_profile_deployment(ModelTaskProfile::T1Standard, &cands, None, now, None);
         assert_eq!(dec.selected_deployment.as_deref(), Some("fdai-t1-gpt-oss-120b"));

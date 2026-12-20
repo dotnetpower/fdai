@@ -99,9 +99,10 @@ fn t1_routing_selects_fastest_healthy_and_excludes_failed_candidates() {
 }
 
 #[test]
-fn lightweight_models_use_50pct_tpm_and_exclude_expiring_inference() {
+fn lightweight_models_use_50pct_tpm_and_exclude_expiring_inference() -> Result<(), String> {
     // Fixed reference timestamp: 2026-12-06T00:00:00Z
-    let now_2026_12_06 = parse_iso_date_epoch_secs("2026-12-06").unwrap();
+    let now_2026_12_06 =
+        parse_iso_date_epoch_secs("2026-12-06").ok_or("reference date must parse")?;
     let models = vec![
         json!({
             "model": {
@@ -169,27 +170,42 @@ fn lightweight_models_use_50pct_tpm_and_exclude_expiring_inference() {
 
     let catalog = classify_catalog_entries_at("AIServices", &models, &[], &usages, now_2026_12_06);
 
-    let luna = catalog.iter().find(|m| m.family == "gpt-6-luna").unwrap();
+    let luna = catalog
+        .iter()
+        .find(|m| m.family == "gpt-6-luna")
+        .ok_or("gpt-6-luna must be classified")?;
     assert_eq!(luna.tier, "T1");
     assert!(luna.provisionable);
     assert_eq!(luna.recommended_capacity_tpm, 500_000);
 
-    let nano = catalog.iter().find(|m| m.family == "gpt-5.4-nano").unwrap();
+    let nano = catalog
+        .iter()
+        .find(|m| m.family == "gpt-5.4-nano")
+        .ok_or("gpt-5.4-nano must be classified")?;
     assert_eq!(nano.tier, "T1");
     assert_eq!(nano.recommended_capacity_tpm, 8_000_000);
 
-    let mai_code = catalog.iter().find(|m| m.family == "MAI-Code-1.1-Flash").unwrap();
+    let mai_code = catalog
+        .iter()
+        .find(|m| m.family == "MAI-Code-1.1-Flash")
+        .ok_or("MAI-Code-1.1-Flash must be classified")?;
     assert_eq!(mai_code.status, "inference-expiring");
     assert!(!mai_code.provisionable);
     assert_eq!(mai_code.recommended_capacity_tpm, 0);
 
-    let mai_think = catalog.iter().find(|m| m.family == "MAI-Thinking-1").unwrap();
+    let mai_think = catalog
+        .iter()
+        .find(|m| m.family == "MAI-Thinking-1")
+        .ok_or("MAI-Thinking-1 must be classified")?;
     assert_eq!(mai_think.tier, "T2");
     assert_eq!(mai_think.sub_class, "reasoning");
     assert!(mai_think.provisionable);
     assert_eq!(mai_think.recommended_capacity_tpm, 250_000);
 
-    let phi4 = catalog.iter().find(|m| m.family == "Phi-4").unwrap();
+    let phi4 = catalog
+        .iter()
+        .find(|m| m.family == "Phi-4")
+        .ok_or("Phi-4 must be classified")?;
     assert_eq!(phi4.tier, "T1");
     assert!(phi4.provisionable);
     assert_eq!(phi4.recommended_capacity_tpm, 500_000);
@@ -201,6 +217,7 @@ fn lightweight_models_use_50pct_tpm_and_exclude_expiring_inference() {
     assert!(!families.contains("MAI-Thinking-1"));
     assert!(families.contains("Phi-4"));
     assert!(!families.contains("MAI-Code-1.1-Flash"));
+    Ok(())
 }
 
 #[test]
