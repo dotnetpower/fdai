@@ -690,6 +690,7 @@ async fn handle_post_report(
     if st.remote_policy.is_remote_mode() && provided_sig.is_none() {
         return err_resp(&HubError::new(403, "agent_signature_required"));
     }
+    let mut verified_rollback = None;
     if let Some(sig) = provided_sig {
         let Some(pk) = guard
             .installations
@@ -710,6 +711,35 @@ async fn handle_post_report(
         if !LifecycleHubState::verify_ed25519_b64(pk, &canonical_json_bytes(&signed_body), sig) {
             return err_resp(&HubError::new(403, "invalid_agent_signature"));
         }
+        if let Some(rollback) = body.get("rollback_readback") {
+            let (Some(release_id), Some(image_digest), Some(proof_signature)) = (
+                rollback.get("release_id").and_then(Value::as_str),
+                rollback.get("image_digest").and_then(Value::as_str),
+                rollback.get("signature").and_then(Value::as_str),
+            ) else {
+                return err_resp(&HubError::unprocessable("invalid_rollback_readback"));
+            };
+            if outcome != "rolled-back" || reason_code != "health_check_failed_rolled_back"
+                || exact_digest.is_none() || !crate::hub_catalog::is_valid_sha256_digest(image_digest)
+            {
+                return err_resp(&HubError::unprocessable("invalid_rollback_readback"));
+            }
+            let proof = canonical_json_bytes(&json!({
+                "schema": "fdai.lifecycle.rollback-readback.v1",
+                "installation_id": inst_id, "plan_id": plan_id,
+                "exact_plan_digest": exact_digest, "attempt": attempt, "reported_at": reported_at,
+                "release_id": release_id, "image_digest": image_digest,
+            }));
+            if !LifecycleHubState::verify_ed25519_b64(pk, &proof, proof_signature) {
+                return err_resp(&HubError::new(403, "invalid_rollback_readback_signature"));
+            }
+            verified_rollback = Some(crate::hub_state::VerifiedRollbackReadback {
+                release_id: release_id.to_owned(),
+                image_digest: image_digest.to_owned(),
+            });
+        }
+    } else if body.get("rollback_readback").is_some() {
+        return err_resp(&HubError::new(403, "rollback_readback_signature_required"));
     }
     let Some(plan) = guard.plans.get_mut(&plan_id).filter(|p| p.installation_id == inst_id) else {
         return err_resp(&HubError::not_found("unknown_plan"));
@@ -742,6 +772,7 @@ async fn handle_post_report(
         reported_at: reported_at.clone(),
         received_at: now_s.clone(),
         authenticated: provided_sig.is_some(),
+        rollback_readback: verified_rollback,
     });
     if matches!(outcome.as_str(), "succeeded" | "applied") {
         if let Some(inst) = guard.installations.get_mut(&inst_id) {

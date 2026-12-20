@@ -40,6 +40,16 @@ fn https_origin(origin: &str) -> Result<String, &'static str> {
     Ok(url)
 }
 
+pub(crate) fn approved_origin(expected: Option<&str>) -> Result<String, &'static str> {
+    let origin = std::env::var(ORIGIN)
+        .map_err(|_| "Configure the independently trusted customer Release Hub HTTPS origin.")?;
+    let approved = https_origin(&origin)?;
+    if expected.is_some_and(|value| https_origin(value).as_ref() != Ok(&approved)) {
+        return Err("The selected Release Hub doesn't match the approved installation origin.");
+    }
+    Ok(approved)
+}
+
 fn valid_hex(value: &str, len: usize) -> bool {
     value.len() == len
         && value
@@ -141,14 +151,7 @@ async fn send(
     expected_origin: Option<&str>,
     payload: &serde_json::Value,
 ) -> Result<Bytes, &'static str> {
-    let origin = std::env::var(ORIGIN)
-        .map_err(|_| "Configure the independently trusted customer Release Hub HTTPS origin.")?;
-    let approved_origin = https_origin(&origin)?;
-    if expected_origin
-        .is_some_and(|expected| https_origin(expected).as_ref() != Ok(&approved_origin))
-    {
-        return Err("The selected Release Hub does not match the authorized enrollment origin.");
-    }
+    let approved_origin = approved_origin(expected_origin)?;
     let credential_path = std::env::var_os(CREDENTIAL_FILE)
         .ok_or("Configure the private installation credential file.")?;
     let credential = credential(Path::new(&credential_path))?;
@@ -230,14 +233,50 @@ fn reporting_scope(path: &Path) -> Result<ReportingScope, &'static str> {
 }
 
 fn latest_verified_observation<'a>(
-    plans: impl Iterator<Item = &'a crate::hub_state::PlanRecord>,
+    plans: impl Iterator<Item = &'a crate::hub_state::PlanRecord> + Clone,
     installation_id: &str,
     now: u64,
 ) -> Option<(&'a str, &'a str, u64)> {
     let (plan, report) = plans
+        .clone()
         .filter(|plan| plan.installation_id == installation_id)
         .filter_map(|plan| plan.reports.last().map(|report| (plan, report)))
         .max_by_key(|(plan, _)| plan.sequence)?;
+    if !report.authenticated || report.exact_plan_digest.as_deref() != Some(&plan.exact_plan_digest)
+    {
+        return None;
+    }
+    let observed = canonical_report_time(&report.reported_at)?;
+    if observed < now.saturating_sub(3600) || observed > now.saturating_add(60) {
+        return None;
+    }
+    if let Some((release, digest)) = verified_applied_image(plan, report) {
+        return Some((release, digest, observed));
+    }
+    let rollback = report.rollback_readback.as_ref()?;
+    if report.outcome != "rolled-back" || report.reason_code != "health_check_failed_rolled_back" {
+        return None;
+    }
+    // A previous verified plan must bind this exact image to the release named by the rollback.
+    let known_previous = plans
+        .filter(|earlier| {
+            earlier.installation_id == installation_id && earlier.sequence < plan.sequence
+        })
+        .any(|earlier| {
+            earlier.reports.last().is_some_and(|receipt| {
+                verified_applied_image(earlier, receipt)
+                    == Some((rollback.release_id.as_str(), rollback.image_digest.as_str()))
+            })
+        });
+    known_previous
+        .then_some((&rollback.release_id, &rollback.image_digest, observed))
+        .map(|(release, digest, time)| (release.as_str(), digest.as_str(), time))
+}
+
+fn verified_applied_image<'a>(
+    plan: &'a crate::hub_state::PlanRecord,
+    report: &crate::hub_state::PlanReportRecord,
+) -> Option<(&'a str, &'a str)> {
     if !report.authenticated
         || report.outcome != "applied"
         || report.reason_code != "verified"
@@ -246,20 +285,12 @@ fn latest_verified_observation<'a>(
         return None;
     }
     let digest = plan.target_images.get("console-v4")?;
-    if !digest
-        .strip_prefix("sha256:")
-        .is_some_and(|value| valid_hex(value, 64))
-    {
-        return None;
-    }
-    let observed = canonical_report_time(&report.reported_at)?;
-    if observed < now.saturating_sub(3600) || observed > now.saturating_add(60) {
-        return None;
-    }
-    Some((&plan.target_release_id, digest, observed))
+    crate::hub_catalog::is_valid_sha256_digest(digest)
+        .then_some((&plan.target_release_id, digest))
+        .map(|(release, digest)| (release.as_str(), digest.as_str()))
 }
 
-fn canonical_report_time(value: &str) -> Option<u64> {
+pub(crate) fn canonical_report_time(value: &str) -> Option<u64> {
     let bytes = value.as_bytes();
     if bytes.len() != 20
         || !bytes.iter().enumerate().all(|(i, b)| match i {
@@ -307,17 +338,45 @@ pub(crate) async fn report_on_update_check(
                 "image_digest": image_digest, "observed_unix_seconds": observed_unix_seconds })
         };
         let response = send(OBSERVATION_PATH, Some(endpoint), &payload).await?;
-        let document: serde_json::Value = serde_json::from_slice(&response)
-            .map_err(|_| "Invalid customer observation receipt.")?;
-        let received_at = document
-            .get("received_at")
-            .and_then(serde_json::Value::as_str)
-            .filter(|raw| !raw.is_empty() && raw.len() <= 64)
-            .ok_or("Invalid customer observation receipt time.")?;
+        let received_at = observation_receipt(&response)?;
         Ok(serde_json::json!({"state": "reported", "received_at": received_at}))
     }
     .await;
     Some(result.unwrap_or_else(|message| serde_json::json!({"state": "failed", "error": message})))
+}
+
+pub async fn report_install_readback(
+    origin: &str,
+    installation_id: &str,
+    tenant: &str,
+    subscription: &str,
+    release_version: &str,
+    digest: &str,
+) -> Result<(), &'static str> {
+    if !installation_id
+        .strip_prefix("ins-")
+        .is_some_and(|id| valid_hex(id, 32))
+        || !crate::hub_catalog::is_valid_sha256_digest(digest)
+    {
+        return Err("Invalid installed release readback.");
+    }
+    let payload = serde_json::json!({ "installation_id": installation_id, "tenant_id": target_id(tenant)?,
+        "subscription_id": target_id(subscription)?, "release_version": release_version,
+        "image_digest": digest, "observed_unix_seconds": crate::hub_state::now_unix_secs() });
+    let bytes = send(OBSERVATION_PATH, Some(origin), &payload).await?;
+    observation_receipt(&bytes)?;
+    Ok(())
+}
+
+fn observation_receipt(bytes: &[u8]) -> Result<String, &'static str> {
+    let document: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|_| "Invalid customer observation receipt.")?;
+    document
+        .get("received_at")
+        .and_then(serde_json::Value::as_str)
+        .filter(|raw| !raw.is_empty() && raw.len() <= 64)
+        .map(str::to_owned)
+        .ok_or("Invalid customer observation receipt time.")
 }
 
 pub async fn enroll_from_stdin(
@@ -392,8 +451,28 @@ mod tests {
         plan.reports[0].authenticated = false;
         assert!(latest_verified_observation(std::iter::once(&plan), "site-one", now).is_none());
         plan.reports[0].authenticated = true;
-        plan.reports[0].outcome = "rolled-back".into();
-        assert!(latest_verified_observation(std::iter::once(&plan), "site-one", now).is_none());
+        let mut rollback = plan.clone();
+        rollback.sequence = 2;
+        rollback.reports[0].outcome = "rolled-back".into();
+        rollback.reports[0].reason_code = "health_check_failed_rolled_back".into();
+        assert!(
+            latest_verified_observation([&plan, &rollback].into_iter(), "site-one", now).is_none()
+        );
+        rollback.reports[0].rollback_readback = Some(crate::hub_state::VerifiedRollbackReadback {
+            release_id: "1.2.3".into(),
+            image_digest: format!("sha256:{}", "a".repeat(64)),
+        });
+        assert_eq!(
+            latest_verified_observation([&plan, &rollback].into_iter(), "site-one", now)
+                .map(|(release, _, _)| release),
+            Some("1.2.3")
+        );
+        if let Some(readback) = rollback.reports[0].rollback_readback.as_mut() {
+            readback.release_id = "1.2.4".into();
+        }
+        assert!(
+            latest_verified_observation([&plan, &rollback].into_iter(), "site-one", now).is_none()
+        );
         assert!(canonical_report_time("2026-01-00T01:00:00Z").is_none());
         Ok(())
     }

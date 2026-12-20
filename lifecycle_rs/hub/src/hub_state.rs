@@ -286,6 +286,12 @@ pub struct EvaluationRecord {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct VerifiedRollbackReadback {
+    pub release_id: String,
+    pub image_digest: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlanReportRecord {
     pub plan_id: String,
     pub attempt: u64,
@@ -297,6 +303,8 @@ pub struct PlanReportRecord {
     pub received_at: String,
     #[serde(default)]
     pub authenticated: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_readback: Option<VerifiedRollbackReadback>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

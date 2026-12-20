@@ -71,6 +71,8 @@ PREBUILT_PGVECTOR_AVAILABLE=0
 VERIFY_LIVE=1
 DRY_RUN=0
 ENROLLMENT_TENANT=""
+VERIFIED_INSTALL_RELEASE=""
+REGISTERED_INSTALLATION=""
 
 WORK=""
 TEMP_FILES=()
@@ -362,9 +364,12 @@ if [[ -n "$RELEASE_VERSION" ]]; then
 fi
 validate_safe_slug "--image-tag" "$IMAGE_TAG"
 if [[ -n "${ENROLLMENT_TENANT:-}" ]] && {
-  [[ "$DRY_RUN" -eq 1 || -z "$SUBSCRIPTION_ID" || -z "$RELEASE_HUB_URL" ]]
+  [[ "$DRY_RUN" -eq 1 || -z "$SUBSCRIPTION_ID" || -z "$RELEASE_HUB_URL" ||
+     "$BUILD_FROM_SOURCE" -eq 1 || "$PUBLISH_RELEASE_HUB" -eq 1 || -n "$SOURCE_ACR" || "$VERIFY_LIVE" -ne 1 ||
+     "$DATABASE_MODE" != "managed" ||
+     "$IMAGE_TAG_EXPLICIT" -eq 1 ]]
 }; then
-  echo "ERROR: serial enrollment requires a live install with an explicit subscription and Release Hub origin." >&2
+  echo "ERROR: serial enrollment requires a live, verified Hub image install with managed PostgreSQL, an explicit subscription, and the Release Hub origin." >&2
   exit 2
 fi
 if [[ "$PUBLISH_RELEASE_HUB" -eq 1 ]]; then
@@ -511,7 +516,19 @@ if [[ -n "${ENROLLMENT_TENANT:-}" ]]; then
     echo "ERROR: fdai-hub is required to redeem a customer installation serial." >&2
     exit 2
   fi
-  if ! "$ENROLLMENT_HELPER" enroll-serial "$TENANT_ID" "$SUB_ID" "$RELEASE_HUB_URL" >/dev/null; then
+  VERIFIED_INSTALL_RELEASE="$("$ENROLLMENT_HELPER" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")"
+  release_commit="$(jq -er '.source_commit | strings | select(test("^[0-9a-f]{40}$"))' <<<"$VERIFIED_INSTALL_RELEASE")"
+  if ! checkout_commit="$(git -C "$ROOT" rev-parse --verify HEAD)" || [[ "$checkout_commit" != "$release_commit" ]] ||
+     ! migration_changes="$(git -C "$ROOT" status --porcelain --untracked-files=all --ignored=matching -- migrations)" ||
+     [[ -n "$migration_changes" ]]; then
+    echo "ERROR: use the exact signed Release checkout with unmodified migrations before enrolling this installation." >&2
+    exit 2
+  fi
+  SOURCE_REGISTRY="$(jq -er '.registry | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+  IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+  validate_safe_slug "signed Release image tag" "$IMAGE_TAG"
+  if ! enrollment="$("$ENROLLMENT_HELPER" enroll-serial "$TENANT_ID" "$SUB_ID" "$RELEASE_HUB_URL")" ||
+     ! REGISTERED_INSTALLATION="$(jq -er 'select(.enrolled == true) | .installation_id | strings | select(test("^ins-[0-9a-f]{32}$"))' <<<"$enrollment")"; then
     echo "ERROR: installation enrollment was not confirmed. No Azure resources were changed by this invocation." >&2
     exit 1
   fi
@@ -527,6 +544,44 @@ else
   SUB_ID="$(az account show --query id -o tsv)"
   TENANT_ID="$(az account show --query tenantId -o tsv)"
 fi
+
+application_image() {
+  local component="$1" digest
+  if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+    digest="$(jq -er --arg name "$component" '.images[$name] | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$VERIFIED_INSTALL_RELEASE")" || return 1
+    printf '%s/fdai-%s@%s' "$ACR_LOGIN" "$component" "$digest"
+  else
+    printf '%s/fdai-%s:%s' "$ACR_LOGIN" "$component" "$IMAGE_TAG"
+  fi
+}
+
+report_install_readback() {
+  [[ -n "$REGISTERED_INSTALLATION" ]] || return 0
+  local component observed image name
+  for component in console-v4 operator-service core-control-plane; do
+    image="$(application_image "$component")" || return 1
+    case "$RUNTIME/$component" in
+      aca/console-v4) name=ca-fdai-console-v4 ;;
+      aca/operator-service) name=ca-fdai-operator ;;
+      aca/core-control-plane) name=ca-fdai-core ;;
+      aks/*) name="fdai-$component" ;;
+    esac
+    if [[ "$RUNTIME" == "aca" ]]; then
+      observed="$(timeout 20s az containerapp show -g "$RG" -n "$name" --subscription "$SUB_ID" --query properties -o json)" || return 1
+      jq -e --arg image "$image" '.provisioningState == "Succeeded" and .configuration.activeRevisionsMode == "Single" and
+        (.latestReadyRevisionName | type == "string" and length > 0) and
+        .latestRevisionName == .latestReadyRevisionName and any(.template.containers[]; .image == $image)' <<<"$observed" >/dev/null || return 1
+    else
+      observed="$(kubectl -n "$K8S_NAMESPACE" --request-timeout=12s get "deployment/$name" -o json)" || return 1
+      jq -e --arg image "$image" '.status.observedGeneration == .metadata.generation and
+        .status.replicas == .spec.replicas and .status.availableReplicas > 0 and .status.availableReplicas == .spec.replicas and
+        .status.updatedReplicas == .spec.replicas and any(.spec.template.spec.containers[]; .image == $image)' <<<"$observed" >/dev/null || return 1
+    fi
+  done
+  image="$(application_image console-v4)" || return 1
+  "$ENROLLMENT_HELPER" report-installation-readback "$RELEASE_HUB_URL" "$REGISTERED_INSTALLATION" \
+    "$TENANT_ID" "$SUB_ID" "$IMAGE_TAG" "${image##*@}"
+}
 DEPLOYER_OID="$(az ad signed-in-user show --query id -o tsv)"
 SUB_HASH="$(printf '%s' "$SUB_ID" | sha256sum | cut -c1-6)"
 
@@ -592,7 +647,7 @@ ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)
 
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
-if [[ -n "$RELEASE_HUB_URL" ]]; then
+if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
   echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
   RH_EXPORT_TMP="$(mktemp /tmp/.fdai-rh-export-XXXXXX.json)"
   TEMP_FILES+=("$RH_EXPORT_TMP")
@@ -652,9 +707,14 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
     dst_repo="${pair%%:*}"
     src_alt="${pair##*:}"
     imported=0
+    src_selector=":${IMAGE_TAG}"
+    if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+      pinned_image="$(application_image "$src_alt")" || exit 1
+      src_selector="@${pinned_image##*@}"
+    fi
     for src_repo in "$dst_repo" "fdai/${src_alt}" "$src_alt"; do
-      if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}:${IMAGE_TAG}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
-        echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${src_repo}:${IMAGE_TAG} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
+      if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}${src_selector}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+        echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${src_repo}${src_selector} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
         imported=1
         break
       fi
@@ -951,6 +1011,11 @@ fi
 # Helper: emit ordered migration SQL stream using pure Bash + jq
 list_migration_files() {
   local mdir="$ROOT/migrations"
+  if [[ -n "$REGISTERED_INSTALLATION" ]]; then
+    { git -C "$ROOT" show "${release_commit}:migrations/0000_execution_order.json" | jq -r '.files[]' &&
+      git -C "$ROOT" ls-tree --name-only "${release_commit}:migrations" | awk '/^00[0-9][0-9]_.*\.sql$/ && !/^000[01]_/' | sort; } | awk '!seen[$0]++'
+    return
+  fi
   {
     jq -r '.files[]' "$mdir/0000_execution_order.json"
     find "$mdir" -maxdepth 1 -type f -name '00[0-9][0-9]_*.sql' ! -name '0000_*' ! -name '0001_*' -printf '%f\n' | sort
@@ -960,14 +1025,17 @@ list_migration_files() {
 build_migration_sql() {
   local mdir="$ROOT/migrations"
   printf 'CREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE EXTENSION IF NOT EXISTS "uuid-ossp";\nCREATE EXTENSION IF NOT EXISTS vector;\n'
-  local rel
+  local rel ordered
+  ordered="$(list_migration_files)" || return 1
   while IFS= read -r rel; do
-    if [[ -f "$mdir/$rel" ]]; then
+    if [[ -n "$REGISTERED_INSTALLATION" ]]; then
+      printf '\n-- %s\n' "$rel"; git -C "$ROOT" show "${release_commit}:migrations/$rel" || return 1; printf '\n'
+    elif [[ -f "$mdir/$rel" ]]; then
       printf '\n-- %s\n' "$rel"
       cat "$mdir/$rel"
       printf '\n'
     fi
-  done < <(list_migration_files)
+  done <<<"$ordered"
 }
 
 # 5. Provision Managed PostgreSQL Flexible Server when --database managed
@@ -1436,7 +1504,7 @@ MIG_DOCKER_EOF
 
   az containerapp create -g "$RG" -n ca-fdai-core \
     --environment "$ENV_NAME" \
-    --image "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" \
+    --image "$(application_image core-control-plane)" \
     --user-assigned "$UAMI_CORE_ID" \
     --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CORE_ID" \
     --ingress internal --target-port 8014 --allow-insecure \
@@ -1471,7 +1539,7 @@ MIG_DOCKER_EOF
 
   az containerapp create -g "$RG" -n ca-fdai-operator \
     --environment "$ENV_NAME" \
-    --image "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" \
+    --image "$(application_image operator-service)" \
     --user-assigned "$UAMI_CONSOLE_ID" \
     --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
     --ingress internal --target-port 8010 --allow-insecure \
@@ -1505,7 +1573,7 @@ MIG_DOCKER_EOF
 
   CONSOLE_FQDN="$(az containerapp create -g "$RG" -n ca-fdai-console-v4 \
     --environment "$ENV_NAME" \
-    --image "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" \
+    --image "$(application_image console-v4)" \
     --user-assigned "$UAMI_CONSOLE_ID" \
     --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
     --ingress external --target-port 5290 \
@@ -1644,6 +1712,7 @@ AUTH_EOF
     echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
   fi
 
+  if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
   exit 0
 fi
@@ -1681,7 +1750,14 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     -o none
 fi
 
-az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --overwrite-existing >/dev/null
+if [[ -n "$REGISTERED_INSTALLATION" ]]; then
+  KUBECONFIG="$(mktemp)"
+  TEMP_FILES+=("$KUBECONFIG")
+  export KUBECONFIG
+  az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --file "$KUBECONFIG" --overwrite-existing >/dev/null
+else
+  az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --overwrite-existing >/dev/null
+fi
 AKS_OIDC_ISSUER="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
 
 kubectl create namespace "$K8S_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -1781,9 +1857,19 @@ stringData:
 RTSEC_EOF
 unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN
 
-kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-core-deployment.yaml" >/dev/null
-kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-operator-deployment.yaml" >/dev/null
-kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-console-v4-deployment.yaml" >/dev/null
+if [[ -n "$REGISTERED_INSTALLATION" ]]; then
+  # Render the pinned refs locally; the API server must never receive the template's default tags first.
+  for app_spec in 'core:core-control-plane:core-control-plane' 'operator:operator:operator-service' 'console-v4:console-v4:console-v4'; do
+    IFS=: read -r template container component <<<"$app_spec"
+    image="$(application_image "$component")" || exit 1
+    kubectl set image --local -f "$ROOT/deploy_rs/k8s-${template}-deployment.yaml" "${container}=${image}" -o yaml |
+      kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null
+  done
+else
+  kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-core-deployment.yaml" >/dev/null
+  kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-operator-deployment.yaml" >/dev/null
+  kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-console-v4-deployment.yaml" >/dev/null
+fi
 
 kubectl -n "$K8S_NAMESPACE" apply -f - <<SVC_EOF
 apiVersion: v1
@@ -1823,12 +1909,14 @@ spec:
       targetPort: 5290
 SVC_EOF
 
-kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-core-control-plane \
-  "core-control-plane=${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" >/dev/null
-kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-operator-service \
-  "operator=${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" >/dev/null
-kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-console-v4 \
-  "console-v4=${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" >/dev/null
+if [[ -z "$REGISTERED_INSTALLATION" ]]; then
+  kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-core-control-plane \
+    "core-control-plane=${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" >/dev/null
+  kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-operator-service \
+    "operator=${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" >/dev/null
+  kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-console-v4 \
+    "console-v4=${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" >/dev/null
+fi
 
 kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-core-control-plane --type=merge -p \
   '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-core-sa"}}}}' >/dev/null
@@ -1905,5 +1993,6 @@ else
   patch_entra_app "[]"
 fi
 
+if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v4 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."

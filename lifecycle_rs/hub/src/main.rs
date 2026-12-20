@@ -108,6 +108,34 @@ async fn main() {
         }
         return;
     }
+    if raw_args.first().is_some_and(|verb| verb == "verify-installation-release") {
+        let [origin, channel, version] = &raw_args[1..] else {
+            eprintln!("Usage: fdai-hub verify-installation-release <origin> <channel> <version-or-empty>");
+            std::process::exit(2);
+        };
+        let version = (!version.is_empty()).then_some(version.as_str());
+        match fdai_hub::customer_installation_release::verified_install_release(origin, channel, version).await {
+            Ok(release) => println!("{}", serde_json::json!(release)),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if raw_args.first().is_some_and(|verb| verb == "report-installation-readback") {
+        let [origin, installation, tenant, subscription, release, digest] = &raw_args[1..] else {
+            eprintln!("Usage: fdai-hub report-installation-readback <origin> <installation> <tenant> <subscription> <release> <digest>");
+            std::process::exit(2);
+        };
+        if let Err(error) = fdai_hub::customer_enrollment::report_install_readback(
+            origin, installation, tenant, subscription, release, digest,
+        ).await {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let desc = fdai_hub::build_service_descriptor();
     if desc.validate().is_err() {
         std::process::exit(1);

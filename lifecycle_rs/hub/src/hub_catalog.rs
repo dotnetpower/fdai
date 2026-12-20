@@ -147,7 +147,7 @@ pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16,
     Ok((status, headers, bytes))
 }
 
-fn is_valid_sha256_digest(raw: &str) -> bool {
+pub(crate) fn is_valid_sha256_digest(raw: &str) -> bool {
     let Some(hex) = raw.strip_prefix("sha256:") else {
         return false;
     };

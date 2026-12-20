@@ -401,6 +401,8 @@ async fn unhealthy_rollout_triggers_tested_rollback_and_preserves_previous_relea
         (String::from("operator-service"), prev_op.clone()),
     ]);
     let executor = InMemoryWorkloadExecutor::new(initial_images, FaultMode::FailHealthObservation);
+    fdai_agent::journal::AgentTransitionJournal::fresh("inst-e2e-rb", Some("0.5.1".into()), 1)
+        .save_atomic(&journal_path)?;
 
     let reconciler = AgentReconciler::new(ReconcilerConfig {
         hub_url: format!("http://127.0.0.1:{hub_port}"),
@@ -442,6 +444,15 @@ async fn unhealthy_rollout_triggers_tested_rollback_and_preserves_previous_relea
         inst["suppressions"].as_array().is_some_and(|a| !a.is_empty()),
         "rollback must activate failure suppression to prevent thrashing"
     );
+    let (rc, _, rb) = http_call(
+        hub_port, "GET", "/v1/installations/inst-e2e-rb/plans/plan-inst-e2e-rb-1", None,
+    )
+    .await?;
+    assert_eq!(rc, 200);
+    let plan: Value = serde_json::from_slice(&rb).map_err(|e| e.to_string())?;
+    let readback = &plan["reports"][1]["rollback_readback"];
+    assert_eq!(readback["release_id"], "0.5.1");
+    assert_eq!(readback["image_digest"], format!("sha256:{}", "a".repeat(64)));
 
     hub_srv.abort();
     rh_srv.abort();

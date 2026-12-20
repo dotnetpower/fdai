@@ -9,8 +9,9 @@ and original Trial anchor through upgrades, imports and recovery.
 
 > **Status:** The Release Hub registry preview supports serial issuance, enrollment and reported
 > version history. The Lifecycle Hub setup form and direct Console deployment accept an optional
-> serial for enrollment. Opt-in update check reporting requires a recent signed workload
-> readback. Native entitlement activation remains open. See the
+> serial for enrollment. The registered installer reports after reading back its pinned
+> application images. Opt-in update check reporting requires a recent signed Agent readback.
+> Native entitlement activation remains open. See the
 > [implementation ledger](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md).
 
 ## Design at a glance
@@ -49,6 +50,19 @@ argument. For an existing installation, use `fdai-hub enroll-serial <tenant-id> 
 with the same private input. This command registers the installation without changing Azure or
 activating a license.
 
+For a new install with a serial, provision `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` separately
+from the serial. The installer uses this public key to verify the channel catalog and the
+selected release manifest before it redeems the serial. If an earlier signed manifest omits the
+OCI registry, configure the separately approved `FDAI_CUSTOMER_RELEASE_REGISTRY`; images are
+still addressed by their signed digests. The signed release must identify the exact installer
+checkout, and its migration directory must be unchanged. The installer uses the `RELEASE` channel
+unless a different one was explicitly selected, and reports the initial version only after
+independently reading back the ready Console, Operator and Core workloads. This registered
+installation preview supports managed PostgreSQL and reads migration SQL from the signed
+Git revision rather than a mutable worktree.
+If the workload or the report can't be confirmed, the registry doesn't record a successful
+observation.
+
 The authorized licensing issuer still issues the installation-bound entitlement. The Hub can
 look up the associated opaque carrier for this installation, but cannot mint a license. Only
 verified local acceptance changes the [Console's Trial expiry notice](../fork-and-sequencing/capability-licensing.md#trial-expiry-watermark).
@@ -70,9 +84,11 @@ environment to a deployment-owned JSON file. It binds the registry `installation
 by enrollment to the local `lifecycle_installation_id`, `tenant_id` and `subscription_id`. Use
 the same private credential and configured origin as enrollment. The manual and scheduled
 update checks report only a fresh signed Agent receipt for an applied Plan whose live readback
-matched the Console image digest. The first deployment without such a receipt, stale evidence,
-and failed or rolled-back Plans don't report a new installed version. A failed report appears
-separately from the update check outcome.
+matched the Console image digest. A rollback is reported only when the Agent signs a new readback
+of the restored image and an earlier verified Plan for the same installation binds that image to
+the reported release. Missing receipts, stale evidence and failed or unverified rollbacks don't
+change the reported installed version. A failed report appears separately from the update check
+outcome.
 
 ## Existing authority and compatibility
 

@@ -1,5 +1,6 @@
 pub mod migrated;
 pub mod customer_enrollment;
+pub mod customer_installation_release;
 pub mod hub_bootstrap;
 pub mod hub_bootstrap_exec;
 pub mod hub_catalog;

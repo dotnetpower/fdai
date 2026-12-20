@@ -357,7 +357,25 @@ impl WorkloadExecutor for KubectlExecutor {
                     issues.push(format!("{deploy}: {err}"));
                     continue;
                 }
-                observed.insert(comp.clone(), prev_ref.clone());
+                let get_args = vec![
+                    String::from("-n"), namespace.to_owned(), String::from("get"),
+                    format!("deployment/{deploy}"), String::from("-o"), String::from("json"),
+                ];
+                match self.run_kubectl(&get_args, 15).await
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).map_err(|e| e.to_string()))
+                {
+                    Ok(doc) if ready_rollback_deployment(&doc, &container, prev_ref) => {
+                        observed.insert(comp.clone(), prev_ref.clone());
+                    }
+                    Ok(_) => {
+                        all_ok = false;
+                        issues.push(format!("{deploy}: rollback image or ready generation does not match"));
+                    }
+                    Err(error) => {
+                        all_ok = false;
+                        issues.push(format!("{deploy}: rollback readback failed: {error}"));
+                    }
+                }
             }
             Ok(ObservedWorkloadHealth {
                 healthy: all_ok,
@@ -370,6 +388,35 @@ impl WorkloadExecutor for KubectlExecutor {
             })
         })
     }
+}
+
+fn ready_rollback_deployment(doc: &serde_json::Value, container: &str, expected: &str) -> bool {
+    let generation = doc.pointer("/metadata/generation").and_then(serde_json::Value::as_u64);
+    let replicas = doc.pointer("/spec/replicas").and_then(serde_json::Value::as_u64);
+    generation.is_some() && doc.pointer("/status/observedGeneration").and_then(serde_json::Value::as_u64) == generation
+        && replicas.is_some_and(|count| count > 0)
+        && ["/status/updatedReplicas", "/status/availableReplicas", "/status/replicas"].iter()
+            .all(|path| doc.pointer(path).and_then(serde_json::Value::as_u64) == replicas)
+        && doc.pointer("/spec/template/spec/containers").and_then(serde_json::Value::as_array).is_some_and(|containers| {
+            containers.iter().any(|entry| entry["name"].as_str() == Some(container) && entry["image"].as_str() == Some(expected))
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn rollback_readback_refuses_superseded_or_unready_deployment() {
+    let image = "registry.example.invalid/console@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let mut doc = serde_json::json!({
+        "metadata": {"generation": 4},
+        "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "console-v4", "image": image}]}}},
+        "status": {"observedGeneration": 4, "replicas": 1, "updatedReplicas": 1, "availableReplicas": 1},
+    });
+    assert!(ready_rollback_deployment(&doc, "console-v4", image));
+    doc["metadata"]["generation"] = serde_json::json!(5);
+    assert!(!ready_rollback_deployment(&doc, "console-v4", image));
+    doc["status"]["observedGeneration"] = serde_json::json!(5);
+    doc["spec"]["template"]["spec"]["containers"][0]["image"] = serde_json::json!("different-image");
+    assert!(!ready_rollback_deployment(&doc, "console-v4", image));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

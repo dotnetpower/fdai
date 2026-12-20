@@ -738,10 +738,31 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                     issues.push(format!("{comp}:rollback_patch_failed:{e}"));
                     continue;
                 }
-                observed.insert(comp.clone(), prev_img.clone());
                 if let Err(probe_err) = verify_http_health_and_boundary(target).await {
                     all_ok = false;
                     issues.push(format!("{comp}:post_rollback_probe_failed:{probe_err}"));
+                    continue;
+                }
+                let doc = match self.fetch_app(&target.app_name).await {
+                    Ok(doc) => doc,
+                    Err(error) => {
+                        all_ok = false;
+                        issues.push(format!("{comp}:rollback_readback_failed:{error}"));
+                        continue;
+                    }
+                };
+                let latest = doc.pointer("/properties/latestRevisionName").and_then(Value::as_str);
+                let ready = doc.pointer("/properties/latestReadyRevisionName").and_then(Value::as_str);
+                let live = find_container_image(&doc, &target.container_name);
+                if latest.filter(|revision| !revision.is_empty()).is_some() && latest == ready
+                    && doc.pointer("/properties/provisioningState").and_then(Value::as_str) == Some("Succeeded")
+                    && doc.pointer("/properties/configuration/activeRevisionsMode").and_then(Value::as_str) == Some("Single")
+                    && live.as_deref() == Some(prev_img.as_str())
+                {
+                    observed.insert(comp.clone(), prev_img.clone());
+                } else {
+                    all_ok = false;
+                    issues.push(format!("{comp}:rollback image or ready revision does not match"));
                 }
             }
 

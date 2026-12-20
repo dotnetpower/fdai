@@ -90,7 +90,12 @@ The history is attributed to that installation, not independently verified Azure
 The Lifecycle Hub setup form and direct Console installer support optional serial enrollment.
 Configured manual and scheduled update checks can report a fresh signed workload observation.
 Enrollment doesn't mint or activate an entitlement, and existing public catalog and signature
-checks don't change.
+checks don't change. New registered installs additionally require the independently trusted
+`FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` to pin the channel catalog, manifest and initial workload
+images. If the signed manifest omits the OCI registry, set a separately approved
+`FDAI_CUSTOMER_RELEASE_REGISTRY`; imports remain digest-pinned. The registered install preview
+supports managed PostgreSQL. Run from the signed release's exact source checkout with unchanged
+migrations. The serial isn't a source of public-key trust.
 See [Customer installation serial design](../../docs/roadmap/deployment/hub-managed-lifecycle-entitlement.md#customer-installation-serial).
 
 ## Install the signed root
