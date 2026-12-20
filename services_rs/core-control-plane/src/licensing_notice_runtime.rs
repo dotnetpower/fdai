@@ -22,6 +22,7 @@ struct LicenseNoticeRuntime {
     mounted_grant: Option<String>,
     delivery: Option<carrier_delivery::CarrierDelivery>,
     commissioning: Option<TrialCommissioningReceipt>,
+    trial_eligible: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -58,10 +59,15 @@ struct TrialCommissioningReceipt {
 }
 
 fn commissioning_receipt() -> Result<Option<TrialCommissioningReceipt>, &'static str> {
-    let Some(path) = std::env::var_os("FDAI_TRIAL_COMMISSIONING_RECEIPT_FILE") else {
+    let Some(data) = carrier_delivery::deployment_input(
+        "FDAI_TRIAL_COMMISSIONING_RECEIPT_FILE",
+        "FDAI_TRIAL_COMMISSIONING_RECEIPT_JSON",
+        2048,
+        true,
+    )?
+    else {
         return Ok(None);
     };
-    let data = carrier_delivery::flat_file(std::path::Path::new(&path), 2_048, true)?;
     let receipt: TrialCommissioningReceipt =
         serde_json::from_str(&data).map_err(|_| "Invalid approved Trial commissioning receipt.")?;
     if receipt.schema_version != "fdai.trial-commissioning.v1"
@@ -244,6 +250,9 @@ async fn commission_trial(
     runtime: &LicenseNoticeRuntime,
     approved_at: &str,
 ) -> Result<bool, &'static str> {
+    if !runtime.trial_eligible {
+        return Ok(false);
+    }
     let installation = pg_quote_literal(&runtime.installation);
     let deployment = pg_quote_literal(&runtime.deployment);
     let anchor = pg_quote_literal(approved_at);
@@ -325,6 +334,11 @@ impl LicenseNoticeRuntime {
         if (use_accepted_store || delivery.is_some()) && mounted_grant.is_some() {
             return Err("The native notice source cannot combine environment license input with persisted licensing state.");
         }
+        let trial_eligible = match std::env::var("FDAI_INSTALLATION_TRIAL_ELIGIBLE").as_deref() {
+            Ok("1") | Err(std::env::VarError::NotPresent) => true,
+            Ok("0") => false,
+            _ => return Err("The approved edition Trial flag must be 0 or 1."),
+        };
         Ok(Some(Self {
             database,
             installation,
@@ -333,6 +347,7 @@ impl LicenseNoticeRuntime {
             mounted_grant,
             delivery,
             commissioning,
+            trial_eligible,
         }))
     }
 
@@ -494,6 +509,10 @@ impl LicenseNoticeRuntime {
             .ok_or("Missing bound licensing observation.")?;
         let mut observation: Observation =
             serde_json::from_str(row).map_err(|_| "Invalid bound licensing observation.")?;
+        if !self.trial_eligible {
+            observation.trial = "missing".into();
+            observation.trial_expires_at = None;
+        }
         if let Some(grant) = &self.mounted_grant {
             observation.grant = Some(grant.clone());
         }

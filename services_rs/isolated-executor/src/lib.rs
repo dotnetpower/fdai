@@ -1,3 +1,4 @@
+mod execution_entitlement;
 pub mod executor_gateway;
 pub mod executor_persistence;
 pub mod migrated;

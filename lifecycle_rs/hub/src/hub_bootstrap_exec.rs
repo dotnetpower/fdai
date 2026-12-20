@@ -112,6 +112,10 @@ fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
     let script_path = dir.join("deploy-console-azure.sh");
     fs::write(&script_path, EMBEDDED_DEPLOY_SCRIPT)
         .map_err(|_| "deploy_script_materialize_failed")?;
+    fs::write(
+        dir.join("console-installation-licensing.sh"),
+        include_str!("../../../scripts/deployment/azure/console-installation-licensing.sh"),
+    ).map_err(|_| "deploy_script_materialize_failed")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;

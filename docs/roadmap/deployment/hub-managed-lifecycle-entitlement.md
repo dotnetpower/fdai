@@ -43,14 +43,20 @@ Azure tenant and subscription. An exact retry is safe; a second installation or 
 cannot take over the binding. Mask the serial in history. Do not send it on recurring update
 checks or store it in URLs, logs or public catalogs.
 
-For the preview, configure `FDAI_CUSTOMER_RELEASE_HUB_ORIGIN` and provision the installer with
-an owner-readable credential at `FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE`. The Lifecycle Hub
+Configure `FDAI_CUSTOMER_RELEASE_HUB_ORIGIN` independently of the serial. The Lifecycle Hub
 setup form sends the serial only when you approve a live deployment. The direct Console
-installer accepts `--enroll-serial-stdin <approved-tenant-id>` together with an explicit
-subscription and Release Hub origin. Pass the serial through private standard input, not as an
-argument. For an existing installation, use `fdai-hub enroll-serial <tenant-id> <subscription-id>`
-with the same private input. This command registers the installation without changing Azure or
-activating a license.
+installer accepts `--enroll-serial-stdin <approved-tenant-id>` with the explicit subscription
+and Release Hub origin. Pass the serial on private standard input, not as an argument.
+Both installer paths use one deployment-owned profile to prepare and retain the private
+credential and X25519 recipient key. Container Apps receives them through secret references,
+and AKS mounts their secret-backed environment. The installation looks up its enrolled ID with
+that credential and checks the exact tenant and subscription before receiving an entitlement.
+
+On an existing installation prepared with that profile, use
+`--activate-existing-serial-stdin <approved-tenant-id>` with the original subscription, runtime,
+resource group and approved Release Hub origin. This operation only redeems the serial using the
+original private installation profile; it doesn't rerun Azure deployment or activate a license
+before Core verifies the issuer's carrier.
 
 For a new install with a serial, provision `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` separately
 from the serial. The installer uses this public key to verify the channel catalog and the
@@ -110,6 +116,14 @@ change the reported installed version. A failed report appears separately from t
 outcome.
 
 ## Existing authority and compatibility
+
+Both installer entry points share native commissioning. On a new dedicated Azure resource group,
+a serial-free Trial-eligible deployment captures the approved first look at that scope before it
+creates resources. It retains that original receipt in the private installer profile and passes
+it to Core. `lite-observe-alert` doesn't open a Trial. For an existing target with no original
+receipt, the installer doesn't infer a start time from redeployment or recovery. The licensed
+execution ceiling checks Core's authenticated, fresh Trial or grant state independently of the
+watermark; expiry doesn't relax or replace approval and target restrictions.
 
 For automated Trial commissioning, pass the existing `FDAI_INSTALLATION_BINDING` and
 `FDAI_LICENSE_DEPLOYMENT_BINDING` to Core and mount the provisioning owner's approved receipt

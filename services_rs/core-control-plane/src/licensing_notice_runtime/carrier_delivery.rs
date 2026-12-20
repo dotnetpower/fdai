@@ -17,12 +17,13 @@ use std::path::Path;
 const RECIPIENT_PATH: &str = "/v1/customer-installations/entitlement-recipient";
 const DELIVERY_PATH: &str = "/v1/customer-installations/entitlement-delivery";
 const RESERVATION_PATH: &str = "/v1/customer-installations/entitlement-reservation";
+const INSTALLATION_PATH: &str = "/v1/customer-installations/entitlement-installation";
 pub(super) const MAX_CARRIER: usize = 16_384;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DeliveryScope {
-    installation_id: String,
+    installation_id: Option<String>,
     tenant_id: String,
     subscription_id: String,
     lifecycle_installation_id: String,
@@ -60,10 +61,28 @@ pub(super) fn flat_file(path: &Path, max: u64, private: bool) -> Result<String, 
     Ok(body)
 }
 
-fn configured_file(name: &str, max: u64, private: bool) -> Result<String, &'static str> {
-    let path =
-        std::env::var_os(name).ok_or("A required entitlement delivery input isn't configured.")?;
-    flat_file(Path::new(&path), max, private)
+pub(super) fn deployment_input(
+    file_name: &str,
+    provider_name: &str,
+    max: u64,
+    private: bool,
+) -> Result<Option<String>, &'static str> {
+    let file = std::env::var_os(file_name);
+    let provider = std::env::var_os(provider_name);
+    match (file, provider) {
+        (None, None) => Ok(None),
+        (Some(path), None) => flat_file(Path::new(&path), max, private).map(Some),
+        (None, Some(value)) => {
+            let value = value
+                .into_string()
+                .map_err(|_| "Invalid platform-provided licensing input.")?;
+            if value.is_empty() || value.len() as u64 > max {
+                return Err("Invalid platform-provided licensing input size.");
+            }
+            Ok(Some(value))
+        }
+        (Some(_), Some(_)) => Err("Configure only one provider or file for each licensing input."),
+    }
 }
 
 fn parse_private_key(pem: &str) -> Option<[u8; 32]> {
@@ -79,6 +98,15 @@ fn parse_private_key(pem: &str) -> Option<[u8; 32]> {
         0x20,
     ];
     der.strip_prefix(&x25519_pkcs8)?.try_into().ok()
+}
+
+fn registry_id(id: &str) -> bool {
+    id.strip_prefix("ins-").is_some_and(|value| {
+        value.len() == 32
+            && value
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 impl CarrierDelivery {
@@ -98,13 +126,19 @@ impl CarrierDelivery {
         {
             return Err("Entitlement delivery requires an independently approved HTTPS origin.");
         }
-        let config = configured_file("FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE", 2048, true)?;
+        let config = deployment_input(
+            "FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE",
+            "FDAI_CUSTOMER_INSTALLATION_SCOPE_JSON",
+            2048,
+            true,
+        )?
+        .ok_or("The approved customer installation scope isn't configured.")?;
         let scope: DeliveryScope = serde_json::from_str(&config)
             .map_err(|_| "Invalid approved installation and Azure target scope.")?;
-        if !scope
+        if scope
             .installation_id
-            .strip_prefix("ins-")
-            .is_some_and(|id| id.len() == 32)
+            .as_deref()
+            .is_some_and(|id| !registry_id(id))
             || scope.lifecycle_installation_id.is_empty()
             || scope.tenant_id.is_empty()
             || scope.subscription_id.is_empty()
@@ -113,7 +147,13 @@ impl CarrierDelivery {
                 "The approved scope must include both installation identities and Azure target.",
             );
         }
-        let credential = configured_file("FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE", 128, true)?;
+        let credential = deployment_input(
+            "FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE",
+            "FDAI_RUNTIME_INSTALLATION_CREDENTIAL",
+            128,
+            true,
+        )?
+        .ok_or("The private installation credential isn't configured.")?;
         let credential = credential.trim();
         if !super::is_hex_binding(credential) {
             return Err("Invalid private installation credential.");
@@ -121,7 +161,13 @@ impl CarrierDelivery {
         let mut credential = HeaderValue::from_str(&format!("Bearer {credential}"))
             .map_err(|_| "Invalid private installation credential.")?;
         credential.set_sensitive(true);
-        let private = configured_file("FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE", 512, true)?;
+        let private = deployment_input(
+            "FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE",
+            "FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY",
+            512,
+            true,
+        )?
+        .ok_or("The private entitlement recipient key isn't configured.")?;
         let private_key = parse_private_key(&private)
             .ok_or("The entitlement recipient key must be X25519 PKCS#8 PEM.")?;
         Ok(Self {
@@ -140,12 +186,37 @@ impl CarrierDelivery {
         let public_key = codec::entitlement_recipient_public_key(&self.private_key);
         let expected = codec::entitlement_recipient(&public_key, installation, deployment)
             .map_err(|_| "Invalid entitlement recipient binding.")?;
+        let installation_id = match self.scope.installation_id.as_deref() {
+            Some(id) => id.to_owned(),
+            None => {
+                let receipt = self.call(Method::GET, INSTALLATION_PATH, None).await?;
+                let binding = match receipt.get("installation") {
+                    Some(Value::Null) => return Ok(None),
+                    Some(binding) if binding.is_object() => binding,
+                    _ => return Err("Invalid installed scope receipt from Release Hub."),
+                };
+                if binding.get("tenant_id").and_then(Value::as_str) != Some(&self.scope.tenant_id)
+                    || binding.get("subscription_id").and_then(Value::as_str)
+                        != Some(&self.scope.subscription_id)
+                {
+                    return Err(
+                        "The enrolled installation does not match the approved Azure target.",
+                    );
+                }
+                binding
+                    .get("installation_id")
+                    .and_then(Value::as_str)
+                    .filter(|id| registry_id(id))
+                    .ok_or("Invalid enrolled installation identity.")?
+                    .to_owned()
+            }
+        };
         let recipient = self
             .call(
                 Method::POST,
                 RECIPIENT_PATH,
                 Some(json!({
-                    "installation_id": self.scope.installation_id,
+                    "installation_id": installation_id,
                     "tenant_id": self.scope.tenant_id,
                     "subscription_id": self.scope.subscription_id,
                     "installation_binding": installation,
@@ -161,6 +232,7 @@ impl CarrierDelivery {
         {
             return Err("The Release Hub didn't confirm the exact entitlement recipient.");
         }
+
         let result = self.call(Method::GET, DELIVERY_PATH, None).await?;
         match result.get("carrier") {
             Some(Value::Null) => Ok(None),

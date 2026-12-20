@@ -2892,8 +2892,8 @@
     "services_rs/core-control-plane/src/effect_observation_gateway.rs": "10b221aa4d1d0dc88765d3a0582002f8e280e682d1d15c07f0fc0d10e2eaf8f3",
     "services_rs/core-control-plane/src/gpu_driver_telemetry_sync.rs": "ef81b6e03c571c7105d335961130224228494db4577f792fe162245294b8c362",
     "services_rs/core-control-plane/src/lib.rs": "ef11ffa920cee622ac026306c19e37475985641164ef29e17acc34a4d4f4f6cb",
-    "services_rs/core-control-plane/src/licensing_notice_runtime.rs": "563a99a4243e55df1eb7580fa9c999b55f3bde73e6f4e6c808fa1619ac7921c6",
-    "services_rs/core-control-plane/src/licensing_notice_runtime/carrier_delivery.rs": "324c592999e9788902687d5f67bae5b70315a8698c955958ccc5f799aca52940",
+    "services_rs/core-control-plane/src/licensing_notice_runtime.rs": "145bbe849272554971cb241f85ab417c92393fd920403bcd69fec64306ae215f",
+    "services_rs/core-control-plane/src/licensing_notice_runtime/carrier_delivery.rs": "220dd7240296d6944796fcd5366961eaf8a3f7261a4e58044a732e28e85f6e7f",
     "services_rs/core-control-plane/src/llm_budget_lease.rs": "5d58e30dc3bd555ed6c9350f9af503176ce3438d4b51db1dd86f7a7f2ce011ad",
     "services_rs/core-control-plane/src/main.rs": "295db039465039c2d6361f584b719c0f3d571b56fb60378a5836c3eaf0aa1f7c",
     "services_rs/core-control-plane/src/migrated/fdai/agents/bragi.rs": "feb0c73aae56ee22793ed2b3dcafd2faaa299c17d9df513e9316c3b2219c2fae",
@@ -4904,7 +4904,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "028a3fef5f28abfe1ff5a5ef9c89a322a2d6df402bd3b6d4f5791b1ad718bac8"
   },
-  "generated_at": "2026-12-20T08:29:00Z",
+  "generated_at": "2026-12-20T08:29:03Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

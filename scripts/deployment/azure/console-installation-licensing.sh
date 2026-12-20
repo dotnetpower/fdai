@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# Shared by the direct Console installer and Lifecycle Hub's approved bootstrap.
+
+prepare_installation_licensing() {
+  CORE_LICENSING_ENV=()
+  LICENSING_PROFILE_DIR=""
+  LICENSING_CREDENTIAL=""
+  LICENSING_RECIPIENT_KEY=""
+  local binding anchor receipt profile_root new_group=unknown
+  binding="$(printf 'fdai-native-deployment-v1:%s:%s:%s:%s' \
+    "${TENANT_ID,,}" "${SUB_ID,,}" "${RG,,}" "$RUNTIME" | sha256sum | cut -d' ' -f1)"
+  INSTALLATION_BINDING="$(printf 'fdai-native-installation-v1:%s' "$binding" | sha256sum | cut -d' ' -f1)"
+  DEPLOYMENT_BINDING="$binding"
+  local trial_eligible=1
+  if [[ "$EDITION" == "lite-observe-alert" ]]; then trial_eligible=0; fi
+  CORE_LICENSING_ENV+=("FDAI_INSTALLATION_TRIAL_ELIGIBLE=$trial_eligible")
+  profile_root="${FDAI_INSTALLATION_PROFILES_DIR:-$HOME/.fdai/native-installations}"
+  LICENSING_PROFILE_DIR="$profile_root/$binding"
+  if [[ "$ACTIVATE_EXISTING" -eq 1 && ! -d "$LICENSING_PROFILE_DIR" ]]; then
+    echo "ERROR: the existing installation's original private profile isn't available." >&2
+    return 1
+  fi
+  if [[ -L "$profile_root" || -L "$LICENSING_PROFILE_DIR" ]]; then
+    echo "ERROR: the installation profile directory must be private and owner-controlled." >&2
+    return 1
+  fi
+  mkdir -m 700 -p "$profile_root" "$LICENSING_PROFILE_DIR" || return 1
+  if [[ "$(stat -c '%a:%u' "$profile_root")" != "700:$(id -u)" ||
+        "$(stat -c '%a:%u' "$LICENSING_PROFILE_DIR")" != "700:$(id -u)" ]]; then
+    echo "ERROR: the installation profile directory must be private and owner-controlled." >&2
+    return 1
+  fi
+
+  receipt="$LICENSING_PROFILE_DIR/trial-receipt.json"
+  if [[ "$trial_eligible" -eq 1 && -z "$ENROLLMENT_TENANT" && ! -e "$receipt" ]]; then
+    # No receipt can be reconstructed from today's clock when any prior group exists.
+    new_group="$(az group exists --name "$RG" -o tsv)" || return 1
+    if [[ "$new_group" == "false" && -z "$EXISTING_PG_SERVER" ]]; then
+      anchor="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
+      (set -o noclobber; jq -cn --arg iid "$INSTALLATION_BINDING" --arg did "$binding" \
+        --arg anchor "$anchor" '{"schema_version":"fdai.trial-commissioning.v1","installation_binding":$iid,"deployment_binding":$did,"original_activated_at":$anchor}' >"$receipt") ||
+        [[ -s "$receipt" ]] || return 1
+    elif [[ "$new_group" == "true" || -n "$EXISTING_PG_SERVER" ]]; then
+      echo "[deploy-console-azure] No original Trial receipt for this existing target; leaving it uncommissioned." >&2
+    else
+      echo "ERROR: Azure did not establish the creation state of the approved installation." >&2
+      return 1
+    fi
+  fi
+  if [[ -e "$receipt" && "$trial_eligible" -eq 1 ]]; then
+    local original
+    if [[ -L "$receipt" || "$(stat -c '%a:%u' "$receipt")" != "600:$(id -u)" ]]; then
+      echo "ERROR: the original Trial receipt must be owner-only." >&2
+      return 1
+    fi
+    original="$(jq -cer --arg iid "$INSTALLATION_BINDING" --arg did "$binding" \
+      'select(.schema_version=="fdai.trial-commissioning.v1" and .installation_binding==$iid and .deployment_binding==$did)
+       | select(.original_activated_at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"))' "$receipt")" || return 1
+    CORE_LICENSING_ENV+=("FDAI_TRIAL_COMMISSIONING_RECEIPT_JSON=$original")
+  fi
+
+  local origin="${FDAI_CUSTOMER_RELEASE_HUB_ORIGIN:-}"
+  if [[ -z "$origin" || "${origin%/}" != "${RELEASE_HUB_URL%/}" ]]; then
+    if [[ -n "$ENROLLMENT_TENANT" ]]; then
+      echo "ERROR: serial enrollment requires a separately approved HTTPS Release Hub origin." >&2
+      return 1
+    fi
+    return 0
+  fi
+  LICENSING_CREDENTIAL="$LICENSING_PROFILE_DIR/installation-credential"
+  LICENSING_RECIPIENT_KEY="$LICENSING_PROFILE_DIR/recipient.pem"
+  if [[ "$ACTIVATE_EXISTING" -eq 1 && ( ! -s "$LICENSING_CREDENTIAL" || ! -s "$LICENSING_RECIPIENT_KEY" ) ]]; then
+    echo "ERROR: the existing installation's original credential or recipient key is unavailable." >&2
+    return 1
+  fi
+  if [[ -n "${FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE:-}" && "$FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE" != "$LICENSING_CREDENTIAL" ]]; then
+    if [[ ! -e "$LICENSING_CREDENTIAL" ]]; then
+      (set -o noclobber; cat "$FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE" >"$LICENSING_CREDENTIAL") || return 1
+    elif ! cmp -s "$FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE" "$LICENSING_CREDENTIAL"; then
+      echo "ERROR: retaining the original installation credential; replacement requires a separately approved procedure." >&2
+      return 1
+    fi
+  fi
+  if [[ ! -e "$LICENSING_CREDENTIAL" ]]; then
+    (set -o noclobber; openssl rand -hex 32 >"$LICENSING_CREDENTIAL") || return 1
+  fi
+  if [[ ! -e "$LICENSING_RECIPIENT_KEY" ]]; then
+    if [[ -n "${FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE:-}" && "$FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE" != "$LICENSING_RECIPIENT_KEY" ]]; then
+      (set -o noclobber; cat "$FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE" >"$LICENSING_RECIPIENT_KEY") || return 1
+    else
+      (set -o noclobber; openssl genpkey -algorithm X25519 >"$LICENSING_RECIPIENT_KEY") || return 1
+    fi
+  fi
+  local secret
+  for secret in "$LICENSING_CREDENTIAL" "$LICENSING_RECIPIENT_KEY"; do
+    if [[ ! -s "$secret" || -L "$secret" || "$(stat -c '%a:%u' "$secret")" != "600:$(id -u)" ]]; then
+      echo "ERROR: installation credentials must be nonempty and owner-only." >&2
+      return 1
+    fi
+  done
+  export FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE="$LICENSING_CREDENTIAL"
+  export FDAI_CUSTOMER_LIFECYCLE_INSTALLATION_ID="${FDAI_CUSTOMER_LIFECYCLE_INSTALLATION_ID:-site-${INSTALLATION_BINDING:0:16}}"
+  export FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE="$LICENSING_PROFILE_DIR/reporting-scope.json"
+  CORE_LICENSING_ENV+=(
+    "FDAI_INSTALLATION_BINDING=$INSTALLATION_BINDING" "FDAI_LICENSE_DEPLOYMENT_BINDING=$binding"
+    "FDAI_CUSTOMER_RELEASE_HUB_ORIGIN=$origin" "FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=carrier"
+    "FDAI_CUSTOMER_INSTALLATION_SCOPE_JSON=$(jq -cn --arg tenant "$TENANT_ID" --arg sub "$SUB_ID" \
+      --arg hub "$FDAI_CUSTOMER_LIFECYCLE_INSTALLATION_ID" '{tenant_id:$tenant,subscription_id:$sub,lifecycle_installation_id:$hub}')"
+  )
+}
+
+enroll_approved_installation() {
+  local enrollment
+  if ! enrollment="$("$ENROLLMENT_HELPER" enroll-serial "$TENANT_ID" "$SUB_ID" "$RELEASE_HUB_URL")" ||
+     ! REGISTERED_INSTALLATION="$(jq -er 'select(.enrolled == true) | .installation_id | strings | select(test("^ins-[0-9a-f]{32}$"))' <<<"$enrollment")"; then
+    echo "ERROR: installation enrollment was not confirmed. No Azure resources were changed by this invocation." >&2
+    return 1
+  fi
+  echo "[deploy-console-azure] Customer installation enrolled. Only a verified issuer grant can activate its license."
+}
+
+create_profiled_core_aca() {
+  local environment env_data image
+  environment="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)" || return 1
+  image="$(application_image core-control-plane)" || return 1
+  env_data="$(printf '%s\n' "$@" | jq -Rsc '
+    [split("\n")[] | select(length > 0) | (index("=")) as $i |
+      {name: .[:$i], value: .[$i+1:]} |
+      if (.value | startswith("secretref:"))
+      then {name, secretRef: (.value | ltrimstr("secretref:"))} else . end]')" || return 1
+  # ARM receives secret values on standard input, not in CLI arguments, files, or logs.
+  jq -cn --arg location "$REGION" --arg identity "$UAMI_CORE_ID" --arg environment "$environment" \
+    --arg image "$image" --arg registry "$ACR_LOGIN" --argjson vars "$env_data" \
+    --rawfile database /dev/fd/3 --rawfile control /dev/fd/4 \
+    --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
+      {location: $location, identity: {type:"UserAssigned",userAssignedIdentities:{($identity):{}}},
+       properties: {environmentId:$environment, configuration:{
+         activeRevisionsMode:"Single", ingress:{external:false,targetPort:8014,allowInsecure:true},
+         registries:[{server:$registry,identity:$identity}],
+         secrets:[{name:"fdai-database-url",value:$database},{name:"operator-control-token",value:$control},
+                  {name:"installation-credential",value:$credential},{name:"entitlement-recipient",value:$recipient}]},
+         template:{scale:{minReplicas:1,maxReplicas:2},containers:[{name:"ca-fdai-core",
+           image:$image,resources:{cpu:0.5,memory:"1Gi"},
+           env:($vars + [{name:"FDAI_RUNTIME_INSTALLATION_CREDENTIAL",secretRef:"installation-credential"},
+                         {name:"FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY",secretRef:"entitlement-recipient"}])}]}}}
+    ' 3< <(printf '%s' "$FDAI_DB_DSN") 4< <(printf '%s' "$OPERATOR_CONTROL_TOKEN") |
+    az rest --method put --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/ca-fdai-core?api-version=2025-01-01" \
+      --body @/dev/stdin --headers Content-Type=application/json --output none 2>/dev/null || {
+    echo "ERROR: could not configure the private Core installation profile on Container Apps." >&2
+    return 1
+  }
+  local provisioning
+  for _ in {1..24}; do
+    provisioning="$(az containerapp show -g "$RG" -n ca-fdai-core --query properties.provisioningState -o tsv)" || return 1
+    case "$provisioning" in
+      Succeeded) return 0 ;;
+      Failed|Canceled) break ;;
+    esac
+    sleep 5
+  done
+  echo "ERROR: Container Apps did not verify provisioning of the private Core profile." >&2
+  return 1
+}
+
+mount_aks_licensing() {
+  [[ -n "$LICENSING_CREDENTIAL" ]] || return 0
+  kubectl -n "$K8S_NAMESPACE" create secret generic fdai-native-licensing \
+    --from-file="FDAI_RUNTIME_INSTALLATION_CREDENTIAL=${LICENSING_CREDENTIAL}" \
+    --from-file="FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY=${LICENSING_RECIPIENT_KEY}" \
+    --dry-run=client -o yaml | kubectl -n "$K8S_NAMESPACE" apply --server-side --field-manager fdai-licensing -f - >/dev/null
+}
+
+application_image() {
+  local component="$1" digest
+  if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+    digest="$(jq -er --arg name "$component" '.images[$name] | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$VERIFIED_INSTALL_RELEASE")" || return 1
+    printf '%s/fdai-%s@%s' "$ACR_LOGIN" "$component" "$digest"
+  else
+    printf '%s/fdai-%s:%s' "$ACR_LOGIN" "$component" "$IMAGE_TAG"
+  fi
+}
+
+report_install_readback() {
+  [[ -n "$REGISTERED_INSTALLATION" ]] || return 0
+  local component observed image name
+  for component in console-v4 operator-service core-control-plane; do
+    image="$(application_image "$component")" || return 1
+    case "$RUNTIME/$component" in
+      aca/console-v4) name=ca-fdai-console-v4 ;;
+      aca/operator-service) name=ca-fdai-operator ;;
+      aca/core-control-plane) name=ca-fdai-core ;;
+      aks/*) name="fdai-$component" ;;
+    esac
+    if [[ "$RUNTIME" == "aca" ]]; then
+      observed="$(timeout 20s az containerapp show -g "$RG" -n "$name" --subscription "$SUB_ID" --query properties -o json)" || return 1
+      jq -e --arg image "$image" '.provisioningState == "Succeeded" and .configuration.activeRevisionsMode == "Single" and
+        (.latestReadyRevisionName | type == "string" and length > 0) and
+        .latestRevisionName == .latestReadyRevisionName and any(.template.containers[]; .image == $image)' <<<"$observed" >/dev/null || return 1
+    else
+      observed="$(kubectl -n "$K8S_NAMESPACE" --request-timeout=12s get "deployment/$name" -o json)" || return 1
+      jq -e --arg image "$image" '.status.observedGeneration == .metadata.generation and
+        .status.replicas == .spec.replicas and .status.availableReplicas > 0 and .status.availableReplicas == .spec.replicas and
+        .status.updatedReplicas == .spec.replicas and any(.spec.template.spec.containers[]; .image == $image)' <<<"$observed" >/dev/null || return 1
+    fi
+  done
+  image="$(application_image console-v4)" || return 1
+  "$ENROLLMENT_HELPER" report-installation-readback "$RELEASE_HUB_URL" "$REGISTERED_INSTALLATION" \
+    "$TENANT_ID" "$SUB_ID" "$IMAGE_TAG" "${image##*@}"
+}

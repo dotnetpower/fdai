@@ -31,6 +31,7 @@ set +x
 umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
 SUBSCRIPTION_ID=""
@@ -71,6 +72,7 @@ PREBUILT_PGVECTOR_AVAILABLE=0
 VERIFY_LIVE=1
 DRY_RUN=0
 ENROLLMENT_TENANT=""
+ACTIVATE_EXISTING=0
 VERIFIED_INSTALL_RELEASE=""
 REGISTERED_INSTALLATION=""
 
@@ -280,11 +282,12 @@ while [[ $# -gt 0 ]]; do
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
-    --enroll-serial-stdin)
+    --enroll-serial-stdin|--activate-existing-serial-stdin)
       if [[ $# -lt 2 || -z "$2" ]]; then
-        echo "ERROR: --enroll-serial-stdin requires the approved tenant ID." >&2
+        echo "ERROR: the serial operation requires the approved tenant ID." >&2
         exit 2
       fi
+      if [[ "$1" == "--activate-existing-serial-stdin" ]]; then ACTIVATE_EXISTING=1; fi
       ENROLLMENT_TENANT="$2"; shift 2 ;;
     --channel) RELEASE_CHANNEL="$2"; shift 2 ;;
     --source-acr) SOURCE_ACR="$2"; shift 2 ;;
@@ -363,6 +366,10 @@ if [[ -n "$RELEASE_VERSION" ]]; then
   fi
 fi
 validate_safe_slug "--image-tag" "$IMAGE_TAG"
+if [[ "$ACTIVATE_EXISTING" -eq 1 && -z "$RG" ]]; then
+  echo "ERROR: existing activation requires the original resource group." >&2
+  exit 2
+fi
 if [[ -n "${ENROLLMENT_TENANT:-}" ]] && {
   [[ "$DRY_RUN" -eq 1 || -z "$SUBSCRIPTION_ID" || -z "$RELEASE_HUB_URL" ||
      "$BUILD_FROM_SOURCE" -eq 1 || "$PUBLISH_RELEASE_HUB" -eq 1 || -n "$SOURCE_ACR" || "$VERIFY_LIVE" -ne 1 ||
@@ -503,10 +510,14 @@ for req_bin in az jq openssl sha1sum sha256sum awk; do
   fi
 done
 
+account_args=()
+if [[ -n "$SUBSCRIPTION_ID" ]]; then account_args=(--subscription "$SUBSCRIPTION_ID"); fi
+ACCOUNT_JSON="$(az account show "${account_args[@]}" --query '{subscription_id:id,tenant_id:tenantId}' -o json)"
+SUB_ID="$(jq -er '.subscription_id | strings | select(length > 0) | ascii_downcase' <<<"$ACCOUNT_JSON")"
+TENANT_ID="$(jq -er '.tenant_id | strings | select(length > 0) | ascii_downcase' <<<"$ACCOUNT_JSON")"
+# Pin every Azure mutation to the account that supplies the installation binding.
+az() { command az "$@" --subscription "$SUB_ID"; }
 if [[ -n "${ENROLLMENT_TENANT:-}" ]]; then
-  ACCOUNT_JSON="$(az account show --subscription "$SUBSCRIPTION_ID" --query '{subscription_id:id,tenant_id:tenantId}' -o json)"
-  SUB_ID="$(jq -er '.subscription_id | strings | select(length > 0)' <<<"$ACCOUNT_JSON")"
-  TENANT_ID="$(jq -er '.tenant_id | strings | select(length > 0)' <<<"$ACCOUNT_JSON")"
   if [[ "${TENANT_ID,,}" != "${ENROLLMENT_TENANT,,}" || "${SUB_ID,,}" != "${SUBSCRIPTION_ID,,}" ]]; then
     echo "ERROR: Azure account does not match the approved serial enrollment target." >&2
     exit 2
@@ -516,72 +527,27 @@ if [[ -n "${ENROLLMENT_TENANT:-}" ]]; then
     echo "ERROR: fdai-hub is required to redeem a customer installation serial." >&2
     exit 2
   fi
-  VERIFIED_INSTALL_RELEASE="$("$ENROLLMENT_HELPER" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")"
-  release_commit="$(jq -er '.source_commit | strings | select(test("^[0-9a-f]{40}$"))' <<<"$VERIFIED_INSTALL_RELEASE")"
-  if ! checkout_commit="$(git -C "$ROOT" rev-parse --verify HEAD)" || [[ "$checkout_commit" != "$release_commit" ]] ||
-     ! migration_changes="$(git -C "$ROOT" status --porcelain --untracked-files=all --ignored=matching -- migrations)" ||
-     [[ -n "$migration_changes" ]]; then
-    echo "ERROR: use the exact signed Release checkout with unmodified migrations before enrolling this installation." >&2
-    exit 2
+  if [[ "$ACTIVATE_EXISTING" -eq 0 ]]; then
+    VERIFIED_INSTALL_RELEASE="$("$ENROLLMENT_HELPER" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")"
+    release_commit="$(jq -er '.source_commit | strings | select(test("^[0-9a-f]{40}$"))' <<<"$VERIFIED_INSTALL_RELEASE")"
+    if ! checkout_commit="$(git -C "$ROOT" rev-parse --verify HEAD)" || [[ "$checkout_commit" != "$release_commit" ]] ||
+       ! migration_changes="$(git -C "$ROOT" status --porcelain --untracked-files=all --ignored=matching -- migrations)" ||
+       [[ -n "$migration_changes" ]]; then
+      echo "ERROR: use the exact signed Release checkout with unmodified migrations before enrolling this installation." >&2
+      exit 2
+    fi
+    SOURCE_REGISTRY="$(jq -er '.registry | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+    IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+    validate_safe_slug "signed Release image tag" "$IMAGE_TAG"
   fi
-  SOURCE_REGISTRY="$(jq -er '.registry | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
-  IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
-  validate_safe_slug "signed Release image tag" "$IMAGE_TAG"
-  if ! enrollment="$("$ENROLLMENT_HELPER" enroll-serial "$TENANT_ID" "$SUB_ID" "$RELEASE_HUB_URL")" ||
-     ! REGISTERED_INSTALLATION="$(jq -er 'select(.enrolled == true) | .installation_id | strings | select(test("^ins-[0-9a-f]{32}$"))' <<<"$enrollment")"; then
-    echo "ERROR: installation enrollment was not confirmed. No Azure resources were changed by this invocation." >&2
-    exit 1
-  fi
-  echo "[deploy-console-azure] Customer installation enrolled. No license was activated by enrollment."
-  # Enrollment must not be followed by operations in the shared CLI's mutable default subscription.
-  az() {
-    command az "$@" --subscription "$SUB_ID"
-  }
-else
-  if [[ -n "$SUBSCRIPTION_ID" ]]; then
-    az account set --subscription "$SUBSCRIPTION_ID"
-  fi
-  SUB_ID="$(az account show --query id -o tsv)"
-  TENANT_ID="$(az account show --query tenantId -o tsv)"
 fi
 
-application_image() {
-  local component="$1" digest
-  if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
-    digest="$(jq -er --arg name "$component" '.images[$name] | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$VERIFIED_INSTALL_RELEASE")" || return 1
-    printf '%s/fdai-%s@%s' "$ACR_LOGIN" "$component" "$digest"
-  else
-    printf '%s/fdai-%s:%s' "$ACR_LOGIN" "$component" "$IMAGE_TAG"
-  fi
-}
+if [[ "$ACTIVATE_EXISTING" -eq 1 ]]; then
+  prepare_installation_licensing
+  enroll_approved_installation
+  exit 0
+fi
 
-report_install_readback() {
-  [[ -n "$REGISTERED_INSTALLATION" ]] || return 0
-  local component observed image name
-  for component in console-v4 operator-service core-control-plane; do
-    image="$(application_image "$component")" || return 1
-    case "$RUNTIME/$component" in
-      aca/console-v4) name=ca-fdai-console-v4 ;;
-      aca/operator-service) name=ca-fdai-operator ;;
-      aca/core-control-plane) name=ca-fdai-core ;;
-      aks/*) name="fdai-$component" ;;
-    esac
-    if [[ "$RUNTIME" == "aca" ]]; then
-      observed="$(timeout 20s az containerapp show -g "$RG" -n "$name" --subscription "$SUB_ID" --query properties -o json)" || return 1
-      jq -e --arg image "$image" '.provisioningState == "Succeeded" and .configuration.activeRevisionsMode == "Single" and
-        (.latestReadyRevisionName | type == "string" and length > 0) and
-        .latestRevisionName == .latestReadyRevisionName and any(.template.containers[]; .image == $image)' <<<"$observed" >/dev/null || return 1
-    else
-      observed="$(kubectl -n "$K8S_NAMESPACE" --request-timeout=12s get "deployment/$name" -o json)" || return 1
-      jq -e --arg image "$image" '.status.observedGeneration == .metadata.generation and
-        .status.replicas == .spec.replicas and .status.availableReplicas > 0 and .status.availableReplicas == .spec.replicas and
-        .status.updatedReplicas == .spec.replicas and any(.spec.template.spec.containers[]; .image == $image)' <<<"$observed" >/dev/null || return 1
-    fi
-  done
-  image="$(application_image console-v4)" || return 1
-  "$ENROLLMENT_HELPER" report-installation-readback "$RELEASE_HUB_URL" "$REGISTERED_INSTALLATION" \
-    "$TENANT_ID" "$SUB_ID" "$IMAGE_TAG" "${image##*@}"
-}
 DEPLOYER_OID="$(az ad signed-in-user show --query id -o tsv)"
 SUB_HASH="$(printf '%s' "$SUB_ID" | sha256sum | cut -c1-6)"
 
@@ -615,6 +581,11 @@ PG_SERVER="${EXISTING_PG_SERVER:-psql-fdai-console-${REGION_SHORT}-${SUB_HASH}}"
 PG_RG="${EXISTING_PG_RG:-$RG}"
 PG_USER="fdaiadmin"
 PG_DB="fdai"
+
+prepare_installation_licensing
+if [[ -n "$ENROLLMENT_TENANT" ]]; then
+  enroll_approved_installation
+fi
 
 echo "[deploy-console-azure] subscription=${SUB_ID} runtime=${RUNTIME} database=${DATABASE_MODE}(${DB_PROFILE_LABEL}) region=${REGION} rg=${RG} acr=${ACR_NAME}"
 
@@ -1502,40 +1473,29 @@ MIG_DOCKER_EOF
     unset PG_PW
   fi
 
-  az containerapp create -g "$RG" -n ca-fdai-core \
-    --environment "$ENV_NAME" \
-    --image "$(application_image core-control-plane)" \
-    --user-assigned "$UAMI_CORE_ID" \
-    --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CORE_ID" \
-    --ingress internal --target-port 8014 --allow-insecure \
-    --min-replicas 1 --max-replicas 2 --cpu 0.5 --memory 1.0Gi \
-    --secrets "fdai-database-url=${FDAI_DB_DSN}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
-    --env-vars \
-      FDAI_REPO_ROOT=/app \
-      FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 \
-      HOST=0.0.0.0 \
-      FDAI_CORE_CONTROL_PLANE_PORT=8014 \
-      FDAI_DATABASE_URL=secretref:fdai-database-url \
-      FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
-      FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
-      FDAI_OPERATOR_URL="${OPERATOR_INTERNAL_TLS_URL}" \
-      FDAI_ALERT_OPERATOR_URL=http://ca-fdai-operator \
-      FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1 \
-      FDAI_EXTENDED_OBSERVERS_ENABLED=1 \
-      FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1 \
-      AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
-      FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
-      FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
-      AZURE_REGION="${REGION}" \
-      AZURE_RESOURCE_GROUP="${RG}" \
-      AZURE_TENANT_ID="${TENANT_ID}" \
-      AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
-      FDAI_AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
-      FDAI_MAINTAINERS="${DEPLOYER_OID}" \
-      FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
-      FDAI_API_AUDIENCE="api://${APP_ID}" \
-      "${CORE_LLM_ENV_ARGS[@]}" \
-    -o none
+  CORE_APP_ENV=(
+    FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
+    FDAI_DATABASE_URL=secretref:fdai-database-url FDAI_STATE_STORE_DSN=secretref:fdai-database-url
+    FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}"
+    FDAI_ALERT_OPERATOR_URL=http://ca-fdai-operator FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1
+    FDAI_EXTENDED_OBSERVERS_ENABLED=1 FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1
+    "AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_IDS=${SUB_ID}"
+    "AZURE_REGION=${REGION}" "AZURE_RESOURCE_GROUP=${RG}" "AZURE_TENANT_ID=${TENANT_ID}"
+    "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
+    "FDAI_MAINTAINERS=${DEPLOYER_OID}" "FDAI_ENTRA_TENANT_ID=${TENANT_ID}" "FDAI_API_AUDIENCE=api://${APP_ID}"
+    "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
+  )
+  if [[ -n "$LICENSING_CREDENTIAL" ]]; then
+    create_profiled_core_aca "${CORE_APP_ENV[@]}"
+  else
+    az containerapp create -g "$RG" -n ca-fdai-core --environment "$ENV_NAME" \
+      --image "$(application_image core-control-plane)" --user-assigned "$UAMI_CORE_ID" \
+      --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CORE_ID" \
+      --ingress internal --target-port 8014 --allow-insecure \
+      --min-replicas 1 --max-replicas 2 --cpu 0.5 --memory 1.0Gi \
+      --secrets "fdai-database-url=${FDAI_DB_DSN}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
+      --env-vars "${CORE_APP_ENV[@]}" -o none
+  fi
 
   az containerapp create -g "$RG" -n ca-fdai-operator \
     --environment "$ENV_NAME" \
@@ -1750,7 +1710,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     -o none
 fi
 
-if [[ -n "$REGISTERED_INSTALLATION" ]]; then
+if [[ -n "$LICENSING_PROFILE_DIR" ]]; then
   KUBECONFIG="$(mktemp)"
   TEMP_FILES+=("$KUBECONFIG")
   export KUBECONFIG
@@ -1761,6 +1721,7 @@ fi
 AKS_OIDC_ISSUER="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
 
 kubectl create namespace "$K8S_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+mount_aks_licensing
 
 az identity federated-credential create -g "$RG" --identity-name "$UAMI_CONSOLE" \
   --name "aks-${K8S_NAMESPACE}-console" \
@@ -1928,7 +1889,7 @@ kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-console-v4 --type=merge -p \
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-control-token-secret \
-  FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
+  "${CORE_LICENSING_ENV[@]}" FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
   AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
@@ -1951,6 +1912,9 @@ if [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
   )
 fi
 
+if [[ -n "$LICENSING_CREDENTIAL" ]]; then
+  kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane --from=secret/fdai-native-licensing >/dev/null
+fi
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-easy-auth-secret \

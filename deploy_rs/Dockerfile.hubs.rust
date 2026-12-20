@@ -30,6 +30,7 @@ COPY benchmarks_rs ./benchmarks_rs
 COPY tools_rs ./tools_rs
 COPY console_rs ./console_rs
 COPY scripts/deployment/azure/deploy-console-azure.sh ./scripts/deployment/azure/deploy-console-azure.sh
+COPY scripts/deployment/azure/console-installation-licensing.sh ./scripts/deployment/azure/console-installation-licensing.sh
 COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist ./lifecycle_rs/hub/ui/dist
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \

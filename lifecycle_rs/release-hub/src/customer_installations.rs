@@ -27,7 +27,7 @@ type RegistryResult<T> = Result<T, CatalogError>;
 
 pub(crate) fn uses_installation_auth(method: &Method, path: &str) -> bool {
     (method == Method::POST && matches!(path, CLAIM | REPORT | entitlements::REGISTER | entitlements::RESERVE))
-        || (method == Method::GET && path == entitlements::DELIVERY)
+        || (method == Method::GET && matches!(path, entitlements::DELIVERY | entitlements::INSTALLATION))
 }
 
 fn registry(st: &ReleaseHubState) -> RegistryResult<&PgConnectionConfig> {

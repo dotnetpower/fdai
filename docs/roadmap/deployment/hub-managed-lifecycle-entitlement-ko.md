@@ -1,7 +1,7 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 2408f98672b6720d14af6262e6c0718a0e197c0d
+translation_source_sha: 37613fb2244dfab20dbeb8b563962352c3c1a7cf
 translation_revised: 2026-12-20
 ---
 # Hub 관리형 사용권 연속성
@@ -45,13 +45,18 @@ Lifecycle Hub 설치기나 Console 설치기에 이 시리얼 하나만 입력�
 기존 연결을 가져갈 수는 없습니다. 이력에서는 시리얼 일부를 가립니다. 정기 업데이트 확인,
 URL, 로그 또는 공개 카탈로그에는 시리얼을 남기지 않습니다.
 
-프리뷰에서는 `FDAI_CUSTOMER_RELEASE_HUB_ORIGIN`을 설정하고, 설치기가 소유자만 읽을 수 있는
-인증 정보를 `FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE`에서 읽도록 준비합니다.
-Lifecycle Hub 설치 화면은 실제 배포를 승인할 때만 시리얼을 보냅니다. Console 직접 설치기는
-명시적인 구독과 Release Hub 주소를 지정한 경우 `--enroll-serial-stdin <approved-tenant-id>`를
-받습니다. 시리얼은 명령 인자가 아닌 비공개 표준입력으로 전달하세요. 기존 설치본을 등록할 때는
-같은 방식으로 `fdai-hub enroll-serial <tenant-id> <subscription-id>`를 사용합니다. 이 명령은
-Azure를 변경하거나 사용권을 활성화하지 않고 설치본만 등록합니다.
+`FDAI_CUSTOMER_RELEASE_HUB_ORIGIN`은 시리얼과 별도로 승인해 설정합니다. Lifecycle Hub
+설치 화면은 실제 배포를 승인할 때만 시리얼을 보냅니다. Console 직접 설치기는 명시적인
+구독과 Release Hub 주소를 지정한 경우 `--enroll-serial-stdin <approved-tenant-id>`를 받습니다.
+시리얼은 명령 인자가 아닌 비공개 표준입력으로 전달하세요. 두 설치기는 배포 담당자가 관리하는
+같은 프로필에서 비공개 인증 정보와 X25519 수신자 키를 준비하고 보존합니다. Container Apps에는
+비밀 참조로, AKS에는 비밀을 참조하는 환경 변수로 전달합니다. 설치본은 인증 정보로 등록 ID를
+조회하고, 사용권을 받기 전에 정확한 테넌트와 구독을 확인합니다.
+
+이 프로필을 준비한 기존 설치본에서 활성화할 때는 원래 구독, 런타임, 리소스 그룹, 승인된
+Release Hub 주소와 함께 `--activate-existing-serial-stdin <approved-tenant-id>`를 사용합니다.
+이 작업은 원래 비공개 설치 프로필로 시리얼만 등록합니다. Azure를 재배포하지 않으며, Core가
+발급자의 암호화된 사용권을 검증하기 전에는 활성화되지 않습니다.
 
 새 설치에서 시리얼을 사용할 때는 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 시리얼과 별도로
 준비합니다. 설치기는 시리얼을 등록하기 전에 이 공개 키로 채널 카탈로그와 선택한 릴리스
@@ -107,6 +112,13 @@ Lifecycle Hub는 승인된 업데이트 확인마다 연결된 테넌트와 구�
 버전을 바꾸지 않습니다. 보고 실패는 업데이트 확인 결과와 구분해 표시합니다.
 
 ## 기존 권한과 호환성
+
+두 설치기는 같은 네이티브 초기화 절차를 사용합니다. 새 전용 Azure 리소스 그룹에 시리얼 없이
+Trial 대상 에디션을 설치할 때는 리소스를 만들기 전에 승인된 설치 범위의 최초 확인 시각을
+기록합니다. 이 원본 증적을 비공개 설치 프로필에 보관해 Core에 전달합니다.
+`lite-observe-alert`에서는 Trial을 시작하지 않습니다. 기존 대상에 원본 증적이 없으면 재배포나
+복구 시각을 시작 시각으로 추정하지 않습니다. 실행기는 워터마크와 별도로 Core가 확인한 최신
+Trial 또는 사용권 상태를 검사합니다. 만료 여부는 기존 승인과 대상 제한을 바꾸지 않습니다.
 
 Trial을 자동으로 초기화하려면 기존 `FDAI_INSTALLATION_BINDING`과
 `FDAI_LICENSE_DEPLOYMENT_BINDING`을 Core에 제공하고, 배포 담당자가 승인한 증적을

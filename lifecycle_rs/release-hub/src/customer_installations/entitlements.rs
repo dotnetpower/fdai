@@ -19,6 +19,7 @@ use std::sync::Arc;
 pub(super) const REGISTER: &str = "/v1/customer-installations/entitlement-recipient";
 pub(super) const DELIVERY: &str = "/v1/customer-installations/entitlement-delivery";
 pub(super) const RESERVE: &str = "/v1/customer-installations/entitlement-reservation";
+pub(super) const INSTALLATION: &str = "/v1/customer-installations/entitlement-installation";
 const MAX_CARRIER: usize = 16_384;
 
 #[derive(Deserialize)]
@@ -212,6 +213,20 @@ async fn delivery(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) ->
     respond(result, StatusCode::OK)
 }
 
+async fn installation(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) -> Response {
+    let result = async {
+        let cfg = registry(&st)?;
+        let credential = credential(&headers)?;
+        let binding = query(cfg, &format!(
+            "SELECT jsonb_build_object('installation_id', installation_id, 'tenant_id', tenant_id,
+                'subscription_id', subscription_id)::text
+             FROM fdai_release_installation_serials WHERE credential_digest = {credential} AND revoked_at IS NULL"
+        )).await?;
+        Ok(json!({"installation": binding}))
+    }.await;
+    respond(result, StatusCode::OK)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReservationInput {
@@ -250,6 +265,7 @@ pub(super) fn routes() -> Router<Arc<ReleaseHubState>> {
     Router::new()
         .route(REGISTER, post(register))
         .route(DELIVERY, get(delivery))
+        .route(INSTALLATION, get(installation))
         .route(RESERVE, post(reserve))
         .route(
             "/v1/customer-installations/{id}/entitlement-recipient",

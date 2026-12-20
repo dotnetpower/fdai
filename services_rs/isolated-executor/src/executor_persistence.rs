@@ -12,15 +12,17 @@ use fdai_http_runtime::serde_json::{self, json, Value};
 use std::time::Duration;
 
 const EFFECT_DISPATCH_TIMEOUT: Duration = Duration::from_secs(4);
+const BOUNDED_READBACK_ACTIONS: &[&str] = &[
+    "azure.vm.readback_check",
+    "shadow.reconcile.probe",
+    "policy.remediate.shadow",
+    "inspect_security_posture_delta_and_reconcile_policy",
+];
 const ALLOWED_PROVIDER_ACTIONS: &[&str] = &[
     "aks.pod.restart",
     "azure.nsg.tighten_rule",
     "azure.storage.disable_public_access",
     "azure.keyvault.enable_soft_delete",
-    "azure.vm.readback_check",
-    "shadow.reconcile.probe",
-    "policy.remediate.shadow",
-    "inspect_security_posture_delta_and_reconcile_policy",
     "verify_deletion_change_ticket_and_restore_if_unplanned",
     "remediate.revoke-entra-sessions",
     "remediate.remove-rogue-app-credential",
@@ -50,6 +52,12 @@ pub struct ProviderCommitFenceResult {
     pub reason: String,
 }
 
+pub(crate) fn is_bounded_readback(action_type: &str) -> bool {
+    BOUNDED_READBACK_ACTIONS
+        .iter()
+        .any(|action| action.eq_ignore_ascii_case(action_type))
+}
+
 #[must_use]
 pub fn evaluate_provider_commit_fence(
     action_type: &str,
@@ -65,7 +73,8 @@ pub fn evaluate_provider_commit_fence(
             reason: String::from("action_type and logical_target must be non-empty"),
         };
     }
-    if !ALLOWED_PROVIDER_ACTIONS.iter().any(|a| a.eq_ignore_ascii_case(act)) {
+    let readback = is_bounded_readback(act);
+    if !readback && !ALLOWED_PROVIDER_ACTIONS.iter().any(|a| a.eq_ignore_ascii_case(act)) {
         return ProviderCommitFenceResult {
             eligible: false,
             adapter_id: "unregistered",
@@ -73,7 +82,7 @@ pub fn evaluate_provider_commit_fence(
             reason: format!("action_type '{act}' is not in the reviewed provider commit-fence registry"),
         };
     }
-    let mode = if act.contains("shadow") || act.contains("readback") || act.contains("inspect") {
+    let mode = if readback {
         "shadow_bounded_readback"
     } else {
         "controlled_remediation_dispatch"
