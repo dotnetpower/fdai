@@ -285,7 +285,7 @@ mod tests {
     };
 
     #[test]
-    fn easm_triage_report_renders_valid_formula_safe_xlsx_bytes() {
+    fn easm_triage_report_renders_valid_formula_safe_xlsx_bytes() -> Result<(), XlsxExportError> {
         let report = EasmTriageReport {
             schema_version: String::from("fdai.easm.triage_report.v1"),
             summary: EasmTriageSummary {
@@ -317,14 +317,13 @@ mod tests {
             }],
         };
 
-        let rendered_ko =
-            render_easm_triage_report_xlsx(&report, WorkbookLocale::Ko).expect("ko xlsx");
+        let rendered_ko = render_easm_triage_report_xlsx(&report, WorkbookLocale::Ko)?;
         assert!(rendered_ko.bytes.starts_with(b"PK\x03\x04"));
         assert_eq!(rendered_ko.total_detail_rows, 1);
 
-        let rendered_en =
-            render_easm_triage_report_xlsx(&report, WorkbookLocale::En).expect("en xlsx");
+        let rendered_en = render_easm_triage_report_xlsx(&report, WorkbookLocale::En)?;
         assert!(rendered_en.bytes.starts_with(b"PK\x03\x04"));
         assert_eq!(rendered_en.total_detail_rows, 1);
+        Ok(())
     }
 }
