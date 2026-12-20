@@ -7,6 +7,7 @@ pub mod installation_entitlement_transport;
 pub mod live_infra;
 pub mod local_ocr;
 pub mod local_ocr_boxed;
+pub mod release_key_serial;
 pub mod service_bootstrap;
 pub mod state_store;
 

@@ -72,6 +72,20 @@ only when set, so an older image keeps parsing an unchanged configuration. Adopt
 (`review` or `auto`, and their expiring authorization) belong to each
 [Lifecycle Hub deployment](../lifecycle-hub/README.md#pull-only-catalog-adoption).
 
+## Resolve the Release public key by serial
+
+Set `FDAI_RELEASE_HUB_SERIAL_ORIGIN` to the Hub's exact origin and
+`FDAI_RELEASE_HUB_SERIAL_SIGNING_KEY_FILE` to a dedicated Ed25519 private key in PKCS#8 DER
+format. For a local Hub, the origin is `http://127.0.0.1:8022`. Keep this key separate from the
+existing Release signing key and from production signers.
+
+With both inputs configured, restart the Hub and request `GET /v1/catalog/public-key`. The
+response retains the existing public PEM and includes a `serial_binding` with a signature.
+Request `GET /v1/catalog/public-key?serial=<serial>` to retrieve that active binding by serial.
+Verify it against an independently provisioned serial signer's public key, not against the
+Release PEM in the response. The serial identifies a public key; it isn't a customer
+installation code or an entitlement.
+
 ## Enable the customer installation registry preview
 
 The workspace header identifies the current data source. From a loopback Release Hub, select
