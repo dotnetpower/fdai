@@ -1095,7 +1095,9 @@
         updateLiveMeasurementBar("loading", url, "실측 운영 데이터를 조회하는 중입니다…", "neutral", "", panelId);
       }
       try {
-        const res = await live.fetchJson(url, opsActiveAbortCtrl ? { signal: opsActiveAbortCtrl.signal } : undefined);
+        const request = opsActiveAbortCtrl ? { signal: opsActiveAbortCtrl.signal } : {};
+        if (opts.fresh) Object.assign(request, { fresh: true, cache: "reload" });
+        const res = await live.fetchJson(url, request);
         if (seq !== opsProbeSeq || !isLiveDataMode() || activePanelId() !== panelId) return;
         if (res && res.aborted) return;
         if (res && res.ok && res.data) {
@@ -1130,6 +1132,7 @@
             hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
             if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             updateLiveMeasurementBar("measured", url, msg, "live", src, panelId, msgTip);
+            return res.data;
           } else if (st === "partial") {
             hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
             if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
@@ -1143,6 +1146,7 @@
               ? `부분 관측 범위: 연결 소스 ${okSrc}개 · 지연/미수집 ${unmSrc}개 (미수집 소스는 0으로 대체하지 않습니다).`
               : "일부 수집기만 연결되어 있으며 미수집 소스는 0으로 대체하지 않습니다.";
             updateLiveMeasurementBar("partial", url, partialMsg, "sre", src, panelId, partialTip);
+            return res.data;
           } else {
             hydratedPanels.delete(panelId);
             clearPanelForLive(panelId, "운영 제어 서비스 및 DB 미연결: 미측정 (0 대체 금지)");
@@ -1225,8 +1229,16 @@
         const deepItem = getUrlSelectedItem();
         if (deepItem) applyDeepLinkSelection(nextPanelId, deepItem);
       }
-      if (nextPanelId === "live") startLiveSse();
-      else stopLiveSse();
+      if (nextPanelId === "live") {
+        startLiveSse();
+      } else {
+        stopLiveSse();
+        if (guestLogSource) {
+          if (guestLogDialog?.open) guestLogDialog.close();
+          updateGuestLogReview(null, null);
+          opsPanelFetchedAt.delete("live");
+        }
+      }
       probeActivePanelApi(nextPanelId);
       window.fdaiTip?.enhance?.(document);
     };

@@ -17,14 +17,14 @@ const path = require("node:path");
 const ROOT = path.join(__dirname, "..");
 const INCLUDE = /^(?:<!-- @include:\s*(\S+)\s*-->|\/\* @include:\s*(\S+)\s*\*\/)$/;
 
-function assemble(rel, depth) {
+function assemble(rel, depth, dir = "templates") {
   if (depth > 8) throw new Error(`max @include depth exceeded at ${rel}`);
-  const src = fs.readFileSync(path.join(ROOT, "templates", rel), "utf8");
+  const src = fs.readFileSync(path.join(ROOT, dir, rel), "utf8");
   return src
     .split("\n")
     .map((line) => {
       const m = line.trim().match(INCLUDE);
-      return m ? assemble(m[1] || m[2], depth + 1) : line;
+      return m ? assemble(m[1] || m[2], depth + 1, dir) : line;
     })
     .join("\n");
 }
@@ -65,9 +65,14 @@ const DASHBOARD_FIXTURE = {
   data: DASHBOARD_DATA,
 };
 
-function startServer() {
+function startServer({ runtimeAssets = false } = {}) {
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url, "http://harness").pathname;
+    if (runtimeAssets && (pathname === "/api/v4/operations/live/stream" || pathname === "/api/v4/live/pulse")) {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+      res.write(": ready\n\n");
+      return;
+    }
     if (pathname.startsWith("/assets/")) {
       const dir = pathname.endsWith(".css") ? "assets/css" : "assets/js";
       const file = path.join(ROOT, dir, path.basename(pathname));
@@ -76,7 +81,9 @@ function startServer() {
         return res.end();
       }
       res.writeHead(200, { "content-type": pathname.endsWith(".css") ? "text/css" : "application/javascript" });
-      return res.end(fs.readFileSync(file));
+      return res.end(runtimeAssets && pathname.endsWith(".js")
+        ? assemble(`js/${path.basename(pathname)}`, 0, "assets")
+        : fs.readFileSync(file));
     }
     if (/\.(svg|png)$/.test(pathname)) {
       res.writeHead(200, { "content-type": "image/svg+xml" });
@@ -89,7 +96,10 @@ function startServer() {
     const domain = pathname.split("/")[1] || "";
     if (/^[a-z]+$/.test(domain) && fs.existsSync(path.join(ROOT, "templates", `${domain}.html`))) {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      return res.end(assemble(`${domain}.html`, 0));
+      const html = assemble(`${domain}.html`, 0);
+      return res.end(runtimeAssets ? html.replace("</head>",
+        '<script defer src="/assets/fdai-console-i18n.js"></script>\n'
+        + '<script defer src="/assets/fdai-console-live.js"></script>\n</head>') : html);
     }
     res.writeHead(503, { "content-type": "application/json" });
     return res.end('{"error":"harness"}');
