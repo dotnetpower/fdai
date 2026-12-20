@@ -1,3 +1,5 @@
+mod pr_delivery;
+
 fn run_parallel_rust_gates(root: &std::path::Path) -> Result<(usize, usize, usize), String> {
     std::thread::scope(|s| {
         let t_verify = s.spawn(|| fdai_xtask::verify_workspace_zero_python_and_core_isolation(root));
@@ -31,6 +33,7 @@ fn main() {
     let cmd = args.first().map(String::as_str).unwrap_or("verify");
 
     let res: Result<String, String> = match cmd {
+        "pr-delivery-watch" => pr_delivery::run(&root, &args[1..]),
         "verify" => fdai_xtask::verify_workspace_zero_python_and_core_isolation(&root)
             .map(|n| format!("Zero-Python & Hexagonal Core gate PASS ({n} items verified)")),
         "check-migrations" => fdai_xtask::ops::check_migrations_integrity(&root)
