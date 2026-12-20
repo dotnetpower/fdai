@@ -1,9 +1,11 @@
 //! Allowlisted classic FTP-style virtual directory index (`/v1/downloads/` and
-//! `/v1/downloads/{tool}/`) for FDAI Release Hub. Never performs raw `read_dir` on disk;
-//! exposes only `PUBLIC_INDEX_DOWNLOAD_TOOLS` x `ALLOWED_DOWNLOAD_TARGETS` artifacts
-//! validated through symlink-safe resolution.
+//! `/v1/downloads/{tool}/`) for FDAI Release Hub. Exposes only
+//! `PUBLIC_INDEX_DOWNLOAD_TOOLS` x `ALLOWED_DOWNLOAD_TARGETS` artifacts validated
+//! through symlink-safe allowlist resolution, preserving all published versions.
 
-use crate::hub_downloads::{ALLOWED_DOWNLOAD_TARGETS, PUBLIC_INDEX_DOWNLOAD_TOOLS};
+use crate::hub_downloads::{
+    compare_artifact_versions, PUBLIC_INDEX_DOWNLOAD_TOOLS,
+};
 use crate::hub_routes::{build_response, json_resp};
 use crate::hub_state::format_unix_rfc3339;
 use fdai_http_runtime::axum::http::{header, HeaderMap, StatusCode};
@@ -216,10 +218,24 @@ pub(crate) fn render_root_index_response(
         let mut tool_version: Option<String> = None;
         let mut tool_files_json: Vec<Value> = Vec::new();
 
-        for row in rows {
-            if row.tool != tool {
-                continue;
+        let mut tool_rows: Vec<&PublishedBinary> = rows
+            .iter()
+            .filter(|r| r.tool == tool && r.sha256.is_some() && r.size_bytes.is_some())
+            .collect();
+        tool_rows.sort_by(|a, b| {
+            match (a.version.as_deref(), b.version.as_deref()) {
+                (Some(va), Some(vb)) => compare_artifact_versions(vb, va),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => std::cmp::Ordering::Equal,
             }
+            .then_with(|| {
+                artifact_download_filename(&a.tool, &a.target, a.version.as_deref())
+                    .cmp(&artifact_download_filename(&b.tool, &b.target, b.version.as_deref()))
+            })
+        });
+
+        for row in tool_rows {
             if let (Some(digest), Some(sz)) = (&row.sha256, row.size_bytes) {
                 available_count += 1;
                 tool_bytes = tool_bytes.saturating_add(sz);
@@ -311,61 +327,55 @@ pub(crate) fn render_tool_index_response(
     let mut total_bytes: u64 = 0;
     let mut tool_version: Option<String> = None;
 
-    for &target in ALLOWED_DOWNLOAD_TARGETS {
-        let matched = rows.iter().find(|r| r.tool == tool && r.target == target);
-        let ver = matched.and_then(|r| r.version.as_deref());
+    let mut tool_rows: Vec<&PublishedBinary> = rows
+        .iter()
+        .filter(|r| r.tool == tool && r.sha256.is_some() && r.size_bytes.is_some())
+        .collect();
+    tool_rows.sort_by(|a, b| {
+        match (a.version.as_deref(), b.version.as_deref()) {
+            (Some(va), Some(vb)) => compare_artifact_versions(vb, va),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        }
+        .then_with(|| {
+            artifact_download_filename(tool, &a.target, a.version.as_deref())
+                .cmp(&artifact_download_filename(tool, &b.target, b.version.as_deref()))
+        })
+    });
+
+    for row in tool_rows {
+        let ver = row.version.as_deref();
         if tool_version.is_none() {
             tool_version = ver.map(String::from);
         }
-        let fname = artifact_download_filename(tool, target, ver);
-
-        if let Some(row) = matched {
-            if let (Some(digest), Some(sz)) = (&row.sha256, row.size_bytes) {
-                published_count += 1;
-                total_bytes = total_bytes.saturating_add(sz);
-                let mtime = row.mtime_secs.unwrap_or(0);
-                file_rows.push((
-                    format!("/v1/downloads/{tool}/{fname}"),
-                    fname.clone(),
-                    format_ftp_mtime(mtime),
-                    format_ftp_size(sz),
-                ));
-                files_json.push(json!({
-                    "name": fname,
-                    "tool": tool,
-                    "target": target,
-                    "version": row.version,
-                    "type": "file",
-                    "available": true,
-                    "path": format!("/v1/downloads/{tool}/{fname}"),
-                    "download_url": format!("{base_url}/v1/downloads/{tool}/{fname}"),
-                    "legacy_download_url": format!("{base_url}/v1/downloads/{tool}/{target}"),
-                    "size_bytes": sz,
-                    "last_modified": (mtime > 0).then(|| format_unix_rfc3339(mtime)),
-                    "sha256": digest,
-                }));
-                continue;
-            }
-        }
-        if !target.ends_with("-zip") {
+        let fname = artifact_download_filename(tool, &row.target, ver);
+        if let (Some(digest), Some(sz)) = (&row.sha256, row.size_bytes) {
+            published_count += 1;
+            total_bytes = total_bytes.saturating_add(sz);
+            let mtime = row.mtime_secs.unwrap_or(0);
+            file_rows.push((
+                format!("/v1/downloads/{tool}/{fname}"),
+                fname.clone(),
+                format_ftp_mtime(mtime),
+                format_ftp_size(sz),
+            ));
             files_json.push(json!({
                 "name": fname,
                 "tool": tool,
-                "target": target,
-                "version": ver,
+                "target": row.target,
+                "version": row.version,
                 "type": "file",
-                "available": false,
+                "available": true,
                 "path": format!("/v1/downloads/{tool}/{fname}"),
                 "download_url": format!("{base_url}/v1/downloads/{tool}/{fname}"),
-                "legacy_download_url": format!("{base_url}/v1/downloads/{tool}/{target}"),
-                "size_bytes": Value::Null,
-                "last_modified": Value::Null,
-                "sha256": Value::Null,
+                "legacy_download_url": format!("{base_url}/v1/downloads/{tool}/{}", row.target),
+                "size_bytes": sz,
+                "last_modified": (mtime > 0).then(|| format_unix_rfc3339(mtime)),
+                "sha256": digest,
             }));
         }
     }
-
-    file_rows.sort_by(|a, b| a.1.cmp(&b.1));
 
     if prefers_json(headers) {
         let payload = json!({

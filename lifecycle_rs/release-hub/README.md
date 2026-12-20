@@ -44,6 +44,16 @@ Pure-Rust stack with `make rust-fullstack-up`.
 When Entra variables are unset, Release Hub binds to loopback and responds with
 `{"profile":"local-development"}` on `/auth/config`. No Azure login is required for local use.
 
+## Retaining CLI downloads
+
+Keep previously published versioned archives in `FDAI_RELEASE_HUB_BIN_DIR` when
+deploying a new Release Hub image. The downloads index lists each retained
+version separately. A versioned URL serves only that release; the unversioned
+target and current checksum manifest still use the version selected for the tool.
+For `fdai-log-win`, preserve the original ZIP bytes and the latest
+`fdai-log-win.version` marker. Don't rebuild old binaries or change the marker
+when restoring a historical link.
+
 ## Developing the Release Hub UI
 
 Pre-built static assets live in `lifecycle_rs/release-hub/ui/dist`, so you don't need Node.js just
