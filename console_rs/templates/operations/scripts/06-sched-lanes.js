@@ -1201,6 +1201,7 @@
       const msg = reasonMsg || "수집된 데이터 없음 (미측정)";
       switch (panelId) {
         case "live": {
+          updateGuestLogReview(null, null);
           const lbl = document.getElementById("liveActiveRulesLabel");
           if (lbl) lbl.textContent = "승인 대기";
           const rulesEl = document.getElementById("liveActiveRulesCount");

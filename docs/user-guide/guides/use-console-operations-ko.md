@@ -2,8 +2,8 @@
 title: 운영자 콘솔 사용하기(Work in the operator console)
 description: FDAI Console의 각 영역에서 확인하고 제출할 수 있는 내용과 읽기 전용 접근이 보안 기능인 이유를 알아봅니다.
 translation_of: use-console-operations.md
-translation_source_sha: a72dc2383bc4181825abf32ea00a721ee87cc1fa
-translation_revised: 2026-10-22
+translation_source_sha: 42c0ad5eea4f611f8256e70a8806fae0671b8f55
+translation_revised: 2026-12-20
 ---
 
 <span id="운영자-콘솔-사용하기작업-in-the-운영자-콘솔"></span>
@@ -60,6 +60,17 @@ translation_revised: 2026-10-22
 승인은 클릭이 실제 결정을 담는 유일한 곳입니다. 그마저도 서버에서 신원을 다시 확인하고 조건을
 다시 검사한 뒤에야 무언가가 실행됩니다. 그 흐름은 [변경 승인](approve-change-ko.md)에서
 확인하세요.
+
+**채팅** 옆의 종 아이콘을 선택하면 검토 알림을 볼 수 있습니다. 실시간 모니터링에서 게스트 로그가
+수집되지 않은 상태를 확인하면 여기에 알림이 표시됩니다. 알림을 선택하면 수집기 상세 패널이 열리고
+읽음으로 표시됩니다. 수집 상태를 다시 확인하거나, 연결이 확인된 구독을 Azure Portal에서 열거나,
+담당자에게 전달할 점검 내용을 복사할 수 있습니다. 알림만으로는 어느 VM에 문제가 있는지 또는 VM이
+어떻게 설정되어 있는지 확인할 수 없습니다. 복구 여부는 Heartbeat만으로 판단하지 말고, 전송 작업
+영역에서 새 Syslog 또는 Windows Event 로그를 확인하세요.
+
+배지에는 현재 페이지에서 읽지 않은 검토 항목 수가 표시됩니다. 같은 상태를 반복 확인해도 알림이
+늘어나지 않으며, 알림을 읽어도 변경이 승인되지는 않습니다. 다른 콘솔 메시지를 보려면
+**전체 알림**을 선택하세요. 종 아이콘은 외부 채널로 메시지를 보내지 않습니다.
 
 ## 역할별로 보이는 것
 

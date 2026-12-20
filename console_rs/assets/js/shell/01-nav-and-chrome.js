@@ -16,6 +16,7 @@
       const cacheable = method === "GET"
         && key.length > 0
         && !/\/(stream|events|health|ping)/.test(key)
+        && !init?.signal
         && !(init && init.cache === "reload");
       if (!cacheable) return origFetch(input, init);
       const now = Date.now();
@@ -61,6 +62,7 @@
 
   const ICONS = {
     chat: `<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 016.5 3h7A2.5 2.5 0 0116 5.5v5A2.5 2.5 0 0113.5 13H9l-3.5 3v-3H6.5A2.5 2.5 0 014 10.5v-5z"/></svg>`,
+    bell: `<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h12l-1.6-2V8a4.4 4.4 0 0 0-8.8 0v4zM8.5 16.5a1.6 1.6 0 0 0 3 0"/></svg>`,
     theme: `<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M10 4v12a6 6 0 000-12z" fill="currentColor"/></svg>`,
     menu: `<svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14"/></svg>`,
     pin: `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M7 3h6l-1 5 3 3H5l3-3-1-5zm3 8v6"/></svg>`,
@@ -1038,6 +1040,16 @@
         ${isStencilPanelEnabled("command-deck-chat") ? `<button type="button" class="chat-header-trigger" id="fdaiChatTrigger" aria-expanded="${chatOpen}" aria-label="AI 채팅 열기 (Ctrl+J)">
           ${ICONS.chat}<span>채팅</span>
         </button>` : ""}
+        <button type="button" class="icon-btn fdai-notif-trigger" id="fdaiNotifTrigger" popovertarget="fdaiNotifPreview" aria-label="${tUi("알림", "Notifications")}" title="${tUi("알림", "Notifications")}">
+          ${ICONS.bell}<span class="fdai-notif-count" id="fdaiNotifCount" aria-hidden="true" hidden></span>
+        </button>
+        <section class="fdai-notif-preview" id="fdaiNotifPreview" popover="auto" aria-labelledby="fdaiNotifPreviewTitle">
+          <div class="fdai-notif-preview-head">
+            <h2 id="fdaiNotifPreviewTitle" tabindex="-1" autofocus>${tUi("알림", "Notifications")}</h2>
+            <button type="button" class="cs-btn cs-btn-sm" id="fdaiNotifOpenCenter">${tUi("전체 알림", "All notifications")}</button>
+          </div>
+          <div class="fdai-notif-list" id="fdaiNotifPreviewList"></div>
+        </section>
         <button type="button" class="icon-btn" id="fdaiThemeToggle" aria-label="라이트 다크 테마 전환">${ICONS.theme}</button>
       </div>
     `;
