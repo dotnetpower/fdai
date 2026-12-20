@@ -226,7 +226,7 @@ pub fn canonical_publisher_for_format(format: &str) -> String {
         "deepseek" => String::from("DeepSeek"),
         "meta" => String::from("Meta"),
         "microsoft" => String::from("Microsoft"),
-        other if other.is_empty() => String::from("OpenAI"),
+        "" => String::from("OpenAI"),
         _ => format.trim().to_string(),
     }
 }
@@ -1141,7 +1141,7 @@ impl KeylessAzureAdapter {
         let mut principal_label = None;
 
         if matches!(mode, AzureAuthMode::SignedInUser | AzureAuthMode::Auto) {
-            if let Ok(out) = tokio::time::timeout(
+            if let Ok(Ok(o)) = tokio::time::timeout(
                 Duration::from_secs(8),
                 tokio::process::Command::new("az")
                     .args(["account", "show", "--output", "json"])
@@ -1149,18 +1149,16 @@ impl KeylessAzureAdapter {
             )
             .await
             {
-                if let Ok(o) = out {
-                    if o.status.success() {
-                        if let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
-                            if sub_id.is_none() {
-                                sub_id = v.get("id").and_then(Value::as_str).map(String::from);
-                            }
-                            sub_name = v.get("name").and_then(Value::as_str).map(String::from);
-                            principal_label = v
-                                .pointer("/user/name")
-                                .and_then(Value::as_str)
-                                .map(String::from);
+                if o.status.success() {
+                    if let Ok(v) = serde_json::from_slice::<Value>(&o.stdout) {
+                        if sub_id.is_none() {
+                            sub_id = v.get("id").and_then(Value::as_str).map(String::from);
                         }
+                        sub_name = v.get("name").and_then(Value::as_str).map(String::from);
+                        principal_label = v
+                            .pointer("/user/name")
+                            .and_then(Value::as_str)
+                            .map(String::from);
                     }
                 }
             }

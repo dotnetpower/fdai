@@ -1178,7 +1178,7 @@ mod tests {
     use std::time::Instant;
 
     #[tokio::test]
-    async fn global_governor_singleton_hotpath_latency_and_shadow_zero_impact() {
+    async fn global_governor_singleton_hotpath_latency_and_shadow_zero_impact() -> Result<(), String> {
         let g1 = global_llm_governor();
         let g2 = global_llm_governor();
         assert!(Arc::ptr_eq(g1, g2), "process-wide singleton must be identical");
@@ -1201,7 +1201,7 @@ mod tests {
         );
         let t0 = Instant::now();
         for _ in 0..20 {
-            let lease = gov.admit(&ctx, "gpt-5.4-nano", 500, 512).await.unwrap();
+            let lease = gov.admit(&ctx, "gpt-5.4-nano", 500, 512).await?;
             lease.finish_with_usage(Some(450), Some(120), None, 400, true);
         }
         let per_call_us = t0.elapsed().as_micros() / 20;
@@ -1210,10 +1210,11 @@ mod tests {
             "hotpath admission must stay sub-millisecond, got {per_call_us}us"
         );
         assert_eq!(gov.telemetry_snapshot().enforced_blocks_total, 0);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn queue_before_reject_normal_burst_and_p0_priority_isolation() {
+    async fn queue_before_reject_normal_burst_and_p0_priority_isolation() -> Result<(), String> {
         let gov = Arc::new(GlobalLlmGovernor::new(
             LlmEnforcementMode::Enforce,
             BudgetLimits::default(),
@@ -1250,13 +1251,13 @@ mod tests {
             LlmTier::T1Lightweight,
         );
 
-        let lease_p1 = gov.admit(&p1_ctx1, "gpt-5.4-nano", 200, 256).await.unwrap();
-        let _lease_p2 = gov.admit(&p2_ctx, "gpt-5.4-nano", 100, 128).await.unwrap();
+        let lease_p1 = gov.admit(&p1_ctx1, "gpt-5.4-nano", 200, 256).await?;
+        let _lease_p2 = gov.admit(&p2_ctx, "gpt-5.4-nano", 100, 128).await?;
 
         let lease_p0 = gov
             .admit(&p0_ctx, "gpt-5.4", 400, 512)
             .await
-            .expect("P0 emergency lane must never starve");
+            .map_err(|e| format!("P0 emergency lane must never starve: {e}"))?;
         lease_p0.finish_with_usage(Some(350), Some(150), None, 500, true);
 
         tokio::spawn(async move {
@@ -1266,12 +1267,14 @@ mod tests {
         let lease_p1_b = gov
             .admit(&p1_ctx2, "gpt-5.4-nano", 200, 256)
             .await
-            .expect("P1 Queue-Before-Reject must pass short burst");
+            .map_err(|e| format!("P1 Queue-Before-Reject must pass short burst: {e}"))?;
         lease_p1_b.finish_with_usage(Some(200), Some(90), None, 250, true);
+        Ok(())
     }
 
     #[tokio::test]
-    async fn caller_retry_storm_velocity_burst_and_scoped_kill_switch_isolation() {
+    async fn caller_retry_storm_velocity_burst_and_scoped_kill_switch_isolation()
+    -> Result<(), String> {
         let gov = Arc::new(GlobalLlmGovernor::new(
             LlmEnforcementMode::Enforce,
             BudgetLimits::default(),
@@ -1291,14 +1294,14 @@ mod tests {
         bench_ctx.idempotency_key = String::from("bench-retry-same-key");
 
         for _ in 0..5 {
-            let l = gov.admit(&bench_ctx, "gpt-5.4-nano", 200, 256).await.unwrap();
+            let l = gov.admit(&bench_ctx, "gpt-5.4-nano", 200, 256).await?;
             l.cancel_before_dispatch();
         }
         let err = gov
             .admit(&bench_ctx, "gpt-5.4-nano", 200, 256)
             .await
             .err()
-            .expect("6th attempt must trigger retry-storm cooldown");
+            .ok_or("6th attempt must trigger retry-storm cooldown")?;
         assert!(err.contains("caller_retry_storm_cooled_down"));
 
         gov.update_kill_switch(|ks| {
@@ -1314,8 +1317,11 @@ mod tests {
         let ok_chat = gov
             .admit(&chat_ctx, "gpt-5.4-nano", 200, 256)
             .await
-            .expect("healthy InteractiveChat must remain unaffected by BenchmarkLab isolation");
+            .map_err(|e| {
+                format!("healthy InteractiveChat must remain unaffected by BenchmarkLab isolation: {e}")
+            })?;
         ok_chat.finish_with_usage(Some(200), Some(80), None, 200, true);
+        Ok(())
     }
 
     #[test]
@@ -1364,7 +1370,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn dispatched_lease_drop_records_failure_and_prevents_retry_storm_bypass() {
+    async fn dispatched_lease_drop_records_failure_and_prevents_retry_storm_bypass()
+    -> Result<(), String> {
         let gov = Arc::new(GlobalLlmGovernor::new(
             LlmEnforcementMode::Enforce,
             BudgetLimits::default(),
@@ -1383,7 +1390,7 @@ mod tests {
         );
         ctx.idempotency_key = String::from("same-failing-req");
         for _ in 0..5 {
-            let mut l = gov.admit(&ctx, "gpt-5.4-nano", 100, 128).await.unwrap();
+            let mut l = gov.admit(&ctx, "gpt-5.4-nano", 100, 128).await?;
             l.mark_dispatched();
             // Simulate early `?` error return dropping the lease without finish_with_usage.
             drop(l);
@@ -1392,12 +1399,13 @@ mod tests {
             .admit(&ctx, "gpt-5.4-nano", 100, 128)
             .await
             .err()
-            .expect("5 dispatched drops must trigger caller_retry_storm_cooled_down");
+            .ok_or("5 dispatched drops must trigger caller_retry_storm_cooled_down")?;
         assert!(err.contains("caller_retry_storm_cooled_down"));
+        Ok(())
     }
 
     #[tokio::test]
-    async fn workload_scope_inherits_profile_and_defaults_safely() {
+    async fn workload_scope_inherits_profile_and_defaults_safely() -> Result<(), String> {
         assert!(current_workload_scope().is_none());
         let observed = with_llm_workload_scope(
             "chat-benchmark",
@@ -1405,10 +1413,11 @@ mod tests {
             async { current_workload_scope() },
         )
         .await
-        .expect("task_local scope must be visible inside future");
+        .ok_or("task_local scope must be visible inside future")?;
         assert_eq!(observed.agent_id, "chat-benchmark");
         assert_eq!(observed.profile, LlmWorkloadProfile::BenchmarkLab);
         assert!(current_workload_scope().is_none());
+        Ok(())
     }
 
     #[test]
@@ -1437,13 +1446,14 @@ mod tests {
     }
 
     #[test]
-    fn autonomous_policy_defaults_to_enforce_and_loads_config_json() {
+    fn autonomous_policy_defaults_to_enforce_and_loads_config_json() -> Result<(), String> {
         let gov = GlobalLlmGovernor::from_env();
         if std::env::var("FDAI_LLM_GUARDRAIL_MODE").is_err() {
             assert_eq!(gov.enforcement_mode(), LlmEnforcementMode::Enforce);
         }
-        let policy = load_guardrail_policy_json()
-            .expect("config/llm-guardrails-policy.json must be discoverable and valid JSON");
+        let policy = load_guardrail_policy_json().ok_or(
+            "config/llm-guardrails-policy.json must be discoverable and valid JSON",
+        )?;
         assert_eq!(
             policy.get("enforcement_mode").and_then(serde_json::Value::as_str),
             Some("enforce")
@@ -1454,5 +1464,6 @@ mod tests {
                 .and_then(serde_json::Value::as_u64),
             Some(32)
         );
+        Ok(())
     }
 }
