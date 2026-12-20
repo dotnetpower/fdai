@@ -22,7 +22,19 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 - **Committers and reviewers:** [FDAI maintainers (`@dotnetpower`)](https://github.com/dotnetpower)
 - **Approvers:** [Repository owner (`@dotnetpower`)](https://github.com/dotnetpower)
 
-All committers, reviewers, and approvers use multi-factor authentication (MFA) on both GitHub and SignPath.io. Every release binary is built automatically from source on GitHub Actions (`windows-latest`) and requires explicit manual approval in SignPath before signing.
+All committers, reviewers, and approvers use multi-factor authentication (MFA) on GitHub. When using SignPath.io, the same requirement applies there. GitHub Actions (`windows-latest`) builds unsigned artifacts by default. SignPath signing is optional, requires the `sign_with_signpath` input, and uses the restricted `signpath-release` environment and manual approval.
+
+## Windows runtime portability
+
+The Windows release build links the C runtime statically for `fdai-log-win`, so you
+don't need to install the Visual C++ Redistributable solely to run this tool.
+The release workflow tests that build and inspects its PE imports before packaging;
+an external `VCRUNTIME`, `MSVCP`, or `CONCRT` DLL dependency blocks the artifact.
+Other CLI binaries retain their existing build settings.
+
+Verify the executable hash and version on your target server with its normal
+Windows protections enabled. Static runtime linkage does not bypass Defender,
+SmartScreen, or application-control policy, and is not an incident-detection guarantee.
 
 ### Privacy policy
 
