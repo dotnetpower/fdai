@@ -127,6 +127,7 @@ for (const mode of ["local-development", "remote"] as const) {
     await expect(page.getByRole("heading", { name: "Customer installations" })).toBeVisible();
     const registryRefresh = page.locator(".page-head").getByRole("button", { name: "Refresh", exact: true });
     if (local) {
+      await expect(page.getByText("Local UI, production data", { exact: true })).toBeVisible();
       await expect(page.getByRole("status").filter({ hasText: "https://hub.msfdai.com / Blob" })).toBeVisible();
       await expect(page.getByRole("row", { name: /example-installation/ })).toBeVisible();
       await expect(registryRefresh).toBeEnabled();

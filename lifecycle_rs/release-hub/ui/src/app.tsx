@@ -1295,11 +1295,13 @@ export function App() {
         <div class="workspace-bar-left">
           <strong class="workspace-title">{t("FDAI Release Hub", "FDAI 릴리스 허브")}</strong>
           <span class="live-pill">
-            {source.mode === "local" ? t("Local data", "로컬 데이터")
+            {source.mode === "local" && route === "/customer-installations" && window.location.protocol === "http:"
+              ? t("Local UI, production data", "로컬 화면 · 운영 데이터")
+              : source.mode === "local" ? t("Local data", "로컬 데이터")
               : source.mode === "production" ? t("Production data", "운영 데이터")
               : t("Current Hub data", "현재 허브 데이터")}
           </span>
-          {catalog && <span class={`live-pill ${expired ? "is-warn" : "is-live"}`}>
+          {catalog && !(source.mode === "local" && route === "/customer-installations" && window.location.protocol === "http:") && <span class={`live-pill ${expired ? "is-warn" : "is-live"}`}>
             <span class={`status-dot ${expired ? "is-warn" : "is-live"}`} aria-hidden="true" />
             <span>{t(`Rev ${catalog.revision} · ${catalog.releases.length} releases`, `리비전 ${catalog.revision} · 릴리스 ${catalog.releases.length}건`)}</span>
           </span>}
