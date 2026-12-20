@@ -217,6 +217,8 @@
     let liveSourceHealthSig = new Map();
     function renderLiveSourceHealth(srcArr, opts = {}) {
       const arr = Array.isArray(srcArr) ? srcArr.slice() : [];
+      const guestLogs = arr.find((source) => source?.source_id === "guest-logs");
+      updateGuestLogReview(guestLogs, opts.effectiveScope);
       /* Sort degraded/unmeasured collectors first so operators spot gaps immediately */
       arr.sort((a, b) => {
         const ha = isLiveSourceHealthy(a) ? 1 : 0;
@@ -751,7 +753,7 @@
       const dropEl = document.getElementById("liveDroppedFrames");
       if (dropEl && !liveSseTickCount) dropEl.textContent = "연결 준비 중";
 
-      renderLiveSourceHealth(srcHealth, { detectDelta: false });
+      renderLiveSourceHealth(srcHealth, { detectDelta: false, effectiveScope: d.effective_scope ?? null });
 
       const tiles = buildLiveTilesFromPayload(d, defaultSub);
       replaceArray(LIVE_TILES, tiles);

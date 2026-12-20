@@ -56,6 +56,17 @@ Approvals is the one place where your click carries a real decision, and even th
 re-authenticated and re-checked on the server before anything runs. See
 [Approve a change](approve-change.md) for that flow.
 
+Select the bell next to **Chat** for review notifications. On the live monitoring page, an
+observed gap in guest log collection appears here. Select the notification to open the collector
+details and mark it as read. You can refresh the collector status, open a confirmed connected
+subscription in Azure Portal, or copy a checklist for the resource owner. The alert does not
+identify the affected VM or verify its settings. To confirm recovery, check for new Syslog or
+Windows Event records in the destination workspace, not just Heartbeat.
+
+The badge counts unread review items for the current page. Repeated checks of the same gap don't
+create new notifications, and reading one doesn't approve a change. Select **All notifications**
+to see other Console messages. The bell doesn't send messages to external channels.
+
 ## What the roles get you
 
 The console shows what your role allows and hides the rest, but the server is what actually

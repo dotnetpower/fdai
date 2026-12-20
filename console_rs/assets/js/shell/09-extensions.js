@@ -32,18 +32,98 @@
     // W4-004 & W4-019: Global Notification Center with deduplication clustering (Ctrl+Shift+N)
     const notifStore = [];
     let notifBd = null;
+    const notifTrigger = document.getElementById("fdaiNotifTrigger");
+    const notifCount = document.getElementById("fdaiNotifCount");
+    const notifPreview = document.getElementById("fdaiNotifPreview");
+    const notifPreviewList = document.getElementById("fdaiNotifPreviewList");
+    const notifCenterButton = document.getElementById("fdaiNotifOpenCenter");
+    let notifModalReturnFocus = null;
+    const isNotifLiveMode = () => document.documentElement.dataset.fdaiDataMode !== "sample";
+    const reviewNotifications = () => isNotifLiveMode() ? notifStore.filter((n) => n.reviewKey) : [];
+    const visibleNotifications = () => isNotifLiveMode() ? notifStore : notifStore.filter((n) => !n.reviewKey);
+    const renderNotifBadge = () => {
+      if (!notifTrigger || !notifCount) return;
+      const unread = reviewNotifications().filter((n) => n.unread).length;
+      notifCount.hidden = unread === 0;
+      notifCount.textContent = unread ? String(unread) : "";
+      notifTrigger.setAttribute("aria-label", unread
+        ? tUi(`알림: 읽지 않은 검토 요청 ${unread}건`, `Notifications: ${unread} unread review requests`)
+        : tUi("알림", "Notifications"));
+    };
+    const makeReviewRow = (entry) => {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "fdai-notif-item fdai-notif-review" + (entry.unread ? " is-unread" : "");
+      row.setAttribute("aria-haspopup", "dialog");
+      row.dataset.notifReviewKey = entry.reviewKey;
+      const body = document.createElement("span");
+      body.className = "fdai-notif-body";
+      const title = document.createElement("span");
+      title.className = "fdai-notif-title";
+      title.textContent = entry.title;
+      const detail = document.createElement("span");
+      detail.className = "fdai-notif-desc";
+      detail.textContent = entry.body;
+      const readState = document.createElement("span");
+      readState.className = "fdai-notif-read-state";
+      readState.textContent = entry.unread ? tUi("읽지 않음", "Unread") : tUi("읽음", "Read");
+      body.append(title, detail);
+      row.append(body, readState);
+      row.addEventListener("click", () => {
+        if (!isNotifLiveMode() || !entry.openReview()) return;
+        entry.unread = false;
+        if (notifPreview?.matches(":popover-open")) notifPreview.hidePopover();
+        if (notifBd && !notifBd.hidden) closeNotifModal();
+        renderNotifBadge();
+      });
+      return row;
+    };
+    const renderNotifPreview = () => {
+      if (!notifPreviewList) return;
+      const rows = reviewNotifications();
+      const focusedKey = document.activeElement?.dataset.notifReviewKey;
+      notifPreviewList.replaceChildren();
+      if (!rows.length) {
+        const empty = document.createElement("p");
+        empty.className = "fdai-notif-preview-empty";
+        empty.textContent = isNotifLiveMode()
+          ? tUi("검토할 요청이 없습니다.", "No requests to review.")
+          : tUi("Live 모드에서 검토 요청을 확인할 수 있습니다.", "Review requests are available in Live mode.");
+        notifPreviewList.append(empty);
+        if (focusedKey) notifCenterButton?.focus();
+        return;
+      }
+      notifPreviewList.append(...rows.slice(0, 5).map(makeReviewRow));
+      if (focusedKey) {
+        const row = Array.from(notifPreviewList.children).find((link) => link.dataset.notifReviewKey === focusedKey);
+        (row || notifCenterButton)?.focus({ preventScroll: true });
+      }
+    };
+    const refreshOpenNotifPreview = () => {
+      if (notifPreview?.matches(":popover-open")) renderNotifPreview();
+    };
+    const closeNotifModal = () => {
+      if (notifBd) notifBd.hidden = true;
+      notifModalReturnFocus?.focus();
+      notifModalReturnFocus = null;
+    };
     const renderNotifModalBody = () => {
       const host = document.getElementById("fdaiNotifList");
       if (!host) return;
       host.replaceChildren();
-      if (!notifStore.length) {
+      const entries = visibleNotifications();
+      if (!entries.length) {
         const empty = document.createElement("div");
         empty.className = "fdai-activity-meta";
         empty.textContent = tUi("새로운 알림이 없습니다.", "No notifications yet.");
         host.appendChild(empty);
         return;
       }
-      notifStore.forEach((n) => {
+      entries.forEach((n) => {
+        if (n.reviewKey) {
+          host.appendChild(makeReviewRow(n));
+          return;
+        }
         const row = document.createElement("div");
         row.className = "fdai-notif-item" + (n.unread ? " is-unread" : "");
         const body = document.createElement("div");
@@ -71,7 +151,8 @@
           row.style.cursor = "pointer";
           row.addEventListener("click", () => {
             n.unread = false;
-            if (notifBd) notifBd.hidden = true;
+            renderNotifBadge();
+            closeNotifModal();
             location.href = n.href;
           });
         }
@@ -83,9 +164,25 @@
         const obj = typeof input === "string" ? { title: input } : (input || {});
         const title = String(obj.title || "").trim();
         if (!title) return null;
+        const body = String(obj.body || "");
+        const href = typeof obj.href === "string" && obj.href.startsWith("/") && !obj.href.startsWith("//")
+          && !obj.href.includes("\\") && !/[\u0000-\u001f\u007f]/.test(obj.href) ? obj.href : "";
+        const reviewKey = typeof obj.reviewKey === "string" ? obj.reviewKey : "";
+        const openReview = typeof obj.openReview === "function" ? obj.openReview : null;
+        if (reviewKey && (!openReview || !isNotifLiveMode())) return null;
         const nowIso = new Date().toISOString();
-        const existing = notifStore.find((x) => x.title === title && x.body === String(obj.body || ""));
+        const existing = reviewKey
+          ? notifStore.find((x) => x.reviewKey === reviewKey)
+          : notifStore.find((x) => !x.reviewKey && x.title === title && x.body === body);
         if (existing) {
+          if (reviewKey) {
+            if (existing.title !== title.slice(0, 120) || existing.body !== body.slice(0, 280) || existing.openReview !== openReview) {
+              Object.assign(existing, { title: title.slice(0, 120), body: body.slice(0, 280), openReview, updatedAt: nowIso });
+              refreshOpenNotifPreview();
+              if (notifBd && !notifBd.hidden) renderNotifModalBody();
+            }
+            return existing;
+          }
           existing.count += 1;
           existing.unread = true;
           existing.updatedAt = nowIso;
@@ -95,29 +192,49 @@
         const entry = {
           id: "ntf-" + Date.now().toString(36),
           title: title.slice(0, 120),
-          body: String(obj.body || "").slice(0, 280),
+          body: body.slice(0, 280),
           tone: String(obj.tone || "neutral"),
-          href: typeof obj.href === "string" && obj.href.startsWith("/") && !obj.href.startsWith("//") ? obj.href : "",
+          href,
+          reviewKey,
+          openReview,
           count: 1,
           unread: true,
           updatedAt: nowIso,
         };
         notifStore.unshift(entry);
-        if (notifStore.length > 40) notifStore.length = 40;
+        if (notifStore.length > 40) {
+          const oldestPassive = notifStore.findLastIndex((n) => !n.reviewKey);
+          notifStore.splice(oldestPassive < 0 ? 40 : oldestPassive, 1);
+        }
+        renderNotifBadge();
+        if (reviewKey) refreshOpenNotifPreview();
         if (notifBd && !notifBd.hidden) renderNotifModalBody();
         return entry;
       },
-      list() { return notifStore.slice(); },
-      unreadCount() { return notifStore.filter((x) => x.unread).length; },
+      removeReview(key) {
+        if (!key) return;
+        const index = notifStore.findIndex((entry) => entry.reviewKey === key);
+        if (index < 0) return;
+        notifStore.splice(index, 1);
+        renderNotifBadge();
+        refreshOpenNotifPreview();
+        if (notifBd && !notifBd.hidden) renderNotifModalBody();
+      },
+      list() { return visibleNotifications().slice(); },
+      unreadCount() { return visibleNotifications().filter((x) => x.unread).length; },
       markAllRead() {
-        notifStore.forEach((x) => { x.unread = false; });
+        visibleNotifications().forEach((x) => { x.unread = false; });
+        renderNotifBadge();
         renderNotifModalBody();
       },
       clear() {
         notifStore.length = 0;
+        renderNotifBadge();
+        refreshOpenNotifPreview();
         renderNotifModalBody();
       },
-      openModal() {
+      openModal(returnFocus = null) {
+        if (notifPreview?.matches(":popover-open")) notifPreview.hidePopover();
         if (!notifBd) {
           notifBd = document.createElement("div");
           notifBd.id = "fdaiNotifBackdrop";
@@ -144,7 +261,7 @@
           closeBtn.type = "button";
           closeBtn.className = "cs-btn cs-btn-sm";
           closeBtn.textContent = tUi("닫기 (Esc)", "Close (Esc)");
-          closeBtn.addEventListener("click", () => { notifBd.hidden = true; });
+          closeBtn.addEventListener("click", closeNotifModal);
           acts.append(readBtn, closeBtn);
           head.append(h3, acts);
           const list = document.createElement("div");
@@ -152,14 +269,34 @@
           list.className = "fdai-notif-list";
           modal.append(head, list);
           notifBd.appendChild(modal);
-          notifBd.addEventListener("click", (e) => { if (e.target === notifBd) notifBd.hidden = true; });
+          notifBd.addEventListener("click", (e) => { if (e.target === notifBd) closeNotifModal(); });
           document.body.appendChild(notifBd);
         }
-        if (!notifBd.hidden) { notifBd.hidden = true; return; }
+        if (!notifBd.hidden) { closeNotifModal(); return; }
+        notifModalReturnFocus = returnFocus;
         renderNotifModalBody();
         notifBd.hidden = false;
+        if (returnFocus) notifBd.querySelector("button")?.focus();
       },
     };
+    notifPreview?.addEventListener("beforetoggle", (event) => {
+      if (event.newState === "open") renderNotifPreview();
+    });
+    notifCenterButton?.addEventListener("click", () => window.fdaiNotifications.openModal(notifTrigger));
+    window.addEventListener("fdai:data-mode-change", () => {
+      renderNotifBadge();
+      if (notifPreview?.matches(":popover-open")) notifPreview.hidePopover();
+      if (notifBd && !notifBd.hidden) renderNotifModalBody();
+    });
+    window.addEventListener("fdai:locale-change", () => {
+      const label = tUi("알림", "Notifications");
+      if (notifTrigger) notifTrigger.title = label;
+      if (notifCenterButton) notifCenterButton.textContent = tUi("전체 알림", "All notifications");
+      const title = document.getElementById("fdaiNotifPreviewTitle");
+      if (title) title.textContent = label;
+      renderNotifBadge();
+      refreshOpenNotifPreview();
+    });
     window.addEventListener("offline", () => {
       window.fdaiNotifications.push({
         title: tUi("네트워크 연결 단절", "Network Disconnected"),
@@ -177,7 +314,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && notifBd && !notifBd.hidden) {
         e.preventDefault();
-        notifBd.hidden = true;
+        closeNotifModal();
       } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && String(e.key || "").toLowerCase() === "n") {
         e.preventDefault();
         window.fdaiNotifications.openModal();
