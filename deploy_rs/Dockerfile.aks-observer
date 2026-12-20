@@ -8,6 +8,7 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock deny.toml ./
 COPY crates ./crates
 COPY services_rs ./services_rs
+COPY security/integrity/upstream-signing-key.pub ./security/integrity/upstream-signing-key.pub
 COPY lifecycle_rs ./lifecycle_rs
 COPY extensions_rs ./extensions_rs
 COPY benchmarks_rs ./benchmarks_rs

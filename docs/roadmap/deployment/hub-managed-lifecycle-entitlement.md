@@ -11,7 +11,8 @@ and original Trial anchor through upgrades, imports and recovery.
 > version history. The Lifecycle Hub setup form and direct Console deployment accept an optional
 > serial for enrollment. The registered installer reports after reading back its pinned
 > application images. Opt-in update check reporting requires a recent signed Agent readback.
-> Native entitlement activation remains open. See the
+> The native Core can publish a Trial notice and recheck an existing signed installation grant.
+> Automatic serial-to-entitlement delivery and provisioning of the native Trial anchor remain open. See the
 > [implementation ledger](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md).
 
 ## Design at a glance
@@ -91,6 +92,22 @@ change the reported installed version. A failed report appears separately from t
 outcome.
 
 ## Existing authority and compatibility
+
+For an approved native bootstrap, pass the existing `FDAI_INSTALLATION_BINDING` and
+`FDAI_LICENSE_DEPLOYMENT_BINDING` to Core and run `fdai-core-control-plane
+--activate-installation-trial <original-activation-utc>`. Use the original, approved installation
+time, not the current time. Exact retries leave the existing anchor unchanged, and Core never
+creates a Trial when it reads or publishes a notice. A conflicting binding or activation time
+prevents activation.
+
+Core can verify an already-accepted full installation grant from the PostgreSQL store when
+`FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=postgres`, or a full grant provided through the
+existing private `FDAI_LICENSE_TOKEN` input. Do not select both sources. These paths verify the
+original issuer signature and both bindings. They don't exchange a serial for an entitlement.
+The authenticated Operator endpoint `/v1/licensing/notice` presents only the fresh Core notice,
+never the grant. Missing and stale observations are reported as not activated.
+An active Trial notice expires at the original 720-hour deadline even if Core hasn't published
+its next notice. The Console can't retain an active Trial observation past that deadline.
 
 [Source deployment](source-deployment.md#design-at-a-glance) owns its two existing outcomes:
 one durable 30-day Trial without the integrity signing key, or an installation-bound full-catalog

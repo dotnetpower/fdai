@@ -1,7 +1,7 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 8ae47d7cc0dc8ea5d9d64fb97c7f6aa34fdb5962
+translation_source_sha: 59e03b9921d4f0ee9a90bad79b37eab1b065618f
 translation_revised: 2026-12-20
 ---
 # Hub 관리형 사용권 연속성
@@ -14,7 +14,9 @@ translation_revised: 2026-12-20
 > Lifecycle Hub 설치 화면과 Console 직접 배포에서 시리얼을 선택적으로 입력해 등록할 수 있습니다.
 > 등록을 사용하는 설치기는 다이제스트로 고정한 애플리케이션 이미지가 실제 워크로드와
 > 일치하는지 확인한 뒤 보고합니다. 업데이트 확인 중 보고 기능은 별도로 설정할 수 있으며,
-> Agent가 서명한 최근 확인 결과가 필요합니다. 네이티브 사용권 활성화는 아직 연결되지 않았습니다.
+> Agent가 서명한 최근 확인 결과가 필요합니다. 네이티브 Core는 Trial 상태를 알리고 기존에
+> 서명된 설치 사용권을 다시 검증할 수 있습니다. 시리얼을 통한 자동 사용권 전달과 네이티브
+> 설치에서 Trial 기준 시점을 자동으로 연결하는 작업은 남아 있습니다.
 > [구현 원장](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md)을 참조하세요.
 
 ## 한눈에 보는 설계
@@ -89,6 +91,22 @@ Lifecycle Hub는 승인된 업데이트 확인마다 연결된 테넌트와 구�
 버전을 바꾸지 않습니다. 보고 실패는 업데이트 확인 결과와 구분해 표시합니다.
 
 ## 기존 권한과 호환성
+
+승인된 네이티브 부트스트랩에서는 기존 `FDAI_INSTALLATION_BINDING`과
+`FDAI_LICENSE_DEPLOYMENT_BINDING`을 Core에 제공한 뒤
+`fdai-core-control-plane --activate-installation-trial <original-activation-utc>`를 실행합니다.
+현재 시각이 아니라 최초 설치 시 승인한 시각을 사용합니다. 같은 요청을 다시 실행해도 원래
+기준 시점은 바뀌지 않습니다. Core는 상태를 읽거나 알림을 발행할 때 Trial을 만들지 않으며,
+설치 바인딩이나 활성화 시각이 기존 기록과 충돌하면 활성화하지 않습니다.
+
+Core는 `FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=postgres`를 설정해 PostgreSQL에서 이미
+수락한 전체 사용권을 읽거나, 기존 비공개 입력인 `FDAI_LICENSE_TOKEN`으로 제공된 전체 사용권을
+검증할 수 있습니다. 두 출처를 동시에 선택하지 않습니다. 이 경로는 원본 발급자 서명과 두
+바인딩을 검증하며, 시리얼을 사용권으로 교환하지는 않습니다. 인증된 Operator의
+`/v1/licensing/notice`는 Core가 최근에 확인한 상태만 표시하고 사용권을 공개하지 않습니다.
+상태를 확인할 수 없거나 정보가 오래된 경우에는 활성화되지 않은 것으로 표시합니다.
+Core가 다음 상태를 아직 발행하지 않았더라도 최초 720시간이 지나면 활성 Trial 알림은
+만료됩니다. Console은 그 시각을 넘어 활성 Trial 상태를 유지하지 않습니다.
 
 [소스 배포](source-deployment-ko.md)는 기존 두 결과를 소유합니다. 무결성 서명 키가 없으면
 영속적인 30일 Trial 하나를 사용하고, 키를 사용할 수 있으면 설치에 결속된 전체 카탈로그

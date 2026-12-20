@@ -12,6 +12,7 @@ pub mod domain_inline_assets;
 pub mod domains;
 pub mod governance_security_policy;
 pub mod i18n;
+mod licensing_notice;
 pub mod lineage_graph_layout;
 pub mod mutation_auth;
 pub mod pdf_engine;
@@ -716,6 +717,10 @@ pub fn build_router(state: AppState) -> Router {
             get(api_console_capabilities),
         )
         .route("/api/v4/console/routes", get(api_console_routes))
+        .route(
+            "/api/v4/console/licensing/notice",
+            get(licensing_notice::api_notice),
+        )
         .route("/api/v4/console/changelog", get(api_console_changelog))
         .route("/api/v4/console/shortcuts", get(api_console_shortcuts))
         .route(

@@ -176,10 +176,7 @@ impl ServerRuntimeConfig {
                 }
             }
         }
-        let entitlement_notice = std::env::var("FDAI_ENTITLEMENT_NOTICE")
-            .ok()
-            .filter(|s| matches!(s.as_str(), "none" | "evaluation-ended" | "not-activated"))
-            .unwrap_or_else(|| String::from("not-activated"));
+        let entitlement_notice = String::from("not-activated");
         let console_runtime_config_json = std::env::var("FDAI_CONSOLE_RUNTIME_CONFIG_JSON")
             .ok()
             .filter(|s| !s.trim().is_empty());

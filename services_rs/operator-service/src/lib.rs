@@ -29,6 +29,7 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
     slack_bidirectional_gateway::spawn_slack_socket_mode_worker(slack_state.clone());
     let shield_projection = base_projection.with_slack_notifier(slack_state.clone());
     fdai_http_runtime::build_migrated_routes_router(build_service_http_router)
+        .merge(licensing_notice::routes())
         .merge(
             subscription_shield_projection::build_subscription_shield_projection_routes(
                 shield_projection,
@@ -85,3 +86,4 @@ mod tests {
         assert_eq!(assessed.get("recovery_state").map(String::as_str), Some("verified"));
     }
 }
+mod licensing_notice;
