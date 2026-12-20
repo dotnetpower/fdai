@@ -279,11 +279,14 @@ fn parse_evtx_chunk<F>(
 
         let mut collector = EvtxEventCollector::new(record_id, written_ft, source_file);
         let mut cursor = binxml_start;
-        if let Err(_e) = parse_binxml_stream(chunk, &mut cursor, binxml_end, &[], 0, &mut collector) {
+        let parse_failed =
+            parse_binxml_stream(chunk, &mut cursor, binxml_end, &[], 0, &mut collector).is_err();
+        let event = collector.into_event();
+        if parse_failed || event.is_none() {
             stats.parse_warnings = stats.parse_warnings.saturating_add(1);
         }
 
-        if let Some(ev) = collector.into_event() {
+        if let Some(ev) = event {
             stats.records_parsed = stats.records_parsed.saturating_add(1);
             on_event(ev);
         } else {

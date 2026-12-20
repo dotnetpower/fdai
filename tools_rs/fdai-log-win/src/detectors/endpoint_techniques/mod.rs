@@ -213,10 +213,36 @@ pub struct EndpointState {
     last_shutdown_ms: Option<i64>,
     pipe_connects: std::collections::BTreeMap<String, Vec<(i64, String)>>,
     pipe_burst_reported_ms: std::collections::BTreeMap<String, i64>,
+    process_access_pairs: std::collections::BTreeSet<(String, String, String)>,
     coverage_warned: bool,
 }
 
 impl EndpointState {
+    fn coalesce_process_access(&mut self, c: &Ctx<'_>, hits: &mut Vec<Hit>) {
+        if !hits.iter().any(|h| h.rule == "WIN-PROC-INJECT-012" && h.severity == Severity::Medium) {
+            return;
+        }
+        let host = c.ev.computer.trim().to_ascii_lowercase();
+        if matches!(host.as_str(), "" | "-") {
+            return;
+        }
+        let key = (host, field_lc(c.ev, &["SourceImage"]), field_lc(c.ev, &["TargetImage"]));
+        if self.process_access_pairs.contains(&key) {
+            hits.retain(|h| h.rule != "WIN-PROC-INJECT-012" || h.severity != Severity::Medium);
+        } else if self.process_access_pairs.len() < MAX_TRACKED_FILES {
+            self.process_access_pairs.insert(key);
+        } else if !self.coverage_warned {
+            self.coverage_warned = true;
+            hits.push(hit(
+                "WIN-SYS-COVERAGE-034",
+                Severity::Low,
+                "Process access coalescing limit reached",
+                "프로세스 접근 신호의 중복 제거 한도에 도달했습니다",
+                &c.target,
+            ));
+        }
+    }
+
     /// Services, the Event Log service included, stop in the minutes after a shutdown begins.
     fn near_shutdown(&self, ts_ms: i64) -> bool {
         self.last_shutdown_ms
@@ -665,7 +691,10 @@ pub(crate) fn evaluate(
         6 => driver_rules(&ctx, &mut hits),
         7 => image_load_rules(&ctx, &mut hits),
         9 => raw_access_rules(&ctx, &mut hits),
-        10 => access_rules(&ctx, &mut hits),
+        10 => {
+            access_rules(&ctx, &mut hits);
+            state.coalesce_process_access(&ctx, &mut hits);
+        }
         11 | 23 | 26 => file_rules(&ctx, eid, &mut hits),
         12..=14 => registry_rules(&ctx, &mut hits),
         17 | 18 => pipe_rules(&ctx, &mut hits),

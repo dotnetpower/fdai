@@ -8,6 +8,7 @@
 #![deny(clippy::all)]
 
 use crate::detectors::active_directory::make_finding;
+use crate::detectors::endpoint_techniques::base;
 use crate::detectors::ransomware_precursor::contains_ascii_token;
 use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 
@@ -86,6 +87,7 @@ impl Win110CoverageDetector {
             format!("{low_proc} {low_raw}")
         };
         let ev_lbl = event_or_status_label(ev);
+        let file_operation = ev.is_sysmon_file_operation();
 
         // 1. Pattern #9: SharePoint & Groupware RCE / Auth-Bypass (HTTP status-tiered to avoid FP)
         if matches!(domain, LogDomain::IisW3c | LogDomain::ExchangeServer) && !low_uri.is_empty() {
@@ -281,18 +283,20 @@ impl Win110CoverageDetector {
         }
 
         // 9. Patterns #59-#60: BYOVD (Vulnerable Kernel Driver) & RunAsPPL Bypass
-        let is_byovd = text.contains("rtcore64.sys")
-            || text.contains("dbutil_2_3.sys")
-            || text.contains("zam64.sys")
-            || text.contains("zamguard64.sys")
-            || text.contains("truesight.sys")
-            || text.contains("mimidrv.sys")
-            || text.contains("gdrv.sys")
-            || text.contains("iqvw64e.sys")
-            || text.contains("edrsilencer")
-            || text.contains("ppldump")
-            || text.contains("pplblade")
-            || (text.contains("runasppl") && (text.contains(" 0") || text.contains("=0") || text.contains("delete")));
+        let is_byovd = !file_operation
+            && (text.contains("rtcore64.sys")
+                || text.contains("dbutil_2_3.sys")
+                || text.contains("zam64.sys")
+                || text.contains("zamguard64.sys")
+                || text.contains("truesight.sys")
+                || text.contains("mimidrv.sys")
+                || text.contains("gdrv.sys")
+                || text.contains("iqvw64e.sys")
+                || text.contains("edrsilencer")
+                || text.contains("ppldump")
+                || text.contains("pplblade")
+                || (text.contains("runasppl")
+                    && (text.contains(" 0") || text.contains("=0") || text.contains("delete"))));
         if is_byovd {
             out.push(make_finding(
                 ev,
@@ -391,7 +395,7 @@ impl Win110CoverageDetector {
         // ASCII word boundaries so substrings like `htran` or `frpc` inside random Security XML never FP.
         let is_exec_or_net_ctx = matches!(
             ev.event_id,
-            Some(1 | 3 | 11 | 22 | 4103 | 4104 | 4688 | 4697 | 4698 | 7045)
+            Some(1 | 3 | 22 | 4103 | 4104 | 4688 | 4697 | 4698 | 7045)
         ) || !low_cmd.is_empty()
             || !low_proc.is_empty()
             || !low_uri.is_empty()
@@ -411,7 +415,7 @@ impl Win110CoverageDetector {
         } else {
             low_raw.clone()
         };
-        let is_tunnel_exfil = is_exec_or_net_ctx
+        let is_tunnel_exfil = !file_operation && is_exec_or_net_ctx
             && ((contains_ascii_token(&tunnel_hay, "chisel")
                 && (contains_ascii_token(&tunnel_hay, "client")
                     || tunnel_hay.contains(" r:")
@@ -444,27 +448,60 @@ impl Win110CoverageDetector {
             ));
         }
 
-        // 15. Patterns #109-#110: Ransomware Execution & Wiper / MBR Overwrite
-        let is_ransom_wiper = text.contains("lockbit")
-            || text.contains("blackcat")
-            || text.contains("akira_ransom")
-            || text.contains("weaxor")
-            || text.contains("caddywiper")
-            || text.contains("hermeticwiper")
-            || text.contains("whispergate")
-            || text.contains("\\\\.\\physicaldrive0")
-            || (text.contains("diskpart") && text.contains("clean all"))
-            || (text.contains("sdelete") && text.contains(" -p "));
-        if is_ransom_wiper {
+        // File and registry names may contain indicators without any matching process activity.
+        let process_creation = match ev.event_id {
+            Some(1) => ev.is_sysmon(),
+            Some(4688) => {
+                ev.provider
+                    .eq_ignore_ascii_case("Microsoft-Windows-Security-Auditing")
+                    || (ev.provider.is_empty() && ev.channel.eq_ignore_ascii_case("Security"))
+            }
+            _ => false,
+        };
+        let named_process = process_creation
+            && [
+                "lockbit",
+                "blackcat",
+                "akira_ransom",
+                "weaxor",
+                "caddywiper",
+                "hermeticwiper",
+                "whispergate",
+            ]
+            .iter()
+            .any(|name| base(&low_proc).contains(name));
+        let powershell_text = if ev.provider.eq_ignore_ascii_case("Microsoft-Windows-PowerShell")
+            || ev.provider.eq_ignore_ascii_case("PowerShellCore")
+            || ev.channel.eq_ignore_ascii_case("Microsoft-Windows-PowerShell/Operational")
+            || ev.channel.eq_ignore_ascii_case("PowerShellCore/Operational")
+        {
+            match ev.event_id {
+                Some(4103) => ev.field_ci("Payload"),
+                Some(4104) => ev.field_ci("ScriptBlockText"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let contains_disk_indicators = |command: &str| {
+            command.contains("\\\\.\\physicaldrive0")
+                || (command.contains("diskpart") && command.contains("clean all"))
+                || (command.contains("sdelete") && command.contains(" -p "))
+        };
+        if named_process
+            || (process_creation && contains_disk_indicators(&low_cmd))
+            || powershell_text
+                .is_some_and(|script| contains_disk_indicators(&script.to_ascii_lowercase()))
+        {
             out.push(make_finding(
                 ev,
                 "WIN-RANSOM-WIPER-MBR-001",
                 LogDomain::WindowsEvent,
-                Severity::Critical,
+                Severity::High,
                 ev_lbl,
                 host_or_unknown(ev),
-                String::from("Ransomware family indicator or destructive disk/MBR wiper activity (`\\\\.\\PhysicalDrive0`, `diskpart clean all`, `sdelete`) detected."),
-                String::from("랜섬웨어 실행 징후 또는 시스템 파괴형 와이퍼/MBR 덮어쓰기(`\\\\.\\PhysicalDrive0`, `diskpart clean all`) 행위가 탐지되었습니다."),
+                String::from("Process or script telemetry contains a ransomware, wiper, or disk-operation indicator. File encryption and disk writes are not verified."),
+                String::from("프로세스 또는 스크립트 기록에 랜섬웨어, 와이퍼 또는 디스크 작업 단서가 있습니다. 파일 암호화나 디스크 쓰기는 확인되지 않았습니다."),
             ));
         }
     }

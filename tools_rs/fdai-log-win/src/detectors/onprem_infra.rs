@@ -11,9 +11,12 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+mod sql_server;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::detectors::active_directory::make_finding;
+use crate::detectors::ransomware_precursor::parse_access_mask;
 use crate::detectors::win110_coverage::routine_timestamp_writer;
 use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 
@@ -21,6 +24,15 @@ const WINDOW_5M_MS: i64 = 5 * 60 * 1000;
 const WINDOW_15M_MS: i64 = 15 * 60 * 1000;
 const WINDOW_1M_MS: i64 = 60 * 1000;
 const MAX_STATE_KEYS: usize = 4_096;
+const FILE_ACTIVITY_MIN_TARGETS: usize = 40;
+const FILE_CREATE_MIN_TARGETS: usize = 100;
+
+#[derive(Default)]
+struct FileActivityWindow {
+    newest_ms: i64,
+    targets: BTreeMap<String, i64>,
+    reported: bool,
+}
 
 /// Unified stateful detector covering high-ROI on-premises server attack patterns with sliding time windows.
 #[derive(Default)]
@@ -39,9 +51,8 @@ pub struct OnPremInfraDetector {
     /// Recent Kerberos TGT IP per actor (`4768`) for Pass-the-Ticket IP drift (`4769`)
     tgt_ip_by_actor: BTreeMap<String, (i64, String)>,
     ptt_alerted: BTreeSet<(String, String)>,
-    /// SMB/NAS file write/delete burst per `(actor, host)` for mass ransomware (`GAP-101`)
-    smb_write_burst: BTreeMap<(String, String), VecDeque<i64>>,
-    smb_burst_alerted: BTreeSet<(String, String)>,
+    file_activity: BTreeMap<(String, String, u32), FileActivityWindow>,
+    untracked_file_activity: u64,
     /// Internal port-scan tracker (`source_ip -> deque<(ts_ms, dest_target)>`) (`GAP-097`)
     port_scan_targets: BTreeMap<String, VecDeque<(i64, String)>>,
     port_scan_alerted: BTreeSet<String>,
@@ -66,6 +77,10 @@ struct LoweredEvent {
 }
 
 impl OnPremInfraDetector {
+    pub(super) fn untracked_file_activity(&self) -> u64 {
+        self.untracked_file_activity
+    }
+
     pub fn evaluate(
         &mut self,
         ev: &OnPremEvent,
@@ -642,14 +657,23 @@ impl OnPremInfraDetector {
         }
 
         // GAP-029: WDigest plaintext credential caching & LSA SSP / Password Filter
-        let has_lsa_ctx = low_raw.contains("lsa")
+        let registry_text = if ev.is_sysmon() {
+            match eid {
+                Some(1) => low_cmd,
+                Some(12..=14) => low_target,
+                _ => "",
+            }
+        } else {
+            low_raw
+        };
+        let has_lsa_ctx = registry_text.contains("lsa")
             || low_cmd.contains("reg ")
             || low_cmd.contains("reg.exe")
             || low_cmd.contains("set-itemproperty")
             || matches!(eid, Some(4657 | 13 | 4688 | 1 | 4104));
-        if low_raw.contains("uselogoncredential")
+        if registry_text.contains("uselogoncredential")
             || low_cmd.contains("uselogoncredential")
-            || (has_lsa_ctx && (low_raw.contains("notification packages") || low_raw.contains("security packages")))
+            || (has_lsa_ctx && (registry_text.contains("notification packages") || registry_text.contains("security packages")))
         {
             out.push(make_finding(
                 ev,
@@ -665,10 +689,10 @@ impl OnPremInfraDetector {
 
         // GAP-030: Advanced Persistence (IFEO, Netsh Helper, AppInit_DLLs, Accessibility backdoor)
         if low_cmd.contains("netsh add helper")
-            || low_raw.contains("silentprocessexit")
-            || low_raw.contains("appinit_dlls")
-            || low_raw.contains("image file execution options\\sethc.exe")
-            || low_raw.contains("image file execution options\\utilman.exe")
+            || registry_text.contains("silentprocessexit")
+            || registry_text.contains("appinit_dlls")
+            || registry_text.contains("image file execution options\\sethc.exe")
+            || registry_text.contains("image file execution options\\utilman.exe")
         {
             out.push(make_finding(
                 ev,
@@ -1288,18 +1312,7 @@ impl OnPremInfraDetector {
         if low_raw.contains("login failed for user") || low_raw.contains("access denied for user") || ev.event_id == Some(18456) {
             self.record_auth_fail(ev, "DB-AUTH", LogDomain::DatabaseAudit, "DB-BRUTE-001", out);
         }
-        if low_raw.contains("xp_cmdshell") || low_raw.contains("sp_oacreate") || low_raw.contains("ole automation procedures") {
-            out.push(make_finding(
-                ev,
-                "DB-MSSQL-XPCMDSHELL-002",
-                LogDomain::DatabaseAudit,
-                Severity::Critical,
-                String::from("MSSQL xp_cmdshell / OLE Automation RCE"),
-                ev.target_object.clone(),
-                String::from("MSSQL `xp_cmdshell` or `sp_OACreate` enabled/invoked to execute OS commands from SQL Server."),
-                String::from("MSSQL에서 OS 명령 실행을 위한 `xp_cmdshell` 또는 `sp_OACreate` 활성화/호출이 탐지되었습니다."),
-            ));
-        }
+        sql_server::evaluate_command_automation(ev, domain, low_raw, out);
         if low_raw.contains("xp_dirtree") || low_raw.contains("xp_fileexist") && low_raw.contains("\\\\") {
             out.push(make_finding(
                 ev,
@@ -1526,58 +1539,7 @@ impl OnPremInfraDetector {
             }
         }
 
-        // GAP-101: SMB / NAS Mass File Encryption / Delete Spike (`5145`/`4663`)
-        // Strictly parse `AccessMask` write/delete bits or `AccessList` tokens — NEVER match substring `"0x2"`,
-        // which falsely hits `0x20080` (ReadAttributes), `0x20000` (READ_CONTROL), LogonId, or HandleId!
-        let ransom_ext_target = {
-            let rel = ev
-                .field_ci("RelativeTargetName")
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let tgt = format!("{low_target} {rel}");
-            tgt.contains(".lockbit")
-                || tgt.contains(".encrypted")
-                || tgt.contains(".akira")
-                || tgt.contains(".blackcat")
-                || tgt.contains(".alphv")
-                || tgt.contains(".medusa")
-                || tgt.contains(".rhysida")
-                || tgt.contains(".qilin")
-                || tgt.contains(".locked")
-                || tgt.contains(".crypted")
-        };
-        if matches!(ev.event_id, Some(5145 | 4663))
-            && (crate::detectors::ransomware_precursor::has_write_or_modify_access(ev)
-                || ransom_ext_target)
-        {
-            let key = (ev.effective_actor().to_ascii_lowercase(), ev.computer.to_ascii_lowercase());
-            if !key.0.is_empty() && self.smb_write_burst.len() < MAX_STATE_KEYS {
-                let q = self.smb_write_burst.entry(key.clone()).or_default();
-                evict_ts_before(q, ev.timestamp_ms, WINDOW_1M_MS);
-                q.push_back(ev.timestamp_ms);
-                if q.len() >= 40 && self.smb_burst_alerted.insert(key.clone()) {
-                    // Preserve actual Windows/AD domain instead of misattributing Security 5145 to VirtualizationBackup.
-                    let emit_domain = match domain {
-                        LogDomain::ActiveDirectory => LogDomain::ActiveDirectory,
-                        _ => LogDomain::WindowsEvent,
-                    };
-                    let mask_disp = ev
-                        .field_ci("AccessMask")
-                        .or_else(|| ev.field_ci("AccessList"))
-                        .unwrap_or("write/delete");
-                    out.push(make_finding(
-                        ev,
-                        "INFRA-SMB-RANSOM-SPIKE-004",
-                        emit_domain,
-                        Severity::Critical,
-                        format!("SMB/NAS Mass File Write/Delete Spike ({}/min, Access={mask_disp})", q.len()),
-                        ev.computer.clone(),
-                        format!("Actor `{}` performed {}+ verified write/delete SMB file operations (`{mask_disp}`) on `{}` within 60s (active ransomware encryption spike).", key.0, q.len(), key.1),
-                        format!("계정 `{}`이 서버 `{}`에서 1분 내 {}건 이상의 쓰기/삭제 권한(`{mask_disp}`) 대량 파일 작업을 수행했습니다 (랜섬웨어 대량 암호화 진행 의심).", key.0, key.1, q.len()),
-                    ));
-                }
-            }
-        }
+        self.observe_file_activity(ev, domain, out);
 
         // GAP-102: HashiCorp Vault / PAM Bulk Secret Read & Audit Disable
         if ev.channel == "vault-audit" || low_raw.contains("cyberark") {
@@ -1654,6 +1616,84 @@ impl OnPremInfraDetector {
     }
 
     /// Sliding-window (15m) brute-force / password-spray detector shared across SSH, VPN, DB, SMTP.
+    fn observe_file_activity(&mut self, ev: &OnPremEvent, domain: LogDomain, out: &mut Vec<ForensicFinding>) {
+        // 5145 only checks access. 4663 records use of an access right on the object.
+        let sysmon_kind = match ev.event_id {
+            Some(11) => Some(11),
+            Some(23 | 26) => Some(23),
+            _ => None,
+        }.filter(|_| {
+            ev.channel.eq_ignore_ascii_case("Microsoft-Windows-Sysmon/Operational")
+                && ev.provider.eq_ignore_ascii_case("Microsoft-Windows-Sysmon")
+        });
+        let (target, identity, kind) = if let Some(kind) = sysmon_kind {
+            (ev.field_ci("TargetFilename"), ev.field_ci("ProcessGuid").map(str::to_owned), kind)
+        } else if ev.event_id == Some(4663)
+            && ev.channel.eq_ignore_ascii_case("security")
+            && ev.provider.eq_ignore_ascii_case("Microsoft-Windows-Security-Auditing")
+            && ev.field_ci("ObjectType").is_some_and(|kind| kind.eq_ignore_ascii_case("file"))
+            && ev.field_ci("AccessMask").and_then(parse_access_mask)
+                .is_some_and(|mask| mask & (0x2 | 0x4 | 0x40 | 0x10000) != 0)
+        {
+            let actor = ev.effective_actor();
+            let identity = ev.field_ci("SubjectUserSid")
+                .filter(|sid| !matches!(sid.trim(), "" | "-" | "S-1-0-0"))
+                .map(str::to_owned)
+                .or_else(|| (!actor.trim().is_empty())
+                    .then(|| format!("{}\\{actor}", ev.field_ci("SubjectDomainName").unwrap_or(""))));
+            (ev.field_ci("ObjectName"), identity, 4663)
+        } else {
+            return;
+        };
+        let Some(target) = target.filter(|name| !matches!(name.trim(), "" | "-")) else {
+            self.untracked_file_activity += 1;
+            return;
+        };
+        let identity = identity.as_deref().unwrap_or("").trim();
+        let key = (ev.computer.trim().to_ascii_lowercase(), identity.to_ascii_lowercase(), kind);
+        if ev.timestamp_ms <= 0 || matches!(identity, "" | "-" | "{00000000-0000-0000-0000-000000000000}")
+            || matches!(key.0.as_str(), "" | "-")
+            || (self.file_activity.len() >= MAX_STATE_KEYS && !self.file_activity.contains_key(&key))
+        {
+            self.untracked_file_activity += 1;
+            return;
+        }
+        let window = self.file_activity.entry(key).or_default();
+        if window.reported {
+            return;
+        }
+        window.newest_ms = window.newest_ms.max(ev.timestamp_ms);
+        let cutoff = window.newest_ms - WINDOW_1M_MS;
+        if ev.timestamp_ms < cutoff {
+            self.untracked_file_activity += 1;
+            return;
+        }
+        window.targets.retain(|_, ms| *ms >= cutoff);
+        let target = target.trim().replace('/', "\\").to_ascii_lowercase();
+        window.targets.entry(target).and_modify(|ms| *ms = (*ms).max(ev.timestamp_ms)).or_insert(ev.timestamp_ms);
+        let threshold = if kind == 11 { FILE_CREATE_MIN_TARGETS } else { FILE_ACTIVITY_MIN_TARGETS };
+        if window.targets.len() < threshold {
+            return;
+        }
+        window.reported = true;
+        window.targets.clear();
+        let emit_domain = if domain == LogDomain::ActiveDirectory { domain } else { LogDomain::WindowsEvent };
+        out.push(make_finding(
+            ev,
+            "INFRA-SMB-RANSOM-SPIKE-004",
+            emit_domain,
+            if kind == 11 { Severity::Medium } else { Severity::High },
+            String::from(match kind {
+                11 => "Burst of Observed File Creations or Overwrites",
+                23 => "Burst of Observed File Deletions",
+                _ => "Burst of Audited File Write or Delete Rights",
+            }),
+            ev.computer.clone(),
+            format!("One account or process was associated with file activity on {threshold} distinct objects on this host within 60 seconds. Verify change records and independent file evidence before attributing ransomware or encryption."),
+            format!("한 계정 또는 프로세스의 파일 활동이 이 호스트에서 60초 안에 서로 다른 파일 객체 {threshold}개에 연결되었습니다. 랜섬웨어나 암호화로 판단하기 전에 변경 기록과 독립 파일 증거를 확인하세요."),
+        ));
+    }
+
     fn record_auth_fail(
         &mut self,
         ev: &OnPremEvent,

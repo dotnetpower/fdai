@@ -217,7 +217,15 @@ pub(crate) fn is_deflected_http_finding(f: &ForensicFinding) -> bool {
 /// server-side exploit response (excluding operational 5xx health errors), or
 /// high-confidence host/AD/Exchange compromise.
 pub(crate) fn is_confirmed_execution_or_effect(f: &ForensicFinding) -> bool {
-    if is_deflected_http_finding(f) || is_operational_availability_rule(&f.rule_id) || f.rule_id == "WIN-LOG-CLEAR-001" {
+    let lsass_handle_only = f.rule_id == "AD-CRED-DUMP-010"
+        && f.sample_evidence.as_ref().is_some_and(|sample| sample.event_id == Some(10));
+    if is_deflected_http_finding(f) || is_operational_availability_rule(&f.rule_id)
+        || matches!(
+            f.rule_id.as_str(),
+            "WIN-LOG-CLEAR-001" | "INFRA-SMB-RANSOM-SPIKE-004" | "DB-MSSQL-XPCMDSHELL-002"
+        )
+        || lsass_handle_only
+    {
         return false;
     }
     let outcome_l = f.outcome.to_ascii_lowercase();

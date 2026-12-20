@@ -19,6 +19,8 @@ pub mod html_report;
 pub mod integrity;
 pub mod manual;
 pub mod model;
+mod observation;
+mod observation_outbox;
 pub mod ontology_inference;
 pub mod parsers;
 pub mod parsers_multi_os;
@@ -65,6 +67,9 @@ USAGE:
   fdai-log-win analyze <paths...> --report-xlsx <report.xlsx> [OPTIONS]
   fdai-log-win analyze --windows-preset <events|ad|exchange|iis|httperr|all> --report-xlsx <report.xlsx> [OPTIONS]
   fdai-log-win inspect <paths...> [--json] [--quiet]
+  fdai-log-win outbox enqueue <directory> <batch-id> <observation.json> <receiver-key.hex>
+  fdai-log-win outbox status <directory> <batch-id>
+  fdai-log-win outbox acknowledge <directory> <receipt.json>
   fdai-log-win manual [--out <fdai-log-win-manual.html>] [--lang <ko|en>]
   fdai-log-win presets
 
@@ -75,6 +80,7 @@ ANALYZE OPTIONS:
   --report-md <path>                      Write Markdown forensic report
   --report-csv <path>                     Write RFC-4180 forensic timeline CSV
   --report-json <path>                    Write full structured JSON report (fdai.log_win_dfir.v4)
+  --report-observation-json <path>        Write a minimal local JSON summary for review routing
   --extra-input <path>                    Additional suspect log file/folder/archive to merge (repeatable)
   --export-ioc <path.csv>                 Export deduplicated actionable IoCs (IP/Account/URI/Host) as CSV
   --export-invariant-receipts <path>      Export verified ConservationViolationReceipts JSON for hybrid Cloud fusion
@@ -89,6 +95,7 @@ ANALYZE OPTIONS:
   --to <ISO-8601>                         Explicit UTC end timestamp
   --tz <utc|kst|+09:00|-05:00>            Display & hourly-bucket timezone offset (default: utc)
   --dc-hosts <DC01,DC02>                  Explicit Domain Controller hostnames (auto-inferred when omitted)
+  --require-channel <HOST=CHANNEL>       Require dated events for this host and channel (repeatable)
   --top <N>                               Top-N rows for IIS URL/IP/UA rankings (default: 20)
   --lang <ko|en>                          Report explanation language (default: ko)
   --mask-pii                              Mask both IPs and account names (same as --mask-scope all)
@@ -129,6 +136,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     match args[0].as_str() {
         "analyze" => run_analyze_cmd(&args[1..]),
         "inspect" => run_inspect_cmd(&args[1..]),
+        "outbox" => observation_outbox::run(&args[1..]),
         "manual" => run_manual_cmd(&args[1..]),
         "presets" => run_presets_cmd(),
         other if !other.starts_with('-') => run_analyze_cmd(args),
@@ -915,6 +923,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut report_md: Option<PathBuf> = None;
     let mut report_csv: Option<PathBuf> = None;
     let mut report_json: Option<PathBuf> = None;
+    let mut report_observation_json: Option<PathBuf> = None;
     let mut export_ioc: Option<PathBuf> = None;
     let mut emit_collect_script: Option<PathBuf> = None;
     let mut emit_triage_script: Option<PathBuf> = None;
@@ -923,6 +932,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut non_interactive = false;
     let mut tz_spec = String::from("utc");
     let mut dc_hosts: Vec<String> = Vec::new();
+    let mut required_channels: Vec<(String, String)> = Vec::new();
     let mut top_n: usize = 20;
     let mut max_timeline_rows: usize = 5_000;
     let mut scope_label: Option<String> = None;
@@ -967,6 +977,13 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
                         .filter(|s| !s.is_empty()),
                 );
             }
+            "--require-channel" => {
+                i += 1;
+                let raw = take_val(args, i, "--require-channel")?;
+                let (host, channel) = raw.split_once('=')
+                    .ok_or_else(|| String::from("--require-channel expects HOST=CHANNEL"))?;
+                required_channels.push((host.to_owned(), channel.to_owned()));
+            }
             "--top" => {
                 i += 1;
                 let v = take_val(args, i, "--top")?;
@@ -994,6 +1011,11 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             "--report-json" => {
                 i += 1;
                 report_json = Some(PathBuf::from(take_val(args, i, "--report-json")?));
+            }
+            "--report-observation-json" => {
+                i += 1;
+                report_observation_json =
+                    Some(PathBuf::from(take_val(args, i, "--report-observation-json")?));
             }
             "--extra-input" => {
                 i += 1;
@@ -1142,6 +1164,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             tz_offset_min,
             tz_label: tz_label.clone(),
             dc_hosts: dc_hosts.clone(),
+            required_channels: required_channels.clone(),
             top_n,
             max_timeline_rows,
             ioc_file: ioc_file.clone(),
@@ -1254,6 +1277,15 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             write_bytes_safe(json_path, json.as_bytes())?;
             if !quiet {
                 println!("[fdai-log-win] JSON report written: {}", json_path.display());
+            }
+        }
+
+        if let Some(ref path) = report_observation_json {
+            let json = serde_json::to_vec_pretty(&observation::Observation::from_report(&report))
+                .map_err(|e| format!("failed to serialize observation JSON: {e}"))?;
+            write_bytes_safe(path, &json)?;
+            if !quiet {
+                println!("[fdai-log-win] Observation JSON written: {}", path.display());
             }
         }
 
