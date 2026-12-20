@@ -18,6 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::execution_entitlement::{self, ProjectionDecision, TYPED_MUTATION_CAPABILITY};
+use crate::executor_persistence::is_bounded_readback;
+
 const MAX_RECORDS: usize = 2048;
 const DRY_RUN_TTL_SECS: u64 = 1800;
 
@@ -124,25 +127,31 @@ pub struct IsolatedExecutorState {
     store: Arc<Mutex<ExecutorStore>>,
     pg_cfg: Option<fdai_http_runtime::pg_adapter::PgConnectionConfig>,
     dispatch_effect_observations: bool,
+    #[cfg(test)]
+    entitlement_fixture: Option<ProjectionDecision>,
 }
 
 impl IsolatedExecutorState {
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            store: Arc::new(Mutex::new(ExecutorStore::default())),
-            pg_cfg: None,
-            dispatch_effect_observations: false,
-        }
+        Self::default()
     }
 
     #[must_use]
     pub fn from_env() -> Self {
         Self {
-            store: Arc::new(Mutex::new(ExecutorStore::default())),
             pg_cfg: crate::executor_persistence::pg_config_from_env(),
             dispatch_effect_observations: true,
+            ..Self::default()
         }
+    }
+
+    async fn typed_mutation_entitlement(&self) -> ProjectionDecision {
+        #[cfg(test)]
+        if let Some(decision) = self.entitlement_fixture {
+            return decision;
+        }
+        execution_entitlement::read(self.pg_cfg.as_ref()).await
     }
 }
 
@@ -353,6 +362,7 @@ async fn post_dry_run(
 fn evaluate_and_record_execute_sync(
     state: &IsolatedExecutorState,
     body: &Value,
+    entitlement: ProjectionDecision,
 ) -> Result<(String, String, String, String, String, String, Value, Value, &'static str, &'static str), (StatusCode, Json<Value>)> {
     let deny = |guard: &mut ExecutorStore, status: StatusCode, code: &str, msg: &str| {
         guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
@@ -549,6 +559,22 @@ fn evaluate_and_record_execute_sync(
         );
     }
 
+    if let Some(error) = entitlement.denial().filter(|_| !is_bounded_readback(action_type)) {
+        guard.denied_audit_count = guard.denied_audit_count.saturating_add(1);
+        eprintln!(
+            "executor dispatch denied: reason={error} required_capability={TYPED_MUTATION_CAPABILITY}"
+        );
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": error,
+                "required_capability": TYPED_MUTATION_CAPABILITY,
+                "effect_verified": false,
+                "audit_persisted": false,
+            })),
+        ));
+    }
+
     if !guard.active_locks.insert(String::from(logical_target)) {
         return deny(
             &mut guard,
@@ -649,6 +675,13 @@ async fn post_execute(
     State(state): State<IsolatedExecutorState>,
     Json(body): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
+    let entitlement = if non_empty_str(&body, "action_type")
+        .is_some_and(|action| !is_bounded_readback(action))
+    {
+        state.typed_mutation_entitlement().await
+    } else {
+        ProjectionDecision::Unavailable
+    };
     let (
         execution_id,
         idempotency_key,
@@ -660,7 +693,7 @@ async fn post_execute(
         mut payload,
         adapter_id,
         execution_mode,
-    ) = match evaluate_and_record_execute_sync(&state, &body) {
+    ) = match evaluate_and_record_execute_sync(&state, &body, entitlement) {
         Ok(v) => v,
         Err(resp) => return resp,
     };
@@ -940,10 +973,105 @@ pub fn build_isolated_executor_routes(state: IsolatedExecutorState) -> Router {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    fn licensed_fixture() -> IsolatedExecutorState {
+        IsolatedExecutorState {
+            entitlement_fixture: Some(ProjectionDecision::AllowedUntil(
+                Instant::now() + Duration::from_secs(60),
+            )),
+            ..IsolatedExecutorState::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_requires_current_core_entitlement_without_blocking_dry_run() {
+        let state = IsolatedExecutorState::new();
+        let mut action = json!({
+            "logical_target": "example-group/example-pod",
+            "action_type": "aks.pod.restart",
+            "stop_condition": "latency regression",
+            "rollback_plan": "restore previous revision",
+            "affected_resources": 1,
+            "blast_radius_limit": 1,
+        });
+        let (status, Json(dry_run)) = post_dry_run(State(state.clone()), Json(action.clone())).await;
+        assert_eq!(status, StatusCode::OK);
+        for (key, value) in [
+            ("approval_id", json!("example-approval")),
+            ("approver_id", json!("approver@example.com")),
+            ("executor_id", json!("thor-example")),
+            ("rollback_tested", json!(true)),
+            ("dry_run_id", dry_run["dry_run_id"].clone()),
+            ("dry_run_digest", dry_run["dry_run_digest"].clone()),
+            ("idempotency_key", json!("example-mutation")),
+            ("hold_target_lock", json!(true)),
+            ("entitlement", json!("none")),
+        ] {
+            action[key] = value;
+        }
+
+        for (fixture, reason) in [
+            (None, "typed_mutation_entitlement_unavailable"),
+            (
+                Some(ProjectionDecision::Withheld),
+                "typed_mutation_entitlement_required",
+            ),
+            (
+                Some(ProjectionDecision::AllowedUntil(Instant::now())),
+                "typed_mutation_entitlement_required",
+            ),
+        ] {
+            let blocked = IsolatedExecutorState {
+                entitlement_fixture: fixture,
+                ..state.clone()
+            };
+            let (status, Json(denial)) = post_execute(State(blocked), Json(action.clone())).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert_eq!(denial["error"], reason);
+            assert_eq!(denial["required_capability"], "operations.typed-mutation");
+        }
+        {
+            let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
+            assert!(store.executions.is_empty());
+            assert!(store.active_locks.is_empty());
+            assert!(store.idempotency_index.is_empty());
+            assert_eq!(store.denied_audit_count, 3);
+        }
+
+        let licensed = IsolatedExecutorState {
+            store: state.store.clone(),
+            ..licensed_fixture()
+        };
+        let mut unapproved = action.clone();
+        unapproved["approval_id"] = Value::Null;
+        let (status, Json(denial)) = post_execute(State(licensed.clone()), Json(unapproved)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(denial["error"], "missing_approval_id");
+
+        let (status, Json(execution)) = post_execute(State(licensed), Json(action.clone())).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(execution["effect_verified"], false);
+        let (status, Json(replay)) = post_execute(State(state.clone()), Json(action.clone())).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(replay["replayed"], true);
+        assert_eq!(replay["execution_id"], execution["execution_id"]);
+
+        action["action_type"] = json!("AZURE.VM.READBACK_CHECK");
+        action["logical_target"] = json!("example-group/example-vm");
+        action["idempotency_key"] = json!("example-readback");
+        let (status, Json(dry_run)) = post_dry_run(State(state.clone()), Json(action.clone())).await;
+        assert_eq!(status, StatusCode::OK);
+        action["dry_run_id"] = dry_run["dry_run_id"].clone();
+        action["dry_run_digest"] = dry_run["dry_run_digest"].clone();
+        let (status, Json(readback)) = post_execute(State(state), Json(action)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(readback["execution_mode"], "shadow_bounded_readback");
+    }
 
     #[tokio::test]
     async fn isolated_executor_enforces_all_seven_safeguards() {
-        let state = IsolatedExecutorState::new();
+        let state = licensed_fixture();
 
         // 1. Blast-radius exceeded dry-run fails closed.
         let (st_dr_bad, _) = post_dry_run(
@@ -1066,7 +1194,7 @@ mod tests {
 
     #[tokio::test]
     async fn isolated_executor_enforces_a3e_standing_envelope_and_advertises_security_actions() {
-        let state = IsolatedExecutorState::new();
+        let state = licensed_fixture();
         let (st_cap, Json(cap)) = get_capabilities(State(state.clone())).await;
         assert_eq!(st_cap, StatusCode::OK);
         let actions = cap["direct_api_security_actions"]
@@ -1158,7 +1286,7 @@ mod tests {
         }
 
         // Verify server-side A3-E allowlist blocks non-allowlisted actions even when caller sends irreversible=false.
-        let state_block = IsolatedExecutorState::new();
+        let state_block = licensed_fixture();
         let (st_dr2, Json(dr2)) = post_dry_run(
             State(state_block.clone()),
             Json(json!({
@@ -1202,7 +1330,7 @@ mod tests {
 
     #[tokio::test]
     async fn isolated_executor_enforces_three_party_effect_verification_and_freshness() {
-        let state = IsolatedExecutorState::new();
+        let state = licensed_fixture();
         let future_exp = unix_now_s() + 3600;
         let (st_dr, Json(dr)) = post_dry_run(
             State(state.clone()),

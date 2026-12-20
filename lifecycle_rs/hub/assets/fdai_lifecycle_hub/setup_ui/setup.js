@@ -73,6 +73,9 @@
     dryRunServerNote: "This server is running in safe dry-run mode. Running this step validates the plan without changing any Azure resources.",
     expired: "This review has expired or its expiry cannot be verified. Refresh status and request a current plan before approving.",
     approveDryRun: "Run dry-run verification", approveLive: "Start live Azure deploy", decline: "Cancel plan", recovery: "Inspect before resuming",
+    installationSerial: "Customer installation serial (optional)",
+    installationSerialNote: "Sends the approved tenant and subscription to the Release Hub for enrollment, not license activation.",
+    reviewTargetTenant: "Azure tenant", approveLive: "Start live Azure deploy", decline: "Cancel plan", recovery: "Inspect before resuming",
     recoveryHelp: "The job is not verified ready. Inspect retained state and explicitly resume after resolving the blocker. To change the target or region, reset setup, stop Bootstrap, and restart with reviewed launcher options. Requests are never automatically replayed.",
     inspect: "Inspect retained state", resume: "Resume explicitly", reset: "Reset setup", readyTitle: "Installation verified ready",
     readyHelp: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC. Open FDAI Console anytime via the verified HTTPS destination below.",
@@ -241,6 +244,9 @@
     dryRunServerNote: "현재 서버는 안전 드라이런 모드로 실행 중입니다. 실행 시 Azure 리소스를 변경하지 않고 배포 계획만 검증합니다.",
     expired: "검토 항목이 만료되었거나 만료 시각을 검증할 수 없습니다. 상태를 새로 고치고 유효한 계획을 요청한 후 진행하세요.",
     approveDryRun: "드라이런 검증 실행", approveLive: "실제 Azure에 배포 시작", decline: "계획 취소", recovery: "재개 또는 다시 설정",
+    installationSerial: "고객 설치 시리얼 (선택)",
+    installationSerialNote: "등록을 위해 승인한 테넌트와 구독을 Release Hub에 보냅니다. 사용권을 활성화하지는 않습니다.",
+    reviewTargetTenant: "Azure 테넌트",
     recoveryHelp: "작업이 중단되었거나 준비 완료가 검증되지 않았습니다. 차단 원인을 해결한 뒤 저장된 상태를 점검하고 명시적으로 재개하세요. 대상이나 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 중지한 다음 검토된 시작 옵션으로 다시 실행하세요.",
     inspect: "저장된 상태 점검", resume: "작업 재개", reset: "설정 초기화 (다시 선택)", readyTitle: "설치 준비 완료 검증됨",
     readyHelp: "FDAI Console이 Azure에서 24시간 상시 실행 중입니다. 이제 이 로컬 창을 닫거나 PC를 꺼도 정상 동작하며, 아래의 검증된 HTTPS 주소로 언제든 Console에 접속하세요.",
@@ -1116,6 +1122,7 @@
       modePill.textContent = text(key);
     }
     const approveBtn = $("approve");
+    $("installation-serial-field").hidden = !isLiveModeSelected();
     if (approveBtn) {
       const key = liveSelected ? "approveLive" : "approveDryRun";
       approveBtn.dataset.i18n = key;
@@ -1180,6 +1187,8 @@
     const subId = target.subscription_id || account?.id || "";
     const subText = subId ? `${subName} (${subId.slice(0, 8)}…)` : subName;
     setText("review-target-sub", subText);
+    $("review-tenant-row").hidden = !target.tenant_id;
+    setText("review-target-tenant", target.tenant_id || "-");
     setText("review-target-rg", rgName);
     const rgBadge = $("review-target-rg-badge");
     if (rgBadge) {
@@ -1883,6 +1892,9 @@
       approved, confirmation: approved ? (review.confirmation_required || "") : "",
     };
     if (approved && isLiveModeSelected()) body.execute_live = true;
+    const serial = $("installation-serial");
+    if (body.execute_live && serial.value.trim()) body.installation_serial = serial.value.trim();
+    serial.value = "";
     mutate("decisions", body);
   }
   $("decision-form").addEventListener("submit", event => { event.preventDefault(); if (!$("approve").disabled) decide(true); });

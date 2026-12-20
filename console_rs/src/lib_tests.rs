@@ -1,7 +1,8 @@
 use super::*;
 use axum::body::Body;
-use axum::http::Request;
+use axum::http::{HeaderMap, Request};
 use http_body_util::BodyExt;
+use serde_json::Value;
 use tower::ServiceExt;
 
 fn test_state() -> AppState {
@@ -10,6 +11,114 @@ fn test_state() -> AppState {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
     AppState::from_repo_root(root, "http://127.0.0.1:8010".to_string())
+}
+
+#[tokio::test]
+async fn licensing_watermark_uses_only_current_authenticated_operator_notice(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let upstream_url = format!("http://{}", listener.local_addr()?);
+    let fixture = Router::new().route(
+        "/v1/licensing/notice",
+        get(|headers: HeaderMap| async move {
+            let now = fdai_http_runtime::format_utc_rfc3339_now();
+            let caller = headers
+                .get(header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok());
+            let (status, notice, observed_at) = match caller {
+                Some("Bearer active-fixture") => (StatusCode::OK, "none", Some(now.as_str())),
+                Some("Bearer ended-trial-fixture") => (StatusCode::OK, "none", Some(now.as_str())),
+                Some("Bearer expired-fixture") => {
+                    (StatusCode::OK, "evaluation-ended", Some(now.as_str()))
+                }
+                Some("Bearer stale-fixture") => {
+                    (StatusCode::OK, "none", Some("2000-01-01T00:00:00Z"))
+                }
+                Some("Bearer unknown-fixture") => (StatusCode::OK, "active", Some(now.as_str())),
+                Some("Bearer missing-fixture") => (StatusCode::OK, "none", None),
+                Some("Bearer invalid-fixture") => (StatusCode::OK, "none", Some("invalid")),
+                Some("Bearer error-fixture") => {
+                    (StatusCode::SERVICE_UNAVAILABLE, "none", Some(now.as_str()))
+                }
+                None => (StatusCode::OK, "none", Some(now.as_str())),
+                _ => (StatusCode::UNAUTHORIZED, "none", Some(now.as_str())),
+            };
+            (
+                status,
+                [(HeaderName::from_static("x-fdai-entitlement"), "none")],
+                Json(json!({
+                    "notice": notice, "observed_at": observed_at,
+                    "trial_expires_at": (caller == Some("Bearer ended-trial-fixture")).then_some("2000-01-01T00:00:00Z"),
+                })),
+            )
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, fixture).await });
+    let app = build_router(AppState::from_repo_root(
+        test_state().workspace_root,
+        upstream_url,
+    ));
+
+    for (token, expected) in [
+        (None, "not-activated"),
+        (Some("active-fixture"), "none"),
+        (Some("ended-trial-fixture"), "evaluation-ended"),
+        (Some("expired-fixture"), "evaluation-ended"),
+        (Some("stale-fixture"), "not-activated"),
+        (Some("unknown-fixture"), "not-activated"),
+        (Some("missing-fixture"), "not-activated"),
+        (Some("invalid-fixture"), "not-activated"),
+        (Some("error-fixture"), "not-activated"),
+        (Some("unauthorized-fixture"), "not-activated"),
+    ] {
+        let mut req = Request::builder().uri("/api/v4/console/licensing/notice?notice=none");
+        if let Some(token) = token {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let response = app.clone().oneshot(req.body(Body::empty())?).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{token:?}");
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL),
+            Some(&HeaderValue::from_static("no-store"))
+        );
+        let body: Value = serde_json::from_slice(&response.into_body().collect().await?.to_bytes())?;
+        assert_eq!(body["notice"], expected, "{token:?}");
+        if expected == "not-activated" {
+            assert!(body["observed_at"].is_null());
+            assert_eq!(body["valid_for_ms"], 0);
+        } else {
+            assert!(body["observed_at"].is_string());
+            assert!(body["valid_for_ms"]
+                .as_u64()
+                .is_some_and(|ms| ms > 0 && ms <= 300_000));
+        }
+    }
+
+    server.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn licensing_watermark_defaults_visible_in_distinct_console_views(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let app = build_router(test_state());
+    for path in ["/overview", "/operations", "/chat", "/components"] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty())?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = response.into_body().collect().await?.to_bytes();
+        let html = std::str::from_utf8(&body)?;
+        assert_eq!(
+            html.matches("id=\"fdai-licensing-watermark\"").count(),
+            1,
+            "{path}"
+        );
+        assert!(html.contains("data-notice=\"not-activated\""), "{path}");
+        assert!(html.contains("role=\"status\" aria-live=\"polite\""), "{path}");
+    }
+    Ok(())
 }
 
 #[tokio::test]

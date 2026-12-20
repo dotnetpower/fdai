@@ -8,6 +8,7 @@ import {
   type Action, type Catalog, type Change, type EntraSessionStatus, type Release,
 } from "./api";
 import { DeploymentRequests } from "./deployment-requests";
+import { CustomerInstallations } from "./customer-installations";
 import { nextSuggestedSemVer, ReleaseLineageSection } from "./release-lineage";
 import { ReleaseWorkspace } from "./release-workspace";
 import { editionOverviewPath, editionReleasePath, OperationalEdition } from "./operational-edition";
@@ -79,9 +80,23 @@ type ConfirmationState = {
 const time = (value: string) => new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC");
 const locationRoute = () => decodeURI(location.hash.slice(1) || "/edition");
 
+const LOCAL_RELEASE_HUB = "http://127.0.0.1:8022";
+const PRODUCTION_RELEASE_HUB = "https://hub.msfdai.com";
+
+export function releaseHubSource(origin: string) {
+  const url = new URL(origin);
+  if (url.origin === PRODUCTION_RELEASE_HUB) {
+    return { mode: "production", alternate: `${LOCAL_RELEASE_HUB}/` } as const;
+  }
+  if (["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    return { mode: "local", alternate: `${PRODUCTION_RELEASE_HUB}/` } as const;
+  }
+  return { mode: "current", alternate: null } as const;
+}
+
 export function releaseNavGroup(route: string): "/edition" | "/channels" | "/trust" | null {
   if (route === "/edition" || route.startsWith("/edition/") || route === "/stencils" || route.startsWith("/releases")) return "/edition";
-  if (route === "/channels" || route === "/deployment-requests") return "/channels";
+  if (route === "/channels" || route === "/deployment-requests" || route === "/customer-installations") return "/channels";
   if (route === "/trust" || route === "/activity") return "/trust";
   return null;
 }
@@ -963,6 +978,7 @@ export function App() {
     }
   }
   const t = (en: string, ko: string) => (locale === "ko" ? ko : en);
+  const source = releaseHubSource(window.location.origin);
 
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [entraStatus, setEntraStatus] = useState<EntraSessionStatus | null>(null);
@@ -1277,12 +1293,23 @@ export function App() {
       <header class="workspace-bar">
         <div class="workspace-bar-left">
           <strong class="workspace-title">{t("FDAI Release Hub", "FDAI 릴리스 허브")}</strong>
+          <span class="live-pill">
+            {source.mode === "local" ? t("Local data", "로컬 데이터")
+              : source.mode === "production" ? t("Production data", "운영 데이터")
+              : t("Current Hub data", "현재 허브 데이터")}
+          </span>
           {catalog && <span class={`live-pill ${expired ? "is-warn" : "is-live"}`}>
             <span class={`status-dot ${expired ? "is-warn" : "is-live"}`} aria-hidden="true" />
             <span>{t(`Rev ${catalog.revision} · ${catalog.releases.length} releases`, `리비전 ${catalog.revision} · 릴리스 ${catalog.releases.length}건`)}</span>
           </span>}
         </div>
         <div class="actions workspace-bar-actions">
+          {source.alternate && (
+            <a class="top-action-btn" href={source.alternate} referrerPolicy="no-referrer">
+              {source.mode === "local" ? t("Open production Hub", "운영 허브 열기")
+                : t("Open local Hub", "로컬 허브 열기")}
+            </a>
+          )}
           {entraStatus?.authenticated && entraStatus.session ? (
             <span class="entra-pill">
               <span class="status-dot is-live" aria-hidden="true" />
@@ -1358,9 +1385,10 @@ export function App() {
         "A previous write outcome remains unconfirmed. Review activity and refresh before another mutation.",
         "이전 변경 결과가 확인되지 않았습니다. 다른 작업 전에 활동 이력을 검토하고 새로고침하세요.",
       )}</p>}
-      {(route === "/channels" || route === "/deployment-requests") && <nav class="rh-group-tabs" aria-label={t("Deployment management sections", "배포 관리 영역")}>
+      {releaseNavGroup(route) === "/channels" && <nav class="rh-group-tabs" aria-label={t("Deployment management sections", "배포 관리 영역")}>
         <a href="#/channels" aria-current={route === "/channels" ? "page" : undefined}>{t("Channels", "배포 채널")}</a>
-        <a href="#/deployment-requests" aria-current={route === "/deployment-requests" ? "page" : undefined}>{t("Deployment requests", "배포 요청")}</a>
+        <a href="#/customer-installations" aria-current={route === "/customer-installations" ? "page" : undefined}>{t("Customer installations", "고객 설치본")}</a>
+        <a href="#/deployment-requests" aria-current={route === "/deployment-requests" ? "page" : undefined}>{t("Unverified requests", "미확인 설치 요청")}</a>
       </nav>}
       {(route === "/trust" || route === "/activity") && <nav class="rh-group-tabs" aria-label={t("Trust and activity sections", "신뢰·이력 영역")}>
         <a href="#/trust" aria-current={route === "/trust" ? "page" : undefined}>{t("Trust & recall", "서명·리콜")}</a>
@@ -1368,6 +1396,7 @@ export function App() {
       </nav>}
       {(route === "/stencils" || route === "/releases") && <a class="rh-legacy-return" href="#/edition">{t("← Release lineage", "← 릴리스 계통")}</a>}
       {route === "/deployment-requests" && <DeploymentRequests catalog={catalog} locale={locale} refreshGeneration={refreshGeneration} />}
+      {route === "/customer-installations" && <CustomerInstallations locale={locale} />}
       {!catalog && !error && <p role="status" class="empty">{t("Loading release catalog...", "릴리스 카탈로그 불러오는 중...")}</p>}
       {catalog && <>
         {isInitialCatalog(catalog) && <p class="note" role="status">{t(
@@ -1510,7 +1539,7 @@ export function App() {
                 </details>
                 <ReleaseDiffInspector releases={catalog.releases} locale={locale} externalPair={diffPair} />
               </>}
-          </>           : route === "/deployment-requests" ? null
+          </>           : route === "/deployment-requests" || route === "/customer-installations" ? null
           : route === "/stencils" ? builder
           : route === "/channels" ? <Channels catalog={catalog} locale={locale} />
           : route === "/activity" ? <><h1>{t("Activity", "변경 및 감사 이력 (Activity)")}</h1><p>{t("Transactional publication changes, newest first. Development attribution is not a production audit guarantee.", "릴리스 등록, 서명 발행, 단계 승격, 기능 리콜 등 모든 카탈로그 트랜잭션 이력을 최신순으로 표시합니다.")}</p><Activity catalog={catalog} locale={locale} /></>

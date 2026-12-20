@@ -44,6 +44,7 @@ pub const SHARED_SHELL_JS: &str = concat!(
 pub const LIVE_CLIENT_JS: &str = concat!(
     include_str!("../assets/js/live/01-hydration-and-pulse.js"),
     include_str!("../assets/js/live/02-humanizers-and-ticker.js"),
+    include_str!("../assets/js/live/03-licensing-watermark.js"),
 );
 pub const I18N_CATALOG_JS: &str = concat!(
     include_str!("../assets/js/i18n-catalog/01-overview-operations.js"),

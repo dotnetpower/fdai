@@ -1,5 +1,25 @@
 #[tokio::main]
 async fn main() {
+    let licensing_args: Vec<String> = std::env::args().skip(1).collect();
+    if licensing_args.first().is_some_and(|arg| matches!(arg.as_str(),
+        "--publish-licensing-notice-once" | "--activate-installation-trial" | "--commission-approved-installation-trial"
+    )) {
+        use fdai_core_control_plane::licensing_notice_runtime as licensing;
+        let result = match licensing_args.as_slice() {
+            [flag] if flag == "--publish-licensing-notice-once" => licensing::publish_once_from_env().await,
+            [flag, anchor] if flag == "--activate-installation-trial" => licensing::activate_trial_from_env(anchor).await,
+            [flag] if flag == "--commission-approved-installation-trial" => licensing::commission_approved_trial_from_env().await,
+            _ => Err("Invalid native installation licensing command."),
+        };
+        match result {
+            Ok(()) => println!("Installation licensing operation verified."),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     let desc = fdai_core_control_plane::build_service_descriptor();
     if desc.validate().is_err() { std::process::exit(1); }
     let health = fdai_core_control_plane::probe_healthz();
@@ -105,6 +125,7 @@ async fn main() {
     fdai_core_control_plane::telemetry_series_collector::spawn_temporal_causal_schema_bootstrap();
     fdai_core_control_plane::catalog_materializer::spawn_startup_catalog_bootstrap();
     fdai_core_control_plane::startup_readiness::spawn_startup_readiness_publisher();
+    fdai_core_control_plane::licensing_notice_runtime::spawn_from_env();
     let observer_state =
         fdai_core_control_plane::azure_inventory_observer::AzureInventoryObserverState::from_env();
     observer_state.spawn_background_loop();

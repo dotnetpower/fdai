@@ -288,6 +288,10 @@ export interface UpdateCheckRecord {
   candidate: UpdateCandidate | null;
   plans: readonly { installation_id: string; outcome: string; reason?: string }[];
   integrity?: IntegrityResult;
+  customer_observation?:
+    | { state: "reported"; received_at: string }
+    | { state: "no_fresh_verified_workload_observation" }
+    | { state: "failed"; error: string };
 }
 
 export interface UpdateEvent {

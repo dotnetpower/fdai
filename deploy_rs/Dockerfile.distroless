@@ -115,6 +115,7 @@ COPY config ./config
 COPY policies ./policies
 COPY docs/roadmap ./docs/roadmap
 COPY migrations ./migrations
+COPY security/integrity/upstream-signing-key.pub ./security/integrity/upstream-signing-key.pub
 RUN cargo build --release --locked --target x86_64-unknown-linux-musl \
       -p fdai-operator-service --bin fdai-operator-service \
       -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \

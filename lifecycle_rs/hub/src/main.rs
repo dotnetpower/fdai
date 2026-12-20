@@ -74,7 +74,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
 
 fn print_hub_help() {
     println!(
-        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]",
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -88,6 +88,63 @@ async fn main() {
     }
     if raw_args.iter().any(|a| a == "-V" || a == "--version") {
         println!("fdai-hub {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if raw_args.first().is_some_and(|verb| verb == "enroll-serial") {
+        let (tenant, subscription, origin) = match &raw_args[1..] {
+            [tenant, subscription] => (tenant, subscription, None),
+            [tenant, subscription, origin] => (tenant, subscription, Some(origin.as_str())),
+            _ => {
+                eprintln!("Usage: fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]");
+                std::process::exit(2);
+            }
+        };
+        match fdai_hub::customer_enrollment::enroll_from_stdin(tenant, subscription, origin).await {
+            Ok(receipt) => println!("{}", serde_json::json!(receipt)),
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if raw_args.first().is_some_and(|verb| verb == "seal-installation-entitlement") {
+        let [recipient] = &raw_args[1..] else {
+            eprintln!("Usage: fdai-hub seal-installation-entitlement <public-recipient-receipt>");
+            std::process::exit(2);
+        };
+        if let Err(message) = fdai_hub::issuer_carrier::seal_for_recipient(std::path::Path::new(recipient)) {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if raw_args.first().is_some_and(|verb| verb == "verify-installation-release") {
+        let [origin, channel, version] = &raw_args[1..] else {
+            eprintln!("Usage: fdai-hub verify-installation-release <origin> <channel> <version-or-empty>");
+            std::process::exit(2);
+        };
+        let version = (!version.is_empty()).then_some(version.as_str());
+        match fdai_hub::customer_installation_release::verified_install_release(origin, channel, version).await {
+            Ok(release) => println!("{}", serde_json::json!(release)),
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    if raw_args.first().is_some_and(|verb| verb == "report-installation-readback") {
+        let [origin, installation, tenant, subscription, release, digest] = &raw_args[1..] else {
+            eprintln!("Usage: fdai-hub report-installation-readback <origin> <installation> <tenant> <subscription> <release> <digest>");
+            std::process::exit(2);
+        };
+        if let Err(error) = fdai_hub::customer_enrollment::report_install_readback(
+            origin, installation, tenant, subscription, release, digest,
+        ).await {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
         return;
     }
     let desc = fdai_hub::build_service_descriptor();

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { isInitialCatalog, requestCatalog, type Action, type Catalog } from "./api";
-import { confirmedReturnRoute, currentPromotionTransition, isConfirmationDisabled, quickCreateReturnRoute, releaseNavGroup } from "./app";
+import { confirmedReturnRoute, currentPromotionTransition, isConfirmationDisabled, quickCreateReturnRoute, releaseHubSource, releaseNavGroup } from "./app";
 
 const validConfirmation = {
   action: "renew" as Action,
@@ -25,6 +25,23 @@ const catalog = (): Catalog => ({
   events: [],
 });
 
+describe("Release Hub data source", () => {
+  it("switches only between the loopback Hub and the canonical production Hub", () => {
+    for (const local of ["http://127.0.0.1:8022", "http://localhost:5173", "http://[::1]:8022"]) {
+      expect(releaseHubSource(local)).toEqual({ mode: "local", alternate: "https://hub.msfdai.com/" });
+    }
+    expect(releaseHubSource("https://hub.msfdai.com")).toEqual({
+      mode: "production", alternate: "http://127.0.0.1:8022/",
+    });
+  });
+
+  it("keeps other installations on their own Hub", () => {
+    for (const other of ["https://hub.msfdai.com.example.invalid", "http://hub.msfdai.com"]) {
+      expect(releaseHubSource(other)).toEqual({ mode: "current", alternate: null });
+    }
+  });
+});
+
 describe("grouped navigation with retained legacy routes", () => {
   it("maps existing bookmarks and Edition detail routes to three navigation groups", () => {
     for (const route of ["/edition", "/edition/new", "/edition/releases/0.5.2", "/edition/selected/0.5.2", "/stencils", "/releases", "/releases/0.5.2"]) {
@@ -32,6 +49,7 @@ describe("grouped navigation with retained legacy routes", () => {
     }
     expect(releaseNavGroup("/channels")).toBe("/channels");
     expect(releaseNavGroup("/deployment-requests")).toBe("/channels");
+    expect(releaseNavGroup("/customer-installations")).toBe("/channels");
     expect(releaseNavGroup("/trust")).toBe("/trust");
     expect(releaseNavGroup("/activity")).toBe("/trust");
     expect(releaseNavGroup("/unknown")).toBeNull();

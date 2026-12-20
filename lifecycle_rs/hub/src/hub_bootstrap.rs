@@ -11,7 +11,8 @@ use crate::hub_bootstrap_exec::{
     build_bootstrap_telemetry, build_inspect_summary, build_rollback_plan_payload_with_target,
     classify_bootstrap_failure, extract_verified_console_url, prepare_exec_spec_with_target,
     probe_active_azure_accounts_with_preference, probe_local_toolchain,
-    probe_workstation_azure_accounts, run_az_login_interactive, run_exec_spec,
+    is_live_bootstrap_execute_enabled, probe_workstation_azure_accounts, run_az_login_interactive,
+    run_exec_spec_with_serial,
     sync_hub_entra_from_account, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
     BootstrapExecutionRecord, DEFAULT_EXEC_TIMEOUT_SECS,
 };
@@ -1160,13 +1161,20 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     .as_deref()
                     .map(|s| sha256_hex(s.as_bytes()))
                     .unwrap_or_else(|| String::from("none"));
+                let effective_tenant_id = effective_sub_id.as_deref().and_then(|id| {
+                    guard.accounts.iter()
+                        .find(|account| account.get("subscription_id").and_then(Value::as_str) == Some(id))
+                        .and_then(|account| account.get("tenant_id").and_then(Value::as_str))
+                        .map(str::to_owned)
+                });
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     sel.runtime_platform,
                     sel.database_placement,
                     sel.deployment_mode,
                     sel.region,
                     effective_sub_id.as_deref().unwrap_or(""),
+                    effective_tenant_id.as_deref().unwrap_or(""),
                     effective_rg,
                     effective_release_hub_url,
                     guard.edition,
@@ -1199,6 +1207,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "details": details,
                     "target": {
                         "subscription_id": effective_sub_id,
+                        "tenant_id": effective_tenant_id,
                         "subscription_name": effective_sub_name,
                         "resource_group": effective_rg,
                         "default_resource_group": default_rg,
@@ -1339,6 +1348,23 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     if approved && !expected_conf.is_empty() && !constant_time_eq_str(supplied_conf, expected_conf) {
         return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "confirmation_phrase_mismatch"}));
     }
+    let enrollment = match body.get("installation_serial") {
+        None => None,
+        Some(Value::String(serial)) if approved && live_apply_requested && is_live_bootstrap_execute_enabled() => {
+            let Ok(serial) = crate::customer_enrollment::normalize_private_serial(serial) else {
+                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_installation_serial"}));
+            };
+            let Some(tenant) = review.pointer("/target/tenant_id").and_then(Value::as_str)
+                .filter(|tenant| !tenant.is_empty()) else {
+                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_tenant_missing"}));
+            };
+            if review.pointer("/target/subscription_id").and_then(Value::as_str).is_none_or(str::is_empty) {
+                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_subscription_missing"}));
+            }
+            Some((serial, tenant.to_owned()))
+        }
+        Some(_) => return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_requires_live_approval"})),
+    };
 
     let decision_req_id = expected_req_id.to_string();
     let decision_rev_id = expected_rev_id.to_string();
@@ -1430,8 +1456,14 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         stencil_profile_path: ephemeral_stencil_path.as_deref(),
         live_apply_requested,
     }) {
-        Ok(spec) => {
+        Ok(mut spec) => {
             let preview = format!("{} {}", spec.script_path.display(), spec.argv.join(" "));
+            let serial = if let Some((serial, tenant)) = enrollment {
+                spec.argv.extend(["--enroll-serial-stdin".into(), tenant]);
+                Some(serial)
+            } else {
+                None
+            };
             let started_at = format_unix_rfc3339(now_unix_secs());
             guard.phase = String::from("working");
             guard.deployment_ready = false;
@@ -1472,7 +1504,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             let cleanup_stencil = ephemeral_stencil_path.clone();
             let handle = tokio::spawn(async move {
                 let (code, log_tail, err_code) =
-                    run_exec_spec(&spec, DEFAULT_EXEC_TIMEOUT_SECS).await;
+                    run_exec_spec_with_serial(&spec, DEFAULT_EXEC_TIMEOUT_SECS, serial).await;
                 if let Some(ref p) = cleanup_stencil {
                     let _ = std::fs::remove_file(p);
                 }

@@ -281,23 +281,25 @@ async fn release_hub_guard_middleware(
         }
     }
     let path = req.uri().path().to_string();
-    if let Err((code, msg)) = fdai_http_runtime::enforce_hub_remote_auth(
-        &st.authenticator,
-        &st.remote_policy,
-        req.headers(),
-        req.method(),
-        &path,
-        true,
-    )
-    .await
-    {
-        fdai_http_runtime::log_structured_hub_event("release-hub", "warn", "auth_denied", &corr_id, &msg);
-        let extra = if code == StatusCode::UNAUTHORIZED {
-            vec![("www-authenticate", String::from("Bearer")), ("x-correlation-id", corr_id)]
-        } else {
-            vec![("x-correlation-id", corr_id)]
-        };
-        return json_resp(code, &json!({"error": msg}), &extra, false);
+    if !crate::customer_installations::uses_installation_auth(req.method(), &path) {
+        if let Err((code, msg)) = fdai_http_runtime::enforce_hub_remote_auth(
+            &st.authenticator,
+            &st.remote_policy,
+            req.headers(),
+            req.method(),
+            &path,
+            true,
+        )
+        .await
+        {
+            fdai_http_runtime::log_structured_hub_event("release-hub", "warn", "auth_denied", &corr_id, &msg);
+            let extra = if code == StatusCode::UNAUTHORIZED {
+                vec![("www-authenticate", String::from("Bearer")), ("x-correlation-id", corr_id)]
+            } else {
+                vec![("x-correlation-id", corr_id)]
+            };
+            return json_resp(code, &json!({ "error": msg }), &extra, false);
+        }
     }
     let mut resp = next.run(req).await;
     if let Ok(hv) = HeaderValue::from_str(&corr_id) {
@@ -990,6 +992,7 @@ pub fn build_release_hub_router_with_state(state: Arc<ReleaseHubState>) -> Route
         .route("/v1/catalog/renew", post(handle_renew))
         .merge(build_downloads_routes())
         .merge(build_stencil_and_customer_routes())
+        .merge(crate::customer_installations::routes())
         .route("/v1/releases/{release_id}/{action}", post(handle_release_action))
         .route("/v1/capabilities/{*tail}", post(handle_capability_action))
         .layer(fdai_http_runtime::axum::middleware::from_fn_with_state(

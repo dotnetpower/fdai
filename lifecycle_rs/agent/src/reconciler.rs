@@ -252,6 +252,14 @@ impl AgentReconciler {
     }
 
     async fn post_signed_report(&self, input: SignedReportInput<'_>) -> Result<(), String> {
+        self.post_signed_report_with_rollback(input, None).await
+    }
+
+    async fn post_signed_report_with_rollback(
+        &self,
+        input: SignedReportInput<'_>,
+        rollback: Option<(&str, &str)>,
+    ) -> Result<(), String> {
         let reported_at = format_utc_rfc3339_now();
         let signed_body = canonical_json_bytes(&json!({
             "installation_id": self.config.installation_id,
@@ -277,6 +285,22 @@ impl AgentReconciler {
         }
         if let Some(h) = input.observed_health {
             payload["observed_health"] = json!(h);
+        }
+        if let Some((release_id, image_digest)) = rollback {
+            let proof = canonical_json_bytes(&json!({
+                "schema": "fdai.lifecycle.rollback-readback.v1",
+                "installation_id": self.config.installation_id,
+                "plan_id": input.plan.plan_id,
+                "exact_plan_digest": input.plan.exact_plan_digest,
+                "attempt": input.attempt,
+                "reported_at": reported_at,
+                "release_id": release_id,
+                "image_digest": image_digest,
+            }));
+            payload["rollback_readback"] = json!({
+                "release_id": release_id, "image_digest": image_digest,
+                "signature": B64.encode(self.keypair.sign(&proof).as_ref()),
+            });
         }
         let url = format!(
             "{}/v1/installations/{}/plans/{}/reports",
@@ -632,7 +656,13 @@ impl AgentReconciler {
                         }
                         journal.save_atomic(&self.config.journal_path)?;
                         let rb_summary = format!("{fail_reason}; rollback verified: {}", rb_obs.summary);
-                        self.post_signed_report(SignedReportInput {
+                        let console_readback = journal.current_release.as_deref().zip(
+                            rb_obs.observed_images.get("console-v4").and_then(|image| {
+                                let (_, digest) = image.rsplit_once('@')?;
+                                crate::plan_verifier::is_valid_sha256_digest(digest).then_some(digest)
+                            })
+                        );
+                        self.post_signed_report_with_rollback(SignedReportInput {
                             plan: &plan,
                             attempt: 2,
                             outcome: "rolled-back",
@@ -640,7 +670,7 @@ impl AgentReconciler {
                             summary: &rb_summary,
                             observed_schema_revision: Some(journal.current_schema_revision),
                             observed_health: Some("healthy"),
-                        })
+                        }, console_readback)
                         .await?;
                         Ok(ReconcileOutcome::RolledBack {
                             plan_id: plan.plan_id,

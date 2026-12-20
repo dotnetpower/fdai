@@ -72,6 +72,38 @@ only when set, so an older image keeps parsing an unchanged configuration. Adopt
 (`review` or `auto`, and their expiring authorization) belong to each
 [Lifecycle Hub deployment](../lifecycle-hub/README.md#pull-only-catalog-adoption).
 
+## Enable the customer installation registry preview
+
+The workspace header identifies the current data source. From a loopback Release Hub, select
+**Open production Hub** to visit `https://hub.msfdai.com`. From that Hub, select **Open local Hub**
+to return to `http://127.0.0.1:8022`. This opens the other Hub at its own address. Catalogs,
+customer records, and sign-in sessions remain separate. Switching doesn't copy data or send
+credentials to another origin, and the local Hub must already be running to open it.
+
+The **Deployment management > Customer installations** screen separates installation enrollment
+and reported-version history from self-reported deployment requests. Apply the schema with
+`fdai-release-hub --migrate-customer-installations` in the Release Hub's approved database
+environment. This idempotent command uses `FDAI_RELEASE_HUB_DATABASE_URL`; it doesn't select a
+generic or local runtime database as a fallback. Run it before enabling access to the registry.
+
+The preview requires the configured HTTPS origin, Entra, PostgreSQL, and a
+`FDAI_CUSTOMER_REGISTRY_ISSUER_IDS` allowlist of Entra object IDs. An allowlisted human
+Contributor or Owner may issue, list and revoke serials. The serial appears once and expires
+after one day if unclaimed. The list retains only its suffix. An enrolled installation can send
+version and image-digest observations with its own credential and bound tenant and subscription.
+The history is attributed to that installation, not independently verified Azure ownership.
+
+The Lifecycle Hub setup form and direct Console installer support optional serial enrollment.
+Configured manual and scheduled update checks can report a fresh signed workload observation.
+Enrollment doesn't mint or activate an entitlement, and existing public catalog and signature
+checks don't change. New registered installs additionally require the independently trusted
+`FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` to pin the channel catalog, manifest and initial workload
+images. If the signed manifest omits the OCI registry, set a separately approved
+`FDAI_CUSTOMER_RELEASE_REGISTRY`; imports remain digest-pinned. The registered install preview
+supports managed PostgreSQL. Run from the signed release's exact source checkout with unchanged
+migrations. The serial isn't a source of public-key trust.
+See [Customer installation serial design](../../docs/roadmap/deployment/hub-managed-lifecycle-entitlement.md#customer-installation-serial).
+
 ## Install the signed root
 
 Signed roles need an offline-signed root. Run the ceremony outside this repository with

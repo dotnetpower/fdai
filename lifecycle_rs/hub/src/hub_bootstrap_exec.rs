@@ -112,6 +112,10 @@ fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
     let script_path = dir.join("deploy-console-azure.sh");
     fs::write(&script_path, EMBEDDED_DEPLOY_SCRIPT)
         .map_err(|_| "deploy_script_materialize_failed")?;
+    fs::write(
+        dir.join("console-installation-licensing.sh"),
+        include_str!("../../../scripts/deployment/azure/console-installation-licensing.sh"),
+    ).map_err(|_| "deploy_script_materialize_failed")?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
@@ -347,9 +351,7 @@ pub fn prepare_exec_spec_with_options(
 pub fn prepare_exec_spec_with_target(
     target: &BootstrapExecTarget<'_>,
 ) -> Result<ExecCommandSpec, &'static str> {
-    let live_env_enabled = std::env::var("FDAI_BOOTSTRAP_EXECUTE")
-        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
-        .unwrap_or(false);
+    let live_env_enabled = is_live_bootstrap_execute_enabled();
     let dry_run = !(target.live_apply_requested && live_env_enabled);
     let mut argv = build_deploy_console_argv_with_edition(
         target.runtime_platform,
@@ -542,14 +544,32 @@ pub fn extract_verified_console_url(output: &str) -> Option<String> {
 }
 
 pub async fn run_exec_spec(spec: &ExecCommandSpec, timeout_secs: u64) -> (i32, String, Option<String>) {
+    run_exec_spec_with_serial(spec, timeout_secs, None).await
+}
+
+pub async fn run_exec_spec_with_serial(
+    spec: &ExecCommandSpec,
+    timeout_secs: u64,
+    serial: Option<String>,
+) -> (i32, String, Option<String>) {
+    use tokio::io::AsyncWriteExt as _;
     let mut cmd = Command::new(&spec.script_path);
+    if serial.is_some() {
+        if spec.dry_run {
+            return (1, "Customer enrollment requires live approval.".into(), Some("enrollment_requires_live".into()));
+        }
+        let Ok(helper) = std::env::current_exe() else {
+            return (1, "Customer enrollment helper unavailable.".into(), Some("enrollment_helper_unavailable".into()));
+        };
+        cmd.env("FDAI_ENROLLMENT_HELPER", helper);
+    }
     cmd.args(&spec.argv)
-        .stdin(Stdio::null())
+        .stdin(if serial.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let child = match cmd.spawn() {
+    let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(err) => {
             return (
@@ -560,6 +580,15 @@ pub async fn run_exec_spec(spec: &ExecCommandSpec, timeout_secs: u64) -> (i32, S
         }
     };
 
+    if let Some(serial) = serial.as_deref() {
+        let Some(mut input) = child.stdin.take() else {
+            return (1, "Customer enrollment input unavailable.".into(), Some("enrollment_input_unavailable".into()));
+        };
+        match tokio::time::timeout(Duration::from_secs(2), input.write_all(serial.as_bytes())).await {
+            Ok(Ok(())) => {}
+            _ => return (1, "Could not deliver the private installation serial.".into(), Some("enrollment_input_failed".into())),
+        }
+    }
     let dur = Duration::from_secs(timeout_secs.clamp(5, 3600));
     match tokio::time::timeout(dur, child.wait_with_output()).await {
         Ok(Ok(output)) => {
@@ -571,6 +600,9 @@ pub async fn run_exec_spec(spec: &ExecCommandSpec, timeout_secs: u64) -> (i32, S
                     combined.push('\n');
                 }
                 combined.push_str(&err_str);
+            }
+            if let Some(serial) = serial.as_deref() {
+                combined = combined.replace(serial, "[redacted]").replace(&serial.to_ascii_lowercase(), "[redacted]");
             }
             let sanitized = redact_log_secrets(&combined);
             let err_code = if code == 0 {
@@ -1062,7 +1094,7 @@ mod tests {
         let script = dir.join("mock-deploy.sh");
         fs::write(
             &script,
-            "#!/bin/sh\necho \"PGPASSWORD=leak-me\"\necho \"[deploy-console-azure] READY (ACA, db=managed): https://console.example.com (region=westus3)\"\n",
+            "#!/bin/sh\nif [ \"$1\" = --fixture-enroll ]; then cat; printf '\\n'; fi\necho \"PGPASSWORD=leak-me\"\necho \"[deploy-console-azure] READY (ACA, db=managed): https://console.example.com (region=westus3)\"\n",
         )
         .unwrap();
         #[cfg(unix)]
@@ -1083,6 +1115,20 @@ mod tests {
             extract_verified_console_url(&log).as_deref(),
             Some("https://console.example.com")
         );
+        let candidate = String::from("ABCD-EFGH-JKLM-NPQR");
+        let (code, _, error) = run_exec_spec_with_serial(&spec, 15, Some(candidate.clone())).await;
+        assert_ne!(code, 0);
+        assert_eq!(error.as_deref(), Some("enrollment_requires_live"));
+        let live_spec = ExecCommandSpec {
+            argv: vec![String::from("--fixture-enroll")],
+            dry_run: false,
+            ..spec
+        };
+        let (code, log, error) = run_exec_spec_with_serial(&live_spec, 15, Some(candidate.clone())).await;
+        assert_eq!(code, 0);
+        assert!(error.is_none());
+        assert!(log.contains("[redacted]"));
+        assert!(!log.contains(&candidate));
         let _ = fs::remove_dir_all(&dir);
     }
 

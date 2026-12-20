@@ -305,9 +305,20 @@ function TrustedUpdatesPage() {
     <AsyncBoundary state={status}>
       {(data) => {
         const record = data.last_check;
+        const observation = record?.customer_observation;
         const plansRecord = adopted ?? (record?.outcome === "adopted" ? record : null);
         return <>
           <Summary status={data} />
+          {observation?.state === "reported" && <p class="banner" role="status">
+            {tr(locale, "The verified installed version was reported to Release Hub.", "확인된 설치 버전을 Release Hub에 보고했습니다.")}
+          </p>}
+          {observation?.state === "no_fresh_verified_workload_observation" && <p class="banner" role="status">
+            {tr(locale, "No recent verified workload observation to report.", "보고할 수 있는 최근 워크로드 확인 결과가 없습니다.")}
+          </p>}
+          {observation?.state === "failed" && <p class="banner fail" role="alert">
+            {tr(locale, "Could not report the installed version. Check the registry scope, credential and Release Hub origin.",
+              "설치 버전을 보고하지 못했습니다. 등록 범위, 설치 인증 정보, Release Hub 주소를 확인하세요.")}
+          </p>}
           {record?.outcome === "review_required" && record.candidate &&
             <CandidatePanel record={record} busy={busy}
               onApply={candidate => void run(() => hubApi.applyUpdate(candidate.revision, candidate.sha256))} />}

@@ -66,6 +66,7 @@ async fn mock_get_app(
                 "latestRevisionName": rev,
                 "latestReadyRevisionName": rev,
                 "configuration": {
+                    "activeRevisionsMode": "Single",
                     "registries": regs
                 },
                 "template": {

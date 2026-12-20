@@ -111,6 +111,39 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 body:lang(ko) { word-break: keep-all; }
+
+.fdai-licensing-watermark {
+  position: fixed;
+  inset: auto max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) auto;
+  z-index: 2147483647;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 32px));
+  box-sizing: border-box;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius);
+  background: var(--cs-card);
+  background: color-mix(in srgb, var(--cs-card) 94%, transparent);
+  color: var(--cs-text);
+  font-size: var(--cs-type-compact-size);
+  line-height: var(--cs-type-compact-line-height);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.fdai-licensing-watermark::backdrop {
+  background: transparent;
+  pointer-events: none;
+}
+
+.fdai-licensing-copy > * { display: block; }
+.fdai-licensing-copy-ko,
+.fdai-licensing-watermark:lang(ko) .fdai-licensing-copy-en,
+.fdai-licensing-watermark:not([data-notice="evaluation-ended"]) .fdai-licensing-expired,
+.fdai-licensing-watermark[data-notice="evaluation-ended"] .fdai-licensing-inactive,
+.fdai-licensing-watermark[data-notice="none"] { display: none; }
+.fdai-licensing-watermark:lang(ko) .fdai-licensing-copy-ko { display: block; }
 a { color: inherit; text-decoration: none; }
 
 .console-app {

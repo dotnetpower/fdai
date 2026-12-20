@@ -1,0 +1,232 @@
+use crate::customer_enrollment::{approved_origin, canonical_report_time};
+use crate::hub_catalog::{extract_manifest_images, fetch_http_get_bounded, is_valid_sha256_digest};
+use crate::hub_state::{
+    compare_semver, now_unix_secs, parse_semver, LifecycleHubState, MAX_CATALOG_BYTES,
+};
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+#[derive(Serialize)]
+pub struct InstallRelease {
+    release_version: String,
+    registry: String,
+    source_commit: String,
+    images: BTreeMap<String, String>,
+}
+
+pub async fn verified_install_release(
+    origin: &str,
+    channel: &str,
+    version: Option<&str>,
+) -> Result<InstallRelease, &'static str> {
+    let origin = approved_origin(Some(origin))?;
+    let key = std::env::var("FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64")
+        .map_err(|_| "Configure the independently trusted customer release public key.")?;
+    let (status, headers, raw) =
+        fetch_http_get_bounded(&format!("{origin}/v1/catalog/export"), MAX_CATALOG_BYTES)
+            .await
+            .map_err(|_| "Could not read the bounded signed Release catalog.")?;
+    if status != 200 {
+        return Err("The approved Release Hub didn't return its catalog.");
+    }
+    let mut signatures = headers.get_all("x-fdai-export-signature").iter();
+    let signature = signatures
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .ok_or("The Release catalog signature is missing.")?;
+    if signatures.next().is_some() {
+        return Err("The Release catalog signature is ambiguous.");
+    }
+    let registry = std::env::var("FDAI_CUSTOMER_RELEASE_REGISTRY").ok();
+    verify_catalog_selection(
+        &key,
+        signature,
+        &raw,
+        channel,
+        version,
+        now_unix_secs(),
+        registry.as_deref(),
+    )
+}
+
+fn verify_catalog_selection(
+    key: &str,
+    signature: &str,
+    raw: &[u8],
+    channel: &str,
+    version: Option<&str>,
+    now: u64,
+    configured_registry: Option<&str>,
+) -> Result<InstallRelease, &'static str> {
+    if !LifecycleHubState::verify_ed25519_b64(key, raw, signature) {
+        return Err("The signed catalog doesn't match the trusted release key.");
+    }
+    let document: Value =
+        serde_json::from_slice(raw).map_err(|_| "Invalid signed Release catalog.")?;
+    if document.get("schema_version").and_then(Value::as_str)
+        != Some("fdai.release-catalog-export.v1")
+        || document
+            .get("expires_at")
+            .and_then(Value::as_str)
+            .and_then(canonical_report_time)
+            .is_none_or(|expiry| expiry <= now)
+    {
+        return Err("The signed Release catalog has expired or has invalid freshness metadata.");
+    }
+    let members = document
+        .get("channels")
+        .and_then(|channels| channels.get(channel))
+        .and_then(Value::as_array)
+        .ok_or("The selected release channel isn't in the signed catalog.")?;
+    let release = document
+        .get("releases")
+        .and_then(Value::as_array)
+        .and_then(|releases| {
+            releases
+                .iter()
+                .filter_map(|row| {
+                    let id = row.get("id").and_then(Value::as_str)?;
+                    (parse_semver(id).is_some()
+                        && version.is_none_or(|requested| requested == id)
+                        && members.iter().any(|entry| entry.as_str() == Some(id))
+                        && row.get("recalled_at").is_some_and(Value::is_null)
+                        && row.get("published_at").and_then(Value::as_str).is_some())
+                    .then_some((id, row))
+                })
+                .max_by(|(left, _), (right, _)| compare_semver(left, right))
+        })
+        .ok_or("No published, non-recalled release matched the signed channel and version.")?;
+    let (id, release) = release;
+    let manifest = release
+        .get("manifest")
+        .and_then(Value::as_str)
+        .ok_or("Missing signed Release manifest.")?;
+    let signature = release
+        .get("signature")
+        .and_then(Value::as_str)
+        .ok_or("Missing Release manifest signature.")?;
+    if !LifecycleHubState::verify_ed25519_b64(key, manifest.as_bytes(), signature) {
+        return Err("The selected manifest doesn't match the trusted release key.");
+    }
+    let manifest: Value =
+        serde_json::from_str(manifest).map_err(|_| "Invalid signed Release manifest.")?;
+    if manifest.get("release_id").and_then(Value::as_str) != Some(id)
+        || id.is_empty()
+        || id.len() > 80
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+    {
+        return Err("The signed manifest doesn't identify the selected Release version.");
+    }
+    let source_commit = manifest
+        .get("source_commit")
+        .and_then(Value::as_str)
+        .filter(|commit| {
+            commit.len() == 40
+                && commit
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                && commit.bytes().any(|b| b != b'0')
+        })
+        .ok_or("The signed Release doesn't identify the source checkout for its migrations.")?;
+    let registry = match manifest
+        .pointer("/distributions/oci/registry")
+        .or_else(|| manifest.pointer("/distributions/oci/source_acr"))
+    {
+        Some(value) => value.as_str(),
+        None => configured_registry,
+    }
+    .map(|url| url.strip_prefix("https://").unwrap_or(url))
+    .filter(|host| {
+        host.contains('.')
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    })
+    .ok_or("The signed Release doesn't specify a supported OCI registry.")?;
+    let (_, mut images) = extract_manifest_images(&manifest);
+    if images.is_empty() {
+        if let Some(workloads) = manifest.get("workloads") {
+            (_, images) = extract_manifest_images(&json!({"images": workloads}));
+        }
+    }
+    let selected = ["console-v4", "operator-service", "core-control-plane"]
+        .into_iter()
+        .map(|component| {
+            let digest = images
+                .remove(component)
+                .filter(|digest| is_valid_sha256_digest(digest))
+                .ok_or("The signed manifest is missing an application image digest.")?;
+            Ok((component.to_owned(), digest))
+        })
+        .collect::<Result<_, &'static str>>()?;
+    Ok(InstallRelease {
+        release_version: id.into(),
+        registry: registry.into(),
+        source_commit: source_commit.into(),
+        images: selected,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fdai_http_runtime::base64::{engine::general_purpose::STANDARD, Engine as _};
+    use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+    #[test]
+    fn first_install_uses_only_the_pinned_current_channel_and_signed_images() -> Result<(), String>
+    {
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).map_err(|e| e.to_string())?;
+        let key = STANDARD.encode(signer.public_key().as_ref());
+        let at = "2026-12-20T01:00:00Z";
+        let now = canonical_report_time(at).ok_or("invalid fixture time")?;
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let entry = |id: &str, recalled: Option<&str>| {
+            let manifest = json!({
+                "release_id": id, "source_commit": "a".repeat(40),
+                "workloads": {"console-v4": digest, "operator-service": digest, "core-control-plane": digest},
+            }).to_string();
+            let signature = STANDARD.encode(signer.sign(manifest.as_bytes()).as_ref());
+            json!({"id": id, "manifest": manifest, "signature": signature, "published_at": at, "recalled_at": recalled})
+        };
+        let document = json!({
+            "schema_version": "fdai.release-catalog-export.v1", "expires_at": "2026-12-20T02:00:00Z",
+            "channels": {"RELEASE": ["1.2.0", "1.10.0", "9.0.0"]},
+            "releases": [entry("1.10.0", None), entry("1.2.0", None), entry("9.0.0", Some(at))],
+        });
+        let raw = document.to_string();
+        let signature = STANDARD.encode(signer.sign(raw.as_bytes()).as_ref());
+        let select = |body: &[u8], channel, version, timestamp| {
+            verify_catalog_selection(
+                &key,
+                &signature,
+                body,
+                channel,
+                version,
+                timestamp,
+                Some("release.example.invalid"),
+            )
+        };
+        let selected = select(raw.as_bytes(), "RELEASE", None, now)?;
+        assert_eq!(selected.release_version, "1.10.0");
+        assert_eq!(&selected.images["console-v4"], &digest);
+        assert!(select(raw.as_bytes(), "RELEASE", Some("9.0.0"), now).is_err());
+        assert!(select(raw.as_bytes(), "OTHER", None, now).is_err());
+        assert!(select(raw.as_bytes(), "RELEASE", None, now + 3600).is_err());
+        assert!(select(b"tampered", "RELEASE", None, now).is_err());
+        assert!(verify_catalog_selection(
+            &key,
+            &signature,
+            raw.as_bytes(),
+            "RELEASE",
+            None,
+            now,
+            None
+        )
+        .is_err());
+        Ok(())
+    }
+}
