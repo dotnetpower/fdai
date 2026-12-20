@@ -2,12 +2,13 @@
 async fn main() {
     let licensing_args: Vec<String> = std::env::args().skip(1).collect();
     if licensing_args.first().is_some_and(|arg| matches!(arg.as_str(),
-        "--publish-licensing-notice-once" | "--activate-installation-trial"
+        "--publish-licensing-notice-once" | "--activate-installation-trial" | "--commission-approved-installation-trial"
     )) {
         use fdai_core_control_plane::licensing_notice_runtime as licensing;
         let result = match licensing_args.as_slice() {
             [flag] if flag == "--publish-licensing-notice-once" => licensing::publish_once_from_env().await,
             [flag, anchor] if flag == "--activate-installation-trial" => licensing::activate_trial_from_env(anchor).await,
+            [flag] if flag == "--commission-approved-installation-trial" => licensing::commission_approved_trial_from_env().await,
             _ => Err("Invalid native installation licensing command."),
         };
         match result {

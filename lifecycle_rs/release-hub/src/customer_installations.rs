@@ -15,6 +15,8 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
+mod entitlements;
+
 const REGISTRY: &str = "/v1/customer-installations";
 const CLAIM: &str = "/v1/customer-installations/claim";
 const REPORT: &str = "/v1/customer-installations/observations";
@@ -24,7 +26,8 @@ const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 type RegistryResult<T> = Result<T, CatalogError>;
 
 pub(crate) fn uses_installation_auth(method: &Method, path: &str) -> bool {
-    method == Method::POST && matches!(path, CLAIM | REPORT)
+    (method == Method::POST && matches!(path, CLAIM | REPORT | entitlements::REGISTER | entitlements::RESERVE))
+        || (method == Method::GET && path == entitlements::DELIVERY)
 }
 
 fn registry(st: &ReleaseHubState) -> RegistryResult<&PgConnectionConfig> {
@@ -467,6 +470,7 @@ async fn observe(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Re
 
 pub(crate) fn routes() -> Router<Arc<ReleaseHubState>> {
     Router::new()
+        .merge(entitlements::routes())
         .route(REGISTRY, get(list).post(issue))
         .route("/v1/customer-installations/{id}/revoke", post(revoke))
         .route("/v1/customer-installations/{id}/observations", get(history))
@@ -498,6 +502,10 @@ mod tests {
     fn only_exact_installation_post_routes_use_installation_auth() {
         assert!(uses_installation_auth(&Method::POST, CLAIM));
         assert!(uses_installation_auth(&Method::POST, REPORT));
+        assert!(uses_installation_auth(&Method::POST, entitlements::REGISTER));
+        assert!(uses_installation_auth(&Method::POST, entitlements::RESERVE));
+        assert!(uses_installation_auth(&Method::GET, entitlements::DELIVERY));
+        assert!(!uses_installation_auth(&Method::POST, entitlements::DELIVERY));
         assert!(!uses_installation_auth(&Method::GET, CLAIM));
         assert!(!uses_installation_auth(&Method::POST, REGISTRY));
         assert!(!uses_installation_auth(

@@ -1,7 +1,7 @@
 {
   "schema": "fdai-sql-migrations-order/v1",
-  "total_files": 267,
-  "tables_verified": 267,
+  "total_files": 269,
+  "tables_verified": 269,
   "files": [
     "0001_baseline.sql",
     "alembic/0001_20260705_0001_base.sql",
@@ -254,6 +254,8 @@
     "0006_enterprise_code_security.sql",
     "0007_hot_calibration_and_runtime_observation.sql",
     "0008_licensing_notice_trial_deadline.sql",
+    "0009_licensing_accepted_carrier.sql",
+    "0010_licensing_trial_commissioning_receipt.sql",
     "services/0131_branches__operator-service__versions__20260819_operator_incident_projection_read.sql",
     "services/0141_branches__operator-service__versions__20260828_operator_cost_governance.sql",
     "services/0145_branches__operator-service__versions__20260831_operator_cost_governance_settings_read.sql",

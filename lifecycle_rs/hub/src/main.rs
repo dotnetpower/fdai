@@ -108,6 +108,17 @@ async fn main() {
         }
         return;
     }
+    if raw_args.first().is_some_and(|verb| verb == "seal-installation-entitlement") {
+        let [recipient] = &raw_args[1..] else {
+            eprintln!("Usage: fdai-hub seal-installation-entitlement <public-recipient-receipt>");
+            std::process::exit(2);
+        };
+        if let Err(message) = fdai_hub::issuer_carrier::seal_for_recipient(std::path::Path::new(recipient)) {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if raw_args.first().is_some_and(|verb| verb == "verify-installation-release") {
         let [origin, channel, version] = &raw_args[1..] else {
             eprintln!("Usage: fdai-hub verify-installation-release <origin> <channel> <version-or-empty>");

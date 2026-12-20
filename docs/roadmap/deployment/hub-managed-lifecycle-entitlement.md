@@ -11,8 +11,9 @@ and original Trial anchor through upgrades, imports and recovery.
 > version history. The Lifecycle Hub setup form and direct Console deployment accept an optional
 > serial for enrollment. The registered installer reports after reading back its pinned
 > application images. Opt-in update check reporting requires a recent signed Agent readback.
-> The native Core can publish a Trial notice and recheck an existing signed installation grant.
-> Automatic serial-to-entitlement delivery and provisioning of the native Trial anchor remain open. See the
+> The native Core can commission an approved Trial receipt, receive an issuer-staged opaque grant,
+> and publish the verified notice. These paths require the deployment's original binding and
+> approved private inputs. See the
 > [implementation ledger](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md).
 
 ## Design at a glance
@@ -71,6 +72,23 @@ Registration alone, a failed redemption, or an unreachable issuer doesn't clear 
 Serial-free Trial-eligible editions keep their original 30-day Trial anchor. After expiry,
 observation continues and acting work remains unavailable until a valid entitlement allows it.
 
+For online delivery, configure Core with `FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=carrier`,
+the approved Release Hub origin and scope, and owner-only installation credential and X25519
+recipient key files. Use `FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE` and
+`FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE` for those two paths. Set
+`FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE` in the enrollment client and the Core environment
+to the approved owner-only scope file, and set `FDAI_CUSTOMER_LIFECYCLE_INSTALLATION_ID` when
+enrollment first writes that file. Provision the private inputs through the approved deployment
+profile; they aren't additional codes the customer enters. Core registers the public recipient
+after enrollment. An authorized issuer prepares the original signed grant for that
+binding and seals it using `fdai-hub seal-installation-entitlement <public-recipient-receipt>`
+with the grant on private standard input. A Release Hub operator attaches only the resulting
+opaque carrier to that installation. The installation automatically retrieves it, verifies
+the issuer and both bindings, and reserves that exact carrier before keeping the opaque receipt
+in PostgreSQL. An issuer can correct a pending carrier only against its current digest. Once
+Core reserves it, replacement requires a separate rotation contract. An otherwise ready installation with
+this configuration doesn't need to redeploy to accept the grant.
+
 Each authorized Lifecycle Hub update check reports the bound tenant and subscription, the
 installation identity, and the locally observed Release version and image digest. Release Hub
 keeps that observation private, with its source and observation time, and lists it separately
@@ -93,12 +111,16 @@ outcome.
 
 ## Existing authority and compatibility
 
-For an approved native bootstrap, pass the existing `FDAI_INSTALLATION_BINDING` and
-`FDAI_LICENSE_DEPLOYMENT_BINDING` to Core and run `fdai-core-control-plane
---activate-installation-trial <original-activation-utc>`. Use the original, approved installation
-time, not the current time. Exact retries leave the existing anchor unchanged, and Core never
-creates a Trial when it reads or publishes a notice. A conflicting binding or activation time
-prevents activation.
+For automated Trial commissioning, pass the existing `FDAI_INSTALLATION_BINDING` and
+`FDAI_LICENSE_DEPLOYMENT_BINDING` to Core and mount the provisioning owner's approved receipt
+at `FDAI_TRIAL_COMMISSIONING_RECEIPT_FILE`. The JSON uses `schema_version` set to
+`fdai.trial-commissioning.v1`, both bindings and `original_activated_at` from the immutable
+deployment receipt. Provision it from approved deployment state, not the current time.
+Alternatively, an approved native bootstrap can run `fdai-core-control-plane
+--activate-installation-trial <original-activation-utc>` with those bindings. Core consumes
+the original commissioning receipt once. Exact retries preserve the anchor, and a missing
+Trial row after commissioning isn't created again. Reading or publishing a notice doesn't
+commission a Trial. A conflicting binding or activation time prevents activation.
 
 Core can verify an already-accepted full installation grant from the PostgreSQL store when
 `FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=postgres`, or a full grant provided through the

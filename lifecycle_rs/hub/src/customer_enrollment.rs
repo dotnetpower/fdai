@@ -6,7 +6,7 @@ use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::client::legacy::Client;
 use fdai_http_runtime::hyper_util::rt::TokioExecutor;
 use serde::{Deserialize, Serialize};
-use std::io::{self, IsTerminal as _, Read};
+use std::io::{self, IsTerminal as _, Read, Write as _};
 use std::path::Path;
 use std::time::Duration;
 
@@ -195,13 +195,88 @@ async fn send(
     Ok(bytes)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct ReportingScope {
     installation_id: String,
     lifecycle_installation_id: String,
     tenant_id: String,
     subscription_id: String,
+}
+
+fn retain_reporting_scope(
+    receipt: &EnrollmentReceipt,
+    tenant: &str,
+    subscription: &str,
+) -> Result<(), &'static str> {
+    let Some(path) = std::env::var_os("FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE") else {
+        return Ok(());
+    };
+    let path = Path::new(&path);
+    let existing = path.exists().then(|| reporting_scope(path)).transpose()?;
+    let lifecycle_id = std::env::var("FDAI_CUSTOMER_LIFECYCLE_INSTALLATION_ID")
+        .ok()
+        .or_else(|| {
+            existing
+                .as_ref()
+                .map(|scope| scope.lifecycle_installation_id.clone())
+        })
+        .ok_or(
+            "Enrollment reporting needs the approved local Lifecycle installation identifier.",
+        )?;
+    if !crate::hub_state::is_valid_installation_id(&lifecycle_id) {
+        return Err("Invalid local Lifecycle installation identifier.");
+    }
+    let scope = ReportingScope {
+        installation_id: receipt.installation_id.clone(),
+        lifecycle_installation_id: lifecycle_id,
+        tenant_id: target_id(tenant)?,
+        subscription_id: target_id(subscription)?,
+    };
+    persist_reporting_scope(path, &scope)
+}
+
+fn persist_reporting_scope(path: &Path, scope: &ReportingScope) -> Result<(), &'static str> {
+    if path.exists() {
+        return (&reporting_scope(path)? == scope)
+            .then_some(())
+            .ok_or("The original reporting scope belongs to another installation.");
+    }
+    let bytes =
+        serde_json::to_vec(&scope).map_err(|_| "Could not encode the approved reporting scope.")?;
+    let temp = path.with_extension(format!("enrollment-{}.pending", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&temp)
+        .map_err(|_| "Could not stage the approved reporting scope.")?;
+    let written = file.write_all(&bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let installed = written.and_then(|()| std::fs::hard_link(&temp, path));
+    let cleanup = std::fs::remove_file(&temp);
+    match installed {
+        Ok(()) => {}
+        Err(error)
+            if error.kind() == io::ErrorKind::AlreadyExists && &reporting_scope(path)? == scope => {
+        }
+        Err(_) => return Err("The approved reporting scope was not retained."),
+    }
+    #[cfg(unix)]
+    {
+        let parent = path
+            .parent()
+            .filter(|value| !value.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::File::open(parent)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|_| "The reporting scope directory wasn't confirmed durable.")?;
+    }
+    cleanup.map_err(|_| "Could not remove the temporary reporting scope.")
 }
 
 fn reporting_scope(path: &Path) -> Result<ReportingScope, &'static str> {
@@ -212,6 +287,13 @@ fn reporting_scope(path: &Path) -> Result<ReportingScope, &'static str> {
     }
     let file =
         std::fs::File::open(path).map_err(|_| "Customer reporting scope file is unavailable.")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if metadata.permissions().mode() & 0o077 != 0 {
+            return Err("The customer reporting scope must be readable by its owner only.");
+        }
+    }
     let mut buffer = Vec::new();
     file.take(2_049)
         .read_to_end(&mut buffer)
@@ -391,12 +473,43 @@ pub async fn enroll_from_stdin(
         );
     }
     let serial = read_bounded(stdin.lock())?;
-    enroll(&serial, tenant, subscription, expected_origin).await
+    let receipt = enroll(&serial, tenant, subscription, expected_origin).await?;
+    retain_reporting_scope(&receipt, tenant, subscription)?;
+    Ok(receipt)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enrollment_retains_exact_reporting_scope_without_rebinding(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let moment = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+        let path = std::env::temp_dir().join(format!(
+            "fdai-scope-{}-{}.json",
+            std::process::id(),
+            moment.as_nanos()
+        ));
+        let mut scope = ReportingScope {
+            installation_id: "ins-11111111111111111111111111111111".into(),
+            lifecycle_installation_id: "fixture-site".into(),
+            tenant_id: "11000000-0000-4000-8000-000000000001".into(),
+            subscription_id: "22000000-0000-4000-8000-000000000002".into(),
+        };
+        persist_reporting_scope(&path, &scope)?;
+        persist_reporting_scope(&path, &scope)?;
+        scope.subscription_id = "33000000-0000-4000-8000-000000000003".into();
+        let conflict = persist_reporting_scope(&path, &scope);
+        let original = reporting_scope(&path)?;
+        std::fs::remove_file(&path)?;
+        assert!(conflict.is_err());
+        assert_eq!(
+            original.subscription_id,
+            "22000000-0000-4000-8000-000000000002"
+        );
+        Ok(())
+    }
 
     #[test]
     fn credential_transport_accepts_only_a_bare_https_origin() {

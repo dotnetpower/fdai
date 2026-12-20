@@ -31,3 +31,21 @@ CREATE TABLE IF NOT EXISTS fdai_release_installation_claim_budget (
     minute timestamptz PRIMARY KEY,
     requests integer NOT NULL CHECK (requests BETWEEN 1 AND 60)
 );
+
+CREATE TABLE IF NOT EXISTS fdai_release_entitlement_recipients (
+    installation_id text PRIMARY KEY REFERENCES fdai_release_installation_serials,
+    installation_binding text NOT NULL,
+    deployment_binding text NOT NULL,
+    fingerprint text NOT NULL,
+    public_key text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fdai_release_entitlement_carriers (
+    installation_id text PRIMARY KEY REFERENCES fdai_release_entitlement_recipients,
+    carrier text NOT NULL CHECK (octet_length(carrier) BETWEEN 1 AND 16384),
+    carrier_digest text NOT NULL,
+    staged_by uuid NOT NULL,
+    staged_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    reserved_at timestamptz
+);
+ALTER TABLE fdai_release_entitlement_carriers ADD COLUMN IF NOT EXISTS reserved_at timestamptz;

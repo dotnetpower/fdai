@@ -8,6 +8,8 @@ use fdai_http_runtime::serde_json;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+mod carrier_delivery;
+
 const ISSUER_PEM: &str = include_str!("../../../security/integrity/upstream-signing-key.pub");
 const SCHEMA: &str = "fdai.installation-entitlement.v1";
 const DISTRIBUTION: &str = "fdai-upstream";
@@ -18,6 +20,8 @@ struct LicenseNoticeRuntime {
     deployment: String,
     use_accepted_store: bool,
     mounted_grant: Option<String>,
+    delivery: Option<carrier_delivery::CarrierDelivery>,
+    commissioning: Option<TrialCommissioningReceipt>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +41,37 @@ struct Observation {
     now_utc: String,
     grant: Option<String>,
     trial_expires_at: Option<String>,
+}
+
+struct PreparedCarrier {
+    body: String,
+    retained: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrialCommissioningReceipt {
+    schema_version: String,
+    installation_binding: String,
+    deployment_binding: String,
+    original_activated_at: String,
+}
+
+fn commissioning_receipt() -> Result<Option<TrialCommissioningReceipt>, &'static str> {
+    let Some(path) = std::env::var_os("FDAI_TRIAL_COMMISSIONING_RECEIPT_FILE") else {
+        return Ok(None);
+    };
+    let data = carrier_delivery::flat_file(std::path::Path::new(&path), 2_048, true)?;
+    let receipt: TrialCommissioningReceipt =
+        serde_json::from_str(&data).map_err(|_| "Invalid approved Trial commissioning receipt.")?;
+    if receipt.schema_version != "fdai.trial-commissioning.v1"
+        || !is_hex_binding(&receipt.installation_binding)
+        || !is_hex_binding(&receipt.deployment_binding)
+        || canonical_time(&receipt.original_activated_at).is_none()
+    {
+        return Err("The approved Trial commissioning receipt doesn't match this installation.");
+    }
+    Ok(Some(receipt))
 }
 
 fn is_hex_binding(raw: &str) -> bool {
@@ -177,9 +212,38 @@ pub async fn publish_once_from_env() -> Result<(), &'static str> {
 }
 
 pub async fn activate_trial_from_env(approved_at: &str) -> Result<(), &'static str> {
-    canonical_time(approved_at)
+    let anchor = canonical_time(approved_at)
         .ok_or("Use the approved installation's original UTC activation time.")?;
     let runtime = required_runtime()?;
+    if runtime.commissioning.as_ref().is_some_and(|receipt| {
+        canonical_time(&receipt.original_activated_at).as_ref() != Some(&anchor)
+    }) {
+        return Err(
+            "The requested Trial anchor doesn't match the mounted approved commissioning receipt.",
+        );
+    }
+    require_commissioned(commission_trial(&runtime, approved_at).await?)
+}
+
+pub async fn commission_approved_trial_from_env() -> Result<(), &'static str> {
+    let runtime = required_runtime()?;
+    let receipt = runtime
+        .commissioning
+        .as_ref()
+        .ok_or("An approved Trial commissioning receipt is required.")?;
+    require_commissioned(commission_trial(&runtime, &receipt.original_activated_at).await?)
+}
+
+fn require_commissioned(verified: bool) -> Result<(), &'static str> {
+    verified.then_some(()).ok_or(
+        "The approved Trial anchor conflicts with the original retained commissioning state.",
+    )
+}
+
+async fn commission_trial(
+    runtime: &LicenseNoticeRuntime,
+    approved_at: &str,
+) -> Result<bool, &'static str> {
     let installation = pg_quote_literal(&runtime.installation);
     let deployment = pg_quote_literal(&runtime.deployment);
     let anchor = pg_quote_literal(approved_at);
@@ -188,19 +252,26 @@ pub async fn activate_trial_from_env(approved_at: &str) -> Result<(), &'static s
             .await
             .map_err(|_| "Licensing storage is unavailable.")?;
         connection.simple_query(&format!(
-            "INSERT INTO licensing_trial (singleton, installation_binding, deployment_binding,
+            "WITH commissioned AS (
+                INSERT INTO licensing_trial_commissioning_receipt
+                    (singleton, installation_binding, deployment_binding, original_activated_at, consumed_at)
+                SELECT TRUE, {installation}, {deployment}, {anchor}::timestamptz, statement_timestamp()
+                WHERE {anchor}::timestamptz <= statement_timestamp()
+                    AND NOT EXISTS (SELECT 1 FROM licensing_trial WHERE singleton AND
+                        (installation_binding <> {installation} OR deployment_binding <> {deployment}
+                        OR activated_at <> {anchor}::timestamptz))
+                ON CONFLICT (singleton) DO NOTHING RETURNING *
+             )
+             INSERT INTO licensing_trial (singleton, installation_binding, deployment_binding,
                  activated_at, last_observed_at, revision, clock_blocked)
-             SELECT TRUE, {installation}, {deployment}, {anchor}::timestamptz, statement_timestamp(), 1, FALSE
-             WHERE {anchor}::timestamptz <= statement_timestamp() ON CONFLICT (singleton) DO NOTHING"
+             SELECT TRUE, installation_binding, deployment_binding, original_activated_at, consumed_at, 1, FALSE
+             FROM commissioned ON CONFLICT (singleton) DO NOTHING"
         )).await.map_err(|_| "Trial activation outcome is unconfirmed.")?;
         let check = connection.simple_query(&format!(
             "SELECT 'present' FROM licensing_trial WHERE singleton AND installation_binding = {installation}
              AND deployment_binding = {deployment} AND activated_at = {anchor}::timestamptz"
         )).await.map_err(|_| "Trial activation could not be verified.")?;
-        if check.rows.is_empty() {
-            return Err("The approved Trial activation time conflicts with an existing binding or is in the future.");
-        }
-        Ok(())
+        Ok(!check.rows.is_empty())
     };
     tokio::time::timeout(Duration::from_secs(8), operation)
         .await
@@ -211,9 +282,22 @@ impl LicenseNoticeRuntime {
     fn from_env() -> Result<Option<Self>, &'static str> {
         let installation = std::env::var("FDAI_INSTALLATION_BINDING").ok();
         let deployment = std::env::var("FDAI_LICENSE_DEPLOYMENT_BINDING").ok();
-        let (installation, deployment) = match (installation, deployment) {
-            (None, None) => return Ok(None),
-            (Some(i), Some(d)) if is_hex_binding(&i) && is_hex_binding(&d) => (i, d),
+        let commissioning = commissioning_receipt()?;
+        let (installation, deployment) = match (installation, deployment, commissioning.as_ref()) {
+            (None, None, None) => return Ok(None),
+            (None, None, Some(receipt)) => (
+                receipt.installation_binding.clone(),
+                receipt.deployment_binding.clone(),
+            ),
+            (Some(i), Some(d), receipt)
+                if is_hex_binding(&i)
+                    && is_hex_binding(&d)
+                    && receipt.is_none_or(|receipt| {
+                        receipt.installation_binding == i && receipt.deployment_binding == d
+                    }) =>
+            {
+                (i, d)
+            }
             _ => return Err("Both license bindings must be lowercase SHA-256 digests."),
         };
         let dsn = std::env::var("FDAI_STATE_STORE_DSN")
@@ -221,11 +305,16 @@ impl LicenseNoticeRuntime {
             .map_err(|_| "The installation licensing state store is unavailable.")?;
         let database = PgConnectionConfig::from_dsn(&dsn)
             .map_err(|_| "The installation licensing database configuration is invalid.")?;
-        let use_accepted_store =
+        let (use_accepted_store, delivery) =
             match std::env::var("FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE").as_deref() {
-                Ok("postgres") => true,
-                Ok("") | Err(std::env::VarError::NotPresent) => false,
-                _ => return Err("The accepted entitlement source must be postgres or omitted."),
+                Ok("postgres") => (true, None),
+                Ok("carrier") => (false, Some(carrier_delivery::CarrierDelivery::from_env()?)),
+                Ok("") | Err(std::env::VarError::NotPresent) => (false, None),
+                _ => {
+                    return Err(
+                        "The accepted entitlement source must be postgres, carrier or omitted.",
+                    )
+                }
             };
         let mounted_grant = match std::env::var("FDAI_LICENSE_TOKEN") {
             Ok(token) if token.is_empty() => None,
@@ -233,7 +322,7 @@ impl LicenseNoticeRuntime {
             Err(std::env::VarError::NotPresent) => None,
             Err(_) => return Err("The configured installation grant has invalid encoding."),
         };
-        if use_accepted_store && mounted_grant.is_some() {
+        if (use_accepted_store || delivery.is_some()) && mounted_grant.is_some() {
             return Err("The native notice source cannot combine environment license input with persisted licensing state.");
         }
         Ok(Some(Self {
@@ -242,10 +331,120 @@ impl LicenseNoticeRuntime {
             deployment,
             use_accepted_store,
             mounted_grant,
+            delivery,
+            commissioning,
         }))
     }
 
+    async fn read_carrier(
+        &self,
+        issuer_key: Option<&[u8]>,
+    ) -> Result<Option<PreparedCarrier>, &'static str> {
+        let Some(delivery) = &self.delivery else {
+            return Ok(None);
+        };
+        let installation = pg_quote_literal(&self.installation);
+        let deployment = pg_quote_literal(&self.deployment);
+        let receipt = PgWireClient::query_once(
+            &self.database,
+            &format!(
+            "SELECT CASE WHEN encode(sha256(convert_to(carrier, 'UTF8')), 'hex') = carrier_digest
+                 THEN carrier ELSE '' END FROM licensing_accepted_carrier
+             WHERE installation_binding = {installation} AND deployment_binding = {deployment}"
+        ),
+        )
+        .await
+        .map_err(|_| "Could not read the original licensing carrier receipt.")?;
+        if let Some(carrier) = receipt
+            .rows
+            .into_iter()
+            .next()
+            .and_then(|row| row.into_iter().next())
+            .flatten()
+        {
+            return Ok(Some(PreparedCarrier {
+                body: carrier,
+                retained: true,
+            }));
+        }
+        match tokio::time::timeout(
+            Duration::from_secs(8),
+            async {
+                let Some(carrier) = delivery.receive(&self.installation, &self.deployment).await? else {
+                    return Ok(None);
+                };
+                let token = delivery.open(&carrier, &self.installation, &self.deployment)?;
+                let clock = PgWireClient::query_once(&self.database,
+                    "SELECT to_char(statement_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
+                ).await.map_err(|_| "Could not read the verified delivery clock.")?;
+                let now = clock.rows.first().and_then(|row| row.first()).and_then(Option::as_deref)
+                    .ok_or("Could not read the verified delivery clock.")?;
+                if !issuer_key.is_some_and(|key| verifies_full_grant(&token, &self.installation, &self.deployment, now, key)) {
+                    return Err("The staged carrier didn't contain an exact issuer-verified grant.");
+                }
+                delivery.reserve(&carrier).await?;
+                Ok(Some(PreparedCarrier { body: carrier, retained: false }))
+            },
+        )
+        .await
+        {
+            Ok(Ok(carrier)) => Ok(carrier),
+            Ok(Err(message)) => {
+                eprintln!("licensing carrier delivery deferred: {message}");
+                Ok(None)
+            }
+            Err(_) => {
+                eprintln!("licensing carrier delivery timed out");
+                Ok(None)
+            }
+        }
+    }
+
+    async fn verify_and_accept_carrier(
+        &self,
+        connection: &mut PgWireClient,
+        carrier: &str,
+        now: &str,
+        key: Option<&[u8]>,
+    ) -> Result<String, &'static str> {
+        let delivery = self
+            .delivery
+            .as_ref()
+            .ok_or("The licensing carrier source is disabled.")?;
+        let token = delivery.open(carrier, &self.installation, &self.deployment)?;
+        if !key.is_some_and(|key| {
+            verifies_full_grant(&token, &self.installation, &self.deployment, now, key)
+        }) {
+            return Err("The opaque delivery didn't contain an exact issuer-verified grant.");
+        }
+        if !carrier
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'\\')
+        {
+            return Err("The accepted carrier encoding is not the canonical compact ASCII format.");
+        }
+        let installation = pg_quote_literal(&self.installation);
+        let deployment = pg_quote_literal(&self.deployment);
+        let carrier = pg_quote_literal(carrier);
+        let digest = format!("encode(sha256(convert_to({carrier}, 'UTF8')), 'hex')");
+        connection.simple_query(&format!(
+            "INSERT INTO licensing_accepted_carrier (installation_binding, deployment_binding, carrier, carrier_digest, accepted_at)
+             VALUES ({installation}, {deployment}, {carrier}, {digest}, statement_timestamp()) ON CONFLICT DO NOTHING"
+        )).await.map_err(|_| "Could not retain the verified opaque carrier receipt.")?;
+        let receipt = connection.simple_query(&format!(
+            "SELECT 'verified' FROM licensing_accepted_carrier WHERE installation_binding = {installation}
+             AND deployment_binding = {deployment} AND carrier_digest = {digest} AND carrier = {carrier}"
+        )).await.map_err(|_| "Could not verify the retained opaque carrier receipt.")?;
+        if receipt.rows.is_empty() {
+            return Err(
+                "The delivered entitlement conflicts with the original retained carrier receipt.",
+            );
+        }
+        Ok(token)
+    }
+
     async fn publish_once(&self, key: Option<&[u8]>) -> Result<(), &'static str> {
+        let carrier = self.read_carrier(key).await?;
         let installation = pg_quote_literal(&self.installation);
         let deployment = pg_quote_literal(&self.deployment);
         let grant = if self.use_accepted_store {
@@ -299,6 +498,24 @@ impl LicenseNoticeRuntime {
             observation.grant = Some(grant.clone());
         }
         canonical_time(&observation.now_utc).ok_or("Invalid licensing observation time.")?;
+        if let Some(carrier) = carrier {
+            match self
+                .verify_and_accept_carrier(
+                    &mut connection,
+                    &carrier.body,
+                    &observation.now_utc,
+                    key,
+                )
+                .await
+            {
+                Ok(token) => observation.grant = Some(token),
+                Err(message) if carrier.retained => {
+                    eprintln!("licensing carrier receipt rejected: {message}");
+                    observation.grant = Some(String::new());
+                }
+                Err(message) => return Err(message),
+            }
+        }
         let resolved = notice(&observation, &self.installation, &self.deployment, key);
         let trial_expires_at = if resolved == "none" && observation.grant.is_none() {
             let deadline = observation
@@ -340,11 +557,24 @@ pub fn spawn_from_env() {
         eprintln!("licensing notice: packaged issuer public key unavailable");
     }
     tokio::spawn(async move {
+        let mut pending = state.commissioning.as_ref();
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            match tokio::time::timeout(Duration::from_secs(8), state.publish_once(key.as_deref()))
+            if let Some(receipt) = pending {
+                match commission_trial(&state, &receipt.original_activated_at).await {
+                    Ok(true) => pending = None,
+                    Ok(false) => {
+                        eprintln!("licensing notice: approved Trial anchor conflicts with the retained state");
+                        pending = None;
+                    }
+                    Err(message) => {
+                        eprintln!("licensing notice: approved commissioning deferred: {message}")
+                    }
+                }
+            }
+            match tokio::time::timeout(Duration::from_secs(16), state.publish_once(key.as_deref()))
                 .await
             {
                 Ok(Ok(())) => {}
@@ -392,7 +622,17 @@ mod tests {
             URL_SAFE_NO_PAD.encode(document),
             URL_SAFE_NO_PAD.encode(sig.as_ref())
         );
-        observed.grant = Some(token.clone());
+        use fdai_http_runtime::installation_entitlement_transport as codec;
+        let private = [17; 32];
+        let recipient_public = codec::entitlement_recipient_public_key(&private);
+        let recipient = codec::entitlement_recipient(&recipient_public, &installation, &deployment)
+            .map_err(|e| e.to_string())?;
+        let carrier =
+            codec::seal_entitlement_token(token.as_bytes(), &recipient, &recipient_public)
+                .map_err(|e| e.to_string())?;
+        let delivered = codec::unseal_entitlement_token(&carrier, &recipient, &private)
+            .map_err(|e| e.to_string())?;
+        observed.grant = Some(String::from_utf8(delivered).map_err(|e| e.to_string())?);
         assert_eq!(
             notice(
                 &observed,

@@ -3,6 +3,7 @@ pub mod axum_server;
 pub mod console_routes;
 pub mod hub_security;
 pub mod hybrid_ocr;
+pub mod installation_entitlement_transport;
 pub mod live_infra;
 pub mod local_ocr;
 pub mod local_ocr_boxed;

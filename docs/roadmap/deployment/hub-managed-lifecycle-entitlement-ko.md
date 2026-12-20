@@ -1,7 +1,7 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 59e03b9921d4f0ee9a90bad79b37eab1b065618f
+translation_source_sha: 2408f98672b6720d14af6262e6c0718a0e197c0d
 translation_revised: 2026-12-20
 ---
 # Hub 관리형 사용권 연속성
@@ -14,9 +14,9 @@ translation_revised: 2026-12-20
 > Lifecycle Hub 설치 화면과 Console 직접 배포에서 시리얼을 선택적으로 입력해 등록할 수 있습니다.
 > 등록을 사용하는 설치기는 다이제스트로 고정한 애플리케이션 이미지가 실제 워크로드와
 > 일치하는지 확인한 뒤 보고합니다. 업데이트 확인 중 보고 기능은 별도로 설정할 수 있으며,
-> Agent가 서명한 최근 확인 결과가 필요합니다. 네이티브 Core는 Trial 상태를 알리고 기존에
-> 서명된 설치 사용권을 다시 검증할 수 있습니다. 시리얼을 통한 자동 사용권 전달과 네이티브
-> 설치에서 Trial 기준 시점을 자동으로 연결하는 작업은 남아 있습니다.
+> Agent가 서명한 최근 확인 결과가 필요합니다. 네이티브 Core는 승인된 Trial 증적을 처리하고,
+> 발급자가 올린 암호화된 사용권을 받아 검증 결과를 알릴 수 있습니다. 두 경로 모두 배포의
+> 원래 결속과 승인된 비공개 입력이 필요합니다.
 > [구현 원장](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md)을 참조하세요.
 
 ## 한눈에 보는 설계
@@ -72,6 +72,22 @@ Azure를 변경하거나 사용권을 활성화하지 않고 설치본만 등록
 유지합니다. 만료 후에도 관찰은 계속되지만, 유효한 사용권이 허용할 때까지 변경 작업은
 실행할 수 없습니다.
 
+온라인 전달을 사용하려면 Core에서 `FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=carrier`를
+선택하고, 승인된 Release Hub 주소와 범위, 소유자만 읽을 수 있는 설치 인증 정보와 X25519
+수신자 키 파일을 준비합니다. 두 파일은 각각
+`FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE`과 `FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE`로
+지정합니다. 설치 등록 클라이언트와 Core에는 승인된 소유자 전용 범위 파일을
+`FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE`로 지정합니다. 등록 시 이 파일을 처음 작성할
+때는 `FDAI_CUSTOMER_LIFECYCLE_INSTALLATION_ID`도 설정합니다. 비공개 입력은 승인된 배포
+프로필에서 준비하며, 고객이 별도 코드를 입력하지는 않습니다. Core는 설치본 등록 후 공개
+수신자 정보를 등록합니다. 권한이 있는 발급자는
+그 결속에 원본 사용권을 서명하고 `fdai-hub seal-installation-entitlement <public-recipient-receipt>`에
+비공개 표준입력으로 전달해 봉인합니다. Release Hub 운영자는 이 설치본에 암호화된 묶음만
+첨부합니다. 설치본은 이를 자동으로 받아 발급자와 두 결속을 검증한 다음 해당 묶음을 예약합니다.
+PostgreSQL에는 암호화된 수락 기록만 보관합니다. 발급자는 예약 전이라면 현재 다이제스트가
+일치하는 묶음만 교체할 수 있습니다. Core가 예약한 뒤에는 별도 교체 절차가 필요합니다. 이 설정을
+갖춘 기존 설치본은 재배포하지 않고 사용권을 수락할 수 있습니다.
+
 Lifecycle Hub는 승인된 업데이트 확인마다 연결된 테넌트와 구독, 설치본 식별자, 설치 환경에서
 확인한 Release 버전과 이미지 다이제스트를 보고합니다. Release Hub는 출처와 관측 시각을
 포함해 이 정보를 비공개로 보관하고, 적용 가능한 서명된 업데이트와 구분해 표시합니다.
@@ -92,12 +108,16 @@ Lifecycle Hub는 승인된 업데이트 확인마다 연결된 테넌트와 구�
 
 ## 기존 권한과 호환성
 
-승인된 네이티브 부트스트랩에서는 기존 `FDAI_INSTALLATION_BINDING`과
-`FDAI_LICENSE_DEPLOYMENT_BINDING`을 Core에 제공한 뒤
-`fdai-core-control-plane --activate-installation-trial <original-activation-utc>`를 실행합니다.
-현재 시각이 아니라 최초 설치 시 승인한 시각을 사용합니다. 같은 요청을 다시 실행해도 원래
-기준 시점은 바뀌지 않습니다. Core는 상태를 읽거나 알림을 발행할 때 Trial을 만들지 않으며,
-설치 바인딩이나 활성화 시각이 기존 기록과 충돌하면 활성화하지 않습니다.
+Trial을 자동으로 초기화하려면 기존 `FDAI_INSTALLATION_BINDING`과
+`FDAI_LICENSE_DEPLOYMENT_BINDING`을 Core에 제공하고, 배포 담당자가 승인한 증적을
+`FDAI_TRIAL_COMMISSIONING_RECEIPT_FILE`에 연결합니다. JSON의 `schema_version`은
+`fdai.trial-commissioning.v1`이며, 두 결속과 `original_activated_at`은 변경할 수 없는 원래
+배포 증적에서 가져옵니다. 현재 시각을 사용하지 않습니다. 승인된 네이티브 부트스트랩에서 두
+결속을 제공하고 `fdai-core-control-plane --activate-installation-trial <original-activation-utc>`를
+실행할 수도 있습니다. Core는 원래 증적을 한 번만 처리합니다. 같은 요청을 다시 실행해도
+기준 시점이 바뀌지 않으며, 초기화한 Trial 행이 유실되어도 다시 만들지 않습니다. 상태 조회나
+알림 발행은 Trial을 초기화하지 않습니다. 설치 결속이나 활성화 시각이 기존 기록과 충돌하면
+활성화하지 않습니다.
 
 Core는 `FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=postgres`를 설정해 PostgreSQL에서 이미
 수락한 전체 사용권을 읽거나, 기존 비공개 입력인 `FDAI_LICENSE_TOKEN`으로 제공된 전체 사용권을
