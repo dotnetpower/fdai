@@ -92,11 +92,28 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          cargo test --locked -p fdai-log-win
           cargo build --release --locked --target x86_64-pc-windows-msvc `
             -p fdai-deployment-cli --bin fdaictl `
-            -p fdai-log --bin fdai-log `
-            -p fdai-log-win --bin fdai-log-win
+            -p fdai-log --bin fdai-log
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows CLI build failed."
+          }
+
+          $previousRustFlags = $env:RUSTFLAGS
+          try {
+            $env:RUSTFLAGS = "$previousRustFlags -C target-feature=+crt-static".Trim()
+            cargo test --locked --target x86_64-pc-windows-msvc -p fdai-log-win
+            if ($LASTEXITCODE -ne 0) {
+              throw "Static-runtime fdai-log-win tests failed."
+            }
+            cargo build --release --locked --target x86_64-pc-windows-msvc `
+              -p fdai-log-win --bin fdai-log-win
+            if ($LASTEXITCODE -ne 0) {
+              throw "Static-runtime fdai-log-win build failed."
+            }
+          } finally {
+            $env:RUSTFLAGS = $previousRustFlags
+          }
 
           $cargoToml = Get-Content -Raw "tools_rs\fdai-log-win\Cargo.toml"
           if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
@@ -106,6 +123,21 @@ jobs:
           "fdai_log_win_version=$winVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
           $exePath = "target\x86_64-pc-windows-msvc\release\fdai-log-win.exe"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products "*" `
+            -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+            -find "VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) {
+            throw "MSVC dependency inspection tool is unavailable."
+          }
+          $imports = (& $dumpbin /nologo /dependents $exePath | Out-String)
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows executable dependency inspection failed."
+          }
+          if ($imports -match '(?im)^\s*(?:VCRUNTIME|MSVCP|CONCRT)[^\s\\/]*\.dll\s*$') {
+            Write-Host $imports
+            throw "fdai-log-win requires an external Visual C++ runtime DLL."
+          }
           $vi = (Get-Item $exePath).VersionInfo
           Write-Host "PE ProductName   : $($vi.ProductName)"
           Write-Host "PE ProductVersion: $($vi.ProductVersion)"
