@@ -299,6 +299,7 @@
               <p class="review-lead" data-i18n="reviewHelp">Confirm the target subscription, resource group, and Azure resources below before running.</p>
               <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint" data-i18n-aria-label="reviewTargetBlueprintAria">
                 <div class="rt-sub"><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
+                <div id="review-tenant-row" hidden><dt data-i18n="reviewTargetTenant">Azure tenant</dt><dd id="review-target-tenant" style="overflow-wrap:anywhere">-</dd></div>
                 <div class="rt-rg"><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
                 <div class="rt-region"><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region" class="mono-id">-</dd></div>
                 <div class="rt-runtime"><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
@@ -327,6 +328,11 @@
                   <span id="live-confirm-text"></span>
                 </label>
                 <p id="expired" class="warning" hidden data-i18n="expired">This review has expired or its expiry cannot be verified. Refresh status and request a current plan before approving.</p>
+                <div id="installation-serial-field" hidden>
+                  <label for="installation-serial" data-i18n="installationSerial">Customer installation serial (optional)</label>
+                  <input id="installation-serial" type="password" maxlength="19" autocomplete="off" aria-describedby="installation-serial-note">
+                  <p id="installation-serial-note" data-i18n="installationSerialNote">Sends the approved tenant and subscription to the Release Hub for enrollment, not license activation.</p>
+                </div>
                 <div class="button-row">
                   <button id="approve" type="submit" disabled data-i18n="approveDryRun">Run dry-run verification</button>
                   <button id="decline" type="button" class="secondary" disabled data-i18n="decline">Cancel plan</button>

@@ -70,6 +70,7 @@ PREBUILT_MIGRATOR_AVAILABLE=0
 PREBUILT_PGVECTOR_AVAILABLE=0
 VERIFY_LIVE=1
 DRY_RUN=0
+ENROLLMENT_TENANT=""
 
 WORK=""
 TEMP_FILES=()
@@ -277,6 +278,12 @@ while [[ $# -gt 0 ]]; do
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
+    --enroll-serial-stdin)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo "ERROR: --enroll-serial-stdin requires the approved tenant ID." >&2
+        exit 2
+      fi
+      ENROLLMENT_TENANT="$2"; shift 2 ;;
     --channel) RELEASE_CHANNEL="$2"; shift 2 ;;
     --source-acr) SOURCE_ACR="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
@@ -354,6 +361,12 @@ if [[ -n "$RELEASE_VERSION" ]]; then
   fi
 fi
 validate_safe_slug "--image-tag" "$IMAGE_TAG"
+if [[ -n "${ENROLLMENT_TENANT:-}" ]] && {
+  [[ "$DRY_RUN" -eq 1 || -z "$SUBSCRIPTION_ID" || -z "$RELEASE_HUB_URL" ]]
+}; then
+  echo "ERROR: serial enrollment requires a live install with an explicit subscription and Release Hub origin." >&2
+  exit 2
+fi
 if [[ "$PUBLISH_RELEASE_HUB" -eq 1 ]]; then
   if [[ -z "$RELEASE_HUB_URL" || -z "$RELEASE_VERSION" ]]; then
     echo "ERROR: --publish-release-hub requires both --release-hub-url and --release-version" >&2
@@ -485,11 +498,35 @@ for req_bin in az jq openssl sha1sum sha256sum awk; do
   fi
 done
 
-if [[ -n "$SUBSCRIPTION_ID" ]]; then
-  az account set --subscription "$SUBSCRIPTION_ID"
+if [[ -n "${ENROLLMENT_TENANT:-}" ]]; then
+  ACCOUNT_JSON="$(az account show --subscription "$SUBSCRIPTION_ID" --query '{subscription_id:id,tenant_id:tenantId}' -o json)"
+  SUB_ID="$(jq -er '.subscription_id | strings | select(length > 0)' <<<"$ACCOUNT_JSON")"
+  TENANT_ID="$(jq -er '.tenant_id | strings | select(length > 0)' <<<"$ACCOUNT_JSON")"
+  if [[ "${TENANT_ID,,}" != "${ENROLLMENT_TENANT,,}" || "${SUB_ID,,}" != "${SUBSCRIPTION_ID,,}" ]]; then
+    echo "ERROR: Azure account does not match the approved serial enrollment target." >&2
+    exit 2
+  fi
+  ENROLLMENT_HELPER="${FDAI_ENROLLMENT_HELPER:-fdai-hub}"
+  if ! command -v "$ENROLLMENT_HELPER" >/dev/null 2>&1; then
+    echo "ERROR: fdai-hub is required to redeem a customer installation serial." >&2
+    exit 2
+  fi
+  if ! "$ENROLLMENT_HELPER" enroll-serial "$TENANT_ID" "$SUB_ID" "$RELEASE_HUB_URL" >/dev/null; then
+    echo "ERROR: installation enrollment was not confirmed. No Azure resources were changed by this invocation." >&2
+    exit 1
+  fi
+  echo "[deploy-console-azure] Customer installation enrolled. No license was activated by enrollment."
+  # Enrollment must not be followed by operations in the shared CLI's mutable default subscription.
+  az() {
+    command az "$@" --subscription "$SUB_ID"
+  }
+else
+  if [[ -n "$SUBSCRIPTION_ID" ]]; then
+    az account set --subscription "$SUBSCRIPTION_ID"
+  fi
+  SUB_ID="$(az account show --query id -o tsv)"
+  TENANT_ID="$(az account show --query tenantId -o tsv)"
 fi
-SUB_ID="$(az account show --query id -o tsv)"
-TENANT_ID="$(az account show --query tenantId -o tsv)"
 DEPLOYER_OID="$(az ad signed-in-user show --query id -o tsv)"
 SUB_HASH="$(printf '%s' "$SUB_ID" | sha256sum | cut -c1-6)"
 

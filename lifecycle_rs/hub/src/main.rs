@@ -74,7 +74,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
 
 fn print_hub_help() {
     println!(
-        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]",
+        "fdai-hub {}\n\nUsage:\n  fdai-hub [start] [--runtime aks|aca] [--database managed|self-hosted] [--region <azure-region>] [--resource-group <name>] [--edition <lite|standard|enterprise|role-*>] [--lang en|ko]\n           [--mode production|test] [--release-hub <url>] [--host <ip>] [--port <port>] [--check]\n  fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]\n           Read the customer serial from standard input. Enrollment isn't license activation.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -88,6 +88,24 @@ async fn main() {
     }
     if raw_args.iter().any(|a| a == "-V" || a == "--version") {
         println!("fdai-hub {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if raw_args.first().is_some_and(|verb| verb == "enroll-serial") {
+        let (tenant, subscription, origin) = match &raw_args[1..] {
+            [tenant, subscription] => (tenant, subscription, None),
+            [tenant, subscription, origin] => (tenant, subscription, Some(origin.as_str())),
+            _ => {
+                eprintln!("Usage: fdai-hub enroll-serial <tenant-id> <subscription-id> [release-hub-origin]");
+                std::process::exit(2);
+            }
+        };
+        match fdai_hub::customer_enrollment::enroll_from_stdin(tenant, subscription, origin).await {
+            Ok(receipt) => println!("{}", serde_json::json!(receipt)),
+            Err(message) => {
+                eprintln!("{message}");
+                std::process::exit(1);
+            }
+        }
         return;
     }
     let desc = fdai_hub::build_service_descriptor();

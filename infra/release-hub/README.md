@@ -87,9 +87,11 @@ after one day if unclaimed. The list retains only its suffix. An enrolled instal
 version and image-digest observations with its own credential and bound tenant and subscription.
 The history is attributed to that installation, not independently verified Azure ownership.
 
-The repository does not yet connect either installer or scheduled Lifecycle Hub checks to this
-preview. Enrollment doesn't mint or activate an entitlement. The existing public catalog and
-signature checks do not change. See [Customer installation serial design](../../docs/roadmap/deployment/hub-managed-lifecycle-entitlement.md#customer-installation-serial).
+The Lifecycle Hub setup form and direct Console installer support optional serial enrollment.
+Configured manual and scheduled update checks can report a fresh signed workload observation.
+Enrollment doesn't mint or activate an entitlement, and existing public catalog and signature
+checks don't change.
+See [Customer installation serial design](../../docs/roadmap/deployment/hub-managed-lifecycle-entitlement.md#customer-installation-serial).
 
 ## Install the signed root
 

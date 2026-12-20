@@ -295,6 +295,8 @@ pub struct PlanReportRecord {
     pub summary: String,
     pub reported_at: String,
     pub received_at: String,
+    #[serde(default)]
+    pub authenticated: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -663,6 +665,7 @@ pub struct LifecycleHubState {
     pub remote_policy: fdai_http_runtime::HubRemotePolicy,
     pub authenticator: fdai_http_runtime::OperatorAuthenticator,
     pub op_semaphore: Arc<tokio::sync::Semaphore>,
+    pub update_check_lock: tokio::sync::Mutex<()>,
     pub dev_channel_enabled: bool,
     pub hub_key_id: String,
     pub hub_public_key_b64: String,
@@ -823,6 +826,7 @@ impl LifecycleHubState {
             remote_policy,
             authenticator,
             op_semaphore: Arc::new(tokio::sync::Semaphore::new(16)),
+            update_check_lock: tokio::sync::Mutex::new(()),
             dev_channel_enabled,
             hub_key_id,
             hub_public_key_b64,

@@ -1,7 +1,7 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 32aff10589cb3fc1955cf54a435856c421d7cb81
+translation_source_sha: cb64820b595299aaab456d204f0628fd85af05da
 translation_revised: 2026-12-20
 ---
 # Hub 관리형 사용권 연속성
@@ -11,9 +11,10 @@ translation_revised: 2026-12-20
 기준 시점을 보존합니다.
 
 > **상태:** Release Hub 레지스트리 프리뷰는 시리얼 발급, 등록, 버전 보고 이력을 지원합니다.
-> 두 설치기와 예약 업데이트 확인은 아직 이 레지스트리에 연결되지 않았습니다.
-> [구현 원장](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md)은
-> 이전 사용권 전달 작업과 아직 연결되지 않은 네이티브 런타임을 구분합니다.
+> Lifecycle Hub 설치 화면과 Console 직접 배포에서 시리얼을 선택적으로 입력해 등록할 수 있습니다.
+> 업데이트 확인 중 보고 기능을 별도로 설정할 수 있으며, 최근에 서명된 워크로드 확인 결과가
+> 필요합니다. 네이티브 사용권 활성화는 아직 연결되지 않았습니다.
+> [구현 원장](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md)을 참조하세요.
 
 ## 한눈에 보는 설계
 
@@ -41,6 +42,14 @@ Lifecycle Hub 설치기나 Console 설치기에 이 시리얼 하나만 입력�
 기존 연결을 가져갈 수는 없습니다. 이력에서는 시리얼 일부를 가립니다. 정기 업데이트 확인,
 URL, 로그 또는 공개 카탈로그에는 시리얼을 남기지 않습니다.
 
+프리뷰에서는 `FDAI_CUSTOMER_RELEASE_HUB_ORIGIN`을 설정하고, 설치기가 소유자만 읽을 수 있는
+인증 정보를 `FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE`에서 읽도록 준비합니다.
+Lifecycle Hub 설치 화면은 실제 배포를 승인할 때만 시리얼을 보냅니다. Console 직접 설치기는
+명시적인 구독과 Release Hub 주소를 지정한 경우 `--enroll-serial-stdin <approved-tenant-id>`를
+받습니다. 시리얼은 명령 인자가 아닌 비공개 표준입력으로 전달하세요. 기존 설치본을 등록할 때는
+같은 방식으로 `fdai-hub enroll-serial <tenant-id> <subscription-id>`를 사용합니다. 이 명령은
+Azure를 변경하거나 사용권을 활성화하지 않고 설치본만 등록합니다.
+
 설치본에 결속된 사용권은 권한이 있는 기존 발급자가 발급합니다. Hub는 해당 설치본의 암호화된
 사용권 묶음을 찾을 수 있지만 사용권을 만들 수는 없습니다. 설치본에서 사용권을 검증하고
 수락해야 [Console Trial 만료 표시](../fork-and-sequencing/capability-licensing-ko.md#trial-만료-워터마크)가
@@ -56,6 +65,15 @@ Lifecycle Hub는 승인된 업데이트 확인마다 연결된 테넌트와 구�
 워크로드 상태를 다시 확인한 경우에만 버전을 갱신합니다. 관측 정보가 없거나 오래됐거나 확인에
 실패한 경우 새 버전이 설치됐다고 표시하지 않습니다. 이 보고는 Azure 소유권을 증명하거나
 업데이트 적용을 승인하지 않습니다. 기존 승인, 서명, 채널, 유효기간 및 회수 검사는 유지합니다.
+
+프리뷰에서 보고를 사용하려면 Lifecycle Hub 환경의 `FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE`에
+배포 담당 환경이 관리하는 JSON 파일을 지정합니다. 이 파일은 등록 시 반환된 레지스트리
+`installation_id`를 로컬 `lifecycle_installation_id`, `tenant_id`, `subscription_id`에 연결합니다.
+등록에 사용했던 비공개 인증 정보와 Hub 주소를 그대로 사용합니다. 수동 및 예약 업데이트 확인은
+적용된 Plan의 Console 이미지 다이제스트가 실제 워크로드와 일치하고 Agent가 서명한 최근 확인
+결과가 있을 때만 보고합니다. 첫 배포 후 이런 결과가 없거나, 확인 결과가 오래됐거나, Plan이
+실패했거나 롤백된 경우에는 새 설치 버전을 보고하지 않습니다. 보고 실패는 업데이트 확인 결과와
+구분해 표시합니다.
 
 ## 기존 권한과 호환성
 

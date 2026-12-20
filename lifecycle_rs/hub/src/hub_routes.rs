@@ -741,6 +741,7 @@ async fn handle_post_report(
         summary,
         reported_at: reported_at.clone(),
         received_at: now_s.clone(),
+        authenticated: provided_sig.is_some(),
     });
     if matches!(outcome.as_str(), "succeeded" | "applied") {
         if let Some(inst) = guard.installations.get_mut(&inst_id) {
@@ -1327,6 +1328,7 @@ async fn handle_catalog_updates_get(State(st): State<Arc<LifecycleHubState>>) ->
 }
 
 pub async fn execute_live_update_check(st: &Arc<LifecycleHubState>) -> Result<Value, HubError> {
+    let _check = st.update_check_lock.try_lock().map_err(|_| HubError::conflict("update_check_in_progress"))?;
     let (endpoint, pinned_pk, cur_accepted, trust_snap) = match st.data.read() {
         Ok(g) => (
             g.release_connection.endpoint.clone(),
@@ -1374,7 +1376,7 @@ pub async fn execute_live_update_check(st: &Arc<LifecycleHubState>) -> Result<Va
         "change": change,
         "integrity": tuf_integrity,
     });
-    let check_rec = json!({
+    let mut check_rec = json!({
         "checked_at": format_utc_rfc3339_now(),
         "outcome": outcome,
         "detail": if all_verified { "Catalog export and TUF roles verified." } else { "Catalog signature or TUF verification failed." },
@@ -1382,7 +1384,8 @@ pub async fn execute_live_update_check(st: &Arc<LifecycleHubState>) -> Result<Va
         "plans": [],
         "integrity": tuf_integrity,
     });
-    if let Ok(mut guard) = st.data.write() {
+    {
+        let mut guard = st.data.write().map_err(|_| HubError::unavailable("storage_unavailable"))?;
         guard.last_update_check = Some(check_rec.clone());
         if all_verified {
             guard.pending_candidate_export = Some(json!({
@@ -1393,7 +1396,16 @@ pub async fn execute_live_update_check(st: &Arc<LifecycleHubState>) -> Result<Va
                 "key_id": key_id,
             }));
         }
-        let _ = st.persist(&guard);
+        st.persist(&guard)?;
+    }
+    if let Some(observation) = crate::customer_enrollment::report_on_update_check(st, &endpoint).await {
+        let mut guard = st.data.write().map_err(|_| HubError::unavailable("storage_unavailable"))?;
+        let still_current = guard.last_update_check.as_ref() == Some(&check_rec);
+        check_rec["customer_observation"] = observation;
+        if still_current {
+            guard.last_update_check = Some(check_rec.clone());
+            st.persist(&guard)?;
+        }
     }
     Ok(check_rec)
 }

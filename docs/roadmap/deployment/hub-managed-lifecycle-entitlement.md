@@ -8,9 +8,10 @@ the Hub a licensing authority. It preserves the existing installation/deployment
 and original Trial anchor through upgrades, imports and recovery.
 
 > **Status:** The Release Hub registry preview supports serial issuance, enrollment and reported
-> version history. Neither installer nor the scheduled update check is connected to that
-> registry yet. The [implementation ledger](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md)
-> distinguishes earlier entitlement delivery work from the open native runtime integration.
+> version history. The Lifecycle Hub setup form and direct Console deployment accept an optional
+> serial for enrollment. Opt-in update check reporting requires a recent signed workload
+> readback. Native entitlement activation remains open. See the
+> [implementation ledger](../../roadmap-implementation/deployment/hub-managed-lifecycle-entitlement.md).
 
 ## Design at a glance
 
@@ -39,6 +40,15 @@ Azure tenant and subscription. An exact retry is safe; a second installation or 
 cannot take over the binding. Mask the serial in history. Do not send it on recurring update
 checks or store it in URLs, logs or public catalogs.
 
+For the preview, configure `FDAI_CUSTOMER_RELEASE_HUB_ORIGIN` and provision the installer with
+an owner-readable credential at `FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE`. The Lifecycle Hub
+setup form sends the serial only when you approve a live deployment. The direct Console
+installer accepts `--enroll-serial-stdin <approved-tenant-id>` together with an explicit
+subscription and Release Hub origin. Pass the serial through private standard input, not as an
+argument. For an existing installation, use `fdai-hub enroll-serial <tenant-id> <subscription-id>`
+with the same private input. This command registers the installation without changing Azure or
+activating a license.
+
 The authorized licensing issuer still issues the installation-bound entitlement. The Hub can
 look up the associated opaque carrier for this installation, but cannot mint a license. Only
 verified local acceptance changes the [Console's Trial expiry notice](../fork-and-sequencing/capability-licensing.md#trial-expiry-watermark).
@@ -54,6 +64,15 @@ version. An install or rollback changes it only after workload readback. A missi
 failed observation isn't a newer installed version. The report isn't Azure ownership proof or
 permission to apply an update. Existing approval, signature, channel, expiry and recall checks
 continue to apply.
+
+For preview reporting, set `FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE` in the Lifecycle Hub
+environment to a deployment-owned JSON file. It binds the registry `installation_id` returned
+by enrollment to the local `lifecycle_installation_id`, `tenant_id` and `subscription_id`. Use
+the same private credential and configured origin as enrollment. The manual and scheduled
+update checks report only a fresh signed Agent receipt for an applied Plan whose live readback
+matched the Console image digest. The first deployment without such a receipt, stale evidence,
+and failed or rolled-back Plans don't report a new installed version. A failed report appears
+separately from the update check outcome.
 
 ## Existing authority and compatibility
 
