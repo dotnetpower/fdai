@@ -36,6 +36,14 @@ spec:
               value: "8014"
             - name: FDAI_AZURE_INVENTORY_OBSERVER_ENABLED
               value: "1"
+            - name: FDAI_LOG_OBSERVER_ENABLED
+              value: "1"
+            - name: FDAI_SHIELD_LIVE_OBSERVER_ENABLED
+              value: "1"
+            - name: FDAI_SHIELD_LIVE_OBSERVER_INTERVAL_SECS
+              value: "120"
+            - name: FDAI_SHIELD_SILENCE_WATCHDOG_SECS
+              value: "300"
           livenessProbe:
             httpGet:
               path: /healthz

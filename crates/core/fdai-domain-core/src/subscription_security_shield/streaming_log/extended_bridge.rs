@@ -303,6 +303,7 @@ pub fn synthesize_extended_runtime_events(
         {
             let mut attrs = BTreeMap::new();
             attrs.insert(String::from("approved_corp_cidr"), String::from("false"));
+            attrs.insert(String::from("added_cidr"), rec.modified_properties_summary.clone());
             attrs.insert(String::from("cidr"), rec.modified_properties_summary.clone());
             push_runtime_event(
                 &mut events,
@@ -321,6 +322,12 @@ pub fn synthesize_extended_runtime_events(
         if op.contains("cross-tenant") || op.contains("crosstenant") || op.contains("b2b direct") {
             let mut attrs = BTreeMap::new();
             attrs.insert(String::from("approved_partner"), String::from("false"));
+            let partner_tid = if !rec.target_hint.trim().is_empty() {
+                rec.target_hint.trim().to_string()
+            } else {
+                rec.modified_properties_summary.trim().to_string()
+            };
+            attrs.insert(String::from("partner_tenant_id"), partner_tid);
             push_runtime_event(
                 &mut events,
                 "m365_audit",
@@ -477,6 +484,10 @@ pub fn synthesize_extended_runtime_events(
             let mut attrs = BTreeMap::new();
             attrs.insert(String::from("owned_domain"), String::from("false"));
             attrs.insert(
+                String::from("added_redirect_uri"),
+                rec.modified_properties_summary.clone(),
+            );
+            attrs.insert(
                 String::from("redirect_uri"),
                 rec.modified_properties_summary.clone(),
             );
@@ -568,6 +579,92 @@ pub fn synthesize_extended_runtime_events(
                 &mut events,
                 "arm_activity",
                 "policy_assignment_updated",
+                arm.timestamp_ms,
+                arm.caller.clone(),
+                arm.caller_ip.clone(),
+                arm.resource_id.clone(),
+                sub,
+                attrs,
+            );
+        } else if op.contains("cognitiveservices/accounts/regeneratekey") {
+            let mut attrs = BTreeMap::new();
+            attrs.insert(String::from("operation"), arm.operation.clone());
+            push_runtime_event(
+                &mut events,
+                "arm_activity",
+                "ai_key_regenerated",
+                arm.timestamp_ms,
+                arm.caller.clone(),
+                arm.caller_ip.clone(),
+                arm.resource_id.clone(),
+                sub,
+                attrs,
+            );
+        } else if op.contains("cognitiveservices/accounts/raipolicies")
+            || op.contains("cognitiveservices/accounts/raiblocklists")
+        {
+            let mut attrs = BTreeMap::new();
+            attrs.insert(String::from("rai_weakened"), String::from("true"));
+            attrs.insert(String::from("prompt_shield_disabled"), String::from("true"));
+            push_runtime_event(
+                &mut events,
+                "arm_activity",
+                "ai_rai_policy_write",
+                arm.timestamp_ms,
+                arm.caller.clone(),
+                arm.caller_ip.clone(),
+                arm.resource_id.clone(),
+                sub,
+                attrs,
+            );
+        } else if op.contains("cognitiveservices/accounts/deployments/write") {
+            let mut attrs = BTreeMap::new();
+            attrs.insert(String::from("operation"), arm.operation.clone());
+            attrs.insert(String::from("sku_tier"), String::from("GlobalStandard"));
+            push_runtime_event(
+                &mut events,
+                "arm_activity",
+                "ai_model_deployment_quota",
+                arm.timestamp_ms,
+                arm.caller.clone(),
+                arm.caller_ip.clone(),
+                arm.resource_id.clone(),
+                sub,
+                attrs,
+            );
+        } else if op.contains("cognitiveservices/deletedaccounts")
+            || (op.contains("cognitiveservices/accounts/write") && op.contains("restore"))
+        {
+            let mut attrs = BTreeMap::new();
+            attrs.insert(String::from("operation"), arm.operation.clone());
+            push_runtime_event(
+                &mut events,
+                "arm_activity",
+                "ai_soft_deleted_restore",
+                arm.timestamp_ms,
+                arm.caller.clone(),
+                arm.caller_ip.clone(),
+                arm.resource_id.clone(),
+                sub,
+                attrs,
+            );
+        } else if (op.contains("compute/virtualmachines/write")
+            || op.contains("compute/virtualmachinescalesets/write")
+            || op.contains("containerservice/managedclusters/agentpools/write")
+            || op.contains("machinelearningservices/workspaces/computes/write")
+            || op.contains("app/managedenvironments/write"))
+            && super::super::is_azure_gpu_sku_or_workload(
+                &arm.resource_id,
+                &arm.operation,
+                &arm.resource_id,
+            )
+        {
+            let mut attrs = BTreeMap::new();
+            attrs.insert(String::from("vm_sku"), arm.resource_id.clone());
+            push_runtime_event(
+                &mut events,
+                "arm_activity",
+                "gpu_compute_created",
                 arm.timestamp_ms,
                 arm.caller.clone(),
                 arm.caller_ip.clone(),

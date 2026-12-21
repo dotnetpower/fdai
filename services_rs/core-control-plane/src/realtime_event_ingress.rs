@@ -136,6 +136,9 @@ fn classify_eventgrid_severity(event_type: &str, subject: &str, operation_name: 
         || subj_low.contains("/microsoft.resources/deployments/");
     let is_security_critical = subj_low.contains("roleassignments")
         || subj_low.contains("roledefinitions")
+        || subj_low.contains("policyassignments")
+        || subj_low.contains("policyexemptions")
+        || subj_low.contains("diagnosticsettings")
         || subj_low.contains("networksecuritygroups")
         || subj_low.contains("azurefirewalls")
         || subj_low.contains("firewallpolicies")
@@ -145,10 +148,19 @@ fn classify_eventgrid_severity(event_type: &str, subject: &str, operation_name: 
         || subj_low.contains("sql/servers")
         || subj_low.contains("dbforpostgresql")
         || subj_low.contains("dbformysql")
+        || subj_low.contains("cognitiveservices")
+        || subj_low.contains("machinelearningservices")
+        || subj_low.contains("compute/virtualmachines")
+        || subj_low.contains("compute/virtualmachinescalesets")
+        || subj_low.contains("containerservice/managedclusters")
         || subj_low.contains("awsconnector/s3")
         || subj_low.contains("codesigning")
         || subj_low.contains("purview")
         || op_low.contains("listkeys")
+        || op_low.contains("regeneratekey")
+        || op_low.contains("raipolicies")
+        || op_low.contains("defenderforaisettings")
+        || op_low.contains("servicelimits")
         || op_low.contains("runcommand")
         || op_low.contains("roleassignments");
     if et_low.contains("delete") {
@@ -157,6 +169,8 @@ fn classify_eventgrid_severity(event_type: &str, subject: &str, operation_name: 
         } else {
             "critical"
         }
+    } else if et_low.contains("failure") && is_security_critical {
+        "high"
     } else if et_low.contains("policy") || is_security_critical {
         "high"
     } else if et_low.contains("write") || et_low.contains("action") {
@@ -221,12 +235,21 @@ struct IngressDedupState {
 pub struct RealtimeIngressState {
     database_url: Option<String>,
     relay_tx: Option<mpsc::Sender<RelayChangeNotification>>,
+    shield_state: Option<crate::subscription_shield_gateway::SubscriptionShieldGatewayState>,
     dedup: Arc<Mutex<IngressDedupState>>,
 }
 
 impl RealtimeIngressState {
     #[must_use]
     pub fn from_env(relay_tx: Option<mpsc::Sender<RelayChangeNotification>>) -> Self {
+        Self::from_env_with_shield(relay_tx, None)
+    }
+
+    #[must_use]
+    pub fn from_env_with_shield(
+        relay_tx: Option<mpsc::Sender<RelayChangeNotification>>,
+        shield_state: Option<crate::subscription_shield_gateway::SubscriptionShieldGatewayState>,
+    ) -> Self {
         let database_url = std::env::var("FDAI_DATABASE_URL")
             .ok()
             .or_else(|| std::env::var("FDAI_STATE_STORE_DSN").ok())
@@ -235,6 +258,7 @@ impl RealtimeIngressState {
         Self {
             database_url,
             relay_tx,
+            shield_state,
             dedup: Arc::new(Mutex::new(IngressDedupState::default())),
         }
     }
@@ -672,6 +696,10 @@ async fn handle_azure_eventgrid_push(
     if let Some(code) = validation_code {
         return (StatusCode::OK, Json(json!({ "validationResponse": code }))).into_response();
     }
+    // Bridge verified Event Grid resource mutations directly into Subscription Shield & Invariant engine
+    if let Some(ref shield) = st.shield_state {
+        let _ = shield.evaluate_eventgrid_webhook_payload(&body);
+    }
     ingest_verified_events(&st, events).await.into_response()
 }
 
@@ -818,5 +846,35 @@ mod tests {
         let (node_sql, link_sql) = build_ingress_change_node_sql(&ev, "scope-abc/rg/kv-1", "2026-12-15T10:00:00Z", "high");
         assert!(node_sql.contains("'Change'"));
         assert!(link_sql.contains("FROM ontology_resource WHERE id ="));
+    }
+
+    #[test]
+    fn eventgrid_classifies_aoai_and_gpu_writes_as_high_and_bridges_into_shield() {
+        let aoai_ev = json!([{
+            "id": "eg-aoai-001",
+            "eventType": "Microsoft.Resources.ResourceWriteSuccess",
+            "subject": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-1/deployments/gpt5",
+            "eventTime": "2026-12-22T01:10:00Z",
+            "data": {
+                "operationName": "Microsoft.CognitiveServices/accounts/deployments/write",
+                "authorization": { "evidence": { "principalId": "attacker-oid" } }
+            }
+        }, {
+            "id": "eg-gpu-002",
+            "eventType": "Microsoft.Resources.ResourceWriteSuccess",
+            "subject": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-gpu/providers/Microsoft.Compute/virtualMachines/vm-h100",
+            "eventTime": "2026-12-22T01:10:05Z",
+            "data": {
+                "operationName": "Microsoft.Compute/virtualMachines/write"
+            }
+        }]);
+        let (_val, parsed) = parse_azure_eventgrid_payload(&aoai_ev);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].severity, "high");
+        assert_eq!(parsed[1].severity, "high");
+
+        let shield = crate::subscription_shield_gateway::SubscriptionShieldGatewayState::new(None);
+        let evaluated = shield.evaluate_eventgrid_webhook_payload(&aoai_ev);
+        assert_eq!(evaluated, 1, "Event Grid AOAI mutation must evaluate in Subscription Shield");
     }
 }

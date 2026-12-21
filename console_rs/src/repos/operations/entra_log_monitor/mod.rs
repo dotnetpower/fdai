@@ -34,15 +34,34 @@ pub const DEFAULT_ENTRA_POLL_INTERVAL_SECS: u64 = 900;
 
 const MIN_ENTRA_POLL_INTERVAL_SECS: u64 = 60;
 const REFRESH_COOLDOWN_SECS: i64 = 30;
-const MAX_GRAPH_PAGES: usize = 3;
+const MAX_GRAPH_PAGES: usize = 10;
 const HTTP_TIMEOUT_SECS: u64 = 12;
 const MAX_HTTP_BODY_BYTES: usize = 4 * 1024 * 1024;
 const ENTRA_LOG_SCHEMA_VERSION: &str = "fdai.console.entra_log_analysis.v1";
 const GRAPH_RESOURCE: &str = "https://graph.microsoft.com";
 const GRAPH_SIGNINS_URL: &str = "https://graph.microsoft.com/v1.0/auditLogs/signIns?$top=200";
+const GRAPH_BETA_SIGNINS_URL: &str = "https://graph.microsoft.com/beta/auditLogs/signIns?$top=200";
 const GRAPH_DIRECTORY_AUDITS_URL: &str =
     "https://graph.microsoft.com/v1.0/auditLogs/directoryAudits?$top=200";
 const LOG_ANALYTICS_RESOURCE: &str = "https://api.loganalytics.io";
+
+fn window_duration_ms(window: &str) -> i64 {
+    match normalize_window(window) {
+        "24h" => 24 * 3_600 * 1_000,
+        "30d" => 30 * 86_400 * 1_000,
+        "90d" => 90 * 86_400 * 1_000,
+        _ => 7 * 86_400 * 1_000,
+    }
+}
+
+fn window_kql_ago(window: &str) -> &'static str {
+    match normalize_window(window) {
+        "24h" => "24h",
+        "30d" => "30d",
+        "90d" => "90d",
+        _ => "7d",
+    }
+}
 
 static PSEUDONYM_KEY: OnceLock<hmac::Key> = OnceLock::new();
 static ENTRA_SNAPSHOT_CACHE: OnceLock<RwLock<Option<Value>>> = OnceLock::new();
@@ -367,12 +386,17 @@ type HttpsClient = Client<
 >;
 
 fn build_https_client() -> HttpsClient {
-    let https = HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_only()
-        .enable_http1()
-        .build();
-    Client::builder(TokioExecutor::new()).build(https)
+    static SHARED_HTTPS_CLIENT: OnceLock<HttpsClient> = OnceLock::new();
+    SHARED_HTTPS_CLIENT
+        .get_or_init(|| {
+            let https = HttpsConnectorBuilder::new()
+                .with_webpki_roots()
+                .https_only()
+                .enable_http1()
+                .build();
+            Client::builder(TokioExecutor::new()).build(https)
+        })
+        .clone()
 }
 
 async fn http_get_graph_json(url: &str, bearer: &str) -> Result<Value, (u16, String)> {
@@ -380,36 +404,64 @@ async fn http_get_graph_json(url: &str, bearer: &str) -> Result<Value, (u16, Str
         return Err((400, String::from("unsafe_graph_url")));
     }
     let client = build_https_client();
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri(url)
-        .header("authorization", format!("Bearer {bearer}"))
-        .header("accept", "application/json")
-        .header("user-agent", "fdai-console-entra-monitor/1.0")
-        .body(Full::new(Bytes::new()))
-        .map_err(|e| (0, format!("graph_req_build:{e}")))?;
+    const MAX_ATTEMPTS: usize = 3;
+    for attempt in 1..=MAX_ATTEMPTS {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(url)
+            .header("authorization", format!("Bearer {bearer}"))
+            .header("accept", "application/json")
+            .header("user-agent", "fdai-console-entra-monitor/1.0")
+            .body(Full::new(Bytes::new()))
+            .map_err(|e| (0, format!("graph_req_build:{e}")))?;
 
-    let resp = tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req))
-        .await
-        .map_err(|_| (504, String::from("graph_request_timeout")))?
-        .map_err(|e| (502, format!("graph_transport_error:{e}")))?;
+        let resp = match tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_millis(250 * attempt as u64)).await;
+                    continue;
+                }
+                return Err((502, format!("graph_transport_error:{e}")));
+            }
+            Err(_) => {
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_millis(250 * attempt as u64)).await;
+                    continue;
+                }
+                return Err((504, String::from("graph_request_timeout")));
+            }
+        };
 
-    let status = resp.status();
-    if status.is_redirection() {
-        return Err((status.as_u16(), String::from("graph_redirect_blocked")));
+        let status = resp.status();
+        if status.is_redirection() {
+            return Err((status.as_u16(), String::from("graph_redirect_blocked")));
+        }
+        let code = status.as_u16();
+        let retry_after_secs = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map(|s| s.clamp(1, 15));
+        if matches!(code, 429 | 502 | 503 | 504) && attempt < MAX_ATTEMPTS {
+            tokio::time::sleep(Duration::from_secs(retry_after_secs.unwrap_or(attempt as u64).min(10))).await;
+            continue;
+        }
+        if !status.is_success() {
+            return Err((code, format!("graph_http_{code}")));
+        }
+
+        let limited = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES);
+        let collected = tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), limited.collect())
+            .await
+            .map_err(|_| (504, String::from("graph_body_timeout")))?
+            .map_err(|e| (502, format!("graph_body_error:{e}")))?;
+
+        return serde_json::from_slice::<Value>(&collected.to_bytes())
+            .map_err(|e| (502, format!("graph_invalid_json:{e}")));
     }
-    if !status.is_success() {
-        return Err((status.as_u16(), format!("graph_http_{}", status.as_u16())));
-    }
-
-    let limited = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES);
-    let collected = tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), limited.collect())
-        .await
-        .map_err(|_| (504, String::from("graph_body_timeout")))?
-        .map_err(|e| (502, format!("graph_body_error:{e}")))?;
-
-    serde_json::from_slice::<Value>(&collected.to_bytes())
-        .map_err(|e| (502, format!("graph_invalid_json:{e}")))
+    Err((503, String::from("graph_retry_exhausted")))
 }
 
 async fn fetch_graph_paginated(initial_url: &str, bearer: &str) -> SurfaceCollectResult {
@@ -466,6 +518,7 @@ async fn fetch_graph_paginated(initial_url: &str, bearer: &str) -> SurfaceCollec
 async fn query_log_analytics_entra(
     adapter: &KeylessAzureAdapter,
     workspace_id: &str,
+    window: &str,
 ) -> SurfaceCollectResult {
     if !is_safe_workspace_id(workspace_id) {
         return SurfaceCollectResult {
@@ -489,9 +542,35 @@ async fn query_log_analytics_entra(
         "https://api.loganalytics.io/v1/workspaces/{}/query",
         workspace_id.trim()
     );
-    let body = json!({
-        "query": "SigninLogs | where TimeGenerated > ago(7d) | project TimeGenerated, UserPrincipalName, IPAddress, ResultType, ConditionalAccessStatus, RiskLevelDuringSignIn, RiskState, RiskDetail, AppDisplayName, ClientAppUsed | take 200"
-    });
+    let ago = window_kql_ago(window);
+    let kql = format!(
+        "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs, AuditLogs \
+         | where TimeGenerated > ago({ago}) \
+         | project TimeGenerated, Type, \
+           UserPrincipalName=coalesce(column_ifexists('UserPrincipalName', ''), column_ifexists('ServicePrincipalName', ''), column_ifexists('AppId', ''), ''), \
+           IPAddress=coalesce(column_ifexists('IPAddress', ''), ''), \
+           ResultType=coalesce(tostring(column_ifexists('ResultType', '')), ''), \
+           ConditionalAccessStatus=coalesce(column_ifexists('ConditionalAccessStatus', ''), ''), \
+           RiskLevelDuringSignIn=coalesce(column_ifexists('RiskLevelDuringSignIn', ''), column_ifexists('RiskLevelAggregated', ''), ''), \
+           RiskState=coalesce(column_ifexists('RiskState', ''), ''), \
+           RiskDetail=coalesce(column_ifexists('RiskDetail', ''), ''), \
+           RiskEventTypes_V2=column_ifexists('RiskEventTypes_V2', dynamic(null)), \
+           LocationDetails=column_ifexists('LocationDetails', dynamic(null)), \
+           DeviceDetail=column_ifexists('DeviceDetail', dynamic(null)), \
+           AuthenticationProtocol=coalesce(column_ifexists('AuthenticationProtocol', ''), ''), \
+           AuthenticationRequirement=coalesce(column_ifexists('AuthenticationRequirement', ''), ''), \
+           UserAgent=coalesce(column_ifexists('UserAgent', ''), ''), \
+           AppDisplayName=coalesce(column_ifexists('AppDisplayName', ''), ''), \
+           AppId=coalesce(column_ifexists('AppId', ''), ''), \
+           ResourceDisplayName=coalesce(column_ifexists('ResourceDisplayName', ''), ''), \
+           ClientAppUsed=coalesce(column_ifexists('ClientAppUsed', ''), ''), \
+           OperationName=coalesce(column_ifexists('OperationName', ''), ''), \
+           InitiatedBy=column_ifexists('InitiatedBy', dynamic(null)), \
+           TargetResources=column_ifexists('TargetResources', dynamic(null)) \
+         | order by TimeGenerated desc \
+         | take 1000"
+    );
+    let body = json!({ "query": kql });
     let client = build_https_client();
     let Ok(req) = Request::builder()
         .method(Method::POST)
@@ -866,6 +945,9 @@ fn classify_directory_audit_event(
                 None,
             )
         } else if low.contains("add service principal credentials")
+            || low.contains("add application credentials")
+            || low.contains("add service principal password")
+            || low.contains("add key credential")
             || low.contains("certificates and secrets management")
             || low.contains("add owner to application")
             || low.contains("add owner to service principal")
@@ -1275,6 +1357,58 @@ fn analyze_entra_payloads_with_key(
         }
     }
 
+    // High-frequency account creation / privilege / credential burst detection over directory audits
+    let m365_audit_records: Vec<fdai_domain_core::subscription_security_shield::M365AuditRecord> =
+        audit_rows
+            .iter()
+            .map(|row| {
+                fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(
+                    row,
+                    now_ms,
+                )
+            })
+            .filter(|rec| !rec.operation.trim().is_empty())
+            .collect();
+    let acct_events = fdai_domain_core::subscription_security_shield::extract_account_creation_events_from_m365_audits(
+        &m365_audit_records,
+        now_ms,
+    );
+    for burst in fdai_domain_core::subscription_security_shield::evaluate_account_creation_bursts(
+        &acct_events,
+        now_ms,
+    ) {
+        let b_ts = if burst.event_time_ms > 0 {
+            burst.event_time_ms
+        } else {
+            now_ms
+        };
+        let actor_hmac = pseudonymize_with_key(key, "actor", &burst.actor_id);
+        let sev = if burst.anomaly_score_x100 >= 850 {
+            "critical"
+        } else {
+            "high"
+        };
+        signals.push(NormalizedEntraSignal {
+            signal_id: format!("entra-burst-{}-{}", burst.signal_id, b_ts),
+            timestamp_ms: b_ts,
+            timestamp_utc: unix_ms_to_utc_rfc3339(b_ts),
+            plane: "entra_audit",
+            category: "account_creation_burst",
+            severity: sev,
+            mitre_technique: "T1136.003",
+            actor_hmac,
+            ip_hmac: String::from("n/a"),
+            summary_ko: format!("고빈도 계정·권한·자격증명 대량 생성 공격 의심: {}", burst.detail),
+            summary_en: burst.detail,
+            recommended_action_ko: String::from(
+                "행위자 세션을 즉시 철회하고 대량 생성된 계정·게스트·앱·역할 할당을 전수 회수하세요.",
+            ),
+            recommended_action_en: String::from(
+                "Revoke the actor's sessions immediately and audit/remove bulk-created accounts, guests, apps, or role grants.",
+            ),
+        });
+    }
+
     // Tally summary counters, category counts, and actor aggregates
     for sig in &signals {
         counts.total_signals += 1;
@@ -1301,11 +1435,12 @@ fn analyze_entra_payloads_with_key(
         *agg.category_counts.entry(sig.category).or_insert(0) += 1;
     }
 
-    // Sort signals newest & highest severity first, cap at 120
+    // Sort signals highest severity FIRST, then newest timestamp, so newer medium alerts
+    // never evict older CRITICAL intrusion signals at the 120-item ceiling.
     signals.sort_by(|a, b| {
-        b.timestamp_ms
-            .cmp(&a.timestamp_ms)
-            .then_with(|| severity_rank(b.severity).cmp(&severity_rank(a.severity)))
+        severity_rank(b.severity)
+            .cmp(&severity_rank(a.severity))
+            .then_with(|| b.timestamp_ms.cmp(&a.timestamp_ms))
     });
     signals.truncate(120);
 
@@ -1535,7 +1670,7 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
 
     let la_future = async {
         match workspace_id.as_deref() {
-            Some(ws) => query_log_analytics_entra(&adapter, ws).await,
+            Some(ws) => query_log_analytics_entra(&adapter, ws, win).await,
             None => SurfaceCollectResult {
                 status: "not_configured",
                 records: Vec::new(),
@@ -1544,14 +1679,40 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
         }
     };
 
+    let since_iso = unix_ms_to_utc_rfc3339(now_ms.saturating_sub(window_duration_ms(win)));
+    let signin_url = format!("{GRAPH_SIGNINS_URL}&$filter=createdDateTime%20ge%20{since_iso}");
+    let beta_signin_url = format!(
+        "{GRAPH_BETA_SIGNINS_URL}&$filter=createdDateTime%20ge%20{since_iso}%20and%20signInEventTypes/any(t:%20t%20eq%20'nonInteractiveUser'%20or%20t%20eq%20'servicePrincipal'%20or%20t%20eq%20'managedIdentity')"
+    );
+    let audit_url = format!("{GRAPH_DIRECTORY_AUDITS_URL}&$filter=activityDateTime%20ge%20{since_iso}");
+
     let graph_token = adapter.acquire_bearer_token(GRAPH_RESOURCE, None).await;
     let (signins_res, audits_res, la_res) = match graph_token {
         Ok(bearer) => {
-            tokio::join!(
-                fetch_graph_paginated(GRAPH_SIGNINS_URL, &bearer),
-                fetch_graph_paginated(GRAPH_DIRECTORY_AUDITS_URL, &bearer),
+            let (v1_signins, beta_signins, audits, la) = tokio::join!(
+                fetch_graph_paginated(&signin_url, &bearer),
+                fetch_graph_paginated(&beta_signin_url, &bearer),
+                fetch_graph_paginated(&audit_url, &bearer),
                 la_future
-            )
+            );
+            let mut merged = v1_signins;
+            if beta_signins.status == "measured" || !beta_signins.records.is_empty() {
+                let mut seen: BTreeSet<String> = merged
+                    .records
+                    .iter()
+                    .filter_map(|r| r.get("id").and_then(Value::as_str).map(String::from))
+                    .collect();
+                for r in beta_signins.records {
+                    let is_new = r
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .map_or(true, |id| seen.insert(id.to_string()));
+                    if is_new {
+                        merged.records.push(r);
+                    }
+                }
+            }
+            (merged, audits, la)
         }
         Err(_) => {
             let la = la_future.await;
@@ -1665,7 +1826,18 @@ fn apply_filters_to_snapshot(
     let norm_mode = normalize_mode(mode);
 
     let mut filtered_count = 0_usize;
+    let win_ms = window_duration_ms(norm_win);
     if let Some(obj) = snapshot.as_object_mut() {
+        let anchor_ms = obj
+            .get("collected_at_utc")
+            .and_then(Value::as_str)
+            .and_then(parse_iso8601_utc_ms)
+            .unwrap_or_else(|| {
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+            });
+        let cutoff_ms = anchor_ms.saturating_sub(win_ms);
         if let Some(signals) = obj.get("recent_signals").and_then(Value::as_array) {
             let filtered: Vec<Value> = signals
                 .iter()
@@ -1674,7 +1846,12 @@ fn apply_filters_to_snapshot(
                     let item_sev = item.get("severity").and_then(Value::as_str).unwrap_or("");
                     let plane_ok = norm_plane == "all" || item_plane == norm_plane;
                     let sev_ok = norm_sev == "all" || item_sev == norm_sev;
-                    plane_ok && sev_ok
+                    let time_ok = item
+                        .get("timestamp_utc")
+                        .and_then(Value::as_str)
+                        .and_then(parse_iso8601_utc_ms)
+                        .map_or(true, |ts| ts >= cutoff_ms);
+                    plane_ok && sev_ok && time_ok
                 })
                 .cloned()
                 .collect();

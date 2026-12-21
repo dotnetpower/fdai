@@ -115,10 +115,26 @@ fn detect_det_005_ca_exclusion_bypass(b: &ExtendedTelemetryBundle, out: &mut Vec
     let mut added: BTreeMap<String, i64> = BTreeMap::new();
     for a in &b.m365_audits {
         if a.operation.to_ascii_lowercase().contains("add member to group")
-            && (is_in_list_ci(&b.ca_exclusion_groups, &a.target_hint) || a.target_hint.to_ascii_lowercase().contains("ca-excl"))
+            && (is_in_list_ci(&b.ca_exclusion_groups, &a.target_hint)
+                || a.target_hint.to_ascii_lowercase().contains("ca-excl")
+                || a.modified_properties_summary.to_ascii_lowercase().contains("ca-excl"))
         {
-            let m = if a.secret_display_name.trim().is_empty() { a.actor.to_ascii_lowercase() } else { a.secret_display_name.to_ascii_lowercase() };
-            added.insert(m, a.timestamp_ms);
+            // Prefer explicit member UPN in `secret_display_name` or `modified_properties_summary`;
+            // avoid attributing to the admin actor unless no distinct member token was recorded.
+            let candidate_member = if !a.secret_display_name.trim().is_empty() {
+                a.secret_display_name.trim().to_ascii_lowercase()
+            } else if a.target_hint.contains('@') {
+                a.target_hint.trim().to_ascii_lowercase()
+            } else if let Some(upn) = a
+                .modified_properties_summary
+                .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '=' | '"' | '\''))
+                .find(|tok| tok.contains('@') && tok.len() >= 5)
+            {
+                upn.to_ascii_lowercase()
+            } else {
+                a.actor.to_ascii_lowercase()
+            };
+            added.insert(candidate_member, a.timestamp_ms);
         }
     }
     for s in &b.entra_signins {

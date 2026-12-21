@@ -599,6 +599,47 @@ impl SubscriptionShieldGatewayState {
         self
     }
 
+    /// Bridges raw Azure Event Grid push payloads from `/api/v1/ingress/azure-eventgrid`
+    /// directly into the Subscription Shield & Invariant evaluation pipeline (`execution_authority = false`).
+    pub fn evaluate_eventgrid_webhook_payload(&self, body: &Value) -> usize {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        let items: Vec<Value> = match body {
+            Value::Array(arr) => arr.clone(),
+            Value::Object(_) => vec![body.clone()],
+            _ => return 0,
+        };
+        let mut by_sub: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for ev in items {
+            let subj = ev.get("subject").and_then(Value::as_str).unwrap_or("");
+            let sub = fdai_domain_core::subscription_security_shield::extract_subscription_from_arm_id(subj);
+            if is_valid_subscription_id(&sub) {
+                by_sub.entry(sub).or_default().push(ev);
+            }
+        }
+        let mut evaluated_count = 0_usize;
+        for (sub_id, sub_events) in by_sub {
+            let sigs = crate::subscription_shield_collector::parse_eventgrid_delta(
+                &Value::Array(sub_events),
+                now_ms,
+            );
+            if sigs.is_empty() {
+                continue;
+            }
+            let bounded: Vec<SecurityActivitySignal> =
+                sigs.into_iter().take(MAX_BUNDLE_RESOURCES).collect();
+            let (snap, _) = hydrate_delta_snapshot_from_ledger(self, &sub_id, now_ms, bounded);
+            if evaluate_and_record(self, snap, None).is_ok() {
+                evaluated_count += 1;
+            }
+        }
+        if evaluated_count > 0 {
+            self.persist_checkpoint_if_configured();
+        }
+        evaluated_count
+    }
+
     pub(super) fn verify_operator_token(&self, headers: &HeaderMap) -> Result<(), (StatusCode, &'static str)> {
         let Some(expected) = self.operator_control_token.as_deref() else {
             return Err((
@@ -847,8 +888,16 @@ pub fn project_azure_inventory_to_snapshot(
                     prop_bool(&rec.properties, "/adminUserEnabled").unwrap_or(false);
             }
             SecurityNodeKind::AiEndpoint => {
+                // Azure Cognitive Services / AOAI defaults: omitted `disableLocalAuth` means
+                // API-key local auth is ENABLED, and omitted `publicNetworkAccess` means Enabled.
                 node.local_auth_enabled =
-                    !prop_bool(&rec.properties, "/disableLocalAuth").unwrap_or(true);
+                    !prop_bool(&rec.properties, "/disableLocalAuth").unwrap_or(false);
+                let pna_raw = prop_str(&rec.properties, "/publicNetworkAccess");
+                let net_default_allow = prop_str(&rec.properties, "/networkAcls/defaultAction")
+                    .is_some_and(|s| s.eq_ignore_ascii_case("Allow"));
+                if pna_raw.is_none() || net_default_allow {
+                    node.public_network_access_enabled = true;
+                }
             }
             SecurityNodeKind::ContainerCluster => {
                 node.is_crown_jewel = true;

@@ -373,12 +373,24 @@ pub fn parse_resource_graph_response(
             .iter()
             .any(|locked| id.to_ascii_lowercase().starts_with(&locked.to_ascii_lowercase()));
 
+        let mut enriched_props = props;
+        if let Some(obj) = enriched_props.as_object_mut() {
+            if let Some(sku) = row.get("sku").filter(|v| !v.is_null()) {
+                obj.entry(String::from("_sku")).or_insert_with(|| sku.clone());
+            }
+            if let Some(loc) = row.get("location").filter(|v| !v.is_null()) {
+                obj.entry(String::from("_location")).or_insert_with(|| loc.clone());
+            }
+            if let Some(plan) = row.get("plan").filter(|v| !v.is_null()) {
+                obj.entry(String::from("_plan")).or_insert_with(|| plan.clone());
+            }
+        }
         resources.push(AzureResourceGraphRecord {
             id: String::from(id),
             resource_type: String::from(rtype),
             name: String::from(name),
             resource_group: String::from(rg),
-            properties: props,
+            properties: enriched_props,
             identity: row.get("identity").cloned().unwrap_or_else(|| json!({})),
             tags: parse_tags_map(row.get("tags")),
             has_can_not_delete_lock: has_lock,
@@ -564,9 +576,21 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
         } else if detail_low.contains("prompt injection") || detail_low.contains("bypass approval") {
             Some((ActivitySignalKind::SuspiciousPromptInjectionAttempt, 390_u32))
         } else if op.contains("cognitiveservices/accounts/deployments/write") {
-            Some((ActivitySignalKind::UnauthorizedModelDeploymentBurst, 440_u32))
-        } else if op.contains("cognitiveservices/accounts/write") {
-            Some((ActivitySignalKind::UnapprovedAiResourceCreated, 410_u32))
+            Some((ActivitySignalKind::UnauthorizedModelDeploymentBurst, 460_u32))
+        } else if op.contains("cognitiveservices/accounts/write")
+            || op.contains("cognitiveservices/deletedaccounts")
+        {
+            Some((ActivitySignalKind::UnapprovedAiResourceCreated, 430_u32))
+        } else if op.contains("cognitiveservices/accounts/raipolicies")
+            || op.contains("cognitiveservices/accounts/raiblocklists")
+            || op.contains("cognitiveservices/accounts/defenderforaisettings")
+        {
+            Some((ActivitySignalKind::PolicyAssignmentDeleted, 515_u32))
+        } else if op.contains("insights/diagnosticsettings/delete")
+            || op.contains("cognitiveservices/accounts/delete")
+            || op.contains("cognitiveservices/accounts/deployments/delete")
+        {
+            Some((ActivitySignalKind::GuardrailOrResourceDeleted, 510_u32))
         } else if detail_low.contains("token_spend_spike")
             || detail_low.contains("processedprompttokens")
             || (op.contains("cognitiveservices") && detail_low.contains("429"))
@@ -579,10 +603,13 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             Some((ActivitySignalKind::PolicyExemptionOrBypassRegistered, 485_u32))
         } else if op.contains("microsoft.quota/quotas/write")
             || op.contains("microsoft.support/supporttickets/write")
+            || op.contains("microsoft.capacity/resourceproviders/locations/servicelimits/write")
         {
-            Some((ActivitySignalKind::QuotaIncreaseRequested, 430_u32))
-        } else if op.contains("cognitiveservices/accounts/listkeys") {
-            Some((ActivitySignalKind::StealthPersistenceMutated, 480_u32))
+            Some((ActivitySignalKind::QuotaIncreaseRequested, 460_u32))
+        } else if op.contains("cognitiveservices/accounts/listkeys")
+            || op.contains("cognitiveservices/accounts/regeneratekey")
+        {
+            Some((ActivitySignalKind::StealthPersistenceMutated, 510_u32))
         } else if op.contains("authorization/roledefinitions/write")
             || op.contains("virtualnetworkpeerings/write")
             || op.contains("automationaccounts/runbooks/write")
@@ -605,10 +632,13 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
             Some((ActivitySignalKind::PolymorphicExecutionDrift, 465_u32))
         } else if op.contains("microsoft.saas/resources/write")
             || detail_low.contains("provisionedmanaged")
-            || detail_low.contains("standard_nd")
-            || detail_low.contains("standard_nc")
+            || fdai_domain_core::subscription_security_shield::is_azure_gpu_sku_or_workload(
+                &op,
+                &detail_low,
+                target,
+            )
         {
-            Some((ActivitySignalKind::HighCostResourceProvisioned, 470_u32))
+            Some((ActivitySignalKind::HighCostResourceProvisioned, 490_u32))
         } else {
             None
         };
@@ -702,31 +732,64 @@ pub(super) async fn send_arm_json(
         Some(v) => Bytes::from(v.to_string()),
         None => Bytes::new(),
     };
-    let req = Request::builder()
-        .method(method)
-        .uri(url)
-        .header("Authorization", format!("Bearer {bearer_token}"))
-        .header("Content-Type", "application/json")
-        .header("Accept", "application/json")
-        .body(Full::new(payload_bytes))
-        .map_err(|e| format!("failed to build ARM request: {e}"))?;
+    const MAX_ATTEMPTS: usize = 3;
+    let mut last_err = String::from("ARM request failed");
+    for attempt in 1..=MAX_ATTEMPTS {
+        let req = Request::builder()
+            .method(method.clone())
+            .uri(url)
+            .header("Authorization", format!("Bearer {bearer_token}"))
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json")
+            .body(Full::new(payload_bytes.clone()))
+            .map_err(|e| format!("failed to build ARM request: {e}"))?;
 
-    let resp = tokio::time::timeout(ARM_REQUEST_TIMEOUT, client.request(req))
-        .await
-        .map_err(|_| String::from("ARM request timed out"))?
-        .map_err(|e| format!("ARM HTTP error: {e}"))?;
+        let resp = match tokio::time::timeout(ARM_REQUEST_TIMEOUT, client.request(req)).await {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => {
+                last_err = format!("ARM HTTP error: {e}");
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_millis(250 * attempt as u64)).await;
+                    continue;
+                }
+                return Err(last_err);
+            }
+            Err(_) => {
+                last_err = String::from("ARM request timed out");
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(std::time::Duration::from_millis(250 * attempt as u64)).await;
+                    continue;
+                }
+                return Err(last_err);
+            }
+        };
 
-    let status = resp.status();
-    let collected = Limited::new(resp.into_body(), MAX_ARM_RESPONSE_BYTES)
-        .collect()
-        .await
-        .map_err(|e| format!("ARM response read/size limit error: {e}"))?;
-    let bytes = collected.to_bytes();
-    if !status.is_success() {
-        return Err(format!("ARM returned HTTP {}", status.as_u16()));
+        let status = resp.status();
+        let retry_after_secs = resp
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .map(|s| s.clamp(1, 15));
+        let collected = Limited::new(resp.into_body(), MAX_ARM_RESPONSE_BYTES)
+            .collect()
+            .await
+            .map_err(|e| format!("ARM response read/size limit error: {e}"))?;
+        let bytes = collected.to_bytes();
+        let code = status.as_u16();
+        if matches!(code, 429 | 502 | 503 | 504) && attempt < MAX_ATTEMPTS {
+            last_err = format!("ARM returned HTTP {code}");
+            let wait_secs = retry_after_secs.unwrap_or(attempt as u64);
+            tokio::time::sleep(std::time::Duration::from_secs(wait_secs.min(10))).await;
+            continue;
+        }
+        if !status.is_success() {
+            return Err(format!("ARM returned HTTP {code}"));
+        }
+        return fdai_http_runtime::serde_json::from_slice::<Value>(&bytes)
+            .map_err(|e| format!("invalid ARM JSON response: {e}"));
     }
-    fdai_http_runtime::serde_json::from_slice::<Value>(&bytes)
-        .map_err(|e| format!("invalid ARM JSON response: {e}"))
+    Err(last_err)
 }
 
 /// Live read-only Azure subscription collector returning both the telemetry bundle and an
@@ -839,7 +902,42 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
     let prod_subscriptions = super::parse_prod_subscriptions_env();
     let nonprod_subscriptions = super::parse_nonprod_subscriptions_env();
     let approved_registries = super::parse_approved_registries_env();
-    let ext_bundle = super::build_live_extended_telemetry_bundle_full(
+    let (multi_surface_signals, multi_surface_receipt, multi_surface_payload) =
+        super::collect_multi_surface_telemetry_live_detailed(
+            &adapter,
+            imds_override.as_deref(),
+            now_ms,
+            None,
+            None,
+            &discovered_ws_ids,
+            allow_loopback_test,
+        )
+        .await;
+    activity_signals.extend(multi_surface_signals);
+
+    // Run Cross-Plane Correlation across live Entra Sign-ins, Directory Audits, ARM Activity, & AOAI Diagnostics
+    let arm_records_for_corr = act_json_opt
+        .as_ref()
+        .map(|v| fdai_domain_core::subscription_security_shield::parse_arm_activity_records_from_json(v, now_ms))
+        .unwrap_or_default();
+    let m365_report_for_corr =
+        fdai_domain_core::subscription_security_shield::evaluate_m365_audit_records(
+            &multi_surface_payload.m365_audits,
+            now_ms,
+        );
+    let cross_plane_report =
+        fdai_domain_core::subscription_security_shield::evaluate_cross_plane_correlation(
+            &multi_surface_payload.entra_signins,
+            &m365_report_for_corr.ephemeral_secret_windows,
+            &arm_records_for_corr,
+            &multi_surface_payload.aoai_diagnostics,
+            &[],
+            &[],
+            now_ms,
+        );
+    activity_signals.extend(cross_plane_report.signals);
+
+    let ext_bundle = super::build_live_extended_telemetry_bundle_with_surfaces(
         subscription_id,
         now_ms,
         &rg_json,
@@ -850,6 +948,9 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
         &prod_subscriptions,
         &nonprod_subscriptions,
         &approved_registries,
+        multi_surface_payload.entra_signins,
+        multi_surface_payload.m365_audits,
+        multi_surface_payload.aoai_diagnostics,
     );
     let (_ext_report, ext_signals, _ext_edges) = super::evaluate_live_extended_148(&ext_bundle, now_ms);
     activity_signals.extend(ext_signals);
@@ -870,18 +971,6 @@ pub async fn collect_subscription_telemetry_live_with_receipt(
         }
         activity_signals.extend(pol_signals);
     }
-    let (multi_surface_signals, multi_surface_receipt) =
-        super::collect_multi_surface_telemetry_live_for_workspaces(
-            &adapter,
-            imds_override.as_deref(),
-            now_ms,
-            None,
-            None,
-            &discovered_ws_ids,
-            allow_loopback_test,
-        )
-        .await;
-    activity_signals.extend(multi_surface_signals);
 
     Ok((
         AzureSubscriptionTelemetryBundle {
@@ -1152,17 +1241,31 @@ pub fn parse_entra_signin_and_audit_logs(
         let user = row
             .get("userPrincipalName")
             .or_else(|| row.get("actor"))
+            .or_else(|| row.pointer("/initiatedBy/user/userPrincipalName"))
+            .or_else(|| row.pointer("/initiatedBy/app/displayName"))
+            .or_else(|| row.pointer("/InitiatedBy/user/userPrincipalName"))
+            .or_else(|| row.pointer("/InitiatedBy/app/displayName"))
             .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
             .unwrap_or("unknown-user");
+        let ev_ts = row
+            .get("activityDateTime")
+            .or_else(|| row.get("createdDateTime"))
+            .or_else(|| row.get("TimeGenerated"))
+            .and_then(Value::as_str)
+            .and_then(fdai_domain_core::subscription_security_shield::parse_iso8601_utc_ms)
+            .unwrap_or(default_ts_ms);
         let auth_proto = row
             .get("authenticationProtocol")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let activity = row
-            .get("activityDisplayName")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let activity = fdai_domain_core::subscription_security_shield::normalize_entra_operation_name(
+            row.get("activityDisplayName")
+                .or_else(|| row.get("operationName"))
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        );
         let asn_mismatch = row
             .get("asnMismatch")
             .and_then(Value::as_bool)
@@ -1177,6 +1280,34 @@ pub fn parse_entra_signin_and_audit_logs(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_lowercase();
+        let error_code_opt = row
+            .pointer("/status/errorCode")
+            .or_else(|| row.get("ResultType"))
+            .or_else(|| row.get("errorCode"))
+            .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
+        let is_signin_success = error_code_opt == Some(0);
+        let res_low = row
+            .get("resourceDisplayName")
+            .or_else(|| row.get("appDisplayName"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let ua_low = row
+            .get("userAgent")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let high_risk_single_factor = auth_req.contains("singlefactor")
+            && is_signin_success
+            && (res_low.contains("azure")
+                || res_low.contains("graph")
+                || res_low.contains("openai")
+                || res_low.contains("cognitive")
+                || res_low.contains("management")
+                || ua_low.contains("python")
+                || ua_low.contains("curl")
+                || ua_low.contains("powershell")
+                || ua_low.contains("azcli"));
         let risk_tokens =
             fdai_domain_core::subscription_security_shield::extract_risk_event_types_from_value(
                 row,
@@ -1198,6 +1329,7 @@ pub fn parse_entra_signin_and_audit_logs(
                 "Entra session token/PRT ASN mismatch or anonymous IP replay detected (AiTM/Infostealer)",
             ))
         } else if activity.contains("add service principal credentials")
+            || activity.contains("add application credentials")
             || activity.contains("certificates and secrets management")
             || activity.contains("add federated identity credential")
         {
@@ -1217,9 +1349,8 @@ pub fn parse_entra_signin_and_audit_logs(
         } else if activity.contains("register device")
             || activity.contains("legacygraphapi")
             || activity.contains("directory synchronization")
-            || auth_req.contains("singlefactor")
+            || high_risk_single_factor
             || activity.contains("consent to application")
-            || activity.contains("add service principal credentials")
             || activity.contains("reset user authentication method")
             || is_break_glass
         {
@@ -1234,8 +1365,8 @@ pub fn parse_entra_signin_and_audit_logs(
 
         if let Some((kind, score, msg)) = hit {
             signals.push(SecurityActivitySignal {
-                signal_id: format!("entra-{idx}-{default_ts_ms}"),
-                event_time_ms: default_ts_ms,
+                signal_id: format!("entra-{idx}-{ev_ts}"),
+                event_time_ms: ev_ts,
                 actor_id: String::from(user),
                 target_node_id: String::from("entra:tenant"),
                 kind,

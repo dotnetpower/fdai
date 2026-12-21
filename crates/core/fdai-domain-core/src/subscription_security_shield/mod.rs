@@ -26,6 +26,13 @@ pub use crate::unknown_vuln_discovery::{
 pub use temporal_and_alerting::{alert_state_delta_gate, AlertStateDeltaDecision};
 pub mod global_geo_catalog;
 pub use global_geo_catalog::{resolve_csp_or_country_geo, GlobalGeoLocation};
+pub mod account_creation_burst;
+pub use account_creation_burst::{
+    classify_account_creation_operation, evaluate_account_creation_bursts,
+    extract_account_creation_events_from_m365_audits, is_azure_gpu_sku_or_workload,
+    is_ultra_high_cost_gpu_sku, normalize_entra_operation_name, AccountCreationBurstTracker,
+    AccountCreationEvent, AccountCreationKind,
+};
 pub mod entra_advanced_detectors;
 pub use entra_advanced_detectors::{
     evaluate_entra_advanced_signals, is_ai_application_surface, is_cognitive_services_audience,

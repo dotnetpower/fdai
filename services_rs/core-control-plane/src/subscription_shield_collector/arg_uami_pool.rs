@@ -35,9 +35,12 @@ pub const ARG_RESOURCE_CHANGES_DELTA_KQL: &str = concat!(
     "  targetType = tolower(tostring(properties.targetResourceType)), ",
     "  correlationId = tostring(properties.changeAttributes.correlationId), ",
     "  changedBy = tostring(properties.changeAttributes.changedBy), ",
+    "  location = coalesce(tostring(properties.changes.location.newValue), tostring(properties.location), ''), ",
+    "  sku = coalesce(properties.changes.sku.newValue, properties.sku), ",
+    "  plan = coalesce(properties.changes.plan.newValue, properties.plan), ",
     "  changes = properties.changes ",
     "| where changeTime > ago(2m) and changeType in~ ('Create', 'Update', 'Delete') ",
-    "| project targetId, targetType, changeType, changeTime, subscriptionId, correlationId, changedBy, changes ",
+    "| project targetId, targetType, changeType, changeTime, subscriptionId, correlationId, changedBy, location, sku, plan, changes ",
     "| order by changeTime desc"
 );
 
