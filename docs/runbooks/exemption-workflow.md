@@ -93,5 +93,5 @@ pipeline observes the state change).
 | Design: Human Override | [../../.github/instructions/architecture.instructions.md#human-override](../../.github/instructions/architecture.instructions.md#human-override) |
 | Exemption schema | [../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json](../../services_rs/core-control-plane/src/) |
 | CI check (`exemption-check` job) | [../../.github/workflows/ci.yml](../../.github/workflows/ci.yml) |
-| Expiry CLI | [../../scripts/governance/exemption-expire.py](../../_archive/python/scripts/governance/exemption-expire.py) |
+| Expiry CLI | `../../scripts/governance/exemption-expire.py` |
 | PR template | [../../.github/PULL_REQUEST_TEMPLATE/exemption.md](../../.github/PULL_REQUEST_TEMPLATE/exemption.md) |

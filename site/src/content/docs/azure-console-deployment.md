@@ -1,0 +1,1 @@
+../../../../docs/user-guide/azure-console-deployment.md

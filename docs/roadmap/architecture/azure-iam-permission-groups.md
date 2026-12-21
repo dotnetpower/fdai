@@ -20,11 +20,7 @@ Today FDAI assigns many individual built-in Azure roles across more than 20 Mana
 
 Using **three pre-defined Azure Custom Roles** solves both problems. FDAI's internal service permissions (pulling container images, reading its own Key Vault secrets, using Event Hubs) stay wired automatically by Terraform and do not need extra permission groups.
 
-```mermaid
-flowchart LR
-  R1[1. FDAI Reader<br/>View and inspect only] --> R2[2. FDAI Operator<br/>Safe day-to-day fixes]
-  R2 --> R3[3. FDAI Contributor<br/>Single dev/test RG only]
-```
+![Why three groups?. The main stages are 1. FDAI Reader / View and inspect only, 2. FDAI Operator / Safe day-to-day fixes, 3. FDAI Contributor / Single dev/test RG only.](../../diagrams/generated/fdai-roadmap-architecture-azure-iam-permission-groups-01.en.svg)
 
 ## The three Azure permission groups
 

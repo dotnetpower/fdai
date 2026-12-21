@@ -31,13 +31,7 @@ Typst 벡터 PDF, Excel 보고서를 자동 생성하는 FDAI 파이프라인을
 T0(규칙 기반 판단)과 T1(경량 유사 사례 재사용)이 수집, 분류, 캡처, 렌더링을 담당하고, T2(근거 기반
 LLM 추론)는 출처가 명확히 표시된 시각 가설 보조에만 참여하도록 설계합니다.
 
-```mermaid
-flowchart LR
-  I["인가된 EASM CSV / API 피드"] --> S1["1단계 (T0/T1): Pure-Rust 파서 + 인가 게이트 + HTTP/TLS/DOM/파비콘 분류"]
-  S1 --> S2["2단계 (격리 샌드박스): 선별형 Headless Chromium 캡처 + pHash 중복 제거"]
-  S2 --> S3["3단계 (선택적 T2 + 렌더링): 시각 사전 점검 신호 + HTML / Typst PDF / XLSX 보고서"]
-  S3 --> R["폐루프 검증: 승인 기반 차단 조치 -> 차단 후 재캡처 효과 검증"]
-```
+![설계 개요. 주요 단계는 인가된 EASM CSV / API 피드, 1단계 (T0/T1): Pure-Rust 파서 + 인가 게이트 + HTTP/TLS/DOM/파비콘 분류, 2단계 (격리 샌드박스): 선별형 Headless Chromium 캡처 + pHash 중복 제거, 3단계 (선택적 T2 + 렌더링): 시각 사전 점검 신호 + HTML / Typst PDF / XLSX 보고서, 폐루프 검증: 승인 기반 차단 조치 -> 차단 후 재캡처 효과 검증입니다.](../../diagrams/generated/fdai-roadmap-operations-easm-visual-probe-and-reporting-01.ko.svg)
 
 예: 운영자가 `example.com`의 인가된 EASM 인벤토리 CSV를 업로드합니다. 1단계가 메모리에서 12,000행을
 파싱해 소유권 스코프를 검증하고 Azure ARG와 대조한 뒤 고위험 로그인, VPN, Default, 스테이징

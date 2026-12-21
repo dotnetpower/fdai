@@ -10,8 +10,8 @@ test("repository source URLs follow existing file and directory targets", () => 
       "https://github.com/dotnetpower/fdai/tree/main/rule-catalog/workflows",
     ],
     [
-      "services/core-control-plane/src/fdai/core/readiness",
-      "https://github.com/dotnetpower/fdai/tree/main/services/core-control-plane/src/fdai/core/readiness",
+      "services_rs/core-control-plane/src/azure_inventory_observer",
+      "https://github.com/dotnetpower/fdai/tree/main/services_rs/core-control-plane/src/azure_inventory_observer",
     ],
     [
       "infra/envs/staging.tfvars.example",

@@ -23,11 +23,7 @@ Azure에 FDAI를 배포하면 클라우드 상태 조회, 서비스 실행, 승�
 
 **사전 정의된 Azure 사용자 지정 역할 3개**를 쓰면 두 문제가 모두 해결됩니다. 컨테이너 이미지 가져오기, 자체 Key Vault 시크릿 읽기, Event Hubs 통신 같은 FDAI 내부 권한은 Terraform이 자동 연결하므로 별도 그룹으로 늘리지 않습니다.
 
-```mermaid
-flowchart LR
-  R1[1. FDAI Reader<br/>View and inspect only] --> R2[2. FDAI Operator<br/>Safe day-to-day fixes]
-  R2 --> R3[3. FDAI Contributor<br/>Single dev/test RG only]
-```
+![왜 3개 그룹으로 나누나요?. 주요 단계는 1. FDAI Reader / View and inspect only, 2. FDAI Operator / Safe day-to-day fixes, 3. FDAI Contributor / Single dev/test RG only입니다.](../../diagrams/generated/fdai-roadmap-architecture-azure-iam-permission-groups-01.ko.svg)
 
 ## Azure 권한 그룹 3단계
 
