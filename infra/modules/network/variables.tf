@@ -12,9 +12,9 @@ variable "resource_group_name" {
 }
 
 variable "address_space" {
-  description = "VNet CIDR. /22 gives room for the PE subnet plus the Container Apps /23 infra subnet."
+  description = "VNet CIDR. A /24 uses a compact layout (workload-profile Container Apps environment); /22 or larger uses the roomy layout. Subnets are derived from it unless set explicitly."
   type        = string
-  default     = "10.60.0.0/22"
+  default     = "10.60.0.0/24"
 }
 
 variable "functions_address_space" {
@@ -42,39 +42,39 @@ variable "enable_aks_subnet" {
 }
 
 variable "aks_address_space" {
-  description = "Secondary VNet CIDR reserved for AKS nodes."
+  description = "Optional secondary VNet CIDR reserved for AKS nodes. Null keeps AKS subnets inside address_space (fits in a single /24 with Azure CNI Overlay)."
   type        = string
-  default     = "10.60.8.0/21"
+  default     = null
 }
 
 variable "aks_subnet_prefix" {
-  description = "AKS node subnet CIDR inside aks_address_space."
+  description = "AKS node subnet CIDR. Null derives automatically from aks_address_space or address_space."
   type        = string
-  default     = "10.60.8.0/24"
+  default     = null
 }
 
 variable "aks_api_server_subnet_prefix" {
-  description = "AKS API Server VNet Integration subnet CIDR inside aks_address_space."
+  description = "AKS API Server VNet Integration subnet CIDR (>= /28). Null derives automatically from aks_address_space or address_space."
   type        = string
-  default     = "10.60.9.0/28"
+  default     = null
 }
 
 variable "pe_subnet_prefix" {
   description = "Private-endpoint subnet CIDR (must fit inside address_space)."
   type        = string
-  default     = "10.60.0.0/24"
+  default     = null
 }
 
 variable "infra_subnet_prefix" {
   description = "Container App Environment infrastructure subnet CIDR. MUST be >= /23 for a Consumption environment."
   type        = string
-  default     = "10.60.2.0/23"
+  default     = null
 }
 
 variable "postgres_subnet_prefix" {
   description = "PostgreSQL Flexible Server delegated subnet CIDR (must fit inside address_space)."
   type        = string
-  default     = "10.60.1.0/24"
+  default     = null
 }
 
 variable "functions_subnet_prefix" {

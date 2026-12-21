@@ -313,12 +313,14 @@ resource "azurerm_consumption_budget_resource_group" "monthly" {
 module "network" {
   count                         = var.enable_private_networking || var.compute_kind == "aks" ? 1 : 0
   source                        = "./modules/network"
-  name                          = "vnet-${var.workload}${local.full_suffix}"
+  name                          = var.app_vnet_name != null ? var.app_vnet_name : "vnet-${var.workload}${local.full_suffix}"
+  address_space                 = var.app_vnet_address_space
   location                      = var.region
   resource_group_name           = module.resource_group.name
   enable_functions_subnet       = var.enable_dev_operations_gateway
   enable_evidence_target_subnet = var.enable_ohl_scale_out_evidence_target
   enable_aks_subnet             = var.compute_kind == "aks"
+  aks_address_space             = var.app_vnet_aks_address_space
   tags                          = local.tags
 }
 

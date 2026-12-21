@@ -489,6 +489,8 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
         region: "westus3",
         subscription_id: Some("00000000-1111-2222-3333-444444444444"),
         resource_group: Some("rg-fdai(prod)"),
+        vnet_name: Some("vnet-fdai-custom"),
+        vnet_cidr: Some("172.29.0.0/24"),
         release_hub_url: Some("https://hub.msfdai.com"),
         edition: Some("lite-observe-alert"),
         default_lang: Some("ko"),
@@ -497,6 +499,8 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
     })
     .expect("exec spec should build");
 
+    assert!(spec.argv.windows(2).any(|w| w == ["--vnet-name", "vnet-fdai-custom"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--vnet-cidr", "172.29.0.0/24"]));
     assert!(spec.argv.windows(2).any(|w| w == ["--subscription", "00000000-1111-2222-3333-444444444444"]));
     assert!(spec.argv.windows(2).any(|w| w == ["--resource-group", "rg-fdai(prod)"]));
     assert!(spec.argv.windows(2).any(|w| w == ["--release-hub-url", "https://hub.msfdai.com"]));
@@ -513,6 +517,7 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("subscription     : 00000000-1111-2222-3333-444444444444"));
     assert!(stdout.contains("resource_group   : rg-fdai(prod)"));
+    assert!(stdout.contains("vnet             : vnet-fdai-custom (172.29.0.0/24; aca=172.29.0.0/26, pe=172.29.0.64/26)"));
     assert!(stdout.contains("release_hub_url  : https://hub.msfdai.com"));
 
     // Verify POST /setup/api/actions rejects malformed subscription_id with 422.
@@ -567,6 +572,157 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
     assert_eq!(bad_status, StatusCode::UNPROCESSABLE_ENTITY);
     let bad_body: Value = serde_json::from_slice(&bad_bytes).unwrap();
     assert_eq!(bad_body["error"], "invalid_subscription_id");
+
+    srv.abort();
+}
+
+#[test]
+fn vnet_inputs_are_validated() {
+    assert_eq!(validate_vnet_cidr("").unwrap(), "");
+    assert_eq!(validate_vnet_cidr("10.42.0.0/24").unwrap(), "10.42.0.0/24");
+    assert!(validate_vnet_cidr("10.42.0.1/24").is_err());
+    assert!(validate_vnet_cidr("8.8.8.0/24").is_err());
+    assert!(validate_vnet_cidr("10.0.0.0/26").is_err());
+    assert!(validate_vnet_cidr("10.0.0.0/8").is_err());
+    assert!(validate_vnet_cidr("10.0.0.0/24; id").is_err());
+    assert_eq!(validate_vnet_name("vnet-fdai.1").unwrap(), "vnet-fdai.1");
+    assert!(validate_vnet_name("-bad").is_err());
+    assert!(validate_vnet_name("a b").is_err());
+}
+
+#[test]
+fn plan_details_include_vnet_and_cli_flags() {
+    let sel = validate_bootstrap_matrix("aks", "postgres-aks", "production", "koreacentral").unwrap();
+    let custom = build_bootstrap_plan_details_with_network(
+        &sel,
+        "rg-fdai-aks-krc",
+        "auto",
+        None,
+        "https://hub.msfdai.com",
+        Some("vnet-custom-aks"),
+        Some("172.29.0.0/24"),
+    );
+    assert!(custom.iter().any(|l| l.contains("vnet-custom-aks") && l.contains("172.29.0.0/24")));
+    assert!(custom
+        .iter()
+        .any(|l| l.contains("--vnet-name vnet-custom-aks") && l.contains("--vnet-cidr 172.29.0.0/24")));
+
+    let auto = build_bootstrap_plan_details_with_network(
+        &sel,
+        "rg-fdai-aks-krc",
+        "auto",
+        None,
+        "https://hub.msfdai.com",
+        None,
+        None,
+    );
+    assert!(auto.iter().any(|l| l.contains("auto-select free /24")));
+    assert!(!auto.iter().any(|l| l.contains("--vnet-name") || l.contains("--vnet-cidr")));
+}
+
+#[tokio::test]
+async fn setup_api_flows_vnet_name_and_cidr_through_review_preflight_and_rejects_invalid() {
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+
+    let (sc, st_body) = send("GET", "/setup/api/status", vec![], None).await;
+    assert_eq!(sc, StatusCode::OK);
+    let csrf = st_body["csrf_token"].as_str().unwrap().to_string();
+    let origin = format!("http://127.0.0.1:{port}");
+
+    // Invalid CIDR fails closed with 422.
+    let (bad_code, bad_body) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "runtime_platform": "aks",
+                    "database_placement": "postgres-aks",
+                    "region": "koreacentral",
+                    "vnet_cidr": "8.8.8.0/24"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(bad_code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_body["error"], "invalid_vnet_cidr");
+
+    // Valid custom VNet + /24 CIDR propagates to guided_profile, review.target, review.details, and preflight.
+    let (ok_code, ok_body) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin), ("x-fdai-csrf", csrf)],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "runtime_platform": "aks",
+                    "database_placement": "postgres-aks",
+                    "region": "koreacentral",
+                    "vnet_name": "vnet-fdai-aks-custom",
+                    "vnet_cidr": "172.30.0.0/24"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(ok_code, StatusCode::OK);
+    assert_eq!(ok_body["guided_profile"]["vnet_name"], "vnet-fdai-aks-custom");
+    assert_eq!(ok_body["guided_profile"]["vnet_cidr"], "172.30.0.0/24");
+    assert_eq!(ok_body["review"]["target"]["vnet_name"], "vnet-fdai-aks-custom");
+    assert_eq!(ok_body["review"]["target"]["vnet_cidr"], "172.30.0.0/24");
+    let details: Vec<&str> = ok_body["review"]["details"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(details
+        .iter()
+        .any(|l| l.contains("--vnet-name vnet-fdai-aks-custom") && l.contains("--vnet-cidr 172.30.0.0/24")));
+
+    let (pf_code, pf_body) = send("GET", "/setup/api/preflight", vec![], None).await;
+    assert_eq!(pf_code, StatusCode::OK);
+    assert_eq!(pf_body["ready_for_plan"], true);
+    assert!(pf_body["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["id"] == "target-vnet"
+            && c["status"] == "pass"
+            && c["detail"].as_str().unwrap_or("").contains("172.30.0.0/24")));
 
     srv.abort();
 }

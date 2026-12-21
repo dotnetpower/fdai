@@ -15,6 +15,33 @@
 #
 # Design: docs/roadmap/deployment/deploy-and-onboard.md (private-networking layer).
 
+locals {
+  address_prefixlen = tonumber(split("/", var.address_space)[1])
+  # Derived from address_space unless set explicitly.
+  #   /24 (compact) or single-CIDR AKS:
+  #     pe /26, infra /26 (workload-profile ACA env needs >= /27),
+  #     postgres /27, aks-api /28, aks /26.
+  #   /22 or larger without in-CIDR AKS:
+  #     pe /24, postgres /24, infra /23.
+  share_primary_with_aks = var.enable_aks_subnet && var.aks_address_space == null
+  compact_layout         = local.address_prefixlen >= 24 || local.share_primary_with_aks
+  pe_subnet_prefix       = var.pe_subnet_prefix != null ? var.pe_subnet_prefix : cidrsubnet(var.address_space, 2, 0)
+  infra_subnet_prefix    = var.infra_subnet_prefix != null ? var.infra_subnet_prefix : (local.compact_layout ? cidrsubnet(var.address_space, 2, 1) : cidrsubnet(var.address_space, 1, 1))
+  postgres_subnet_prefix = var.postgres_subnet_prefix != null ? var.postgres_subnet_prefix : (local.compact_layout ? cidrsubnet(var.address_space, 3, 4) : cidrsubnet(var.address_space, 2, 1))
+  aks_base_cidr          = var.aks_address_space != null ? var.aks_address_space : var.address_space
+  aks_base_prefixlen     = tonumber(split("/", local.aks_base_cidr)[1])
+  aks_subnet_prefix = var.aks_subnet_prefix != null ? var.aks_subnet_prefix : (
+    var.aks_address_space != null
+    ? cidrsubnet(var.aks_address_space, 1, 0)
+    : cidrsubnet(var.address_space, 2, 3)
+  )
+  aks_api_server_subnet_prefix = var.aks_api_server_subnet_prefix != null ? var.aks_api_server_subnet_prefix : (
+    var.aks_address_space != null
+    ? cidrsubnet(cidrsubnet(var.aks_address_space, 1, 1), max(0, 28 - (local.aks_base_prefixlen + 1)), 0)
+    : cidrsubnet(cidrsubnet(var.address_space, 3, 5), max(0, 28 - (local.address_prefixlen + 3)), 0)
+  )
+}
+
 resource "azurerm_virtual_network" "primary" {
   name                = var.name
   location            = var.location
@@ -22,7 +49,7 @@ resource "azurerm_virtual_network" "primary" {
   address_space = concat(
     [var.address_space],
     var.enable_functions_subnet || var.enable_evidence_target_subnet ? [var.functions_address_space] : [],
-    var.enable_aks_subnet ? [var.aks_address_space] : [],
+    var.enable_aks_subnet && var.aks_address_space != null ? [var.aks_address_space] : [],
   )
   tags = var.tags
 }
@@ -32,7 +59,7 @@ resource "azurerm_subnet" "pe" {
   name                            = "snet-pe"
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
-  address_prefixes                = [var.pe_subnet_prefix]
+  address_prefixes                = [local.pe_subnet_prefix]
   default_outbound_access_enabled = false
 
   # A private endpoint NIC cannot attach while endpoint network policies are
@@ -45,7 +72,7 @@ resource "azurerm_subnet" "infra" {
   name                            = "snet-infra"
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
-  address_prefixes                = [var.infra_subnet_prefix]
+  address_prefixes                = [local.infra_subnet_prefix]
   default_outbound_access_enabled = false
 
   # The Container App Environment claims this subnet as its infrastructure
@@ -64,7 +91,7 @@ resource "azurerm_subnet" "postgres" {
   name                            = "snet-postgres"
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
-  address_prefixes                = [var.postgres_subnet_prefix]
+  address_prefixes                = [local.postgres_subnet_prefix]
   default_outbound_access_enabled = false
 
   delegation {
@@ -108,7 +135,7 @@ resource "azurerm_subnet" "aks" {
   name                            = "snet-aks"
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
-  address_prefixes                = [var.aks_subnet_prefix]
+  address_prefixes                = [local.aks_subnet_prefix]
   default_outbound_access_enabled = false
 }
 
@@ -118,7 +145,7 @@ resource "azurerm_subnet" "aks_api_server" {
   name                            = "snet-aks-api"
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
-  address_prefixes                = [var.aks_api_server_subnet_prefix]
+  address_prefixes                = [local.aks_api_server_subnet_prefix]
   default_outbound_access_enabled = false
 
   delegation {

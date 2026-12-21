@@ -123,35 +123,36 @@ variable "state_retention_days" {
 }
 
 variable "ops_address_space" {
-  description = "Explicit IPv4 hub CIDR. The installer must reject overlap with app, VPN, peer, and resolver ranges before approval."
+  description = "Explicit IPv4 hub CIDR (default /24). The installer must reject overlap with app, VPN, peer, and resolver ranges before approval."
   type        = string
+  default     = "10.70.0.0/24"
   nullable    = false
 
   validation {
-    condition     = can(cidrnetmask(var.ops_address_space))
-    error_message = "ops_address_space must be an IPv4 CIDR."
+    condition     = can(cidrnetmask(var.ops_address_space)) && try(tonumber(split("/", var.ops_address_space)[1]) <= 26, false)
+    error_message = "ops_address_space must be an IPv4 CIDR of /26 or larger."
   }
 }
 
 variable "runner_subnet_prefix" {
-  description = "Explicit runner-subnet IPv4 CIDR inside the reviewed ops address space."
+  description = "Optional runner-subnet IPv4 CIDR inside ops_address_space. Null derives the first quarter (e.g. /26 from /24)."
   type        = string
-  nullable    = false
+  default     = null
 
   validation {
-    condition     = can(cidrnetmask(var.runner_subnet_prefix))
-    error_message = "runner_subnet_prefix must be an IPv4 CIDR."
+    condition     = var.runner_subnet_prefix == null || can(cidrnetmask(var.runner_subnet_prefix))
+    error_message = "runner_subnet_prefix must be null or an IPv4 CIDR."
   }
 }
 
 variable "pe_subnet_prefix" {
-  description = "Explicit private-endpoint-subnet IPv4 CIDR inside the reviewed ops address space."
+  description = "Optional private-endpoint-subnet IPv4 CIDR inside ops_address_space. Null derives the second quarter (e.g. /26 from /24)."
   type        = string
-  nullable    = false
+  default     = null
 
   validation {
-    condition     = can(cidrnetmask(var.pe_subnet_prefix))
-    error_message = "pe_subnet_prefix must be an IPv4 CIDR."
+    condition     = var.pe_subnet_prefix == null || can(cidrnetmask(var.pe_subnet_prefix))
+    error_message = "pe_subnet_prefix must be null or an IPv4 CIDR."
   }
 }
 
@@ -373,4 +374,10 @@ variable "runner_bypass_platform_safety_checks" {
   type        = bool
   default     = false
   nullable    = false
+}
+
+variable "ops_vnet_name" {
+  description = "Optional ops (hub) VNet name. Null keeps the generated name."
+  type        = string
+  default     = null
 }

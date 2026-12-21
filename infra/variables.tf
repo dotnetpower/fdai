@@ -2257,3 +2257,31 @@ variable "arg_uami_target_subscription_scopes" {
     error_message = "Every entry in arg_uami_target_subscription_scopes must start with /subscriptions/."
   }
 }
+
+variable "app_vnet_name" {
+  description = "Optional app (spoke) VNet name. Null keeps the generated vnet-<workload>-<env>-<region> name."
+  type        = string
+  default     = null
+}
+
+variable "app_vnet_address_space" {
+  description = "App (spoke) VNet CIDR. Must not overlap the ops hub VNet. Default /24 uses a compact subnet layout (supports both ACA and AKS Overlay); /22 or larger gives the roomy layout."
+  type        = string
+  default     = "10.60.0.0/24"
+
+  validation {
+    condition     = can(cidrhost(var.app_vnet_address_space, 0)) && try(tonumber(split("/", var.app_vnet_address_space)[1]) <= 24, false)
+    error_message = "app_vnet_address_space must be a valid IPv4 CIDR of /24 or larger."
+  }
+}
+
+variable "app_vnet_aks_address_space" {
+  description = "Optional secondary VNet CIDR reserved for AKS when separate from app_vnet_address_space. Null keeps AKS subnets inside app_vnet_address_space."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.app_vnet_aks_address_space == null || (can(cidrhost(var.app_vnet_aks_address_space, 0)) && try(tonumber(split("/", var.app_vnet_aks_address_space)[1]) <= 26, false))
+    error_message = "app_vnet_aks_address_space must be null or a valid IPv4 CIDR of /26 or larger."
+  }
+}

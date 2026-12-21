@@ -74,21 +74,32 @@ variable "app_resource_group_name" {
 }
 
 variable "ops_address_space" {
-  description = "Address space for the ops (hub) VNet. Must NOT overlap the app spoke VNet."
+  description = "Address space for the ops (hub) VNet. Must NOT overlap the app spoke VNet. Default is a /24."
   type        = string
   default     = "10.70.0.0/24"
+
+  validation {
+    condition     = can(cidrhost(var.ops_address_space, 0)) && try(tonumber(split("/", var.ops_address_space)[1]) <= 26, false)
+    error_message = "ops_address_space must be a valid IPv4 CIDR no smaller than /26."
+  }
+}
+
+variable "ops_vnet_name" {
+  description = "Optional ops (hub) VNet name. Null keeps the generated vnet-<workload>-ops-<region_short> name."
+  type        = string
+  default     = null
 }
 
 variable "runner_subnet_prefix" {
-  description = "Subnet prefix for the runner VM NIC inside the ops VNet."
+  description = "Subnet prefix for the runner VM NIC inside the ops VNet. Null derives the first quarter of ops_address_space."
   type        = string
-  default     = "10.70.0.0/26"
+  default     = null
 }
 
 variable "pe_subnet_prefix" {
-  description = "Subnet prefix for the state-storage private endpoint inside the ops VNet."
+  description = "Subnet prefix for the state-storage private endpoint inside the ops VNet. Null derives the second quarter of ops_address_space."
   type        = string
-  default     = "10.70.0.64/26"
+  default     = null
 }
 
 variable "enable_bastion" {

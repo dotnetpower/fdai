@@ -22,6 +22,7 @@
 #     [--no-allow-azure-services] \
 #     [--storage-account <sa> --storage-share <share> --storage-type NfsAzureFile|AzureFile] \
 #     [--ephemeral-db] \
+#     [--vnet-name <name> --vnet-cidr <cidr, /16-/25; default: first free /24 from the reviewed pool>] \
 #     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --aks-service-type ClusterIP|LoadBalancer --k8s-namespace <ns>] \
 #     [--custom-domain <fqdn> --dns-rg <rg> --dns-zone <zone>] \
 #     [--dry-run]
@@ -49,6 +50,9 @@ STORAGE_ACCOUNT=""
 STORAGE_SHARE=""
 STORAGE_TYPE="NfsAzureFile"
 EPHEMERAL_DB=0
+VNET_NAME_OVERRIDE=""
+VNET_CIDR=""
+VNET_CIDR_EXPLICIT=0
 AKS_CLUSTER=""
 AKS_NODE_COUNT="2"
 AKS_VM_SIZE=""
@@ -270,6 +274,8 @@ while [[ $# -gt 0 ]]; do
     --storage-share) STORAGE_SHARE="$2"; shift 2 ;;
     --storage-type) STORAGE_TYPE="$2"; shift 2 ;;
     --ephemeral-db) EPHEMERAL_DB=1; shift ;;
+    --vnet-name) VNET_NAME_OVERRIDE="$2"; shift 2 ;;
+    --vnet-cidr) VNET_CIDR="$2"; VNET_CIDR_EXPLICIT=1; shift 2 ;;
     --aks-cluster) AKS_CLUSTER="$2"; shift 2 ;;
     --aks-node-count) AKS_NODE_COUNT="$2"; shift 2 ;;
     --aks-vm-size) AKS_VM_SIZE="$2"; shift 2 ;;
@@ -320,6 +326,120 @@ case "$DATABASE_MODE" in
     exit 2
     ;;
 esac
+[[ -n "$VNET_NAME_OVERRIDE" ]] && validate_safe_slug "--vnet-name" "$VNET_NAME_OVERRIDE"
+# Reviewed default pool of /24 VNet ranges (first entry is the historical default).
+VNET_POOL_DEFAULT="10.42.0.0/24 172.29.0.0/24 172.30.0.0/24 172.27.0.0/24 172.28.0.0/24 10.237.0.0/24 10.238.0.0/24 192.168.240.0/24 172.31.0.0/24 172.26.0.0/24"
+
+# Zero-Python IPv4 CIDR arithmetic helpers (pure Bash).
+int_to_ipv4() {
+  local v="$1"
+  printf '%d.%d.%d.%d\n' $(( (v >> 24) & 255 )) $(( (v >> 16) & 255 )) $(( (v >> 8) & 255 )) $(( v & 255 ))
+}
+
+cidr_to_range_loose() {
+  local raw="$1" o1 o2 o3 o4 prefix val mask start end
+  [[ "$raw" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/([0-9]{1,2})$ ]] || return 1
+  o1="${BASH_REMATCH[1]}" o2="${BASH_REMATCH[2]}" o3="${BASH_REMATCH[3]}" o4="${BASH_REMATCH[4]}" prefix="${BASH_REMATCH[5]}"
+  (( 10#$o1 <= 255 && 10#$o2 <= 255 && 10#$o3 <= 255 && 10#$o4 <= 255 && 10#$prefix >= 1 && 10#$prefix <= 32 )) || return 1
+  val=$(( (10#$o1 << 24) | (10#$o2 << 16) | (10#$o3 << 8) | 10#$o4 ))
+  mask=$(( (0xFFFFFFFF << (32 - 10#$prefix)) & 0xFFFFFFFF ))
+  start=$(( val & mask ))
+  end=$(( start | ((~mask) & 0xFFFFFFFF) ))
+  printf '%u %u\n' "$start" "$end"
+}
+
+cidrs_overlap() {
+  local r1 r2 s1 e1 s2 e2
+  r1="$(cidr_to_range_loose "$1" 2>/dev/null)" || return 1
+  r2="$(cidr_to_range_loose "$2" 2>/dev/null)" || return 1
+  read -r s1 e1 <<<"$r1"
+  read -r s2 e2 <<<"$r2"
+  (( s1 <= e2 && s2 <= e1 ))
+}
+
+# Split a VNet CIDR into the ACA infrastructure subnet (first /26) and the
+# private-endpoint subnet (second /26). Fails closed on a malformed, non-private,
+# non-canonical (host bits set), or out-of-range (< /25 or > /16) CIDR.
+set_vnet_subnets() {
+  local raw="$1" o1 o2 o3 o4 prefix val mask
+  if ! [[ "$raw" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/([0-9]{1,2})$ ]]; then
+    echo "ERROR: --vnet-cidr must be a private IPv4 CIDR between /16 and /25, got '$raw'" >&2
+    exit 2
+  fi
+  o1="${BASH_REMATCH[1]}" o2="${BASH_REMATCH[2]}" o3="${BASH_REMATCH[3]}" o4="${BASH_REMATCH[4]}" prefix="${BASH_REMATCH[5]}"
+  if ! (( 10#$o1 <= 255 && 10#$o2 <= 255 && 10#$o3 <= 255 && 10#$o4 <= 255 && 10#$prefix >= 16 && 10#$prefix <= 25 )); then
+    echo "ERROR: --vnet-cidr must be a private IPv4 CIDR between /16 and /25, got '$raw'" >&2
+    exit 2
+  fi
+  if ! (( 10#$o1 == 10 || (10#$o1 == 172 && 10#$o2 >= 16 && 10#$o2 <= 31) || (10#$o1 == 192 && 10#$o2 == 168) )); then
+    echo "ERROR: --vnet-cidr must be a private IPv4 CIDR between /16 and /25, got '$raw'" >&2
+    exit 2
+  fi
+  val=$(( (10#$o1 << 24) | (10#$o2 << 16) | (10#$o3 << 8) | 10#$o4 ))
+  mask=$(( (0xFFFFFFFF << (32 - 10#$prefix)) & 0xFFFFFFFF ))
+  if (( (val & mask) != val )); then
+    echo "ERROR: --vnet-cidr must be a canonical network address (no host bits set), got '$raw'" >&2
+    exit 2
+  fi
+  VNET_ACA_PREFIX="$(int_to_ipv4 "$val")/26"
+  VNET_PE_PREFIX="$(int_to_ipv4 $(( val + 64 )))/26"
+}
+
+# Resolve VNET_CIDR for VNet "$1": an explicit --vnet-cidr wins; an existing VNet
+# keeps its first address prefix (idempotent reruns); otherwise pick the first
+# pool range that overlaps no VNet, peered remote range, non-default route-table
+# prefix, or non-default local host route.
+resolve_vnet_cidr() {
+  local name="$1" existing vnet_json rt_json c range s e cand cs ce overlap idx
+  if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then
+    set_vnet_subnets "$VNET_CIDR"; return 0
+  fi
+  if [[ "${DRY_RUN:-0}" == "1" ]]; then
+    VNET_CIDR="${VNET_POOL_DEFAULT%% *}"; set_vnet_subnets "$VNET_CIDR"; return 0
+  fi
+  existing="$(az network vnet show -g "$RG" -n "$name" --query 'addressSpace.addressPrefixes[0]' -o tsv 2>/dev/null || true)"
+  if [[ -n "$existing" ]]; then
+    VNET_CIDR="$existing"; set_vnet_subnets "$VNET_CIDR"; return 0
+  fi
+  vnet_json="$(az network vnet list --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors)" \
+    || { echo "ERROR: cannot list VNets to pick a non-overlapping range; pass --vnet-cidr." >&2; exit 2; }
+  rt_json="$(az network route-table list --query '[].routes[].addressPrefix' -o json --only-show-errors 2>/dev/null || echo '[]')"
+  local -a used_s=() used_e=()
+  while IFS= read -r c; do
+    [[ -z "$c" || "$c" == "0.0.0.0/0" ]] && continue
+    if range="$(cidr_to_range_loose "$c" 2>/dev/null)"; then
+      read -r s e <<<"$range"
+      used_s+=("$s"); used_e+=("$e")
+    fi
+  done < <(jq -r '.. | strings' <<<"$vnet_json"; jq -r '.. | strings' <<<"$rt_json")
+  if command -v ip >/dev/null 2>&1; then
+    while IFS= read -r c; do
+      [[ -z "$c" || "$c" == "default" || "$c" == "0.0.0.0/0" ]] && continue
+      [[ "$c" != */* ]] && c="${c}/32"
+      if range="$(cidr_to_range_loose "$c" 2>/dev/null)"; then
+        read -r s e <<<"$range"
+        used_s+=("$s"); used_e+=("$e")
+      fi
+    done < <(ip -4 route show table all 2>/dev/null | awk '{print ($1 == "local" || $1 == "broadcast" || $1 == "unreachable" || $1 == "prohibit" || $1 == "blackhole") ? $2 : $1}')
+  fi
+  local picked=""
+  for cand in $VNET_POOL_DEFAULT; do
+    read -r cs ce <<<"$(cidr_to_range_loose "$cand")"
+    overlap=0
+    for (( idx=0; idx<${#used_s[@]}; idx++ )); do
+      if (( cs <= used_e[idx] && used_s[idx] <= ce )); then
+        overlap=1; break
+      fi
+    done
+    if (( overlap == 0 )); then
+      picked="$cand"; break
+    fi
+  done
+  [[ -n "$picked" ]] || { echo "ERROR: no non-overlapping /24 left in the reviewed pool; pass --vnet-cidr." >&2; exit 2; }
+  VNET_CIDR="$picked"; set_vnet_subnets "$VNET_CIDR"
+  echo "[deploy-console-azure] Selected VNet range ${VNET_CIDR} for ${name}."
+}
+if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then set_vnet_subnets "$VNET_CIDR"; fi
 case "$STORAGE_TYPE" in
   NfsAzureFile|AzureFile) ;;
   *)
@@ -474,6 +594,17 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "  database_mode    : ${DATABASE_MODE} (${DB_PROFILE_LABEL})"
   echo "  region           : ${REGION_DISPLAY}"
   echo "  resource_group   : ${RG_DISPLAY}"
+  DRY_VNET_DEFAULT="vnet-fdai-${RUNTIME}-${REGION_SHORT_DISPLAY}"
+  DRY_VNET_NAME="${VNET_NAME_OVERRIDE:-$DRY_VNET_DEFAULT}"
+  if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then
+    if [[ "$RUNTIME" == "aks" ]]; then
+      echo "  vnet             : ${DRY_VNET_NAME} (${VNET_CIDR}; aks=${VNET_CIDR}, overlay)"
+    else
+      echo "  vnet             : ${DRY_VNET_NAME} (${VNET_CIDR}; aca=${VNET_ACA_PREFIX}, pe=${VNET_PE_PREFIX})"
+    fi
+  else
+    echo "  vnet             : ${DRY_VNET_NAME} (auto-select first free /24 from reviewed pool; default ${VNET_POOL_DEFAULT%% *})"
+  fi
   echo "  image_tag        : ${IMAGE_TAG} (skip_build=${SKIP_BUILD})"
   echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
   [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
@@ -1192,25 +1323,37 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
 
   SUBNET_ACA_ID=""
+  NEED_ACA_NFS=0
   if [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
-    STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stfdaipgnfs${SUB_HASH}}"
-    STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
-    VNET_NAME="vnet-fdai-aca-${REGION_SHORT}"
+    NEED_ACA_NFS=1
+  fi
+  NEED_ACA_VNET=0
+  if [[ "$NEED_ACA_NFS" == "1" || -n "$VNET_NAME_OVERRIDE" || "$VNET_CIDR_EXPLICIT" == "1" ]]; then
+    NEED_ACA_VNET=1
+  fi
+  if [[ "$NEED_ACA_VNET" == "1" ]]; then
+    VNET_NAME="${VNET_NAME_OVERRIDE:-vnet-fdai-aca-${REGION_SHORT}}"
     SUBNET_ACA="snet-fdai-aca"
     SUBNET_PE="snet-fdai-pe"
-    echo "[deploy-console-azure] Provisioning VNet + Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) for persistent PostgreSQL..."
+    resolve_vnet_cidr "$VNET_NAME"
+    echo "[deploy-console-azure] Provisioning ACA VNet (${VNET_NAME} ${VNET_CIDR}; aca=${VNET_ACA_PREFIX})..."
     if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
       az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
-        --address-prefixes 10.42.0.0/16 \
-        --subnet-name "$SUBNET_ACA" --subnet-prefixes 10.42.0.0/23 -o none
+        --address-prefixes "$VNET_CIDR" \
+        --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" -o none
     fi
     az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
       --delegations Microsoft.App/environments -o none
+    SUBNET_ACA_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query id -o tsv)"
+  fi
+  if [[ "$NEED_ACA_NFS" == "1" ]]; then
+    STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stfdaipgnfs${SUB_HASH}}"
+    STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
+    echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (pe=${VNET_PE_PREFIX})..."
     if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
       az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes 10.42.2.0/24 -o none
+        --address-prefixes "$VNET_PE_PREFIX" -o none
     fi
-    SUBNET_ACA_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query id -o tsv)"
     if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
       az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
         --sku Premium_LRS --kind FileStorage \
@@ -1697,14 +1840,41 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     done
     AKS_VM_SIZE="${AKS_VM_SIZE:-Standard_D2ds_v5}"
   fi
-  echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, vm=${AKS_VM_SIZE})..."
+  AKS_VNET_NAME="${VNET_NAME_OVERRIDE:-vnet-fdai-aks-${REGION_SHORT}}"
+  AKS_SUBNET_NAME="snet-fdai-aks"
+  resolve_vnet_cidr "$AKS_VNET_NAME"
+  if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
+    az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
+      --address-prefixes "$VNET_CIDR" \
+      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$VNET_CIDR" -o none
+  fi
+  AKS_SUBNET_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" --query id -o tsv)"
+  AKS_SERVICE_CIDR="10.43.0.0/24"
+  AKS_DNS_SERVICE_IP="10.43.0.10"
+  if cidrs_overlap "$VNET_CIDR" "$AKS_SERVICE_CIDR"; then
+    AKS_SERVICE_CIDR="10.243.0.0/24"
+    AKS_DNS_SERVICE_IP="10.243.0.10"
+  fi
+  AKS_POD_CIDR="10.44.0.0/16"
+  if cidrs_overlap "$VNET_CIDR" "$AKS_POD_CIDR"; then
+    AKS_POD_CIDR="10.244.0.0/16"
+  fi
+  echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, vm=${AKS_VM_SIZE}, vnet=${AKS_VNET_NAME} ${VNET_CIDR}, svc=${AKS_SERVICE_CIDR}, pod=${AKS_POD_CIDR})..."
+  # Azure CNI Overlay + Cilium keeps pod IPs out of the VNet so a /24 VNet fits
+  # and stays compatible with AKS NetworkPolicy (Azure NPM rejects overlay mode).
   az aks create -g "$RG" -n "$AKS_CLUSTER" -l "$REGION" \
+    --vnet-subnet-id "$AKS_SUBNET_ID" \
+    --network-plugin azure \
+    --network-plugin-mode overlay \
+    --network-dataplane cilium \
+    --network-policy cilium \
+    --service-cidr "$AKS_SERVICE_CIDR" \
+    --dns-service-ip "$AKS_DNS_SERVICE_IP" \
+    --pod-cidr "$AKS_POD_CIDR" \
     --node-count "$AKS_NODE_COUNT" \
     --node-vm-size "$AKS_VM_SIZE" \
     --enable-oidc-issuer \
     --enable-workload-identity \
-    --network-plugin azure \
-    --network-policy azure \
     --attach-acr "$ACR_ID" \
     --generate-ssh-keys \
     -o none
