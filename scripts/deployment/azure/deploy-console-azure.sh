@@ -24,7 +24,7 @@
 #     [--ephemeral-db] \
 #     [--vnet-name <name> --vnet-cidr <cidr, /16-/25; default: first free /24 from the reviewed pool>] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
-#     [--env-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --pe-file-name <n>] \
+#     [--env-name <n> --law-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --caj-migrate-name <n> --pe-file-name <n> --pe-psc-name <n> --dns-link-name <n> --aks-node-rg <n> --aks-nodepool-name <n>] \
 #     [--preview-names] [--yes] \
 #     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --aks-service-type ClusterIP|LoadBalancer --k8s-namespace <ns>] \
 #     [--custom-domain <fqdn> --dns-rg <rg> --dns-zone <zone>] \
@@ -66,6 +66,7 @@ NAMING_PREFIX=""
 NAMING_POSTFIX=""
 NAMING_TYPE_CODES=""
 ENV_NAME_OVERRIDE=""
+LAW_NAME_OVERRIDE=""
 SUBNET_ACA_OVERRIDE=""
 SUBNET_PE_OVERRIDE=""
 SUBNET_AKS_OVERRIDE=""
@@ -76,7 +77,12 @@ CA_CONSOLE_OVERRIDE=""
 CA_OPERATOR_OVERRIDE=""
 CA_CORE_OVERRIDE=""
 CA_POSTGRES_OVERRIDE=""
+CAJ_MIGRATE_OVERRIDE=""
 PE_FILE_OVERRIDE=""
+PE_FILE_PSC_OVERRIDE=""
+PRIVATE_DNS_LINK_OVERRIDE=""
+AKS_NODE_RG_OVERRIDE=""
+AKS_NODEPOOL_OVERRIDE=""
 PREVIEW_NAMES=0
 AUTO_APPROVE_NAMES=0
 AKS_CLUSTER=""
@@ -304,6 +310,46 @@ validate_arm_uami_name() {
   fi
 }
 
+validate_arm_law_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9-]{2,61}[A-Za-z0-9]$ ]]; then
+    echo "ERROR: ${label} '${val}' must be 4..63 chars ([A-Za-z0-9-], start/end alphanumeric)" >&2
+    exit 2
+  fi
+}
+
+validate_arm_aks_nodepool_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[a-z][a-z0-9]{0,11}$ ]]; then
+    echo "ERROR: ${label} '${val}' must be 1..12 lowercase alphanumeric chars starting with a letter (AKS Linux node pool rule)" >&2
+    exit 2
+  fi
+}
+
+validate_arm_storage_share_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ || "$val" == *--* ]]; then
+    echo "ERROR: ${label} '${val}' must be 3..63 lowercase [a-z0-9-], start/end alphanumeric, no '--'" >&2
+    exit 2
+  fi
+}
+
+validate_arm_psc_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,62}[A-Za-z0-9]$ ]]; then
+    echo "ERROR: ${label} '${val}' must be 2..64 chars ([A-Za-z0-9._-], start/end alphanumeric)" >&2
+    exit 2
+  fi
+}
+
+validate_arm_entra_app_name() {
+  local label="$1" val="$2"
+  if [[ -z "$val" || ${#val} -gt 120 || "$val" =~ [[:cntrl:]] ]]; then
+    echo "ERROR: ${label} '${val}' must be 1..120 printable characters" >&2
+    exit 2
+  fi
+}
+
 validate_naming_token() {
   local label="$1" val="$2" max_len="$3" allow_hyphen="$4"
   local low="${val,,}"
@@ -382,6 +428,7 @@ while [[ $# -gt 0 ]]; do
     --naming-postfix) NAMING_POSTFIX="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --naming-type-codes) NAMING_TYPE_CODES="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --env-name) ENV_NAME_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --law-name) LAW_NAME_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --subnet-aca-name) SUBNET_ACA_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --subnet-pe-name) SUBNET_PE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --subnet-aks-name) SUBNET_AKS_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
@@ -392,7 +439,12 @@ while [[ $# -gt 0 ]]; do
     --ca-operator-name) CA_OPERATOR_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --ca-core-name) CA_CORE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --ca-postgres-name) CA_POSTGRES_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --caj-migrate-name) CAJ_MIGRATE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --pe-file-name) PE_FILE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pe-psc-name) PE_FILE_PSC_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --dns-link-name) PRIVATE_DNS_LINK_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --aks-node-rg) AKS_NODE_RG_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --aks-nodepool-name) AKS_NODEPOOL_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --preview-names) PREVIEW_NAMES=1; shift ;;
     --yes|-y) AUTO_APPROVE_NAMES=1; shift ;;
     --aks-cluster) AKS_CLUSTER="$2"; shift 2 ;;
@@ -616,6 +668,7 @@ fi
 [[ -n "$NAMING_PREFIX" ]] && validate_naming_token "--naming-prefix" "$NAMING_PREFIX" 16 1
 [[ -n "$NAMING_POSTFIX" ]] && validate_naming_token "--naming-postfix" "$NAMING_POSTFIX" 16 1
 [[ -n "$ENV_NAME_OVERRIDE" ]] && validate_arm_aca_name "--env-name" "$ENV_NAME_OVERRIDE"
+[[ -n "$LAW_NAME_OVERRIDE" ]] && validate_arm_law_name "--law-name" "$LAW_NAME_OVERRIDE"
 [[ -n "$SUBNET_ACA_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-aca-name" "$SUBNET_ACA_OVERRIDE"
 [[ -n "$SUBNET_PE_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-pe-name" "$SUBNET_PE_OVERRIDE"
 [[ -n "$SUBNET_AKS_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-aks-name" "$SUBNET_AKS_OVERRIDE"
@@ -626,11 +679,18 @@ fi
 [[ -n "$CA_OPERATOR_OVERRIDE" ]] && validate_arm_aca_name "--ca-operator-name" "$CA_OPERATOR_OVERRIDE"
 [[ -n "$CA_CORE_OVERRIDE" ]] && validate_arm_aca_name "--ca-core-name" "$CA_CORE_OVERRIDE"
 [[ -n "$CA_POSTGRES_OVERRIDE" ]] && validate_arm_aca_name "--ca-postgres-name" "$CA_POSTGRES_OVERRIDE"
+[[ -n "$CAJ_MIGRATE_OVERRIDE" ]] && validate_arm_aca_name "--caj-migrate-name" "$CAJ_MIGRATE_OVERRIDE"
 [[ -n "$PE_FILE_OVERRIDE" ]] && validate_vnet_name "--pe-file-name" "$PE_FILE_OVERRIDE"
+[[ -n "$PE_FILE_PSC_OVERRIDE" ]] && validate_arm_psc_name "--pe-psc-name" "$PE_FILE_PSC_OVERRIDE"
+[[ -n "$PRIVATE_DNS_LINK_OVERRIDE" ]] && validate_arm_subnet_name "--dns-link-name" "$PRIVATE_DNS_LINK_OVERRIDE"
+[[ -n "$AKS_NODE_RG_OVERRIDE" ]] && validate_azure_resource_group "--aks-node-rg" "$AKS_NODE_RG_OVERRIDE"
+[[ -n "$AKS_NODEPOOL_OVERRIDE" ]] && validate_arm_aks_nodepool_name "--aks-nodepool-name" "$AKS_NODEPOOL_OVERRIDE"
 
 declare -A NAMING_TC=(
   [rg]="rg" [vnet]="vnet" [subnet]="sbn" [acr]="acr" [storage]="st"
-  [postgres]="pgdb" [aks]="aks" [cae]="cae" [ca]="ca" [uami]="id" [pe]="pep"
+  [postgres]="pgdb" [aks]="aks" [aksnode]="rg" [cae]="cae" [ca]="ca" [caj]="caj"
+  [law]="law" [uami]="id" [entra]="app" [pe]="pep" [psc]="psc" [dnslink]="link"
+  [share]="share" [kv]="kv" [eh]="eh" [cdn]="cdn"
 )
 if [[ -n "$NAMING_TYPE_CODES" ]]; then
   IFS=',' read -ra _tc_pairs <<<"$NAMING_TYPE_CODES"
@@ -707,9 +767,31 @@ resolve_all_resource_names() {
   else
     ENV_NAME="cae-fdai-console-${rshort}"
   fi
+  if [[ -n "$LAW_NAME_OVERRIDE" ]]; then
+    LAW_NAME="$LAW_NAME_OVERRIDE"
+  elif (( use_pat )); then
+    LAW_NAME="$(naming_build_hyphen law "" "" 63)"
+  else
+    LAW_NAME="law-fdai-console-${rshort}"
+  fi
   if [[ -z "$AKS_CLUSTER" ]]; then
     if (( use_pat )); then AKS_CLUSTER="$(naming_build_hyphen aks "" "" 63)"
     else AKS_CLUSTER="aks-fdai-console-${rshort}${shash_dash}"; fi
+  fi
+  if [[ -n "$AKS_NODE_RG_OVERRIDE" ]]; then
+    AKS_NODE_RG="$AKS_NODE_RG_OVERRIDE"
+  elif (( use_pat )); then
+    AKS_NODE_RG="$(naming_build_hyphen aksnode node "" 90)"
+  else
+    AKS_NODE_RG="rg-fdai-aks-nodes-${rshort}${shash_dash}"
+  fi
+  if [[ -n "$AKS_NODEPOOL_OVERRIDE" ]]; then
+    AKS_NODEPOOL_NAME="$AKS_NODEPOOL_OVERRIDE"
+  elif (( use_pat )); then
+    AKS_NODEPOOL_NAME="$(compose_naming_alnum 12 np "${NAMING_SYSTEM:-fdai}")"
+    [[ "$AKS_NODEPOOL_NAME" =~ ^[a-z] ]] || AKS_NODEPOOL_NAME="nodepool1"
+  else
+    AKS_NODEPOOL_NAME="nodepool1"
   fi
   if [[ -n "$UAMI_CONSOLE_OVERRIDE" ]]; then
     UAMI_CONSOLE="$UAMI_CONSOLE_OVERRIDE"
@@ -790,9 +872,20 @@ resolve_all_resource_names() {
   else
     CA_POSTGRES_NAME="ca-fdai-postgres"
   fi
+  if [[ -n "$CAJ_MIGRATE_OVERRIDE" ]]; then
+    CAJ_MIGRATE_NAME="$CAJ_MIGRATE_OVERRIDE"
+  elif (( use_pat )); then
+    CAJ_MIGRATE_NAME="$(naming_build_hyphen caj mig "" 32)"
+  else
+    CAJ_MIGRATE_NAME="caj-fdai-pg-migrate"
+  fi
   if [[ -z "$STORAGE_ACCOUNT" ]]; then
     if (( use_pat )); then STORAGE_ACCOUNT="$(naming_build_alnum storage 24)"
     else STORAGE_ACCOUNT="stfdaipgnfs${shash}"; fi
+  fi
+  if [[ -z "$STORAGE_SHARE" ]]; then
+    if (( use_pat )); then STORAGE_SHARE="$(naming_build_hyphen share pgdata "" 63)"
+    else STORAGE_SHARE="fdai-pgdata"; fi
   fi
   if [[ -n "$PE_FILE_OVERRIDE" ]]; then
     PE_FILE_NAME="$PE_FILE_OVERRIDE"
@@ -801,17 +894,37 @@ resolve_all_resource_names() {
   else
     PE_FILE_NAME="pep-${STORAGE_ACCOUNT}-file"
   fi
+  if [[ -n "$PE_FILE_PSC_OVERRIDE" ]]; then
+    PE_FILE_PSC_NAME="$PE_FILE_PSC_OVERRIDE"
+  elif (( use_pat )); then
+    PE_FILE_PSC_NAME="$(naming_build_hyphen psc file "" 64)"
+  else
+    PE_FILE_PSC_NAME="psc-${STORAGE_ACCOUNT}-file"
+  fi
+  if [[ -n "$PRIVATE_DNS_LINK_OVERRIDE" ]]; then
+    PRIVATE_DNS_LINK_NAME="$PRIVATE_DNS_LINK_OVERRIDE"
+  elif (( use_pat )); then
+    PRIVATE_DNS_LINK_NAME="$(naming_build_hyphen dnslink file "" 80)"
+  else
+    PRIVATE_DNS_LINK_NAME="link-${RESOLVED_VNET_NAME}"
+  fi
+  if [[ -z "$ENTRA_APP_NAME" ]]; then
+    if (( use_pat )); then ENTRA_APP_NAME="$(naming_build_hyphen entra console "" 120)"
+    else ENTRA_APP_NAME="fdai-console-${RUNTIME}${shash_dash}"; fi
+  fi
 
   validate_caf_rg "--resource-group" "$RG"
   validate_caf_acr "$ACR_NAME"
   validate_vnet_name "--vnet-name" "$RESOLVED_VNET_NAME"
   validate_arm_uami_name "--uami-console-name" "$UAMI_CONSOLE"
   validate_arm_uami_name "--uami-core-name" "$UAMI_CORE"
+  validate_arm_entra_app_name "--entra-app-name" "$ENTRA_APP_NAME"
   if [[ "${UAMI_CONSOLE,,}" == "${UAMI_CORE,,}" ]]; then
     echo "ERROR: --uami-console-name and --uami-core-name must be distinct to preserve least-privilege RBAC ('${UAMI_CONSOLE}')" >&2
     exit 2
   fi
   if [[ "$RUNTIME" == "aca" ]]; then
+    validate_arm_law_name "--law-name" "$LAW_NAME"
     validate_arm_aca_name "--env-name" "$ENV_NAME"
     validate_arm_aca_name "--ca-console-name" "$CA_CONSOLE_NAME"
     validate_arm_aca_name "--ca-operator-name" "$CA_OPERATOR_NAME"
@@ -822,6 +935,7 @@ resolve_all_resource_names() {
     local -a _ca_list=("$CA_CONSOLE_NAME" "$CA_OPERATOR_NAME" "$CA_CORE_NAME")
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       validate_arm_aca_name "--ca-postgres-name" "$CA_POSTGRES_NAME"
+      validate_arm_aca_name "--caj-migrate-name" "$CAJ_MIGRATE_NAME"
       _ca_list+=("$CA_POSTGRES_NAME")
     fi
     for _ca_n in "${_ca_list[@]}"; do
@@ -833,9 +947,12 @@ resolve_all_resource_names() {
     done
     if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
       validate_caf_storage_account "$STORAGE_ACCOUNT"
+      validate_arm_storage_share_name "--storage-share" "$STORAGE_SHARE"
       if [[ "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
         validate_arm_subnet_name "--subnet-pe-name" "$SUBNET_PE"
         validate_vnet_name "--pe-file-name" "$PE_FILE_NAME"
+        validate_arm_psc_name "--pe-psc-name" "$PE_FILE_PSC_NAME"
+        validate_arm_subnet_name "--dns-link-name" "$PRIVATE_DNS_LINK_NAME"
         if [[ "${SUBNET_ACA,,}" == "${SUBNET_PE,,}" ]]; then
           echo "ERROR: --subnet-aca-name and --subnet-pe-name must be distinct ('${SUBNET_ACA}')" >&2
           exit 2
@@ -844,6 +961,12 @@ resolve_all_resource_names() {
     fi
   else
     validate_caf_aks "$AKS_CLUSTER"
+    validate_azure_resource_group "--aks-node-rg" "$AKS_NODE_RG"
+    if [[ "${AKS_NODE_RG,,}" == "${RG,,}" ]]; then
+      echo "ERROR: --aks-node-rg must be distinct from --resource-group ('${RG}')" >&2
+      exit 2
+    fi
+    validate_arm_aks_nodepool_name "--aks-nodepool-name" "$AKS_NODEPOOL_NAME"
     validate_arm_subnet_name "--subnet-aks-name" "$AKS_SUBNET_NAME"
   fi
   if [[ "$DATABASE_MODE" == "managed" ]]; then
@@ -871,34 +994,42 @@ print_planned_resource_names() {
     fi
   fi
   if [[ "$RUNTIME" == "aca" ]]; then
+    printf '  %-28s : %s\n' "log_analytics" "$LAW_NAME"
     printf '  %-28s : %s\n' "aca_env" "$ENV_NAME"
     printf '  %-28s : %s\n' "ca_console" "$CA_CONSOLE_NAME"
     printf '  %-28s : %s\n' "ca_operator" "$CA_OPERATOR_NAME"
     printf '  %-28s : %s\n' "ca_core" "$CA_CORE_NAME"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       printf '  %-28s : %s\n' "ca_postgres" "$CA_POSTGRES_NAME"
+      printf '  %-28s : %s\n' "caj_pg_migrate" "$CAJ_MIGRATE_NAME"
       if [[ "$EPHEMERAL_DB" == "0" ]]; then
         printf '  %-28s : %s\n' "storage_account" "$STORAGE_ACCOUNT"
+        printf '  %-28s : %s\n' "storage_share" "$STORAGE_SHARE"
         if [[ "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
           printf '  %-28s : %s\n' "pe_file" "$PE_FILE_NAME"
+          printf '  %-28s : %s\n' "pe_file_psc" "$PE_FILE_PSC_NAME"
+          printf '  %-28s : %s\n' "private_dns_link" "$PRIVATE_DNS_LINK_NAME"
         fi
       fi
     fi
   else
     printf '  %-28s : %s\n' "aks_cluster" "$AKS_CLUSTER"
+    printf '  %-28s : %s\n' "aks_node_rg" "$AKS_NODE_RG"
+    printf '  %-28s : %s\n' "aks_nodepool" "$AKS_NODEPOOL_NAME"
   fi
   if [[ "$DATABASE_MODE" == "managed" ]]; then
     printf '  %-28s : %s\n' "postgres" "$PG_SERVER"
   fi
   printf '  %-28s : %s\n' "uami_console" "$UAMI_CONSOLE"
   printf '  %-28s : %s\n' "uami_core" "$UAMI_CORE"
+  printf '  %-28s : %s\n' "entra_app" "$ENTRA_APP_NAME"
 }
 
 [[ -n "$REGION" ]] && validate_azure_region "$REGION"
 [[ -n "$SUBSCRIPTION_ID" ]] && validate_safe_slug "--subscription" "$SUBSCRIPTION_ID"
 [[ -n "$RG" ]] && validate_caf_rg "--resource-group" "$RG"
 [[ -n "$ACR_NAME" ]] && validate_caf_acr "$ACR_NAME"
-[[ -n "$ENTRA_APP_NAME" ]] && validate_safe_slug "--entra-app-name" "$ENTRA_APP_NAME"
+[[ -n "$ENTRA_APP_NAME" ]] && validate_arm_entra_app_name "--entra-app-name" "$ENTRA_APP_NAME"
 [[ -n "$CUSTOM_DOMAIN" ]] && validate_safe_slug "--custom-domain" "$CUSTOM_DOMAIN"
 [[ -n "$DNS_RG" ]] && validate_azure_resource_group "--dns-rg" "$DNS_RG"
 [[ -n "$DNS_ZONE" ]] && validate_safe_slug "--dns-zone" "$DNS_ZONE"
@@ -1824,16 +1955,16 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if ! az network private-dns zone show -g "$RG" -n privatelink.file.core.windows.net >/dev/null 2>&1; then
       az network private-dns zone create -g "$RG" -n privatelink.file.core.windows.net -o none
     fi
-    if ! az network private-dns link vnet show -g "$RG" -z privatelink.file.core.windows.net -n "link-${VNET_NAME}" >/dev/null 2>&1; then
+    if ! az network private-dns link vnet show -g "$RG" -z privatelink.file.core.windows.net -n "$PRIVATE_DNS_LINK_NAME" >/dev/null 2>&1; then
       az network private-dns link vnet create -g "$RG" -z privatelink.file.core.windows.net \
-        -n "link-${VNET_NAME}" --virtual-network "$VNET_NAME" --registration-enabled false -o none
+        -n "$PRIVATE_DNS_LINK_NAME" --virtual-network "$VNET_NAME" --registration-enabled false -o none
     fi
     SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
     if ! az network private-endpoint show -g "$RG" -n "$PE_FILE_NAME" >/dev/null 2>&1; then
       az network private-endpoint create -g "$RG" -n "$PE_FILE_NAME" -l "$REGION" \
         --vnet-name "$VNET_NAME" --subnet "$SUBNET_PE" \
         --private-connection-resource-id "$SA_ID" \
-        --group-id file --connection-name "psc-${STORAGE_ACCOUNT}-file" -o none
+        --group-id file --connection-name "$PE_FILE_PSC_NAME" -o none
     fi
     DNS_ZONE_ID="$(az network private-dns zone show -g "$RG" -n privatelink.file.core.windows.net --query id -o tsv)"
     if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "$PE_FILE_NAME" -n default >/dev/null 2>&1; then
@@ -1848,12 +1979,25 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
 
   if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
+    LAW_ARGS=()
+    if [[ -n "${LAW_NAME:-}" ]]; then
+      if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
+        echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} in ${RG} (${REGION})..."
+        az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" -o none
+      fi
+      LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
+      LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
+      LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
+    fi
     if [[ -n "$SUBNET_ACA_ID" ]]; then
       az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
+        "${LAW_ARGS[@]}" \
         --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" -o none
     else
-      az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" -o none
+      az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
+        "${LAW_ARGS[@]}" -o none
     fi
+    unset LAW_SHARED_KEY LAW_ARGS
   fi
   ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
   ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
@@ -2034,9 +2178,9 @@ MIG_DOCKER_EOF
       rm -rf "$MIG_WORK"
     fi
 
-    echo "[deploy-console-azure] Running one-shot ACA migration job against ${CA_POSTGRES_NAME}:5432..."
-    az containerapp job delete -g "$RG" -n caj-fdai-pg-migrate --yes >/dev/null 2>&1 || true
-    az containerapp job create -g "$RG" -n caj-fdai-pg-migrate \
+    echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
+    az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+    az containerapp job create -g "$RG" -n "$CAJ_MIGRATE_NAME" \
       --environment "$ENV_NAME" \
       --trigger-type Manual \
       --replica-timeout 300 \
@@ -2055,16 +2199,16 @@ MIG_DOCKER_EOF
         PGDATABASE="${PG_DB}" \
         PGPASSWORD=secretref:pg-password \
       -o none
-    MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n caj-fdai-pg-migrate --query name -o tsv)"
+    MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
     for _ in $(seq 1 60); do
-      MIG_STATUS="$(az containerapp job execution show -g "$RG" -n caj-fdai-pg-migrate --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
+      MIG_STATUS="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
       if [[ "$MIG_STATUS" == "Succeeded" || "$MIG_STATUS" == "Failed" ]]; then
         break
       fi
       sleep 5
     done
-    az containerapp job delete -g "$RG" -n caj-fdai-pg-migrate --yes >/dev/null 2>&1 || true
+    az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
       echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS})" >&2
       exit 1
@@ -2320,10 +2464,12 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if cidrs_overlap "$VNET_CIDR" "$AKS_POD_CIDR"; then
     AKS_POD_CIDR="10.244.0.0/16"
   fi
-  echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, vm=${AKS_VM_SIZE}, vnet=${AKS_VNET_NAME} ${VNET_CIDR}, svc=${AKS_SERVICE_CIDR}, pod=${AKS_POD_CIDR})..."
+  echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, nodepool=${AKS_NODEPOOL_NAME}, node_rg=${AKS_NODE_RG}, vm=${AKS_VM_SIZE}, vnet=${AKS_VNET_NAME} ${VNET_CIDR}, svc=${AKS_SERVICE_CIDR}, pod=${AKS_POD_CIDR})..."
   # Azure CNI Overlay + Cilium keeps pod IPs out of the VNet so a /24 VNet fits
   # and stays compatible with AKS NetworkPolicy (Azure NPM rejects overlay mode).
   az aks create -g "$RG" -n "$AKS_CLUSTER" -l "$REGION" \
+    --node-resource-group "$AKS_NODE_RG" \
+    --nodepool-name "$AKS_NODEPOOL_NAME" \
     --vnet-subnet-id "$AKS_SUBNET_ID" \
     --network-plugin azure \
     --network-plugin-mode overlay \

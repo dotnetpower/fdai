@@ -58,8 +58,9 @@
     reviewPreapplyNote: "No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.",
     reviewTargetSubscription: "Azure subscription", reviewTargetRg: "Target resource group", reviewTargetRegion: "Azure region",
     reviewTargetRuntime: "Runtime & database", reviewTargetEdition: "Edition & artifacts", reviewTargetResources: "Azure resources",
-    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "VNet name (optional)", vnetCidrLabel: "VNet CIDR (optional)", vnetHelp: "Leave both blank to auto-create a VNet in the first free /24. Custom CIDR: private IPv4, /16 to /25.", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
-    namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Pattern: [prefix]-[org]-[system]-[type]-[workload]-[mgmt]-[zone]-[postfix] (empty tokens omitted; hyphens stripped automatically for ACR & Storage Account).", namingOrgLabel: "Organization code", namingSystemLabel: "System code", namingWorkloadLabel: "Workload / Env code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, sbn, acr, pgdb, st, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
+    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
+    orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
+    namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, sbn, acr, pgdb, st, cae, ca, caj, law, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
     resourceGroupHelp: "Auto-generated by default and created automatically if absent. Edit anytime to use a custom or existing resource group name.",
     rgModeAuto: "Auto-created if absent", rgModeCustom: "Custom · created if absent", rgResetAuto: "Reset default",
@@ -231,21 +232,45 @@
     reviewTargetVnet: "가상 네트워크 (VNet)",
     vnetAutoName: "자동 생성",
     vnetAutoCidr: "빈 /24 자동 선택",
-    vnetNameLabel: "VNet 이름 (선택)",
-    namingSectionTitle: "리소스 명명 규칙 및 생성 전 리소스 이름 사전 확인",
+    vnetNameLabel: "대상 가상 네트워크 (VNet)",
+    vnetModeAuto: "기본 자동 생성",
+    vnetModeCustom: "사용자 지정 VNet",
+    orgPrefixCardTitle: "조직(Prefix) · 리소스 명명 규칙",
+    namingBadgeCaf: "기본 CAF",
+    namingPresetsAria: "명명 규칙 프리셋",
+    namingPresetCaf: "기본 CAF",
+    namingPresetOrg: "조직 표준",
+    namingPresetTemplate: "커스텀 템플릿",
+    namingEnvLabel: "환경 코드 (선택)",
+    openNamingDetails: "전체 리소스 이름 · 템플릿 설정 ▾",
+    namingExportBtn: "JSON 내보내기",
+    namingImportBtn: "JSON 불러오기",
+    namingSystemShortLabel: "시스템 약어 (선택)",
+    namingDelimiterLabel: "구분자",
+    delimHyphen: "하이픈 (-)",
+    delimUnderscore: "언더스코어 (_)",
+    delimNone: "구분자 없음",
+    namingTemplatesTitle: "카테고리별 커스텀 템플릿 (토큰 순서 자유 조합)",
+    namingTokensLabel: "토큰 삽입:",
+    tplDefaultLabel: "기본 리소스 (RG, VNet, DB, AKS, UAMI, LAW)",
+    tplSubnetLabel: "서브넷 (ACA, PE, AKS)",
+    tplContainerAppLabel: "Container Apps · Job (최대 32자)",
+    tplAlphanumericLabel: "영숫자 전용 (ACR, Storage)",
+    namingColLen: "길이",
+    namingSectionTitle: "리소스 명명 규칙 및 생성 전 전체 리소스 이름 사전 확인",
     namingModeCaf: "기본 Microsoft CAF",
     namingModeCustom: "조직 커스텀 명명 규칙",
     namingResetOverrides: "수동 수정 초기화",
-    namingPatternHint: "패턴: [접두사]-[회사/조직]-[시스템]-[자원타입]-[업무/환경]-[관리]-[망구분]-[접미사] (빈 항목 생략, ACR·스토리지는 하이픈 자동 제거).",
-    namingOrgLabel: "회사/조직 코드",
+    namingPatternHint: "기본 조직 패턴: [조직]-[시스템]-[자원타입]-[역할]-[환경]-[업무]-[관리]-[망구분] (빈 항목 생략, ACR·스토리지·AKS 노드풀은 영숫자 자동 정규화).",
+    namingOrgLabel: "조직 / Prefix 코드",
     namingSystemLabel: "시스템 코드",
-    namingWorkloadLabel: "업무/환경 코드",
+    namingWorkloadLabel: "업무용 코드",
     namingMgmtLabel: "관리용 코드",
     namingZoneLabel: "망 구분 코드 (선택)",
-    namingPrefixLabel: "접두사 Prefix (선택)",
+    namingPrefixLabel: "추가 접두사 (선택)",
     namingPostfixLabel: "접미사 Postfix (선택)",
-    namingTypeCodesTitle: "자원타입 코드 변경 (vnet, sbn, acr, pgdb, st 등)",
-    namingPreviewHeading: "생성될 Azure 리소스 이름 미리보기 (생성 전 개별 수정 가능)",
+    namingTypeCodesTitle: "자원타입 코드 변경 (vnet, sbn, acr, pgdb, st, cae, ca, caj, law 등)",
+    namingPreviewHeading: "생성될 전체 Azure 리소스 이름 미리보기 (생성 전 개별 수정 가능)",
     namingColResource: "리소스",
     namingColName: "생성될 이름",
     namingColStatus: "검증",
@@ -255,7 +280,7 @@
     invalidNamingToken: "소문자 영문과 숫자만 입력하세요 (접두사/접미사는 '-' 허용).",
     invalidPlannedNames: "Azure 명명 규칙에 맞지 않는 리소스 이름이 있습니다.",
     vnetCidrLabel: "VNet CIDR (선택)",
-    vnetHelp: "둘 다 비우면 겹치지 않는 첫 번째 /24 대역으로 VNet을 자동 생성합니다. 직접 지정: 사설 IPv4, /16~/25.",
+    vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 직접 수정하거나 사설 IPv4 CIDR(/16~/25)을 지정할 수 있습니다.",
     invalidVnetCidr: "/16~/25 사설 IPv4 CIDR을 입력하세요 (예: 10.42.0.0/24).",
     invalidVnetName: "영문, 숫자, - _ . 만 사용 (최대 64자).",
     resourceGroupLabel: "설치 리소스 그룹",
@@ -710,6 +735,7 @@
   let rgResetToAuto = false;
   let vnetManuallyEdited = false;
   let vnetInputFocused = false;
+  let vnetResetToAuto = false;
   function isValidVnetName(raw) {
     const trimmed = String(raw || "").trim();
     if (!trimmed) return true;
@@ -733,24 +759,49 @@
     const c = String(vnetCidr || "").trim() || text("vnetAutoCidr");
     return `${n} · ${c}`;
   }
-  function syncVnetFields() {
+  function computeDefaultVnetName(runtimeVal, regionVal) {
+    const rtSlug = runtimeVal === "container-apps" ? "aca" : "aks";
+    const regShort = regionShortClient(regionVal);
+    return `vnet-fdai-${rtSlug}-${regShort}`;
+  }
+  function syncVnetFields(runtimeVal, regionVal, plannedVnetName) {
     const nameEl = $("vnet-name");
     const cidrEl = $("vnet-cidr");
     const errEl = $("vnet-error");
+    const badge = $("vnet-mode-badge");
+    const resetBtn = $("vnet-reset-btn");
     const profile = status?.guided_profile || {};
+    const autoVnet = plannedVnetName || profile.default_vnet_name || computeDefaultVnetName(runtimeVal, regionVal);
     if (status?.phase === "review" || status?.phase === "working") {
       vnetManuallyEdited = false;
     }
-    if (!vnetManuallyEdited && !vnetInputFocused) {
-      if (nameEl && document.activeElement !== nameEl) nameEl.value = profile.vnet_name || "";
-      if (cidrEl && document.activeElement !== cidrEl) cidrEl.value = profile.vnet_cidr || "";
+    if (profile.vnet_name_mode !== "custom") {
+      vnetResetToAuto = false;
     }
-    const nameVal = nameEl ? nameEl.value.trim() : (profile.vnet_name || "");
+    if (nameEl) {
+      nameEl.placeholder = autoVnet;
+      if (!vnetManuallyEdited && !vnetInputFocused && document.activeElement !== nameEl) {
+        const srvCustom = !vnetResetToAuto && profile.vnet_name_mode === "custom" && profile.vnet_name;
+        nameEl.value = srvCustom ? profile.vnet_name : autoVnet;
+      }
+    }
+    if (cidrEl && !vnetManuallyEdited && !vnetInputFocused && document.activeElement !== cidrEl) {
+      cidrEl.value = profile.vnet_cidr || "";
+    }
+    const nameVal = nameEl ? nameEl.value.trim() : (profile.effective_vnet_name || autoVnet);
     const cidrVal = cidrEl ? cidrEl.value.trim() : (profile.vnet_cidr || "");
     const nameOk = isValidVnetName(nameVal);
     const cidrOk = isValidVnetCidr(cidrVal);
     if (nameEl) nameEl.setAttribute("aria-invalid", nameOk ? "false" : "true");
     if (cidrEl) cidrEl.setAttribute("aria-invalid", cidrOk ? "false" : "true");
+    const isCustom = Boolean(vnetManuallyEdited && nameVal && nameVal !== autoVnet);
+    if (badge) {
+      badge.dataset.mode = isCustom ? "custom" : "auto";
+      const key = isCustom ? "vnetModeCustom" : "vnetModeAuto";
+      badge.dataset.i18n = key;
+      badge.textContent = text(key);
+    }
+    if (resetBtn) resetBtn.hidden = !isCustom;
     if (errEl) {
       if (!cidrOk) {
         errEl.hidden = false;
@@ -763,31 +814,65 @@
         errEl.textContent = "";
       }
     }
-    if ($("guided-vnet")) setText("guided-vnet", formatVnetSummary(nameVal, cidrVal));
+    if ($("guided-vnet")) setText("guided-vnet", formatVnetSummary(nameVal || autoVnet, cidrVal));
   }
   const namingOverrides = Object.create(null);
   let namingTouched = false;
   let namingSyncedFromServer = false;
-  const DEFAULT_TYPE_CODES = { rg: "rg", vnet: "vnet", subnet: "sbn", acr: "acr", storage: "st", postgres: "pgdb", aks: "aks", cae: "cae", ca: "ca", uami: "id", pe: "pep" };
+  let namingPresetState = "caf";
+  let lastFocusedTemplateInput = null;
+  let serverPreviewTimer = null;
+  let serverPreviewSeq = 0;
+  let lastServerPreview = null;
+  let lastServerPreviewKey = "";
+  const DEFAULT_TYPE_CODES = {
+    rg: "rg", vnet: "vnet", subnet: "sbn", acr: "acr", storage: "st", share: "share",
+    postgres: "pgdb", aks: "aks", aksnode: "rg", cae: "cae", ca: "ca", caj: "caj",
+    law: "law", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link",
+  };
+  const MAX_LEN_BY_KEY = {
+    resource_group: 90, aks_node_rg: 90, acr: 50, storage_account: 24, storage_share: 63,
+    vnet: 64, pe_file: 64, pe_file_psc: 64, subnet_aca: 80, subnet_pe: 80, subnet_aks: 80,
+    private_dns_link: 80, log_analytics: 63, aca_env: 32, ca_console: 32, ca_operator: 32,
+    ca_core: 32, ca_postgres: 32, caj_pg_migrate: 32, aks_cluster: 63, aks_nodepool: 12,
+    postgres: 63, uami_console: 128, uami_core: 128, entra_app: 120,
+  };
+  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "postgres"]);
   function syncNamingFromServer() {
     const srv = status?.guided_profile?.naming;
     if (!srv || namingTouched || namingSyncedFromServer) return;
-    const active = srv.mode === "custom" || Boolean(srv.org_code || srv.prefix || srv.postfix || srv.workload_code || srv.mgmt_code || srv.zone_code || (srv.type_codes && Object.keys(srv.type_codes).length) || (srv.overrides && Object.keys(srv.overrides).length));
+    const hasTemplates = Boolean(srv.templates && Object.keys(srv.templates).length);
+    const active = srv.mode === "custom" || hasTemplates || Boolean(
+      srv.org_code || srv.system_short || srv.env_code || srv.prefix || srv.postfix ||
+      srv.workload_code || srv.mgmt_code || srv.zone_code ||
+      (srv.type_codes && Object.keys(srv.type_codes).length) ||
+      (srv.overrides && Object.keys(srv.overrides).length)
+    );
     if (!active) return;
     namingSyncedFromServer = true;
     const modeRadio = qs(`input[name="naming-mode"][value="${srv.mode === "custom" ? "custom" : "caf"}"]`);
     if (modeRadio) modeRadio.checked = true;
+    namingPresetState = hasTemplates ? "template" : (srv.mode === "custom" ? "org" : "caf");
     if ($("naming-org")) $("naming-org").value = srv.org_code || "";
     if ($("naming-system")) $("naming-system").value = srv.system_code || "fdai";
+    if ($("naming-system-short")) $("naming-system-short").value = srv.system_short || "";
+    if ($("naming-env")) $("naming-env").value = srv.env_code || "";
     if ($("naming-workload")) $("naming-workload").value = srv.workload_code || "";
     if ($("naming-mgmt")) $("naming-mgmt").value = srv.mgmt_code || "";
     if ($("naming-zone")) $("naming-zone").value = srv.zone_code || "";
     if ($("naming-prefix")) $("naming-prefix").value = srv.prefix || "";
     if ($("naming-postfix")) $("naming-postfix").value = srv.postfix || "";
+    if ($("naming-delimiter")) $("naming-delimiter").value = typeof srv.delimiter === "string" ? srv.delimiter : "-";
     if (srv.type_codes && typeof srv.type_codes === "object") {
       for (const [k, v] of Object.entries(srv.type_codes)) {
         const el = qs(`input[data-tc="${k}"]`);
         if (el && v) el.value = v;
+      }
+    }
+    if (srv.templates && typeof srv.templates === "object") {
+      for (const [k, v] of Object.entries(srv.templates)) {
+        const el = qs(`input[data-tpl="${k}"]`);
+        if (el && typeof v === "string") el.value = v;
       }
     }
     if (srv.overrides && typeof srv.overrides === "object") {
@@ -807,21 +892,29 @@
     const t = String(raw || "").trim();
     if (!t) return false;
     switch (key) {
-      case "resource_group": return isValidResourceGroup(t);
+      case "resource_group": case "aks_node_rg": return isValidResourceGroup(t);
       case "acr": return /^[a-z0-9]{5,50}$/.test(t);
       case "storage_account": return /^[a-z0-9]{3,24}$/.test(t);
-      case "aca_env": case "ca_console": case "ca_operator": case "ca_core": case "ca_postgres":
+      case "storage_share":
+        return t.length >= 3 && t.length <= 63 && !t.includes("--") && /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(t);
+      case "aca_env": case "ca_console": case "ca_operator": case "ca_core": case "ca_postgres": case "caj_pg_migrate":
         return t.length >= 2 && t.length <= 32 && !t.includes("--") && /^[a-z][a-z0-9-]*[a-z0-9]$/.test(t);
+      case "log_analytics":
+        return t.length >= 4 && t.length <= 63 && /^[A-Za-z0-9][A-Za-z0-9-]*[A-Za-z0-9]$/.test(t);
       case "postgres":
         return t.length >= 3 && t.length <= 63 && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(t);
       case "aks_cluster":
         return t.length >= 1 && t.length <= 63 && /^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/.test(t);
-      case "vnet": case "pe_file":
-        return t.length >= (key === "pe_file" ? 2 : 1) && t.length <= 64 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/.test(t);
-      case "subnet_aca": case "subnet_pe": case "subnet_aks":
+      case "aks_nodepool":
+        return /^[a-z][a-z0-9]{0,11}$/.test(t);
+      case "vnet": case "pe_file": case "pe_file_psc":
+        return t.length >= (key === "vnet" ? 1 : 2) && t.length <= 64 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/.test(t);
+      case "subnet_aca": case "subnet_pe": case "subnet_aks": case "private_dns_link":
         return t.length >= 1 && t.length <= 80 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$/.test(t);
       case "uami_console": case "uami_core":
         return t.length >= 3 && t.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/.test(t);
+      case "entra_app":
+        return t.length >= 1 && t.length <= 120;
       default: return true;
     }
   }
@@ -829,95 +922,171 @@
     const mode = qs('input[name="naming-mode"]:checked')?.value === "custom" ? "custom" : "caf";
     const org_code = ($("naming-org")?.value || "").trim().toLowerCase();
     const system_code = ($("naming-system")?.value || "").trim().toLowerCase();
+    const system_short = ($("naming-system-short")?.value || "").trim().toLowerCase();
+    const env_code = ($("naming-env")?.value || "").trim().toLowerCase();
     const workload_code = ($("naming-workload")?.value || "").trim().toLowerCase();
     const mgmt_code = ($("naming-mgmt")?.value || "").trim().toLowerCase();
     const zone_code = ($("naming-zone")?.value || "").trim().toLowerCase();
     const prefix = ($("naming-prefix")?.value || "").trim().toLowerCase();
     const postfix = ($("naming-postfix")?.value || "").trim().toLowerCase();
+    const delimiter = $("naming-delimiter") ? $("naming-delimiter").value : "-";
     const type_codes = {};
     qsa("input[data-tc]").forEach(el => {
       const k = el.getAttribute("data-tc");
       const v = el.value.trim().toLowerCase();
       if (k && v && v !== DEFAULT_TYPE_CODES[k]) type_codes[k] = v;
     });
+    const templates = {};
+    qsa("input[data-tpl]").forEach(el => {
+      const k = el.getAttribute("data-tpl");
+      const v = el.value.trim();
+      if (k && v) templates[k] = v;
+    });
     const overrides = {};
     for (const [k, v] of Object.entries(namingOverrides)) {
       if (v && String(v).trim()) overrides[k] = String(v).trim();
     }
-    return { mode, org_code, system_code, workload_code, mgmt_code, zone_code, prefix, postfix, type_codes, overrides };
+    return {
+      mode, org_code, system_code, system_short, env_code, workload_code,
+      mgmt_code, zone_code, prefix, postfix, delimiter, type_codes, templates, overrides,
+    };
   }
   function regionShortClient(region) {
     const map = { koreacentral: "krc", koreasouth: "krs", westus3: "wus3", westus2: "wus2", eastus: "eus", eastus2: "eus2", japaneast: "jpe", japanwest: "jpw", southeastasia: "sea", eastasia: "ea", westeurope: "weu", northeurope: "neu" };
     const r = String(region || "westus3").trim().toLowerCase();
     return map[r] || r.slice(0, 6);
   }
-  function composeHyphen(parts, maxLen) {
-    let s = parts.map(p => String(p || "").trim().replace(/^-+|-+$/g, "")).filter(Boolean).join("-").replace(/-{2,}/g, "-");
-    if (s.length > maxLen) s = s.slice(0, maxLen).replace(/-+$/, "");
-    return s;
+  function composeDelimited(parts, delim) {
+    const d = delim === "_" ? "_" : (delim === "" ? "" : "-");
+    const cleaned = parts.map(p => String(p || "").trim().replace(/^[-_]+|[-_]+$/g, "")).filter(Boolean);
+    let out = cleaned.join(d);
+    if (d) {
+      const re = new RegExp(`\\${d}{2,}`, "g");
+      out = out.replace(re, d).replace(new RegExp(`^\\${d}+|\\${d}+$`, "g"), "");
+    }
+    return out;
   }
-  function composeAlnum(parts, maxLen) {
-    return parts.join("").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, maxLen);
+  function composeAlnum(parts) {
+    return parts.join("").toLowerCase().replace(/[^a-z0-9]/g, "");
+  }
+  function renderNamingTemplateClient(tpl, ctx, alnumOnly, delim) {
+    const replaced = String(tpl || "").replace(/\{([a-z_]+)\}/g, (_, tok) => ctx[tok] ?? "");
+    if (alnumOnly) return replaced.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const d = delim === "_" ? "_" : (delim === "" ? "" : "-");
+    let out = replaced.toLowerCase();
+    if (d) {
+      out = out.replace(/[-_]{2,}/g, d).replace(/^[-_]+|[-_]+$/g, "");
+    } else {
+      out = out.replace(/[-_]+/g, "");
+    }
+    return out;
+  }
+  function hasCustomPatternInputs(cfg) {
+    return cfg.mode === "custom" || Boolean(
+      cfg.org_code || cfg.system_short || cfg.env_code || cfg.prefix || cfg.postfix ||
+      cfg.workload_code || cfg.mgmt_code || cfg.zone_code ||
+      Object.keys(cfg.type_codes).length || Object.keys(cfg.templates).length
+    );
   }
   function computeClientPlannedResources(runtimeVal, dbPlacement, regionVal) {
     const cfg = readNamingConfigFromUi();
-    const isCustom = cfg.mode === "custom" || Boolean(cfg.org_code || cfg.prefix || cfg.postfix || cfg.workload_code || cfg.mgmt_code || cfg.zone_code || Object.keys(cfg.type_codes).length);
+    const isCustom = hasCustomPatternInputs(cfg);
     const sys = cfg.system_code || "fdai";
+    const sysShort = cfg.system_short || sys.slice(0, 1) || "f";
+    const delim = cfg.delimiter === "_" ? "_" : (cfg.delimiter === "" ? "" : "-");
     const tc = k => (cfg.type_codes[k] || DEFAULT_TYPE_CODES[k] || k);
-    const pat = (kind, role, defZone, maxLen) => composeHyphen([cfg.prefix, cfg.org_code, sys, tc(kind), role, cfg.workload_code, cfg.mgmt_code, cfg.zone_code || defZone, cfg.postfix], maxLen);
-    const aln = (kind, maxLen) => composeAlnum([cfg.prefix, cfg.org_code, sys, cfg.workload_code, tc(kind), cfg.mgmt_code, cfg.postfix], maxLen);
     const rtSlug = runtimeVal === "container-apps" ? "aca" : "aks";
     const regShort = regionShortClient(regionVal);
     const isAca = runtimeVal === "container-apps";
     const isSelfPg = dbPlacement !== "postgres-flex";
+    const subHash = (() => {
+      const srvDef = status?.guided_profile?.default_resource_group || "";
+      const m = srvDef.match(/-([a-f0-9]{6})$/);
+      return m ? m[1] : "";
+    })();
+    const buildFor = (resKey, category, typeKind, role, defZone, index, alnumOnly) => {
+      const zone = (cfg.zone_code && (category === "subnet" || cfg.templates[resKey] || cfg.templates[category] || cfg.templates.default))
+        ? cfg.zone_code
+        : (category === "subnet" ? defZone : "");
+      const ctx = {
+        prefix: cfg.prefix, org: cfg.org_code, system: sys, system_short: sysShort,
+        env: cfg.env_code, region: regShort, type: tc(typeKind), role,
+        workload: cfg.workload_code, mgmt: cfg.mgmt_code, zone, index,
+        uniq: subHash, postfix: cfg.postfix,
+      };
+      const customTpl = cfg.templates[resKey] || cfg.templates[typeKind] || cfg.templates[category] || (alnumOnly ? cfg.templates.alphanumeric : cfg.templates.default);
+      if (customTpl) return renderNamingTemplateClient(customTpl, ctx, alnumOnly, delim);
+      if (alnumOnly) {
+        return composeAlnum([ctx.prefix, ctx.org, ctx.system, ctx.env, ctx.workload, ctx.type, ctx.role, ctx.mgmt, ctx.postfix]);
+      }
+      const effZone = category === "subnet" ? zone : (cfg.zone_code || "");
+      return composeDelimited([ctx.prefix, ctx.org, ctx.system, ctx.type, ctx.role, ctx.env, ctx.workload, ctx.mgmt, effZone, ctx.postfix], delim);
+    };
     const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : "";
-    const explicitVnet = ($("vnet-name")?.value || "").trim();
+    const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
     const hasVnet = !isAca || isSelfPg || Boolean(explicitVnet || explicitCidr || cfg.overrides.vnet);
-    const row = (key, label, label_ko, cafName, patName, extraOv) => {
+    const row = (key, category, resource_type, label, label_ko, cafName, patName, extraOv) => {
       const ov = (extraOv && extraOv.trim()) || cfg.overrides[key] || "";
       const name = ov || (isCustom ? patName : cafName);
       const source = ov ? "override" : (isCustom ? "pattern" : "caf");
-      return { key, label, label_ko, name, source, valid: validateArmNameForKey(key, name) };
+      return {
+        key, category, resource_type, label, label_ko, name, source,
+        max_len: MAX_LEN_BY_KEY[key] || 64,
+        global_unique: GLOBAL_UNIQUE_KEYS.has(key),
+        valid: validateArmNameForKey(key, name),
+      };
     };
     const out = [];
-    out.push(row("resource_group", "Resource group", "리소스 그룹", computeDefaultResourceGroup(runtimeVal, regionVal), pat("rg", "", "", 90), explicitRg));
-    out.push(row("acr", "Container Registry (ACR)", "컨테이너 레지스트리 (ACR)", "crfdaiconsole", aln("acr", 50)));
+    out.push(row("resource_group", "foundation", "Microsoft.Resources/resourceGroups", "Resource group", "리소스 그룹", computeDefaultResourceGroup(runtimeVal, regionVal), buildFor("resource_group", "default", "rg", "", "", "", false), explicitRg));
+    out.push(row("acr", "alphanumeric", "Microsoft.ContainerRegistry/registries", "Container Registry (ACR)", "컨테이너 레지스트리 (ACR)", subHash ? `crfdaiconsole${subHash}` : "crfdaiconsole", buildFor("acr", "alphanumeric", "acr", "", "", "", true)));
+    let resolvedVnet = `vnet-fdai-${rtSlug}-${regShort}`;
     if (hasVnet) {
-      out.push(row("vnet", "Virtual Network (VNet)", "가상 네트워크 (VNet)", `vnet-fdai-${rtSlug}-${regShort}`, pat("vnet", "", "", 64), explicitVnet));
+      const vr = row("vnet", "network", "Microsoft.Network/virtualNetworks", "Virtual Network (VNet)", "가상 네트워크 (VNet)", `vnet-fdai-${rtSlug}-${regShort}`, buildFor("vnet", "default", "vnet", "", "", "", false), explicitVnet);
+      resolvedVnet = vr.name;
+      out.push(vr);
       if (isAca) {
-        out.push(row("subnet_aca", "ACA infrastructure subnet", "ACA 인프라 서브넷", "snet-fdai-aca", pat("subnet", "app", "pri", 80)));
-        if (isSelfPg) out.push(row("subnet_pe", "Private Endpoint subnet", "Private Endpoint 서브넷", "snet-fdai-pe", pat("subnet", "db", "pri", 80)));
+        out.push(row("subnet_aca", "subnet", "Microsoft.Network/virtualNetworks/subnets", "ACA infrastructure subnet", "ACA 인프라 서브넷", "snet-fdai-aca", buildFor("subnet_aca", "subnet", "subnet", "app", "pri", "", false)));
+        if (isSelfPg) out.push(row("subnet_pe", "subnet", "Microsoft.Network/virtualNetworks/subnets", "Private Endpoint subnet", "Private Endpoint 서브넷", "snet-fdai-pe", buildFor("subnet_pe", "subnet", "subnet", "db", "pri", "", false)));
       } else {
-        out.push(row("subnet_aks", "AKS node subnet", "AKS 노드 서브넷", "snet-fdai-aks", pat("subnet", "aks", "pri", 80)));
+        out.push(row("subnet_aks", "subnet", "Microsoft.Network/virtualNetworks/subnets", "AKS node subnet", "AKS 노드 서브넷", "snet-fdai-aks", buildFor("subnet_aks", "subnet", "subnet", "aks", "pri", "", false)));
       }
     }
     if (isAca) {
-      out.push(row("aca_env", "Container Apps Environment", "Container Apps 환경", `cae-fdai-console-${regShort}`, pat("cae", "", "", 32)));
-      out.push(row("ca_console", "Console web app", "콘솔 웹 앱", "ca-fdai-console-v4", pat("ca", "web", "", 32)));
-      out.push(row("ca_operator", "Operator service app", "오퍼레이터 서비스 앱", "ca-fdai-operator", pat("ca", "ops", "", 32)));
-      out.push(row("ca_core", "Core control-plane app", "코어 컨트롤플레인 앱", "ca-fdai-core", pat("ca", "core", "", 32)));
+      out.push(row("log_analytics", "aca", "Microsoft.OperationalInsights/workspaces", "Log Analytics Workspace", "Log Analytics 작업 영역", `law-fdai-console-${regShort}`, buildFor("log_analytics", "default", "law", "", "", "", false)));
+      out.push(row("aca_env", "aca", "Microsoft.App/managedEnvironments", "Container Apps Environment", "Container Apps 환경", `cae-fdai-console-${regShort}`, buildFor("aca_env", "container_app", "cae", "", "", "", false)));
+      out.push(row("ca_console", "aca", "Microsoft.App/containerApps", "Console web app", "콘솔 웹 앱", "ca-fdai-console-v4", buildFor("ca_console", "container_app", "ca", "web", "", "1", false)));
+      out.push(row("ca_operator", "aca", "Microsoft.App/containerApps", "Operator service app", "오퍼레이터 서비스 앱", "ca-fdai-operator", buildFor("ca_operator", "container_app", "ca", "ops", "", "1", false)));
+      out.push(row("ca_core", "aca", "Microsoft.App/containerApps", "Core control-plane app", "코어 컨트롤플레인 앱", "ca-fdai-core", buildFor("ca_core", "container_app", "ca", "core", "", "1", false)));
       if (isSelfPg) {
-        out.push(row("ca_postgres", "Self-hosted PostgreSQL app", "자체 호스팅 PostgreSQL 앱", "ca-fdai-postgres", pat("ca", "pg", "", 32)));
-        const sa = row("storage_account", "NFS Storage Account", "NFS 스토리지 계정", "stfdaipgnfs", aln("storage", 24));
+        out.push(row("ca_postgres", "aca", "Microsoft.App/containerApps", "Self-hosted PostgreSQL app", "자체 호스팅 PostgreSQL 앱", "ca-fdai-postgres", buildFor("ca_postgres", "container_app", "ca", "pg", "", "1", false)));
+        out.push(row("caj_pg_migrate", "aca", "Microsoft.App/jobs", "PostgreSQL migration job", "PostgreSQL 마이그레이션 Job", "caj-fdai-pg-migrate", buildFor("caj_pg_migrate", "container_app", "caj", "mig", "", "", false)));
+        const sa = row("storage_account", "alphanumeric", "Microsoft.Storage/storageAccounts", "NFS Storage Account", "NFS 스토리지 계정", subHash ? `stfdaipgnfs${subHash}` : "stfdaipgnfs", buildFor("storage_account", "alphanumeric", "storage", "", "", "", true));
         out.push(sa);
-        out.push(row("pe_file", "Storage Private Endpoint", "스토리지 Private Endpoint", `pep-${sa.name}-file`, pat("pe", "file", "", 64)));
+        out.push(row("storage_share", "storage", "Microsoft.Storage/storageAccounts/fileServices/shares", "NFS File Share", "NFS 파일 공유", "fdai-pgdata", buildFor("storage_share", "default", "share", "pgdata", "", "", false)));
+        out.push(row("pe_file", "network", "Microsoft.Network/privateEndpoints", "Storage Private Endpoint", "스토리지 Private Endpoint", `pep-${sa.name}-file`, buildFor("pe_file", "default", "pe", "file", "", "", false)));
+        out.push(row("pe_file_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "Storage Private Service Connection", "스토리지 Private Service 연결", `psc-${sa.name}-file`, buildFor("pe_file_psc", "default", "psc", "file", "", "", false)));
+        out.push(row("private_dns_link", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "Private DNS VNet Link", "Private DNS VNet 링크", `link-${resolvedVnet}`, buildFor("private_dns_link", "default", "dnslink", "file", "", "", false)));
       }
     } else {
-      out.push(row("aks_cluster", "AKS cluster", "AKS 클러스터", `aks-fdai-console-${regShort}`, pat("aks", "", "", 63)));
+      out.push(row("aks_cluster", "aks", "Microsoft.ContainerService/managedClusters", "AKS cluster", "AKS 클러스터", subHash ? `aks-fdai-console-${regShort}-${subHash}` : `aks-fdai-console-${regShort}`, buildFor("aks_cluster", "default", "aks", "", "", "", false)));
+      out.push(row("aks_node_rg", "aks", "Microsoft.Resources/resourceGroups", "AKS managed node resource group", "AKS 노드 리소스 그룹", subHash ? `rg-fdai-aks-nodes-${regShort}-${subHash}` : `rg-fdai-aks-nodes-${regShort}`, buildFor("aks_node_rg", "default", "aksnode", "node", "", "", false)));
+      let npPat = cfg.templates.aks_nodepool ? buildFor("aks_nodepool", "alphanumeric", "aks", "np", "", "1", true) : composeAlnum(["np", sys]).slice(0, 12);
+      if (!/^[a-z]/.test(npPat)) npPat = "nodepool1";
+      out.push(row("aks_nodepool", "aks", "Microsoft.ContainerService/managedClusters/agentPools", "AKS system node pool", "AKS 시스템 노드 풀", "nodepool1", npPat));
     }
     if (!isSelfPg) {
-      out.push(row("postgres", "PostgreSQL Flexible Server", "PostgreSQL Flexible Server", `psql-fdai-console-${regShort}`, pat("postgres", "", "", 63)));
+      out.push(row("postgres", "database", "Microsoft.DBforPostgreSQL/flexibleServers", "PostgreSQL Flexible Server", "PostgreSQL Flexible Server", subHash ? `psql-fdai-console-${regShort}-${subHash}` : `psql-fdai-console-${regShort}`, buildFor("postgres", "default", "postgres", "", "", "", false)));
     }
-    out.push(row("uami_console", "Console Managed Identity", "콘솔 관리 ID", `id-fdai-console-${regShort}`, pat("uami", "console", "", 128)));
-    out.push(row("uami_core", "Core Observer Managed Identity", "코어 관찰자 관리 ID", `id-fdai-core-observer-${regShort}`, pat("uami", "core", "", 128)));
-    const groupOf = k => k.startsWith("ca_") ? "ca" : k.startsWith("subnet_") ? "subnet" : k.startsWith("uami_") ? "uami" : k;
+    out.push(row("uami_console", "identity", "Microsoft.ManagedIdentity/userAssignedIdentities", "Console Managed Identity", "콘솔 관리 ID", `id-fdai-console-${regShort}`, buildFor("uami_console", "default", "uami", "console", "", "", false)));
+    out.push(row("uami_core", "identity", "Microsoft.ManagedIdentity/userAssignedIdentities", "Core Observer Managed Identity", "코어 관찰자 관리 ID", `id-fdai-core-observer-${regShort}`, buildFor("uami_core", "default", "uami", "core", "", "", false)));
+    out.push(row("entra_app", "identity", "Microsoft.Graph/applications", "Entra ID App Registration", "Entra ID 앱 등록", subHash ? `fdai-console-${rtSlug}-${subHash}` : `fdai-console-${rtSlug}`, buildFor("entra_app", "default", "entra", "console", "", "", false)));
     const seen = Object.create(null);
     for (const r of out) {
-      const g = groupOf(r.key);
+      const g = r.resource_type || r.key;
       const low = String(r.name || "").toLowerCase();
       if (!seen[g]) seen[g] = new Set();
-      if (seen[g].has(low)) { r.valid = false; r.duplicate = true; }
+      if (seen[g].has(low)) { r.valid = false; r.duplicate = true; r.error = "duplicate_resource_name"; }
       else seen[g].add(low);
     }
     return out;
@@ -927,6 +1096,8 @@
     const tokensOk =
       isValidNamingToken(cfg.org_code, 12, false) &&
       isValidNamingToken(cfg.system_code, 12, false) &&
+      isValidNamingToken(cfg.system_short, 6, false) &&
+      isValidNamingToken(cfg.env_code, 12, false) &&
       isValidNamingToken(cfg.workload_code, 12, false) &&
       isValidNamingToken(cfg.mgmt_code, 12, false) &&
       isValidNamingToken(cfg.zone_code, 8, false) &&
@@ -937,71 +1108,201 @@
     const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
     const dbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(rt);
     const dbPlacement = dbMode === "self-hosted" ? (rt === "container-apps" ? "postgres-aca" : "postgres-aks") : "postgres-flex";
-    const reg = status?.telemetry?.region || status?.guided_profile?.region || "westus3";
+    const reg = resolveActiveRegion();
     return computeClientPlannedResources(rt, dbPlacement, reg).every(r => r.valid);
+  }
+  function scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal) {
+    if (!connected || destroyed) return;
+    const cfg = readNamingConfigFromUi();
+    const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : "";
+    const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
+    const explicitCidr = ($("vnet-cidr")?.value || "").trim();
+    const body = {
+      runtime_platform: runtimeVal,
+      database_placement: dbPlacement,
+      region: regionVal,
+      resource_group: explicitRg || null,
+      vnet_name: explicitVnet || null,
+      vnet_cidr: explicitCidr || null,
+      naming: cfg,
+    };
+    const key = JSON.stringify(body);
+    if (key === lastServerPreviewKey) return;
+    lastServerPreviewKey = key;
+    clearTimeout(serverPreviewTimer);
+    const seq = ++serverPreviewSeq;
+    serverPreviewTimer = setTimeout(async () => {
+      try {
+        const res = await request("naming/preview", body);
+        if (destroyed || seq !== serverPreviewSeq) return;
+        if (res && Array.isArray(res.planned_resources)) {
+          lastServerPreview = { key, rows: res.planned_resources, fixed: Array.isArray(res.fixed_resources) ? res.fixed_resources : [] };
+          renderNamingTableRows(res.planned_resources, res.fixed_resources || [], runtimeVal, dbPlacement, regionVal, true);
+        }
+      } catch {
+        // Keep client preview silently if server preview rejects partial in-progress input
+      }
+    }, 180);
+  }
+  function renderNamingTableRows(rows, fixedResources, runtimeVal, dbPlacement, regionVal, fromServer) {
+    const tbody = $("naming-preview-body");
+    if ($("naming-preview-count")) {
+      setText("naming-preview-count", locale === "ko" ? `${rows.length}개 리소스` : `${rows.length} resources`);
+    }
+    if ($("naming-preview-sync-note")) {
+      setText("naming-preview-sync-note", fromServer
+        ? (locale === "ko" ? "서버 ARM 규칙 검증됨" : "Verified by server ARM rules")
+        : "");
+    }
+    const rgRow = rows.find(r => r.key === "resource_group");
+    const vnetRow = rows.find(r => r.key === "vnet");
+    const acrRow = rows.find(r => r.key === "acr");
+    const appRow = rows.find(r => r.key === "ca_console") || rows.find(r => r.key === "aks_cluster");
+    if ($("org-prefix-live-summary")) {
+      const parts = [];
+      if (rgRow) parts.push(`RG: ${rgRow.name}`);
+      if (vnetRow) parts.push(`VNet: ${vnetRow.name}`);
+      else parts.push(`VNet: ${computeDefaultVnetName(runtimeVal, regionVal)}`);
+      if (acrRow) parts.push(`ACR: ${acrRow.name}`);
+      if (appRow) parts.push(`${runtimeVal === "container-apps" ? "App" : "AKS"}: ${appRow.name}`);
+      setText("org-prefix-live-summary", `${parts.join(" · ")} (${locale === "ko" ? `총 ${rows.length}개` : `${rows.length} total`})`);
+    }
+    const fixedEl = $("naming-fixed-note");
+    if (fixedEl) {
+      if (Array.isArray(fixedResources) && fixedResources.length > 0) {
+        const items = fixedResources.map(f => `${f.name} — ${(locale === "ko" && f.reason_ko) ? f.reason_ko : (f.reason || "")}`);
+        fixedEl.textContent = (locale === "ko" ? "고정 Azure 예약 리소스: " : "Fixed Azure-reserved resource: ") + items.join(" / ");
+        fixedEl.hidden = false;
+      } else {
+        fixedEl.hidden = true;
+      }
+    }
+    if (!tbody || tbody.contains(document.activeElement)) return;
+    tbody.replaceChildren(...rows.map(r => {
+      const tr = document.createElement("tr");
+      const tdLbl = document.createElement("td");
+      const cell = document.createElement("div");
+      cell.className = "naming-res-cell";
+      const mainLbl = document.createElement("span");
+      mainLbl.textContent = locale === "ko" ? (r.label_ko || r.label || r.key) : (r.label || r.key);
+      const meta = document.createElement("span");
+      meta.className = "naming-res-meta";
+      meta.textContent = r.key;
+      if (r.global_unique) {
+        const gTag = document.createElement("span");
+        gTag.className = "naming-global-tag";
+        gTag.textContent = locale === "ko" ? "전역 고유" : "Global";
+        meta.appendChild(gTag);
+      }
+      cell.append(mainLbl, meta);
+      tdLbl.appendChild(cell);
+
+      const tdInp = document.createElement("td");
+      const inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "naming-row-input";
+      inp.setAttribute("data-resource-key", r.key);
+      inp.value = r.name;
+      inp.setAttribute("aria-invalid", r.valid ? "false" : "true");
+      inp.spellcheck = false;
+      inp.autocomplete = "off";
+      const maxLen = r.max_len || MAX_LEN_BY_KEY[r.key] || 64;
+      const tdLen = document.createElement("td");
+      const updateLenCell = (val) => {
+        tdLen.className = `naming-len-cell${val.length > maxLen ? " is-over" : ""}`;
+        tdLen.textContent = `${val.length}/${maxLen}`;
+      };
+      updateLenCell(r.name || "");
+      inp.addEventListener("input", () => {
+        namingTouched = true;
+        const val = inp.value.trim();
+        if (val) namingOverrides[r.key] = val; else delete namingOverrides[r.key];
+        if (r.key === "resource_group" && $("resource-group")) { $("resource-group").value = val; rgManuallyEdited = Boolean(val); }
+        if (r.key === "vnet" && $("vnet-name")) { $("vnet-name").value = val; vnetManuallyEdited = Boolean(val); }
+        updateLenCell(val);
+        const nextRows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
+        for (const nr of nextRows) {
+          const rowInp = tbody.querySelector(`input[data-resource-key="${nr.key}"]`);
+          const trEl = rowInp?.closest("tr");
+          const rowStat = trEl?.lastElementChild;
+          if (rowInp) rowInp.setAttribute("aria-invalid", nr.valid ? "false" : "true");
+          if (rowStat) {
+            rowStat.className = nr.valid ? "naming-status-ok" : "naming-status-err";
+            rowStat.textContent = nr.valid ? "✓ OK" : ((nr.duplicate || nr.error === "duplicate_resource_name") ? (locale === "ko" ? "중복 이름" : "Duplicate") : (locale === "ko" ? "규칙 오류" : "Invalid"));
+          }
+        }
+        if ($("naming-reset-overrides")) $("naming-reset-overrides").hidden = Object.keys(namingOverrides).length === 0;
+        scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal);
+        controls();
+      });
+      tdInp.appendChild(inp);
+
+      const tdStat = document.createElement("td");
+      tdStat.className = r.valid ? "naming-status-ok" : "naming-status-err";
+      tdStat.textContent = r.valid ? "✓ OK" : ((r.duplicate || r.error === "duplicate_resource_name") ? (locale === "ko" ? "중복 이름" : "Duplicate") : (locale === "ko" ? "규칙 오류" : "Invalid"));
+      tr.append(tdLbl, tdInp, tdLen, tdStat);
+      return tr;
+    }));
+  }
+  function updatePresetButtonsUi(cfg) {
+    const hasTpl = Object.keys(cfg.templates).length > 0;
+    const isCustom = hasCustomPatternInputs(cfg);
+    if (!isCustom) namingPresetState = "caf";
+    else if (hasTpl || namingPresetState === "template") namingPresetState = "template";
+    else namingPresetState = "org";
+    qsa("button[data-naming-preset]").forEach(btn => {
+      btn.classList.toggle("is-active", btn.getAttribute("data-naming-preset") === namingPresetState);
+    });
+    const modeBadge = $("org-prefix-mode-badge");
+    if (modeBadge) {
+      if (!isCustom) {
+        modeBadge.dataset.mode = "auto";
+        modeBadge.textContent = text("namingBadgeCaf");
+      } else {
+        modeBadge.dataset.mode = "custom";
+        const tag = cfg.org_code || (hasTpl ? "template" : "custom");
+        modeBadge.textContent = locale === "ko" ? `커스텀 · ${tag}` : `Custom · ${tag}`;
+      }
+    }
   }
   function syncNamingPreview(runtimeVal, dbPlacement, regionVal) {
     syncNamingFromServer();
     const cfg = readNamingConfigFromUi();
-    const isCustomMode = cfg.mode === "custom";
+    const isCustomMode = hasCustomPatternInputs(cfg);
+    updatePresetButtonsUi(cfg);
     if ($("naming-custom-fields")) $("naming-custom-fields").hidden = !isCustomMode;
+    if ($("naming-templates-disclosure")) $("naming-templates-disclosure").hidden = !isCustomMode;
     if ($("naming-typecodes-disclosure")) $("naming-typecodes-disclosure").hidden = !isCustomMode;
     if ($("naming-reset-overrides")) $("naming-reset-overrides").hidden = Object.keys(cfg.overrides).length === 0;
     const rows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
-    if (isCustomMode) {
-      const rgRow = rows.find(r => r.key === "resource_group");
-      if (rgRow && !rgManuallyEdited && !rgInputFocused && $("resource-group") && document.activeElement !== $("resource-group")) {
+    const rgRow = rows.find(r => r.key === "resource_group");
+    if (rgRow && $("resource-group")) {
+      $("resource-group").placeholder = rgRow.name;
+      if (!rgManuallyEdited && !rgInputFocused && document.activeElement !== $("resource-group")) {
         $("resource-group").value = rgRow.name;
         if ($("guided-rg")) setText("guided-rg", rgRow.name);
         if ($("rail-rg-val")) setText("rail-rg-val", rgRow.name);
-      }
-      const vnetRow = rows.find(r => r.key === "vnet");
-      if (vnetRow && $("vnet-name") && !$("vnet-name").value.trim()) {
-        $("vnet-name").placeholder = vnetRow.name;
+        if ($("rg-mode-badge")) {
+          $("rg-mode-badge").dataset.mode = "auto";
+          $("rg-mode-badge").textContent = text("rgModeAuto");
+        }
+        if ($("rg-reset-btn")) $("rg-reset-btn").hidden = true;
       }
     }
-    const tbody = $("naming-preview-body");
-    if (tbody && !tbody.contains(document.activeElement)) {
-      tbody.replaceChildren(...rows.map(r => {
-        const tr = document.createElement("tr");
-        const tdLbl = document.createElement("td");
-        tdLbl.textContent = locale === "ko" ? r.label_ko : r.label;
-        const tdInp = document.createElement("td");
-        const inp = document.createElement("input");
-        inp.type = "text";
-        inp.className = "naming-row-input";
-        inp.setAttribute("data-resource-key", r.key);
-        inp.value = r.name;
-        inp.setAttribute("aria-invalid", r.valid ? "false" : "true");
-        inp.spellcheck = false;
-        inp.autocomplete = "off";
-        inp.addEventListener("input", () => {
-          namingTouched = true;
-          const val = inp.value.trim();
-          if (val) namingOverrides[r.key] = val; else delete namingOverrides[r.key];
-          if (r.key === "resource_group" && $("resource-group")) { $("resource-group").value = val; rgManuallyEdited = Boolean(val); }
-          if (r.key === "vnet" && $("vnet-name")) { $("vnet-name").value = val; vnetManuallyEdited = Boolean(val); }
-          const nextRows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
-          for (const nr of nextRows) {
-            const rowInp = tbody.querySelector(`input[data-resource-key="${nr.key}"]`);
-            const rowStat = rowInp?.closest("tr")?.lastElementChild;
-            if (rowInp) rowInp.setAttribute("aria-invalid", nr.valid ? "false" : "true");
-            if (rowStat) {
-              rowStat.className = nr.valid ? "naming-status-ok" : "naming-status-err";
-              rowStat.textContent = nr.valid ? "✓ OK" : (nr.duplicate ? (locale === "ko" ? "중복 이름" : "Duplicate") : (locale === "ko" ? "규칙 오류" : "Invalid"));
-            }
-          }
-          if ($("naming-reset-overrides")) $("naming-reset-overrides").hidden = Object.keys(namingOverrides).length === 0;
-          controls();
-        });
-        tdInp.appendChild(inp);
-        const tdStat = document.createElement("td");
-        tdStat.className = r.valid ? "naming-status-ok" : "naming-status-err";
-        tdStat.textContent = r.valid ? "✓ OK" : (r.duplicate ? (locale === "ko" ? "중복 이름" : "Duplicate") : (locale === "ko" ? "규칙 오류" : "Invalid"));
-        tr.append(tdLbl, tdInp, tdStat);
-        return tr;
-      }));
-    }
+    const vnetRow = rows.find(r => r.key === "vnet");
+    const plannedVnetName = vnetRow
+      ? vnetRow.name
+      : (isCustomMode
+        ? composeDelimited([cfg.prefix, cfg.org_code, cfg.system_code || "fdai", cfg.type_codes.vnet || "vnet", cfg.env_code, cfg.workload_code, cfg.mgmt_code, cfg.zone_code, cfg.postfix], cfg.delimiter || "-")
+        : computeDefaultVnetName(runtimeVal, regionVal));
+    syncVnetFields(runtimeVal, regionVal, plannedVnetName);
+    const isAca = runtimeVal === "container-apps";
+    const isSelfPg = dbPlacement !== "postgres-flex";
+    const defaultFixed = (isAca && isSelfPg)
+      ? [{ name: "privatelink.file.core.windows.net", reason: "Azure-reserved Private Link DNS zone (cannot be customized)", reason_ko: "Azure 예약 Private Link DNS 영역 이름 (변경 불가)" }]
+      : [];
+    renderNamingTableRows(rows, defaultFixed, runtimeVal, dbPlacement, regionVal, false);
+    scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal);
     const errEl = $("naming-error");
     if (errEl) {
       const ok = isNamingValidNow();
@@ -1102,7 +1403,6 @@
       setText("guided-database", activeDbPlacement === "postgres-flex" ? text("dbPostgresFlex") : dbLabel);
     }
     syncResourceGroupField(runtimeVal, regionVal);
-    syncVnetFields();
     syncNamingPreview(runtimeVal, activeDbPlacement, regionVal);
     const archTag = `${runtimeLabel} · ${dbHeaderLabel}`;
     if ($("header-arch-tag")) setText("header-arch-tag", archTag);
@@ -1549,7 +1849,7 @@
       rgBadge.dataset.mode = rgMode === "custom" ? "custom" : "auto";
       setText("review-target-rg-badge", text(rgMode === "custom" ? "rgModeCustom" : "rgModeAuto"));
     }
-    setText("review-target-vnet", formatVnetSummary(target.vnet_name ?? profile.vnet_name, target.vnet_cidr ?? profile.vnet_cidr));
+    setText("review-target-vnet", formatVnetSummary(target.vnet_name ?? profile.effective_vnet_name ?? profile.vnet_name, target.vnet_cidr ?? profile.vnet_cidr));
     setText("review-target-region", regionVal);
     setText("review-target-runtime", `${formatRuntimeShort(runtimeVal)} · ${formatDbShort(dbVal, locale)}`);
     setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${text("signedImages")}`);
@@ -1584,6 +1884,17 @@
         tr.append(tdLbl, tdName, tdSrc);
         return tr;
       }));
+      const revFixed = $("review-fixed-note");
+      const fixedList = Array.isArray(review?.fixed_resources) ? review.fixed_resources : [];
+      if (revFixed) {
+        if (fixedList.length > 0) {
+          const items = fixedList.map(f => `${f.name} — ${(locale === "ko" && f.reason_ko) ? f.reason_ko : (f.reason || "")}`);
+          revFixed.textContent = (locale === "ko" ? "고정 Azure 예약 리소스: " : "Fixed Azure-reserved resource: ") + items.join(" / ");
+          revFixed.hidden = false;
+        } else {
+          revFixed.hidden = true;
+        }
+      }
     }
   }
   function updateNavBar(phase, hasAccounts, ready) {
@@ -2125,7 +2436,7 @@
     $("resource-group").addEventListener("input", () => {
       const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
       const reg = resolveActiveRegion();
-      const autoDef = computeDefaultResourceGroup(rt, reg);
+      const autoDef = $("resource-group").placeholder || computeDefaultResourceGroup(rt, reg);
       const val = $("resource-group").value.trim();
       if (val && val !== autoDef) {
         rgManuallyEdited = true;
@@ -2134,46 +2445,189 @@
         rgManuallyEdited = false;
         rgResetToAuto = true;
       }
-      syncResourceGroupField(rt, reg);
+      renderTelemetryAndArch();
       controls();
     }, listenerOpts);
     $("resource-group").addEventListener("blur", () => {
       rgInputFocused = false;
-      const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
-      const reg = resolveActiveRegion();
       const input = $("resource-group");
       if (input && !input.value.trim()) {
         rgManuallyEdited = false;
         rgResetToAuto = true;
-        input.value = computeDefaultResourceGroup(rt, reg);
+        delete namingOverrides.resource_group;
       }
-      syncResourceGroupField(rt, reg);
+      renderTelemetryAndArch();
       controls();
     }, listenerOpts);
   }
   if ($("rg-reset-btn")) {
     $("rg-reset-btn").addEventListener("click", () => {
-      const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
-      const reg = resolveActiveRegion();
       rgManuallyEdited = false;
       rgInputFocused = false;
       rgResetToAuto = true;
-      if ($("resource-group")) $("resource-group").value = computeDefaultResourceGroup(rt, reg);
-      syncResourceGroupField(rt, reg);
+      delete namingOverrides.resource_group;
+      renderTelemetryAndArch();
       controls();
     }, listenerOpts);
   }
-  for (const id of ["vnet-name", "vnet-cidr"]) {
-    const el = $(id);
-    if (!el) continue;
-    el.addEventListener("focus", () => { vnetInputFocused = true; }, listenerOpts);
-    el.addEventListener("input", () => { vnetManuallyEdited = true; syncVnetFields(); renderTelemetryAndArch(); controls(); }, listenerOpts);
-    el.addEventListener("blur", () => { vnetInputFocused = false; syncVnetFields(); controls(); }, listenerOpts);
+  if ($("vnet-name")) {
+    $("vnet-name").addEventListener("focus", () => { vnetInputFocused = true; }, listenerOpts);
+    $("vnet-name").addEventListener("input", () => {
+      const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+      const reg = resolveActiveRegion();
+      const val = $("vnet-name").value.trim();
+      const autoDef = $("vnet-name").placeholder || computeDefaultVnetName(rt, reg);
+      if (val && val !== autoDef) {
+        vnetManuallyEdited = true;
+        vnetResetToAuto = false;
+      } else {
+        vnetManuallyEdited = false;
+        vnetResetToAuto = true;
+      }
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
+    $("vnet-name").addEventListener("blur", () => {
+      vnetInputFocused = false;
+      const input = $("vnet-name");
+      if (input && !input.value.trim()) {
+        vnetManuallyEdited = false;
+        vnetResetToAuto = true;
+        delete namingOverrides.vnet;
+      }
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
   }
-  qsa('input[name="naming-mode"], #naming-org, #naming-system, #naming-workload, #naming-mgmt, #naming-zone, #naming-prefix, #naming-postfix, input[data-tc]').forEach(el => {
-    const evt = el.type === "radio" ? "change" : "input";
-    el.addEventListener(evt, () => {
+  if ($("vnet-reset-btn")) {
+    $("vnet-reset-btn").addEventListener("click", () => {
+      vnetManuallyEdited = false;
+      vnetInputFocused = false;
+      vnetResetToAuto = true;
+      delete namingOverrides.vnet;
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
+  }
+  if ($("vnet-cidr")) {
+    $("vnet-cidr").addEventListener("focus", () => { vnetInputFocused = true; }, listenerOpts);
+    $("vnet-cidr").addEventListener("input", () => { renderTelemetryAndArch(); controls(); }, listenerOpts);
+    $("vnet-cidr").addEventListener("blur", () => { vnetInputFocused = false; renderTelemetryAndArch(); controls(); }, listenerOpts);
+  }
+  if ($("open-naming-details-btn")) {
+    $("open-naming-details-btn").addEventListener("click", () => {
+      const disc = $("naming-disclosure");
+      if (disc) {
+        disc.open = !disc.open;
+        if (disc.open) disc.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }, listenerOpts);
+  }
+  function applyNamingPreset(preset) {
+    namingTouched = true;
+    namingPresetState = preset;
+    if (preset === "caf") {
+      const rCaf = qs('input[name="naming-mode"][value="caf"]');
+      if (rCaf) rCaf.checked = true;
+      for (const id of ["naming-org", "naming-system-short", "naming-env", "naming-workload", "naming-mgmt", "naming-zone", "naming-prefix", "naming-postfix"]) {
+        if ($(id)) $(id).value = "";
+      }
+      if ($("naming-system")) $("naming-system").value = "fdai";
+      if ($("naming-delimiter")) $("naming-delimiter").value = "-";
+      qsa("input[data-tpl]").forEach(el => { el.value = ""; });
+      qsa("input[data-tc]").forEach(el => {
+        const k = el.getAttribute("data-tc");
+        if (k && DEFAULT_TYPE_CODES[k]) el.value = DEFAULT_TYPE_CODES[k];
+      });
+      for (const k of Object.keys(namingOverrides)) delete namingOverrides[k];
+      rgManuallyEdited = false;
+      vnetManuallyEdited = false;
+    } else if (preset === "org") {
+      const rCust = qs('input[name="naming-mode"][value="custom"]');
+      if (rCust) rCust.checked = true;
+      qsa("input[data-tpl]").forEach(el => { el.value = ""; });
+      if ($("naming-org") && !$("naming-org").value.trim()) $("naming-org").focus();
+    } else if (preset === "template") {
+      const rCust = qs('input[name="naming-mode"][value="custom"]');
+      if (rCust) rCust.checked = true;
+      if ($("naming-disclosure")) $("naming-disclosure").open = true;
+      if ($("naming-templates-disclosure")) {
+        $("naming-templates-disclosure").hidden = false;
+        $("naming-templates-disclosure").open = true;
+      }
+      if ($("tpl-default") && !$("tpl-default").value.trim()) {
+        $("tpl-default").value = "{org}-{system}-{type}-{role}-{env}-{mgmt}-{zone}";
+      }
+      if ($("tpl-subnet") && !$("tpl-subnet").value.trim()) {
+        $("tpl-subnet").value = "{org}-{system}-{type}-{role}-{zone}";
+      }
+      if ($("tpl-alphanumeric") && !$("tpl-alphanumeric").value.trim()) {
+        $("tpl-alphanumeric").value = "{org}{system}{type}";
+      }
+      if ($("tpl-default")) $("tpl-default").focus();
+    }
+    renderTelemetryAndArch();
+    controls();
+  }
+  qsa("button[data-naming-preset]").forEach(btn => {
+    btn.addEventListener("click", () => applyNamingPreset(btn.getAttribute("data-naming-preset") || "caf"), listenerOpts);
+  });
+  qsa("input[data-tpl]").forEach(el => {
+    el.addEventListener("focus", () => { lastFocusedTemplateInput = el; }, listenerOpts);
+  });
+  qsa("button[data-insert-token]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const tok = btn.getAttribute("data-insert-token") || "";
+      const target = lastFocusedTemplateInput || $("tpl-default");
+      if (!target || !tok) return;
+      const start = typeof target.selectionStart === "number" ? target.selectionStart : target.value.length;
+      const end = typeof target.selectionEnd === "number" ? target.selectionEnd : target.value.length;
+      const before = target.value.slice(0, start);
+      const after = target.value.slice(end);
+      const sep = before && !before.endsWith("-") && !before.endsWith("_") && target.id !== "tpl-alphanumeric" ? "-" : "";
+      target.value = `${before}${sep}${tok}${after}`;
+      target.focus();
       namingTouched = true;
+      const rCust = qs('input[name="naming-mode"][value="custom"]');
+      if (rCust) rCust.checked = true;
+      namingPresetState = "template";
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
+  });
+  qsa('#naming-org, #naming-system, #naming-system-short, #naming-env, #naming-workload, #naming-mgmt, #naming-zone, #naming-prefix, #naming-postfix, input[data-tc], input[data-tpl]').forEach(el => {
+    el.addEventListener("input", () => {
+      namingTouched = true;
+      const hasAnyCustom = Boolean(
+        ($("naming-org")?.value || "").trim() ||
+        ($("naming-env")?.value || "").trim() ||
+        ($("naming-system-short")?.value || "").trim() ||
+        ($("naming-workload")?.value || "").trim() ||
+        ($("naming-mgmt")?.value || "").trim() ||
+        ($("naming-zone")?.value || "").trim() ||
+        ($("naming-prefix")?.value || "").trim() ||
+        ($("naming-postfix")?.value || "").trim() ||
+        Array.from(qsa("input[data-tpl]")).some(i => i.value.trim())
+      );
+      if (hasAnyCustom) {
+        const rCust = qs('input[name="naming-mode"][value="custom"]');
+        if (rCust) rCust.checked = true;
+        if (el.hasAttribute("data-tpl")) namingPresetState = "template";
+      } else if (namingPresetState !== "template") {
+        const rCaf = qs('input[name="naming-mode"][value="caf"]');
+        if (rCaf) rCaf.checked = true;
+        namingPresetState = "caf";
+      }
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
+  });
+  qsa('input[name="naming-mode"], #naming-delimiter').forEach(el => {
+    el.addEventListener("change", () => {
+      namingTouched = true;
+      if (el.name === "naming-mode") {
+        namingPresetState = el.value === "custom" ? "org" : "caf";
+      }
       renderTelemetryAndArch();
       controls();
     }, listenerOpts);
@@ -2181,8 +2635,72 @@
   if ($("naming-reset-overrides")) {
     $("naming-reset-overrides").addEventListener("click", () => {
       for (const k of Object.keys(namingOverrides)) delete namingOverrides[k];
+      rgManuallyEdited = false;
+      vnetManuallyEdited = false;
       renderTelemetryAndArch();
       controls();
+    }, listenerOpts);
+  }
+  if ($("naming-export-btn")) {
+    $("naming-export-btn").addEventListener("click", () => {
+      const cfg = readNamingConfigFromUi();
+      const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `fdai-naming-profile${cfg.org_code ? `-${cfg.org_code}` : ""}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }, listenerOpts);
+  }
+  if ($("naming-import-btn") && $("naming-import-file")) {
+    $("naming-import-btn").addEventListener("click", () => $("naming-import-file").click(), listenerOpts);
+    $("naming-import-file").addEventListener("change", async () => {
+      const file = $("naming-import-file").files?.[0];
+      if (!file) return;
+      try {
+        const raw = await file.text();
+        if (raw.length > 65536) return;
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object") return;
+        namingTouched = true;
+        const rMode = qs(`input[name="naming-mode"][value="${parsed.mode === "custom" ? "custom" : "caf"}"]`);
+        if (rMode) rMode.checked = true;
+        if ($("naming-org")) $("naming-org").value = String(parsed.org_code || "");
+        if ($("naming-system")) $("naming-system").value = String(parsed.system_code || "fdai");
+        if ($("naming-system-short")) $("naming-system-short").value = String(parsed.system_short || "");
+        if ($("naming-env")) $("naming-env").value = String(parsed.env_code || "");
+        if ($("naming-workload")) $("naming-workload").value = String(parsed.workload_code || "");
+        if ($("naming-mgmt")) $("naming-mgmt").value = String(parsed.mgmt_code || "");
+        if ($("naming-zone")) $("naming-zone").value = String(parsed.zone_code || "");
+        if ($("naming-prefix")) $("naming-prefix").value = String(parsed.prefix || "");
+        if ($("naming-postfix")) $("naming-postfix").value = String(parsed.postfix || "");
+        if ($("naming-delimiter")) $("naming-delimiter").value = typeof parsed.delimiter === "string" ? parsed.delimiter : "-";
+        qsa("input[data-tc]").forEach(el => {
+          const k = el.getAttribute("data-tc");
+          if (k) el.value = (parsed.type_codes && parsed.type_codes[k]) || DEFAULT_TYPE_CODES[k] || "";
+        });
+        qsa("input[data-tpl]").forEach(el => {
+          const k = el.getAttribute("data-tpl");
+          if (k) el.value = (parsed.templates && parsed.templates[k]) || "";
+        });
+        for (const k of Object.keys(namingOverrides)) delete namingOverrides[k];
+        if (parsed.overrides && typeof parsed.overrides === "object") {
+          for (const [k, v] of Object.entries(parsed.overrides)) {
+            if (v) namingOverrides[k] = String(v);
+          }
+        }
+        rgManuallyEdited = false;
+        vnetManuallyEdited = false;
+        renderTelemetryAndArch();
+        controls();
+      } catch {
+        notice("invalid");
+      } finally {
+        $("naming-import-file").value = "";
+      }
     }, listenerOpts);
   }
 
@@ -2227,9 +2745,10 @@
       return;
     }
     const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
-    const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId, edition, default_lang: locale, vnet_name: vnetNameVal, vnet_cidr: vnetCidrVal };
+    const submitVnetName = vnetManuallyEdited ? vnetNameVal : "";
+    const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId, edition, default_lang: locale, vnet_name: submitVnetName, vnet_cidr: vnetCidrVal };
     if (qRegion) payload.region = qRegion;
-    if (namingTouched || namingCfg.mode === "custom" || Object.keys(namingCfg.overrides).length > 0) {
+    if (namingTouched || namingCfg.mode === "custom" || Object.keys(namingCfg.overrides).length > 0 || Object.keys(namingCfg.templates).length > 0) {
       payload.naming = namingCfg;
     }
     if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
@@ -2408,6 +2927,7 @@
     destroy() {
       destroyed = true;
       clearTimeout(timer);
+      clearTimeout(serverPreviewTimer);
       if (abortCtrl) abortCtrl.abort();
     },
     setLocale(next) {

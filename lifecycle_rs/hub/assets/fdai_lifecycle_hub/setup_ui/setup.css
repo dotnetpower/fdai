@@ -546,23 +546,54 @@ fieldset#configuration-fields:disabled { opacity: 0.68; transition: opacity 0.16
 .setup-disclosure[open] > summary::before { transform: rotate(90deg); }
 .setup-disclosure--card { margin-top: 0; background: var(--setup-surface); border: 1px solid var(--setup-rule); border-radius: 8px; padding: 4px 16px; }
 .setup-disclosure--card[open] { padding-bottom: 14px; }
+/* Organization (Prefix) Top-Level Naming Card in Step 2 */
+.setup-wizard-root .org-prefix-card { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; padding: 13px 15px; border: 1px solid var(--setup-rule-strong); border-radius: 8px; background: var(--setup-shade); }
+.setup-wizard-root .org-prefix-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
+.setup-wizard-root .org-prefix-title-wrap { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.setup-wizard-root .org-prefix-title { font-size: 13px; font-weight: 650; color: var(--setup-text); }
+.setup-wizard-root .naming-preset-group { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border: 1px solid var(--setup-rule); border-radius: 999px; background: var(--setup-surface); }
+.setup-wizard-root button.naming-preset-pill { min-height: 26px; padding: 3px 10px; border: 0; border-radius: 999px; background: transparent; color: var(--setup-muted); font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.setup-wizard-root button.naming-preset-pill:hover:not(:disabled) { color: var(--setup-text); background: var(--setup-shade); }
+.setup-wizard-root button.naming-preset-pill.is-active { background: var(--setup-active); color: var(--setup-accent); }
+.setup-wizard-root .org-prefix-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.setup-wizard-root .org-prefix-inputs input { font-family: var(--setup-mono); font-size: 13px; }
+.setup-wizard-root .org-prefix-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding-top: 6px; border-top: 1px solid var(--setup-rule); font-size: 11.5px; }
+.setup-wizard-root .org-prefix-live-text { color: var(--setup-muted); overflow-wrap: anywhere; }
+.setup-wizard-root .org-prefix-summary button.link-btn { min-height: 24px; padding: 2px 4px; font-size: 12px; white-space: nowrap; }
+
 .naming-builder { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
-.naming-mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.naming-mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .naming-mode-opt { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.setup-wizard-root .naming-toolbar { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.setup-wizard-root button.naming-tool-btn { min-height: 28px; height: 28px; padding: 3px 10px; font-size: 11.5px; border-radius: 6px; }
 .naming-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.naming-grid .field { margin-bottom: 0; }
+.setup-wizard-root .naming-templates-box { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; padding: 10px 12px; border: 1px solid var(--setup-rule); border-radius: 6px; background: var(--setup-shade); }
+.setup-wizard-root .naming-token-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.setup-wizard-root .naming-chips-label { font-size: 11.5px; font-weight: 600; color: var(--setup-muted); margin-right: 2px; }
+.setup-wizard-root button.naming-token-chip { min-height: 24px; padding: 2px 7px; border: 1px solid var(--setup-rule-strong); border-radius: 999px; background: var(--setup-surface); color: var(--setup-accent); font-family: var(--setup-mono); font-size: 11px; font-weight: 600; cursor: pointer; }
+.setup-wizard-root button.naming-token-chip:hover:not(:disabled) { border-color: var(--setup-accent); background: var(--setup-active); }
+.setup-wizard-root .naming-templates-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.setup-wizard-root .naming-templates-grid input { font-family: var(--setup-mono); font-size: 12px; }
 .naming-tc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-top: 8px; }
 .naming-tc-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; color: var(--setup-subtle); }
 .naming-tc-grid input { padding: 5px 8px; font-size: 12.5px; font-family: var(--setup-mono, monospace); }
 .naming-preview-wrap { margin-top: 6px; border: 1px solid var(--setup-rule); border-radius: 6px; overflow: hidden; }
-.naming-preview-head { padding: 8px 12px; background: var(--setup-shade); font-size: 12.5px; border-bottom: 1px solid var(--setup-rule); }
+.naming-preview-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 8px 12px; background: var(--setup-shade); font-size: 12.5px; border-bottom: 1px solid var(--setup-rule); }
 .naming-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .naming-table th, .naming-table td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--setup-rule); vertical-align: middle; }
 .naming-table tr:last-child td { border-bottom: 0; }
 .naming-table th { font-size: 11.5px; font-weight: 600; color: var(--setup-subtle); background: var(--setup-surface); }
+.setup-wizard-root .naming-res-cell { display: flex; flex-direction: column; gap: 2px; }
+.setup-wizard-root .naming-res-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 10.5px; color: var(--setup-subtle); }
+.setup-wizard-root .naming-global-tag { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 4px; background: var(--setup-active); color: var(--setup-accent); font-size: 10px; font-weight: 600; }
+.setup-wizard-root .naming-len-cell { font-family: var(--setup-mono); font-size: 11px; color: var(--setup-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.setup-wizard-root .naming-len-cell.is-over { color: var(--setup-danger); font-weight: 700; }
 .naming-row-input { width: 100%; min-width: 170px; padding: 4px 8px; font-family: var(--setup-mono, monospace); font-size: 12.5px; }
-.naming-row-input[aria-invalid="true"] { border-color: #c62828; }
-.naming-status-ok { color: #1b7f4b; font-weight: 600; white-space: nowrap; }
-.naming-status-err { color: #c62828; font-weight: 600; font-size: 11.5px; }
+.naming-row-input[aria-invalid="true"] { border-color: var(--setup-danger); }
+.naming-status-ok { color: var(--setup-success); font-weight: 600; white-space: nowrap; font-size: 12px; }
+.naming-status-err { color: var(--setup-danger); font-weight: 600; font-size: 11.5px; white-space: nowrap; }
+.setup-wizard-root .naming-fixed-note { margin: 6px 0 0; padding: 7px 10px; border: 1px solid var(--setup-rule); border-radius: 6px; background: var(--setup-shade); font-size: 11.5px; color: var(--setup-muted); }
 .review-planned-card { margin: 12px 0; padding: 12px 14px; background: var(--setup-surface); border: 1px solid var(--setup-rule); border-radius: 8px; }
 .review-planned-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .setup-disclosure--card > summary { color: var(--setup-text); }
