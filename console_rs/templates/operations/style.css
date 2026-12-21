@@ -1643,6 +1643,73 @@
       padding: 8px 12px;
       gap: 6px 12px;
     }
+    .vr-subview-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 14px;
+      margin: 2px 0 4px;
+    }
+    .vr-subview-bar .seg-group {
+      flex-wrap: wrap;
+    }
+    .vr-subview-bar .seg-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .vr-subview-bar .seg-btn .tab-count {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--cs-shade);
+      color: var(--cs-text-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    .vr-subview-bar .seg-btn.is-active .tab-count {
+      background: var(--cs-bg);
+      color: var(--cs-text);
+    }
+    .vr-subview-hint {
+      font-size: 12px;
+    }
+    .vr-view-pane {
+      display: grid;
+      gap: 12px;
+      min-width: 0;
+    }
+    .vr-view-pane[hidden] {
+      display: none !important;
+    }
+    .vr-view-pane > .fdai-shield-card,
+    .vr-view-pane > .adv-inline-disclosure {
+      margin-top: 0 !important;
+    }
+    #entraLogSignalsBody tr[data-entra-sig-idx],
+    #entraLogDailyBars [data-entra-day-idx],
+    #entraLogActorsList [data-entra-actor-idx],
+    #entraLogActorsList [data-entra-sp-idx] {
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    #entraLogSignalsBody tr[data-entra-sig-idx]:hover,
+    #entraLogDailyBars [data-entra-day-idx]:hover,
+    #entraLogActorsList [data-entra-actor-idx]:hover,
+    #entraLogActorsList [data-entra-sp-idx]:hover {
+      background: var(--cs-hover-tint);
+    }
+    #entraLogSignalsBody tr[data-entra-sig-idx].row-active {
+      background: color-mix(in srgb, var(--cs-accent, #2563eb) 9%, var(--cs-card));
+    }
+    #entraLogDailyBars [data-entra-day-idx] {
+      border-radius: 6px;
+      padding: 5px 6px !important;
+    }
+    #entraLogDailyBars [data-entra-day-idx].is-selected {
+      background: color-mix(in srgb, var(--cs-accent, #2563eb) 9%, var(--cs-card));
+    }
     .panel-view[data-panel-id="vulnerability-risk"] .ops-inline-bar {
       padding: 8px 12px;
       gap: 6px 10px;
@@ -1675,6 +1742,9 @@
       position: relative;
       display: inline-flex;
       align-items: center;
+    }
+    .vr-filter-host[hidden] {
+      display: none !important;
     }
     .vr-filter-host > .cs-filter-collapse {
       margin: 0;

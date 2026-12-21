@@ -134,6 +134,7 @@
             break;
           }
           case "vulnerability-risk": {
+            if (params.view) opsClickIfPresent(panelEl, `[data-vr-view="${CSS.escape(params.view)}"]`);
             if (params.tier) opsClickIfPresent(panelEl, `[data-vr-tier="${CSS.escape(params.tier)}"]`);
             if (params.exp) opsClickIfPresent(panelEl, `[data-vr-exp="${CSS.escape(params.exp)}"]`);
             if (params.conf) opsClickIfPresent(panelEl, `[data-vr-conf="${CSS.escape(params.conf)}"]`);
@@ -229,6 +230,9 @@
       if (csLang && pid === "code-security") { opsUrlSet({ lang: opsUrlNorm(csLang.getAttribute("data-cs-lang"), "all") }); return; }
 
       if (target.closest("#csResetFiltersBtn") && pid === "code-security") { opsUrlSet({ sev: null, lang: null }); return; }
+
+      const vrView = target.closest("[data-vr-view]");
+      if (vrView && pid === "vulnerability-risk") { opsUrlSet({ view: opsUrlNorm(vrView.getAttribute("data-vr-view"), "risk") }); return; }
 
       const vrTier = target.closest("[data-vr-tier]");
       if (vrTier && pid === "vulnerability-risk") { opsUrlSet({ tier: opsUrlNorm(vrTier.getAttribute("data-vr-tier"), "all") }); return; }
