@@ -37,6 +37,17 @@ pub trait WorkloadExecutor: Send + Sync {
         plan: &'a SignedUpgradePlan,
     ) -> BoxFuture<'a, Result<Option<u64>, String>>;
 
+    /// Synchronize digest-pinned images from the signed Release source registry into the
+    /// installation's local registry (e.g., customer ACR) before mutating live workloads.
+    fn sync_target_images<'a>(
+        &'a self,
+        _registry_prefix: &'a str,
+        _source_registry: Option<&'a str>,
+        _target_images: &'a BTreeMap<String, String>,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async { Ok(String::from("no-sync-required")) })
+    }
+
     fn apply_upgrade<'a>(
         &'a self,
         namespace: &'a str,

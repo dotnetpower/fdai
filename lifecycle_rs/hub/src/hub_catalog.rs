@@ -497,6 +497,46 @@ pub async fn fetch_release_hub_catalog_preview(
     }
 }
 
+pub fn extract_manifest_source_registry(manifest_val: &Value) -> Option<String> {
+    let raw = manifest_val
+        .pointer("/distributions/oci/registry")
+        .or_else(|| manifest_val.pointer("/distributions/oci/source_acr"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            manifest_val
+                .get("images")
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter().find_map(|img| {
+                        let r = img.get("image_ref").and_then(Value::as_str)?.trim();
+                        let host = r.split('/').next()?;
+                        (host.contains('.') && !host.contains('@')).then_some(host)
+                    })
+                })
+        })?;
+    let host = raw
+        .strip_prefix("https://")
+        .or_else(|| raw.strip_prefix("http://"))
+        .unwrap_or(raw)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if host.contains('.')
+        && host.len() <= 253
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+    {
+        Some(host)
+    } else {
+        None
+    }
+}
+
 pub fn parse_export_releases(export_doc: &Value) -> Vec<AcceptedCatalogRelease> {
     let mut out = Vec::new();
     let Some(arr) = export_doc.get("releases").and_then(Value::as_array) else { return out; };
@@ -513,6 +553,7 @@ pub fn parse_export_releases(export_doc: &Value) -> Vec<AcceptedCatalogRelease> 
         let platform_tag = manifest_val.get("platform_tag").and_then(Value::as_str).unwrap_or("").to_string();
         let schema_target = manifest_val.get("schema_target").and_then(Value::as_u64);
         let schema_range = manifest_val.get("schema_range").cloned();
+        let source_registry = extract_manifest_source_registry(&manifest_val);
         let (images, _) = extract_manifest_images(&manifest_val);
         out.push(AcceptedCatalogRelease {
             release_id: id.to_string(),
@@ -523,6 +564,7 @@ pub fn parse_export_releases(export_doc: &Value) -> Vec<AcceptedCatalogRelease> 
             schema_target,
             schema_range,
             images,
+            source_registry,
             recall_notices: Vec::new(),
             recalled,
         });
@@ -593,6 +635,21 @@ pub fn compute_catalog_diff(
             }
         }
     }
+    let mut new_recalls = Vec::new();
+    let mut lifted_recalls = Vec::new();
+    let cur_max_schema = current
+        .map(|c| c.releases.iter().filter_map(|r| r.schema_target).max().unwrap_or(0))
+        .unwrap_or(0);
+    let next_max_schema = next_releases.iter().filter_map(|r| r.schema_target).max().unwrap_or(0);
+    let schema_widened = current.is_some() && next_max_schema > cur_max_schema;
+    for (id, rel) in &next_map {
+        let was_recalled = cur_map.get(id).is_some_and(|old| old.recalled);
+        if rel.recalled && !was_recalled {
+            new_recalls.push(Value::String((*id).to_string()));
+        } else if !rel.recalled && was_recalled {
+            lifted_recalls.push(Value::String((*id).to_string()));
+        }
+    }
     json!({
         "added_releases": added,
         "removed_releases": removed,
@@ -600,9 +657,9 @@ pub fn compute_catalog_diff(
         "channel_additions": ch_adds,
         "channel_removals": ch_rems,
         "new_channels": new_chs,
-        "new_recalls": [],
-        "lifted_recalls": [],
-        "schema_widened": false,
+        "new_recalls": new_recalls,
+        "lifted_recalls": lifted_recalls,
+        "schema_widened": schema_widened,
     })
 }
 
@@ -634,6 +691,21 @@ pub fn adopt_export_into_state(
         }
         if !LifecycleHubState::verify_ed25519_b64(pinned_pk, raw_bytes, sig_b64) {
             return Err(HubError::conflict("catalog_signature_invalid"));
+        }
+    } else if st.remote_policy.is_remote_mode() {
+        let pin_matches = data
+            .catalog_trust
+            .approved_sha256
+            .as_deref()
+            .is_some_and(|p| p == export_sha.as_str());
+        if !pin_matches {
+            return Err(HubError::conflict("catalog_trust_not_configured"));
+        }
+    } else if !sig_b64.trim().is_empty() {
+        if let Some(doc_pk) = doc.get("public_key_b64").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            if !LifecycleHubState::verify_ed25519_b64(doc_pk, raw_bytes, sig_b64) {
+                return Err(HubError::conflict("catalog_signature_invalid"));
+            }
         }
     }
     if let Some(ref cur) = data.accepted_catalog {
@@ -765,6 +837,8 @@ pub fn provision_from_release_catalog(
             allowed_regions: vec![region.to_string()],
             windows: Vec::new(),
             plan_duration_minutes: 60,
+            upgrade_policy: String::from("auto"),
+            approved_target_release: None,
             product: None,
             settings_digest: set_dig,
             configuration_digest: cfg_dig,
@@ -795,6 +869,7 @@ pub fn provision_from_release_catalog(
         schema_target,
         schema_range,
         images,
+        source_registry: extract_manifest_source_registry(&manifest_val),
         recall_notices: Vec::new(),
         recalled: false,
     };
@@ -1026,12 +1101,16 @@ pub fn build_update_status_payload(
     } else {
         &["RELEASE_CANDIDATE", "RELEASE"]
     };
+    let poll_secs = std::env::var("FDAI_LIFECYCLE_HUB_AUTO_POLL_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(300);
     json!({
         "mode": "review",
         "dev_channel_enabled": dev_channel_enabled,
         "allowed_channels": allowed_channels,
         "max_new_releases": 25,
-        "check_interval_seconds": 300,
+        "check_interval_seconds": poll_secs,
         "access": "anonymous",
         "authorization": Value::Null,
         "accepted": accepted,

@@ -318,6 +318,8 @@ pub struct PlanRecord {
     pub target_release_digest: String,
     #[serde(default)]
     pub target_images: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_source_registry: Option<String>,
     #[serde(default)]
     pub target_schema_revision: Option<u64>,
     pub source_state_digest: String,
@@ -380,6 +382,10 @@ pub struct InstallationRecord {
     pub allowed_regions: Vec<String>,
     pub windows: Vec<MaintenanceWindow>,
     pub plan_duration_minutes: u32,
+    #[serde(default)]
+    pub upgrade_policy: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_target_release: Option<String>,
     pub product: Option<String>,
     pub settings_digest: String,
     pub configuration_digest: String,
@@ -469,6 +475,8 @@ pub struct AcceptedCatalogRelease {
     pub schema_target: Option<u64>,
     pub schema_range: Option<Value>,
     pub images: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_registry: Option<String>,
     pub recall_notices: Vec<Value>,
     #[serde(default)]
     pub recalled: bool,
@@ -1023,8 +1031,19 @@ impl LifecycleHubState {
         }
 
         let active_suppression = inst.suppressions.iter().any(|s| !s.lifted && s.ends_at.as_str() > now_s.as_str());
+        let window_open = inst.windows.is_empty()
+            || inst.windows.iter().any(|w| {
+                let end = add_minutes_rfc3339(&w.start, w.duration_minutes);
+                w.start.as_str() <= now_s.as_str() && now_s.as_str() < end.as_str()
+            });
+        let policy = match inst.upgrade_policy.trim() {
+            "manual" => "manual",
+            "patch-only-auto" => "patch-only-auto",
+            _ => "auto",
+        };
         let mut checks = Vec::new();
         let mut chosen: Option<AcceptedCatalogRelease> = None;
+        let mut waiting_gate_blocked = active_suppression;
 
         if let Some(ref cat) = data.accepted_catalog {
             let mut candidates: Vec<AcceptedCatalogRelease> = cat
@@ -1039,6 +1058,10 @@ impl LifecycleHubState {
             candidates.sort_by(|a, b| compare_semver(&b.release_id, &a.release_id));
             for cand in candidates {
                 let mut blocks = Vec::new();
+                let explicitly_approved =
+                    inst.approved_target_release.as_deref() == Some(cand.release_id.as_str());
+                let already_running =
+                    inst.current_release.as_deref() == Some(cand.release_id.as_str());
                 if cand.recalled {
                     blocks.push(json!({"reason_code": "release_recalled", "details": [cand.release_id]}));
                 }
@@ -1056,6 +1079,27 @@ impl LifecycleHubState {
                         blocks.push(json!({"reason_code": "schema_downgrade_blocked", "details": [format!("{target_schema} < {}", inst.schema_revision)]}));
                     }
                 }
+                if !already_running && !explicitly_approved {
+                    if !window_open {
+                        waiting_gate_blocked = true;
+                        blocks.push(json!({"reason_code": "outside_maintenance_window", "details": ["no configured maintenance window is currently open"]}));
+                    }
+                    if policy == "manual" {
+                        waiting_gate_blocked = true;
+                        blocks.push(json!({"reason_code": "operator_approval_required", "details": [format!("release {} requires explicit operator approval", cand.release_id)]}));
+                    } else if policy == "patch-only-auto" {
+                        if let Some(cur) = inst.current_release.as_deref() {
+                            let same_track = match (parse_semver(cur), parse_semver(&cand.release_id)) {
+                                (Some((cm, cn, _, _)), Some((tm, tn, _, _))) => cm == tm && cn == tn,
+                                _ => false,
+                            };
+                            if !same_track {
+                                waiting_gate_blocked = true;
+                                blocks.push(json!({"reason_code": "minor_or_major_approval_required", "details": [format!("upgrade {cur} -> {} crosses major/minor boundary", cand.release_id)]}));
+                            }
+                        }
+                    }
+                }
                 let ok = blocks.is_empty();
                 checks.push(CandidateCheckRecord { release_id: cand.release_id.clone(), blocks });
                 if ok && chosen.is_none() {
@@ -1068,7 +1112,7 @@ impl LifecycleHubState {
             if active_suppression {
                 Self::supersede_open_plans(data, installation_id, &now_s);
             }
-            let outcome = if active_suppression { "waiting" } else { "no-eligible-release" };
+            let outcome = if waiting_gate_blocked { "waiting" } else { "no-eligible-release" };
             let eval = EvaluationRecord {
                 outcome: String::from(outcome),
                 target_release_id: None,
@@ -1131,7 +1175,8 @@ impl LifecycleHubState {
         }
         let target_release_digest = target.digest.clone();
         let target_schema_revision = target.schema_target;
-        let plan_payload = json!({
+        let target_source_registry = target.source_registry.clone();
+        let mut plan_payload = json!({
             "plan_id": plan_id,
             "installation_id": installation_id,
             "sequence": next_seq,
@@ -1146,6 +1191,9 @@ impl LifecycleHubState {
             "entity_ids": managed_ids,
             "expires_at": expires_at,
         });
+        if let (Some(ref src_reg), Some(obj)) = (&target_source_registry, plan_payload.as_object_mut()) {
+            obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
+        }
         let canonical = canonical_json_bytes(&plan_payload);
         let exact_plan_digest = sha256_hex(&canonical);
         let sig = self.sign_b64(&canonical);
@@ -1164,6 +1212,7 @@ impl LifecycleHubState {
             target_release_id: target.release_id,
             target_release_digest,
             target_images,
+            target_source_registry,
             target_schema_revision,
             source_state_digest,
             configuration_digest: inst.configuration_digest,
@@ -1281,6 +1330,8 @@ impl LifecycleHubState {
             "next_window_starts_at": first_win.map(|w| w.start.as_str()),
             "next_window_ends_at": win_end,
             "next_window_open": win_open,
+            "upgrade_policy": if inst.upgrade_policy.is_empty() { "auto" } else { inst.upgrade_policy.as_str() },
+            "approved_target_release": inst.approved_target_release,
             "last_evaluated_at": inst.last_evaluation.as_ref().map(|e| e.evaluated_at.as_str()),
         })
     }
@@ -1323,6 +1374,8 @@ impl LifecycleHubState {
                 "region": inst.region,
                 "allowed_regions": inst.allowed_regions,
                 "windows": inst.windows,
+                "upgrade_policy": if inst.upgrade_policy.is_empty() { "auto" } else { inst.upgrade_policy.as_str() },
+                "approved_target_release": inst.approved_target_release,
             },
             "configuration_digest": inst.configuration_digest,
             "reported_at": inst.reported_at,

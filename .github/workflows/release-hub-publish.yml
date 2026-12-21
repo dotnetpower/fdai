@@ -1,20 +1,14 @@
 name: release-hub-publish
-run-name: "Publish Console Release (${{ inputs.version || 'auto' }} -> ${{ inputs.promote_channel || 'RELEASE' }})"
+run-name: "Publish Console Release (${{ inputs.version || 'auto' }} -> ${{ github.event_name == 'workflow_dispatch' && (inputs.promote_channel || 'DEV') || 'DEV' }})"
 
 on:
-  push:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
     branches:
       - main
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "deny.toml"
-      - "console_rs/**"
-      - "crates/**"
-      - "services_rs/core-control-plane/**"
-      - "services_rs/operator-service/**"
-      - "deploy_rs/Dockerfile.distroless"
-      - "scripts/deployment/azure/publish-console-release.sh"
   workflow_dispatch:
     inputs:
       version:
@@ -22,21 +16,50 @@ on:
         type: string
         required: false
         default: "auto"
+      version_track:
+        description: "Optional major.minor track (e.g. 0.5) when version='auto' so hotfix branches do not collide with newer minor tracks"
+        type: string
+        required: false
+        default: ""
       promote_channel:
-        description: "Highest channel to promote the signed release to"
+        description: "Highest channel to promote the signed release to (automated CI runs always stop at DEV)"
         type: choice
         options:
           - DEV
           - RELEASE_CANDIDATE
           - RELEASE
-        default: RELEASE
+        default: DEV
+      skip_build:
+        description: "Promote an already-built & registered version without rebuilding images (Build Once, Promote Many)"
+        type: boolean
+        default: false
+      schema_target:
+        description: "Target DB schema revision ('auto' derives from migrations/0000_execution_order.json)"
+        type: string
+        required: false
+        default: "auto"
+      min_soak_seconds:
+        description: "Optional minimum canary soak seconds enforced by Release Hub when promoting to RELEASE"
+        type: string
+        required: false
+        default: ""
+      min_healthy_canaries:
+        description: "Optional minimum healthy canary installations enforced by Release Hub when promoting to RELEASE"
+        type: string
+        required: false
+        default: ""
+      canary_observations_json:
+        description: "Optional JSON array of canary observation records for Release Hub promotion gates"
+        type: string
+        required: false
+        default: ""
       deploy_console_directly:
         description: "Also roll out the signed digests directly to configured Console ACA apps (false = wait for manual approval in Lifecycle Hub)"
         type: boolean
         default: false
 
 concurrency:
-  group: release-hub-publish-${{ github.ref }}
+  group: release-hub-publish-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -45,21 +68,45 @@ permissions:
 
 jobs:
   publish-console-release:
-    name: Build, sign, and publish Console release to Release Hub
+    name: Build, scan, sign, and publish Console release to Release Hub
     runs-on: ubuntu-24.04
     environment: release-hub-publish
     timeout-minutes: 60
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      vars.RELEASE_HUB_AUTO_PUBLISH == 'true'
+      (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        vars.RELEASE_HUB_AUTO_PUBLISH == 'true')
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: ${{ github.event_name == 'workflow_run' && 2 || 1 }}
           persist-credentials: false
 
+      - name: Detect Console stack changes
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD^1 HEAD 2>/dev/null || true)"
+          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|console_rs/|crates/|services_rs/core-control-plane/|services_rs/operator-service/|migrations/|rule-catalog/|config/|policies/|deploy_rs/Dockerfile\.distroless|scripts/deployment/azure/publish-console-release\.sh)'; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            echo "Console stack inputs changed; proceeding with DEV release build."
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "No Console stack inputs changed on main; skipping release image build."
+          fi
+
       - name: Validate environment configuration
+        if: steps.changes.outputs.should_run == 'true'
         env:
           CLIENT_ID: ${{ vars.RELEASE_HUB_AZURE_CLIENT_ID }}
           TENANT_ID: ${{ vars.RELEASE_HUB_AZURE_TENANT_ID }}
@@ -76,6 +123,7 @@ jobs:
           done
 
       - name: Authenticate to Azure with GitHub OIDC
+        if: steps.changes.outputs.should_run == 'true'
         env:
           CLIENT_ID: ${{ vars.RELEASE_HUB_AZURE_CLIENT_ID }}
           TENANT_ID: ${{ vars.RELEASE_HUB_AZURE_TENANT_ID }}
@@ -100,31 +148,85 @@ jobs:
           az account set --subscription "$SUBSCRIPTION_ID"
 
       - name: Set up Docker Buildx
+        if: steps.changes.outputs.should_run == 'true' && inputs.skip_build != true
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
 
-      - name: Build, mirror, sign, and publish Console release
+      - name: Install pinned Trivy scanner
+        if: steps.changes.outputs.should_run == 'true' && inputs.skip_build != true
+        env:
+          TRIVY_VERSION: "0.72.0"
+          TRIVY_ARCHIVE_SHA256: "bbb64b9695866ce4a7a8f5c9592002c5961cab378577fa3f8a040df362b9b2ea"
+        run: |
+          set -euo pipefail
+          if command -v trivy >/dev/null 2>&1 && trivy --version 2>&1 | grep -qF "Version: ${TRIVY_VERSION}"; then
+            trivy --version
+            exit 0
+          fi
+          archive="$(mktemp)"
+          trap 'rm -f "${archive}"' EXIT
+          curl --fail --location --silent --show-error \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" \
+            --output "${archive}"
+          echo "${TRIVY_ARCHIVE_SHA256}  ${archive}" | sha256sum --check --strict
+          sudo tar -xzf "${archive}" -C /usr/local/bin trivy
+          trivy --version
+
+      - name: Build, scan, mirror, sign, and publish Console release
+        if: steps.changes.outputs.should_run == 'true'
         id: publish
         env:
+          EVENT_NAME: ${{ github.event_name }}
           RELEASE_HUB_URL: ${{ vars.RELEASE_HUB_URL }}
           RELEASE_HUB_ACR_NAME: ${{ vars.RELEASE_HUB_ACR_NAME }}
           RELEASE_HUB_MIRROR_ACR_NAME: ${{ vars.RELEASE_HUB_MIRROR_ACR_NAME }}
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_VERSION_TRACK: ${{ inputs.version_track }}
           INPUT_CHANNEL: ${{ inputs.promote_channel }}
-          GIT_SHA: ${{ github.sha }}
+          INPUT_SKIP_BUILD: ${{ inputs.skip_build }}
+          INPUT_SCHEMA_TARGET: ${{ inputs.schema_target }}
+          INPUT_MIN_SOAK_SECONDS: ${{ inputs.min_soak_seconds }}
+          INPUT_MIN_HEALTHY_CANARIES: ${{ inputs.min_healthy_canaries }}
+          INPUT_CANARY_OBSERVATIONS_JSON: ${{ inputs.canary_observations_json }}
+          GIT_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           VERSION_ARG="${INPUT_VERSION:-auto}"
-          CHANNEL="${INPUT_CHANNEL:-RELEASE}"
+          # Automated CI runs ALWAYS stop at DEV; promoting to RELEASE_CANDIDATE or RELEASE
+          # requires an explicit operator workflow_dispatch (ideally with skip_build=true).
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            CHANNEL="${INPUT_CHANNEL:-DEV}"
+          else
+            CHANNEL="DEV"
+          fi
           SHORT_SHA="${GIT_SHA:0:10}"
 
           ARGS=(
             --release-hub-url "$RELEASE_HUB_URL"
             --acr "$RELEASE_HUB_ACR_NAME"
             --version "$VERSION_ARG"
-            --reason "CI/CD signed release from commit ${SHORT_SHA}"
+            --source-commit "$GIT_SHA"
+            --schema-target "${INPUT_SCHEMA_TARGET:-auto}"
+            --reason "CI-verified signed release from commit ${SHORT_SHA}"
           )
+          if [[ -n "${INPUT_VERSION_TRACK:-}" ]]; then
+            ARGS+=(--version-track "$INPUT_VERSION_TRACK")
+          fi
+          if [[ "${INPUT_SKIP_BUILD:-false}" == "true" ]]; then
+            ARGS+=(--skip-build)
+          else
+            ARGS+=(--trivy-scan --buildx-cache-scope "fdai-console-release")
+          fi
           if [[ -n "${RELEASE_HUB_MIRROR_ACR_NAME:-}" ]]; then
             ARGS+=(--mirror-acr "$RELEASE_HUB_MIRROR_ACR_NAME")
+          fi
+          if [[ -n "${INPUT_MIN_SOAK_SECONDS:-}" ]]; then
+            ARGS+=(--min-soak-seconds "$INPUT_MIN_SOAK_SECONDS")
+          fi
+          if [[ -n "${INPUT_MIN_HEALTHY_CANARIES:-}" ]]; then
+            ARGS+=(--min-healthy-canaries "$INPUT_MIN_HEALTHY_CANARIES")
+          fi
+          if [[ -n "${INPUT_CANARY_OBSERVATIONS_JSON:-}" ]]; then
+            ARGS+=(--canary-observations-json "$INPUT_CANARY_OBSERVATIONS_JSON")
           fi
           case "$CHANNEL" in
             DEV) ;;
@@ -148,7 +250,7 @@ jobs:
           echo "published_version=${PUBLISHED_VER}" >> "$GITHUB_OUTPUT"
 
       - name: Optional direct CD rollout to Console ACA apps
-        if: ${{ inputs.deploy_console_directly == true }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_console_directly == true && steps.changes.outputs.should_run == 'true' }}
         env:
           RELEASE_HUB_URL: ${{ vars.RELEASE_HUB_URL }}
           PUBLISHED_VER: ${{ steps.publish.outputs.published_version }}

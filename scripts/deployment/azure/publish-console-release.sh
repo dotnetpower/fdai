@@ -12,12 +12,19 @@
 #     --release-hub-url <https://...> \
 #     --acr <source-acr-name> \
 #     --version <semver|auto> \
+#     [--version-track <major.minor>] \
+#     [--source-commit <40-hex-sha>] \
 #     [--image-tag <tag>] \
 #     [--mirror-acr <target-acr-name>] \
-#     [--schema-target <int>] \
+#     [--schema-target <int|auto>] \
 #     [--label <text>] \
 #     [--reason <text>] \
 #     [--promote <RELEASE_CANDIDATE|RELEASE>] \
+#     [--min-soak-seconds <int>] \
+#     [--min-healthy-canaries <int>] \
+#     [--canary-observations-json <json-array>] \
+#     [--trivy-scan] \
+#     [--buildx-cache-scope <scope>] \
 #     [--skip-build] \
 #     [--dry-run]
 
@@ -30,11 +37,18 @@ RELEASE_HUB_URL=""
 ACR_NAME=""
 MIRROR_ACR=""
 VERSION=""
+VERSION_TRACK=""
+SOURCE_COMMIT=""
 IMAGE_TAG=""
-SCHEMA_TARGET="1"
+SCHEMA_TARGET="auto"
 LABEL=""
 REASON="Automated signed release publication for FDAI Console stack"
 PROMOTE_CHANNELS=()
+MIN_SOAK_SECONDS=""
+MIN_HEALTHY_CANARIES=""
+CANARY_OBSERVATIONS_JSON=""
+TRIVY_SCAN=0
+BUILDX_CACHE_SCOPE=""
 SKIP_BUILD=0
 DRY_RUN=0
 
@@ -44,15 +58,22 @@ while [[ $# -gt 0 ]]; do
     --acr) ACR_NAME="$2"; shift 2 ;;
     --mirror-acr) MIRROR_ACR="$2"; shift 2 ;;
     --version) VERSION="$2"; shift 2 ;;
+    --version-track) VERSION_TRACK="$2"; shift 2 ;;
+    --source-commit) SOURCE_COMMIT="$2"; shift 2 ;;
     --image-tag) IMAGE_TAG="$2"; shift 2 ;;
     --schema-target) SCHEMA_TARGET="$2"; shift 2 ;;
     --label) LABEL="$2"; shift 2 ;;
     --reason) REASON="$2"; shift 2 ;;
     --promote) PROMOTE_CHANNELS+=("$2"); shift 2 ;;
+    --min-soak-seconds) MIN_SOAK_SECONDS="$2"; shift 2 ;;
+    --min-healthy-canaries) MIN_HEALTHY_CANARIES="$2"; shift 2 ;;
+    --canary-observations-json) CANARY_OBSERVATIONS_JSON="$2"; shift 2 ;;
+    --trivy-scan) TRIVY_SCAN=1; shift ;;
+    --buildx-cache-scope) BUILDX_CACHE_SCOPE="$2"; shift 2 ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
-      sed -n '2,24p' "$0"
+      sed -n '2,32p' "$0"
       exit 0
       ;;
     *) echo "ERROR: unknown argument '$1'" >&2; exit 2 ;;
@@ -63,9 +84,42 @@ if [[ -z "$RELEASE_HUB_URL" || -z "$ACR_NAME" || -z "$VERSION" ]]; then
   echo "ERROR: --release-hub-url, --acr, and --version are required" >&2
   exit 2
 fi
-if [[ ! "$SCHEMA_TARGET" =~ ^[0-9]+$ ]]; then
-  echo "ERROR: --schema-target must be a non-negative integer" >&2
+if [[ -n "$VERSION_TRACK" && ! "$VERSION_TRACK" =~ ^[0-9]+\.[0-9]+$ ]]; then
+  echo "ERROR: --version-track must be <major>.<minor> (got '$VERSION_TRACK')" >&2
   exit 2
+fi
+if [[ "$SCHEMA_TARGET" == "auto" ]]; then
+  MIGRATIONS_ORDER="$ROOT/migrations/0000_execution_order.json"
+  if [[ -f "$MIGRATIONS_ORDER" ]]; then
+    SCHEMA_TARGET="$(jq -r '.total_files // (.files | length) // 1' "$MIGRATIONS_ORDER")"
+  else
+    SCHEMA_TARGET="1"
+  fi
+fi
+if [[ ! "$SCHEMA_TARGET" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: --schema-target must be a non-negative integer or 'auto' (got '$SCHEMA_TARGET')" >&2
+  exit 2
+fi
+if [[ -z "$SOURCE_COMMIT" ]]; then
+  SOURCE_COMMIT="$(git -C "$ROOT" rev-parse --verify HEAD 2>/dev/null || true)"
+fi
+if [[ ! "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "ERROR: --source-commit must be a 40-char lowercase git SHA (got '$SOURCE_COMMIT')" >&2
+  exit 2
+fi
+if [[ -n "$MIN_SOAK_SECONDS" && ! "$MIN_SOAK_SECONDS" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: --min-soak-seconds must be a non-negative integer" >&2
+  exit 2
+fi
+if [[ -n "$MIN_HEALTHY_CANARIES" && ! "$MIN_HEALTHY_CANARIES" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: --min-healthy-canaries must be a non-negative integer" >&2
+  exit 2
+fi
+if [[ -n "$CANARY_OBSERVATIONS_JSON" ]]; then
+  jq -e 'type == "array"' <<<"$CANARY_OBSERVATIONS_JSON" >/dev/null || {
+    echo "ERROR: --canary-observations-json must be a JSON array" >&2
+    exit 2
+  }
 fi
 
 for cmd in az jq curl; do
@@ -111,10 +165,18 @@ rh_api() {
 
 if [[ "$VERSION" == "auto" ]]; then
   CAT_PROBE="$(rh_api GET "/v1/catalog" 2>/dev/null || curl --proto '=https' --tlsv1.2 -fsS -m 15 "${RELEASE_HUB_URL}/v1/catalog/export")"
-  NEXT_VER="$(printf '%s' "$CAT_PROBE" | jq -r '
+  NEXT_VER="$(printf '%s' "$CAT_PROBE" | jq -r --arg track "$VERSION_TRACK" '
     [.releases[]?.id | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | split(".") | map(tonumber)]
-    | if length == 0 then "0.1.0"
-      else (max | "\(.[0]).\(.[1]).\(.[2] + 1)")
+    | if ($track != "") then
+        ($track | split(".") | map(tonumber)) as $t
+        | map(select(.[0] == $t[0] and .[1] == $t[1]))
+        | if length == 0 then "\($t[0]).\($t[1]).0"
+          else (max | "\(.[0]).\(.[1]).\(.[2] + 1)")
+          end
+      else
+        if length == 0 then "0.1.0"
+        else (max | "\(.[0]).\(.[1]).\(.[2] + 1)")
+        end
       end
   ')"
   if [[ -z "$NEXT_VER" || ! "$NEXT_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -122,7 +184,7 @@ if [[ "$VERSION" == "auto" ]]; then
     exit 1
   fi
   VERSION="$NEXT_VER"
-  echo "[publish-console-release] Auto-selected next patch version: ${VERSION}"
+  echo "[publish-console-release] Auto-selected next patch version: ${VERSION} (track=${VERSION_TRACK:-latest})"
 fi
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
@@ -132,6 +194,10 @@ fi
 IMAGE_TAG="${IMAGE_TAG:-$VERSION}"
 LABEL="${LABEL:-FDAI Console Stack ${VERSION}}"
 
+# Check whether this release already exists on Release Hub (supports Build Once, Promote Many).
+CAT_PREFLIGHT="$(rh_api GET "/v1/catalog" 2>/dev/null || echo '{"releases":[]}')"
+ALREADY_REGISTERED="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '[.releases[] | select(.id == $v)] | length')"
+
 ACR_LOGIN="$(az acr show -n "$ACR_NAME" --query loginServer -o tsv)"
 if [[ -z "$ACR_LOGIN" ]]; then
   echo "ERROR: unable to resolve loginServer for ACR '$ACR_NAME'" >&2
@@ -139,17 +205,45 @@ if [[ -z "$ACR_LOGIN" ]]; then
 fi
 
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
-  echo "[publish-console-release] Building and pushing 3-service stack to ${ACR_LOGIN} (tag=${IMAGE_TAG})..."
+  if [[ "$ALREADY_REGISTERED" -gt 0 ]]; then
+    echo "ERROR: release '${VERSION}' is already registered on Release Hub (releases are immutable). Use --skip-build to promote an existing release or choose a new SemVer." >&2
+    exit 1
+  fi
+  if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+    command -v trivy >/dev/null 2>&1 || { echo "ERROR: --trivy-scan requires 'trivy' on PATH" >&2; exit 1; }
+  fi
+  echo "[publish-console-release] Building and pushing 3-service stack to ${ACR_LOGIN} (tag=${IMAGE_TAG}, commit=${SOURCE_COMMIT:0:10}, schema=${SCHEMA_TARGET})..."
   if [[ "$DRY_RUN" -eq 0 ]]; then
     az acr login -n "$ACR_NAME" >/dev/null
     for pair in "console:fdai-console-v4" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
       target="${pair%%:*}"
       repo="${pair##*:}"
-      docker build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
-        --target "$target" \
-        -t "${ACR_LOGIN}/${repo}:${IMAGE_TAG}" \
-        "$ROOT"
-      docker push "${ACR_LOGIN}/${repo}:${IMAGE_TAG}"
+      full_tag="${ACR_LOGIN}/${repo}:${IMAGE_TAG}"
+      if [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
+        docker buildx build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
+          --target "$target" \
+          --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}" \
+          --cache-to "type=gha,mode=max,scope=${BUILDX_CACHE_SCOPE}" \
+          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+          --label "org.opencontainers.image.version=${VERSION}" \
+          --load \
+          -t "$full_tag" \
+          "$ROOT"
+      else
+        docker build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
+          --target "$target" \
+          --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+          --label "org.opencontainers.image.version=${VERSION}" \
+          -t "$full_tag" \
+          "$ROOT"
+      fi
+      if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+        echo "[publish-console-release] Running Trivy vulnerability scan on ${full_tag}..."
+        trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
+          --ignorefile "$ROOT/.trivyignore.yaml" \
+          "$full_tag"
+      fi
+      docker push "$full_tag"
     done
   fi
 fi
@@ -161,23 +255,35 @@ declare -A COMP_REPOS=(
   ["core-control-plane"]="fdai-core-control-plane"
 )
 
-for comp in core-control-plane operator-service console-v4; do
-  repo="${COMP_REPOS[$comp]}"
-  dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "$repo" \
-    --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
-  if [[ ! "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/${repo}:${IMAGE_TAG} (got '${dg}')" >&2
-    exit 1
-  fi
-  COMP_DIGESTS["$comp"]="$dg"
-  echo "[publish-console-release] Resolved ${comp} -> ${ACR_LOGIN}/${repo}@${dg}"
-done
+if [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
+  echo "[publish-console-release] Release ${VERSION} already registered (--skip-build); reusing existing signed digests for promotion..."
+  EXISTING_MANIFEST="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '.releases[] | select(.id == $v) | .manifest')"
+  for comp in core-control-plane operator-service console-v4; do
+    dg="$(printf '%s' "$EXISTING_MANIFEST" | jq -r --arg c "$comp" '.images[]? | select(.component == $c) | .image_digest' | head -n 1)"
+    if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+      COMP_DIGESTS["$comp"]="$dg"
+    fi
+  done
+else
+  for comp in core-control-plane operator-service console-v4; do
+    repo="${COMP_REPOS[$comp]}"
+    dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "$repo" \
+      --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
+    if [[ ! "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+      echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/${repo}:${IMAGE_TAG} (got '${dg}')" >&2
+      exit 1
+    fi
+    COMP_DIGESTS["$comp"]="$dg"
+    echo "[publish-console-release] Resolved ${comp} -> ${ACR_LOGIN}/${repo}@${dg}"
+  done
+fi
 
 if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
   echo "[publish-console-release] Mirroring digest-pinned images into target ACR '${MIRROR_ACR}'..."
   for comp in core-control-plane operator-service console-v4; do
     repo="${COMP_REPOS[$comp]}"
-    dg="${COMP_DIGESTS[$comp]}"
+    dg="${COMP_DIGESTS[$comp]:-}"
+    if [[ -z "$dg" ]]; then continue; fi
     if [[ "$DRY_RUN" -eq 0 ]]; then
       az acr import -n "$MIRROR_ACR" \
         --source "${ACR_LOGIN}/${repo}@${dg}" \
@@ -190,25 +296,30 @@ fi
 
 MANIFEST_JSON="$(jq -cn \
   --arg ver "$VERSION" \
+  --arg commit "$SOURCE_COMMIT" \
+  --arg ptag "v${VERSION}" \
   --arg reg "$ACR_LOGIN" \
-  --arg dg_console "${COMP_DIGESTS[console-v4]}" \
-  --arg dg_operator "${COMP_DIGESTS[operator-service]}" \
-  --arg dg_core "${COMP_DIGESTS[core-control-plane]}" \
+  --arg dg_console "${COMP_DIGESTS[console-v4]:-}" \
+  --arg dg_operator "${COMP_DIGESTS[operator-service]:-}" \
+  --arg dg_core "${COMP_DIGESTS[core-control-plane]:-}" \
   --argjson schema_rev "$SCHEMA_TARGET" \
   '{
     schema_version: "fdai.application-release.v1",
     product: "fdai-console",
     release_id: $ver,
+    source_commit: $commit,
+    platform_tag: $ptag,
     schema_target: $schema_rev,
     distributions: {
       oci: {
-        registry: $reg
+        registry: $reg,
+        workloads: ["core-control-plane", "operator-service", "console-v4"]
       }
     },
     images: [
-      { component: "core-control-plane", repository: "fdai-core-control-plane", image_digest: $dg_core },
-      { component: "operator-service", repository: "fdai-operator-service", image_digest: $dg_operator },
-      { component: "console-v4", repository: "fdai-console-v4", image_digest: $dg_console }
+      { component: "core-control-plane", repository: "fdai-core-control-plane", image_digest: $dg_core, image_ref: ($reg + "/fdai-core-control-plane@" + $dg_core) },
+      { component: "operator-service", repository: "fdai-operator-service", image_digest: $dg_operator, image_ref: ($reg + "/fdai-operator-service@" + $dg_operator) },
+      { component: "console-v4", repository: "fdai-console-v4", image_digest: $dg_console, image_ref: ($reg + "/fdai-console-v4@" + $dg_console) }
     ]
   }')"
 
@@ -218,19 +329,21 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-# 1. Upload OCI manifest pointers for each component.
-for comp in core-control-plane operator-service console-v4; do
-  repo="${COMP_REPOS[$comp]}"
-  dg="${COMP_DIGESTS[$comp]}"
-  oci_body="$(jq -cn \
-    --arg dg "$dg" \
-    --arg comp "$comp" \
-    --arg ver "$VERSION" \
-    --arg ref "${ACR_LOGIN}/${repo}@${dg}" \
-    '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:$dg,size:1024},layers:[{mediaType:"application/vnd.oci.image.layer.v1.tar+gzip",digest:$dg,size:4096}],annotations:{"org.opencontainers.image.title":("fdai/"+$comp),"org.opencontainers.image.version":$ver,"org.opencontainers.image.ref.name":$ref}}')"
-  rh_api PUT "/v2/fdai/${comp}/manifests/${VERSION}" "$oci_body" >/dev/null
-  echo "[publish-console-release] Uploaded OCI manifest fdai/${comp}:${VERSION} (${dg})"
-done
+# 1. Upload OCI manifest pointers for each component (skip when promoting an already-registered release).
+if [[ "$ALREADY_REGISTERED" -eq 0 ]]; then
+  for comp in core-control-plane operator-service console-v4; do
+    repo="${COMP_REPOS[$comp]}"
+    dg="${COMP_DIGESTS[$comp]}"
+    oci_body="$(jq -cn \
+      --arg dg "$dg" \
+      --arg comp "$comp" \
+      --arg ver "$VERSION" \
+      --arg ref "${ACR_LOGIN}/${repo}@${dg}" \
+      '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:$dg,size:1024},layers:[{mediaType:"application/vnd.oci.image.layer.v1.tar+gzip",digest:$dg,size:4096}],annotations:{"org.opencontainers.image.title":("fdai/"+$comp),"org.opencontainers.image.version":$ver,"org.opencontainers.image.ref.name":$ref}}')"
+    rh_api PUT "/v2/fdai/${comp}/manifests/${VERSION}" "$oci_body" >/dev/null
+    echo "[publish-console-release] Uploaded OCI manifest fdai/${comp}:${VERSION} (${dg})"
+  done
+fi
 
 # 2. Register release (idempotent if already registered at same version).
 CAT_JSON="$(rh_api GET "/v1/catalog")"
@@ -279,7 +392,13 @@ for ch in "${PROMOTE_CHANNELS[@]}"; do
       --arg src "$PREV_CH" \
       --arg tgt "$ch" \
       --arg reason "$REASON" \
-      '{"revision": $rev, "confirmation": $ver, "source_channel": $src, "target_channel": $tgt, "reason": $reason}')"
+      --arg soak "${MIN_SOAK_SECONDS:-}" \
+      --arg canaries "${MIN_HEALTHY_CANARIES:-}" \
+      --arg obs "${CANARY_OBSERVATIONS_JSON:-}" \
+      '{"revision": $rev, "confirmation": $ver, "source_channel": $src, "target_channel": $tgt, "reason": $reason}
+      + (if ($tgt == "RELEASE" and $soak != "") then {min_soak_seconds: ($soak | tonumber)} else {} end)
+      + (if ($tgt == "RELEASE" and $canaries != "") then {min_healthy_canaries: ($canaries | tonumber)} else {} end)
+      + (if ($tgt == "RELEASE" and $obs != "") then {canary_observations: ($obs | fromjson)} else {} end)')"
     rh_api POST "/v1/releases/${VERSION}/promote" "$PROM_BODY" >/dev/null
     echo "[publish-console-release] Promoted release ${VERSION}: ${PREV_CH} -> ${ch}"
   else

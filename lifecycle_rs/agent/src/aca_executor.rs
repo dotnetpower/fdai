@@ -253,6 +253,15 @@ impl AcaWorkloadExecutor {
         })
     }
 
+    fn acr_import_arm_url(&self, acr_name: &str) -> String {
+        let base = self.config.arm_base_url.trim().trim_end_matches('/');
+        format!(
+            "{base}/subscriptions/{}/resourceGroups/{}/providers/Microsoft.ContainerRegistry/registries/{acr_name}/importImage?api-version=2023-07-01",
+            self.config.subscription_id,
+            self.config.resource_group,
+        )
+    }
+
     fn app_arm_url(&self, app_name: &str) -> String {
         let base = self.config.arm_base_url.trim().trim_end_matches('/');
         format!(
@@ -594,6 +603,75 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                 return Err(format!("schema expand failed: {}", stderr.trim()));
             }
             Ok(Some(rev))
+        })
+    }
+
+    fn sync_target_images<'a>(
+        &'a self,
+        registry_prefix: &'a str,
+        source_registry: Option<&'a str>,
+        target_images: &'a BTreeMap<String, String>,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let prefix = registry_prefix.to_string();
+        let src_reg = source_registry.map(|s| s.trim().to_ascii_lowercase());
+        let images = target_images.clone();
+        Box::pin(async move {
+            let Some(src_host) = src_reg.filter(|s| !s.is_empty()) else {
+                return Ok(String::from("no-source-registry-sync-skipped"));
+            };
+            let Some(target_host) = extract_registry_host(&prefix) else {
+                return Ok(String::from("no-target-registry-host"));
+            };
+            if src_host.eq_ignore_ascii_case(&target_host) {
+                return Ok(String::from("same-registry-no-sync"));
+            }
+            let Some(acr_name) = target_host.strip_suffix(".azurecr.io") else {
+                return Err(format!(
+                    "cross-registry sync from '{src_host}' to non-ACR host '{target_host}' is not supported automatically"
+                ));
+            };
+            if acr_name.len() < 5
+                || acr_name.len() > 50
+                || !acr_name.bytes().all(|b| b.is_ascii_alphanumeric())
+            {
+                return Err(format!("invalid target ACR name '{acr_name}'"));
+            }
+            let ordered = ordered_components(images.keys().cloned(), false);
+            let url = self.acr_import_arm_url(acr_name);
+            for comp in &ordered {
+                let digest = &images[comp];
+                if !is_valid_component_slug(comp) || !is_valid_sha256_digest(digest) {
+                    return Err(format!("invalid digest pin for cross-ACR import: {comp}@{digest}"));
+                }
+                let body = serde_json::to_vec(&json!({
+                    "source": {
+                        "registryUri": src_host,
+                        "sourceImage": format!("fdai-{comp}@{digest}"),
+                    },
+                    "targetTags": [],
+                    "mode": "Force",
+                }))
+                .map_err(|e| format!("failed to serialize ACR importImage request: {e}"))?;
+                let (status, doc) = self.arm_request("POST", &url, Some(body)).await?;
+                if !(200..300).contains(&status) {
+                    let err_msg = doc
+                        .pointer("/error/message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("ARM ACR importImage rejected");
+                    return Err(format!(
+                        "cross-ACR import of {src_host}/fdai-{comp}@{digest} into '{acr_name}' failed (HTTP {status}): {err_msg}"
+                    ));
+                }
+                if doc.get("status").and_then(Value::as_str) == Some("Failed") {
+                    return Err(format!(
+                        "cross-ACR import of {src_host}/fdai-{comp}@{digest} into '{acr_name}' reported terminal status Failed"
+                    ));
+                }
+            }
+            Ok(format!(
+                "acr-imported count={} from={src_host} to={target_host}",
+                ordered.len()
+            ))
         })
     }
 

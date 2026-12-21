@@ -19,6 +19,8 @@ pub struct SignedUpgradePlan {
     pub target_release_digest: String,
     #[serde(default)]
     pub target_images: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_source_registry: Option<String>,
     #[serde(default)]
     pub target_schema_revision: Option<u64>,
     pub source_state_digest: String,
@@ -172,7 +174,7 @@ pub fn parse_rfc3339_to_unix(s: &str) -> Option<u64> {
 
 #[must_use]
 pub fn canonical_unsigned_plan_bytes(plan: &SignedUpgradePlan) -> Vec<u8> {
-    let payload = json!({
+    let mut payload = json!({
         "plan_id": plan.plan_id,
         "installation_id": plan.installation_id,
         "sequence": plan.sequence,
@@ -187,6 +189,9 @@ pub fn canonical_unsigned_plan_bytes(plan: &SignedUpgradePlan) -> Vec<u8> {
         "entity_ids": plan.entity_ids,
         "expires_at": plan.expires_at,
     });
+    if let (Some(ref src_reg), Some(obj)) = (&plan.target_source_registry, payload.as_object_mut()) {
+        obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
+    }
     canonical_json_bytes(&payload)
 }
 
@@ -260,6 +265,20 @@ pub fn verify_signed_plan(
             "entity_outside_local_boundary",
             "Plan contains no target entity_ids",
         ));
+    }
+    if let Some(ref src_reg) = plan.target_source_registry {
+        let valid_host = !src_reg.is_empty()
+            && src_reg.len() <= 253
+            && src_reg.contains('.')
+            && src_reg
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'));
+        if !valid_host {
+            return Err(PlanRejection::new(
+                "source_registry_invalid",
+                format!("Invalid target_source_registry '{src_reg}'"),
+            ));
+        }
     }
     for eid in &plan.entity_ids {
         if !boundary.allowed_entities.contains(eid) {

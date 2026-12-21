@@ -537,7 +537,40 @@ impl AgentReconciler {
         })
         .await?;
 
-        // 4. Schema expand + workload rollout + independent health observation.
+        // 4. Cross-registry digest sync (when Release source registry differs from local ACR)
+        //    before mutating database schema or live workloads.
+        if let Err(sync_err) = executor
+            .sync_target_images(
+                &self.config.registry_prefix,
+                plan.target_source_registry.as_deref(),
+                &plan.target_images,
+            )
+            .await
+        {
+            if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
+                slot.phase = TransitionPhase::Failed;
+                slot.attempts = 2;
+                slot.reason_code = String::from("image_sync_failed");
+                slot.updated_at = format_utc_rfc3339_now();
+            }
+            journal.save_atomic(&self.config.journal_path)?;
+            self.post_signed_report(SignedReportInput {
+                plan: &plan,
+                attempt: 2,
+                outcome: "failed",
+                reason_code: "image_sync_failed",
+                summary: &sync_err,
+                observed_schema_revision: Some(journal.current_schema_revision),
+                observed_health: Some("healthy"),
+            })
+            .await?;
+            return Ok(ReconcileOutcome::Failed {
+                plan_id: plan.plan_id,
+                reason_code: String::from("image_sync_failed"),
+            });
+        }
+
+        // 5. Schema expand + workload rollout + independent health observation.
         let expand_res = executor.apply_schema_expand(&plan).await;
         let new_schema = match expand_res {
             Ok(sr) => sr.unwrap_or(journal.current_schema_revision),
