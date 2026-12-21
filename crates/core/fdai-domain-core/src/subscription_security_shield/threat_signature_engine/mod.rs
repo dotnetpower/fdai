@@ -17,6 +17,7 @@
 #![deny(clippy::all)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
 use serde_json::{json, Value};
@@ -328,9 +329,43 @@ fn decode_percent_once(input: &str, max_len: usize, plus_to_space: bool) -> Stri
 }
 
 fn normalize_threat_payload_slice(bounded: &str, plus_to_space: bool) -> String {
-    let pass1 = decode_percent_once(bounded, MAX_NORMALIZE_BYTES, plus_to_space);
-    let pass2 = decode_percent_once(&pass1, MAX_NORMALIZE_BYTES, plus_to_space);
-    let low = pass2.to_ascii_lowercase();
+    let raw_bytes = bounded.as_bytes();
+    let needs_decode =
+        raw_bytes.contains(&b'%') || (plus_to_space && raw_bytes.contains(&b'+'));
+
+    let decoded_owned: String;
+    let src: &str = if needs_decode {
+        let pass1 = decode_percent_once(bounded, MAX_NORMALIZE_BYTES, plus_to_space);
+        decoded_owned = if pass1.as_bytes().contains(&b'%') {
+            decode_percent_once(&pass1, MAX_NORMALIZE_BYTES, plus_to_space)
+        } else {
+            pass1
+        };
+        decoded_owned.as_str()
+    } else {
+        bounded
+    };
+
+    // Fast path: most events contain no SQL block comments `/*...*/`, so lowercase and collapse
+    // whitespace in one single allocation.
+    if !src.contains("/*") {
+        let mut compact = String::with_capacity(src.len());
+        let mut prev_ws = false;
+        for ch in src.chars() {
+            if ch.is_whitespace() || ch == '\0' {
+                if !prev_ws {
+                    compact.push(' ');
+                    prev_ws = true;
+                }
+            } else {
+                compact.push(ch.to_ascii_lowercase());
+                prev_ws = false;
+            }
+        }
+        return compact;
+    }
+
+    let low = src.to_ascii_lowercase();
 
     // Strip inline SQL block comments `/*...*/` used for WAF evasion (e.g. `UNION/**/SELECT`),
     // while unwrapping MySQL versioned executable comments `/*!50000UNION*/` so hidden keywords
@@ -373,6 +408,40 @@ fn normalize_threat_payload_slice(bounded: &str, plus_to_space: bool) -> String 
         }
     }
     compact
+}
+
+/// Returns `true` when `raw` contains a `'+'` outside ISO-8601 timezone offsets (`+09:00`,
+/// `+00:00`, `+0530`) so URL form-encoded evasion (`union+select`) still gets a `plus_to_space`
+/// pass without doubling normalization work on every timestamped JSON/Entra event.
+#[inline]
+fn has_non_timezone_plus(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] == b'+' {
+            let is_tz_colon = i > 0
+                && b[i - 1].is_ascii_digit()
+                && i + 5 < b.len()
+                && b[i + 1].is_ascii_digit()
+                && b[i + 2].is_ascii_digit()
+                && b[i + 3] == b':'
+                && b[i + 4].is_ascii_digit()
+                && b[i + 5].is_ascii_digit();
+            let is_tz_compact = i > 0
+                && b[i - 1].is_ascii_digit()
+                && i + 4 < b.len()
+                && b[i + 1].is_ascii_digit()
+                && b[i + 2].is_ascii_digit()
+                && b[i + 3].is_ascii_digit()
+                && b[i + 4].is_ascii_digit()
+                && (i + 5 == b.len() || !b[i + 5].is_ascii_alphanumeric());
+            if !is_tz_colon && !is_tz_compact {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 fn normalize_threat_payload_inner(raw: &str, plus_to_space: bool) -> String {
@@ -485,7 +554,147 @@ fn rule_any_of_digests(rule_id: &str) -> &'static [indicator_digest::IndicatorDi
     }
 }
 
-fn rule_matches_normalized(rule: &ThreatRuleSpec, surface: ThreatSurface, norm: &str) -> bool {
+const INDEX_BUCKETS: usize = 4096;
+const MAX_INDEXED_RULES: usize = 512;
+
+struct CompiledThreatIndex {
+    rules: Vec<&'static ThreatRuleSpec>,
+    digests: Vec<&'static [indicator_digest::IndicatorDigest]>,
+    slot_bitset: [u64; INDEX_BUCKETS / 64],
+    buckets: Vec<Vec<(u32, u16)>>,
+    always_check: Vec<u16>,
+}
+
+impl CompiledThreatIndex {
+    fn build() -> Self {
+        let mut rules: Vec<&'static ThreatRuleSpec> = Vec::with_capacity(256);
+        let mut digests: Vec<&'static [indicator_digest::IndicatorDigest]> = Vec::with_capacity(256);
+        let mut slot_bitset = [0u64; INDEX_BUCKETS / 64];
+        let mut buckets: Vec<Vec<(u32, u16)>> = (0..INDEX_BUCKETS).map(|_| Vec::new()).collect();
+        let mut always_check: Vec<u16> = Vec::new();
+
+        let insert_prefix = |mix: u32,
+                             r_idx: u16,
+                             slot_bitset: &mut [u64; INDEX_BUCKETS / 64],
+                             buckets: &mut [Vec<(u32, u16)>]| {
+            let slot = (mix >> 20) as usize;
+            slot_bitset[slot >> 6] |= 1u64 << (slot & 63);
+            let bucket = &mut buckets[slot];
+            if !bucket.contains(&(mix, r_idx)) {
+                bucket.push((mix, r_idx));
+            }
+        };
+
+        let pattern_prefix4 = |pat: &str| -> Option<u32> {
+            let core = if let Some(glob_spec) = pat.strip_prefix("glob:") {
+                glob_spec.split_once('*').map(|(p, _)| p)?
+            } else {
+                pat
+            };
+            if core.len() >= 4 {
+                Some(indicator_digest::prefix4_mix_of(core.as_bytes()))
+            } else {
+                None
+            }
+        };
+
+        for bank in all_rule_banks() {
+            for rule in bank {
+                if rules.len() >= MAX_INDEXED_RULES {
+                    break;
+                }
+                let r_idx = rules.len() as u16;
+                let extra_digests = rule_any_of_digests(rule.id);
+                rules.push(rule);
+                digests.push(extra_digests);
+
+                if !rule.all_of.is_empty() {
+                    // Any single required `all_of` literal of length >= 4 suffices as a necessary anchor.
+                    let anchor = rule
+                        .all_of
+                        .iter()
+                        .filter_map(|p| pattern_prefix4(p).map(|m| (p.len(), m)))
+                        .max_by_key(|(len, _)| *len);
+                    if let Some((_, mix)) = anchor {
+                        insert_prefix(mix, r_idx, &mut slot_bitset, &mut buckets);
+                    } else {
+                        always_check.push(r_idx);
+                    }
+                } else {
+                    let mut all_indexed = true;
+                    for pat in rule.any_of {
+                        if let Some(mix) = pattern_prefix4(pat) {
+                            insert_prefix(mix, r_idx, &mut slot_bitset, &mut buckets);
+                        } else {
+                            all_indexed = false;
+                            break;
+                        }
+                    }
+                    if all_indexed {
+                        for d in extra_digests {
+                            if d.len >= 4 {
+                                insert_prefix(d.prefix4_mix, r_idx, &mut slot_bitset, &mut buckets);
+                            } else {
+                                all_indexed = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !all_indexed || (rule.any_of.is_empty() && extra_digests.is_empty()) {
+                        always_check.push(r_idx);
+                    }
+                }
+            }
+        }
+
+        Self {
+            rules,
+            digests,
+            slot_bitset,
+            buckets,
+            always_check,
+        }
+    }
+
+    fn collect_candidates(&self, norm: &str, cand_bits: &mut [u64; MAX_INDEXED_RULES / 64]) {
+        let bytes = norm.as_bytes();
+        if bytes.len() >= 4 {
+            let mut w: u32 = ((bytes[0] as u32) << 16)
+                | ((bytes[1] as u32) << 8)
+                | (bytes[2] as u32);
+            for &b in &bytes[3..] {
+                w = (w << 8) | (b as u32);
+                let mix = indicator_digest::mix_prefix4(w);
+                let slot = (mix >> 20) as usize;
+                if (self.slot_bitset[slot >> 6] & (1u64 << (slot & 63))) != 0 {
+                    for &(entry_mix, r_idx) in &self.buckets[slot] {
+                        if entry_mix == mix {
+                            let ri = r_idx as usize;
+                            cand_bits[ri >> 6] |= 1u64 << (ri & 63);
+                        }
+                    }
+                }
+            }
+        }
+        for &r_idx in &self.always_check {
+            let ri = r_idx as usize;
+            cand_bits[ri >> 6] |= 1u64 << (ri & 63);
+        }
+    }
+}
+
+static THREAT_INDEX: OnceLock<CompiledThreatIndex> = OnceLock::new();
+
+fn threat_index() -> &'static CompiledThreatIndex {
+    THREAT_INDEX.get_or_init(CompiledThreatIndex::build)
+}
+
+fn rule_matches_normalized_with_digests(
+    rule: &ThreatRuleSpec,
+    extra_digests: &'static [indicator_digest::IndicatorDigest],
+    surface: ThreatSurface,
+    norm: &str,
+) -> bool {
     if surface != ThreatSurface::Any && rule.surface != ThreatSurface::Any && rule.surface != surface
     {
         return false;
@@ -500,7 +709,6 @@ fn rule_matches_normalized(rule: &ThreatRuleSpec, surface: ThreatSurface, norm: 
             return false;
         }
     }
-    let extra_digests = rule_any_of_digests(rule.id);
     if rule.any_of.is_empty() && extra_digests.is_empty() {
         !rule.all_of.is_empty()
     } else {
@@ -517,31 +725,50 @@ pub fn evaluate_threat_text(surface: ThreatSurface, raw_text: &str) -> Vec<Threa
     if raw_text.trim().is_empty() {
         return Vec::new();
     }
+    let idx = threat_index();
     let mut views: Vec<String> = Vec::with_capacity(4);
     views.push(normalize_threat_payload_inner(raw_text, false));
     if let Some(tail) = normalize_threat_payload_tail(raw_text, false) {
         views.push(tail);
     }
-    if raw_text.contains('+') {
+    if has_non_timezone_plus(raw_text) {
         views.push(normalize_threat_payload_inner(raw_text, true));
         if let Some(tail_plus) = normalize_threat_payload_tail(raw_text, true) {
             views.push(tail_plus);
         }
     }
+
+    let mut cand_bits = [0u64; MAX_INDEXED_RULES / 64];
+    for view in &views {
+        idx.collect_candidates(view, &mut cand_bits);
+    }
+
     let mut matches: Vec<ThreatRuleMatch> = Vec::new();
     let mut seen_ids: BTreeSet<&'static str> = BTreeSet::new();
+    let mut excerpt_cache: Option<String> = None;
 
-    for bank in all_rule_banks() {
-        for rule in bank {
+    for (word_idx, &word_val) in cand_bits.iter().enumerate() {
+        let mut word = word_val;
+        while word != 0 {
+            let bit = word.trailing_zeros() as usize;
+            word &= word - 1;
+            let ri = word_idx * 64 + bit;
+            if ri >= idx.rules.len() {
+                break;
+            }
+            let rule = idx.rules[ri];
             if seen_ids.contains(rule.id) {
                 continue;
             }
-            let matched = views
-                .iter()
-                .any(|view| rule_matches_normalized(rule, surface, view));
+            let extra_digests = idx.digests[ri];
+            let matched = views.iter().any(|view| {
+                rule_matches_normalized_with_digests(rule, extra_digests, surface, view)
+            });
             if matched {
                 seen_ids.insert(rule.id);
-                let excerpt: String = raw_text.trim().chars().take(180).collect();
+                let excerpt = excerpt_cache
+                    .get_or_insert_with(|| raw_text.trim().chars().take(180).collect())
+                    .clone();
                 matches.push(ThreatRuleMatch {
                     rule,
                     matched_excerpt: excerpt,

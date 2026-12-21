@@ -272,8 +272,16 @@ impl Palette {
         } else {
             100.0
         };
+        let count_str = format!("[{:>3}/{:<3}]", current, total);
+        self.render_percent_bar(pct, &count_str)
+    }
+
+    /// Render a progress bar for an explicit percentage `0.0..=100.0` with a custom bracket label.
+    #[must_use]
+    pub fn render_percent_bar(&self, pct: f64, label: &str) -> String {
+        let clamped = pct.clamp(0.0, 100.0);
         let width = 20usize;
-        let filled = ((pct / 100.0) * width as f64).round().clamp(0.0, width as f64) as usize;
+        let filled = ((clamped / 100.0) * width as f64).round().clamp(0.0, width as f64) as usize;
         let empty = width.saturating_sub(filled);
         let bar = if self.color {
             format!(
@@ -284,12 +292,11 @@ impl Palette {
         } else {
             format!("{}{}", "#".repeat(filled), ".".repeat(empty))
         };
-        let count_str = format!("[{:>3}/{:<3}]", current, total);
-        let pct_str = format!("{:>5.1}%", pct);
+        let pct_str = format!("{:>5.1}%", clamped);
         if self.color {
-            format!("{} {} {}", self.muted(&count_str), self.bold(&pct_str), bar)
+            format!("{} {} {}", self.muted(label), self.bold(&pct_str), bar)
         } else {
-            format!("{count_str} ({pct_str}) [{bar}]")
+            format!("{label} ({pct_str}) [{bar}]")
         }
     }
 }

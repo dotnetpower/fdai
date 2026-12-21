@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use flate2::read::{DeflateDecoder, MultiGzDecoder};
 use flate2::Crc;
@@ -252,6 +253,16 @@ pub fn discover_logs_in_dir(dir: &Path) -> Vec<PathBuf> {
 /// Never fails: returns `("-", 0, 0)` if the path is stdin or temporarily unreadable.
 #[must_use]
 pub fn compute_file_hashes(path: &Path) -> (String, u32, u64) {
+    compute_file_hashes_with_progress(path, None)
+}
+
+/// Same as [`compute_file_hashes`], using a 1 MiB read buffer and incrementing `bytes_counter`
+/// as chunks are read so callers can render live hashing progress on multi-GB archives.
+#[must_use]
+pub fn compute_file_hashes_with_progress(
+    path: &Path,
+    bytes_counter: Option<&AtomicU64>,
+) -> (String, u32, u64) {
     if path.as_os_str() == "-" {
         return (String::from("stdin"), 0, 0);
     }
@@ -260,7 +271,7 @@ pub fn compute_file_hashes(path: &Path) -> (String, u32, u64) {
     };
     let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
     let mut crc = Crc::new();
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 1024 * 1024];
     let mut total: u64 = 0;
     loop {
         match file.read(&mut buf) {
@@ -269,6 +280,9 @@ pub fn compute_file_hashes(path: &Path) -> (String, u32, u64) {
                 ctx.update(&buf[..n]);
                 crc.update(&buf[..n]);
                 total = total.saturating_add(n as u64);
+                if let Some(counter) = bytes_counter {
+                    counter.fetch_add(n as u64, Ordering::Relaxed);
+                }
             }
             Err(_) => return (String::from("-"), 0, total),
         }
@@ -451,6 +465,20 @@ where
 pub fn stream_input_path_dedup<F>(
     path: &Path,
     dedup: Option<&mut DedupIndex>,
+    on_event: F,
+) -> Result<Vec<StreamSummary>, String>
+where
+    F: FnMut(OnPremEvent),
+{
+    stream_input_path_dedup_with_progress(path, dedup, None, on_event)
+}
+
+/// Same as [`stream_input_path_dedup`], invoking `on_member(current, total, member_name)`
+/// before each archive member is streamed so CLI callers can report inner-archive progress.
+pub fn stream_input_path_dedup_with_progress<F>(
+    path: &Path,
+    dedup: Option<&mut DedupIndex>,
+    mut on_member: Option<&mut dyn FnMut(usize, usize, &str)>,
     mut on_event: F,
 ) -> Result<Vec<StreamSummary>, String>
 where
@@ -474,7 +502,12 @@ where
     if name_low.ends_with(".tar.gz") || name_low.ends_with(".tgz") {
         let file = open_forensic_readonly(path)?;
         let gz = MultiGzDecoder::new(BufReader::with_capacity(256 * 1024, file));
+        let mut idx = 0usize;
         visit_tar_stream(&entry_id, gz, &mut |eid, logical, r| {
+            idx += 1;
+            if let Some(cb) = on_member.as_deref_mut() {
+                cb(idx, 0, logical);
+            }
             let sum = stream_leaf_reader(eid, logical, r, &mut on_event)?;
             summaries.push(sum);
             Ok(())
@@ -484,7 +517,12 @@ where
     if name_low.ends_with(".tar") {
         let file = open_forensic_readonly(path)?;
         let br = BufReader::with_capacity(256 * 1024, file);
+        let mut idx = 0usize;
         visit_tar_stream(&entry_id, br, &mut |eid, logical, r| {
+            idx += 1;
+            if let Some(cb) = on_member.as_deref_mut() {
+                cb(idx, 0, logical);
+            }
             let sum = stream_leaf_reader(eid, logical, r, &mut on_event)?;
             summaries.push(sum);
             Ok(())
@@ -498,6 +536,7 @@ where
             &entry_id,
             dedup,
             &mut dedup_summaries,
+            on_member,
             &mut |eid, logical, r| {
                 let sum = stream_leaf_reader(eid, logical, r, &mut on_event)?;
                 summaries.push(sum);
@@ -975,6 +1014,7 @@ fn visit_zip_archive<F>(
     archive_id: &str,
     mut dedup: Option<&mut DedupIndex>,
     summaries: &mut Vec<StreamSummary>,
+    mut on_member: Option<&mut dyn FnMut(usize, usize, &str)>,
     on_stream: &mut F,
 ) -> Result<(), String>
 where
@@ -1017,8 +1057,53 @@ where
     file.read_exact(&mut cd)
         .map_err(|e| format!("zip CD read error: {e}"))?;
 
+    let mut total_eligible_members = 0usize;
+    {
+        let mut scan_pos = 0usize;
+        let mut scan_count = 0usize;
+        while scan_pos + 46 <= cd.len() {
+            if cd[scan_pos..scan_pos + 4] != [0x50, 0x4b, 0x01, 0x02] {
+                break;
+            }
+            scan_count += 1;
+            if scan_count > MAX_ARCHIVE_ENTRIES {
+                break;
+            }
+            let method = read_le_u16(&cd, scan_pos + 10);
+            let mut comp_size = u64::from(read_le_u32(&cd, scan_pos + 20));
+            let mut uncomp_size = u64::from(read_le_u32(&cd, scan_pos + 24));
+            let name_len = read_le_u16(&cd, scan_pos + 28) as usize;
+            let extra_len = read_le_u16(&cd, scan_pos + 30) as usize;
+            let comment_len = read_le_u16(&cd, scan_pos + 32) as usize;
+            let mut local_off = u64::from(read_le_u32(&cd, scan_pos + 42));
+            let name_start = scan_pos + 46;
+            let name_end = name_start.saturating_add(name_len).min(cd.len());
+            let extra_start = name_end;
+            let extra_end = extra_start.saturating_add(extra_len).min(cd.len());
+            let name_str = String::from_utf8_lossy(&cd[name_start..name_end]);
+            if comp_size == 0xffff_ffff || uncomp_size == 0xffff_ffff || local_off == 0xffff_ffff {
+                parse_zip64_extra(
+                    &cd[extra_start..extra_end],
+                    &mut uncomp_size,
+                    &mut comp_size,
+                    &mut local_off,
+                );
+            }
+            scan_pos = extra_end.saturating_add(comment_len);
+            if !name_str.ends_with('/')
+                && comp_size > 0
+                && (method == 0 || method == 8)
+                && sanitize_archive_member_path(&name_str)
+                    .is_some_and(|c| !is_skipped_non_log_entry(&c))
+            {
+                total_eligible_members += 1;
+            }
+        }
+    }
+
     let mut pos = 0usize;
     let mut count = 0usize;
+    let mut member_idx = 0usize;
     while pos + 46 <= cd.len() {
         if cd[pos..pos + 4] != [0x50, 0x4b, 0x01, 0x02] {
             break;
@@ -1103,13 +1188,17 @@ where
             .map_err(|e| format!("zip data seek error: {e}"))?;
 
         let logical_low = clean_name.to_ascii_lowercase();
+        member_idx += 1;
+        if let Some(cb) = on_member.as_deref_mut() {
+            cb(member_idx, total_eligible_members, &clean_name);
+        }
         let limited = (&mut file).take(comp_size);
         if method == 0 {
-            let mut br = BufReader::with_capacity(128 * 1024, limited);
+            let mut br = BufReader::with_capacity(256 * 1024, limited);
             on_stream(&member_id, &logical_low, &mut br)?;
         } else {
             let def = DeflateDecoder::new(limited);
-            let mut br = BufReader::with_capacity(128 * 1024, def);
+            let mut br = BufReader::with_capacity(256 * 1024, def);
             on_stream(&member_id, &logical_low, &mut br)?;
         }
     }
