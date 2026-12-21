@@ -320,6 +320,8 @@ pub struct BootstrapExecTarget<'a> {
     pub resource_group: Option<&'a str>,
     pub vnet_name: Option<&'a str>,
     pub vnet_cidr: Option<&'a str>,
+    pub naming: Option<&'a crate::hub_bootstrap_naming::NamingConvention>,
+    pub planned_resources: Option<&'a [crate::hub_bootstrap_naming::PlannedResourceName]>,
     pub release_hub_url: Option<&'a str>,
     pub edition: Option<&'a str>,
     pub default_lang: Option<&'a str>,
@@ -344,6 +346,8 @@ pub fn prepare_exec_spec_with_options(
         resource_group: None,
         vnet_name: None,
         vnet_cidr: None,
+        naming: None,
+        planned_resources: None,
         release_hub_url: None,
         edition,
         default_lang,
@@ -387,6 +391,12 @@ pub fn prepare_exec_spec_with_target(
         let valid = crate::hub_bootstrap::validate_vnet_cidr(raw)?;
         argv.push(String::from("--vnet-cidr"));
         argv.push(valid);
+    }
+    if let (Some(naming), Some(planned)) = (target.naming, target.planned_resources) {
+        crate::hub_bootstrap_naming::append_naming_cli_args(&mut argv, naming, planned)?;
+    }
+    if !dry_run {
+        argv.push(String::from("--yes"));
     }
     if let Some(raw_lang) = target.default_lang.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_lang = crate::hub_bootstrap::validate_bootstrap_lang(raw_lang)?;

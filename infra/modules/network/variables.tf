@@ -99,6 +99,36 @@ variable "evidence_target_subnet_prefix" {
   default     = "10.60.4.32/27"
 }
 
+variable "pe_subnet_name" {
+  description = "Optional Private Endpoint subnet name. Null keeps 'snet-pe'."
+  type        = string
+  default     = null
+}
+
+variable "infra_subnet_name" {
+  description = "Optional Container App Environment infra subnet name. Null keeps 'snet-infra'."
+  type        = string
+  default     = null
+}
+
+variable "postgres_subnet_name" {
+  description = "Optional PostgreSQL delegated subnet name. Null keeps 'snet-postgres'."
+  type        = string
+  default     = null
+}
+
+variable "aks_subnet_name" {
+  description = "Optional AKS node subnet name. Null keeps 'snet-aks'."
+  type        = string
+  default     = null
+}
+
+variable "aks_api_server_subnet_name" {
+  description = "Optional AKS API server integration subnet name. Null keeps 'snet-aks-api'."
+  type        = string
+  default     = null
+}
+
 variable "tags" {
   type    = map(string)
   default = {}

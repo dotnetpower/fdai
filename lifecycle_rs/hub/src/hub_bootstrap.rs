@@ -81,6 +81,11 @@ struct BootstrapLogEntry {
     message: String,
 }
 
+pub use crate::hub_bootstrap_naming::{
+    append_naming_cli_args, parse_and_validate_naming_convention, planned_resources_digest_input,
+    planned_resources_to_json, resolve_planned_resources, validate_arm_name_for_key,
+    NamingConvention, PlannedResourceName,
+};
 pub use crate::hub_bootstrap_validation::{
     build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
     build_bootstrap_plan_details_with_target, default_resource_group_name,
@@ -316,6 +321,7 @@ struct BootstrapSessionState {
     resource_group: Option<String>,
     vnet_name: Option<String>,
     vnet_cidr: Option<String>,
+    naming: NamingConvention,
     monthly_cost_ceiling: u64,
     release_hub_url: String,
     edition: String,
@@ -427,6 +433,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         resource_group: defaults.resource_group,
         vnet_name: defaults.vnet_name,
         vnet_cidr: defaults.vnet_cidr,
+        naming: NamingConvention::default(),
         monthly_cost_ceiling: 1500,
         release_hub_url: defaults.release_hub_url,
         edition: defaults.edition,
@@ -609,6 +616,29 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         &s.region,
         active_sub_id.as_deref(),
     );
+    let sel_for_plan = BootstrapMatrixSelection {
+        runtime_platform: s.runtime_platform.clone(),
+        database_placement: s.database_placement.clone(),
+        deployment_mode: s.deployment_mode.clone(),
+        region: s.region.clone(),
+    };
+    let planned_resources = resolve_planned_resources(
+        &sel_for_plan,
+        active_sub_id.as_deref(),
+        s.resource_group.as_deref(),
+        s.vnet_name.as_deref(),
+        s.vnet_cidr.as_deref(),
+        &s.naming,
+    );
+    let effective_rg = if s.naming.is_custom_active() {
+        planned_resources
+            .iter()
+            .find(|r| r.key == "resource_group")
+            .map(|r| r.name.clone())
+            .unwrap_or(effective_rg)
+    } else {
+        effective_rg
+    };
     let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
     let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
     let available_releases: Vec<Value> = st
@@ -669,6 +699,8 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
             "resource_group_mode": rg_mode,
             "vnet_name": s.vnet_name,
             "vnet_cidr": s.vnet_cidr,
+            "naming": s.naming,
+            "planned_resources": planned_resources_to_json(&planned_resources),
             "runtime_platform": s.runtime_platform,
             "database_placement": s.database_placement,
             "deployment_mode": s.deployment_mode,
@@ -990,6 +1022,20 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }
                 }
             }
+            if let Some(raw_naming) = payload.get("naming") {
+                if raw_naming.is_null() {
+                    guard.naming = NamingConvention::default();
+                } else {
+                    match parse_and_validate_naming_convention(raw_naming) {
+                        Ok(valid_naming) => {
+                            guard.naming = valid_naming;
+                        }
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
+                }
+            }
             guard.runtime_platform = sel.runtime_platform.clone();
             guard.database_placement = sel.database_placement.clone();
             guard.deployment_mode = sel.deployment_mode.clone();
@@ -1036,11 +1082,44 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     })
                 })
                 .or(active_sub_name);
-            let (effective_rg, rg_mode, default_rg) = guard.effective_resource_group_for(
+            let (mut effective_rg, mut rg_mode, default_rg) = guard.effective_resource_group_for(
                 &sel.runtime_platform,
                 &sel.region,
                 effective_sub_id.as_deref(),
             );
+            let planned_resources = resolve_planned_resources(
+                &sel,
+                effective_sub_id.as_deref(),
+                guard.resource_group.as_deref(),
+                guard.vnet_name.as_deref(),
+                guard.vnet_cidr.as_deref(),
+                &guard.naming,
+            );
+            if let Some(bad) = planned_resources.iter().find(|r| !r.valid) {
+                return json_resp(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &json!({
+                        "error": bad.error.as_deref().unwrap_or("invalid_azure_resource_name"),
+                        "resource_key": bad.key,
+                        "resource_name": bad.name,
+                    }),
+                );
+            }
+            if guard.naming.is_custom_active() {
+                if let Some(rg_row) = planned_resources.iter().find(|r| r.key == "resource_group") {
+                    effective_rg = rg_row.name.clone();
+                    rg_mode = "custom";
+                }
+            }
+            let effective_vnet_name = if guard.naming.is_custom_active() {
+                planned_resources
+                    .iter()
+                    .find(|r| r.key == "vnet")
+                    .map(|r| r.name.clone())
+                    .or_else(|| guard.vnet_name.clone())
+            } else {
+                guard.vnet_name.clone()
+            };
             let log_msg = format!(
                 "Configured target runtime={} db={} region={} resource_group={} vnet={} cidr={} edition={}",
                 sel.runtime_platform,
@@ -1063,7 +1142,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     rg_mode,
                     effective_sub_name.as_deref(),
                     &effective_release_hub_url,
-                    guard.vnet_name.as_deref(),
+                    effective_vnet_name.as_deref(),
                     guard.vnet_cidr.as_deref(),
                 );
                 let stencil_hash = guard
@@ -1077,8 +1156,9 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         .and_then(|account| account.get("tenant_id").and_then(Value::as_str))
                         .map(str::to_owned)
                 });
+                let planned_digest_part = planned_resources_digest_input(&planned_resources);
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     sel.runtime_platform,
                     sel.database_placement,
                     sel.deployment_mode,
@@ -1092,8 +1172,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     stencil_hash,
                     created_unix,
                     nonce,
-                    guard.vnet_name.as_deref().unwrap_or(""),
-                    guard.vnet_cidr.as_deref().unwrap_or("")
+                    effective_vnet_name.as_deref().unwrap_or(""),
+                    guard.vnet_cidr.as_deref().unwrap_or(""),
+                    guard.naming.digest_fragment(),
+                    planned_digest_part
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
                 let req_id = format!("req-{}", &sha256_hex(digest.as_bytes())[..12]);
@@ -1117,6 +1199,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "confirmation_required": confirm_phrase,
                     "expires_at": expires_rfc3339,
                     "details": details,
+                    "naming": guard.naming,
+                    "planned_resources": planned_resources_to_json(&planned_resources),
                     "target": {
                         "subscription_id": effective_sub_id,
                         "tenant_id": effective_tenant_id,
@@ -1130,7 +1214,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "deployment_mode": sel.deployment_mode,
                         "edition": guard.edition,
                         "release_hub_url": effective_release_hub_url,
-                        "vnet_name": guard.vnet_name,
+                        "vnet_name": effective_vnet_name,
                         "vnet_cidr": guard.vnet_cidr,
                     },
                 }));
@@ -1317,6 +1401,14 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         .and_then(|t| t.get("vnet_cidr"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let decision_naming: NamingConvention = review
+        .get("naming")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_else(|| guard.naming.clone());
+    let decision_planned: Vec<PlannedResourceName> = review
+        .get("planned_resources")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
     let decision_release_hub_url = review
         .get("target")
         .and_then(|t| t.get("release_hub_url"))
@@ -1378,6 +1470,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         resource_group: Some(&decision_rg),
         vnet_name: decision_vnet_name.as_deref(),
         vnet_cidr: decision_vnet_cidr.as_deref(),
+        naming: Some(&decision_naming),
+        planned_resources: Some(&decision_planned),
         release_hub_url: Some(&decision_release_hub_url),
         edition: Some(&decision_edition),
         default_lang: Some(&decision_lang),

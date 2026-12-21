@@ -4,10 +4,13 @@
 # -----------------------------------------------------------------------
 
 locals {
-  suffix          = "${var.workload}-${var.env}-${var.region_short}"
-  runner_vm_name  = var.runner_vm_name != "" ? var.runner_vm_name : "vm-runner-${local.suffix}"
-  runner_nic_name = replace(local.runner_vm_name, "vm-runner-", "nic-runner-")
-  ops_vnet_name   = var.ops_vnet_name != null ? var.ops_vnet_name : "vnet-${var.workload}-ops-${var.region_short}"
+  suffix                 = "${var.workload}-${var.env}-${var.region_short}"
+  runner_vm_name         = var.runner_vm_name != "" ? var.runner_vm_name : "vm-runner-${local.suffix}"
+  runner_nic_name        = replace(local.runner_vm_name, "vm-runner-", "nic-runner-")
+  ops_vnet_name          = var.ops_vnet_name != null ? var.ops_vnet_name : "vnet-${var.workload}-ops-${var.region_short}"
+  ops_rg_name            = var.ops_resource_group_name != null ? var.ops_resource_group_name : "rg-${var.workload}-ops-${var.region_short}"
+  ops_runner_subnet_name = coalesce(var.ops_runner_subnet_name, "snet-runner")
+  ops_pe_subnet_name     = coalesce(var.ops_pe_subnet_name, "snet-pe")
 
   # Subnets default to quarters of the ops CIDR (a /24 yields two /26 blocks
   # plus room for a /26 Bastion subnet).
@@ -30,7 +33,7 @@ locals {
 # Ops resource group - separate from the app RG so it survives app rebuilds.
 # -----------------------------------------------------------------------
 resource "azurerm_resource_group" "ops" {
-  name     = "rg-${var.workload}-ops-${var.region_short}"
+  name     = local.ops_rg_name
   location = var.region
   tags     = local.tags
 }
@@ -48,7 +51,7 @@ resource "azurerm_virtual_network" "ops" {
 }
 
 resource "azurerm_subnet" "runner" {
-  name                 = "snet-runner"
+  name                 = local.ops_runner_subnet_name
   resource_group_name  = azurerm_resource_group.ops.name
   virtual_network_name = azurerm_virtual_network.ops.name
   address_prefixes     = [local.runner_subnet_prefix]
@@ -84,7 +87,7 @@ resource "azurerm_subnet_network_security_group_association" "runner" {
 
 resource "azurerm_subnet" "pe" {
   # checkov:skip=CKV2_AZURE_31:This subnet contains only private-endpoint NICs; endpoint network policies are disabled by design.
-  name                              = "snet-pe"
+  name                              = local.ops_pe_subnet_name
   resource_group_name               = azurerm_resource_group.ops.name
   virtual_network_name              = azurerm_virtual_network.ops.name
   address_prefixes                  = [local.pe_subnet_prefix]

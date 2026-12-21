@@ -100,6 +100,24 @@ variable "ops_vnet_name" {
   }
 }
 
+variable "ops_resource_group_name" {
+  description = "Optional ops (hub) resource group name. Null keeps rg-<workload>-ops-<region_short>."
+  type        = string
+  default     = null
+}
+
+variable "ops_runner_subnet_name" {
+  description = "Optional runner subnet name inside the ops VNet. Null keeps 'snet-runner'."
+  type        = string
+  default     = null
+}
+
+variable "ops_pe_subnet_name" {
+  description = "Optional private-endpoint subnet name inside the ops VNet. Null keeps 'snet-pe'."
+  type        = string
+  default     = null
+}
+
 variable "runner_subnet_prefix" {
   description = "Subnet prefix for the runner VM NIC inside the ops VNet. Null derives the first quarter of ops_address_space."
   type        = string

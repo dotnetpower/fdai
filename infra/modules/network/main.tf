@@ -56,7 +56,7 @@ resource "azurerm_virtual_network" "primary" {
 
 resource "azurerm_subnet" "pe" {
   # checkov:skip=CKV2_AZURE_31:This subnet contains only private-endpoint NICs and disables endpoint network policies by design.
-  name                            = "snet-pe"
+  name                            = coalesce(var.pe_subnet_name, "snet-pe")
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
   address_prefixes                = [local.pe_subnet_prefix]
@@ -69,7 +69,7 @@ resource "azurerm_subnet" "pe" {
 
 resource "azurerm_subnet" "infra" {
   # checkov:skip=CKV2_AZURE_31:Azure Container Apps owns this delegated infrastructure subnet; default outbound access is disabled.
-  name                            = "snet-infra"
+  name                            = coalesce(var.infra_subnet_name, "snet-infra")
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
   address_prefixes                = [local.infra_subnet_prefix]
@@ -88,7 +88,7 @@ resource "azurerm_subnet" "infra" {
 
 resource "azurerm_subnet" "postgres" {
   # checkov:skip=CKV2_AZURE_31:PostgreSQL Flexible Server owns this delegated private subnet; default outbound access is disabled.
-  name                            = "snet-postgres"
+  name                            = coalesce(var.postgres_subnet_name, "snet-postgres")
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
   address_prefixes                = [local.postgres_subnet_prefix]
@@ -132,7 +132,7 @@ resource "azurerm_subnet" "evidence_target" {
 
 resource "azurerm_subnet" "aks" {
   count                           = var.enable_aks_subnet ? 1 : 0
-  name                            = "snet-aks"
+  name                            = coalesce(var.aks_subnet_name, "snet-aks")
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
   address_prefixes                = [local.aks_subnet_prefix]
@@ -142,7 +142,7 @@ resource "azurerm_subnet" "aks" {
 resource "azurerm_subnet" "aks_api_server" {
   # checkov:skip=CKV2_AZURE_31:AKS owns the delegated API Server VNet Integration subnet and applies its control-plane policy.
   count                           = var.enable_aks_subnet ? 1 : 0
-  name                            = "snet-aks-api"
+  name                            = coalesce(var.aks_api_server_subnet_name, "snet-aks-api")
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.primary.name
   address_prefixes                = [local.aks_api_server_subnet_prefix]

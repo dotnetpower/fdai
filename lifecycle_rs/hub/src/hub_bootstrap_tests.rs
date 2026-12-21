@@ -491,6 +491,8 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
         resource_group: Some("rg-fdai(prod)"),
         vnet_name: Some("vnet-fdai-custom"),
         vnet_cidr: Some("172.29.0.0/24"),
+        naming: None,
+        planned_resources: None,
         release_hub_url: Some("https://hub.msfdai.com"),
         edition: Some("lite-observe-alert"),
         default_lang: Some("ko"),
@@ -725,4 +727,77 @@ async fn setup_api_flows_vnet_name_and_cidr_through_review_preflight_and_rejects
             && c["detail"].as_str().unwrap_or("").contains("172.30.0.0/24")));
 
     srv.abort();
+}
+
+#[tokio::test]
+async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_dry_run() {
+    let sel = validate_bootstrap_matrix("container-apps", "postgres-aca", "production", "koreacentral").unwrap();
+    let naming = parse_and_validate_naming_convention(&json!({
+        "mode": "custom",
+        "org_code": "acme",
+        "system_code": "fdai",
+        "postfix": "01",
+        "overrides": {
+            "subnet_aca": "acme-fdai-sbn-app-pri",
+            "subnet_pe": "acme-fdai-sbn-db-pri"
+        }
+    }))
+    .expect("valid custom naming");
+
+    let planned = resolve_planned_resources(&sel, None, None, None, Some("172.29.0.0/24"), &naming);
+    let by_key = |k: &str| planned.iter().find(|r| r.key == k).map(|r| r.name.as_str()).unwrap_or("");
+    assert_eq!(by_key("vnet"), "acme-fdai-vnet-01");
+    assert_eq!(by_key("subnet_aca"), "acme-fdai-sbn-app-pri");
+    assert_eq!(by_key("subnet_pe"), "acme-fdai-sbn-db-pri");
+    assert_eq!(by_key("acr"), "acmefdaiacr01");
+    assert_eq!(by_key("storage_account"), "acmefdaist01");
+    assert_eq!(by_key("resource_group"), "acme-fdai-rg-01");
+    assert!(planned.iter().all(|r| r.valid));
+
+    // Hyphenated ACR override must fail ARM validation.
+    assert!(parse_and_validate_naming_convention(&json!({
+        "mode": "custom",
+        "overrides": { "acr": "bad-hyphen-acr" }
+    }))
+    .is_err());
+
+    // Build exec spec and run deploy-console-azure.sh --dry-run end-to-end with custom names.
+    let spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: "container-apps",
+        database_placement: "postgres-aca",
+        region: "koreacentral",
+        subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+        resource_group: Some(by_key("resource_group")),
+        vnet_name: Some(by_key("vnet")),
+        vnet_cidr: Some("172.29.0.0/24"),
+        naming: Some(&naming),
+        planned_resources: Some(&planned),
+        release_hub_url: Some("https://hub.msfdai.com"),
+        edition: Some("lite-observe-alert"),
+        default_lang: Some("ko"),
+        stencil_profile_path: None,
+        live_apply_requested: false,
+    })
+    .expect("custom naming exec spec should build");
+
+    assert!(spec.argv.iter().any(|a| a == "--allow-custom-naming"));
+    assert!(spec.argv.windows(2).any(|w| w == ["--acr-name", "acmefdaiacr01"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--subnet-aca-name", "acme-fdai-sbn-app-pri"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--subnet-pe-name", "acme-fdai-sbn-db-pri"]));
+
+    let out = std::process::Command::new(&spec.script_path)
+        .args(&spec.argv)
+        .output()
+        .expect("deploy-console-azure.sh dry-run with custom naming");
+    assert!(
+        out.status.success(),
+        "custom naming dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("Pre-Creation Azure Resource Name Manifest:"));
+    assert!(stdout.contains("acme-fdai-rg-01"));
+    assert!(stdout.contains("acmefdaiacr01"));
+    assert!(stdout.contains("acme-fdai-sbn-app-pri"));
+    assert!(stdout.contains("acme-fdai-sbn-db-pri"));
 }
