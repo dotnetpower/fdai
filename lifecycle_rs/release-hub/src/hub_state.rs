@@ -490,10 +490,7 @@ impl ReleaseHubState {
             .or_else(|| std::env::var("FDAI_RELEASE_HUB_KEY_PATH").ok())
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
-            .or_else(|| {
-                matches!(&blob_store, Ok(None))
-                    .then(|| PathBuf::from(".fdai/release-hub-ed25519.pkcs8"))
-            });
+            .or_else(|| Some(PathBuf::from(".fdai/release-hub-ed25519.pkcs8")));
         let pg_ledger = fdai_http_runtime::HubPgLedger::from_env("release-hub");
         let remote_policy = fdai_http_runtime::HubRemotePolicy::from_env("release-hub");
         let st = Self::open_with_storage(state_path, key_path, pg_ledger, blob_store, remote_policy);

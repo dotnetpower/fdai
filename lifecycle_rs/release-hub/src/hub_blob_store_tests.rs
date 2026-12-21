@@ -228,9 +228,13 @@ async fn serve(hub: Arc<ReleaseHubState>) -> (u16, tokio::task::JoinHandle<()>) 
 }
 
 #[test]
-fn blob_environment_selects_authoritative_backend() {
+fn blob_environment_preserves_existing_default_signer() {
     const CHILD: &str = "FDAI_BLOB_SELECTION_TEST_CHILD";
     if std::env::var_os(CHILD).is_some() {
+        let key_path = std::path::PathBuf::from(".fdai/release-hub-ed25519.pkcs8");
+        let existing = ReleaseHubState::open_with_paths(None, Some(key_path.clone()));
+        assert!(!existing.public_key_bytes.is_empty());
+        let key_bytes = std::fs::read(&key_path).unwrap();
         let hub = ReleaseHubState::open_from_env();
         assert_eq!(hub.storage_backend(), "blob");
         assert!(hub.state_path.is_none());
@@ -238,13 +242,25 @@ fn blob_environment_selects_authoritative_backend() {
         assert!(matches!(&hub.blob_store, Ok(Some(_))));
         assert!(hub.require_hydrated().is_err());
         assert!(hub.persist(&PersistedReleaseHubData::fresh()).is_err());
+        assert_eq!(hub.public_key_bytes, existing.public_key_bytes);
+        assert_eq!(
+            ReleaseHubState::open_from_env().public_key_bytes,
+            existing.public_key_bytes
+        );
+        assert_eq!(std::fs::read(&key_path).unwrap(), key_bytes);
         return;
     }
+    let fixture_dir = std::env::current_dir().unwrap().join(format!(
+        ".fdai/test-fixtures/blob-default-signer-{}",
+        std::process::id(),
+    ));
+    std::fs::create_dir_all(&fixture_dir).unwrap();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "hub_blob_store::tests::blob_environment_selects_authoritative_backend",
+            "hub_blob_store::tests::blob_environment_preserves_existing_default_signer",
         ])
+        .current_dir(&fixture_dir)
         .env(CHILD, "1")
         .env(
             "FDAI_RELEASE_HUB_BLOB_CONTAINER_URL",
@@ -261,6 +277,7 @@ fn blob_environment_selects_authoritative_backend() {
         .env_remove("FDAI_RELEASE_HUB_SIGNING_KEY")
         .output()
         .unwrap();
+    std::fs::remove_dir_all(&fixture_dir).unwrap();
     assert!(
         result.status.success(),
         "{}",
