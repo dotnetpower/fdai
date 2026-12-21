@@ -1,0 +1,1 @@
+../../../../docs/user-guide/lifecycle-hub-get-started.md

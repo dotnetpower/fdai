@@ -1,7 +1,9 @@
 ---
+title: 코드 보안 점검 결과 검토
+description: 운영 > 코드 보안에서 문제 코드 위치, 스캐너 데이터 흐름, 보존된 원문 컨텍스트 및 룰별 수정 방법을 검토합니다.
 translation_of: code-security-workbench.md
 translation_source_sha: 740876dae13acd368149d5b123e80561fc54e7f6
-translation_revised: 2026-12-01
+translation_revised: 2026-12-22
 ---
 # 코드 보안 점검 결과 검토
 

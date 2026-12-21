@@ -31,13 +31,7 @@ three-stage deterministic-first pipeline where T0 (deterministic rules) and T1 (
 reuse) control ingestion, classification, capture, and rendering, and T2 (grounded LLM reasoning)
 contributes clearly labeled visual hypotheses only.
 
-```mermaid
-flowchart LR
-  I["Authorized EASM CSV / API Feed"] --> S1["Stage 1 (T0/T1): Pure-Rust Parser + Scope Gate + HTTP/TLS/DOM/Favicon Triage"]
-  S1 --> S2["Stage 2 (Isolated Sandbox): Selective Headless Chromium Capture + pHash Deduplication"]
-  S2 --> S3["Stage 3 (T2 Optional + Render): Visual Pre-Check Signals + HTML / Typst PDF / XLSX Reports"]
-  S3 --> R["Closed Loop: Governed Block Action -> Re-Capture Effect Verification"]
-```
+![Design at a glance. The main stages are Authorized EASM CSV / API Feed, Stage 1 (T0/T1): Pure-Rust Parser + Scope Gate + HTTP/TLS/DOM/Favicon Triage, Stage 2 (Isolated Sandbox): Selective Headless Chromium Capture + pHash Deduplication, Stage 3 (T2 Optional + Render): Visual Pre-Check Signals + HTML / Typst PDF / XLSX Reports, Closed Loop: Governed Block Action -> Re-Capture Effect Verification.](../../diagrams/generated/fdai-roadmap-operations-easm-visual-probe-and-reporting-01.en.svg)
 
 Example: an operator uploads an authorized EASM inventory CSV for `example.com`. Stage 1 parses
 12,000 rows in memory, verifies scope ownership, reconciles against Azure ARG, and selects 48

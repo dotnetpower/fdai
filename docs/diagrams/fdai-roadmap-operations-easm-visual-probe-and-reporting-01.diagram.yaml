@@ -1,0 +1,73 @@
+id: fdai-roadmap-operations-easm-visual-probe-and-reporting-01
+version: 1
+kind: flowchart
+updated: 2026-08-20
+formats:
+  - svg
+locales:
+  en:
+    title: Design at a glance
+    description: FDAI flow for Design at a glance.
+    alt: "Design at a glance. The main stages are Authorized EASM CSV / API Feed, Stage 1 (T0/T1): Pure-Rust Parser + Scope
+      Gate + HTTP/TLS/DOM/Favicon Triage, Stage 2 (Isolated Sandbox): Selective Headless Chromium Capture + pHash
+      Deduplication, Stage 3 (T2 Optional + Render): Visual Pre-Check Signals + HTML / Typst PDF / XLSX Reports, Closed
+      Loop: Governed Block Action -> Re-Capture Effect Verification."
+  ko:
+    title: 설계 개요
+    description: 설계 개요에 대한 FDAI 흐름입니다.
+    alt: "설계 개요. 주요 단계는 인가된 EASM CSV / API 피드, 1단계 (T0/T1): Pure-Rust 파서 + 인가 게이트 + HTTP/TLS/DOM/파비콘 분류, 2단계 (격리 샌드박스): 선별형
+      Headless Chromium 캡처 + pHash 중복 제거, 3단계 (선택적 T2 + 렌더링): 시각 사전 점검 신호 + HTML / Typst PDF / XLSX 보고서, 폐루프 검증: 승인 기반
+      차단 조치 -> 차단 후 재캡처 효과 검증입니다."
+canvas:
+  width: 900
+  height: 520
+  direction: RIGHT
+groups: []
+nodes:
+  - id: i
+    kind: process
+    shape: card
+    label:
+      en: Authorized EASM CSV / API Feed
+      ko: 인가된 EASM CSV / API 피드
+  - id: s1
+    kind: process
+    shape: card
+    label:
+      en: "Stage 1 (T0/T1): Pure-Rust Parser + Scope Gate + HTTP/TLS/DOM/Favicon Triage"
+      ko: "1단계 (T0/T1): Pure-Rust 파서 + 인가 게이트 + HTTP/TLS/DOM/파비콘 분류"
+  - id: s2
+    kind: process
+    shape: card
+    label:
+      en: "Stage 2 (Isolated Sandbox): Selective Headless Chromium Capture + pHash Deduplication"
+      ko: "2단계 (격리 샌드박스): 선별형 Headless Chromium 캡처 + pHash 중복 제거"
+  - id: s3
+    kind: process
+    shape: card
+    label:
+      en: "Stage 3 (T2 Optional + Render): Visual Pre-Check Signals + HTML / Typst PDF / XLSX Reports"
+      ko: "3단계 (선택적 T2 + 렌더링): 시각 사전 점검 신호 + HTML / Typst PDF / XLSX 보고서"
+  - id: r
+    kind: process
+    shape: card
+    label:
+      en: "Closed Loop: Governed Block Action -> Re-Capture Effect Verification"
+      ko: "폐루프 검증: 승인 기반 차단 조치 -> 차단 후 재캡처 효과 검증"
+edges:
+  - id: flow-01
+    from: i
+    to: s1
+    kind: request
+  - id: flow-02
+    from: s1
+    to: s2
+    kind: request
+  - id: flow-03
+    from: s2
+    to: s3
+    kind: request
+  - id: flow-04
+    from: s3
+    to: r
+    kind: request

@@ -1,0 +1,83 @@
+{
+  "id": "fdai-roadmap-architecture-azure-iam-permission-groups-01",
+  "kind": "flowchart",
+  "version": 1,
+  "updated": "2026-08-20",
+  "locales": {
+    "en": {
+      "title": "Why three groups?",
+      "description": "FDAI flow for Why three groups?.",
+      "alt": "Why three groups?. The main stages are 1. FDAI Reader / View and inspect only, 2. FDAI Operator / Safe day-to-day fixes, 3. FDAI Contributor / Single dev/test RG only."
+    },
+    "ko": {
+      "title": "왜 3개 그룹으로 나누나요?",
+      "description": "왜 3개 그룹으로 나누나요?에 대한 FDAI 흐름입니다.",
+      "alt": "왜 3개 그룹으로 나누나요?. 주요 단계는 1. FDAI Reader / View and inspect only, 2. FDAI Operator / Safe day-to-day fixes, 3. FDAI Contributor / Single dev/test RG only입니다."
+    }
+  },
+  "assets": {
+    "en": {
+      "svg": "fdai-roadmap-architecture-azure-iam-permission-groups-01.en.svg"
+    },
+    "ko": {
+      "svg": "fdai-roadmap-architecture-azure-iam-permission-groups-01.ko.svg"
+    }
+  },
+  "nodes": [
+    {
+      "id": "r1",
+      "kind": "process",
+      "shape": "card",
+      "label": {
+        "en": "1. FDAI Reader / View and inspect only",
+        "ko": "1. FDAI Reader / View and inspect only"
+      },
+      "description": {
+        "en": "1. FDAI Reader / View and inspect only",
+        "ko": "1. FDAI Reader / View and inspect only"
+      }
+    },
+    {
+      "id": "r2",
+      "kind": "process",
+      "shape": "card",
+      "label": {
+        "en": "2. FDAI Operator / Safe day-to-day fixes",
+        "ko": "2. FDAI Operator / Safe day-to-day fixes"
+      },
+      "description": {
+        "en": "2. FDAI Operator / Safe day-to-day fixes",
+        "ko": "2. FDAI Operator / Safe day-to-day fixes"
+      }
+    },
+    {
+      "id": "r3",
+      "kind": "process",
+      "shape": "card",
+      "label": {
+        "en": "3. FDAI Contributor / Single dev/test RG only",
+        "ko": "3. FDAI Contributor / Single dev/test RG only"
+      },
+      "description": {
+        "en": "3. FDAI Contributor / Single dev/test RG only",
+        "ko": "3. FDAI Contributor / Single dev/test RG only"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "flow-01",
+      "from": "r1",
+      "to": "r2",
+      "kind": "request",
+      "label": null
+    },
+    {
+      "id": "flow-02",
+      "from": "r2",
+      "to": "r3",
+      "kind": "request",
+      "label": null
+    }
+  ]
+}

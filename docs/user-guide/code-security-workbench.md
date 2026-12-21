@@ -1,3 +1,8 @@
+---
+title: Review code security findings
+description: Inspect code security findings, reported data flows, retained source context, and rule-specific fix guidance in Operations > Code security.
+---
+
 # Review code security findings
 
 Use **Operations > Code security** to inspect a finding's code location, reported data flow, and

@@ -383,6 +383,11 @@ export default defineConfig({
               link: "/reference/roadmap/interfaces/operator-console/",
             },
             {
+              label: "Review code security findings",
+              translations: { ko: "코드 보안 점검 결과 검토" },
+              link: "/code-security-workbench/",
+            },
+            {
               label: "Runbooks",
               translations: { ko: "런북" },
               items: [
@@ -503,6 +508,11 @@ export default defineConfig({
               label: "Goals & metrics",
               translations: { ko: "목표와 메트릭" },
               link: "/reference/roadmap/architecture/goals-and-metrics/",
+            },
+            {
+              label: "Official agent leaderboards",
+              translations: { ko: "공식 에이전트 리더보드" },
+              link: "/official-agent-leaderboards/",
             },
             {
               label: "Risk classification",
