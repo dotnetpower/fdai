@@ -241,6 +241,21 @@ function PlanResults({ record }: { record: UpdateCheckRecord }) {
   </section>;
 }
 
+function formatUpdateEventAction(action: string, locale: "en" | "ko"): string {
+  const map: Record<string, [string, string]> = {
+    adopted: ["Adopted", "채택됨"],
+    checked: ["Checked", "확인됨"],
+    unchanged: ["Unchanged", "변경 없음"],
+    review_required: ["Review required", "검토 필요"],
+    applied: ["Applied", "적용됨"],
+    rejected: ["Rejected", "거부됨"],
+    failed: ["Failed", "실패"],
+  };
+  const found = map[action];
+  if (found) return locale === "ko" ? found[1] : found[0];
+  return action.replace(/_/g, " ");
+}
+
 function Events({ status }: { status: UpdateStatus }) {
   const [locale] = useHubLocale();
   return <section aria-label={tr(locale, "Recent update events", "최근 업데이트 이벤트")}>
@@ -257,7 +272,9 @@ function Events({ status }: { status: UpdateStatus }) {
           <th scope="col">{tr(locale, "Digest", "다이제스트")}</th>
         </tr></thead>
         <tbody>{status.events.map(event => <tr key={`${event.recorded_at}/${event.action}/${event.sha256}`}>
-          <td>{formatTimestamp(event.recorded_at, undefined, locale)}</td><td>{event.action}</td><td>{event.actor}</td>
+          <td>{formatTimestamp(event.recorded_at, undefined, locale)}</td>
+          <td title={event.action}>{formatUpdateEventAction(event.action, locale)}</td>
+          <td>{event.actor}</td>
           <td>{event.revision}</td><td><Digest sha256={event.sha256} /></td>
         </tr>)}</tbody>
       </table></div>}

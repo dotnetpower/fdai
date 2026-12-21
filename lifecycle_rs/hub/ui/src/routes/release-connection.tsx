@@ -124,7 +124,7 @@ export function ReleaseConnectionPanel(
     setPreviewError("");
     try {
       const data = await request<ReleaseCatalogPreview>("/v1/release-hub/catalog", {
-        signal: AbortSignal.timeout(4_000),
+        signal: AbortSignal.timeout(10_000),
       });
       const safeReleases = sortReleasesDesc(Array.isArray(data.releases) ? data.releases : []);
       setPreview({ ...data, releases: safeReleases, release_count: Number(data.release_count ?? safeReleases.length) });

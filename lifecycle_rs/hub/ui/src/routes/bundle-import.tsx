@@ -111,14 +111,14 @@ export function BundleImportPage() {
           {tr(
             locale,
             "Catalog metadata expiry and shadow demotion",
-            "카탈로그 메타데이터 만료 및 shadow 강등 경계",
+            "카탈로그 메타데이터 만료 및 관찰(shadow) 강등 경계",
           )}
         </strong>
         <p>
           {tr(
             locale,
             "When catalog metadata expires, this Target Hub accepts only recall roll-off Plans and returns operator-override promotions to shadow mode until fresh signed metadata is imported.",
-            "카탈로그 메타데이터가 만료되면 이 Target Hub는 리콜 롤오프 계획만 허용하며, 새 서명 메타데이터를 가져올 때까지 운영자 재정의 승격을 shadow 모드로 되돌립니다.",
+            "카탈로그 메타데이터가 만료되면 이 Target Hub는 리콜 롤오프 계획만 허용하며, 새 서명 메타데이터를 가져올 때까지 운영자 재정의 승격을 관찰(shadow) 모드로 되돌립니다.",
           )}
         </p>
       </div>
@@ -258,30 +258,32 @@ export function BundleImportPage() {
                     "서명된 업그레이드 번들 검증 및 가져오기",
                   )}
                 </h2>
-                <label>
-                  {tr(locale, "Bundle ID", "번들 ID")}
-                  <input
-                    class="input mono"
-                    aria-label={tr(locale, "Bundle ID", "번들 ID")}
-                    required
-                    value={bundleId}
-                    placeholder="e.g. bundle-0019"
-                    onInput={(event) => {
-                      setBundleId(event.currentTarget.value);
-                      setConfirmation("");
-                    }}
-                  />
-                </label>
-                <label>
-                  {tr(locale, "Predecessor bundle ID (optional for first import)", "이전 번들 ID (첫 가져오기 시 선택)")}
-                  <input
-                    class="input mono"
-                    aria-label={tr(locale, "Predecessor bundle ID", "이전 번들 ID")}
-                    value={extendsBundleId}
-                    placeholder={data.last_bundle_id ?? "bundle-0018"}
-                    onInput={(event) => setExtendsBundleId(event.currentTarget.value)}
-                  />
-                </label>
+                <div class="cols">
+                  <label>
+                    {tr(locale, "Bundle ID", "번들 ID")}
+                    <input
+                      class="input mono"
+                      aria-label={tr(locale, "Bundle ID", "번들 ID")}
+                      required
+                      value={bundleId}
+                      placeholder={tr(locale, "e.g. bundle-0019", "예: bundle-0019")}
+                      onInput={(event) => {
+                        setBundleId(event.currentTarget.value);
+                        setConfirmation("");
+                      }}
+                    />
+                  </label>
+                  <label>
+                    {tr(locale, "Predecessor bundle ID (optional for first import)", "이전 번들 ID (첫 가져오기 시 선택)")}
+                    <input
+                      class="input mono"
+                      aria-label={tr(locale, "Predecessor bundle ID", "이전 번들 ID")}
+                      value={extendsBundleId}
+                      placeholder={data.last_bundle_id ?? tr(locale, "e.g. bundle-0018", "예: bundle-0018")}
+                      onInput={(event) => setExtendsBundleId(event.currentTarget.value)}
+                    />
+                  </label>
+                </div>
                 <label>
                   {tr(locale, "Catalog export SHA-256", "카탈로그 내보내기 SHA-256")}
                   <input
@@ -304,7 +306,7 @@ export function BundleImportPage() {
                       aria-label={tr(locale, "Verified file checksums", "검증된 파일 체크섬 수")}
                       type="number"
                       min="1"
-                      placeholder="e.g. 412"
+                      placeholder={tr(locale, "e.g. 412", "예: 412")}
                       value={checksumCount}
                       onInput={(event) => setChecksumCount(event.currentTarget.value)}
                     />
@@ -316,7 +318,7 @@ export function BundleImportPage() {
                       aria-label={tr(locale, "Image layers", "이미지 레이어 수")}
                       type="number"
                       min="0"
-                      placeholder="e.g. 38"
+                      placeholder={tr(locale, "e.g. 38", "예: 38")}
                       value={layerCount}
                       onInput={(event) => setLayerCount(event.currentTarget.value)}
                     />
@@ -329,7 +331,7 @@ export function BundleImportPage() {
                       class="input mono"
                       aria-label={tr(locale, "Bundle releases", "번들 릴리스")}
                       required
-                      placeholder="e.g. 1.4.4, 1.5.1"
+                      placeholder={tr(locale, "e.g. 1.4.4, 1.5.1", "예: 1.4.4, 1.5.1")}
                       value={releasesText}
                       onInput={(event) => setReleasesText(event.currentTarget.value)}
                     />
@@ -340,7 +342,7 @@ export function BundleImportPage() {
                       class="input mono"
                       aria-label={tr(locale, "RELEASE channel target", "RELEASE 채널 대상")}
                       required
-                      placeholder="e.g. 1.5.1"
+                      placeholder={tr(locale, "e.g. 1.5.1", "예: 1.5.1")}
                       value={channelTarget}
                       onInput={(event) => setChannelTarget(event.currentTarget.value)}
                     />
@@ -426,6 +428,21 @@ export function BundleImportPage() {
                       ? tr(locale, "Verifying and importing...", "검증 및 가져오는 중...")
                       : tr(locale, "Verify and import bundle", "번들 검증 및 가져오기")}
                   </button>
+                  {!busy && (!hasRequiredIdentity || confirmation !== expectedConfirmation) && (
+                    <span class="note">
+                      {!hasRequiredIdentity
+                        ? tr(
+                            locale,
+                            "Required: Bundle ID and Catalog export SHA-256.",
+                            "필수 입력: 번들 ID와 카탈로그 내보내기 SHA-256을 입력하세요.",
+                          )
+                        : tr(
+                            locale,
+                            "Required: enter the exact confirmation phrase above to enable import.",
+                            "필수 입력: 위의 정확한 확인 문구를 입력하면 가져오기가 활성화됩니다.",
+                          )}
+                    </span>
+                  )}
                 </div>
               </form>
             </div>

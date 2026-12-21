@@ -113,6 +113,7 @@ export function DeployPage() {
   // Scenario 1: Azure Bootstrap
   const [bsChannel, setBsChannel] = useState(initial.channel || "RELEASE_CANDIDATE");
   const [bsReleaseId, setBsReleaseId] = useState(initial.release);
+  const [bsReleaseManual, setBsReleaseManual] = useState(Boolean(initial.release));
   const [bsRuntime, setBsRuntime] = useState<"aks" | "container-apps">("container-apps");
   const [bsDatabase, setBsDatabase] = useState<"managed" | "self-hosted">("self-hosted");
   const [bsRegion, setBsRegion] = useState("koreacentral");
@@ -129,6 +130,7 @@ export function DeployPage() {
   const [upInstallationId, setUpInstallationId] = useState(initial.installation);
   const [upChannel, setUpChannel] = useState(initial.channel || "");
   const [upReleaseId, setUpReleaseId] = useState(initial.release);
+  const [upReleaseManual, setUpReleaseManual] = useState(Boolean(initial.release));
   const [upBusy, setUpBusy] = useState(false);
   const [upError, setUpError] = useState("");
   const [upReceipt, setUpReceipt] = useState<ReleaseProvisionReceipt | null>(null);
@@ -187,30 +189,46 @@ export function DeployPage() {
   const hubOrigin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8021";
 
   const selectableReleases = useMemo(() => {
-    if (acceptedReleases.length > 0) {
-      return sortReleasesDesc(
-        acceptedReleases.map((r) => ({
-          id: r.release_id,
-          channels: [...r.channels],
-          platform_tag: r.platform_tag,
-          installed_count: r.installed_count ?? 0,
-          targeted_count: r.targeted_count ?? 0,
-          recalled: r.recalled === true,
-        })),
-      );
+    const byId = new Map<
+      string,
+      {
+        id: string;
+        channels: string[];
+        platform_tag: string;
+        installed_count: number;
+        targeted_count: number;
+        recalled: boolean;
+      }
+    >();
+    for (const r of acceptedReleases) {
+      byId.set(r.release_id, {
+        id: r.release_id,
+        channels: [...r.channels],
+        platform_tag: r.platform_tag,
+        installed_count: r.installed_count ?? 0,
+        targeted_count: r.targeted_count ?? 0,
+        recalled: r.recalled === true,
+      });
     }
-    return sortReleasesDesc(
-      (releasePreview?.releases ?? [])
-        .filter((r) => r.state === "published")
-        .map((r) => ({
+    for (const r of releasePreview?.releases ?? []) {
+      if (r.state !== "published") continue;
+      const liveChannels = releaseChannelsFor(r.id, releasePreview);
+      const existing = byId.get(r.id);
+      if (existing) {
+        const mergedChannels = Array.from(new Set([...existing.channels, ...liveChannels]));
+        existing.channels = mergedChannels;
+      } else {
+        byId.set(r.id, {
           id: r.id,
-          channels: releaseChannelsFor(r.id, releasePreview),
+          channels: liveChannels,
           platform_tag: releasePreview?.release_details?.[r.id]?.stencil_id ?? "",
           installed_count: 0,
           targeted_count: 0,
           recalled: false,
-        })),
-    );
+        });
+      }
+    }
+    return sortReleasesDesc(Array.from(byId.values()));
   }, [acceptedReleases, releasePreview]);
 
   const filteredBsReleases = useMemo(
@@ -232,21 +250,21 @@ export function DeployPage() {
 
   useEffect(() => {
     if (filteredBsReleases.length === 0) return;
-    if (!bsReleaseId || !filteredBsReleases.some((r) => r.id === bsReleaseId)) {
+    if (!bsReleaseManual || !bsReleaseId || !filteredBsReleases.some((r) => r.id === bsReleaseId)) {
       const next = selectDefaultBootstrapRelease(selectableReleases, bsChannel);
-      if (next) setBsReleaseId(next);
+      if (next && next !== bsReleaseId) setBsReleaseId(next);
     }
-  }, [filteredBsReleases, selectableReleases, bsChannel, bsReleaseId]);
+  }, [filteredBsReleases, selectableReleases, bsChannel, bsReleaseId, bsReleaseManual]);
 
   useEffect(() => {
     if (filteredUpReleases.length === 0) return;
-    if (!upReleaseId || !filteredUpReleases.some((r) => r.id === upReleaseId)) {
+    if (!upReleaseManual || !upReleaseId || !filteredUpReleases.some((r) => r.id === upReleaseId)) {
       const next = selectDefaultUpgradeRelease(
         selectableReleases,
         effectiveUpChannel,
         selectedUpInstallation?.current_release,
       );
-      if (next) setUpReleaseId(next);
+      if (next && next !== upReleaseId) setUpReleaseId(next);
     }
   }, [
     filteredUpReleases,
@@ -254,6 +272,7 @@ export function DeployPage() {
     effectiveUpChannel,
     selectedUpInstallation?.current_release,
     upReleaseId,
+    upReleaseManual,
   ]);
 
   const selectedUpRelease = useMemo(
@@ -511,7 +530,10 @@ export function DeployPage() {
               <select
                 class="input"
                 value={bsReleaseId}
-                onChange={(e) => setBsReleaseId(e.currentTarget.value)}
+                onChange={(e) => {
+                  setBsReleaseManual(true);
+                  setBsReleaseId(e.currentTarget.value);
+                }}
               >
                 {filteredBsReleases.length === 0 ? (
                   <option value="">{tr(locale, "No releases in catalog yet", "사용 가능한 버전 없음")}</option>
@@ -778,7 +800,10 @@ export function DeployPage() {
                   <select
                     class="input"
                     value={upReleaseId}
-                    onChange={(e) => setUpReleaseId(e.currentTarget.value)}
+                    onChange={(e) => {
+                      setUpReleaseManual(true);
+                      setUpReleaseId(e.currentTarget.value);
+                    }}
                   >
                     {filteredUpReleases.length === 0 ? (
                       <option value="">{tr(locale, "No releases in channel", "채널에 사용 가능한 버전 없음")}</option>
@@ -843,9 +868,11 @@ export function DeployPage() {
                     {upVersionChange === "downgrade" && (
                       <Badge variant="warn">{tr(locale, "Downgrade blocked", "다운그레이드 제한")}</Badge>
                     )}
-                    <Badge variant={freshnessBadgeVariant(resolveReportFreshness(selectedUpInstallation))}>
-                      {freshnessLabel(resolveReportFreshness(selectedUpInstallation), locale)}
-                    </Badge>
+                    {selectedUpInstallation.current_release && (
+                      <Badge variant={freshnessBadgeVariant(resolveReportFreshness(selectedUpInstallation))}>
+                        {freshnessLabel(resolveReportFreshness(selectedUpInstallation), locale)}
+                      </Badge>
+                    )}
                   </div>
                   {selectedUpRelease && (
                     <div class="lc-preflight-row">
@@ -1126,6 +1153,7 @@ export function DeployPage() {
             <button type="button" class="lc-text-btn" onClick={() => setScenario("offline")}>
               {tr(locale, "See offline bundle steps", "오프라인 절차 보기")}
             </button>
+            <span class="soft" aria-hidden="true">·</span>
             <Link href={bundleImportPath()} class="lc-text-btn">
               {tr(locale, "Import offline bundle →", "오프라인 번들 가져오기 →")}
             </Link>

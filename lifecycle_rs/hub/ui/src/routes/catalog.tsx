@@ -56,11 +56,11 @@ export function CatalogPage() {
 
   return <div class="catalog-page">
     <div class="m-head"><div>
-      <h1>{tr(locale, "Release Catalog import", "릴리스 카탈로그 가져오기")}</h1>
+      <h1>{tr(locale, "Release Hub & Trust", "Release Hub · 신뢰")}</h1>
       <p class="sub">{tr(
         locale,
-        "For unsigned or offline exports: approve trust, import once, then compute a Plan. Signed vendor catalogs are kept current on the Updates page.",
-        "미서명 또는 오프라인 내보내기 파일의 신뢰를 승인하고 한 번 가져온 뒤 계획을 계산합니다. 서명된 공급자 카탈로그는 업데이트 화면에서 최신 상태로 유지합니다.",
+        "Connect to Release Hub, inspect published channel rings, or approve trust for unsigned and offline exports. Signed vendor catalogs are kept current in Release Catalog.",
+        "Release Hub 연결 상태를 관리하고 채널별 릴리스를 확인하거나 미서명·오프라인 내보내기의 신뢰를 승인합니다. 서명된 공급자 카탈로그 동기화는 버전 카탈로그에서 유지합니다.",
       )}</p>
     </div><span class="badge warn">{tr(locale, "Development only", "개발 전용")}</span></div>
     <ReleaseConnectionPanel onConnection={(state) => setTrustAvailable(hasCatalogTrustSource(state))} />

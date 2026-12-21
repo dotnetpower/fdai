@@ -420,3 +420,180 @@ pub(super) async fn handle_setup_api_rollback_plan(
     };
     json_resp(StatusCode::OK, &build_rollback_plan_json(&guard))
 }
+
+/// Merge accepted local catalog releases with live Release Hub published releases,
+/// deduplicated by `release_id` and sorted newest SemVer first.
+pub(super) fn collect_sorted_available_releases(
+    s: &BootstrapSessionState,
+    st: &LifecycleHubState,
+) -> Vec<Value> {
+    let mut by_id: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    if let Ok(guard) = st.data.read() {
+        if let Some(c) = guard.accepted_catalog.as_ref() {
+            for r in c.releases.iter().filter(|r| !r.recalled) {
+                let mut channels: Vec<String> = r
+                    .channels
+                    .iter()
+                    .filter(|ch| st.dev_channel_enabled || !ch.eq_ignore_ascii_case("DEV"))
+                    .cloned()
+                    .collect();
+                crate::hub_catalog::sort_channels_in_place(&mut channels);
+                if !st.dev_channel_enabled && !r.channels.is_empty() && channels.is_empty() {
+                    continue;
+                }
+                by_id.insert(
+                    r.release_id.clone(),
+                    json!({
+                        "release_id": r.release_id,
+                        "channels": channels,
+                        "platform_tag": r.platform_tag,
+                        "digest": r.digest,
+                        "image_count": r.images.len(),
+                        "source": "accepted",
+                    }),
+                );
+            }
+        }
+    }
+    for live in &s.live_catalog_releases {
+        let Some(rid) = live.get("release_id").and_then(Value::as_str) else {
+            continue;
+        };
+        if let Some(existing) = by_id.get_mut(rid) {
+            // Union channels so newly promoted channels on Release Hub appear immediately.
+            let mut chs: Vec<String> = existing
+                .get("channels")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
+                .unwrap_or_default();
+            if let Some(live_chs) = live.get("channels").and_then(Value::as_array) {
+                for c in live_chs.iter().filter_map(Value::as_str) {
+                    if !chs.iter().any(|x| x.eq_ignore_ascii_case(c)) {
+                        chs.push(c.to_string());
+                    }
+                }
+            }
+            crate::hub_catalog::sort_channels_in_place(&mut chs);
+            if let Some(obj) = existing.as_object_mut() {
+                obj.insert(String::from("channels"), json!(chs));
+            }
+        } else {
+            by_id.insert(rid.to_string(), live.clone());
+        }
+    }
+    let mut out: Vec<Value> = by_id.into_values().collect();
+    out.sort_by(|a, b| {
+        let a_id = a.get("release_id").and_then(Value::as_str).unwrap_or("");
+        let b_id = b.get("release_id").and_then(Value::as_str).unwrap_or("");
+        crate::hub_state::compare_semver(b_id, a_id)
+    });
+    out
+}
+
+pub(super) async fn handle_setup_api_releases(
+    State(ctx): State<Arc<BootstrapContext>>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err((status, code)) =
+        check_bootstrap_request_origin(&headers, ctx.hub.remote_policy.is_remote_mode())
+    {
+        return json_resp(status, &json!({"error": code}));
+    }
+    let (endpoint, needs_refresh) = {
+        let Ok(guard) = ctx.session.read() else {
+            return json_resp(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &json!({"error": "bootstrap_state_unavailable"}),
+            );
+        };
+        let ep = resolve_effective_release_hub_url(&guard, &ctx.hub);
+        let stale = guard.live_catalog_releases.is_empty()
+            || now_unix_secs().saturating_sub(guard.live_catalog_fetched_at_unix) > 60;
+        (ep, stale)
+    };
+    let mut live_reachable = false;
+    if needs_refresh {
+        let preview = crate::hub_catalog::fetch_release_hub_catalog_preview(
+            &endpoint,
+            &[],
+            ctx.hub.dev_channel_enabled,
+        )
+        .await;
+        if preview.get("reachable").and_then(Value::as_bool) == Some(true) {
+            live_reachable = true;
+            let parsed_live: Vec<Value> = preview
+                .get("releases")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter(|r| r.get("state").and_then(Value::as_str) != Some("recalled"))
+                        .filter_map(|r| {
+                            let id = r.get("id").and_then(Value::as_str)?.trim();
+                            if id.is_empty() {
+                                return None;
+                            }
+                            let mut channels: Vec<String> = r
+                                .get("channels")
+                                .and_then(Value::as_array)
+                                .map(|a| {
+                                    a.iter()
+                                        .filter_map(Value::as_str)
+                                        .filter(|ch| {
+                                            ctx.hub.dev_channel_enabled
+                                                || !ch.eq_ignore_ascii_case("DEV")
+                                        })
+                                        .map(String::from)
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            crate::hub_catalog::sort_channels_in_place(&mut channels);
+                            if !ctx.hub.dev_channel_enabled && channels.is_empty() {
+                                return None;
+                            }
+                            Some(json!({
+                                "release_id": id,
+                                "channels": channels,
+                                "platform_tag": preview
+                                    .get("release_details")
+                                    .and_then(|d| d.get(id))
+                                    .and_then(|d| d.get("stencil_id"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(""),
+                                "digest": r.get("digest").and_then(Value::as_str).unwrap_or(""),
+                                "image_count": 3,
+                                "source": "release_hub",
+                            }))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Ok(mut guard) = ctx.session.write() {
+                guard.live_catalog_releases = parsed_live;
+                guard.live_catalog_fetched_at_unix = now_unix_secs();
+            }
+        }
+    } else {
+        live_reachable = true;
+    }
+    let Ok(guard) = ctx.session.read() else {
+        return json_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"error": "bootstrap_state_unavailable"}),
+        );
+    };
+    let available = collect_sorted_available_releases(&guard, &ctx.hub);
+    let latest_release_id = available
+        .first()
+        .and_then(|r| r.get("release_id"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    json_resp(
+        StatusCode::OK,
+        &json!({
+            "endpoint": endpoint,
+            "live_reachable": live_reachable,
+            "latest_release_id": latest_release_id,
+            "available_releases": available,
+        }),
+    )
+}

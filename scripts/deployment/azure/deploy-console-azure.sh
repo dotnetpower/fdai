@@ -1335,16 +1335,17 @@ if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
     echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} contains 0 published releases" >&2
     exit 1
   fi
+  _RH_SEMVER_SORT='sort_by((.id // "") | ltrimstr("v") | ltrimstr("V") | split("-")[0] | split(".") | map(tonumber? // 0))'
   if [[ -n "$RELEASE_VERSION" ]]; then
     RH_SELECTED_JSON="$(jq -c --arg ver "$RELEASE_VERSION" '[.releases[] | select(.id == $ver and (.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
   elif [[ -n "$RELEASE_CHANNEL" ]]; then
-    RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" '[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index($ch) != null))] | last // empty' "$RH_EXPORT_TMP")"
+    RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null))] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
   else
-    RH_SELECTED_JSON="$(jq -c '[.releases[] | select((.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
+    RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null)] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
   fi
   RH_LATEST_ID="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
   if [[ -z "$RH_LATEST_ID" ]]; then
-    RH_LATEST_ID="$(jq -r '.releases[-1].id // empty' "$RH_EXPORT_TMP")"
+    RH_LATEST_ID="$(jq -r "[.releases[]] | ${_RH_SEMVER_SORT} | last | .id // empty" "$RH_EXPORT_TMP")"
   fi
   echo "[deploy-console-azure] Verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
 

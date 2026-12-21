@@ -38,7 +38,18 @@ export function WorkspaceBar({
           {tr(locale, "FDAI Lifecycle Hub", "FDAI 라이프사이클 허브")}
         </strong>
         {setupStatus && (
-          <span class={`live-pill ${catalogConfigured ? "is-live" : remoteMode ? "is-warn" : "is-live"}`}>
+          <span
+            class={`live-pill ${catalogConfigured ? "is-live" : remoteMode ? "is-warn" : "is-live"}`}
+            title={
+              catalogConfigured
+                ? tr(
+                    locale,
+                    "Locally adopted signed catalog releases (browse Release Catalog for all live Release Hub versions)",
+                    "로컬에 채택된 서명 카탈로그 릴리스 수입니다 (전체 실시간 Release Hub 버전은 버전 카탈로그에서 확인)",
+                  )
+                : undefined
+            }
+          >
             <span
               class={`status-dot ${catalogConfigured ? "is-live" : remoteMode ? "is-warn" : "is-live"}`}
               aria-hidden="true"
@@ -48,13 +59,13 @@ export function WorkspaceBar({
                 ? remoteMode
                   ? tr(
                       locale,
-                      `Remote Hub · ${acceptedCount} release(s)`,
-                      `원격 허브 · 릴리스 ${acceptedCount}건`,
+                      `Remote Hub · ${acceptedCount} adopted`,
+                      `원격 허브 · 채택 ${acceptedCount}건`,
                     )
                   : tr(
                       locale,
-                      `Local · ${acceptedCount} release(s)`,
-                      `로컬 · 릴리스 ${acceptedCount}건`,
+                      `Local · ${acceptedCount} adopted`,
+                      `로컬 · 채택 ${acceptedCount}건`,
                     )
                 : remoteMode
                 ? tr(locale, "Remote Hub · Setup required", "원격 허브 · 연결 설정 필요")

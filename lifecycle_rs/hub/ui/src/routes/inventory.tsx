@@ -39,12 +39,16 @@ function TrustedReleasesPage() {
     <InventoryHeader title={tr(locale, "Available releases", "사용 가능한 릴리스")} reload={inventory.reload}
       loading={inventory.status === "loading" || inventory.refreshing} />
     <div class="callout">
-      <strong>{tr(locale, "Accepted catalog metadata only", "수락된 카탈로그 메타데이터 전용")}</strong>
+      <strong>{tr(locale, "Locally adopted catalog releases", "로컬에 채택된 카탈로그 릴리스")}</strong>
       <p>{tr(
         locale,
-        "Reads the already imported catalog and rechecks its pin, signature and expiry. Pick a channel ring below and jump straight to Azure bootstrap or upgrade Plan issuance.",
-        "이미 수락된 서명 카탈로그를 읽어 고정값·서명·만료 여부를 재확인합니다. 아래 채널 링을 선택한 뒤 원하는 릴리스에서 신규 Azure 설치 또는 기존 환경 계획 발급으로 바로 이동할 수 있습니다.",
-      )}</p>
+        "Reads the locally accepted signed catalog and rechecks its pin, signature, and expiry. To inspect all live releases published on Release Hub or sync newer versions, visit Release Hub & Trust.",
+        "로컬에 채택된 서명 카탈로그를 읽어 고정값·서명·만료 여부를 재확인합니다. Release Hub에 발행된 전체 실시간 릴리스를 보거나 최신 버전을 동기화하려면 Release Hub · 신뢰 화면을 확인하세요.",
+      )}{" "}
+        <Link href="/catalog">
+          {tr(locale, "Open Release Hub & Trust →", "Release Hub · 신뢰 열기 →")}
+        </Link>
+      </p>
     </div>
     <AsyncBoundary state={inventory}>
       {({ releases, dev_channel_enabled }) => {

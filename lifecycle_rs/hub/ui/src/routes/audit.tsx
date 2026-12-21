@@ -9,14 +9,60 @@ import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
 import { installationPath } from "../router";
 
+const AUDIT_ACTION_LABELS: Readonly<Record<string, readonly [string, string]>> = {
+  bootstrap_plan_created: ["Bootstrap plan created", "부트스트랩 계획 생성"],
+  bootstrap_plan_approved: ["Bootstrap plan approved", "부트스트랩 계획 승인"],
+  bootstrap_plan_declined: ["Bootstrap plan declined", "부트스트랩 계획 취소"],
+  bootstrap_plan_applied: ["Bootstrap plan applied", "부트스트랩 계획 적용"],
+  bootstrap_plan_aborted: ["Bootstrap plan aborted", "부트스트랩 계획 중단"],
+  bootstrap_session_reset: ["Bootstrap session reset", "부트스트랩 세션 초기화"],
+  release_hub_endpoint_changed: ["Release Hub endpoint changed", "Release Hub 엔드포인트 변경"],
+  release_hub_endpoint_reset: ["Release Hub endpoint reset", "Release Hub 엔드포인트 초기화"],
+  release_hub_provision: ["Release Hub plan provisioned", "Release Hub 계획 발급"],
+  release_hub_catalog_synced: ["Release Hub catalog synced", "Release Hub 카탈로그 동기화"],
+  bootstrap_plan_resumed: ["Bootstrap plan resumed", "부트스트랩 계획 재개"],
+  bootstrap_plan_verified: ["Bootstrap readiness verified", "부트스트랩 준비 검증"],
+  catalog_adopted: ["Catalog adopted", "카탈로그 채택"],
+  catalog_imported: ["Catalog imported", "카탈로그 가져오기"],
+  catalog_trust_approved: ["Catalog trust approved", "카탈로그 신뢰 승인"],
+  bundle_imported: ["Offline bundle imported", "오프라인 번들 가져오기"],
+  enrollment_submitted: ["Enrollment requested", "등록 요청 제출"],
+  enrollment_approved: ["Enrollment approved", "등록 승인"],
+  enrollment_rejected: ["Enrollment rejected", "등록 거부"],
+  plan_issued: ["Upgrade plan issued", "업그레이드 계획 발급"],
+  channel_updated: ["Channel updated", "채널 변경"],
+  installation_registered: ["Installation registered", "설치 환경 등록"],
+  execution_settings_updated: ["Execution settings updated", "실행 설정 변경"],
+};
+
+function formatAuditAction(action: string, locale: "en" | "ko"): string {
+  const known = AUDIT_ACTION_LABELS[action];
+  if (known) return locale === "ko" ? known[1] : known[0];
+  const spaced = action.replace(/_/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
 export function AuditPage() {
   const [locale] = useHubLocale();
   const [installationFilter, setInstallationFilter] = useState("");
   const [appliedFilter, setAppliedFilter] = useState("");
+  const [copiedSeq, setCopiedSeq] = useState<number | null>(null);
   const auditState = useAsync(
     () => hubApi.listAudit(appliedFilter, 100),
     [appliedFilter],
   );
+
+  async function handleCopyHash(sequence: number, hash: string) {
+    try {
+      await navigator.clipboard.writeText(hash);
+      setCopiedSeq(sequence);
+      window.setTimeout(() => {
+        setCopiedSeq((current) => (current === sequence ? null : current));
+      }, 1500);
+    } catch {
+      // Clipboard unavailable in restricted contexts
+    }
+  }
 
   return (
     <div class="inventory-page" lang={locale}>
@@ -125,7 +171,9 @@ export function AuditPage() {
                       <tr key={record.sequence}>
                         <td class="mono">#{record.sequence}</td>
                         <td>{formatTimestamp(record.recorded_at, undefined, locale)}</td>
-                        <td class="mono">{record.action}</td>
+                        <td title={record.action}>
+                          <span>{formatAuditAction(record.action, locale)}</span>
+                        </td>
                         <td>
                           {record.installation_id === "hub" ? (
                             <span class="mono soft">{record.installation_id}</span>
@@ -137,7 +185,19 @@ export function AuditPage() {
                         </td>
                         <td class="mono inventory-value">{record.subject}</td>
                         <td class="mono inventory-value" title={record.record_hash}>
-                          {record.record_hash.slice(0, 16)}...
+                          <div class="lc-hash-cell">
+                            <span>{record.record_hash.slice(0, 16)}...</span>
+                            <button
+                              type="button"
+                              class="btn lc-copy-hash-btn"
+                              aria-label={tr(locale, `Copy full hash for record #${record.sequence}`, `레코드 #${record.sequence} 전체 해시 복사`)}
+                              onClick={() => void handleCopyHash(record.sequence, record.record_hash)}
+                            >
+                              {copiedSeq === record.sequence
+                                ? tr(locale, "Copied ✓", "복사됨 ✓")
+                                : tr(locale, "Copy", "복사")}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

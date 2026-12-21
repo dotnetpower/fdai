@@ -317,6 +317,10 @@
   border-top: 1px solid var(--cs-hairline);
 }
 
+.lc-mini-kv--plan {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+}
+
 .lc-mini-kv dt {
   font-size: 0.74rem;
   color: var(--cs-text-soft);
@@ -326,6 +330,14 @@
   margin: 2px 0 0;
   font-size: 0.86rem;
   font-weight: 600;
+  min-width: 0;
+}
+
+.lc-mini-kv-plan-id {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lc-channel-switcher {

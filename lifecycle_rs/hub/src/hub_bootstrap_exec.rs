@@ -323,6 +323,8 @@ pub struct BootstrapExecTarget<'a> {
     pub naming: Option<&'a crate::hub_bootstrap_naming::NamingConvention>,
     pub planned_resources: Option<&'a [crate::hub_bootstrap_naming::PlannedResourceName]>,
     pub release_hub_url: Option<&'a str>,
+    pub release_version: Option<&'a str>,
+    pub release_channel: Option<&'a str>,
     pub edition: Option<&'a str>,
     pub default_lang: Option<&'a str>,
     pub stencil_profile_path: Option<&'a Path>,
@@ -349,6 +351,8 @@ pub fn prepare_exec_spec_with_options(
         naming: None,
         planned_resources: None,
         release_hub_url: None,
+        release_version: None,
+        release_channel: None,
         edition,
         default_lang,
         stencil_profile_path,
@@ -426,6 +430,20 @@ pub fn prepare_exec_spec_with_target(
         if let Ok(valid_rh) = crate::hub_bootstrap::validate_release_hub_url(&rh_url) {
             argv.push(String::from("--release-hub-url"));
             argv.push(valid_rh);
+        }
+    }
+    if let Some(raw_ver) = target.release_version.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_ver = crate::hub_bootstrap_validation::validate_release_version(raw_ver)?;
+        if !valid_ver.is_empty() {
+            argv.push(String::from("--release-version"));
+            argv.push(valid_ver);
+        }
+    }
+    if let Some(raw_ch) = target.release_channel.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_ch = crate::hub_bootstrap_validation::validate_release_channel(raw_ch)?;
+        if !valid_ch.is_empty() {
+            argv.push(String::from("--channel"));
+            argv.push(valid_ch);
         }
     }
     let script_path = resolve_deploy_script_path()?;

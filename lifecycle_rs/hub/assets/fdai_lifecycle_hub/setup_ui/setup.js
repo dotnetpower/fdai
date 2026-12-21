@@ -108,6 +108,9 @@
     invalid: "The Hub returned an invalid status. No action is available until a valid status is received.",
     requestFailed: "The Hub rejected the request. Refresh status and inspect the reported problem.",
     railEdition: "Edition", editionLabel: "Console Edition",
+    releaseVersionLabel: "Release version",
+    releaseVersionLatest: "Latest published (auto)",
+    releaseVersionHelp: "Defaults to the highest SemVer release on Release Hub. Select another version if needed.",
     editionLite: "Lite · Observe & Alert (Free, watermark-free)",
     editionStandard: "Standard SRE (Signed entitlement or Trial watermark)",
     editionEnterprise: "Full Enterprise (All 8 domains, signed entitlement)",
@@ -158,7 +161,7 @@
     dbPostgresFlex: "PostgreSQL Flexible Server (recommended)", dbPostgresAks: "In-cluster AKS PostgreSQL (non-production)",
     dbHelp: "Managed PostgreSQL Flexible Server with pgvector and per-service roles.",
     stageColTitle: "STAGE", stageColTiming: "START ~ END · DURATION", configSummaryTitle: "✓ Target & connection summary",
-    showConfigForm: "Show settings", hideConfigForm: "Hide settings", backToDeploy: "← Deploy Center",
+    showConfigForm: "Show settings", hideConfigForm: "Hide settings", backToDeploy: "← Deploy & Connect",
     nextStepNote: "Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.",
     nextEnrollAgent: "Connect AKS Agent (/deploy)", nextInstallations: "View Installations",
     guidedSummaryToggle: "View fixed target defaults & limits", detailedStagesToggle: "View all 15 detailed stages",
@@ -174,6 +177,9 @@
     stepConnect: "Azure 연결", stepTarget: "설치 대상 선택", stepReview: "계획 검토 및 실행", stepReady: "설치 완료",
     railEdition: "에디션",
     editionLabel: "Console 에디션",
+    releaseVersionLabel: "설치 버전 (Release)",
+    releaseVersionLatest: "최신 배포 버전 (자동)",
+    releaseVersionHelp: "Release Hub의 최신 SemVer 버전이 자동 선택됩니다. 필요 시 다른 버전을 선택할 수 있습니다.",
     editionLite: "경량(Lite) · 관측·알림 (무료 · 무워터마크)",
     editionStandard: "표준 SRE (서명된 Entitlement 또는 트라이얼 워터마크)",
     editionEnterprise: "풀 엔터프라이즈 (전체 8도메인 · 서명 필요)",
@@ -363,7 +369,7 @@
     dbPostgresFlex: "PostgreSQL Flexible Server (권장)", dbPostgresAks: "AKS 클러스터 내부 PostgreSQL (비프로덕션)",
     dbHelp: "pgvector 및 서비스별 최소 권한 역할이 분리된 관리형 PostgreSQL Flexible Server입니다.",
     stageColTitle: "단계 (STAGE)", stageColTiming: "시작 ~ 완료 · 소요 시간", configSummaryTitle: "✓ Azure 연결 및 설치 대상 요약",
-    showConfigForm: "설정 상세 보기", hideConfigForm: "설정 상세 접기", backToDeploy: "← 설치 · 배포 센터",
+    showConfigForm: "설정 상세 보기", hideConfigForm: "설정 상세 접기", backToDeploy: "← 설치 · 연결",
     nextStepNote: "선택 다음 단계: AKS 설치본을 Lifecycle Hub에 등록하면 서명된 채널 업그레이드를 중앙에서 관리할 수 있습니다.",
     nextEnrollAgent: "AKS 에이전트 연결 (/deploy)", nextInstallations: "설치 현황 보기",
     guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기", detailedStagesToggle: "15개 세부 인프라 단계 모두 보기",
@@ -438,6 +444,20 @@
     if (qRegion) return qRegion;
     return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || "westus3";
   };
+  const updateThemeToggleUi = () => {
+    const btn = $("theme-toggle");
+    if (!btn) return;
+    const isDark = !embedded
+      ? document.documentElement.dataset.theme === "dark" || document.body.dataset.theme === "dark"
+      : root instanceof HTMLElement && root.dataset.theme === "dark";
+    btn.setAttribute("aria-pressed", String(isDark));
+    btn.textContent = isDark
+      ? (locale === "ko" ? "☾ 다크" : "☾ Dark")
+      : (locale === "ko" ? "☀ 라이트" : "☀ Light");
+    btn.title = isDark
+      ? (locale === "ko" ? "라이트 테마로 전환" : "Switch to light theme")
+      : (locale === "ko" ? "다크 테마로 전환" : "Switch to dark theme");
+  };
   const applySharedTheme = next => {
     const dark = next === "dark";
     if (!embedded) {
@@ -447,12 +467,14 @@
     } else if (root instanceof HTMLElement) {
       root.dataset.theme = dark ? "dark" : "light";
     }
+    updateThemeToggleUi();
   };
   if (!embedded) {
     try {
       const savedTheme = localStorage.getItem(HUB_THEME_KEY);
       if (savedTheme === "dark" || savedTheme === "light") applySharedTheme(savedTheme);
-    } catch { /* ignore */ }
+      else updateThemeToggleUi();
+    } catch { updateThemeToggleUi(); }
   }
   let status = null, csrf = "", connected = false, pending = false, loading = false;
   let authenticating = false, sessionVersion = 0, statusTask = null;
@@ -1260,7 +1282,9 @@
         modeBadge.textContent = text("namingBadgeCaf");
       } else {
         modeBadge.dataset.mode = "custom";
-        const tag = cfg.org_code || (hasTpl ? "template" : "custom");
+        const tag = cfg.org_code || (hasTpl
+          ? (locale === "ko" ? "템플릿" : "Template")
+          : (locale === "ko" ? "사용자 지정" : "Custom"));
         modeBadge.textContent = locale === "ko" ? `커스텀 · ${tag}` : `Custom · ${tag}`;
       }
     }
@@ -1380,6 +1404,132 @@
     if ($("guided-rg")) setText("guided-rg", eff.value);
     return eff;
   }
+  let liveReleasesFetched = false;
+  let liveReleasesList = [];
+  let userPickedReleaseVersion = false;
+  function compareSemverClient(a, b) {
+    const parse = (raw) => {
+      const s = String(raw || "").trim().replace(/^v/i, "");
+      const [core, pre = ""] = s.split("-", 2);
+      const parts = core.split(".").map(n => Number.parseInt(n, 10));
+      if (parts.length !== 3 || parts.some(n => !Number.isFinite(n))) return null;
+      return { maj: parts[0], min: parts[1], pat: parts[2], pre };
+    };
+    const pa = parse(a);
+    const pb = parse(b);
+    if (pa && pb) {
+      if (pa.maj !== pb.maj) return pa.maj - pb.maj;
+      if (pa.min !== pb.min) return pa.min - pb.min;
+      if (pa.pat !== pb.pat) return pa.pat - pb.pat;
+      if (!pa.pre && !pb.pre) return 0;
+      if (!pa.pre) return 1;
+      if (!pb.pre) return -1;
+      return pa.pre < pb.pre ? -1 : pa.pre > pb.pre ? 1 : 0;
+    }
+    return String(a || "").localeCompare(String(b || ""));
+  }
+  function getMergedAvailableReleases() {
+    const byId = new Map();
+    const addList = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const r of arr) {
+        if (!r || !r.release_id) continue;
+        const id = String(r.release_id).trim();
+        if (!id) continue;
+        const chs = Array.isArray(r.channels) ? r.channels.map(String) : [];
+        const existing = byId.get(id);
+        if (existing) {
+          existing.channels = Array.from(new Set([...existing.channels, ...chs]));
+        } else {
+          byId.set(id, { ...r, release_id: id, channels: chs });
+        }
+      }
+    };
+    addList(status?.available_releases);
+    addList(liveReleasesList);
+    return Array.from(byId.values()).sort((a, b) => compareSemverClient(b.release_id, a.release_id));
+  }
+  function getSelectedReleaseInfo() {
+    const sel = $("release-version-select");
+    const ver = (sel && sel.value) ? sel.value.trim() : "";
+    const list = getMergedAvailableReleases();
+    const found = list.find(r => r.release_id === ver) || null;
+    const qCh = (initialQuery.get("channel") || "").trim().toUpperCase();
+    let ch = "";
+    if (found && Array.isArray(found.channels) && found.channels.length > 0) {
+      if (qCh && found.channels.includes(qCh)) ch = qCh;
+      else if (found.channels.includes("RELEASE")) ch = "RELEASE";
+      else if (found.channels.includes("RELEASE_CANDIDATE")) ch = "RELEASE_CANDIDATE";
+      else ch = found.channels[0];
+    } else if (qCh) {
+      ch = qCh;
+    }
+    return { version: ver, channel: ch };
+  }
+  function syncReleaseVersionSelect() {
+    const sel = $("release-version-select");
+    const list = getMergedAvailableReleases();
+    const qRel = (initialQuery.get("release") || "").trim().replace(/^v/i, "");
+    const srvVer = (status?.guided_profile?.release_version || "").trim().replace(/^v/i, "");
+    const prevVal = sel ? sel.value : "";
+    const desired = userPickedReleaseVersion ? prevVal : (qRel || srvVer || (list[0]?.release_id || ""));
+    if (sel) {
+      const opts = [];
+      const seen = new Set();
+      if (qRel && !list.some(r => r.release_id === qRel)) {
+        const opt = document.createElement("option");
+        opt.value = qRel;
+        const qCh = (initialQuery.get("channel") || "").trim();
+        opt.textContent = qCh ? `v${qRel} [${qCh}]` : `v${qRel}`;
+        opts.push(opt);
+        seen.add(qRel);
+      }
+      list.forEach((r, idx) => {
+        if (seen.has(r.release_id)) return;
+        seen.add(r.release_id);
+        const opt = document.createElement("option");
+        opt.value = r.release_id;
+        const chTags = (r.channels || []).map(c => c === "RELEASE_CANDIDATE" ? "RC" : c).join(" · ");
+        const latestTag = idx === 0 ? (locale === "ko" ? " (최신)" : " (Latest)") : "";
+        opt.textContent = chTags ? `v${r.release_id}${latestTag} [${chTags}]` : `v${r.release_id}${latestTag}`;
+        opts.push(opt);
+      });
+      const autoOpt = document.createElement("option");
+      autoOpt.value = "";
+      autoOpt.textContent = text("releaseVersionLatest");
+      opts.push(autoOpt);
+      sel.replaceChildren(...opts);
+      if (desired && seen.has(desired)) {
+        sel.value = desired;
+      } else if (list.length > 0 && !userPickedReleaseVersion) {
+        sel.value = list[0].release_id;
+      } else {
+        sel.value = desired && seen.has(desired) ? desired : "";
+      }
+    }
+    const chosen = getSelectedReleaseInfo();
+    if ($("guided-catalog-release")) {
+      if (chosen.version) {
+        setText("guided-catalog-release", chosen.channel ? `v${chosen.version} [${chosen.channel}]` : `v${chosen.version}`);
+      } else {
+        setText("guided-catalog-release", text("releaseVersionLatest"));
+      }
+    }
+  }
+  async function loadLiveReleasesOnce() {
+    if (liveReleasesFetched || destroyed || !connected) return;
+    liveReleasesFetched = true;
+    try {
+      const res = await request("releases");
+      if (destroyed) return;
+      if (res && Array.isArray(res.available_releases) && res.available_releases.length > 0) {
+        liveReleasesList = res.available_releases;
+        syncReleaseVersionSelect();
+      }
+    } catch {
+      // Keep local catalog releases if offline
+    }
+  }
   function renderTelemetryAndArch() {
     const tel = status?.telemetry || null;
     const profile = status?.guided_profile || null;
@@ -1418,18 +1568,7 @@
     if ($("guided-release-hub")) {
       setText("guided-release-hub", profile?.release_hub_url || "https://hub.msfdai.com");
     }
-    if ($("guided-catalog-release")) {
-      const qRel = initialQuery.get("release");
-      const qCh = initialQuery.get("channel");
-      const avail = Array.isArray(status?.available_releases) ? status.available_releases : [];
-      if (qRel) {
-        setText("guided-catalog-release", qCh ? `v${qRel} [${qCh}]` : `v${qRel}`);
-      } else if (avail.length > 0) {
-        const top = avail[0];
-        const chText = Array.isArray(top.channels) && top.channels.length > 0 ? ` [${top.channels.join(", ")}]` : "";
-        setText("guided-catalog-release", `v${top.release_id}${chText}`);
-      }
-    }
+    syncReleaseVersionSelect();
     if ($("guided-cost")) {
       const ceiling = profile?.monthly_cost_ceiling;
       setText("guided-cost", Number.isSafeInteger(ceiling) ? `${ceiling} USD` : text("unavailable"));
@@ -1440,6 +1579,8 @@
       opPill.hidden = !user;
       if (user) {
         setText("operator-user", user);
+        const opUser = $("operator-user");
+        if (opUser) opUser.title = user;
         const initials = user.slice(0, 2).toUpperCase();
         setText("operator-avatar", initials);
       }
@@ -1672,6 +1813,7 @@
     qsa("[data-i18n-aria-label]").forEach(node => {
       node.setAttribute("aria-label", text(node.dataset.i18nAriaLabel));
     });
+    updateThemeToggleUi();
     if (noticeKey) notice(noticeKey, noticeDetail);
     if (status) render();
     else renderTelemetryAndArch();
@@ -1852,7 +1994,10 @@
     setText("review-target-vnet", formatVnetSummary(target.vnet_name ?? profile.effective_vnet_name ?? profile.vnet_name, target.vnet_cidr ?? profile.vnet_cidr));
     setText("review-target-region", regionVal);
     setText("review-target-runtime", `${formatRuntimeShort(runtimeVal)} · ${formatDbShort(dbVal, locale)}`);
-    setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${text("signedImages")}`);
+    const revVer = target.release_version || profile.release_version || getSelectedReleaseInfo().version || "";
+    const revCh = target.release_channel || profile.release_channel || getSelectedReleaseInfo().channel || "";
+    const verSummary = revVer ? `v${revVer}${revCh ? ` [${revCh}]` : ""}` : text("signedImages");
+    setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${verSummary}`);
     const resourceItems = runtimeVal === "container-apps"
       ? (dbVal === "postgres-flex"
         ? (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core 앱", "ACR", "관리 ID 2종", "PostgreSQL Flexible Server"] : ["Resource group", "ACA Environment", "Console/Operator/Core apps", "ACR", "2 UAMIs", "PostgreSQL Flexible Server"])
@@ -2175,6 +2320,7 @@
           localize();
         }
         render();
+        loadLiveReleasesOnce();
       } catch (error) {
         if (version !== sessionVersion) return;
         connected = false;
@@ -2746,7 +2892,10 @@
     }
     const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
     const submitVnetName = vnetManuallyEdited ? vnetNameVal : "";
+    const relChoice = getSelectedReleaseInfo();
     const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId, edition, default_lang: locale, vnet_name: submitVnetName, vnet_cidr: vnetCidrVal };
+    if (relChoice.version) payload.release_version = relChoice.version;
+    if (relChoice.channel) payload.release_channel = relChoice.channel;
     if (qRegion) payload.region = qRegion;
     if (namingTouched || namingCfg.mode === "custom" || Object.keys(namingCfg.overrides).length > 0 || Object.keys(namingCfg.templates).length > 0) {
       payload.naming = namingCfg;
@@ -2803,6 +2952,12 @@
       applySharedTheme(next);
       try { localStorage.setItem(HUB_THEME_KEY, next); } catch { /* ignore */ }
     });
+  }
+  if ($("release-version-select")) {
+    $("release-version-select").addEventListener("change", () => {
+      userPickedReleaseVersion = true;
+      syncReleaseVersionSelect();
+    }, listenerOpts);
   }
   qsa('input[name="runtime-platform"]').forEach(node => {
     node.addEventListener("change", () => {

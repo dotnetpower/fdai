@@ -195,6 +195,8 @@ export function InstallationPage({ installationId }: { installationId: string })
                             installation.installation_id,
                             installation.open_plan.plan_id,
                           )}
+                          class="mono lc-plan-id-link"
+                          title={installation.open_plan.plan_id}
                         >
                           {installation.open_plan.plan_id}
                         </Link>

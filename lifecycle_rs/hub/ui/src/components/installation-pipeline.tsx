@@ -84,11 +84,22 @@ export function InstallationPipeline({
       number: 3,
       title: tr(locale, "Signed Plan issued", "3. 서명 Plan 발급"),
       detail: openPlan
-        ? tr(
-            locale,
-            `v${openPlan.target_release_id} · expires ${formatRelative(openPlan.expires_at, new Date(), locale)}`,
-            `v${openPlan.target_release_id} · ${formatRelative(openPlan.expires_at, new Date(), locale)} 만료`,
-          )
+        ? (() => {
+            const parsedExp = Date.parse(openPlan.expires_at);
+            const isExpired = !Number.isNaN(parsedExp) && parsedExp <= Date.now();
+            const rel = formatRelative(openPlan.expires_at, new Date(), locale);
+            return isExpired
+              ? tr(
+                  locale,
+                  `v${openPlan.target_release_id} · expired ${rel}`,
+                  `v${openPlan.target_release_id} · ${rel} 만료됨`,
+                )
+              : tr(
+                  locale,
+                  `v${openPlan.target_release_id} · expires ${rel}`,
+                  `v${openPlan.target_release_id} · ${rel} 만료 예정`,
+                );
+          })()
         : matchesTarget
         ? tr(locale, `Up to date (v${installation.current_release})`, `최신 적용됨 (v${installation.current_release})`)
         : tr(locale, "No open Plan", "열린 계획 없음"),
@@ -225,7 +236,7 @@ export function InstallationPipeline({
               <p class="note">
                 {tr(
                   locale,
-                  "Issuing a Plan does not deploy workloads by itself. Connect the cluster's Installation Agent (or provision a new Azure environment via Deploy & Install) so the agent fetches the signed Plan and posts verified state.",
+                  "Issuing a Plan does not deploy workloads by itself. Connect the cluster's Installation Agent (or provision a new Azure environment via Deploy & Connect) so the agent fetches the signed Plan and posts verified state.",
                   "계획 발급만으로 워크로드가 자동 설치되지 않습니다. 클러스터의 설치 에이전트를 연결하거나 '설치 · 배포 마법사'에서 Azure 환경을 프로비전하면 에이전트가 서명된 계획을 적용하고 검증된 상태를 보고합니다.",
                 )}
               </p>
@@ -309,12 +320,16 @@ export function InstallationPipeline({
             <ChannelBadges channels={[installation.settings.channel]} />
             {targetReleaseObj?.platform_tag && <span class="badge">{targetReleaseObj.platform_tag}</span>}
           </div>
-          <dl class="lc-mini-kv">
+          <dl class="lc-mini-kv lc-mini-kv--plan">
             <div>
               <dt>{tr(locale, "Plan ID", "계획 ID")}</dt>
               <dd class="mono">
                 {openPlan ? (
-                  <Link href={planPath(installation.installation_id, openPlan.plan_id)}>
+                  <Link
+                    href={planPath(installation.installation_id, openPlan.plan_id)}
+                    class="lc-mini-kv-plan-id"
+                    title={openPlan.plan_id}
+                  >
                     {openPlan.plan_id}
                   </Link>
                 ) : (

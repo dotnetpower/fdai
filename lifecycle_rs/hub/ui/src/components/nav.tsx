@@ -118,21 +118,25 @@ export function Nav({ route, setupStatus, entraStatus }: NavProps) {
               : tr(locale, "Local Bootstrap Hub", "로컬 부트스트랩 허브")}
           </strong>
         </div>
-        <p>
-          {signedIn && entraStatus?.session
-            ? `${entraStatus.session.principal}${setupStatus ? ` · ${setupStatus.storage_backend === "file" ? tr(locale, "local file", "로컬 파일") : setupStatus.storage_backend}` : ""}`
-            : remoteMode
-            ? tr(
-                locale,
-                "Remote boundary. Sign in with Entra ID in the top bar for operator changes.",
-                "원격 실행 경계입니다. 상단에서 Entra ID로 로그인해야 관리 작업을 실행할 수 있습니다.",
-              )
-            : tr(
-                locale,
-                "Local executor ready without Entra ID. Link Entra ID in the top bar for personal audit attribution.",
-                "Entra ID 없이 바로 사용할 수 있습니다. 감사 귀속이 필요하면 상단에서 선택 연결하세요.",
-              )}
-        </p>
+        {signedIn && entraStatus?.session ? (
+          <p class="side-note-principal" title={entraStatus.session.principal}>
+            {entraStatus.session.principal}
+          </p>
+        ) : (
+          <p>
+            {remoteMode
+              ? tr(
+                  locale,
+                  "Remote boundary. Sign in with Entra ID in the top bar for operator changes.",
+                  "원격 실행 경계입니다. 상단에서 Entra ID로 로그인해야 관리 작업을 실행할 수 있습니다.",
+                )
+              : tr(
+                  locale,
+                  "Local executor ready without Entra ID. Link Entra ID in the top bar for personal audit attribution.",
+                  "Entra ID 없이 바로 사용할 수 있습니다. 감사 귀속이 필요하면 상단에서 선택 연결하세요.",
+                )}
+          </p>
+        )}
         {setupStatus?.hub_key_id && (
           <p class="mono side-note-meta" title={setupStatus.hub_key_id}>
             {setupStatus.hub_key_id.slice(0, 14)} ·{" "}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { hubApi, HubApiError, type BindableInstallation } from "../api";
 import { effectiveSelection, isSelectable, optionLabel } from "../bindable-installations";
 import { enrollmentRequester } from "../enrollment-requester";
@@ -128,6 +128,7 @@ function EnrollmentsList() {
 
 function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
   const [locale] = useHubLocale();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [installationId, setInstallationId] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -212,13 +213,19 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
       )}
       {bindable && <>
         <label>{tr(locale, "Installation", "설치 환경")}
-          <select class="input" aria-label={tr(locale, "Installation", "설치 환경")} disabled={busy} value={selected} onChange={event => {
-            setInstallationId(event.currentTarget.value);
-            setSubmitted(false);
-            setError("");
-          }}>
+          <select
+            class="input"
+            aria-label={tr(locale, "Installation", "설치 환경")}
+            disabled={busy || selected === ""}
+            value={selected}
+            onChange={event => {
+              setInstallationId(event.currentTarget.value);
+              setSubmitted(false);
+              setError("");
+            }}
+          >
             {selected === "" && (
-              <option value="" disabled>
+              <option value="">
                 {tr(locale, "No installation can take a new request", "새 요청을 받을 수 있는 설치 환경 없음")}
               </option>
             )}
@@ -240,13 +247,37 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
             setError("");
           }} />
       </label>}
-      <label>{tr(locale, "Signed request JSON", "서명된 요청 JSON 파일")}
-        <input class="input" required type="file" accept=".json,application/json" disabled={busy}
-          onChange={event => {
-            setFile(event.currentTarget.files?.[0] ?? null);
-            setSubmitted(false);
-            setError("");
-          }} />
+      <label for="enrollment-request-file">
+        {tr(locale, "Signed request JSON", "서명된 요청 JSON 파일")}
+        <div class="lc-file-picker">
+          <input
+            ref={fileInputRef}
+            id="enrollment-request-file"
+            class="sr-only"
+            required
+            type="file"
+            accept=".json,application/json"
+            disabled={busy}
+            onChange={event => {
+              setFile(event.currentTarget.files?.[0] ?? null);
+              setSubmitted(false);
+              setError("");
+            }}
+          />
+          <button
+            type="button"
+            class="btn"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {tr(locale, "Choose JSON file", "JSON 파일 선택")}
+          </button>
+          <span class={`lc-file-name${file ? " has-file" : ""}`}>
+            {file
+              ? file.name
+              : tr(locale, "No file selected", "선택된 파일 없음")}
+          </span>
+        </div>
       </label>
       <button class="btn primary" type="submit" disabled={busy || !file || submitted || !selected}>
         {busy
