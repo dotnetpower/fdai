@@ -10,7 +10,7 @@ import {
 import { DeploymentRequests } from "./deployment-requests";
 import { CustomerInstallations } from "./customer-installations";
 import { StorageInstallations } from "./storage-installations";
-import { nextSuggestedSemVer, ReleaseLineageSection } from "./release-lineage";
+import { compareSemVer, nextSuggestedSemVer, ReleaseLineageSection } from "./release-lineage";
 import { ReleaseWorkspace } from "./release-workspace";
 import { editionOverviewPath, editionReleasePath, OperationalEdition } from "./operational-edition";
 import { StencilBuilder } from "./stencil-builder";
@@ -449,7 +449,7 @@ const CHANNEL_GUARDRAILS: Record<string, { tier: string; tier_ko: string; policy
   },
 };
 
-function Channels({ catalog, locale = "en" }: { catalog: Catalog; locale?: "en" | "ko" }) {
+export function Channels({ catalog, locale = "en" }: { catalog: Catalog; locale?: "en" | "ko" }) {
   const t = (en: string, ko: string) => (locale === "ko" ? ko : en);
   const states = releaseStateIndex(catalog.releases);
   const stencilByRelease = new Map(
@@ -466,6 +466,8 @@ function Channels({ catalog, locale = "en" }: { catalog: Catalog; locale?: "en" 
       };
       const eligibleMembers = members.filter((id) => states.get(id) === "published");
       const headRelease = latestEligibleChannelHead(members, states);
+      const sortedMembers = [...members].sort((a, b) => compareSemVer(b, a) || b.localeCompare(a));
+      const hasMissingStencil = members.some((id) => !stencilByRelease.get(id));
       return <section class="channel" key={channel}>
         <div class="preset-card-head">
           <h2>{channel}</h2>
@@ -473,10 +475,11 @@ function Channels({ catalog, locale = "en" }: { catalog: Catalog; locale?: "en" 
         </div>
         <p><small>{locale === "ko" ? guardrail.policy_ko : guardrail.policy}</small></p>
         <p><strong>{t(`${eligibleMembers.length} active`, `활성 ${eligibleMembers.length}개`)}</strong> / {t(`${members.length} total`, `전체 ${members.length}개`)} {headRelease ? t(`(Channel head: Release ${headRelease})`, `(최신 버전: Release ${headRelease})`) : ""}</p>
-        {members.map((id) => {
+        {sortedMembers.map((id) => {
           const st = stencilByRelease.get(id);
-          return <p key={id}><a href={editionReleasePath(id)}>Release {id}</a> {states.get(id) === "recalled" ? t(" / Recalled", " / 회수됨") : ""} {st ? <span class="stencil-chip">{st.stencil_id} · {st.enabled_workloads.length}w/{st.enabled_panel_ids.length}m</span> : null}</p>;
+          return <p key={id}><a href={editionReleasePath(id)}>Release {id}</a> {states.get(id) === "recalled" ? t(" / Recalled", " / 회수됨") : ""} {st ? <span class="stencil-chip">{st.stencil_id} · {st.enabled_workloads.length}w/{st.enabled_panel_ids.length}m</span> : <span class="stencil-chip">{t("Stencil metadata not provided", "Stencil 정보 없음")}</span>}</p>;
         })}
+        {hasMissingStencil && <p><small>{t("Stencil information does not determine channel membership.", "Stencil 정보 유무와 채널 소속은 별개입니다.")}</small></p>}
         {!members.length && <p>{t("No releases added.", "아직 이 채널에 승격·추가된 릴리스가 없습니다.")}</p>}
       </section>;
     })}</div><p>{t("Channel membership is eligibility, not permission to deploy. Installation constraints remain authoritative.", "채널 소속은 배포 자격(Eligibility)을 의미하며, 실제 클러스터 적용 시점과 제약 조건은 각 설치본(Installation) 정책이 결정합니다.")}</p>
