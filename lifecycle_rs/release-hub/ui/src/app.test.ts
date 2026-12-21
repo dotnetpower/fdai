@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isValidElement, toChildArray, type ComponentChildren } from "preact";
 import { isInitialCatalog, requestCatalog, type Action, type Catalog } from "./api";
-import { confirmedReturnRoute, currentPromotionTransition, isConfirmationDisabled, quickCreateReturnRoute, releaseHubSource, releaseNavGroup } from "./app";
+import { Channels, confirmedReturnRoute, currentPromotionTransition, isConfirmationDisabled, quickCreateReturnRoute, releaseHubSource, releaseNavGroup } from "./app";
 
 const validConfirmation = {
   action: "renew" as Action,
@@ -23,6 +24,72 @@ const catalog = (): Catalog => ({
   releases: [],
   channels: {},
   events: [],
+});
+
+function renderedText(children: ComponentChildren): string {
+  return toChildArray(children).map((child) =>
+    isValidElement(child)
+      ? renderedText(child.props.children)
+      : String(child),
+  ).join("");
+}
+
+function renderedLinks(children: ComponentChildren): string[] {
+  return toChildArray(children).flatMap((child) =>
+    isValidElement(child)
+      ? child.type === "a" ? [renderedText(child.props.children)] : renderedLinks(child.props.children)
+      : [],
+  );
+}
+
+describe("channel member presentation", () => {
+  const release = (id: string, stencil: boolean): Catalog["releases"][number] => ({
+    id, label: id, digest: "a".repeat(64), signed_payload_sha256: "b".repeat(64),
+    signature: "signed", signature_status: "development-key-verified",
+    state: "published", channels: ["RELEASE"], published_at: "2026-10-24T10:00:00Z",
+    recalled_at: null,
+    manifest: JSON.stringify({
+      schema_version: stencil ? "fdai.application-release.v2" : "fdai.application-release.v1",
+      release_id: id,
+      ...(stencil ? { stencil: {
+        stencil_id: "lite-observe-alert", stencil_digest: "c".repeat(64),
+        enabled_workloads: ["console"], enabled_panel_ids: ["overview"],
+      } } : {}),
+    }),
+  });
+
+  it.each([
+    ["en", "Stencil metadata not provided", "Stencil information does not determine channel membership."],
+    ["ko", "Stencil 정보 없음", "Stencil 정보 유무와 채널 소속은 별개입니다."],
+  ] as const)("shows newest members and missing metadata honestly in %s", (locale, missing, explanation) => {
+    const data: Catalog = {
+      ...catalog(),
+      releases: [release("0.5.2", true), release("0.5.4", false), release("0.5.12", false)],
+      channels: { RELEASE: ["0.5.2", "0.5.4", "0.5.12"] },
+    };
+    const original = JSON.stringify(data);
+    const view = Channels({ catalog: data, locale });
+    const text = renderedText(view);
+    expect(renderedLinks(view)).toEqual(["Release 0.5.12", "Release 0.5.4", "Release 0.5.2"]);
+    expect(text.split(missing)).toHaveLength(3);
+    expect(text).toContain(explanation);
+    expect(text).toContain("lite-observe-alert");
+    expect(JSON.stringify(data)).toBe(original);
+  });
+
+  it("keeps recalled members visible without selecting them as the channel head", () => {
+    const data: Catalog = {
+      ...catalog(),
+      releases: [release("0.5.4", true), { ...release("0.5.12", true), state: "recalled" }],
+      channels: { RELEASE: ["0.5.4", "0.5.12"] },
+    };
+    const view = Channels({ catalog: data });
+    const text = renderedText(view);
+    expect(renderedLinks(view)).toEqual(["Release 0.5.12", "Release 0.5.4"]);
+    expect(text).toContain("Channel head: Release 0.5.4");
+    expect(text).toMatch(/Release 0\.5\.12\s+\/ Recalled/);
+    expect(text).not.toContain("Stencil metadata not provided");
+  });
 });
 
 describe("Release Hub data source", () => {
