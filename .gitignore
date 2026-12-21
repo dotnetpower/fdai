@@ -366,3 +366,4 @@ docs/user-guide/deck/*
 !docs/user-guide/deck/ref-ontology-context-vs-rag-ko.md
 
 dev-discuss-logs/
+tools_rs/fdai-log-win/manual-*.html
