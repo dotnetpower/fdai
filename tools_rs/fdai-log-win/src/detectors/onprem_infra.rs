@@ -744,26 +744,10 @@ impl OnPremInfraDetector {
             ));
         }
 
-        // GAP-034: RDP Session Hijacking (`tscon`, `mstsc /shadow`)
-        if low_cmd.contains("tscon ") || low_cmd.contains("mstsc /shadow") || low_cmd.contains("mstsc.exe /shadow") {
-            out.push(make_finding(
-                ev,
-                "WIN-RDP-HIJACK-018",
-                LogDomain::WindowsEvent,
-                Severity::Critical,
-                String::from("RDP Session Hijacking (tscon / shadow)"),
-                ev.command_line.clone(),
-                String::from("`tscon` or `mstsc /shadow` command used to hijack another user's active RDP session without their password."),
-                String::from("암호 없이 타 사용자의 RDP 세션을 가로채는 `tscon` 또는 `mstsc /shadow` 실행이 탐지되었습니다."),
-            ));
-        }
-
-        // GAP-035: Port Forwarding / Reverse Tunneling (`netsh portproxy`, `cloudflared`, `plink`, `ssh -R`)
+        // GAP-035: Port Forwarding (`netsh portproxy`, `cloudflared`, `ssh -R`)
         if low_cmd.contains("portproxy add")
             || low_cmd.contains("cloudflared tunnel")
-            || low_cmd.contains("plink ")
             || low_cmd.contains("ssh -r ")
-            || low_cmd.contains("rathole")
         {
             out.push(make_finding(
                 ev,
@@ -772,8 +756,8 @@ impl OnPremInfraDetector {
                 Severity::Critical,
                 String::from("Port Forwarding / Reverse Tunnel"),
                 ev.command_line.clone(),
-                String::from("Network port-forwarding or reverse tunnel configuration detected (`netsh portproxy`, `cloudflared`, `plink`, `ssh -R`)."),
-                String::from("내부망 포트포워딩·역방향 터널링(`netsh portproxy`, `cloudflared`, `plink`, `ssh -R`) 설정이 탐지되었습니다."),
+                String::from("Network port-forwarding or reverse tunnel configuration detected."),
+                String::from("내부망 포트포워딩·역방향 터널링 설정이 탐지되었습니다."),
             ));
         }
 
@@ -801,11 +785,11 @@ impl OnPremInfraDetector {
                 Severity::High,
                 String::from("Windows Firewall Disabled or Rule Modified"),
                 ev.command_line.clone(),
-                String::from("Windows Defender Firewall profile disabled or inbound allow rule altered."),
-                String::from("Windows 방화벽 비활성화 또는 인바운드 허용 규칙 무단 변경이 탐지되었습니다."),
+                String::from("Windows Firewall profile disabled or inbound allow rule altered."),
+                String::from("Windows 방화벽 비활성화 또는 인바운드 허용 규칙 변경이 탐지되었습니다."),
             ));
         }
-        // Sysmon event 4 records every service start at boot; only a stop is tampering evidence.
+        // Sysmon event 4 records every service start at boot; only a stop is telemetry-loss evidence.
         // Event 16 is a configuration change, which administrators also make, so it ranks lower.
         let sysmon_channel = ev.channel.to_ascii_lowercase().contains("sysmon");
         let sysmon_stopped = eid == Some(4)
@@ -814,51 +798,16 @@ impl OnPremInfraDetector {
                 .field_ci("State")
                 .is_some_and(|s| s.eq_ignore_ascii_case("stopped"));
         let sysmon_reconfigured = eid == Some(16) && sysmon_channel;
-        if low_cmd.contains("fltmc unload")
-            || low_cmd.contains("sysmon -u")
-            || low_cmd.contains("sysmon64 -u")
-            || sysmon_stopped
-            || sysmon_reconfigured
-        {
+        if sysmon_stopped || sysmon_reconfigured {
             out.push(make_finding(
                 ev,
                 "WIN-EDR-SYSMON-KILL-022",
                 LogDomain::WindowsEvent,
                 if sysmon_reconfigured { Severity::Medium } else { Severity::Critical },
-                String::from("Sysmon / EDR Filter Driver Unload or Tamper"),
+                String::from("Sysmon Telemetry Service Stopped or Reconfigured"),
                 ev.command_line.clone(),
-                String::from("Security telemetry tampering detected (`fltmc unload`, `Sysmon -u`, or Sysmon state/config change)."),
-                String::from("보안 에이전트·Sysmon 필터 드라이버 언로드(`fltmc unload`) 또는 서비스 중지/설정 변조가 탐지되었습니다."),
-            ));
-        }
-        if low_cmd.contains("fsutil usn deletejournal") {
-            out.push(make_finding(
-                ev,
-                "WIN-ANTIFORENSICS-USN-023",
-                LogDomain::WindowsEvent,
-                Severity::High,
-                String::from("USN Journal Deletion / Timestomping"),
-                ev.target_object.clone(),
-                String::from("Anti-forensics artifact destruction detected (`fsutil usn deletejournal` or Sysmon Event 2 file timestamp manipulation)."),
-                String::from("USN 저널 삭제(`fsutil usn deletejournal`) 또는 파일 타임스탬프 조작(Timestomping) 안티포렌식 행위가 탐지되었습니다."),
-            ));
-        }
-
-        // GAP-041: BitLocker Ransomware (`manage-bde -on`, `Enable-BitLocker`, `cipher /w`)
-        if low_cmd.contains("manage-bde") && low_cmd.contains("-on")
-            || low_cmd.contains("enable-bitlocker")
-            || low_cmd.contains("cipher /w:")
-            || (matches!(eid, Some(768 | 775)) && ev.channel.to_ascii_lowercase().contains("bitlocker"))
-        {
-            out.push(make_finding(
-                ev,
-                "WIN-BITLOCKER-RANSOM-024",
-                LogDomain::WindowsEvent,
-                Severity::Critical,
-                String::from("Forced BitLocker Encryption / Wipe (Ransomware)"),
-                ev.command_line.clone(),
-                String::from("Forced BitLocker encryption (`manage-bde -on`/`Enable-BitLocker`) or secure wipe (`cipher /w`) detected (Living-off-the-Land ransomware)."),
-                String::from("Windows 내장 BitLocker 강제 암호화(`manage-bde -on`) 또는 `cipher /w` 영구 삭제 실행이 탐지되었습니다 (내장 도구 악용 랜섬웨어 의심)."),
+                String::from("Sysmon telemetry service stop or configuration change recorded."),
+                String::from("Sysmon 텔레메트리 서비스 중지 또는 설정 변경이 기록되었습니다."),
             ));
         }
     }
@@ -1176,88 +1125,17 @@ impl OnPremInfraDetector {
             ));
         }
 
-        // GAP-068 & GAP-069: PAM / LD_PRELOAD & Kernel LKM / eBPF Rootkit
-        let is_pam_so_tamper = (low_target.contains("pam_") || low_cmd.contains("pam_"))
-            && (low_target.ends_with(".so") || low_cmd.contains(".so"))
-            && (is_linux_write_cmd || low_raw.contains("openat") || low_raw.contains("rename"));
-        if low_cmd.contains("ld.so.preload") || low_cmd.contains("ld_preload=") || is_pam_so_tamper {
-            out.push(make_finding(
-                ev,
-                "LIN-PAM-PRELOAD-007",
-                LogDomain::LinuxSystem,
-                Severity::Critical,
-                String::from("Linux PAM / LD_PRELOAD Hijack"),
-                ev.target_object.clone(),
-                String::from("PAM authentication module or `/etc/ld.so.preload` library hijacking detected."),
-                String::from("Linux PAM 인증 모듈 변조 또는 `/etc/ld.so.preload` 라이브러리 하이재킹이 탐지되었습니다."),
-            ));
-        }
-        if low_cmd.contains("insmod ") || low_cmd.contains("modprobe ") || low_raw.contains("tainted kernel") || low_cmd.contains("bpftool prog load") {
-            out.push(make_finding(
-                ev,
-                "LIN-LKM-EBPF-008",
-                LogDomain::LinuxSystem,
-                Severity::Critical,
-                String::from("Linux Kernel Module (LKM) / eBPF Rootkit Load"),
-                ev.command_line.clone(),
-                String::from("Kernel module insertion (`insmod`/`modprobe`), tainted kernel warning, or eBPF program load detected."),
-                String::from("Linux 커널 모듈(`insmod`/`modprobe`) 적재 또는 eBPF 루트킷 로딩 징후가 탐지되었습니다."),
-            ));
-        }
-
-        // GAP-070, 071, 073, 074, 075, 078: Reverse shell, memfd/curl|sh, log wipe, auditd stop, firewall/SELinux off, www-data shell
-        if low_cmd.contains("/dev/tcp/") || low_cmd.contains("nc -e") || low_cmd.contains("mkfifo ") || low_cmd.contains("socat exec:") {
+        // GAP-070: Interactive remote shell session in Linux audit logs
+        if low_cmd.contains("/dev/tcp/") || low_cmd.contains("nc -e") || low_cmd.contains("socat exec:") {
             out.push(make_finding(
                 ev,
                 "LIN-REVSHELL-009",
                 LogDomain::LinuxSystem,
                 Severity::Critical,
-                String::from("Linux Reverse Shell Execution"),
+                String::from("Linux Remote Interactive Shell Command"),
                 ev.command_line.clone(),
-                String::from("Interactive Linux reverse shell one-liner (`/dev/tcp/`, `nc -e`, `mkfifo`, `socat`) executed."),
-                String::from("Linux 리버스 셸 원라이너(`/dev/tcp/`, `nc -e`, `mkfifo`, `socat`) 실행이 탐지되었습니다."),
-            ));
-        }
-        if low_cmd.contains("memfd:") || low_cmd.contains("/dev/shm/") && low_cmd.contains("./")
-            || (low_cmd.contains("curl ") && (low_cmd.contains("| sh") || low_cmd.contains("| bash")))
-            || (low_cmd.contains("wget ") && (low_cmd.contains("| sh") || low_cmd.contains("| bash")))
-        {
-            out.push(make_finding(
-                ev,
-                "LIN-FILELESS-DROP-010",
-                LogDomain::LinuxSystem,
-                Severity::Critical,
-                String::from("Linux Fileless Execution (memfd / /dev/shm / curl|sh)"),
-                ev.command_line.clone(),
-                String::from("Fileless in-memory execution (`memfd:`, `/dev/shm`) or remote `curl|sh` dropper executed."),
-                String::from("Linux 메모리 파일리스 실행(`memfd:`, `/dev/shm`) 또는 원격 스크립트 파이프(`curl|sh`) 드롭퍼가 탐지되었습니다."),
-            ));
-        }
-        if low_cmd.contains("auditctl -d") || low_cmd.contains("auditctl -e 0") || low_cmd.contains("systemctl stop auditd")
-            || low_cmd.contains("histfile=/dev/null") || low_cmd.contains("history -c")
-            || (low_cmd.contains("/var/log/") && (low_cmd.contains("rm ") || low_cmd.contains("truncate ") || low_cmd.contains("shred ")))
-        {
-            out.push(make_finding(
-                ev,
-                "LIN-ANTIFORENSICS-011",
-                LogDomain::LinuxSystem,
-                Severity::Critical,
-                String::from("Linux Auditd Stop / Log Wipe / History Clear"),
-                ev.command_line.clone(),
-                String::from("Linux anti-forensics detected (`auditctl -D`, `auditd` stop, `/var/log/` wipe, or shell history clearing)."),
-                String::from("Linux `auditd` 감사 중지·규칙 삭제, `/var/log/` 로그 삭제 또는 셸 히스토리 은폐가 탐지되었습니다."),
-            ));
-        }
-        if low_cmd.contains("iptables -f") || low_cmd.contains("nft flush ruleset") || low_cmd.contains("ufw disable") || low_cmd.contains("setenforce 0") {
-            out.push(make_finding(
-                ev,
-                "LIN-DEFENSE-DISABLE-012",
-                LogDomain::LinuxSystem,
-                Severity::High,
-                String::from("Linux Firewall / SELinux Disabled"),
-                ev.command_line.clone(),
-                String::from("Host defense disabled (`iptables -F`, `nft flush`, `ufw disable`, or `setenforce 0`)."),
-                String::from("Linux 방화벽 규칙 초기화(`iptables -F`/`ufw disable`) 또는 SELinux 해제(`setenforce 0`)가 탐지되었습니다."),
+                String::from("Interactive remote network shell command recorded in Linux log."),
+                String::from("Linux 로그에서 원격 네트워크 셸 실행 명령이 기록되었습니다."),
             ));
         }
         let actor_low = ev.actor.to_ascii_lowercase();

@@ -28,30 +28,12 @@ pub const DISCLAIMER_SHORT_EN: &str = "Reference only: verify automated findings
 
 static CONSOLE_INIT: Once = Once::new();
 
-/// Best-effort, `#![forbid(unsafe_code)]` Windows console initialization:
-/// switches the attached console code page to UTF-8 and enables Virtual Terminal processing
-/// on legacy `conhost.exe` so ANSI colors and rounded box borders render cleanly.
+/// Best-effort, `#![forbid(unsafe_code)]` console initialization.
+///
+/// Intentionally spawns no external child processes (`chcp.com`, `cmd.exe`): UTF-8 console code
+/// page is configured statically via the embedded Windows `RT_MANIFEST` (`activeCodePage=UTF-8`).
 pub fn init_console() {
-    CONSOLE_INIT.call_once(|| {
-        #[cfg(windows)]
-        {
-            if io::stderr().is_terminal() {
-                use std::process::{Command, Stdio};
-                let _ = Command::new("chcp.com")
-                    .arg("65001")
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                let has_modern_term = std::env::var_os("WT_SESSION").is_some()
-                    || std::env::var_os("TERM_PROGRAM").is_some()
-                    || std::env::var_os("ConEmuANSI").is_some();
-                if !has_modern_term {
-                    // `cmd.exe /C ""` prints nothing and enables VT100 processing on Win10+ conhost.
-                    let _ = Command::new("cmd.exe").args(["/C", ""]).status();
-                }
-            }
-        }
-    });
+    CONSOLE_INIT.call_once(|| {});
 }
 
 /// Detect whether ANSI styling should be emitted to interactive terminal output.
@@ -372,26 +354,24 @@ pub fn format_u64_commas(n: u64) -> String {
     out
 }
 
-/// Open a generated report file with the OS default application (Excel on Windows).
+/// Report opening helper.
+///
+/// Intentionally avoids spawning `cmd.exe` / shell processes on Windows so the standalone
+/// read-only log analyzer carries zero `CreateProcessW` imports in its PE import table.
 pub fn open_file_in_os(path: &Path) -> Result<(), String> {
     #[cfg(windows)]
     {
-        use std::process::Command;
-        let path_str = path.to_string_lossy().to_string();
-        Command::new("cmd.exe")
-            .args(["/C", "start", "", &path_str])
-            .spawn()
-            .map_err(|e| format!("failed to launch Excel/default viewer: {e}"))?;
-        Ok(())
+        Err(format!(
+            "open the generated report directly from Explorer: {}",
+            path.display()
+        ))
     }
     #[cfg(not(windows))]
     {
-        use std::process::Command;
-        Command::new("xdg-open")
-            .arg(path)
-            .spawn()
-            .map_err(|e| format!("failed to launch default viewer: {e}"))?;
-        Ok(())
+        Err(format!(
+            "open the generated report directly: {}",
+            path.display()
+        ))
     }
 }
 

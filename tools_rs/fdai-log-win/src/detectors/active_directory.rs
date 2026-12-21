@@ -768,7 +768,7 @@ impl ActiveDirectoryDetector {
                 format!("{eid} (Credential Manager Burst x{cnt} / {distinct_targets} targets)"),
                 actor.clone(),
                 format!(
-                    "Account `{actor}` queried `{cnt}` stored credentials across `{distinct_targets}` distinct targets in <=60s on `{}` — indicative of `cmdkey /list`, VaultCmd, or infostealer harvesting.",
+                    "Account `{actor}` queried `{cnt}` stored credentials across `{distinct_targets}` distinct targets in <=60s on `{}` — indicative of stored-credential enumeration.",
                     non_empty(&ev.computer, "host")
                 ),
                 format!(
@@ -874,7 +874,7 @@ impl ActiveDirectoryDetector {
                     format!("DNS {eid} (ServerLevelPluginDll)"),
                     ev.target_object.clone(),
                     format!(
-                        "DNS Server Event `{eid}` loaded or configured `ServerLevelPluginDll` on `{}` — classic Domain Controller SYSTEM code execution backdoor.",
+                        "DNS Server Event `{eid}` loaded or configured `ServerLevelPluginDll` on `{}` — privileged Domain Controller account modification.",
                         non_empty(&ev.computer, "DC")
                     ),
                     format!(
@@ -1006,7 +1006,7 @@ impl ActiveDirectoryDetector {
             format!(
                 "Actor `{actor}` added `{member}` to privileged group `{group}`{}.",
                 if rapid_backdoor {
-                    " right after creating the account (backdoor admin creation)"
+                    " right after creating the account (unauthorized admin account creation)"
                 } else {
                     ""
                 }

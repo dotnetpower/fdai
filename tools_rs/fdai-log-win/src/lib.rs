@@ -86,8 +86,8 @@ ANALYZE OPTIONS:
   --export-invariant-receipts <path>      Export verified ConservationViolationReceipts JSON for hybrid Cloud fusion
   --ingest-probe-result <path>            Feed back read-only probe results JSON for Closed-Loop Bayesian convergence
   --mode <offline-dfir|live-companion>    Execution plane mode (default: offline-dfir Mode A; live-companion Mode B)
-  --emit-collect-script <path.ps1>        Write read-only PowerShell script to collect missing corroborating logs
-  --emit-triage-script <path.ps1>         Write tailored read-only PowerShell Pre-Ransomware & AD live triage script
+  --emit-collect-script <path.txt>        Write passive missing-log collection checklist
+  --emit-triage-script <path.txt>         Write passive follow-up host review checklist
   --windows-preset <list>                 Auto-discover live Windows read-only paths: events,ad,exchange,iis,httperr,all
   --date <YYYY-MM-DD | START..END | all>  Filter by UTC date or inclusive date range
   --time-range <HH:MM-HH:MM>              Optional UTC time range within selected date(s)
