@@ -1325,7 +1325,7 @@ pub const EXTENDED_RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Privilege Escalation",
         title_en: "Potato Family / PrintSpoofer `SeImpersonatePrivilege` SYSTEM Escalation",
         title_ko: "Potato 계열 · PrintSpoofer 토큰 탈취 SYSTEM 권한 상승",
-        what_en: "Known token-impersonation exploit tool (Juicy/Rogue/Sweet/GodPotato or PrintSpoofer) detected.",
+        what_en: "Known token-impersonation exploit tool (Potato family or PrintSpoofer) detected.",
         what_ko: "서비스 계정의 SeImpersonatePrivilege를 악용하는 Potato 계열 또는 PrintSpoofer 실행 흔적이 탐지되었습니다.",
         impact_en: "Escalates IIS/MSSQL service account footholds directly to `NT AUTHORITY\\SYSTEM`.",
         impact_ko: "웹(IIS)·DB 서비스 계정 침투가 즉시 서버 최고 권한(SYSTEM) 장악으로 확대됩니다.",

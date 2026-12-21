@@ -369,8 +369,6 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
         any_of: &[
             "llmnr_nbtns_poisoning_detected",
             "responder_ntlm_capture_alert",
-            "responder.py",
-            "inveigh.ps1",
         ],
         exclude_any: &[],
         #[cfg(test)]
@@ -413,8 +411,6 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
         any_of: &[
             "smb_ntlm_relay_detected",
             "smbv1_ms17_010_probe",
-            "ntlmrelayx.py",
-            "impacket-ntlmrelayx",
         ],
         exclude_any: &[],
         #[cfg(test)]

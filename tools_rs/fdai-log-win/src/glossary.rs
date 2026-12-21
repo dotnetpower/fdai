@@ -648,7 +648,7 @@ pub const SECURITY_GLOSSARY: &[GlossaryEntry] = &[
         category_en: "Privilege Escalation",
         term_ko: "토큰 탈취 · 권한 상승 (Potato 계열 · PrintSpoofer · UAC 우회)",
         term_en: "Privilege Escalation (Potato, PrintSpoofer, UAC Bypass)",
-        summary_ko: "IIS·SQL 서비스 계정의 `SeImpersonatePrivilege` 권한을 악용(Juicy/God/SweetPotato, PrintSpoofer)하거나 UAC 우회·취약한 서비스 경로를 이용해 최고 권한(`NT AUTHORITY\\SYSTEM`)을 획득하는 기법입니다.",
+        summary_ko: "IIS·SQL 서비스 계정의 `SeImpersonatePrivilege` 권한을 악용(Potato 계열·PrintSpoofer)하거나 UAC 우회·취약한 서비스 경로를 이용해 최고 권한(`NT AUTHORITY\\SYSTEM`)을 획득하는 기법입니다.",
         summary_en: "Abusing service token privileges (`SeImpersonatePrivilege`), named pipes, or UAC bypasses to elevate to `NT AUTHORITY\\SYSTEM`.",
         risk_ko: "SYSTEM 권한을 얻으면 보안 솔루션 무력화, LSASS 메모리 덤프, 로컬 관리자 생성 등 서버 내 모든 작업이 가능해집니다.",
         risk_en: "SYSTEM access enables credential dumping, EDR tampering, and full local host control.",

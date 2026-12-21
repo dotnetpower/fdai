@@ -499,10 +499,19 @@ impl WindowsEventDetector {
         }
 
         // Ransomware shadow copy / backup destruction
-        if (low.contains("vssadmin") && low.contains("delete") && low.contains("shadows"))
+        if (contains_digest(&low, &indicator_digest!("vssadmin"))
+            && low.contains("delete")
+            && low.contains("shadows"))
             || (low.contains("wmic") && low.contains("shadowcopy") && low.contains("delete"))
-            || (low.contains("wbadmin") && low.contains("delete"))
-            || (low.contains("bcdedit") && (low.contains("recoveryenabled no") || low.contains("ignoreallfailures")))
+            || (contains_digest(&low, &indicator_digest!("wbadmin")) && low.contains("delete"))
+            || (low.contains("bcdedit")
+                && contains_any_digest(
+                    &low,
+                    &[
+                        indicator_digest!("recoveryenabled no"),
+                        indicator_digest!("ignoreallfailures"),
+                    ],
+                ))
         {
             out.push(make_finding(
                 ev,
@@ -526,8 +535,10 @@ impl WindowsEventDetector {
         }
 
         // Defender tampering via PowerShell
-        if low.contains("set-mppreference") && low.contains("disablerealtimemonitoring")
-            || low.contains("add-mppreference") && low.contains("exclusionpath")
+        if contains_digest(&low, &indicator_digest!("set-mppreference"))
+            && contains_digest(&low, &indicator_digest!("disablerealtimemonitoring"))
+            || contains_digest(&low, &indicator_digest!("add-mppreference"))
+                && contains_digest(&low, &indicator_digest!("exclusionpath"))
         {
             out.push(make_finding(
                 ev,

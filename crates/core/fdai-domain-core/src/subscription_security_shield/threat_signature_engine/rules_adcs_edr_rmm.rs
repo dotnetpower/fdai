@@ -148,9 +148,6 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
         any_of: &[
             "sharphound_ldap_enum_burst",
             "bloodhound_collector_detected",
-            "sharphound.exe",
-            "invoke-bloodhound",
-            "bloodhound-python",
         ],
         exclude_any: &[],
         #[cfg(test)]
@@ -346,11 +343,6 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
         any_of: &[
             "seimpersonate_potato_escalation",
             "named_pipe_system_impersonation",
-            "godpotato",
-            "juicypotato",
-            "printspoofer",
-            "sweetpotato",
-            "efspotato",
         ],
         exclude_any: &[],
         #[cfg(test)]
@@ -372,9 +364,6 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
         any_of: &[
             "defender_exclusion_path_added",
             "add_mppreference_exclusion_abuse",
-            "add-mppreference -exclusionpath",
-            "add-mppreference -exclusionprocess",
-            "add-mppreference -exclusionextension",
         ],
         exclude_any: &[],
         #[cfg(test)]

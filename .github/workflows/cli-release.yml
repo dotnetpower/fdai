@@ -154,7 +154,13 @@ jobs:
             "get-keystrokes", "minidumpwritedump", "amsiutils",
             "amsiinitfailed", "amsiscanbuffer", "etweventwrite",
             "writeprocessmemory", "nanodump", "handlekatz", "pypykatz",
-            "sharpdpapi", "lazagne", "sharpchrome", "hackbrowserdata"
+            "sharpdpapi", "lazagne", "sharpchrome", "hackbrowserdata",
+            "godpotato", "juicypotato", "sweetpotato", "efspotato",
+            "rottenpotato", "roguepotato", "badpotato", "rtcore64.sys",
+            "dbutil_2_3.sys", "zamguard64.sys", "edrsilencer", "invoke-phantom",
+            "responder.py", "invoke-inveigh", "rubeus kerberoast",
+            "impacket-getuserspns", "set-mppreference -disablerealtimemonitoring",
+            "add-mppreference -exclusionpath"
           )
           $rawBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exePath).Path)
           $asciiText = [System.Text.Encoding]::ASCII.GetString($rawBytes).ToLowerInvariant()

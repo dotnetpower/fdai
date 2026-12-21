@@ -5,7 +5,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_domain_core::indicator_digest;
-use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_any_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::{
+    contains_any_digest, contains_digest,
+};
 
 use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 use crate::rules_catalog::lookup_rule;
@@ -1142,7 +1144,8 @@ impl ActiveDirectoryDetector {
             || text.contains("reg.exe save hklm\\sam")
             || text.contains("reg save hklm\\system")
             || text.contains("reg save hklm\\security")
-            || text.contains("comsvcs.dll") && (text.contains("minidump") || text.contains("#24"))
+            || contains_digest(&text, &indicator_digest!("comsvcs.dll"))
+                && (contains_digest(&text, &indicator_digest!("minidump")) || text.contains("#24"))
             || contains_any_digest(
                 &text,
                 &[
@@ -1186,18 +1189,23 @@ impl ActiveDirectoryDetector {
         }
 
         // AD Reconnaissance indicators
-        if text.contains("sharphound")
-            || text.contains("invoke-bloodhound")
-            || text.contains("bloodhound-python")
-            || text.contains("adfind.exe")
-            || text.contains("adfind -f")
-            || text.contains("powerview")
-            || text.contains("nltest /dclist")
+        if contains_any_digest(
+            &text,
+            &[
+                indicator_digest!("sharphound"),
+                indicator_digest!("invoke-bloodhound"),
+                indicator_digest!("bloodhound-python"),
+                indicator_digest!("adfind.exe"),
+                indicator_digest!("adfind -f"),
+                indicator_digest!("powerview"),
+                indicator_digest!("certify.exe"),
+                indicator_digest!("certipy"),
+            ],
+        ) || text.contains("nltest /dclist")
             || text.contains("nltest /domain_trusts")
             || text.contains("net group \"domain admins\" /domain")
-            || text.contains("rubeus") && (text.contains("kerberoast") || text.contains("asreproast"))
-            || text.contains("certify.exe")
-            || text.contains("certipy")
+            || contains_digest(&text, &indicator_digest!("rubeus"))
+                && (text.contains("kerberoast") || text.contains("asreproast"))
         {
             out.push(make_finding(
                 ev,

@@ -426,12 +426,61 @@ pub fn normalize_threat_payload(raw: &str) -> String {
 
 fn rule_any_of_digests(rule_id: &str) -> &'static [indicator_digest::IndicatorDigest] {
     match rule_id {
+        "SIGMA-EDR-RANSOM-001" => &[
+            crate::indicator_digest!("vssadmin delete shadows"),
+            crate::indicator_digest!("wbadmin delete catalog"),
+            crate::indicator_digest!("bcdedit /set {default} recoveryenabled no"),
+            crate::indicator_digest!("shadowcopy delete"),
+        ],
+        "SIGMA-EDR-RANSOM-002" => &[
+            crate::indicator_digest!(".lockbit"),
+            crate::indicator_digest!(".blackcat"),
+            crate::indicator_digest!(".akira"),
+        ],
         "SIGMA-EDR-CRED-003" => &[
+            crate::indicator_digest!("comsvcs.dll minidump"),
+            crate::indicator_digest!("procdump -ma lsass"),
             crate::indicator_digest!("sekurlsa::logonpasswords"),
             crate::indicator_digest!("mimikatz"),
         ],
         "SIGMA-EDR-CRED-004" => &[crate::indicator_digest!("lsadump::dcsync")],
-        "SIGMA-EDR-PS-011" => &[crate::indicator_digest!("amsiinitfailed")],
+        "SIGMA-EDR-CRED-005" => &[
+            crate::indicator_digest!("rubeus kerberoast"),
+            crate::indicator_digest!("impacket-getuserspns"),
+        ],
+        "SIGMA-EDR-PS-011" => &[
+            crate::indicator_digest!("amsiinitfailed"),
+            crate::indicator_digest!("downloadstring('http"),
+        ],
+        "SIGMA-EDR-EVAS-018" => &[
+            crate::indicator_digest!("wevtutil cl security"),
+            crate::indicator_digest!("set-mppreference -disablerealtimemonitoring"),
+        ],
+        "SIGMA-AD-BLOODHOUND-006" => &[
+            crate::indicator_digest!("sharphound.exe"),
+            crate::indicator_digest!("invoke-bloodhound"),
+            crate::indicator_digest!("bloodhound-python"),
+        ],
+        "SIGMA-WIN-POTATO-015" => &[
+            crate::indicator_digest!("godpotato"),
+            crate::indicator_digest!("juicypotato"),
+            crate::indicator_digest!("printspoofer"),
+            crate::indicator_digest!("sweetpotato"),
+            crate::indicator_digest!("efspotato"),
+        ],
+        "SIGMA-WIN-DEFEXCL-016" => &[
+            crate::indicator_digest!("add-mppreference -exclusionpath"),
+            crate::indicator_digest!("add-mppreference -exclusionprocess"),
+            crate::indicator_digest!("add-mppreference -exclusionextension"),
+        ],
+        "NET-MITM-LLMNR-001" => &[
+            crate::indicator_digest!("responder.py"),
+            crate::indicator_digest!("inveigh.ps1"),
+        ],
+        "NET-SMB-RELAY-003" => &[
+            crate::indicator_digest!("ntlmrelayx.py"),
+            crate::indicator_digest!("impacket-ntlmrelayx"),
+        ],
         _ => &[],
     }
 }

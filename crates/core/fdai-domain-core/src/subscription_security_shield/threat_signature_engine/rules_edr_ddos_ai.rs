@@ -31,12 +31,7 @@ pub(super) const RULES_EDR_DDOS_AI: &[ThreatRuleSpec] = &[
         owner_agent: "Forseti",
         signal_kind: ActivitySignalKind::BackupOrRecoveryNeutralized,
         all_of: &[],
-        any_of: &[
-            "vssadmin delete shadows",
-            "wbadmin delete catalog",
-            "bcdedit /set {default} recoveryenabled no",
-            "shadowcopy delete",
-        ],
+        any_of: &[],
         exclude_any: &[],
         #[cfg(test)]
         sample_trigger: "EDR ProcessCreate: vssadmin delete shadows /all /quiet",
@@ -58,9 +53,6 @@ pub(super) const RULES_EDR_DDOS_AI: &[ThreatRuleSpec] = &[
             "mass_file_encryption_burst",
             "high_entropy_rename_spike",
             "ransom_note_readme_created",
-            ".lockbit",
-            ".blackcat",
-            ".akira",
         ],
         exclude_any: &[],
         #[cfg(test)]
@@ -81,8 +73,6 @@ pub(super) const RULES_EDR_DDOS_AI: &[ThreatRuleSpec] = &[
         all_of: &[],
         any_of: &[
             "lsass_memory_dump",
-            "comsvcs.dll minidump",
-            "procdump -ma lsass",
         ],
         exclude_any: &[],
         #[cfg(test)]
@@ -125,8 +115,6 @@ pub(super) const RULES_EDR_DDOS_AI: &[ThreatRuleSpec] = &[
         any_of: &[
             "kerberoasting_rc4_tgs_burst",
             "asrep_roasting_detected",
-            "rubeus kerberoast",
-            "impacket-getuserspns",
         ],
         exclude_any: &[],
         #[cfg(test)]
@@ -262,7 +250,6 @@ pub(super) const RULES_EDR_DDOS_AI: &[ThreatRuleSpec] = &[
         any_of: &[
             "powershell -enc ",
             "powershell -encodedcommand",
-            "downloadstring('http",
             "amsi_bypass_detected",
         ],
         exclude_any: &[],
@@ -423,8 +410,6 @@ pub(super) const RULES_EDR_DDOS_AI: &[ThreatRuleSpec] = &[
         signal_kind: ActivitySignalKind::GuardrailOrResourceDeleted,
         all_of: &[],
         any_of: &[
-            "wevtutil cl security",
-            "set-mppreference -disablerealtimemonitoring",
             "systemctl stop auditd",
             "edr_sensor_tamper_detected",
         ],
