@@ -2,8 +2,8 @@
 title: FDAI 시작하기
 description: FDAI를 5분 안에 살펴보세요. 무엇을 하는지, 언제 적합한지, 다음에 무엇을 확인할지 알아봅니다.
 translation_of: get-started.md
-translation_source_sha: 171e0f68be778cfa275bffd51a91b06d3bea2de5
-translation_revised: 2026-10-22
+translation_source_sha: 4bc5a9274875fb49413095eba4ab5801f7794c13
+translation_revised: 2026-12-21
 ---
 
 # FDAI 시작하기
@@ -209,6 +209,9 @@ event -> event-ingest -> trust-router -> T0 | T1 | (T2 -> quality-gate)
 - **로컬 워크스테이션 준비**:
   [로컬 개발 빠른 시작](local-development-quickstart-ko.md)을 따라 Docker, 인증, 로컬 상태 및
   전체 Console 스택을 구성하세요.
+- **Lifecycle Hub로 설치 시작 (로컬 PC, Azure Linux VM, 상시 Hub)**:
+  [Lifecycle Hub 시작하기](lifecycle-hub-get-started-ko.md)를 따라 4단계 설치 마법사를 열고
+  조직 명명 규칙을 설정한 뒤 Azure에 배포하세요.
 - **Azure 환경 배포**:
   [배포 사전 검사](../roadmap/deployment/deployment-preflight-ko.md)를 수행한 다음
   [배포 빠른 시작](deploy-quickstart-ko.md)과 상세

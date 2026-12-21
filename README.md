@@ -177,6 +177,9 @@ make console-v4-up
 # Run Release Hub (Pure-Rust server + prebuilt UI) -> http://127.0.0.1:8022
 make release-hub-up
 
+# Run Lifecycle Hub (Azure Setup Wizard + fleet UI) -> http://127.0.0.1:8021
+make lifecycle-hub-up
+
 # Or start all 9 Pure-Rust services together (Core + Operator + Hubs + Console v4)
 make rust-fullstack-up
 # Stop all 9 services
@@ -186,6 +189,7 @@ make rust-fullstack-down
 - **Local quickstart (Console Web, Release Hub, Docker DB)**: [docs/user-guide/local-development-quickstart.md](docs/user-guide/local-development-quickstart.md)
 - **Developer checklist**: [DEVELOPING.md](DEVELOPING.md)
 - **User guide**: [docs/user-guide/get-started.md](docs/user-guide/get-started.md)
+- **Lifecycle Hub Get Started (Local PC, Azure Linux VM, Always-on Azure Hub)**: [docs/user-guide/lifecycle-hub-get-started.md](docs/user-guide/lifecycle-hub-get-started.md)
 - **Deploy to Azure**: [docs/user-guide/deploy-quickstart.md](docs/user-guide/deploy-quickstart.md).
   Clone deployment selects signed images through `hub.msfdai.com`; explicit source and offline
   installation remain available. Release Hub operators can view self-reported subscription requests.
@@ -202,6 +206,7 @@ lives in a separate fork, wired through the composition root
 |----------------|------|
 | Running Console Web, Release Hub, and the local stack | [docs/user-guide/local-development-quickstart.md](docs/user-guide/local-development-quickstart.md) |
 | Local developer setup checklist | [DEVELOPING.md](DEVELOPING.md) |
+| Lifecycle Hub setup (local PC, Azure Linux VM, always-on Hub) | [docs/user-guide/lifecycle-hub-get-started.md](docs/user-guide/lifecycle-hub-get-started.md) |
 | Release Hub local startup and UI | [lifecycle_rs/release-hub/README.md](lifecycle_rs/release-hub/README.md) |
 | Azure subscription deployment | [docs/user-guide/deploy-quickstart.md](docs/user-guide/deploy-quickstart.md) |
 | The control loop and 3-tier routing | [architecture.instructions.md](.github/instructions/architecture.instructions.md) |

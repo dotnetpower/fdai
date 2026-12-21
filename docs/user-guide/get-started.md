@@ -226,6 +226,9 @@ is not enough on its own.
 - **Prepare a local workstation**: Follow the
   [Local Development Quickstart](local-development-quickstart.md) to configure Docker,
   authentication, local state, and the complete Console stack.
+- **Install with Lifecycle Hub (Local PC, Azure Linux VM, or Always-on Hub)**: Follow
+  [Lifecycle Hub Get Started](lifecycle-hub-get-started.md) to launch the 4-step Setup Wizard,
+  configure organization naming rules, and deploy into Azure.
 - **Deploy an Azure environment**: Follow
   [deployment preflight](../roadmap/deployment/deployment-preflight.md), then
   [Deploy Quickstart](deploy-quickstart.md) and the detailed
