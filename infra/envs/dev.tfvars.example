@@ -103,3 +103,21 @@ additional_tags = {
 # Must not overlap the ops hub VNet (ops_address_space, default 10.70.0.0/24).
 # app_vnet_name          = "vnet-fdai-dev-krc"
 # app_vnet_address_space = "10.60.0.0/24"
+
+# Optional custom enterprise resource naming convention (null keeps Microsoft CAF defaults).
+# Pattern: [prefix]-[org_code]-[system_code]-[type_code]-[workload_code]-[mgmt_code]-[zone_code]-[postfix]
+# Run `terraform plan` to review `output.planned_resource_names` before apply.
+# naming_convention = {
+#   org_code      = "acme"
+#   system_code   = "fdai"
+#   workload_code = "prd"
+#   mgmt_code     = ""
+#   zone_code     = "pri"
+#   prefix        = ""
+#   postfix       = ""
+#   type_codes    = { vnet = "vnet", subnet = "sbn", acr = "acr", kv = "kv", eh = "eh", postgres = "pgdb" }
+# }
+# resource_name_overrides = {
+#   subnet_infra    = "acme-fdai-sbn-app-pri"
+#   subnet_postgres = "acme-fdai-sbn-db-pri"
+# }

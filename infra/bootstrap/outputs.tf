@@ -35,6 +35,18 @@ output "ops_vnet_name" {
   description = "Ops (hub) VNet name (peering back-reference)."
 }
 
+output "planned_resource_names" {
+  description = "Pre-creation manifest of resolved ops/hub Azure resource names."
+  value = {
+    resource_group = local.ops_rg_name
+    vnet           = local.ops_vnet_name
+    subnet_runner  = local.ops_runner_subnet_name
+    subnet_pe      = local.ops_pe_subnet_name
+    runner_vm      = local.runner_vm_name
+    runner_nic     = local.runner_nic_name
+  }
+}
+
 output "state_storage_account_name" {
   value       = local.state_account_name
   description = "Terraform remote-state storage account. Feed to `terraform init -backend-config` in the app config / CI workflow."

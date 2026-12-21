@@ -100,6 +100,39 @@ variable "ops_vnet_name" {
   }
 }
 
+variable "ops_resource_group_name" {
+  description = "Optional ops (hub) resource group name. Null keeps rg-<workload>-ops-<region_short>."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ops_resource_group_name == null || can(regex("^[A-Za-z0-9][A-Za-z0-9._()-]{0,88}[A-Za-z0-9_()-]$", var.ops_resource_group_name))
+    error_message = "ops_resource_group_name must be null or a valid Azure resource group name (2-90 chars, no trailing period)."
+  }
+}
+
+variable "ops_runner_subnet_name" {
+  description = "Optional runner subnet name inside the ops VNet. Null keeps 'snet-runner'."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ops_runner_subnet_name == null || can(regex("^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$", var.ops_runner_subnet_name))
+    error_message = "ops_runner_subnet_name must be null or a valid Azure subnet name (1-80 chars, alphanumeric start/end)."
+  }
+}
+
+variable "ops_pe_subnet_name" {
+  description = "Optional private-endpoint subnet name inside the ops VNet. Null keeps 'snet-pe'."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ops_pe_subnet_name == null || can(regex("^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$", var.ops_pe_subnet_name))
+    error_message = "ops_pe_subnet_name must be null or a valid Azure subnet name (1-80 chars, alphanumeric start/end)."
+  }
+}
+
 variable "runner_subnet_prefix" {
   description = "Subnet prefix for the runner VM NIC inside the ops VNet. Null derives the first quarter of ops_address_space."
   type        = string

@@ -130,7 +130,7 @@ create_profiled_core_aca() {
       then {name, secretRef: (.value | ltrimstr("secretref:"))} else . end]')" || return 1
   # ARM receives secret values on standard input, not in CLI arguments, files, or logs.
   jq -cn --arg location "$REGION" --arg identity "$UAMI_CORE_ID" --arg environment "$environment" \
-    --arg image "$image" --arg registry "$ACR_LOGIN" --argjson vars "$env_data" \
+    --arg image "$image" --arg registry "$ACR_LOGIN" --arg coreName "${CA_CORE_NAME:-ca-fdai-core}" --argjson vars "$env_data" \
     --rawfile database /dev/fd/3 --rawfile control /dev/fd/4 \
     --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
       {location: $location, identity: {type:"UserAssigned",userAssignedIdentities:{($identity):{}}},
@@ -139,19 +139,19 @@ create_profiled_core_aca() {
          registries:[{server:$registry,identity:$identity}],
          secrets:[{name:"fdai-database-url",value:$database},{name:"operator-control-token",value:$control},
                   {name:"installation-credential",value:$credential},{name:"entitlement-recipient",value:$recipient}]},
-         template:{scale:{minReplicas:1,maxReplicas:2},containers:[{name:"ca-fdai-core",
+         template:{scale:{minReplicas:1,maxReplicas:2},containers:[{name:$coreName,
            image:$image,resources:{cpu:0.5,memory:"1Gi"},
            env:($vars + [{name:"FDAI_RUNTIME_INSTALLATION_CREDENTIAL",secretRef:"installation-credential"},
                          {name:"FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY",secretRef:"entitlement-recipient"}])}]}}}
     ' 3< <(printf '%s' "$FDAI_DB_DSN") 4< <(printf '%s' "$OPERATOR_CONTROL_TOKEN") |
-    az rest --method put --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/ca-fdai-core?api-version=2025-01-01" \
+    az rest --method put --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME:-ca-fdai-core}?api-version=2025-01-01" \
       --body @/dev/stdin --headers Content-Type=application/json --output none 2>/dev/null || {
     echo "ERROR: could not configure the private Core installation profile on Container Apps." >&2
     return 1
   }
   local provisioning
   for _ in {1..24}; do
-    provisioning="$(az containerapp show -g "$RG" -n ca-fdai-core --query properties.provisioningState -o tsv)" || return 1
+    provisioning="$(az containerapp show -g "$RG" -n "${CA_CORE_NAME:-ca-fdai-core}" --query properties.provisioningState -o tsv)" || return 1
     case "$provisioning" in
       Succeeded) return 0 ;;
       Failed|Canceled) break ;;
@@ -186,9 +186,9 @@ report_install_readback() {
   for component in console-v4 operator-service core-control-plane; do
     image="$(application_image "$component")" || return 1
     case "$RUNTIME/$component" in
-      aca/console-v4) name=ca-fdai-console-v4 ;;
-      aca/operator-service) name=ca-fdai-operator ;;
-      aca/core-control-plane) name=ca-fdai-core ;;
+      aca/console-v4) name="${CA_CONSOLE_NAME:-ca-fdai-console-v4}" ;;
+      aca/operator-service) name="${CA_OPERATOR_NAME:-ca-fdai-operator}" ;;
+      aca/core-control-plane) name="${CA_CORE_NAME:-ca-fdai-core}" ;;
       aks/*) name="fdai-$component" ;;
     esac
     if [[ "$RUNTIME" == "aca" ]]; then

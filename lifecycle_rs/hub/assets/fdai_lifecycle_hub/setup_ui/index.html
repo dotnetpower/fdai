@@ -279,6 +279,58 @@
                     </div>
                   </div>
                 </div>
+                <details id="naming-disclosure" class="setup-disclosure setup-disclosure--card">
+                  <summary data-i18n="namingSectionTitle">Resource naming convention &amp; pre-creation name preview</summary>
+                  <div class="naming-builder">
+                    <div class="naming-mode-row">
+                      <label class="naming-mode-opt"><input type="radio" name="naming-mode" value="caf" checked> <span data-i18n="namingModeCaf">Standard CAF (default)</span></label>
+                      <label class="naming-mode-opt"><input type="radio" name="naming-mode" value="custom"> <span data-i18n="namingModeCustom">Custom organization pattern</span></label>
+                      <button id="naming-reset-overrides" type="button" class="link-btn" hidden data-i18n="namingResetOverrides">Reset manual edits</button>
+                    </div>
+                    <p class="hint" data-i18n="namingPatternHint">Pattern: [prefix]-[org]-[system]-[type]-[workload]-[mgmt]-[zone]-[postfix] (empty tokens omitted; hyphens stripped automatically for ACR &amp; Storage Account).</p>
+                    <div id="naming-custom-fields" class="naming-grid" hidden>
+                      <div class="field"><label class="field-label" for="naming-org" data-i18n="namingOrgLabel">Organization code</label><input id="naming-org" type="text" maxlength="12" placeholder="acme" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-system" data-i18n="namingSystemLabel">System code</label><input id="naming-system" type="text" maxlength="12" value="fdai" placeholder="fdai" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-workload" data-i18n="namingWorkloadLabel">Workload / Env code</label><input id="naming-workload" type="text" maxlength="12" placeholder="prd" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-mgmt" data-i18n="namingMgmtLabel">Management code</label><input id="naming-mgmt" type="text" maxlength="12" placeholder="01" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-zone" data-i18n="namingZoneLabel">Network zone (optional)</label><input id="naming-zone" type="text" maxlength="8" placeholder="pri / pub" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-prefix" data-i18n="namingPrefixLabel">Prefix (optional)</label><input id="naming-prefix" type="text" maxlength="16" autocomplete="off" spellcheck="false"></div>
+                      <div class="field"><label class="field-label" for="naming-postfix" data-i18n="namingPostfixLabel">Postfix (optional)</label><input id="naming-postfix" type="text" maxlength="16" autocomplete="off" spellcheck="false"></div>
+                    </div>
+                    <details id="naming-typecodes-disclosure" class="setup-disclosure" hidden>
+                      <summary data-i18n="namingTypeCodesTitle">Customize resource type codes (vnet, sbn, acr, pgdb, st, ...)</summary>
+                      <div class="naming-tc-grid">
+                        <label><span>RG</span><input id="tc-rg" data-tc="rg" type="text" maxlength="10" value="rg" spellcheck="false"></label>
+                        <label><span>VNet</span><input id="tc-vnet" data-tc="vnet" type="text" maxlength="10" value="vnet" spellcheck="false"></label>
+                        <label><span>Subnet</span><input id="tc-subnet" data-tc="subnet" type="text" maxlength="10" value="sbn" spellcheck="false"></label>
+                        <label><span>ACR</span><input id="tc-acr" data-tc="acr" type="text" maxlength="10" value="acr" spellcheck="false"></label>
+                        <label><span>PostgreSQL</span><input id="tc-postgres" data-tc="postgres" type="text" maxlength="10" value="pgdb" spellcheck="false"></label>
+                        <label><span>Storage</span><input id="tc-storage" data-tc="storage" type="text" maxlength="10" value="st" spellcheck="false"></label>
+                        <label><span>AKS</span><input id="tc-aks" data-tc="aks" type="text" maxlength="10" value="aks" spellcheck="false"></label>
+                        <label><span>ACA Env</span><input id="tc-cae" data-tc="cae" type="text" maxlength="10" value="cae" spellcheck="false"></label>
+                        <label><span>App</span><input id="tc-ca" data-tc="ca" type="text" maxlength="10" value="ca" spellcheck="false"></label>
+                        <label><span>Identity</span><input id="tc-uami" data-tc="uami" type="text" maxlength="10" value="id" spellcheck="false"></label>
+                        <label><span>Private EP</span><input id="tc-pe" data-tc="pe" type="text" maxlength="10" value="pep" spellcheck="false"></label>
+                      </div>
+                    </details>
+                    <p id="naming-error" class="field-error" role="alert" hidden></p>
+                    <div class="naming-preview-wrap">
+                      <div class="naming-preview-head">
+                        <strong data-i18n="namingPreviewHeading">Planned Azure resource names (editable before creation)</strong>
+                      </div>
+                      <table class="naming-table" aria-label="Planned Azure resource names">
+                        <thead>
+                          <tr>
+                            <th data-i18n="namingColResource">Resource</th>
+                            <th data-i18n="namingColName">Planned name</th>
+                            <th data-i18n="namingColStatus">Check</th>
+                          </tr>
+                        </thead>
+                        <tbody id="naming-preview-body"></tbody>
+                      </table>
+                    </div>
+                  </div>
+                </details>
                 <details class="setup-disclosure">
                   <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
                   <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
@@ -318,6 +370,23 @@
                 <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
                 <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
               </dl>
+              <div id="review-planned-card" class="review-planned-card" hidden>
+                <div class="review-planned-head">
+                  <strong data-i18n="reviewPlannedHeading">Pre-creation Azure resource name confirmation</strong>
+                  <span id="review-planned-count" class="badge"></span>
+                </div>
+                <p class="hint" data-i18n="reviewPlannedHelp">Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.</p>
+                <table class="naming-table naming-table--readonly" aria-label="Confirmed Azure resource names">
+                  <thead>
+                    <tr>
+                      <th data-i18n="namingColResource">Resource</th>
+                      <th data-i18n="namingColName">Exact name to create</th>
+                      <th data-i18n="namingColSource">Source</th>
+                    </tr>
+                  </thead>
+                  <tbody id="review-planned-body"></tbody>
+                </table>
+              </div>
               <form id="decision-form" class="decision-form">
                 <div id="exec-mode-picker" class="exec-mode-picker" role="radiogroup" aria-label="Execution mode" data-i18n-aria-label="execModeAria" hidden>
                   <label id="exec-mode-live-card" class="exec-mode-card">

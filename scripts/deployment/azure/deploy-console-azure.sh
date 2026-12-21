@@ -23,6 +23,9 @@
 #     [--storage-account <sa> --storage-share <share> --storage-type NfsAzureFile|AzureFile] \
 #     [--ephemeral-db] \
 #     [--vnet-name <name> --vnet-cidr <cidr, /16-/25; default: first free /24 from the reviewed pool>] \
+#     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
+#     [--env-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --pe-file-name <n>] \
+#     [--preview-names] [--yes] \
 #     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --aks-service-type ClusterIP|LoadBalancer --k8s-namespace <ns>] \
 #     [--custom-domain <fqdn> --dns-rg <rg> --dns-zone <zone>] \
 #     [--dry-run]
@@ -53,6 +56,29 @@ EPHEMERAL_DB=0
 VNET_NAME_OVERRIDE=""
 VNET_CIDR=""
 VNET_CIDR_EXPLICIT=0
+ALLOW_CUSTOM_NAMING=0
+NAMING_ORG=""
+NAMING_SYSTEM=""
+NAMING_WORKLOAD=""
+NAMING_MGMT=""
+NAMING_ZONE=""
+NAMING_PREFIX=""
+NAMING_POSTFIX=""
+NAMING_TYPE_CODES=""
+ENV_NAME_OVERRIDE=""
+SUBNET_ACA_OVERRIDE=""
+SUBNET_PE_OVERRIDE=""
+SUBNET_AKS_OVERRIDE=""
+PG_SERVER_OVERRIDE=""
+UAMI_CONSOLE_OVERRIDE=""
+UAMI_CORE_OVERRIDE=""
+CA_CONSOLE_OVERRIDE=""
+CA_OPERATOR_OVERRIDE=""
+CA_CORE_OVERRIDE=""
+CA_POSTGRES_OVERRIDE=""
+PE_FILE_OVERRIDE=""
+PREVIEW_NAMES=0
+AUTO_APPROVE_NAMES=0
 AKS_CLUSTER=""
 AKS_NODE_COUNT="2"
 AKS_VM_SIZE=""
@@ -201,33 +227,95 @@ azure_region_short() {
 validate_caf_rg() {
   local label="$1" val="$2"
   validate_azure_resource_group "$label" "$val"
-  if [[ ! "${val,,}" =~ ^rg- ]]; then
-    echo "ERROR: ${label} '${val}' must follow Microsoft CAF prefix 'rg-'" >&2
+  if [[ "$ALLOW_CUSTOM_NAMING" != "1" && ! "${val,,}" =~ ^rg- ]]; then
+    echo "ERROR: ${label} '${val}' must follow Microsoft CAF prefix 'rg-' (or pass --allow-custom-naming)" >&2
     exit 2
   fi
 }
 
 validate_caf_acr() {
   local val="$1"
-  if [[ ! "$val" =~ ^cr[a-z0-9]{3,48}$ ]]; then
-    echo "ERROR: --acr-name '${val}' must follow Microsoft CAF prefix 'cr' (5..50 lowercase alphanumeric, no hyphens)" >&2
+  if [[ "$ALLOW_CUSTOM_NAMING" == "1" ]]; then
+    if [[ ! "$val" =~ ^[a-z0-9]{5,50}$ ]]; then
+      echo "ERROR: --acr-name '${val}' must be 5..50 lowercase alphanumeric characters (Azure ARM rule)" >&2
+      exit 2
+    fi
+  elif [[ ! "$val" =~ ^cr[a-z0-9]{3,48}$ ]]; then
+    echo "ERROR: --acr-name '${val}' must follow Microsoft CAF prefix 'cr' (5..50 lowercase alphanumeric, or pass --allow-custom-naming)" >&2
     exit 2
   fi
 }
 
 validate_caf_storage_account() {
   local val="$1"
-  if [[ ! "$val" =~ ^st[a-z0-9]{1,22}$ ]]; then
-    echo "ERROR: --storage-account '${val}' must follow Microsoft CAF prefix 'st' (3..24 lowercase alphanumeric, no hyphens)" >&2
+  if [[ "$ALLOW_CUSTOM_NAMING" == "1" ]]; then
+    if [[ ! "$val" =~ ^[a-z0-9]{3,24}$ ]]; then
+      echo "ERROR: --storage-account '${val}' must be 3..24 lowercase alphanumeric characters (Azure ARM rule)" >&2
+      exit 2
+    fi
+  elif [[ ! "$val" =~ ^st[a-z0-9]{1,22}$ ]]; then
+    echo "ERROR: --storage-account '${val}' must follow Microsoft CAF prefix 'st' (3..24 lowercase alphanumeric, or pass --allow-custom-naming)" >&2
     exit 2
   fi
 }
 
 validate_caf_aks() {
   local val="$1"
-  if [[ ! "${val,,}" =~ ^aks-[a-z0-9][a-z0-9_-]{0,58}$ ]]; then
-    echo "ERROR: --aks-cluster '${val}' must follow Microsoft CAF prefix 'aks-' (1..63 chars)" >&2
+  if [[ "$ALLOW_CUSTOM_NAMING" == "1" ]]; then
+    if [[ ! "$val" =~ ^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$ ]]; then
+      echo "ERROR: --aks-cluster '${val}' must be 1..63 chars ([A-Za-z0-9_-], start/end alphanumeric)" >&2
+      exit 2
+    fi
+  elif [[ ! "${val,,}" =~ ^aks-[a-z0-9][a-z0-9_-]{0,58}$ ]]; then
+    echo "ERROR: --aks-cluster '${val}' must follow Microsoft CAF prefix 'aks-' (1..63 chars, or pass --allow-custom-naming)" >&2
     exit 2
+  fi
+}
+
+validate_arm_aca_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ || "$val" == *--* ]]; then
+    echo "ERROR: ${label} '${val}' must be 2..32 lowercase [a-z0-9-], start with a letter, end with alphanumeric, no '--'" >&2
+    exit 2
+  fi
+}
+
+validate_arm_pg_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]; then
+    echo "ERROR: ${label} '${val}' must be 3..63 lowercase [a-z0-9-], start/end alphanumeric" >&2
+    exit 2
+  fi
+}
+
+validate_arm_subnet_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$ ]]; then
+    echo "ERROR: ${label} '${val}' must be 1..80 chars ([A-Za-z0-9._-], start/end alphanumeric)" >&2
+    exit 2
+  fi
+}
+
+validate_arm_uami_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$ ]]; then
+    echo "ERROR: ${label} '${val}' must be 3..128 chars ([A-Za-z0-9_-], start alphanumeric)" >&2
+    exit 2
+  fi
+}
+
+validate_naming_token() {
+  local label="$1" val="$2" max_len="$3" allow_hyphen="$4"
+  local low="${val,,}"
+  if [[ -z "$low" ]]; then return 0; fi
+  if (( ${#low} > max_len )) || [[ "$low" == -* || "$low" == *- || "$low" == *--* ]]; then
+    echo "ERROR: invalid ${label} '${val}' (max ${max_len} chars, no leading/trailing/double '-')" >&2
+    exit 2
+  fi
+  if [[ "$allow_hyphen" == "1" ]]; then
+    [[ "$low" =~ ^[a-z0-9-]+$ ]] || { echo "ERROR: invalid ${label} '${val}' (lowercase [a-z0-9-] only)" >&2; exit 2; }
+  else
+    [[ "$low" =~ ^[a-z0-9]+$ ]] || { echo "ERROR: invalid ${label} '${val}' (lowercase [a-z0-9] only)" >&2; exit 2; }
   fi
 }
 
@@ -284,6 +372,29 @@ while [[ $# -gt 0 ]]; do
     --ephemeral-db) EPHEMERAL_DB=1; shift ;;
     --vnet-name) VNET_NAME_OVERRIDE="$2"; shift 2 ;;
     --vnet-cidr) VNET_CIDR="$2"; VNET_CIDR_EXPLICIT=1; shift 2 ;;
+    --allow-custom-naming) ALLOW_CUSTOM_NAMING=1; shift ;;
+    --naming-org) NAMING_ORG="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --naming-system) NAMING_SYSTEM="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --naming-workload) NAMING_WORKLOAD="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --naming-mgmt) NAMING_MGMT="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --naming-zone) NAMING_ZONE="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --naming-prefix) NAMING_PREFIX="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --naming-postfix) NAMING_POSTFIX="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --naming-type-codes) NAMING_TYPE_CODES="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --env-name) ENV_NAME_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --subnet-aca-name) SUBNET_ACA_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --subnet-pe-name) SUBNET_PE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --subnet-aks-name) SUBNET_AKS_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pg-server-name) PG_SERVER_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --uami-console-name) UAMI_CONSOLE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --uami-core-name) UAMI_CORE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --ca-console-name) CA_CONSOLE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --ca-operator-name) CA_OPERATOR_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --ca-core-name) CA_CORE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --ca-postgres-name) CA_POSTGRES_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pe-file-name) PE_FILE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --preview-names) PREVIEW_NAMES=1; shift ;;
+    --yes|-y) AUTO_APPROVE_NAMES=1; shift ;;
     --aks-cluster) AKS_CLUSTER="$2"; shift 2 ;;
     --aks-node-count) AKS_NODE_COUNT="$2"; shift 2 ;;
     --aks-vm-size) AKS_VM_SIZE="$2"; shift 2 ;;
@@ -497,6 +608,292 @@ if [[ "$DATABASE_MODE" == "self-hosted" && -n "$EXISTING_PG_SERVER" ]]; then
   exit 2
 fi
 
+[[ -n "$NAMING_ORG" ]] && validate_naming_token "--naming-org" "$NAMING_ORG" 12 0
+[[ -n "$NAMING_SYSTEM" ]] && validate_naming_token "--naming-system" "$NAMING_SYSTEM" 12 0
+[[ -n "$NAMING_WORKLOAD" ]] && validate_naming_token "--naming-workload" "$NAMING_WORKLOAD" 12 0
+[[ -n "$NAMING_MGMT" ]] && validate_naming_token "--naming-mgmt" "$NAMING_MGMT" 12 0
+[[ -n "$NAMING_ZONE" ]] && validate_naming_token "--naming-zone" "$NAMING_ZONE" 8 0
+[[ -n "$NAMING_PREFIX" ]] && validate_naming_token "--naming-prefix" "$NAMING_PREFIX" 16 1
+[[ -n "$NAMING_POSTFIX" ]] && validate_naming_token "--naming-postfix" "$NAMING_POSTFIX" 16 1
+[[ -n "$ENV_NAME_OVERRIDE" ]] && validate_arm_aca_name "--env-name" "$ENV_NAME_OVERRIDE"
+[[ -n "$SUBNET_ACA_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-aca-name" "$SUBNET_ACA_OVERRIDE"
+[[ -n "$SUBNET_PE_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-pe-name" "$SUBNET_PE_OVERRIDE"
+[[ -n "$SUBNET_AKS_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-aks-name" "$SUBNET_AKS_OVERRIDE"
+[[ -n "$PG_SERVER_OVERRIDE" ]] && validate_arm_pg_name "--pg-server-name" "$PG_SERVER_OVERRIDE"
+[[ -n "$UAMI_CONSOLE_OVERRIDE" ]] && validate_arm_uami_name "--uami-console-name" "$UAMI_CONSOLE_OVERRIDE"
+[[ -n "$UAMI_CORE_OVERRIDE" ]] && validate_arm_uami_name "--uami-core-name" "$UAMI_CORE_OVERRIDE"
+[[ -n "$CA_CONSOLE_OVERRIDE" ]] && validate_arm_aca_name "--ca-console-name" "$CA_CONSOLE_OVERRIDE"
+[[ -n "$CA_OPERATOR_OVERRIDE" ]] && validate_arm_aca_name "--ca-operator-name" "$CA_OPERATOR_OVERRIDE"
+[[ -n "$CA_CORE_OVERRIDE" ]] && validate_arm_aca_name "--ca-core-name" "$CA_CORE_OVERRIDE"
+[[ -n "$CA_POSTGRES_OVERRIDE" ]] && validate_arm_aca_name "--ca-postgres-name" "$CA_POSTGRES_OVERRIDE"
+[[ -n "$PE_FILE_OVERRIDE" ]] && validate_vnet_name "--pe-file-name" "$PE_FILE_OVERRIDE"
+
+declare -A NAMING_TC=(
+  [rg]="rg" [vnet]="vnet" [subnet]="sbn" [acr]="acr" [storage]="st"
+  [postgres]="pgdb" [aks]="aks" [cae]="cae" [ca]="ca" [uami]="id" [pe]="pep"
+)
+if [[ -n "$NAMING_TYPE_CODES" ]]; then
+  IFS=',' read -ra _tc_pairs <<<"$NAMING_TYPE_CODES"
+  for _pair in "${_tc_pairs[@]}"; do
+    [[ "$_pair" == *=* ]] || { echo "ERROR: invalid --naming-type-codes entry '${_pair}' (expected key=value)" >&2; exit 2; }
+    _k="${_pair%%=*}" _v="${_pair#*=}"
+    [[ -n "${NAMING_TC[$_k]+x}" ]] || { echo "ERROR: unknown type code key '${_k}' in --naming-type-codes" >&2; exit 2; }
+    validate_naming_token "--naming-type-codes(${_k})" "$_v" 10 0
+    [[ -n "$_v" ]] && NAMING_TC[$_k]="$_v"
+  done
+fi
+
+compose_naming_hyphen() {
+  local max_len="$1"; shift
+  local out="" part
+  for part in "$@"; do
+    part="${part#"${part%%[^-]*}"}"
+    part="${part%"${part##*[^-]}"}"
+    [[ -z "$part" ]] && continue
+    if [[ -n "$out" ]]; then out="${out}-${part}"; else out="$part"; fi
+  done
+  while [[ "$out" == *--* ]]; do out="${out//--/-}"; done
+  if (( ${#out} > max_len )); then
+    out="${out:0:max_len}"
+    out="${out%"${out##*[^-]}"}"
+  fi
+  printf '%s\n' "$out"
+}
+
+compose_naming_alnum() {
+  local max_len="$1"; shift
+  local joined="" part
+  for part in "$@"; do joined+="$part"; done
+  joined="${joined,,}"
+  joined="${joined//[^a-z0-9]/}"
+  printf '%s\n' "${joined:0:max_len}"
+}
+
+naming_pattern_active() {
+  [[ -n "$NAMING_ORG" || -n "$NAMING_SYSTEM" || -n "$NAMING_WORKLOAD" || -n "$NAMING_MGMT" || -n "$NAMING_ZONE" || -n "$NAMING_PREFIX" || -n "$NAMING_POSTFIX" || -n "$NAMING_TYPE_CODES" ]]
+}
+
+naming_build_hyphen() {
+  local kind="$1" role="$2" def_zone="$3" max_len="$4"
+  local sys="${NAMING_SYSTEM:-fdai}" tc="${NAMING_TC[$kind]}" zone="${NAMING_ZONE:-$def_zone}"
+  compose_naming_hyphen "$max_len" "$NAMING_PREFIX" "$NAMING_ORG" "$sys" "$tc" "$role" "$NAMING_WORKLOAD" "$NAMING_MGMT" "$zone" "$NAMING_POSTFIX"
+}
+
+naming_build_alnum() {
+  local kind="$1" max_len="$2"
+  local sys="${NAMING_SYSTEM:-fdai}" tc="${NAMING_TC[$kind]}"
+  compose_naming_alnum "$max_len" "$NAMING_PREFIX" "$NAMING_ORG" "$sys" "$NAMING_WORKLOAD" "$tc" "$NAMING_MGMT" "$NAMING_POSTFIX"
+}
+
+# Resolve every Azure resource name deterministically for the given region_short and sub_hash.
+resolve_all_resource_names() {
+  local rshort="$1" shash="$2" use_pat=0
+  if naming_pattern_active; then use_pat=1; fi
+  local shash_dash=""
+  [[ -n "$shash" ]] && shash_dash="-${shash}"
+
+  if [[ -z "$RG" ]]; then
+    if (( use_pat )); then RG="$(naming_build_hyphen rg "" "" 90)"
+    else RG="rg-fdai-${RUNTIME}-${rshort}${shash_dash}"; fi
+  fi
+  if [[ -z "$ACR_NAME" ]]; then
+    if (( use_pat )); then ACR_NAME="$(naming_build_alnum acr 50)"
+    else ACR_NAME="crfdaiconsole${shash}"; fi
+  fi
+  if [[ -n "$ENV_NAME_OVERRIDE" ]]; then
+    ENV_NAME="$ENV_NAME_OVERRIDE"
+  elif (( use_pat )); then
+    ENV_NAME="$(naming_build_hyphen cae "" "" 32)"
+  else
+    ENV_NAME="cae-fdai-console-${rshort}"
+  fi
+  if [[ -z "$AKS_CLUSTER" ]]; then
+    if (( use_pat )); then AKS_CLUSTER="$(naming_build_hyphen aks "" "" 63)"
+    else AKS_CLUSTER="aks-fdai-console-${rshort}${shash_dash}"; fi
+  fi
+  if [[ -n "$UAMI_CONSOLE_OVERRIDE" ]]; then
+    UAMI_CONSOLE="$UAMI_CONSOLE_OVERRIDE"
+  elif (( use_pat )); then
+    UAMI_CONSOLE="$(naming_build_hyphen uami console "" 128)"
+  else
+    UAMI_CONSOLE="id-fdai-console-${rshort}"
+  fi
+  if [[ -n "$UAMI_CORE_OVERRIDE" ]]; then
+    UAMI_CORE="$UAMI_CORE_OVERRIDE"
+  elif (( use_pat )); then
+    UAMI_CORE="$(naming_build_hyphen uami core "" 128)"
+  else
+    UAMI_CORE="id-fdai-core-observer-${rshort}"
+  fi
+  if [[ -n "$EXISTING_PG_SERVER" ]]; then
+    PG_SERVER="$EXISTING_PG_SERVER"
+  elif [[ -n "$PG_SERVER_OVERRIDE" ]]; then
+    PG_SERVER="$PG_SERVER_OVERRIDE"
+  elif (( use_pat )); then
+    PG_SERVER="$(naming_build_hyphen postgres "" "" 63)"
+  else
+    PG_SERVER="psql-fdai-console-${rshort}${shash_dash}"
+  fi
+  if [[ -n "$VNET_NAME_OVERRIDE" ]]; then
+    RESOLVED_VNET_NAME="$VNET_NAME_OVERRIDE"
+  elif (( use_pat )); then
+    RESOLVED_VNET_NAME="$(naming_build_hyphen vnet "" "" 64)"
+  else
+    RESOLVED_VNET_NAME="vnet-fdai-${RUNTIME}-${rshort}"
+  fi
+  if [[ -n "$SUBNET_ACA_OVERRIDE" ]]; then
+    SUBNET_ACA="$SUBNET_ACA_OVERRIDE"
+  elif (( use_pat )); then
+    SUBNET_ACA="$(naming_build_hyphen subnet app pri 80)"
+  else
+    SUBNET_ACA="snet-fdai-aca"
+  fi
+  if [[ -n "$SUBNET_PE_OVERRIDE" ]]; then
+    SUBNET_PE="$SUBNET_PE_OVERRIDE"
+  elif (( use_pat )); then
+    SUBNET_PE="$(naming_build_hyphen subnet db pri 80)"
+  else
+    SUBNET_PE="snet-fdai-pe"
+  fi
+  if [[ -n "$SUBNET_AKS_OVERRIDE" ]]; then
+    AKS_SUBNET_NAME="$SUBNET_AKS_OVERRIDE"
+  elif (( use_pat )); then
+    AKS_SUBNET_NAME="$(naming_build_hyphen subnet aks pri 80)"
+  else
+    AKS_SUBNET_NAME="snet-fdai-aks"
+  fi
+  if [[ -n "$CA_CONSOLE_OVERRIDE" ]]; then
+    CA_CONSOLE_NAME="$CA_CONSOLE_OVERRIDE"
+  elif (( use_pat )); then
+    CA_CONSOLE_NAME="$(naming_build_hyphen ca web "" 32)"
+  else
+    CA_CONSOLE_NAME="ca-fdai-console-v4"
+  fi
+  if [[ -n "$CA_OPERATOR_OVERRIDE" ]]; then
+    CA_OPERATOR_NAME="$CA_OPERATOR_OVERRIDE"
+  elif (( use_pat )); then
+    CA_OPERATOR_NAME="$(naming_build_hyphen ca ops "" 32)"
+  else
+    CA_OPERATOR_NAME="ca-fdai-operator"
+  fi
+  if [[ -n "$CA_CORE_OVERRIDE" ]]; then
+    CA_CORE_NAME="$CA_CORE_OVERRIDE"
+  elif (( use_pat )); then
+    CA_CORE_NAME="$(naming_build_hyphen ca core "" 32)"
+  else
+    CA_CORE_NAME="ca-fdai-core"
+  fi
+  if [[ -n "$CA_POSTGRES_OVERRIDE" ]]; then
+    CA_POSTGRES_NAME="$CA_POSTGRES_OVERRIDE"
+  elif (( use_pat )); then
+    CA_POSTGRES_NAME="$(naming_build_hyphen ca pg "" 32)"
+  else
+    CA_POSTGRES_NAME="ca-fdai-postgres"
+  fi
+  if [[ -z "$STORAGE_ACCOUNT" ]]; then
+    if (( use_pat )); then STORAGE_ACCOUNT="$(naming_build_alnum storage 24)"
+    else STORAGE_ACCOUNT="stfdaipgnfs${shash}"; fi
+  fi
+  if [[ -n "$PE_FILE_OVERRIDE" ]]; then
+    PE_FILE_NAME="$PE_FILE_OVERRIDE"
+  elif (( use_pat )); then
+    PE_FILE_NAME="$(naming_build_hyphen pe file "" 64)"
+  else
+    PE_FILE_NAME="pep-${STORAGE_ACCOUNT}-file"
+  fi
+
+  validate_caf_rg "--resource-group" "$RG"
+  validate_caf_acr "$ACR_NAME"
+  validate_vnet_name "--vnet-name" "$RESOLVED_VNET_NAME"
+  validate_arm_uami_name "--uami-console-name" "$UAMI_CONSOLE"
+  validate_arm_uami_name "--uami-core-name" "$UAMI_CORE"
+  if [[ "${UAMI_CONSOLE,,}" == "${UAMI_CORE,,}" ]]; then
+    echo "ERROR: --uami-console-name and --uami-core-name must be distinct to preserve least-privilege RBAC ('${UAMI_CONSOLE}')" >&2
+    exit 2
+  fi
+  if [[ "$RUNTIME" == "aca" ]]; then
+    validate_arm_aca_name "--env-name" "$ENV_NAME"
+    validate_arm_aca_name "--ca-console-name" "$CA_CONSOLE_NAME"
+    validate_arm_aca_name "--ca-operator-name" "$CA_OPERATOR_NAME"
+    validate_arm_aca_name "--ca-core-name" "$CA_CORE_NAME"
+    validate_arm_subnet_name "--subnet-aca-name" "$SUBNET_ACA"
+    local -A _ca_seen=()
+    local _ca_n
+    local -a _ca_list=("$CA_CONSOLE_NAME" "$CA_OPERATOR_NAME" "$CA_CORE_NAME")
+    if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
+      validate_arm_aca_name "--ca-postgres-name" "$CA_POSTGRES_NAME"
+      _ca_list+=("$CA_POSTGRES_NAME")
+    fi
+    for _ca_n in "${_ca_list[@]}"; do
+      if [[ -n "${_ca_seen[${_ca_n,,}]+x}" ]]; then
+        echo "ERROR: duplicate Container App name '${_ca_n}' across console/operator/core/postgres apps" >&2
+        exit 2
+      fi
+      _ca_seen[${_ca_n,,}]=1
+    done
+    if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
+      validate_caf_storage_account "$STORAGE_ACCOUNT"
+      if [[ "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
+        validate_arm_subnet_name "--subnet-pe-name" "$SUBNET_PE"
+        validate_vnet_name "--pe-file-name" "$PE_FILE_NAME"
+        if [[ "${SUBNET_ACA,,}" == "${SUBNET_PE,,}" ]]; then
+          echo "ERROR: --subnet-aca-name and --subnet-pe-name must be distinct ('${SUBNET_ACA}')" >&2
+          exit 2
+        fi
+      fi
+    fi
+  else
+    validate_caf_aks "$AKS_CLUSTER"
+    validate_arm_subnet_name "--subnet-aks-name" "$AKS_SUBNET_NAME"
+  fi
+  if [[ "$DATABASE_MODE" == "managed" ]]; then
+    validate_arm_pg_name "--pg-server-name" "$PG_SERVER"
+  fi
+}
+
+print_planned_resource_names() {
+  echo "[deploy-console-azure] Pre-Creation Azure Resource Name Manifest:"
+  printf '  %-28s : %s\n' "resource_group" "$RG"
+  printf '  %-28s : %s\n' "acr" "$ACR_NAME"
+  local show_vnet=0
+  if [[ "$RUNTIME" == "aks" || ("$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" && "$STORAGE_TYPE" == "NfsAzureFile") || -n "$VNET_NAME_OVERRIDE" || "$VNET_CIDR_EXPLICIT" == "1" ]]; then
+    show_vnet=1
+  fi
+  if (( show_vnet )); then
+    printf '  %-28s : %s\n' "vnet" "$RESOLVED_VNET_NAME"
+    if [[ "$RUNTIME" == "aca" ]]; then
+      printf '  %-28s : %s\n' "subnet_aca" "$SUBNET_ACA"
+      if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
+        printf '  %-28s : %s\n' "subnet_pe" "$SUBNET_PE"
+      fi
+    else
+      printf '  %-28s : %s\n' "subnet_aks" "$AKS_SUBNET_NAME"
+    fi
+  fi
+  if [[ "$RUNTIME" == "aca" ]]; then
+    printf '  %-28s : %s\n' "aca_env" "$ENV_NAME"
+    printf '  %-28s : %s\n' "ca_console" "$CA_CONSOLE_NAME"
+    printf '  %-28s : %s\n' "ca_operator" "$CA_OPERATOR_NAME"
+    printf '  %-28s : %s\n' "ca_core" "$CA_CORE_NAME"
+    if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
+      printf '  %-28s : %s\n' "ca_postgres" "$CA_POSTGRES_NAME"
+      if [[ "$EPHEMERAL_DB" == "0" ]]; then
+        printf '  %-28s : %s\n' "storage_account" "$STORAGE_ACCOUNT"
+        if [[ "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
+          printf '  %-28s : %s\n' "pe_file" "$PE_FILE_NAME"
+        fi
+      fi
+    fi
+  else
+    printf '  %-28s : %s\n' "aks_cluster" "$AKS_CLUSTER"
+  fi
+  if [[ "$DATABASE_MODE" == "managed" ]]; then
+    printf '  %-28s : %s\n' "postgres" "$PG_SERVER"
+  fi
+  printf '  %-28s : %s\n' "uami_console" "$UAMI_CONSOLE"
+  printf '  %-28s : %s\n' "uami_core" "$UAMI_CORE"
+}
+
 [[ -n "$REGION" ]] && validate_azure_region "$REGION"
 [[ -n "$SUBSCRIPTION_ID" ]] && validate_safe_slug "--subscription" "$SUBSCRIPTION_ID"
 [[ -n "$RG" ]] && validate_caf_rg "--resource-group" "$RG"
@@ -606,23 +1003,26 @@ else
   DB_PROFILE_LABEL="$( [[ "$DATABASE_MODE" == "managed" ]] && echo "postgres-flex" || echo "postgres-aca" )"
 fi
 
-if [[ "$DRY_RUN" == "1" ]]; then
+if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   REGION_DISPLAY="${REGION:-auto-same-region}"
   REGION_SHORT_DISPLAY="$( [[ -n "$REGION" ]] && azure_region_short "$REGION" || echo "auto" )"
-  if [[ -n "$RG" ]]; then
-    RG_DISPLAY="$RG"
-  else
-    if [[ -n "$SUBSCRIPTION_ID" ]]; then
-      DRY_SUB_ID="$SUBSCRIPTION_ID"
-    else
-      DRY_SUB_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
-    fi
-    if [[ -n "$DRY_SUB_ID" ]]; then
-      DRY_SUB_HASH="$(printf '%s' "$DRY_SUB_ID" | sha256sum | cut -c1-6)"
-      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_SHORT_DISPLAY}-${DRY_SUB_HASH}"
-    else
-      RG_DISPLAY="rg-fdai-${RUNTIME}-${REGION_SHORT_DISPLAY}"
-    fi
+  DRY_SUB_HASH=""
+  DRY_SUB_ID=""
+  if [[ -n "$SUBSCRIPTION_ID" ]]; then
+    DRY_SUB_ID="$SUBSCRIPTION_ID"
+  elif [[ -n "${AZURE_SUBSCRIPTION_ID:-}" ]]; then
+    DRY_SUB_ID="$AZURE_SUBSCRIPTION_ID"
+  elif [[ -z "$RG" ]] && ! naming_pattern_active; then
+    DRY_SUB_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
+  fi
+  if [[ -n "$DRY_SUB_ID" ]]; then
+    DRY_SUB_HASH="$(printf '%s' "$DRY_SUB_ID" | sha256sum | cut -c1-6)"
+  fi
+  resolve_all_resource_names "$REGION_SHORT_DISPLAY" "$DRY_SUB_HASH"
+  RG_DISPLAY="$RG"
+  if [[ "$PREVIEW_NAMES" == "1" ]]; then
+    print_planned_resource_names
+    exit 0
   fi
   echo "[deploy-console-azure] DRY-RUN plan (no Azure changes applied):"
   [[ -n "$SUBSCRIPTION_ID" ]] && echo "  subscription     : ${SUBSCRIPTION_ID}"
@@ -630,8 +1030,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
   echo "  database_mode    : ${DATABASE_MODE} (${DB_PROFILE_LABEL})"
   echo "  region           : ${REGION_DISPLAY}"
   echo "  resource_group   : ${RG_DISPLAY}"
-  DRY_VNET_DEFAULT="vnet-fdai-${RUNTIME}-${REGION_SHORT_DISPLAY}"
-  DRY_VNET_NAME="${VNET_NAME_OVERRIDE:-$DRY_VNET_DEFAULT}"
+  DRY_VNET_NAME="$RESOLVED_VNET_NAME"
   if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then
     if [[ "$RUNTIME" == "aks" ]]; then
       echo "  vnet             : ${DRY_VNET_NAME} (${VNET_CIDR}; aks=${VNET_CIDR}, overlay)"
@@ -649,12 +1048,12 @@ if [[ "$DRY_RUN" == "1" ]]; then
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
   if [[ "$RUNTIME" == "aca" ]]; then
-    echo "  compute_topology : ACA Environment + ca-fdai-core (internal:8014) + ca-fdai-operator (internal:8010) + ca-fdai-console-v4 (external:5290 + Easy Auth v2)"
+    echo "  compute_topology : ACA Environment (${ENV_NAME}) + ${CA_CORE_NAME} (internal:8014) + ${CA_OPERATOR_NAME} (internal:8010) + ${CA_CONSOLE_NAME} (external:5290 + Easy Auth v2)"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       if [[ "$EPHEMERAL_DB" == "1" ]]; then
-        echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pinned pgvector:pg16@sha256; mount=ephemeral-dev)"
+        echo "  database_target  : ACA internal TCP app ${CA_POSTGRES_NAME}:5432 (pinned pgvector:pg16@sha256; mount=ephemeral-dev)"
       else
-        echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pinned pgvector:pg16@sha256; persistent=${STORAGE_TYPE}, sa=${STORAGE_ACCOUNT:-auto-provision}, share=${STORAGE_SHARE:-fdai-pgdata})"
+        echo "  database_target  : ACA internal TCP app ${CA_POSTGRES_NAME}:5432 (pinned pgvector:pg16@sha256; persistent=${STORAGE_TYPE}, sa=${STORAGE_ACCOUNT:-auto-provision}, share=${STORAGE_SHARE:-fdai-pgdata})"
       fi
     else
       echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
@@ -667,6 +1066,7 @@ if [[ "$DRY_RUN" == "1" ]]; then
       echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
     fi
   fi
+  print_planned_resource_names
   exit 0
 fi
 
@@ -738,16 +1138,22 @@ if [[ -z "$REGION" ]]; then
 fi
 
 REGION_SHORT="$(azure_region_short "$REGION")"
-RG="${RG:-rg-fdai-${RUNTIME}-${REGION_SHORT}-${SUB_HASH}}"
-ACR_NAME="${ACR_NAME:-crfdaiconsole${SUB_HASH}}"
-ENV_NAME="cae-fdai-console-${REGION_SHORT}"
-AKS_CLUSTER="${AKS_CLUSTER:-aks-fdai-console-${REGION_SHORT}-${SUB_HASH}}"
-UAMI_CONSOLE="id-fdai-console-${REGION_SHORT}"
-UAMI_CORE="id-fdai-core-observer-${REGION_SHORT}"
-PG_SERVER="${EXISTING_PG_SERVER:-psql-fdai-console-${REGION_SHORT}-${SUB_HASH}}"
+resolve_all_resource_names "$REGION_SHORT" "$SUB_HASH"
 PG_RG="${EXISTING_PG_RG:-$RG}"
 PG_USER="fdaiadmin"
 PG_DB="fdai"
+
+print_planned_resource_names
+if [[ -t 0 && "$AUTO_APPROVE_NAMES" != "1" ]]; then
+  read -r -p "[deploy-console-azure] Proceed with creating these Azure resources? [y/N] " _confirm_names
+  case "$_confirm_names" in
+    y|Y|yes|YES) ;;
+    *)
+      echo "[deploy-console-azure] Aborted before creating any Azure resources."
+      exit 0
+      ;;
+  esac
+fi
 
 prepare_installation_licensing
 if [[ -n "$ENROLLMENT_TENANT" ]]; then
@@ -1368,9 +1774,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     NEED_ACA_VNET=1
   fi
   if [[ "$NEED_ACA_VNET" == "1" ]]; then
-    VNET_NAME="${VNET_NAME_OVERRIDE:-vnet-fdai-aca-${REGION_SHORT}}"
-    SUBNET_ACA="snet-fdai-aca"
-    SUBNET_PE="snet-fdai-pe"
+    VNET_NAME="$RESOLVED_VNET_NAME"
     resolve_vnet_cidr "$VNET_NAME"
     echo "[deploy-console-azure] Provisioning ACA VNet (${VNET_NAME} ${VNET_CIDR}; aca=${VNET_ACA_PREFIX})..."
     if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
@@ -1386,7 +1790,6 @@ if [[ "$RUNTIME" == "aca" ]]; then
     SUBNET_ACA_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query id -o tsv)"
   fi
   if [[ "$NEED_ACA_NFS" == "1" ]]; then
-    STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stfdaipgnfs${SUB_HASH}}"
     STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
     if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
       # If an existing legacy snet-fdai-aca (e.g. /23) overlaps VNET_PE_PREFIX,
@@ -1426,18 +1829,18 @@ if [[ "$RUNTIME" == "aca" ]]; then
         -n "link-${VNET_NAME}" --virtual-network "$VNET_NAME" --registration-enabled false -o none
     fi
     SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
-    if ! az network private-endpoint show -g "$RG" -n "pep-${STORAGE_ACCOUNT}-file" >/dev/null 2>&1; then
-      az network private-endpoint create -g "$RG" -n "pep-${STORAGE_ACCOUNT}-file" -l "$REGION" \
+    if ! az network private-endpoint show -g "$RG" -n "$PE_FILE_NAME" >/dev/null 2>&1; then
+      az network private-endpoint create -g "$RG" -n "$PE_FILE_NAME" -l "$REGION" \
         --vnet-name "$VNET_NAME" --subnet "$SUBNET_PE" \
         --private-connection-resource-id "$SA_ID" \
         --group-id file --connection-name "psc-${STORAGE_ACCOUNT}-file" -o none
     fi
     DNS_ZONE_ID="$(az network private-dns zone show -g "$RG" -n privatelink.file.core.windows.net --query id -o tsv)"
-    if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "pep-${STORAGE_ACCOUNT}-file" -n default >/dev/null 2>&1; then
-      az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "pep-${STORAGE_ACCOUNT}-file" \
+    if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "$PE_FILE_NAME" -n default >/dev/null 2>&1; then
+      az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$PE_FILE_NAME" \
         -n default --private-dns-zone "$DNS_ZONE_ID" --zone-name file -o none
     fi
-    PE_IP="$(az network private-endpoint show -g "$RG" -n "pep-${STORAGE_ACCOUNT}-file" --query 'customDnsConfigs[0].ipAddresses[0]' -o tsv)"
+    PE_IP="$(az network private-endpoint show -g "$RG" -n "$PE_FILE_NAME" --query 'customDnsConfigs[0].ipAddresses[0]' -o tsv)"
     if [[ -n "$PE_IP" ]] && ! az network private-dns record-set a show -g "$RG" -z privatelink.file.core.windows.net -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
       az network private-dns record-set a add-record -g "$RG" -z privatelink.file.core.windows.net \
         -n "$STORAGE_ACCOUNT" -a "$PE_IP" -o none
@@ -1454,17 +1857,17 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
   ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
   ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
-  OPERATOR_INTERNAL_TLS_URL="http://ca-fdai-operator"
+  OPERATOR_INTERNAL_TLS_URL="http://${CA_OPERATOR_NAME}"
   if [[ -n "$ENV_DEFAULT_DOMAIN" ]]; then
-    OPERATOR_INTERNAL_TLS_URL="https://ca-fdai-operator.internal.${ENV_DEFAULT_DOMAIN}"
+    OPERATOR_INTERNAL_TLS_URL="https://${CA_OPERATOR_NAME}.internal.${ENV_DEFAULT_DOMAIN}"
   fi
 
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-    EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n ca-fdai-postgres --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
+    EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
     if [[ -n "$EXISTING_PG_PW" ]]; then
       PG_PW="$EXISTING_PG_PW"
       unset EXISTING_PG_PW
-      echo "[deploy-console-azure] Reusing existing ca-fdai-postgres password secret for idempotent rerun."
+      echo "[deploy-console-azure] Reusing existing ${CA_POSTGRES_NAME} password secret for idempotent rerun."
     else
       PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
     fi
@@ -1515,7 +1918,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       MOUNT_TYPE="AzureFile"
       MOUNT_OPTIONS="uid=999,gid=999,dir_mode=0700,file_mode=0700,nobrl,mfsymlinks,cache=none"
     else
-      echo "[deploy-console-azure] NOTE: --ephemeral-db enabled; ca-fdai-postgres uses ephemeral storage (dev/test only)."
+      echo "[deploy-console-azure] NOTE: --ephemeral-db enabled; ${CA_POSTGRES_NAME} uses ephemeral storage (dev/test only)."
     fi
 
     PG_ACA_IMAGE="$PGVECTOR_PINNED_IMAGE"
@@ -1543,6 +1946,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       --arg mounted "$STORAGE_MOUNTED" \
       --arg mountType "$MOUNT_TYPE" \
       --arg mountOpts "$MOUNT_OPTIONS" \
+      --arg pgAppName "$CA_POSTGRES_NAME" \
       '{
         location: $loc,
         identity: (if $useAcr == "1" then { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } } else { type: "None" } end),
@@ -1563,7 +1967,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
               ] else [] end
             ),
             containers: [{
-              name: "ca-fdai-postgres",
+              name: $pgAppName,
               image: $img,
               resources: { cpu: 1.0, memory: "2Gi" },
               args: ["postgres", "-c", "log_connections=on", "-c", "log_line_prefix=%m [%p] %q%u@%d/%a/%h "],
@@ -1581,13 +1985,13 @@ if [[ "$RUNTIME" == "aca" ]]; then
         }
       }' > "$PG_PUT_JSON"
     az rest --method PUT \
-      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/ca-fdai-postgres?api-version=2024-03-01" \
+      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_POSTGRES_NAME}?api-version=2024-03-01" \
       --headers "Content-Type=application/json" --body "@${PG_PUT_JSON}" -o none
     rm -f "$PG_PUT_JSON"
     for _ in $(seq 1 30); do
-      PG_PROV="$(az containerapp show -g "$RG" -n ca-fdai-postgres --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
-      PG_READY="$(az containerapp show -g "$RG" -n ca-fdai-postgres --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
-      PG_LATEST="$(az containerapp show -g "$RG" -n ca-fdai-postgres --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
+      PG_PROV="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+      PG_READY="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+      PG_LATEST="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
       if [[ "$PG_PROV" == "Succeeded" && -n "$PG_READY" && "$PG_READY" == "$PG_LATEST" ]]; then
         break
       fi
@@ -1630,7 +2034,7 @@ MIG_DOCKER_EOF
       rm -rf "$MIG_WORK"
     fi
 
-    echo "[deploy-console-azure] Running one-shot ACA migration job against ca-fdai-postgres:5432..."
+    echo "[deploy-console-azure] Running one-shot ACA migration job against ${CA_POSTGRES_NAME}:5432..."
     az containerapp job delete -g "$RG" -n caj-fdai-pg-migrate --yes >/dev/null 2>&1 || true
     az containerapp job create -g "$RG" -n caj-fdai-pg-migrate \
       --environment "$ENV_NAME" \
@@ -1645,7 +2049,7 @@ MIG_DOCKER_EOF
       --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
       --secrets "pg-password=${PG_PW}" \
       --env-vars \
-        PGHOST=ca-fdai-postgres \
+        PGHOST="${CA_POSTGRES_NAME}" \
         PGPORT=5432 \
         PGUSER="${PG_USER}" \
         PGDATABASE="${PG_DB}" \
@@ -1665,9 +2069,9 @@ MIG_DOCKER_EOF
       echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS})" >&2
       exit 1
     fi
-    echo "[deploy-console-azure] Self-hosted ACA PostgreSQL migrations verified via ACA Job (${MIG_EXEC_NAME}, ca-fdai-postgres:5432)"
+    echo "[deploy-console-azure] Self-hosted ACA PostgreSQL migrations verified via ACA Job (${MIG_EXEC_NAME}, ${CA_POSTGRES_NAME}:5432)"
 
-    FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@ca-fdai-postgres:5432/${PG_DB}?sslmode=disable"
+    FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
     unset PG_PW
   fi
 
@@ -1675,7 +2079,7 @@ MIG_DOCKER_EOF
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
     FDAI_DATABASE_URL=secretref:fdai-database-url FDAI_STATE_STORE_DSN=secretref:fdai-database-url
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}"
-    FDAI_ALERT_OPERATOR_URL=http://ca-fdai-operator FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1
+    "FDAI_ALERT_OPERATOR_URL=http://${CA_OPERATOR_NAME}" FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1
     FDAI_EXTENDED_OBSERVERS_ENABLED=1 FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1
     "AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_IDS=${SUB_ID}"
     "AZURE_REGION=${REGION}" "AZURE_RESOURCE_GROUP=${RG}" "AZURE_TENANT_ID=${TENANT_ID}"
@@ -1686,7 +2090,7 @@ MIG_DOCKER_EOF
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
   else
-    az containerapp create -g "$RG" -n ca-fdai-core --environment "$ENV_NAME" \
+    az containerapp create -g "$RG" -n "$CA_CORE_NAME" --environment "$ENV_NAME" \
       --image "$(application_image core-control-plane)" --user-assigned "$UAMI_CORE_ID" \
       --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CORE_ID" \
       --ingress internal --target-port 8014 --allow-insecure \
@@ -1695,7 +2099,7 @@ MIG_DOCKER_EOF
       --env-vars "${CORE_APP_ENV[@]}" -o none
   fi
 
-  az containerapp create -g "$RG" -n ca-fdai-operator \
+  az containerapp create -g "$RG" -n "$CA_OPERATOR_NAME" \
     --environment "$ENV_NAME" \
     --image "$(application_image operator-service)" \
     --user-assigned "$UAMI_CONSOLE_ID" \
@@ -1708,7 +2112,7 @@ MIG_DOCKER_EOF
       FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 \
       HOST=0.0.0.0 \
       FDAI_OPERATOR_SERVICE_PORT=8010 \
-      FDAI_CORE_URL=http://ca-fdai-core \
+      "FDAI_CORE_URL=http://${CA_CORE_NAME}" \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       AZURE_REGION="${REGION}" \
@@ -1729,7 +2133,7 @@ MIG_DOCKER_EOF
     CONSOLE_LAW_ENV_ARGS=("FDAI_MONITOR_WORKSPACE_ID=${ENV_LAW_CUSTOMER_ID}")
   fi
 
-  CONSOLE_FQDN="$(az containerapp create -g "$RG" -n ca-fdai-console-v4 \
+  CONSOLE_FQDN="$(az containerapp create -g "$RG" -n "$CA_CONSOLE_NAME" \
     --environment "$ENV_NAME" \
     --image "$(application_image console-v4)" \
     --user-assigned "$UAMI_CONSOLE_ID" \
@@ -1745,8 +2149,8 @@ MIG_DOCKER_EOF
       CHROME_BIN=/usr/bin/chromium \
       FDAI_CHROMIUM_BIN=/usr/bin/chromium \
       FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
-      FDAI_OPERATOR_URL=http://ca-fdai-operator \
-      FDAI_CORE_URL=http://ca-fdai-core \
+      "FDAI_OPERATOR_URL=http://${CA_OPERATOR_NAME}" \
+      "FDAI_CORE_URL=http://${CA_CORE_NAME}" \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
@@ -1774,13 +2178,13 @@ MIG_DOCKER_EOF
     REDIRECTS_JSON="[\"https://${CUSTOM_DOMAIN}/.auth/login/aad/callback\",\"https://${CONSOLE_FQDN}/.auth/login/aad/callback\"]"
   fi
 
-  az containerapp update -g "$RG" -n ca-fdai-console-v4 \
+  az containerapp update -g "$RG" -n "$CA_CONSOLE_NAME" \
     --set-env-vars "FDAI_CONSOLE_V4_CORS_ORIGINS=${CORS_ORIGINS}" "${STENCIL_ENV_ARGS[@]}" -o none
 
   patch_entra_app "$REDIRECTS_JSON"
 
   ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv)"
-  az containerapp secret set -g "$RG" -n ca-fdai-console-v4 --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
+  az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
   unset ENTRA_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
 
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
@@ -1814,21 +2218,21 @@ MIG_DOCKER_EOF
 }
 AUTH_EOF
   az rest --method PUT \
-    --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/ca-fdai-console-v4/authConfigs/current?api-version=2025-01-01" \
+    --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
     --headers "Content-Type=application/json" --body "@${AUTH_CFG}" -o none
   rm -f "$AUTH_CFG"
 
   if [[ -n "$CUSTOM_DOMAIN" && -n "$DNS_RG" && -n "$DNS_ZONE" ]]; then
     SUB_LABEL="${CUSTOM_DOMAIN%.${DNS_ZONE}}"
-    VERIF_ID="$(az containerapp show -g "$RG" -n ca-fdai-console-v4 --query properties.customDomainVerificationId -o tsv)"
+    VERIF_ID="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.customDomainVerificationId -o tsv)"
     az network dns record-set txt delete -g "$DNS_RG" -z "$DNS_ZONE" -n "asuid.${SUB_LABEL}" --yes 2>/dev/null || true
     az network dns record-set txt create -g "$DNS_RG" -z "$DNS_ZONE" -n "asuid.${SUB_LABEL}" --ttl 60 -o none
     az network dns record-set txt add-record -g "$DNS_RG" -z "$DNS_ZONE" -n "asuid.${SUB_LABEL}" -v "$VERIF_ID" -o none
     az network dns record-set cname delete -g "$DNS_RG" -z "$DNS_ZONE" -n "$SUB_LABEL" --yes 2>/dev/null || true
     az network dns record-set cname create -g "$DNS_RG" -z "$DNS_ZONE" -n "$SUB_LABEL" --ttl 60 -o none
     az network dns record-set cname set-record -g "$DNS_RG" -z "$DNS_ZONE" -n "$SUB_LABEL" -c "$CONSOLE_FQDN" -o none
-    az containerapp hostname add -g "$RG" -n ca-fdai-console-v4 --hostname "$CUSTOM_DOMAIN" -o none
-    az containerapp hostname bind -g "$RG" -n ca-fdai-console-v4 --hostname "$CUSTOM_DOMAIN" --environment "$ENV_NAME" --validation-method CNAME -o none
+    az containerapp hostname add -g "$RG" -n "$CA_CONSOLE_NAME" --hostname "$CUSTOM_DOMAIN" -o none
+    az containerapp hostname bind -g "$RG" -n "$CA_CONSOLE_NAME" --hostname "$CUSTOM_DOMAIN" --environment "$ENV_NAME" --validation-method CNAME -o none
   fi
 
   if [[ "$VERIFY_LIVE" == "1" ]]; then
@@ -1895,8 +2299,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     done
     AKS_VM_SIZE="${AKS_VM_SIZE:-Standard_D2ds_v5}"
   fi
-  AKS_VNET_NAME="${VNET_NAME_OVERRIDE:-vnet-fdai-aks-${REGION_SHORT}}"
-  AKS_SUBNET_NAME="snet-fdai-aks"
+  AKS_VNET_NAME="$RESOLVED_VNET_NAME"
   resolve_vnet_cidr "$AKS_VNET_NAME"
   if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
     az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \

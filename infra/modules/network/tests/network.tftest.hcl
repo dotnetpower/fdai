@@ -92,3 +92,30 @@ run "reject_smaller_than_slash_24" {
 
   expect_failures = [var.address_space]
 }
+
+run "custom_enterprise_subnet_names" {
+  command = plan
+
+  variables {
+    name                       = "acme-fdai-vnet"
+    address_space              = "172.29.0.0/24"
+    enable_aks_subnet          = true
+    pe_subnet_name             = "acme-fdai-sbn-pe-pri"
+    infra_subnet_name          = "acme-fdai-sbn-app-pri"
+    postgres_subnet_name       = "acme-fdai-sbn-db-pri"
+    aks_subnet_name            = "acme-fdai-sbn-aks-pri"
+    aks_api_server_subnet_name = "acme-fdai-sbn-aksapi-pri"
+  }
+
+  assert {
+    condition = (
+      azurerm_virtual_network.primary.name == "acme-fdai-vnet" &&
+      azurerm_subnet.pe.name == "acme-fdai-sbn-pe-pri" &&
+      azurerm_subnet.infra.name == "acme-fdai-sbn-app-pri" &&
+      azurerm_subnet.postgres.name == "acme-fdai-sbn-db-pri" &&
+      azurerm_subnet.aks[0].name == "acme-fdai-sbn-aks-pri" &&
+      azurerm_subnet.aks_api_server[0].name == "acme-fdai-sbn-aksapi-pri"
+    )
+    error_message = "Custom enterprise VNet and subnet names must propagate cleanly to Azure resources."
+  }
+}

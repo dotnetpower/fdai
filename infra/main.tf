@@ -252,7 +252,7 @@ locals {
 # -----------------------------------------------------------------------
 module "resource_group" {
   source   = "./modules/resource-group"
-  name     = "rg-${var.workload}${local.full_suffix}"
+  name     = local.resolved_resource_group_name
   location = var.region
   tags     = local.tags
 
@@ -313,8 +313,13 @@ resource "azurerm_consumption_budget_resource_group" "monthly" {
 module "network" {
   count                         = var.enable_private_networking || var.compute_kind == "aks" ? 1 : 0
   source                        = "./modules/network"
-  name                          = var.app_vnet_name != null ? var.app_vnet_name : "vnet-${var.workload}${local.full_suffix}"
+  name                          = local.resolved_vnet_name
   address_space                 = var.app_vnet_address_space
+  pe_subnet_name                = local.resolved_subnet_pe_name
+  infra_subnet_name             = local.resolved_subnet_infra_name
+  postgres_subnet_name          = local.resolved_subnet_postgres_name
+  aks_subnet_name               = local.resolved_subnet_aks_name
+  aks_api_server_subnet_name    = local.resolved_subnet_aks_api_name
   location                      = var.region
   resource_group_name           = module.resource_group.name
   enable_functions_subnet       = var.enable_dev_operations_gateway
@@ -390,7 +395,7 @@ resource "azurerm_linux_virtual_machine_scale_set" "ohl_evidence" {
 # -----------------------------------------------------------------------
 module "log_analytics" {
   source              = "./modules/observability/log-analytics"
-  name                = "log-${var.workload}${local.full_suffix}"
+  name                = local.resolved_log_analytics_name
   location            = var.region
   resource_group_name = module.resource_group.name
   retention_days      = var.log_retention_days
@@ -420,7 +425,7 @@ locals {
 
 module "container_registry" {
   source                        = "./modules/container-registry"
-  name                          = "cr${var.workload}${local.acr_suffix}${var.resource_name_suffix}"
+  name                          = local.resolved_acr_name
   location                      = var.region
   resource_group_name           = module.resource_group.name
   sku                           = var.acr_sku
@@ -1475,7 +1480,7 @@ resource "terraform_data" "isolated_executor_authority_cutover_contract" {
 # -----------------------------------------------------------------------
 module "key_vault" {
   source                = "./modules/secret-store/key-vault"
-  name                  = local.key_vault_name
+  name                  = local.resolved_key_vault_name
   location              = var.region
   resource_group_name   = module.resource_group.name
   tenant_id             = var.tenant_id
@@ -2389,7 +2394,7 @@ resource "azurerm_private_dns_zone_virtual_network_link" "postgres_ops" {
 # -----------------------------------------------------------------------
 module "event_bus" {
   source                        = "./modules/event-bus/event-hubs-kafka"
-  name                          = "evhns-${var.workload}${local.full_suffix}${local.global_name_suffix}"
+  name                          = local.resolved_event_bus_name
   location                      = var.region
   resource_group_name           = module.resource_group.name
   topics                        = local.event_topics
@@ -2404,7 +2409,7 @@ module "event_bus" {
 # isolated namespace so synthetic and parser-specific consumers stay separate.
 module "event_bus_auxiliary" {
   source                        = "./modules/event-bus/event-hubs-kafka"
-  name                          = "evhns-${var.workload}${local.full_suffix}-ops${local.global_name_suffix}"
+  name                          = local.resolved_event_bus_ops_name
   location                      = var.region
   resource_group_name           = module.resource_group.name
   topics                        = [local.canary_topic, local.startup_probe_topic, local.executor_command_topic]
@@ -2470,7 +2475,7 @@ resource "azurerm_role_assignment" "executor_eventhubs_data_owner" {
 # -----------------------------------------------------------------------
 module "state_store" {
   source                 = "./modules/state-store/postgres-flex"
-  name                   = "psql-${var.workload}${local.full_suffix}${local.global_name_suffix}"
+  name                   = local.resolved_postgres_name
   location               = var.region
   resource_group_name    = module.resource_group.name
   tenant_id              = var.tenant_id
