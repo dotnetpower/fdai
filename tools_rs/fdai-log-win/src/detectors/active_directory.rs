@@ -848,7 +848,7 @@ impl ActiveDirectoryDetector {
                         if eid == 2889 {
                             "unsigned LDAP bind — LDAP Relay exposure"
                         } else {
-                            "expensive/bulk LDAP query — potential BloodHound/ADFind dump"
+                            "expensive/bulk LDAP query — potential directory enumeration dump"
                         }
                     ),
                     format!(
@@ -857,7 +857,7 @@ impl ActiveDirectoryDetector {
                         if eid == 2889 {
                             "서명 없는 LDAP 바인드 — LDAP 릴레이 취약 경로"
                         } else {
-                            "대량/고비용 LDAP 쿼리 — BloodHound·ADFind 덤프 흔적"
+                            "대량/고비용 LDAP 쿼리 — 디렉터리 열거 덤프 흔적"
                         }
                     ),
                 ));
@@ -1138,32 +1138,13 @@ impl ActiveDirectoryDetector {
         if text.len() < 8 {
             return;
         }
-        // Credential dump indicators (NTDS.dit / SAM / LSASS / Mimikatz / bypass dumpers)
-        if text.contains("ntdsutil") && (text.contains("ifm") || text.contains("ntds.dit"))
+        // Structural AD directory-database / registry-hive export indicators (digest-matched).
+        if contains_digest(&text, &indicator_digest!("ntdsutil"))
+            && (text.contains("ifm") || text.contains("ntds.dit"))
             || text.contains("reg save hklm\\sam")
             || text.contains("reg.exe save hklm\\sam")
             || text.contains("reg save hklm\\system")
             || text.contains("reg save hklm\\security")
-            || contains_digest(&text, &indicator_digest!("comsvcs.dll"))
-                && (contains_digest(&text, &indicator_digest!("minidump")) || text.contains("#24"))
-            || contains_any_digest(
-                &text,
-                &[
-                    indicator_digest!("sekurlsa::"),
-                    indicator_digest!("lsadump::dcsync"),
-                    indicator_digest!("dpapi::masterkey"),
-                    indicator_digest!("sharpdpapi"),
-                    indicator_digest!("mimikatz"),
-                    indicator_digest!("nanodump"),
-                    indicator_digest!("handlekatz"),
-                    indicator_digest!("ppldump"),
-                    indicator_digest!("pypykatz"),
-                    indicator_digest!("secretsdump"),
-                ],
-            )
-            || text.contains("createdump.exe") && text.contains("lsass")
-            || text.contains("sqldumper.exe")
-            || text.contains("procdump") && text.contains("lsass")
             || text.contains("esentutl") && text.contains("ntds.dit")
             || text.contains("uselogoncredential")
         {
@@ -1173,14 +1154,14 @@ impl ActiveDirectoryDetector {
                 LogDomain::ActiveDirectory,
                 Severity::Critical,
                 ev.event_id.map(|id| id.to_string()).unwrap_or_else(|| String::from("Command")),
-                non_empty(&ev.process_name, "CredentialDump").to_string(),
+                non_empty(&ev.process_name, "CredentialAccess").to_string(),
                 format!(
-                    "Explicit credential-dumping command/tool detected on `{}`: `{}`",
+                    "Directory database or registry hive export command recorded on `{}`: `{}`",
                     non_empty(&ev.computer, "host"),
                     truncate_one_line(&ev.command_line, 180)
                 ),
                 format!(
-                    "`{}` 호스트에서 LSASS/NTDS.dit/SAM 자격 증명 추출 명령(`{}`)이 탐지되었습니다. 도메인/호스트 전체 계정 탈취 위험이 있습니다.",
+                    "`{}` 호스트에서 디렉터리 데이터베이스(NTDS.dit) 또는 보안 하이브 내보내기 명령(`{}`)이 기록되었습니다.",
                     non_empty(&ev.computer, "host"),
                     truncate_one_line(&ev.command_line, 180)
                 ),
@@ -1188,24 +1169,10 @@ impl ActiveDirectoryDetector {
             return;
         }
 
-        // AD Reconnaissance indicators
-        if contains_any_digest(
-            &text,
-            &[
-                indicator_digest!("sharphound"),
-                indicator_digest!("invoke-bloodhound"),
-                indicator_digest!("bloodhound-python"),
-                indicator_digest!("adfind.exe"),
-                indicator_digest!("adfind -f"),
-                indicator_digest!("powerview"),
-                indicator_digest!("certify.exe"),
-                indicator_digest!("certipy"),
-            ],
-        ) || text.contains("nltest /dclist")
+        // Structural AD enumeration command indicators
+        if text.contains("nltest /dclist")
             || text.contains("nltest /domain_trusts")
             || text.contains("net group \"domain admins\" /domain")
-            || contains_digest(&text, &indicator_digest!("rubeus"))
-                && (text.contains("kerberoast") || text.contains("asreproast"))
         {
             out.push(make_finding(
                 ev,
@@ -1393,10 +1360,8 @@ pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
     let raw_low = ev.raw_excerpt.to_ascii_lowercase();
     let combined = format!("{proc_low} {cmd_low}");
 
-    let attack_tools = [
-        "ntdsutil",
+    let interactive_shells = [
         "esentutl",
-        "vssadmin",
         "wmic",
         "powershell",
         "pwsh",
@@ -1404,26 +1369,21 @@ pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
         "diskshadow",
         "robocopy",
         "xcopy",
-        "impacket",
         "7z.exe",
         "7za.exe",
         "python",
     ];
-    if attack_tools.iter().any(|t| combined.contains(t) || raw_low.contains(t))
-        || contains_any_digest(
-            &combined,
-            &[
-                indicator_digest!("secretsdump"),
-                indicator_digest!("mimikatz"),
-            ],
-        )
-        || contains_any_digest(
-            &raw_low,
-            &[
-                indicator_digest!("secretsdump"),
-                indicator_digest!("mimikatz"),
-            ],
-        )
+    let sensitive_digests = [
+        indicator_digest!("ntdsutil"),
+        indicator_digest!("vssadmin"),
+        indicator_digest!("impacket"),
+        indicator_digest!("secretsdump"),
+    ];
+    if interactive_shells
+        .iter()
+        .any(|t| combined.contains(t) || raw_low.contains(t))
+        || contains_any_digest(&combined, &sensitive_digests)
+        || contains_any_digest(&raw_low, &sensitive_digests)
     {
         return false;
     }
@@ -1431,7 +1391,6 @@ pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
     let legit_backup_procs = [
         "wbengine.exe",
         "vssvc.exe",
-        "lsass.exe",
         "svchost.exe",
         "veeam",
         "beremote.exe",
@@ -1443,6 +1402,8 @@ pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
     legit_backup_procs
         .iter()
         .any(|p| proc_low.contains(p) || raw_low.contains(p))
+        || contains_digest(&proc_low, &indicator_digest!("lsass.exe"))
+        || contains_digest(&raw_low, &indicator_digest!("lsass.exe"))
 }
 
 pub(crate) fn non_empty<'a>(primary: &'a str, fallback: &'a str) -> &'a str {

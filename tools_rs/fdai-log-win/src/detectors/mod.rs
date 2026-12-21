@@ -11,17 +11,14 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+pub mod access_helpers;
 pub mod active_directory;
 mod collection_evidence;
-pub mod endpoint_script_rules;
-pub mod endpoint_techniques;
 pub mod exchange;
 pub mod fdai_bridge;
 pub mod ioc_and_allowlist;
 pub mod killchain;
 pub mod onprem_infra;
-pub mod ransomware_precursor;
-pub mod win110_coverage;
 pub mod windows_event;
 
 use std::cell::Cell;
@@ -41,15 +38,13 @@ use crate::detectors::active_directory::{
 };
 use crate::detectors::exchange::ExchangeDetector;
 use crate::detectors::fdai_bridge::{
-    build_inspection_checklist, compute_choke_points, evaluate_fdai_signatures_full,
-    FdaiBehavioralBridge,
+    build_inspection_checklist, compute_choke_points, FdaiBehavioralBridge,
 };
 use crate::detectors::ioc_and_allowlist::{NatProxyTracker, OfflineIocMatcher, OperatorAllowlist};
 use crate::detectors::killchain::{
     build_entity_profiles, compute_breach_verdict, correlate_kill_chains,
 };
 use crate::detectors::onprem_infra::OnPremInfraDetector;
-use crate::detectors::win110_coverage::Win110CoverageDetector;
 use crate::detectors::windows_event::WindowsEventDetector;
 use crate::model::{
     AttackAttribution, DailyBucket, FileCoverageEntry, ForensicFinding, LogDomain,
@@ -169,7 +164,6 @@ pub struct OnPremStreamingEngine {
     win: WindowsEventDetector,
     exch: ExchangeDetector,
     infra: OnPremInfraDetector,
-    win110: Win110CoverageDetector,
     web_stats: WebStatsAccumulator,
     httperr_stats: HttpErrAccumulator,
     ad_profiler: AdAccessProfiler,
@@ -240,7 +234,6 @@ impl OnPremStreamingEngine {
             win: WindowsEventDetector::default(),
             exch: ExchangeDetector::default(),
             infra: OnPremInfraDetector::default(),
-            win110: Win110CoverageDetector::new(),
             web_stats: WebStatsAccumulator::new(tz_offset_min, top_n),
             httperr_stats: HttpErrAccumulator::new(tz_offset_min),
             ad_profiler: AdAccessProfiler::new(tz_offset_min, dc_hosts),
@@ -469,43 +462,17 @@ impl OnPremStreamingEngine {
         self.win.evaluate(ev, &mut emitted);
         self.exch.evaluate(ev, &mut emitted);
         self.infra.evaluate(ev, domain, &mut emitted);
-        self.win110.process(ev, &mut emitted);
         self.beacon_entropy.ingest(ev, &mut emitted);
         self.ioc_matcher.evaluate(ev, domain, &mut emitted);
 
-        // Zero-loss full evaluation of ALL 241 FDAI `threat_signature_engine` rules + Base64 decoding
-        // (no 20-keyword filter, no `emitted.is_empty()` short-circuit, multi-match preserved).
-        evaluate_fdai_signatures_full(ev, domain, &mut emitted);
-
-        // Deduplicate overlapping NTDS/ShadowCopy rules on the same event and suppress benign DC self-backup.
+        // Suppress benign DC self-backup on AD-SHADOWCOPY-019.
         let has_shadowcopy_019 = emitted.iter().any(|f| f.rule_id == "AD-SHADOWCOPY-019");
-        let has_sigma_ntds = emitted.iter().any(|f| f.rule_id == "SIGMA-AD-NTDS-004");
         let is_benign_dc_backup = is_legitimate_dc_backup_ntds_access(ev)
             || self
                 .allowlist
                 .is_authorized_backup(ev.effective_actor(), &ev.process_name);
-        // Only allocate lowercase text when SIGMA-AD-NTDS-004 actually fired on this event.
-        if has_sigma_ntds || (is_benign_dc_backup && has_shadowcopy_019) {
-            let mentions_ntds = if has_sigma_ntds && !has_shadowcopy_019 && !is_benign_dc_backup {
-                let hay = format!("{} {}", ev.command_line, ev.raw_excerpt).to_ascii_lowercase();
-                hay.contains("ntds") || hay.contains("ifm")
-            } else {
-                false
-            };
-            let ntds_registry_mention = ev.is_sysmon() && matches!(ev.event_id, Some(12..=14));
-            let omit_ntds_signature =
-                has_shadowcopy_019 || is_benign_dc_backup || !mentions_ntds || ntds_registry_mention;
-            if omit_ntds_signature {
-                emitted.retain(|f| {
-                    if f.rule_id == "SIGMA-AD-NTDS-004" {
-                        return false;
-                    }
-                    if is_benign_dc_backup && f.rule_id == "AD-SHADOWCOPY-019" {
-                        return false;
-                    }
-                    true
-                });
-            }
+        if is_benign_dc_backup && has_shadowcopy_019 {
+            emitted.retain(|f| f.rule_id != "AD-SHADOWCOPY-019");
         }
 
         // Apply operator allowlist & NAT-proxy false-positive suppression on non-Critical spray alerts.

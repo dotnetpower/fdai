@@ -488,9 +488,14 @@ fn parse_db_audit_or_error_line(
         || filename_hint.contains("errorlog");
 
     let is_db_sig = low.contains("login failed for user")
-        || low.contains("xp_cmdshell")
+        || fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_any_digest(
+            &low,
+            &[
+                fdai_domain_core::indicator_digest!("xp_cmdshell"),
+                fdai_domain_core::indicator_digest!("sp_oacreate"),
+            ],
+        )
         || low.contains("xp_dirtree")
-        || low.contains("sp_oacreate")
         || low.contains("alter server audit")
         || low.contains("from program")
         || low.contains("into outfile")
@@ -843,7 +848,6 @@ pub fn decode_obfuscated_payloads(text: &str) -> Vec<String> {
     let has_b64_cue = low.contains("-enc")
         || low.contains("-e ")
         || low.contains("encodedcommand")
-        || low.contains("frombase64string")
         || low.contains("base64")
         || low.contains("gzipstream");
     if !has_b64_cue {

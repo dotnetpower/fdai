@@ -414,12 +414,12 @@ impl AdAccessProfiler {
                     format!("Lateral Fan-out ({} hosts)", set.len()),
                     targets_list.join(", "),
                     format!(
-                        "Account `{actor}` authenticated laterally across {} distinct servers ({}) from `{src_ip}` — consistent with automated lateral movement / NetExec / ransomware staging.",
+                        "Account `{actor}` authenticated laterally across {} distinct servers ({}) from `{src_ip}` — consistent with automated lateral movement staging.",
                         set.len(),
                         targets_list.join(", ")
                     ),
                     format!(
-                        "계정 `{actor}`가 출발지 `{src_ip}`에서 서로 다른 {}대 서버({})로 연쇄 횡적 접속(Fan-out)을 수행했습니다. 자동화 횡적 이동 도구(NetExec/Impacket) 또는 랜섬웨어 확산 준비 징후입니다.",
+                        "계정 `{actor}`가 출발지 `{src_ip}`에서 서로 다른 {}대 서버({})로 연쇄 횡적 접속(Fan-out)을 수행했습니다. 자동화 횡적 이동 도구 또는 확산 준비 징후입니다.",
                         set.len(),
                         targets_list.join(", ")
                     ),

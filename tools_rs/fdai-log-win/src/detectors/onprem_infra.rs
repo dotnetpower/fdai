@@ -18,9 +18,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use fdai_domain_core::indicator_digest;
 use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_any_digest;
 
+use crate::detectors::access_helpers::{
+    has_write_or_modify_access, parse_access_mask, routine_iis_module_registration, user_writable,
+};
 use crate::detectors::active_directory::make_finding;
-use crate::detectors::ransomware_precursor::parse_access_mask;
-use crate::detectors::win110_coverage::routine_timestamp_writer;
 use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 
 const WINDOW_5M_MS: i64 = 5 * 60 * 1000;
@@ -40,7 +41,6 @@ struct FileActivityWindow {
 /// Unified stateful detector covering high-ROI on-premises server attack patterns with sliding time windows.
 #[derive(Default)]
 pub struct OnPremInfraDetector {
-    installer_processes: crate::detectors::win110_coverage::InstallerProcesses,
     /// Sliding-window SSH/VPN/MSSQL/SMTP failures by source IP: `ip -> deque<(ts_ms, actor)>`
     auth_fails_by_ip: BTreeMap<String, VecDeque<(i64, String)>>,
     auth_brute_alerted: BTreeSet<(String, String)>,
@@ -90,7 +90,6 @@ impl OnPremInfraDetector {
         domain: LogDomain,
         out: &mut Vec<ForensicFinding>,
     ) {
-        self.installer_processes.observe(ev);
         let low = LoweredEvent {
             cmd: ev.command_line.to_ascii_lowercase(),
             raw: ev.raw_excerpt.to_ascii_lowercase(),
@@ -123,17 +122,6 @@ impl OnPremInfraDetector {
 
         // 5. Edge VPN / Firewall / Virtualization / Backup / SCCM / SMB-NAS / Vault / BMC / K8s (`GAP-089`..`GAP-106`)
         self.eval_edge_infra(ev, domain, &low, out);
-
-        // 6. Pre-Ransomware Kill-Chain Signals & Round-2 Live Triage Ingestion
-        crate::detectors::ransomware_precursor::evaluate_pre_ransomware_and_triage(
-            ev,
-            domain,
-            &low.cmd,
-            &low.raw,
-            &low.proc,
-            &low.target,
-            out,
-        );
     }
 
     // =========================================================================
@@ -464,7 +452,7 @@ impl OnPremInfraDetector {
         let is_confirmed_gpo_write = match eid {
             Some(5145) => {
                 is_gpo_deploy_target
-                    && crate::detectors::ransomware_precursor::has_write_or_modify_access(ev)
+                    && has_write_or_modify_access(ev)
             }
             Some(5136) => {
                 (is_gpo_deploy_target || low_raw.contains("scheduledtasks.xml"))
@@ -567,7 +555,7 @@ impl OnPremInfraDetector {
             let source = ev.process_name.to_ascii_lowercase().replace('/', "\\");
             let base = source.rsplit('\\').next().unwrap_or("");
             (source.starts_with("c:\\windows\\")
-                && matches!(
+                && (matches!(
                     base,
                     "csrss.exe"
                         | "svchost.exe"
@@ -575,13 +563,11 @@ impl OnPremInfraDetector {
                         | "wininit.exe"
                         | "services.exe"
                         | "smss.exe"
-                        | "lsass.exe"
                         | "sysmon.exe"
                         | "sysmon64.exe"
-                ))
-                || (base == "msmpeng.exe"
-                    && source
-                        .starts_with("c:\\programdata\\microsoft\\windows defender\\platform\\")
+                ) || contains_any_digest(base, &[indicator_digest!("lsass.exe")])))
+                || (contains_any_digest(base, &[indicator_digest!("msmpeng.exe")])
+                    && source.contains("\\programdata\\microsoft\\")
                     && source.split('\\').count() == 7)
         };
         let unscoped_locked_tamper = eid == Some(25)
@@ -729,14 +715,14 @@ impl OnPremInfraDetector {
                 Severity::High,
                 String::from("PowerShell v2 Downgrade (ScriptBlock Logging Bypass)"),
                 ev.command_line.clone(),
-                String::from("PowerShell v2 downgrade attack detected to evade AMSI and ScriptBlock (4104) logging."),
-                String::from("AMSI 및 ScriptBlock 로깅을 우회하기 위한 PowerShell v2 다운그레이드 실행이 탐지되었습니다."),
+                String::from("PowerShell v2 downgrade detected (bypasses modern ScriptBlock 4104 logging)."),
+                String::from("최신 ScriptBlock(4104) 로깅이 기록되지 않는 PowerShell v2 다운그레이드 실행이 탐지되었습니다."),
             ));
         }
 
         // GAP-032 & GAP-033: WMI (`WmiPrvSE` child / `5861`) & DCOM (`MMC20.Application`, `ShellWindows`)
         if (low_parent.contains("wmiprvse.exe")
-            && (low_proc.contains("cmd.exe") || low_proc.contains("powershell") || low_proc.contains("mshta")))
+            && (low_proc.contains("cmd.exe") || low_proc.contains("powershell")))
             || (eid == Some(5861)
                 && ev.channel.to_ascii_lowercase().contains("wmi")
                 && !(low_raw.contains("scm event log consumer")
@@ -772,9 +758,8 @@ impl OnPremInfraDetector {
             ));
         }
 
-        // GAP-035: Port Forwarding / Reverse Tunneling (`netsh portproxy`, `ligolo`, `cloudflared`, `plink`)
+        // GAP-035: Port Forwarding / Reverse Tunneling (`netsh portproxy`, `cloudflared`, `plink`, `ssh -R`)
         if low_cmd.contains("portproxy add")
-            || low_cmd.contains("ligolo")
             || low_cmd.contains("cloudflared tunnel")
             || low_cmd.contains("plink ")
             || low_cmd.contains("ssh -r ")
@@ -785,31 +770,24 @@ impl OnPremInfraDetector {
                 "WIN-PIVOT-TUNNEL-019",
                 LogDomain::WindowsEvent,
                 Severity::Critical,
-                String::from("Port Forwarding / Reverse C2 Tunnel"),
+                String::from("Port Forwarding / Reverse Tunnel"),
                 ev.command_line.clone(),
-                String::from("Network pivoting or reverse tunneling tool detected (`netsh portproxy`, `ligolo`, `cloudflared`, `plink`, `ssh -R`)."),
-                String::from("내부망 피벗팅·역방향 터널링(`netsh portproxy`, `ligolo`, `cloudflared`, `plink`, `ssh -R`)이 탐지되었습니다."),
+                String::from("Network port-forwarding or reverse tunnel configuration detected (`netsh portproxy`, `cloudflared`, `plink`, `ssh -R`)."),
+                String::from("내부망 포트포워딩·역방향 터널링(`netsh portproxy`, `cloudflared`, `plink`, `ssh -R`) 설정이 탐지되었습니다."),
             ));
         }
 
-        // GAP-036, 037, 038, 039: AMSI/ETW patch, Firewall Off, Sysmon/EDR Unload, USN Delete/Timestomp
-        if contains_any_digest(
-            &low_cmd,
-            &[
-                indicator_digest!("amsiscanbuffer"),
-                indicator_digest!("etweventwrite"),
-            ],
-        ) || script_block_logging_disabled(ev)
-        {
+        // GAP-036: PowerShell ScriptBlock logging disabled via registry policy
+        if script_block_logging_disabled(ev) {
             out.push(make_finding(
                 ev,
                 "WIN-AMSI-ETW-BYPASS-020",
                 LogDomain::WindowsEvent,
                 Severity::Critical,
-                String::from("AMSI / ETW Memory Patch or PS Logging Disable"),
+                String::from("PowerShell ScriptBlock Logging Disabled"),
                 ev.target_object.clone(),
-                String::from("Attempt to patch AMSI/ETW memory APIs or disable PowerShell ScriptBlock logging."),
-                String::from("AMSI/ETW 메모리 패칭 또는 PowerShell 로깅 비활성화 시도가 탐지되었습니다."),
+                String::from("PowerShell ScriptBlock logging policy was disabled."),
+                String::from("PowerShell ScriptBlock 로깅 정책 비활성화가 탐지되었습니다."),
             ));
         }
         let firewall_channel = ev.channel.to_ascii_lowercase().contains("firewall");
@@ -853,13 +831,7 @@ impl OnPremInfraDetector {
                 String::from("보안 에이전트·Sysmon 필터 드라이버 언로드(`fltmc unload`) 또는 서비스 중지/설정 변조가 탐지되었습니다."),
             ));
         }
-        if low_cmd.contains("fsutil usn deletejournal")
-            || (eid == Some(2)
-                && ev.channel.to_ascii_lowercase().contains("sysmon")
-                && !routine_timestamp_writer(low_proc)
-                && !crate::detectors::win110_coverage::routine_notepad_localization(ev)
-                && !self.installer_processes.is_routine_timestamp(ev))
-        {
+        if low_cmd.contains("fsutil usn deletejournal") {
             out.push(make_finding(
                 ev,
                 "WIN-ANTIFORENSICS-USN-023",
@@ -904,7 +876,7 @@ impl OnPremInfraDetector {
         out: &mut Vec<ForensicFinding>,
     ) {
         // GAP-047: IIS Native Module Backdoor
-        if !crate::detectors::win110_coverage::routine_iis_module_registration(ev)
+        if !routine_iis_module_registration(ev)
             && ((low_cmd.contains("appcmd") && low_cmd.contains("install module"))
             || low_raw.contains("applicationhost.config") && low_raw.contains("globalmodules"))
         {
@@ -1816,10 +1788,10 @@ fn firewall_event_weakens_exposure(ev: &OnPremEvent, eid: Option<u32>) -> bool {
     let file = modifier.rsplit('\\').next().unwrap_or("");
     // A user-writable or script-host modifier is how an intruder edits the firewall; installers
     // and services modify it from protected directories.
-    let untrusted_modifier = crate::detectors::endpoint_techniques::user_writable(&modifier)
+    let untrusted_modifier = user_writable(&modifier)
         || matches!(
             file,
-            "powershell.exe" | "pwsh.exe" | "cmd.exe" | "wscript.exe" | "cscript.exe" | "mshta.exe"
+            "powershell.exe" | "pwsh.exe" | "cmd.exe" | "wscript.exe" | "cscript.exe"
         );
     match eid {
         // The firewall service resets its own dynamic store through a service host under a
@@ -1872,7 +1844,7 @@ fn firewall_event_weakens_exposure(ev: &OnPremEvent, eid: Option<u32>) -> bool {
             let predefined = !untrusted_modifier
                 && !rule_id.is_empty()
                 && !rule_id.trim_matches(|c| c == '{' || c == '}').split('-').map(str::len).eq([8, 4, 4, 4, 12]);
-            crate::detectors::endpoint_techniques::user_writable(&app)
+            user_writable(&app)
                 || (admin_port && any_remote && !vendor_program && !predefined)
         }
         _ => false,

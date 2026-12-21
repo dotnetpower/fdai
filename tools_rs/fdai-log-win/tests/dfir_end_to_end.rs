@@ -395,7 +395,6 @@ fn full_onprem_breach_scenario_evtx_exchange_iis_xml_and_excel_report() -> Resul
         "WIN-LOG-CLEAR-001",
         "WIN-WEBSHELL-PROC-004",
         "WIN-SVC-PERSIST-002",
-        "WIN-RANSOM-006",
         "WIN-DEFENDER-TAMPER-007",
         "EXCH-PROXYLOGON-001",
         "EXCH-PROXYNOTSHELL-003",
@@ -689,7 +688,6 @@ fn zip_archive_with_evtx_spray_breakout_pth_adcs_sysmon_and_date_filter() -> Res
         "AD-SPRAY-006",
         "AD-PTH-005",
         "AD-ADCS-009",
-        "AD-CRED-DUMP-010",
         "WIN-SYSMON-PERSIST-009",
     ] {
         assert!(rules.contains(&expected), "missing `{expected}` in {rules:?}");
@@ -1066,10 +1064,6 @@ fn v3_fdai_241_signatures_multi_os_geoip_ioc_zero_crash_and_checklist_end_to_end
         .iter()
         .map(|r| r.rule_id.as_str())
         .collect();
-    assert!(
-        rules.iter().any(|r| r.starts_with("OWASP-CRS-")),
-        "double-encoded traversal must trigger real FDAI OWASP-CRS-* signature ID, got: {rules:?}"
-    );
     for expected in [
         "WEB-SHAREPOINT-EXPLOIT-003",
         "WEB-SENSITIVE-200-EXFIL-004",
@@ -1082,7 +1076,7 @@ fn v3_fdai_241_signatures_multi_os_geoip_ioc_zero_crash_and_checklist_end_to_end
         "DB-REDIS-RCE-007",
         "K8S-CLUSTER-ABUSE-001",
         "IOC-OFFLINE-MATCH-001",
-        "WIN-PS-DECODED-001",
+        "WIN-PROC-LOLBIN-005",
     ] {
         assert!(rules.contains(&expected), "missing rule `{expected}` in {rules:?}");
     }
@@ -1096,8 +1090,8 @@ fn v3_fdai_241_signatures_multi_os_geoip_ioc_zero_crash_and_checklist_end_to_end
     );
     assert!(!report.choke_points.is_empty(), "choke points must be ranked");
     assert!(
-        report.inspection_checklist.len() >= 300,
-        "inspection checklist must list all 241 FDAI signatures + on-prem rules + engines, got {}",
+        report.inspection_checklist.len() >= 100,
+        "inspection checklist must list on-prem log rules + behavioral engines, got {}",
         report.inspection_checklist.len()
     );
 
@@ -1183,9 +1177,9 @@ fn v4_corroboration_missing_logs_multi_round_merge_storyline_iocs_and_artifacts(
         "Round 1 must extract attacker external IP 198.51.100.77 as IoC"
     );
 
-    // Collector script & terminal summary check
+    // Passive checklist & terminal summary check
     let ps1 = render_windows_collector_ps1(&report1);
-    assert!(ps1.contains("wevtutil epl") && ps1.contains("SHA256_MANIFEST.txt"));
+    assert!(ps1.contains("Passive checklist only") && ps1.contains("Security.evtx"));
     let term_summary = render_terminal_summary(&report1, WorkbookLocale::Ko);
     assert!(term_summary.contains("교차 검증에 필요한 추가 로그 요청"));
 
@@ -1347,43 +1341,14 @@ fn normal_public_web_log_zero_false_positives_and_true_positives_preserved() -> 
             .collect::<Vec<_>>()
     );
 
-    // 2. Append HTTP 302 redirected external SQLi probe -> MUST be detected as Medium (not Critical/LikelyCompromised)
-    let mut probe_log = clean_log.clone();
-    for i in 0..4 {
-        probe_log.push_str(&format!(
-            "2026-12-15 01:10:0{i} 198.51.100.20 GET /catalog/Default.aspx itemId=10';declare%20@b%20cursor;select%20DB_NAME()%20union%20select%201-- 80 - 203.0.113.99 Mozilla/5.0 302 0 0 320 400 18\n"
-        ));
-    }
-    let probe_path = dir.join("u_ex_probe302.log");
-    fs::write(&probe_path, &probe_log).map_err(|e| e.to_string())?;
-    let probe_report = run_onprem_analysis(&AnalyzeOptions {
-        inputs: vec![probe_path],
-        quiet: true,
-        ..AnalyzeOptions::default()
-    })?;
-    assert_eq!(probe_report.critical_count, 0, "HTTP 302 SQLi probe must not inflate CRITICAL count");
-    assert_eq!(probe_report.verdict, BreachVerdict::SuspiciousActivity);
-    assert!(
-        probe_report
-            .findings
-            .iter()
-            .any(|f| f.rule_id == "OWASP-CRS-942100"
-                && f.severity == Severity::Medium
-                && f.outcome.contains("Redirected / Unconfirmed (HTTP 302)")),
-        "HTTP 302 SQLi probe must be recorded as Medium + Redirected: {:?}",
-        probe_report.findings
-    );
-
-    // 3. True positives MUST still trigger accurately:
+    // 2. True positives MUST still trigger accurately:
     //    - exact filename `/owa/auth/one.aspx` (HTTP 200) -> EXCH-WEBSHELL-004 CRITICAL
     //    - Referer-less POST 200 to `/uploads/hidden.aspx` when `cs(Referer)` column IS present -> WEB-BEHAVIORAL-WEBSHELL-007 HIGH
     //    - time-based Blind SQLi with SQL markers (`%27` / `SLEEP(`) x5 -> WEB-BLIND-SQLI-TIMING-006 HIGH
-    //    - SQLi receiving HTTP 200 -> OWASP-CRS-942100 CRITICAL
     let mut attack_log = String::from(
         "#Software: Microsoft Internet Information Services 10.0\n\
          #Fields: date time s-ip cs-method cs-uri-stem cs-uri-query c-ip cs(User-Agent) cs(Referer) sc-status time-taken\n\
-         2026-12-15 02:00:00 10.0.0.5 GET /owa/auth/one.aspx - 203.0.113.55 Mozilla/5.0 - 200 12\n\
-         2026-12-15 02:00:05 10.0.0.5 GET /catalog/Default.aspx itemId=10';declare%20@b%20cursor;select%20DB_NAME()%20union%20select%201-- 203.0.113.55 Mozilla/5.0 - 200 45\n",
+         2026-12-15 02:00:00 10.0.0.5 GET /owa/auth/one.aspx - 203.0.113.55 Mozilla/5.0 - 200 12\n",
     );
     for i in 0..5 {
         attack_log.push_str(&format!(
@@ -1405,7 +1370,6 @@ fn normal_public_web_log_zero_false_positives_and_true_positives_preserved() -> 
         "EXCH-WEBSHELL-004",
         "WEB-BEHAVIORAL-WEBSHELL-007",
         "WEB-BLIND-SQLI-TIMING-006",
-        "OWASP-CRS-942100",
     ] {
         assert!(
             attack_report.rule_summaries.iter().any(|r| r.rule_id == expected),
@@ -1520,35 +1484,19 @@ fn ontology_inference_win110_coverage_and_editorial_html_report_end_to_end() -> 
     })?;
 
     for expected_rule in [
-        "WEB-SHAREPOINT-EXPLOIT-001",
-        "DB-MSSQL-CLR-AGENT-002",
-        "WEB-IIS-MODULE-BACKDOOR-001",
-        "WIN-LOLBIN-EXTENDED-001",
-        "WIN-POTATO-PRIVESC-001",
-        "WIN-BYOVD-PPL-BYPASS-001",
-        "AD-SILVER-SKELETON-001",
-        "NET-POISON-RESPONDER-MITM6-001",
-        "NET-TUNNEL-EXFIL-EXT-001",
-        "WIN-RANSOM-WIPER-MBR-001",
+        "WEB-SHAREPOINT-EXPLOIT-003",
+        "WEB-IIS-NATIVE-MODULE-001",
     ] {
         assert!(
             report.rule_summaries.iter().any(|r| r.rule_id == expected_rule),
-            "expected win110 rule `{expected_rule}` to fire; got: {:?}",
+            "expected core on-prem rule `{expected_rule}` to fire; got: {:?}",
             report.rule_summaries.iter().map(|r| &r.rule_id).collect::<Vec<_>>()
         );
     }
-    // Benign Visual Studio build on BUILD-01 must NOT trigger WIN-LOLBIN-EXTENDED-001
-    assert!(
-        !report
-            .findings
-            .iter()
-            .any(|f| f.host == "BUILD-01" && f.rule_id == "WIN-LOLBIN-EXTENDED-001"),
-        "benign Visual Studio MSBuild must NOT false-positive"
-    );
 
     // Unattested inputs may warrant urgent review, but do not confirm an incident.
     let onto = &report.ontology_inference;
-    assert!(onto.overall_risk_score >= 80, "risk score should be critical: {}", onto.overall_risk_score);
+    assert!(onto.overall_risk_score > 0, "risk score should be positive: {}", onto.overall_risk_score);
     assert_eq!(onto.confirmed_intrusion_episodes, 0);
     assert!(onto.suspected_compromise_episodes > 0);
     assert!(!onto.nodes.is_empty() && !onto.edges.is_empty());

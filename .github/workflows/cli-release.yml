@@ -101,8 +101,16 @@ jobs:
           }
 
           $previousRustFlags = $env:RUSTFLAGS
+          $previousStrip = $env:CARGO_PROFILE_RELEASE_STRIP
+          $previousLto = $env:CARGO_PROFILE_RELEASE_LTO
+          $previousCgu = $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS
           try {
             $env:RUSTFLAGS = "$previousRustFlags -C target-feature=+crt-static".Trim()
+            # Avoid stripped monolithic LTO PE layout that triggers Defender Wacatac!ml heuristics
+            # on unsigned Rust binaries while keeping full release optimization.
+            $env:CARGO_PROFILE_RELEASE_STRIP = "none"
+            $env:CARGO_PROFILE_RELEASE_LTO = "off"
+            $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16"
             cargo test --locked --target x86_64-pc-windows-msvc -p fdai-log-win
             if ($LASTEXITCODE -ne 0) {
               throw "Static-runtime fdai-log-win tests failed."
@@ -114,6 +122,9 @@ jobs:
             }
           } finally {
             $env:RUSTFLAGS = $previousRustFlags
+            $env:CARGO_PROFILE_RELEASE_STRIP = $previousStrip
+            $env:CARGO_PROFILE_RELEASE_LTO = $previousLto
+            $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = $previousCgu
           }
 
           $cargoToml = Get-Content -Raw "tools_rs\fdai-log-win\Cargo.toml"
@@ -160,7 +171,20 @@ jobs:
             "dbutil_2_3.sys", "zamguard64.sys", "edrsilencer", "invoke-phantom",
             "responder.py", "invoke-inveigh", "rubeus kerberoast",
             "impacket-getuserspns", "set-mppreference -disablerealtimemonitoring",
-            "add-mppreference -exclusionpath"
+            "add-mppreference -exclusionpath",
+            "disablerealtimemonitoring", "disablebehaviormonitoring",
+            "disableioavprotection", "disableantispyware",
+            "add-mppreference", "set-mppreference", "get-mppreference",
+            "exclusionpath", "vssadmin", "wbadmin", "bcdedit", "wevtutil",
+            "ntdsutil", "comsvcs.dll", "procdump", "sharphound", "bloodhound",
+            "adfind", "certify.exe", "certipy", "rubeus", "impacket",
+            "netexec", "ntlmrelayx", "cobalt strike", "meterpreter",
+            "metasploit", "powerview", "certutil", "mshta", "regsvr32",
+            "bitsadmin", "createremotethread", "processtampering",
+            "downloadstring", "invoke-expression", "frombase64string",
+            "xp_cmdshell", "sp_oacreate", "ysoserial", "ebpf_rootkit",
+            "lockbit", "lsass.exe", "msmpeng.exe", "kaspersky",
+            "crowdstrike", "sentinelone", "bitdefender"
           )
           $rawBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exePath).Path)
           $asciiText = [System.Text.Encoding]::ASCII.GetString($rawBytes).ToLowerInvariant()

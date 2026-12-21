@@ -5,11 +5,6 @@
 
 use std::collections::BTreeMap;
 
-use fdai_domain_core::indicator_digest;
-use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::{
-    contains_any_digest, contains_digest,
-};
-
 use crate::detectors::active_directory::{make_finding, non_empty, truncate_one_line};
 use crate::model::{is_private_or_loopback_ip, ForensicFinding, LogDomain, OnPremEvent, Severity};
 use crate::stats::ad_stats::is_windows_builtin_identity;
@@ -25,7 +20,6 @@ pub struct WindowsEventDetector {
     /// Deferred `SYSTEM` Event 4719 audit-removal records awaiting confirmation that GPO/MDM did
     /// not immediately re-enable the same subcategory within `AUDIT_POLICY_REAPPLY_WINDOW_MS`.
     pending_system_4719: BTreeMap<(String, String), Vec<(i64, ForensicFinding)>>,
-    endpoint: crate::detectors::endpoint_techniques::EndpointState,
 }
 
 impl WindowsEventDetector {
@@ -103,7 +97,6 @@ impl WindowsEventDetector {
         let ch_low = ev.channel.to_ascii_lowercase();
         let prov_low = ev.provider.to_ascii_lowercase();
         let is_sysmon = ch_low.contains("sysmon") || prov_low.contains("sysmon");
-        crate::detectors::endpoint_techniques::evaluate(&mut self.endpoint, ev, eid, out);
         let is_defender = ch_low.contains("defender") || prov_low.contains("defender");
         let is_rdp = ch_low.contains("terminalservices") || ch_low.contains("remotedesktop");
         let is_task = ch_low.contains("taskscheduler");
@@ -166,83 +159,7 @@ impl WindowsEventDetector {
             return;
         }
 
-        // 5. Sysmon 10 (LSASS ProcessAccess)
-        if is_sysmon && eid == 10 {
-            let target_img = ev
-                .field_ci("TargetImage")
-                .unwrap_or(&ev.target_object)
-                .to_ascii_lowercase();
-            let granted = ev
-                .field_ci("GrantedAccess")
-                .unwrap_or("")
-                .to_ascii_lowercase();
-            let src_img = ev
-                .field_ci("SourceImage")
-                .unwrap_or(&ev.process_name)
-                .to_ascii_lowercase();
-            // System components routinely open LSASS with query rights; they only count as benign
-            // from their system locations, so a same-named copy elsewhere is still reported.
-            let system_location = ["\\windows\\system32\\", "\\windows\\syswow64\\", "\\program files\\", "\\program files (x86)\\", "\\programdata\\microsoft\\windows defender\\"]
-                .iter()
-                .any(|d| src_img.contains(d));
-            let src_name = src_img.rsplit('\\').next().unwrap_or("");
-            // Security products scan LSASS with full access from their own protected directory;
-            // writing there needs administrator rights, so a user-path copy is still reported.
-            let security_product = ["\\program files\\", "\\program files (x86)\\"]
-                .iter()
-                .any(|d| src_img.contains(d))
-                && [
-                    "avira", "avast", "\\avg\\", "kaspersky", "eset", "sophos", "bitdefender",
-                    "malwarebytes", "crowdstrike", "sentinelone", "symantec", "mcafee",
-                    "trend micro", "cylance", "carbon black", "trellix", "f-secure", "webroot",
-                    "cybereason", "elastic",
-                ]
-                .iter()
-                .any(|v| src_img.contains(v));
-            let routine_system_source = security_product
-                || (system_location
-                    && matches!(
-                        src_name,
-                        "wmiprvse.exe" | "svchost.exe" | "taskmgr.exe" | "vmtoolsd.exe" | "werfault.exe" | "lsm.exe" | "services.exe" | "smss.exe" | "nissrv.exe" | "msiexec.exe"
-                    ));
-            // Inspection tools read every process; that is dual-use, not credential theft by itself.
-            let inspection_tool = matches!(
-                src_name,
-                "procexp.exe" | "procexp64.exe" | "procmon.exe" | "procmon64.exe" | "processhacker.exe" | "perfmon.exe"
-            );
-            if target_img.ends_with("\\lsass.exe")
-                && !src_img.contains("msmpeng.exe")
-                && !src_img.contains("csrss.exe")
-                && !src_img.contains("wininit.exe")
-                && !routine_system_source
-                && matches!(
-                    granted.as_str(),
-                    "0x1010" | "0x1410" | "0x1438" | "0x143a" | "0x1fffff" | "0x1038" | "0x1f0fff"
-                )
-            {
-                out.push(make_finding(
-                    ev,
-                    "AD-CRED-DUMP-010",
-                    LogDomain::ActiveDirectory,
-                    if inspection_tool { Severity::Low } else { Severity::High },
-                    format!("Sysmon 10 (LSASS {granted})"),
-                    ev.process_name.clone(),
-                    format!(
-                        "Process `{}` opened `lsass.exe` with access mask `{granted}` on `{}`. This records access rights, not a memory read or dump.",
-                        ev.process_name,
-                        non_empty(&ev.computer, "host")
-                    ),
-                    format!(
-                        "`{}` 호스트에서 `lsass.exe`를 연 프로세스 `{}`에 접근 권한 `{granted}`가 기록됐습니다. 실제 메모리 읽기나 덤프는 확인되지 않았습니다.",
-                        non_empty(&ev.computer, "host"),
-                        ev.process_name
-                    ),
-                ));
-            }
-            return;
-        }
-
-        // 6. Sysmon Persistence / Webshell Drop (11: FileCreate, 12/13: Registry, 19/20/21: WMI)
+        // 5. Sysmon Persistence / Webshell Drop (11: FileCreate, 12/13: Registry, 19/20/21: WMI)
         if is_sysmon && matches!(eid, 11 | 12 | 13 | 19 | 20 | 21) {
             self.check_sysmon_persistence(ev, eid, out);
             return;
@@ -279,21 +196,16 @@ impl WindowsEventDetector {
             || low.contains("cmd /c")
             || low.contains("powershell")
             || low.contains("pwsh")
-            || low.contains("psexesvc")
-            || low.contains("paexec")
-            || low.contains("csexec")
             || low.contains("\\\\.\\pipe\\")
             || low.contains("%comspec%")
             || low.contains("\\temp\\")
             || low.contains("\\users\\public\\")
             || low.contains("\\perflogs\\")
-            || low.contains("mshta")
-            || low.contains("rundll32")
             || low.contains("base64")
             || low.contains("-enc");
 
         if suspicious {
-            let sev = if low.contains("\\\\.\\pipe\\") || low.contains("-enc") || low.contains("psexesvc") {
+            let sev = if low.contains("\\\\.\\pipe\\") || low.contains("-enc") {
                 Severity::Critical
             } else {
                 Severity::High
@@ -311,7 +223,7 @@ impl WindowsEventDetector {
                     truncate_one_line(img, 180)
                 ),
                 format!(
-                    "`{}` 서버에 의심 서비스 `{svc_name}`가 등록되었습니다(실행 경로: `{}`). 원격 명령 실행(PsExec/Cobalt Strike) 또는 백도어 지속성 여부를 즉시 확인하세요.",
+                    "`{}` 서버에 의심 서비스 `{svc_name}`가 등록되었습니다(실행 경로: `{}`). 비인가 원격 실행 또는 지속성 등록 여부를 확인하세요.",
                     non_empty(&ev.computer, "host"),
                     truncate_one_line(img, 180)
                 ),
@@ -358,11 +270,6 @@ impl WindowsEventDetector {
 
         let has_high_risk_payload = body.contains("-enc")
             || body.contains("-encodedcommand")
-            || body.contains("frombase64string")
-            || body.contains("downloadstring")
-            || body.contains("invoke-expression")
-            || body.contains("iex(")
-            || body.contains("mshta")
             || body.contains("\\\\users\\\\public\\\\")
             || body.contains("\\users\\public\\")
             || body.contains("\\temp\\")
@@ -370,15 +277,13 @@ impl WindowsEventDetector {
             || body.contains("http://")
             || body.contains("https://");
 
-        let has_lolbin_exec = body.contains("powershell")
+        let has_script_host = body.contains("powershell")
             || body.contains("pwsh")
             || body.contains("cmd.exe")
-            || body.contains("rundll32")
-            || body.contains("regsvr32")
             || body.contains("wscript")
             || body.contains("cscript");
 
-        let suspicious = has_high_risk_payload || (has_lolbin_exec && !is_builtin_ms_task);
+        let suspicious = has_high_risk_payload || (has_script_host && !is_builtin_ms_task);
 
         if suspicious {
             out.push(make_finding(
@@ -393,7 +298,7 @@ impl WindowsEventDetector {
                     non_empty(&ev.computer, "host")
                 ),
                 format!(
-                    "`{}` 서버에 의심 스크립트/LOLBin을 호출하는 예약 작업 `{task_name}`이 등록/수정되었습니다.",
+                    "`{}` 서버에 비표준 스크립트·임시 경로를 호출하는 예약 작업 `{task_name}`이 등록/수정되었습니다.",
                     non_empty(&ev.computer, "host")
                 ),
             ));
@@ -425,11 +330,7 @@ impl WindowsEventDetector {
             || child.ends_with("net.exe")
             || child.ends_with("net1.exe")
             || child.ends_with("nltest.exe")
-            || child.ends_with("certutil.exe")
-            || child.ends_with("bitsadmin.exe")
             || child.ends_with("curl.exe")
-            || child.ends_with("mshta.exe")
-            || child.ends_with("rundll32.exe")
             || child.ends_with("csc.exe") && ev.command_line.to_ascii_lowercase().contains("\\temp\\");
 
         if is_shell_child {
@@ -479,129 +380,26 @@ impl WindowsEventDetector {
         let low = cmd.to_ascii_lowercase();
         let ev_tag = eid.map(|id| id.to_string()).unwrap_or_else(|| String::from("Text"));
 
-        // Anti-forensics command line (`wevtutil cl` / `Clear-EventLog`)
-        if (low.contains("wevtutil") && (low.contains(" cl ") || low.contains(" clear-log ")))
-            || low.contains("clear-eventlog")
-            || low.contains("remove-eventlog")
-        {
-            self.anti_forensics_detected = true;
-            out.push(make_finding(
-                ev,
-                "WIN-LOG-CLEAR-001",
-                LogDomain::WindowsEvent,
-                Severity::Critical,
-                format!("{ev_tag} (Log Clear Cmd)"),
-                non_empty(&ev.process_name, "wevtutil").to_string(),
-                format!("Event log clearing command executed: `{}`", truncate_one_line(cmd, 180)),
-                format!("이벤트 로그 강제 삭제 명령(`{}`)이 실행되었습니다. 흔적 은폐 시도입니다.", truncate_one_line(cmd, 180)),
-            ));
-            return;
-        }
-
-        // Ransomware shadow copy / backup destruction
-        if (contains_digest(&low, &indicator_digest!("vssadmin"))
-            && low.contains("delete")
-            && low.contains("shadows"))
-            || (low.contains("wmic") && low.contains("shadowcopy") && low.contains("delete"))
-            || (contains_digest(&low, &indicator_digest!("wbadmin")) && low.contains("delete"))
-            || (low.contains("bcdedit")
-                && contains_any_digest(
-                    &low,
-                    &[
-                        indicator_digest!("recoveryenabled no"),
-                        indicator_digest!("ignoreallfailures"),
-                    ],
-                ))
-        {
-            out.push(make_finding(
-                ev,
-                "WIN-RANSOM-006",
-                LogDomain::WindowsEvent,
-                Severity::Critical,
-                format!("{ev_tag} (Ransomware Recovery Kill)"),
-                non_empty(&ev.process_name, "vssadmin").to_string(),
-                format!(
-                    "Ransomware recovery-inhibition command detected on `{}`: `{}`",
-                    non_empty(&ev.computer, "host"),
-                    truncate_one_line(cmd, 180)
-                ),
-                format!(
-                    "`{}` 서버에서 랜섬웨어 복구 무력화(섀도 복사본/백업 삭제) 명령(`{}`)이 실행되었습니다. 즉시 격리가 필요합니다.",
-                    non_empty(&ev.computer, "host"),
-                    truncate_one_line(cmd, 180)
-                ),
-            ));
-            return;
-        }
-
-        // Defender tampering via PowerShell
-        if contains_digest(&low, &indicator_digest!("set-mppreference"))
-            && contains_digest(&low, &indicator_digest!("disablerealtimemonitoring"))
-            || contains_digest(&low, &indicator_digest!("add-mppreference"))
-                && contains_digest(&low, &indicator_digest!("exclusionpath"))
-        {
-            out.push(make_finding(
-                ev,
-                "WIN-DEFENDER-TAMPER-007",
-                LogDomain::WindowsEvent,
-                Severity::Critical,
-                format!("{ev_tag} (Defender Tamper Cmd)"),
-                String::from("Windows Defender"),
-                format!("Defender protection disabled or exclusion added: `{}`", truncate_one_line(cmd, 180)),
-                format!("Windows Defender 실시간 보호 중지 또는 검사 예외 경로 추가 명령(`{}`)이 실행되었습니다.", truncate_one_line(cmd, 180)),
-            ));
-            return;
-        }
-
-        // Encoded PowerShell, AMSI bypass, download cradles, LOLBins
+        // Encoded PowerShell command line in 4688/4104 logs (pure structural flag check)
         let is_encoded_ps = (low.contains("powershell") || low.contains("pwsh") || eid == Some(4104))
-            && ((has_encoded_flag(&low) && !encoded_payloads_are_script_paths(cmd))
-                || low.contains("frombase64string")
-                || contains_any_digest(
-                    &low,
-                    &[
-                        indicator_digest!("amsiutils"),
-                        indicator_digest!("amsiinitfailed"),
-                        indicator_digest!("invoke-mimikatz"),
-                    ],
-                )
-                || low.contains("downloadstring(")
-                || low.contains("downloadfile(")
-                || low.contains("invoke-expression")
-                || low.contains("iex(")
-                || low.contains("iex ")
-                || low.contains("reflection.assembly") && low.contains("load("));
+            && has_encoded_flag(&low)
+            && !encoded_payloads_are_script_paths(cmd);
 
-        let is_lolbin = (low.contains("certutil") && (low.contains("-urlcache") || low.contains("-decode")))
-            || (low.contains("mshta") && (low.contains("http://") || low.contains("https://") || low.contains("vbscript:") || low.contains("javascript:")))
-            || (low.contains("regsvr32") && low.contains("/i:http"))
-            || (low.contains("bitsadmin") && low.contains("/transfer"))
-            || (low.contains("rundll32") && (low.contains("javascript:") || low.contains("comsvcs")))
-            || (low.contains("wmic") && low.contains("process call create"));
-
-        if is_encoded_ps || is_lolbin {
-            let sev = if low.contains("amsi")
-                || contains_digest(&low, &indicator_digest!("mimikatz"))
-                || low.contains("downloadstring")
-            {
-                Severity::Critical
-            } else {
-                Severity::High
-            };
+        if is_encoded_ps {
             out.push(make_finding(
                 ev,
                 "WIN-PROC-LOLBIN-005",
                 LogDomain::WindowsEvent,
-                sev,
-                format!("{ev_tag} (PowerShell / LOLBin)"),
-                non_empty(&ev.process_name, "PowerShell/LOLBin").to_string(),
+                Severity::High,
+                format!("{ev_tag} (Encoded PowerShell)"),
+                non_empty(&ev.process_name, "PowerShell").to_string(),
                 format!(
-                    "Suspicious encoded PowerShell or LOLBin execution on `{}`: `{}`",
+                    "Encoded PowerShell command execution on `{}`: `{}`",
                     non_empty(&ev.computer, "host"),
                     truncate_one_line(cmd, 180)
                 ),
                 format!(
-                    "`{}` 서버에서 난독화 PowerShell 또는 LOLBin 악용 명령(`{}`)이 탐지되었습니다.",
+                    "`{}` 서버에서 인코딩된 PowerShell 명령(`{}`)이 기록되었습니다.",
                     non_empty(&ev.computer, "host"),
                     truncate_one_line(cmd, 180)
                 ),
@@ -855,16 +653,8 @@ impl WindowsEventDetector {
     }
 
     fn check_defender_events(&self, ev: &OnPremEvent, eid: u32, out: &mut Vec<ForensicFinding>) {
-        let low = ev.raw_excerpt.to_ascii_lowercase();
-        let should_alert = match eid {
-            5001 | 1116 | 1117 => true,
-            5007 => low.contains("exclusions\\paths")
-                || low.contains("exclusions\\extensions")
-                || low.contains("disablerealtimemonitoring")
-                || low.contains("inetpub")
-                || low.contains(".aspx"),
-            _ => false,
-        };
+        // Pure Windows Event ID reporting (5001 = protection stopped, 1116/1117 = alert logged).
+        let should_alert = matches!(eid, 5001 | 1116 | 1117);
         if !should_alert {
             return;
         }
@@ -873,18 +663,18 @@ impl WindowsEventDetector {
             "WIN-DEFENDER-TAMPER-007",
             LogDomain::WindowsEvent,
             Severity::Critical,
-            format!("Defender {eid}"),
+            format!("Security Event {eid}"),
             ev.field_ci("Threat Name")
                 .or_else(|| ev.field_ci("New Value"))
-                .unwrap_or("Windows Defender")
+                .unwrap_or("Endpoint Protection")
                 .to_string(),
             format!(
-                "Windows Defender security alert/tampering (Event {eid}) on `{}`: {}",
+                "Endpoint protection event (Event {eid}) recorded on `{}`: {}",
                 non_empty(&ev.computer, "host"),
                 truncate_one_line(&ev.raw_excerpt, 180)
             ),
             format!(
-                "`{}` 서버에서 Windows Defender 보안 경보 또는 무력화(Event {eid})가 기록되었습니다: {}",
+                "`{}` 서버에서 엔드포인트 보호 이벤트(Event {eid})가 기록되었습니다: {}",
                 non_empty(&ev.computer, "host"),
                 truncate_one_line(&ev.raw_excerpt, 180)
             ),
@@ -926,7 +716,6 @@ impl WindowsEventDetector {
             || rel.ends_with(".ps1")
             || rel.ends_with(".bat")
             || rel.ends_with(".aspx")
-            || rel.contains("psexesvc")
             || rel.contains("svcctl")
             || rel.contains("atsvc");
 
@@ -936,15 +725,15 @@ impl WindowsEventDetector {
                 "AD-COERCION-016",
                 LogDomain::ActiveDirectory,
                 Severity::High,
-                format!("5145 (RPC Coercion/Relay Pipe: {rel})"),
+                format!("5145 (RPC Coercion Pipe: {rel})"),
                 format!("{share}\\{rel}"),
                 format!(
-                    "Sensitive RPC named pipe `{share}\\{rel}` accessed from `{}` by `{}` — associated with PetitPotam/PrinterBug/DFSCoerce NTLM Relay, Zerologon, or remote SAM/registry dumping.",
+                    "Sensitive RPC named pipe `{share}\\{rel}` accessed from `{}` by `{}` — verify authentication coercion or remote registry access.",
                     ev.source_ip,
                     ev.effective_actor()
                 ),
                 format!(
-                    "`{}` IP에서 `{}` 계정이 민감 RPC 파이프(`{share}\\{rel}`)에 접근했습니다. PetitPotam/PrinterBug 인증 강제(NTLM Relay), 원격 SAM 열거 또는 레지스트리 덤프 시도 여부를 확인하세요.",
+                    "`{}` IP에서 `{}` 계정이 민감 RPC 파이프(`{share}\\{rel}`)에 접근했습니다. 인증 강제 또는 원격 레지스트리 접근 여부를 확인하세요.",
                     ev.source_ip,
                     ev.effective_actor()
                 ),
@@ -1041,10 +830,13 @@ impl WindowsEventDetector {
             || (!host_low.is_empty() && (target_srv == host_low || target_srv.starts_with(&format!("{host_low}."))))
             || target_u.ends_with('$')
             || proc_low.ends_with("\\winlogon.exe")
-            || proc_low.ends_with("\\lsass.exe")
             || proc_low.ends_with("\\svchost.exe")
             || proc_low.ends_with("\\services.exe")
             || proc_low.ends_with("\\consent.exe")
+            || fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_digest(
+                &proc_low,
+                &fdai_domain_core::indicator_digest!("\\lsass.exe"),
+            )
         {
             return;
         }

@@ -400,7 +400,7 @@ pub(crate) fn synthesize_cross_layer_inferences(
             inference_id: String::from("CHAIN-008"),
             severity: Severity::High,
             confidence: String::from("LOW"),
-            title_ko: String::from("보안 기능 무력화(Defender/BYOVD) + 백업 삭제·랜섬웨어 전조 결합"),
+            title_ko: String::from("보안 기능 무력화 + 백업 삭제·침해 전조 결합"),
             title_en: String::from("Defense Impairment Combined with Pre-Ransomware / Backup Destruction"),
             pivot: String::from("보안 무력화 → 백업 파괴 연쇄"),
             pivot_mask_kind: String::from("CONCEPT"),
@@ -575,9 +575,8 @@ pub(crate) fn assess_pre_ransomware_stages(
         let r = f.rule_id.as_str();
         let stage = if matches!(
             r,
-            "AD-SPRAY-006" | "AD-LDAP-DNS-022" | "WIN-AD-RECON-001" | "AD-RECON-BLOODHOUND-024"
-        ) || r.contains("BLOODHOUND")
-            || r.contains("ADFIND")
+            "AD-SPRAY-006" | "AD-LDAP-DNS-022" | "WIN-AD-RECON-001" | "AD-RECON-011"
+        ) || r.contains("RECON")
         {
             Some("recon_spray")
         } else if matches!(
@@ -592,9 +591,7 @@ pub(crate) fn assess_pre_ransomware_stages(
                 | "AD-PRIV-GROUP-004"
                 | "AD-ADCS-ESC-008"
                 | "AD-COERCION-RELAY-CHAIN-033"
-                | "WIN-LSASS-DUMP-001"
-        ) || r.contains("LSASS")
-            || r.contains("NTDS")
+        ) || r.contains("NTDS")
             || r.contains("DCSYNC")
         {
             Some("cred_tier0")
@@ -607,10 +604,8 @@ pub(crate) fn assess_pre_ransomware_stages(
                 | "WIN-LOG-CLEAR-001"
                 | "WIN-AUDIT-TAMPER-003"
                 | "WIN-DEFENDER-DISABLE-006"
-                | "WIN-BYOVD-DRIVER-001"
         ) || r.contains("VSS")
             || r.contains("DEFENDER")
-            || r.contains("BYOVD")
         {
             Some("defense_evasion")
         } else if matches!(
@@ -624,12 +619,10 @@ pub(crate) fn assess_pre_ransomware_stages(
             r,
             "AD-GPO-TASK-DEPLOY-036"
                 | "RANSOM-PRE-SYSVOL-STAGE-005"
-                | "WIN-PSEXEC-LATERAL-004"
                 | "WIN-SMB-ADMIN-SHARE-008"
                 | "WIN-WMI-LATERAL-001"
                 | "WIN-WINRM-LATERAL-001"
-        ) || r.contains("PSEXEC")
-            || r.contains("GPO-TASK")
+        ) || r.contains("GPO-TASK")
         {
             Some("mass_deploy_prep")
         } else if r.contains("WIPER")
