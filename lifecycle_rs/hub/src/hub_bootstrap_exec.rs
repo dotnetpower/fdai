@@ -197,7 +197,21 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             remediation_ko: String::from("선택한 Azure 리전의 VM 또는 PostgreSQL SKU 쿼터가 부족합니다. --database self-hosted 또는 다른 리전을 선택하세요."),
         };
     }
-    if lower.contains("unauthorized: authentication required") || lower.contains("acrpull") || lower.contains("imagepullbackoff") {
+    let has_acr_pull_error = lower.contains("unauthorized: authentication required")
+        || lower.contains("imagepullbackoff")
+        || lower.contains("errimagepull")
+        || lower.contains("failed to pull image")
+        || lower.lines().any(|line| {
+            let trimmed = line.trim();
+            trimmed.contains("acrpull")
+                && !trimmed.contains("rbac verified:")
+                && (trimmed.contains("error")
+                    || trimmed.contains("failed")
+                    || trimmed.contains("denied")
+                    || trimmed.contains("missing")
+                    || trimmed.contains("propagat"))
+        });
+    if has_acr_pull_error {
         return FailureClassification {
             category: String::from("acr_pull_rbac_propagation"),
             retryable: true,
@@ -1207,6 +1221,20 @@ mod tests {
         assert_eq!(
             classify_bootstrap_failure("FATAL: password authentication failed for user fdaiadmin").category,
             "database_migration_or_auth"
+        );
+        assert_eq!(
+            classify_bootstrap_failure(
+                "[deploy-console-azure] RBAC verified: uami-console holds AcrPull on /subscriptions/sub-1\nERROR: Bad Request: Invalid parameter"
+            )
+            .category,
+            "deployment_error"
+        );
+        assert_eq!(
+            classify_bootstrap_failure(
+                "[deploy-console-azure] RBAC verified: uami-console holds AcrPull on /subscriptions/sub-1\nAuthorizationFailed: insufficient privileges"
+            )
+            .category,
+            "rbac_denied"
         );
         assert!(classify_bootstrap_failure("HTTP 429 Too Many Requests").retryable);
     }

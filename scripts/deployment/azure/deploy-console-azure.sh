@@ -1246,7 +1246,10 @@ if [[ "$ACTIVATE_EXISTING" -eq 1 ]]; then
   exit 0
 fi
 
-DEPLOYER_OID="$(az ad signed-in-user show --query id -o tsv)"
+DEPLOYER_OID="${FDAI_DEPLOYER_OID:-$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)}"
+if [[ -z "$DEPLOYER_OID" ]]; then
+  DEPLOYER_OID="$(az account show --query user.name -o tsv 2>/dev/null || echo 'managed-identity')"
+fi
 SUB_HASH="$(printf '%s' "$SUB_ID" | sha256sum | cut -c1-6)"
 
 # 1. Select region (co-located compute + database)
@@ -1431,12 +1434,22 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
   done
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
     for mig_repo in "fdai-pg-migrator" "fdai/pg-migrator"; do
-      if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${mig_repo}:${IMAGE_TAG}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
-        echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${mig_repo}:${IMAGE_TAG} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
-        PREBUILT_MIGRATOR_AVAILABLE=1
-        break
-      fi
+      for mig_tag in "${IMAGE_TAG}" "latest"; do
+        if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${mig_repo}:${mig_tag}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+          echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${mig_repo}:${mig_tag} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
+          PREBUILT_MIGRATOR_AVAILABLE=1
+          break 2
+        fi
+      done
     done
+    if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 && "$SOURCE_REGISTRY" == *.azurecr.io ]]; then
+      src_acr_short="${SOURCE_REGISTRY%.azurecr.io}"
+      fallback_mig_tag="$(az acr repository show-tags -n "$src_acr_short" --repository fdai-pg-migrator --orderby time_desc --top 1 -o tsv 2>/dev/null || true)"
+      if [[ -n "$fallback_mig_tag" ]] && az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/fdai-pg-migrator:${fallback_mig_tag}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+        echo "[deploy-console-azure] Imported fallback ${SOURCE_REGISTRY}/fdai-pg-migrator:${fallback_mig_tag} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
+        PREBUILT_MIGRATOR_AVAILABLE=1
+      fi
+    fi
     for pg_src in "${SOURCE_REGISTRY}/fdai-pgvector:pg16" "${SOURCE_REGISTRY}/fdai/pgvector:pg16" "docker.io/pgvector/pgvector@${PGVECTOR_PINNED_IMAGE#*@}"; do
       if az acr import -n "$ACR_NAME" --source "$pg_src" -t "fdai-pgvector:pg16" --force -o none 2>/dev/null; then
         echo "[deploy-console-azure] Imported ${pg_src} -> ${ACR_NAME}/fdai-pgvector:pg16"
@@ -1623,7 +1636,7 @@ UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query princip
 UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
 
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
-for console_ro_role in "Log Analytics Reader" "Reader"; do
+for console_ro_role in "Log Analytics Reader"; do
   az role assignment create \
     --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" \
     --assignee-principal-type ServicePrincipal \
@@ -1797,11 +1810,14 @@ fi
 ASSERT_KEY="$(openssl rand -hex 32)"
 OPERATOR_CONTROL_TOKEN="$(openssl rand -hex 32)"
 ENTRA_APP_NAME="${ENTRA_APP_NAME:-fdai-console-${RUNTIME}-${SUB_HASH}}"
-APP_ID="$(az ad app list --display-name "$ENTRA_APP_NAME" --query "[0].appId" -o tsv 2>/dev/null || true)"
+APP_ID="${ENTRA_APP_ID:-}"
+if [[ -z "$APP_ID" ]]; then
+  APP_ID="$(az ad app list --display-name "$ENTRA_APP_NAME" --query "[0].appId" -o tsv 2>/dev/null || true)"
+fi
 if [[ -z "$APP_ID" ]]; then
   APP_ID="$(az ad app create --display-name "$ENTRA_APP_NAME" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)"
 fi
-OBJ_ID="$(az ad app show --id "$APP_ID" --query id -o tsv)"
+OBJ_ID="$(az ad app show --id "$APP_ID" --query id -o tsv 2>/dev/null || true)"
 SCOPE_ID="$(az ad app show --id "$APP_ID" --query "api.oauth2PermissionScopes[?value=='access'].id | [0]" -o tsv 2>/dev/null || true)"
 [[ -n "$SCOPE_ID" ]] || SCOPE_ID="$(uuid5_dns "${APP_ID}.access")"
 ROLE_OWNER="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Owner'].id | [0]" -o tsv 2>/dev/null || true)"
@@ -1815,6 +1831,10 @@ ROLE_READER="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Reader']
 
 patch_entra_app() {
   local redirects_json="$1"
+  if [[ -z "$OBJ_ID" || "${FDAI_SKIP_ENTRA_GRAPH_MUTATION:-0}" == "1" ]]; then
+    echo "[deploy-console-azure] NOTE: Skipping Microsoft Graph app mutation (pre-provisioned ENTRA_APP_ID=${APP_ID} without Graph write scope). Ensure redirect URIs ${redirects_json} and Owner appRole are configured on Entra app ${APP_ID}."
+    return 0
+  fi
   local entra_patch entra_preauth
   entra_patch="$(mktemp /tmp/.fdai-entra-XXXXXX.json)"
   entra_preauth="$(mktemp /tmp/.fdai-entra-preauth-XXXXXX.json)"
@@ -2050,11 +2070,14 @@ if [[ "$RUNTIME" == "aca" ]]; then
     MOUNT_OPTIONS=""
     echo "[deploy-console-azure] Deploying self-hosted PostgreSQL 16 (pgvector) inside ACA environment ${ENV_NAME}..."
     if [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
-      az containerapp env storage set -g "$RG" -n "$ENV_NAME" \
-        --storage-name pgdata --storage-type NfsAzureFile \
-        --server "${STORAGE_ACCOUNT}.file.core.windows.net" \
-        --file-share "/${STORAGE_ACCOUNT}/${STORAGE_SHARE}" \
-        --access-mode ReadWrite -o none
+      az rest --method PUT \
+        --url "https://management.azure.com${ENV_ID}/storages/pgdata?api-version=2025-01-01" \
+        --headers "Content-Type=application/json" \
+        --body "$(jq -cn \
+          --arg srv "${STORAGE_ACCOUNT}.file.core.windows.net" \
+          --arg share "/${STORAGE_ACCOUNT}/${STORAGE_SHARE}" \
+          '{properties:{nfsAzureFile:{server:$srv,shareName:$share,accessMode:"ReadWrite"}}}')" \
+        -o none
       STORAGE_MOUNTED=1
       MOUNT_TYPE="NfsAzureFile"
     elif [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "AzureFile" ]]; then
@@ -2249,6 +2272,12 @@ MIG_DOCKER_EOF
     unset PG_PW
   fi
 
+  ENV_LAW_CUSTOMER_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null || true)"
+  CONSOLE_LAW_ENV_ARGS=()
+  if [[ -n "$ENV_LAW_CUSTOMER_ID" && "$ENV_LAW_CUSTOMER_ID" != "None" ]]; then
+    CONSOLE_LAW_ENV_ARGS=("FDAI_MONITOR_WORKSPACE_ID=${ENV_LAW_CUSTOMER_ID}")
+  fi
+
   CORE_APP_ENV=(
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
     FDAI_DATABASE_URL=secretref:fdai-database-url FDAI_STATE_STORE_DSN=secretref:fdai-database-url
@@ -2259,7 +2288,7 @@ MIG_DOCKER_EOF
     "AZURE_REGION=${REGION}" "AZURE_RESOURCE_GROUP=${RG}" "AZURE_TENANT_ID=${TENANT_ID}"
     "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
     "FDAI_MAINTAINERS=${DEPLOYER_OID}" "FDAI_ENTRA_TENANT_ID=${TENANT_ID}" "FDAI_API_AUDIENCE=api://${APP_ID}"
-    "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
+    "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
@@ -2300,12 +2329,6 @@ MIG_DOCKER_EOF
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
       "${LLM_ENV_ARGS[@]}" \
     -o none
-
-  ENV_LAW_CUSTOMER_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null || true)"
-  CONSOLE_LAW_ENV_ARGS=()
-  if [[ -n "$ENV_LAW_CUSTOMER_ID" && "$ENV_LAW_CUSTOMER_ID" != "None" ]]; then
-    CONSOLE_LAW_ENV_ARGS=("FDAI_MONITOR_WORKSPACE_ID=${ENV_LAW_CUSTOMER_ID}")
-  fi
 
   CONSOLE_FQDN="$(az containerapp create -g "$RG" -n "$CA_CONSOLE_NAME" \
     --environment "$ENV_NAME" \
@@ -2357,7 +2380,11 @@ MIG_DOCKER_EOF
 
   patch_entra_app "$REDIRECTS_JSON"
 
-  ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv)"
+  if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
+    ENTRA_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
+  else
+    ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv)"
+  fi
   az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
   unset ENTRA_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
 
@@ -2395,6 +2422,11 @@ AUTH_EOF
     --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
     --headers "Content-Type=application/json" --body "@${AUTH_CFG}" -o none
   rm -f "$AUTH_CFG"
+
+  CONSOLE_ACTIVE_REV="$(az containerapp revision list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?properties.active] | [0].name" -o tsv 2>/dev/null || true)"
+  if [[ -n "$CONSOLE_ACTIVE_REV" ]]; then
+    az containerapp revision restart -g "$RG" -n "$CA_CONSOLE_NAME" --revision "$CONSOLE_ACTIVE_REV" -o none 2>/dev/null || true
+  fi
 
   if [[ -n "$CUSTOM_DOMAIN" && -n "$DNS_RG" && -n "$DNS_ZONE" ]]; then
     SUB_LABEL="${CUSTOM_DOMAIN%.${DNS_ZONE}}"
