@@ -15,6 +15,16 @@ variable "address_space" {
   description = "VNet CIDR. A /24 uses a compact layout (workload-profile Container Apps environment); /22 or larger uses the roomy layout. Subnets are derived from it unless set explicitly."
   type        = string
   default     = "10.60.0.0/24"
+
+  validation {
+    condition = (
+      can(cidrsubnet(var.address_space, 0, 0)) &&
+      try(cidrsubnet(var.address_space, 0, 0) == var.address_space, false) &&
+      can(regex("^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)", var.address_space)) &&
+      try(tonumber(split("/", var.address_space)[1]) >= 16 && tonumber(split("/", var.address_space)[1]) <= 24, false)
+    )
+    error_message = "address_space must be a canonical RFC1918 private IPv4 CIDR between /16 and /24."
+  }
 }
 
 variable "functions_address_space" {

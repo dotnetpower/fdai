@@ -62,3 +62,33 @@ run "roomy_slash_22_preserves_legacy_layout" {
     error_message = "Roomy /22 without in-CIDR AKS must preserve legacy pe/postgres/infra layout."
   }
 }
+
+run "reject_public_cidr" {
+  command = plan
+
+  variables {
+    address_space = "8.8.8.0/24"
+  }
+
+  expect_failures = [var.address_space]
+}
+
+run "reject_non_canonical_host_bits" {
+  command = plan
+
+  variables {
+    address_space = "10.60.0.1/24"
+  }
+
+  expect_failures = [var.address_space]
+}
+
+run "reject_smaller_than_slash_24" {
+  command = plan
+
+  variables {
+    address_space = "10.60.0.0/25"
+  }
+
+  expect_failures = [var.address_space]
+}
