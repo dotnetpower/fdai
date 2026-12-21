@@ -1288,6 +1288,17 @@ pub fn evaluate_m365_audit_records(
         }
     }
 
+    // High-frequency account creation / privilege / credential burst detection
+    let acct_events =
+        super::account_creation_burst::extract_account_creation_events_from_m365_audits(
+            records,
+            default_ts_ms,
+        );
+    signals.extend(super::account_creation_burst::evaluate_account_creation_bursts(
+        &acct_events,
+        default_ts_ms,
+    ));
+
     signals.sort_by(|a, b| {
         b.anomaly_score_x100
             .cmp(&a.anomaly_score_x100)

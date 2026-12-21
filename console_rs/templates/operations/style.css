@@ -15,7 +15,7 @@
     .ops-toast {
       position: fixed;
       right: 20px;
-      bottom: 20px;
+      bottom: 54px;
       z-index: 95;
       max-width: min(420px, calc(100vw - 32px));
       padding: 11px 15px;
@@ -145,16 +145,20 @@
       vertical-align: middle;
     }
     #csTable, #vrTable { table-layout: fixed; width: 100%; }
+    #vrTable { min-width: 720px; }
     #csTable th:nth-child(1), #csTable td:nth-child(1) { width: 72px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #csTable th:nth-child(2), #csTable td:nth-child(2) { overflow-wrap: anywhere; word-break: break-word; }
     #csTable th:nth-child(3), #csTable td:nth-child(3) { width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #csTable th:nth-child(4), #csTable td:nth-child(4) { width: 108px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #csTable th:nth-child(5), #csTable td:nth-child(5) { width: 104px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
-    #vrTable th:nth-child(1), #vrTable td:nth-child(1) { width: 144px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #vrTable th:nth-child(2), #vrTable td:nth-child(2) { overflow-wrap: anywhere; word-break: break-word; }
-    #vrTable th:nth-child(3), #vrTable td:nth-child(3) { width: 148px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #vrTable th:nth-child(4), #vrTable td:nth-child(4) { width: 152px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #vrTable th:nth-child(5), #vrTable td:nth-child(5) { width: 108px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+    #vrTable th:nth-child(1), #vrTable td:nth-child(1) { width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #vrTable th:nth-child(2), #vrTable td:nth-child(2) { word-break: keep-all; overflow-wrap: break-word; }
+    #vrTable th:nth-child(3), #vrTable td:nth-child(3) { width: 116px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #vrTable th:nth-child(4), #vrTable td:nth-child(4) { width: 108px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #vrTable th:nth-child(5), #vrTable td:nth-child(5) { width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+    #vrTable td:nth-child(2) .ops-inline-flex { align-items: flex-start; }
+    #vrTable td:nth-child(2) .ops-inline-flex > .ops-ico-sm { margin-top: 2px; }
+    .ops-nowrap-code { white-space: nowrap; font-variant-numeric: tabular-nums; }
     #blTable { table-layout: fixed; width: 100%; }
     #blTable th:nth-child(1), #blTable td:nth-child(1) { overflow-wrap: anywhere; word-break: break-word; }
     #blTable th:nth-child(2), #blTable td:nth-child(2) { width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1607,7 +1611,7 @@
       border: 1px solid var(--cs-edge);
       border-radius: var(--cs-radius);
       background: var(--cs-card);
-      overflow: hidden;
+      overflow: clip;
       box-shadow: var(--cs-card-lift);
       min-height: 540px;
     }
@@ -1616,10 +1620,217 @@
       min-height: 0;
       max-height: none;
       overflow-y: visible;
+      align-self: start;
+      position: sticky;
+      top: 12px;
+      border-right: 0;
+    }
+    .ops-facet-3col > .facet-rail > .cs-rail-collapse-bar {
+      position: static;
     }
     .ops-facet-3col > .facet-main {
       min-width: 0;
       min-height: 0;
+      border-left: 1px solid var(--cs-hairline);
+    }
+    .ops-facet-3col > .facet-main > .table-wrap {
+      overflow-x: auto;
+    }
+    .panel-view[data-panel-id="vulnerability-risk"] {
+      padding-bottom: 64px;
+    }
+    .panel-view[data-panel-id="vulnerability-risk"] .ops-coverage-strip {
+      padding: 8px 12px;
+      gap: 6px 12px;
+    }
+    .vr-subview-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 14px;
+      margin: 2px 0 4px;
+    }
+    .vr-subview-bar .seg-group {
+      flex-wrap: wrap;
+    }
+    .vr-subview-bar .seg-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .vr-subview-bar .seg-btn .tab-count {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--cs-shade);
+      color: var(--cs-text-soft);
+      font-variant-numeric: tabular-nums;
+    }
+    .vr-subview-bar .seg-btn.is-active .tab-count {
+      background: var(--cs-bg);
+      color: var(--cs-text);
+    }
+    .vr-subview-hint {
+      font-size: 12px;
+    }
+    .vr-view-pane {
+      display: grid;
+      gap: 12px;
+      min-width: 0;
+    }
+    .vr-view-pane[hidden] {
+      display: none !important;
+    }
+    .vr-view-pane > .fdai-shield-card,
+    .vr-view-pane > .adv-inline-disclosure {
+      margin-top: 0 !important;
+    }
+    #entraLogSignalsBody tr[data-entra-sig-idx],
+    #entraLogDailyBars [data-entra-day-idx],
+    #entraLogActorsList [data-entra-actor-idx],
+    #entraLogActorsList [data-entra-sp-idx] {
+      cursor: pointer;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+    #entraLogSignalsBody tr[data-entra-sig-idx]:hover,
+    #entraLogDailyBars [data-entra-day-idx]:hover,
+    #entraLogActorsList [data-entra-actor-idx]:hover,
+    #entraLogActorsList [data-entra-sp-idx]:hover {
+      background: var(--cs-hover-tint);
+    }
+    #entraLogSignalsBody tr[data-entra-sig-idx].row-active {
+      background: color-mix(in srgb, var(--cs-accent, #2563eb) 9%, var(--cs-card));
+    }
+    #entraLogDailyBars [data-entra-day-idx] {
+      border-radius: 6px;
+      padding: 5px 6px !important;
+    }
+    #entraLogDailyBars [data-entra-day-idx].is-selected {
+      background: color-mix(in srgb, var(--cs-accent, #2563eb) 9%, var(--cs-card));
+    }
+    .panel-view[data-panel-id="vulnerability-risk"] .ops-inline-bar {
+      padding: 8px 12px;
+      gap: 6px 10px;
+    }
+    .panel-view[data-panel-id="vulnerability-risk"] .facet-main > .card-head {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 8px;
+    }
+    .panel-view[data-panel-id="vulnerability-risk"] .facet-main > .card-head > :first-child {
+      flex: 0 0 auto;
+    }
+    .panel-view[data-panel-id="vulnerability-risk"] .facet-main > .card-head > .toolbar-inline {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 8px;
+    }
+    .panel-view[data-panel-id="vulnerability-risk"] .facet-main > .card-head > .toolbar-inline > .search-wrap {
+      flex: 1 1 210px;
+      max-width: 320px;
+      min-width: 160px;
+    }
+    .panel-view[data-panel-id="vulnerability-risk"] .facet-main > .card-head > .toolbar-inline > .cs-float-reopen-btn {
+      margin-left: auto;
+    }
+    .vr-filter-host {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .vr-filter-host[hidden] {
+      display: none !important;
+    }
+    .vr-filter-host > .cs-filter-collapse {
+      margin: 0;
+      position: relative;
+    }
+    .vr-filter-host > .cs-filter-collapse > .cs-filter-collapse-body {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 6px);
+      z-index: 45;
+      width: min(560px, calc(100vw - 48px));
+      margin-top: 0;
+      box-shadow: var(--cs-shadow-lg);
+    }
+    #entraLogMonitorSection > .card-head {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      flex-wrap: nowrap !important;
+      gap: 10px;
+    }
+    #entraLogMonitorSection > .card-head > :first-child {
+      flex: 0 0 auto;
+    }
+    #entraLogMonitorSection > .card-head > .toolbar-inline {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 8px;
+    }
+    #entraLogMonitorSection .cs-table th,
+    #entraLogMonitorSection .cs-table td {
+      word-break: keep-all;
+      overflow-wrap: break-word;
+    }
+    #entraLogMonitorSection .cs-table th:nth-child(1),
+    #entraLogMonitorSection .cs-table td:nth-child(1) {
+      min-width: 166px;
+      white-space: nowrap;
+    }
+    #entraLogMonitorSection .cs-table th:nth-child(2),
+    #entraLogMonitorSection .cs-table td:nth-child(2) {
+      min-width: 102px;
+      white-space: nowrap;
+    }
+    #entraLogMonitorSection .cs-table th:nth-child(4),
+    #entraLogMonitorSection .cs-table td:nth-child(4) {
+      min-width: 72px;
+      white-space: nowrap;
+    }
+    #entraLogMonitorSection .cs-table th:nth-child(5),
+    #entraLogMonitorSection .cs-table td:nth-child(5) {
+      min-width: 158px;
+    }
+    .entra-actor-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 12px;
+      line-height: 1.35;
+    }
+    .entra-actor-token {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 176px;
+    }
+    .entra-trend-legend {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--cs-text-soft);
+      margin-bottom: 6px;
+    }
+    .entra-trend-legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .entra-trend-swatch {
+      width: 10px;
+      height: 6px;
+      border-radius: 999px;
+      display: inline-block;
     }
     .ops-code-block {
       margin: 0;
@@ -2362,12 +2573,16 @@
       }
     }
     @media (max-width: 1180px) {
-      .ops-live-top, .ops-facet-3col { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; }
-      .ops-facet-3col > .facet-rail { border-right: 0; border-bottom: 1px solid var(--cs-hairline); }
+      .ops-live-top { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; }
       .ops-facet-3col > .wb-col-inspector { border-left: 0; border-top: 1px solid var(--cs-hairline); }
       .ops-tile-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ops-dag-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ops-card-grid-3, .ops-path-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 900px) {
+      .ops-facet-3col { grid-template-columns: minmax(0, 1fr); height: auto; overflow: visible; }
+      .ops-facet-3col > .facet-rail { position: static; border-right: 0; border-bottom: 1px solid var(--cs-hairline); }
+      .ops-facet-3col > .facet-main { border-left: 0; }
     }
     @media (max-width: 780px) {
       .ops-tile-wall, .ops-gpu-grid, .ops-card-grid-3, .ops-path-grid, .ops-dag-strip { grid-template-columns: minmax(0, 1fr); }

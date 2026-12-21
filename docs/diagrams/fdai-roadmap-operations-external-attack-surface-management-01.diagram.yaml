@@ -1,0 +1,94 @@
+id: fdai-roadmap-operations-external-attack-surface-management-01
+version: 1
+kind: flowchart
+updated: 2026-08-20
+formats:
+  - svg
+locales:
+  en:
+    title: Design at a glance
+    description: FDAI flow for Design at a glance.
+    alt: "Design at a glance. The main stages are Authorized Seeds (Domains, IP Blocks, ASNs), Tier 1: Built-in Pure-Rust
+      Passive OSINT + Read-Only Probes, Tier 2: Optional BYOK EASM APIs (Defender EASM, Censys, Shodan, Criminal IP),
+      Inside-Out x Outside-In Reconciliation Engine, Azure ARG Multi-Subscription Inventory (Inside-Out), 3-Tier
+      Classifier (Confirmed CVE/KEV vs Exposure Risk vs Pre-Check Signal), FDAI Control Loop (T0/T1/T2 -> Safety Check
+      -> Human Approval -> Executor -> Re-Verify)."
+  ko:
+    title: 설계 개요
+    description: 설계 개요에 대한 FDAI 흐름입니다.
+    alt: "설계 개요. 주요 단계는 인가된 시드 (도메인, IP 대역, ASN), 1계층: 내장 Pure-Rust 패시브 OSINT + 읽기 전용 프로브, 2계층: 선택적 BYOK EASM API (Defender
+      EASM, Censys, Shodan, Criminal IP), 내부(Inside-Out) x 외부(Outside-In) 대조 엔진, Azure ARG 멀티구독 인벤토리 (내부 관점), 3단계 분류기
+      (확정 CVE/KEV vs 노출 및 연계 위험 vs 사전 점검 신호), FDAI 컨트롤 루프 (T0/T1/T2 -> 안전성 검토 -> 담당자 승인 -> 실행기 -> 재검증)입니다."
+canvas:
+  width: 1050
+  height: 630
+  direction: RIGHT
+groups: []
+nodes:
+  - id: s
+    kind: process
+    shape: card
+    label:
+      en: Authorized Seeds (Domains, IP Blocks, ASNs)
+      ko: 인가된 시드 (도메인, IP 대역, ASN)
+  - id: p
+    kind: process
+    shape: card
+    label:
+      en: "Tier 1: Built-in Pure-Rust Passive OSINT + Read-Only Probes"
+      ko: "1계층: 내장 Pure-Rust 패시브 OSINT + 읽기 전용 프로브"
+  - id: b
+    kind: process
+    shape: card
+    label:
+      en: "Tier 2: Optional BYOK EASM APIs (Defender EASM, Censys, Shodan, Criminal IP)"
+      ko: "2계층: 선택적 BYOK EASM API (Defender EASM, Censys, Shodan, Criminal IP)"
+  - id: r
+    kind: process
+    shape: card
+    label:
+      en: Inside-Out x Outside-In Reconciliation Engine
+      ko: 내부(Inside-Out) x 외부(Outside-In) 대조 엔진
+  - id: a
+    kind: process
+    shape: card
+    label:
+      en: Azure ARG Multi-Subscription Inventory (Inside-Out)
+      ko: Azure ARG 멀티구독 인벤토리 (내부 관점)
+  - id: c
+    kind: process
+    shape: card
+    label:
+      en: 3-Tier Classifier (Confirmed CVE/KEV vs Exposure Risk vs Pre-Check Signal)
+      ko: 3단계 분류기 (확정 CVE/KEV vs 노출 및 연계 위험 vs 사전 점검 신호)
+  - id: g
+    kind: process
+    shape: card
+    label:
+      en: FDAI Control Loop (T0/T1/T2 -> Safety Check -> Human Approval -> Executor -> Re-Verify)
+      ko: FDAI 컨트롤 루프 (T0/T1/T2 -> 안전성 검토 -> 담당자 승인 -> 실행기 -> 재검증)
+edges:
+  - id: flow-01
+    from: s
+    to: p
+    kind: request
+  - id: flow-02
+    from: b
+    to: r
+    kind: request
+  - id: flow-03
+    from: a
+    to: r
+    kind: request
+  - id: flow-04
+    from: p
+    to: r
+    kind: request
+  - id: flow-05
+    from: r
+    to: c
+    kind: request
+  - id: flow-06
+    from: c
+    to: g
+    kind: request

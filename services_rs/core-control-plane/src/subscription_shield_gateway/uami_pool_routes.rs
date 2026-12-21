@@ -156,8 +156,8 @@ pub(super) async fn execute_arg_uami_pool_collection(
         .unwrap_or(2)
         .clamp(1, SAFE_ARG_REQUESTS_PER_5S_PER_UAMI as usize);
 
-    let (records, mut signals, per_uami_counts) =
-        crate::subscription_shield_collector::collect_live_arg_pool_changes_open_world(
+    let (records, mut signals, per_uami_counts, screened_priority_targets) =
+        crate::subscription_shield_collector::collect_live_arg_pool_changes_open_world_with_targets(
             &req.pool,
             &req.allowed_regions,
             req.arm_base_override.as_deref(),
@@ -210,7 +210,7 @@ pub(super) async fn execute_arg_uami_pool_collection(
                 resource_id: rid.clone(),
                 resource_type: String::from("microsoft.cognitiveservices/accounts"),
                 actor_id: String::from(actor_hint),
-                priority_score: 96,
+                priority_score: 98,
             });
         }
     }
@@ -222,13 +222,27 @@ pub(super) async fn execute_arg_uami_pool_collection(
                 resource_id: rid.clone(),
                 resource_type: inferred,
                 actor_id: String::from("existing-gpu-periodic-monitor"),
-                priority_score: 94,
+                priority_score: 95,
             });
+        }
+    }
+    // Preserve priority-sorted Tier-1 screened targets (already excluding Delete & retaining true changed_by)
+    for target in screened_priority_targets {
+        if fanout_targets.len() >= crate::subscription_shield_collector::DEFAULT_MAX_TIER2_FANOUT_TARGETS {
+            break;
+        }
+        if !target.resource_id.trim().is_empty()
+            && seen_target_ids.insert(target.resource_id.to_ascii_lowercase())
+        {
+            fanout_targets.push(target);
         }
     }
     for rec in &records {
         if fanout_targets.len() >= crate::subscription_shield_collector::DEFAULT_MAX_TIER2_FANOUT_TARGETS {
             break;
+        }
+        if rec.change_type.eq_ignore_ascii_case("Delete") {
+            continue;
         }
         let low = rec.resource_type.to_ascii_lowercase();
         if !rec.resource_id.trim().is_empty()
@@ -238,7 +252,11 @@ pub(super) async fn execute_arg_uami_pool_collection(
             fanout_targets.push(crate::subscription_shield_collector::MonitorFanoutTarget {
                 resource_id: rec.resource_id.clone(),
                 resource_type: low,
-                actor_id: String::from(actor_hint),
+                actor_id: if rec.changed_by.trim().is_empty() {
+                    String::from(actor_hint)
+                } else {
+                    rec.changed_by.clone()
+                },
                 priority_score: 88,
             });
         }

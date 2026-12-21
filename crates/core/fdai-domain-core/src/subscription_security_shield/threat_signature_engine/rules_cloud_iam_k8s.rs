@@ -130,7 +130,10 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
         all_of: &[],
         any_of: &[
             "update application - certificates and secrets management",
+            "update application \u{2013} certificates and secrets management",
+            "certificates and secrets management",
             "add service principal credentials",
+            "add application credentials",
             "addpassword",
             "addkey",
         ],
@@ -494,8 +497,17 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
         any_of: &[
             "denial_of_wallet_burst",
             "standard_nd96asr",
+            "standard_nd96isr",
+            "standard_nc96ads",
+            "standard_nc24ads",
+            "standard_nv36ads",
+            "standard_ng32ads",
+            "standard_ncc",
+            "consumption-gpu",
+            "dedicated-gpu",
             "p4de.24xlarge",
             "unapproved_gpu_fleet_provision",
+            "capacity/resourceproviders/locations/servicelimits/write",
         ],
         exclude_any: &[],
         #[cfg(test)]
@@ -537,9 +549,9 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
         signal_kind: ActivitySignalKind::StealthPersistenceMutated,
         all_of: &[],
         any_of: &[
-            "invite external user",
             "b2b_guest_admin_assigned",
             "cross_tenant_sync_backdoor",
+            "invite_external_user_burst",
         ],
         exclude_any: &[],
         #[cfg(test)]

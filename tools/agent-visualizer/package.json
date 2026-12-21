@@ -5,7 +5,7 @@
   "type": "module",
   "description": "An isolated, demo-only cinematic view of FDAI agent activity.",
   "scripts": {
-    "graph": "python3 scripts/export_graph.py",
+    "graph": "node -e \"const fs=require('node:fs');const g=JSON.parse(fs.readFileSync('src/generated/code-graph.json','utf8'));if(!g||typeof g!=='object')process.exit(1);\"",
     "snapshot:db": "uv run python scripts/export_database_map.py",
     "predev": "npm run graph",
     "prebuild": "npm run graph",

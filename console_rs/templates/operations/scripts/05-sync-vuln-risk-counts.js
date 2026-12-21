@@ -7,11 +7,31 @@
       const latCnt = tc && Number.isFinite(Number(tc.latent)) ? Number(tc.latent) : VR_ITEMS.filter((x) => x.tier === "latent").length;
       const predCnt = tc && Number.isFinite(Number(tc.predictive)) ? Number(tc.predictive) : VR_ITEMS.filter((x) => x.tier === "predictive").length;
       const totalCnt = tc && Number.isFinite(Number(tc.total)) ? Number(tc.total) : VR_ITEMS.length;
+      const qNorm = typeof vrQuery === "string" ? vrQuery.trim().toLowerCase() : "";
+      const kevOn = typeof vrKevOnly === "boolean" ? vrKevOnly : false;
+      const tierKey = typeof vrTier === "string" ? vrTier : "all";
+      const expKey = typeof vrExp === "string" ? vrExp : "all";
+      const matchBase = (it) => {
+        const tOk = tierKey === "all" || it.tier === tierKey;
+        const kevOk = !kevOn || Boolean(it.knownExploited) || (it.tier === "confirmed" && /kev|악용/i.test(`${it.tierLabel || ""} ${it.title || ""} ${it.evidence || ""}`));
+        const qOk = !qNorm || `${it.id} ${it.title} ${it.resource} ${it.tierLabel} ${it.confLabel}`.toLowerCase().includes(qNorm);
+        return tOk && kevOk && qOk && (typeof matchesOpsQuery !== "function" || matchesOpsQuery("vulnerability-risk", it));
+      };
+      const tierScoped = VR_ITEMS.filter(matchBase);
       const expCounts = {
-        all: VR_ITEMS.length,
-        exposed: VR_ITEMS.filter((x) => x.exposure === "exposed").length,
-        internal: VR_ITEMS.filter((x) => x.exposure === "internal").length,
-        not_deployed: VR_ITEMS.filter((x) => x.exposure === "not_deployed").length,
+        all: tierScoped.length,
+        exposed: tierScoped.filter((x) => x.exposure === "exposed").length,
+        internal: tierScoped.filter((x) => x.exposure === "internal").length,
+        not_deployed: tierScoped.filter((x) => x.exposure === "not_deployed").length,
+      };
+      const expScoped = expKey === "all" ? tierScoped : tierScoped.filter((x) => x.exposure === expKey);
+      const confCounts = {
+        all: expScoped.length,
+        proven: expScoped.filter((x) => x.conf === "proven").length,
+        verified: expScoped.filter((x) => x.conf === "verified").length,
+        corroborated: expScoped.filter((x) => x.conf === "corroborated").length,
+        reported: expScoped.filter((x) => x.conf === "reported").length,
+        hypothesis: expScoped.filter((x) => x.conf === "hypothesis").length,
       };
       const tierLabels = {
         all: `전체 계층 (${opsFormatNumber(totalCnt)})`,
@@ -23,11 +43,20 @@
         const k = b.getAttribute("data-vr-tier") || "all";
         if (tierLabels[k]) b.textContent = tierLabels[k];
       });
+      const vrRiskTabBadge = document.getElementById("vrViewBadgeRisk");
+      if (vrRiskTabBadge) vrRiskTabBadge.textContent = opsFormatNumber(totalCnt);
       document.querySelectorAll("[data-vr-exp]").forEach((b) => {
         const k = b.getAttribute("data-vr-exp") || "all";
         const badge = b.querySelector(".tab-count, .cs-badge");
         if (badge && Object.prototype.hasOwnProperty.call(expCounts, k)) {
-          badge.textContent = String(expCounts[k]);
+          badge.textContent = opsFormatNumber(expCounts[k]);
+        }
+      });
+      document.querySelectorAll("[data-vr-conf]").forEach((b) => {
+        const k = b.getAttribute("data-vr-conf") || "all";
+        const badge = b.querySelector(".tab-count, .cs-badge");
+        if (badge && Object.prototype.hasOwnProperty.call(confCounts, k)) {
+          badge.textContent = opsFormatNumber(confCounts[k]);
         }
       });
       const covEl = document.getElementById("vrCoverageItems");
@@ -49,16 +78,24 @@
             ? mkBadge(
                 easmShadow > 0 ? "sec" : "sre",
                 _easmEn
-                  ? `External Exposure · EASM ${opsFormatNumber(easmTotal)}${easmShadow > 0 ? ` (Shadow IT ${opsFormatNumber(easmShadow)})` : ""}`
-                  : `외부 노출 · EASM ${opsFormatNumber(easmTotal)}건${easmShadow > 0 ? ` (Shadow IT ${opsFormatNumber(easmShadow)})` : ""}`,
+                  ? `EASM External Surface ${opsFormatNumber(easmTotal)}${easmShadow > 0 ? ` (Shadow IT ${opsFormatNumber(easmShadow)})` : ""}`
+                  : `EASM 외부 표면 ${opsFormatNumber(easmTotal)}건${easmShadow > 0 ? ` (Shadow IT ${opsFormatNumber(easmShadow)})` : ""}`,
                 true
               )
-            : mkBadge("neutral", _easmEn ? "External Exposure · EASM not collected (0)" : "외부 노출 · EASM 미수집 (0건)", true);
+            : mkBadge("neutral", _easmEn ? "EASM External Surface not collected (0)" : "EASM 외부 표면 미수집 (0건)", true);
+          easmBadge.setAttribute(
+            "data-ut-tip",
+            _easmEn
+              ? "Outside-in EASM public IP/FQDN surface count (tracked separately from the vulnerability item list's exposed count)."
+              : "외부 관점(EASM) 공인 IP·FQDN 공격 표면 자산 수입니다. 좌측 '외부 노출' 필터(취약점 항목 수)와 별도 집계됩니다."
+          );
+          const exposedItemCnt = VR_ITEMS.filter((x) => x.exposure === "exposed").length;
           covEl.replaceChildren(
-            mkBadge("sec", `확인된 취약점 ${opsFormatNumber(confCnt)}건 (${isLiveDataMode() ? "실측" : "CVE·KEV"})`, true),
-            mkBadge("sre", `노출 · 연계 위험 ${opsFormatNumber(latCnt)}건 (의존성·경로)`, true),
-            mkBadge("human", `사전 점검 신호 ${opsFormatNumber(predCnt)}건 (취약점 미합산)`, true),
-            easmBadge
+            mkBadge("sec", `실측 취약점 ${opsFormatNumber(confCnt)}건`, true),
+            mkBadge("sre", `노출·연계 ${opsFormatNumber(latCnt)}건`, true),
+            mkBadge("human", `사전 신호 ${opsFormatNumber(predCnt)}건`, true),
+            easmBadge,
+            exposedItemCnt > 0 ? mkBadge("neutral", `인터넷 노출 항목 ${opsFormatNumber(exposedItemCnt)}건`, false) : null
           );
         }
       }
@@ -334,9 +371,26 @@
             domEl(
               "td",
               null,
-              domEl("div", { className: "ops-inline-flex" }, mkIcon(it.icon, "ops-ico-sm"), domEl("strong", { attrs: { "data-ut-tip": displayTitle }, text: displayTitle })),
+              domEl(
+                "div",
+                { className: "ops-inline-flex" },
+                mkIcon(it.icon, "ops-ico-sm"),
+                (() => {
+                  const strongEl = domEl("strong", { attrs: { "data-ut-tip": displayTitle } });
+                  const parts = String(displayTitle || "").split(/(\((?:CVE|GHSA|CWE)-[A-Za-z0-9_-]+\)|(?:CVE|GHSA|CWE)-[A-Za-z0-9_-]+)/g);
+                  parts.forEach((part) => {
+                    if (!part) return;
+                    if (/^\(?(?:CVE|GHSA|CWE)-[A-Za-z0-9_-]+\)?$/.test(part)) {
+                      strongEl.appendChild(domEl("span", { className: "ops-nowrap-code", text: part }));
+                    } else {
+                      strongEl.appendChild(document.createTextNode(part));
+                    }
+                  });
+                  return strongEl;
+                })()
+              ),
               rowHint ? domEl("div", { className: "ops-muted", style: "font-size:12px;margin-top:2px;line-height:1.4", text: rowHint }) : null,
-              domEl("div", { className: "ops-muted ops-mono", style: "font-size:12px;margin-top:2px", attrs: { "data-ut-tip": it.rawTargetId || it.resource }, text: it.resource })
+              domEl("div", { className: "ops-muted ops-mono", style: "font-size:12px;margin-top:2px;overflow-wrap:anywhere", attrs: { "data-ut-tip": it.rawTargetId || it.resource }, text: it.resource })
             ),
             domEl("td", null, mkStatusInline(expTone, it.expLabel, true)),
             domEl("td", { text: it.confLabel }),
@@ -360,6 +414,58 @@
       const cur = rows.find((r) => r.id === selectedVrId) || pageRows[0];
       renderVulnRiskInspector(cur);
     }
+    let vrActiveView = "risk";
+    const VR_VIEW_HINTS = {
+      risk: "항목을 클릭하면 우측 상세 사이드바에 영향 경로 · 판단 한계 · 권장 조치가 표시됩니다.",
+      entra: "이상 신호 행 · 일자별 추이 · 가명화 액터를 클릭하면 우측 상세 사이드바에 분석 상세가 표시됩니다.",
+      shield: "구독 경계 · 차단점 · 탐지 시그니처 · 분석 카드를 클릭하면 우측 상세 사이드바가 열립니다.",
+      advisor: "보안 권장사항 행을 클릭하면 우측 상세 사이드바에 영향 리소스 및 Fix PR 검토 패널이 열립니다.",
+    };
+    function setVrActiveView(viewKey, opts = {}) {
+      const valid = new Set(["risk", "entra", "shield", "advisor"]);
+      const next = valid.has(String(viewKey || "")) ? String(viewKey) : "risk";
+      const changed = next !== vrActiveView;
+      vrActiveView = next;
+      document.querySelectorAll("[data-vr-view]").forEach((btn) => {
+        const on = btn.getAttribute("data-vr-view") === next;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-selected", String(on));
+      });
+      document.querySelectorAll("[data-vr-view-pane]").forEach((pane) => {
+        pane.hidden = pane.getAttribute("data-vr-view-pane") !== next;
+      });
+      const hintEl = document.getElementById("vrSubviewHint");
+      if (hintEl && VR_VIEW_HINTS[next]) hintEl.textContent = VR_VIEW_HINTS[next];
+      const filterHost = document.getElementById("vrFilterCollapseHost");
+      if (filterHost) filterHost.hidden = next !== "risk";
+      if (changed && !opts.keepDrawer && typeof window.fdaiCloseFloatingDrawer === "function") {
+        window.fdaiCloseFloatingDrawer(false);
+      }
+      if (!opts.skipUrl) {
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set({ view: next === "risk" ? null : next });
+        } else if (typeof window.fdaiOpsUrlSet === "function") {
+          window.fdaiOpsUrlSet({ view: next === "risk" ? null : next });
+        }
+      }
+    }
+    window.fdaiSetVrSubView = setVrActiveView;
+    document.querySelectorAll("[data-vr-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.getAttribute("data-vr-view") || "risk";
+        setVrActiveView(next);
+        window.fdaiAnnounce?.(`보안 하위 보기 전환: ${btn.textContent?.trim() || next}`);
+      });
+    });
+    (() => {
+      try {
+        const initView = new URLSearchParams(location.search || "").get("view");
+        if (initView && ["risk", "entra", "shield", "advisor"].includes(initView)) {
+          setVrActiveView(initView, { skipUrl: true, keepDrawer: true });
+        }
+      } catch (_e) { /* ignore malformed query */ }
+    })();
+
     document.querySelectorAll("[data-vr-tier]").forEach((b) => b.addEventListener("click", () => {
       vrTier = b.getAttribute("data-vr-tier") || "all";
       vrPage = 1;

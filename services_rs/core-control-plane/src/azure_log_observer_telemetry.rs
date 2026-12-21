@@ -209,14 +209,16 @@ pub async fn persist_metric_series_points(
     false
 }
 pub const MAX_METRIC_CONCURRENCY: usize = 8;
-pub const MAX_ACTIVITY_LOG_PAGES: usize = 5;
+pub const MAX_ACTIVITY_LOG_PAGES: usize = 25;
 pub const ACTIVITY_LOG_RG_BATCH_SIZE: usize = 8;
 
 /// Expanded multi-SLO metric vector per canonical neutral resource type.
 #[must_use]
 pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
     match rt {
-        "compute.vm" | "compute.vm-scale-set" => &["Percentage CPU", "Available Memory Bytes"],
+        "compute.vm" | "compute.vm-scale-set" => {
+            &["Percentage CPU", "Available Memory Bytes", "GPUUtilization"]
+        }
         "postgresql-server" | "mysql-server" => &["cpu_percent", "active_connections", "memory_percent"],
         "object-storage" => &["Availability", "Transactions", "SuccessE2ELatency"],
         "kubernetes-cluster" => &["node_cpu_usage_percentage", "node_memory_working_set_percentage"],
@@ -238,9 +240,12 @@ pub fn default_metrics_for_resource_type(rt: &str) -> &'static [&'static str] {
         "sql-server" | "sql-database" | "sql-managed-instance" | "database.sql" => {
             &["cpu_percent", "dtu_consumption_percent", "connection_failed"]
         }
-        "llm-endpoint" | "ai-project" | "ai.openai" | "ai.cognitive-services" => {
-            &["TotalCalls", "ClientErrors", "Latency"]
-        }
+        "llm-endpoint" | "ai-project" | "ai.openai" | "ai.cognitive-services" => &[
+            "ProcessedPromptTokens",
+            "GeneratedTokens",
+            "TotalCalls",
+            "ClientErrors",
+        ],
         "event-hub" => &["IncomingMessages", "ThrottledRequests", "ServerErrors"],
         "service-bus-namespace" => &["DeadletteredMessages", "ServerErrors", "ThrottledRequests"],
         "container-registry" => &["SuccessfulPullCount", "SuccessfulPushCount"],
@@ -335,10 +340,13 @@ pub struct ActivityAlertCandidate<'a> {
     pub resource_type: &'a str,
     pub scope_ref: &'a str,
     pub level: &'a str,
+    pub caller: &'a str,
+    pub caller_ip: &'a str,
+    pub user_agent: &'a str,
 }
 
 /// Converts high-risk Azure Activity Log events (threat-signature hits, Resource Health outages,
-/// and privileged RBAC/NSG/KeyVault/DB/Storage deletions or Critical/Error control-plane events)
+/// and privileged RBAC/NSG/KeyVault/DB/Storage/AOAI/GPU/Policy/Diagnostics mutations)
 /// into real-time `AdminAlertSignal` entries (`execution_authority = false`).
 #[must_use]
 pub fn build_admin_alerts_from_activity_candidates(
@@ -349,25 +357,31 @@ pub fn build_admin_alerts_from_activity_candidates(
         let threat_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
             fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
             &format!(
-                "{} {} {} {}",
-                ev.operation, ev.resource_type, ev.operation_status, ev.level
+                "{} {} {} {} {}",
+                ev.operation, ev.resource_type, ev.operation_status, ev.level, ev.resource_id
             ),
         );
         if let Some(top_hit) = threat_hits.first() {
             let sev = top_hit.rule.severity.as_str();
             if crate::realtime_admin_alert_bridge::is_actionable_severity(sev) {
                 signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
-                    dedup_key: format!("activity-threat:{}:{}", ev.scope_ref, top_hit.rule.id),
+                    dedup_key: format!(
+                        "activity-threat:{}:{}:{}",
+                        ev.scope_ref, top_hit.rule.id, ev.resource_id
+                    ),
                     source: String::from("azure_log_observer"),
                     severity: sev.to_string(),
                     scope: ev.scope_ref.to_string(),
                     title: format!("Activity Log threat detected: {}", top_hit.rule.title),
                     body: format!(
-                        "Rule {} ({}) matched operation {} on {} (status={}, level={})",
+                        "Rule {} ({}) matched operation {} on {} by caller={} ip={} ua={} (status={}, level={})",
                         top_hit.rule.id,
                         top_hit.rule.standard_ref,
                         ev.operation,
                         ev.resource_id,
+                        ev.caller,
+                        ev.caller_ip,
+                        ev.user_agent,
                         ev.operation_status,
                         ev.level
                     ),
@@ -384,6 +398,10 @@ pub fn build_admin_alerts_from_activity_candidates(
             || op_low.contains("servicehealth");
         let is_security_control_mutation = op_low.contains("roleassignments/write")
             || op_low.contains("roleassignments/delete")
+            || op_low.contains("roledefinitions/write")
+            || op_low.contains("policyassignments/delete")
+            || op_low.contains("policyexemptions/write")
+            || op_low.contains("diagnosticsettings/delete")
             || op_low.contains("networksecuritygroups/write")
             || op_low.contains("networksecuritygroups/delete")
             || op_low.contains("azurefirewalls/write")
@@ -393,7 +411,21 @@ pub fn build_admin_alerts_from_activity_candidates(
             || op_low.contains("dbforpostgresql/flexibleservers/write")
             || op_low.contains("dbforpostgresql/flexibleservers/delete")
             || op_low.contains("sql/servers/firewallrules/write")
-            || op_low.contains("storageaccounts/write");
+            || op_low.contains("storageaccounts/write")
+            || op_low.contains("cognitiveservices/accounts/write")
+            || op_low.contains("cognitiveservices/accounts/delete")
+            || op_low.contains("cognitiveservices/accounts/deployments/write")
+            || op_low.contains("cognitiveservices/accounts/deployments/delete")
+            || op_low.contains("cognitiveservices/accounts/listkeys")
+            || op_low.contains("cognitiveservices/accounts/regeneratekey")
+            || op_low.contains("cognitiveservices/accounts/raipolicies")
+            || op_low.contains("cognitiveservices/accounts/defenderforaisettings")
+            || op_low.contains("machinelearningservices/workspaces/computes/write")
+            || op_low.contains("containerservice/managedclusters/agentpools/write")
+            || op_low.contains("compute/virtualmachines/write")
+            || op_low.contains("compute/virtualmachinescalesets/write")
+            || op_low.contains("quota/quotas/write")
+            || op_low.contains("capacity/resourceproviders/locations/servicelimits/write");
         let is_critical_or_error = matches!(lvl_low.as_str(), "critical" | "error");
         let is_delete_op = op_low.ends_with("/delete") || op_low.contains("/delete/");
 
@@ -412,7 +444,15 @@ pub fn build_admin_alerts_from_activity_candidates(
                 requires_hil_approval: true,
             });
         } else if is_security_control_mutation || (is_delete_op && is_critical_or_error) {
-            let severity = if is_delete_op || op_low.contains("roleassignments") {
+            let severity = if is_delete_op
+                || op_low.contains("roleassignments")
+                || op_low.contains("regeneratekey")
+                || op_low.contains("listkeys")
+                || op_low.contains("raipolicies")
+                || op_low.contains("defenderforaisettings")
+                || op_low.contains("diagnosticsettings/delete")
+                || op_low.contains("policyassignments/delete")
+            {
                 "critical"
             } else {
                 "high"
@@ -424,8 +464,8 @@ pub fn build_admin_alerts_from_activity_candidates(
                 scope: ev.scope_ref.to_string(),
                 title: format!("High-risk Azure control-plane change: {}", ev.operation),
                 body: format!(
-                    "Operation {} ({}, level={}) targeted {} (event={})",
-                    ev.operation, ev.operation_status, ev.level, ev.resource_id, ev.event_id
+                    "Operation {} ({}, level={}) targeted {} by caller={} ip={} (event={})",
+                    ev.operation, ev.operation_status, ev.level, ev.resource_id, ev.caller, ev.caller_ip, ev.event_id
                 ),
                 recommended_action: String::from("verify_change_authorization_and_rollback_if_unapproved"),
                 requires_hil_approval: true,
@@ -696,7 +736,15 @@ pub async fn load_expanded_metric_targets_from_pg(dsn: &str) -> Vec<ExpandedMetr
                 continue;
             }
             *cnt += 1;
-            for &metric_name in metrics.iter().take(2) {
+            let max_metrics_for_type = if matches!(
+                rtype,
+                "llm-endpoint" | "ai-project" | "ai.openai" | "ai.cognitive-services" | "compute.vm" | "compute.vm-scale-set"
+            ) {
+                4
+            } else {
+                2
+            };
+            for &metric_name in metrics.iter().take(max_metrics_for_type) {
                 if out.len() >= MAX_METRIC_TARGETS_PER_CYCLE {
                     break;
                 }
@@ -897,6 +945,9 @@ mod tests {
                 resource_type: "authorization.role-assignment",
                 scope_ref: "sub-01",
                 level: "Informational",
+                caller: "operator@example.invalid",
+                caller_ip: "203.0.113.10",
+                user_agent: "azcli",
             },
             ActivityAlertCandidate {
                 event_id: "ev-2",
@@ -906,6 +957,9 @@ mod tests {
                 resource_type: "app-service",
                 scope_ref: "sub-02",
                 level: "Critical",
+                caller: "azure-resource-health",
+                caller_ip: "",
+                user_agent: "",
             },
             ActivityAlertCandidate {
                 event_id: "ev-3",
@@ -915,6 +969,9 @@ mod tests {
                 resource_type: "app-service",
                 scope_ref: "sub-03",
                 level: "Informational",
+                caller: "reader@example.invalid",
+                caller_ip: "",
+                user_agent: "",
             },
         ];
         let alerts = build_admin_alerts_from_activity_candidates(&candidates);

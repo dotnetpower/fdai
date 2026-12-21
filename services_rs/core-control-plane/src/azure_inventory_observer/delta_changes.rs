@@ -99,6 +99,27 @@ fn inspect_arg_change_diff(changes: Option<&Value>) -> (Vec<String>, Option<bool
             }
         } else if key_low.contains("policysettings.mode") && new_str.contains("detection") {
             exposure_signal = Some(true);
+        } else if key_low.contains("vmsize")
+            || key_low.contains("sku.name")
+            || key_low.contains("sku.capacity")
+            || key_low.contains("agentpoolprofiles")
+            || key_low.contains("workloadprofiles")
+            || key_low.contains("raipolicies")
+            || key_low.contains("defenderforaisettings")
+        {
+            let is_gpu_new = fdai_domain_core::subscription_security_shield::is_azure_gpu_sku_or_workload(
+                &key_low,
+                &new_str,
+                &new_str,
+            );
+            let is_aoai_cap_or_tier = key_low.contains("sku.capacity")
+                || new_str.contains("globalstandard")
+                || new_str.contains("provisionedmanaged")
+                || key_low.contains("raipolicies")
+                || key_low.contains("defenderforaisettings");
+            if is_gpu_new || is_aoai_cap_or_tier {
+                exposure_signal = Some(true);
+            }
         }
     }
     (paths, exposure_signal, ports.into_iter().collect())
@@ -203,7 +224,9 @@ fn is_security_critical_arm_resource(neutral_resource_id: &str) -> bool {
         "roledefinitions",
         "authorization/locks",
         "policyassignments",
+        "policyexemptions",
         "diagnosticsettings",
+        "quota/quotas",
         "userassignedidentities",
         "networksecuritygroups",
         "applicationsecuritygroups",
@@ -230,7 +253,10 @@ fn is_security_critical_arm_resource(neutral_resource_id: &str) -> bool {
         "compute/disks",
         "compute/snapshots",
         "compute/restorepointcollections",
+        "batch/batchaccounts/pools",
         "cognitiveservices",
+        "raipolicies",
+        "defenderforaisettings",
         "machinelearningservices",
         "search/searchservices",
         "containerregistries",
@@ -363,7 +389,13 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
                 continue;
             }
         } else {
-            if !is_sec_critical || is_benign_metadata_only_change(ch) {
+            let low_id = ch.neutral_resource_id.to_ascii_lowercase();
+            let is_compute_gpu_or_exposure = (low_id.contains("compute/virtualmachines")
+                || low_id.contains("compute/virtualmachinescalesets"))
+                && ch.public_exposure_observed == Some(true);
+            if (!is_sec_critical && !is_compute_gpu_or_exposure)
+                || is_benign_metadata_only_change(ch)
+            {
                 continue;
             }
             if is_ephemeral && ch.public_exposure_observed != Some(true) {
@@ -374,12 +406,29 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
         let severity = if (is_delete && !is_ephemeral)
             || low.contains("roleassignments")
             || low.contains("roledefinitions")
+            || low.contains("cognitiveservices/accounts/deployments")
+            || low.contains("raipolicies")
+            || low.contains("defenderforaisettings")
+            || (ch.public_exposure_observed == Some(true)
+                && (low.contains("virtualmachines")
+                    || low.contains("cognitiveservices")
+                    || low.contains("managedclusters")))
         {
             "critical"
         } else if is_delete && is_ephemeral {
             "medium"
         } else {
             "high"
+        };
+        let props_summary = if ch.changed_properties.is_empty() {
+            String::from("none")
+        } else {
+            ch.changed_properties
+                .iter()
+                .take(6)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         alerts.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
             dedup_key: format!("arm-delta:{}:{}", ch.change_type, ch.neutral_resource_id),
@@ -392,8 +441,13 @@ pub(super) fn build_admin_alerts_from_arg_deltas(
                 ch.neutral_resource_id.rsplit('/').next().unwrap_or("resource")
             ),
             body: format!(
-                "ARM resourcechange ({}) observed at {} for {}",
-                ch.change_type, ch.change_time_iso, ch.neutral_resource_id
+                "ARM resourcechange ({}) observed at {} for {} (changed_props=[{}], exposure={:?}, actor={})",
+                ch.change_type,
+                ch.change_time_iso,
+                ch.neutral_resource_id,
+                props_summary,
+                ch.public_exposure_observed,
+                ch.changed_by.as_deref().unwrap_or("unknown")
             ),
             recommended_action: if is_delete {
                 String::from("verify_deletion_change_ticket_and_restore_if_unplanned")
@@ -1452,5 +1506,72 @@ use super::*;
         assert_eq!(cves.len(), 600);
         assert!(crate::subscription_shield_collector::SUBSCRIPTION_DEFENSE_KQL
             .contains("microsoft.appconfiguration/configurationstores"));
+    }
+
+    #[test]
+    fn hardening_detects_gpu_resize_aoai_capacity_and_sku_fingerprint_deltas() {
+        // 1. CPU -> GPU VM resize fires Critical admin alert while benign CPU VM update stays 0 FP
+        let rows = vec![
+            json!({
+                "targetResourceId": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-gpu/providers/Microsoft.Compute/virtualMachines/vm-gpu-resize",
+                "changeType": "Update",
+                "changeTime": "2026-12-22T01:00:00Z",
+                "changedBy": "rogue-spn@example.invalid",
+                "changes": {
+                    "properties.hardwareProfile.vmSize": {
+                        "previousValue": "Standard_D4s_v5",
+                        "newValue": "Standard_NC24ads_A100_v4"
+                    }
+                }
+            }),
+            json!({
+                "targetResourceId": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/deployments/gpt-5",
+                "changeType": "Update",
+                "changeTime": "2026-12-22T01:01:00Z",
+                "changedBy": "rogue-spn@example.invalid",
+                "changes": {
+                    "sku.capacity": { "previousValue": 10, "newValue": 500 },
+                    "sku.name": { "previousValue": "Standard", "newValue": "GlobalStandard" }
+                }
+            }),
+        ];
+        let parsed = parse_arg_delta_change_rows(&rows, "2026-12-22T01:02:00Z");
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].public_exposure_observed, Some(true));
+        assert_eq!(parsed[1].public_exposure_observed, Some(true));
+        let alerts = build_admin_alerts_from_arg_deltas(&parsed);
+        assert_eq!(alerts.len(), 2);
+        assert!(alerts.iter().all(|a| a.severity == "critical"));
+
+        // 2. Inventory fingerprint MUST change when top-level sku.capacity or sku.name changes (AOAI & VMSS GPU)
+        let aoai_before = json!({
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/deployments/gpt-5",
+            "name": "gpt-5",
+            "type": "Microsoft.CognitiveServices/accounts/deployments",
+            "location": "koreacentral",
+            "resourceGroup": "rg-ai",
+            "sku": { "name": "Standard", "capacity": 10 },
+            "properties": { "provisioningState": "Succeeded" }
+        });
+        let aoai_after = json!({
+            "id": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/deployments/gpt-5",
+            "name": "gpt-5",
+            "type": "Microsoft.CognitiveServices/accounts/deployments",
+            "location": "koreacentral",
+            "resourceGroup": "rg-ai",
+            "sku": { "name": "GlobalStandard", "capacity": 500 },
+            "properties": { "provisioningState": "Succeeded" }
+        });
+        let (recs_b, _) = project_arg_row(&aoai_before);
+        let (recs_a, _) = project_arg_row(&aoai_after);
+        assert_ne!(
+            recs_b[0].compare_fingerprint, recs_a[0].compare_fingerprint,
+            "AOAI SKU/capacity spike MUST change resource fingerprint"
+        );
+        assert_eq!(
+            recs_a[0].compare_fingerprint,
+            existing_row_fingerprint(&recs_a[0].envelope_json),
+            "existing_row_fingerprint must match projected fingerprint identically"
+        );
     }
 }

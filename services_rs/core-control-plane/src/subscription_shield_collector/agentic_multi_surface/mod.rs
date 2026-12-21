@@ -38,46 +38,58 @@ pub const L7_WAF_AND_APP_HTTP_DETECTION_KQL: &str = concat!(
     "| order by TimeGenerated desc | take 5000"
 );
 
-/// KQL query for Entra SigninLogs, Service Principal Sign-Ins, AuditLogs, and Microsoft Graph Activity Logs.
+/// KQL query for Entra SigninLogs (interactive + non-interactive + SP + MI), AuditLogs,
+/// OfficeActivity (M365 UAL), and Microsoft Graph Activity Logs.
 pub const ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL: &str = concat!(
-    "union isfuzzy=true SigninLogs, AADServicePrincipalSignInLogs, AuditLogs, MicrosoftGraphActivityLogs ",
-    "| where TimeGenerated > ago(30m) ",
+    "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs, AuditLogs, OfficeActivity, MicrosoftGraphActivityLogs ",
+    "| where TimeGenerated > ago(45m) ",
     "| project TimeGenerated, ",
-    "userPrincipalName=coalesce(column_ifexists('UserPrincipalName', ''), column_ifexists('ServicePrincipalName', ''), column_ifexists('AppId', ''), ''), ",
-    "ipAddress=coalesce(column_ifexists('IPAddress', ''), ''), ",
-    "activityDisplayName=coalesce(column_ifexists('OperationName', ''), column_ifexists('ActivityDisplayName', ''), ''), ",
+    "SourceTable=coalesce(column_ifexists('Type', ''), ''), ",
+    "userPrincipalName=coalesce(column_ifexists('UserPrincipalName', ''), column_ifexists('ServicePrincipalName', ''), column_ifexists('UserId', ''), column_ifexists('AppId', ''), ''), ",
+    "initiatedBy=column_ifexists('InitiatedBy', dynamic(null)), ",
+    "ipAddress=coalesce(column_ifexists('IPAddress', ''), column_ifexists('ClientIP', ''), ''), ",
+    "activityDisplayName=coalesce(column_ifexists('OperationName', ''), column_ifexists('ActivityDisplayName', ''), column_ifexists('Operation', ''), ''), ",
     "requestUri=coalesce(column_ifexists('RequestUri', ''), ''), ",
     "userAgent=coalesce(column_ifexists('UserAgent', ''), ''), ",
     "riskState=coalesce(column_ifexists('RiskState', ''), ''), ",
-    "riskLevelDuringSignIn=coalesce(column_ifexists('RiskLevelDuringSignIn', ''), ''), ",
+    "riskLevelDuringSignIn=coalesce(column_ifexists('RiskLevelDuringSignIn', ''), column_ifexists('RiskLevelAggregated', ''), ''), ",
     "riskEventTypes_v2=coalesce(tostring(column_ifexists('RiskEventTypes_V2', '')), tostring(column_ifexists('RiskDetail', '')), ''), ",
     "ResultType=toint(coalesce(column_ifexists('ResultType', 0), 0)), ",
     "Location=coalesce(column_ifexists('Location', ''), ''), ",
     "LocationDetails=column_ifexists('LocationDetails', dynamic(null)), ",
+    "DeviceDetail=column_ifexists('DeviceDetail', dynamic(null)), ",
     "authenticationProtocol=coalesce(column_ifexists('AuthenticationProtocol', ''), ''), ",
     "authenticationRequirement=coalesce(column_ifexists('AuthenticationRequirement', ''), ''), ",
     "conditionalAccessStatus=coalesce(column_ifexists('ConditionalAccessStatus', ''), ''), ",
     "clientAppUsed=coalesce(column_ifexists('ClientAppUsed', ''), ''), ",
     "appDisplayName=coalesce(column_ifexists('AppDisplayName', ''), ''), ",
     "appId=coalesce(column_ifexists('AppId', ''), ''), ",
+    "servicePrincipalId=coalesce(column_ifexists('ServicePrincipalId', ''), ''), ",
+    "servicePrincipalCredentialKeyId=coalesce(column_ifexists('ServicePrincipalCredentialKeyId', ''), ''), ",
+    "servicePrincipalCredentialThumbprint=coalesce(column_ifexists('ServicePrincipalCredentialThumbprint', ''), ''), ",
+    "managedIdentityType=coalesce(column_ifexists('ManagedIdentityType', ''), ''), ",
+    "federatedCredentialId=coalesce(column_ifexists('FederatedCredentialId', ''), ''), ",
     "resourceDisplayName=coalesce(column_ifexists('ResourceDisplayName', ''), ''), ",
     "result=coalesce(column_ifexists('Result', ''), iff(toint(column_ifexists('ResultType', 0)) != 0, 'Failure', 'Success')), ",
-    "targetRole=coalesce(tostring(column_ifexists('TargetResources', '')), '') ",
+    "targetRole=coalesce(tostring(column_ifexists('TargetResources', '')), ''), ",
+    "TargetResources=column_ifexists('TargetResources', dynamic(null)) ",
+    "| order by TimeGenerated desc ",
     "| limit 2000"
 );
 
-/// Server-side pre-aggregated KQL for high-volume Entra SigninLogs tenants (>1,000 events/30m),
-/// preserving IP-fanout Password Spray, MFA-block (50076/50079), and revoked SP secret (7000215) visibility.
+/// Server-side pre-aggregated KQL for high-volume Entra SigninLogs tenants (>1,000 events/45m),
+/// preserving IP-fanout Password Spray, valid-password MFA prompts (50074/50076/50079),
+/// and revoked SP secret (7000215) visibility across interactive, non-interactive, and SP sign-ins.
 pub const ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL: &str = concat!(
-    "SigninLogs ",
-    "| where TimeGenerated > ago(30m) ",
+    "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs ",
+    "| where TimeGenerated > ago(45m) ",
     "| summarize ",
     "TimeGenerated=max(TimeGenerated), ",
-    "distinctFailedUsers=dcountif(UserPrincipalName, tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
+    "distinctFailedUsers=dcountif(coalesce(UserPrincipalName, ServicePrincipalName, AppId), tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
     "credFailCount=countif(tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
-    "mfaChallengeCount=countif(tostring(ResultType) in ('50076','50079')), ",
-    "revokedSecretCount=countif(tostring(ResultType) == '7000215'), ",
-    "distinctSuccessUsers=dcountif(UserPrincipalName, tostring(ResultType) == '0') ",
+    "mfaChallengeCount=countif(tostring(ResultType) in ('50074','50076','50079')), ",
+    "revokedSecretCount=countif(tostring(ResultType) in ('7000215','7000216')), ",
+    "distinctSuccessUsers=dcountif(coalesce(UserPrincipalName, ServicePrincipalName, AppId), tostring(ResultType) == '0') ",
     "by ipAddress=IPAddress ",
     "| where distinctFailedUsers >= 5 or mfaChallengeCount >= 3 or revokedSecretCount >= 2 ",
     "| top 500 by distinctFailedUsers desc"
@@ -130,8 +142,9 @@ pub use entra_and_xdr::{
 };
 pub use l7_and_deception::parse_l7_web_and_waf_logs;
 pub use live_collect::{
-    collect_multi_surface_telemetry_live, collect_multi_surface_telemetry_live_with_receipt,
-    MultiSurfaceCollectReceipt, SurfaceObservationStatus,
+    collect_multi_surface_telemetry_live, collect_multi_surface_telemetry_live_detailed,
+    collect_multi_surface_telemetry_live_with_receipt, MultiSurfaceCollectReceipt,
+    MultiSurfaceLivePayload, SurfaceObservationStatus,
 };
 pub use live_collect::{
     collect_multi_surface_telemetry_live_for_workspaces,

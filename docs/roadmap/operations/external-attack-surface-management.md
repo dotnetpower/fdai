@@ -33,15 +33,7 @@ outside-in view from seed domains, IP blocks, certificates, and optional third-p
 then reconciles both views to isolate unmanaged Shadow IT and connect exposure directly to
 governed remediation.
 
-```mermaid
-flowchart LR
-  S["Authorized Seeds (Domains, IP Blocks, ASNs)"] --> P["Tier 1: Built-in Pure-Rust Passive OSINT + Read-Only Probes"]
-  B["Tier 2: Optional BYOK EASM APIs (Defender EASM, Censys, Shodan, Criminal IP)"] --> R["Inside-Out x Outside-In Reconciliation Engine"]
-  A["Azure ARG Multi-Subscription Inventory (Inside-Out)"] --> R
-  P --> R
-  R --> C["3-Tier Classifier (Confirmed CVE/KEV vs Exposure Risk vs Pre-Check Signal)"]
-  C --> G["FDAI Control Loop (T0/T1/T2 -> Safety Check -> Human Approval -> Executor -> Re-Verify)"]
-```
+![Design at a glance. The main stages are Authorized Seeds (Domains, IP Blocks, ASNs), Tier 1: Built-in Pure-Rust Passive OSINT + Read-Only Probes, Tier 2: Optional BYOK EASM APIs (Defender EASM, Censys, Shodan, Criminal IP), Inside-Out x Outside-In Reconciliation Engine, Azure ARG Multi-Subscription Inventory (Inside-Out), 3-Tier Classifier (Confirmed CVE/KEV vs Exposure Risk vs Pre-Check Signal), FDAI Control Loop (T0/T1/T2 -> Safety Check -> Human Approval -> Executor -> Re-Verify).](../../diagrams/generated/fdai-roadmap-operations-external-attack-surface-management-01.en.svg)
 
 Example: an operator registers `example.com` as an authorized seed domain. Passive Certificate
 Transparency (CT) logs reveal `legacy-vpn.example.com` on a public IP missing from Azure ARG

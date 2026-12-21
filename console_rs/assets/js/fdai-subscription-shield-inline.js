@@ -88,7 +88,24 @@
       };
     }
     if (g === "ABSTAINED") return { tone: "tone-human", label: tUi("증적 신선도 기권", "Stale Evidence Abstention") };
-    return { tone: "tone-human", label: tUi("미측정 (not-measured)", "Not measured") };
+    return { tone: "tone-human", label: tUi("미측정", "Not measured") };
+  }
+
+  function formatLagDuration(seconds) {
+    const mins = Math.max(1, Math.round(Number(seconds || 0) / 60));
+    if (mins < 60) return tShield(`지연 ${mins}분`, `Stale ${mins}m`);
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hours < 24) {
+      return remMins > 0
+        ? tShield(`지연 ${hours}시간 ${remMins}분`, `Stale ${hours}h ${remMins}m`)
+        : tShield(`지연 ${hours}시간`, `Stale ${hours}h`);
+    }
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours > 0
+      ? tShield(`지연 ${days}일 ${remHours}시간`, `Stale ${days}d ${remHours}h`)
+      : tShield(`지연 ${days}일`, `Stale ${days}d`);
   }
 
   async function fetchJson(url, slotKey) {
@@ -135,6 +152,22 @@
         color: var(--cs-text);
         font-size: 13px;
         min-width: 0;
+        word-break: keep-all;
+        overflow-wrap: break-word;
+      }
+      .fdai-shield-empty-note {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 12px;
+        border: 1px solid var(--cs-hairline);
+        border-radius: var(--cs-radius-sm);
+        background: var(--cs-bg);
+        color: var(--cs-text-soft);
+        font-size: 12.5px;
       }
       .fdai-shield-head {
         display: flex;
@@ -175,6 +208,16 @@
         border-radius: var(--cs-radius-sm);
         background: var(--cs-bg);
         min-width: 0;
+      }
+      .fdai-shield-clickable {
+        cursor: pointer;
+        transition: border-color 120ms ease, background-color 120ms ease;
+      }
+      .fdai-shield-clickable:hover,
+      .fdai-shield-clickable:focus-visible {
+        border-color: var(--cs-text-soft);
+        background: var(--cs-hover-tint, var(--cs-shade));
+        outline: none;
       }
       .fdai-shield-row {
         display: flex;
@@ -236,14 +279,18 @@
         : subs.length > 0
           ? subs[0].posture_grade
           : "NOT_MEASURED";
-    const gb = gradeBadge(measured ? worstGrade : "NOT_MEASURED");
+    const baseGb = gradeBadge(measured ? worstGrade : "NOT_MEASURED");
+    const hasFreshnessGap = measured && (staleSubCount > 0 || missingSubCount > 0);
+    const gb = hasFreshnessGap && (worstGrade === "IRONCLAD" || worstGrade === "HARDENED")
+      ? { tone: "tone-human", label: tUi(`${baseGb.label} · 일부 수집 지연`, `${baseGb.label} · Stale Data`) }
+      : baseGb;
 
     let bodyHtml = "";
     if (!measured) {
       bodyHtml = `
         <div class="fdai-choke-point-card" role="status">
           <div class="fdai-shield-row">
-            <strong>구독 전역 공격경로 방어 상태: 미측정 (not-measured)</strong>
+            <strong>${esc(tUi("구독 전역 공격경로 방어 상태: 미측정", "Subscription-Wide Attack-Path Defense: Not Measured"))}</strong>
             <span class="cs-badge tone-human"><span class="cs-dot"></span>수집 대기</span>
           </div>
           <p class="fdai-shield-sub">
@@ -253,11 +300,11 @@
         </div>
       `;
     } else {
-      const cpCards = cps.slice(0, 4).map((entry) => {
+      const cpCards = cps.slice(0, 4).map((entry, idx) => {
         const cp = entry.choke_point || entry;
         const tone = (cp.critical_paths_severed || 0) > 0 ? "tone-sec" : "tone-human";
         return `
-          <article class="fdai-choke-point-card">
+          <article class="fdai-choke-point-card fdai-shield-clickable" data-shield-detail="cp:${idx}" tabindex="0" role="button">
             <div class="fdai-shield-row">
               <strong>${esc(cp.resource_name || cp.node_id)}</strong>
               <span class="cs-badge ${tone}"><span class="cs-dot"></span>경로 ${esc(cp.paths_severed)}건 차단</span>
@@ -271,10 +318,10 @@
         `;
       }).join("");
 
-      const alertRows = alerts.slice(0, 5).map((entry) => {
+      const alertRows = alerts.slice(0, 5).map((entry, idx) => {
         const a = entry.alert || entry;
         return `
-          <article class="fdai-choke-point-card">
+          <article class="fdai-choke-point-card fdai-shield-clickable" data-shield-detail="alert:${idx}" tabindex="0" role="button">
             <div class="fdai-shield-row">
               <strong>${esc(a.title_ko || a.title_en)}</strong>
               <span class="cs-badge ${severityTone(a.severity)}"><span class="cs-dot"></span>${esc(severityLabelKo(a.severity))}</span>
@@ -289,14 +336,14 @@
         const stTxt = sf.status === "fresh"
           ? tShield("신선", "Fresh")
           : sf.status === "stale"
-            ? tShield(`지연 ${Math.round((Number(sf.freshness_seconds || 0)) / 60)}분`, `Stale ${Math.round((Number(sf.freshness_seconds || 0)) / 60)}m`)
+            ? formatLagDuration(sf.freshness_seconds)
             : tShield("미수집", "Missing");
         const label = sf.subscription_name || (String(sf.subscription_id || "").slice(0, 14) + "…");
-        return `<span class="cs-badge ${stTone}" title="${esc(sf.subscription_id || "")}"><span class="cs-dot"></span>${esc(label)} · ${esc(stTxt)} (${esc(sf.resource_count ?? 0)})</span>`;
+        return `<span class="cs-badge ${stTone}" data-ut-tip="${esc(sf.subscription_id || "")}"><span class="cs-dot"></span>${esc(label)} · ${esc(stTxt)} (${esc(sf.resource_count ?? 0)})</span>`;
       }).join(" ");
 
       const crossSummaryCard = (subs.length > 1 || crossLinkCount > 0 || staleSubCount > 0 || missingSubCount > 0)
-        ? `<article class="fdai-choke-point-card">
+        ? `<article class="fdai-choke-point-card fdai-shield-clickable" data-shield-detail="boundary:0" tabindex="0" role="button" style="${cpCards ? "" : "grid-column:1 / -1;"}">
             <div class="fdai-shield-row">
               <strong>${esc(tShield(`멀티 구독 경계 (${subs.length}개 관측)`, `Multi-Subscription Boundary (${subs.length} observed)`))}</strong>
               <span class="cs-badge ${crossPaths.length > 0 ? "tone-sec" : (staleSubCount > 0 || missingSubCount > 0) ? "tone-human" : "tone-live"}"><span class="cs-dot"></span>${esc(tShield(`교차 링크 ${crossLinkCount} · 다중홉 경로 ${crossPaths.length} · 초크포인트 ${crossCps.length}`, `Cross links ${crossLinkCount} · Paths ${crossPaths.length} · Choke points ${crossCps.length}`))}</span>
@@ -305,10 +352,14 @@
           </article>`
         : "";
 
+      const emptyCpHtml = hasFreshnessGap
+        ? `<div class="fdai-shield-empty-note fdai-shield-clickable" data-shield-detail="boundary:0" tabindex="0" role="button"><span>${esc(tShield("현재까지 수집된 스냅샷 기준 탐지된 핵심 차단 지점이 없습니다. 지연된 구독 스냅샷 동기화 후 재평가됩니다.", "No critical choke points detected in current snapshots. Will re-evaluate once stale subscriptions sync."))}</span><span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("일부 수집 지연", "Partial lag"))}</span></div>`
+        : `<div class="fdai-shield-empty-note fdai-shield-clickable" data-shield-detail="boundary:0" tabindex="0" role="button"><span>${esc(tShield("탐지된 핵심 차단 지점이 없습니다 (보안 기준 충족).", "No critical choke points detected (security baseline met)."))}</span><span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tShield("기준 충족", "Baseline met"))}</span></div>`;
+
       bodyHtml = `
         <div class="fdai-shield-grid">
           ${crossSummaryCard}
-          ${cpCards || '<div class="fdai-choke-point-card"><span>탐지된 핵심 차단 지점이 없습니다 (보안 기준 충족).</span></div>'}
+          ${cpCards || emptyCpHtml}
         </div>
         ${alertRows ? `<div class="fdai-shield-list">${alertRows}</div>` : ""}
       `;
@@ -316,8 +367,8 @@
 
     const catalogHtml = st.catalogExpanded
       ? `<div class="fdai-shield-catalog">
-          ${sigs.map((s) => `
-            <div class="fdai-shield-sig">
+          ${sigs.map((s, idx) => `
+            <div class="fdai-shield-sig fdai-shield-clickable" data-shield-detail="sig:${idx}" tabindex="0" role="button">
               <div class="fdai-shield-row">
                 <strong>${esc(s.id)}</strong>
                 <span class="cs-badge ${severityTone(s.severity)}"><span class="cs-dot"></span>${esc(severityLabelKo(s.severity))}</span>
@@ -349,7 +400,7 @@
     const rawCov = hcMeasured ? Number(hc.average_predicted_coverage_pct) : NaN;
     const hcCovText = Number.isFinite(rawCov) ? rawCov.toFixed(1) : "0.0";
     const hotCausalHtml = hcMeasured
-      ? `<div class="fdai-choke-point-card" data-hot-causal-summary="measured">
+      ? `<div class="fdai-choke-point-card fdai-shield-clickable" data-hot-causal-summary="measured" data-shield-detail="hot-causal:0" tabindex="0" role="button">
           <div class="fdai-shield-row">
             <strong>${esc(tShield("사전 위험 분석 · 개인정보 유출 점검", "Pre-Check Risk Analysis & PII Exposure Review"))}</strong>
             <span class="cs-badge ${hcTone}"><span class="cs-dot"></span>${esc(tShield(`사전 신호 ${hcPreds}건 · 확인 ${hcConfirmed}건 · 기각 ${hcFalsified}건 · PII 노출 ${hcPiiFindings}건`, `${hcPreds} signals · ${hcConfirmed} confirmed · ${hcFalsified} dismissed · ${hcPiiFindings} PII findings`))}</span>
@@ -358,10 +409,10 @@
             ${esc(tShield(`추적 구독 ${hc.subscription_count || hcSubs.length}개 · 개인정보 유출 패턴 ${hcPiiPatterns}종 점검 · 읽기 전용 확인 계획 ${hc.total_probes_planned || 0}건 · 최소 차단안 평균 예상 커버리지 ${hcCovText}% (읽기 전용 · 담당자 승인 필수)`, `Tracked subscriptions ${hc.subscription_count || hcSubs.length} · ${hcPiiPatterns} PII patterns checked · ${hc.total_probes_planned || 0} read-only verification plans · Min-cut avg coverage ${hcCovText}% (Read-only · Human approval required)`))}
           </p>
         </div>`
-      : `<div class="fdai-choke-point-card" data-hot-causal-summary="not-measured">
+      : `<div class="fdai-choke-point-card fdai-shield-clickable" data-hot-causal-summary="not-measured" data-shield-detail="hot-causal:0" tabindex="0" role="button">
           <div class="fdai-shield-row">
             <strong>${esc(tShield("사전 위험 분석 · 검증", "Pre-Check Risk Analysis & Verification"))}</strong>
-            <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
+            <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정", "Not measured"))}</span>
           </div>
           <p class="fdai-shield-sub">
             ${esc(tShield("구독 관측 데이터 수집과 읽기 전용 검증이 완료되면 Azure 배포 리소스의 사전 위험 분석 결과와 최소 차단 권고안이 표시됩니다.", "Once subscription telemetry collection and read-only verification complete, pre-check risk analysis results and minimal containment recommendations for Azure resources appear here."))}
@@ -414,7 +465,7 @@
       ? topItem.rung3_top_interventions[0].action_kind
       : "none";
     const tone = ignitedCount > 0 ? "tone-sec" : "tone-live";
-    return `<div class="fdai-choke-point-card" data-ontology-causal-hot="measured">
+    return `<div class="fdai-choke-point-card fdai-shield-clickable" data-ontology-causal-hot="measured" data-shield-detail="ontology:0" tabindex="0" role="button">
       <div class="fdai-shield-row">
         <strong>${esc(tShield("통합 온톨로지 증류 · Pearl Rung-3 · HOT 메타인지", "Unified Ontology Distillation · Pearl Rung-3 · HOT Metacognition"))}</strong>
         <span class="cs-badge ${tone}"><span class="cs-dot"></span>${esc(tShield(`엔티티 ${totalEntities}건 · HOT 점화 ${ignitedCount}/${observedCount} 구독`, `${totalEntities} entities · HOT ignited ${ignitedCount}/${observedCount} subs`))}</span>
@@ -429,10 +480,10 @@
     const raw = (st.dynamicRules && st.dynamicRules.data) || st.dynamicRules;
     const measured = raw && raw.measurement_status === "measured";
     if (!measured) {
-      return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="not-measured">
+      return `<div class="fdai-choke-point-card fdai-shield-clickable" data-threat-intel-dynamic="not-measured" data-shield-detail="dynamic-rules:0" tabindex="0" role="button">
         <div class="fdai-shield-row">
           <strong>${esc(tShield("위협 인텔리전스 · 자동 생성 보안 규칙", "Threat Intelligence · Auto-Generated Security Rules"))}</strong>
-          <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
+          <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정", "Not measured"))}</span>
         </div>
         <p class="fdai-shield-sub">
           ${esc(tShield("위협 인텔리전스 수집과 에이전트 교차 검토가 동기화되면 관찰/활성 자동 생성 보안 규칙과 72시간 긴급 CVE 우선 목록이 표시됩니다.", "Once threat-intelligence ingestion and agent cross-review sync, observe/active auto-generated security rules and the 72h priority CVE list appear here."))}
@@ -462,7 +513,7 @@
         <span class="cs-badge ${tone}"><span class="cs-dot"></span>${esc(label)}</span>
       </div>`;
     }).join("");
-    return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="measured">
+    return `<div class="fdai-choke-point-card fdai-shield-clickable" data-threat-intel-dynamic="measured" data-shield-detail="dynamic-rules:0" tabindex="0" role="button">
       <div class="fdai-shield-row">
         <strong>${esc(tShield("위협 인텔리전스 · 자동 생성 보안 규칙", "Threat Intelligence · Auto-Generated Security Rules"))}</strong>
         <span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tShield(`활성 ${activeCount} · 관찰 ${shadowCount} · 72시간 긴급 CVE ${hotCves.length}`, `Active ${activeCount} · Observe ${shadowCount} · 72h Priority CVE ${hotCves.length}`))}</span>
@@ -471,22 +522,215 @@
     </div>`;
   }
 
+  function syncShieldTabBadge() {
+    const badge = document.getElementById("vrViewBadgeShield");
+    if (!badge) return;
+    const ovData = st.overview?.data || st.overview || {};
+    const cpData = st.chokePoints?.data || st.chokePoints || {};
+    const alData = st.alerts?.data || st.alerts || {};
+    if (ovData.measurement_status !== "measured") {
+      badge.textContent = tShield("미측정", "N/A");
+      return;
+    }
+    const cps = Array.isArray(cpData.choke_points) ? cpData.choke_points : [];
+    const alerts = Array.isArray(alData.alerts) ? alData.alerts : [];
+    const staleCnt = Number(ovData.stale_subscription_count || 0);
+    const missingCnt = Number(ovData.missing_subscription_count || 0);
+    if (cps.length > 0) badge.textContent = tShield(`차단점 ${cps.length}`, `${cps.length} CP`);
+    else if (alerts.length > 0) badge.textContent = tShield(`경보 ${alerts.length}`, `${alerts.length} alerts`);
+    else if (staleCnt > 0 || missingCnt > 0) badge.textContent = tShield("일부 지연", "Stale");
+    else badge.textContent = tShield("충족", "OK");
+  }
+
+  function openShieldDetailDrawer(detailKey, triggerEl) {
+    if (typeof window.fdaiOpenFloatingDrawer !== "function") return;
+    const [kind, idxRaw] = String(detailKey || "").split(":");
+    const idx = Number(idxRaw || 0);
+    const ovData = st.overview?.data || st.overview || {};
+    const cpData = st.chokePoints?.data || st.chokePoints || {};
+    const alData = st.alerts?.data || st.alerts || {};
+    const sigs = st.catalog?.catalog?.signatures || [];
+    const subs = Array.isArray(ovData.subscriptions) ? ovData.subscriptions : [];
+    const subFreshness = Array.isArray(ovData.subscription_freshness) ? ovData.subscription_freshness : [];
+    const cps = Array.isArray(cpData.choke_points) ? cpData.choke_points : [];
+    const alerts = Array.isArray(alData.alerts) ? alData.alerts : [];
+    const hc = st.hotCausal && st.hotCausal.data ? st.hotCausal.data : st.hotCausal;
+    const dr = (st.dynamicRules && st.dynamicRules.data) || st.dynamicRules;
+
+    let opts = null;
+    if (kind === "cp" && cps[idx]) {
+      const cp = cps[idx].choke_point || cps[idx];
+      const tone = (cp.critical_paths_severed || 0) > 0 ? "sec" : "human";
+      opts = {
+        title: cp.resource_name || cp.node_id || tShield("핵심 차단점", "Choke Point"),
+        subtitle: tShield("구독 보안 가드 · 최소 차단점 권고 (Shadow 모드 · HIL 승인 필수)", "Subscription Security Guard · Minimal Choke Point"),
+        badgeText: tShield(`경로 ${cp.paths_severed ?? 0}건 차단`, `${cp.paths_severed ?? 0} paths severed`),
+        badgeTone: tone,
+        body: cp.rationale_ko || cp.rationale_en || tShield("다중-홉 공격 경로 차단을 위한 최소 개입 지점입니다.", "Minimal intervention point to sever multi-hop attack paths."),
+        facts: [
+          [tShield("대상 리소스", "Target Resource"), String(cp.resource_name || cp.node_id || "-")],
+          [tShield("차단 가능 경로", "Paths Severed"), `${cp.paths_severed ?? 0}${tShield("건", "")}`],
+          [tShield("치명 경로 차단", "Critical Paths"), `${cp.critical_paths_severed ?? 0}${tShield("건", "")}`],
+          [tShield("권장 조치 유형", "Recommended Action"), String(cp.recommended_action_type || "-")],
+          [tShield("실행 거버넌스", "Governance"), tShield("Shadow 모드 · 담당자(HIL) 승인 필수", "Shadow mode · HIL approval required")],
+        ],
+        askChatPrompt: `구독 보안 가드 핵심 차단점 '${cp.resource_name || cp.node_id}' (${cp.recommended_action_type || "-"})의 공격 경로 차단 근거와 안전한 승인 실행 계획을 설명해 줘.`,
+      };
+    } else if (kind === "alert" && alerts[idx]) {
+      const a = alerts[idx].alert || alerts[idx];
+      opts = {
+        title: a.title_ko || a.title_en || tShield("구독 보안 경보", "Subscription Security Alert"),
+        subtitle: tShield("구독 보안 가드 · 시간축 능동 위협 경보", "Subscription Security Guard · Active Threat Alert"),
+        badgeText: severityLabelKo(a.severity),
+        badgeTone: severityTone(a.severity).replace("tone-", ""),
+        body: a.body_ko || a.body_en || "",
+        facts: [
+          [tShield("심각도", "Severity"), severityLabelKo(a.severity)],
+          [tShield("구독", "Subscription"), String(a.subscription_id || "-")],
+          [tShield("실행 모드", "Mode"), tShield("읽기 전용 탐지 · 자동 변경 없음", "Read-only detection · Zero autonomous mutation")],
+        ],
+        askChatPrompt: `구독 보안 경보 '${a.title_ko || a.title_en}'의 침투 경로와 우선 차단 조치를 설명해 줘.`,
+      };
+    } else if (kind === "sig" && sigs[idx]) {
+      const s = sigs[idx];
+      opts = {
+        title: `${s.id} · ${s.title_ko || s.title_en || ""}`,
+        subtitle: tShield("구독 보안 가드 · 공격 경로 탐지 시그니처", "Subscription Security Guard · Detection Signature"),
+        badgeText: severityLabelKo(s.severity),
+        badgeTone: severityTone(s.severity).replace("tone-", ""),
+        body: s.description_ko || s.description_en || s.title_ko || s.title_en || "",
+        facts: [
+          [tShield("시그니처 ID", "Signature ID"), String(s.id || "-")],
+          [tShield("심각도", "Severity"), severityLabelKo(s.severity)],
+          [tShield("권장 조치 액션", "Recommended Action"), String(s.recommended_action_type || "-")],
+          [tShield("승인 정책", "Approval Policy"), tShield("Shadow 모드 · 담당자 승인 필수", "Shadow mode · Human approval required")],
+        ],
+        askChatPrompt: `구독 보안 가드 탐지 시그니처 ${s.id} (${s.title_ko || s.title_en})의 탐지 조건과 차단 조치(${s.recommended_action_type})를 설명해 줘.`,
+      };
+    } else if (kind === "boundary") {
+      const subFacts = subFreshness.slice(0, 6).map((sf) => {
+        const label = sf.subscription_name || String(sf.subscription_id || "-");
+        const stTxt = sf.status === "fresh"
+          ? tShield("신선", "Fresh")
+          : sf.status === "stale"
+            ? formatLagDuration(sf.freshness_seconds)
+            : tShield("미수집", "Missing");
+        return [label, `${stTxt} · ${sf.resource_count ?? 0}${tShield("개 리소스", " resources")}`];
+      });
+      const staleCnt = Number(ovData.stale_subscription_count || 0);
+      const missingCnt = Number(ovData.missing_subscription_count || 0);
+      opts = {
+        title: tShield(`멀티 구독 경계 분석 (${subs.length}개 구독)`, `Multi-Subscription Boundary (${subs.length} subscriptions)`),
+        subtitle: tShield("Resource Graph · RBAC · NSG · Activity Log 스냅샷 신선도 및 교차 경로", "Snapshot freshness & cross-subscription paths"),
+        badgeText: staleCnt > 0 || missingCnt > 0 ? tShield("일부 수집 지연", "Partial lag") : tShield("기준 충족", "Baseline met"),
+        badgeTone: staleCnt > 0 || missingCnt > 0 ? "human" : "live",
+        body: tShield(
+          `관측 대상 ${subs.length}개 구독에서 교차 링크 ${Number(ovData.cross_subscription_link_count || 0)}건, 다중-홉 경로 ${(ovData.cross_subscription_paths || []).length}건, 핵심 차단점 ${cps.length}건이 평가되었습니다. 수집이 지연된 구독은 동기화 완료 후 자동으로 재평가됩니다.`,
+          `Evaluated ${subs.length} subscriptions with ${Number(ovData.cross_subscription_link_count || 0)} cross links, ${(ovData.cross_subscription_paths || []).length} multi-hop paths, and ${cps.length} choke points.`
+        ),
+        facts: [
+          [tShield("관측 구독 수", "Observed Subscriptions"), `${subs.length}${tShield("개", "")}`],
+          [tShield("수집 지연 구독", "Stale Subscriptions"), `${staleCnt}${tShield("개", "")}`],
+          [tShield("미수집 구독", "Missing Subscriptions"), `${missingCnt}${tShield("개", "")}`],
+          ...subFacts,
+        ],
+        askChatPrompt: "현재 구독 보안 가드의 멀티 구독 스냅샷 지연 원인과 교차 공격 경로 점검 상태를 분석해 줘.",
+      };
+    } else if (kind === "hot-causal") {
+      const measured = hc && hc.measurement_status === "measured";
+      opts = {
+        title: tShield("사전 위험 분석 · 개인정보 유출 점검", "Pre-Check Risk Analysis & PII Exposure Review"),
+        subtitle: tShield("읽기 전용 사전 검증 · 담당자 승인 필수", "Read-only pre-check verification"),
+        badgeText: measured ? tShield(`사전 신호 ${Number(hc.total_predictions || 0)}건`, `${Number(hc.total_predictions || 0)} signals`) : tShield("미측정", "Not measured"),
+        badgeTone: measured ? "live" : "human",
+        body: measured
+          ? tShield(
+              `추적 구독 ${hc.subscription_count || 0}개에서 개인정보 유출 패턴 ${hc.pii_exfiltration_patterns_total || 56}종을 점검했으며, 사전 신호 ${hc.total_predictions || 0}건(확인 ${hc.total_probe_confirmed || 0}건 · 기각 ${hc.total_probe_falsified || 0}건)과 PII 노출 ${hc.total_pii_exfiltration_findings || 0}건이 집계되었습니다.`,
+              `Checked ${hc.pii_exfiltration_patterns_total || 56} PII patterns across ${hc.subscription_count || 0} subscriptions.`
+            )
+          : tShield("구독 관측 데이터 수집과 읽기 전용 검증이 완료되면 사전 위험 분석 결과와 최소 차단 권고안이 표시됩니다.", "Waiting for subscription telemetry collection and read-only verification."),
+        facts: measured
+          ? [
+              [tShield("추적 구독", "Tracked Subscriptions"), `${hc.subscription_count || 0}${tShield("개", "")}`],
+              [tShield("사전 신호 / 확인", "Predictions / Confirmed"), `${hc.total_predictions || 0} / ${hc.total_probe_confirmed || 0}`],
+              [tShield("PII 노출 탐지", "PII Findings"), `${hc.total_pii_exfiltration_findings || 0}${tShield("건", "")}`],
+              [tShield("읽기 전용 검증 계획", "Planned Probes"), `${hc.total_probes_planned || 0}${tShield("건", "")}`],
+            ]
+          : [[tShield("측정 상태", "Status"), tShield("미측정 (수집 대기)", "Not measured")]],
+        askChatPrompt: "구독 보안 가드의 사전 위험 분석 및 개인정보 유출(PII) 점검 현황을 요약해 줘.",
+      };
+    } else if (kind === "ontology" || kind === "dynamic-rules") {
+      const isRules = kind === "dynamic-rules";
+      const measured = isRules
+        ? Boolean(dr && dr.measurement_status === "measured")
+        : Boolean(ovData && ovData.measurement_status === "measured");
+      const rules = isRules && Array.isArray(dr?.rules) ? dr.rules : [];
+      opts = {
+        title: isRules
+          ? tShield("위협 인텔리전스 · 자동 생성 보안 규칙", "Threat Intelligence · Auto-Generated Security Rules")
+          : tShield("통합 온톨로지 증류 · Pearl Rung-3 · HOT 메타인지", "Unified Ontology Distillation · Pearl Rung-3"),
+        subtitle: tShield("Shadow 관찰 경계 · 담당자 승인 없이 자동 변경 없음", "Shadow observation boundary"),
+        badgeText: measured ? tShield("실측 연결됨", "Measured") : tShield("미측정", "Not measured"),
+        badgeTone: measured ? "live" : "human",
+        body: isRules
+          ? tShield(
+              measured
+                ? `현재 자동 생성 규칙 ${rules.length}건이 등록되어 있으며 모든 신규 규칙은 Shadow 관찰 모드로 시작해 담당자 승인 후 활성화됩니다.`
+                : "위협 인텔리전스 수집과 에이전트 교차 검토가 동기화되면 자동 생성 보안 규칙과 72시간 긴급 CVE 우선 목록이 표시됩니다.",
+              "Auto-generated security rules start in Shadow observe mode and require human approval."
+            )
+          : tShield("온톨로지 엔티티와 반사실 개입 후보를 읽기 전용으로 증류해 최우선 차단 지점을 도출합니다.", "Read-only ontology distillation for counterfactual intervention candidates."),
+        facts: isRules
+          ? [
+              [tShield("측정 상태", "Measurement"), measured ? tShield("실측", "Measured") : tShield("미측정", "Not measured")],
+              [tShield("등록 규칙 수", "Registered Rules"), `${rules.length}${tShield("건", "")}`],
+            ]
+          : [[tShield("관측 구독", "Observed Subs"), `${subs.length}${tShield("개", "")}`]],
+        askChatPrompt: isRules
+          ? "위협 인텔리전스 기반 자동 생성 보안 규칙의 현재 상태와 활성화 절차를 설명해 줘."
+          : "구독 보안 가드의 통합 온톨로지 증류 및 최우선 반사실 개입 결과를 설명해 줘.",
+      };
+    }
+    if (!opts) return;
+    window.fdaiOpenFloatingDrawer(
+      Object.assign(
+        {
+          userGesture: true,
+          triggerEl: triggerEl || null,
+          source_domain: "operations",
+          source_panel: "vulnerability-risk",
+          footerLinks: [
+            { href: "/governance/rules", label: tShield("거버넌스 정책 규칙 보기", "View Governance Rules") },
+            { href: "/governance/blast-radius", label: tShield("영향 범위 분석 보기", "View Blast Radius") },
+          ],
+        },
+        opts
+      )
+    );
+  }
+
   function mountIntoVisiblePanels() {
     ensureStyles();
     const panels = document.querySelectorAll(".panel-view[data-panel-id]");
     panels.forEach((panel) => {
       const pid = panel.getAttribute("data-panel-id") || "";
       if (!TARGET_PANELS.has(pid)) return;
+      const mountTarget = pid === "vulnerability-risk"
+        ? (panel.querySelector("#vrViewPaneShield") || panel)
+        : panel;
       let host = panel.querySelector(".fdai-shield-card[data-fdai-subscription-shield]");
       if (!host) {
         host = document.createElement("section");
         host.className = "fdai-shield-card";
         host.setAttribute("data-fdai-subscription-shield", pid);
         host.setAttribute("aria-label", "구독 보안 가드 공격 경로 및 핵심 차단점");
-        panel.appendChild(host);
+        mountTarget.appendChild(host);
+      } else if (host.parentElement !== mountTarget) {
+        mountTarget.appendChild(host);
       }
       host.innerHTML = renderCardHtml();
     });
+    syncShieldTabBadge();
   }
 
   async function refreshAll() {
@@ -510,14 +754,27 @@
 
   document.addEventListener("click", (ev) => {
     const btn = ev.target && ev.target.closest && ev.target.closest("[data-shield-action]");
-    if (!btn) return;
-    const action = btn.getAttribute("data-shield-action");
-    if (action === "toggle-catalog") {
-      st.catalogExpanded = !st.catalogExpanded;
-      mountIntoVisiblePanels();
-    } else if (action === "refresh") {
-      refreshAll();
+    if (btn) {
+      const action = btn.getAttribute("data-shield-action");
+      if (action === "toggle-catalog") {
+        st.catalogExpanded = !st.catalogExpanded;
+        mountIntoVisiblePanels();
+      } else if (action === "refresh") {
+        refreshAll();
+      }
+      return;
     }
+    const detailCard = ev.target && ev.target.closest && ev.target.closest("[data-shield-detail]");
+    if (detailCard) {
+      openShieldDetailDrawer(detailCard.getAttribute("data-shield-detail"), detailCard);
+    }
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    const detailCard = ev.target && ev.target.closest && ev.target.closest("[data-shield-detail]");
+    if (!detailCard) return;
+    ev.preventDefault();
+    openShieldDetailDrawer(detailCard.getAttribute("data-shield-detail"), detailCard);
   });
 
   function activeTargetPanelVisible() {

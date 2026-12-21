@@ -136,8 +136,11 @@ onboard_one() {
     --azure-active-directory-application-id-or-uri "$AAD_APP_ID_OR_URI" \
     --included-event-types \
       Microsoft.Resources.ResourceWriteSuccess \
+      Microsoft.Resources.ResourceWriteFailure \
       Microsoft.Resources.ResourceDeleteSuccess \
+      Microsoft.Resources.ResourceDeleteFailure \
       Microsoft.Resources.ResourceActionSuccess \
+      Microsoft.Resources.ResourceActionFailure \
     --max-delivery-attempts 10 \
     --event-ttl 1440 \
     --only-show-errors >/dev/null

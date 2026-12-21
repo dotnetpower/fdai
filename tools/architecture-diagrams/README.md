@@ -50,7 +50,7 @@ run `render` instead of editing the generated manifest or SVG.
 
 `migrate-repository` replaces paired roadmap Mermaid blocks with localized static diagram
 references and writes their canonical specifications. The repository migration inventory currently
-contains 89 specifications; update the inventory test in the same change when an additional reviewed
+contains 92 specifications; update the inventory test in the same change when an additional reviewed
 block is migrated, then run `render` and `check-repository-migration`.
 
 ## Diagram kinds

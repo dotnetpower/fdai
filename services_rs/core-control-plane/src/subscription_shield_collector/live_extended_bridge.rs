@@ -240,6 +240,90 @@ fn populate_network_props(
     }
 }
 
+fn populate_ai_and_compute_props(
+    rtype_low: &str,
+    row: &Value,
+    props: &Value,
+    out: &mut BTreeMap<String, String>,
+) {
+    if let Some(sku_name) = row
+        .pointer("/sku/name")
+        .or_else(|| props.pointer("/sku/name"))
+        .and_then(Value::as_str)
+    {
+        if !sku_name.trim().is_empty() {
+            out.insert(String::from("sku_name"), sku_name.trim().to_string());
+        }
+    }
+    if let Some(sku_cap) = row
+        .pointer("/sku/capacity")
+        .or_else(|| props.pointer("/sku/capacity"))
+        .and_then(Value::as_u64)
+    {
+        out.insert(String::from("sku_capacity"), sku_cap.to_string());
+    }
+    if rtype_low.contains("cognitiveservices/accounts") {
+        // Azure AOAI defaults: omitted disableLocalAuth -> false (enabled), omitted publicNetworkAccess -> Enabled
+        let disable_local = props
+            .get("disableLocalAuth")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        out.insert(String::from("disableLocalAuth"), disable_local.to_string());
+        let pna = props
+            .get("publicNetworkAccess")
+            .and_then(Value::as_str)
+            .unwrap_or("Enabled");
+        out.insert(String::from("publicNetworkAccess"), pna.to_string());
+        if let Some(da) = props
+            .pointer("/networkAcls/defaultAction")
+            .and_then(Value::as_str)
+        {
+            out.insert(String::from("networkAcls.defaultAction"), da.to_string());
+        }
+    } else if rtype_low.contains("compute/virtualmachines") {
+        if let Some(vm_size) = props
+            .pointer("/hardwareProfile/vmSize")
+            .and_then(Value::as_str)
+        {
+            out.insert(String::from("vmSize"), vm_size.to_string());
+        }
+    } else if rtype_low.contains("containerservice/managedclusters") {
+        if let Some(pools) = props.get("agentPoolProfiles").and_then(Value::as_array) {
+            for pool in pools {
+                if let Some(vm_size) = pool.get("vmSize").and_then(Value::as_str) {
+                    if fdai_domain_core::subscription_security_shield::is_azure_gpu_sku_or_workload(
+                        rtype_low,
+                        vm_size,
+                        "",
+                    ) {
+                        out.insert(String::from("vmSize"), vm_size.to_string());
+                        break;
+                    }
+                }
+            }
+        }
+    } else if rtype_low.contains("machinelearningservices/workspaces/computes") {
+        if let Some(vm_size) = props
+            .pointer("/properties/vmSize")
+            .or_else(|| props.get("vmSize"))
+            .and_then(Value::as_str)
+        {
+            out.insert(String::from("vmSize"), vm_size.to_string());
+        }
+        if let Some(pub_ip) = props
+            .pointer("/properties/enableNodePublicIp")
+            .or_else(|| props.get("enableNodePublicIp"))
+            .and_then(Value::as_bool)
+        {
+            out.insert(String::from("enableNodePublicIp"), pub_ip.to_string());
+        }
+    } else if rtype_low.contains("apimanagement/service") {
+        if let Some(svc_url) = props.get("serviceUrl").and_then(Value::as_str) {
+            out.insert(String::from("serviceUrl"), svc_url.to_string());
+        }
+    }
+}
+
 #[must_use]
 pub fn extract_extended_snapshots_from_arg(
     subscription_id: &str,
@@ -274,6 +358,7 @@ pub fn extract_extended_snapshots_from_arg(
             populate_storage_and_web_props(&rtype_low, props, &mut properties);
             populate_aks_and_governance_props(&rtype_low, props, &mut properties);
             populate_network_props(&sub, &rtype_low, props, &tags, &mut properties);
+            populate_ai_and_compute_props(&rtype_low, row, props, &mut properties);
         }
         if readonly_lock_scopes
             .iter()
@@ -461,6 +546,40 @@ pub fn build_live_extended_telemetry_bundle_full(
     nonprod_subscriptions: &[String],
     approved_registries: &[String],
 ) -> ExtendedTelemetryBundle {
+    build_live_extended_telemetry_bundle_with_surfaces(
+        subscription_id,
+        now_ms,
+        rg_json,
+        act_json,
+        locks_json,
+        policy_exemptions_json,
+        approved_regions,
+        prod_subscriptions,
+        nonprod_subscriptions,
+        approved_registries,
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+    )
+}
+
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn build_live_extended_telemetry_bundle_with_surfaces(
+    subscription_id: &str,
+    now_ms: i64,
+    rg_json: &Value,
+    act_json: Option<&Value>,
+    locks_json: Option<&Value>,
+    policy_exemptions_json: Option<&Value>,
+    approved_regions: &[String],
+    prod_subscriptions: &[String],
+    nonprod_subscriptions: &[String],
+    approved_registries: &[String],
+    entra_signins: Vec<fdai_domain_core::subscription_security_shield::EntraSignInRecord>,
+    m365_audits: Vec<fdai_domain_core::subscription_security_shield::M365AuditRecord>,
+    aoai_diagnostics: Vec<fdai_domain_core::subscription_security_shield::AoaiDiagnosticRecord>,
+) -> ExtendedTelemetryBundle {
     let ro_scopes = locks_json
         .map(extract_readonly_lock_scopes)
         .unwrap_or_default();
@@ -480,12 +599,58 @@ pub fn build_live_extended_telemetry_bundle_full(
     let arm_activities = act_json
         .map(|v| parse_arm_activity_records_from_json(v, now_ms))
         .unwrap_or_default();
-    let runtime_events = act_json
+    let mut runtime_events = act_json
         .map(|v| extract_ingestion_lag_events_from_activity(subscription_id, v, now_ms))
         .unwrap_or_default();
+    // Synthesize Domain A/B/C/E/J runtime events from live Entra, Directory Audit, and ARM Activity logs
+    runtime_events.extend(
+        fdai_domain_core::subscription_security_shield::synthesize_extended_runtime_events(
+            &entra_signins,
+            &m365_audits,
+            &arm_activities,
+        ),
+    );
+    // Synthesize GPU compute runtime events from ARG GPU VMs / AKS GPU nodepools / AML GPU computes
+    for snap in &resource_snapshots {
+        let sku = snap
+            .properties
+            .get("vmSize")
+            .or_else(|| snap.properties.get("sku_name"))
+            .map(String::as_str)
+            .unwrap_or("");
+        if fdai_domain_core::subscription_security_shield::is_azure_gpu_sku_or_workload(
+            &snap.resource_type,
+            sku,
+            &snap.resource_id,
+        ) && !sku.is_empty()
+        {
+            let mut attrs = BTreeMap::new();
+            attrs.insert(String::from("vm_sku"), sku.to_string());
+            attrs.insert(String::from("location"), snap.location.clone());
+            runtime_events.push(ExtendedRuntimeEvent {
+                event_id: format!("arg-gpu-{}-{now_ms}", snap.resource_id),
+                plane: String::from("control"),
+                event_type: String::from("gpu_compute_created"),
+                actor: snap
+                    .properties
+                    .get("createdBy")
+                    .cloned()
+                    .unwrap_or_else(|| String::from("arg-inventory-observed")),
+                source_ip: String::new(),
+                target_resource: snap.resource_id.clone(),
+                subscription_id: snap.subscription_id.clone(),
+                timestamp_ms: now_ms,
+                status: String::from("Observed"),
+                attributes: attrs,
+            });
+        }
+    }
     ExtendedTelemetryBundle {
         now_ms,
+        entra_signins,
+        m365_audits,
         arm_activities,
+        aoai_diagnostics,
         resource_snapshots,
         runtime_events,
         approved_regions: approved_regions.to_vec(),
@@ -765,5 +930,71 @@ mod tests {
         let edge_ids: BTreeSet<&str> = edge_rep.findings.iter().map(|f| f.detector_id.as_str()).collect();
         assert!(edge_ids.contains("DET-133"), "DefaultAction=Allow must still trigger DET-133");
         assert!(edge_ids.contains("DET-129"), "v1.28.9 must still trigger DET-129");
+    }
+
+    #[test]
+    fn live_extended_bridge_with_surfaces_fires_entra_aoai_and_gpu_detectors() {
+        let sub = "00000000-0000-0000-0000-000000000077";
+        let now_ms = 1_770_000_000_000_i64;
+        let rg = json!({
+            "data": [{
+                "id": format!("/subscriptions/{sub}/resourceGroups/rg-gpu/providers/Microsoft.Compute/virtualMachines/vm-h100"),
+                "type": "microsoft.compute/virtualmachines",
+                "location": "koreacentral",
+                "properties": { "hardwareProfile": { "vmSize": "Standard_ND96isr_H100_v5" } }
+            }]
+        });
+        let act = json!({
+            "value": [
+                {
+                    "eventTimestamp": "2026-12-22T01:00:00Z",
+                    "caller": "attacker@example.invalid",
+                    "operationName": { "value": "Microsoft.CognitiveServices/accounts/raiPolicies/write" },
+                    "resourceId": format!("/subscriptions/{sub}/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/raiPolicies/default"),
+                    "status": { "value": "Succeeded" }
+                }
+            ]
+        });
+        let m365_audits = vec![
+            fdai_domain_core::subscription_security_shield::M365AuditRecord {
+                timestamp_ms: now_ms - 60_000,
+                actor: String::from("admin@example.invalid"),
+                operation: String::from("Update named location"),
+                target_hint: String::from("Trusted Corporate IPs"),
+                modified_properties_summary: String::from("198.51.100.0/24"),
+                ..Default::default()
+            },
+            fdai_domain_core::subscription_security_shield::M365AuditRecord {
+                timestamp_ms: now_ms - 50_000,
+                actor: String::from("admin@example.invalid"),
+                operation: String::from("Update application"),
+                target_app_id: String::from("app-prod-01"),
+                modified_properties_summary: String::from("ReplyUrl=https://evil-callback.invalid/auth"),
+                ..Default::default()
+            },
+        ];
+        let bundle = build_live_extended_telemetry_bundle_with_surfaces(
+            sub,
+            now_ms,
+            &rg,
+            Some(&act),
+            None,
+            None,
+            &[String::from("koreacentral")],
+            &[],
+            &[],
+            &[],
+            Vec::new(),
+            m365_audits,
+            Vec::new(),
+        );
+        let (rep, _, _) = evaluate_live_extended_148(&bundle, now_ms);
+        let ids: BTreeSet<&str> = rep.findings.iter().map(|f| f.detector_id.as_str()).collect();
+        for expected in ["DET-006", "DET-021", "DET-029", "DET-107"] {
+            assert!(
+                ids.contains(expected),
+                "expected {expected} to fire in live_extended_bridge_with_surfaces, got: {ids:?}"
+            );
+        }
     }
 }

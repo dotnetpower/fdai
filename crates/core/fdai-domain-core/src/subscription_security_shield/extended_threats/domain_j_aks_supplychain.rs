@@ -114,12 +114,20 @@ fn check_det_106(ev: &ExtendedRuntimeEvent, out: &mut Vec<ExtendedThreatFinding>
 }
 
 fn detect_det_107_gpu_sprawl(b: &ExtendedTelemetryBundle, out: &mut Vec<ExtendedThreatFinding>) {
-    let mut by_actor: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    let mut by_actor: BTreeMap<String, Vec<(i64, String, String, bool)>> = BTreeMap::new();
     for ev in &b.runtime_events {
-        let sku = attr(&ev.attributes, "vm_sku").to_ascii_lowercase();
-        let is_gpu = sku.contains("standard_nc") || sku.contains("standard_nd") || sku.contains("h100") || sku.contains("a100");
+        let sku = attr(&ev.attributes, "vm_sku");
+        let is_gpu = super::super::is_azure_gpu_sku_or_workload(
+            &ev.target_resource,
+            sku,
+            &ev.target_resource,
+        );
         if ev.event_type == "gpu_compute_created" && is_gpu {
-            by_actor.entry(ev.actor.to_ascii_lowercase()).or_default().push((ev.timestamp_ms, ev.subscription_id.clone()));
+            let ultra = super::super::is_ultra_high_cost_gpu_sku(sku, &ev.target_resource);
+            by_actor
+                .entry(ev.actor.to_ascii_lowercase())
+                .or_default()
+                .push((ev.timestamp_ms, ev.subscription_id.clone(), sku.to_string(), ultra));
         }
     }
     for (actor, mut rows) in by_actor {
@@ -128,8 +136,10 @@ fn detect_det_107_gpu_sprawl(b: &ExtendedTelemetryBundle, out: &mut Vec<Extended
         for right in 0..rows.len() {
             while rows[right].0 - rows[left].0 > DAY_MS { left += 1; }
             let subs: BTreeSet<&str> = rows[left..=right].iter().map(|r| r.1.as_str()).filter(|s| !s.is_empty()).collect();
-            if subs.len() >= 2 || (right - left + 1) >= 3 {
-                out.push(make_finding("DET-107", DOM, AttackPathSeverity::Critical, &["T1496"], actor.clone(), format!("gpu_nodes:{}", right - left + 1), &rows[right].1, rows[left].0, Some(rows[right].0), false, "24h cross-subscription GPU VM/AKS nodepool hijacking burst", "24시간 슬라이딩 윈도우 내 다중 구독·대규모 GPU SKU 대량 프로비저닝이 탐지되었습니다.", vec![format!("subs={}", subs.len()), format!("count={}", right - left + 1)]));
+            let has_ultra = rows[left..=right].iter().any(|r| r.3);
+            let count = right - left + 1;
+            if subs.len() >= 2 || count >= 3 || (has_ultra && count >= 1) {
+                out.push(make_finding("DET-107", DOM, AttackPathSeverity::Critical, &["T1496"], actor.clone(), format!("gpu_nodes:{count}"), &rows[right].1, rows[left].0, Some(rows[right].0), false, "24h GPU VM/AKS/AML nodepool hijacking or ultra-high-cost GPU provisioning", "24시간 슬라이딩 윈도우 내 다중 구독·대규모 또는 초고가 GPU SKU(H100/H200/A100/GB200/MI300 등) 프로비저닝이 탐지되었습니다.", vec![format!("subs={}", subs.len()), format!("count={count}"), format!("sku={}", rows[right].2)]));
                 break;
             }
         }

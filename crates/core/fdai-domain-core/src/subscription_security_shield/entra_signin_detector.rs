@@ -135,14 +135,16 @@ pub const fn classify_entra_error_code(error_code: i64) -> EntraSignInErrorClass
         50126 | 50053 | 50034 | 50055 | 50056 | 50057 | 50144 => {
             EntraSignInErrorClass::CredentialOrLockout
         }
-        50076 | 50079 => EntraSignInErrorClass::MfaChallengeRequired,
-        500121 => EntraSignInErrorClass::MfaDenied,
-        7000215 => EntraSignInErrorClass::InvalidClientSecret,
+        50074 | 50076 | 50079 => EntraSignInErrorClass::MfaChallengeRequired,
+        500121 | 50089 => EntraSignInErrorClass::MfaDenied,
+        7000215 | 7000216 => EntraSignInErrorClass::InvalidClientSecret,
         7000222 => EntraSignInErrorClass::ExpiredClientSecret,
         700027 | 7000274 | 7000218 => EntraSignInErrorClass::InvalidClientCertificate,
-        700016 => EntraSignInErrorClass::UnregisteredAppOrSp,
-        53003 | 53000 | 53001 | 53002 | 530032 => EntraSignInErrorClass::ConditionalAccessBlocked,
-        50155 | 70044 | 50140 | 50078 | 50133 | 50074 | 50072 | 50097 | 50158 => {
+        700016 | 7000229 | 7000112 => EntraSignInErrorClass::UnregisteredAppOrSp,
+        53003 | 53000 | 53001 | 53002 | 530032 | 530034 | 53004 => {
+            EntraSignInErrorClass::ConditionalAccessBlocked
+        }
+        50155 | 70044 | 50140 | 50078 | 50133 | 50072 | 50097 | 50158 => {
             EntraSignInErrorClass::BenignDeviceOrSessionNoise
         }
         _ => EntraSignInErrorClass::OtherFailure,
@@ -446,6 +448,8 @@ fn decode_risk_level(row: &Value) -> String {
             "RiskLevelDuringSignIn",
             "riskLevelAggregated",
             "RiskLevelAggregated",
+            "riskLevel",
+            "RiskLevel",
             "risk_level",
         ],
     );
@@ -457,6 +461,8 @@ fn decode_risk_level(row: &Value) -> String {
         "RiskLevelDuringSignIn",
         "riskLevelAggregated",
         "RiskLevelAggregated",
+        "riskLevel",
+        "RiskLevel",
     ] {
         if let Some(n) = row.get(key).and_then(json_i64) {
             return match n {
@@ -977,6 +983,7 @@ fn is_high_risk_event_token(tok: &str) -> bool {
             | "verifiedthreatactorip"
             | "leakedcredentials"
             | "maliciousipaddress"
+            | "maliciousipaddressvalidcredentialsblockedip"
             | "anomalousserviceprincipal"
             | "anonymizedipaddress"
             | "unlikelytravel"
@@ -985,6 +992,16 @@ fn is_high_risk_event_token(tok: &str) -> bool {
             | "impossibletravel"
             | "tokenissueranomaly"
             | "anomaloustoken"
+            | "attackerinthemiddle"
+            | "aitm"
+            | "tokenreplay"
+            | "primaryrefreshtokenanomaly"
+            | "mcassuspiciousinboxmanipulationrules"
+            | "investigationsthreatintelligence"
+            | "investigationsthreatintelligencesigninlinked"
+            | "aadthreatintel"
+            | "suspiciousbrowser"
+            | "adminconfirmedusercompromised"
     )
 }
 
@@ -993,6 +1010,7 @@ struct IpStats {
     cred_failed_users: BTreeSet<String>,
     cred_fail_count: usize,
     success_users: BTreeSet<String>,
+    mfa_challenged_users: BTreeSet<String>,
     ca_blocked_count: usize,
     last_ts_ms: i64,
 }
@@ -1090,7 +1108,8 @@ pub fn evaluate_entra_signin_records(
             .map(String::as_str)
             .filter(|t| is_high_risk_event_token(t))
             .collect();
-        let is_at_risk = rec.risk_state == "atrisk";
+        let is_at_risk =
+            rec.risk_state == "atrisk" || rec.risk_state == "confirmedcompromised";
         let is_high_level = matches!(rec.risk_level_during_signin.as_str(), "high" | "critical");
         let is_medium_level = rec.risk_level_during_signin == "medium";
         let risk_triggered = !risk_resolved
@@ -1109,7 +1128,12 @@ pub fn evaluate_entra_signin_records(
             } else {
                 format!("state:{}/level:{}", rec.risk_state, rec.risk_level_during_signin)
             };
-            let dedup_key = (actor_label.to_string(), risk_sig_tag.clone(), is_success);
+            let wave_bucket = ts / 1_800_000;
+            let dedup_key = (
+                actor_label.to_string(),
+                format!("{risk_sig_tag}@{wave_bucket}"),
+                is_success,
+            );
             if high_risk_dedup.insert(dedup_key) {
                 let (kind, score, prefix) = if is_success {
                     let is_anon_or_travel = matched_risk_tokens.iter().any(|t| {
@@ -1187,6 +1211,11 @@ pub fn evaluate_entra_signin_records(
                         entry.cred_failed_users.insert(user_key.clone());
                     }
                 }
+                EntraSignInErrorClass::MfaChallengeRequired => {
+                    if !user_key.is_empty() {
+                        entry.mfa_challenged_users.insert(user_key.clone());
+                    }
+                }
                 EntraSignInErrorClass::ConditionalAccessBlocked => {
                     entry.ca_blocked_count = entry.ca_blocked_count.saturating_add(1);
                 }
@@ -1204,13 +1233,32 @@ pub fn evaluate_entra_signin_records(
                     if u.success_timestamps.len() < 4_096 {
                         u.success_timestamps.push(ts);
                     }
-                    if let (Some(lat), Some(lon)) = (rec.latitude, rec.longitude) {
+                    let resolved_geo = match (rec.latitude, rec.longitude) {
+                        (Some(lat), Some(lon)) => Some((lat, lon, rec.country_or_region.clone())),
+                        _ if !ip_key.is_empty() => {
+                            let off = super::offline_geoip::resolve_ip_offline(&ip_key);
+                            match (off.lat, off.lon) {
+                                (Some(lat), Some(lon)) => Some((
+                                    lat,
+                                    lon,
+                                    if rec.country_or_region.is_empty() {
+                                        off.country_code.unwrap_or_default()
+                                    } else {
+                                        rec.country_or_region.clone()
+                                    },
+                                )),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some((lat, lon, country)) = resolved_geo {
                         if u.success_geo_points.len() < 512 {
                             u.success_geo_points.push(SuccessGeoPoint {
                                 ts_ms: ts,
                                 lat,
                                 lon,
-                                country: rec.country_or_region.clone(),
+                                country,
                                 ip: ip_key,
                             });
                         }
@@ -1248,7 +1296,9 @@ pub fn evaluate_entra_signin_records(
             }
             summary.spray_ips_detected += 1;
             let ts = if st.last_ts_ms > 0 { st.last_ts_ms } else { default_ts_ms };
-            if success_users > 0 {
+            let intersected_success = st.cred_failed_users.intersection(&st.success_users).count();
+            let valid_password_mfa_hits = st.mfa_challenged_users.len();
+            if intersected_success > 0 {
                 summary.spray_ips_compromised += 1;
                 signals.push(SecurityActivitySignal {
                     signal_id: format!("entra-ip-spray-compromise-{ip}-{ts}"),
@@ -1258,7 +1308,20 @@ pub fn evaluate_entra_signin_records(
                     kind: ActivitySignalKind::RbacEscalation,
                     anomaly_score_x100: 615,
                     detail: format!(
-                        "COMPROMISE: Entra IP-fanout Password Spray with successful sign-in (distinct_failed_users={failed_users}, cred_fails={}, distinct_succeeded_users={success_users})",
+                        "COMPROMISE: Entra IP-fanout Password Spray with targeted user sign-in success (distinct_failed_users={failed_users}, cred_fails={}, compromised_users={intersected_success}, mfa_challenged_hits={valid_password_mfa_hits})",
+                        st.cred_fail_count
+                    ),
+                });
+            } else if valid_password_mfa_hits > 0 {
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("entra-ip-spray-valid-pwd-mfa-{ip}-{ts}"),
+                    event_time_ms: ts,
+                    actor_id: ip.clone(),
+                    target_node_id: String::from("entra:tenant"),
+                    kind: ActivitySignalKind::RbacEscalation,
+                    anomaly_score_x100: 575,
+                    detail: format!(
+                        "HIGH-RISK: Entra IP-fanout Password Spray matched valid password(s) paused at MFA (50074/50076) (distinct_failed_users={failed_users}, cred_fails={}, valid_pwd_mfa_hits={valid_password_mfa_hits})",
                         st.cred_fail_count
                     ),
                 });
@@ -1503,7 +1566,7 @@ mod tests {
         );
         assert_eq!(
             classify_entra_error_code(50074),
-            EntraSignInErrorClass::BenignDeviceOrSessionNoise
+            EntraSignInErrorClass::MfaChallengeRequired
         );
         assert_eq!(
             classify_entra_error_code(50126),

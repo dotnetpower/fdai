@@ -119,18 +119,25 @@ pub fn parse_wave1_entra_posture_payload(
         for (idx, pol) in policies.iter().enumerate() {
             let name = str_field(pol, &["displayName", "id"]);
             let state = str_field(pol, &["state"]).to_ascii_lowercase();
-            let excluded_users = pol
+            let excluded_users_arr = pol
                 .pointer("/conditions/users/excludeUsers")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            let excluded_groups = pol
+                .and_then(Value::as_array);
+            let excluded_groups_arr = pol
                 .pointer("/conditions/users/excludeGroups")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
+                .and_then(Value::as_array);
+            let excluded_users = excluded_users_arr.map_or(0, Vec::len);
+            let excluded_groups = excluded_groups_arr.map_or(0, Vec::len);
+            let excludes_all = excluded_users_arr.is_some_and(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .any(|s| s.eq_ignore_ascii_case("All") || s.eq_ignore_ascii_case("GuestsOrExternalUsers"))
+            });
+            // Standard Microsoft break-glass guidance excludes 1-2 emergency accounts (or 1 break-glass group).
+            // Alert only on disabled/report-only policies, wildcard exclusions, or excessive exclusions.
+            let excessive_exclusions = excludes_all || excluded_users > 2 || excluded_groups > 1;
             if state == "disabled"
                 || state == "enabledforreportingbutnotenforced"
-                || excluded_users > 0
-                || excluded_groups > 0
+                || excessive_exclusions
             {
                 out.push(SecurityActivitySignal {
                     signal_id: format!("wave1-ca-drift-{idx}-{default_ts_ms}"),
@@ -248,6 +255,8 @@ pub fn parse_entra_and_graph_agentic_logs(
 
     let mut graph_recon_by_app: BTreeMap<String, usize> = BTreeMap::new();
     let mut signin_records: Vec<EntraSignInRecord> = Vec::with_capacity(rows.len());
+    let mut audit_records: Vec<fdai_domain_core::subscription_security_shield::M365AuditRecord> =
+        Vec::new();
 
     for (idx, row) in rows.iter().enumerate() {
         let actor = {
@@ -267,9 +276,11 @@ pub fn parse_entra_and_graph_agentic_logs(
             if !a.is_empty() {
                 a
             } else {
-                row.pointer("/initiatedBy/app/displayName")
-                    .or_else(|| row.pointer("/initiatedBy/user/userPrincipalName"))
+                row.pointer("/initiatedBy/user/userPrincipalName")
+                    .or_else(|| row.pointer("/initiatedBy/app/displayName"))
                     .or_else(|| row.pointer("/initiatedBy/app/appId"))
+                    .or_else(|| row.pointer("/InitiatedBy/user/userPrincipalName"))
+                    .or_else(|| row.pointer("/InitiatedBy/app/displayName"))
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
@@ -310,42 +321,87 @@ pub fn parse_entra_and_graph_agentic_logs(
             .to_ascii_lowercase();
         let ua_low = str_field(row, &["userAgent", "clientAppUsed"]).to_ascii_lowercase();
 
-        // Pre-aggregated Log Analytics spray summary row support (high-volume tenants)
-        let agg_distinct_failed = u64_field(row, &["distinctFailedUsers", "distinct_failed_users"]);
-        if agg_distinct_failed >= 5 {
+        // Pre-aggregated Log Analytics spray / MFA-prompt / SP-secret summary row support
+        let is_agg_row = row.get("distinctFailedUsers").is_some()
+            || row.get("distinct_failed_users").is_some()
+            || row.get("mfaChallengeCount").is_some()
+            || row.get("revokedSecretCount").is_some();
+        if is_agg_row {
+            let agg_distinct_failed = u64_field(row, &["distinctFailedUsers", "distinct_failed_users"]);
             let agg_cred_fails = u64_field(row, &["credFailCount", "cred_fail_count"]);
+            let agg_mfa_challenges = u64_field(row, &["mfaChallengeCount", "mfa_challenge_count"]);
+            let agg_revoked_secrets = u64_field(row, &["revokedSecretCount", "revoked_secret_count"]);
             let agg_succ_users = u64_field(row, &["distinctSuccessUsers", "distinct_success_users"]);
-            let is_nat = agg_succ_users >= 50
-                && agg_succ_users >= agg_distinct_failed.saturating_mul(5)
-                && agg_distinct_failed < 100;
-            if !is_nat {
-                let (kind, score, prefix) = if agg_succ_users > 0 {
-                    (
-                        ActivitySignalKind::RbacEscalation,
-                        615_u32,
-                        "COMPROMISE: Log Analytics IP-fanout Password Spray with success",
-                    )
-                } else {
-                    (
-                        ActivitySignalKind::DeniedProbeAttempt,
-                        525_u32,
-                        "Log Analytics IP-fanout Password Spray aggregate",
-                    )
-                };
+            if agg_distinct_failed >= 5 {
+                let is_nat = agg_succ_users >= 50
+                    && agg_succ_users >= agg_distinct_failed.saturating_mul(5)
+                    && agg_distinct_failed < 100;
+                if !is_nat {
+                    let (kind, score, prefix) = if agg_succ_users > 0 {
+                        (
+                            ActivitySignalKind::RbacEscalation,
+                            615_u32,
+                            "COMPROMISE: Log Analytics IP-fanout Password Spray with success",
+                        )
+                    } else if agg_mfa_challenges >= 3 {
+                        (
+                            ActivitySignalKind::RbacEscalation,
+                            575_u32,
+                            "HIGH-RISK: Log Analytics Password Spray with valid-password MFA prompts (50074/50076)",
+                        )
+                    } else {
+                        (
+                            ActivitySignalKind::DeniedProbeAttempt,
+                            525_u32,
+                            "Log Analytics IP-fanout Password Spray aggregate",
+                        )
+                    };
+                    signals.push(SecurityActivitySignal {
+                        signal_id: format!("entra-la-spray-{actor}-{idx}-{ts}"),
+                        event_time_ms: ts,
+                        actor_id: actor.to_string(),
+                        target_node_id: String::from("entra:tenant"),
+                        kind,
+                        anomaly_score_x100: score,
+                        detail: format!(
+                            "{prefix} (distinct_failed_users={agg_distinct_failed}, cred_fails={agg_cred_fails}, mfa_challenges={agg_mfa_challenges}, distinct_succeeded_users={agg_succ_users})"
+                        ),
+                    });
+                }
+            }
+            if agg_revoked_secrets >= 2 {
                 signals.push(SecurityActivitySignal {
-                    signal_id: format!("entra-la-spray-{actor}-{idx}-{ts}"),
+                    signal_id: format!("entra-la-revoked-sp-secret-{actor}-{idx}-{ts}"),
+                    event_time_ms: ts,
+                    actor_id: actor.to_string(),
+                    target_node_id: String::from("entra:applications"),
+                    kind: ActivitySignalKind::StealthPersistenceMutated,
+                    anomaly_score_x100: 560,
+                    detail: format!(
+                        "Log Analytics revoked/invalid Service Principal secret replay burst (7000215/7000216 count={agg_revoked_secrets}) from `{actor}`"
+                    ),
+                });
+            } else if agg_mfa_challenges >= 3 && agg_distinct_failed < 5 {
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("entra-la-mfa-challenge-burst-{actor}-{idx}-{ts}"),
                     event_time_ms: ts,
                     actor_id: actor.to_string(),
                     target_node_id: String::from("entra:tenant"),
-                    kind,
-                    anomaly_score_x100: score,
+                    kind: ActivitySignalKind::DeniedProbeAttempt,
+                    anomaly_score_x100: 495,
                     detail: format!(
-                        "{prefix} (distinct_failed_users={agg_distinct_failed}, cred_fails={agg_cred_fails}, distinct_succeeded_users={agg_succ_users})"
+                        "Log Analytics MFA challenge burst (50074/50076/50079 count={agg_mfa_challenges}) from `{actor}`"
                     ),
                 });
             }
             continue;
         }
+
+        // Normalize Unicode en-dash (`–` U+2013) -> ASCII `-` for real Graph `activityDisplayName`
+        let activity_norm =
+            fdai_domain_core::subscription_security_shield::normalize_entra_operation_name(
+                &activity_low,
+            );
 
         if actor.to_ascii_lowercase().contains("honeytoken")
             || target_role_low.contains("honeytoken")
@@ -363,14 +419,25 @@ pub fn parse_entra_and_graph_agentic_logs(
             continue;
         }
 
-        let role_escalation = (activity_low.contains("add member to role")
-            || activity_low.contains("add app role assignment")
-            || activity_low.contains("add eligible member")
-            || activity_low.contains("role assignment"))
-            && (target_role_low.contains("global administrator")
-                || target_role_low.contains("privileged role")
-                || target_role_low.contains("rolemanagement.readwrite.directory")
-                || target_role_low.contains("application administrator"));
+        let is_privileged_role_target = target_role_low.contains("global administrator")
+            || target_role_low.contains("company administrator")
+            || target_role_low.contains("privileged role")
+            || target_role_low.contains("privileged authentication administrator")
+            || target_role_low.contains("authentication policy administrator")
+            || target_role_low.contains("security administrator")
+            || target_role_low.contains("user administrator")
+            || target_role_low.contains("conditional access administrator")
+            || target_role_low.contains("cloud application administrator")
+            || target_role_low.contains("application administrator")
+            || target_role_low.contains("exchange administrator")
+            || target_role_low.contains("hybrid identity administrator")
+            || target_role_low.contains("rolemanagement.readwrite.directory");
+        let role_escalation = (activity_norm.contains("add member to role")
+            || activity_norm.contains("add scoped member to role")
+            || activity_norm.contains("add app role assignment")
+            || activity_norm.contains("add eligible member")
+            || activity_norm.contains("role assignment"))
+            && is_privileged_role_target;
         if role_escalation {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("entra-global-admin-{idx}-{ts}"),
@@ -378,16 +445,21 @@ pub fn parse_entra_and_graph_agentic_logs(
                 actor_id: actor.to_string(),
                 target_node_id: String::from("entra:directory-roles"),
                 kind: ActivitySignalKind::RbacEscalation,
-                anomaly_score_x100: 530,
+                anomaly_score_x100: 560,
                 detail: format!(
-                    "Entra privileged role / Global Administrator assignment detected (`{activity_low}` -> `{target_role_low}`)"
+                    "Entra privileged role / Administrator assignment detected (`{activity_norm}` -> `{target_role_low}`)"
                 ),
             });
         }
 
-        let app_cred_add = activity_low.contains("add application credentials")
-            || activity_low.contains("add service principal password")
-            || activity_low.contains("add key credential");
+        let app_cred_add = activity_norm.contains("add application credentials")
+            || activity_norm.contains("add service principal credentials")
+            || activity_norm.contains("add service principal password")
+            || activity_norm.contains("add key credential")
+            || activity_norm.contains("certificates and secrets management")
+            || activity_norm.contains("add federated identity credential")
+            || activity_norm.contains("add owner to application")
+            || activity_norm.contains("add owner to service principal");
         if app_cred_add {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("entra-app-cred-{idx}-{ts}"),
@@ -395,8 +467,27 @@ pub fn parse_entra_and_graph_agentic_logs(
                 actor_id: actor.to_string(),
                 target_node_id: String::from("entra:applications"),
                 kind: ActivitySignalKind::StealthPersistenceMutated,
-                anomaly_score_x100: 490,
-                detail: format!("Entra OAuth application credential added (`{activity_low}`)"),
+                anomaly_score_x100: 540,
+                detail: format!("Entra OAuth application credential / ownership mutated (`{activity_norm}`)"),
+            });
+        }
+
+        let is_policy_or_mfa_tamper = activity_norm.contains("conditional access policy")
+            || activity_norm.contains("named location")
+            || activity_norm.contains("authorization policy")
+            || activity_norm.contains("cross-tenant access policy")
+            || activity_norm.contains("temporary access pass")
+            || activity_norm.contains("admin deleted security info")
+            || activity_norm.contains("disable strong authentication");
+        if is_policy_or_mfa_tamper {
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-policy-mfa-tamper-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor.to_string(),
+                target_node_id: String::from("entra:conditional-access"),
+                kind: ActivitySignalKind::PolicyAssignmentDeleted,
+                anomaly_score_x100: 575,
+                detail: format!("Entra Conditional Access / MFA / Cross-Tenant / TAP security change (`{activity_norm}`)"),
             });
         }
 
@@ -426,8 +517,8 @@ pub fn parse_entra_and_graph_agentic_logs(
             }
         }
 
-        if !activity_low.is_empty() || !target_role_low.is_empty() || !request_uri_low.is_empty() {
-            let row_audit_text = format!("{activity_low} {target_role_low} {request_uri_low}");
+        if !activity_norm.is_empty() || !target_role_low.is_empty() || !request_uri_low.is_empty() {
+            let row_audit_text = format!("{activity_norm} {target_role_low} {request_uri_low}");
             for (mi, m) in evaluate_threat_text(ThreatSurface::CloudIam, &row_audit_text)
                 .iter()
                 .take(2)
@@ -442,8 +533,75 @@ pub fn parse_entra_and_graph_agentic_logs(
             }
         }
 
-        // Feed row into unified behavioral sign-in detector (noise-filtered, IP-spray, travel, MFA, breakout)
+        // Strict surface routing (prevents directoryAudits / riskDetections / Wave-1 posture rows
+        // from polluting Sign-in Password Spray or dropping riskDetection alerts).
+        let source_table_low = str_field(row, &["SourceTable", "Type"]).to_ascii_lowercase();
+        let is_posture_row = row.get("consentType").is_some()
+            || row.get("grantControls").is_some()
+            || row.get("authenticationMethodConfigurations").is_some()
+            || row.get("defaultUserRolePermissions").is_some();
+        let is_risk_detection_row = row.get("riskEventType").is_some()
+            && row.get("status").is_none()
+            && row.get("ResultType").is_none();
+        let is_audit_row = source_table_low == "auditlogs"
+            || source_table_low == "officeactivity"
+            || row.get("initiatedBy").is_some()
+            || row.get("InitiatedBy").is_some()
+            || row.get("activityDateTime").is_some()
+            || (!activity_norm.is_empty()
+                && row.get("status").is_none()
+                && row.get("ResultType").is_none()
+                && row.get("errorCode").is_none()
+                && row.get("createdDateTime").is_none());
+
+        if is_posture_row {
+            continue;
+        }
+        if is_risk_detection_row {
+            let rl = str_field(row, &["riskLevel", "RiskLevel"]).to_ascii_lowercase();
+            let rs = str_field(row, &["riskState", "RiskState"]).to_ascii_lowercase();
+            let ev_type = str_field(row, &["riskEventType", "RiskEventType"]);
+            if !matches!(rs.as_str(), "dismissed" | "remediated" | "confirmedsafe")
+                && (matches!(rl.as_str(), "high" | "medium" | "critical")
+                    || matches!(rs.as_str(), "atrisk" | "confirmedcompromised"))
+            {
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("entra-risk-detection-{idx}-{ts}"),
+                    event_time_ms: ts,
+                    actor_id: actor.to_string(),
+                    target_node_id: String::from("entra:identity-protection"),
+                    kind: ActivitySignalKind::RbacEscalation,
+                    anomaly_score_x100: if rl == "high" || rs == "confirmedcompromised" { 620 } else { 520 },
+                    detail: format!(
+                        "Entra Identity Protection riskDetection `{ev_type}` (riskLevel={rl}, riskState={rs}) for `{actor}`"
+                    ),
+                });
+            }
+            continue;
+        }
+        if is_audit_row {
+            let audit_rec =
+                fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(
+                    row,
+                    default_ts_ms,
+                );
+            if !audit_rec.operation.trim().is_empty() {
+                audit_records.push(audit_rec);
+            }
+            continue;
+        }
+
+        // Genuine sign-in row -> unified behavioral sign-in detector
         signin_records.push(parse_entra_signin_record_from_json(row, default_ts_ms));
+    }
+
+    if !audit_records.is_empty() {
+        let audit_report =
+            fdai_domain_core::subscription_security_shield::evaluate_m365_audit_records(
+                &audit_records,
+                default_ts_ms,
+            );
+        signals.extend(audit_report.signals);
     }
 
     let behavioral = evaluate_entra_signin_records(&signin_records, default_ts_ms);

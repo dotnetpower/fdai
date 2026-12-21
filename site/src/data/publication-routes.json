@@ -43,6 +43,17 @@
     ]
   },
   {
+    "route": "/azure-console-deployment/",
+    "locale": "en",
+    "source_path": "docs/user-guide/azure-console-deployment.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
     "route": "/capabilities/change-safety/",
     "locale": "en",
     "source_path": "docs/user-guide/capabilities/change-safety.md",
@@ -80,6 +91,17 @@
     "derived_sources": [
       "docs/roadmap/architecture/goals-and-metrics.md"
     ],
+    "diagram_ids": []
+  },
+  {
+    "route": "/code-security-workbench/",
+    "locale": "en",
+    "source_path": "docs/user-guide/code-security-workbench.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
     "diagram_ids": []
   },
   {
@@ -442,6 +464,17 @@
     ]
   },
   {
+    "route": "/ko/azure-console-deployment/",
+    "locale": "ko",
+    "source_path": "docs/user-guide/azure-console-deployment-ko.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
     "route": "/ko/capabilities/change-safety/",
     "locale": "ko",
     "source_path": "docs/user-guide/capabilities/change-safety-ko.md",
@@ -467,6 +500,17 @@
     "route": "/ko/capabilities/resilience/",
     "locale": "ko",
     "source_path": "docs/user-guide/capabilities/resilience-ko.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
+    "route": "/ko/code-security-workbench/",
+    "locale": "ko",
+    "source_path": "docs/user-guide/code-security-workbench-ko.md",
     "source_kind": "user-guide",
     "navigation_section": "Operate",
     "audience": "operator",
@@ -791,11 +835,33 @@
     "diagram_ids": []
   },
   {
+    "route": "/ko/lifecycle-hub-get-started/",
+    "locale": "ko",
+    "source_path": "docs/user-guide/lifecycle-hub-get-started-ko.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
     "route": "/ko/local-development-quickstart/",
     "locale": "ko",
     "source_path": "docs/user-guide/local-development-quickstart-ko.md",
     "source_kind": "user-guide",
     "navigation_section": "Get started",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
+    "route": "/ko/official-agent-leaderboards/",
+    "locale": "ko",
+    "source_path": "docs/user-guide/official-agent-leaderboards-ko.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
     "audience": "operator",
     "publication_state": "navigated",
     "derived_sources": [],
@@ -1337,11 +1403,33 @@
     ]
   },
   {
+    "route": "/lifecycle-hub-get-started/",
+    "locale": "en",
+    "source_path": "docs/user-guide/lifecycle-hub-get-started.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
     "route": "/local-development-quickstart/",
     "locale": "en",
     "source_path": "docs/user-guide/local-development-quickstart.md",
     "source_kind": "user-guide",
     "navigation_section": "Get started",
+    "audience": "operator",
+    "publication_state": "navigated",
+    "derived_sources": [],
+    "diagram_ids": []
+  },
+  {
+    "route": "/official-agent-leaderboards/",
+    "locale": "en",
+    "source_path": "docs/user-guide/official-agent-leaderboards.md",
+    "source_kind": "user-guide",
+    "navigation_section": "Operate",
     "audience": "operator",
     "publication_state": "navigated",
     "derived_sources": [],

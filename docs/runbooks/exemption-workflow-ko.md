@@ -88,5 +88,5 @@ Owner는 활성 예외를 다음과 같이 취소할 수 있습니다.
 | 설계: 사람의 재정의 | [../../.github/instructions/architecture.instructions.md#human-override](../../.github/instructions/architecture.instructions.md#human-override) |
 | 예외 스키마 | [../../services/core-control-plane/src/fdai/rule_catalog/schema/exemption.schema.json](../../services_rs/core-control-plane/src/) |
 | CI 검사 (`exemption-check` 작업) | [../../.github/workflows/ci.yml](../../.github/workflows/ci.yml) |
-| 만료 CLI | [../../scripts/governance/exemption-expire.py](../../_archive/python/scripts/governance/exemption-expire.py) |
+| 만료 CLI | `../../scripts/governance/exemption-expire.py` |
 | PR 템플릿 | [../../.github/PULL_REQUEST_TEMPLATE/exemption.md](../../.github/PULL_REQUEST_TEMPLATE/exemption.md) |

@@ -20,7 +20,7 @@ work belong to the linked subsystem owner documents.
 |------|-------|----------|-------|
 | Historical standard-set decisions R1, R2, R3, R6, and R7 | not-applicable | [Current reconciliation](#current-implementation-reconciliation) and linked owner documents | These proposals were not adopted and don't define current runtime behavior. |
 | Historical R4 shared projection proposal | not-applicable | [`projection.py`](../../../crates/ports/fdai-ports/src/migrated/providers/projection.rs), [Assurance Twin](../operations/assurance-twin.md), [Deployment Preflight](../deployment/deployment-preflight.md) | A shared protocol exists, but the two consumers retain different current abstractions. Their owner documents track implementation. |
-| M1.2 starter probe compatibility set | implemented | [`test_probe_catalog.py`](../../../_archive/python/services/core-control-plane/tests/rule_catalog/test_probe_catalog.py), [`rule-catalog/probes/`](../../../rule-catalog/probes/) | The focused test enforces exact bidirectional parity between the four identifiers below and the shipped catalog. |
+| M1.2 starter probe compatibility set | implemented | `test_probe_catalog.py`, [`rule-catalog/probes/`](../../../rule-catalog/probes/) | The focused test enforces exact bidirectional parity between the four identifiers below and the shipped catalog. |
 
 ### Implementation history
 
@@ -93,7 +93,7 @@ The starter probe catalog contains exactly these ids:
 - `lb_backend_health`
 - `blast_radius_classifier`
 
-[`test_probe_catalog.py`](../../../_archive/python/services/core-control-plane/tests/rule_catalog/test_probe_catalog.py)
+`test_probe_catalog.py`
 checks both directions: every identifier above has a YAML declaration, and the starter catalog has no
 extra identifier absent from this list.
 

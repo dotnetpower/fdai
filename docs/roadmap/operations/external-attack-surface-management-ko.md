@@ -32,15 +32,7 @@ FDAI는 이미 Azure Resource Graph(ARG)와 변경 델타를 통해 50개 이상
 통해 공격자가 외부에서 바라보는 시야를 더합니다. 두 시야를 대조하면 관리되지 않는 Shadow IT를
 정확히 식별하고, 발견된 노출을 승인 기반 조치 루프와 바로 연결할 수 있습니다.
 
-```mermaid
-flowchart LR
-  S["인가된 시드 (도메인, IP 대역, ASN)"] --> P["1계층: 내장 Pure-Rust 패시브 OSINT + 읽기 전용 프로브"]
-  B["2계층: 선택적 BYOK EASM API (Defender EASM, Censys, Shodan, Criminal IP)"] --> R["내부(Inside-Out) x 외부(Outside-In) 대조 엔진"]
-  A["Azure ARG 멀티구독 인벤토리 (내부 관점)"] --> R
-  P --> R
-  R --> C["3단계 분류기 (확정 CVE/KEV vs 노출 및 연계 위험 vs 사전 점검 신호)"]
-  C --> G["FDAI 컨트롤 루프 (T0/T1/T2 -> 안전성 검토 -> 담당자 승인 -> 실행기 -> 재검증)"]
-```
+![설계 개요. 주요 단계는 인가된 시드 (도메인, IP 대역, ASN), 1계층: 내장 Pure-Rust 패시브 OSINT + 읽기 전용 프로브, 2계층: 선택적 BYOK EASM API (Defender EASM, Censys, Shodan, Criminal IP), 내부(Inside-Out) x 외부(Outside-In) 대조 엔진, Azure ARG 멀티구독 인벤토리 (내부 관점), 3단계 분류기 (확정 CVE/KEV vs 노출 및 연계 위험 vs 사전 점검 신호), FDAI 컨트롤 루프 (T0/T1/T2 -> 안전성 검토 -> 담당자 승인 -> 실행기 -> 재검증)입니다.](../../diagrams/generated/fdai-roadmap-operations-external-attack-surface-management-01.ko.svg)
 
 예: 운영자가 `example.com`을 인가된 시드 도메인으로 등록합니다. 패시브 Certificate
 Transparency(CT) 로그에서 Azure ARG 구독 목록에는 없는 공인 IP에 연결된

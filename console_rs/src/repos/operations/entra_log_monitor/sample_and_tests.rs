@@ -518,4 +518,63 @@ mod tests {
         assert_eq!(snap["summary"]["app_credential_changes"], 1, "OIDC federated identity credential must be detected");
         assert_eq!(snap["summary"]["ca_policy_changes"], 2, "domain federation & named location changes must be detected");
     }
+
+    #[test]
+    fn hardening_detects_account_creation_burst_and_preserves_critical_on_truncation_and_window_filter() {
+        let key = test_hmac_key();
+        let now_ms = 1_770_000_000_000_i64;
+        // 6 Add user events in 2 minutes -> high-frequency account creation burst (Critical)
+        let mut audits: Vec<Value> = (0..6)
+            .map(|i| {
+                json!({
+                    "activityDateTime": unix_ms_to_utc_rfc3339(now_ms - 120_000 + i * 15_000),
+                    "activityDisplayName": "Add user",
+                    "initiatedBy": { "user": { "userPrincipalName": "hijacked@contoso-example.com", "ipAddress": "203.0.113.99" } },
+                    "targetResources": [{ "userPrincipalName": format!("backdoor{i}@contoso-example.com"), "id": format!("u-{i}") }]
+                })
+            })
+            .collect();
+        // Add 130 newer medium MFA/auth method changes to test severity-first truncation
+        for i in 0..130 {
+            audits.push(json!({
+                "activityDateTime": unix_ms_to_utc_rfc3339(now_ms - 5_000 + i * 10),
+                "activityDisplayName": "User registered security info",
+                "initiatedBy": { "user": { "userPrincipalName": format!("user{i}@contoso-example.com"), "ipAddress": "198.51.100.5" } },
+                "targetResources": [{ "displayName": format!("user{i}") }]
+            }));
+        }
+        let meta = AnalysisEnvelopeMeta {
+            window: "7d",
+            measurement_state: "measured",
+            reason: "ok",
+            signins_status: "measured",
+            audits_status: "measured",
+            la_status: "not_configured",
+            now_ms,
+        };
+        let snap = analyze_entra_payloads_with_key(&[], &audits, &[], &meta, &key);
+        let sigs = snap["recent_signals"].as_array().expect("recent_signals");
+        assert_eq!(sigs.len(), 120);
+        assert!(
+            sigs.iter().any(|s| s["category"] == "account_creation_burst" && s["severity"] == "critical"),
+            "Critical account_creation_burst must fire and survive 120-item truncation ahead of newer medium signals"
+        );
+        // Window filtering must drop signals older than 24h when window=24h is requested
+        let mut aged_snap = snap.clone();
+        if let Some(arr) = aged_snap.get_mut("recent_signals").and_then(Value::as_array_mut) {
+            arr.push(json!({
+                "signal_id": "old-signal",
+                "timestamp_utc": unix_ms_to_utc_rfc3339(now_ms - 5 * 86_400 * 1_000),
+                "plane": "entra_audit",
+                "category": "account_creation_burst",
+                "severity": "critical"
+            }));
+        }
+        let filtered = apply_filters_to_snapshot(aged_snap, "24h", "live", "all", "all");
+        let filtered_sigs = filtered["recent_signals"].as_array().expect("filtered");
+        assert!(
+            !filtered_sigs.iter().any(|s| s["signal_id"] == "old-signal"),
+            "apply_filters_to_snapshot(24h) must exclude signals older than 24h"
+        );
+    }
 }

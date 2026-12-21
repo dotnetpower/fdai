@@ -48,9 +48,11 @@ pub const SUBSCRIPTION_DEFENSE_KQL: &str = concat!(
     "'microsoft.compute/snapshots',",
     "'microsoft.compute/restorepointcollections',",
     "'microsoft.containerservice/managedclusters',",
+    "'microsoft.containerservice/managedclusters/agentpools',",
     "'microsoft.containerregistry/registries',",
     "'microsoft.cognitiveservices/accounts',",
     "'microsoft.cognitiveservices/accounts/deployments',",
+    "'microsoft.machinelearningservices/workspaces/computes',",
     "'microsoft.compute/virtualmachines',",
     "'microsoft.app/containerapps',",
     "'microsoft.web/sites',",
@@ -170,6 +172,7 @@ pub use telemetry_parsers::*;
 pub use arm_probes::*;
 pub use arg_uami_pool::*;
 pub use open_world_delta::*;
+pub use open_world_tier2_fanout::collect_live_arg_pool_changes_open_world_with_targets;
 pub use ransomware_delta_signals::*;
 pub use agentic_multi_surface::*;
 pub use live_extended_bridge::*;

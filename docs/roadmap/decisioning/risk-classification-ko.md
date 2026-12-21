@@ -288,7 +288,7 @@ rules:
 ### 커밋 게이트가 증명하는 것
 
 승인 정족수는 브랜치 보호 설정에 있어 로컬 체크아웃에서 읽을 수 없으므로,
-[`check-risk-table-change.py`](../../../_archive/python/scripts/quality/architecture/check-risk-table-change.py)는
+`check-risk-table-change.py`는
 차이(diff)로 판정되는 절반만 적용합니다. 테이블을 건드리는 모든 커밋에서 다음을 요구합니다:
 
 - 엄격히 증가하는 `MAJOR.MINOR.PATCH` 버전. 그래야 어떤 변경도 자신이 대체한 리비전의

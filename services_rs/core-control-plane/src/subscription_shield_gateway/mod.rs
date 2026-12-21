@@ -68,7 +68,9 @@ mod shield_persistence_and_discovery;
 pub use shield_persistence_and_discovery::spawn_sensor_silence_watchdog_if_enabled;
 pub mod uami_pool_persistence_and_scheduler;
 mod uami_pool_routes;
-pub use uami_pool_persistence_and_scheduler::spawn_arg_uami_pool_scheduler_if_enabled;
+pub use uami_pool_persistence_and_scheduler::{
+    spawn_arg_uami_pool_scheduler_if_enabled, spawn_live_shield_observer_if_enabled,
+};
 #[allow(unused_imports)]
 pub use handlers_core::{build_subscription_shield_routes};
 #[allow(unused_imports)]
