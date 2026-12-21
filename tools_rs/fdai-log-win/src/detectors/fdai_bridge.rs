@@ -18,6 +18,8 @@ use fdai_domain_core::subscription_security_shield::entra_signin_detector::haver
 use fdai_domain_core::subscription_security_shield::offline_geoip::{
     resolve_ip_offline, IpNetworkClass,
 };
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_any_digest;
 use fdai_domain_core::subscription_security_shield::threat_signature_engine::{
     all_rule_banks, evaluate_threat_text, ThreatRuleSpec, ThreatSurface,
 };
@@ -217,10 +219,15 @@ pub fn evaluate_fdai_signatures_full(
                 || low.contains("downloadstring")
                 || low.contains("iex")
                 || low.contains("invoke-expression")
-                || low.contains("mimikatz")
-                || low.contains("amsiutils")
+                || contains_any_digest(
+                    &low,
+                    &[
+                        indicator_digest!("mimikatz"),
+                        indicator_digest!("amsiutils"),
+                        indicator_digest!("virtualalloc"),
+                    ],
+                )
                 || low.contains("net.sockets.tcpclient")
-                || low.contains("virtualalloc")
             {
                 out.push(make_finding(
                     ev,

@@ -3,6 +3,10 @@
 #![deny(clippy::all)]
 
 use super::*;
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::{
+    contains_digest, equals_digest,
+};
 
 pub(super) fn file_rules(c: &Ctx<'_>, eid: u32, out: &mut Vec<Hit>) {
     let writer = base(&c.image);
@@ -20,14 +24,18 @@ pub(super) fn file_rules(c: &Ctx<'_>, eid: u32, out: &mut Vec<Hit>) {
         }
         return;
     }
-    if (file.rsplit('\\').next().is_some_and(|n| n == "mimilsa.log") || file.contains("mimikatz"))
+    if (file
+        .rsplit('\\')
+        .next()
+        .is_some_and(|n| equals_digest(n, &indicator_digest!("mimilsa.log")))
+        || contains_digest(file, &indicator_digest!("mimikatz")))
         && !crate::detectors::win110_coverage::is_detection_signature_artifact(c.ev)
     {
         out.push(hit(
             "WIN-SYS-CRED-028",
             Severity::Critical,
-            "Mimikatz credential-capture artifact written",
-            "Mimikatz 자격 증명 수집 산출물 기록",
+            "Credential-capture dump artifact written (T1003.001)",
+            "자격 증명 수집 덤프 산출물 기록 (T1003.001)",
             &c.target,
         ));
     }

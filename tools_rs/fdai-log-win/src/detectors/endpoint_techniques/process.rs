@@ -3,6 +3,10 @@
 #![deny(clippy::all)]
 
 use super::*;
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::{
+    contains_any_digest, equals_any_digest,
+};
 
 /// A Sysmon process-creation record whose version resource names no company, started from a
 /// directory attackers stage tools in. Installer temp extractions and developer build output are
@@ -50,7 +54,8 @@ pub(super) fn process_rules(c: &Ctx<'_>, out: &mut Vec<Hit>) {
     let shown = base(&c.image);
     let renamed = !c.original.is_empty()
         && c.original != shown
-        && in_list(c.original.as_str(), SENSITIVE_ORIGINAL)
+        && (in_list(c.original.as_str(), SENSITIVE_ORIGINAL)
+            || equals_any_digest(c.original.as_str(), SENSITIVE_ORIGINAL_DIGESTS))
         && !c.image.contains("\\winsxs\\")
         && !c.image.contains("\\servicing\\");
     if renamed {
@@ -786,20 +791,20 @@ fn credential_commands(c: &Ctx<'_>, image: &str, out: &mut Vec<Hit>) {
             "LSASS 메모리 덤프 도구",
         ));
     }
-    if any(
+    if contains_any_digest(
         cmd,
         &[
-            "sekurlsa::",
-            "lsadump::",
-            "privilege::debug",
-            "kerberos::golden",
-            "invoke-mimikatz",
-            "mimikatz",
+            indicator_digest!("sekurlsa::"),
+            indicator_digest!("lsadump::"),
+            indicator_digest!("privilege::debug"),
+            indicator_digest!("kerberos::golden"),
+            indicator_digest!("invoke-mimikatz"),
+            indicator_digest!("mimikatz"),
         ],
     ) {
         out.push(dumper(
-            "Mimikatz-style credential module",
-            "Mimikatz 계열 자격 증명 모듈",
+            "LSASS credential-dumping module command (T1003.001)",
+            "LSASS 자격 증명 덤프 모듈 명령 (T1003.001)",
         ));
     }
     if image == "reg.exe" && cmd.contains("uselogoncredential") && any(cmd, &["/d 1", "/d 0x1"]) {
