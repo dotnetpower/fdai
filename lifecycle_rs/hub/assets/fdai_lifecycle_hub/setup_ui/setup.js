@@ -399,6 +399,20 @@
     const hasOpt = Array.from($("edition-select").options).some(opt => opt.value === qEdition);
     if (hasOpt) $("edition-select").value = qEdition;
   }
+  const rawQueryRegion = (initialQuery.get("region") || "").trim().toLowerCase();
+  const qRegion = /^[a-z0-9]{2,32}$/.test(rawQueryRegion) ? rawQueryRegion : "";
+  const resolveActiveRegion = () => {
+    const phase = status?.phase || "";
+    const hasActiveDeployment = phase === "working" || phase === "review" || phase === "ready";
+    if (hasActiveDeployment) {
+      const reviewRegion = status?.review?.target?.region;
+      if (reviewRegion) return reviewRegion;
+      const telRegion = status?.telemetry?.region;
+      if (telRegion) return telRegion;
+    }
+    if (qRegion) return qRegion;
+    return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || "westus3";
+  };
   const applySharedTheme = next => {
     const dark = next === "dark";
     if (!embedded) {
@@ -1073,7 +1087,7 @@
     const checkedRuntime = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
     const checkedDbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(checkedRuntime);
     const runtimeVal = formEditable ? checkedRuntime : (reviewTarget?.runtime_platform || tel?.runtime_platform || checkedRuntime);
-    const regionVal = reviewTarget?.region || tel?.region || profile?.region || "westus3";
+    const regionVal = resolveActiveRegion();
     const account = status?.accounts?.[0] || null;
     const subscriptionLabel = account?.name || text("notConnected");
     const runtimeLabel = runtimeVal === "container-apps" ? "ACA" : "AKS";
@@ -1081,13 +1095,16 @@
       ? (checkedDbMode === "self-hosted" ? (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-aks") : "postgres-flex")
       : (reviewTarget?.database_placement || profile?.database_placement || (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-flex"));
     const dbLabel = formatDbShort(activeDbPlacement, locale);
+    const dbHeaderLabel = activeDbPlacement === "postgres-flex"
+      ? dbLabel
+      : (locale === "ko" ? "자체 호스팅 PG" : "Self-hosted PG");
     if ($("guided-database")) {
       setText("guided-database", activeDbPlacement === "postgres-flex" ? text("dbPostgresFlex") : dbLabel);
     }
     syncResourceGroupField(runtimeVal, regionVal);
     syncVnetFields();
     syncNamingPreview(runtimeVal, activeDbPlacement, regionVal);
-    const archTag = `${runtimeLabel} · ${dbLabel}`;
+    const archTag = `${runtimeLabel} · ${dbHeaderLabel}`;
     if ($("header-arch-tag")) setText("header-arch-tag", archTag);
     if (onArchChange) onArchChange(archTag);
     if ($("rail-runtime-val")) setText("rail-runtime-val", runtimeLabel);
@@ -2107,7 +2124,7 @@
     }, listenerOpts);
     $("resource-group").addEventListener("input", () => {
       const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
-      const reg = status?.telemetry?.region || status?.guided_profile?.region || "westus3";
+      const reg = resolveActiveRegion();
       const autoDef = computeDefaultResourceGroup(rt, reg);
       const val = $("resource-group").value.trim();
       if (val && val !== autoDef) {
@@ -2123,7 +2140,7 @@
     $("resource-group").addEventListener("blur", () => {
       rgInputFocused = false;
       const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
-      const reg = status?.telemetry?.region || status?.guided_profile?.region || "westus3";
+      const reg = resolveActiveRegion();
       const input = $("resource-group");
       if (input && !input.value.trim()) {
         rgManuallyEdited = false;
@@ -2137,7 +2154,7 @@
   if ($("rg-reset-btn")) {
     $("rg-reset-btn").addEventListener("click", () => {
       const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
-      const reg = status?.telemetry?.region || status?.guided_profile?.region || "westus3";
+      const reg = resolveActiveRegion();
       rgManuallyEdited = false;
       rgInputFocused = false;
       rgResetToAuto = true;
@@ -2175,7 +2192,7 @@
     const edition = $("edition-select")?.value || "lite-observe-alert";
     const subscriptionId = status?.accounts?.[0]?.id;
     if (typeof subscriptionId !== "string") return notice("signInFirst");
-    const regionVal = status?.telemetry?.region || status?.guided_profile?.region || "westus3";
+    const regionVal = resolveActiveRegion();
     const rgInputVal = $("resource-group") ? $("resource-group").value.trim() : "";
     if (!isValidResourceGroup(rgInputVal)) {
       if ($("rg-error")) {
@@ -2211,6 +2228,7 @@
     }
     const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
     const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId, edition, default_lang: locale, vnet_name: vnetNameVal, vnet_cidr: vnetCidrVal };
+    if (qRegion) payload.region = qRegion;
     if (namingTouched || namingCfg.mode === "custom" || Object.keys(namingCfg.overrides).length > 0) {
       payload.naming = namingCfg;
     }

@@ -137,10 +137,8 @@ function TrustedReleasesPage() {
                     </div>
                   ) : null}
                   <dl class="catalog-trust">
-                    <dt>{tr(locale, "Channels", "채널")}</dt><dd>{release.channels.length > 0 ? <ChannelBadges channels={release.channels} /> : tr(locale, "No channel membership", "채널 소속 없음")}</dd>
                     <dt>{tr(locale, "Manifest digest", "매니페스트 다이제스트")}</dt><dd class="mono inventory-value">{release.digest}</dd>
                     <dt>{tr(locale, "Source commit", "소스 커밋")}</dt><dd class="mono inventory-value">{release.source_commit}</dd>
-                    <dt>{tr(locale, "Platform", "플랫폼")}</dt><dd>{release.platform_tag}</dd>
                     <dt>{tr(locale, "Schema target", "대상 스키마")}</dt><dd>{release.schema_target ?? tr(locale, "Not declared", "선언되지 않음")}</dd>
                     <dt>{tr(locale, "Tolerated schema", "허용 스키마 범위")}</dt><dd>{release.schema_range
                       ? tr(
@@ -220,7 +218,9 @@ export function ConfigurationsPage() {
             <th scope="col">{tr(locale, "Package signature", "패키지 서명")}</th>
           </tr></thead>
           <tbody>{configurations.map(configuration => <tr key={configuration.digest}>
-            <td class="mono inventory-value">{configuration.digest}</td>
+            <td class="mono inventory-value" title={configuration.digest}>
+              {configuration.digest.length > 23 ? `${configuration.digest.slice(0, 19)}…` : configuration.digest}
+            </td>
             <td class="nowrap">{formatTimestamp(configuration.imported_at, undefined, locale)}</td>
             <td>{configuration.schema_key_count}</td><td>{configuration.override_count}</td>
             <td>{configuration.installation_ids.length === 0 ? tr(locale, "No current references", "현재 참조 없음")

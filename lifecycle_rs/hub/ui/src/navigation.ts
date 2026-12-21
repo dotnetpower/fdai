@@ -81,7 +81,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         id: "catalog",
         href: "/catalog",
         en: "Release Hub & Trust",
-        ko: "Release Hub 연결",
+        ko: "Release Hub · 신뢰",
         kinds: ["catalog"],
       },
       {
@@ -117,7 +117,7 @@ export const CATALOG_SUBNAV: readonly SubNavItem[] = [
     href: availableReleasesPath(),
     en: "Accepted Versions",
     ko: "수락된 버전",
-    kinds: ["releases", "configurations"],
+    kinds: ["releases"],
   },
   {
     id: "bundle-import",

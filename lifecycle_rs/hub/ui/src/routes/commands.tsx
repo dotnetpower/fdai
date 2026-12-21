@@ -245,7 +245,7 @@ export function CommandsPage() {
                   aria-label={tr(locale, "Command installation", "명령 대상 설치 환경")}
                   required
                   value={installationId}
-                  placeholder="e.g. prod-korea"
+                  placeholder={tr(locale, "e.g. prod-korea", "예: prod-korea")}
                   onInput={(event) => {
                     setInstallationId(event.currentTarget.value);
                     setConfirmation("");
@@ -363,7 +363,7 @@ export function CommandsPage() {
                 onInput={(event) => setReason(event.currentTarget.value)}
               />
             </label>
-            {targetId && (
+            {targetId ? (
               <>
                 <p class="note wrap-anywhere confirmation-phrase">
                   {tr(locale, "Expected confirmation:", "확인 문구:")}{" "}
@@ -380,6 +380,14 @@ export function CommandsPage() {
                   </button>
                 </div>
               </>
+            ) : (
+              <p class="note">
+                {tr(
+                  locale,
+                  "Select or enter an Installation ID above to generate the required confirmation phrase.",
+                  "위에서 설치 ID를 선택하거나 입력하면 필수 확인 문구가 표시됩니다.",
+                )}
+              </p>
             )}
             <label>
               {tr(locale, "Exact confirmation", "정확한 확인 문구")}

@@ -78,11 +78,18 @@ body {
 select.input {
   appearance: none;
   -webkit-appearance: none;
-  padding-right: 34px;
+  -moz-appearance: none;
+  padding: 0 34px 0 10px;
+  line-height: 1.4;
+  align-items: center;
+  background-color: var(--cs-card);
   background-image: var(--lc-select-chevron);
   background-repeat: no-repeat;
   background-position: right 10px center;
   background-size: 12px 12px;
+}
+select.input::picker-icon {
+  display: none;
 }
 .side-locale-actions { display: inline-flex; align-items: center; gap: 6px; }
 .btn.side-theme-btn { width: 32px; min-width: 32px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
@@ -517,8 +524,14 @@ h3 {
   border-color: var(--lc-primary-bg-hover);
 }
 .btn:disabled {
-  opacity: 0.5;
+  opacity: 0.6;
   cursor: not-allowed;
+}
+:root[data-theme="dark"] .btn.primary:disabled {
+  background: color-mix(in srgb, var(--lc-primary-bg) 38%, var(--cs-shade));
+  border-color: color-mix(in srgb, var(--lc-primary-bg) 42%, var(--cs-hairline));
+  color: var(--cs-text-soft);
+  opacity: 0.9;
 }
 
 .acts {
@@ -859,12 +872,14 @@ table.t tr.sel td {
   background: var(--lc-row-sel);
 }
 table.t a {
-  color: var(--cs-text);
+  color: var(--lc-accent-text, var(--lc-accent));
   font-weight: 600;
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 36%, transparent);
+  text-underline-offset: 3px;
 }
 table.t a:hover {
-  text-decoration: underline;
+  text-decoration-color: currentColor;
 }
 .soft {
   color: var(--cs-text-soft);

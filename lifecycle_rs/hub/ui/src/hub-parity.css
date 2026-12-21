@@ -696,6 +696,26 @@
   box-sizing: border-box;
 }
 
+.app.lc-unified-shell select.input {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 34px 0 10px;
+  line-height: 1.4;
+  align-items: center;
+  background-color: var(--cs-card);
+  background-image: var(--lc-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 12px;
+}
+
+.app.lc-unified-shell select.input::picker-icon {
+  display: none;
+}
+
 .lc-code-block {
   overflow-x: auto;
   white-space: pre-wrap;

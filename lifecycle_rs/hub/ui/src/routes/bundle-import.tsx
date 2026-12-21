@@ -8,18 +8,16 @@ import { tr, useHubLocale } from "../locale";
 export function BundleImportPage() {
   const [locale] = useHubLocale();
   const state = useAsync(() => hubApi.listBundleImports(), []);
-  const [bundleId, setBundleId] = useState("bundle-0019");
+  const [bundleId, setBundleId] = useState("");
   const [extendsBundleId, setExtendsBundleId] = useState("");
-  const [catalogDigest, setCatalogDigest] = useState(
-    "sha256:e6387b0ceb52a12f9fe995ce75c66bf1a4c0d3005b50e6f5e52fdd43cb100f9b",
-  );
-  const [checksumCount, setChecksumCount] = useState("412");
-  const [releasesText, setReleasesText] = useState("1.4.4, 1.5.1");
-  const [channelTarget, setChannelTarget] = useState("1.5.1");
-  const [recallNotice, setRecallNotice] = useState("#0031 · 1.5.0");
-  const [recallStart, setRecallStart] = useState("30");
-  const [recallEnd, setRecallEnd] = useState("31");
-  const [layerCount, setLayerCount] = useState("38");
+  const [catalogDigest, setCatalogDigest] = useState("");
+  const [checksumCount, setChecksumCount] = useState("");
+  const [releasesText, setReleasesText] = useState("");
+  const [channelTarget, setChannelTarget] = useState("");
+  const [recallNotice, setRecallNotice] = useState("");
+  const [recallStart, setRecallStart] = useState("0");
+  const [recallEnd, setRecallEnd] = useState("0");
+  const [layerCount, setLayerCount] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -27,11 +25,14 @@ export function BundleImportPage() {
 
   const cleanBundleId = bundleId.trim();
   const cleanDigest = catalogDigest.trim();
-  const expectedConfirmation = `import bundle ${cleanBundleId} ${cleanDigest}`;
+  const hasRequiredIdentity = Boolean(cleanBundleId && cleanDigest);
+  const expectedConfirmation = hasRequiredIdentity
+    ? `import bundle ${cleanBundleId} ${cleanDigest}`
+    : "";
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
-    if (busy || !cleanBundleId || confirmation !== expectedConfirmation) return;
+    if (busy || !hasRequiredIdentity || confirmation !== expectedConfirmation) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -264,6 +265,7 @@ export function BundleImportPage() {
                     aria-label={tr(locale, "Bundle ID", "번들 ID")}
                     required
                     value={bundleId}
+                    placeholder="e.g. bundle-0019"
                     onInput={(event) => {
                       setBundleId(event.currentTarget.value);
                       setConfirmation("");
@@ -287,6 +289,7 @@ export function BundleImportPage() {
                     aria-label={tr(locale, "Catalog export SHA-256", "카탈로그 내보내기 SHA-256")}
                     required
                     value={catalogDigest}
+                    placeholder="sha256:..."
                     onInput={(event) => {
                       setCatalogDigest(event.currentTarget.value);
                       setConfirmation("");
@@ -301,6 +304,7 @@ export function BundleImportPage() {
                       aria-label={tr(locale, "Verified file checksums", "검증된 파일 체크섬 수")}
                       type="number"
                       min="1"
+                      placeholder="e.g. 412"
                       value={checksumCount}
                       onInput={(event) => setChecksumCount(event.currentTarget.value)}
                     />
@@ -312,6 +316,7 @@ export function BundleImportPage() {
                       aria-label={tr(locale, "Image layers", "이미지 레이어 수")}
                       type="number"
                       min="0"
+                      placeholder="e.g. 38"
                       value={layerCount}
                       onInput={(event) => setLayerCount(event.currentTarget.value)}
                     />
@@ -324,6 +329,7 @@ export function BundleImportPage() {
                       class="input mono"
                       aria-label={tr(locale, "Bundle releases", "번들 릴리스")}
                       required
+                      placeholder="e.g. 1.4.4, 1.5.1"
                       value={releasesText}
                       onInput={(event) => setReleasesText(event.currentTarget.value)}
                     />
@@ -334,6 +340,7 @@ export function BundleImportPage() {
                       class="input mono"
                       aria-label={tr(locale, "RELEASE channel target", "RELEASE 채널 대상")}
                       required
+                      placeholder="e.g. 1.5.1"
                       value={channelTarget}
                       onInput={(event) => setChannelTarget(event.currentTarget.value)}
                     />
@@ -372,20 +379,32 @@ export function BundleImportPage() {
                     onInput={(event) => setRecallNotice(event.currentTarget.value)}
                   />
                 </label>
-                <p class="note wrap-anywhere confirmation-phrase">
-                  {tr(locale, "Expected confirmation:", "필수 확인 문구:")}{" "}
-                  <code class="mono">{expectedConfirmation}</code>
-                </p>
-                <div class="acts">
-                  <button
-                    type="button"
-                    class="btn"
-                    disabled={busy || confirmation === expectedConfirmation}
-                    onClick={() => setConfirmation(expectedConfirmation)}
-                  >
-                    {tr(locale, "Fill reviewed confirmation", "검토된 확인 문구 자동 입력")}
-                  </button>
-                </div>
+                {hasRequiredIdentity ? (
+                  <>
+                    <p class="note wrap-anywhere confirmation-phrase">
+                      {tr(locale, "Expected confirmation:", "필수 확인 문구:")}{" "}
+                      <code class="mono">{expectedConfirmation}</code>
+                    </p>
+                    <div class="acts">
+                      <button
+                        type="button"
+                        class="btn"
+                        disabled={busy || confirmation === expectedConfirmation}
+                        onClick={() => setConfirmation(expectedConfirmation)}
+                      >
+                        {tr(locale, "Fill reviewed confirmation", "검토된 확인 문구 자동 입력")}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <p class="note">
+                    {tr(
+                      locale,
+                      "Enter both Bundle ID and Catalog export SHA-256 above to generate the required confirmation phrase.",
+                      "위에서 번들 ID와 카탈로그 내보내기 SHA-256을 모두 입력하면 필수 확인 문구가 생성됩니다.",
+                    )}
+                  </p>
+                )}
                 <label>
                   {tr(locale, "Exact confirmation", "정확한 확인 문구")}
                   <input
@@ -401,7 +420,7 @@ export function BundleImportPage() {
                   <button
                     type="submit"
                     class="btn primary"
-                    disabled={busy || !cleanBundleId || confirmation !== expectedConfirmation}
+                    disabled={busy || !hasRequiredIdentity || confirmation !== expectedConfirmation}
                   >
                     {busy
                       ? tr(locale, "Verifying and importing...", "검증 및 가져오는 중...")
