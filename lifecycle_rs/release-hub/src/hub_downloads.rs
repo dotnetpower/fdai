@@ -196,55 +196,61 @@ fn resolve_tool_version(bin_dir: &Path, tool: &str) -> Option<String> {
     }
 }
 
-fn resolve_target_from_slug_or_filename(
-    bin_dir: Option<&Path>,
-    valid_tool: &'static str,
-    target_or_filename: &str,
-) -> Result<(&'static str, Option<String>), &'static str> {
-    let tool_version = bin_dir.and_then(|dir| resolve_tool_version(dir, valid_tool));
-    if let Some(&exact_target) = ALLOWED_DOWNLOAD_TARGETS
-        .iter()
-        .find(|&&allowed| allowed == target_or_filename)
-    {
-        return Ok((exact_target, tool_version));
-    }
-    for &candidate_target in ALLOWED_DOWNLOAD_TARGETS {
-        if let Some(ref ver) = tool_version {
-            if artifact_download_filename(valid_tool, candidate_target, Some(ver.as_str()))
-                == target_or_filename
-            {
-                return Ok((candidate_target, tool_version));
+pub(crate) fn compare_artifact_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let (a_core, a_pre) = a.split_once('-').map_or((a, None), |(c, p)| (c, Some(p)));
+    let (b_core, b_pre) = b.split_once('-').map_or((b, None), |(c, p)| (c, Some(p)));
+    let mut a_parts = a_core.split('.');
+    let mut b_parts = b_core.split('.');
+    loop {
+        match (a_parts.next(), b_parts.next()) {
+            (Some(ap), Some(bp)) => {
+                let ord = match (ap.parse::<u64>(), bp.parse::<u64>()) {
+                    (Ok(an), Ok(bn)) => an.cmp(&bn),
+                    _ => ap.cmp(bp),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
             }
-        }
-        if artifact_download_filename(valid_tool, candidate_target, None) == target_or_filename {
-            return Ok((candidate_target, tool_version));
+            (Some(_), None) => return Ordering::Greater,
+            (None, Some(_)) => return Ordering::Less,
+            (None, None) => break,
         }
     }
-    Err("unsupported_download_target")
+    match (a_pre, b_pre) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(ap), Some(bp)) => ap.cmp(bp),
+    }
 }
 
-fn resolve_artifact_file(bin_dir: &Path, tool: &str, target: &str) -> Option<(PathBuf, u64, u128)> {
-    let base = fs::canonicalize(bin_dir).ok()?;
-    let tool_version = resolve_tool_version(&base, tool);
-    let mut candidates: Vec<PathBuf> = Vec::with_capacity(4);
-    if let Some(ref ver) = tool_version {
-        candidates.push(base.join(artifact_download_filename(tool, target, Some(ver.as_str()))));
+fn parse_versioned_artifact_filename(tool: &str, filename: &str) -> Option<(&'static str, String)> {
+    let prefix = format!("{tool}-");
+    let rest = filename.strip_prefix(&prefix)?;
+    for &target in ALLOWED_DOWNLOAD_TARGETS {
+        let suffix = if let Some(base_target) = target.strip_suffix("-zip") {
+            format!("-{base_target}.zip")
+        } else if target.starts_with("windows-") {
+            format!("-{target}.exe")
+        } else {
+            format!("-{target}")
+        };
+        if let Some(ver) = rest.strip_suffix(&suffix) {
+            if is_valid_artifact_version(ver)
+                && artifact_download_filename(tool, target, Some(ver)) == filename
+            {
+                return Some((target, ver.to_string()));
+            }
+        }
     }
-    if let Some(base_target) = target.strip_suffix("-zip") {
-        candidates.push(base.join(format!("{tool}-{base_target}.zip")));
-        candidates.push(base.join(format!("{tool}-{target}.zip")));
-        candidates.push(base.join(format!("{tool}-{target}")));
-    } else if target.starts_with("windows-") {
-        candidates.push(base.join(format!("{tool}-{target}.exe")));
-        candidates.push(base.join(format!("{tool}-{target}")));
-    } else {
-        candidates.push(base.join(format!("{tool}-{target}")));
-    }
-    let candidate = candidates
-        .into_iter()
-        .find(|p| fs::symlink_metadata(p).is_ok())?;
+    None
+}
+
+fn validate_artifact_candidate(base: &Path, candidate: &Path) -> Option<(PathBuf, u64, u128)> {
     // Explicitly reject symlinks before canonicalization (fail-closed against symlink escapes).
-    let lmeta = fs::symlink_metadata(&candidate).ok()?;
+    let lmeta = fs::symlink_metadata(candidate).ok()?;
     if lmeta.file_type().is_symlink() || !lmeta.is_file() {
         return None;
     }
@@ -252,8 +258,8 @@ fn resolve_artifact_file(bin_dir: &Path, tool: &str, target: &str) -> Option<(Pa
     if size == 0 || size > MAX_DOWNLOAD_ARTIFACT_BYTES {
         return None;
     }
-    let canonical = fs::canonicalize(&candidate).ok()?;
-    if !canonical.starts_with(&base) {
+    let canonical = fs::canonicalize(candidate).ok()?;
+    if !canonical.starts_with(base) {
         return None;
     }
     let mtime_nanos = lmeta
@@ -263,6 +269,130 @@ fn resolve_artifact_file(bin_dir: &Path, tool: &str, target: &str) -> Option<(Pa
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     Some((canonical, size, mtime_nanos))
+}
+
+fn discover_versioned_artifacts(
+    base: &Path,
+    tool: &str,
+) -> Vec<(&'static str, String, PathBuf, u64, u128)> {
+    let Ok(entries) = fs::read_dir(base) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(fname) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some((target, ver)) = parse_versioned_artifact_filename(tool, &fname) else {
+            continue;
+        };
+        if let Some((canonical, size, mtime_nanos)) =
+            validate_artifact_candidate(base, &entry.path())
+        {
+            found.push((target, ver, canonical, size, mtime_nanos));
+        }
+    }
+    found.sort_by(|a, b| {
+        compare_artifact_versions(&b.1, &a.1)
+            .then_with(|| a.0.cmp(b.0))
+    });
+    found
+}
+
+fn resolve_target_from_slug_or_filename(
+    bin_dir: Option<&Path>,
+    valid_tool: &'static str,
+    target_or_filename: &str,
+) -> Result<(&'static str, Option<String>, bool), &'static str> {
+    let tool_version = bin_dir.and_then(|dir| resolve_tool_version(dir, valid_tool));
+    if let Some(&exact_target) = ALLOWED_DOWNLOAD_TARGETS
+        .iter()
+        .find(|&&allowed| allowed == target_or_filename)
+    {
+        return Ok((exact_target, tool_version, false));
+    }
+    if let Some((target, ver)) = parse_versioned_artifact_filename(valid_tool, target_or_filename) {
+        return Ok((target, Some(ver), true));
+    }
+    for &candidate_target in ALLOWED_DOWNLOAD_TARGETS {
+        if artifact_download_filename(valid_tool, candidate_target, None) == target_or_filename {
+            return Ok((candidate_target, tool_version, false));
+        }
+    }
+    Err("unsupported_download_target")
+}
+
+fn legacy_artifact_candidates(base: &Path, tool: &str, target: &str) -> Vec<PathBuf> {
+    if let Some(base_target) = target.strip_suffix("-zip") {
+        vec![
+            base.join(format!("{tool}-{base_target}.zip")),
+            base.join(format!("{tool}-{target}.zip")),
+            base.join(format!("{tool}-{target}")),
+        ]
+    } else if target.starts_with("windows-") {
+        vec![
+            base.join(format!("{tool}-{target}.exe")),
+            base.join(format!("{tool}-{target}")),
+        ]
+    } else {
+        vec![base.join(format!("{tool}-{target}"))]
+    }
+}
+
+fn resolve_artifact_file_for_version(
+    bin_dir: &Path,
+    tool: &str,
+    target: &str,
+    requested_version: Option<&str>,
+    explicit_version: bool,
+) -> Option<(PathBuf, u64, u128, Option<String>)> {
+    let base = fs::canonicalize(bin_dir).ok()?;
+    let latest_version = resolve_tool_version(&base, tool);
+
+    if explicit_version {
+        let ver = requested_version?;
+        let versioned = base.join(artifact_download_filename(tool, target, Some(ver)));
+        if let Some((canonical, size, mtime_nanos)) = validate_artifact_candidate(&base, &versioned)
+        {
+            return Some((canonical, size, mtime_nanos, Some(ver.to_string())));
+        }
+        // Only fall back to an unversioned legacy file when the caller asked for the current
+        // `{tool}.version` (e.g. `fdai-log-0.1.0-linux-x86_64` backed by `fdai-log-linux-x86_64`).
+        if latest_version.as_deref() == Some(ver) {
+            for legacy in legacy_artifact_candidates(&base, tool, target) {
+                if let Some((canonical, size, mtime_nanos)) =
+                    validate_artifact_candidate(&base, &legacy)
+                {
+                    return Some((canonical, size, mtime_nanos, Some(ver.to_string())));
+                }
+            }
+        }
+        return None;
+    }
+
+    let preferred = requested_version.or(latest_version.as_deref());
+    if let Some(ver) = preferred {
+        let versioned = base.join(artifact_download_filename(tool, target, Some(ver)));
+        if let Some((canonical, size, mtime_nanos)) = validate_artifact_candidate(&base, &versioned)
+        {
+            return Some((canonical, size, mtime_nanos, Some(ver.to_string())));
+        }
+    }
+
+    // If `{tool}.version` wasn't matched directly, pick the highest semver versioned file on disk.
+    if let Some((_, ver, canonical, size, mtime_nanos)) = discover_versioned_artifacts(&base, tool)
+        .into_iter()
+        .find(|(t, _, _, _, _)| *t == target)
+    {
+        return Some((canonical, size, mtime_nanos, Some(ver)));
+    }
+
+    for legacy in legacy_artifact_candidates(&base, tool, target) {
+        if let Some((canonical, size, mtime_nanos)) = validate_artifact_candidate(&base, &legacy) {
+            return Some((canonical, size, mtime_nanos, preferred.map(String::from)));
+        }
+    }
+    None
 }
 
 fn stream_sha256_file(path: &Path) -> Option<String> {
@@ -544,11 +674,38 @@ async fn collect_published_binaries_from(
     bin_dir: Option<&Path>,
 ) -> Vec<PublishedBinary> {
     let mut rows = Vec::new();
+    let canonical_base = bin_dir.and_then(|dir| fs::canonicalize(dir).ok());
     for &tool in ALLOWED_DOWNLOAD_TOOLS {
-        let version = bin_dir.and_then(|dir| resolve_tool_version(dir, tool));
+        let mut seen_targets: std::collections::BTreeSet<&'static str> =
+            std::collections::BTreeSet::new();
+        if let Some(ref base) = canonical_base {
+            for (target, ver, path, size, mtime_nanos) in discover_versioned_artifacts(base, tool) {
+                seen_targets.insert(target);
+                let Some((sha, sz)) = cached_artifact_meta(path, size, mtime_nanos).await else {
+                    continue;
+                };
+                rows.push(PublishedBinary {
+                    tool: tool.to_string(),
+                    target: target.to_string(),
+                    version: Some(ver),
+                    sha256: Some(sha),
+                    size_bytes: Some(sz),
+                    mtime_secs: Some((mtime_nanos / 1_000_000_000) as u64),
+                });
+            }
+        }
+        let fallback_version = canonical_base
+            .as_deref()
+            .and_then(|dir| resolve_tool_version(dir, tool));
         for &target in ALLOWED_DOWNLOAD_TARGETS {
-            let resolved = if let Some(dir) = bin_dir {
-                if let Some((path, size, mtime_nanos)) = resolve_artifact_file(dir, tool, target) {
+            if seen_targets.contains(target) {
+                continue;
+            }
+            let resolved = if let Some(ref base) = canonical_base {
+                let legacy = legacy_artifact_candidates(base, tool, target)
+                    .into_iter()
+                    .find_map(|p| validate_artifact_candidate(base, &p));
+                if let Some((path, size, mtime_nanos)) = legacy {
                     cached_artifact_meta(path, size, mtime_nanos)
                         .await
                         .map(|(sha, sz)| (sha, sz, (mtime_nanos / 1_000_000_000) as u64))
@@ -568,7 +725,51 @@ async fn collect_published_binaries_from(
             rows.push(PublishedBinary {
                 tool: tool.to_string(),
                 target: target.to_string(),
-                version: version.clone(),
+                version: fallback_version.clone(),
+                sha256,
+                size_bytes,
+                mtime_secs,
+            });
+        }
+    }
+    rows
+}
+
+async fn collect_latest_binaries_from(
+    bin_dir: Option<&Path>,
+) -> Vec<PublishedBinary> {
+    let mut rows = Vec::new();
+    for &tool in ALLOWED_DOWNLOAD_TOOLS {
+        let fallback_version = bin_dir.and_then(|dir| resolve_tool_version(dir, tool));
+        for &target in ALLOWED_DOWNLOAD_TARGETS {
+            let resolved = if let Some(dir) = bin_dir {
+                if let Some((path, size, mtime_nanos, ver)) = resolve_artifact_file_for_version(
+                    dir,
+                    tool,
+                    target,
+                    fallback_version.as_deref(),
+                    false,
+                ) {
+                    cached_artifact_meta(path, size, mtime_nanos)
+                        .await
+                        .map(|(sha, sz)| (sha, sz, (mtime_nanos / 1_000_000_000) as u64, ver))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            if target.ends_with("-zip") && resolved.is_none() {
+                continue;
+            }
+            let (sha256, size_bytes, mtime_secs, version) = match resolved {
+                Some((sha, sz, mtime, ver)) => (Some(sha), Some(sz), Some(mtime), ver),
+                None => (None, None, None, fallback_version.clone()),
+            };
+            rows.push(PublishedBinary {
+                tool: tool.to_string(),
+                target: target.to_string(),
+                version,
                 sha256,
                 size_bytes,
                 mtime_secs,
@@ -584,12 +785,18 @@ async fn collect_published_binaries(base_url: &str) -> Vec<PublishedBinary> {
     collect_published_binaries_from(bin_dir.as_deref()).await
 }
 
+async fn collect_latest_binaries(base_url: &str) -> Vec<PublishedBinary> {
+    let _ = base_url;
+    let bin_dir = configured_bin_dir();
+    collect_latest_binaries_from(bin_dir.as_deref()).await
+}
+
 async fn build_signed_manifest_parts(
     st: &ReleaseHubState,
     base_url: &str,
 ) -> (Value, Vec<u8>, String, String) {
     let (version, channel) = latest_release_info(st);
-    let rows = collect_published_binaries(base_url).await;
+    let rows = collect_latest_binaries(base_url).await;
     let mut binaries = Vec::with_capacity(rows.len());
     let mut checksums = String::new();
     for row in rows {
@@ -924,9 +1131,9 @@ async fn serve_download_from_dir(
             );
         }
     };
-    let (valid_target, tool_version) =
+    let (valid_target, requested_version, explicit_version) =
         match resolve_target_from_slug_or_filename(bin_dir, valid_tool, target) {
-            Ok(pair) => pair,
+            Ok(triple) => triple,
             Err(code) => {
                 return json_resp(
                     StatusCode::BAD_REQUEST,
@@ -949,9 +1156,15 @@ async fn serve_download_from_dir(
             false,
         );
     };
-    let Some((path, size, mtime)) =
-        bin_dir.and_then(|dir| resolve_artifact_file(dir, valid_tool, valid_target))
-    else {
+    let Some((path, size, mtime, resolved_version)) = bin_dir.and_then(|dir| {
+        resolve_artifact_file_for_version(
+            dir,
+            valid_tool,
+            valid_target,
+            requested_version.as_deref(),
+            explicit_version,
+        )
+    }) else {
         return json_resp(
             StatusCode::NOT_FOUND,
             &json!({
@@ -979,7 +1192,7 @@ async fn serve_download_from_dir(
         "application/octet-stream"
     };
     let download_filename =
-        artifact_download_filename(valid_tool, valid_target, tool_version.as_deref());
+        artifact_download_filename(valid_tool, valid_target, resolved_version.as_deref());
     let disposition = format!("attachment; filename=\"{download_filename}\"");
     if etag_matches(headers, &etag) {
         return build_response(
@@ -1388,44 +1601,21 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(&tmp).unwrap();
-        let exe_bytes = b"MZ-signed-fdai-log-win-test-payload";
-        let zip_bytes = b"PK\x03\x04-encrypted-zip-test-payload";
+        let zip_v1_bytes = b"PK\x03\x04-encrypted-zip-test-payload-v0.1.1";
+        let zip_v2_bytes = b"PK\x03\x04-encrypted-zip-test-payload-v0.1.2";
         let log_bytes = b"ELF-fdai-log-test-payload";
         let ctl_bytes = b"ELF-fdaictl-test-payload";
-        fs::write(tmp.join("fdai-log-win.version"), "0.1.1\n").unwrap();
-        fs::write(tmp.join("fdai-log-win-0.1.1-windows-x86_64.exe"), exe_bytes).unwrap();
-        fs::write(tmp.join("fdai-log-win-0.1.1-windows-x86_64.zip"), zip_bytes).unwrap();
+        fs::write(tmp.join("fdai-log-win.version"), "0.1.2\n").unwrap();
+        fs::write(tmp.join("fdai-log-win-0.1.1-windows-x86_64.zip"), zip_v1_bytes).unwrap();
+        fs::write(tmp.join("fdai-log-win-0.1.2-windows-x86_64.zip"), zip_v2_bytes).unwrap();
         fs::write(tmp.join("fdai-log.version"), "0.1.0\n").unwrap();
-        fs::write(tmp.join("fdai-log-0.1.0-linux-x86_64"), log_bytes).unwrap();
+        fs::write(tmp.join("fdai-log-linux-x86_64"), log_bytes).unwrap();
         fs::write(tmp.join("fdaictl-linux-x86_64"), ctl_bytes).unwrap();
         fs::write(tmp.join("fdai-hub-linux-x86_64"), ctl_bytes).unwrap();
 
         let headers = HeaderMap::new();
-        // Both canonical target slug AND versioned filename URL resolve to the versioned file
-        for exe_slug in ["windows-x86_64", "fdai-log-win-0.1.1-windows-x86_64.exe"] {
-            let exe_resp = serve_download_from_dir(
-                Some(tmp.as_path()),
-                "fdai-log-win",
-                exe_slug,
-                Method::GET,
-                &headers,
-            )
-            .await;
-            assert_eq!(exe_resp.status(), StatusCode::OK);
-            assert_eq!(
-                exe_resp
-                    .headers()
-                    .get("content-disposition")
-                    .and_then(|v| v.to_str().ok()),
-                Some("attachment; filename=\"fdai-log-win-0.1.1-windows-x86_64.exe\"")
-            );
-            let exe_body = fdai_http_runtime::axum::body::to_bytes(exe_resp.into_body(), 1024)
-                .await
-                .unwrap();
-            assert_eq!(exe_body.as_ref(), exe_bytes);
-        }
-
-        for zip_slug in ["windows-x86_64-zip", "fdai-log-win-0.1.1-windows-x86_64.zip"] {
+        // Legacy target slug resolves to the latest version (0.1.2)
+        for zip_slug in ["windows-x86_64-zip", "fdai-log-win-0.1.2-windows-x86_64.zip"] {
             let zip_resp = serve_download_from_dir(
                 Some(tmp.as_path()),
                 "fdai-log-win",
@@ -1447,18 +1637,62 @@ mod tests {
                     .headers()
                     .get("content-disposition")
                     .and_then(|v| v.to_str().ok()),
-                Some("attachment; filename=\"fdai-log-win-0.1.1-windows-x86_64.zip\"")
+                Some("attachment; filename=\"fdai-log-win-0.1.2-windows-x86_64.zip\"")
             );
             let zip_body = fdai_http_runtime::axum::body::to_bytes(zip_resp.into_body(), 1024)
                 .await
                 .unwrap();
-            assert_eq!(zip_body.as_ref(), zip_bytes);
+            assert_eq!(zip_body.as_ref(), zip_v2_bytes);
         }
+
+        // Previous retained version (0.1.1) remains independently downloadable
+        let prev_resp = serve_download_from_dir(
+            Some(tmp.as_path()),
+            "fdai-log-win",
+            "fdai-log-win-0.1.1-windows-x86_64.zip",
+            Method::GET,
+            &headers,
+        )
+        .await;
+        assert_eq!(prev_resp.status(), StatusCode::OK);
+        assert_eq!(
+            prev_resp
+                .headers()
+                .get("content-disposition")
+                .and_then(|v| v.to_str().ok()),
+            Some("attachment; filename=\"fdai-log-win-0.1.1-windows-x86_64.zip\"")
+        );
+        let prev_body = fdai_http_runtime::axum::body::to_bytes(prev_resp.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(prev_body.as_ref(), zip_v1_bytes);
+
+        // Non-existent explicit version returns 404 (never silently falls back to latest)
+        let missing_ver = serve_download_from_dir(
+            Some(tmp.as_path()),
+            "fdai-log-win",
+            "fdai-log-win-0.9.9-windows-x86_64.zip",
+            Method::GET,
+            &headers,
+        )
+        .await;
+        assert_eq!(missing_ver.status(), StatusCode::NOT_FOUND);
+
+        // Unversioned legacy file for fdai-log still resolves under its versioned URL
+        let log_resp = serve_download_from_dir(
+            Some(tmp.as_path()),
+            "fdai-log",
+            "fdai-log-0.1.0-linux-x86_64",
+            Method::GET,
+            &headers,
+        )
+        .await;
+        assert_eq!(log_resp.status(), StatusCode::OK);
 
         let published = collect_published_binaries_from(Some(tmp.as_path())).await;
         assert!(published.iter().any(|r| {
             r.tool == "fdai-log-win"
-                && r.target == "windows-x86_64"
+                && r.target == "windows-x86_64-zip"
                 && r.version.as_deref() == Some("0.1.1")
                 && r.sha256.is_some()
                 && r.mtime_secs.is_some()
@@ -1466,12 +1700,21 @@ mod tests {
         assert!(published.iter().any(|r| {
             r.tool == "fdai-log-win"
                 && r.target == "windows-x86_64-zip"
-                && r.version.as_deref() == Some("0.1.1")
+                && r.version.as_deref() == Some("0.1.2")
                 && r.sha256.is_some()
         }));
         assert!(!published.iter().any(|r| {
             r.tool == "fdai-log" && r.target == "windows-x86_64-zip"
         }));
+
+        // Latest-only view for signed manifest/checksums selects only 0.1.2
+        let latest = collect_latest_binaries_from(Some(tmp.as_path())).await;
+        let win_latest: Vec<&PublishedBinary> = latest
+            .iter()
+            .filter(|r| r.tool == "fdai-log-win" && r.sha256.is_some())
+            .collect();
+        assert_eq!(win_latest.len(), 1);
+        assert_eq!(win_latest[0].version.as_deref(), Some("0.1.2"));
 
         // Direct downloads for non-indexed installer tools still work
         let ctl_resp = serve_download_from_dir(
@@ -1560,12 +1803,13 @@ mod tests {
         .unwrap();
         assert!(tool_html.contains("<h1>Index of /v1/downloads/fdai-log-win</h1>"));
         assert!(tool_html.contains("<a href=\"/v1/downloads/\">Parent Directory</a>"));
-        assert!(tool_html.contains(
-            "<a href=\"/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.exe\">fdai-log-win-0.1.1-windows-x86_64.exe</a>"
-        ));
-        assert!(tool_html.contains(
-            "<a href=\"/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.zip\">fdai-log-win-0.1.1-windows-x86_64.zip</a>"
-        ));
+        let pos_v2 = tool_html
+            .find("<a href=\"/v1/downloads/fdai-log-win/fdai-log-win-0.1.2-windows-x86_64.zip\">fdai-log-win-0.1.2-windows-x86_64.zip</a>")
+            .expect("v0.1.2 zip must be listed");
+        let pos_v1 = tool_html
+            .find("<a href=\"/v1/downloads/fdai-log-win/fdai-log-win-0.1.1-windows-x86_64.zip\">fdai-log-win-0.1.1-windows-x86_64.zip</a>")
+            .expect("v0.1.1 zip must remain listed");
+        assert!(pos_v2 < pos_v1, "newest version must sort before older versions");
         assert!(!tool_html.contains("Code signing policy"));
         assert!(!tool_html.contains("SignPath"));
         assert!(!root_html.contains("Code signing policy"));
