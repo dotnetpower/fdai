@@ -23,7 +23,9 @@ use fdai_contracts::invariant_defense::{
 use fdai_domain_core::invariant_defense::conservation::{ConfounderClaim, TelemetryEvent};
 use fdai_domain_core::invariant_defense::counterfactual::EnvironmentBaseline;
 use fdai_domain_core::invariant_defense::digital_twin::{DigitalTwinGraph, TwinEdge, TwinNode};
+use fdai_domain_core::indicator_digest;
 use fdai_domain_core::invariant_defense::{InvariantDefenseEngine, InvariantDefenseInput};
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_digest;
 
 use crate::model::{is_private_or_loopback_ip, HostTimeCoverage, LogDomain, OnPremEvent};
 
@@ -654,7 +656,6 @@ fn extract_lotl_tokens(proc_low: &str, cmd_low: &str, target_obj: &str) -> Vec<S
         "procdump",
         "lsass",
         "ntds",
-        "mimikatz",
         "dcsync",
         "kerberoast",
         "wevtutil",
@@ -672,6 +673,9 @@ fn extract_lotl_tokens(proc_low: &str, cmd_low: &str, target_obj: &str) -> Vec<S
         if hay.contains(tok) {
             out.push(String::from(tok));
         }
+    }
+    if contains_digest(&hay, &indicator_digest!("mimikatz")) {
+        out.push(String::from("cred_dump_tool"));
     }
     out
 }

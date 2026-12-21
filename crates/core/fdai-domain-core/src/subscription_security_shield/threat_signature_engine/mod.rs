@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
 use serde_json::{json, Value};
 
+pub mod indicator_digest;
 mod rules_adcs_edr_rmm;
 mod rules_cloud_iam_k8s;
 mod rules_edr_ddos_ai;
@@ -168,6 +169,7 @@ pub struct ThreatRuleSpec {
     pub all_of: &'static [&'static str],
     pub any_of: &'static [&'static str],
     pub exclude_any: &'static [&'static str],
+    #[cfg(test)]
     pub sample_trigger: &'static str,
 }
 
@@ -422,6 +424,18 @@ pub fn normalize_threat_payload(raw: &str) -> String {
     normalize_threat_payload_inner(raw, false)
 }
 
+fn rule_any_of_digests(rule_id: &str) -> &'static [indicator_digest::IndicatorDigest] {
+    match rule_id {
+        "SIGMA-EDR-CRED-003" => &[
+            crate::indicator_digest!("sekurlsa::logonpasswords"),
+            crate::indicator_digest!("mimikatz"),
+        ],
+        "SIGMA-EDR-CRED-004" => &[crate::indicator_digest!("lsadump::dcsync")],
+        "SIGMA-EDR-PS-011" => &[crate::indicator_digest!("amsiinitfailed")],
+        _ => &[],
+    }
+}
+
 fn rule_matches_normalized(rule: &ThreatRuleSpec, surface: ThreatSurface, norm: &str) -> bool {
     if surface != ThreatSurface::Any && rule.surface != ThreatSurface::Any && rule.surface != surface
     {
@@ -437,10 +451,12 @@ fn rule_matches_normalized(rule: &ThreatRuleSpec, surface: ThreatSurface, norm: 
             return false;
         }
     }
-    if rule.any_of.is_empty() {
+    let extra_digests = rule_any_of_digests(rule.id);
+    if rule.any_of.is_empty() && extra_digests.is_empty() {
         !rule.all_of.is_empty()
     } else {
         rule.any_of.iter().any(|tok| pattern_matches_norm(norm, tok))
+            || indicator_digest::contains_any_digest(norm, extra_digests)
     }
 }
 

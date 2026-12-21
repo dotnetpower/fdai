@@ -15,6 +15,9 @@ mod sql_server;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_any_digest;
+
 use crate::detectors::active_directory::make_finding;
 use crate::detectors::ransomware_precursor::parse_access_mask;
 use crate::detectors::win110_coverage::routine_timestamp_writer;
@@ -790,9 +793,13 @@ impl OnPremInfraDetector {
         }
 
         // GAP-036, 037, 038, 039: AMSI/ETW patch, Firewall Off, Sysmon/EDR Unload, USN Delete/Timestomp
-        if low_cmd.contains("amsiscanbuffer")
-            || low_cmd.contains("etweventwrite")
-            || script_block_logging_disabled(ev)
+        if contains_any_digest(
+            &low_cmd,
+            &[
+                indicator_digest!("amsiscanbuffer"),
+                indicator_digest!("etweventwrite"),
+            ],
+        ) || script_block_logging_disabled(ev)
         {
             out.push(make_finding(
                 ev,
@@ -801,8 +808,8 @@ impl OnPremInfraDetector {
                 Severity::Critical,
                 String::from("AMSI / ETW Memory Patch or PS Logging Disable"),
                 ev.target_object.clone(),
-                String::from("Attempt to patch `AmsiScanBuffer`/`EtwEventWrite` or disable PowerShell ScriptBlock logging."),
-                String::from("AMSI/ETW 메모리 패칭(`AmsiScanBuffer`/`EtwEventWrite`) 또는 PowerShell 로깅 비활성화 시도가 탐지되었습니다."),
+                String::from("Attempt to patch AMSI/ETW memory APIs or disable PowerShell ScriptBlock logging."),
+                String::from("AMSI/ETW 메모리 패칭 또는 PowerShell 로깅 비활성화 시도가 탐지되었습니다."),
             ));
         }
         let firewall_channel = ev.channel.to_ascii_lowercase().contains("firewall");

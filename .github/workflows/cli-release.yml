@@ -65,6 +65,7 @@ jobs:
             strip "dist/${bin}-${{ matrix.slug }}" || true
             chmod 0755 "dist/${bin}-${{ matrix.slug }}"
           done
+          bash scripts/quality/check-fdai-log-win-binary-strings.sh "dist/fdai-log-win-${{ matrix.slug }}"
           ls -lh dist/
 
       - name: Upload platform binary artifact
@@ -144,6 +145,42 @@ jobs:
           Write-Host "PE FileVersion   : $($vi.FileVersion)"
           if ([string]::IsNullOrWhiteSpace($vi.ProductName) -or $vi.ProductVersion -ne $winVersion) {
             throw "Missing or mismatched PE VERSIONINFO on fdai-log-win.exe (required by SignPath Foundation). Expected ProductVersion='$winVersion', got '$($vi.ProductVersion)'."
+          }
+
+          $forbidden = @(
+            "mimikatz", "sekurlsa::", "lsadump::", "privilege::debug",
+            "kerberos::golden", "misc::skeleton", "dpapi::masterkey",
+            "invoke-mimikatz", "mimilsa.log", "mimidrv", "dumpcreds",
+            "get-keystrokes", "minidumpwritedump", "amsiutils",
+            "amsiinitfailed", "amsiscanbuffer", "etweventwrite",
+            "writeprocessmemory", "nanodump", "handlekatz", "pypykatz",
+            "sharpdpapi", "lazagne", "sharpchrome", "hackbrowserdata"
+          )
+          $rawBytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exePath).Path)
+          $asciiText = [System.Text.Encoding]::ASCII.GetString($rawBytes).ToLowerInvariant()
+          $utf16Text = [System.Text.Encoding]::Unicode.GetString($rawBytes).ToLowerInvariant()
+          $hits = @()
+          foreach ($sig in $forbidden) {
+            if ($asciiText.Contains($sig)) { $hits += "ascii:$sig" }
+            if ($utf16Text.Contains($sig)) { $hits += "utf16le:$sig" }
+          }
+          if ($hits.Count -gt 0) {
+            throw "Static .rdata binary string audit failed for $exePath. Found: $($hits -join ', ')"
+          }
+          Write-Host "[binary-audit] PASS: $exePath ($($rawBytes.Length) bytes) - 0/$($forbidden.Count) forbidden signature literals found."
+
+          $mpCmd = Join-Path $env:ProgramFiles "Windows Defender\MpCmdRun.exe"
+          if (Test-Path $mpCmd) {
+            $resolvedExe = (Resolve-Path $exePath).Path
+            Write-Host "Running Windows Defender static scan on $resolvedExe..."
+            & $mpCmd -Scan -ScanType 3 -DisableRemediation -File $resolvedExe
+            if ($LASTEXITCODE -eq 2) {
+              throw "Windows Defender flagged $resolvedExe as a threat (exit code 2). Aborting release packaging."
+            } elseif ($LASTEXITCODE -ne 0) {
+              Write-Warning "MpCmdRun exited with code $LASTEXITCODE (Defender service may be inactive on this runner)."
+            } else {
+              Write-Host "Windows Defender static scan passed with 0 threats."
+            }
           }
 
           New-Item -ItemType Directory -Force -Path dist, unsigned-signpath | Out-Null

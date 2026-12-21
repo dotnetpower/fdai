@@ -4,6 +4,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_any_digest;
+
 use crate::model::{ForensicFinding, LogDomain, OnPremEvent, Severity};
 use crate::rules_catalog::lookup_rule;
 use crate::time_util::unix_ms_to_iso_utc;
@@ -665,12 +668,12 @@ impl ActiveDirectoryDetector {
             format!("{eid} (DPAPI Backup Key Operation)"),
             ev.effective_actor().to_string(),
             format!(
-                "DPAPI Data Protection Master/Backup Key event `{eid}` invoked by `{}` on `{}` — check for SharpDPAPI / Mimikatz domain DPAPI key extraction.",
+                "DPAPI Data Protection Master/Backup Key event `{eid}` invoked by `{}` on `{}` — check for unauthorized domain DPAPI key extraction tooling.",
                 ev.effective_actor(),
                 non_empty(&ev.computer, "DC")
             ),
             format!(
-                "`{}` 서버에서 `{}` 계정이 DPAPI 마스터/백업 키 백업·복구 이벤트(`{eid}`)를 발생시켰습니다. SharpDPAPI/Mimikatz 도메인 DPAPI 키 탈취 여부를 즉시 확인하세요.",
+                "`{}` 서버에서 `{}` 계정이 DPAPI 마스터/백업 키 백업·복구 이벤트(`{eid}`)를 발생시켰습니다. 비인가 도메인 DPAPI 키 탈취 도구 사용 여부를 즉시 확인하세요.",
                 non_empty(&ev.computer, "DC"),
                 ev.effective_actor()
             ),
@@ -1140,20 +1143,25 @@ impl ActiveDirectoryDetector {
             || text.contains("reg save hklm\\system")
             || text.contains("reg save hklm\\security")
             || text.contains("comsvcs.dll") && (text.contains("minidump") || text.contains("#24"))
-            || text.contains("sekurlsa::")
-            || text.contains("lsadump::dcsync")
-            || text.contains("dpapi::masterkey")
-            || text.contains("sharpdpapi")
-            || text.contains("mimikatz")
-            || text.contains("nanodump")
-            || text.contains("handlekatz")
-            || text.contains("ppldump")
-            || text.contains("pypykatz")
+            || contains_any_digest(
+                &text,
+                &[
+                    indicator_digest!("sekurlsa::"),
+                    indicator_digest!("lsadump::dcsync"),
+                    indicator_digest!("dpapi::masterkey"),
+                    indicator_digest!("sharpdpapi"),
+                    indicator_digest!("mimikatz"),
+                    indicator_digest!("nanodump"),
+                    indicator_digest!("handlekatz"),
+                    indicator_digest!("ppldump"),
+                    indicator_digest!("pypykatz"),
+                    indicator_digest!("secretsdump"),
+                ],
+            )
             || text.contains("createdump.exe") && text.contains("lsass")
             || text.contains("sqldumper.exe")
             || text.contains("procdump") && text.contains("lsass")
             || text.contains("esentutl") && text.contains("ntds.dit")
-            || text.contains("secretsdump")
             || text.contains("uselogoncredential")
         {
             out.push(make_finding(
@@ -1379,13 +1387,26 @@ pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
         "robocopy",
         "xcopy",
         "impacket",
-        "secretsdump",
-        "mimikatz",
         "7z.exe",
         "7za.exe",
         "python",
     ];
-    if attack_tools.iter().any(|t| combined.contains(t) || raw_low.contains(t)) {
+    if attack_tools.iter().any(|t| combined.contains(t) || raw_low.contains(t))
+        || contains_any_digest(
+            &combined,
+            &[
+                indicator_digest!("secretsdump"),
+                indicator_digest!("mimikatz"),
+            ],
+        )
+        || contains_any_digest(
+            &raw_low,
+            &[
+                indicator_digest!("secretsdump"),
+                indicator_digest!("mimikatz"),
+            ],
+        )
+    {
         return false;
     }
 

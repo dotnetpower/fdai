@@ -160,13 +160,18 @@ const SENSITIVE_ORIGINAL: &[&str] = &[
     "psexec.c",
     "psexesvc.exe",
     "procdump",
-    "mimikatz.exe",
     "net.exe",
     "schtasks.exe",
     "reg.exe",
     "sc.exe",
     "netsh.exe",
     "installutil.exe",
+];
+
+/// Sensitive credential-tool OriginalFileName values matched via compile-time digest
+/// so raw offensive tool filenames are not embedded in `.rdata`.
+const SENSITIVE_ORIGINAL_DIGESTS: &[fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::IndicatorDigest] = &[
+    fdai_domain_core::indicator_digest!("mimikatz.exe"),
 ];
 
 /// Proxy-execution binaries that should never be the parent of an interactive shell.

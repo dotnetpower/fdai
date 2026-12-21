@@ -7,6 +7,11 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::{
+    contains_any_digest, contains_digest,
+};
+
 use crate::detectors::active_directory::make_finding;
 use crate::detectors::endpoint_techniques::base;
 use crate::detectors::ransomware_precursor::contains_ascii_token;
@@ -264,9 +269,14 @@ impl Win110CoverageDetector {
         // 8. Patterns #55 & #58: SYSVOL GPP cPassword & Stored Remote Tool / Browser Credential Theft
         let is_cred_ext = (text.contains("cpassword") && (text.contains("sysvol") || text.contains("groups.xml")))
             || text.contains("confcons.xml")
-            || text.contains("lazagne")
-            || text.contains("sharpchrome")
-            || text.contains("hackbrowserdata")
+            || contains_any_digest(
+                &text,
+                &[
+                    indicator_digest!("lazagne"),
+                    indicator_digest!("sharpchrome"),
+                    indicator_digest!("hackbrowserdata"),
+                ],
+            )
             || (text.contains("vaultcmd") && text.contains("/listcreds"))
             || (text.contains("winscp.ini") && (text.contains("findstr") || text.contains("select-string") || text.contains("type ")));
         if is_cred_ext {
@@ -289,12 +299,17 @@ impl Win110CoverageDetector {
                 || text.contains("zam64.sys")
                 || text.contains("zamguard64.sys")
                 || text.contains("truesight.sys")
-                || text.contains("mimidrv.sys")
+                || contains_any_digest(
+                    &text,
+                    &[
+                        indicator_digest!("mimidrv.sys"),
+                        indicator_digest!("ppldump"),
+                        indicator_digest!("pplblade"),
+                    ],
+                )
                 || text.contains("gdrv.sys")
                 || text.contains("iqvw64e.sys")
                 || text.contains("edrsilencer")
-                || text.contains("ppldump")
-                || text.contains("pplblade")
                 || (text.contains("runasppl")
                     && (text.contains(" 0") || text.contains("=0") || text.contains("delete"))));
         if is_byovd {
@@ -335,9 +350,12 @@ impl Win110CoverageDetector {
         }
 
         // 11. Patterns #82-#83: Skeleton Key DC Injection & Silver Ticket Abuse
-        let is_skeleton_silver = text.contains("misc::skeleton")
-            || (text.contains("skeleton") && (text.contains("lsass") || text.contains("mimikatz")))
-            || (text.contains("kerberos::golden") && text.contains("/service:"));
+        let is_skeleton_silver = contains_digest(&text, &indicator_digest!("misc::skeleton"))
+            || (text.contains("skeleton")
+                && (text.contains("lsass")
+                    || contains_digest(&text, &indicator_digest!("mimikatz"))))
+            || (contains_digest(&text, &indicator_digest!("kerberos::golden"))
+                && text.contains("/service:"));
         if is_skeleton_silver {
             out.push(make_finding(
                 ev,

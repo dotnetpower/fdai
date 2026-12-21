@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Audit compiled fdai-log-win release binaries to ensure no raw offensive tool/module
+# signature strings (which trigger Windows Defender HackTool false positives) appear
+# in cleartext ASCII or UTF-16LE inside the binary.
+set -euo pipefail
+
+if [[ $# -lt 1 ]]; then
+  echo "Usage: $0 <binary-path> [<binary-path> ...]" >&2
+  exit 2
+fi
+
+FORBIDDEN_INDICATORS=(
+  "mimikatz"
+  "sekurlsa::"
+  "lsadump::"
+  "privilege::debug"
+  "kerberos::golden"
+  "misc::skeleton"
+  "dpapi::masterkey"
+  "invoke-mimikatz"
+  "mimilsa.log"
+  "mimidrv"
+  "dumpcreds"
+  "get-keystrokes"
+  "minidumpwritedump"
+  "amsiutils"
+  "amsiinitfailed"
+  "amsiscanbuffer"
+  "etweventwrite"
+  "writeprocessmemory"
+  "nanodump"
+  "handlekatz"
+  "pypykatz"
+  "sharpdpapi"
+  "lazagne"
+  "sharpchrome"
+  "hackbrowserdata"
+)
+
+PATTERN="$(IFS='|'; echo "${FORBIDDEN_INDICATORS[*]}")"
+FAILED=0
+
+for bin_path in "$@"; do
+  if [[ ! -f "$bin_path" ]]; then
+    echo "[binary-audit] ERROR: file not found: $bin_path" >&2
+    exit 2
+  fi
+
+  ascii_hits="$(LC_ALL=C grep -Eiaob -- "$PATTERN" "$bin_path" || true)"
+  utf16_hits=""
+  if command -v strings >/dev/null 2>&1; then
+    utf16_hits="$(strings -e l -n 5 "$bin_path" | LC_ALL=C grep -Eia -- "$PATTERN" || true)"
+  fi
+
+  if [[ -n "$ascii_hits" || -n "$utf16_hits" ]]; then
+    FAILED=1
+    echo "[binary-audit] FAIL: $bin_path contains forbidden cleartext signature(s):" >&2
+    if [[ -n "$ascii_hits" ]]; then
+      printf '%s\n' "$ascii_hits" | sed 's/^/  [ascii] /' >&2
+    fi
+    if [[ -n "$utf16_hits" ]]; then
+      printf '%s\n' "$utf16_hits" | sed 's/^/  [utf16le] /' >&2
+    fi
+  else
+    size_bytes="$(wc -c < "$bin_path" | tr -d '[:space:]')"
+    echo "[binary-audit] PASS: $bin_path (${size_bytes} bytes) — 0/${#FORBIDDEN_INDICATORS[@]} forbidden signature literals found."
+  fi
+done
+
+exit "$FAILED"

@@ -37,6 +37,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "okta_super_admin_escalation",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Okta SystemLog eventType=user.mfa.factor.reset_all okta_super_admin_escalation",
     },
     ThreatRuleSpec {
@@ -57,6 +58,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "policy.evaluate_sign_on session_asn_jump",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Okta SystemLog alert=okta_session_cookie_replay cross-ASN reuse detected",
     },
     ThreatRuleSpec {
@@ -78,6 +80,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "repo.force_push_default_branch",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "GitHub Audit action=protected_branch.destroy repo=org/core-prod",
     },
     ThreatRuleSpec {
@@ -99,6 +102,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "org.add_outside_collaborator_admin",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "GitHub Audit action=public_key.create write_deploy_key on production repo",
     },
     ThreatRuleSpec {
@@ -123,6 +127,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "copy into 'azure://",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Warehouse Audit: snowflake_bulk_copy_into_external 18M rows unloaded via single-factor login",
     },
     ThreatRuleSpec {
@@ -144,6 +149,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "teams_external_federation_exfil",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "M365 Purview: anonymouslinkcreated_burst 45 confidential folders shared publicly",
     },
     ThreatRuleSpec {
@@ -167,6 +173,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "sites/functions/write",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Cloud Audit: lambda_updatefunctioncode_untrusted modified auth-authorizer outside CI",
     },
     ThreatRuleSpec {
@@ -187,6 +194,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "ec2_userdata_backdoor_modified",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AWS CloudTrail: ModifyInstanceMetadataOptions HttpTokens=optional IMDSv1 downgrade",
     },
     ThreatRuleSpec {
@@ -210,6 +218,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "virtualnetworkpeerings/write",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Cloud Network Audit: shadow_vpc_peering_external_account created to unknown account",
     },
     ThreatRuleSpec {
@@ -233,6 +242,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "startipaddress\":\"0.0.0.0\"",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "DB Control Plane: rds_snapshot_shared_public snapshot made globally readable",
     },
     ThreatRuleSpec {
@@ -253,6 +263,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "gcp_sa_key_burst_detected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "GCP AuditLog method=google.iam.admin.v1.CreateServiceAccountKey gcp_sa_key_burst_detected",
     },
     ThreatRuleSpec {
@@ -273,6 +284,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "logicapp_rogue_http_trigger",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Azure ARM Audit: automation_runbook_webhook_backdoor attached to Owner managed identity",
     },
     ThreatRuleSpec {
@@ -293,6 +305,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "tfstate_blob_external_read",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Storage Audit: terraform_tfstate_unauthorized_download prod.tfstate read by non-CI principal",
     },
     ThreatRuleSpec {
@@ -313,6 +326,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "crm_bulk_export_webhook_exfil",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "SaaS Audit: saas_shadow_webhook_sink_created mirroring customer tickets externally",
     },
     ThreatRuleSpec {
@@ -333,6 +347,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "new-transportrule blindcopyto",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "M365 Compliance Audit: ediscovery_mass_mailbox_export targeting executive mailboxes",
     },
     // =========================================================================
@@ -358,6 +373,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "inveigh.ps1",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "NDR Alert: llmnr_nbtns_poisoning_detected rogue UDP/5355 responses on VLAN 20",
     },
     ThreatRuleSpec {
@@ -378,6 +394,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "gratuitous_arp_mitm_flood",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Switch IDS: arp_spoofing_gateway_mac_flip duplicate gateway MAC observed",
     },
     ThreatRuleSpec {
@@ -400,6 +417,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "impacket-ntlmrelayx",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Internal NDR: smb_ntlm_relay_detected unsigned SMBv2 relay to file server",
     },
     ThreatRuleSpec {
@@ -420,6 +438,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "rdp_bluekeep_cve_2019_0708",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Firewall IDS: rdp_3389_brute_force_burst 1200 failed auths in 60s",
     },
     ThreatRuleSpec {
@@ -440,6 +459,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "rogue_dhcp_offer_detected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Campus NDR: dhcp_starvation_discover_flood exhausted 98% of subnet lease pool",
     },
     ThreatRuleSpec {
@@ -460,6 +480,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "voip_pbx_toll_fraud_burst",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "SBC Telemetry: sip_invite_flood_detected 4500 INVITE/s on UDP/5060",
     },
     ThreatRuleSpec {
@@ -480,6 +501,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "modbus_fc06_register_tamper",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "OT Sensor: modbus_unauth_write_single_coil from non-HMI engineering IP",
     },
     ThreatRuleSpec {
@@ -501,6 +523,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "opcua_unauth_node_write",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "ICS DPI: s7comm_plc_cpu_stop_command issued to substation controller",
     },
     ThreatRuleSpec {
@@ -521,6 +544,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "mqtt_unauth_control_topic_publish",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "IoT Broker Audit: mqtt_wildcard_root_subscribe anonymous client subscribed to '#'",
     },
     ThreatRuleSpec {
@@ -542,6 +566,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "workdir /proc/self/fd/",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Container Runtime Guard: runc_proc_self_fd_escape cve-2024-21626 WORKDIR /proc/self/fd/8",
     },
     ThreatRuleSpec {
@@ -565,6 +590,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "ssl_engine /proc/",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Admission Alert: ingress_nginx_admission_rce cve-2025-1974 malicious annotation",
     },
     ThreatRuleSpec {
@@ -585,6 +611,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "helm_post_renderer_injection",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "GitOps Scanner: helm_chart_unverified_hook pre-install hook pulls untrusted script",
     },
     // =========================================================================
@@ -608,6 +635,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "persistent_context_directive_injected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Agent Memory Guard: agent_memory_poisoning_detected hidden rule persisted across sessions",
     },
     ThreatRuleSpec {
@@ -628,6 +656,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "confused_deputy_tool_pivot",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Policy Router: agent_tool_chain_privesc confused_deputy_tool_pivot blocked",
     },
     ThreatRuleSpec {
@@ -648,6 +677,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "pdf_invisible_text_prompt_payload",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Vision Sanitizer: multimodal_image_prompt_injection zero-opacity overlay directive",
     },
     ThreatRuleSpec {
@@ -668,6 +698,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "lora_adapter_unauthorized_download",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "MLOps DLP: model_weights_bulk_exfiltration 14GB safetensors downloaded off-hours",
     },
     ThreatRuleSpec {
@@ -688,6 +719,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "membership_inference_query_pattern",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Vector Gateway: embedding_inversion_probe_burst automated nearest-neighbor sweep",
     },
     ThreatRuleSpec {
@@ -708,6 +740,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "function_arg_boundary_violation",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Tool Validator: tool_call_schema_param_injection injected extra privileged key",
     },
     ThreatRuleSpec {
@@ -728,6 +761,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "code_interpreter_host_env_probe",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Sandbox Guard: llm_container_jailbreak_escape blocked host filesystem traversal",
     },
     ThreatRuleSpec {
@@ -748,6 +782,7 @@ pub(super) const RULES_SAAS_NET_OT_AI: &[ThreatRuleSpec] = &[
             "forged_agent_delegation_token",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Event Bus Auth: a2a_agent_identity_spoof forged_agent_delegation_token rejected",
     },
 ];

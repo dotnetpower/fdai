@@ -90,6 +90,10 @@ fn evasion_normalizer_catches_url_encoded_and_sql_comment_obfuscation() {
 #[test]
 fn real_raw_production_logs_trigger_canonical_rules_without_synthetic_labels() {
     let raw_cases: &[(ThreatSurface, &str, &str)] = &[
+        (ThreatSurface::EndpointEdrXdr, "EDR ProcessCreate: tool.exe sekurlsa::logonpasswords", "SIGMA-EDR-CRED-003"),
+        (ThreatSurface::EndpointEdrXdr, "EDR ProcessCreate: C:\\Temp\\mimikatz.exe", "SIGMA-EDR-CRED-003"),
+        (ThreatSurface::EndpointEdrXdr, "EDR ProcessCreate: lsadump::dcsync /user:krbtgt", "SIGMA-EDR-CRED-004"),
+        (ThreatSurface::EndpointEdrXdr, "PowerShell ScriptBlock: [Ref].Assembly AmsiInitFailed = true", "SIGMA-EDR-PS-011"),
         (ThreatSurface::EndpointEdrXdr, "ProcessCreate cmdline=\"reg save HKLM\\SAM C:\\temp\\s.hiv\"", "SIGMA-AD-SAM-005"),
         (ThreatSurface::EndpointEdrXdr, "PowerShell ScriptBlock: Add-MpPreference -ExclusionPath C:\\Users\\Public", "SIGMA-WIN-DEFEXCL-016"),
         (ThreatSurface::EndpointEdrXdr, "auditd execve: chmod u+s /tmp/runner", "SIGMA-LIN-SUID-021"),
