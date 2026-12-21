@@ -1335,21 +1335,38 @@ if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
     echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} contains 0 published releases" >&2
     exit 1
   fi
-  _RH_SEMVER_SORT='sort_by((.id // "") | ltrimstr("v") | ltrimstr("V") | split("-")[0] | split(".") | map(tonumber? // 0))'
-  if [[ -n "$RELEASE_VERSION" ]]; then
-    RH_SELECTED_JSON="$(jq -c --arg ver "$RELEASE_VERSION" '[.releases[] | select(.id == $ver and (.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
-  elif [[ -n "$RELEASE_CHANNEL" ]]; then
-    RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null))] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+  RH_EXPORT_EXPIRES="$(jq -r '.expires_at // empty' "$RH_EXPORT_TMP" 2>/dev/null || true)"
+  if [[ -n "$RH_EXPORT_EXPIRES" ]]; then
+    NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if [[ "$RH_EXPORT_EXPIRES" < "$NOW_UTC" || "$RH_EXPORT_EXPIRES" == "$NOW_UTC" ]]; then
+      echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} has expired (expires_at=${RH_EXPORT_EXPIRES}, now=${NOW_UTC})" >&2
+      exit 1
+    fi
+  fi
+  if [[ -n "${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}" ]] && command -v "${FDAI_ENROLLMENT_HELPER:-fdai-hub}" >/dev/null 2>&1; then
+    VERIFIED_INSTALL_RELEASE="$("${FDAI_ENROLLMENT_HELPER:-fdai-hub}" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")"
+    SOURCE_REGISTRY="$(jq -er '.registry | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+    IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+    RH_LATEST_ID="$IMAGE_TAG"
+    echo "[deploy-console-azure] Cryptographically verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
   else
-    RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null)] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+    _RH_SEMVER_SORT='sort_by((.id // "") | ltrimstr("v") | ltrimstr("V") | split("-")[0] | split(".") | map(tonumber? // 0))'
+    if [[ -n "$RELEASE_VERSION" ]]; then
+      RH_SELECTED_JSON="$(jq -c --arg ver "$RELEASE_VERSION" '[.releases[] | select(.id == $ver and (.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
+    elif [[ -n "$RELEASE_CHANNEL" ]]; then
+      RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null))] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+    else
+      RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null)] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+    fi
+    RH_LATEST_ID="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
+    if [[ -z "$RH_LATEST_ID" ]]; then
+      echo "ERROR: no published, non-recalled release matched version='${RELEASE_VERSION:-latest}' channel='${RELEASE_CHANNEL:-any}' on ${RELEASE_HUB_URL} (refusing recalled release fallback)" >&2
+      exit 1
+    fi
+    echo "[deploy-console-azure] Verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
   fi
-  RH_LATEST_ID="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
-  if [[ -z "$RH_LATEST_ID" ]]; then
-    RH_LATEST_ID="$(jq -r "[.releases[]] | ${_RH_SEMVER_SORT} | last | .id // empty" "$RH_EXPORT_TMP")"
-  fi
-  echo "[deploy-console-azure] Verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
 
-  if [[ "$PUBLISH_RELEASE_HUB" -eq 0 && "$BUILD_FROM_SOURCE" -eq 0 && -z "$SOURCE_ACR" && -n "$RH_LATEST_ID" ]]; then
+  if [[ -z "$VERIFIED_INSTALL_RELEASE" && "$PUBLISH_RELEASE_HUB" -eq 0 && "$BUILD_FROM_SOURCE" -eq 0 && -z "$SOURCE_ACR" && -n "$RH_LATEST_ID" ]]; then
     RH_MANIFEST_REG="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '((.manifest | fromjson?) // {}) | (.distributions.oci.registry // .distributions.oci.source_acr // empty)' 2>/dev/null || true)"
     if [[ -z "$RH_MANIFEST_REG" ]]; then
       RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v4/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
@@ -1387,6 +1404,18 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
     if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
       pinned_image="$(application_image "$src_alt")" || exit 1
       src_selector="@${pinned_image##*@}"
+    elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
+      manifest_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$src_alt" '
+        ((.manifest | fromjson?) // {}) as $m
+        | (
+            ($m.images[]? | select(.component == $comp) | (.image_digest // .digest // empty))
+            // ($m.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+            // ($m.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+          ) // empty
+      ' 2>/dev/null | head -n 1 || true)"
+      if [[ "$manifest_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        src_selector="@${manifest_dg}"
+      fi
     fi
     for src_repo in "$dst_repo" "fdai/${src_alt}" "$src_alt"; do
       if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}${src_selector}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then

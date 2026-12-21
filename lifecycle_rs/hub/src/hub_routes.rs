@@ -485,6 +485,8 @@ async fn handle_approve_enrollment(
         allowed_regions: pending.allowed_regions,
         windows: Vec::new(),
         plan_duration_minutes: 60,
+        upgrade_policy: String::from("auto"),
+        approved_target_release: None,
         product: None,
         settings_digest: set_dig,
         configuration_digest: pending.configuration_digest,
@@ -559,7 +561,7 @@ async fn handle_get_plan(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_i
     else {
         return empty_resp(StatusCode::NO_CONTENT);
     };
-    json_resp(StatusCode::OK, &json!({
+    let mut payload = json!({
         "plan_id": plan.plan_id,
         "installation_id": plan.installation_id,
         "sequence": plan.sequence,
@@ -575,7 +577,11 @@ async fn handle_get_plan(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_i
         "expires_at": plan.expires_at,
         "exact_plan_digest": plan.exact_plan_digest,
         "signature": plan.signature,
-    }))
+    });
+    if let (Some(ref src_reg), Some(obj)) = (&plan.target_source_registry, payload.as_object_mut()) {
+        obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
+    }
+    json_resp(StatusCode::OK, &payload)
 }
 
 async fn handle_get_plan_detail(
@@ -586,7 +592,7 @@ async fn handle_get_plan_detail(
     let Some(plan) = guard.plans.get(&plan_id).filter(|p| p.installation_id == inst_id) else {
         return err_resp(&HubError::not_found("unknown_plan"));
     };
-    json_resp(StatusCode::OK, &json!({
+    let mut payload = json!({
         "plan_id": plan.plan_id,
         "installation_id": plan.installation_id,
         "sequence": plan.sequence,
@@ -606,7 +612,11 @@ async fn handle_get_plan_detail(
         "events": plan.events,
         "evaluations": plan.evaluations,
         "reports": plan.reports,
-    }))
+    });
+    if let (Some(ref src_reg), Some(obj)) = (&plan.target_source_registry, payload.as_object_mut()) {
+        obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
+    }
+    json_resp(StatusCode::OK, &payload)
 }
 
 async fn handle_post_state(
@@ -776,6 +786,9 @@ async fn handle_post_report(
     });
     if matches!(outcome.as_str(), "succeeded" | "applied") {
         if let Some(inst) = guard.installations.get_mut(&inst_id) {
+            if inst.approved_target_release.as_deref() == Some(target_rel.as_str()) {
+                inst.approved_target_release = None;
+            }
             inst.current_release = Some(target_rel);
             inst.reported_at = reported_at;
             inst.health = Some(observed_health.unwrap_or_else(|| String::from("healthy")));
@@ -928,6 +941,8 @@ async fn handle_get_execution_settings(State(st): State<Arc<LifecycleHubState>>,
         "product": inst.product,
         "windows": inst.windows,
         "plan_duration_minutes": inst.plan_duration_minutes,
+        "upgrade_policy": if inst.upgrade_policy.is_empty() { "auto" } else { inst.upgrade_policy.as_str() },
+        "approved_target_release": inst.approved_target_release,
     }))
 }
 
@@ -941,6 +956,11 @@ async fn handle_post_execution_settings(
     let conf = body.get("confirmation").and_then(Value::as_str).unwrap_or("");
     if conf != inst_id || expected.is_empty() {
         return err_resp(&HubError::unprocessable("execution_settings_invalid"));
+    }
+    if let Some(pol) = body.get("upgrade_policy").and_then(Value::as_str) {
+        if !matches!(pol.trim(), "auto" | "manual" | "patch-only-auto") {
+            return err_resp(&HubError::unprocessable("upgrade_policy_invalid"));
+        }
     }
     let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
     let Some(inst) = guard.installations.get_mut(&inst_id) else { return err_resp(&HubError::not_found("unknown_installation")); };
@@ -956,12 +976,46 @@ async fn handle_post_execution_settings(
     if let Some(dur) = body.get("plan_duration_minutes").and_then(Value::as_u64) {
         inst.plan_duration_minutes = dur.clamp(5, 1440) as u32;
     }
+    if let Some(pol) = body.get("upgrade_policy").and_then(Value::as_str) {
+        inst.upgrade_policy = pol.trim().to_string();
+    }
     let new_dig = compute_settings_digest(inst.product.as_deref(), &inst.windows, inst.plan_duration_minutes);
-    let changed = new_dig != inst.settings_digest;
+    let changed = new_dig != inst.settings_digest || body.contains_key("upgrade_policy");
     inst.settings_digest = new_dig.clone();
     LifecycleHubState::append_audit(&mut guard, "execution_settings_updated", &inst_id, &new_dig);
+    let _ = st.evaluate_and_plan_locked(&mut guard, &inst_id);
     if let Err(e) = st.persist(&guard) { return err_resp(&e); }
     json_resp(StatusCode::OK, &json!({"changed": changed, "settings_digest": new_dig}))
+}
+
+async fn handle_approve_upgrade(
+    State(st): State<Arc<LifecycleHubState>>,
+    AxPath(inst_id): AxPath<String>,
+    req: Request,
+) -> Response {
+    let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
+    let target_release = body.get("target_release_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let conf = body.get("confirmation").and_then(Value::as_str).unwrap_or("").trim();
+    if target_release.is_empty() || conf != target_release {
+        return err_resp(&HubError::unprocessable("upgrade_approval_invalid"));
+    }
+    let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
+    let Some(inst) = guard.installations.get_mut(&inst_id) else {
+        return err_resp(&HubError::not_found("unknown_installation"));
+    };
+    inst.approved_target_release = Some(target_release.clone());
+    LifecycleHubState::append_audit(&mut guard, "upgrade_approved", &inst_id, &target_release);
+    let eval = match st.evaluate_and_plan_locked(&mut guard, &inst_id) {
+        Ok(ev) => ev,
+        Err(e) => return err_resp(&e),
+    };
+    if let Err(e) = st.persist(&guard) { return err_resp(&e); }
+    json_resp(StatusCode::OK, &json!({
+        "installation_id": inst_id,
+        "approved_target_release": target_release,
+        "outcome": eval.outcome,
+        "plan_id": eval.plan_id,
+    }))
 }
 
 async fn handle_list_audit(
@@ -1289,22 +1343,28 @@ async fn handle_release_hub_catalog_preview(State(st): State<Arc<LifecycleHubSta
 
 async fn handle_release_hub_provision(State(st): State<Arc<LifecycleHubState>>, req: Request) -> Response {
     let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
-    let endpoint = match st.data.read() {
-        Ok(g) => g.release_connection.endpoint.clone(),
+    let (endpoint, pinned_pk, pinned_kid) = match st.data.read() {
+        Ok(g) => (
+            g.release_connection.endpoint.clone(),
+            g.catalog_trust.trusted_public_key_b64.clone(),
+            g.catalog_trust.trusted_key_id.clone(),
+        ),
         Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
     };
     let base = endpoint.trim_end_matches('/');
-    // Prefer the public read-only /v1/catalog/export so Entra-protected Release Hubs work without
-    // operator credentials; fall back to /v1/catalog for legacy local endpoints returning 404.
+    // Prefer the signed public read-only /v1/catalog/export; verify Ed25519 signature and freshness
+    // before admitting any release into Lifecycle Hub state.
     let fetched = match fetch_http_get_bounded(&format!("{base}/v1/catalog/export"), MAX_CATALOG_BYTES).await {
-        Ok((200, _, bytes)) => Ok((200, bytes)),
-        Ok((404, _, _)) => fetch_http_get_bounded(&format!("{base}/v1/catalog"), MAX_CATALOG_BYTES)
-            .await
-            .map(|(st, _, b)| (st, b)),
-        Ok((status, _, bytes)) => Ok((status, bytes)),
+        Ok((200, hdrs, bytes)) => Ok((200, hdrs, bytes, true)),
+        Ok((404, _, _)) if !st.remote_policy.is_remote_mode() && pinned_pk.is_none() => {
+            fetch_http_get_bounded(&format!("{base}/v1/catalog"), MAX_CATALOG_BYTES)
+                .await
+                .map(|(s, h, b)| (s, h, b, false))
+        }
+        Ok((status, hdrs, bytes)) => Ok((status, hdrs, bytes, true)),
         Err(e) => Err(e),
     };
-    let (status, bytes) = match fetched {
+    let (status, hdrs, bytes, is_export) = match fetched {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
@@ -1313,6 +1373,33 @@ async fn handle_release_hub_provision(State(st): State<Arc<LifecycleHubState>>, 
         Ok(v) => v,
         Err(_) => return err_resp(&HubError::unavailable("release_hub_invalid_catalog")),
     };
+    if is_export {
+        let now_s = format_utc_rfc3339_now();
+        let expires_at = cat_doc.get("expires_at").and_then(Value::as_str).unwrap_or("");
+        if !expires_at.is_empty() && expires_at <= now_s.as_str() {
+            return err_resp(&HubError::conflict("catalog_expired"));
+        }
+        let sig = hdrs.get("x-fdai-export-signature").and_then(|v| v.to_str().ok()).unwrap_or("");
+        let hdr_kid = hdrs.get("x-fdai-export-key-id").and_then(|v| v.to_str().ok());
+        if let Some(ref pk) = pinned_pk {
+            if let (Some(ref pkid), Some(hkid)) = (&pinned_kid, hdr_kid) {
+                if hkid != pkid {
+                    return err_resp(&HubError::conflict("untrusted_catalog_key_id"));
+                }
+            }
+            if !LifecycleHubState::verify_ed25519_b64(pk, &bytes, sig) {
+                return err_resp(&HubError::conflict("catalog_signature_invalid"));
+            }
+        } else if st.remote_policy.is_remote_mode() {
+            return err_resp(&HubError::conflict("catalog_trust_not_configured"));
+        } else if !sig.is_empty() {
+            if let Some(doc_pk) = cat_doc.get("public_key_b64").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+                if !LifecycleHubState::verify_ed25519_b64(doc_pk, &bytes, sig) {
+                    return err_resp(&HubError::conflict("catalog_signature_invalid"));
+                }
+            }
+        }
+    }
     let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
     match provision_from_release_catalog(&st, &mut guard, base, &cat_doc, &body) {
         Ok(receipt) => {
@@ -1754,6 +1841,7 @@ pub fn build_lifecycle_hub_router_with_bootstrap(defaults: BootstrapDefaults) ->
             }
         }
     }
+    let _ = spawn_catalog_update_poller(Arc::clone(&state));
     build_lifecycle_hub_router_with_state_and_bootstrap(state, defaults)
 }
 
@@ -1793,6 +1881,7 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
         .route("/v1/installations/{installation_id}/suppressions", post(handle_post_suppression))
         .route("/v1/installations/{installation_id}/suppressions/lift", post(handle_lift_suppression))
         .route("/v1/installations/{installation_id}/execution-settings", get(handle_get_execution_settings).post(handle_post_execution_settings))
+        .route("/v1/installations/{installation_id}/approve-upgrade", post(handle_approve_upgrade))
         .route("/v1/installations/{installation_id}/application-binding", get(handle_get_execution_settings).post(handle_post_execution_settings))
         .route("/v1/installations/{installation_id}/channel", post(handle_update_installation_channel))
         .route("/v1/installations/{installation_id}/recompute", post(handle_recompute))
@@ -1836,6 +1925,29 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
 
 pub fn build_lifecycle_hub_router() -> Router {
     build_lifecycle_hub_router_with_state(LifecycleHubState::open_from_env())
+}
+
+/// Spawns a bounded background poller that periodically runs `execute_live_update_check`
+/// against the configured Release Hub to stage reviewed catalog candidates without auto-mutating
+/// workloads. Disabled when `FDAI_LIFECYCLE_HUB_AUTO_POLL_INTERVAL_SECS=0`.
+pub fn spawn_catalog_update_poller(state: Arc<LifecycleHubState>) -> Option<tokio::task::JoinHandle<()>> {
+    let interval_secs = std::env::var("FDAI_LIFECYCLE_HUB_AUTO_POLL_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(300);
+    if interval_secs == 0 || tokio::runtime::Handle::try_current().is_err() {
+        return None;
+    }
+    let period = std::time::Duration::from_secs(interval_secs.clamp(15, 86_400));
+    Some(tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(period);
+        // First tick fires immediately; delay initial network poll until first interval elapses.
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            let _ = execute_live_update_check(&state).await;
+        }
+    }))
 }
 
 #[cfg(test)]

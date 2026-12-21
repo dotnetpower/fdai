@@ -8,7 +8,7 @@ use fdai_hub::hub_routes::build_lifecycle_hub_router_with_state;
 use fdai_hub::hub_state::{AcceptedCatalogRelease, AcceptedCatalogState, LifecycleHubState};
 use fdai_http_runtime::axum::extract::{Path, State};
 use fdai_http_runtime::axum::http::StatusCode;
-use fdai_http_runtime::axum::routing::get;
+use fdai_http_runtime::axum::routing::{get, post};
 use fdai_http_runtime::axum::{Json, Router};
 use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
 use fdai_http_runtime::base64::Engine as _;
@@ -36,8 +36,38 @@ struct MockAppState {
 struct MockArmState {
     apps: Arc<Mutex<BTreeMap<String, MockAppState>>>,
     patch_order: Arc<Mutex<Vec<(String, String)>>>,
+    imported_images: Arc<Mutex<Vec<(String, String, String)>>>,
+    fail_import: Arc<AtomicBool>,
     console_healthy: Arc<AtomicBool>,
     console_fail_open_auth: Arc<AtomicBool>,
+}
+
+async fn mock_import_acr_image(
+    State(st): State<MockArmState>,
+    Path((_sub, _rg, acr_name)): Path<(String, String, String)>,
+    Json(body): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    if st.fail_import.load(Ordering::SeqCst) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": { "message": "source registry pull denied" } })),
+        );
+    }
+    let src_uri = body
+        .pointer("/source/registryUri")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let src_img = body
+        .pointer("/source/sourceImage")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    st.imported_images
+        .lock()
+        .unwrap()
+        .push((acr_name, src_uri, src_img));
+    (StatusCode::ACCEPTED, Json(json!({ "status": "Succeeded" })))
 }
 
 async fn mock_get_app(
@@ -117,6 +147,10 @@ async fn spawn_mock_arm_and_console(state: MockArmState) -> (String, String) {
             "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.App/containerApps/{app}",
             get(mock_get_app).patch(mock_patch_app),
         )
+        .route(
+            "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.ContainerRegistry/registries/{acr}/importImage",
+            post(mock_import_acr_image),
+        )
         .with_state(state.clone());
     let arm_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let arm_addr = arm_listener.local_addr().unwrap();
@@ -171,6 +205,16 @@ async fn spawn_hub_with_release(
     release_id: &str,
     images: Vec<Value>,
 ) -> (String, String, String, Arc<LifecycleHubState>) {
+    spawn_hub_with_release_and_source(installation_id, inst_pub_b64, release_id, images, None).await
+}
+
+async fn spawn_hub_with_release_and_source(
+    installation_id: &str,
+    inst_pub_b64: &str,
+    release_id: &str,
+    images: Vec<Value>,
+    source_registry: Option<String>,
+) -> (String, String, String, Arc<LifecycleHubState>) {
     let hub_state = LifecycleHubState::open_ephemeral_with_dev_channel("http://127.0.0.1:8022", true);
     {
         let mut data = hub_state.data.write().unwrap();
@@ -190,6 +234,7 @@ async fn spawn_hub_with_release(
                 schema_target: Some(1),
                 schema_range: None,
                 images,
+                source_registry,
                 recall_notices: Vec::new(),
             }],
             channels,
@@ -207,6 +252,8 @@ async fn spawn_hub_with_release(
                 allowed_regions: vec![String::from("koreacentral")],
                 windows: Vec::new(),
                 plan_duration_minutes: 60,
+                upgrade_policy: String::from("auto"),
+                approved_target_release: None,
                 product: Some(String::from("fdai-console")),
                 settings_digest: String::from("set-1"),
                 configuration_digest: String::from("cfg-1"),
@@ -279,6 +326,8 @@ fn initial_mock_apps() -> MockArmState {
     MockArmState {
         apps: Arc::new(Mutex::new(apps)),
         patch_order: Arc::new(Mutex::new(Vec::new())),
+        imported_images: Arc::new(Mutex::new(Vec::new())),
+        fail_import: Arc::new(AtomicBool::new(false)),
         console_healthy: Arc::new(AtomicBool::new(true)),
         console_fail_open_auth: Arc::new(AtomicBool::new(false)),
     }
@@ -470,5 +519,126 @@ async fn aca_dry_run_blocks_unconfigured_registry_without_mutating_apps() {
     assert!(
         mock_arm.patch_order.lock().unwrap().is_empty(),
         "dry-run rejection must perform zero ARM mutations"
+    );
+}
+
+#[tokio::test]
+async fn aca_upgrade_imports_digest_pinned_images_across_acr_before_rollout() {
+    let mock_arm = initial_mock_apps();
+    let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
+    let (key_file, journal_file, inst_pub_b64) = temp_agent_files("xacr-ok");
+    let dg_core = format!("sha256:{}", "a".repeat(64));
+    let dg_op = format!("sha256:{}", "b".repeat(64));
+    let dg_con = format!("sha256:{}", "c".repeat(64));
+
+    let (hub_url, hub_key_id, hub_pub_b64, hub_state) = spawn_hub_with_release_and_source(
+        "inst-aca-xacr",
+        &inst_pub_b64,
+        "0.5.7",
+        vec![
+            json!({ "component": "core-control-plane", "image_digest": dg_core }),
+            json!({ "component": "operator-service", "image_digest": dg_op }),
+            json!({ "component": "console-v4", "image_digest": dg_con }),
+        ],
+        Some(String::from("crvendor.azurecr.io")),
+    )
+    .await;
+
+    let mut aca_cfg = AcaTargetConfig::default_console_stack(
+        TEST_SUB.to_string(),
+        TEST_RG.to_string(),
+        Some(console_url),
+    );
+    aca_cfg.arm_base_url = arm_url;
+    aca_cfg.poll_ready_interval_ms = 10;
+    let executor =
+        AcaWorkloadExecutor::new(aca_cfg, Arc::new(StaticTokenProvider::new("mock-arm-token")))
+            .unwrap();
+
+    let reconciler = AgentReconciler::new(ReconcilerConfig {
+        hub_url,
+        installation_id: String::from("inst-aca-xacr"),
+        namespace: String::from("fdai"),
+        registry_prefix: TEST_REGISTRY.to_string(),
+        pinned_hub_key_id: hub_key_id,
+        pinned_hub_public_key_b64: hub_pub_b64,
+        allowed_entities: BTreeSet::from([String::from("inst-aca-xacr-core")]),
+        journal_path: journal_file,
+        key_file,
+        poll_interval_secs: 1,
+        rollout_timeout_secs: 20,
+        dry_run_only: false,
+        max_cycles: Some(1),
+    })
+    .unwrap();
+
+    let outcome = reconciler.reconcile_once(&executor).await.unwrap();
+    assert!(
+        matches!(outcome, ReconcileOutcome::Applied { ref target_release_id, .. } if target_release_id == "0.5.7"),
+        "expected Applied(0.5.7), got {outcome:?}"
+    );
+
+    let imports = mock_arm.imported_images.lock().unwrap().clone();
+    assert_eq!(imports.len(), 3, "all 3 digest-pinned images must be imported into customer ACR");
+    assert_eq!(imports[0], (String::from("crtest"), String::from("crvendor.azurecr.io"), format!("fdai-core-control-plane@{dg_core}")));
+    assert_eq!(imports[1], (String::from("crtest"), String::from("crvendor.azurecr.io"), format!("fdai-operator-service@{dg_op}")));
+    assert_eq!(imports[2], (String::from("crtest"), String::from("crvendor.azurecr.io"), format!("fdai-console-v4@{dg_con}")));
+
+    let data = hub_state.data.read().unwrap();
+    assert_eq!(data.installations.get("inst-aca-xacr").unwrap().current_release.as_deref(), Some("0.5.7"));
+}
+
+#[tokio::test]
+async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fails() {
+    let mock_arm = initial_mock_apps();
+    mock_arm.fail_import.store(true, Ordering::SeqCst);
+    let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
+    let (key_file, journal_file, inst_pub_b64) = temp_agent_files("xacr-fail");
+
+    let (hub_url, hub_key_id, hub_pub_b64, _hub_state) = spawn_hub_with_release_and_source(
+        "inst-aca-xacr-fail",
+        &inst_pub_b64,
+        "0.5.8",
+        vec![json!({ "component": "console-v4", "image_digest": format!("sha256:{}", "d".repeat(64)) })],
+        Some(String::from("crvendor.azurecr.io")),
+    )
+    .await;
+
+    let mut aca_cfg = AcaTargetConfig::default_console_stack(
+        TEST_SUB.to_string(),
+        TEST_RG.to_string(),
+        Some(console_url),
+    );
+    aca_cfg.arm_base_url = arm_url;
+    aca_cfg.poll_ready_interval_ms = 10;
+    let executor =
+        AcaWorkloadExecutor::new(aca_cfg, Arc::new(StaticTokenProvider::new("mock-arm-token")))
+            .unwrap();
+
+    let reconciler = AgentReconciler::new(ReconcilerConfig {
+        hub_url,
+        installation_id: String::from("inst-aca-xacr-fail"),
+        namespace: String::from("fdai"),
+        registry_prefix: TEST_REGISTRY.to_string(),
+        pinned_hub_key_id: hub_key_id,
+        pinned_hub_public_key_b64: hub_pub_b64,
+        allowed_entities: BTreeSet::from([String::from("inst-aca-xacr-fail-core")]),
+        journal_path: journal_file,
+        key_file,
+        poll_interval_secs: 1,
+        rollout_timeout_secs: 10,
+        dry_run_only: false,
+        max_cycles: Some(1),
+    })
+    .unwrap();
+
+    let outcome = reconciler.reconcile_once(&executor).await.unwrap();
+    assert!(
+        matches!(outcome, ReconcileOutcome::Failed { ref reason_code, .. } if reason_code == "image_sync_failed"),
+        "expected image_sync_failed, got {outcome:?}"
+    );
+    assert!(
+        mock_arm.patch_order.lock().unwrap().is_empty(),
+        "failed cross-ACR import must mutate zero ACA apps"
     );
 }

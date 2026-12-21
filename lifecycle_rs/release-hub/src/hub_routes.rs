@@ -2,10 +2,10 @@
 
 use crate::hub_state::{
     format_unix_rfc3339, is_custom_channel, is_hex_len, is_valid_channel,
-    is_valid_component_slug, is_valid_semver, now_unix_secs, parse_strict_json_object,
-    sha256_hex, CapabilityRecallRecord, CatalogError, CatalogEvent, PromotionRunReceipt,
-    ReleaseHubState, StoredRelease, CANDIDATE_DOCKER_TAGS, MAX_BODY_BYTES, MAX_STENCIL_BODY_BYTES,
-    OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+    is_valid_component_slug, is_valid_semver, is_valid_sha256_digest, now_unix_secs,
+    parse_strict_json_object, sha256_hex, CapabilityRecallRecord, CatalogError, CatalogEvent,
+    PromotionRunReceipt, ReleaseHubState, StoredRelease, CANDIDATE_DOCKER_TAGS, MAX_BODY_BYTES,
+    MAX_STENCIL_BODY_BYTES, OCI_IMAGE_MANIFEST_MEDIA_TYPE,
 };
 use crate::hub_downloads::build_downloads_routes;
 use crate::hub_stencil_routes::{build_stencil_and_customer_routes, require_customer_grant};
@@ -538,6 +538,23 @@ async fn handle_release_action(
             if manifest_raw.len() > 1_048_576 {
                 return err_resp(&CatalogError::unprocessable("Release manifest exceeds 1 MiB limit."));
             }
+            if let Some(sc) = parsed_m.get("source_commit").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+                let valid_sha = sc.len() == 40
+                    && sc.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                    && sc.bytes().any(|b| b != b'0');
+                if !valid_sha {
+                    return err_resp(&CatalogError::unprocessable("Manifest source_commit must be a non-zero 40-char lowercase hex git SHA."));
+                }
+            }
+            if let Some(imgs) = parsed_m.get("images").and_then(Value::as_array) {
+                for item in imgs {
+                    if let Some(dg) = item.get("image_digest").or_else(|| item.get("digest")).and_then(Value::as_str) {
+                        if !is_valid_sha256_digest(dg.trim()) {
+                            return err_resp(&CatalogError::unprocessable("Manifest image_digest must be a valid sha256 digest."));
+                        }
+                    }
+                }
+            }
             let digest = sha256_hex(manifest_raw.as_bytes());
             let stencil_id = parsed_m
                 .get("stencil")
@@ -658,6 +675,10 @@ async fn handle_release_action(
             if !is_valid_channel(&src_ch) || !is_valid_channel(&tgt_ch) || src_ch == tgt_ch {
                 return err_resp(&CatalogError::unprocessable("Invalid or identical source and target channel."));
             }
+            let allow_skip_rc = body.get("allow_skip_rc").and_then(Value::as_bool).unwrap_or(false);
+            if src_ch == "DEV" && tgt_ch == "RELEASE" && !allow_skip_rc {
+                return err_resp(&CatalogError::conflict("Promoting directly from DEV to RELEASE is blocked; promote to RELEASE_CANDIDATE first."));
+            }
             let ch_conf = body.get("channel_confirmation").and_then(Value::as_str);
             if is_custom_channel(&tgt_ch) {
                 if ch_conf != Some(tgt_ch.as_str()) {
@@ -693,8 +714,24 @@ async fn handle_release_action(
             let got_labels: BTreeSet<String> = body.get("labels").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
                 .unwrap_or_default();
-            let min_soak = body.get("min_soak_seconds").and_then(Value::as_u64).unwrap_or(0);
-            let min_canaries = body.get("min_healthy_canaries").and_then(Value::as_u64).unwrap_or(0);
+            let env_min_soak = if tgt_ch == "RELEASE" {
+                std::env::var("FDAI_RELEASE_HUB_MIN_RELEASE_SOAK_SECS")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let env_min_canaries = if tgt_ch == "RELEASE" {
+                std::env::var("FDAI_RELEASE_HUB_MIN_RELEASE_CANARIES")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<u64>().ok())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let min_soak = body.get("min_soak_seconds").and_then(Value::as_u64).unwrap_or(0).max(env_min_soak);
+            let min_canaries = body.get("min_healthy_canaries").and_then(Value::as_u64).unwrap_or(0).max(env_min_canaries);
             let max_timeout = body.get("max_stage_timeout_seconds").and_then(Value::as_u64).unwrap_or(3600);
             if max_timeout == 0 {
                 return err_resp(&CatalogError::unprocessable("max_stage_timeout_seconds must be >= 1."));
@@ -1259,6 +1296,195 @@ mod tests {
         )
         .await;
         assert_eq!(bad_dg_code, StatusCode::UNPROCESSABLE_ENTITY);
+
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn promotion_ring_enforces_rc_before_release_and_manifest_metadata_validation() {
+        let st = ReleaseHubState::open_ephemeral();
+        let app = build_release_hub_router_with_state(st.clone());
+        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else { return; };
+        let Ok(addr) = listener.local_addr() else { return; };
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        // Invalid source_commit MUST be rejected with 422
+        let (bad_commit_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/0.7.0/register",
+            Some(
+                json!({
+                    "revision": 0,
+                    "confirmation": "0.7.0",
+                    "reason": "Invalid commit check",
+                    "manifest": json!({
+                        "schema_version": "fdai.application-release.v1",
+                        "release_id": "0.7.0",
+                        "source_commit": "not-a-sha"
+                    }).to_string()
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(bad_commit_code, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Invalid image digest MUST be rejected with 422
+        let (bad_img_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/0.7.0/register",
+            Some(
+                json!({
+                    "revision": 0,
+                    "confirmation": "0.7.0",
+                    "reason": "Invalid digest check",
+                    "manifest": json!({
+                        "schema_version": "fdai.application-release.v1",
+                        "release_id": "0.7.0",
+                        "source_commit": "a".repeat(40),
+                        "images": [{"component": "console-v4", "image_digest": "latest"}]
+                    }).to_string()
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(bad_img_code, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // Register & publish valid release on DEV
+        let valid_manifest = json!({
+            "schema_version": "fdai.application-release.v1",
+            "release_id": "0.7.0",
+            "source_commit": "b".repeat(40),
+            "images": [{"component": "console-v4", "image_digest": format!("sha256:{}", "c".repeat(64))}]
+        })
+        .to_string();
+        let (reg_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/0.7.0/register",
+            Some(
+                json!({
+                    "revision": 0,
+                    "confirmation": "0.7.0",
+                    "reason": "Register valid release",
+                    "manifest": valid_manifest
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(reg_code, StatusCode::OK);
+
+        let (pub_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/0.7.0/publish",
+            Some(
+                json!({
+                    "revision": 1,
+                    "confirmation": "0.7.0",
+                    "reason": "Publish signed release to DEV"
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(pub_code, StatusCode::OK);
+
+        // Skipping RELEASE_CANDIDATE (DEV -> RELEASE directly) MUST fail with 409
+        let (skip_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/0.7.0/promote",
+            Some(
+                json!({
+                    "revision": 2,
+                    "confirmation": "0.7.0",
+                    "source_channel": "DEV",
+                    "target_channel": "RELEASE",
+                    "reason": "Attempt direct skip"
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(skip_code, StatusCode::CONFLICT);
+
+        // Promote DEV -> RELEASE_CANDIDATE succeeds
+        let (rc_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/0.7.0/promote",
+            Some(
+                json!({
+                    "revision": 2,
+                    "confirmation": "0.7.0",
+                    "source_channel": "DEV",
+                    "target_channel": "RELEASE_CANDIDATE",
+                    "reason": "Promote to RC"
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(rc_code, StatusCode::OK);
+
+        // Promote RC -> RELEASE with unsatisfied soak/canary gate MUST fail with 409
+        let (blocked_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/0.7.0/promote",
+            Some(
+                json!({
+                    "revision": 3,
+                    "confirmation": "0.7.0",
+                    "source_channel": "RELEASE_CANDIDATE",
+                    "target_channel": "RELEASE",
+                    "min_healthy_canaries": 1,
+                    "min_soak_seconds": 3600,
+                    "canary_observations": [{"release_id": "0.7.0", "healthy": true, "soak_seconds": 60}],
+                    "reason": "Promote without full soak"
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(blocked_code, StatusCode::CONFLICT);
+
+        // Promote RC -> RELEASE with satisfied canary soak succeeds
+        let (rel_code, _, _) = send_req(
+            addr.port(),
+            "POST",
+            "/v1/releases/0.7.0/promote",
+            Some(
+                json!({
+                    "revision": 3,
+                    "confirmation": "0.7.0",
+                    "source_channel": "RELEASE_CANDIDATE",
+                    "target_channel": "RELEASE",
+                    "min_healthy_canaries": 1,
+                    "min_soak_seconds": 3600,
+                    "canary_observations": [{"release_id": "0.7.0", "healthy": true, "soak_seconds": 7200}],
+                    "reason": "Promote after canary soak"
+                })
+                .to_string(),
+            ),
+            None,
+        )
+        .await;
+        assert_eq!(rel_code, StatusCode::OK);
 
         srv.abort();
     }

@@ -146,6 +146,7 @@ async fn signed_plan_embeds_target_images_and_verifies_signed_agent_reports() {
                     json!({"component": "console-v4", "image_digest": dg_console}),
                     json!({"component": "core-control-plane", "image_digest": dg_core}),
                 ],
+                source_registry: None,
                 recall_notices: Vec::new(),
                 recalled: false,
             }],
@@ -258,6 +259,7 @@ async fn catalog_releases_returns_newest_semver_first() {
             schema_target: Some(1),
             schema_range: None,
             images: Vec::new(),
+            source_registry: None,
             recall_notices: Vec::new(),
             recalled: false,
         };
@@ -291,4 +293,263 @@ async fn catalog_releases_returns_newest_semver_first() {
     assert_eq!(ids, vec!["0.5.10", "0.5.5", "0.5.5-rc.1", "0.5.4", "0.5.2", "0.5.0"]);
 
     srv.abort();
+}
+
+#[tokio::test]
+async fn maintenance_windows_and_upgrade_policies_gate_plan_issuance_until_approved() {
+    let st = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(st.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+
+    // Enroll installation at 0.5.1
+    let (c1, _) = send_req(
+        addr.port(),
+        "POST",
+        "/v1/installations/inst-gov/enrollment",
+        Some(json!({
+            "installation_key_id": "key-gov-01",
+            "channel": "RELEASE",
+            "entities": [{"entity_id": "inst-gov-core", "kind": "application", "managed": true, "release_id": "0.5.1", "health": "healthy"}]
+        }).to_string()),
+    ).await;
+    assert_eq!(c1, StatusCode::ACCEPTED);
+    let (c2, _) = send_req(
+        addr.port(),
+        "POST",
+        "/v1/installations/inst-gov/enrollment/approve",
+        Some(json!({"installation_key_id": "key-gov-01"}).to_string()),
+    ).await;
+    assert_eq!(c2, StatusCode::OK);
+
+    // Seed 0.5.2 (patch) and 0.6.0 (minor) on RELEASE with source_registry
+    {
+        let mut g = st.data.write().expect("write");
+        let mk = |id: &str| crate::hub_state::AcceptedCatalogRelease {
+            release_id: String::from(id),
+            digest: sha256_hex(id.as_bytes()),
+            source_commit: "a".repeat(40),
+            platform_tag: format!("v{id}"),
+            channels: vec![String::from("RELEASE")],
+            schema_target: Some(1),
+            schema_range: None,
+            images: vec![json!({"component": "console-v4", "image_digest": format!("sha256:{}", "1".repeat(64))})],
+            source_registry: Some(String::from("crvendor.azurecr.io")),
+            recall_notices: Vec::new(),
+            recalled: false,
+        };
+        g.accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
+            revision: 2,
+            sha256: sha256_hex(b"cat-gov"),
+            expires_at: String::from("2099-01-01T00:00:00Z"),
+            releases: vec![mk("0.5.2")],
+            channels: BTreeMap::from([(String::from("RELEASE"), vec![String::from("0.5.2")])]),
+        });
+    }
+
+    // 1. Closed future maintenance window MUST block Plan issuance with outcome=waiting
+    let (_, sb) = send_req(addr.port(), "GET", "/v1/installations/inst-gov/execution-settings", None).await;
+    let sdoc: Value = serde_json::from_slice(&sb).expect("settings");
+    let sd = sdoc["settings_digest"].as_str().expect("digest");
+    let (sc, _) = send_req(
+        addr.port(),
+        "POST",
+        "/v1/installations/inst-gov/execution-settings",
+        Some(json!({
+            "expected_settings_digest": sd,
+            "confirmation": "inst-gov",
+            "windows": [{"start": "2099-01-01T02:00:00Z", "duration_minutes": 60, "timezone": "UTC", "allows_downtime": false}],
+            "upgrade_policy": "auto"
+        }).to_string()),
+    ).await;
+    assert_eq!(sc, StatusCode::OK);
+    let (pc_wait, _) = send_req(addr.port(), "GET", "/v1/installations/inst-gov/plan", None).await;
+    assert_eq!(pc_wait, StatusCode::NO_CONTENT);
+    {
+        let g = st.data.read().expect("read");
+        let ev = g.installations["inst-gov"].last_evaluation.as_ref().expect("eval");
+        assert_eq!(ev.outcome, "waiting");
+        assert!(ev.checks[0].blocks.iter().any(|b| b["reason_code"] == "outside_maintenance_window"));
+    }
+
+    // 2. Open window + manual policy MUST hold until operator approves 0.5.2
+    let (_, sb2) = send_req(addr.port(), "GET", "/v1/installations/inst-gov/execution-settings", None).await;
+    let sdoc2: Value = serde_json::from_slice(&sb2).expect("settings2");
+    let sd2 = sdoc2["settings_digest"].as_str().expect("digest2");
+    let (sc2, _) = send_req(
+        addr.port(),
+        "POST",
+        "/v1/installations/inst-gov/execution-settings",
+        Some(json!({
+            "expected_settings_digest": sd2,
+            "confirmation": "inst-gov",
+            "windows": [],
+            "upgrade_policy": "manual"
+        }).to_string()),
+    ).await;
+    assert_eq!(sc2, StatusCode::OK);
+    let (pc_manual, _) = send_req(addr.port(), "GET", "/v1/installations/inst-gov/plan", None).await;
+    assert_eq!(pc_manual, StatusCode::NO_CONTENT);
+
+    // Explicit operator approval issues signed Plan carrying target_source_registry
+    let (ap_code, ap_body) = send_req(
+        addr.port(),
+        "POST",
+        "/v1/installations/inst-gov/approve-upgrade",
+        Some(json!({"target_release_id": "0.5.2", "confirmation": "0.5.2"}).to_string()),
+    ).await;
+    assert_eq!(ap_code, StatusCode::OK);
+    let ap_doc: Value = serde_json::from_slice(&ap_body).expect("ap");
+    assert_eq!(ap_doc["outcome"], "issued");
+
+    let (pc_ok, pb_ok) = send_req(addr.port(), "GET", "/v1/installations/inst-gov/plan", None).await;
+    assert_eq!(pc_ok, StatusCode::OK);
+    let plan: Value = serde_json::from_slice(&pb_ok).expect("plan");
+    assert_eq!(plan["target_release_id"], "0.5.2");
+    assert_eq!(plan["target_source_registry"], "crvendor.azurecr.io");
+
+    // 3. patch-only-auto policy blocks minor jump 0.5.1 -> 0.6.0
+    {
+        let mut g = st.data.write().expect("write");
+        let inst = g.installations.get_mut("inst-gov").expect("inst");
+        inst.upgrade_policy = String::from("patch-only-auto");
+        inst.approved_target_release = None;
+        if let Some(ref mut cat) = g.accepted_catalog {
+            cat.releases = vec![crate::hub_state::AcceptedCatalogRelease {
+                release_id: String::from("0.6.0"),
+                digest: sha256_hex(b"0.6.0"),
+                source_commit: "b".repeat(40),
+                platform_tag: String::from("v0.6.0"),
+                channels: vec![String::from("RELEASE")],
+                schema_target: Some(2),
+                schema_range: None,
+                images: vec![json!({"component": "console-v4", "image_digest": format!("sha256:{}", "2".repeat(64))})],
+                source_registry: Some(String::from("crvendor.azurecr.io")),
+                recall_notices: Vec::new(),
+                recalled: false,
+            }];
+            cat.channels.insert(String::from("RELEASE"), vec![String::from("0.6.0")]);
+        }
+        let ev = st.evaluate_and_plan_locked(&mut g, "inst-gov").expect("eval");
+        assert_eq!(ev.outcome, "waiting");
+        assert!(ev.checks[0].blocks.iter().any(|b| b["reason_code"] == "minor_or_major_approval_required"));
+    }
+
+    srv.abort();
+}
+
+#[tokio::test]
+async fn catalog_diff_tracks_recalls_and_schema_widening_and_provision_rejects_bad_signature() {
+    // 1. compute_catalog_diff accurately flags new_recalls and schema_widened
+    let cur = crate::hub_state::AcceptedCatalogState {
+        revision: 1,
+        sha256: sha256_hex(b"rev1"),
+        expires_at: String::from("2099-01-01T00:00:00Z"),
+        releases: vec![crate::hub_state::AcceptedCatalogRelease {
+            release_id: String::from("0.5.1"),
+            digest: sha256_hex(b"0.5.1"),
+            source_commit: "a".repeat(40),
+            platform_tag: String::from("v0.5.1"),
+            channels: vec![String::from("RELEASE")],
+            schema_target: Some(1),
+            schema_range: None,
+            images: Vec::new(),
+            source_registry: None,
+            recall_notices: Vec::new(),
+            recalled: false,
+        }],
+        channels: BTreeMap::from([(String::from("RELEASE"), vec![String::from("0.5.1")])]),
+    };
+    let next_rels = vec![
+        crate::hub_state::AcceptedCatalogRelease {
+            release_id: String::from("0.5.1"),
+            digest: sha256_hex(b"0.5.1"),
+            source_commit: "a".repeat(40),
+            platform_tag: String::from("v0.5.1"),
+            channels: vec![String::from("RELEASE")],
+            schema_target: Some(1),
+            schema_range: None,
+            images: Vec::new(),
+            source_registry: None,
+            recall_notices: Vec::new(),
+            recalled: true,
+        },
+        crate::hub_state::AcceptedCatalogRelease {
+            release_id: String::from("0.5.2"),
+            digest: sha256_hex(b"0.5.2"),
+            source_commit: "b".repeat(40),
+            platform_tag: String::from("v0.5.2"),
+            channels: vec![String::from("RELEASE")],
+            schema_target: Some(3),
+            schema_range: None,
+            images: Vec::new(),
+            source_registry: None,
+            recall_notices: Vec::new(),
+            recalled: false,
+        },
+    ];
+    let diff = compute_catalog_diff(
+        Some(&cur),
+        &next_rels,
+        &BTreeMap::from([(String::from("RELEASE"), vec![String::from("0.5.1"), String::from("0.5.2")])]),
+    );
+    assert_eq!(diff["new_recalls"], json!(["0.5.1"]));
+    assert_eq!(diff["schema_widened"], json!(true));
+
+    // 2. /v1/release-hub/provision MUST reject a tampered signature when trust is pinned
+    let rng = SystemRandom::new();
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("keygen");
+    let kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("kp");
+    let pub_b64 = B64.encode(kp.public_key().as_ref());
+
+    let fake_rh = Router::new().route(
+        "/v1/catalog/export",
+        get(move || async move {
+            Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "application/json")
+                .header("x-fdai-export-signature", B64.encode(b"tampered-signature-bytes-000000000000000000000000000000000000"))
+                .header("x-fdai-export-key-id", "vendor-k1")
+                .body(Body::from(json!({
+                    "revision": 5,
+                    "expires_at": "2099-01-01T00:00:00Z",
+                    "releases": [{"id": "0.5.2", "channels": ["RELEASE"], "published_at": "2026-12-20T00:00:00Z", "recalled_at": null, "manifest": "{}"}],
+                    "channels": {"RELEASE": ["0.5.2"]}
+                }).to_string()))
+                .unwrap()
+        }),
+    );
+    let rh_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind rh");
+    let rh_addr = rh_listener.local_addr().expect("rh addr");
+    let rh_srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(rh_listener, fake_rh).await;
+    });
+
+    let st = LifecycleHubState::open_ephemeral(&format!("http://127.0.0.1:{}", rh_addr.port()));
+    {
+        let mut g = st.data.write().expect("write");
+        g.catalog_trust.trusted_key_id = Some(String::from("vendor-k1"));
+        g.catalog_trust.trusted_public_key_b64 = Some(pub_b64);
+    }
+    let app = build_lifecycle_hub_router_with_state(st);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind hub");
+    let addr = listener.local_addr().expect("hub addr");
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+
+    let (code, body) = send_req(
+        addr.port(),
+        "POST",
+        "/v1/release-hub/provision",
+        Some(json!({"installation_id": "inst-tamper", "release_id": "0.5.2", "channel": "RELEASE"}).to_string()),
+    ).await;
+    assert_eq!(code, StatusCode::CONFLICT);
+    assert!(String::from_utf8_lossy(&body).contains("catalog_signature_invalid"));
+
+    srv.abort();
+    rh_srv.abort();
 }

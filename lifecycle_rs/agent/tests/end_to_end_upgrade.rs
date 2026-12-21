@@ -528,6 +528,7 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
             String::from("console-v4"),
             format!("sha256:{}", "1".repeat(64)),
         )]),
+        target_source_registry: None,
         target_schema_revision: Some(3),
         source_state_digest: "f".repeat(64),
         configuration_digest: "a".repeat(64),
