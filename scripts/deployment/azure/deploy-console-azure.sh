@@ -107,6 +107,14 @@ validate_safe_slug() {
   fi
 }
 
+validate_vnet_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$ ]]; then
+    echo "ERROR: invalid ${label} '${val}' (1..64 chars, start/end with [A-Za-z0-9], allowed: [A-Za-z0-9._-])" >&2
+    exit 2
+  fi
+}
+
 validate_azure_resource_group() {
   local label="$1" val="$2"
   if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._()-]{0,89}$ || "$val" == *. || "$val" == *..* ]]; then
@@ -326,7 +334,7 @@ case "$DATABASE_MODE" in
     exit 2
     ;;
 esac
-[[ -n "$VNET_NAME_OVERRIDE" ]] && validate_safe_slug "--vnet-name" "$VNET_NAME_OVERRIDE"
+[[ -n "$VNET_NAME_OVERRIDE" ]] && validate_vnet_name "--vnet-name" "$VNET_NAME_OVERRIDE"
 # Reviewed default pool of /24 VNet ranges (first entry is the historical default).
 VNET_POOL_DEFAULT="10.42.0.0/24 172.29.0.0/24 172.30.0.0/24 172.27.0.0/24 172.28.0.0/24 10.237.0.0/24 10.238.0.0/24 192.168.240.0/24 172.31.0.0/24 172.26.0.0/24"
 
@@ -367,6 +375,12 @@ set_vnet_subnets() {
     exit 2
   fi
   o1="${BASH_REMATCH[1]}" o2="${BASH_REMATCH[2]}" o3="${BASH_REMATCH[3]}" o4="${BASH_REMATCH[4]}" prefix="${BASH_REMATCH[5]}"
+  for part in "$o1" "$o2" "$o3" "$o4" "$prefix"; do
+    if [[ "$part" =~ ^0[0-9] ]]; then
+      echo "ERROR: --vnet-cidr must not contain leading zeros, got '$raw'" >&2
+      exit 2
+    fi
+  done
   if ! (( 10#$o1 <= 255 && 10#$o2 <= 255 && 10#$o3 <= 255 && 10#$o4 <= 255 && 10#$prefix >= 16 && 10#$prefix <= 25 )); then
     echo "ERROR: --vnet-cidr must be a private IPv4 CIDR between /16 and /25, got '$raw'" >&2
     exit 2
@@ -385,21 +399,43 @@ set_vnet_subnets() {
   VNET_PE_PREFIX="$(int_to_ipv4 $(( val + 64 )))/26"
 }
 
-# Resolve VNET_CIDR for VNet "$1": an explicit --vnet-cidr wins; an existing VNet
-# keeps its first address prefix (idempotent reruns); otherwise pick the first
-# pool range that overlaps no VNet, peered remote range, non-default route-table
-# prefix, or non-default local host route.
+# Resolve VNET_CIDR for VNet "$1":
+# - If the VNet already exists in $RG: keep its existing prefix (fail closed if
+#   an explicit --vnet-cidr conflicts with it).
+# - Otherwise, if --vnet-cidr was given: validate and warn if it overlaps another
+#   VNet/route in the subscription.
+# - Otherwise: pick the first pool /24 that overlaps no VNet, peered remote range,
+#   non-default route-table prefix, or non-default local host route.
 resolve_vnet_cidr() {
   local name="$1" existing vnet_json rt_json c range s e cand cs ce overlap idx
-  if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then
-    set_vnet_subnets "$VNET_CIDR"; return 0
-  fi
   if [[ "${DRY_RUN:-0}" == "1" ]]; then
-    VNET_CIDR="${VNET_POOL_DEFAULT%% *}"; set_vnet_subnets "$VNET_CIDR"; return 0
+    if [[ "$VNET_CIDR_EXPLICIT" != "1" ]]; then
+      VNET_CIDR="${VNET_POOL_DEFAULT%% *}"
+    fi
+    set_vnet_subnets "$VNET_CIDR"
+    return 0
   fi
   existing="$(az network vnet show -g "$RG" -n "$name" --query 'addressSpace.addressPrefixes[0]' -o tsv 2>/dev/null || true)"
   if [[ -n "$existing" ]]; then
-    VNET_CIDR="$existing"; set_vnet_subnets "$VNET_CIDR"; return 0
+    if [[ "$VNET_CIDR_EXPLICIT" == "1" && "$existing" != "$VNET_CIDR" ]]; then
+      echo "ERROR: existing VNet '${name}' in '${RG}' uses '${existing}', which does not match --vnet-cidr '${VNET_CIDR}'." >&2
+      exit 2
+    fi
+    VNET_CIDR="$existing"
+    set_vnet_subnets "$VNET_CIDR"
+    return 0
+  fi
+  if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then
+    set_vnet_subnets "$VNET_CIDR"
+    vnet_json="$(az network vnet list --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors 2>/dev/null || echo '[]')"
+    while IFS= read -r c; do
+      [[ -z "$c" || "$c" == "0.0.0.0/0" ]] && continue
+      if cidrs_overlap "$VNET_CIDR" "$c"; then
+        echo "[deploy-console-azure] WARNING: explicit --vnet-cidr '${VNET_CIDR}' overlaps existing subscription/peered range '${c}'." >&2
+        break
+      fi
+    done < <(jq -r '.. | strings' <<<"$vnet_json")
+    return 0
   fi
   vnet_json="$(az network vnet list --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors)" \
     || { echo "ERROR: cannot list VNets to pick a non-overlapping range; pass --vnet-cidr." >&2; exit 2; }
@@ -1341,6 +1377,9 @@ if [[ "$RUNTIME" == "aca" ]]; then
       az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
         --address-prefixes "$VNET_CIDR" \
         --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" -o none
+    elif ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" >/dev/null 2>&1; then
+      az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
+        --address-prefixes "$VNET_ACA_PREFIX" -o none
     fi
     az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
       --delegations Microsoft.App/environments -o none
@@ -1349,10 +1388,26 @@ if [[ "$RUNTIME" == "aca" ]]; then
   if [[ "$NEED_ACA_NFS" == "1" ]]; then
     STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stfdaipgnfs${SUB_HASH}}"
     STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
-    echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (pe=${VNET_PE_PREFIX})..."
     if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
+      # If an existing legacy snet-fdai-aca (e.g. /23) overlaps VNET_PE_PREFIX,
+      # advance VNET_PE_PREFIX to the next /26 block after snet-fdai-aca.
+      existing_aca_prefix="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query 'addressPrefix' -o tsv 2>/dev/null || true)"
+      if [[ -n "$existing_aca_prefix" ]] && cidrs_overlap "$VNET_PE_PREFIX" "$existing_aca_prefix"; then
+        read -r _ aca_end <<<"$(cidr_to_range_loose "$existing_aca_prefix")"
+        read -r vnet_start vnet_end <<<"$(cidr_to_range_loose "$VNET_CIDR")"
+        next_pe_start=$(( (aca_end + 1 + 63) & ~63 ))
+        if (( next_pe_start >= vnet_start && (next_pe_start + 63) <= vnet_end )); then
+          VNET_PE_PREFIX="$(int_to_ipv4 "$next_pe_start")/26"
+        else
+          echo "ERROR: cannot place '${SUBNET_PE}' inside '${VNET_NAME}' (${VNET_CIDR}) without overlapping '${SUBNET_ACA}' (${existing_aca_prefix})." >&2
+          exit 2
+        fi
+      fi
+      echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (pe=${VNET_PE_PREFIX})..."
       az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
         --address-prefixes "$VNET_PE_PREFIX" -o none
+    else
+      echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (reusing ${SUBNET_PE})..."
     fi
     if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
       az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
@@ -1847,6 +1902,9 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
       --address-prefixes "$VNET_CIDR" \
       --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$VNET_CIDR" -o none
+  elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
+    az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
+      --address-prefixes "$VNET_CIDR" -o none
   fi
   AKS_SUBNET_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" --query id -o tsv)"
   AKS_SERVICE_CIDR="10.43.0.0/24"

@@ -88,9 +88,34 @@ PY
 
 echo "== 2/3 terraform apply (ops VNet + PE + runner VM + roles) =="
 if ! grep -Eq '^\s*ops_address_space\s*=' bootstrap.tfvars; then
-  OPS_CIDR="$(/bin/bash "$HERE/../../scripts/deployment/azure/select-vnet-cidr.sh" \
-    --subscription "$EXPECTED_SUBSCRIPTION" --count 1 --format plain)"
-  echo "Selected non-overlapping ops VNet CIDR: ${OPS_CIDR}"
+  OPS_VNET_NAME="$(python3 - <<'PY'
+import re
+from pathlib import Path
+
+src = Path("bootstrap.tfvars").read_text(encoding="utf-8")
+def get_val(key, default):
+    m = re.search(rf'^\s*{key}\s*=\s*"([^"]+)"', src, flags=re.MULTILINE)
+    return m.group(1) if m else default
+
+explicit = get_val("ops_vnet_name", "")
+if explicit:
+    print(explicit)
+else:
+    workload = get_val("workload", "fdai")
+    region_short = get_val("region_short", "krc")
+    print(f"vnet-{workload}-ops-{region_short}")
+PY
+)"
+  EXISTING_OPS_CIDR="$(az network vnet show --subscription "$EXPECTED_SUBSCRIPTION" -g "$OPS_RG" -n "$OPS_VNET_NAME" \
+    --query 'addressSpace.addressPrefixes[0]' -o tsv 2>/dev/null || true)"
+  if [[ -n "$EXISTING_OPS_CIDR" ]]; then
+    OPS_CIDR="$EXISTING_OPS_CIDR"
+    echo "Preserving existing ops VNet CIDR (${OPS_VNET_NAME}): ${OPS_CIDR}"
+  else
+    OPS_CIDR="$(/bin/bash "$HERE/../../scripts/deployment/azure/select-vnet-cidr.sh" \
+      --subscription "$EXPECTED_SUBSCRIPTION" --count 1 --format plain)"
+    echo "Selected non-overlapping ops VNet CIDR: ${OPS_CIDR}"
+  fi
   printf '\nops_address_space = "%s"\n' "$OPS_CIDR" >> bootstrap.tfvars
 fi
 terraform init -input=false >/dev/null

@@ -682,6 +682,7 @@
     if (!trimmed) return true;
     const m = trimmed.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/);
     if (!m) return false;
+    if (m.slice(1, 6).some(part => /^0\d/.test(part))) return false;
     const o = m.slice(1, 5).map(Number);
     const len = Number(m[5]);
     const priv = o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168);
@@ -699,6 +700,9 @@
     const cidrEl = $("vnet-cidr");
     const errEl = $("vnet-error");
     const profile = status?.guided_profile || {};
+    if (status?.phase === "review" || status?.phase === "working") {
+      vnetManuallyEdited = false;
+    }
     if (!vnetManuallyEdited && !vnetInputFocused) {
       if (nameEl && document.activeElement !== nameEl) nameEl.value = profile.vnet_name || "";
       if (cidrEl && document.activeElement !== cidrEl) cidrEl.value = profile.vnet_cidr || "";
@@ -1130,7 +1134,8 @@
     $("configuration-fields").disabled = !fresh || !hasAccounts;
     if ($("install")) {
       const rgOk = isValidResourceGroup($("resource-group")?.value || "");
-      $("install").disabled = !fresh || !hasAccounts || !rgOk;
+      const vnetOk = isValidVnetName($("vnet-name")?.value || "") && isValidVnetCidr($("vnet-cidr")?.value || "");
+      $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk;
     }
     $("refresh").disabled = loading;
     $("approve").disabled = !available || !reviewCurrent() ||
@@ -1887,7 +1892,6 @@
       return;
     }
     if (vnetErr) vnetErr.hidden = true;
-    vnetManuallyEdited = false;
     const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
     const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId, edition, default_lang: locale, vnet_name: vnetNameVal, vnet_cidr: vnetCidrVal };
     if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {

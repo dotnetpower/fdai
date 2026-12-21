@@ -2262,6 +2262,11 @@ variable "app_vnet_name" {
   description = "Optional app (spoke) VNet name. Null keeps the generated vnet-<workload>-<env>-<region> name."
   type        = string
   default     = null
+
+  validation {
+    condition     = var.app_vnet_name == null || can(regex("^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$", var.app_vnet_name))
+    error_message = "app_vnet_name must be null or 1-64 characters starting/ending with alphanumeric ([A-Za-z0-9._-])."
+  }
 }
 
 variable "app_vnet_address_space" {
@@ -2270,8 +2275,13 @@ variable "app_vnet_address_space" {
   default     = "10.60.0.0/24"
 
   validation {
-    condition     = can(cidrhost(var.app_vnet_address_space, 0)) && try(tonumber(split("/", var.app_vnet_address_space)[1]) <= 24, false)
-    error_message = "app_vnet_address_space must be a valid IPv4 CIDR of /24 or larger."
+    condition = (
+      can(cidrsubnet(var.app_vnet_address_space, 0, 0)) &&
+      try(cidrsubnet(var.app_vnet_address_space, 0, 0) == var.app_vnet_address_space, false) &&
+      can(regex("^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)", var.app_vnet_address_space)) &&
+      try(tonumber(split("/", var.app_vnet_address_space)[1]) >= 16 && tonumber(split("/", var.app_vnet_address_space)[1]) <= 24, false)
+    )
+    error_message = "app_vnet_address_space must be a canonical RFC1918 private IPv4 CIDR between /16 and /24."
   }
 }
 
@@ -2281,7 +2291,12 @@ variable "app_vnet_aks_address_space" {
   default     = null
 
   validation {
-    condition     = var.app_vnet_aks_address_space == null || (can(cidrhost(var.app_vnet_aks_address_space, 0)) && try(tonumber(split("/", var.app_vnet_aks_address_space)[1]) <= 26, false))
-    error_message = "app_vnet_aks_address_space must be null or a valid IPv4 CIDR of /26 or larger."
+    condition = var.app_vnet_aks_address_space == null || (
+      can(cidrsubnet(var.app_vnet_aks_address_space, 0, 0)) &&
+      try(cidrsubnet(var.app_vnet_aks_address_space, 0, 0) == var.app_vnet_aks_address_space, false) &&
+      can(regex("^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)", var.app_vnet_aks_address_space)) &&
+      try(tonumber(split("/", var.app_vnet_aks_address_space)[1]) >= 16 && tonumber(split("/", var.app_vnet_aks_address_space)[1]) <= 26, false)
+    )
+    error_message = "app_vnet_aks_address_space must be null or a canonical RFC1918 private IPv4 CIDR between /16 and /26."
   }
 }
