@@ -1,6 +1,7 @@
 pub mod migrated;
 mod customer_installations;
 pub use customer_installations::migrate as migrate_customer_installations;
+pub mod hub_blob_store;
 pub mod hub_downloads;
 pub mod hub_downloads_index;
 pub mod hub_routes;

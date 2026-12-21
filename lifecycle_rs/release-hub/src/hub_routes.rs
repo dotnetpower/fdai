@@ -157,6 +157,11 @@ async fn handle_healthz(State(st): State<Arc<ReleaseHubState>>, method: Method) 
 }
 
 async fn handle_readyz(State(st): State<Arc<ReleaseHubState>>, method: Method) -> Response {
+    let blob_ok = match &st.blob_store {
+        Ok(Some(blob)) if st.require_hydrated().is_ok() => blob.check_ready().await,
+        Ok(None) => true,
+        _ => false,
+    };
     let pg_ok = if let Some(ref pg) = st.pg_ledger {
         pg.check_ready().await
     } else {
@@ -171,8 +176,8 @@ async fn handle_readyz(State(st): State<Arc<ReleaseHubState>>, method: Method) -
         })
         .unwrap_or((false, true));
     let key_ok = !st.public_key_bytes.is_empty();
-    let backend = if st.pg_ledger.is_some() { "postgres" } else { "file" };
-    if pg_ok && state_ok && key_ok {
+    let backend = st.storage_backend();
+    if blob_ok && pg_ok && state_ok && key_ok {
         json_resp(
             StatusCode::OK,
             &json!({
@@ -192,7 +197,7 @@ async fn handle_readyz(State(st): State<Arc<ReleaseHubState>>, method: Method) -
                 "status": "not-ready",
                 "signing_key": key_ok,
                 "storage_backend": backend,
-                "storage_ok": pg_ok && state_ok,
+                "storage_ok": blob_ok && pg_ok && state_ok,
                 "catalog_expired": expired,
             }),
             &[],
@@ -318,7 +323,22 @@ async fn release_hub_guard_middleware(
             return json_resp(code, &json!({ "error": msg }), &extra, false);
         }
     }
+    let catalog_state_route = [
+        "/v1/catalog", "/v1/releases/", "/v1/capabilities/", "/v1/registry/",
+        "/v2", "/v1/stencil", "/v1/customer/",
+        "/v1/deployment-requests",
+    ].iter().any(|prefix| path.starts_with(prefix));
+    if catalog_state_route {
+        if let Err(error) = st.require_hydrated() {
+            return err_resp(&error);
+        }
+    }
     let mut resp = next.run(req).await;
+    if catalog_state_route && resp.status().is_success() {
+        if let Err(error) = st.require_hydrated() {
+            resp = err_resp(&error);
+        }
+    }
     if let Ok(hv) = HeaderValue::from_str(&corr_id) {
         resp.headers_mut().insert(HeaderName::from_static("x-correlation-id"), hv);
     }
@@ -724,7 +744,7 @@ async fn handle_release_action(
                     actor,
                     recorded_at: now_s,
                 });
-                let _ = st.persist(&guard);
+                if let Err(e) = st.persist(&guard) { return err_resp(&e); }
                 return err_resp(&CatalogError::conflict(format!("Promotion stage blocked ({code}).")));
             }
             let tgt_list = guard.channel_memberships.entry(tgt_ch.clone()).or_default();
@@ -899,11 +919,13 @@ async fn handle_oci_v2_manifest(
             computed_digest
         };
         let raw_str = String::from_utf8_lossy(&bytes).to_string();
-        if let Ok(mut guard) = st.data.write() {
-            guard.oci_manifests.insert(format!("{component}@{reference}"), raw_str.clone());
-            guard.oci_manifests.insert(format!("{component}@{digest}"), raw_str);
-            let _ = st.persist(&guard);
-        }
+        let mut guard = match st.data.write() {
+            Ok(guard) => guard,
+            Err(_) => return err_resp(&CatalogError::unavailable("Release Hub state lock is unavailable.")),
+        };
+        guard.oci_manifests.insert(format!("{component}@{reference}"), raw_str.clone());
+        guard.oci_manifests.insert(format!("{component}@{digest}"), raw_str);
+        if let Err(e) = st.persist(&guard) { return err_resp(&e); }
         return build_response(
             StatusCode::CREATED,
             OCI_IMAGE_MANIFEST_MEDIA_TYPE,

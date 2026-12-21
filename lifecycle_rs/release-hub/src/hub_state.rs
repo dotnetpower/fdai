@@ -447,6 +447,9 @@ impl PersistedReleaseHubData {
 pub struct ReleaseHubState {
     pub state_path: Option<PathBuf>,
     pub pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
+    pub blob_store: Result<Option<crate::hub_blob_store::HubBlobStore>, &'static str>,
+    blob_hydrated: std::sync::atomic::AtomicBool,
+    blob_document: RwLock<Option<Value>>,
     pub remote_policy: fdai_http_runtime::HubRemotePolicy,
     pub authenticator: fdai_http_runtime::OperatorAuthenticator,
     pub intake_semaphore: Arc<tokio::sync::Semaphore>,
@@ -476,6 +479,7 @@ fn encode_ed25519_spki_pem(pub_bytes: &[u8]) -> String {
 impl ReleaseHubState {
     #[must_use]
     pub fn open_from_env() -> Arc<Self> {
+        let blob_store = crate::hub_blob_store::HubBlobStore::from_env();
         let state_path = std::env::var("FDAI_RELEASE_HUB_STATE_PATH")
             .ok()
             .filter(|s| !s.trim().is_empty())
@@ -483,18 +487,28 @@ impl ReleaseHubState {
             .or_else(|| Some(PathBuf::from(".fdai/release-hub-state.json")));
         let key_path = std::env::var("FDAI_RELEASE_HUB_KEY_FILE")
             .ok()
+            .or_else(|| std::env::var("FDAI_RELEASE_HUB_KEY_PATH").ok())
             .filter(|s| !s.trim().is_empty())
             .map(PathBuf::from)
-            .or_else(|| Some(PathBuf::from(".fdai/release-hub-ed25519.pkcs8")));
+            .or_else(|| {
+                matches!(&blob_store, Ok(None))
+                    .then(|| PathBuf::from(".fdai/release-hub-ed25519.pkcs8"))
+            });
         let pg_ledger = fdai_http_runtime::HubPgLedger::from_env("release-hub");
         let remote_policy = fdai_http_runtime::HubRemotePolicy::from_env("release-hub");
-        let st = Self::open_with_config(state_path, key_path, pg_ledger, remote_policy);
+        let st = Self::open_with_storage(state_path, key_path, pg_ledger, blob_store, remote_policy);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             let st_bg = Arc::clone(&st);
             handle.spawn(async move {
+                if let Err(err) = st_bg.hydrate_from_blob_if_configured().await {
+                    fdai_http_runtime::log_structured_hub_event(
+                        "release-hub", "error", "blob_hydration_failed", "startup", &err.message,
+                    );
+                    return;
+                }
                 st_bg.hydrate_from_pg_if_configured().await;
+                Self::spawn_background_tuf_renewal(st_bg);
             });
-            Self::spawn_background_tuf_renewal(Arc::clone(&st));
         }
         st
     }
@@ -516,6 +530,20 @@ impl ReleaseHubState {
         pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
         remote_policy: fdai_http_runtime::HubRemotePolicy,
     ) -> Arc<Self> {
+        Self::open_with_storage(state_path, key_path, pg_ledger, Ok(None), remote_policy)
+    }
+
+    #[must_use]
+    pub fn open_with_storage(
+        state_path: Option<PathBuf>,
+        key_path: Option<PathBuf>,
+        pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
+        blob_store: Result<Option<crate::hub_blob_store::HubBlobStore>, &'static str>,
+        remote_policy: fdai_http_runtime::HubRemotePolicy,
+    ) -> Arc<Self> {
+        let blob_configured = !matches!(&blob_store, Ok(None));
+        let state_path = if blob_configured { None } else { state_path };
+        let pg_ledger = if blob_configured { None } else { pg_ledger };
         let keypair = load_or_generate_ed25519(key_path.as_deref()).ok();
         let pub_bytes = keypair
             .as_ref()
@@ -543,6 +571,9 @@ impl ReleaseHubState {
         Arc::new(Self {
             state_path,
             pg_ledger,
+            blob_store,
+            blob_hydrated: std::sync::atomic::AtomicBool::new(!blob_configured),
+            blob_document: RwLock::new(None),
             remote_policy,
             authenticator,
             intake_semaphore: Arc::new(tokio::sync::Semaphore::new(8)),
@@ -556,6 +587,53 @@ impl ReleaseHubState {
             entra_session: RwLock::new(None),
             mode,
         })
+    }
+
+    pub fn storage_backend(&self) -> &'static str {
+        if !matches!(&self.blob_store, Ok(None)) {
+            "blob"
+        } else if self.pg_ledger.is_some() {
+            "postgres"
+        } else {
+            "file"
+        }
+    }
+
+    pub fn require_hydrated(&self) -> Result<(), CatalogError> {
+        if !self.blob_hydrated.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(CatalogError::unavailable(
+                "Authoritative Blob state is unavailable or not hydrated. Restore storage and restart the Hub.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn hydrate_from_blob_if_configured(&self) -> Result<(), CatalogError> {
+        let blob = match &self.blob_store {
+            Ok(Some(blob)) => blob,
+            Ok(None) => return Ok(()),
+            Err(_) => return Err(CatalogError::unavailable("Release Hub Blob configuration is invalid.")),
+        };
+        self.blob_hydrated.store(false, std::sync::atomic::Ordering::Release);
+        let (raw, _) = blob.load_state_json().await
+            .map_err(|_| CatalogError::unavailable("Authoritative Blob state could not be loaded."))?
+            .ok_or_else(|| CatalogError::unavailable("Authoritative Blob state is missing."))?;
+        let document: Value = serde_json::from_str(&raw)
+            .map_err(|_| CatalogError::unavailable("Authoritative Blob state is invalid."))?;
+        let loaded: PersistedReleaseHubData = serde_json::from_value(document.clone())
+            .map_err(|_| CatalogError::unavailable("Authoritative Blob state is invalid."))?;
+        if loaded.ttl_seconds == 0 || loaded.created_at.is_empty()
+            || (loaded.revision == 0 && loaded.releases.is_empty())
+        {
+            return Err(CatalogError::unavailable("Authoritative Blob state is invalid."));
+        }
+        let mut guard = self.data.write()
+            .map_err(|_| CatalogError::unavailable("Release Hub state lock is unavailable."))?;
+        *self.blob_document.write()
+            .map_err(|_| CatalogError::unavailable("Release Hub state lock is unavailable."))? = Some(document);
+        *guard = loaded;
+        self.blob_hydrated.store(true, std::sync::atomic::Ordering::Release);
+        Ok(())
     }
 
     pub async fn hydrate_from_pg_if_configured(&self) {
@@ -590,6 +668,9 @@ impl ReleaseHubState {
     }
 
     pub fn renew_if_due(&self) -> bool {
+        if self.require_hydrated().is_err() {
+            return false;
+        }
         let now_u = now_unix_secs();
         let mut guard = match self.data.write() {
             Ok(g) => g,
@@ -620,8 +701,7 @@ impl ReleaseHubState {
             occurred_at: format_unix_rfc3339(next_u),
             actor: String::from("system:timestamp-renewal"),
         });
-        let _ = self.persist(&guard);
-        true
+        self.persist(&guard).is_ok()
     }
 
     #[must_use]
@@ -643,6 +723,53 @@ impl ReleaseHubState {
     }
 
     pub fn persist(&self, data: &PersistedReleaseHubData) -> Result<(), CatalogError> {
+        self.require_hydrated()?;
+        if let Ok(Some(ref blob)) = self.blob_store {
+            let mut document = serde_json::to_value(data)
+                .map_err(|_| CatalogError::unavailable("Failed to serialize Release Hub state."))?;
+            let mut previous = self.blob_document.write()
+                .map_err(|_| CatalogError::unavailable("Release Hub state lock is unavailable."))?;
+            if let Some(Value::Object(original)) = previous.as_ref() {
+                let current = document.as_object_mut()
+                    .ok_or_else(|| CatalogError::unavailable("Failed to serialize Release Hub state."))?;
+                // Older deployed Hubs stored additional root metadata and audit-event fields.
+                // Preserve opaque fields, but never resurrect removed releases or other records.
+                if let (Some(Value::Array(events)), Some(Value::Array(old_events))) =
+                    (current.get_mut("events"), original.get("events"))
+                {
+                    for (event, old) in events.iter_mut().zip(old_events) {
+                        if event.as_object().is_some_and(|fields| {
+                            fields.iter().all(|(key, value)| old.get(key) == Some(value))
+                        }) {
+                            *event = old.clone();
+                        }
+                    }
+                }
+                for (key, value) in original {
+                    current.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+            let encoded = serde_json::to_string(&document)
+                .map_err(|_| CatalogError::unavailable("Failed to serialize Release Hub state."))?;
+            return match blob.save_state_json_blocking(data.revision, encoded) {
+                Ok(crate::hub_blob_store::BlobSaveOutcome::Saved { .. }) => {
+                    *previous = Some(document);
+                    Ok(())
+                }
+                outcome => {
+                    self.blob_hydrated.store(false, std::sync::atomic::Ordering::Release);
+                    let error = if matches!(outcome, Ok(crate::hub_blob_store::BlobSaveOutcome::Conflict)) {
+                        CatalogError::conflict("Authoritative Blob changed. Restart the Hub to reload before retrying.")
+                    } else {
+                        CatalogError::unavailable("Authoritative Blob persistence failed. Restart the Hub to reload before retrying.")
+                    };
+                    fdai_http_runtime::log_structured_hub_event(
+                        "release-hub", "error", "blob_persistence_failed", "catalog-persist", &error.message,
+                    );
+                    Err(error)
+                }
+            };
+        }
         let Some(ref path) = self.state_path else { return Ok(()); };
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
