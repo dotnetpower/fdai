@@ -50,10 +50,10 @@ const EDITIONS: readonly { id: string; en: string; ko: string }[] = [
   { id: "lite-observe-alert", en: "Lite — Observe & Alert (Free)", ko: "Lite — 관찰 · 알림 (무료)" },
   { id: "standard-sre", en: "Standard SRE", ko: "Standard SRE" },
   { id: "full-enterprise", en: "Full Enterprise (All 8 domains)", ko: "Full Enterprise (8개 전체 도메인)" },
-  { id: "role-sre-agent", en: "Role: SRE Agent", ko: "Role: SRE 에이전트" },
-  { id: "role-change-management", en: "Role: Change Management", ko: "Role: 변경 관리" },
-  { id: "role-security-watch", en: "Role: Security Watch", ko: "Role: 보안 감시" },
-  { id: "role-finops-cost", en: "Role: FinOps & Cost", ko: "Role: FinOps · 비용" },
+  { id: "role-sre-agent", en: "Role: SRE Agent", ko: "역할: SRE 에이전트" },
+  { id: "role-change-management", en: "Role: Change Management", ko: "역할: 변경 관리" },
+  { id: "role-security-watch", en: "Role: Security Watch", ko: "역할: 보안 감시" },
+  { id: "role-finops-cost", en: "Role: FinOps & Cost", ko: "역할: FinOps · 비용" },
 ];
 
 const REGIONS: readonly { id: string; en: string; ko: string }[] = [
@@ -359,6 +359,17 @@ export function DeployPage() {
       ? tr(locale, "Managed PostgreSQL", "관리형 PostgreSQL")
       : tr(locale, "Self-hosted PostgreSQL", "자체 호스팅 PostgreSQL");
 
+  const connectedInstallationsCount = useMemo(
+    () => installations.filter((row) => Boolean(row.current_release)).length,
+    [installations],
+  );
+  const upgradeBadgeLabel =
+    connectedInstallationsCount > 0
+      ? tr(locale, `${connectedInstallationsCount} connected`, `연결 ${connectedInstallationsCount}곳`)
+      : installations.length > 0
+      ? tr(locale, `${installations.length} registered · awaiting agent`, `등록 ${installations.length}곳 · 연결 대기`)
+      : tr(locale, "0 connected", "연결 0곳");
+
   return (
     <div class="lc-deploy-page">
       <div class="m-head">
@@ -418,7 +429,7 @@ export function DeployPage() {
                     "Upgrade an enrolled environment across RC or RELEASE.",
                     "연결된 환경의 버전을 RC · RELEASE 릴리스로 업그레이드합니다.",
                   ),
-              badge: tr(locale, `${installations.length} connected`, `연결 ${installations.length}곳`),
+              badge: upgradeBadgeLabel,
             },
           ] as const
         ).map((item) => (
@@ -1067,6 +1078,9 @@ export function DeployPage() {
                 )}
               </p>
             </div>
+            <button type="button" class="btn" onClick={() => setScenario("bootstrap")}>
+              {tr(locale, "← Back to install options", "← 설치 옵션으로 돌아가기")}
+            </button>
           </div>
           <ol class="lc-step-list">
             <li>
@@ -1091,7 +1105,7 @@ export function DeployPage() {
               )}
             </li>
           </ol>
-          <div class="acts">
+          <div class="acts acts-gap-md">
             <Link href={bundleImportPath()} class="btn primary">
               {tr(locale, "Open Offline Bundle Import →", "오프라인 번들 가져오기 →")}
             </Link>

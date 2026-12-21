@@ -117,7 +117,13 @@ function mountWizardMarkup(container: HTMLElement): void {
   const doc = new DOMParser().parseFromString(setupIndexHtml, "text/html");
   const mainEl = doc.body.querySelector("main.wizard");
   if (mainEl) {
-    container.appendChild(document.importNode(mainEl, true));
+    // Convert <main> to <div> when embedded so the host page keeps a single <main> landmark.
+    const wrapper = document.createElement("div");
+    wrapper.className = mainEl.className;
+    for (const child of Array.from(mainEl.childNodes)) {
+      wrapper.appendChild(document.importNode(child, true));
+    }
+    container.appendChild(wrapper);
   }
 }
 
@@ -138,7 +144,7 @@ export function SetupWizardModal({
   const wizardRef = useRef<MountedSetupWizard | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const [closing, setClosing] = useState(false);
-  const [archTag, setArchTag] = useState("ACA · Self-hosted PG (ACA)");
+  const [archTag, setArchTag] = useState("ACA · Self-hosted PG");
   const [wizardPhase, setWizardPhase] = useState<string>("");
   const [dryRunVerified, setDryRunVerified] = useState(false);
 
@@ -196,6 +202,7 @@ export function SetupWizardModal({
     if (!dialog.open) {
       dialog.showModal();
     }
+    dialog.focus({ preventScroll: true });
     document.body.classList.add("lc-setup-modal-open");
 
     const mounter = window.__fdaiMountSetupWizard;
@@ -232,6 +239,53 @@ export function SetupWizardModal({
     };
   }, [open, launchOptions]);
 
+  const handleEscape = useCallback((): boolean => {
+    const host = hostRef.current;
+    if (host) {
+      const consumedAt = Number(host.dataset.fdaiEscConsumedAt || "0");
+      if (consumedAt > 0 && Date.now() - consumedAt < 120) {
+        delete host.dataset.fdaiEscConsumedAt;
+        return true;
+      }
+      const openPerm = host.querySelector<HTMLElement>("#perm-drawer:not([hidden])");
+      const openRollback = host.querySelector<HTMLElement>("#rollback-plan-drawer:not([hidden])");
+      const openAbort = host.querySelector<HTMLElement>("#abort-confirm-panel:not([hidden])");
+      if (openPerm || openRollback || openAbort) {
+        if (openRollback) openRollback.hidden = true;
+        if (openPerm) {
+          openPerm.hidden = true;
+          const btn = host.querySelector<HTMLButtonElement>("#toggle-perm-btn");
+          if (btn) {
+            btn.setAttribute("aria-expanded", "false");
+            btn.dataset.i18n = "showPermDetails";
+            btn.textContent = tr(locale, "Permission details", "권한 상세 보기");
+          }
+        }
+        if (openAbort) {
+          openAbort.hidden = true;
+          const inp = host.querySelector<HTMLInputElement>("#abort-confirm-input");
+          const sub = host.querySelector<HTMLButtonElement>("#abort-confirm-submit");
+          if (inp) inp.value = "";
+          if (sub) sub.disabled = true;
+        }
+        return true;
+      }
+    }
+    requestClose();
+    return true;
+  }, [locale, requestClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      handleEscape();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, handleEscape]);
+
   useEffect(() => {
     if (!open) return;
     wizardRef.current?.setLocale(locale);
@@ -250,42 +304,12 @@ export function SetupWizardModal({
   return (
     <dialog
       ref={dialogRef}
+      tabIndex={-1}
       class={`lc-setup-modal${closing ? " is-closing" : ""}`}
       aria-labelledby="lc-setup-modal-title"
       onCancel={(event) => {
         event.preventDefault();
-        const host = hostRef.current;
-        if (host) {
-          const consumedAt = Number(host.dataset.fdaiEscConsumedAt || "0");
-          if (consumedAt > 0 && Date.now() - consumedAt < 120) {
-            delete host.dataset.fdaiEscConsumedAt;
-            return;
-          }
-          const openPerm = host.querySelector<HTMLElement>("#perm-drawer:not([hidden])");
-          const openRollback = host.querySelector<HTMLElement>("#rollback-plan-drawer:not([hidden])");
-          const openAbort = host.querySelector<HTMLElement>("#abort-confirm-panel:not([hidden])");
-          if (openPerm || openRollback || openAbort) {
-            if (openRollback) openRollback.hidden = true;
-            if (openPerm) {
-              openPerm.hidden = true;
-              const btn = host.querySelector<HTMLButtonElement>("#toggle-perm-btn");
-              if (btn) {
-                btn.setAttribute("aria-expanded", "false");
-                btn.dataset.i18n = "showPermDetails";
-                btn.textContent = tr(locale, "Permission details", "권한 상세 보기");
-              }
-            }
-            if (openAbort) {
-              openAbort.hidden = true;
-              const inp = host.querySelector<HTMLInputElement>("#abort-confirm-input");
-              const sub = host.querySelector<HTMLButtonElement>("#abort-confirm-submit");
-              if (inp) inp.value = "";
-              if (sub) sub.disabled = true;
-            }
-            return;
-          }
-        }
-        requestClose();
+        handleEscape();
       }}
       onClick={(event) => {
         if (event.target === dialogRef.current) {

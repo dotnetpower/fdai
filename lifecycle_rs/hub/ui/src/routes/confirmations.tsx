@@ -5,7 +5,7 @@ import { EmptyState } from "../components/empty-state";
 import { Link } from "../components/link";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
-import { installationPath, planPath } from "../router";
+import { installationPath, installationsPath, planPath } from "../router";
 
 export function ConfirmationsPage() {
   const [locale] = useHubLocale();
@@ -68,6 +68,10 @@ export function ConfirmationsPage() {
 
   return (
     <div class="catalog-page" lang={locale}>
+      <div class="crumb">
+        <Link href={installationsPath()}>{tr(locale, "Installations", "설치 현황")}</Link> /{" "}
+        {tr(locale, "Confirmations", "파괴적 변경 확인")}
+      </div>
       <div class="m-head">
         <div>
           <h1>{tr(locale, "Confirmations", "파괴적 변경 확인")}</h1>

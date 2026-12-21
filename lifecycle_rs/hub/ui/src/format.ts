@@ -3,7 +3,7 @@
 
 import type { HubLocale } from "./locale";
 
-const dateTimeFormatterEn = new Intl.DateTimeFormat(undefined, {
+const dateTimeFormatterEn = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",
   timeStyle: "medium",
 });
@@ -45,7 +45,7 @@ export function formatRelative(
   for (const [unit, secondsPerUnit] of units) {
     if (absSeconds >= secondsPerUnit || unit === "second") {
       const value = Math.round(diffSeconds / secondsPerUnit);
-      return new Intl.RelativeTimeFormat(locale === "ko" ? "ko-KR" : undefined, {
+      return new Intl.RelativeTimeFormat(locale === "ko" ? "ko-KR" : "en-US", {
         numeric: "auto",
       }).format(value, unit as Intl.RelativeTimeFormatUnit);
     }

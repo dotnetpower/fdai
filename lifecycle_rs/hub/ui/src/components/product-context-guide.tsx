@@ -128,7 +128,7 @@ export function ProductContextGuide({ locale, remoteMode, compact = false }: Pro
             <span class="soft">
               {tr(
                 locale,
-                "Plan issuance != installed until verified report.",
+                "Plan issuance ≠ installed until verified report.",
                 "Plan 발급 ≠ 설치 완료 · 검증 보고 시 반영",
               )}
             </span>

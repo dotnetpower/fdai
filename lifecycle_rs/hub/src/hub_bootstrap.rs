@@ -8,8 +8,9 @@
 //! - Strict boolean `approved` + `request_id` + `review_id` + constant-time `digest` & `confirmation` verification.
 
 use crate::hub_bootstrap_exec::{
-    build_bootstrap_telemetry, build_inspect_summary, build_rollback_plan_payload_with_target,
-    classify_bootstrap_failure, extract_verified_console_url, prepare_exec_spec_with_target,
+    build_bootstrap_telemetry, build_inspect_summary,
+    build_rollback_plan_payload_with_target_and_app, classify_bootstrap_failure,
+    extract_verified_console_url, prepare_exec_spec_with_target,
     probe_active_azure_accounts_with_preference, probe_local_toolchain,
     is_live_bootstrap_execute_enabled, probe_workstation_azure_accounts, run_az_login_interactive,
     run_exec_spec_with_serial,
@@ -82,7 +83,7 @@ struct BootstrapLogEntry {
 }
 
 pub use crate::hub_bootstrap_naming::{
-    append_naming_cli_args, format_equivalent_cli_naming_suffix,
+    append_naming_cli_args, fixed_azure_resources, format_equivalent_cli_naming_suffix,
     parse_and_validate_naming_convention, planned_resources_digest_input, planned_resources_to_json,
     resolve_planned_resources, validate_arm_name_for_key, NamingConvention, PlannedResourceName,
 };
@@ -639,6 +640,26 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
     } else {
         effective_rg
     };
+    let default_vnet_name = planned_resources
+        .iter()
+        .find(|r| r.key == "vnet")
+        .map(|r| r.name.clone())
+        .unwrap_or_else(|| {
+            let rt_slug = if s.runtime_platform == "container-apps" { "aca" } else { "aks" };
+            format!("vnet-fdai-{rt_slug}-{}", crate::hub_bootstrap_naming::region_short_token(&s.region))
+        });
+    let effective_vnet_name = s
+        .vnet_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| default_vnet_name.clone());
+    let vnet_name_mode = if s.vnet_name.as_deref().is_some_and(|v| !v.trim().is_empty()) {
+        "custom"
+    } else {
+        "auto"
+    };
     let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
     let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
     let available_releases: Vec<Value> = st
@@ -676,6 +697,56 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
                 .unwrap_or_default()
         })
         .unwrap_or_default();
+    let guided_profile = json!({
+        "region": s.region,
+        "resource_group": effective_rg,
+        "default_resource_group": default_rg,
+        "resource_group_mode": rg_mode,
+        "vnet_name": s.vnet_name,
+        "default_vnet_name": default_vnet_name,
+        "effective_vnet_name": effective_vnet_name,
+        "vnet_name_mode": vnet_name_mode,
+        "vnet_cidr": s.vnet_cidr,
+        "naming": s.naming,
+        "planned_resources": planned_resources_to_json(&planned_resources),
+        "fixed_resources": fixed_azure_resources(&sel_for_plan),
+        "runtime_platform": s.runtime_platform,
+        "database_placement": s.database_placement,
+        "deployment_mode": s.deployment_mode,
+        "monthly_cost_ceiling": s.monthly_cost_ceiling,
+        "artifact_source": "hub",
+        "release_hub_url": effective_release_hub_url,
+        "edition": s.edition,
+        "default_lang": s.default_lang,
+        "edition_watermark_free": s.edition == "lite-observe-alert"
+            || s.stencil_profile_summary
+                .as_ref()
+                .and_then(|v| v.get("watermark_free"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        "stencil_profile_loaded": s.stencil_profile_json.is_some(),
+        "stencil_profile_summary": s.stencil_profile_summary,
+        "approval_mode": "continuous",
+        "trust_configured": true,
+        "same_region_colocation": true
+    });
+    let supported_matrix = json!({
+        "runtimes": ["container-apps", "aks"],
+        "databases": {
+            "container-apps": ["postgres-aca", "postgres-flex"],
+            "aks": ["postgres-flex", "postgres-aks"]
+        },
+        "deployment_modes": ["production", "test"],
+        "editions": [
+            "lite-observe-alert",
+            "standard-sre",
+            "full-enterprise",
+            "role-sre-agent",
+            "role-change-management",
+            "role-security-watch",
+            "role-finops-cost"
+        ]
+    });
     json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
@@ -692,53 +763,9 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "dev_channel_enabled": st.dev_channel_enabled,
         "allowed_channels": st.allowed_channels(),
         "available_releases": available_releases,
-        "guided_profile": {
-            "region": s.region,
-            "resource_group": effective_rg,
-            "default_resource_group": default_rg,
-            "resource_group_mode": rg_mode,
-            "vnet_name": s.vnet_name,
-            "vnet_cidr": s.vnet_cidr,
-            "naming": s.naming,
-            "planned_resources": planned_resources_to_json(&planned_resources),
-            "runtime_platform": s.runtime_platform,
-            "database_placement": s.database_placement,
-            "deployment_mode": s.deployment_mode,
-            "monthly_cost_ceiling": s.monthly_cost_ceiling,
-            "artifact_source": "hub",
-            "release_hub_url": effective_release_hub_url,
-            "edition": s.edition,
-            "default_lang": s.default_lang,
-            "edition_watermark_free": s.edition == "lite-observe-alert"
-                || s.stencil_profile_summary
-                    .as_ref()
-                    .and_then(|v| v.get("watermark_free"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-            "stencil_profile_loaded": s.stencil_profile_json.is_some(),
-            "stencil_profile_summary": s.stencil_profile_summary,
-            "approval_mode": "continuous",
-            "trust_configured": true,
-            "same_region_colocation": true
-        },
+        "guided_profile": guided_profile,
         "log_count": s.logs.len(),
-        "supported_matrix": {
-            "runtimes": ["container-apps", "aks"],
-            "databases": {
-                "container-apps": ["postgres-aca", "postgres-flex"],
-                "aks": ["postgres-flex", "postgres-aks"]
-            },
-            "deployment_modes": ["production", "test"],
-            "editions": [
-                "lite-observe-alert",
-                "standard-sre",
-                "full-enterprise",
-                "role-sre-agent",
-                "role-change-management",
-                "role-security-watch",
-                "role-finops-cost"
-            ]
-        },
+        "supported_matrix": supported_matrix,
         "review": s.review,
         "last_decision": s.last_decision,
         "last_failure_diagnosis": s.last_failure_diagnosis,
@@ -1209,6 +1236,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "details": details,
                     "naming": guard.naming,
                     "planned_resources": planned_resources_to_json(&planned_resources),
+                    "fixed_resources": fixed_azure_resources(&sel),
                     "target": {
                         "subscription_id": effective_sub_id,
                         "tenant_id": effective_tenant_id,
@@ -1636,309 +1664,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     }
 }
 
-async fn handle_setup_api_preflight(
-    State(ctx): State<Arc<BootstrapContext>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err((status, code)) =
-        check_bootstrap_request_origin(&headers, ctx.hub.remote_policy.is_remote_mode())
-    {
-        return json_resp(status, &json!({"error": code}));
-    }
-    let Ok(mut guard) = ctx.session.write() else {
-        return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
-    };
-    sync_accounts_with_hub_entra(&mut guard, &ctx.hub);
-    let matrix_ok = validate_bootstrap_matrix(
-        &guard.runtime_platform,
-        &guard.database_placement,
-        &guard.deployment_mode,
-        &guard.region,
-    )
-    .is_ok();
-    let hub_url_ok = validate_release_hub_url(&guard.release_hub_url).is_ok();
-    let edition_ok = validate_bootstrap_edition(&guard.edition).is_ok();
-    let (active_sub_id, _) = guard.active_subscription();
-    let (effective_rg, rg_mode, _) = guard.effective_resource_group_for(
-        &guard.runtime_platform,
-        &guard.region,
-        active_sub_id.as_deref(),
-    );
-    let rg_ok = validate_azure_resource_group(&effective_rg).is_ok();
-    let vnet_name_ok = guard
-        .vnet_name
-        .as_deref()
-        .map_or(true, |v| validate_vnet_name(v).is_ok());
-    let vnet_cidr_ok = guard
-        .vnet_cidr
-        .as_deref()
-        .map_or(true, |v| validate_vnet_cidr(v).is_ok());
-    let vnet_ok = vnet_name_ok && vnet_cidr_ok;
-    let sel_pf = BootstrapMatrixSelection {
-        runtime_platform: guard.runtime_platform.clone(),
-        database_placement: guard.database_placement.clone(),
-        deployment_mode: guard.deployment_mode.clone(),
-        region: guard.region.clone(),
-    };
-    let pf_planned = resolve_planned_resources(
-        &sel_pf,
-        active_sub_id.as_deref(),
-        guard.resource_group.as_deref(),
-        guard.vnet_name.as_deref(),
-        guard.vnet_cidr.as_deref(),
-        &guard.naming,
-    );
-    let naming_ok = pf_planned.iter().all(|r| r.valid);
-    let has_account = !guard.accounts.is_empty();
-    let is_lite_free = guard.edition == "lite-observe-alert"
-        || guard
-            .stencil_profile_summary
-            .as_ref()
-            .and_then(|v| v.get("watermark_free"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-    let checks = vec![
-        json!({
-            "id": "azure-subscription",
-            "label": "Active Azure CLI subscription",
-            "label_ko": "활성 Azure CLI 구독 확인",
-            "status": if has_account { "pass" } else { "warn" },
-            "detail": if has_account {
-                format!("{} active subscription(s) detected", guard.accounts.len())
-            } else {
-                String::from("No subscription refreshed yet; click 'Refresh active subscription' or sign in.")
-            },
-        }),
-        json!({
-            "id": "matrix-colocation",
-            "label": "2x2 same-region runtime & PostgreSQL matrix",
-            "label_ko": "2×2 동일 리전 런타임·PostgreSQL 정합성",
-            "status": if matrix_ok { "pass" } else { "fail" },
-            "detail": format!("{} + {} in {}", guard.runtime_platform, guard.database_placement, guard.region),
-        }),
-        json!({
-            "id": "target-resource-group",
-            "label": "Target Azure resource group",
-            "label_ko": "대상 Azure 리소스 그룹",
-            "status": if rg_ok { "pass" } else { "fail" },
-            "detail": format!(
-                "{} ({})",
-                effective_rg,
-                if rg_mode == "custom" {
-                    "custom · created automatically if absent"
-                } else {
-                    "auto-created if absent"
-                }
-            ),
-        }),
-        json!({
-            "id": "target-vnet",
-            "label": "Virtual Network & CIDR range",
-            "label_ko": "가상 네트워크(VNet) 및 CIDR 대역",
-            "status": if vnet_ok { "pass" } else { "fail" },
-            "detail": format!(
-                "{} · {}",
-                guard.vnet_name.as_deref().unwrap_or("auto-generated"),
-                guard.vnet_cidr.as_deref().unwrap_or("auto-select free /24")
-            ),
-        }),
-        json!({
-            "id": "resource-naming",
-            "label": "Pre-creation Azure resource naming rules",
-            "label_ko": "생성 전 Azure 리소스 명명 규칙 검증",
-            "status": if naming_ok { "pass" } else { "fail" },
-            "detail": format!(
-                "{} ({} planned resources validated)",
-                if guard.naming.is_custom_active() { "custom naming" } else { "Microsoft CAF default" },
-                pf_planned.len()
-            ),
-        }),
-        json!({
-            "id": "release-hub-trust",
-            "label": "Release Hub HTTPS endpoint & key trust",
-            "label_ko": "Release Hub HTTPS 엔드포인트 및 신뢰 키",
-            "status": if hub_url_ok { "pass" } else { "fail" },
-            "detail": guard.release_hub_url,
-        }),
-        json!({
-            "id": "edition-stencil",
-            "label": "Edition / Stencil overlay validation",
-            "label_ko": "에디션 · Stencil 프로필 검증",
-            "status": if edition_ok { "pass" } else { "fail" },
-            "detail": if is_lite_free {
-                format!("{} (Free, watermark-free Lite scope)", guard.edition)
-            } else {
-                format!("{} (Requires upstream Ed25519 entitlement; otherwise Trial watermark)", guard.edition)
-            },
-        }),
-        json!({
-            "id": "approval-guard",
-            "label": "Explicit plan digest & confirmation gate",
-            "label_ko": "명시적 계획 다이제스트 및 확인 게이트",
-            "status": "pass",
-            "detail": "128-bit nonce, 15-minute review TTL, constant-time confirmation check",
-        }),
-    ];
-    let toolchain = probe_local_toolchain();
-    let ready_for_plan = matrix_ok && rg_ok && vnet_ok && naming_ok && hub_url_ok && edition_ok;
-    json_resp(
-        StatusCode::OK,
-        &json!({
-            "schema_version": "fdai.bootstrap-preflight.v1",
-            "checked_at": format_unix_rfc3339(now_unix_secs()),
-            "ready_for_plan": ready_for_plan,
-            "toolchain": toolchain,
-            "checks": checks,
-        }),
-    )
-}
-
-async fn handle_setup_api_logs(
-    State(ctx): State<Arc<BootstrapContext>>,
-    headers: HeaderMap,
-    fdai_http_runtime::axum::extract::Query(q): fdai_http_runtime::axum::extract::Query<
-        std::collections::BTreeMap<String, String>,
-    >,
-) -> Response {
-    if let Err((status, code)) =
-        check_bootstrap_request_origin(&headers, ctx.hub.remote_policy.is_remote_mode())
-    {
-        return json_resp(status, &json!({"error": code}));
-    }
-    let level_filter = q
-        .get("level")
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| matches!(s.as_str(), "all" | "info" | "warn" | "error"))
-        .unwrap_or_else(|| String::from("all"));
-    let since_seq = q
-        .get("since_seq")
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0);
-    let Ok(guard) = ctx.session.read() else {
-        return json_resp(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &json!({"error": "bootstrap_state_unavailable"}),
-        );
-    };
-    let entries: Vec<Value> = guard
-        .logs
-        .iter()
-        .filter(|e| e.seq > since_seq && (level_filter == "all" || e.level == level_filter))
-        .map(|e| {
-            json!({
-                "seq": e.seq,
-                "timestamp": e.timestamp,
-                "level": e.level,
-                "stage": e.stage,
-                "message": e.message,
-            })
-        })
-        .collect();
-    json_resp(
-        StatusCode::OK,
-        &json!({
-            "phase": guard.phase,
-            "latest_seq": guard.log_seq,
-            "redacted": true,
-            "entries": entries,
-        }),
-    )
-}
-
-async fn handle_setup_api_abort(
-    State(ctx): State<Arc<BootstrapContext>>,
-    req: Request,
-) -> Response {
-    let (headers, body) = match read_setup_json(req).await {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
-    let expected_csrf = {
-        let Ok(g) = ctx.session.read() else {
-            return json_resp(
-                StatusCode::SERVICE_UNAVAILABLE,
-                &json!({"error": "bootstrap_state_unavailable"}),
-            );
-        };
-        g.csrf_token.clone()
-    };
-    if let Err(resp) = require_csrf(&headers, &expected_csrf, ctx.hub.remote_policy.is_remote_mode()) {
-        return resp;
-    }
-    let conf = body
-        .get("confirmation")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if conf != "ABORT" {
-        return json_resp(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            &json!({"error": "abort_confirmation_required", "expected": "ABORT"}),
-        );
-    }
-    if let Ok(mut tg) = ctx.active_task.lock() {
-        if let Some(handle) = tg.take() {
-            handle.abort();
-        }
-    }
-    let Ok(mut guard) = ctx.session.write() else {
-        return json_resp(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &json!({"error": "bootstrap_state_unavailable"}),
-        );
-    };
-    guard.phase = String::from("interrupted");
-    guard.deployment_ready = false;
-    guard.error_code = Some(String::from("operator_aborted"));
-    guard.message = String::from(
-        "Bootstrap execution aborted by operator confirmation. Inspect retained state and review the rollback checklist before resuming.",
-    );
-    guard.push_log("warn", "abort", "Operator requested explicit bootstrap abort.");
-    record_bootstrap_audit(&ctx.hub, "bootstrap_aborted", &guard.edition);
-    let rollback = build_rollback_plan_json(&guard);
-    json_resp(
-        StatusCode::OK,
-        &json!({
-            "aborted": true,
-            "status": render_status_payload(&guard, &ctx.hub),
-            "rollback_plan": rollback,
-        }),
-    )
-}
-
-fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
-    let (active_sub_id, _) = guard.active_subscription();
-    let (effective_rg, _, _) = guard.effective_resource_group_for(
-        &guard.runtime_platform,
-        &guard.region,
-        active_sub_id.as_deref(),
-    );
-    build_rollback_plan_payload_with_target(
-        &guard.runtime_platform,
-        &guard.database_placement,
-        &guard.region,
-        &guard.edition,
-        Some(&effective_rg),
-    )
-}
-
-async fn handle_setup_api_rollback_plan(
-    State(ctx): State<Arc<BootstrapContext>>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err((status, code)) =
-        check_bootstrap_request_origin(&headers, ctx.hub.remote_policy.is_remote_mode())
-    {
-        return json_resp(status, &json!({"error": code}));
-    }
-    let Ok(guard) = ctx.session.read() else {
-        return json_resp(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &json!({"error": "bootstrap_state_unavailable"}),
-        );
-    };
-    json_resp(StatusCode::OK, &build_rollback_plan_json(&guard))
-}
+#[path = "hub_bootstrap_diagnostics.rs"]
+mod diagnostics;
 
 pub fn build_bootstrap_routes_with_defaults(
     hub: Arc<LifecycleHubState>,
@@ -1956,10 +1683,11 @@ pub fn build_bootstrap_routes_with_defaults(
         .route("/setup/setup.js", get(handle_setup_js))
         .route("/setup/api/session", post(handle_setup_api_session))
         .route("/setup/api/status", get(handle_setup_api_status))
-        .route("/setup/api/preflight", get(handle_setup_api_preflight))
-        .route("/setup/api/logs", get(handle_setup_api_logs))
-        .route("/setup/api/rollback-plan", get(handle_setup_api_rollback_plan))
-        .route("/setup/api/abort", post(handle_setup_api_abort))
+        .route("/setup/api/naming/preview", post(diagnostics::handle_setup_api_naming_preview))
+        .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
+        .route("/setup/api/logs", get(diagnostics::handle_setup_api_logs))
+        .route("/setup/api/rollback-plan", get(diagnostics::handle_setup_api_rollback_plan))
+        .route("/setup/api/abort", post(diagnostics::handle_setup_api_abort))
         .route("/setup/api/actions", post(handle_setup_api_actions))
         .route("/setup/api/decisions", post(handle_setup_api_decisions))
         .with_state(ctx)

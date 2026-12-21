@@ -120,7 +120,7 @@ export function Nav({ route, setupStatus, entraStatus }: NavProps) {
         </div>
         <p>
           {signedIn && entraStatus?.session
-            ? `${entraStatus.session.principal}${setupStatus ? ` · ${setupStatus.storage_backend}` : ""}`
+            ? `${entraStatus.session.principal}${setupStatus ? ` · ${setupStatus.storage_backend === "file" ? tr(locale, "local file", "로컬 파일") : setupStatus.storage_backend}` : ""}`
             : remoteMode
             ? tr(
                 locale,
@@ -135,7 +135,10 @@ export function Nav({ route, setupStatus, entraStatus }: NavProps) {
         </p>
         {setupStatus?.hub_key_id && (
           <p class="mono side-note-meta" title={setupStatus.hub_key_id}>
-            {setupStatus.hub_key_id.slice(0, 14)} · {setupStatus.storage_backend}
+            {setupStatus.hub_key_id.slice(0, 14)} ·{" "}
+            {setupStatus.storage_backend === "file"
+              ? tr(locale, "local file", "로컬 파일")
+              : setupStatus.storage_backend}
           </p>
         )}
       </div>
@@ -219,7 +222,7 @@ export function EntraSignInDialog({
           : tr(
               locale,
               "Optional in local mode — you can already browse, accept catalogs, and deploy via /setup as local-operator. Linking Entra ID records your personal identity on approvals and audit history.",
-              "로컬 모드에서는 필수가 아닙니다 — 로그인 없이도 탐색·카탈로그 승인·/setup 배포가 가능합니다. 연결하면 승인 및 감사 이력에 local-operator 대신 귀하의 계정이 기록됩니다.",
+              "로컬 모드에서는 필수가 아닙니다 — 로그인 없이도 탐색 · 카탈로그 승인 · /setup 배포가 가능합니다. 연결하면 승인 및 감사 이력에 local-operator 대신 귀하의 계정이 기록됩니다.",
             )}
       </p>
 

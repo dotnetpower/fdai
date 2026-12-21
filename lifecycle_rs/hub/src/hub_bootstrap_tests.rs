@@ -823,3 +823,201 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
     assert!(cli_suffix.contains("--naming-org acme"));
     assert!(cli_suffix.contains("--naming-postfix 01"));
 }
+
+#[tokio::test]
+async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_preview_api() {
+    use crate::hub_bootstrap_naming::{render_naming_template, TemplateContext};
+
+    // 1. Custom template rendering covers diverse enterprise patterns (CDN, VM, short system, alnum, subnet).
+    let ctx_cdn = TemplateContext {
+        prefix: "",
+        org: "acme",
+        system: "fdai",
+        system_short: "f",
+        env: "prd",
+        region: "krc",
+        type_code: "cdn",
+        role: "",
+        workload: "",
+        mgmt: "",
+        zone: "",
+        index: "",
+        uniq: "",
+        postfix: "",
+    };
+    assert_eq!(
+        render_naming_template("{org}-{system}-{env}-{type}", &ctx_cdn, false, "-"),
+        "acme-fdai-prd-cdn"
+    );
+    assert!(validate_arm_name_for_key("frontdoor_profile", "acme-fdai-prd-cdn").is_ok());
+    assert!(validate_arm_name_for_key("key_vault", "acme-fdai-kv").is_ok());
+    assert!(validate_arm_name_for_key("eventhub_namespace", "acme-fdai-eh").is_ok());
+
+    let ctx_vm = TemplateContext {
+        role: "app",
+        index: "1",
+        ..ctx_cdn
+    };
+    assert_eq!(
+        render_naming_template("{org}-{system_short}-{role}{index}", &ctx_vm, false, "-"),
+        "acme-f-app1"
+    );
+    assert!(validate_arm_name_for_key("vm", "acme-f-app1").is_ok());
+
+    // 2. ACA + self-hosted covers all 20 generated resources (including LAW, CAJ, Share, PSC, DNS Link, Entra App).
+    let naming_aca = parse_and_validate_naming_convention(&json!({
+        "mode": "custom",
+        "org_code": "acme",
+        "system_code": "fdai",
+        "templates": {
+            "container_app": "{org}-{system}-{type}-{role}",
+            "subnet": "{org}-{system}-{type}-{role}-{zone}",
+            "alphanumeric": "{org}{system}{type}"
+        }
+    }))
+    .expect("custom template naming should parse");
+    let sel_aca = validate_bootstrap_matrix("container-apps", "postgres-aca", "production", "koreacentral").unwrap();
+    let planned_aca = resolve_planned_resources(&sel_aca, None, None, None, None, &naming_aca);
+    let aca_map: std::collections::BTreeMap<&str, &str> = planned_aca
+        .iter()
+        .map(|r| (r.key.as_str(), r.name.as_str()))
+        .collect();
+    assert!(planned_aca.iter().all(|r| r.valid), "all ACA planned resources must be valid: {planned_aca:#?}");
+    assert_eq!(aca_map.get("resource_group"), Some(&"acme-fdai-rg"));
+    assert_eq!(aca_map.get("vnet"), Some(&"acme-fdai-vnet"));
+    assert_eq!(aca_map.get("subnet_aca"), Some(&"acme-fdai-sbn-app-pri"));
+    assert_eq!(aca_map.get("subnet_pe"), Some(&"acme-fdai-sbn-db-pri"));
+    assert_eq!(aca_map.get("log_analytics"), Some(&"acme-fdai-law"));
+    assert_eq!(aca_map.get("aca_env"), Some(&"acme-fdai-cae"));
+    assert_eq!(aca_map.get("ca_console"), Some(&"acme-fdai-ca-web"));
+    assert_eq!(aca_map.get("ca_operator"), Some(&"acme-fdai-ca-ops"));
+    assert_eq!(aca_map.get("ca_core"), Some(&"acme-fdai-ca-core"));
+    assert_eq!(aca_map.get("ca_postgres"), Some(&"acme-fdai-ca-pg"));
+    assert_eq!(aca_map.get("caj_pg_migrate"), Some(&"acme-fdai-caj-mig"));
+    assert_eq!(aca_map.get("acr"), Some(&"acmefdaiacr"));
+    assert_eq!(aca_map.get("storage_account"), Some(&"acmefdaist"));
+    assert_eq!(aca_map.get("storage_share"), Some(&"acme-fdai-share-pgdata"));
+    assert_eq!(aca_map.get("pe_file"), Some(&"acme-fdai-pep-file"));
+    assert_eq!(aca_map.get("pe_file_psc"), Some(&"acme-fdai-psc-file"));
+    assert_eq!(aca_map.get("private_dns_link"), Some(&"acme-fdai-link-file"));
+    assert_eq!(aca_map.get("uami_console"), Some(&"acme-fdai-id-console"));
+    assert_eq!(aca_map.get("uami_core"), Some(&"acme-fdai-id-core"));
+    assert_eq!(aca_map.get("entra_app"), Some(&"acme-fdai-app-console"));
+
+    // 3. AKS + managed PG covers AKS cluster, AKS node RG, AKS node pool, subnet_aks, postgres, entra_app & dry-run!
+    let sel_aks = validate_bootstrap_matrix("aks", "postgres-flex", "production", "koreacentral").unwrap();
+    let planned_aks = resolve_planned_resources(&sel_aks, None, None, None, None, &naming_aca);
+    let aks_map: std::collections::BTreeMap<&str, &str> = planned_aks
+        .iter()
+        .map(|r| (r.key.as_str(), r.name.as_str()))
+        .collect();
+    assert!(planned_aks.iter().all(|r| r.valid), "all AKS planned resources must be valid: {planned_aks:#?}");
+    assert_eq!(aks_map.get("aks_cluster"), Some(&"acme-fdai-aks"));
+    assert_eq!(aks_map.get("aks_node_rg"), Some(&"acme-fdai-rg-node"));
+    assert_eq!(aks_map.get("aks_nodepool"), Some(&"npfdai"));
+    assert_eq!(aks_map.get("subnet_aks"), Some(&"acme-fdai-sbn-aks-pri"));
+    assert_eq!(aks_map.get("postgres"), Some(&"acme-fdai-pgdb"));
+    assert_eq!(aks_map.get("entra_app"), Some(&"acme-fdai-app-console"));
+
+    let aks_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: "aks",
+        database_placement: "postgres-flex",
+        region: "koreacentral",
+        subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+        resource_group: Some(aks_map["resource_group"]),
+        vnet_name: Some(aks_map["vnet"]),
+        vnet_cidr: Some("172.29.0.0/24"),
+        naming: Some(&naming_aca),
+        planned_resources: Some(&planned_aks),
+        release_hub_url: Some("https://hub.msfdai.com"),
+        edition: Some("lite-observe-alert"),
+        default_lang: Some("ko"),
+        stencil_profile_path: None,
+        live_apply_requested: false,
+    })
+    .expect("AKS custom naming exec spec should build");
+    assert!(aks_spec.argv.windows(2).any(|w| w == ["--aks-node-rg", "acme-fdai-rg-node"]));
+    assert!(aks_spec.argv.windows(2).any(|w| w == ["--aks-nodepool-name", "npfdai"]));
+    assert!(aks_spec.argv.windows(2).any(|w| w == ["--entra-app-name", "acme-fdai-app-console"]));
+
+    let aks_out = std::process::Command::new(&aks_spec.script_path)
+        .args(&aks_spec.argv)
+        .output()
+        .expect("deploy-console-azure.sh AKS dry-run with custom naming");
+    assert!(
+        aks_out.status.success(),
+        "AKS custom naming dry-run failed: {}",
+        String::from_utf8_lossy(&aks_out.stderr)
+    );
+    let aks_stdout = String::from_utf8_lossy(&aks_out.stdout);
+    assert!(aks_stdout.contains("acme-fdai-aks"));
+    assert!(aks_stdout.contains("acme-fdai-rg-node"));
+    assert!(aks_stdout.contains("npfdai"));
+    assert!(aks_stdout.contains("acme-fdai-pgdb"));
+
+    // 4. Duplicate AKS node RG == resource_group must be rejected.
+    let dup_rg_naming = parse_and_validate_naming_convention(&json!({
+        "mode": "custom",
+        "org_code": "acme",
+        "overrides": {
+            "resource_group": "acme-fdai-rg",
+            "aks_node_rg": "acme-fdai-rg"
+        }
+    }))
+    .unwrap();
+    let dup_rg_rows = resolve_planned_resources(&sel_aks, None, None, None, None, &dup_rg_naming);
+    assert!(dup_rg_rows
+        .iter()
+        .any(|r| r.key == "aks_node_rg" && !r.valid && r.error.as_deref() == Some("duplicate_resource_name")));
+
+    // 5. POST /setup/api/naming/preview returns all 20 resources + fixed Private DNS zone.
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let req = HyperRequest::builder()
+        .method("POST")
+        .uri(format!("http://127.0.0.1:{port}/setup/api/naming/preview"))
+        .header("origin", format!("http://127.0.0.1:{port}"))
+        .header("sec-fetch-site", "same-origin")
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(
+            json!({
+                "runtime_platform": "container-apps",
+                "database_placement": "postgres-aca",
+                "region": "koreacentral",
+                "naming": {
+                    "mode": "custom",
+                    "org_code": "acme",
+                    "system_code": "fdai"
+                }
+            })
+            .to_string(),
+        )))
+        .unwrap();
+    let resp = client.request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    srv.abort();
+    assert_eq!(body.get("valid").and_then(Value::as_bool), Some(true));
+    assert_eq!(body.get("invalid_count").and_then(Value::as_u64), Some(0));
+    let preview_rows = body
+        .get("planned_resources")
+        .and_then(Value::as_array)
+        .expect("planned_resources array");
+    assert_eq!(preview_rows.len(), 20);
+    let fixed_rows = body
+        .get("fixed_resources")
+        .and_then(Value::as_array)
+        .expect("fixed_resources array");
+    assert_eq!(fixed_rows.len(), 1);
+    assert_eq!(
+        fixed_rows[0].get("name").and_then(Value::as_str),
+        Some("privatelink.file.core.windows.net")
+    );
+}

@@ -189,11 +189,22 @@ function EnrollmentRequestForm({ onSubmitted }: { onSubmitted: () => void }) {
         "Remote development only. The installation must already be bound to its Agent identity. Upload a request signed within five minutes, never a private key. Submission does not approve enrollment, manage Entities, or apply a Plan.",
         "원격 개발 프로필 전용입니다. 설치 환경이 먼저 에이전트 신원에 바인딩되어 있어야 합니다. 개인 키가 아닌 5분 이내에 서명된 요청 파일만 업로드하세요. 제출만으로 등록 승인, 엔티티 관리 또는 계획 적용이 이루어지지는 않습니다.",
       )}</p>
-      <p class="note">{tr(
-        locale,
-        "Run `fdai-agent enroll --hub-url <hub> --installation-id <id>` (or `cargo run -p fdai-agent -- enroll ...` from a source checkout) inside the installation boundary: it generates an Ed25519 key, prints the key ID to compare at approval, and submits the signed pending request below.",
-        "설치 경계 내부에서 `fdai-agent enroll --hub-url <hub> --installation-id <id>`(또는 소스 체크아웃에서 `cargo run -p fdai-agent -- enroll ...`)를 실행하면 Ed25519 키로 서명한 등록 요청이 제출되며, 승인 시 대조할 공개키 ID가 출력됩니다.",
-      )}</p>
+      <p class="note">
+        {locale === "ko" ? (
+          <>
+            설치 경계 내부에서 <code>fdai-agent enroll --hub-url &lt;hub&gt; --installation-id &lt;id&gt;</code>
+            (또는 소스 체크아웃에서 <code>cargo run -p fdai-agent -- enroll ...</code>)를 실행하면
+            Ed25519 키로 서명한 등록 요청이 제출되며, 승인 시 대조할 공개키 ID가 출력됩니다.
+          </>
+        ) : (
+          <>
+            Run <code>fdai-agent enroll --hub-url &lt;hub&gt; --installation-id &lt;id&gt;</code>{" "}
+            (or <code>cargo run -p fdai-agent -- enroll ...</code> from a source checkout) inside the
+            installation boundary: it generates an Ed25519 key, prints the key ID to compare at
+            approval, and submits the signed pending request below.
+          </>
+        )}
+      </p>
       {bindable === undefined && (
         <p class="note" role="status">
           {tr(locale, "Loading bound installations...", "바인딩된 설치 환경을 불러오는 중...")}

@@ -42,7 +42,7 @@ function useRoute(): Route {
   return route;
 }
 
-function Screen({ route }: { route: Route }) {
+function Screen({ route, setupStatus }: { route: Route; setupStatus: HubSetupStatus | null }) {
   const [locale] = useHubLocale();
   switch (route.kind) {
     case "catalog":
@@ -62,7 +62,7 @@ function Screen({ route }: { route: Route }) {
     case "audit":
       return <AuditPage />;
     case "installations":
-      return <InstallationsPage />;
+      return <InstallationsPage initialSetupStatus={setupStatus} />;
     case "installation":
       return <InstallationPage installationId={route.installationId} />;
     case "plan":
@@ -244,7 +244,7 @@ export function App() {
         />
         <div class="lc-page-canvas">
           <SectionSubNav route={route} pendingCount={setupStatus?.pending_count ?? 0} />
-          <Screen route={route} />
+          <Screen route={route} setupStatus={setupStatus} />
         </div>
       </main>
       <EntraSignInDialog

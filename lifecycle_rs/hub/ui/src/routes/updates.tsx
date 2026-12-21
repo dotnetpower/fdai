@@ -22,9 +22,23 @@ function Digest({ sha256 }: { sha256: string }) {
   return <span class="mono" title={sha256}>{shortDigest(sha256)}</span>;
 }
 
+function isPastIso(iso: string): boolean {
+  const parsed = Date.parse(iso);
+  return !Number.isNaN(parsed) && parsed <= Date.now();
+}
+
 function Expiry({ iso }: { iso: string }) {
   const [locale] = useHubLocale();
   return <>{formatRelative(iso, new Date(), locale)} ({formatTimestamp(iso, undefined, locale)})</>;
+}
+
+function ExpiryWithTense({ iso, capitalize = false }: { iso: string; capitalize?: boolean }) {
+  const [locale] = useHubLocale();
+  const expired = isPastIso(iso);
+  const label = expired
+    ? tr(locale, capitalize ? "Expired" : "expired", "만료됨:")
+    : tr(locale, capitalize ? "Expires" : "expires", "만료 예정:");
+  return <>{label} <Expiry iso={iso} /></>;
 }
 
 function Integrity({ state }: { state: IntegrityState }) {
@@ -47,7 +61,9 @@ function Integrity({ state }: { state: IntegrityState }) {
     <Badge variant={badge.variant}>{badge.label}</Badge>
     <p class="note">{describeVersions(state, locale)}.
       {state.timestamp_expires_at
-        ? <> {tr(locale, "Timestamp expires", "타임스탬프 만료:")} <Expiry iso={state.timestamp_expires_at} />.</> : null}</p>
+        ? <> {isPastIso(state.timestamp_expires_at)
+            ? tr(locale, "Timestamp expired", "타임스탬프 만료됨:")
+            : tr(locale, "Timestamp expires", "타임스탬프 만료 예정:")} <Expiry iso={state.timestamp_expires_at} />.</> : null}</p>
     {lines.map(line => <p class="note" key={line}>{line}</p>)}
   </>;
 }
@@ -77,9 +93,11 @@ function Summary({ status }: { status: UpdateStatus }) {
     <div>
       <div class="k">{tr(locale, "Accepted catalog", "수락된 카탈로그")}</div>
       <div class="v small">{accepted
-        ? <>{tr(locale, "Revision", "개정 번호")} {accepted.revision}, <Digest sha256={accepted.sha256} />, {accepted.release_count}{" "}
-          {locale === "ko" ? "개 릴리스" : accepted.release_count === 1 ? "release" : "releases"}<br />
-          {tr(locale, "Expires", "만료:")} <Expiry iso={accepted.expires_at} /></>
+        ? <>{tr(locale, "Revision", "개정 번호")} {accepted.revision}, <Digest sha256={accepted.sha256} />,{" "}
+          {locale === "ko"
+            ? `${accepted.release_count}개 릴리스`
+            : `${accepted.release_count} ${accepted.release_count === 1 ? "release" : "releases"}`}<br />
+          <ExpiryWithTense iso={accepted.expires_at} capitalize /></>
         : tr(locale, "No catalog accepted yet", "아직 수락된 카탈로그가 없습니다")}</div>
     </div>
     <div>
@@ -93,7 +111,7 @@ function Summary({ status }: { status: UpdateStatus }) {
     {status.mode === "auto" && <div>
       <div class="k">{tr(locale, "Standing authorization", "사전 승인")}</div>
       <div class="v small">{authorization
-        ? <>{authorization.authorized_by}, {tr(locale, "expires", "만료:")} <Expiry iso={authorization.expires_at} />{" "}
+        ? <>{authorization.authorized_by}, <ExpiryWithTense iso={authorization.expires_at} />{" "}
           <Badge variant={authorization.valid ? "ok" : "fail"}>
             {authorization.valid ? tr(locale, "Valid", "유효") : tr(locale, "Expired", "만료됨")}
           </Badge></>
@@ -187,7 +205,7 @@ function CandidateIntegrity({ candidate }: { candidate: UpdateCandidate }) {
         {integrity.root_rotation ? ` (${tr(locale, "was", "이전")} v${integrity.previous_root_version})` : ""}</dd>
       <dt>{tr(locale, "Snapshot", "스냅샷")}</dt><dd>{integrity.snapshot ? `v${integrity.snapshot.version}` : tr(locale, "None", "없음")}</dd>
       <dt>{tr(locale, "Timestamp", "타임스탬프")}</dt><dd>{integrity.timestamp
-        ? <>v{integrity.timestamp.version}, {tr(locale, "expires", "만료:")} <Expiry iso={integrity.timestamp.expires_at} /></>
+        ? <>v{integrity.timestamp.version}, <ExpiryWithTense iso={integrity.timestamp.expires_at} /></>
         : tr(locale, "None", "없음")}</dd>
     </dl>
   </>;
@@ -212,7 +230,7 @@ function PlanResults({ record }: { record: UpdateCheckRecord }) {
         {tr(locale, "Browse accepted releases →", "수락된 릴리스 목록 보기 →")}
       </Link>
       <Link href={deployPath()} class="btn primary">
-        {tr(locale, "Open Deploy & Install wizard →", "설치 · 배포 마법사 열기 →")}
+        {tr(locale, "Open Deploy & Connect →", "설치 · 연결 열기 →")}
       </Link>
     </div>
     <p class="note">{tr(

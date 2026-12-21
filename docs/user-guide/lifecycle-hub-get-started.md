@@ -1,0 +1,171 @@
+---
+title: Lifecycle Hub Get Started
+description: Install and run FDAI Lifecycle Hub on a local PC, an Azure Linux VM via SSH or Bastion tunnel, or as an always-on Azure service.
+---
+
+# Lifecycle Hub Get Started
+
+FDAI Lifecycle Hub (`fdai-hub`) is the Pure-Rust installer and fleet lifecycle manager for FDAI. Use it in two ways: as an on-demand **Bootstrap launcher** to deploy FDAI Console into Azure with pre-creation resource name verification, or as an **always-on Hub service** to manage signed channel upgrades and drift across multiple installations.
+
+> **After first install:** Once FDAI Console is deployed and verified ready in Azure, it runs 24/7 on its own. If you only needed initial deployment, you can safely stop your local or jumpbox `fdai-hub` process.
+
+## Choose your starting environment
+
+| Environment | Where `fdai-hub` runs | Access & Azure sign-in | Best fit |
+|-------------|-----------------------|------------------------|----------|
+| **1. Local PC / WSL2** | Operator workstation (`127.0.0.1:8021`) | Local browser (`http://127.0.0.1:8021/setup`) + interactive `az login` | Fastest initial setup and PoC when your workstation can reach Azure APIs |
+| **2. Azure Linux VM (Jumpbox / Private VNet)** | Linux VM inside customer VNet (`127.0.0.1:8021`) | SSH port forwarding (`ssh -L 8021:127.0.0.1:8021`) or Azure Bastion tunnel + `az login --use-device-code` (or VM Managed Identity) | Restricted corporate networks, Private VNet / Private Endpoint access, zero public ports on VM |
+| **3. Always-on Azure Hub** | Azure Container Apps / AKS (`infra/lifecycle-hub`) or dedicated Linux VM (`systemd` + HTTPS proxy) | Entra ID authentication (`operator_auth`) over corporate HTTPS domain | Ongoing multi-installation channel upgrades, rollbacks, and drift governance |
+
+## Prerequisites
+
+Install these tools on the machine where `fdai-hub` runs (Linux x86-64/ARM64, macOS, or Windows WSL2):
+
+- **Required for all Azure deployments:** `bash`, `az` (Azure CLI), `jq`, `openssl`
+- **Required for AKS deployments:** `kubectl`
+- **Required only when running from source (`git clone`):** `git`, Rust stable (`cargo`), `make`
+- **Not required to run:** Python and Node.js are not needed (the prebuilt UI bundle is embedded in `fdai-hub` and committed under `lifecycle_rs/hub/ui/dist`).
+
+### Optional: install prerequisites on a clean Linux VM
+
+If you are starting from a fresh Ubuntu/Debian or RHEL/Rocky/Alma Linux VM without Azure CLI (`az`) or `jq`:
+
+```bash
+# Ubuntu / Debian: base tools + Azure CLI
+sudo apt-get update && sudo apt-get install -y curl jq openssl ca-certificates git
+curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+
+# RHEL / Rocky / AlmaLinux: base tools + Azure CLI
+# sudo dnf install -y curl jq openssl ca-certificates git
+# sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc
+# sudo dnf install -y https://packages.microsoft.com/config/rhel/9/packages-microsoft-prod.rpm
+# sudo dnf install -y azure-cli
+
+# Optional (only if deploying AKS): install kubectl via Azure CLI
+sudo az aks install-cli
+
+# Optional (only if running Path B from source checkout): install Rust stable + make
+# sudo apt-get install -y build-essential pkg-config libssl-dev
+# curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+# source "$HOME/.cargo/env"
+```
+
+Verify the installed tools:
+
+```bash
+az version && jq --version && openssl version
+```
+
+## Option 1: Start on a local PC or WSL2
+
+### Path A - Release Hub one-line binary install (no Rust toolchain needed)
+
+```bash
+# 1. Install the fdai-hub single binary
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+
+# 2. Sign in to Azure
+az login
+
+# 3. Start Lifecycle Hub (safe dry-run mode by default)
+fdai-hub start --lang en --region koreacentral
+
+# Or enable live Azure deployment from the Setup Wizard:
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang en --region koreacentral
+```
+
+> **Note on standalone binary scope:** `fdai-hub` embeds both the UI and `deploy-console-azure.sh` for prebuilt ACA deployments. If you deploy **AKS** (which applies `deploy_rs/k8s-*.yaml`) or run local SQL migrations from `migrations/`, use **Path B (source checkout)** until those manifests are bundled into the release archive.
+
+### Path B - Run directly from the repository (latest `main`)
+
+```bash
+# 1. Clone the repository
+git clone https://github.com/dotnetpower/fdai.git
+cd fdai
+
+# 2. Sign in to Azure
+az login
+
+# 3. Start Lifecycle Hub
+# Safe dry-run verification mode (0 Azure changes):
+make lifecycle-hub-up
+
+# Live Azure deployment mode (adds "Deploy to Azure now" in Step 3):
+FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral FDAI_BOOTSTRAP_LANG=en make lifecycle-hub-up
+```
+
+Open **`http://127.0.0.1:8021`** (Deploy Center) or **`http://127.0.0.1:8021/setup`** (Setup Wizard) in your browser.
+
+## Option 2: Start on an Azure Linux VM (Jumpbox / Private VNet)
+
+Keep `fdai-hub` bound strictly to loopback (`127.0.0.1:8021`) on the VM. Do **not** expose port `8021` on a public IP or NSG rule. The `/setup` API enforces loopback Origin and CSRF boundaries by default.
+
+### 1. Prepare and start `fdai-hub` on the Linux VM
+
+```bash
+# On the Azure Linux VM: authenticate without a local browser
+az login --use-device-code
+# (Or if the VM has a Managed Identity with target subscription permissions:)
+# az login --identity
+
+# Start Lifecycle Hub bound to loopback only (Path A binary or Path B repo):
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --region koreacentral
+# Or from a cloned repo:
+# FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral make lifecycle-hub-up
+```
+
+### 2. Tunnel port `8021` from your operator PC
+
+```bash
+# Direct SSH port forwarding:
+ssh -N -L 8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
+
+# Or via Azure Bastion (zero public IP on the VM):
+az network bastion tunnel \
+  --name <bastion-name> \
+  --resource-group <bastion-rg> \
+  --target-resource-id <vm-resource-id> \
+  --resource-port 8021 \
+  --port 8021
+```
+
+Then open **`http://127.0.0.1:8021/setup`** in your local browser. Because the browser connects to `127.0.0.1:8021`, all CSRF and same-origin protections work without opening inbound VM ports. In Step 1 of the wizard, expand **Sign-in options** and check **Use device code sign-in** if you need to re-authenticate from a headless VM.
+
+## Option 3: Run Lifecycle Hub as an always-on Azure service
+
+When you manage multiple FDAI installations over time (signed channel upgrades, rollbacks, and drift checks), deploy Lifecycle Hub itself as a managed service rather than a temporary local tool:
+
+- **Cloud-native Azure deployment (recommended):** Use the Terraform root in [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md) to deploy `fdai-hub` with its own PostgreSQL database, Entra ID authentication (`operator_auth`), HTTPS custom domain, and pull-only signed Release Hub catalog sync.
+- **Dedicated customer Linux VM (`systemd`):** Run `fdai-hub` under `systemd` bound to `127.0.0.1:8021` behind an internal HTTPS reverse proxy (Nginx or Caddy) with Entra ID authentication configured via `FDAI_ENTRA_TENANT_ID` and `FDAI_HUB_REMOTE_ORIGIN`.
+
+## Walkthrough: 4-step Setup Wizard (`/setup`)
+
+1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to bind the active Azure CLI subscription.
+2. **Step 2 - Choose target & naming convention:**
+   - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** or **Managed PostgreSQL Flexible Server**).
+   - In the **Organization (Prefix) & Resource Naming** card, pick **CAF Default**, **Org Standard** (enter your org code such as `acme`, system code, and optional env code), or **Custom Template** (combine tokens like `{org}`, `{system}`, `{system_short}`, `{env}`, `{region}`, `{type}`, `{role}`, `{mgmt}`, `{zone}`, `{index}`, `{uniq}` and export/import JSON profiles).
+   - Confirm the auto-populated **Target resource group** and **Target Virtual Network (VNet)**, then expand the naming preview table to verify or override every generated resource name before creation (all 20 ACA+self-hosted resources or 11 AKS+managed resources, with length and ARM validation).
+3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes), then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
+4. **Step 4 - Ready:** Copy or open the verified HTTPS FDAI Console URL.
+
+## Common options & environment variables
+
+| Variable or flag | Default | Purpose |
+|------------------|---------|---------|
+| `FDAI_BOOTSTRAP_EXECUTE=1` | unset (dry-run only) | Enables the **Deploy to Azure now** live execution option in Step 3. |
+| `--region` / `FDAI_BOOTSTRAP_REGION` | `westus3` | Default Azure region (for example `koreacentral`, `eastus2`). |
+| `--lang` / `FDAI_BOOTSTRAP_LANG` | `en` | Initial UI language (`en` or `ko`). |
+| `--runtime` / `FDAI_BOOTSTRAP_RUNTIME` | `aca` | Initial compute runtime (`aca` or `aks`). |
+| `--release-hub` / `FDAI_RELEASE_HUB_URL` | `https://hub.msfdai.com` | Signed Release Hub origin URL. |
+| `--host` / `--port` | `127.0.0.1` / `8021` | Local HTTP bind host and port. |
+
+## Next steps
+
+| To learn about | Read |
+|----------------|------|
+| Full Azure deployment options (CLI, source, offline) | [Deploy Quickstart](deploy-quickstart.md) |
+| Always-on Lifecycle Hub Terraform deployment | [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md) |
+| Lifecycle Hub crate & local development reference | [lifecycle_rs/hub/README.md](../../lifecycle_rs/hub/README.md) |
+| Local fullstack development (Console + Hubs + DB) | [Local Development Quickstart](local-development-quickstart.md) |
+| FDAI product overview and operating model | [FDAI Get Started](get-started.md) |

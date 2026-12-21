@@ -237,6 +237,15 @@ export function ReleaseConnectionPanel(
           </button>{" "}
           <button class="btn" type="button" disabled={busy || loading || !connection.editable || reason.trim().length < 3}
             onClick={() => void save(null)}>{tr(locale, "Reset endpoint", "엔드포인트 초기화")}</button>
+          {reason.trim().length < 3 && (
+            <p class="note stack-xs">
+              {tr(
+                locale,
+                "Enter a change reason (at least 3 characters) to save or reset the endpoint.",
+                "엔드포인트를 저장하거나 초기화하려면 3자 이상의 변경 사유를 입력하세요.",
+              )}
+            </p>
+          )}
         </form>
       </details>}
     </>}

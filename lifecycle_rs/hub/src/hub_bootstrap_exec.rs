@@ -913,7 +913,23 @@ pub fn build_rollback_plan_payload_with_target(
     edition: &str,
     resource_group: Option<&str>,
 ) -> Value {
+    build_rollback_plan_payload_with_target_and_app(runtime, db, region, edition, resource_group, None)
+}
+
+#[must_use]
+pub fn build_rollback_plan_payload_with_target_and_app(
+    runtime: &str,
+    db: &str,
+    region: &str,
+    edition: &str,
+    resource_group: Option<&str>,
+    console_app_name: Option<&str>,
+) -> Value {
     let rg_opt = resource_group.map(str::trim).filter(|s| !s.is_empty());
+    let ca_name = console_app_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ca-fdai-console-v4");
     let inspect_rg_cmd = match rg_opt {
         Some(rg) => format!("az group show -n {rg} -o table"),
         None => format!(
@@ -922,8 +938,8 @@ pub fn build_rollback_plan_payload_with_target(
     };
     let rollback_cmd = if runtime == "container-apps" {
         match rg_opt {
-            Some(rg) => format!("az containerapp revision list -g {rg} -n ca-fdai-console-v4 -o table"),
-            None => String::from("az containerapp revision list -g <rg> -n ca-fdai-console-v4 -o table"),
+            Some(rg) => format!("az containerapp revision list -g {rg} -n {ca_name} -o table"),
+            None => format!("az containerapp revision list -g <rg> -n {ca_name} -o table"),
         }
     } else {
         String::from("kubectl -n fdai rollout history deployment/fdai-console-v4")

@@ -57,7 +57,7 @@ export function AuditPage() {
           id="audit-installation-filter"
           class="input"
           value={installationFilter}
-          placeholder="e.g. prod-korea"
+          placeholder={tr(locale, "e.g. prod-korea", "예: prod-korea")}
           onInput={(event) => setInstallationFilter(event.currentTarget.value)}
         />
         <button type="submit" class="btn">
@@ -127,9 +127,13 @@ export function AuditPage() {
                         <td>{formatTimestamp(record.recorded_at, undefined, locale)}</td>
                         <td class="mono">{record.action}</td>
                         <td>
-                          <Link href={installationPath(record.installation_id)}>
-                            {record.installation_id}
-                          </Link>
+                          {record.installation_id === "hub" ? (
+                            <span class="mono soft">{record.installation_id}</span>
+                          ) : (
+                            <Link href={installationPath(record.installation_id)}>
+                              {record.installation_id}
+                            </Link>
+                          )}
                         </td>
                         <td class="mono inventory-value">{record.subject}</td>
                         <td class="mono inventory-value" title={record.record_hash}>

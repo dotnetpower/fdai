@@ -1,7 +1,7 @@
 ---
 translation_of: README.md
-translation_source_sha: 463c67f0c4214f4c7e2e6f5b95d03b711cd5de92
-translation_revised: 2026-12-17
+translation_source_sha: 927200703c86c32c70b7fb17498ec3234ef5098f
+translation_revised: 2026-12-21
 ---
 
 # FDAI
@@ -178,6 +178,9 @@ make console-v4-up
 # Release Hub(Pure-Rust 서버 + 사전 빌드 UI) 실행 -> http://127.0.0.1:8022
 make release-hub-up
 
+# Lifecycle Hub(Azure 설치 마법사 + 플릿 UI) 실행 -> http://127.0.0.1:8021
+make lifecycle-hub-up
+
 # 또는 9개 Pure-Rust 서비스 전체 동시 실행(Core + Operator + Hubs + Console v4)
 make rust-fullstack-up
 # 전체 서비스 중지
@@ -187,6 +190,7 @@ make rust-fullstack-down
 - **로컬 빠른 시작(콘솔 웹, Release Hub, Docker DB)**: [docs/user-guide/local-development-quickstart-ko.md](docs/user-guide/local-development-quickstart-ko.md)
 - **개발자 점검 목록**: [DEVELOPING.md](DEVELOPING.md)
 - **사용자 가이드**: [docs/user-guide/get-started-ko.md](docs/user-guide/get-started-ko.md)
+- **Lifecycle Hub 시작하기(로컬 PC, Azure Linux VM, 상시 Azure Hub)**: [docs/user-guide/lifecycle-hub-get-started-ko.md](docs/user-guide/lifecycle-hub-get-started-ko.md)
 - **Azure 배포**: [docs/user-guide/deploy-quickstart-ko.md](docs/user-guide/deploy-quickstart-ko.md).
   복제 후 배포는 `hub.msfdai.com`을 통해 서명된 이미지를 선택합니다. 명시적 소스 및
   오프라인 설치도 유지하며, Release Hub 운영자는 자체 신고된 구독 요청을 조회할 수 있습니다.
@@ -203,6 +207,7 @@ make rust-fullstack-down
 |-----------|------|
 | 콘솔 웹, Release Hub 및 로컬 스택 실행 | [docs/user-guide/local-development-quickstart-ko.md](docs/user-guide/local-development-quickstart-ko.md) |
 | 로컬 개발 설정 점검 목록 | [DEVELOPING.md](DEVELOPING.md) |
+| Lifecycle Hub 설치 및 시작 (로컬 PC, Azure Linux VM, 상시 Hub) | [docs/user-guide/lifecycle-hub-get-started-ko.md](docs/user-guide/lifecycle-hub-get-started-ko.md) |
 | Release Hub 로컬 실행 및 UI 안내 | [lifecycle_rs/release-hub/README.md](lifecycle_rs/release-hub/README.md) |
 | Azure 구독 배포 | [docs/user-guide/deploy-quickstart-ko.md](docs/user-guide/deploy-quickstart-ko.md) |
 | 컨트롤 루프와 3-tier 라우팅 | [architecture.instructions.md](.github/instructions/architecture.instructions.md) |

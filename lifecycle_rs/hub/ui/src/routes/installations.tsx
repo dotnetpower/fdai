@@ -27,12 +27,12 @@ function windowHint(installation: InstallationSummary, locale: "en" | "ko"): str
   if (installation.next_window_open) {
     return locale === "ko"
       ? `유지보수 창 열림 (${formatRelative(installation.next_window_ends_at, new Date(), locale)} 종료)`
-      : `Window open (closes ${formatRelative(installation.next_window_ends_at)})`;
+      : `Window open (closes ${formatRelative(installation.next_window_ends_at, new Date(), locale)})`;
   }
   if (installation.next_window_starts_at) {
     return locale === "ko"
       ? `유지보수 창 ${formatRelative(installation.next_window_starts_at, new Date(), locale)} 시작`
-      : `Window opens ${formatRelative(installation.next_window_starts_at)}`;
+      : `Window opens ${formatRelative(installation.next_window_starts_at, new Date(), locale)}`;
   }
   return null;
 }
@@ -72,7 +72,11 @@ function matchesStatusFilter(statusKey: OperatorRowStatus, filter: StatusFilter)
   return statusKey === "stale" || statusKey === "attention";
 }
 
-export function InstallationsPage() {
+export function InstallationsPage({
+  initialSetupStatus = null,
+}: {
+  initialSetupStatus?: HubSetupStatus | null;
+} = {}) {
   const [locale] = useHubLocale();
   const installations = useAsync(() => hubApi.listInstallations(), []);
   const [query, setQuery] = useState("");
@@ -83,7 +87,7 @@ export function InstallationsPage() {
   const [releasePreviewFailed, setReleasePreviewFailed] = useState(false);
 
   const entraStatus = useEntraSession();
-  const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
+  const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(initialSetupStatus);
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
   const [auxEpoch, setAuxEpoch] = useState(0);
   const [guideOpen, setGuideOpen] = useState<boolean>(() => {
@@ -94,15 +98,23 @@ export function InstallationsPage() {
     }
   });
 
+  useEffect(() => {
+    if (initialSetupStatus && auxEpoch === 0) {
+      setSetupStatus(initialSetupStatus);
+    }
+  }, [initialSetupStatus, auxEpoch]);
+
   // Hub readiness is advisory on this screen: a failed read keeps the launchpad on its
   // conservative defaults instead of blocking the installation list.
   useEffect(() => {
     let active = true;
-    hubApi.getSetupStatus()
-      .then((status) => {
-        if (active) setSetupStatus(status);
-      })
-      .catch(() => undefined);
+    if (auxEpoch > 0) {
+      hubApi.getSetupStatus()
+        .then((status) => {
+          if (active) setSetupStatus(status);
+        })
+        .catch(() => undefined);
+    }
     hubApi.getBootstrapStatus()
       .then((status) => {
         if (active) setBootstrapStatus(status);
