@@ -337,6 +337,36 @@ pub async fn collect_live_arg_pool_changes_open_world(
     allow_loopback_test: bool,
     max_pages_per_worker: usize,
 ) -> Result<(Vec<OpenWorldDeltaRecord>, Vec<SecurityActivitySignal>, BTreeMap<String, usize>), String> {
+    let (recs, sigs, counts, _targets) = collect_live_arg_pool_changes_open_world_with_targets(
+        pool,
+        allowed_regions,
+        arm_base_override,
+        imds_override,
+        allow_loopback_test,
+        max_pages_per_worker,
+    )
+    .await?;
+    Ok((recs, sigs, counts))
+}
+
+/// Extended Open-World ARG delta collector preserving priority-sorted Tier-2 Monitor fanout
+/// targets (skipping `Delete` records and retaining true `changed_by` actors).
+pub async fn collect_live_arg_pool_changes_open_world_with_targets(
+    pool: &fdai_contracts::subscription_security::ArgUamiPoolConfig,
+    allowed_regions: &[String],
+    arm_base_override: Option<&str>,
+    imds_override: Option<&str>,
+    allow_loopback_test: bool,
+    max_pages_per_worker: usize,
+) -> Result<
+    (
+        Vec<OpenWorldDeltaRecord>,
+        Vec<SecurityActivitySignal>,
+        BTreeMap<String, usize>,
+        Vec<MonitorFanoutTarget>,
+    ),
+    String,
+> {
     let arm_base = validate_arm_base_url(
         arm_base_override.unwrap_or(super::AZURE_ARM_BASE_URL),
         allow_loopback_test,
@@ -371,6 +401,7 @@ pub async fn collect_live_arg_pool_changes_open_world(
             let mut skip_token: Option<String> = None;
             let mut worker_recs = Vec::new();
             let mut worker_sigs = Vec::new();
+            let mut worker_targets = Vec::new();
             for _ in 0..page_cap {
                 let body = super::arg_uami_pool::build_arg_query_body(
                     &plan.assigned_subscriptions,
@@ -391,31 +422,48 @@ pub async fn collect_live_arg_pool_changes_open_world(
                 );
                 worker_recs.append(&mut screened.records);
                 worker_sigs.append(&mut screened.signals);
+                worker_targets.append(&mut screened.priority_targets);
                 match screened.skip_token {
                     Some(tok) if !tok.trim().is_empty() => skip_token = Some(tok),
                     _ => break,
                 }
             }
-            Ok::<(String, Vec<OpenWorldDeltaRecord>, Vec<SecurityActivitySignal>), String>((
-                plan.uami_name,
-                worker_recs,
-                worker_sigs,
-            ))
+            Ok::<
+                (
+                    String,
+                    Vec<OpenWorldDeltaRecord>,
+                    Vec<SecurityActivitySignal>,
+                    Vec<MonitorFanoutTarget>,
+                ),
+                String,
+            >((plan.uami_name, worker_recs, worker_sigs, worker_targets))
         });
     }
 
     let mut all_recs = Vec::new();
     let mut all_sigs = Vec::new();
+    let mut merged_targets: BTreeMap<String, MonitorFanoutTarget> = BTreeMap::new();
     let mut per_uami_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut last_err: Option<String> = None;
     let mut any_succeeded = false;
     while let Some(joined) = join_set.join_next().await {
         match joined {
-            Ok(Ok((uami_name, mut recs, mut sigs))) => {
+            Ok(Ok((uami_name, mut recs, mut sigs, targets))) => {
                 any_succeeded = true;
                 *per_uami_counts.entry(uami_name).or_insert(0) += recs.len();
                 all_recs.append(&mut recs);
                 all_sigs.append(&mut sigs);
+                for t in targets {
+                    let key = t.resource_id.to_ascii_lowercase();
+                    merged_targets
+                        .entry(key)
+                        .and_modify(|existing| {
+                            if t.priority_score > existing.priority_score {
+                                *existing = t.clone();
+                            }
+                        })
+                        .or_insert(t);
+                }
             }
             Ok(Err(e)) => last_err = Some(e),
             Err(e) => last_err = Some(format!("worker join error: {e}")),
@@ -424,6 +472,13 @@ pub async fn collect_live_arg_pool_changes_open_world(
     if !any_succeeded {
         return Err(last_err.unwrap_or_else(|| String::from("all open-world ARG workers failed")));
     }
-    Ok((all_recs, all_sigs, per_uami_counts))
+    let mut priority_targets: Vec<MonitorFanoutTarget> = merged_targets.into_values().collect();
+    priority_targets.sort_by(|a, b| {
+        b.priority_score
+            .cmp(&a.priority_score)
+            .then_with(|| a.resource_id.cmp(&b.resource_id))
+    });
+    priority_targets.truncate(DEFAULT_MAX_TIER2_FANOUT_TARGETS);
+    Ok((all_recs, all_sigs, per_uami_counts, priority_targets))
 }
 

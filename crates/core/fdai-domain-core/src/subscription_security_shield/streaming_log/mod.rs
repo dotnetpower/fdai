@@ -1196,7 +1196,8 @@ impl StreamingEntraSignInEvaluator {
             let distinct_fail = st.failed_users.len();
             let distinct_succ = st.success_users.len();
             let is_corp_nat = distinct_succ >= NAT_PROXY_MIN_SUCCESS_USERS
-                && distinct_succ >= distinct_fail.saturating_mul(NAT_PROXY_SUCCESS_TO_FAIL_RATIO);
+                && distinct_succ >= distinct_fail.saturating_mul(NAT_PROXY_SUCCESS_TO_FAIL_RATIO)
+                && distinct_fail < 100;
             if is_corp_nat {
                 self.summary.nat_proxy_dampened_ips =
                     self.summary.nat_proxy_dampened_ips.saturating_add(1);

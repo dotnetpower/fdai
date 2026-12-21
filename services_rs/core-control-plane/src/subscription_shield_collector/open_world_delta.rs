@@ -119,9 +119,89 @@ fn extract_str_from_changes(changes: Option<&Value>, keys: &[&str]) -> String {
                     return String::from(t);
                 }
             }
+            // Also inspect array/object diffs (e.g. AKS `agentPoolProfiles`, Container Apps `workloadProfiles`)
+            if let Some(nv) = v.get("newValue") {
+                if let Some(found) = extract_nested_str_by_keys(nv, keys) {
+                    return found;
+                }
+            }
         }
     }
     String::new()
+}
+
+fn extract_nested_str_by_keys(val: &Value, keys: &[&str]) -> Option<String> {
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map {
+                let kl = k.to_ascii_lowercase();
+                if keys.iter().any(|needle| kl.contains(needle)) {
+                    if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        return Some(s.to_string());
+                    }
+                }
+                if let Some(found) = extract_nested_str_by_keys(v, keys) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(arr) => {
+            for item in arr {
+                if let Some(found) = extract_nested_str_by_keys(item, keys) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn extract_prev_u64_from_changes(changes: Option<&Value>, keys: &[&str]) -> Option<u64> {
+    let obj = changes.and_then(Value::as_object)?;
+    for (k, v) in obj {
+        let kl = k.to_ascii_lowercase();
+        if keys.iter().any(|needle| kl.contains(needle)) {
+            if let Some(n) = v
+                .get("previousValue")
+                .and_then(Value::as_u64)
+                .or_else(|| {
+                    v.get("previousValue")
+                        .and_then(Value::as_str)
+                        .and_then(|s| s.trim().parse::<u64>().ok())
+                })
+            {
+                return Some(n);
+            }
+        }
+    }
+    None
+}
+
+fn extract_prev_str_from_changes(changes: Option<&Value>, keys: &[&str]) -> String {
+    let Some(obj) = changes.and_then(Value::as_object) else {
+        return String::new();
+    };
+    for (k, v) in obj {
+        let kl = k.to_ascii_lowercase();
+        if keys.iter().any(|needle| kl.contains(needle)) {
+            if let Some(s) = v.get("previousValue").and_then(Value::as_str) {
+                let t = s.trim();
+                if !t.is_empty() {
+                    return String::from(t);
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+fn extract_ai_parent_account_arm_id(resource_id: &str) -> Option<String> {
+    let lower = resource_id.to_ascii_lowercase();
+    let needle = "/deployments/";
+    let idx = lower.find(needle)?;
+    Some(resource_id[..idx].to_string())
 }
 
 /// Extracts the parent CognitiveServices account name from either an account or deployment ARM ID.
@@ -179,28 +259,15 @@ fn extract_u64_from_changes(changes: Option<&Value>, keys: &[&str]) -> u64 {
     0
 }
 
-/// Identifies GPU VM SKUs, serverless/dedicated GPU pools, and ML/Batch GPU computes across Azure.
+/// Identifies GPU VM SKUs, serverless/dedicated GPU pools, and ML/Batch GPU computes across Azure
+/// using FDAI's canonical unified domain-core GPU classifier.
 #[must_use]
 pub fn is_gpu_sku_or_pool(resource_type: &str, sku_name: &str, changes_text: &str) -> bool {
-    let rtype = resource_type.trim().to_ascii_lowercase();
-    let sku = sku_name.trim().to_ascii_lowercase();
-    let has_gpu_token = |s: &str| {
-        s.contains("standard_nc")
-            || s.contains("standard_nd")
-            || s.contains("standard_nv")
-            || s.contains("gb200")
-            || s.contains("b200")
-            || s.contains("h200")
-            || s.contains("h100")
-            || s.contains("a100")
-            || s.contains("mi300")
-            || s.contains("consumption-gpu")
-            || s.contains("dedicated-gpu")
-    };
-    if has_gpu_token(&sku) || has_gpu_token(changes_text) {
-        return true;
-    }
-    rtype.contains("machinelearningservices/workspaces/computes")
+    fdai_domain_core::subscription_security_shield::is_azure_gpu_sku_or_workload(
+        resource_type,
+        sku_name,
+        changes_text,
+    )
 }
 
 /// Infers lowercase ARM resource type (`microsoft.<provider>/<type>`) from a canonical ARM resource ID.
@@ -372,7 +439,21 @@ pub fn screen_open_world_arg_deltas(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from)
-            .unwrap_or_else(|| extract_str_from_changes(changes, &["sku.name", "vmsize", "tier"]));
+            .unwrap_or_else(|| {
+                extract_str_from_changes(
+                    changes,
+                    &[
+                        "sku.name",
+                        "vmsize",
+                        "tier",
+                        "workloadprofiletype",
+                        "workloadprofilename",
+                        "agentpoolprofiles",
+                        "workloadprofiles",
+                    ],
+                )
+            });
+        let prev_sku_name = extract_prev_str_from_changes(changes, &["sku.name", "vmsize", "tier"]);
         let sku_capacity = row
             .get("sku")
             .and_then(|s| s.get("capacity").and_then(Value::as_u64))
@@ -382,6 +463,10 @@ pub fn screen_open_world_arg_deltas(
                     &["sku.capacity", "maxcount", "count", "throughput", "maxthroughput"],
                 )
             });
+        let prev_sku_capacity = extract_prev_u64_from_changes(
+            changes,
+            &["sku.capacity", "maxcount", "count", "throughput", "maxthroughput"],
+        );
         let has_plan = row.get("plan").is_some_and(|p| !p.is_null())
             || rtype == "microsoft.saas/resources"
             || !extract_str_from_changes(changes, &["plan.name", "plan.product"]).is_empty();
@@ -495,36 +580,70 @@ pub fn screen_open_world_arg_deltas(
             priority = priority.max(88);
         }
 
-        // 5. Shadow-AI AOAI Create & PTU Update / High-Cost SKU / Marketplace SaaS (AP-15 & INV-07)
-        if is_create && rtype == "microsoft.cognitiveservices/accounts/deployments" {
-            ai_batch_deployments += 1;
-            ai_batch_total_capacity = ai_batch_total_capacity.saturating_add(sku_capacity);
-            if let Some(acct) = extract_ai_parent_account_name(rid) {
-                if has_automated_random_segment(&acct) {
-                    ai_batch_random_named += 1;
+        // 5. Shadow-AI AOAI Create & Update (TPM/PTU spikes, SKU tier upgrades, auth/network weakening, RAI/Defender)
+        let is_aoai_deployment = rtype == "microsoft.cognitiveservices/accounts/deployments";
+        let is_aoai_account = rtype == "microsoft.cognitiveservices/accounts";
+        let is_aoai_guardrail = rtype.contains("cognitiveservices/accounts/raipolicies")
+            || rtype.contains("cognitiveservices/accounts/raiblocklists")
+            || rtype.contains("cognitiveservices/accounts/defenderforaisettings");
+
+        if (is_create || is_update) && is_aoai_deployment {
+            let cap_increased = prev_sku_capacity.is_some_and(|prev| sku_capacity > prev)
+                || (is_update && sku_capacity >= 250);
+            let sku_upgraded = is_update
+                && !sku_name.is_empty()
+                && !sku_name.eq_ignore_ascii_case(&prev_sku_name)
+                && (sku_name.to_ascii_lowercase().contains("global")
+                    || sku_name.to_ascii_lowercase().contains("provisioned"));
+            if is_create || cap_increased || sku_upgraded {
+                ai_batch_deployments += 1;
+                ai_batch_total_capacity = ai_batch_total_capacity.saturating_add(sku_capacity);
+                if let Some(acct) = extract_ai_parent_account_name(rid) {
+                    if has_automated_random_segment(&acct) {
+                        ai_batch_random_named += 1;
+                    }
+                    ai_batch_accounts.insert(acct);
                 }
-                ai_batch_accounts.insert(acct);
-            }
-            if let Some(dep_name) = rid.rsplit('/').next() {
-                if has_automated_random_segment(dep_name) {
-                    ai_batch_random_named += 1;
+                if let Some(dep_name) = rid.rsplit('/').next() {
+                    if has_automated_random_segment(dep_name) {
+                        ai_batch_random_named += 1;
+                    }
+                }
+                if ai_batch_first_target.is_empty() {
+                    ai_batch_first_target = String::from(rid);
+                    ai_batch_first_actor = String::from(changed_by);
+                }
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("arg-delta-dep-{idx}-{observed_ts_ms}"),
+                    event_time_ms: observed_ts_ms,
+                    actor_id: String::from(changed_by),
+                    target_node_id: String::from(rid),
+                    kind: ActivitySignalKind::UnauthorizedModelDeploymentBurst,
+                    anomaly_score_x100: if sku_capacity >= 1_000 || sku_upgraded { 490 } else { 445 },
+                    detail: format!(
+                        "ARG 5s delta detected AOAI deployment {ctype} `{rid}` (sku=`{prev_sku_name}`->`{sku_name}`, cap={:?}->{sku_capacity}, corr={correlation_id})",
+                        prev_sku_capacity
+                    ),
+                });
+                priority = priority.max(97);
+                // Map deployment delta to parent AOAI account for Tier-2 Monitor token-spike probing
+                if let Some(parent_acct_id) = extract_ai_parent_account_arm_id(rid) {
+                    target_map
+                        .entry(parent_acct_id.to_ascii_lowercase())
+                        .and_modify(|e| {
+                            if 97 > e.priority_score {
+                                e.priority_score = 97;
+                            }
+                        })
+                        .or_insert_with(|| MonitorFanoutTarget {
+                            resource_id: parent_acct_id,
+                            resource_type: String::from("microsoft.cognitiveservices/accounts"),
+                            actor_id: String::from(changed_by),
+                            priority_score: 97,
+                        });
                 }
             }
-            if ai_batch_first_target.is_empty() {
-                ai_batch_first_target = String::from(rid);
-                ai_batch_first_actor = String::from(changed_by);
-            }
-            signals.push(SecurityActivitySignal {
-                signal_id: format!("arg-delta-dep-{idx}-{observed_ts_ms}"),
-                event_time_ms: observed_ts_ms,
-                actor_id: String::from(changed_by),
-                target_node_id: String::from(rid),
-                kind: ActivitySignalKind::UnauthorizedModelDeploymentBurst,
-                anomaly_score_x100: if sku_capacity >= 5_000 { 475 } else { 440 },
-                detail: format!("ARG 5s delta detected new LLM deployment `{rid}` (sku={sku_name}, cap={sku_capacity}, corr={correlation_id})"),
-            });
-            priority = priority.max(96);
-        } else if is_create && rtype == "microsoft.cognitiveservices/accounts" {
+        } else if is_create && is_aoai_account {
             if let Some(acct) = extract_ai_parent_account_name(rid) {
                 if has_automated_random_segment(&acct) {
                     ai_batch_random_named += 1;
@@ -541,13 +660,50 @@ pub fn screen_open_world_arg_deltas(
                 actor_id: String::from(changed_by),
                 target_node_id: String::from(rid),
                 kind: ActivitySignalKind::UnapprovedAiResourceCreated,
-                anomaly_score_x100: 410,
+                anomaly_score_x100: 430,
                 detail: format!("ARG 5s delta detected new AOAI account `{rid}` (corr={correlation_id})"),
             });
-            priority = priority.max(94);
+            priority = priority.max(95);
+        } else if is_update && is_aoai_account {
+            let local_auth_re_enabled = changes_text.contains("disablelocalauth")
+                && changes_text.contains("\"newvalue\":false");
+            let public_access_enabled = changes_text.contains("publicnetworkaccess")
+                && changes_text.contains("enabled");
+            let net_acl_opened = changes_text.contains("networkacls")
+                && changes_text.contains("defaultaction")
+                && changes_text.contains("allow");
+            if local_auth_re_enabled || public_access_enabled || net_acl_opened {
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("arg-delta-aoai-expose-{idx}-{observed_ts_ms}"),
+                    event_time_ms: observed_ts_ms,
+                    actor_id: String::from(changed_by),
+                    target_node_id: String::from(rid),
+                    kind: ActivitySignalKind::PublicAccessEnabled,
+                    anomaly_score_x100: 515,
+                    detail: format!(
+                        "ARG 5s delta detected AOAI account security weakening `{rid}` (local_auth_re_enabled={local_auth_re_enabled}, public_enabled={public_access_enabled}, net_acl_allow={net_acl_opened}, corr={correlation_id})"
+                    ),
+                });
+                priority = priority.max(96);
+            }
+        } else if (is_create || is_update || is_delete) && is_aoai_guardrail {
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("arg-delta-aoai-guardrail-{idx}-{observed_ts_ms}"),
+                event_time_ms: observed_ts_ms,
+                actor_id: String::from(changed_by),
+                target_node_id: String::from(rid),
+                kind: ActivitySignalKind::PolicyAssignmentDeleted,
+                anomaly_score_x100: 525,
+                detail: format!("ARG 5s delta detected AOAI RAI/Defender guardrail {ctype} `{rtype}` on `{rid}` (corr={correlation_id})"),
+            });
+            priority = priority.max(97);
         }
 
         let gpu_resource = is_gpu_sku_or_pool(&rtype, &sku_name, &changes_text);
+        let gpu_resized_from_cpu = is_update
+            && gpu_resource
+            && !prev_sku_name.is_empty()
+            && !is_gpu_sku_or_pool(&rtype, &prev_sku_name, "");
         let capacity_cost_bomb = (rtype.contains("documentdb/databaseaccounts") && sku_capacity >= 20_000)
             || ((rtype.contains("managedclusters/agentpools")
                 || rtype.contains("virtualmachinescalesets"))
@@ -560,16 +716,17 @@ pub fn screen_open_world_arg_deltas(
                 actor_id: String::from(changed_by),
                 target_node_id: String::from(rid),
                 kind: ActivitySignalKind::HighCostResourceProvisioned,
-                anomaly_score_x100: if est_cost >= 100_000 || gpu_resource || capacity_cost_bomb {
-                    495
+                anomaly_score_x100: if est_cost >= 100_000 || gpu_resized_from_cpu || gpu_resource || capacity_cost_bomb {
+                    520
                 } else {
                     425
                 },
                 detail: format!(
-                    "ARG 5s delta detected high-cost {ctype} `{rtype}` sku=`{sku_name}` cap={sku_capacity} est_hourly_cents={est_cost} gpu={gpu_resource} (corr={correlation_id})"
+                    "ARG 5s delta detected high-cost {ctype} `{rtype}` sku=`{prev_sku_name}`->`{sku_name}` cap={:?}->{sku_capacity} est_hourly_cents={est_cost} gpu={gpu_resource} gpu_resize={gpu_resized_from_cpu} (corr={correlation_id})",
+                    prev_sku_capacity
                 ),
             });
-            priority = priority.max(96);
+            priority = priority.max(97);
         }
 
         // 6. Enqueue Tier-2 Monitor Metrics target if resource type supports consumption metrics
@@ -1089,6 +1246,84 @@ mod tests {
                     && s.detail.contains("GPUUtilization")
             }),
             "pure-CUDA DCGM GPUUtilization surge must be detected even with flat host CPU"
+        );
+    }
+
+    #[test]
+    fn hardening_detects_aoai_updates_gpu_array_diffs_and_maps_parent_aoai_tier2_target() {
+        let payload = json!({
+            "data": [
+                {
+                    "subscriptionId": "sub-ai-01",
+                    "targetId": "/subscriptions/sub-ai-01/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod/deployments/gpt5",
+                    "targetType": "microsoft.cognitiveservices/accounts/deployments",
+                    "changeType": "Update",
+                    "changeTime": "2026-12-22T01:05:00Z",
+                    "changedBy": "attacker@example.invalid",
+                    "changes": {
+                        "sku.capacity": { "previousValue": 10, "newValue": 500 },
+                        "sku.name": { "previousValue": "Standard", "newValue": "GlobalStandard" }
+                    }
+                },
+                {
+                    "subscriptionId": "sub-ai-01",
+                    "targetId": "/subscriptions/sub-ai-01/resourceGroups/rg-ai/providers/Microsoft.CognitiveServices/accounts/aoai-prod",
+                    "targetType": "microsoft.cognitiveservices/accounts",
+                    "changeType": "Update",
+                    "changeTime": "2026-12-22T01:05:30Z",
+                    "changedBy": "attacker@example.invalid",
+                    "changes": {
+                        "properties.disableLocalAuth": { "previousValue": true, "newValue": false }
+                    }
+                },
+                {
+                    "subscriptionId": "sub-ai-01",
+                    "targetId": "/subscriptions/sub-ai-01/resourceGroups/rg-aks/providers/Microsoft.ContainerService/managedClusters/aks-prod",
+                    "targetType": "microsoft.containerservice/managedclusters",
+                    "changeType": "Update",
+                    "changeTime": "2026-12-22T01:06:00Z",
+                    "changedBy": "attacker@example.invalid",
+                    "changes": {
+                        "properties.agentPoolProfiles": {
+                            "newValue": [{ "name": "gpupool", "vmSize": "Standard_NG32ads_V620_v1", "count": 4 }]
+                        }
+                    }
+                },
+                {
+                    "subscriptionId": "sub-ai-01",
+                    "targetId": "/subscriptions/sub-ai-01/resourceGroups/rg-ml/providers/Microsoft.MachineLearningServices/workspaces/ml-ws/computes/cpu-box",
+                    "targetType": "microsoft.machinelearningservices/workspaces/computes",
+                    "changeType": "Create",
+                    "changeTime": "2026-12-22T01:06:10Z",
+                    "changedBy": "dev@example.invalid",
+                    "sku": { "name": "Standard_DS3_v2" },
+                    "changes": {}
+                }
+            ]
+        });
+        let res = screen_open_world_arg_deltas(&payload, "fallback", &[], 1_770_000_000_000, 20);
+        assert!(
+            res.signals.iter().any(|s| s.kind == ActivitySignalKind::UnauthorizedModelDeploymentBurst),
+            "AOAI deployment TPM/SKU Update must fire UnauthorizedModelDeploymentBurst: {:?}",
+            res.signals
+        );
+        assert!(
+            res.signals.iter().any(|s| s.kind == ActivitySignalKind::PublicAccessEnabled),
+            "AOAI disableLocalAuth=false Update must fire PublicAccessEnabled: {:?}",
+            res.signals
+        );
+        assert!(
+            res.signals.iter().any(|s| s.kind == ActivitySignalKind::HighCostResourceProvisioned && s.detail.contains("Standard_NG32ads_V620_v1")),
+            "AKS array-diff NG-series GPU must fire HighCostResourceProvisioned: {:?}",
+            res.signals
+        );
+        assert!(
+            !res.signals.iter().any(|s| s.target_node_id.contains("cpu-box") && s.kind == ActivitySignalKind::HighCostResourceProvisioned),
+            "Plain CPU AML compute Standard_DS3_v2 must NOT false-positive as GPU"
+        );
+        assert!(
+            res.priority_targets.iter().any(|t| t.resource_id.ends_with("/accounts/aoai-prod")),
+            "AOAI deployment update must enqueue parent AOAI account for Tier-2 Monitor token probing"
         );
     }
 }

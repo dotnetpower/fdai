@@ -338,17 +338,45 @@ pub fn spawn_arg_uami_pool_scheduler_if_enabled(state: SubscriptionShieldGateway
         let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
         loop {
             ticker.tick().await;
+            // Auto-discover known AOAI & GPU resource IDs from ledger snapshots so scheduled
+            // ARG pool cycles monitor existing AI/GPU workloads instead of passing empty lists.
+            let (discovered_aoai_ids, discovered_gpu_ids) = state
+                .ledger
+                .read()
+                .map(|g| {
+                    let mut aoai = Vec::new();
+                    let mut gpu = Vec::new();
+                    for sub in &cfg.pool.target_subscriptions {
+                        if let Some(snap) = g.snapshots.get(sub) {
+                            for node in &snap.nodes {
+                                let rt = node.resource_type.to_ascii_lowercase();
+                                if rt.contains("cognitiveservices/accounts") && aoai.len() < 10 {
+                                    aoai.push(node.node_id.clone());
+                                } else if fdai_domain_core::subscription_security_shield::is_azure_gpu_sku_or_workload(
+                                    &rt,
+                                    &node.name,
+                                    &node.resource_type,
+                                ) && gpu.len() < 10
+                                {
+                                    gpu.push(node.node_id.clone());
+                                }
+                            }
+                        }
+                    }
+                    (aoai, gpu)
+                })
+                .unwrap_or_default();
             let req = super::uami_pool_routes::CollectArgPoolHttpRequest {
                 pool: cfg.pool.clone(),
                 max_pages_per_worker: Some(cfg.max_pages_per_worker),
-                aoai_metric_resource_ids: Vec::new(),
+                aoai_metric_resource_ids: discovered_aoai_ids,
                 actor_id_hint: Some(String::from("arg-uami-pool-scheduler")),
                 arm_base_override: None,
                 imds_override: None,
                 allow_loopback_test: false,
                 allowed_regions: cfg.allowed_regions.clone(),
                 activity_log_events: Vec::new(),
-                existing_gpu_resource_ids: Vec::new(),
+                existing_gpu_resource_ids: discovered_gpu_ids,
                 l7_waf_logs: None,
                 entra_graph_logs: None,
                 entra_signin_csv: None,
@@ -384,6 +412,75 @@ pub fn spawn_arg_uami_pool_scheduler_if_enabled(state: SubscriptionShieldGateway
                     });
                 }
             }
+        }
+    });
+}
+
+/// Automatic background live Subscription Shield + Entra + Multi-Surface + 148-detector
+/// scheduler (`execution_authority = false`). Runs automatically whenever Azure subscriptions
+/// are configured (`FDAI_AZURE_SUBSCRIPTION_IDS` / `FDAI_AZURE_SUBSCRIPTION_ID` /
+/// `AZURE_SUBSCRIPTION_ID`) unless explicitly disabled (`FDAI_SHIELD_LIVE_OBSERVER_ENABLED=0`).
+pub fn spawn_live_shield_observer_if_enabled(state: SubscriptionShieldGatewayState) {
+    let enabled = std::env::var("FDAI_SHIELD_LIVE_OBSERVER_ENABLED")
+        .ok()
+        .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no" | "disabled"))
+        .unwrap_or(true);
+    if !enabled || tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    let subs = crate::azure_log_observer_telemetry::parse_all_configured_subscriptions();
+    if subs.is_empty() {
+        return;
+    }
+    let interval_secs = std::env::var("FDAI_SHIELD_LIVE_OBSERVER_INTERVAL_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(120)
+        .clamp(30, 3_600);
+    tokio::spawn(async move {
+        // Brief startup stagger so inventory/log observers complete initial bootstrap first.
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
+        loop {
+            ticker.tick().await;
+            for sub_id in subs.iter().take(super::MAX_TRACKED_SUBSCRIPTIONS) {
+                if !is_valid_subscription_id(sub_id) {
+                    continue;
+                }
+                if let Ok((bundle, receipt)) =
+                    crate::subscription_shield_collector::collect_subscription_telemetry_live_with_receipt(
+                        sub_id,
+                        None,
+                        false,
+                    )
+                    .await
+                {
+                    let snap = super::project_azure_inventory_to_snapshot(&bundle);
+                    if let Ok(resp) = super::evaluate_and_record(&state, snap, None) {
+                        super::models_and_ledger::record_multi_surface_coverage(
+                            &state,
+                            sub_id,
+                            receipt.clone(),
+                        );
+                        state.persist_checkpoint_if_configured();
+                        let _ = super::dynamic_rules_routes::sync_assessment_to_operator_if_configured(
+                            &state,
+                            &resp.assessment,
+                        )
+                        .await;
+                        let _ = super::dynamic_rules_routes::sync_multi_surface_coverage_to_operator_if_configured(
+                            &state,
+                            sub_id,
+                            &receipt,
+                        )
+                        .await;
+                    }
+                }
+            }
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+            let _ = state.sweep_silent_subscriptions_at(now_ms);
         }
     });
 }

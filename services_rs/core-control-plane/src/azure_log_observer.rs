@@ -324,6 +324,9 @@ impl AzureLogObserverState {
                             resource_type: ev.resource_type.as_str(),
                             scope_ref: ev.scope_ref.as_str(),
                             level: ev.level.as_str(),
+                            caller: ev.caller.as_str(),
+                            caller_ip: ev.caller_ip.as_str(),
+                            user_agent: ev.user_agent.as_str(),
                         })
                         .collect();
                 let alerts = crate::azure_log_observer_telemetry::build_admin_alerts_from_activity_candidates(&candidates);
@@ -664,7 +667,7 @@ impl AzureLogObserverState {
                             Some(rgs) => format!("eventTimestamp ge '{since}' and ({})", rgs.iter().map(|rg| format!("resourceGroupName eq '{rg}'")).collect::<Vec<_>>().join(" or ")),
                             None => format!("eventTimestamp ge '{since}'"),
                         };
-                        let mut next_url = Some(format!("{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}&$top=50", encode_odata_query_value(&filter)));
+                        let mut next_url = Some(format!("{ARM_BASE_URL}/subscriptions/{sub_id}/providers/Microsoft.Insights/eventtypes/management/values?api-version=2015-04-01&$filter={}&$top=100", encode_odata_query_value(&filter)));
                         let mut page = 0usize;
                         while let Some(url) = next_url.take() {
                             if page >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_PAGES { break; }

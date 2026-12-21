@@ -479,6 +479,7 @@ impl AdminAlertBridge {
         let mut seen_in_batch = std::collections::BTreeSet::new();
         let mut eligible: Vec<AdminAlertSignal> = Vec::new();
         let mut eligible_keys: Vec<(String, u8)> = Vec::new();
+        let mut overflow_deferred: Vec<AdminAlertSignal> = Vec::new();
 
         for sig in prioritized {
             let key = format!("{}:{}", sig.source.trim(), sig.dedup_key.trim());
@@ -509,10 +510,36 @@ impl AdminAlertBridge {
                 if let Ok(mut g) = self.ledger.write() {
                     g.dropped_budget_total = g.dropped_budget_total.saturating_add(1);
                 }
+                // Never permanently drop Critical/High overflow alerts during an attack burst:
+                // defer them to HIL inbox + bounded DLQ for immediate batched replay.
+                if overflow_deferred.len() < MAX_ADMIN_ALERT_DLQ_ENTRIES {
+                    overflow_deferred.push(sig.clone());
+                }
                 continue;
             }
             eligible.push(sig.clone());
             eligible_keys.push((key, rank));
+        }
+
+        if !overflow_deferred.is_empty() {
+            crate::alert_hil_thor_bridge::spawn_persist_alerts_to_inbox(&overflow_deferred);
+            if !targets.is_empty() {
+                if let Ok(mut g) = self.ledger.write() {
+                    for sig in overflow_deferred {
+                        enqueue_dlq_entry(
+                            &mut g,
+                            DeadLetterAlertEntry {
+                                signal: sig,
+                                failed_at_unix_secs: now_secs,
+                                next_retry_at_unix_secs: now_secs.saturating_add(1),
+                                attempts: 0,
+                            },
+                        );
+                    }
+                }
+                self.persist_dlq_if_configured();
+                self.spawn_dlq_replay_worker_if_needed();
+            }
         }
 
         if eligible.is_empty() {

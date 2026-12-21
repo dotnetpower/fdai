@@ -663,8 +663,37 @@ pub fn evaluate_arm_probe_payload(
                 .get("publicNetworkAccess")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let exposed = disable_local == Some(false) || pna.eq_ignore_ascii_case("Enabled");
-            let hardened = disable_local == Some(true) && pna.eq_ignore_ascii_case("Disabled");
+            let net_default_allow = props
+                .pointer("/networkAcls/defaultAction")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case("Allow"));
+            let defender_disabled = props
+                .get("defenderForAiDisabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let weak_rai_policy = props
+                .get("weakRaiPolicyObserved")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let high_cap_deployment = props
+                .get("highCapacityDeploymentObserved")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            // Azure Cognitive Services / AOAI defaults: omitted `disableLocalAuth` = false (local keys ENABLED),
+            // omitted `publicNetworkAccess` = Enabled. Treat omitted properties fail-closed as exposed!
+            let local_auth_enabled = !disable_local.unwrap_or(false);
+            let public_enabled = pna.is_empty() || pna.eq_ignore_ascii_case("Enabled");
+            let exposed = local_auth_enabled
+                || public_enabled
+                || net_default_allow
+                || defender_disabled
+                || weak_rai_policy
+                || high_cap_deployment;
+            let hardened = disable_local == Some(true)
+                && pna.eq_ignore_ascii_case("Disabled")
+                && !net_default_allow
+                && !defender_disabled
+                && !weak_rai_policy;
             let verdict = if exposed {
                 Some(true)
             } else if hardened {
@@ -674,7 +703,9 @@ pub fn evaluate_arm_probe_payload(
             };
             (
                 verdict,
-                format!("AiPolicyAndLocalAuth disableLocalAuth={disable_local:?}, publicNetworkAccess={pna}"),
+                format!(
+                    "AiPolicyAndLocalAuth disableLocalAuth={disable_local:?}, publicNetworkAccess={pna}, networkDefaultAllow={net_default_allow}, defenderDisabled={defender_disabled}, weakRai={weak_rai_policy}, highCapDep={high_cap_deployment}"
+                ),
             )
         }
         AzureReadOnlyProbeKind::ManagementGroupNestedRbac => {
@@ -1273,6 +1304,83 @@ pub(super) async fn enrich_arm_probe_with_subresources(
                         String::from("any_allow_all_snapshot_or_disk"),
                         Value::Bool(true),
                     );
+                }
+            }
+        }
+        AzureReadOnlyProbeKind::AiPolicyAndLocalAuth => {
+            // 1. Model deployments: inspect SKU/TPM/PTU capacity
+            let dep_url = format!("{arm_base}{target_path}/deployments?api-version=2023-10-01-preview");
+            if let Ok(Ok(deps)) = tokio::time::timeout(
+                LIVE_PROBE_REQUEST_TIMEOUT,
+                send_arm_json(Method::GET, &dep_url, token, None),
+            )
+            .await
+            {
+                let mut dep_count = 0_u64;
+                let mut high_cap = false;
+                if let Some(arr) = deps.get("value").and_then(Value::as_array) {
+                    dep_count = arr.len() as u64;
+                    for d in arr {
+                        let sku_name = d.pointer("/sku/name").and_then(Value::as_str).unwrap_or("");
+                        let cap = d.pointer("/sku/capacity").and_then(Value::as_u64).unwrap_or(0);
+                        if sku_name.eq_ignore_ascii_case("ProvisionedManaged")
+                            || (sku_name.to_ascii_lowercase().contains("global") && cap >= 250)
+                            || cap >= 500
+                        {
+                            high_cap = true;
+                        }
+                    }
+                }
+                if let Some(props) = payload.get_mut("properties").and_then(Value::as_object_mut) {
+                    props.insert(String::from("deploymentsCount"), json!(dep_count));
+                    props.insert(String::from("highCapacityDeploymentObserved"), Value::Bool(high_cap));
+                }
+            }
+            // 2. RAI Policies (Content Filters / Prompt Shields)
+            let rai_url = format!("{arm_base}{target_path}/raiPolicies?api-version=2023-10-01-preview");
+            if let Ok(Ok(rais)) = tokio::time::timeout(
+                LIVE_PROBE_REQUEST_TIMEOUT,
+                send_arm_json(Method::GET, &rai_url, token, None),
+            )
+            .await
+            {
+                let weak_rai = rais
+                    .get("value")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| {
+                        arr.iter().any(|r| {
+                            let mode = r.pointer("/properties/mode").and_then(Value::as_str).unwrap_or("");
+                            let txt = r.to_string().to_ascii_lowercase();
+                            mode.eq_ignore_ascii_case("Asynchronous_filter")
+                                || txt.contains("\"blocking\":false")
+                                || txt.contains("\"enabled\":false")
+                        })
+                    });
+                if let Some(props) = payload.get_mut("properties").and_then(Value::as_object_mut) {
+                    props.insert(String::from("weakRaiPolicyObserved"), Value::Bool(weak_rai));
+                }
+            }
+            // 3. Defender for AI Settings
+            let def_url = format!("{arm_base}{target_path}/defenderForAISettings?api-version=2024-06-01-preview");
+            if let Ok(Ok(defs)) = tokio::time::timeout(
+                LIVE_PROBE_REQUEST_TIMEOUT,
+                send_arm_json(Method::GET, &def_url, token, None),
+            )
+            .await
+            {
+                let def_disabled = defs
+                    .get("value")
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| {
+                        arr.is_empty()
+                            || arr.iter().all(|s| {
+                                s.pointer("/properties/state")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|st| st.eq_ignore_ascii_case("Disabled"))
+                            })
+                    });
+                if let Some(props) = payload.get_mut("properties").and_then(Value::as_object_mut) {
+                    props.insert(String::from("defenderForAiDisabled"), Value::Bool(def_disabled));
                 }
             }
         }

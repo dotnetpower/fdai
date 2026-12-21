@@ -114,6 +114,9 @@ pub fn build_service_axum_routes_with_deliberation(
             subscription_shield_gateway::spawn_arg_uami_pool_scheduler_if_enabled(
                 shield_state.clone(),
             );
+            subscription_shield_gateway::spawn_live_shield_observer_if_enabled(
+                shield_state.clone(),
+            );
             subscription_shield_gateway::spawn_initial_operator_projection_sync(
                 shield_state.clone(),
             );
@@ -144,7 +147,10 @@ pub fn build_service_axum_routes_with_deliberation(
         })
         .merge(operational_alert_dispatcher::build_operational_alert_routes())
         .merge(realtime_event_ingress::build_realtime_ingress_routes(
-            realtime_event_ingress::RealtimeIngressState::from_env(Some(pantheon_state.relay_sender())),
+            realtime_event_ingress::RealtimeIngressState::from_env_with_shield(
+                Some(pantheon_state.relay_sender()),
+                Some(threat_shield_state.clone()),
+            ),
         ))
         .merge({
             let shared_roster = pantheon_state.roster_runtime();

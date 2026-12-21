@@ -192,6 +192,86 @@ impl MultiSurfaceCollectReceipt {
     }
 }
 
+/// Structured live multi-surface records extracted alongside normalized signals so
+/// downstream 148-detector extended threats (`DET-001..DET-033`) and Cross-Plane Correlator
+/// evaluate real Entra Sign-ins, Directory Audits, and AOAI Diagnostics instead of empty vectors.
+#[derive(Clone, Debug, Default)]
+pub struct MultiSurfaceLivePayload {
+    pub entra_signins: Vec<fdai_domain_core::subscription_security_shield::EntraSignInRecord>,
+    pub m365_audits: Vec<fdai_domain_core::subscription_security_shield::M365AuditRecord>,
+    pub aoai_diagnostics: Vec<fdai_domain_core::subscription_security_shield::AoaiDiagnosticRecord>,
+}
+
+fn format_rfc3339_from_unix_secs(unix_secs: i64) -> String {
+    let secs = unix_secs.max(0);
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+async fn paginate_graph_collection(
+    graph_base: &str,
+    initial_url: String,
+    graph_token: &str,
+    max_pages: usize,
+) -> (bool, Vec<Value>) {
+    let mut next_url = Some(initial_url);
+    let mut visited: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut rows: Vec<Value> = Vec::new();
+    let mut succeeded = false;
+    for _ in 0..max_pages.max(1) {
+        let Some(url) = next_url.take() else {
+            break;
+        };
+        if !visited.insert(url.clone()) {
+            break;
+        }
+        match crate::subscription_shield_collector::send_arm_json(
+            Method::GET,
+            &url,
+            graph_token,
+            None,
+        )
+        .await
+        {
+            Ok(val) => {
+                succeeded = true;
+                if let Some(arr) = val.get("value").and_then(Value::as_array) {
+                    rows.extend(arr.iter().cloned());
+                }
+                if let Some(next_raw) = val
+                    .get("@odata.nextLink")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                {
+                    if is_safe_graph_next_link(graph_base, next_raw)
+                        && !visited.contains(next_raw)
+                    {
+                        next_url = Some(next_raw.to_string());
+                    }
+                }
+            }
+            Err(_) => {
+                break;
+            }
+        }
+    }
+    (succeeded, rows)
+}
+
 /// Live read-only multi-surface telemetry collector supporting zero-config multi-workspace
 /// Log Analytics discovery (from ARG `microsoft.operationalinsights/workspaces`) plus Graph.
 pub async fn collect_multi_surface_telemetry_live_for_workspaces(
@@ -203,7 +283,37 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
     workspace_ids: &[String],
     allow_loopback_test: bool,
 ) -> (Vec<SecurityActivitySignal>, MultiSurfaceCollectReceipt) {
+    let (signals, receipt, _payload) = collect_multi_surface_telemetry_live_detailed(
+        adapter,
+        imds_override,
+        now_ms,
+        graph_base_override,
+        log_analytics_base_override,
+        workspace_ids,
+        allow_loopback_test,
+    )
+    .await;
+    (signals, receipt)
+}
+
+/// Extended live multi-surface collector returning signals, honest coverage receipt, and
+/// typed Entra/M365/AOAI records for 148-detector and Cross-Plane correlation.
+pub async fn collect_multi_surface_telemetry_live_detailed(
+    adapter: &KeylessAzureAdapter,
+    imds_override: Option<&str>,
+    now_ms: i64,
+    graph_base_override: Option<&str>,
+    log_analytics_base_override: Option<&str>,
+    workspace_ids: &[String],
+    allow_loopback_test: bool,
+) -> (
+    Vec<SecurityActivitySignal>,
+    MultiSurfaceCollectReceipt,
+    MultiSurfaceLivePayload,
+) {
     let mut signals = Vec::new();
+    let mut live_payload = MultiSurfaceLivePayload::default();
+    let mut extra_blind_spots: Vec<String> = Vec::new();
     let mut resolved_workspaces: Vec<String> = workspace_ids
         .iter()
         .map(|s| s.trim().to_string())
@@ -246,137 +356,128 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                 .await
             {
                 Ok(graph_token) => {
-                    let mut ok_calls = 0_usize;
-                    // Bounded @odata.nextLink pagination for /v1.0/auditLogs/signIns so cross-page
-                    // IP-fanout Password Spray, Impossible Travel, MFA Fatigue, and Breakout are correlated.
-                    let mut next_signin_url: Option<String> =
-                        Some(format!("{graph_base}/v1.0/auditLogs/signIns?$top=200"));
-                    let mut visited_urls: std::collections::BTreeSet<String> =
-                        std::collections::BTreeSet::new();
-                    let mut merged_signin_rows: Vec<Value> = Vec::new();
-                    for _ in 0..MAX_GRAPH_SIGNIN_PAGES {
-                        let Some(url) = next_signin_url.take() else {
-                            break;
-                        };
-                        if !visited_urls.insert(url.clone()) {
-                            break;
-                        }
-                        if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
-                            Method::GET,
-                            &url,
-                            &graph_token,
-                            None,
-                        )
-                        .await
-                        {
-                            ok_calls += 1;
-                            if let Some(arr) = val.get("value").and_then(Value::as_array) {
-                                merged_signin_rows.extend(arr.iter().cloned());
+                    // 45-minute sliding overlap covers Entra Graph 2-15m eventual consistency lag.
+                    let since_iso = format_rfc3339_from_unix_secs((now_ms / 1_000).saturating_sub(2_700));
+                    let signin_filter = format!("createdDateTime%20ge%20{since_iso}");
+                    let audit_filter = format!("activityDateTime%20ge%20{since_iso}");
+
+                    // 1a. Interactive user sign-ins (/v1.0/auditLogs/signIns)
+                    let (v1_signin_ok, mut merged_signin_rows) = paginate_graph_collection(
+                        &graph_base,
+                        format!("{graph_base}/v1.0/auditLogs/signIns?$top=200&$filter={signin_filter}"),
+                        &graph_token,
+                        MAX_GRAPH_SIGNIN_PAGES,
+                    )
+                    .await;
+
+                    // 1b. Non-interactive, Service Principal, and Managed Identity sign-ins (/beta/auditLogs/signIns)
+                    let beta_url = format!(
+                        "{graph_base}/beta/auditLogs/signIns?$top=200&$filter=createdDateTime%20ge%20{since_iso}%20and%20signInEventTypes/any(t:%20t%20eq%20'nonInteractiveUser'%20or%20t%20eq%20'servicePrincipal'%20or%20t%20eq%20'managedIdentity')"
+                    );
+                    let (beta_signin_ok, beta_rows) = paginate_graph_collection(
+                        &graph_base,
+                        beta_url,
+                        &graph_token,
+                        MAX_GRAPH_SIGNIN_PAGES / 2,
+                    )
+                    .await;
+                    if beta_signin_ok {
+                        let mut seen_ids: std::collections::BTreeSet<String> = merged_signin_rows
+                            .iter()
+                            .filter_map(|r| r.get("id").and_then(Value::as_str).map(String::from))
+                            .collect();
+                        for r in beta_rows {
+                            let is_new = r
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .map_or(true, |id| seen_ids.insert(id.to_string()));
+                            if is_new {
+                                merged_signin_rows.push(r);
                             }
-                            if let Some(next_raw) =
-                                val.get("@odata.nextLink").and_then(Value::as_str).map(str::trim)
-                            {
-                                if is_safe_graph_next_link(&graph_base, next_raw)
-                                    && !visited_urls.contains(next_raw)
-                                {
-                                    next_signin_url = Some(next_raw.to_string());
-                                }
-                            }
-                        } else {
-                            break;
                         }
                     }
+
                     if !merged_signin_rows.is_empty() {
+                        for row in &merged_signin_rows {
+                            if live_payload.entra_signins.len() < 4_096 {
+                                live_payload.entra_signins.push(
+                                    fdai_domain_core::subscription_security_shield::parse_entra_signin_record_from_json(
+                                        row,
+                                        now_ms,
+                                    ),
+                                );
+                            }
+                        }
                         signals.extend(parse_entra_and_graph_agentic_logs(
                             &json!({ "value": merged_signin_rows }),
                             now_ms,
                         ));
                     }
 
-                    // Paginate Graph directoryAudits via safe @odata.nextLink (bounded by MAX_GRAPH_SIGNIN_PAGES)
-                    let mut next_audit_url: Option<String> =
-                        Some(format!("{graph_base}/v1.0/auditLogs/directoryAudits?$top=200"));
-                    let mut visited_audit_urls: std::collections::BTreeSet<String> =
-                        std::collections::BTreeSet::new();
-                    let mut merged_audit_rows: Vec<Value> = Vec::new();
-                    for _ in 0..MAX_GRAPH_SIGNIN_PAGES {
-                        let Some(url) = next_audit_url.take() else {
-                            break;
-                        };
-                        if !visited_audit_urls.insert(url.clone()) {
-                            break;
-                        }
-                        if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
-                            Method::GET,
-                            &url,
-                            &graph_token,
-                            None,
-                        )
-                        .await
-                        {
-                            ok_calls += 1;
-                            if let Some(arr) = val.get("value").and_then(Value::as_array) {
-                                merged_audit_rows.extend(arr.iter().cloned());
-                            }
-                            if let Some(next_raw) =
-                                val.get("@odata.nextLink").and_then(Value::as_str).map(str::trim)
-                            {
-                                if is_safe_graph_next_link(&graph_base, next_raw)
-                                    && !visited_audit_urls.contains(next_raw)
-                                {
-                                    next_audit_url = Some(next_raw.to_string());
+                    // 2. Directory Audits (/v1.0/auditLogs/directoryAudits) with time filter & pagination
+                    let (audit_ok, merged_audit_rows) = paginate_graph_collection(
+                        &graph_base,
+                        format!("{graph_base}/v1.0/auditLogs/directoryAudits?$top=200&$filter={audit_filter}"),
+                        &graph_token,
+                        MAX_GRAPH_SIGNIN_PAGES,
+                    )
+                    .await;
+                    if !merged_audit_rows.is_empty() {
+                        for row in &merged_audit_rows {
+                            if live_payload.m365_audits.len() < 4_096 {
+                                let rec = fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(
+                                    row,
+                                    now_ms,
+                                );
+                                if !rec.operation.trim().is_empty() {
+                                    live_payload.m365_audits.push(rec);
                                 }
                             }
-                        } else {
-                            break;
                         }
-                    }
-                    if !merged_audit_rows.is_empty() {
                         signals.extend(parse_entra_and_graph_agentic_logs(
                             &json!({ "value": merged_audit_rows }),
                             now_ms,
                         ));
                     }
 
-                    let risk_url =
-                        format!("{graph_base}/v1.0/identityProtection/riskDetections?$top=100");
-                    if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
-                        Method::GET,
-                        &risk_url,
+                    // 3. Identity Protection riskDetections (paginated!)
+                    let (risk_ok, merged_risk_rows) = paginate_graph_collection(
+                        &graph_base,
+                        format!("{graph_base}/v1.0/identityProtection/riskDetections?$top=100"),
                         &graph_token,
-                        None,
+                        4,
                     )
-                    .await
-                    {
-                        ok_calls += 1;
-                        signals.extend(parse_entra_and_graph_agentic_logs(&val, now_ms));
+                    .await;
+                    if !merged_risk_rows.is_empty() {
+                        signals.extend(parse_entra_and_graph_agentic_logs(
+                            &json!({ "value": merged_risk_rows }),
+                            now_ms,
+                        ));
                     }
 
-                    // Wave 1 Live Entra Posture & Identity Surfaces:
-                    // oauth2PermissionGrants, Conditional Access policies, AuthMethods, AuthorizationPolicy, riskyUsers.
-                    let wave1_graph_endpoints: [(&str, &str); 5] = [
-                        (
-                            "oauth2PermissionGrants",
-                            "/v1.0/oauth2PermissionGrants?$top=100",
-                        ),
-                        (
-                            "conditionalAccessPolicies",
-                            "/v1.0/identity/conditionalAccess/policies",
-                        ),
-                        (
-                            "authenticationMethodsPolicy",
-                            "/v1.0/policies/authenticationMethodsPolicy",
-                        ),
-                        (
-                            "authorizationPolicy",
-                            "/v1.0/policies/authorizationPolicy",
-                        ),
-                        (
-                            "riskyUsers",
-                            "/v1.0/identityProtection/riskyUsers?$top=100",
-                        ),
+                    // 4. Wave 1 Live Entra Posture & Identity Surfaces (paginated where collection-valued)
+                    let wave1_paginated: [(&str, &str); 3] = [
+                        ("oauth2PermissionGrants", "/v1.0/oauth2PermissionGrants?$top=100"),
+                        ("conditionalAccessPolicies", "/v1.0/identity/conditionalAccess/policies"),
+                        ("riskyUsers", "/v1.0/identityProtection/riskyUsers?$top=100"),
                     ];
-                    for (wrapper_key, rel_path) in wave1_graph_endpoints {
+                    for (wrapper_key, rel_path) in wave1_paginated {
+                        let (ok, rows) = paginate_graph_collection(
+                            &graph_base,
+                            format!("{graph_base}{rel_path}"),
+                            &graph_token,
+                            4,
+                        )
+                        .await;
+                        if ok && !rows.is_empty() {
+                            let wrapped = json!({ wrapper_key: rows });
+                            signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                        }
+                    }
+                    for (wrapper_key, rel_path) in [
+                        ("authenticationMethodsPolicy", "/v1.0/policies/authenticationMethodsPolicy"),
+                        ("authorizationPolicy", "/v1.0/policies/authorizationPolicy"),
+                    ] {
                         let ep_url = format!("{graph_base}{rel_path}");
                         if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
                             Method::GET,
@@ -386,17 +487,23 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                         )
                         .await
                         {
-                            ok_calls += 1;
-                            let wrapped = if let Some(arr) = val.get("value").cloned() {
-                                json!({ wrapper_key: arr, "value": arr })
-                            } else {
-                                json!({ wrapper_key: val })
-                            };
+                            let wrapped = json!({ wrapper_key: val });
                             signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
                         }
                     }
 
-                    receipt.entra_graph_status = if ok_calls > 0 {
+                    // Honest epistemic status: do NOT mark Entra Graph `Observed` when BOTH core
+                    // signIns and directoryAudits failed (e.g., 403 missing AuditLog.Read.All or 429).
+                    if !v1_signin_ok {
+                        extra_blind_spots.push(String::from("entra_graph_signins:QueryFailed"));
+                    }
+                    if !audit_ok {
+                        extra_blind_spots.push(String::from("entra_graph_directory_audits:QueryFailed"));
+                    }
+                    if !risk_ok {
+                        extra_blind_spots.push(String::from("entra_graph_risk_detections:QueryFailed"));
+                    }
+                    receipt.entra_graph_status = if v1_signin_ok || audit_ok {
                         SurfaceObservationStatus::Observed
                     } else {
                         SurfaceObservationStatus::QueryFailed
@@ -455,19 +562,56 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
                                             extract_ai_agent_telemetry_deltas(&val, now_ms),
                                         );
                                     }
+                                    if slot == 1 && !is_agent_delta {
+                                        for row in super::time_and_decode::normalize_telemetry_rows(&val) {
+                                            let stbl = row
+                                                .get("SourceTable")
+                                                .and_then(Value::as_str)
+                                                .unwrap_or("")
+                                                .to_ascii_lowercase();
+                                            if stbl == "auditlogs" || stbl == "officeactivity" {
+                                                if live_payload.m365_audits.len() < 4_096 {
+                                                    let rec = fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(&row, now_ms);
+                                                    if !rec.operation.trim().is_empty() {
+                                                        live_payload.m365_audits.push(rec);
+                                                    }
+                                                }
+                                            } else if row.get("distinctFailedUsers").is_none()
+                                                && live_payload.entra_signins.len() < 4_096
+                                            {
+                                                live_payload.entra_signins.push(
+                                                    fdai_domain_core::subscription_security_shield::parse_entra_signin_record_from_json(&row, now_ms),
+                                                );
+                                            }
+                                        }
+                                    } else if kql == AI_LLM_AND_MCP_TELEMETRY_KQL
+                                        || kql == AI_AGENT_DIAGNOSTICS_TOKEN_SERIES_KQL
+                                    {
+                                        for row in super::time_and_decode::normalize_telemetry_rows(&val) {
+                                            if live_payload.aoai_diagnostics.len() < 2_048 {
+                                                if let Some(rec) = fdai_domain_core::subscription_security_shield::parse_aoai_diagnostic_record_from_value(&row, now_ms) {
+                                                    live_payload.aoai_diagnostics.push(rec);
+                                                }
+                                            }
+                                        }
+                                    }
                                     SurfaceObservationStatus::Observed
                                 }
                                 Err(_) => SurfaceObservationStatus::QueryFailed,
                             };
-                            let target_slot = match slot {
-                                0 => &mut receipt.l7_waf_status,
-                                1 => &mut receipt.entra_la_status,
-                                2 => &mut receipt.defender_xdr_status,
-                                3 => &mut receipt.dataplane_pii_status,
-                                _ => &mut receipt.ddos_status,
-                            };
-                            if *target_slot != SurfaceObservationStatus::Observed {
-                                *target_slot = st;
+                            // Do NOT let secondary AI agent telemetry queries mask a failed primary
+                            // Entra LA security query (slot 1).
+                            if !(slot == 1 && is_agent_delta) {
+                                let target_slot = match slot {
+                                    0 => &mut receipt.l7_waf_status,
+                                    1 => &mut receipt.entra_la_status,
+                                    2 => &mut receipt.defender_xdr_status,
+                                    3 => &mut receipt.dataplane_pii_status,
+                                    _ => &mut receipt.ddos_status,
+                                };
+                                if *target_slot != SurfaceObservationStatus::Observed {
+                                    *target_slot = st;
+                                }
                             }
                         }
                     }
@@ -544,8 +688,14 @@ pub async fn collect_multi_surface_telemetry_live_for_workspaces(
     }
 
     signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
-    let final_receipt = receipt.finalize(signals.len());
-    (signals, final_receipt)
+    let mut final_receipt = receipt.finalize(signals.len());
+    for spot in extra_blind_spots {
+        if !final_receipt.blind_spots.contains(&spot) {
+            final_receipt.blind_spots.push(spot);
+        }
+    }
+    final_receipt.complete_coverage = final_receipt.blind_spots.is_empty();
+    (signals, final_receipt, live_payload)
 }
 
 /// Live read-only multi-surface telemetry collector returning both extracted signals and an

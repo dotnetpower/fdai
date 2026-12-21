@@ -33,7 +33,24 @@ pub(super) fn existing_row_fingerprint(row_props: &Value) -> String {
         .and_then(Value::as_str);
     let tags = inner.get("tags").filter(|v| v.is_object());
     let props = inner.get("properties");
-    compute_resource_fingerprint(name, ntype, &location, &rg_lower, state, tags, prov, props)
+    let sku = inner.get("sku").filter(|v| !v.is_null());
+    let kind = inner.get("kind").and_then(Value::as_str).unwrap_or("");
+    let identity_type = inner.get("identity_type").and_then(Value::as_str);
+    let precomputed_props_sha = inner.get("_raw_props_sha256").and_then(Value::as_str);
+    compute_resource_fingerprint(
+        name,
+        ntype,
+        &location,
+        &rg_lower,
+        state,
+        tags,
+        prov,
+        props,
+        sku,
+        kind,
+        identity_type,
+        precomputed_props_sha,
+    )
 }
 
 #[derive(Clone, Copy, Debug)]

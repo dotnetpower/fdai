@@ -1346,9 +1346,18 @@ pub(super) fn truncate_inner_props(mut inner: serde_json::Map<String, Value>) ->
         .get("name")
         .cloned()
         .unwrap_or_else(|| Value::String(String::new()));
-    json!({ "_truncated": true, "resource_id_hint": name })
+    let mut compact = serde_json::Map::new();
+    compact.insert(String::from("_truncated"), Value::Bool(true));
+    compact.insert(String::from("resource_id_hint"), name);
+    for preserve_key in ["sku", "kind", "identity_type", "_raw_props_sha256", "tags"] {
+        if let Some(v) = inner.get(preserve_key) {
+            compact.insert(String::from(preserve_key), v.clone());
+        }
+    }
+    Value::Object(compact)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn compute_resource_fingerprint(
     name: &str,
     neutral_type: &str,
@@ -1358,8 +1367,22 @@ pub(super) fn compute_resource_fingerprint(
     tags: Option<&Value>,
     provisioning_state: Option<&str>,
     props: Option<&Value>,
+    sku: Option<&Value>,
+    kind: &str,
+    identity_type: Option<&str>,
+    precomputed_props_sha256: Option<&str>,
 ) -> String {
-    let props_digest = props
+    let props_digest = precomputed_props_sha256
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            props
+                .filter(|v| !v.is_null())
+                .and_then(|v| serde_json::to_vec(v).ok())
+                .map(|b| sha256_hex(&b))
+                .unwrap_or_default()
+        });
+    let sku_digest = sku
         .filter(|v| !v.is_null())
         .and_then(|v| serde_json::to_vec(v).ok())
         .map(|b| sha256_hex(&b))
@@ -1367,11 +1390,14 @@ pub(super) fn compute_resource_fingerprint(
     let payload = json!({
         "name": name,
         "type": neutral_type,
+        "kind": kind,
         "location": location,
         "rg": rg_lower,
         "state": state.unwrap_or(""),
         "provisioningState": provisioning_state.unwrap_or(""),
+        "identityType": identity_type.unwrap_or(""),
         "tags": tags.cloned().unwrap_or_else(|| json!({})),
+        "sku_sha256": sku_digest,
         "props_sha256": props_digest,
     });
     let bytes = serde_json::to_vec(&payload).unwrap_or_default();
@@ -1498,6 +1524,22 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         inner.entry(vk).or_insert(vv);
     }
 
+    let raw_props_sha256 = serde_json::to_vec(&raw_props)
+        .ok()
+        .map(|b| sha256_hex(&b))
+        .unwrap_or_default();
+    if !raw_props_sha256.is_empty() {
+        inner.insert(
+            String::from("_raw_props_sha256"),
+            Value::String(raw_props_sha256.clone()),
+        );
+    }
+    let raw_sku = row.get("sku").filter(|v| !v.is_null()).cloned();
+    let raw_identity_type = row
+        .get("identity")
+        .and_then(|id| id.get("type"))
+        .and_then(Value::as_str)
+        .map(String::from);
     let bounded_inner = truncate_inner_props(inner);
     let bounded_tags = bounded_inner.get("tags").filter(|v| v.is_object()).cloned();
     let bounded_props = bounded_inner.get("properties").cloned();
@@ -1522,6 +1564,10 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
         bounded_tags.as_ref(),
         prov_state,
         bounded_props.as_ref(),
+        raw_sku.as_ref(),
+        kind,
+        raw_identity_type.as_deref(),
+        Some(raw_props_sha256.as_str()),
     );
 
     let mut out_resources = vec![ProjectedResource {
@@ -1612,6 +1658,10 @@ pub fn project_arg_row(row: &Value) -> (Vec<ProjectedResource>, Vec<ProjectedLin
                     None,
                     s_prov,
                     s_props_ref,
+                    None,
+                    "",
+                    None,
+                    None,
                 );
                 out_links.extend(extract_subnet_topology_links(
                     s_props_ref.unwrap_or(&Value::Null),
