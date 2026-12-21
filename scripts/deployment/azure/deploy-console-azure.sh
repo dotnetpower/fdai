@@ -807,18 +807,39 @@ resolve_all_resource_names() {
   validate_vnet_name "--vnet-name" "$RESOLVED_VNET_NAME"
   validate_arm_uami_name "--uami-console-name" "$UAMI_CONSOLE"
   validate_arm_uami_name "--uami-core-name" "$UAMI_CORE"
+  if [[ "${UAMI_CONSOLE,,}" == "${UAMI_CORE,,}" ]]; then
+    echo "ERROR: --uami-console-name and --uami-core-name must be distinct to preserve least-privilege RBAC ('${UAMI_CONSOLE}')" >&2
+    exit 2
+  fi
   if [[ "$RUNTIME" == "aca" ]]; then
     validate_arm_aca_name "--env-name" "$ENV_NAME"
     validate_arm_aca_name "--ca-console-name" "$CA_CONSOLE_NAME"
     validate_arm_aca_name "--ca-operator-name" "$CA_OPERATOR_NAME"
     validate_arm_aca_name "--ca-core-name" "$CA_CORE_NAME"
     validate_arm_subnet_name "--subnet-aca-name" "$SUBNET_ACA"
-    if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
+    local -A _ca_seen=()
+    local _ca_n
+    local -a _ca_list=("$CA_CONSOLE_NAME" "$CA_OPERATOR_NAME" "$CA_CORE_NAME")
+    if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       validate_arm_aca_name "--ca-postgres-name" "$CA_POSTGRES_NAME"
+      _ca_list+=("$CA_POSTGRES_NAME")
+    fi
+    for _ca_n in "${_ca_list[@]}"; do
+      if [[ -n "${_ca_seen[${_ca_n,,}]+x}" ]]; then
+        echo "ERROR: duplicate Container App name '${_ca_n}' across console/operator/core/postgres apps" >&2
+        exit 2
+      fi
+      _ca_seen[${_ca_n,,}]=1
+    done
+    if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
       validate_caf_storage_account "$STORAGE_ACCOUNT"
       if [[ "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
         validate_arm_subnet_name "--subnet-pe-name" "$SUBNET_PE"
         validate_vnet_name "--pe-file-name" "$PE_FILE_NAME"
+        if [[ "${SUBNET_ACA,,}" == "${SUBNET_PE,,}" ]]; then
+          echo "ERROR: --subnet-aca-name and --subnet-pe-name must be distinct ('${SUBNET_ACA}')" >&2
+          exit 2
+        fi
       fi
     fi
   else
@@ -1024,12 +1045,12 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
   if [[ "$RUNTIME" == "aca" ]]; then
-    echo "  compute_topology : ACA Environment + ca-fdai-core (internal:8014) + ca-fdai-operator (internal:8010) + ca-fdai-console-v4 (external:5290 + Easy Auth v2)"
+    echo "  compute_topology : ACA Environment (${ENV_NAME}) + ${CA_CORE_NAME} (internal:8014) + ${CA_OPERATOR_NAME} (internal:8010) + ${CA_CONSOLE_NAME} (external:5290 + Easy Auth v2)"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       if [[ "$EPHEMERAL_DB" == "1" ]]; then
-        echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pinned pgvector:pg16@sha256; mount=ephemeral-dev)"
+        echo "  database_target  : ACA internal TCP app ${CA_POSTGRES_NAME}:5432 (pinned pgvector:pg16@sha256; mount=ephemeral-dev)"
       else
-        echo "  database_target  : ACA internal TCP app ca-fdai-postgres:5432 (pinned pgvector:pg16@sha256; persistent=${STORAGE_TYPE}, sa=${STORAGE_ACCOUNT:-auto-provision}, share=${STORAGE_SHARE:-fdai-pgdata})"
+        echo "  database_target  : ACA internal TCP app ${CA_POSTGRES_NAME}:5432 (pinned pgvector:pg16@sha256; persistent=${STORAGE_TYPE}, sa=${STORAGE_ACCOUNT:-auto-provision}, share=${STORAGE_SHARE:-fdai-pgdata})"
       fi
     else
       echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
@@ -1894,7 +1915,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       MOUNT_TYPE="AzureFile"
       MOUNT_OPTIONS="uid=999,gid=999,dir_mode=0700,file_mode=0700,nobrl,mfsymlinks,cache=none"
     else
-      echo "[deploy-console-azure] NOTE: --ephemeral-db enabled; ca-fdai-postgres uses ephemeral storage (dev/test only)."
+      echo "[deploy-console-azure] NOTE: --ephemeral-db enabled; ${CA_POSTGRES_NAME} uses ephemeral storage (dev/test only)."
     fi
 
     PG_ACA_IMAGE="$PGVECTOR_PINNED_IMAGE"
@@ -2010,7 +2031,7 @@ MIG_DOCKER_EOF
       rm -rf "$MIG_WORK"
     fi
 
-    echo "[deploy-console-azure] Running one-shot ACA migration job against ca-fdai-postgres:5432..."
+    echo "[deploy-console-azure] Running one-shot ACA migration job against ${CA_POSTGRES_NAME}:5432..."
     az containerapp job delete -g "$RG" -n caj-fdai-pg-migrate --yes >/dev/null 2>&1 || true
     az containerapp job create -g "$RG" -n caj-fdai-pg-migrate \
       --environment "$ENV_NAME" \

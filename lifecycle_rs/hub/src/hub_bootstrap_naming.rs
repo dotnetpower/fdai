@@ -699,7 +699,49 @@ pub fn resolve_planned_resources(
         None,
     ));
 
+    // Reject duplicate names among sibling resources of the same Azure resource type
+    // (e.g. duplicate Container App names, duplicate subnet names, or duplicate UAMIs).
+    let mut seen_by_type: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+    for row in &mut rows {
+        let lower = row.name.to_ascii_lowercase();
+        let entry = seen_by_type.entry(row.resource_type.clone()).or_default();
+        if !entry.insert(lower) {
+            row.valid = false;
+            row.error = Some(String::from("duplicate_resource_name"));
+        }
+    }
+
     rows
+}
+
+#[must_use]
+pub fn format_equivalent_cli_naming_suffix(naming: &NamingConvention) -> String {
+    if !naming.is_custom_active() {
+        return String::new();
+    }
+    let mut out = String::from(" --allow-custom-naming");
+    if !naming.org_code.is_empty() {
+        out.push_str(&format!(" --naming-org {}", naming.org_code));
+    }
+    if !naming.system_code.is_empty() {
+        out.push_str(&format!(" --naming-system {}", naming.system_code));
+    }
+    if !naming.workload_code.is_empty() {
+        out.push_str(&format!(" --naming-workload {}", naming.workload_code));
+    }
+    if !naming.mgmt_code.is_empty() {
+        out.push_str(&format!(" --naming-mgmt {}", naming.mgmt_code));
+    }
+    if !naming.zone_code.is_empty() {
+        out.push_str(&format!(" --naming-zone {}", naming.zone_code));
+    }
+    if !naming.prefix.is_empty() {
+        out.push_str(&format!(" --naming-prefix {}", naming.prefix));
+    }
+    if !naming.postfix.is_empty() {
+        out.push_str(&format!(" --naming-postfix {}", naming.postfix));
+    }
+    out
 }
 
 #[must_use]

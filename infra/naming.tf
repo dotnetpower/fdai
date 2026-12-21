@@ -21,12 +21,35 @@ variable "naming_convention" {
     type_codes    = optional(map(string), {})
   })
   default = null
+
+  validation {
+    condition = var.naming_convention == null || (
+      can(regex("^[a-z0-9]{0,12}$", lower(trimspace(var.naming_convention.org_code != null ? var.naming_convention.org_code : "")))) &&
+      can(regex("^[a-z0-9]{0,12}$", lower(trimspace(var.naming_convention.system_code != null ? var.naming_convention.system_code : "")))) &&
+      can(regex("^[a-z0-9]{0,12}$", lower(trimspace(var.naming_convention.workload_code != null ? var.naming_convention.workload_code : "")))) &&
+      can(regex("^[a-z0-9]{0,12}$", lower(trimspace(var.naming_convention.mgmt_code != null ? var.naming_convention.mgmt_code : "")))) &&
+      can(regex("^[a-z0-9]{0,8}$", lower(trimspace(var.naming_convention.zone_code != null ? var.naming_convention.zone_code : "")))) &&
+      can(regex("^([a-z0-9]([a-z0-9-]{0,14}[a-z0-9])?)?$", lower(trimspace(var.naming_convention.prefix != null ? var.naming_convention.prefix : "")))) &&
+      can(regex("^([a-z0-9]([a-z0-9-]{0,14}[a-z0-9])?)?$", lower(trimspace(var.naming_convention.postfix != null ? var.naming_convention.postfix : ""))))
+    )
+    error_message = "naming_convention tokens must be lowercase alphanumeric (prefix/postfix may include single hyphens)."
+  }
 }
 
 variable "resource_name_overrides" {
   description = "Optional per-resource exact name overrides (keys: resource_group, vnet, subnet_pe, subnet_infra, subnet_postgres, subnet_aks, subnet_aks_api, acr, key_vault, event_bus, event_bus_ops, postgres, log_analytics)."
   type        = map(string)
   default     = {}
+
+  validation {
+    condition = alltrue([
+      for k, v in var.resource_name_overrides :
+      contains(["resource_group", "vnet", "subnet_pe", "subnet_infra", "subnet_postgres", "subnet_aks", "subnet_aks_api", "acr", "key_vault", "event_bus", "event_bus_ops", "postgres", "log_analytics"], k) &&
+      (k != "acr" || can(regex("^[a-z0-9]{5,50}$", v))) &&
+      (k != "key_vault" || can(regex("^[A-Za-z][A-Za-z0-9-]{1,22}[A-Za-z0-9]$", v)))
+    ])
+    error_message = "resource_name_overrides contains an unknown key or violates Azure ARM naming rules (e.g. acr must be 5-50 lowercase alphanumeric, key_vault 3-24 chars)."
+  }
 }
 
 locals {
@@ -57,13 +80,13 @@ locals {
   nc_base_tail = compact([local.nc_workload, local.nc_mgmt, local.nc_zone, local.nc_postfix])
   nc_sbn_tail  = compact([local.nc_workload, local.nc_mgmt, local.nc_sbn_zone, local.nc_postfix])
 
-  nc_rg           = join("-", concat(local.nc_base_head, [local.nc_tc["rg"]], local.nc_base_tail))
-  nc_vnet         = join("-", concat(local.nc_base_head, [local.nc_tc["vnet"]], local.nc_base_tail))
-  nc_sbn_pe       = join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "pe"], local.nc_sbn_tail))
-  nc_sbn_infra    = join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "app"], local.nc_sbn_tail))
-  nc_sbn_postgres = join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "db"], local.nc_sbn_tail))
-  nc_sbn_aks      = join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "aks"], local.nc_sbn_tail))
-  nc_sbn_aks_api  = join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "aksapi"], local.nc_sbn_tail))
+  nc_rg           = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["rg"]], local.nc_base_tail)), 0, 90), "-")
+  nc_vnet         = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["vnet"]], local.nc_base_tail)), 0, 64), "-")
+  nc_sbn_pe       = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "pe"], local.nc_sbn_tail)), 0, 80), "-")
+  nc_sbn_infra    = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "app"], local.nc_sbn_tail)), 0, 80), "-")
+  nc_sbn_postgres = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "db"], local.nc_sbn_tail)), 0, 80), "-")
+  nc_sbn_aks      = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "aks"], local.nc_sbn_tail)), 0, 80), "-")
+  nc_sbn_aks_api  = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["subnet"], "aksapi"], local.nc_sbn_tail)), 0, 80), "-")
   nc_acr = substr(
     replace(
       lower(join("", concat(
@@ -76,11 +99,11 @@ locals {
     0,
     50,
   )
-  nc_kv       = substr(join("-", concat(local.nc_base_head, [local.nc_tc["kv"]], local.nc_base_tail)), 0, 24)
-  nc_eh       = substr(join("-", concat(local.nc_base_head, [local.nc_tc["eh"]], local.nc_base_tail)), 0, 50)
-  nc_eh_ops   = substr(join("-", concat(local.nc_base_head, [local.nc_tc["eh"], "ops"], local.nc_base_tail)), 0, 50)
-  nc_postgres = substr(join("-", concat(local.nc_base_head, [local.nc_tc["postgres"]], local.nc_base_tail)), 0, 63)
-  nc_log      = substr(join("-", concat(local.nc_base_head, [local.nc_tc["log"]], local.nc_base_tail)), 0, 63)
+  nc_kv       = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["kv"]], local.nc_base_tail)), 0, 24), "-")
+  nc_eh       = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["eh"]], local.nc_base_tail)), 0, 50), "-")
+  nc_eh_ops   = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["eh"], "ops"], local.nc_base_tail)), 0, 50), "-")
+  nc_postgres = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["postgres"]], local.nc_base_tail)), 0, 63), "-")
+  nc_log      = trim(substr(join("-", concat(local.nc_base_head, [local.nc_tc["log"]], local.nc_base_tail)), 0, 63), "-")
 
   resolved_resource_group_name = lookup(
     var.resource_name_overrides,

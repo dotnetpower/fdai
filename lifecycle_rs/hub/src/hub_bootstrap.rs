@@ -82,9 +82,9 @@ struct BootstrapLogEntry {
 }
 
 pub use crate::hub_bootstrap_naming::{
-    append_naming_cli_args, parse_and_validate_naming_convention, planned_resources_digest_input,
-    planned_resources_to_json, resolve_planned_resources, validate_arm_name_for_key,
-    NamingConvention, PlannedResourceName,
+    append_naming_cli_args, format_equivalent_cli_naming_suffix,
+    parse_and_validate_naming_convention, planned_resources_digest_input, planned_resources_to_json,
+    resolve_planned_resources, validate_arm_name_for_key, NamingConvention, PlannedResourceName,
 };
 pub use crate::hub_bootstrap_validation::{
     build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
@@ -1136,7 +1136,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 let created_unix = now_unix_secs();
                 let nonce = generate_hex_random(16);
                 let effective_release_hub_url = resolve_effective_release_hub_url(&guard, &ctx.hub);
-                let details = build_bootstrap_plan_details_with_network(
+                let mut details = build_bootstrap_plan_details_with_network(
                     &sel,
                     &effective_rg,
                     rg_mode,
@@ -1145,6 +1145,14 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     effective_vnet_name.as_deref(),
                     guard.vnet_cidr.as_deref(),
                 );
+                let cli_naming_suffix = format_equivalent_cli_naming_suffix(&guard.naming);
+                if !cli_naming_suffix.is_empty() {
+                    if let Some(last) = details.last_mut() {
+                        if last.starts_with("Equivalent CLI:") {
+                            last.push_str(&cli_naming_suffix);
+                        }
+                    }
+                }
                 let stencil_hash = guard
                     .stencil_profile_json
                     .as_deref()
@@ -1666,6 +1674,21 @@ async fn handle_setup_api_preflight(
         .as_deref()
         .map_or(true, |v| validate_vnet_cidr(v).is_ok());
     let vnet_ok = vnet_name_ok && vnet_cidr_ok;
+    let sel_pf = BootstrapMatrixSelection {
+        runtime_platform: guard.runtime_platform.clone(),
+        database_placement: guard.database_placement.clone(),
+        deployment_mode: guard.deployment_mode.clone(),
+        region: guard.region.clone(),
+    };
+    let pf_planned = resolve_planned_resources(
+        &sel_pf,
+        active_sub_id.as_deref(),
+        guard.resource_group.as_deref(),
+        guard.vnet_name.as_deref(),
+        guard.vnet_cidr.as_deref(),
+        &guard.naming,
+    );
+    let naming_ok = pf_planned.iter().all(|r| r.valid);
     let has_account = !guard.accounts.is_empty();
     let is_lite_free = guard.edition == "lite-observe-alert"
         || guard
@@ -1720,6 +1743,17 @@ async fn handle_setup_api_preflight(
             ),
         }),
         json!({
+            "id": "resource-naming",
+            "label": "Pre-creation Azure resource naming rules",
+            "label_ko": "생성 전 Azure 리소스 명명 규칙 검증",
+            "status": if naming_ok { "pass" } else { "fail" },
+            "detail": format!(
+                "{} ({} planned resources validated)",
+                if guard.naming.is_custom_active() { "custom naming" } else { "Microsoft CAF default" },
+                pf_planned.len()
+            ),
+        }),
+        json!({
             "id": "release-hub-trust",
             "label": "Release Hub HTTPS endpoint & key trust",
             "label_ko": "Release Hub HTTPS 엔드포인트 및 신뢰 키",
@@ -1746,7 +1780,7 @@ async fn handle_setup_api_preflight(
         }),
     ];
     let toolchain = probe_local_toolchain();
-    let ready_for_plan = matrix_ok && rg_ok && vnet_ok && hub_url_ok && edition_ok;
+    let ready_for_plan = matrix_ok && rg_ok && vnet_ok && naming_ok && hub_url_ok && edition_ok;
     json_resp(
         StatusCode::OK,
         &json!({

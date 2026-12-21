@@ -753,7 +753,36 @@
   }
   const namingOverrides = Object.create(null);
   let namingTouched = false;
+  let namingSyncedFromServer = false;
   const DEFAULT_TYPE_CODES = { rg: "rg", vnet: "vnet", subnet: "sbn", acr: "acr", storage: "st", postgres: "pgdb", aks: "aks", cae: "cae", ca: "ca", uami: "id", pe: "pep" };
+  function syncNamingFromServer() {
+    const srv = status?.guided_profile?.naming;
+    if (!srv || namingTouched || namingSyncedFromServer) return;
+    const active = srv.mode === "custom" || Boolean(srv.org_code || srv.prefix || srv.postfix || srv.workload_code || srv.mgmt_code || srv.zone_code || (srv.type_codes && Object.keys(srv.type_codes).length) || (srv.overrides && Object.keys(srv.overrides).length));
+    if (!active) return;
+    namingSyncedFromServer = true;
+    const modeRadio = qs(`input[name="naming-mode"][value="${srv.mode === "custom" ? "custom" : "caf"}"]`);
+    if (modeRadio) modeRadio.checked = true;
+    if ($("naming-org")) $("naming-org").value = srv.org_code || "";
+    if ($("naming-system")) $("naming-system").value = srv.system_code || "fdai";
+    if ($("naming-workload")) $("naming-workload").value = srv.workload_code || "";
+    if ($("naming-mgmt")) $("naming-mgmt").value = srv.mgmt_code || "";
+    if ($("naming-zone")) $("naming-zone").value = srv.zone_code || "";
+    if ($("naming-prefix")) $("naming-prefix").value = srv.prefix || "";
+    if ($("naming-postfix")) $("naming-postfix").value = srv.postfix || "";
+    if (srv.type_codes && typeof srv.type_codes === "object") {
+      for (const [k, v] of Object.entries(srv.type_codes)) {
+        const el = qs(`input[data-tc="${k}"]`);
+        if (el && v) el.value = v;
+      }
+    }
+    if (srv.overrides && typeof srv.overrides === "object") {
+      for (const [k, v] of Object.entries(srv.overrides)) {
+        if (v) namingOverrides[k] = String(v);
+      }
+    }
+    if ($("naming-disclosure")) $("naming-disclosure").open = true;
+  }
   function isValidNamingToken(raw, maxLen, allowHyphen) {
     const t = String(raw || "").trim().toLowerCase();
     if (!t) return true;
@@ -868,6 +897,15 @@
     }
     out.push(row("uami_console", "Console Managed Identity", "콘솔 관리 ID", `id-fdai-console-${regShort}`, pat("uami", "console", "", 128)));
     out.push(row("uami_core", "Core Observer Managed Identity", "코어 관찰자 관리 ID", `id-fdai-core-observer-${regShort}`, pat("uami", "core", "", 128)));
+    const groupOf = k => k.startsWith("ca_") ? "ca" : k.startsWith("subnet_") ? "subnet" : k.startsWith("uami_") ? "uami" : k;
+    const seen = Object.create(null);
+    for (const r of out) {
+      const g = groupOf(r.key);
+      const low = String(r.name || "").toLowerCase();
+      if (!seen[g]) seen[g] = new Set();
+      if (seen[g].has(low)) { r.valid = false; r.duplicate = true; }
+      else seen[g].add(low);
+    }
     return out;
   }
   function isNamingValidNow() {
@@ -889,16 +927,27 @@
     return computeClientPlannedResources(rt, dbPlacement, reg).every(r => r.valid);
   }
   function syncNamingPreview(runtimeVal, dbPlacement, regionVal) {
+    syncNamingFromServer();
     const cfg = readNamingConfigFromUi();
     const isCustomMode = cfg.mode === "custom";
     if ($("naming-custom-fields")) $("naming-custom-fields").hidden = !isCustomMode;
     if ($("naming-typecodes-disclosure")) $("naming-typecodes-disclosure").hidden = !isCustomMode;
     if ($("naming-reset-overrides")) $("naming-reset-overrides").hidden = Object.keys(cfg.overrides).length === 0;
     const rows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
+    if (isCustomMode) {
+      const rgRow = rows.find(r => r.key === "resource_group");
+      if (rgRow && !rgManuallyEdited && !rgInputFocused && $("resource-group") && document.activeElement !== $("resource-group")) {
+        $("resource-group").value = rgRow.name;
+        if ($("guided-rg")) setText("guided-rg", rgRow.name);
+        if ($("rail-rg-val")) setText("rail-rg-val", rgRow.name);
+      }
+      const vnetRow = rows.find(r => r.key === "vnet");
+      if (vnetRow && $("vnet-name") && !$("vnet-name").value.trim()) {
+        $("vnet-name").placeholder = vnetRow.name;
+      }
+    }
     const tbody = $("naming-preview-body");
-    if (tbody) {
-      const focusedKey = document.activeElement?.getAttribute?.("data-resource-key") || "";
-      const focusedPos = document.activeElement?.selectionStart ?? null;
+    if (tbody && !tbody.contains(document.activeElement)) {
       tbody.replaceChildren(...rows.map(r => {
         const tr = document.createElement("tr");
         const tdLbl = document.createElement("td");
@@ -918,24 +967,26 @@
           if (val) namingOverrides[r.key] = val; else delete namingOverrides[r.key];
           if (r.key === "resource_group" && $("resource-group")) { $("resource-group").value = val; rgManuallyEdited = Boolean(val); }
           if (r.key === "vnet" && $("vnet-name")) { $("vnet-name").value = val; vnetManuallyEdited = Boolean(val); }
-          const ok = validateArmNameForKey(r.key, val);
-          inp.setAttribute("aria-invalid", ok ? "false" : "true");
-          tdStat.className = ok ? "naming-status-ok" : "naming-status-err";
-          tdStat.textContent = ok ? "✓ OK" : (locale === "ko" ? "규칙 오류" : "Invalid");
+          const nextRows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
+          for (const nr of nextRows) {
+            const rowInp = tbody.querySelector(`input[data-resource-key="${nr.key}"]`);
+            const rowStat = rowInp?.closest("tr")?.lastElementChild;
+            if (rowInp) rowInp.setAttribute("aria-invalid", nr.valid ? "false" : "true");
+            if (rowStat) {
+              rowStat.className = nr.valid ? "naming-status-ok" : "naming-status-err";
+              rowStat.textContent = nr.valid ? "✓ OK" : (nr.duplicate ? (locale === "ko" ? "중복 이름" : "Duplicate") : (locale === "ko" ? "규칙 오류" : "Invalid"));
+            }
+          }
           if ($("naming-reset-overrides")) $("naming-reset-overrides").hidden = Object.keys(namingOverrides).length === 0;
           controls();
         });
         tdInp.appendChild(inp);
         const tdStat = document.createElement("td");
         tdStat.className = r.valid ? "naming-status-ok" : "naming-status-err";
-        tdStat.textContent = r.valid ? "✓ OK" : (locale === "ko" ? "규칙 오류" : "Invalid");
+        tdStat.textContent = r.valid ? "✓ OK" : (r.duplicate ? (locale === "ko" ? "중복 이름" : "Duplicate") : (locale === "ko" ? "규칙 오류" : "Invalid"));
         tr.append(tdLbl, tdInp, tdStat);
         return tr;
       }));
-      if (focusedKey) {
-        const restore = tbody.querySelector(`input[data-resource-key="${focusedKey}"]`);
-        if (restore) { restore.focus(); if (focusedPos !== null) try { restore.setSelectionRange(focusedPos, focusedPos); } catch {} }
-      }
     }
     const errEl = $("naming-error");
     if (errEl) {

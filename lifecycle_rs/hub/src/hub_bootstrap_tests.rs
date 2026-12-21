@@ -800,4 +800,26 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
     assert!(stdout.contains("acmefdaiacr01"));
     assert!(stdout.contains("acme-fdai-sbn-app-pri"));
     assert!(stdout.contains("acme-fdai-sbn-db-pri"));
+
+    // Duplicate sibling names (e.g. ca_console == ca_operator) must be flagged invalid.
+    let dup_naming = parse_and_validate_naming_convention(&json!({
+        "mode": "custom",
+        "org_code": "acme",
+        "system_code": "fdai",
+        "overrides": {
+            "ca_console": "acme-fdai-dup",
+            "ca_operator": "acme-fdai-dup"
+        }
+    }))
+    .unwrap();
+    let dup_planned = resolve_planned_resources(&sel, None, None, None, None, &dup_naming);
+    assert!(dup_planned
+        .iter()
+        .any(|r| r.key == "ca_operator" && !r.valid && r.error.as_deref() == Some("duplicate_resource_name")));
+
+    // Equivalent CLI suffix carries --allow-custom-naming and --naming-* flags.
+    let cli_suffix = format_equivalent_cli_naming_suffix(&naming);
+    assert!(cli_suffix.contains("--allow-custom-naming"));
+    assert!(cli_suffix.contains("--naming-org acme"));
+    assert!(cli_suffix.contains("--naming-postfix 01"));
 }
