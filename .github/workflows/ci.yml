@@ -93,8 +93,33 @@ jobs:
           rustc_hash="$(rustc -vV | sha256sum | cut -c1-12)"
           echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
 
+      - name: Classify Rust cache requirement
+        id: cache-scope
+        env:
+          CI_EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$CI_EVENT_NAME" != "pull_request" ]; then
+            echo "needs_full_cache=true" >> "$GITHUB_OUTPUT"
+            echo "xtask_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only HEAD^1 HEAD || true)"
+          if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|tools_rs/fdai-xtask/|crates/contracts/fdai-contracts/|crates/core/fdai-domain-core/)'; then
+            echo "xtask_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "xtask_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          non_manifest="$(printf '%s\n' "$changed" | grep -Ev '^security/integrity/manifest\.json(\.sig)?$' || true)"
+          if printf '%s\n' "$non_manifest" | grep -Eq '^(Cargo\.toml|Cargo\.lock|deny\.toml|rust_cutover_manifest\.json|rust-toolchain(\.toml)?|\.github/workflows/ci\.yml|\.cargo/|crates/|services_rs/|lifecycle_rs/|extensions_rs/|benchmarks_rs/|tools_rs/|console_rs/|migrations/|config/|policies/|rule-catalog/|provider-schema-catalog/|security/)'; then
+            echo "needs_full_cache=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needs_full_cache=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Restore Rust workspace & dependency cache
         id: cargo-cache
+        if: steps.cache-scope.outputs.needs_full_cache == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -107,7 +132,17 @@ jobs:
             rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
             rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-
 
+      - name: Restore fdai-xtask fast-path binary cache
+        id: xtask-cache
+        if: steps.cache-scope.outputs.needs_full_cache != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/fdai-xtask
+          key: rust-xtask-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'tools_rs/fdai-xtask/**', 'crates/contracts/fdai-contracts/**', 'crates/core/fdai-domain-core/**') }}
+
       - name: Restore unchanged source mtimes for Cargo cache freshness
+        if: steps.cache-scope.outputs.needs_full_cache == 'true'
         run: |
           set -euo pipefail
           if [ -x target/debug/fdai-xtask ] && [ -f target/.fdai-source-mtimes.tsv ]; then
@@ -117,10 +152,15 @@ jobs:
       - name: Run Pure-Rust xtask zero-python, hygiene & SQL migration gates
         env:
           CARGO_INCREMENTAL: "0"
+          XTASK_CHANGED: ${{ steps.cache-scope.outputs.xtask_changed }}
         run: |
           set -euo pipefail
           export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 4)"
-          cargo run --locked -p fdai-xtask -- pre-push
+          if [ -x target/debug/fdai-xtask ] && [ "$XTASK_CHANGED" != "true" ]; then
+            ./target/debug/fdai-xtask pre-push
+          else
+            cargo run --locked -p fdai-xtask -- pre-push
+          fi
 
       - name: Run Pure-Rust workspace check & tests
         id: workspace-tests
@@ -149,10 +189,10 @@ jobs:
             echo "No workspace Rust crates or global config affected by PR diff; xtask pre-push gate is sufficient."
             echo "full_build=false" >> "$GITHUB_OUTPUT"
           else
-            # Build & test affected crates first (single codegen pass), then check only unaffected
-            # workspace crates to avoid compiling affected targets twice under `check` + `test`.
+            # Build & test affected crates + transitive reverse dependents computed by fdai-xtask.
+            # Unaffected crates have unchanged inputs and zero dependency edge to changed crates;
+            # push-to-main CI continues to run the full workspace test suite.
             pkg_args=()
-            exclude_args=()
             bin_args=()
             tested_count=0
             run_console_check=false
@@ -160,7 +200,6 @@ jobs:
             while IFS= read -r crate; do
               [ -n "$crate" ] || continue
               pkg_args+=(-p "$crate")
-              exclude_args+=(--exclude "$crate")
               tested_count=$((tested_count + 1))
               if [ "$crate" = "fdai-console-v4" ]; then
                 run_console_check=true
@@ -171,7 +210,7 @@ jobs:
                 bin_args+=(--bin fdai-deployment-cli)
               fi
             done <<<"$run_scope"
-            echo "Running affected crate tests: ${pkg_args[*]}"
+            echo "Running affected crate tests (${tested_count} crate(s)): ${pkg_args[*]}"
             cargo test --locked --lib --bins --tests "${pkg_args[@]}"
             if [ "${#bin_args[@]}" -gt 0 ]; then
               # Keep the exact same `-p` feature-unification set as `cargo test` above so Cargo
@@ -185,23 +224,19 @@ jobs:
               ./target/debug/fdai-deployment-cli --check
               ./target/debug/fdai-deployment-cli verify-assets
             fi
-            total_ws_crates="$(cargo metadata --no-deps --format-version 1 | jq '.packages | length')"
-            if [ "$tested_count" -lt "$total_ws_crates" ]; then
-              echo "Checking unaffected workspace crates (${tested_count}/${total_ws_crates} already tested)..."
-              cargo check --workspace --all-targets --locked "${exclude_args[@]}"
-            fi
             echo "full_build=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Prepare Rust cache snapshot & source mtimes
         if: >-
+          steps.cache-scope.outputs.needs_full_cache == 'true' &&
           steps.cargo-cache.outputs.cache-hit != 'true' &&
           steps.workspace-tests.outputs.full_build == 'true' &&
           (github.ref == 'refs/heads/main' || steps.cargo-cache.outputs.cache-matched-key == '')
         run: |
           set -euo pipefail
           ./target/debug/fdai-xtask save-mtimes
-          rm -rf target/debug/incremental target/debug/examples
+          rm -rf target/debug/incremental target/debug/examples target/tmp target/doc
           # Keep target/debug/fdai-xtask for fast restore-mtimes on cache hit; prune large
           # compiled test/service executables to cut cache archive size and upload latency.
           find target/debug -maxdepth 1 -type f -executable ! -name 'fdai-xtask' -delete 2>/dev/null || true
@@ -210,6 +245,7 @@ jobs:
 
       - name: Save Rust workspace & dependency cache
         if: >-
+          steps.cache-scope.outputs.needs_full_cache == 'true' &&
           steps.cargo-cache.outputs.cache-hit != 'true' &&
           steps.workspace-tests.outputs.full_build == 'true' &&
           (github.ref == 'refs/heads/main' || steps.cargo-cache.outputs.cache-matched-key == '')
@@ -221,6 +257,17 @@ jobs:
             ~/.cargo/git/db
             target
           key: rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+
+      - name: Save fdai-xtask fast-path binary cache
+        if: >-
+          steps.xtask-cache.outputs.cache-hit != 'true' &&
+          (github.ref == 'refs/heads/main' || steps.cache-scope.outputs.needs_full_cache != 'true')
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target/debug/fdai-xtask
+          key: rust-xtask-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock', 'tools_rs/fdai-xtask/**', 'crates/contracts/fdai-contracts/**', 'crates/core/fdai-domain-core/**') }}
 
   required:
     name: required
