@@ -3,9 +3,13 @@ use fdai_http_runtime::base64::{
     Engine as _,
 };
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::ring::signature::{UnparsedPublicKey, ED25519};
+use fdai_http_runtime::ring::signature::{
+    Ed25519KeyPair, KeyPair as _, UnparsedPublicKey, ED25519,
+};
 use fdai_http_runtime::serde_json;
 use serde::{Deserialize, Serialize};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod carrier_delivery;
@@ -13,6 +17,7 @@ mod carrier_delivery;
 const ISSUER_PEM: &str = include_str!("../../../security/integrity/upstream-signing-key.pub");
 const SCHEMA: &str = "fdai.installation-entitlement.v1";
 const DISTRIBUTION: &str = "fdai-upstream";
+const MAX_ISSUER_KEY_BYTES: u64 = 4096;
 
 struct LicenseNoticeRuntime {
     database: PgConnectionConfig,
@@ -23,6 +28,7 @@ struct LicenseNoticeRuntime {
     delivery: Option<carrier_delivery::CarrierDelivery>,
     commissioning: Option<TrialCommissioningReceipt>,
     trial_eligible: bool,
+    issuer_workstation_root: Option<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -97,6 +103,128 @@ fn issuer_spki(pem: &str) -> Option<Vec<u8>> {
     ];
     let key: [u8; 32] = der.strip_prefix(&prefix)?.try_into().ok()?;
     Some(key.to_vec())
+}
+
+fn is_local_execution_venue() -> bool {
+    std::env::var("FDAI_EXECUTION_VENUE")
+        .ok()
+        .is_some_and(|venue| venue.trim().eq_ignore_ascii_case("local"))
+}
+
+fn resolve_checkout_root() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("FDAI_REPO_ROOT") {
+        let root = PathBuf::from(explicit);
+        if root.is_dir() {
+            return Some(root);
+        }
+    }
+    let cwd = std::env::current_dir().ok()?;
+    for ancestor in cwd.ancestors() {
+        if ancestor.join(".git").exists() {
+            return Some(ancestor.to_path_buf());
+        }
+    }
+    Some(cwd)
+}
+
+#[cfg(target_os = "linux")]
+fn open_no_follow_nonblock_flags() -> i32 {
+    #[cfg(any(target_arch = "aarch64", target_arch = "arm"))]
+    {
+        0x10000 | 0x800
+    }
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "arm")))]
+    {
+        0x20000 | 0x800
+    }
+}
+
+#[cfg(unix)]
+fn current_effective_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata("/proc/self").ok().map(|meta| meta.uid())
+}
+
+fn verify_issuer_workstation(root: &Path, expected_public_key: &[u8]) -> bool {
+    if expected_public_key.len() != 32 {
+        return false;
+    }
+    if std::fs::symlink_metadata(root.join(".git")).is_err() {
+        return false;
+    }
+    let secrets_dir = root.join("secrets");
+    let Ok(secrets_meta) = std::fs::symlink_metadata(&secrets_dir) else {
+        return false;
+    };
+    if secrets_meta.file_type().is_symlink() || !secrets_meta.is_dir() {
+        return false;
+    }
+    let key_path = secrets_dir.join("integrity-signing-key.pem");
+    let Ok(pre_meta) = std::fs::symlink_metadata(&key_path) else {
+        return false;
+    };
+    if pre_meta.file_type().is_symlink() || !pre_meta.is_file() {
+        return false;
+    }
+
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(open_no_follow_nonblock_flags());
+    }
+    let Ok(file) = options.open(&key_path) else {
+        return false;
+    };
+    let Ok(meta) = file.metadata() else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_ISSUER_KEY_BYTES {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if meta.dev() != pre_meta.dev() || meta.ino() != pre_meta.ino() {
+            return false;
+        }
+        if meta.mode() & 0o7777 != 0o600 {
+            return false;
+        }
+        let Some(euid) = current_effective_uid() else {
+            return false;
+        };
+        if meta.uid() != euid {
+            return false;
+        }
+    }
+
+    let mut raw = Vec::new();
+    if file
+        .take(MAX_ISSUER_KEY_BYTES + 1)
+        .read_to_end(&mut raw)
+        .is_err()
+        || raw.len() as u64 > MAX_ISSUER_KEY_BYTES
+    {
+        return false;
+    }
+    let Ok(pem) = std::str::from_utf8(&raw) else {
+        return false;
+    };
+    let mut lines = pem.trim().lines().map(str::trim);
+    if lines.next() != Some("-----BEGIN PRIVATE KEY-----")
+        || lines.next_back() != Some("-----END PRIVATE KEY-----")
+    {
+        return false;
+    }
+    let Ok(der) = STANDARD.decode(lines.collect::<String>()) else {
+        return false;
+    };
+    let Ok(key_pair) = Ed25519KeyPair::from_pkcs8_maybe_unchecked(&der) else {
+        return false;
+    };
+    key_pair.public_key().as_ref() == expected_public_key
 }
 
 fn canonical_time(raw: &str) -> Option<String> {
@@ -289,10 +417,24 @@ async fn commission_trial(
 
 impl LicenseNoticeRuntime {
     fn from_env() -> Result<Option<Self>, &'static str> {
+        let local_venue = is_local_execution_venue();
+        let checkout_root = if local_venue {
+            resolve_checkout_root()
+        } else {
+            None
+        };
+        let issuer_key = issuer_spki(ISSUER_PEM);
+        let issuer_workstation_verified = checkout_root.as_deref().is_some_and(|root| {
+            issuer_key
+                .as_deref()
+                .is_some_and(|key| verify_issuer_workstation(root, key))
+        });
+
         let installation = std::env::var("FDAI_INSTALLATION_BINDING").ok();
         let deployment = std::env::var("FDAI_LICENSE_DEPLOYMENT_BINDING").ok();
         let commissioning = commissioning_receipt()?;
         let (installation, deployment) = match (installation, deployment, commissioning.as_ref()) {
+            (None, None, None) if issuer_workstation_verified => (String::new(), String::new()),
             (None, None, None) => return Ok(None),
             (None, None, Some(receipt)) => (
                 receipt.installation_binding.clone(),
@@ -348,6 +490,7 @@ impl LicenseNoticeRuntime {
             delivery,
             commissioning,
             trial_eligible,
+            issuer_workstation_root: checkout_root,
         }))
     }
 
@@ -458,7 +601,39 @@ impl LicenseNoticeRuntime {
         Ok(token)
     }
 
+    async fn publish_direct_notice(&self, resolved: &str) -> Result<(), &'static str> {
+        let mut connection = PgWireClient::connect(&self.database)
+            .await
+            .map_err(|_| "Licensing storage is unavailable.")?;
+        connection
+            .simple_query(
+                "BEGIN; SELECT pg_advisory_xact_lock(hashtext('fdai.licensing.notice.v1'))",
+            )
+            .await
+            .map_err(|_| "Could not serialize licensing notice publication.")?;
+        let resolved = pg_quote_literal(resolved);
+        connection
+            .simple_query(&format!(
+                "INSERT INTO licensing_entitlement_state (singleton, notice, observed_at, trial_expires_at)
+             VALUES (TRUE, {resolved}, statement_timestamp(), NULL)
+             ON CONFLICT (singleton) DO UPDATE SET notice = EXCLUDED.notice,
+                observed_at = EXCLUDED.observed_at, trial_expires_at = EXCLUDED.trial_expires_at;
+             COMMIT"
+            ))
+            .await
+            .map_err(|_| "Could not publish the resolved licensing notice.")?;
+        Ok(())
+    }
+
     async fn publish_once(&self, key: Option<&[u8]>) -> Result<(), &'static str> {
+        if let Some(root) = &self.issuer_workstation_root {
+            if key.is_some_and(|expected| verify_issuer_workstation(root, expected)) {
+                return self.publish_direct_notice("none").await;
+            }
+            if self.installation.is_empty() {
+                return self.publish_direct_notice("not-activated").await;
+            }
+        }
         let carrier = self.read_carrier(key).await?;
         let installation = pg_quote_literal(&self.installation);
         let deployment = pg_quote_literal(&self.deployment);
@@ -691,6 +866,77 @@ mod tests {
             now,
             key.public_key().as_ref()
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn issuer_workstation_verification_requires_git_0600_regular_matching_key() -> Result<(), String>
+    {
+        let seed = [23_u8; 32];
+        let pair = Ed25519KeyPair::from_seed_unchecked(&seed).map_err(|e| e.to_string())?;
+        let expected_pub = pair.public_key().as_ref();
+        let mut pkcs8_v1 = vec![
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ];
+        pkcs8_v1.extend_from_slice(&seed);
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            STANDARD.encode(&pkcs8_v1)
+        );
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "fdai-issuer-ws-test-{}-{nanos}",
+            std::process::id()
+        ));
+        let secrets = root.join("secrets");
+        std::fs::create_dir_all(&secrets).map_err(|e| e.to_string())?;
+        let key_path = secrets.join("integrity-signing-key.pem");
+        std::fs::write(&key_path, &pem).map_err(|e| e.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| e.to_string())?;
+        }
+
+        // Missing .git marker -> rejected.
+        assert!(!verify_issuer_workstation(&root, expected_pub));
+
+        // Add .git marker -> verified.
+        std::fs::create_dir(root.join(".git")).map_err(|e| e.to_string())?;
+        assert!(verify_issuer_workstation(&root, expected_pub));
+
+        // Wrong expected public key -> rejected.
+        let other = Ed25519KeyPair::from_seed_unchecked(&[99_u8; 32]).map_err(|e| e.to_string())?;
+        assert!(!verify_issuer_workstation(
+            &root,
+            other.public_key().as_ref()
+        ));
+
+        // Group/world-readable mode -> rejected.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&key_path, std::fs::Permissions::from_mode(0o644))
+                .map_err(|e| e.to_string())?;
+            assert!(!verify_issuer_workstation(&root, expected_pub));
+
+            // Symlink -> rejected.
+            let target_key = root.join("external-key.pem");
+            std::fs::write(&target_key, &pem).map_err(|e| e.to_string())?;
+            std::fs::set_permissions(&target_key, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| e.to_string())?;
+            std::fs::remove_file(&key_path).map_err(|e| e.to_string())?;
+            std::os::unix::fs::symlink(&target_key, &key_path).map_err(|e| e.to_string())?;
+            assert!(!verify_issuer_workstation(&root, expected_pub));
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
         Ok(())
     }
 }
