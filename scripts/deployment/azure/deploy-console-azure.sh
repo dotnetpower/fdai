@@ -1007,9 +1007,12 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   REGION_DISPLAY="${REGION:-auto-same-region}"
   REGION_SHORT_DISPLAY="$( [[ -n "$REGION" ]] && azure_region_short "$REGION" || echo "auto" )"
   DRY_SUB_HASH=""
+  DRY_SUB_ID=""
   if [[ -n "$SUBSCRIPTION_ID" ]]; then
     DRY_SUB_ID="$SUBSCRIPTION_ID"
-  else
+  elif [[ -n "${AZURE_SUBSCRIPTION_ID:-}" ]]; then
+    DRY_SUB_ID="$AZURE_SUBSCRIPTION_ID"
+  elif [[ -z "$RG" ]] && ! naming_pattern_active; then
     DRY_SUB_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
   fi
   if [[ -n "$DRY_SUB_ID" ]]; then
