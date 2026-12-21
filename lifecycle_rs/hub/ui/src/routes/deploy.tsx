@@ -868,9 +868,11 @@ export function DeployPage() {
                     {upVersionChange === "downgrade" && (
                       <Badge variant="warn">{tr(locale, "Downgrade blocked", "다운그레이드 제한")}</Badge>
                     )}
-                    <Badge variant={freshnessBadgeVariant(resolveReportFreshness(selectedUpInstallation))}>
-                      {freshnessLabel(resolveReportFreshness(selectedUpInstallation), locale)}
-                    </Badge>
+                    {selectedUpInstallation.current_release && (
+                      <Badge variant={freshnessBadgeVariant(resolveReportFreshness(selectedUpInstallation))}>
+                        {freshnessLabel(resolveReportFreshness(selectedUpInstallation), locale)}
+                      </Badge>
+                    )}
                   </div>
                   {selectedUpRelease && (
                     <div class="lc-preflight-row">
@@ -1151,6 +1153,7 @@ export function DeployPage() {
             <button type="button" class="lc-text-btn" onClick={() => setScenario("offline")}>
               {tr(locale, "See offline bundle steps", "오프라인 절차 보기")}
             </button>
+            <span class="soft" aria-hidden="true">·</span>
             <Link href={bundleImportPath()} class="lc-text-btn">
               {tr(locale, "Import offline bundle →", "오프라인 번들 가져오기 →")}
             </Link>

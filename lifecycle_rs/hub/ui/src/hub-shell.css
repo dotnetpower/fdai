@@ -136,7 +136,7 @@ a.btn {
 
 /* Empty and not-found states: say what is missing, why, and what to do next. */
 .empty {
-  max-width: var(--lc-content-wide);
+  width: 100%;
   margin: 0 0 16px;
   padding: 20px 16px;
   border: 1px dashed var(--lc-control-border);
@@ -186,6 +186,9 @@ a.btn {
 }
 .catalog-panel :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
   max-width: var(--lc-content-form);
+}
+.catalog-panel .cols :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea) {
+  max-width: none;
 }
 
 /* Numbers that operators compare line by line keep a fixed digit width. */

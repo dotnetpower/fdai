@@ -161,7 +161,7 @@
     dbPostgresFlex: "PostgreSQL Flexible Server (recommended)", dbPostgresAks: "In-cluster AKS PostgreSQL (non-production)",
     dbHelp: "Managed PostgreSQL Flexible Server with pgvector and per-service roles.",
     stageColTitle: "STAGE", stageColTiming: "START ~ END · DURATION", configSummaryTitle: "✓ Target & connection summary",
-    showConfigForm: "Show settings", hideConfigForm: "Hide settings", backToDeploy: "← Deploy Center",
+    showConfigForm: "Show settings", hideConfigForm: "Hide settings", backToDeploy: "← Deploy & Connect",
     nextStepNote: "Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.",
     nextEnrollAgent: "Connect AKS Agent (/deploy)", nextInstallations: "View Installations",
     guidedSummaryToggle: "View fixed target defaults & limits", detailedStagesToggle: "View all 15 detailed stages",
@@ -369,7 +369,7 @@
     dbPostgresFlex: "PostgreSQL Flexible Server (권장)", dbPostgresAks: "AKS 클러스터 내부 PostgreSQL (비프로덕션)",
     dbHelp: "pgvector 및 서비스별 최소 권한 역할이 분리된 관리형 PostgreSQL Flexible Server입니다.",
     stageColTitle: "단계 (STAGE)", stageColTiming: "시작 ~ 완료 · 소요 시간", configSummaryTitle: "✓ Azure 연결 및 설치 대상 요약",
-    showConfigForm: "설정 상세 보기", hideConfigForm: "설정 상세 접기", backToDeploy: "← 설치 · 배포 센터",
+    showConfigForm: "설정 상세 보기", hideConfigForm: "설정 상세 접기", backToDeploy: "← 설치 · 연결",
     nextStepNote: "선택 다음 단계: AKS 설치본을 Lifecycle Hub에 등록하면 서명된 채널 업그레이드를 중앙에서 관리할 수 있습니다.",
     nextEnrollAgent: "AKS 에이전트 연결 (/deploy)", nextInstallations: "설치 현황 보기",
     guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기", detailedStagesToggle: "15개 세부 인프라 단계 모두 보기",
@@ -444,6 +444,20 @@
     if (qRegion) return qRegion;
     return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || "westus3";
   };
+  const updateThemeToggleUi = () => {
+    const btn = $("theme-toggle");
+    if (!btn) return;
+    const isDark = !embedded
+      ? document.documentElement.dataset.theme === "dark" || document.body.dataset.theme === "dark"
+      : root instanceof HTMLElement && root.dataset.theme === "dark";
+    btn.setAttribute("aria-pressed", String(isDark));
+    btn.textContent = isDark
+      ? (locale === "ko" ? "☾ 다크" : "☾ Dark")
+      : (locale === "ko" ? "☀ 라이트" : "☀ Light");
+    btn.title = isDark
+      ? (locale === "ko" ? "라이트 테마로 전환" : "Switch to light theme")
+      : (locale === "ko" ? "다크 테마로 전환" : "Switch to dark theme");
+  };
   const applySharedTheme = next => {
     const dark = next === "dark";
     if (!embedded) {
@@ -453,12 +467,14 @@
     } else if (root instanceof HTMLElement) {
       root.dataset.theme = dark ? "dark" : "light";
     }
+    updateThemeToggleUi();
   };
   if (!embedded) {
     try {
       const savedTheme = localStorage.getItem(HUB_THEME_KEY);
       if (savedTheme === "dark" || savedTheme === "light") applySharedTheme(savedTheme);
-    } catch { /* ignore */ }
+      else updateThemeToggleUi();
+    } catch { updateThemeToggleUi(); }
   }
   let status = null, csrf = "", connected = false, pending = false, loading = false;
   let authenticating = false, sessionVersion = 0, statusTask = null;
@@ -1266,7 +1282,9 @@
         modeBadge.textContent = text("namingBadgeCaf");
       } else {
         modeBadge.dataset.mode = "custom";
-        const tag = cfg.org_code || (hasTpl ? "template" : "custom");
+        const tag = cfg.org_code || (hasTpl
+          ? (locale === "ko" ? "템플릿" : "Template")
+          : (locale === "ko" ? "사용자 지정" : "Custom"));
         modeBadge.textContent = locale === "ko" ? `커스텀 · ${tag}` : `Custom · ${tag}`;
       }
     }
@@ -1561,6 +1579,8 @@
       opPill.hidden = !user;
       if (user) {
         setText("operator-user", user);
+        const opUser = $("operator-user");
+        if (opUser) opUser.title = user;
         const initials = user.slice(0, 2).toUpperCase();
         setText("operator-avatar", initials);
       }
@@ -1793,6 +1813,7 @@
     qsa("[data-i18n-aria-label]").forEach(node => {
       node.setAttribute("aria-label", text(node.dataset.i18nAriaLabel));
     });
+    updateThemeToggleUi();
     if (noticeKey) notice(noticeKey, noticeDetail);
     if (status) render();
     else renderTelemetryAndArch();

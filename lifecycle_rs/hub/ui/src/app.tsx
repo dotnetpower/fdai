@@ -160,13 +160,34 @@ export function App() {
     return "light";
   });
 
+  const themeInitialized = useRef(false);
+
   useLayoutEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    const root = document.documentElement;
+    let rafId = 0;
+    if (themeInitialized.current) {
+      root.dataset.themeSwitching = "true";
+    }
+    root.dataset.theme = theme;
+    if (themeInitialized.current) {
+      // Flush computed styles while transitions are paused so cards, buttons,
+      // badges, and disclosure summaries never flash light colours during flip.
+      void root.offsetHeight;
+      rafId = window.requestAnimationFrame(() => {
+        delete root.dataset.themeSwitching;
+      });
+    } else {
+      themeInitialized.current = true;
+    }
     try {
       localStorage.setItem("fdai-hub-theme", theme);
     } catch {
       // Ignore storage errors
     }
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      delete root.dataset.themeSwitching;
+    };
   }, [theme]);
 
   useEffect(() => {

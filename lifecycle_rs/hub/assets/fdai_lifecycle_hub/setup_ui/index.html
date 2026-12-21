@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>FDAI Lifecycle Hub - Setup</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
   <link rel="stylesheet" href="/setup/setup.css">
   <script src="/setup/setup.js" defer></script>
 </head>
@@ -12,9 +13,9 @@
   <a class="skip-link" href="#main" data-i18n="skip">Skip to setup</a>
   <header class="masthead">
     <div class="brand-wrap">
-      <a href="/deploy" class="back-deploy-link" data-i18n="backToDeploy">← Deploy Center</a>
+      <a href="/deploy" class="back-deploy-link" data-i18n="backToDeploy">← Deploy &amp; Connect</a>
       <a href="/installations" class="back-hub-link" data-i18n="backToHub">Installations</a>
-      <span class="brand-dot" aria-hidden="true">F</span>
+      <img class="brand-logo" src="/brand/fdai-logo.png" alt="FDAI" width="24" height="24">
       <div class="brand-stack">
         <span class="brand-row">
           <strong class="brand">FDAI</strong>
@@ -30,7 +31,7 @@
         <span id="operator-user"></span>
         <span id="operator-avatar" class="account-avatar" aria-hidden="true">AZ</span>
       </div>
-      <button id="theme-toggle" type="button" class="quiet" data-i18n="themeToggle">Dark / Light</button>
+      <button id="theme-toggle" type="button" class="quiet" aria-label="Switch color theme">Dark</button>
       <label class="locale-label" for="locale"><span class="locale-text" data-i18n="language">Language</span>
         <select id="locale"><option value="en">English</option><option value="ko">한국어</option></select>
       </label>
@@ -302,7 +303,7 @@
                     </select>
                     <p id="release-version-help" class="hint" data-i18n="releaseVersionHelp">Defaults to the highest SemVer release on Release Hub. Select another version if needed.</p>
                   </div>
-                  <div class="field">
+                  <div class="field field--full">
                     <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition</label>
                     <select id="edition-select" name="edition">
                       <option value="lite-observe-alert" data-i18n="editionLite">Lite · Observe &amp; Alert (Free, watermark-free)</option>

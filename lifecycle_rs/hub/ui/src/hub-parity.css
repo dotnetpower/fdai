@@ -128,6 +128,8 @@
   background: var(--lc-bg);
   display: grid;
   gap: 5px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .side-note-head {
@@ -136,6 +138,14 @@
   gap: 7px;
   font-size: 12px;
   color: var(--cs-text);
+  min-width: 0;
+}
+
+.side-note-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .side-note p {
@@ -143,6 +153,16 @@
   font-size: 12px;
   line-height: 1.45;
   color: var(--lc-text-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.side-note .side-note-principal,
+.side-note .side-note-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 .side-note-meta {
@@ -428,6 +448,16 @@
 }
 
 /* 4. Grouped CatalogSubNav (Core vs Governance) */
+.lc-subnav a {
+  padding: 0 2px;
+}
+
+.lc-subnav a[aria-current="page"] {
+  border-bottom: 2px solid var(--lc-accent);
+  color: var(--lc-accent-text);
+  font-weight: 650;
+}
+
 .lc-subnav.lc-subnav-grouped {
   display: flex;
   align-items: center;

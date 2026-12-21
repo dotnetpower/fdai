@@ -24,7 +24,7 @@ export function parseRoute(pathname: string): Route {
   const segments = cleanPath.split("/").filter(Boolean);
   if (segments.length === 0) return { kind: "installations" };
   if (segments.length === 1 && segments[0] === "deploy") return { kind: "deploy" };
-  if (segments.length === 1 && segments[0] === "catalog") return { kind: "catalog" };
+  if (segments.length === 1 && (segments[0] === "catalog" || segments[0] === "release-hub")) return { kind: "catalog" };
   if (segments.length === 1 && segments[0] === "updates") return { kind: "updates" };
   if (segments.length === 1 && (segments[0] === "available-releases" || segments[0] === "releases")) return { kind: "releases" };
   if (segments.length === 1 && (segments[0] === "configuration-packages" || segments[0] === "configurations")) return { kind: "configurations" };

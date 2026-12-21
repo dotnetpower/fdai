@@ -500,7 +500,7 @@ export function InstallationsPage({
                                   installation: installation.installation_id,
                                   channel: installation.channel,
                                 })}
-                                class="btn"
+                                class="btn lc-btn-connect"
                               >
                                 {tr(locale, "Connect Agent", "에이전트 연결")}
                               </Link>
