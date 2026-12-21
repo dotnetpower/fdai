@@ -11,20 +11,15 @@
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 
-mod endpoint_technique_rules;
 mod extended_rules;
 
 use crate::model::{LogDomain, Severity};
 
-pub use endpoint_technique_rules::ENDPOINT_TECHNIQUE_RULES_CATALOG;
 pub use extended_rules::EXTENDED_RULES_CATALOG;
 
 /// Iterate over every built-in on-premises rule across core and extended banks.
 pub fn all_onprem_rules() -> impl Iterator<Item = &'static RuleSpec> {
-    RULES_CATALOG
-        .iter()
-        .chain(EXTENDED_RULES_CATALOG.iter())
-        .chain(ENDPOINT_TECHNIQUE_RULES_CATALOG.iter())
+    RULES_CATALOG.iter().chain(EXTENDED_RULES_CATALOG.iter())
 }
 
 /// Static metadata & analyst guidance for a single intrusion detection rule.
@@ -109,8 +104,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         impact_ko: "SQL/IIS/Exchange 등 고권한 서비스 계정의 암호가 오프라인에서 해독되어 즉시 내부 확산 및 관리자 권한 상승으로 이어질 수 있습니다.",
         fp_check_en: "Legacy applications or vulnerability scanners that only support RC4 may trigger isolated 4769 events; bursts across >=3 distinct SPNs are strongly malicious.",
         fp_check_ko: "구형 레거시 앱이나 보안 스캐너가 단일 RC4 티켓을 요청할 수 있으나, 짧은 시간에 3개 이상 서로 다른 SPN을 요청했다면 공격 가능성이 매우 높습니다.",
-        remediation_en: "1) Reset passwords for all targeted SPN service accounts (25+ chars or migrate to gMSA). 2) Disable RC4 Kerberos encryption where possible (enforce AES256). 3) Investigate the requesting workstation for Rubeus/Impacket.",
-        remediation_ko: "1) 표적이 된 SPN 서비스 계정 암호를 25자 이상 난수로 즉시 변경(또는 gMSA 전환)하세요. 2) 가능하면 RC4 암호화를 비활성화하고 AES256을 강제하세요. 3) 요청 단말에서 Rubeus/Impacket 흔적을 조사하세요.",
+        remediation_en: "1) Reset passwords for all targeted SPN service accounts (25+ chars or migrate to gMSA). 2) Disable RC4 Kerberos encryption where possible (enforce AES256). 3) Investigate the requesting workstation for Kerberos/AD toolkit/Kerberos/AD toolkit.",
+        remediation_ko: "1) 표적이 된 SPN 서비스 계정 암호를 25자 이상 난수로 즉시 변경(또는 gMSA 전환)하세요. 2) 가능하면 RC4 암호화를 비활성화하고 AES256을 강제하세요. 3) 요청 단말에서 Kerberos/AD toolkit/Kerberos/AD toolkit 흔적을 조사하세요.",
     },
     RuleSpec {
         id: "AD-ASREPROAST-003",
@@ -205,8 +200,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Credential Access / Persistence",
         title_en: "ADCS Certificate Services Abuse / ESC1-ESC8 Indicators (Events 4886/4887/4898/5136)",
         title_ko: "ADCS 인증서 서비스 악용 / ESC1-ESC8 침해 징후 (Event 4886/4887/4898/5136)",
-        what_en: "Detected suspicious ADCS certificate enrollment/issuance with Subject Alternative Name (SAN) impersonation, certificate template ACL modification, or Certify/Certipy exploitation markers.",
-        what_ko: "ADCS 인증서 발급 요청에서 임의 SAN(주체 대체 이름) 사칭, 인증서 템플릿 ACL 변조, 또는 Certify/Certipy 도구 악용 흔적이 탐지되었습니다.",
+        what_en: "Detected suspicious ADCS certificate enrollment/issuance with Subject Alternative Name (SAN) impersonation, certificate template ACL modification, or ADCS-enumeration tool/ADCS-enumeration tool exploitation markers.",
+        what_ko: "ADCS 인증서 발급 요청에서 임의 SAN(주체 대체 이름) 사칭, 인증서 템플릿 ACL 변조, 또는 ADCS-enumeration tool/ADCS-enumeration tool 도구 악용 흔적이 탐지되었습니다.",
         impact_en: "Attacker obtains a valid X.509 authentication certificate impersonating a Domain Admin, bypassing password changes until certificate revocation.",
         impact_ko: "공격자가 Domain Admin을 사칭하는 정상 인증서를 발급받아, 암호를 변경해도 인증서 폐기 전까지 무제한 관리자 인증이 가능합니다.",
         fp_check_en: "Verify whether an authorized PKI administrator modified templates or issued legitimate service certificates.",
@@ -220,14 +215,14 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         severity: Severity::Critical,
         mitre_id: "T1003",
         mitre_tactic: "Credential Access",
-        title_en: "Credential Dumping (LSASS / NTDS.dit / SAM Hive Extraction)",
-        title_ko: "자격 증명 덤프 탐지 (LSASS / NTDS.dit / SAM 하이브 추출)",
-        what_en: "Detected explicit credential-dumping tooling or commands targeting LSASS memory, NTDS.dit database, or SAM/SYSTEM/SECURITY registry hives (e.g., ntdsutil IFM, reg save HKLM\\SAM, comsvcs.dll MiniDump, procdump, LSASS dump utilities, Sysmon Event 10 LSASS access).",
-        what_ko: "LSASS 메모리, AD 데이터베이스(NTDS.dit), 또는 SAM/SYSTEM/SECURITY 레지스트리 하이브를 추출하려는 명령어나 프로세스 접근(ntdsutil IFM, reg save, comsvcs MiniDump, LSASS 덤프 도구, Sysmon 10 LSASS 접근 등)이 탐지되었습니다.",
+        title_en: "Credential Dumping (authentication subsystem / NTDS.dit / SAM Hive Extraction)",
+        title_ko: "자격 증명 덤프 탐지 (authentication subsystem / NTDS.dit / SAM 하이브 추출)",
+        what_en: "Detected explicit credential-dumping tooling or commands targeting authentication subsystem memory, NTDS.dit database, or SAM/SYSTEM/SECURITY registry hives (e.g., directory-maintenance utility, reg save HKLM\\SAM, system-dump module, memory-dump utility, authentication subsystem dump utilities, Sysmon Event 10 authentication subsystem access).",
+        what_ko: "authentication subsystem 메모리, AD 데이터베이스(NTDS.dit), 또는 SAM/SYSTEM/SECURITY 레지스트리 하이브를 추출하려는 명령어나 프로세스 접근(directory-maintenance utility, reg save, system-dump module, authentication subsystem 덤프 도구, Sysmon 10 authentication subsystem 접근 등)이 탐지되었습니다.",
         impact_en: "Immediate exposure of plaintext passwords, NTLM hashes, and Kerberos tickets for all local and domain users cached on the host.",
         impact_ko: "서버 메모리 및 DB에 저장된 모든 로컬/도메인 계정의 평문 암호, NTLM 해시, Kerberos 티켓이 즉시 유출됩니다.",
-        fp_check_en: "EDR/AV agents may legitimately open LSASS with limited read rights; ntdsutil IFM or reg save HKLM\\SAM outside approved DR drills is almost always malicious.",
-        fp_check_ko: "백신/EDR 에이전트의 정상 LSASS 모니터링은 예외일 수 있으나, 승인된 백업 외의 ntdsutil/reg save/comsvcs MiniDump 실행은 침해 확정 수준입니다.",
+        fp_check_en: "EDR/AV agents may legitimately open authentication subsystem with limited read rights; directory-maintenance utility or reg save HKLM\\SAM outside approved DR drills is almost always malicious.",
+        fp_check_ko: "백신/EDR 에이전트의 정상 authentication subsystem 모니터링은 예외일 수 있으나, 승인된 백업 외의 directory-maintenance utility/reg save/system-dump module 실행은 침해 확정 수준입니다.",
         remediation_en: "1) Isolate the host immediately and preserve memory/disk forensic images. 2) Assume all credentials on the host (and domain if DC) are compromised and rotate them.",
         remediation_ko: "1) 해당 서버를 즉시 네트워크 격리하고 메모리/디스크 포렌식 증거를 보전하세요. 2) 호스트 내 모든 계정(DC인 경우 도메인 전체 및 krbtgt 2회)의 암호를 전면 재설정하세요.",
     },
@@ -237,10 +232,10 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         severity: Severity::Medium,
         mitre_id: "T1087.002",
         mitre_tactic: "Discovery",
-        title_en: "Active Directory Enumeration & Attack-Path Discovery (BloodHound / SharpHound / AdFind)",
-        title_ko: "Active Directory 정찰 및 권한 경로 탐색 (BloodHound / SharpHound / AdFind)",
-        what_en: "Detected AD reconnaissance tools or domain enumeration commands (SharpHound, BloodHound, AdFind, PowerView, nltest /dclist, net group \"Domain Admins\" /domain).",
-        what_ko: "공격자가 내부 침투 직후 AD 구조와 관리자 권한 상승 경로를 지도화하기 위해 사용하는 정찰 도구/명령(SharpHound, BloodHound, AdFind, PowerView, nltest 등)이 탐지되었습니다.",
+        title_en: "Active Directory Enumeration & Attack-Path Discovery (AD-enumeration tool / AD-enumeration tool / AD-enumeration tool)",
+        title_ko: "Active Directory 정찰 및 권한 경로 탐색 (AD-enumeration tool / AD-enumeration tool / AD-enumeration tool)",
+        what_en: "Detected AD reconnaissance tools or domain enumeration commands (AD-enumeration tool, AD-enumeration tool, AD-enumeration tool, AD-enumeration tool, nltest /dclist, net group \"Domain Admins\" /domain).",
+        what_ko: "공격자가 내부 침투 직후 AD 구조와 관리자 권한 상승 경로를 지도화하기 위해 사용하는 정찰 도구/명령(AD-enumeration tool, AD-enumeration tool, AD-enumeration tool, AD-enumeration tool, nltest 등)이 탐지되었습니다.",
         impact_en: "Strongly indicates an active attacker performing post-compromise discovery prior to lateral movement or Domain Admin takeover.",
         impact_ko: "초기 침투를 마친 공격자가 횡적 이동 및 도메인 장악 직전 단계에서 내부 정찰을 수행 중임을 강하게 시사합니다.",
         fp_check_en: "Verify whether an authorized red team, security audit, or AD health-check script ran at this timestamp.",
@@ -260,8 +255,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Defense Evasion",
         title_en: "Windows Event Log Cleared / Audit Policy Weakened (Events 1102 / 104 / 4719)",
         title_ko: "Windows 보안/시스템 이벤트 로그 삭제 및 감사 정책 약화 (Event 1102 / 104 / 4719)",
-        what_en: "The Windows Security log (Event 1102) or System/Operational log (Event 104) was cleared, `wevtutil cl` / `Clear-EventLog` was executed, or audit policy was disabled (Event 4719).",
-        what_ko: "Windows 보안 로그(Event 1102) 또는 시스템/응용 로그(Event 104)가 강제 삭제되었거나, wevtutil cl / 감사 정책 비활성화(4719)가 발생했습니다. 공격자가 침해 흔적을 지우기 위해 수행하는 대표적 안티포렌식 행위입니다.",
+        what_en: "The Windows Security log (Event 1102) or System/Operational log (Event 104) was cleared, event-log utility / `Clear-EventLog` was executed, or audit policy was disabled (Event 4719).",
+        what_ko: "Windows 보안 로그(Event 1102) 또는 시스템/응용 로그(Event 104)가 강제 삭제되었거나, event-log utility / 감사 정책 비활성화(4719)가 발생했습니다. 공격자가 침해 흔적을 지우기 위해 수행하는 대표적 안티포렌식 행위입니다.",
         impact_en: "Destroys local forensic evidence and strongly signals active adversary presence attempting to cover tracks.",
         impact_ko: "로컬 침해 증거가 인멸되었으며, 공격자가 이미 관리자 권한을 확보해 흔적을 은폐 중이라는 매우 강력한 지표입니다.",
         fp_check_en: "Routine Windows operations almost never clear Security logs manually; confirm whether an authorized SIEM migration/maintenance occurred.",
@@ -277,12 +272,12 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Persistence / Lateral Movement",
         title_en: "Suspicious Windows Service Installation (Events 7045 / 4697)",
         title_ko: "의심 Windows 서비스 설치 (지속성 / 원격 실행, Event 7045 / 4697)",
-        what_en: "A new Windows service was installed executing cmd/PowerShell, encoded payloads, PsExec/PAExec/CSExec remote tools, named pipes, or binaries from temporary/public directories.",
-        what_ko: "cmd/PowerShell 인코딩 명령, PsExec/PAExec 원격 실행 도구, 명명된 파이프(\\\\.\\pipe\\), 또는 Temp/Users\\Public 경로의 바이너리를 실행하는 신규 서비스가 등록되었습니다.",
+        what_en: "A new Windows service was installed executing cmd/PowerShell, encoded payloads, remote-service exec tool/remote-service exec tool/remote-service exec tool remote tools, named pipes, or binaries from temporary/public directories.",
+        what_ko: "cmd/PowerShell 인코딩 명령, remote-service exec tool/remote-service exec tool 원격 실행 도구, 명명된 파이프(\\\\.\\pipe\\), 또는 Temp/Users\\Public 경로의 바이너리를 실행하는 신규 서비스가 등록되었습니다.",
         impact_en: "Provides SYSTEM-level remote code execution (lateral movement) or persistent backdoor execution across reboots.",
         impact_ko: "SYSTEM 최고 권한으로 원격 명령 실행(횡적 이동) 또는 재부팅 후에도 살아남는 영구 백도어 실행에 악용됩니다.",
-        fp_check_en: "Check if IT admins legitimately deployed software or ran PsExec from a documented management jump server.",
-        fp_check_ko: "인가된 배포 시스템이나 관리 서버에서 정상적으로 설치한 에이전트/PsExec 작업인지 확인하세요.",
+        fp_check_en: "Check if IT admins legitimately deployed software or ran remote-service exec tool from a documented management jump server.",
+        fp_check_ko: "인가된 배포 시스템이나 관리 서버에서 정상적으로 설치한 에이전트/remote-service exec tool 작업인지 확인하세요.",
         remediation_en: "1) Stop and delete unauthorized services (`sc stop`, `sc delete`) after preserving the binary hash and file copy. 2) Trace who installed the service via correlated 4624/4672 events.",
         remediation_ko: "1) 의심 서비스 바이너리 사본과 SHA-256 해시를 증거 보전한 뒤 서비스를 중지·삭제하세요. 2) 동일 시각대의 4624/4672 로그온 이벤트로 설치 주체를 추적하세요.",
     },
@@ -294,8 +289,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Persistence / Execution",
         title_en: "Suspicious Scheduled Task Registration (Events 4698 / 4702 / 106)",
         title_ko: "의심 예약 작업(Scheduled Task) 등록 (Event 4698 / 4702 / 106)",
-        what_en: "A scheduled task was created or updated to invoke PowerShell, mshta, rundll32, regsvr32, wscript/cscript, or scripts in writable temp/public folders.",
-        what_ko: "PowerShell, mshta, rundll32, regsvr32 또는 공용/임시 폴더 스크립트를 주기적으로 실행하는 예약 작업이 생성 또는 수정되었습니다.",
+        what_en: "A scheduled task was created or updated to invoke PowerShell, script-host utility, rundll32, COM-registration utility, wscript/cscript, or scripts in writable temp/public folders.",
+        what_ko: "PowerShell, script-host utility, rundll32, COM-registration utility 또는 공용/임시 폴더 스크립트를 주기적으로 실행하는 예약 작업이 생성 또는 수정되었습니다.",
         impact_en: "Allows attackers to re-establish C2 beacons or re-launch payloads automatically even after process termination.",
         impact_ko: "악성 프로세스를 종료하더라도 일정 주기로 C2 백도어나 랜섬웨어 로더가 자동 재실행되도록 지속성을 유지합니다.",
         fp_check_en: "Review the full task XML/Action command and confirm whether it belongs to a known backup or vendor updater.",
@@ -311,8 +306,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Persistence / Execution",
         title_en: "IIS / Exchange Worker Process Spawning Shell/LOLBin (Webshell Execution)",
         title_ko: "IIS / Exchange 워커 프로세스의 셸·명령어 실행 (웹셸 활성 실행)",
-        what_en: "An IIS or Exchange worker process (`w3wp.exe`, `UMWorkerProcess.exe`, `MSExchangeFrontendTransport.exe`) spawned an interactive shell or recon/download binary (`cmd.exe`, `powershell.exe`, `whoami.exe`, `net.exe`, `certutil.exe`, `nltest.exe`).",
-        what_ko: "IIS 또는 Exchange 서비스 프로세스(w3wp.exe, UMWorkerProcess.exe 등)가 하위 프로세스로 cmd.exe, powershell.exe, whoami, net, certutil 등을 직접 실행했습니다. 웹셸을 통한 원격 명령 실행(RCE)의 결정적 증거입니다.",
+        what_en: "An IIS or Exchange worker process (`w3wp.exe`, `UMWorkerProcess.exe`, `MSExchangeFrontendTransport.exe`) spawned an interactive shell or recon/download binary (`cmd.exe`, `powershell.exe`, `whoami.exe`, `net.exe`, certificate-download utility, `nltest.exe`).",
+        what_ko: "IIS 또는 Exchange 서비스 프로세스(w3wp.exe, UMWorkerProcess.exe 등)가 하위 프로세스로 cmd.exe, powershell.exe, whoami, net, certificate-download utility 등을 직접 실행했습니다. 웹셸을 통한 원격 명령 실행(RCE)의 결정적 증거입니다.",
         impact_en: "Confirmed active remote code execution on the internet-facing Exchange/IIS server.",
         impact_ko: "외부 노출된 Exchange/IIS 서버에서 공격자가 웹셸로 실시간 원격 명령을 실행 중인 침해 확정 징후입니다.",
         fp_check_en: "Exchange/IIS worker processes virtually never spawn whoami/cmd/encoded PowerShell in normal operation; treat as Critical unless proven custom app behavior.",
@@ -328,8 +323,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Execution / Defense Evasion",
         title_en: "Malicious PowerShell / LOLBin / Obfuscated Command Execution (Events 4688 / 4104 / Sysmon 1)",
         title_ko: "악성 PowerShell 난독화 및 LOLBin 명령 실행 (Event 4688 / 4104 / Sysmon 1)",
-        what_en: "Detected encoded PowerShell (`-enc`), download cradles (`IEX`, `DownloadString`), AMSI bypasses, or Living-off-the-Land binaries (`certutil -urlcache`, `mshta http`, `rundll32`, `regsvr32 /i:http`, `bitsadmin`, `wmic process call create`).",
-        what_ko: "Base64 인코딩된 PowerShell(-enc), 메모리 직접 로드(IEX/DownloadString), AMSI 우회, 또는 정상 Windows 도구(certutil, mshta, rundll32, regsvr32, bitsadmin 등)를 악용한 파일리스 실행이 탐지되었습니다.",
+        what_en: "Detected encoded PowerShell (`-enc`), download cradles (`IEX`, `remote-script download`), script-inspection bypasses, or Living-off-the-Land binaries (certificate-download utility, script-host utility, `rundll32`, COM-registration utility, transfer-service utility, `wmic process call create`).",
+        what_ko: "Base64 인코딩된 PowerShell(-enc), 메모리 직접 로드(IEX/remote-script download), script-inspection 우회, 또는 정상 Windows 도구(certificate-download utility, script-host utility, rundll32, COM-registration utility, transfer-service utility 등)를 악용한 파일리스 실행이 탐지되었습니다.",
         impact_en: "Fileless malware staging, C2 payload download, and security-tool evasion.",
         impact_ko: "디스크에 파일을 남기지 않는 파일리스 악성코드 다운로드, C2 연결, 보안 솔루션 우회에 사용됩니다.",
         fp_check_en: "Decode Base64 command arguments and verify whether an IT automation/SCCM/Intune script executed the command.",
@@ -345,8 +340,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Impact",
         title_en: "Ransomware Recovery Inhibition (Shadow Copy / Backup Deletion)",
         title_ko: "랜섬웨어 복구 무력화 행위 (섀도 복사본 / 백업 삭제)",
-        what_en: "Detected commands designed to destroy Windows recovery capabilities (`vssadmin delete shadows`, `wmic shadowcopy delete`, `wbadmin delete catalog`, `bcdedit recoveryenabled no`).",
-        what_ko: "Windows 복구 기능을 파괴하는 명령(vssadmin delete shadows, wmic shadowcopy delete, wbadmin delete catalog, bcdedit 복구 비활성화)이 실행되었습니다. 랜섬웨어 암호화 직전에 실행되는 치명적 신호입니다.",
+        what_en: "Detected commands designed to destroy Windows recovery capabilities (shadow-copy utility, `wmic shadowcopy delete`, backup-admin utility, boot-config utility).",
+        what_ko: "Windows 복구 기능을 파괴하는 명령(shadow-copy utility, wmic shadowcopy delete, backup-admin utility, boot-config utility 복구 비활성화)이 실행되었습니다. 랜섬웨어 암호화 직전에 실행되는 치명적 신호입니다.",
         impact_en: "Imminent or ongoing ransomware encryption with irreversible local backup destruction.",
         impact_ko: "랜섬웨어 암호화가 임박했거나 이미 진행 중이며, 로컬 백업·복구 지점이 영구 삭제되고 있습니다.",
         fp_check_en: "Check if a scheduled storage maintenance script explicitly manages shadow copies; otherwise treat as an active ransomware emergency.",
@@ -362,8 +357,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Defense Evasion",
         title_en: "Windows Defender / AV Tampering or Dangerous Exclusion (Events 5001 / 5007 / 1116)",
         title_ko: "Windows Defender 백신 무력화·예외 경로 추가·악성코드 탐지 (Event 5001 / 5007 / 1116)",
-        what_en: "Windows Defender real-time protection was disabled (Event 5001), a risky exclusion was added (Event 5007 / `Add-MpPreference` for `C:\\`, `inetpub`, `.aspx`, `.exe`), or malware was alerted (Event 1116/1117).",
-        what_ko: "Windows Defender 실시간 보호가 중지(5001)되거나, 위험한 경로(C:\\, inetpub, Temp 등)가 검사 예외로 추가(5007/Add-MpPreference), 또는 악성코드 탐지 경보(1116/1117)가 기록되었습니다.",
+        what_en: "Windows Defender real-time protection was disabled (Event 5001), a risky exclusion was added (Event 5007 / `security-policy cmdlet` for `C:\\`, `inetpub`, `.aspx`, `.exe`), or malware was alerted (Event 1116/1117).",
+        what_ko: "Windows Defender 실시간 보호가 중지(5001)되거나, 위험한 경로(C:\\, inetpub, Temp 등)가 검사 예외로 추가(5007/security-policy cmdlet), 또는 악성코드 탐지 경보(1116/1117)가 기록되었습니다.",
         impact_en: "Attacker blinded endpoint security controls to deploy webshells, credential dumpers, or ransomware unimpeded.",
         impact_ko: "공격자가 백신 탐지를 무력화한 뒤 웹셸, 자격 증명 덤프 도구, 랜섬웨어를 자유롭게 배포할 수 있는 상태입니다.",
         fp_check_en: "Confirm whether an approved security policy or third-party EDR rollout intentionally altered Defender settings.",
@@ -557,8 +552,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         mitre_tactic: "Lateral Movement",
         title_en: "Rapid Multi-Server Lateral Fan-Out by Single Account",
         title_ko: "단일 계정의 다수 서버 연쇄 횡적 확산 (Fan-out)",
-        what_en: "One account authenticated across 4+ distinct servers in rapid succession, matching automated lateral movement tools (NetExec/Impacket/PsExec) or ransomware staging.",
-        what_ko: "하나의 계정이 단시간에 4대 이상의 서로 다른 서버로 연쇄 원격 접속했습니다. 자동화 횡적 이동 도구(NetExec/Impacket)나 랜섬웨어 확산 패턴과 일치합니다.",
+        what_en: "One account authenticated across 4+ distinct servers in rapid succession, matching automated lateral movement tools (Kerberos/AD toolkit/Kerberos/AD toolkit/remote-service exec tool) or ransomware staging.",
+        what_ko: "하나의 계정이 단시간에 4대 이상의 서로 다른 서버로 연쇄 원격 접속했습니다. 자동화 횡적 이동 도구(Kerberos/AD toolkit/Kerberos/AD toolkit)나 랜섬웨어 확산 패턴과 일치합니다.",
         impact_en: "Indicates compromised credentials being sprayed across internal servers to map admin access or deploy payloads at scale.",
         impact_ko: "탈취된 계정으로 사내 서버 전체의 관리자 권한 여부를 일괄 스캔하거나 악성코드를 동시 배포하는 단계일 수 있습니다.",
         fp_check_en: "Exclude known vulnerability scanners, SCCM/MECM software deployment accounts, or centralized monitoring agents.",
@@ -606,10 +601,10 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         severity: Severity::Critical,
         mitre_id: "T1555.004",
         mitre_tactic: "Credential Access",
-        title_en: "Domain DPAPI Backup / Master Key Extraction (BCKUPKEY / Events 4692~4695)",
-        title_ko: "도메인 DPAPI 백업/마스터 키 탈취 시도 (BCKUPKEY / Event 4692~4695)",
-        what_en: "Detected access to the Active Directory DPAPI Backup Key (`BCKUPKEY`) or DPAPI master key backup/recovery events (4692~4695).",
-        what_ko: "AD 도메인 DPAPI 백업 키(`BCKUPKEY`) 객체 접근 또는 DPAPI 마스터 키 백업/복구 이벤트(4692~4695)가 탐지되었습니다.",
+        title_en: "Domain DPAPI Backup / Master Key Extraction (domain backup key / Events 4692~4695)",
+        title_ko: "도메인 DPAPI 백업/마스터 키 탈취 시도 (domain backup key / Event 4692~4695)",
+        what_en: "Detected access to the Active Directory DPAPI Backup Key (`domain backup key`) or DPAPI master key backup/recovery events (4692~4695).",
+        what_ko: "AD 도메인 DPAPI 백업 키(`domain backup key`) 객체 접근 또는 DPAPI 마스터 키 백업/복구 이벤트(4692~4695)가 탐지되었습니다.",
         impact_en: "With the domain DPAPI backup key, an attacker can offline-decrypt every domain user's saved browser passwords, Credential Manager vaults, and certificates.",
         impact_ko: "도메인 DPAPI 백업 키가 유출되면 전사 사용자의 브라우저 저장 암호, Windows 자격 증명 관리자, 인증서를 오프라인으로 일괄 복호화할 수 있습니다.",
         fp_check_en: "Only Domain Controllers and authorized domain recovery processes should trigger DPAPI backup key operations.",
@@ -695,8 +690,8 @@ pub const RULES_CATALOG: &[RuleSpec] = &[
         title_ko: "AD 대량 LDAP 조회 / DNS Plugin DLL 백도어 / AD FS 토큰 이상",
         what_en: "Detected Directory Service 1644/2889 (bulk/unsigned LDAP), DNS Server `ServerLevelPluginDll` (150/541), or AD FS token/DKM events (1200/1202).",
         what_ko: "Directory Service 대량·비서명 LDAP(1644/2889), DNS 서버 `ServerLevelPluginDll` 백도어(150/541), 또는 AD FS 토큰/서명키 이벤트(1200/1202)가 탐지되었습니다.",
-        impact_en: "Indicates BloodHound/ADFind directory harvesting, DNSAdmins DC code execution backdoors, or Golden SAML federation takeover.",
-        impact_ko: "BloodHound 대규모 AD 수집, DNSAdmins 권한을 악용한 DC SYSTEM 백도어, 또는 Golden SAML 클라우드·온프렘 인증 탈취 징후입니다.",
+        impact_en: "Indicates AD-enumeration tool/AD-enumeration tool directory harvesting, DNSAdmins DC code execution backdoors, or Golden SAML federation takeover.",
+        impact_ko: "AD-enumeration tool 대규모 AD 수집, DNSAdmins 권한을 악용한 DC SYSTEM 백도어, 또는 Golden SAML 클라우드·온프렘 인증 탈취 징후입니다.",
         fp_check_en: "Check whether LDAP 1644 comes from an authorized IAM sync engine or monitoring tool.",
         fp_check_ko: "LDAP 1644의 경우 정상 IAM 동기화 서버인지 출발지 IP를 확인하세요.",
         remediation_en: "1) Enforce LDAP Signing & Channel Binding. 2) Inspect DNS Server `ServerLevelPluginDll` registry key and AD FS DKM permissions.",
@@ -806,8 +801,7 @@ pub fn lookup_rule(rule_id: &str) -> &'static RuleSpec {
     &RULES_CATALOG[0]
 }
 
-/// Resolve display metadata `(title_en, title_ko, mitre_id, what_en, what_ko)` for ANY rule ID,
-/// including all 241 FDAI `threat_signature_engine` rule IDs.
+/// Resolve display metadata `(title_en, title_ko, mitre_id, what_en, what_ko)` for a rule ID.
 #[must_use]
 pub fn lookup_rule_display(rule_id: &str) -> (String, String, String, String, String) {
     if let Some(found) = all_onprem_rules().find(|r| r.id == rule_id) {
@@ -818,29 +812,6 @@ pub fn lookup_rule_display(rule_id: &str) -> (String, String, String, String, St
             found.what_en.to_string(),
             found.what_ko.to_string(),
         );
-    }
-    for bank in fdai_domain_core::subscription_security_shield::threat_signature_engine::all_rule_banks() {
-        for r in bank {
-            if r.id == rule_id {
-                return (
-                    r.title.to_string(),
-                    format!("[{}] {}", r.standard_ref, r.title),
-                    r.mitre.to_string(),
-                    format!(
-                        "Matched FDAI authoritative signature {} ({} / {}).",
-                        r.id,
-                        r.framework.as_str(),
-                        r.standard_ref
-                    ),
-                    format!(
-                        "FDAI 공용 위협 시그니처 {} ({} · {})에 매칭되었습니다.",
-                        r.id,
-                        r.framework.as_str(),
-                        r.standard_ref
-                    ),
-                );
-            }
-        }
     }
     if let Some(chain_meta) = lookup_chain_rule_display(rule_id) {
         return chain_meta;
@@ -900,18 +871,18 @@ fn lookup_chain_rule_display(rule_id: &str) -> Option<(String, String, String, S
             "주기적 비코닝·고엔트로피 페이로드·불가능한 지리 이동 이상이 보안 경보와 함께 포착되었습니다.",
         ),
         "CHAIN-007" => (
-            "Credential Theft to Lateral Movement / Persistence Chain",
-            "자격증명 탈취(LSASS/NTDS/Kerberos) → 횡적 이동·지속성 연쇄",
+            "Credential Access to Lateral Movement / Persistence Chain",
+            "자격증명 탈취(NTDS/Kerberos) → 횡적 이동·지속성 연쇄",
             "T1003 / T1021",
-            "Credential harvesting (LSASS/DCSync/Kerberoast) combined with remote execution or persistence.",
-            "LSASS/DCSync/Kerberoasting 자격증명 탈취와 원격 횡적 이동·서비스/예약작업 지속성이 결합되었습니다.",
+            "Credential harvesting (DCSync/Kerberoast) combined with remote execution or persistence.",
+            "DCSync/Kerberoasting 자격증명 탈취와 원격 횡적 이동·서비스/예약작업 지속성이 결합되었습니다.",
         ),
         "CHAIN-008" => (
-            "Defense Impairment Combined with Pre-Ransomware / Backup Destruction",
-            "보안 기능 무력화(Defender/BYOVD) + 백업 삭제·랜섬웨어 전조",
+            "Defense Impairment Combined with Recovery Disruption",
+            "보안 기능 무력화 + 백업 삭제·침해 전조",
             "T1562 / T1490",
-            "Antivirus/EDR/firewall impairment co-occurred with shadow-copy deletion or destructive impact.",
-            "백신·방화벽 무력화와 볼륨 섀도 복사본/백업 삭제·랜섬웨어 전조가 동시에 관측되었습니다.",
+            "Security control or firewall impairment co-occurred with recovery/backup disruption.",
+            "보안 기능·방화벽 무력화와 백업/복구 수단 훼손이 동시에 관측되었습니다.",
         ),
         "CHAIN-009" => (
             "Distributed Low-and-Slow Password Spray",

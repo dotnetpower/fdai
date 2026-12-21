@@ -1,13 +1,9 @@
-//! Full Zero-Loss Bridge to FDAI Core Security Engines (`fdai-domain-core`):
-//! 1. All 241 `threat_signature_engine` deterministic rules (zero keyword pre-filter, multi-match,
-//!    multi-field assembly, Base64/UTF-16LE/Gzip deobfuscated 2nd-pass scan, surface routing,
-//!    individual Rule ID + MITRE + bilingual explanation preservation) (`GAP-107`..`GAP-110`, `GAP-115`)
-//! 2. `offline_geoip` + `haversine_km` Impossible Travel & external geo profiling (`GAP-111`)
-//! 3. `unknown_vuln_discovery`: First-Seen 5-Tuple novelty, per-host Silent Disappearance,
-//!    Multi-Layer Weak-Signal correlation, and Off-Hours privileged guard (`GAP-112`)
-//! 4. Choke Point containment prioritizer (`GAP-120`)
-//! 5. Complete Inspection Checklist enumerating EVERY check executed (241 FDAI signatures +
-//!    on-prem rules + behavioral engines) with exact hit/clean/not-provided status.
+//! Bridge to FDAI Core Behavioral Log Analytics (`fdai-domain-core`):
+//! 1. `offline_geoip` + `haversine_km` Impossible Travel & external geo profiling
+//! 2. `unknown_vuln_discovery`: First-Seen 5-Tuple novelty, per-host Silent Disappearance,
+//!    Multi-Layer Weak-Signal correlation, and Off-Hours privileged guard
+//! 3. Choke Point containment prioritizer
+//! 4. Complete Inspection Checklist enumerating executed on-premises log rules & behavioral engines.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -18,332 +14,22 @@ use fdai_domain_core::subscription_security_shield::entra_signin_detector::haver
 use fdai_domain_core::subscription_security_shield::offline_geoip::{
     resolve_ip_offline, IpNetworkClass,
 };
-use fdai_domain_core::indicator_digest;
-use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::contains_any_digest;
-use fdai_domain_core::subscription_security_shield::threat_signature_engine::{
-    all_rule_banks, evaluate_threat_text, ThreatRuleSpec, ThreatSurface,
-};
 use fdai_domain_core::unknown_vuln_discovery::{
     correlate_multilayer_weak_signals, detect_silent_disappearance, evaluate_first_seen_novelty,
     is_off_hours_local, ActivityFiveTuple, SensorHeartbeatObservation, WeakSignalEvent,
 };
 
-use crate::detectors::active_directory::make_finding;
 use crate::model::{
     is_private_or_loopback_ip, BehavioralAnomalyRow, ChokePointItem, ForensicFinding,
     GeoAnomalyRow, InspectionCheckRow, KillChainMatch, LogDomain, OnPremEvent, RuleHitSummary,
     Severity,
 };
-use crate::parsers_multi_os::decode_obfuscated_payloads;
 use crate::rules_catalog::all_onprem_rules;
 
 const MAX_GEO_OBSERVATIONS_PER_ACTOR: usize = 32;
 const MAX_TRACKED_ACTORS: usize = 4_096;
 const MAX_WEAK_SIGNALS: usize = 4_096;
 const MAX_BASELINE_TUPLES: usize = 16_384;
-
-/// Map an on-premises [`LogDomain`] to the most accurate FDAI [`ThreatSurface`].
-#[must_use]
-pub fn threat_surface_for_domain(domain: LogDomain) -> ThreatSurface {
-    match domain {
-        LogDomain::IisW3c | LogDomain::ExchangeServer | LogDomain::HttpErr => {
-            ThreatSurface::L7WafHttp
-        }
-        LogDomain::ContainerCiCd => ThreatSurface::KubernetesSupplyChain,
-        LogDomain::ActiveDirectory
-        | LogDomain::WindowsEvent
-        | LogDomain::LinuxSystem
-        | LogDomain::DatabaseAudit
-        | LogDomain::VirtualizationBackup => ThreatSurface::EndpointEdrXdr,
-        LogDomain::EdgeNetworkVpn | LogDomain::GenericOnPrem => ThreatSurface::Any,
-    }
-}
-
-/// Assemble a unified multi-field candidate string from every relevant field of [`OnPremEvent`]
-/// so OWASP/KEV/Sigma/ADCS/K8s/DB/OT/AI rules never miss headers, queries, services, or targets (`GAP-109`).
-#[must_use]
-pub fn assemble_signature_candidate(ev: &OnPremEvent) -> String {
-    let mut parts: Vec<&str> = Vec::with_capacity(12);
-    if !ev.http_method.is_empty() {
-        parts.push(&ev.http_method);
-    }
-    if !ev.http_uri.is_empty() {
-        parts.push(&ev.http_uri);
-    }
-    if !ev.http_query.is_empty() {
-        parts.push(&ev.http_query);
-    }
-    if !ev.user_agent.is_empty() {
-        parts.push(&ev.user_agent);
-    }
-    if !ev.command_line.is_empty() {
-        parts.push(&ev.command_line);
-    }
-    if !ev.process_name.is_empty() {
-        parts.push(&ev.process_name);
-    }
-    if !ev.target_object.is_empty() {
-        parts.push(&ev.target_object);
-    }
-    for key in ["ServiceName", "ImagePath", "referer", "cookie", "ScriptBlockText", "ObjectName"] {
-        if let Some(v) = ev.field_ci(key) {
-            if !v.is_empty() {
-                parts.push(v);
-            }
-        }
-    }
-    if !ev.raw_excerpt.is_empty() && parts.iter().map(|s| s.len()).sum::<usize>() < 2048 {
-        parts.push(&ev.raw_excerpt);
-    }
-    parts.join(" ")
-}
-
-/// Whether an event text names a cloud or federated identity provider.
-fn has_cloud_identity_context(candidate: &str) -> bool {
-    let low = candidate.to_ascii_lowercase();
-    [
-        "entra",
-        "azure",
-        "microsoft.graph",
-        "graph.microsoft",
-        "directoryaudit",
-        "signinlogs",
-        "cloudtrail",
-        "amazonaws",
-        "googleapis",
-        "gserviceaccount",
-        "o365",
-        "office 365",
-        "okta",
-        "oauth",
-        "ad fs",
-        "adfs",
-        "service principal",
-    ]
-    .iter()
-    .any(|marker| low.contains(marker))
-}
-
-/// Evaluate ALL 241 FDAI `threat_signature_engine` rules without keyword pre-filter, without
-/// `emitted.is_empty()` short-circuit, and without single-match truncation (`GAP-107`..`GAP-110`, `GAP-115`).
-pub fn evaluate_fdai_signatures_full(
-    ev: &OnPremEvent,
-    domain: LogDomain,
-    out: &mut Vec<ForensicFinding>,
-) {
-    if crate::detectors::win110_coverage::is_detection_signature_artifact(ev) {
-        return;
-    }
-    let candidate = assemble_signature_candidate(ev);
-    if candidate.len() < 8 {
-        return;
-    }
-
-    // Also decode obfuscated PowerShell Base64 / UTF-16LE / Gzip payloads for 2nd-pass scan (`GAP-115`),
-    // guarded by a fast byte scan to avoid allocating on every benign non-encoded line.
-    let decoded_blobs = if candidate.len() >= 28 && has_base64_candidate_run(&candidate) {
-        decode_obfuscated_payloads(&candidate)
-    } else {
-        Vec::new()
-    };
-
-    let surface = threat_surface_for_domain(domain);
-    let mut emitted_rule_ids: BTreeSet<&'static str> = BTreeSet::new();
-    // Sysmon file writes and deletes cannot establish a browser credential store read.
-    let file_operation = ev.is_sysmon_file_operation();
-    let source_supports = |rule_id: &str| !file_operation || rule_id != "SIGMA-EDR-STEALER-018";
-
-    // Single-pass zero-loss evaluation across ALL 241 FDAI rules (`ThreatSurface::Any` covers
-    // both primary `surface` and secondary surfaces in one normalization pass instead of two).
-    let raw_hits = evaluate_threat_text(ThreatSurface::Any, &candidate);
-    let mut hits = Vec::with_capacity(raw_hits.len());
-    for m in raw_hits {
-        // Avoid L7 HTTP-only rules firing on generic non-HTTP Windows prose unless HTTP context exists
-        if surface != ThreatSurface::L7WafHttp
-            && m.rule.surface == ThreatSurface::L7WafHttp
-            && ev.http_uri.is_empty()
-            && !candidate.contains("http://")
-            && !candidate.contains("https://")
-            && !candidate.contains("/ecp/")
-            && !candidate.contains("/owa/")
-            && !candidate.contains("/_layouts/")
-        {
-            continue;
-        }
-        // Cloud-identity rules match control-plane verbs such as `AddKey`, which Windows
-        // components also log; require evidence of a cloud identity plane in the event itself.
-        if m.rule.surface == ThreatSurface::CloudIam
-            && surface != ThreatSurface::CloudIam
-            && !has_cloud_identity_context(&candidate)
-        {
-            continue;
-        }
-        hits.push(m);
-    }
-
-    // Scan Base64 / UTF-16LE / Gzip decoded payloads through ThreatSurface::Any!
-    let mut decoded_hit_count = 0usize;
-    for blob in &decoded_blobs {
-        for m in evaluate_threat_text(ThreatSurface::Any, blob) {
-            if source_supports(m.rule.id) && emitted_rule_ids.insert(m.rule.id) {
-                decoded_hit_count += 1;
-                out.push(threat_match_to_finding(
-                    ev,
-                    domain,
-                    m.rule,
-                    &m.matched_excerpt,
-                    Some(blob),
-                ));
-            }
-        }
-    }
-
-    for m in hits {
-        if source_supports(m.rule.id) && emitted_rule_ids.insert(m.rule.id) {
-            out.push(threat_match_to_finding(
-                ev,
-                domain,
-                m.rule,
-                &m.matched_excerpt,
-                None,
-            ));
-        }
-    }
-
-    // Emit dedicated finding if obfuscated Base64 decoded into suspicious command/URL even without rule hit
-    if decoded_hit_count == 0 {
-        for blob in &decoded_blobs {
-            let low = blob.to_ascii_lowercase();
-            if low.contains("http://")
-                || low.contains("https://")
-                || low.contains("downloadstring")
-                || low.contains("iex")
-                || low.contains("invoke-expression")
-                || contains_any_digest(
-                    &low,
-                    &[
-                        indicator_digest!("mimikatz"),
-                        indicator_digest!("amsiutils"),
-                        indicator_digest!("virtualalloc"),
-                    ],
-                )
-                || low.contains("net.sockets.tcpclient")
-            {
-                out.push(make_finding(
-                    ev,
-                    "WIN-PS-DECODED-001",
-                    domain,
-                    Severity::Critical,
-                    String::from("Decoded Base64 PowerShell Payload"),
-                    truncate_snippet(blob, 180),
-                    format!(
-                        "Automatically decoded Base64/UTF-16LE PowerShell payload reveals malicious stage: {}",
-                        truncate_snippet(blob, 220)
-                    ),
-                    format!(
-                        "Base64/UTF-16LE 난독화 페이로드를 자동 복호화한 결과 악성 실행 코드/C2 호출이 확인되었습니다: {}",
-                        truncate_snippet(blob, 220)
-                    ),
-                ));
-                break;
-            }
-        }
-    }
-}
-
-fn threat_match_to_finding(
-    ev: &OnPremEvent,
-    domain: LogDomain,
-    rule: &'static ThreatRuleSpec,
-    matched_excerpt: &str,
-    decoded_blob: Option<&str>,
-) -> ForensicFinding {
-    let base_sev = match rule.severity.as_str() {
-        "critical" => Severity::Critical,
-        "high" => Severity::High,
-        _ => Severity::Medium,
-    };
-    let is_web_domain = matches!(
-        domain,
-        LogDomain::IisW3c | LogDomain::ExchangeServer | LogDomain::HttpErr
-    );
-    let (sev, status_note_en, status_note_ko) = match (is_web_domain && decoded_blob.is_none(), ev.http_status) {
-        (true, Some(st)) if (300..400).contains(&st) => {
-            let adjusted = match base_sev {
-                Severity::Critical => Severity::Medium,
-                Severity::High | Severity::Medium | Severity::Low => Severity::Low,
-            };
-            (
-                adjusted,
-                format!(" [HTTP {st} redirect — unconfirmed external probe]"),
-                format!(" [HTTP {st} 리다이렉트 응답 — 침투 성공 미확인 외부 시도]"),
-            )
-        }
-        (true, Some(st)) if (400..500).contains(&st) => (
-            Severity::Low,
-            format!(" [HTTP {st} blocked/not-found — deflected external scan]"),
-            format!(" [HTTP {st} 차단/미존재 — 방어된 외부 스캔 시도]"),
-        ),
-        _ => (base_sev, String::new(), String::new()),
-    };
-    let (en_msg, ko_msg) = if let Some(blob) = decoded_blob {
-        (
-            format!(
-                "[FDAI {} | {}] {} matched inside decoded Base64 payload: {}",
-                rule.framework.as_str(),
-                rule.standard_ref,
-                rule.title,
-                truncate_snippet(blob, 180)
-            ),
-            format!(
-                "[FDAI 표준 시그니처 {} | {}] 난독화 복호화 페이로드에서 '{}' 탐지 (MITRE {}): {}",
-                rule.framework.as_str(),
-                rule.standard_ref,
-                rule.title,
-                rule.mitre,
-                truncate_snippet(blob, 180)
-            ),
-        )
-    } else {
-        (
-            format!(
-                "[FDAI {} | {}] {} matched (MITRE {}){status_note_en}: {}",
-                rule.framework.as_str(),
-                rule.standard_ref,
-                rule.title,
-                rule.mitre,
-                truncate_snippet(matched_excerpt, 180)
-            ),
-            format!(
-                "[FDAI 표준 시그니처 {} | {}] '{}' 공격 패턴 탐지 (MITRE {}){status_note_ko}: {}",
-                rule.framework.as_str(),
-                rule.standard_ref,
-                rule.title,
-                rule.mitre,
-                truncate_snippet(matched_excerpt, 180)
-            ),
-        )
-    };
-
-    let mut f = make_finding(
-        ev,
-        rule.id,
-        domain,
-        sev,
-        format!("FDAI:{} ({})", rule.framework.as_str(), rule.standard_ref),
-        if !ev.target_object.is_empty() {
-            ev.target_object.clone()
-        } else if !ev.http_uri.is_empty() {
-            ev.http_uri.clone()
-        } else {
-            rule.title.to_string()
-        },
-        en_msg,
-        ko_msg,
-    );
-    f.mitre_id = rule.mitre.to_string();
-    f
-}
 
 // =============================================================================
 // FDAI Core Behavioral Bridge: GeoIP, Impossible Travel, First-Seen, Silence, Weak Signals
@@ -676,11 +362,11 @@ impl FdaiBehavioralBridge {
                     risk_score: 85,
                     severity: Some(Severity::High),
                     detail_en: format!(
-                        "Host `{}` ({}) stopped emitting logs for {silent_hrs:.1}h while peer servers continued logging (possible log tampering, BYOVD, or agent kill).",
+                        "Host `{}` ({}) stopped emitting logs for {silent_hrs:.1}h while peer servers continued logging (possible log tampering or collection outage).",
                         sf.sensor_id, sf.sensor_kind
                     ),
                     detail_ko: format!(
-                        "서버 `{}`({})의 로그가 다른 서버 대비 {silent_hrs:.1}시간 동안 침묵 중단되었습니다. 에이전트 강제 종료(BYOVD)·로그 삭제·수집 장애 여부를 점검하세요. ({})",
+                        "서버 `{}`({})의 로그가 다른 서버 대비 {silent_hrs:.1}시간 동안 침묵 중단되었습니다. 로그 삭제 또는 수집 장애 여부를 점검하세요. ({})",
                         sf.sensor_id, sf.sensor_kind, sf.reason_ko
                     ),
                 });
@@ -889,47 +575,14 @@ pub fn build_inspection_checklist(
         });
     }
 
-    // 2) All 241 FDAI `threat_signature_engine` authoritative rules
-    for bank in all_rule_banks() {
-        for r in bank {
-            let hits = hit_map.get(r.id).copied().unwrap_or(0);
-            let applicable = match r.surface {
-                ThreatSurface::L7WafHttp | ThreatSurface::DdosVolumetric => has_web || has_domain(LogDomain::EdgeNetworkVpn),
-                ThreatSurface::KubernetesSupplyChain => has_domain(LogDomain::ContainerCiCd) || has_domain(LogDomain::LinuxSystem),
-                ThreatSurface::EndpointEdrXdr => has_win_or_ad || has_domain(LogDomain::LinuxSystem) || has_domain(LogDomain::DatabaseAudit) || has_domain(LogDomain::VirtualizationBackup),
-                ThreatSurface::CloudIam | ThreatSurface::AiLlmMcp | ThreatSurface::Any => has_any_events,
-            };
-            let status = if hits > 0 {
-                "detected"
-            } else if applicable {
-                "clean"
-            } else {
-                "log_not_provided"
-            };
-            rows.push(InspectionCheckRow {
-                check_id: r.id.to_string(),
-                source: format!("FDAI-{}", r.framework.as_str()),
-                domain: r.surface.as_str().to_string(),
-                title_en: r.title.to_string(),
-                title_ko: format!("[{}] {}", r.standard_ref, r.title),
-                mitre_or_ref: format!("{} ({})", r.mitre, r.standard_ref),
-                severity: r.severity.as_str().to_string(),
-                status: status.to_string(),
-                hit_count: hits,
-                explanation_en: format!("Evaluated via FDAI Threat Signature Engine ({} / {}).", r.framework.as_str(), r.standard_ref),
-                explanation_ko: format!("FDAI 공용 위협 시그니처 엔진({} · {})으로 이중 URL 디코딩·정규화 후 전수 검사 수행.", r.framework.as_str(), r.standard_ref),
-            });
-        }
-    }
-
-    // 3) FDAI Behavioral / Non-Signature Engines (9 checks)
+    // 2) Behavioral / Non-Signature Engines (10 checks)
     let count_kind = |k: &str| {
         behavioral_anomalies
             .iter()
             .filter(|b| b.kind == k)
             .count() as u64
     };
-    let engine_checks: [(&str, &str, &str, &str, u64, &str, &str); 11] = [
+    let engine_checks: [(&str, &str, &str, &str, u64, &str, &str); 10] = [
         (
             "ENG-GEOIP-TRAVEL",
             "Offline GeoIP & Impossible Travel",
@@ -951,7 +604,7 @@ pub fn build_inspection_checklist(
         (
             "ENG-SILENT-DISAPPEAR",
             "Per-Host Security Log Silence / Disappearance",
-            "서버별 보안 로그 침묵·중단 탐지 (BYOVD/로그 삭제)",
+            "서버별 보안 로그 침묵·중단 탐지",
             "T1562.008",
             count_kind("silent_disappearance"),
             "Flags hosts whose logs went silent >=6h while peer servers continued logging.",
@@ -977,21 +630,12 @@ pub fn build_inspection_checklist(
         ),
         (
             "ENG-C2-BEACON-ENTROPY",
-            "C2 Low-Jitter Beaconing & DNS Tunneling Entropy",
-            "C2 주기적 저지터 비커닝 & DNS 터널링 엔트로피 분석",
+            "Low-Jitter Beaconing & DNS Tunneling Entropy",
+            "주기적 저지터 비커닝 & DNS 터널링 엔트로피 분석",
             "T1071.004",
             count_kind("c2_beaconing") + hit_map.get("NET-DNS-TUNNEL-001").copied().unwrap_or(0),
             "Measures Shannon entropy on DNS labels and interval jitter CV<=15% on outbound contacts.",
             "DNS 서브도메인 Shannon 엔트로피와 외부 통신 주기의 표준편차/지터(<=15%)를 통계 분석합니다.",
-        ),
-        (
-            "ENG-BASE64-DEOBFUSCATE",
-            "PowerShell Base64 / UTF-16LE / Gzip Auto-Deobfuscation",
-            "PowerShell Base64·UTF-16LE·Gzip 자동 복호화 2차 재스캔",
-            "T1027",
-            hit_map.get("WIN-PS-DECODED-001").copied().unwrap_or(0),
-            "Decodes obfuscated Base64/UTF-16LE/Gzip command payloads and re-scans all 241 signatures.",
-            "난독화된 Base64/UTF-16LE/Gzip 명령을 자동 복호화하여 241개 시그니처로 2차 재탐지합니다.",
         ),
         (
             "ENG-CHOKE-CUSTODY",
@@ -1022,12 +666,12 @@ pub fn build_inspection_checklist(
         ),
         (
             "ENG-WIN-FW-PSHIST",
-            "Windows Firewall (pfirewall.log), PSReadLine History & Netstat Triage",
-            "Windows 방화벽(pfirewall)·PowerShell 히스토리·Netstat 아티팩트 분석",
+            "Windows Firewall (pfirewall.log), Console History & Netstat Triage",
+            "Windows 방화벽(pfirewall)·콘솔 히스토리·Netstat 아티팩트 분석",
             "T1059.001 / T1046",
             hit_map.get("NET-SUSPICIOUS-C2-PORT-003").copied().unwrap_or(0),
-            "Parses Windows Defender Firewall logs, ConsoleHost_history.txt, and netstat snapshots for C2 ports and command history.",
-            "Windows 방화벽 로그(pfirewall.log), PowerShell 명령 히스토리, netstat 스냅샷에서 리버스셸 포트와 침해 명령을 탐지합니다.",
+            "Parses Windows Firewall logs, console history, and netstat snapshots for anomalous ports and command history.",
+            "Windows 방화벽 로그(pfirewall.log), 콘솔 명령 히스토리, netstat 스냅샷에서 이상 포트와 실행 이력을 분석합니다.",
         ),
     ];
 
@@ -1067,30 +711,6 @@ pub fn build_inspection_checklist(
             .then_with(|| a.check_id.cmp(&b.check_id))
     });
     rows
-}
-
-fn has_base64_candidate_run(s: &str) -> bool {
-    let mut run = 0usize;
-    let mut has_upper = false;
-    let mut has_lower = false;
-    let mut has_digit = false;
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=' {
-            run += 1;
-            has_upper |= b.is_ascii_uppercase();
-            has_lower |= b.is_ascii_lowercase();
-            has_digit |= b.is_ascii_digit();
-            if run >= 28 && has_upper && has_lower && (has_digit || b == b'=') {
-                return true;
-            }
-        } else {
-            run = 0;
-            has_upper = false;
-            has_lower = false;
-            has_digit = false;
-        }
-    }
-    false
 }
 
 fn truncate_snippet(s: &str, max_chars: usize) -> String {

@@ -86,7 +86,7 @@ pub const AUDIT_POLICY_ITEMS: &[AuditPolicyItem] = &[
         policy_path_en: "System > Audit Security System Extension (4697) · System default (7045)",
         purpose_ko: "신규 Windows 서비스 설치(원격 실행 도구, 지속성 백도어) 확인",
         purpose_en: "Records new Windows service registrations used for remote execution or persistence",
-        if_missing_ko: "서비스 기반 횡적 이동(PsExec 류) 근거 축소",
+        if_missing_ko: "서비스 기반 횡적 이동 근거 축소",
         if_missing_en: "Reduces evidence for service-based lateral movement",
     },
     AuditPolicyItem {
@@ -232,8 +232,8 @@ pub const ATTACK_PLAYBOOKS: &[AttackPlaybook] = &[
     },
     AttackPlaybook {
         attack_id: "atk-ransomware",
-        verify_ko: "vssadmin/wbadmin/bcdedit 실행(4688)이나 보안 도구 중지(7036/5001), ESXi SSH 활성화가 등록된 백업 솔루션·정기 점검 작업인지 `--profile` 백업 계정·프로세스와 대조합니다.",
-        verify_en: "Cross-check vssadmin/wbadmin/bcdedit commands (4688), security-tool stops (7036/5001), or ESXi SSH changes against registered backup accounts and maintenance schedules.",
+        verify_ko: "복구/백업 설정 변경(4688)이나 보안 서비스 중지(7036/5001), ESXi SSH 활성화가 등록된 백업 솔루션·정기 점검 작업인지 `--profile` 백업 계정·프로세스와 대조합니다.",
+        verify_en: "Cross-check recovery/backup configuration commands (4688), security-service stops (7036/5001), or ESXi SSH changes against registered backup accounts and maintenance schedules.",
         contain_ko: "랜섬웨어 사전 징후(CHAIN-010)가 확인되면 암호화 개시 전 즉시 해당 호스트와 공유 스토리지(SMB/NAS), 백업 저장소 간 네트워크 경로를 분리합니다.",
         contain_en: "If pre-ransomware chain indicators (CHAIN-010) appear, immediately sever affected hosts from shared storage (SMB/NAS) and backup repositories before encryption starts.",
         preserve_ko: "호스트를 임의로 재부팅하지 말고 실행 중인 프로세스 목록, 열린 SMB 세션, 최근 생성된 실행 파일, 이벤트 로그 원본을 읽기 전용으로 백업합니다.",
@@ -676,8 +676,8 @@ pub const TROUBLESHOOTING_FAQS: &[FaqItem] = &[
     FaqItem {
         q_ko: "실행 중인 운영 서버에서 Security.evtx를 바로 분석해도 안전한가요? 접근 거부 오류가 날 때는 어떻게 하나요?",
         q_en: "Is it safe to analyze Security.evtx on a live server, and what if Access Denied occurs?",
-        a_ko: "fdai-log-win은 Windows 공유 읽기 모드(Read-Only Share Mode)로 파일을 열어 원본 로그를 수정하거나 잠그지 않습니다. 다만 C:\\Windows\\System32\\winevt\\Logs\\Security.evtx 경로는 Windows 정책상 관리자 권한이 필요하므로, 관리자 PowerShell에서 실행하거나 `wevtutil epl Security C:\\Temp\\Security.evtx`로 읽기 전용 사본을 떠서 일반 권한으로 분석하는 것을 권장합니다.",
-        a_en: "fdai-log-win opens files in Windows read-only share mode without modifying or locking active logs. Because Security.evtx requires elevated read permissions by default, run from an Administrator console or export a copy via `wevtutil epl Security C:\\Temp\\Security.evtx` for offline analysis.",
+        a_ko: "fdai-log-win은 Windows 공유 읽기 모드(Read-Only Share Mode)로 파일을 열어 원본 로그를 수정하거나 잠그지 않습니다. 다만 C:\\Windows\\System32\\winevt\\Logs\\Security.evtx 경로는 Windows 정책상 관리자 권한이 필요하므로, 이벤트 뷰어(Event Viewer)나 조직의 SIEM/로그 수집 도구를 통해 사본(.evtx)을 내보낸 뒤 일반 권한으로 분석하는 것을 권장합니다.",
+        a_en: "fdai-log-win opens files in Windows read-only share mode without modifying or locking active logs. Because Security.evtx requires elevated read permissions by default, export an offline copy via Event Viewer or your SIEM collector and analyze it under standard user privileges.",
     },
     FaqItem {
         q_ko: "한글 Windows 이벤트 뷰어에서 내보낸 CSV·XML 파일의 한글이 깨지거나 이벤트가 적게 읽힙니다.",
@@ -748,8 +748,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     },
     GlossaryEntry {
         term: "LOLBin / LOTL",
-        meaning_ko: "Living off the Land. 별도 악성 파일 대신 Windows에 기본 내장된 정상 관리 도구(PowerShell, certutil, wmic, mshta, regsvr32 등)를 공격에 악용하는 방식입니다.",
-        meaning_en: "Living off the Land: abusing legitimate built-in OS tools (PowerShell, certutil, wmic, mshta) instead of dropping custom malware.",
+        meaning_ko: "Living off the Land. 별도 외부 실행 파일 대신 OS에 기본 내장된 정상 관리 도구(PowerShell 등)를 비인가 목적에 오용하는 기법입니다.",
+        meaning_en: "Living off the Land: misusing legitimate built-in OS administration utilities instead of deploying custom binaries.",
     },
     GlossaryEntry {
         term: "Web Shell (웹셸)",
@@ -758,8 +758,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     },
     GlossaryEntry {
         term: "Shadow Copy (VSS)",
-        meaning_ko: "Windows 볼륨 섀도 복사본 백업 기능. 랜섬웨어는 파일 암호화 직전 복구를 막기 위해 `vssadmin delete shadows` 등으로 이를 먼저 삭제합니다.",
-        meaning_en: "Windows Volume Shadow Copy backup snapshots, typically deleted via `vssadmin`/`wbadmin` immediately prior to ransomware encryption.",
+        meaning_ko: "Windows 볼륨 섀도 복사본 백업 기능. 침해 사고 시 복구 수단 무력화 여부를 감사 로그로 점검해야 합니다.",
+        meaning_en: "Windows Volume Shadow Copy backup snapshots; unauthorized deletion is a high-severity recovery-disruption indicator.",
     },
     GlossaryEntry {
         term: "LUID (Logon Session ID)",

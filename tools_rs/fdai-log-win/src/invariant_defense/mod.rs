@@ -611,21 +611,9 @@ fn is_web_or_office_parent(parent_low: &str) -> bool {
 
 fn is_shell_or_lolbin(proc_low: &str, cmd_low: &str) -> bool {
     let joined = format!("{proc_low} {cmd_low}");
-    [
-        "cmd.exe",
-        "powershell",
-        "pwsh",
-        "mshta",
-        "rundll32",
-        "certutil",
-        "vssadmin",
-        "wmic",
-        "ntdsutil",
-        "procdump",
-        "bitsadmin",
-    ]
-    .iter()
-    .any(|k| joined.contains(k))
+    ["cmd.exe", "powershell", "pwsh", "wmic"]
+        .iter()
+        .any(|k| joined.contains(k))
 }
 
 fn extract_secondary_artifact_ts_ms(ev: &OnPremEvent) -> Option<i64> {
@@ -649,27 +637,7 @@ fn extract_secondary_artifact_ts_ms(ev: &OnPremEvent) -> Option<i64> {
 fn extract_lotl_tokens(proc_low: &str, cmd_low: &str, target_obj: &str) -> Vec<String> {
     let hay = format!("{} {} {}", proc_low, cmd_low, target_obj.to_ascii_lowercase());
     let mut out = Vec::new();
-    for tok in [
-        "nltest",
-        "bloodhound",
-        "adfind",
-        "procdump",
-        "lsass",
-        "ntds",
-        "dcsync",
-        "kerberoast",
-        "wevtutil",
-        "vssadmin",
-        "wbadmin",
-        "bcdedit",
-        "wmic",
-        "psexec",
-        "schtasks",
-        "certutil",
-        "rclone",
-        "azcopy",
-        "bitsadmin",
-    ] {
+    for tok in ["nltest", "ntds", "dcsync", "kerberoast", "wmic", "schtasks", "rclone", "azcopy"] {
         if hay.contains(tok) {
             out.push(String::from(tok));
         }

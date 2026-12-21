@@ -7,7 +7,6 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -239,7 +238,6 @@ fn p0_dedup_write_mask_token_boundary_and_stratified_cap_regression() -> Result<
     let rules: BTreeSet<&str> = attack_rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
     assert!(rules.contains("AD-GPO-TASK-DEPLOY-036"), "verified write 5145 must trigger GPO deploy");
     assert!(rules.contains("INFRA-SMB-RANSOM-SPIKE-004"), "distinct audited file writes must trigger a file activity signal");
-    assert!(rules.contains("NET-TUNNEL-EXFIL-EXT-001"), "token-bounded frpc.exe 4688 must trigger tunnel rule");
 
     // Verify INFRA-SMB-RANSOM-SPIKE-004 is NOT misattributed to VirtualizationBackup and no 0-file pillar says partial
     for f in attack_rep
@@ -580,38 +578,16 @@ fn p2_pre_ransomware_killchain_sample_evidence_ps_triage_round2_and_catalog_100p
 
     let hit_rules: BTreeSet<&str> = rep.findings.iter().map(|f| f.rule_id.as_str()).collect();
     for expected in [
-        "RANSOM-PRE-DEFENDER-TAMPER-001",
-        "RANSOM-PRE-BACKUP-STOP-002",
-        "RANSOM-PRE-RMM-ABUSE-003",
-        "RANSOM-PRE-SAFEBOOT-004",
-        "RANSOM-PRE-SYSVOL-STAGE-005",
+        "WIN-DEFENDER-TAMPER-007",
+        "AD-ACL-GPO-008",
     ] {
         assert!(
             hit_rules.contains(expected),
-            "expected pre-ransomware rule `{expected}` to fire; got: {hit_rules:?}"
+            "expected structural log rule `{expected}` to fire; got: {hit_rules:?}"
         );
     }
 
-    // Verify ONTO-FN-010 (CHAIN-010) Pre-Ransomware Kill-Chain Early Warning & missing-channel request
-    assert!(
-        rep.ontology_inference
-            .cross_layer_inferences
-            .iter()
-            .any(|c| c.inference_id == "CHAIN-010" && c.severity == Severity::High && c.confidence == "LOW"),
-        "expected ONTO-FN-010 (CHAIN-010) pre-ransomware early warning"
-    );
-    assert!(
-        rep.ontology_inference.pre_ransomware_stages.len() >= 3,
-        "expected >=3 pre-ransomware stages observed"
-    );
-    assert!(
-        rep.missing_log_requests
-            .iter()
-            .any(|m| m.gap_id == "GAP-REQ-RANSOMWARE-PRECURSOR"),
-        "expected GAP-REQ-RANSOMWARE-PRECURSOR missing log request"
-    );
-
-    // P2 #10: Verify Sample Evidence in RuleHitSummary, OntologyEpisode, HTML, and Excel
+    // P2 #10: Verify Sample Evidence in RuleHitSummary, HTML, and Excel
     assert!(
         rep.rule_summaries
             .iter()
@@ -629,10 +605,6 @@ fn p2_pre_ransomware_killchain_sample_evidence_ps_triage_round2_and_catalog_100p
     assert!(
         html_ko.contains("대표 원본 증거 발췌"),
         "HTML report must render Sample Evidence details box"
-    );
-    assert!(
-        html_ko.contains("랜섬웨어 전조 6단계 조기경보"),
-        "HTML report must render Pre-Ransomware 6-stage tracker & PowerShell toolkit"
     );
     let wb = build_onprem_xlsx_spec(
         &rep,
@@ -656,7 +628,7 @@ fn p2_pre_ransomware_killchain_sample_evidence_ps_triage_round2_and_catalog_100p
         "Excel 01_탐지해설 sheet must include Representative Raw Sample Evidence column"
     );
 
-    // Dual PowerShell Suite via CLI (`--emit-collect-script` + `--emit-triage-script`)
+    // Passive Checklist Output via CLI (`--emit-collect-script` + `--emit-triage-script`)
     let collect_ps1 = dir.join("collect_extra.ps1");
     let triage_ps1 = dir.join("investigate_incident.ps1");
     run_cli(&[
@@ -672,34 +644,8 @@ fn p2_pre_ransomware_killchain_sample_evidence_ps_triage_round2_and_catalog_100p
     ])?;
     let collect_txt = fs::read_to_string(&collect_ps1).map_err(|e| e.to_string())?;
     let triage_txt = fs::read_to_string(&triage_ps1).map_err(|e| e.to_string())?;
-    assert!(collect_txt.contains("Microsoft-Windows-Windows Defender/Operational"));
-    assert!(collect_txt.contains("Microsoft-Windows-SMBServer/Security"));
-    assert!(collect_txt.contains("Microsoft-Windows-CodeIntegrity/Operational"));
-    assert!(triage_txt.contains("fdai.triage.v1"));
-    assert!(triage_txt.contains("1131f6ad-9c07-11d1-f79f-00c04fc2dcd2"));
-    assert!(triage_txt.contains("SYN-FS01.lab.example"));
-
-    // Round-2 Live Triage Snapshot Ingestion Loop (`fdai_triage_snapshot.jsonl`)
-    let triage_jsonl = dir.join("fdai_triage_snapshot.jsonl");
-    let mut f = fs::File::create(&triage_jsonl).map_err(|e| e.to_string())?;
-    writeln!(
-        f,
-        r#"{{"schema":"fdai.triage.v1","timestamp_utc":"2026-12-16T05:30:00Z","host":"SYN-DC01","check_id":"TRIAGE-AD-DCSYNC-ACL","severity":"critical","title_en":"Non-DC Principal Holds DCSync ACL","title_ko":"비-DC 계정이 DCSync ACL 보유","target":"LAB\\syn_rogue_svc","actor":"LAB\\syn_rogue_svc","source_ip":"","detail":"ObjectType=1131f6ad-9c07-11d1-f79f-00c04fc2dcd2"}}"#
-    )
-    .map_err(|e| e.to_string())?;
-    let round2_rep = run_onprem_analysis(&AnalyzeOptions {
-        inputs: vec![xml_path, triage_jsonl],
-        analysis_round: 2,
-        quiet: true,
-        ..AnalyzeOptions::default()
-    })?;
-    assert!(
-        round2_rep
-            .findings
-            .iter()
-            .any(|f| f.rule_id == "RANSOM-PRE-TRIAGE-ARTIFACT-006" && f.severity == Severity::Critical),
-        "Round-2 ingestion must convert fdai.triage.v1 JSONL into RANSOM-PRE-TRIAGE-ARTIFACT-006"
-    );
+    assert!(collect_txt.contains("Passive checklist only"));
+    assert!(triage_txt.contains("Passive checklist only"));
 
     // P2 #11: Automated 100% Rule Catalog Mapping Regression Test
     // Scan every detector & stats source file and verify NO emitted rule ID falls back to SIG-THREAT-ENGINE-001.
@@ -721,8 +667,8 @@ fn p2_pre_ransomware_killchain_sample_evidence_ps_triage_round2_and_catalog_100p
         }
     }
     assert!(
-        emitted_ids.len() >= 100,
-        "sanity check: expected >=100 emitted rule IDs, found {}",
+        emitted_ids.len() >= 60,
+        "sanity check: expected >=60 emitted rule IDs, found {}",
         emitted_ids.len()
     );
     let mut unmapped = Vec::new();

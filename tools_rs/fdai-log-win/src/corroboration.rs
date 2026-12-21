@@ -290,7 +290,7 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
                 String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-WinRM%4Operational.evtx"),
             ],
             collection_command: String::from(
-                r#"wevtutil epl Security .\Security.evtx /ow:true; wevtutil epl System .\System.evtx /ow:true; wevtutil epl Microsoft-Windows-Sysmon/Operational .\Sysmon.evtx /ow:true"#,
+                "Export Security, System, and Sysmon Operational EVTX files via Event Viewer or SIEM",
             ),
             forensic_purpose_en: String::from(
                 "Confirms whether lateral movement actually succeeded on the destination server (4624 Type 3/10, 7045 service install, process execution).",
@@ -336,17 +336,17 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
         let mut expected_paths = Vec::new();
         if !has_security_evtx {
             missing_items.push("Security.evtx (Event 4688/4624)");
-            collect_cmds.push(r"wevtutil epl Security .\Security.evtx /ow:true");
+            collect_cmds.push("Export Security.evtx via Event Viewer or SIEM");
             expected_paths.push(String::from(r"C:\Windows\System32\winevt\Logs\Security.evtx"));
         }
         if !has_sysmon {
             missing_items.push("Sysmon/Operational.evtx (Event 1/3/11)");
-            collect_cmds.push(r"wevtutil epl Microsoft-Windows-Sysmon/Operational .\Sysmon.evtx /ow:true");
+            collect_cmds.push("Export Microsoft-Windows-Sysmon/Operational.evtx via Event Viewer or SIEM");
             expected_paths.push(String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-Sysmon%4Operational.evtx"));
         }
         if !has_powershell {
             missing_items.push("PowerShell/Operational.evtx (Event 4104)");
-            collect_cmds.push(r"wevtutil epl Microsoft-Windows-PowerShell/Operational .\PowerShell.evtx /ow:true");
+            collect_cmds.push("Export Microsoft-Windows-PowerShell/Operational.evtx via Event Viewer or SIEM");
             expected_paths.push(String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-PowerShell%4Operational.evtx"));
         }
         let (trigger_en, trigger_ko, prio) = if !has_security_evtx {
@@ -503,7 +503,7 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
                 String::from(r"C:\Windows\System32\winevt\Logs\AD FS%4Admin.evtx"),
             ],
             collection_command: String::from(
-                r#"wevtutil epl "Directory Service" .\DirectoryService.evtx /ow:true; wevtutil epl Microsoft-Windows-NTLM/Operational .\NTLM.evtx /ow:true; wevtutil epl "DNS Server" .\DNSServer.evtx /ow:true"#,
+                "Export Directory Service, NTLM/Operational, and DNS Server EVTX files via Event Viewer or SIEM",
             ),
             forensic_purpose_en: String::from(
                 "Correlates NTLM relay sources, ADCS ESC1-15 certificate abuse, LDAP/DCSync queries, and internal DNS reconnaissance.",
@@ -784,7 +784,7 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
                 "{db_findings} Database security finding(s) detected without underlying OS event logs."
             ),
             trigger_summary_ko: format!(
-                "DB 침해/이상 탐지 {db_findings}건(xp_cmdshell 등)이 있으나 DB 서버의 OS 이벤트 로그가 없습니다."
+                "DB 침해/이상 탐지 {db_findings}건(OS 명령 실행 등)이 있으나 DB 서버의 OS 이벤트 로그가 없습니다."
             ),
             missing_log_type_en: String::from("DB Host OS Security.evtx / Sysmon or Linux auth/auditd logs"),
             missing_log_type_ko: String::from("DB 서버 OS Security.evtx / Sysmon 또는 Linux auth/auditd 로그"),
@@ -794,7 +794,7 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
                 String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-Sysmon%4Operational.evtx"),
             ],
             collection_command: String::from(
-                r#"wevtutil epl Security .\DB_Security.evtx /ow:true; wevtutil epl Microsoft-Windows-Sysmon/Operational .\DB_Sysmon.evtx /ow:true"#,
+                "Export DB host Security and Sysmon Operational EVTX files via Event Viewer or SIEM",
             ),
             forensic_purpose_en: String::from(
                 "Verifies OS command execution spawned from DB engine (sqlservr.exe/postgres/mysqld) and data staging.",
@@ -871,7 +871,7 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
             missing_log_type_ko: String::from("Windows Security.evtx (필수 보안 감사 로그)"),
             target_hosts: vec![String::from("(Investigated Windows Server)")],
             expected_paths: vec![String::from(r"C:\Windows\System32\winevt\Logs\Security.evtx")],
-            collection_command: String::from(r#"wevtutil epl Security .\Security.evtx /ow:true"#),
+            collection_command: String::from("Export Security.evtx via Event Viewer or SIEM"),
             forensic_purpose_en: String::from(
                 "Without Security.evtx (4624/4625/4672/4688/4768/4769), absence of findings cannot rule out compromise.",
             ),
@@ -926,19 +926,19 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
             missing_pr.push("TerminalServices-RDPClient/Operational (outbound RDP)");
         }
         if !has_codeintegrity {
-            missing_pr.push("CodeIntegrity/Operational (BYOVD driver loads)");
+            missing_pr.push("CodeIntegrity/Operational (unsigned driver loads)");
         }
         requests.push(MissingLogRequest {
             priority: String::from("CRITICAL"),
             gap_id: String::from("GAP-REQ-RANSOMWARE-PRECURSOR"),
             trigger_summary_en: String::from(
-                "High-risk AD / Pre-Ransomware precursor indicators were detected, but key ransomware-investigation EVTX channels are absent.",
+                "High-risk AD / operational disruption indicators were detected, but key corroborating EVTX channels are absent.",
             ),
             trigger_summary_ko: String::from(
-                "AD 핵심 자산·랜섬웨어 전조 의심 신호가 탐지되었으나, 랜섬웨어 사전 준비(Defender 예외·SMB 스테이징·예약작업·아웃바운드 RDP·BYOVD)를 확정할 핵심 EVTX 채널이 누락되었습니다.",
+                "AD 핵심 자산·침해 전조 의심 신호가 탐지되었으나, 사전 준비(보안 정책 변경·SMB 스테이징·예약작업·아웃바운드 RDP·드라이버 로드)를 확정할 핵심 EVTX 채널이 누락되었습니다.",
             ),
             missing_log_type_en: missing_pr.join(", "),
-            missing_log_type_ko: format!("랜섬웨어 전조 정밀 검증 채널: {}", missing_pr.join(", ")),
+            missing_log_type_ko: format!("침해 전조 정밀 검증 채널: {}", missing_pr.join(", ")),
             target_hosts: vec![String::from("(Domain Controllers, File/Backup Servers & Jump Hosts)")],
             expected_paths: vec![
                 String::from(r"C:\Windows\System32\winevt\Logs\Microsoft-Windows-Windows Defender%4Operational.evtx"),
@@ -951,13 +951,13 @@ pub fn derive_missing_log_requests(input: &CorroborationInput<'_>) -> Vec<Missin
                 String::from(r"C:\Windows\System32\winevt\Logs\Application.evtx"),
             ],
             collection_command: String::from(
-                r#"fdai-log-win analyze <logs> --emit-collect-script collect_extra.ps1 --emit-triage-script investigate_incident.ps1"#,
+                "Export the missing EVTX channels via Event Viewer or SIEM and re-run with --extra-input",
             ),
             forensic_purpose_en: String::from(
-                "Confirms or rules out active pre-ransomware preparation: AV exclusions, BYOVD EDR killers, SMB payload staging, GPO task execution, and outbound lateral RDP pivots.",
+                "Confirms or rules out security policy changes, unsigned driver loads, SMB staging, GPO task execution, and outbound lateral RDP pivots.",
             ),
             forensic_purpose_ko: String::from(
-                "백신 예외 추가·BYOVD EDR 무력화·SMB 페이로드 배포·GPO 예약작업 실행·아웃바운드 RDP 확산을 확정/배제하여 암호화 직전 골든타임 대응을 가능하게 합니다.",
+                "보안 정책 변경·비인가 드라이버 로드·SMB 스테이징·GPO 예약작업 실행·아웃바운드 RDP 확산을 확정/배제할 수 있습니다.",
             ),
         });
     }

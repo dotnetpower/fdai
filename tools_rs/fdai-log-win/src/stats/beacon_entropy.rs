@@ -216,7 +216,7 @@ impl BeaconAndEntropyTracker {
                         cv * 100.0
                     ),
                     detail_ko: format!(
-                        "`{host}` ↔ 외부 IP `{ext_ip}` 간 일정 주기 저지터 통신이 관측되었습니다 ({}회 간격, 평균 {mean:.1}초, 표준편차 {stddev:.1}초, 지터 {:.1}%). C2 비커닝(Cobalt Strike/Sliver 등) 또는 비인가 에이전트 여부를 점검하세요.",
+                        "`{host}` ↔ 외부 IP `{ext_ip}` 간 일정 주기 저지터 통신이 관측되었습니다 ({}회 간격, 평균 {mean:.1}초, 표준편차 {stddev:.1}초, 지터 {:.1}%). 주기적 외부 비커닝 또는 비인가 에이전트 여부를 점검하세요.",
                         deltas.len(),
                         cv * 100.0
                     ),
