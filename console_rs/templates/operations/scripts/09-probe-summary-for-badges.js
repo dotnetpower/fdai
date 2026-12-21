@@ -237,15 +237,42 @@
           const foldWrap = domEl("div", { className: "cs-inbox-filter-fold" }, toggleBtn, bar);
           host.appendChild(foldWrap);
         } else {
+          const fmtSummaryTxt = (isOpen, cnt) => {
+            const caret = isOpen ? "▴" : "▾";
+            return cnt > 0 ? `세부 필터 (${cnt}개 적용) ${caret}` : `세부 필터 ${caret}`;
+          };
           const summaryEl = domEl("summary", {
-            attrs: { "data-ops-filter-collapse-summary": "", "data-no-float-open": "true" },
-            text: collapseActiveCount > 0 ? `세부 필터 (${collapseActiveCount}개 적용) ▾` : "세부 필터 ▾",
+            attrs: { "data-ops-filter-collapse-summary": "", "data-no-float-open": "true", "data-action-surface": "none" },
+            text: fmtSummaryTxt(collapseActiveCount > 0, collapseActiveCount),
           });
           const detailsEl = domEl("details", { className: "cs-filter-collapse", attrs: { "data-ops-filter-collapse": "" } }, summaryEl, bar);
           detailsEl.open = collapseActiveCount > 0;
+          detailsEl.addEventListener("toggle", () => {
+            const curFilters = opsQueryFilters.get(panelId) || {};
+            const curExtra = ["severity", "status", "scope"].filter((k) => Boolean((curFilters[k] || "").trim())).length;
+            const curAll = ["severity", "status", "scope", "q"].filter((k) => Boolean((curFilters[k] || "").trim())).length;
+            const curCnt = panelId === "alert-quality" ? curAll : curExtra;
+            summaryEl.textContent = fmtSummaryTxt(detailsEl.open, curCnt);
+          });
           const aqHost = panelId === "alert-quality" ? document.getElementById("aqFilterCollapseHost") : null;
-          if (aqHost) {
-            aqHost.replaceChildren(detailsEl);
+          const vrHost = panelId === "vulnerability-risk" ? document.getElementById("vrFilterCollapseHost") : null;
+          const inlineHost = aqHost || vrHost;
+          if (inlineHost) {
+            inlineHost.replaceChildren(detailsEl);
+            if (vrHost) {
+              document.addEventListener("click", (ev) => {
+                if (detailsEl.open && ev.target instanceof Node && !vrHost.contains(ev.target)) {
+                  detailsEl.open = false;
+                }
+              });
+              detailsEl.addEventListener("keydown", (ev) => {
+                if (ev.key === "Escape" && detailsEl.open) {
+                  ev.stopPropagation();
+                  detailsEl.open = false;
+                  summaryEl.focus();
+                }
+              });
+            }
           } else {
             host.prepend(detailsEl);
           }
@@ -256,11 +283,12 @@
       if (isCollapsedDetails) {
         const detailsEl = panel.querySelector("[data-ops-filter-collapse]");
         const summaryEl = panel.querySelector("[data-ops-filter-collapse-summary]");
-        if (summaryEl) {
-          summaryEl.textContent = collapseActiveCount > 0 ? `세부 필터 (${collapseActiveCount}개 적용) ▾` : "세부 필터 ▾";
-        }
-        if (detailsEl && collapseActiveCount > 0 && !detailsEl.open) {
+        if (detailsEl && collapseActiveCount > 0 && !detailsEl.open && panelId !== "vulnerability-risk") {
           detailsEl.open = true;
+        }
+        if (summaryEl) {
+          const caret = detailsEl && detailsEl.open ? "▴" : "▾";
+          summaryEl.textContent = collapseActiveCount > 0 ? `세부 필터 (${collapseActiveCount}개 적용) ${caret}` : `세부 필터 ${caret}`;
         }
       }
       if (isInboxWorkbench) {

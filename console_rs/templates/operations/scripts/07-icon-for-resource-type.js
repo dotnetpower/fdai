@@ -1740,18 +1740,16 @@
         const expRaw = String(it.reachability?.exposure_label || "");
         const exposure = expRaw === "deployed_internet_exposed" || expRaw === "deployed_internet_waf_mitigated"
           ? "exposed"
-          : expRaw === "not_deployed"
-          ? "not_deployed"
           : expRaw === "deployed_internal_only"
           ? "internal"
-          : "internal";
+          : "not_deployed";
         const expLabel = expRaw === "deployed_internet_exposed"
           ? "외부 노출 (인터넷)"
           : expRaw === "deployed_internet_waf_mitigated"
           ? "외부 노출 (WAF)"
-          : expRaw === "not_deployed"
-          ? "미배포"
-          : "내부망";
+          : expRaw === "deployed_internal_only"
+          ? (cleanFp ? "내부망 (배포)" : "내부망")
+          : (cleanFp ? "미배포 (코드)" : "미배포");
         const rawConf = String(mappedMeta?.confidence || it.confidence || "reported").toLowerCase();
         const conf = ["proven", "verified", "corroborated", "reported", "hypothesis"].includes(rawConf) ? rawConf : "reported";
         const confLabel = humanConfidenceLabel(conf);
