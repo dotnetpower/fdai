@@ -88,7 +88,24 @@
       };
     }
     if (g === "ABSTAINED") return { tone: "tone-human", label: tUi("증적 신선도 기권", "Stale Evidence Abstention") };
-    return { tone: "tone-human", label: tUi("미측정 (not-measured)", "Not measured") };
+    return { tone: "tone-human", label: tUi("미측정", "Not measured") };
+  }
+
+  function formatLagDuration(seconds) {
+    const mins = Math.max(1, Math.round(Number(seconds || 0) / 60));
+    if (mins < 60) return tShield(`지연 ${mins}분`, `Stale ${mins}m`);
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (hours < 24) {
+      return remMins > 0
+        ? tShield(`지연 ${hours}시간 ${remMins}분`, `Stale ${hours}h ${remMins}m`)
+        : tShield(`지연 ${hours}시간`, `Stale ${hours}h`);
+    }
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours > 0
+      ? tShield(`지연 ${days}일 ${remHours}시간`, `Stale ${days}d ${remHours}h`)
+      : tShield(`지연 ${days}일`, `Stale ${days}d`);
   }
 
   async function fetchJson(url, slotKey) {
@@ -135,6 +152,22 @@
         color: var(--cs-text);
         font-size: 13px;
         min-width: 0;
+        word-break: keep-all;
+        overflow-wrap: break-word;
+      }
+      .fdai-shield-empty-note {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 9px 12px;
+        border: 1px solid var(--cs-hairline);
+        border-radius: var(--cs-radius-sm);
+        background: var(--cs-bg);
+        color: var(--cs-text-soft);
+        font-size: 12.5px;
       }
       .fdai-shield-head {
         display: flex;
@@ -236,14 +269,18 @@
         : subs.length > 0
           ? subs[0].posture_grade
           : "NOT_MEASURED";
-    const gb = gradeBadge(measured ? worstGrade : "NOT_MEASURED");
+    const baseGb = gradeBadge(measured ? worstGrade : "NOT_MEASURED");
+    const hasFreshnessGap = measured && (staleSubCount > 0 || missingSubCount > 0);
+    const gb = hasFreshnessGap && (worstGrade === "IRONCLAD" || worstGrade === "HARDENED")
+      ? { tone: "tone-human", label: tUi(`${baseGb.label} · 일부 수집 지연`, `${baseGb.label} · Stale Data`) }
+      : baseGb;
 
     let bodyHtml = "";
     if (!measured) {
       bodyHtml = `
         <div class="fdai-choke-point-card" role="status">
           <div class="fdai-shield-row">
-            <strong>구독 전역 공격경로 방어 상태: 미측정 (not-measured)</strong>
+            <strong>${esc(tUi("구독 전역 공격경로 방어 상태: 미측정", "Subscription-Wide Attack-Path Defense: Not Measured"))}</strong>
             <span class="cs-badge tone-human"><span class="cs-dot"></span>수집 대기</span>
           </div>
           <p class="fdai-shield-sub">
@@ -289,14 +326,14 @@
         const stTxt = sf.status === "fresh"
           ? tShield("신선", "Fresh")
           : sf.status === "stale"
-            ? tShield(`지연 ${Math.round((Number(sf.freshness_seconds || 0)) / 60)}분`, `Stale ${Math.round((Number(sf.freshness_seconds || 0)) / 60)}m`)
+            ? formatLagDuration(sf.freshness_seconds)
             : tShield("미수집", "Missing");
         const label = sf.subscription_name || (String(sf.subscription_id || "").slice(0, 14) + "…");
-        return `<span class="cs-badge ${stTone}" title="${esc(sf.subscription_id || "")}"><span class="cs-dot"></span>${esc(label)} · ${esc(stTxt)} (${esc(sf.resource_count ?? 0)})</span>`;
+        return `<span class="cs-badge ${stTone}" data-ut-tip="${esc(sf.subscription_id || "")}"><span class="cs-dot"></span>${esc(label)} · ${esc(stTxt)} (${esc(sf.resource_count ?? 0)})</span>`;
       }).join(" ");
 
       const crossSummaryCard = (subs.length > 1 || crossLinkCount > 0 || staleSubCount > 0 || missingSubCount > 0)
-        ? `<article class="fdai-choke-point-card">
+        ? `<article class="fdai-choke-point-card" style="${cpCards ? "" : "grid-column:1 / -1;"}">
             <div class="fdai-shield-row">
               <strong>${esc(tShield(`멀티 구독 경계 (${subs.length}개 관측)`, `Multi-Subscription Boundary (${subs.length} observed)`))}</strong>
               <span class="cs-badge ${crossPaths.length > 0 ? "tone-sec" : (staleSubCount > 0 || missingSubCount > 0) ? "tone-human" : "tone-live"}"><span class="cs-dot"></span>${esc(tShield(`교차 링크 ${crossLinkCount} · 다중홉 경로 ${crossPaths.length} · 초크포인트 ${crossCps.length}`, `Cross links ${crossLinkCount} · Paths ${crossPaths.length} · Choke points ${crossCps.length}`))}</span>
@@ -305,10 +342,14 @@
           </article>`
         : "";
 
+      const emptyCpHtml = hasFreshnessGap
+        ? `<div class="fdai-shield-empty-note"><span>${esc(tShield("현재까지 수집된 스냅샷 기준 탐지된 핵심 차단 지점이 없습니다. 지연된 구독 스냅샷 동기화 후 재평가됩니다.", "No critical choke points detected in current snapshots. Will re-evaluate once stale subscriptions sync."))}</span><span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("일부 수집 지연", "Partial lag"))}</span></div>`
+        : `<div class="fdai-shield-empty-note"><span>${esc(tShield("탐지된 핵심 차단 지점이 없습니다 (보안 기준 충족).", "No critical choke points detected (security baseline met)."))}</span><span class="cs-badge tone-live"><span class="cs-dot"></span>${esc(tShield("기준 충족", "Baseline met"))}</span></div>`;
+
       bodyHtml = `
         <div class="fdai-shield-grid">
           ${crossSummaryCard}
-          ${cpCards || '<div class="fdai-choke-point-card"><span>탐지된 핵심 차단 지점이 없습니다 (보안 기준 충족).</span></div>'}
+          ${cpCards || emptyCpHtml}
         </div>
         ${alertRows ? `<div class="fdai-shield-list">${alertRows}</div>` : ""}
       `;
@@ -361,7 +402,7 @@
       : `<div class="fdai-choke-point-card" data-hot-causal-summary="not-measured">
           <div class="fdai-shield-row">
             <strong>${esc(tShield("사전 위험 분석 · 검증", "Pre-Check Risk Analysis & Verification"))}</strong>
-            <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
+            <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정", "Not measured"))}</span>
           </div>
           <p class="fdai-shield-sub">
             ${esc(tShield("구독 관측 데이터 수집과 읽기 전용 검증이 완료되면 Azure 배포 리소스의 사전 위험 분석 결과와 최소 차단 권고안이 표시됩니다.", "Once subscription telemetry collection and read-only verification complete, pre-check risk analysis results and minimal containment recommendations for Azure resources appear here."))}
@@ -432,7 +473,7 @@
       return `<div class="fdai-choke-point-card" data-threat-intel-dynamic="not-measured">
         <div class="fdai-shield-row">
           <strong>${esc(tShield("위협 인텔리전스 · 자동 생성 보안 규칙", "Threat Intelligence · Auto-Generated Security Rules"))}</strong>
-          <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정 (not-measured)", "Not measured"))}</span>
+          <span class="cs-badge tone-human"><span class="cs-dot"></span>${esc(tShield("미측정", "Not measured"))}</span>
         </div>
         <p class="fdai-shield-sub">
           ${esc(tShield("위협 인텔리전스 수집과 에이전트 교차 검토가 동기화되면 관찰/활성 자동 생성 보안 규칙과 72시간 긴급 CVE 우선 목록이 표시됩니다.", "Once threat-intelligence ingestion and agent cross-review sync, observe/active auto-generated security rules and the 72h priority CVE list appear here."))}

@@ -31,11 +31,13 @@
         ],
       };
 
+      const ENTRA_PAGE_SIZE = 8;
       const state = {
         mode: "live",
         plane: "all",
         severity: "all",
         window: "7d",
+        page: 1,
         loading: false,
         snapshot: null,
       };
@@ -156,11 +158,11 @@
             tone: !unmeasured && highRiskTotal > 0 ? "sec" : "neutral",
           },
           {
-            label: tr("권한·앱 시크릿 변경", "Role & App Secret Changes"),
+            label: tr("권한·시크릿·CA 정책 변경", "Role, Secret & CA Changes"),
             value: unmeasured ? "-" : String(privAndSpTotal),
             sub: unmeasured
               ? tr("미측정 상태", "Not measured")
-              : `${tr("역할", "Roles")} ${Number(sum.privileged_role_changes || 0)} · ${tr("시크릿", "Secrets")} ${Number(sum.app_credential_changes || 0) + Number(sum.revoked_sp_secret_hits || 0)}`,
+              : `${tr("역할", "Roles")} ${Number(sum.privileged_role_changes || 0)} · ${tr("시크릿", "Secrets")} ${Number(sum.app_credential_changes || 0) + Number(sum.revoked_sp_secret_hits || 0)} · ${tr("CA 정책", "CA")} ${Number(sum.ca_policy_changes || 0)}`,
             tone: !unmeasured && privAndSpTotal > 0 ? "human" : "neutral",
           },
           {
@@ -214,17 +216,43 @@
 
         const maxTotal = Math.max(1, ...rows.map((r) => Number(r.total_events || 0)));
         const frag = document.createDocumentFragment();
+        frag.appendChild(
+          domEl(
+            "div",
+            { className: "entra-trend-legend" },
+            domEl(
+              "span",
+              { className: "entra-trend-legend-item" },
+              domEl("span", { className: "entra-trend-swatch", style: "background:rgba(148,163,184,0.45);" }),
+              document.createTextNode(tr("전체 이벤트량", "Total events"))
+            ),
+            domEl(
+              "span",
+              { className: "entra-trend-legend-item" },
+              domEl("span", { className: "entra-trend-swatch", style: "background:var(--sig-human, #d97706);" }),
+              document.createTextNode(tr("위험·감사 이상 비중", "Risk/Audit anomalies"))
+            ),
+            domEl(
+              "span",
+              { className: "entra-trend-legend-item" },
+              domEl("span", { className: "entra-trend-swatch", style: "background:var(--sig-sec, #e11d48);" }),
+              document.createTextNode(tr("급증 구간", "Spike"))
+            )
+          )
+        );
         rows.forEach((r) => {
           const total = Number(r.total_events || 0);
           const highRisk = Number(r.high_risk_events || 0);
           const auditChg = Number(r.audit_changes || 0);
-          const pct = Math.max(6, Math.round((total / maxTotal) * 100));
+          const anomalySum = highRisk + auditChg;
+          const totalPct = total > 0 ? Math.max(6, Math.round((total / maxTotal) * 100)) : 0;
+          const anomalyPct = anomalySum > 0 ? Math.min(totalPct, Math.max(8, Math.round((anomalySum / maxTotal) * 100))) : 0;
           const isSpike = Boolean(r.spike_flag);
-          const barColor = isSpike
+          const anomalyColor = isSpike
             ? "var(--sig-sec, #e11d48)"
-            : highRisk > 0
+            : highRisk > 0 || auditChg > 0
               ? "var(--sig-human, #d97706)"
-              : "var(--sig-live, #10b981)";
+              : "transparent";
 
           const rowEl = domEl(
             "div",
@@ -235,11 +263,19 @@
             domEl(
               "div",
               {
-                style: "height:8px;border-radius:999px;background:var(--cs-border, rgba(148,163,184,0.18));overflow:hidden;",
+                style: "position:relative;height:8px;border-radius:999px;background:var(--cs-border, rgba(148,163,184,0.16));overflow:hidden;",
+                attrs: {
+                  "data-ut-tip": `${r.date || "-"} · ${tr("전체", "Total")} ${total}건 · ${tr("위험", "Risk")} ${highRisk}건 · ${tr("감사 변경", "Audit")} ${auditChg}건`,
+                },
               },
               domEl("div", {
-                style: `height:100%;width:${pct}%;border-radius:999px;background:${barColor};`,
-              })
+                style: `position:absolute;inset:0 auto 0 0;width:${totalPct}%;border-radius:999px;background:rgba(148,163,184,0.42);`,
+              }),
+              anomalyPct > 0
+                ? domEl("div", {
+                    style: `position:absolute;inset:0 auto 0 0;width:${anomalyPct}%;border-radius:999px;background:${anomalyColor};`,
+                  })
+                : null
             ),
             domEl(
               "div",
@@ -256,10 +292,38 @@
         wrap.replaceChildren(frag);
       }
 
+      function shortHmacToken(raw) {
+        const s = String(raw || "-").trim();
+        if (s.length <= 16) return s;
+        return `${s.slice(0, 14)}…`;
+      }
+
       function renderSignalsTable(data) {
         const tbody = document.getElementById("entraLogSignalsBody");
+        const pagerHost = document.getElementById("entraLogTablePager");
         if (!tbody) return;
-        const rows = Array.isArray(data.recent_signals) ? data.recent_signals : [];
+        const rawRows = Array.isArray(data.recent_signals) ? data.recent_signals : [];
+        const dedupMap = new Map();
+        const rows = [];
+        rawRows.forEach((sig) => {
+          const key = [
+            sig.timestamp_utc || "",
+            sig.plane || "",
+            sig.category || "",
+            sig.severity || "",
+            sig.actor_hmac || "",
+            sig.ip_hmac || "",
+            sig.summary_ko || sig.summary_en || "",
+          ].join("|");
+          const existing = dedupMap.get(key);
+          if (existing) {
+            existing._dupCount += 1;
+          } else {
+            const entry = Object.assign({}, sig, { _dupCount: 1 });
+            dedupMap.set(key, entry);
+            rows.push(entry);
+          }
+        });
         const frag = document.createDocumentFragment();
         if (rows.length === 0) {
           const emptyMsg =
@@ -278,32 +342,68 @@
             )
           );
           tbody.replaceChildren(frag);
+          if (pagerHost) pagerHost.replaceChildren();
           return;
         }
 
-        rows.forEach((sig) => {
+        const totalPages = Math.max(1, Math.ceil(rows.length / ENTRA_PAGE_SIZE));
+        if (state.page > totalPages) state.page = totalPages;
+        if (state.page < 1) state.page = 1;
+        const startIdx = (state.page - 1) * ENTRA_PAGE_SIZE;
+        const pageRows = rows.slice(startIdx, startIdx + ENTRA_PAGE_SIZE);
+
+        pageRows.forEach((sig) => {
           const sev = severityMeta(sig.severity);
-          const actorText = sig.ip_hmac && sig.ip_hmac !== "ip_unknown"
-            ? `${sig.actor_hmac || "-"} · ${sig.ip_hmac}`
-            : String(sig.actor_hmac || "-");
+          const actorFull = String(sig.actor_hmac || "-");
+          const hasIp = Boolean(sig.ip_hmac && sig.ip_hmac !== "ip_unknown");
+          const ipFull = hasIp ? String(sig.ip_hmac) : "";
+          const actorCell = domEl(
+            "div",
+            {
+              className: "entra-actor-stack ops-mono",
+              attrs: { "data-ut-tip": hasIp ? `${actorFull} · ${ipFull}` : actorFull },
+            },
+            domEl("span", { className: "entra-actor-token", text: shortHmacToken(actorFull) }),
+            hasIp ? domEl("span", { className: "entra-actor-token ops-muted", text: shortHmacToken(ipFull) }) : null
+          );
           const catText = sig.mitre_technique
             ? `${categoryLabel(sig.category)} (${sig.mitre_technique})`
             : categoryLabel(sig.category);
+          const catCell = sig._dupCount > 1
+            ? domEl(
+                "div",
+                { style: "display:flex;align-items:center;gap:6px;flex-wrap:wrap;" },
+                domEl("span", { text: catText }),
+                mkBadge("neutral", `×${sig._dupCount}`, false)
+              )
+            : catText;
 
           const trEl = domEl(
             "tr",
             null,
             domEl("td", { className: "ops-mono ops-muted", text: fmtTimestamp(sig.timestamp_utc) }),
             domEl("td", null, mkBadge(sig.plane === "entra_audit" ? "human" : "neutral", planeLabel(sig.plane), false)),
-            domEl("td", { text: catText }),
+            domEl("td", null, typeof catCell === "string" ? document.createTextNode(catCell) : catCell),
             domEl("td", null, mkBadge(sev.tone, sev.label, true)),
-            domEl("td", { className: "ops-mono", text: actorText }),
+            domEl("td", null, actorCell),
             domEl("td", { text: pickBilingual(sig.summary_ko, sig.summary_en) }),
             domEl("td", { className: "ops-muted", text: pickBilingual(sig.recommended_action_ko, sig.recommended_action_en) })
           );
           frag.appendChild(trEl);
         });
         tbody.replaceChildren(frag);
+        if (pagerHost) {
+          if (rows.length > ENTRA_PAGE_SIZE && typeof buildTablePager === "function") {
+            pagerHost.replaceChildren(
+              buildTablePager(rows.length, ENTRA_PAGE_SIZE, state.page, (nextPage) => {
+                state.page = nextPage;
+                renderSignalsTable(data);
+              })
+            );
+          } else {
+            pagerHost.replaceChildren();
+          }
+        }
       }
 
       function renderActorsAndSpList(data) {
@@ -548,6 +648,7 @@
         if (el.tagName === "SELECT") {
           el.addEventListener("change", () => {
             state[stateKey] = String(el.value || "all");
+            state.page = 1;
             fetchEntraLogs();
           });
         } else {
@@ -555,6 +656,7 @@
             const btn = ev.target && ev.target.closest ? ev.target.closest(`[${attrName}]`) : null;
             if (!btn) return;
             state[stateKey] = String(btn.getAttribute(attrName) || "all");
+            state.page = 1;
             el.querySelectorAll(`[${attrName}]`).forEach((node) => {
               node.classList.toggle("is-active", node === btn);
             });
