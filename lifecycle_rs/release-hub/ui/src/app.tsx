@@ -9,6 +9,7 @@ import {
 } from "./api";
 import { DeploymentRequests } from "./deployment-requests";
 import { CustomerInstallations } from "./customer-installations";
+import { StorageInstallations } from "./storage-installations";
 import { nextSuggestedSemVer, ReleaseLineageSection } from "./release-lineage";
 import { ReleaseWorkspace } from "./release-workspace";
 import { editionOverviewPath, editionReleasePath, OperationalEdition } from "./operational-edition";
@@ -1294,11 +1295,13 @@ export function App() {
         <div class="workspace-bar-left">
           <strong class="workspace-title">{t("FDAI Release Hub", "FDAI 릴리스 허브")}</strong>
           <span class="live-pill">
-            {source.mode === "local" ? t("Local data", "로컬 데이터")
+            {source.mode === "local" && route === "/customer-installations" && window.location.protocol === "http:"
+              ? t("Local UI, production data", "로컬 화면 · 운영 데이터")
+              : source.mode === "local" ? t("Local data", "로컬 데이터")
               : source.mode === "production" ? t("Production data", "운영 데이터")
               : t("Current Hub data", "현재 허브 데이터")}
           </span>
-          {catalog && <span class={`live-pill ${expired ? "is-warn" : "is-live"}`}>
+          {catalog && !(source.mode === "local" && route === "/customer-installations" && window.location.protocol === "http:") && <span class={`live-pill ${expired ? "is-warn" : "is-live"}`}>
             <span class={`status-dot ${expired ? "is-warn" : "is-live"}`} aria-hidden="true" />
             <span>{t(`Rev ${catalog.revision} · ${catalog.releases.length} releases`, `리비전 ${catalog.revision} · 릴리스 ${catalog.releases.length}건`)}</span>
           </span>}
@@ -1396,7 +1399,8 @@ export function App() {
       </nav>}
       {(route === "/stencils" || route === "/releases") && <a class="rh-legacy-return" href="#/edition">{t("← Release lineage", "← 릴리스 계통")}</a>}
       {route === "/deployment-requests" && <DeploymentRequests catalog={catalog} locale={locale} refreshGeneration={refreshGeneration} />}
-      {route === "/customer-installations" && <CustomerInstallations locale={locale} />}
+      {route === "/customer-installations" && (source.mode === "local" && window.location.protocol === "http:"
+        ? <StorageInstallations locale={locale} /> : <CustomerInstallations locale={locale} />)}
       {!catalog && !error && <p role="status" class="empty">{t("Loading release catalog...", "릴리스 카탈로그 불러오는 중...")}</p>}
       {catalog && <>
         {isInitialCatalog(catalog) && <p class="note" role="status">{t(

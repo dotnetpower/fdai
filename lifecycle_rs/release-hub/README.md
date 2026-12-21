@@ -39,10 +39,40 @@ Pure-Rust stack with `make rust-fullstack-up`.
 | `--port` / `FDAI_RELEASE_HUB_PORT` | `8022` | HTTP listening port. |
 | `--static-dir` / `FDAI_RELEASE_HUB_STATIC_DIR` | auto-detected `lifecycle_rs/release-hub/ui/dist` | Static UI bundle directory. |
 | `FDAI_RELEASE_HUB_STATE_PATH` | `.fdai/release-hub-state.json` | Local JSON state store path. |
+| `FDAI_RELEASE_HUB_BLOB_CONTAINER_URL` | unset | Authoritative keyless Azure Blob catalog backend; takes precedence over file/PostgreSQL state. |
+| `FDAI_RELEASE_HUB_BLOB_STATE_NAME` | `state/release-hub-state.json` | Existing authoritative state Blob. |
+| `FDAI_RELEASE_HUB_BLOB_ALLOW_ANONYMOUS_LOOPBACK` | unset | Allows anonymous loopback HTTP fixtures only; remote storage always uses keyless identity and HTTPS. |
 | `FDAI_ENTRA_TENANT_ID` / `FDAI_RELEASE_HUB_REMOTE_ORIGIN` | unset (`local-development`) | Enables remote-development Entra authentication when configured. |
 
 When Entra variables are unset, Release Hub binds to loopback and responds with
 `{"profile":"local-development"}` on `/auth/config`. No Azure login is required for local use.
+
+With Blob storage configured, the Hub hydrates the existing initialized state before catalog serving,
+readiness, or automatic renewal. Invalid configuration, missing state, and failed reads never
+fall back to an empty catalog or a local file. `/healthz` remains a liveness check; `/readyz`
+returns 503 until hydration succeeds and the backend is available. Catalog writes wait for
+Blob acknowledgement using the hydrated ETag. Conflicts return 409 without overwriting the
+remote snapshot; failed writes make catalog serving and renewal unavailable until the Hub
+restarts and reloads authoritative state. An uninitialized revision-zero empty snapshot is
+not accepted as recovery state. Persisted extension metadata and existing audit-event fields
+from older deployed Hubs are retained. Existing file and PostgreSQL paths are unchanged
+when Blob is not configured. This does not change retained downloads, the installation storage
+read endpoint, customer registration, or serial-management routes.
+
+On **Deployment management > Customer installations**, the local HTTP Hub reads production
+installation distribution grants through the authenticated `hub.msfdai.com` storage read API.
+The current workstation's Azure CLI identity must already have Hub access. The browser receives
+only a local session capability; production bearer tokens remain on the local server.
+No Entra registration, selected subscription, storage firewall, or private DNS setting is changed.
+
+The production `GET /v1/customer-installations/storage` API reads the configured
+`FDAI_RELEASE_HUB_BLOB_CONTAINER_URL` and `FDAI_RELEASE_HUB_BLOB_STATE_NAME` (default:
+`state/release-hub-state.json`) with the Hub's existing managed identity. It returns only the
+stored `stencil_grants` projection, snapshot revision, and ETag. Private entitlement envelopes,
+deployment requests, and signing keys are excluded. Registration is not evidence of deployment
+success or a reported version. Reads never copy state into the local catalog or write a Blob.
+Missing state, identity, permission, or connectivity is an explicit error, not an empty result.
+The HTTPS operator enrollment and serial-management screen remains unchanged.
 
 ## Retaining CLI downloads
 
