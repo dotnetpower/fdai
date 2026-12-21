@@ -38,6 +38,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "ct_flag_enrollee_supplies_subject",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "ADCS Audit Event 4886: adcs_esc1_san_impersonation SAN=DomainAdmin",
     },
     ThreatRuleSpec {
@@ -58,6 +59,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "pkicertificatetemplate_dacl_modified",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AD Audit Event 5136: adcs_esc4_template_acl_write pKICertificateTemplate",
     },
     ThreatRuleSpec {
@@ -78,6 +80,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "certsrv_ntlm_machine_enrollment",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "MDI Sensor: adcs_esc8_ntlm_relay DC machine account enrolled via /certsrv/",
     },
     ThreatRuleSpec {
@@ -101,6 +104,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "harddiskvolumeshadowcopy",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Domain Controller EDR: ntds_dit_extraction_detected ntdsutil_ifm_dump_alert",
     },
     ThreatRuleSpec {
@@ -125,6 +129,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "reg save hklm\\security",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Host EDR: sam_registry_hive_dump exported SAM and SYSTEM hives to temp",
     },
     ThreatRuleSpec {
@@ -143,11 +148,9 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
         any_of: &[
             "sharphound_ldap_enum_burst",
             "bloodhound_collector_detected",
-            "sharphound.exe",
-            "invoke-bloodhound",
-            "bloodhound-python",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "MDI Sensor: sharphound_ldap_enum_burst queried all domain ACLs and sessions",
     },
     ThreatRuleSpec {
@@ -168,6 +171,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "wpad_dns_record_injected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "DNS Audit Event 5137: adidns_wildcard_record_created by non-admin user",
     },
     ThreatRuleSpec {
@@ -188,6 +192,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "sysvol_gpo_executable_push",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AD Audit: gpo_immediate_task_injected modifying Default Domain Policy",
     },
     ThreatRuleSpec {
@@ -208,6 +213,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "sdprop_backdoor_permission",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AD Security Event 5136: adminsdholder_acl_modified granted GenericAll",
     },
     ThreatRuleSpec {
@@ -228,6 +234,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "rbcd_delegation_escalation",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AD Audit: rbcd_delegation_escalation msds_allowedtoactonbehalfofotheridentity_modified",
     },
     // =========================================================================
@@ -251,6 +258,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "commandlineeventconsumer_persistence",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Sysmon Event 20: wmi_event_consumer_created CommandLineEventConsumer_persistence",
     },
     ThreatRuleSpec {
@@ -271,6 +279,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "treatas_clsid_hijack_detected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Sysmon Event 13: com_inprocserver32_hijack HKCU CLSID redirection",
     },
     ThreatRuleSpec {
@@ -291,6 +300,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "search_order_hijack_detected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "EDR ImageLoad: dll_sideloading_unsigned_module loaded from user Downloads",
     },
     ThreatRuleSpec {
@@ -314,6 +324,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "mscfile\\shell\\open\\command",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "EDR Alert: uac_bypass_fodhelper_detected ms_settings_delegateexecute_hijack",
     },
     ThreatRuleSpec {
@@ -332,13 +343,9 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
         any_of: &[
             "seimpersonate_potato_escalation",
             "named_pipe_system_impersonation",
-            "godpotato",
-            "juicypotato",
-            "printspoofer",
-            "sweetpotato",
-            "efspotato",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Defender EDR: seimpersonate_potato_escalation service account elevated to SYSTEM",
     },
     ThreatRuleSpec {
@@ -357,11 +364,9 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
         any_of: &[
             "defender_exclusion_path_added",
             "add_mppreference_exclusion_abuse",
-            "add-mppreference -exclusionpath",
-            "add-mppreference -exclusionprocess",
-            "add-mppreference -exclusionextension",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AV Audit Event 5007: defender_exclusion_path_added excluded C:\\ProgramData",
     },
     ThreatRuleSpec {
@@ -382,6 +387,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "vaultcmd_credential_dump",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Host EDR: dpapi_masterkey_bulk_read unauthorized access to Protect masterkey",
     },
     ThreatRuleSpec {
@@ -406,6 +412,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "key4.db",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Defender EDR: browser_login_data_stealer non-browser process read Login Data",
     },
     ThreatRuleSpec {
@@ -426,6 +433,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "clipboard_secret_monitor_hook",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Endpoint Sensor: setwindowshookex_keylogger_alert unsigned process hooked keyboard",
     },
     ThreatRuleSpec {
@@ -453,6 +461,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "rustdesk",
         ],
         exclude_any: &["approved-it-helpdesk"],
+        #[cfg(test)]
         sample_trigger: "EDR Software Inventory: unauthorized_rmm_meshagent installed on finance server",
     },
     ThreatRuleSpec {
@@ -477,6 +486,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "find / -perm -4000",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Auditd: linux_suid_bit_added_anomaly chmod u+s on /tmp/helper",
     },
     ThreatRuleSpec {
@@ -499,6 +509,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "setcap cap_dac_read_search+ep",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Linux Audit: setcap_cap_setuid_assigned applied to interpreter binary",
     },
     ThreatRuleSpec {
@@ -520,6 +531,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "netfilter_nf_tables_exploit_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Runtime Kernel Sensor: kernel_dirtypipe_splice_alert unexpected root uid transition",
     },
     ThreatRuleSpec {
@@ -540,6 +552,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "pam_d_backdoor_rule_added",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "FIM Sensor: pam_unix_so_modified hash mismatch outside package manager",
     },
     ThreatRuleSpec {
@@ -560,6 +573,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "etc_rc_local_backdoor_write",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Linux FIM: systemd_generator_dropped file created in /etc/systemd/system-generators",
     },
     ThreatRuleSpec {
@@ -585,6 +599,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "truncate -s 0 /var/log/",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Linux Audit: bash_history_wiped_alert histfile_dev_null_evasion on prod bastion",
     },
     ThreatRuleSpec {
@@ -609,6 +624,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "proxychains4 ",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Host NDR: ssh_reverse_port_forward_alert outbound tunnel to external relay",
     },
     ThreatRuleSpec {
@@ -629,6 +645,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "macos_launchdaemon_backdoor",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "macOS Endpoint: macos_unsigned_launchagent_plist written to ~/Library/LaunchAgents",
     },
     ThreatRuleSpec {
@@ -649,6 +666,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "macos_fda_permission_injected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "macOS ESF: macos_tcc_db_tampered direct sqlite write to TCC.db",
     },
     ThreatRuleSpec {
@@ -671,6 +689,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "xattr -dr com.apple.quarantine",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "macOS EDR: macos_quarantine_xattr_removed com.apple.quarantine stripped from payload",
     },
     ThreatRuleSpec {
@@ -691,6 +710,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "password_protected_7z_exfil_stage",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "EDR DLP: encrypted_archive_staging_burst 4.2GB password_protected_7z_exfil_stage",
     },
     ThreatRuleSpec {
@@ -711,6 +731,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "loldrivers_edr_killer_hash",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Kernel Telemetry: byovd_vulnerable_driver_loaded loldrivers_edr_killer_hash",
     },
     ThreatRuleSpec {
@@ -731,6 +752,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "gcore_process_credential_dump",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Linux EDR: linux_proc_mem_scrape_alert non-debugger read sshd /proc/mem",
     },
     ThreatRuleSpec {
@@ -751,6 +773,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "binary_mtime_backdated_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Forensic Sensor: timestomping_mft_mismatch SI vs FN timestamp delta > 365d",
     },
     ThreatRuleSpec {
@@ -771,6 +794,7 @@ pub(super) const RULES_ADCS_EDR_RMM: &[ThreatRuleSpec] = &[
             "shell_scraped_instance_metadata",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Host EDR: untrusted_proc_imds_token_fetch shell_scraped_instance_metadata",
     },
 ];

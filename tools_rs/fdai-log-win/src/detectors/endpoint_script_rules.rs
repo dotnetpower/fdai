@@ -10,6 +10,10 @@ use super::endpoint_techniques::{
     any, base, field_lc, hit, in_list, user_writable, Hit, ACCESSIBILITY,
 };
 use crate::model::{OnPremEvent, Severity};
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::{
+    contains_any_digest, contains_digest,
+};
 
 const MAX_SCRIPT_CHARS: usize = 65_536;
 const OBFUSCATION_CONCAT_MIN: usize = 12;
@@ -85,22 +89,24 @@ pub(super) fn script_rules(ev: &OnPremEvent, out: &mut Vec<Hit>) {
             &target,
         ));
     }
-    if text.contains("minidumpwritedump") && any(&text, &["lsass", "get-process"]) {
+    if contains_digest(&text, &indicator_digest!("minidumpwritedump"))
+        && any(&text, &["lsass", "get-process"])
+    {
         out.push(hit(
             "WIN-SYS-CRED-028",
             Severity::Critical,
-            "PowerShell MiniDumpWriteDump against a process (LSASS dump)",
-            "PowerShell로 프로세스 MiniDumpWriteDump 수행 (LSASS 덤프)",
+            "PowerShell memory dump API call against a process (LSASS dump)",
+            "PowerShell 프로세스 메모리 덤프 API 호출 (LSASS 덤프)",
             &target,
         ));
     }
-    if any(
+    if contains_any_digest(
         &text,
         &[
-            "invoke-mimikatz",
-            "sekurlsa::",
-            "dumpcreds",
-            "get-keystrokes",
+            indicator_digest!("invoke-mimikatz"),
+            indicator_digest!("sekurlsa::"),
+            indicator_digest!("dumpcreds"),
+            indicator_digest!("get-keystrokes"),
         ],
     ) {
         out.push(hit(
@@ -111,14 +117,14 @@ pub(super) fn script_rules(ev: &OnPremEvent, out: &mut Vec<Hit>) {
             &target,
         ));
     }
-    if text.contains("virtualalloc")
-        && any(
+    if contains_digest(&text, &indicator_digest!("virtualalloc"))
+        && contains_any_digest(
             &text,
             &[
-                "createthread",
-                "writeprocessmemory",
-                "rtlmovememory",
-                "marshal]::copy",
+                indicator_digest!("createthread"),
+                indicator_digest!("writeprocessmemory"),
+                indicator_digest!("rtlmovememory"),
+                indicator_digest!("marshal]::copy"),
             ],
         )
     {

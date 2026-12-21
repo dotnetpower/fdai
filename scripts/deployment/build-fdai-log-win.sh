@@ -77,6 +77,7 @@ if [[ "$BUILD_LINUX" -eq 1 ]]; then
     exit 1
   fi
   echo "[fdai-log-win] Verified Linux binary: ${actual_ver}"
+  bash "${REPO_ROOT}/scripts/quality/check-fdai-log-win-binary-strings.sh" "$dst"
 fi
 
 if [[ "$BUILD_WINDOWS" -eq 1 ]]; then
@@ -95,10 +96,8 @@ if [[ "$BUILD_WINDOWS" -eq 1 ]]; then
   rm -f "${OUT_DIR}/fdai-log-win-windows-x86_64.exe" "${OUT_DIR}"/fdai-log-win-*-windows-x86_64.exe
   dst="${OUT_DIR}/fdai-log-win-${VERSION}-windows-x86_64.exe"
   cp -f "$src" "$dst"
-  if command -v x86_64-w64-mingw32-strip >/dev/null 2>&1; then
-    x86_64-w64-mingw32-strip "$dst" || true
-  fi
   chmod 0644 "$dst"
+  bash "${REPO_ROOT}/scripts/quality/check-fdai-log-win-binary-strings.sh" "$dst"
 fi
 
 printf '%s\n' "$VERSION" > "${OUT_DIR}/fdai-log-win.version"

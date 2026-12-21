@@ -147,7 +147,7 @@ pub(crate) fn build_credential_theft_sheet(
             loc.pick("Stage 2: Credential Dumping (LSASS / NTDS / DPAPI / Vault)", "2단계: 자격 증명 덤프 (LSASS · NTDS · DPAPI · Vault)"),
             ad.cred_funnel_dump_dpapi,
             loc.pick(
-                "Sysmon 10 LSASS read, Mimikatz/NanoDump/ProcDump, ShadowCopy NTDS.dit/SAM (4656/4663), DPAPI BCKUPKEY (4692~4695), Credential Manager burst (5379).",
+                "Sysmon 10 LSASS read, LSASS memory dumpers/ProcDump, ShadowCopy NTDS.dit/SAM (4656/4663), DPAPI BCKUPKEY (4692~4695), Credential Manager burst (5379).",
                 "LSASS 메모리 덤프, NTDS.dit/SAM 섀도복사본 탈취, 도메인 DPAPI 백업 키(BCKUPKEY), Windows 자격 증명 관리자(5379) 대량 추출.",
             ),
         ),

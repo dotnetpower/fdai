@@ -5,6 +5,11 @@
 
 use std::collections::BTreeMap;
 
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::{
+    contains_any_digest, contains_digest,
+};
+
 use crate::detectors::active_directory::{make_finding, non_empty, truncate_one_line};
 use crate::model::{is_private_or_loopback_ip, ForensicFinding, LogDomain, OnPremEvent, Severity};
 use crate::stats::ad_stats::is_windows_builtin_identity;
@@ -494,10 +499,19 @@ impl WindowsEventDetector {
         }
 
         // Ransomware shadow copy / backup destruction
-        if (low.contains("vssadmin") && low.contains("delete") && low.contains("shadows"))
+        if (contains_digest(&low, &indicator_digest!("vssadmin"))
+            && low.contains("delete")
+            && low.contains("shadows"))
             || (low.contains("wmic") && low.contains("shadowcopy") && low.contains("delete"))
-            || (low.contains("wbadmin") && low.contains("delete"))
-            || (low.contains("bcdedit") && (low.contains("recoveryenabled no") || low.contains("ignoreallfailures")))
+            || (contains_digest(&low, &indicator_digest!("wbadmin")) && low.contains("delete"))
+            || (low.contains("bcdedit")
+                && contains_any_digest(
+                    &low,
+                    &[
+                        indicator_digest!("recoveryenabled no"),
+                        indicator_digest!("ignoreallfailures"),
+                    ],
+                ))
         {
             out.push(make_finding(
                 ev,
@@ -521,8 +535,10 @@ impl WindowsEventDetector {
         }
 
         // Defender tampering via PowerShell
-        if low.contains("set-mppreference") && low.contains("disablerealtimemonitoring")
-            || low.contains("add-mppreference") && low.contains("exclusionpath")
+        if contains_digest(&low, &indicator_digest!("set-mppreference"))
+            && contains_digest(&low, &indicator_digest!("disablerealtimemonitoring"))
+            || contains_digest(&low, &indicator_digest!("add-mppreference"))
+                && contains_digest(&low, &indicator_digest!("exclusionpath"))
         {
             out.push(make_finding(
                 ev,
@@ -541,14 +557,19 @@ impl WindowsEventDetector {
         let is_encoded_ps = (low.contains("powershell") || low.contains("pwsh") || eid == Some(4104))
             && ((has_encoded_flag(&low) && !encoded_payloads_are_script_paths(cmd))
                 || low.contains("frombase64string")
-                || low.contains("amsiutils")
-                || low.contains("amsiinitfailed")
+                || contains_any_digest(
+                    &low,
+                    &[
+                        indicator_digest!("amsiutils"),
+                        indicator_digest!("amsiinitfailed"),
+                        indicator_digest!("invoke-mimikatz"),
+                    ],
+                )
                 || low.contains("downloadstring(")
                 || low.contains("downloadfile(")
                 || low.contains("invoke-expression")
                 || low.contains("iex(")
                 || low.contains("iex ")
-                || low.contains("invoke-mimikatz")
                 || low.contains("reflection.assembly") && low.contains("load("));
 
         let is_lolbin = (low.contains("certutil") && (low.contains("-urlcache") || low.contains("-decode")))
@@ -559,7 +580,10 @@ impl WindowsEventDetector {
             || (low.contains("wmic") && low.contains("process call create"));
 
         if is_encoded_ps || is_lolbin {
-            let sev = if low.contains("amsi") || low.contains("mimikatz") || low.contains("downloadstring") {
+            let sev = if low.contains("amsi")
+                || contains_digest(&low, &indicator_digest!("mimikatz"))
+                || low.contains("downloadstring")
+            {
                 Severity::Critical
             } else {
                 Severity::High

@@ -39,6 +39,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "%2577ebui_wsma_http",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Edge IDS: cisco_iosxe_webui_anomaly cve-2023-20198 unauthorized privilege-15 user",
     },
     ThreatRuleSpec {
@@ -61,6 +62,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "cisco_fmc_edge_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Firewall Telemetry: cisco_fmc_edge_alert cve-2026-20131 anomalous management session",
     },
     ThreatRuleSpec {
@@ -81,6 +83,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "vmanage_auth_bypass_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "SD-WAN Audit: cisco_sdwan_control_bypass vmanage_auth_bypass_alert",
     },
     ThreatRuleSpec {
@@ -103,6 +106,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "sonicwall_sslvpn_bypass_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "VPN Gateway: sonicwall_sslvpn_bypass_alert cve-2026-15409 unauthorized session",
     },
     ThreatRuleSpec {
@@ -125,6 +129,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "/clients/mycrl",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Edge Firewall: checkpoint_gw_file_read_alert cve-2024-24919 remote file probe",
     },
     ThreatRuleSpec {
@@ -145,6 +150,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "juniper_jweb_env_tamper",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Router IDS: juniper_jweb_env_tamper cve-2023-36845 management interface alert",
     },
     ThreatRuleSpec {
@@ -167,6 +173,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "x-f5-auth-token",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "ADC Audit: f5_icontrol_rest_bypass request to /mgmt/tm/util/bash",
     },
     ThreatRuleSpec {
@@ -188,6 +195,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "/developmentserver/metadatauploader",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "ERP WAF: sap_netweaver_metadatauploader cve-2025-31324 unauthenticated upload",
     },
     ThreatRuleSpec {
@@ -209,6 +217,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "cleo_mft_autorun_abuse",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "MFT Sensor: cleo_mft_autorun_abuse cve-2024-55956 suspicious autorun write",
     },
     ThreatRuleSpec {
@@ -231,6 +240,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "/helpdesk/webobjects/helpdesk.woa/ajax/",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "ITSM WAF: solarwinds_whd_auth_bypass cve-2024-28987 helpdesk API alert",
     },
     ThreatRuleSpec {
@@ -252,6 +262,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "classpathxmlapplicationcontext",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Broker IDS: activemq_openwire_classinfo cve-2023-46604 port 61616 anomaly",
     },
     ThreatRuleSpec {
@@ -272,6 +283,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "struts2_uploadfilename_override",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "App WAF: struts2_uploadfilename_override cve-2023-50164 case-mismatch param",
     },
     ThreatRuleSpec {
@@ -292,6 +304,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "tomcat_partial_put_session",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "WAF Alert: tomcat_partial_put_session cve-2025-24813 content-range session write",
     },
     ThreatRuleSpec {
@@ -312,6 +325,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "panos_globalprotect_2026_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Edge Telemetry: panos_globalprotect_2026_alert cve-2026-0257 detected",
     },
     ThreatRuleSpec {
@@ -332,6 +346,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "whatsupgold_getfilewithoutzip",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "NMS WAF: whatsupgold_getfilewithoutzip cve-2024-4885 unauthorized file call",
     },
     ThreatRuleSpec {
@@ -355,6 +370,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "/mifs/rs/api/v2/featureusage",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "MDM Gateway: ivanti_epmm_api_bypass cve-2025-4427 blocked",
     },
     ThreatRuleSpec {
@@ -376,6 +392,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "qlik_sense_tunnel_abuse",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "BI Proxy: qlik_sense_tunnel_abuse cve-2023-41265 anomalous header",
     },
     ThreatRuleSpec {
@@ -397,6 +414,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "vcenter_dcerpc_overflow_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Virtualization IDS: vcenter_dcerpc_overflow_alert cve-2024-38812 port 2012",
     },
     ThreatRuleSpec {
@@ -418,6 +436,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "/app?service=page/setupcompleted",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Print Server WAF: papercut_setupcompleted_bypass cve-2023-27350",
     },
     ThreatRuleSpec {
@@ -439,6 +458,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "rejetto_hfs_template_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "HTTP Sensor: rejetto_hfs_session_forge cve-2024-23692 server_code mutation",
     },
     // =========================================================================
@@ -467,6 +487,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "replicaof ",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Cache Guard: redis_unauth_config_set_dir attempted dbfilename authorized_keys",
     },
     ThreatRuleSpec {
@@ -489,6 +510,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "dropdatabase",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "DB Audit: mongodb_unauth_dropdatabase created collection READ_ME_TO_RECOVER",
     },
     ThreatRuleSpec {
@@ -509,6 +531,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "elasticsearch_unauth_snapshot_export",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Search Audit: elasticsearch_unauth_snapshot_export external repository registered",
     },
     ThreatRuleSpec {
@@ -529,6 +552,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "memcached_exposed_flush_all",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Network Guard: memcached_unauth_stats_items external client on port 11211",
     },
     ThreatRuleSpec {
@@ -549,6 +573,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "unkeyed_x_forwarded_host_poison",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "CDN WAF: web_cache_poisoning_detected unkeyed_x_forwarded_host_poison",
     },
     ThreatRuleSpec {
@@ -569,6 +594,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "websocket_session_hijack_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Ingress Proxy: cswsh_origin_mismatch WebSocket upgrade from untrusted origin",
     },
     ThreatRuleSpec {
@@ -589,6 +615,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "xsl:stylesheet document(",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "XML Gateway: xslt_injection_detected unauthorized xsl:stylesheet document() call",
     },
     ThreatRuleSpec {
@@ -610,6 +637,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "<!--#exec",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Edge WAF: ssi_directive_injection blocked <!--#exec in template input",
     },
     ThreatRuleSpec {
@@ -630,6 +658,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "x_http_method_override_acl_bypass",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "API Gateway: http_verb_tampering_bypass attempted DELETE via override header",
     },
     ThreatRuleSpec {
@@ -650,6 +679,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "archive_entry_escapes_root",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Upload Scanner: zip_slip_traversal_blocked archive_entry_escapes_root",
     },
     ThreatRuleSpec {
@@ -670,6 +700,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "imagetragick_delegate_abuse",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Media Processor: svg_ssrf_foreignobject_alert blocked external URI reference",
     },
     ThreatRuleSpec {
@@ -690,6 +721,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "oauth_redirect_uri_mismatch_abuse",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "IdP Proxy: oauth_pkce_downgrade_detected code_challenge stripped on token exchange",
     },
     ThreatRuleSpec {
@@ -710,6 +742,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "golden_saml_assertion_anomaly",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "SSO Validator: saml_xsw_signature_wrapping duplicate unsigned Assertion element",
     },
     ThreatRuleSpec {
@@ -730,6 +763,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "grpc_stream_frame_abuse",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Envoy Mesh: grpc_reflection_enum_alert external probe to ServerReflectionInfo",
     },
     ThreatRuleSpec {
@@ -750,6 +784,7 @@ pub(super) const RULES_KEV_EDGE_DB: &[ThreatRuleSpec] = &[
             "x_forwarded_host_reset_hijack",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Auth WAF: host_header_reset_poisoning untrusted Host on /password/forgot",
     },
 ];

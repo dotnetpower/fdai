@@ -37,6 +37,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "unlikelytravel",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Entra SignIn riskEventTypes=unlikelyTravel user=ops@contoso.local",
     },
     ThreatRuleSpec {
@@ -64,6 +65,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "mfa_request_flood",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Entra SignIn alert=mfa_fatigue errorCode=500121 repeated denials",
     },
     ThreatRuleSpec {
@@ -87,6 +89,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "evilginx",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Entra Identity Protection riskEvent=anomalousToken aitm_session_replay",
     },
     ThreatRuleSpec {
@@ -109,6 +112,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "add delegated permission grant",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Entra Audit operation=Consent to application scope=Mail.ReadWrite Files.Read.All",
     },
     ThreatRuleSpec {
@@ -131,6 +135,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "addkey",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Entra DirectoryAudit activity=Add service principal credentials app=prod-sync",
     },
     ThreatRuleSpec {
@@ -153,6 +158,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "updateassumeroledocument",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "ARM Audit operation=Microsoft.ManagedIdentity/userAssignedIdentities/federatedIdentityCredentials/write",
     },
     ThreatRuleSpec {
@@ -176,6 +182,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "setiampolicy",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Azure Activity operation=Microsoft.Authorization/roleAssignments/write role=Owner",
     },
     ThreatRuleSpec {
@@ -197,6 +204,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "conditional_access_bypass",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Entra Audit activity=Delete conditional access policy target=Require-MFA-Admins",
     },
     ThreatRuleSpec {
@@ -220,6 +228,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "activitylogalerts/delete",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "CloudTrail eventName=StopLogging trail=org-master-audit",
     },
     ThreatRuleSpec {
@@ -242,6 +251,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "purgeprotection=false",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Azure KeyVault audit: keyvault_mass_secret_dump (64 secrets in 12s)",
     },
     ThreatRuleSpec {
@@ -264,6 +274,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "publicaccessblock_deleted",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Azure ARM operation=Microsoft.Storage/storageAccounts/listKeys/action",
     },
     ThreatRuleSpec {
@@ -286,6 +297,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "share_snapshot_external",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Azure Activity operation=Microsoft.Compute/snapshots/beginGetAccess/action",
     },
     ThreatRuleSpec {
@@ -308,6 +320,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "deletebackupvault",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "RecoveryServicesVault mutation softDeleteState=Disabled deleteRecoveryPoint",
     },
     ThreatRuleSpec {
@@ -330,6 +343,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "destroycryptokeyversion",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AWS KMS CloudTrail eventName=ScheduleKeyDeletion pendingWindowInDays=7",
     },
     ThreatRuleSpec {
@@ -351,6 +365,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "firewallrules/write 0.0.0.0",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AWS EC2 AuthorizeSecurityGroupIngress 0.0.0.0/0 port=22,3389",
     },
     ThreatRuleSpec {
@@ -371,6 +386,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "cannotdelete_lock_removed",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "ARM Activity operation=Microsoft.Authorization/locks/delete lock=prod-db-lock",
     },
     ThreatRuleSpec {
@@ -392,6 +408,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "detachpolicy",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "ARM Audit operation=Microsoft.Authorization/policyAssignments/delete",
     },
     ThreatRuleSpec {
@@ -413,6 +430,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "customscriptextension",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Azure ARM operation=Microsoft.Compute/virtualMachines/runCommand/action",
     },
     ThreatRuleSpec {
@@ -435,6 +453,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "hidden_inbox_forward_rule",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "M365 UAL operation=New-InboxRule ForwardingSmtpAddress=external@drop.example",
     },
     ThreatRuleSpec {
@@ -456,6 +475,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "pim_unapproved_activation",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AWS STS alert: cross_account_assumerole_anomaly role=arn:aws:iam::999999:role/Admin",
     },
     ThreatRuleSpec {
@@ -478,6 +498,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "unapproved_gpu_fleet_provision",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Cloud Billing Guard: unapproved_gpu_fleet_provision sku=Standard_ND96asr_v4 count=16",
     },
     ThreatRuleSpec {
@@ -499,6 +520,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "oauth2/v2.0/devicecode anomaly",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Entra SignIn authenticationProtocol=deviceCode devicecode_phishing_detected",
     },
     ThreatRuleSpec {
@@ -520,6 +542,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "cross_tenant_sync_backdoor",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Entra Audit operation=Invite external user b2b_guest_admin_assigned",
     },
     ThreatRuleSpec {
@@ -541,6 +564,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "dangling_dns_claim_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "DNS Integrity Monitor: subdomain_takeover_detected dangling_cname_azurewebsites",
     },
     // =========================================================================
@@ -566,6 +590,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "k8s_privileged_pod_created",
         ],
         exclude_any: &["kube-system-approved-cni"],
+        #[cfg(test)]
         sample_trigger: "K8s Audit verb=create resource=pods securityContext={\"privileged\":true}",
     },
     ThreatRuleSpec {
@@ -588,6 +613,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "k8s_host_namespace_breakout",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Audit pod spec contains \"hostPID\":true in namespace default",
     },
     ThreatRuleSpec {
@@ -610,6 +636,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "hostpath: /root",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Admission Alert: pod mounts hostPath /var/run/docker.sock",
     },
     ThreatRuleSpec {
@@ -627,6 +654,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
         all_of: &["clusterrolebinding"],
         any_of: &["cluster-admin", "system:masters", "wildcard_verb_star"],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Audit verb=create kind=ClusterRoleBinding roleRef=cluster-admin",
     },
     ThreatRuleSpec {
@@ -648,6 +676,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "k8s_mass_secret_list",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Audit verb=list resource=secrets k8s_mass_secret_list actor=sa:default",
     },
     ThreatRuleSpec {
@@ -669,6 +698,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "k8s_pod_exec_shell",
         ],
         exclude_any: &["approved-breakglass"],
+        #[cfg(test)]
         sample_trigger: "K8s Audit subresource=pods/exec namespace=prod-payments cmd=/bin/sh",
     },
     ThreatRuleSpec {
@@ -690,6 +720,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             ":10250/runningpods",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Node telemetry: kubelet_anonymous_exec request to :10250/run/default/app",
     },
     ThreatRuleSpec {
@@ -711,6 +742,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "admission_webhook_bypass",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Audit resource=validatingwebhookconfigurations delete gatekeeper-webhook",
     },
     ThreatRuleSpec {
@@ -732,6 +764,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "static_pod_backdoor",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Node Alert: unauthorized write to /etc/kubernetes/manifests/shadow-agent.yaml",
     },
     ThreatRuleSpec {
@@ -753,6 +786,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "sa_token_exfil_detected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Runtime EDR: unexpected process read /var/run/secrets/kubernetes.io/serviceaccount/token",
     },
     ThreatRuleSpec {
@@ -774,6 +808,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "untrusted_registry_pull",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "AKS Admission: unsigned_image_policy_violation image=unknown.reg/miner:latest",
     },
     ThreatRuleSpec {
@@ -796,6 +831,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "container_escape_detected",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Falco/EDR: nsenter --target 1 --mount --uts --ipc --net --pid",
     },
     ThreatRuleSpec {
@@ -817,6 +853,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "etcd_unauth_access",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Host audit: etcdctl get /registry/secrets --prefix --keys-only",
     },
     ThreatRuleSpec {
@@ -838,6 +875,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "cluster_dns_poisoning",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Audit verb=patch resource=configmaps/coredns coredns_configmap_tampered",
     },
     ThreatRuleSpec {
@@ -859,6 +897,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "kubectl debug --image=",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "K8s Audit verb=update subresource=pods/ephemeralcontainers ns=prod",
     },
     ThreatRuleSpec {
@@ -880,6 +919,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "cicd_pipeline_poisoning",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "CI Guard: pull_request_target_injection untrusted PR title evaluated in run step",
     },
     ThreatRuleSpec {
@@ -902,6 +942,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "typosquat_package_alert",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Build Sandbox: npm_postinstall_secret_exfil reading process.env.NPM_TOKEN",
     },
     ThreatRuleSpec {
@@ -923,6 +964,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "ci_oidc_token_exfil",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Runner EDR: unauthorized curl to ACTIONS_ID_TOKEN_REQUEST_URL ci_oidc_token_exfil",
     },
     ThreatRuleSpec {
@@ -944,6 +986,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "gitops_untrusted_source",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "GitOps Audit: argocd_repourl_hijack pointed prod-app to external mirror",
     },
     ThreatRuleSpec {
@@ -965,6 +1008,7 @@ pub(super) const RULES_CLOUD_IAM_K8S: &[ThreatRuleSpec] = &[
             "artifact_digest_tampered",
         ],
         exclude_any: &[],
+        #[cfg(test)]
         sample_trigger: "Release Verifier: slsa_provenance_failed artifact_digest_tampered on image tag",
     },
 ];

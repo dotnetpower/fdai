@@ -67,10 +67,46 @@ fn main() {
     };
 
     let rc_path = out_dir.join("fdai_log_win_version.rc");
+    let manifest_path = out_dir.join("fdai_log_win.manifest");
     let obj_path = out_dir.join("fdai_log_win_version.o");
 
+    let manifest_contents = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="{major}.{minor}.{patch}.{build_num}" processorArchitecture="*" name="FDAI.LogWin.CLI" type="win32"/>
+  <description>FDAI On-Premises Windows/AD/Exchange DFIR Log Analyzer</description>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}}"/>
+      <supportedOS Id="{{1f676c76-80e1-4239-95bb-83d0f6d0da78}}"/>
+      <supportedOS Id="{{4a2f28e3-53b9-4441-ba9c-d69d4a4a6e38}}"/>
+      <supportedOS Id="{{35138b9a-5d96-4fbd-8e2d-a2440225f93a}}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+"#
+    );
+
+    if fs::write(&manifest_path, manifest_contents).is_err() {
+        return;
+    }
+
     let rc_contents = format!(
-        r#"1 VERSIONINFO
+        r#"1 24 "fdai_log_win.manifest"
+
+1 VERSIONINFO
 FILEVERSION {major},{minor},{patch},{build_num}
 PRODUCTVERSION {major},{minor},{patch},{build_num}
 FILEFLAGSMASK 0x3fL
@@ -106,9 +142,15 @@ END
 
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     if target_env == "gnu" {
+        // Emit modern Windows 6.0+ console subsystem and standard DEP/ASLR PE security flags.
+        println!("cargo:rustc-link-arg-bin=fdai-log-win=-Wl,--subsystem,console:6.0");
+        println!("cargo:rustc-link-arg-bin=fdai-log-win=-Wl,--nxcompat");
+        println!("cargo:rustc-link-arg-bin=fdai-log-win=-Wl,--dynamicbase");
+        println!("cargo:rustc-link-arg-bin=fdai-log-win=-Wl,--high-entropy-va");
         let windres_candidates = ["x86_64-w64-mingw32-windres", "windres"];
         for tool in windres_candidates {
             let status = Command::new(tool)
+                .current_dir(&out_dir)
                 .arg(&rc_path)
                 .arg("-O")
                 .arg("coff")
@@ -138,6 +180,7 @@ END
         }
         for tool in rc_candidates {
             let status = Command::new(&tool)
+                .current_dir(&out_dir)
                 .arg("/nologo")
                 .arg("/fo")
                 .arg(&res_path)

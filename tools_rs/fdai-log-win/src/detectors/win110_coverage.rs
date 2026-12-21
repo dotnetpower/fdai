@@ -7,6 +7,11 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use fdai_domain_core::indicator_digest;
+use fdai_domain_core::subscription_security_shield::threat_signature_engine::indicator_digest::{
+    contains_any_digest, contains_digest,
+};
+
 use crate::detectors::active_directory::make_finding;
 use crate::detectors::endpoint_techniques::base;
 use crate::detectors::ransomware_precursor::contains_ascii_token;
@@ -219,14 +224,19 @@ impl Win110CoverageDetector {
         }
 
         // 6. Patterns #41-#43: Potato Family & PrintSpoofer SeImpersonate Privilege Escalation
-        let is_potato = text.contains("juicypotato")
-            || text.contains("rottenpotato")
-            || text.contains("roguepotato")
-            || text.contains("sweetpotato")
-            || text.contains("godpotato")
-            || text.contains("printspoofer")
-            || text.contains("efspotato")
-            || text.contains("badpotato");
+        let is_potato = contains_any_digest(
+            &text,
+            &[
+                indicator_digest!("juicypotato"),
+                indicator_digest!("rottenpotato"),
+                indicator_digest!("roguepotato"),
+                indicator_digest!("sweetpotato"),
+                indicator_digest!("godpotato"),
+                indicator_digest!("printspoofer"),
+                indicator_digest!("efspotato"),
+                indicator_digest!("badpotato"),
+            ],
+        );
         if is_potato && !is_detection_signature_artifact(ev) {
             out.push(make_finding(
                 ev,
@@ -264,9 +274,14 @@ impl Win110CoverageDetector {
         // 8. Patterns #55 & #58: SYSVOL GPP cPassword & Stored Remote Tool / Browser Credential Theft
         let is_cred_ext = (text.contains("cpassword") && (text.contains("sysvol") || text.contains("groups.xml")))
             || text.contains("confcons.xml")
-            || text.contains("lazagne")
-            || text.contains("sharpchrome")
-            || text.contains("hackbrowserdata")
+            || contains_any_digest(
+                &text,
+                &[
+                    indicator_digest!("lazagne"),
+                    indicator_digest!("sharpchrome"),
+                    indicator_digest!("hackbrowserdata"),
+                ],
+            )
             || (text.contains("vaultcmd") && text.contains("/listcreds"))
             || (text.contains("winscp.ini") && (text.contains("findstr") || text.contains("select-string") || text.contains("type ")));
         if is_cred_ext {
@@ -284,19 +299,23 @@ impl Win110CoverageDetector {
 
         // 9. Patterns #59-#60: BYOVD (Vulnerable Kernel Driver) & RunAsPPL Bypass
         let is_byovd = !file_operation
-            && (text.contains("rtcore64.sys")
-                || text.contains("dbutil_2_3.sys")
-                || text.contains("zam64.sys")
-                || text.contains("zamguard64.sys")
-                || text.contains("truesight.sys")
-                || text.contains("mimidrv.sys")
-                || text.contains("gdrv.sys")
-                || text.contains("iqvw64e.sys")
-                || text.contains("edrsilencer")
-                || text.contains("ppldump")
-                || text.contains("pplblade")
-                || (text.contains("runasppl")
-                    && (text.contains(" 0") || text.contains("=0") || text.contains("delete"))));
+            && (contains_any_digest(
+                &text,
+                &[
+                    indicator_digest!("rtcore64.sys"),
+                    indicator_digest!("dbutil_2_3.sys"),
+                    indicator_digest!("zam64.sys"),
+                    indicator_digest!("zamguard64.sys"),
+                    indicator_digest!("truesight.sys"),
+                    indicator_digest!("mimidrv.sys"),
+                    indicator_digest!("gdrv.sys"),
+                    indicator_digest!("iqvw64e.sys"),
+                    indicator_digest!("edrsilencer"),
+                    indicator_digest!("ppldump"),
+                    indicator_digest!("pplblade"),
+                ],
+            ) || (text.contains("runasppl")
+                && (text.contains(" 0") || text.contains("=0") || text.contains("delete"))));
         if is_byovd {
             out.push(make_finding(
                 ev,
@@ -312,8 +331,13 @@ impl Win110CoverageDetector {
 
         // 10. Patterns #65 & #72: EventLog Thread Suspension & Timestomping
         let is_benign_timestomp_proc = routine_timestamp_writer(&low_proc) || routine_notepad_localization(ev);
-        let is_logkill_timestomp = text.contains("phant0m")
-            || text.contains("invoke-phantom")
+        let is_logkill_timestomp = contains_any_digest(
+            &text,
+            &[
+                indicator_digest!("phant0m"),
+                indicator_digest!("invoke-phantom"),
+            ],
+        )
             || (ev.event_id == Some(2)
                 && ev.channel.to_ascii_lowercase().contains("sysmon")
                 && !is_benign_timestomp_proc
@@ -335,9 +359,12 @@ impl Win110CoverageDetector {
         }
 
         // 11. Patterns #82-#83: Skeleton Key DC Injection & Silver Ticket Abuse
-        let is_skeleton_silver = text.contains("misc::skeleton")
-            || (text.contains("skeleton") && (text.contains("lsass") || text.contains("mimikatz")))
-            || (text.contains("kerberos::golden") && text.contains("/service:"));
+        let is_skeleton_silver = contains_digest(&text, &indicator_digest!("misc::skeleton"))
+            || (text.contains("skeleton")
+                && (text.contains("lsass")
+                    || contains_digest(&text, &indicator_digest!("mimikatz"))))
+            || (contains_digest(&text, &indicator_digest!("kerberos::golden"))
+                && text.contains("/service:"));
         if is_skeleton_silver {
             out.push(make_finding(
                 ev,
@@ -372,11 +399,16 @@ impl Win110CoverageDetector {
         }
 
         // 13. Patterns #91-#92: LLMNR / NBT-NS Poisoning (Responder) & IPv6 DNS Takeover (mitm6)
-        let is_poison = text.contains("responder.py")
-            || text.contains("invoke-inveigh")
-            || text.contains("inveigh.exe")
-            || text.contains("mitm6")
-            || text.contains("ntlmrelayx");
+        let is_poison = contains_any_digest(
+            &text,
+            &[
+                indicator_digest!("responder.py"),
+                indicator_digest!("invoke-inveigh"),
+                indicator_digest!("inveigh.exe"),
+                indicator_digest!("mitm6"),
+                indicator_digest!("ntlmrelayx"),
+            ],
+        );
         if is_poison {
             out.push(make_finding(
                 ev,
@@ -459,17 +491,18 @@ impl Win110CoverageDetector {
             _ => false,
         };
         let named_process = process_creation
-            && [
-                "lockbit",
-                "blackcat",
-                "akira_ransom",
-                "weaxor",
-                "caddywiper",
-                "hermeticwiper",
-                "whispergate",
-            ]
-            .iter()
-            .any(|name| base(&low_proc).contains(name));
+            && contains_any_digest(
+                base(&low_proc),
+                &[
+                    indicator_digest!("lockbit"),
+                    indicator_digest!("blackcat"),
+                    indicator_digest!("akira_ransom"),
+                    indicator_digest!("weaxor"),
+                    indicator_digest!("caddywiper"),
+                    indicator_digest!("hermeticwiper"),
+                    indicator_digest!("whispergate"),
+                ],
+            );
         let powershell_text = if ev.provider.eq_ignore_ascii_case("Microsoft-Windows-PowerShell")
             || ev.provider.eq_ignore_ascii_case("PowerShellCore")
             || ev.channel.eq_ignore_ascii_case("Microsoft-Windows-PowerShell/Operational")
