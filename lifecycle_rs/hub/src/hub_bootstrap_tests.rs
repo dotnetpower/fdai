@@ -494,6 +494,8 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
         naming: None,
         planned_resources: None,
         release_hub_url: Some("https://hub.msfdai.com"),
+        release_version: Some("0.5.4"),
+        release_channel: Some("RELEASE"),
         edition: Some("lite-observe-alert"),
         default_lang: Some("ko"),
         stencil_profile_path: None,
@@ -506,6 +508,8 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
     assert!(spec.argv.windows(2).any(|w| w == ["--subscription", "00000000-1111-2222-3333-444444444444"]));
     assert!(spec.argv.windows(2).any(|w| w == ["--resource-group", "rg-fdai(prod)"]));
     assert!(spec.argv.windows(2).any(|w| w == ["--release-hub-url", "https://hub.msfdai.com"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--release-version", "0.5.4"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--channel", "RELEASE"]));
 
     let out = std::process::Command::new(&spec.script_path)
         .args(&spec.argv)
@@ -773,6 +777,8 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
         naming: Some(&naming),
         planned_resources: Some(&planned),
         release_hub_url: Some("https://hub.msfdai.com"),
+        release_version: None,
+        release_channel: None,
         edition: Some("lite-observe-alert"),
         default_lang: Some("ko"),
         stencil_profile_path: None,
@@ -930,6 +936,8 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         naming: Some(&naming_aca),
         planned_resources: Some(&planned_aks),
         release_hub_url: Some("https://hub.msfdai.com"),
+        release_version: Some("0.5.4"),
+        release_channel: Some("RELEASE"),
         edition: Some("lite-observe-alert"),
         default_lang: Some("ko"),
         stencil_profile_path: None,
@@ -1020,4 +1028,68 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         fixed_rows[0].get("name").and_then(Value::as_str),
         Some("privatelink.file.core.windows.net")
     );
+}
+
+#[test]
+fn release_version_validation_and_newest_semver_ordering_work() {
+    assert_eq!(validate_release_version("v0.5.4").unwrap(), "0.5.4");
+    assert_eq!(validate_release_version("0.5.10-rc.1").unwrap(), "0.5.10-rc.1");
+    assert_eq!(validate_release_version("").unwrap(), "");
+    assert!(validate_release_version("0.5.4; rm -rf /").is_err());
+    assert!(validate_release_version("latest").is_err());
+
+    assert_eq!(validate_release_channel("release").unwrap(), "RELEASE");
+    assert_eq!(validate_release_channel("rc").unwrap(), "RELEASE_CANDIDATE");
+    assert_eq!(validate_release_channel("DEV").unwrap(), "DEV");
+    assert!(validate_release_channel("nightly").is_err());
+
+    let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
+    {
+        let mut g = hub.data.write().unwrap();
+        g.accepted_catalog = Some(crate::hub_state::AcceptedCatalogState {
+            revision: 1,
+            sha256: String::from("abc"),
+            expires_at: String::from("2027-01-01T00:00:00Z"),
+            channels: std::collections::BTreeMap::new(),
+            releases: vec![
+                crate::hub_state::AcceptedCatalogRelease {
+                    release_id: String::from("0.5.0"),
+                    digest: String::from("sha256:050"),
+                    source_commit: String::new(),
+                    platform_tag: String::new(),
+                    channels: vec![String::from("RELEASE_CANDIDATE")],
+                    schema_target: None,
+                    schema_range: None,
+                    images: Vec::new(),
+                    recall_notices: Vec::new(),
+                    recalled: false,
+                },
+                crate::hub_state::AcceptedCatalogRelease {
+                    release_id: String::from("0.5.1"),
+                    digest: String::from("sha256:051"),
+                    source_commit: String::new(),
+                    platform_tag: String::new(),
+                    channels: vec![String::from("RELEASE_CANDIDATE")],
+                    schema_target: None,
+                    schema_range: None,
+                    images: Vec::new(),
+                    recall_notices: Vec::new(),
+                    recalled: false,
+                },
+            ],
+        });
+    }
+    let mut session = new_bootstrap_session(BootstrapDefaults::from_env());
+    session.live_catalog_releases = vec![
+        json!({ "release_id": "0.5.2", "channels": ["RELEASE_CANDIDATE", "RELEASE"], "platform_tag": "", "digest": "sha256:052", "image_count": 3, "source": "release_hub" }),
+        json!({ "release_id": "0.5.4", "channels": ["RELEASE_CANDIDATE", "RELEASE"], "platform_tag": "", "digest": "sha256:054", "image_count": 3, "source": "release_hub" }),
+    ];
+    let payload = render_status_payload(&session, &hub);
+    let ids: Vec<&str> = payload["available_releases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.get("release_id").and_then(Value::as_str))
+        .collect();
+    assert_eq!(ids, vec!["0.5.4", "0.5.2", "0.5.1", "0.5.0"]);
 }

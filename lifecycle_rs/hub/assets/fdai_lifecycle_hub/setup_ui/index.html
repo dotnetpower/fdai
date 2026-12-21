@@ -296,6 +296,13 @@
                     <p id="vnet-error" class="field-error" role="alert" hidden></p>
                   </div>
                   <div class="field">
+                    <label class="field-label" for="release-version-select" data-i18n="releaseVersionLabel">Release version</label>
+                    <select id="release-version-select" name="release_version">
+                      <option value="" data-i18n="releaseVersionLatest">Latest published (auto)</option>
+                    </select>
+                    <p id="release-version-help" class="hint" data-i18n="releaseVersionHelp">Defaults to the highest SemVer release on Release Hub. Select another version if needed.</p>
+                  </div>
+                  <div class="field">
                     <label class="field-label" for="edition-select" data-i18n="editionLabel">Console Edition</label>
                     <select id="edition-select" name="edition">
                       <option value="lite-observe-alert" data-i18n="editionLite">Lite · Observe &amp; Alert (Free, watermark-free)</option>

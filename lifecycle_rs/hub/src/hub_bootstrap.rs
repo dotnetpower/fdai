@@ -91,7 +91,8 @@ pub use crate::hub_bootstrap_validation::{
     build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
     build_bootstrap_plan_details_with_target, default_resource_group_name,
     validate_azure_resource_group, validate_azure_subscription_id, validate_bootstrap_edition,
-    validate_bootstrap_lang, validate_vnet_cidr, validate_vnet_name,
+    validate_bootstrap_lang, validate_release_channel, validate_release_version,
+    validate_vnet_cidr, validate_vnet_name,
 };
 
 #[derive(Clone, Debug)]
@@ -104,6 +105,8 @@ pub struct BootstrapDefaults {
     pub vnet_name: Option<String>,
     pub vnet_cidr: Option<String>,
     pub release_hub_url: String,
+    pub release_version: Option<String>,
+    pub release_channel: Option<String>,
     pub edition: String,
     pub default_lang: String,
 }
@@ -182,6 +185,16 @@ impl BootstrapDefaults {
             .ok()
             .and_then(|s| validate_vnet_cidr(&s).ok())
             .filter(|s| !s.is_empty());
+        let release_version = std::env::var("FDAI_BOOTSTRAP_RELEASE_VERSION")
+            .or_else(|_| std::env::var("FDAI_RELEASE_VERSION"))
+            .ok()
+            .and_then(|s| validate_release_version(&s).ok())
+            .filter(|s| !s.is_empty());
+        let release_channel = std::env::var("FDAI_BOOTSTRAP_RELEASE_CHANNEL")
+            .or_else(|_| std::env::var("FDAI_RELEASE_CHANNEL"))
+            .ok()
+            .and_then(|s| validate_release_channel(&s).ok())
+            .filter(|s| !s.is_empty());
         Self {
             runtime_platform,
             database_placement,
@@ -191,6 +204,8 @@ impl BootstrapDefaults {
             vnet_name,
             vnet_cidr,
             release_hub_url,
+            release_version,
+            release_channel,
             edition,
             default_lang,
         }
@@ -325,6 +340,10 @@ struct BootstrapSessionState {
     naming: NamingConvention,
     monthly_cost_ceiling: u64,
     release_hub_url: String,
+    release_version: Option<String>,
+    release_channel: Option<String>,
+    live_catalog_releases: Vec<Value>,
+    live_catalog_fetched_at_unix: u64,
     edition: String,
     default_lang: String,
     stencil_profile_json: Option<String>,
@@ -437,6 +456,10 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         naming: NamingConvention::default(),
         monthly_cost_ceiling: 1500,
         release_hub_url: defaults.release_hub_url,
+        release_version: defaults.release_version,
+        release_channel: defaults.release_channel,
+        live_catalog_releases: Vec::new(),
+        live_catalog_fetched_at_unix: 0,
         edition: defaults.edition,
         default_lang: defaults.default_lang,
         stencil_profile_json: None,
@@ -662,41 +685,7 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
     };
     let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
     let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
-    let available_releases: Vec<Value> = st
-        .data
-        .read()
-        .map(|guard| {
-            guard
-                .accepted_catalog
-                .as_ref()
-                .map(|c| {
-                    c.releases
-                        .iter()
-                        .filter(|r| !r.recalled)
-                        .filter_map(|r| {
-                            let mut channels: Vec<String> = r
-                                .channels
-                                .iter()
-                                .filter(|ch| st.dev_channel_enabled || !ch.eq_ignore_ascii_case("DEV"))
-                                .cloned()
-                                .collect();
-                            crate::hub_catalog::sort_channels_in_place(&mut channels);
-                            if !st.dev_channel_enabled && !r.channels.is_empty() && channels.is_empty() {
-                                return None;
-                            }
-                            Some(json!({
-                                "release_id": r.release_id,
-                                "channels": channels,
-                                "platform_tag": r.platform_tag,
-                                "digest": r.digest,
-                                "image_count": r.images.len(),
-                            }))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        })
-        .unwrap_or_default();
+    let available_releases = diagnostics::collect_sorted_available_releases(s, st);
     let guided_profile = json!({
         "region": s.region,
         "resource_group": effective_rg,
@@ -716,6 +705,8 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "monthly_cost_ceiling": s.monthly_cost_ceiling,
         "artifact_source": "hub",
         "release_hub_url": effective_release_hub_url,
+        "release_version": s.release_version,
+        "release_channel": s.release_channel,
         "edition": s.edition,
         "default_lang": s.default_lang,
         "edition_watermark_free": s.edition == "lite-observe-alert"
@@ -974,6 +965,41 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }
                 }
             }
+            if let Some(rv_val) = payload.get("release_version") {
+                if rv_val.is_null() {
+                    guard.release_version = None;
+                } else if let Some(raw_rv) = rv_val.as_str() {
+                    match validate_release_version(raw_rv) {
+                        Ok(valid_rv) => {
+                            guard.release_version = if valid_rv.is_empty() { None } else { Some(valid_rv) };
+                        }
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
+                } else {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_release_version"}));
+                }
+            }
+            if let Some(rc_val) = payload.get("release_channel") {
+                if rc_val.is_null() {
+                    guard.release_channel = None;
+                } else if let Some(raw_rc) = rc_val.as_str() {
+                    match validate_release_channel(raw_rc) {
+                        Ok(valid_rc) => {
+                            if valid_rc == "DEV" && !ctx.hub.dev_channel_enabled {
+                                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "dev_channel_not_enabled"}));
+                            }
+                            guard.release_channel = if valid_rc.is_empty() { None } else { Some(valid_rc) };
+                        }
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
+                } else {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_release_channel"}));
+                }
+            }
             if let Some(sp_val) = payload.get("stencil_profile_json") {
                 if sp_val.is_null() {
                     guard.stencil_profile_json = None;
@@ -1173,12 +1199,27 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     guard.vnet_cidr.as_deref(),
                 );
                 let cli_naming_suffix = format_equivalent_cli_naming_suffix(&guard.naming);
-                if !cli_naming_suffix.is_empty() {
-                    if let Some(last) = details.last_mut() {
-                        if last.starts_with("Equivalent CLI:") {
+                if let Some(last) = details.last_mut() {
+                    if last.starts_with("Equivalent CLI:") {
+                        if let Some(ref rv) = guard.release_version {
+                            last.push_str(&format!(" --release-version {rv}"));
+                        }
+                        if let Some(ref rc) = guard.release_channel {
+                            last.push_str(&format!(" --channel {rc}"));
+                        }
+                        if !cli_naming_suffix.is_empty() {
                             last.push_str(&cli_naming_suffix);
                         }
                     }
+                }
+                if let Some(ref rv) = guard.release_version {
+                    let ch_label = guard
+                        .release_channel
+                        .as_deref()
+                        .map(|c| format!(" [{c}]"))
+                        .unwrap_or_default();
+                    let insert_at = details.len().saturating_sub(1);
+                    details.insert(insert_at, format!("Release version: v{rv}{ch_label}"));
                 }
                 let stencil_hash = guard
                     .stencil_profile_json
@@ -1193,7 +1234,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 });
                 let planned_digest_part = planned_resources_digest_input(&planned_resources);
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     sel.runtime_platform,
                     sel.database_placement,
                     sel.deployment_mode,
@@ -1202,6 +1243,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     effective_tenant_id.as_deref().unwrap_or(""),
                     effective_rg,
                     effective_release_hub_url,
+                    guard.release_version.as_deref().unwrap_or(""),
+                    guard.release_channel.as_deref().unwrap_or(""),
                     guard.edition,
                     guard.default_lang,
                     stencil_hash,
@@ -1250,6 +1293,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "deployment_mode": sel.deployment_mode,
                         "edition": guard.edition,
                         "release_hub_url": effective_release_hub_url,
+                        "release_version": guard.release_version,
+                        "release_channel": guard.release_channel,
                         "vnet_name": effective_vnet_name,
                         "vnet_cidr": guard.vnet_cidr,
                     },
@@ -1454,6 +1499,23 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         .map(str::to_string)
         .unwrap_or_else(|| resolve_effective_release_hub_url(&guard, &ctx.hub));
 
+    let decision_release_version = review
+        .get("target")
+        .and_then(|t| t.get("release_version"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| guard.release_version.clone());
+    let decision_release_channel = review
+        .get("target")
+        .and_then(|t| t.get("release_channel"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| guard.release_channel.clone());
+
     guard.last_decision = Some(json!({
         "approved": approved,
         "request_id": decision_req_id,
@@ -1467,6 +1529,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         "vnet_name": decision_vnet_name,
         "vnet_cidr": decision_vnet_cidr,
         "release_hub_url": decision_release_hub_url,
+        "release_version": decision_release_version,
+        "release_channel": decision_release_channel,
     }));
     guard.review = None;
     guard.review_id = None;
@@ -1509,6 +1573,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         naming: Some(&decision_naming),
         planned_resources: Some(&decision_planned),
         release_hub_url: Some(&decision_release_hub_url),
+        release_version: decision_release_version.as_deref(),
+        release_channel: decision_release_channel.as_deref(),
         edition: Some(&decision_edition),
         default_lang: Some(&decision_lang),
         stencil_profile_path: ephemeral_stencil_path.as_deref(),
@@ -1683,6 +1749,7 @@ pub fn build_bootstrap_routes_with_defaults(
         .route("/setup/setup.js", get(handle_setup_js))
         .route("/setup/api/session", post(handle_setup_api_session))
         .route("/setup/api/status", get(handle_setup_api_status))
+        .route("/setup/api/releases", get(diagnostics::handle_setup_api_releases))
         .route("/setup/api/naming/preview", post(diagnostics::handle_setup_api_naming_preview))
         .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
         .route("/setup/api/logs", get(diagnostics::handle_setup_api_logs))

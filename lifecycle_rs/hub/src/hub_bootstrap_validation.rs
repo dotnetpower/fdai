@@ -28,6 +28,54 @@ pub fn validate_bootstrap_lang(raw: &str) -> Result<String, &'static str> {
     Err("invalid_bootstrap_lang")
 }
 
+/// Validate an optional canonical SemVer release version (empty means "latest published").
+pub fn validate_release_version(raw: &str) -> Result<String, &'static str> {
+    let t = raw.trim().trim_start_matches(['v', 'V']);
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    if t.len() > 64 {
+        return Err("invalid_release_version");
+    }
+    let (core, suffix) = match t.find(['-', '+']) {
+        Some(idx) => (&t[..idx], &t[idx + 1..]),
+        None => (t, ""),
+    };
+    let mut parts = core.split('.');
+    let Some(maj) = parts.next() else { return Err("invalid_release_version"); };
+    let Some(min) = parts.next() else { return Err("invalid_release_version"); };
+    let Some(pat) = parts.next() else { return Err("invalid_release_version"); };
+    if parts.next().is_some()
+        || maj.is_empty()
+        || min.is_empty()
+        || pat.is_empty()
+        || !maj.bytes().all(|b| b.is_ascii_digit())
+        || !min.bytes().all(|b| b.is_ascii_digit())
+        || !pat.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err("invalid_release_version");
+    }
+    if !suffix.is_empty()
+        && !suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return Err("invalid_release_version");
+    }
+    Ok(t.to_string())
+}
+
+/// Validate an optional release channel (`RELEASE`, `RELEASE_CANDIDATE`, or `DEV`).
+pub fn validate_release_channel(raw: &str) -> Result<String, &'static str> {
+    let t = raw.trim().to_ascii_uppercase();
+    match t.as_str() {
+        "" => Ok(String::new()),
+        "RELEASE" | "RELEASE_CANDIDATE" | "DEV" => Ok(t),
+        "RC" => Ok(String::from("RELEASE_CANDIDATE")),
+        _ => Err("invalid_release_channel"),
+    }
+}
+
 /// Validate an optional VNet name (empty means "use the generated default").
 pub fn validate_vnet_name(raw: &str) -> Result<String, &'static str> {
     let t = raw.trim();
