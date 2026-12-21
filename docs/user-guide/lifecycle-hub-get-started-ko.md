@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: d57ed1fdcbd5cacce314394ad9096d26bcfd4c4d
+translation_source_sha: 64cd6f87667559bc9beb7da35ed5ba002d5a1de7
 translation_revised: 2026-12-21
 ---
 
@@ -28,6 +28,36 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 - **AKS 배포 시 필수:** `kubectl`
 - **소스 체크아웃(`git clone`) 실행 시에만 필요:** `git`, Rust stable (`cargo`), `make`
 - **실행에 불필요:** Python과 Node.js는 필요하지 않습니다(사전 빌드된 UI 번들이 `fdai-hub` 바이너리에 내장되어 있으며 `lifecycle_rs/hub/ui/dist`에도 커밋되어 있습니다).
+
+### 선택: 클린 Linux VM에 사전 도구 설치
+
+Azure CLI(`az`)나 `jq`가 설치되어 있지 않은 새 Ubuntu/Debian 또는 RHEL/Rocky/AlmaLinux VM에서 시작하는 경우 아래 명령으로 한 번에 설치할 수 있습니다:
+
+```bash
+# Ubuntu / Debian: 기본 도구 + Azure CLI 설치
+sudo apt-get update && sudo apt-get install -y curl jq openssl ca-certificates git
+curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+
+# RHEL / Rocky / AlmaLinux: 기본 도구 + Azure CLI 설치
+# sudo dnf install -y curl jq openssl ca-certificates git
+# sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc
+# sudo dnf install -y https://packages.microsoft.com/config/rhel/9/packages-microsoft-prod.rpm
+# sudo dnf install -y azure-cli
+
+# 선택 (AKS 배포 시에만 필요): Azure CLI로 kubectl 설치
+sudo az aks install-cli
+
+# 선택 (경로 B 소스 체크아웃 실행 시에만 필요): Rust stable + make 설치
+# sudo apt-get install -y build-essential pkg-config libssl-dev
+# curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+# source "$HOME/.cargo/env"
+```
+
+설치 확인:
+
+```bash
+az version && jq --version && openssl version
+```
 
 ## 방법 1: 로컬 PC 또는 WSL2에서 시작하기
 

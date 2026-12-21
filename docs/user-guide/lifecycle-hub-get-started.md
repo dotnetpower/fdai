@@ -26,6 +26,36 @@ Install these tools on the machine where `fdai-hub` runs (Linux x86-64/ARM64, ma
 - **Required only when running from source (`git clone`):** `git`, Rust stable (`cargo`), `make`
 - **Not required to run:** Python and Node.js are not needed (the prebuilt UI bundle is embedded in `fdai-hub` and committed under `lifecycle_rs/hub/ui/dist`).
 
+### Optional: install prerequisites on a clean Linux VM
+
+If you are starting from a fresh Ubuntu/Debian or RHEL/Rocky/Alma Linux VM without Azure CLI (`az`) or `jq`:
+
+```bash
+# Ubuntu / Debian: base tools + Azure CLI
+sudo apt-get update && sudo apt-get install -y curl jq openssl ca-certificates git
+curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+
+# RHEL / Rocky / AlmaLinux: base tools + Azure CLI
+# sudo dnf install -y curl jq openssl ca-certificates git
+# sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc
+# sudo dnf install -y https://packages.microsoft.com/config/rhel/9/packages-microsoft-prod.rpm
+# sudo dnf install -y azure-cli
+
+# Optional (only if deploying AKS): install kubectl via Azure CLI
+sudo az aks install-cli
+
+# Optional (only if running Path B from source checkout): install Rust stable + make
+# sudo apt-get install -y build-essential pkg-config libssl-dev
+# curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+# source "$HOME/.cargo/env"
+```
+
+Verify the installed tools:
+
+```bash
+az version && jq --version && openssl version
+```
+
 ## Option 1: Start on a local PC or WSL2
 
 ### Path A - Release Hub one-line binary install (no Rust toolchain needed)
