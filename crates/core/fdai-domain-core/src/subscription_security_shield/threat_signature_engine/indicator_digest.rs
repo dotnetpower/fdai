@@ -1,10 +1,14 @@
 //! Compile-time one-way rolling digest matcher for high-signal threat indicators.
 //!
-//! Evaluates dual independent 64-bit polynomial rolling digests (128-bit effective digest)
-//! at compile time via `const fn` so source rules stay readable and auditable while
-//! compiled release binaries do not embed raw offensive tool/module command strings
-//! in `.rdata` (preventing static AV/Defender false positives on defensive DFIR binaries).
-//! No strings are ever obfuscated or reconstructed at runtime.
+//! Evaluates dual independent 64-bit polynomial digests (128-bit effective digest) and a
+//! scrambled 4-byte prefix hash at compile time via `const fn` so source rules stay readable
+//! and auditable while compiled release binaries do not embed raw offensive tool/module
+//! command strings in `.rdata` (preventing static AV/Defender false positives on defensive
+//! DFIR binaries). No strings are ever obfuscated or reconstructed at runtime.
+//!
+//! Substring scanning uses a single-pass 4-byte sliding window with a stack-allocated
+//! 1024-bit prefix bloom filter so multi-pattern scans run in O(haystack.len()) instead
+//! of O(patterns * haystack.len()).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -12,9 +16,45 @@ const BASE_1: u64 = 0x0000_0100_0000_01b3;
 const BASE_2: u64 = 0x9e37_79b9_7f4a_7c15;
 
 #[inline]
+pub const fn ascii_lower_u8(b: u8) -> u8 {
+    if b >= b'A' && b <= b'Z' {
+        b + 32
+    } else {
+        b
+    }
+}
+
+#[inline]
 const fn ascii_lower_val(b: u8) -> u64 {
-    let lower = if b >= b'A' && b <= b'Z' { b + 32 } else { b };
-    (lower as u64) + 1
+    (ascii_lower_u8(b) as u64) + 1
+}
+
+/// Bijective 32-bit avalanche mixer for 4-byte sliding windows.
+/// Used both at compile time (producing opaque integer constants with zero plaintext bytes
+/// in `.rdata`) and at runtime for single-pass prefix filtering.
+#[inline]
+#[must_use]
+pub const fn mix_prefix4(w: u32) -> u32 {
+    let mut x = w ^ (w >> 16);
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
+}
+
+/// Compute `mix_prefix4` on the first 4 ASCII-lowercased bytes of `bytes`.
+/// Returns `0` when `bytes.len() < 4`.
+#[inline]
+#[must_use]
+pub const fn prefix4_mix_of(bytes: &[u8]) -> u32 {
+    if bytes.len() < 4 {
+        return 0;
+    }
+    let w = ((ascii_lower_u8(bytes[0]) as u32) << 24)
+        | ((ascii_lower_u8(bytes[1]) as u32) << 16)
+        | ((ascii_lower_u8(bytes[2]) as u32) << 8)
+        | (ascii_lower_u8(bytes[3]) as u32);
+    mix_prefix4(w)
 }
 
 /// Compile-time one-way rolling digest of an ASCII case-insensitive indicator pattern.
@@ -25,10 +65,12 @@ pub struct IndicatorDigest {
     pub h2: u64,
     pub pow1: u64,
     pub pow2: u64,
+    pub prefix4_mix: u32,
 }
 
 impl IndicatorDigest {
-    /// Computes the dual 64-bit rolling digest of `bytes` (ASCII-lowercased) at compile time.
+    /// Computes the dual 64-bit digest and 4-byte prefix mixer of `bytes` (ASCII-lowercased)
+    /// at compile time.
     #[must_use]
     pub const fn from_ascii(bytes: &[u8]) -> Self {
         let len = bytes.len();
@@ -39,6 +81,7 @@ impl IndicatorDigest {
                 h2: 0,
                 pow1: 1,
                 pow2: 1,
+                prefix4_mix: 0,
             };
         }
         let mut h1: u64 = 0;
@@ -62,6 +105,7 @@ impl IndicatorDigest {
             h2,
             pow1,
             pow2,
+            prefix4_mix: prefix4_mix_of(bytes),
         }
     }
 }
@@ -79,12 +123,20 @@ macro_rules! indicator_digest {
     };
 }
 
-/// Returns `true` if `haystack` contains a substring matching `needle` (ASCII case-insensitive)
-/// in O(haystack.len()) time without allocating or reconstructing any pattern string.
-#[must_use]
-pub fn contains_digest(haystack: &str, needle: &IndicatorDigest) -> bool {
+#[inline]
+fn slice_matches_digest(slice: &[u8], target: &IndicatorDigest) -> bool {
+    let mut h1: u64 = 0;
+    let mut h2: u64 = 0;
+    for &b in slice {
+        let v = ascii_lower_val(b);
+        h1 = h1.wrapping_mul(BASE_1).wrapping_add(v);
+        h2 = h2.wrapping_mul(BASE_2).wrapping_add(v);
+    }
+    h1 == target.h1 && h2 == target.h2
+}
+
+fn contains_short_digest(bytes: &[u8], needle: &IndicatorDigest) -> bool {
     let k = needle.len;
-    let bytes = haystack.as_bytes();
     if k == 0 || bytes.len() < k {
         return false;
     }
@@ -116,10 +168,97 @@ pub fn contains_digest(haystack: &str, needle: &IndicatorDigest) -> bool {
     false
 }
 
-/// Returns `true` if `haystack` contains any of `needles` (ASCII case-insensitive).
+/// Returns `true` if `haystack` contains a substring matching `needle` (ASCII case-insensitive)
+/// in O(haystack.len()) time without allocating or reconstructing any pattern string.
+#[must_use]
+pub fn contains_digest(haystack: &str, needle: &IndicatorDigest) -> bool {
+    let k = needle.len;
+    let bytes = haystack.as_bytes();
+    if k == 0 || bytes.len() < k {
+        return false;
+    }
+    if k < 4 {
+        return contains_short_digest(bytes, needle);
+    }
+    let last_end = bytes.len() - k + 4;
+    let mut w: u32 = ((ascii_lower_u8(bytes[0]) as u32) << 16)
+        | ((ascii_lower_u8(bytes[1]) as u32) << 8)
+        | (ascii_lower_u8(bytes[2]) as u32);
+    for (i, &b) in bytes[3..last_end].iter().enumerate() {
+        w = (w << 8) | (ascii_lower_u8(b) as u32);
+        if mix_prefix4(w) == needle.prefix4_mix && slice_matches_digest(&bytes[i..i + k], needle) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if `haystack` contains any of `needles` (ASCII case-insensitive)
+/// using a single-pass 1024-bit 4-byte prefix bloom filter.
 #[must_use]
 pub fn contains_any_digest(haystack: &str, needles: &[IndicatorDigest]) -> bool {
-    needles.iter().any(|n| contains_digest(haystack, n))
+    if needles.is_empty() {
+        return false;
+    }
+    if needles.len() == 1 {
+        return contains_digest(haystack, &needles[0]);
+    }
+    let bytes = haystack.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+
+    let mut mask = [0u64; 16];
+    let mut min_long_len = usize::MAX;
+    let mut has_short = false;
+    for n in needles {
+        if n.len == 0 {
+            continue;
+        }
+        if n.len < 4 {
+            has_short = true;
+        } else {
+            if n.len < min_long_len {
+                min_long_len = n.len;
+            }
+            let slot = (n.prefix4_mix >> 22) as usize;
+            mask[slot >> 6] |= 1u64 << (slot & 63);
+        }
+    }
+
+    if has_short {
+        for n in needles {
+            if n.len > 0 && n.len < 4 && contains_short_digest(bytes, n) {
+                return true;
+            }
+        }
+    }
+
+    if min_long_len == usize::MAX || bytes.len() < min_long_len {
+        return false;
+    }
+
+    let last_end = bytes.len() - min_long_len + 4;
+    let mut w: u32 = ((ascii_lower_u8(bytes[0]) as u32) << 16)
+        | ((ascii_lower_u8(bytes[1]) as u32) << 8)
+        | (ascii_lower_u8(bytes[2]) as u32);
+    for (start, &b) in bytes[3..last_end].iter().enumerate() {
+        w = (w << 8) | (ascii_lower_u8(b) as u32);
+        let mix = mix_prefix4(w);
+        let slot = (mix >> 22) as usize;
+        if (mask[slot >> 6] & (1u64 << (slot & 63))) != 0 {
+            for n in needles {
+                if n.len >= 4
+                    && n.prefix4_mix == mix
+                    && start + n.len <= bytes.len()
+                    && slice_matches_digest(&bytes[start..start + n.len], n)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Returns `true` if `value` equals `target` (ASCII case-insensitive).
@@ -129,14 +268,7 @@ pub fn equals_digest(value: &str, target: &IndicatorDigest) -> bool {
     if bytes.len() != target.len {
         return false;
     }
-    let mut h1: u64 = 0;
-    let mut h2: u64 = 0;
-    for &b in bytes {
-        let v = ascii_lower_val(b);
-        h1 = h1.wrapping_mul(BASE_1).wrapping_add(v);
-        h2 = h2.wrapping_mul(BASE_2).wrapping_add(v);
-    }
-    h1 == target.h1 && h2 == target.h2
+    slice_matches_digest(bytes, target)
 }
 
 /// Returns `true` if `value` equals any of `targets` (ASCII case-insensitive).
@@ -173,5 +305,20 @@ mod tests {
         let exact = IndicatorDigest::from_ascii(b"mimilsa.log");
         assert!(equals_digest("MimiLsa.LOG", &exact));
         assert!(!equals_digest("mimilsa.log.bak", &exact));
+    }
+
+    #[test]
+    fn multi_pattern_bloom_matches_at_start_middle_and_end() {
+        let set = [
+            IndicatorDigest::from_ascii(b"sekurlsa::"),
+            IndicatorDigest::from_ascii(b"lsadump::dcsync"),
+            IndicatorDigest::from_ascii(b"godpotato"),
+            IndicatorDigest::from_ascii(b"amsiinitfailed"),
+        ];
+        assert!(contains_any_digest("SEKURLSA::logonpasswords", &set));
+        assert!(contains_any_digest("prefix GodPotato", &set));
+        assert!(contains_any_digest("foo lsadump::dcsync bar", &set));
+        assert!(contains_any_digest("tail amsiinitfailed", &set));
+        assert!(!contains_any_digest("completely normal entra signin json log", &set));
     }
 }

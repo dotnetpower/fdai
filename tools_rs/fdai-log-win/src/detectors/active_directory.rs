@@ -1378,6 +1378,16 @@ pub(crate) fn is_valid_network_source_ip(raw: &str) -> bool {
 /// `wbengine.exe`, `vssvc.exe`, `lsass.exe`, or authorized enterprise backup daemons) from
 /// interactive credential extraction tools (`ntdsutil`, `esentutl`, `vssadmin`, `powershell`, etc.).
 pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
+    // Fast-path: check actor identity before allocating lowercase strings.
+    let actor = ev.effective_actor();
+    let actor_short = actor.rsplit('\\').next().unwrap_or(actor).trim();
+    let is_dc_or_system = actor_short.ends_with('$')
+        || actor_short.eq_ignore_ascii_case("system")
+        || actor_short.eq_ignore_ascii_case("nt authority\\system");
+    if !is_dc_or_system {
+        return false;
+    }
+
     let cmd_low = ev.command_line.to_ascii_lowercase();
     let proc_low = ev.process_name.to_ascii_lowercase();
     let raw_low = ev.raw_excerpt.to_ascii_lowercase();
@@ -1418,12 +1428,6 @@ pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
         return false;
     }
 
-    let actor = ev.effective_actor();
-    let actor_short = actor.rsplit('\\').next().unwrap_or(actor).trim();
-    let is_dc_or_system = actor_short.ends_with('$')
-        || actor_short.eq_ignore_ascii_case("system")
-        || actor_short.eq_ignore_ascii_case("nt authority\\system");
-
     let legit_backup_procs = [
         "wbengine.exe",
         "vssvc.exe",
@@ -1436,11 +1440,9 @@ pub(crate) fn is_legitimate_dc_backup_ntds_access(ev: &OnPremEvent) -> bool {
         "clbackup.exe",
         "ntbackup.exe",
     ];
-    let has_legit_proc = legit_backup_procs
+    legit_backup_procs
         .iter()
-        .any(|p| proc_low.contains(p) || raw_low.contains(p));
-
-    is_dc_or_system && has_legit_proc
+        .any(|p| proc_low.contains(p) || raw_low.contains(p))
 }
 
 pub(crate) fn non_empty<'a>(primary: &'a str, fallback: &'a str) -> &'a str {

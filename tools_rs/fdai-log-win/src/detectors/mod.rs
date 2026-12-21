@@ -24,11 +24,13 @@ pub mod ransomware_precursor;
 pub mod win110_coverage;
 pub mod windows_event;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::corroboration::{
     build_host_time_coverage, derive_missing_log_requests, record_host_time_coverage,
@@ -54,8 +56,8 @@ use crate::model::{
     OnPremAnalysisReport, OnPremEvent, RuleHitSummary, Severity,
 };
 use crate::reader::{
-    compute_file_hashes, expand_input_paths_tolerant, is_archive_path, stream_input_path_dedup,
-    DedupIndex,
+    compute_file_hashes_with_progress, expand_input_paths_tolerant, is_archive_path,
+    stream_input_path_dedup, stream_input_path_dedup_with_progress, DedupIndex,
 };
 use crate::stats::ad_stats::AdAccessProfiler;
 use crate::stats::beacon_entropy::BeaconAndEntropyTracker;
@@ -477,29 +479,33 @@ impl OnPremStreamingEngine {
 
         // Deduplicate overlapping NTDS/ShadowCopy rules on the same event and suppress benign DC self-backup.
         let has_shadowcopy_019 = emitted.iter().any(|f| f.rule_id == "AD-SHADOWCOPY-019");
+        let has_sigma_ntds = emitted.iter().any(|f| f.rule_id == "SIGMA-AD-NTDS-004");
         let is_benign_dc_backup = is_legitimate_dc_backup_ntds_access(ev)
             || self
                 .allowlist
                 .is_authorized_backup(ev.effective_actor(), &ev.process_name);
-        // The signature also matches the bare shadow-copy device name, which every backup and VSS
-        // event carries; an NTDS extraction finding needs the directory database or its tooling.
-        let mentions_ntds = {
-            let hay = format!("{} {}", ev.command_line, ev.raw_excerpt).to_ascii_lowercase();
-            hay.contains("ntds") || hay.contains("ifm")
-        };
-        let ntds_registry_mention = ev.is_sysmon() && matches!(ev.event_id, Some(12..=14));
-        let omit_ntds_signature =
-            has_shadowcopy_019 || is_benign_dc_backup || !mentions_ntds || ntds_registry_mention;
-        if omit_ntds_signature {
-            emitted.retain(|f| {
-                if f.rule_id == "SIGMA-AD-NTDS-004" {
-                    return false;
-                }
-                if is_benign_dc_backup && f.rule_id == "AD-SHADOWCOPY-019" {
-                    return false;
-                }
-                true
-            });
+        // Only allocate lowercase text when SIGMA-AD-NTDS-004 actually fired on this event.
+        if has_sigma_ntds || (is_benign_dc_backup && has_shadowcopy_019) {
+            let mentions_ntds = if has_sigma_ntds && !has_shadowcopy_019 && !is_benign_dc_backup {
+                let hay = format!("{} {}", ev.command_line, ev.raw_excerpt).to_ascii_lowercase();
+                hay.contains("ntds") || hay.contains("ifm")
+            } else {
+                false
+            };
+            let ntds_registry_mention = ev.is_sysmon() && matches!(ev.event_id, Some(12..=14));
+            let omit_ntds_signature =
+                has_shadowcopy_019 || is_benign_dc_backup || !mentions_ntds || ntds_registry_mention;
+            if omit_ntds_signature {
+                emitted.retain(|f| {
+                    if f.rule_id == "SIGMA-AD-NTDS-004" {
+                        return false;
+                    }
+                    if is_benign_dc_backup && f.rule_id == "AD-SHADOWCOPY-019" {
+                        return false;
+                    }
+                    true
+                });
+            }
         }
 
         // Apply operator allowlist & NAT-proxy false-positive suppression on non-Critical spray alerts.
@@ -1228,39 +1234,112 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
     }
 
     let total_files = files.len();
+    let total_input_bytes: u64 = files
+        .iter()
+        .filter(|p| p.as_os_str() != "-")
+        .filter_map(|p| std::fs::metadata(p).ok().map(|m| m.len()))
+        .sum();
     if !opts.quiet {
+        let size_note = if total_input_bytes > 0 {
+            format!(" ({})", crate::cli_ui::format_bytes(total_input_bytes))
+        } else {
+            String::new()
+        };
         eprintln!(
             "\n{} {}",
             ui.step("[1/4]"),
-            ui.bold(&format!("총 {total_files}개 로그 파일 스트리밍 분석 시작"))
+            ui.bold(&format!("총 {total_files}개 로그 파일{size_note} 스트리밍 분석 시작"))
         );
     }
 
-    // Parallel SHA-256 + CRC32 pre-hashing across bounded OS threads (zero extra dependencies)
+    // Parallel SHA-256 + CRC32 pre-hashing with 1 MiB buffers and live byte-throughput progress
+    // (capped to 2 concurrent readers on large multi-GB inputs to avoid SSD/HDD seek thrashing).
     let workers = std::thread::available_parallelism()
         .map(|n| n.get().clamp(1, 6))
         .unwrap_or(2);
-    let file_hashes: Vec<(String, u32, u64)> = if total_files >= 2 && workers > 1 {
+    let hash_workers = if total_input_bytes >= 256 * 1024 * 1024 {
+        workers.min(2)
+    } else {
+        workers
+    };
+    let hash_started = Instant::now();
+    let hashed_bytes = AtomicU64::new(0);
+    let hash_done = AtomicBool::new(false);
+    let show_hash_progress = !opts.quiet && total_input_bytes >= 16 * 1024 * 1024;
+    let file_hashes: Vec<(String, u32, u64)> = {
         let mut results: Vec<(String, u32, u64)> = vec![(String::new(), 0, 0); total_files];
-        let chunk_sz = total_files.div_ceil(workers);
+        let effective_workers = hash_workers.min(total_files.max(1));
+        let chunk_sz = total_files.div_ceil(effective_workers);
         std::thread::scope(|s| {
+            let progress_handle = if show_hash_progress {
+                let ui_copy = ui;
+                let hb = &hashed_bytes;
+                let hd = &hash_done;
+                Some(s.spawn(move || {
+                    loop {
+                        let done_bytes = hb.load(Ordering::Relaxed).min(total_input_bytes);
+                        let pct = if total_input_bytes > 0 {
+                            (done_bytes as f64 * 100.0) / (total_input_bytes as f64)
+                        } else {
+                            100.0
+                        };
+                        let elapsed = hash_started.elapsed().as_secs_f64().max(0.05);
+                        let mb_per_s = (done_bytes as f64 / (1024.0 * 1024.0)) / elapsed;
+                        eprint!(
+                            "\r  {}  {} {}   ",
+                            ui_copy.render_percent_bar(pct, "[ 해시  ]"),
+                            ui_copy.accent("무결성 SHA-256 계산 중"),
+                            ui_copy.muted(&format!(
+                                "{} / {} · {:.0} MB/s · {}s",
+                                crate::cli_ui::format_bytes(done_bytes),
+                                crate::cli_ui::format_bytes(total_input_bytes),
+                                mb_per_s,
+                                hash_started.elapsed().as_secs()
+                            )),
+                        );
+                        let _ = std::io::stderr().flush();
+                        if hd.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                }))
+            } else {
+                None
+            };
+
             let mut handles = Vec::new();
             for (chunk_idx, res_chunk) in results.chunks_mut(chunk_sz).enumerate() {
                 let start = chunk_idx * chunk_sz;
                 let path_slice = &files[start..start + res_chunk.len()];
+                let hb = &hashed_bytes;
                 handles.push(s.spawn(move || {
                     for (slot, p) in res_chunk.iter_mut().zip(path_slice.iter()) {
-                        *slot = compute_file_hashes(p);
+                        *slot = compute_file_hashes_with_progress(p, Some(hb));
                     }
                 }));
             }
             for h in handles {
                 let _ = h.join();
             }
+            hash_done.store(true, Ordering::Relaxed);
+            if let Some(ph) = progress_handle {
+                let _ = ph.join();
+            }
         });
+        if show_hash_progress {
+            eprintln!(
+                "\r  {}  {} {}          ",
+                ui.render_percent_bar(100.0, "[ 해시  ]"),
+                ui.ok("✓ 무결성 해시 완료"),
+                ui.muted(&format!(
+                    "({} · {}s)",
+                    crate::cli_ui::format_bytes(total_input_bytes),
+                    hash_started.elapsed().as_secs()
+                )),
+            );
+        }
         results
-    } else {
-        files.iter().map(|p| compute_file_hashes(p)).collect()
     };
 
     let mut dedup = DedupIndex::default();
@@ -1466,10 +1545,46 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
             sha256_hex,
             file_size_bytes,
         };
-        let mut last_tick = Instant::now();
+        let file_started = Instant::now();
+        let last_tick_ms = Cell::new(0u64);
+        let cur_member_idx = Cell::new(0usize);
+        let cur_member_total = Cell::new(0usize);
+        let label_str = format!("[{:>3}/{:<3}]", current, total_files);
 
         let stream_outcome = catch_unwind(AssertUnwindSafe(|| {
-            stream_input_path_dedup(path, Some(&mut dedup), |ev| {
+            let mut on_member = |m_idx: usize, m_total: usize, _m_name: &str| {
+                cur_member_idx.set(m_idx);
+                cur_member_total.set(m_total);
+                let now_ms = file_started.elapsed().as_millis() as u64;
+                if !opts.quiet && now_ms.saturating_sub(last_tick_ms.get()) >= 150 {
+                    last_tick_ms.set(now_ms);
+                    let frac_pct = if total_files > 0 {
+                        let base = (current.saturating_sub(1)) as f64;
+                        let inner = if m_total > 0 {
+                            (m_idx.saturating_sub(1) as f64) / (m_total as f64)
+                        } else {
+                            0.0
+                        };
+                        ((base + inner) * 100.0) / (total_files as f64)
+                    } else {
+                        100.0
+                    };
+                    let member_tag = if m_total > 0 {
+                        format!(" [{m_idx}/{m_total}]")
+                    } else {
+                        format!(" [#{m_idx}]")
+                    };
+                    eprint!(
+                        "\r  {}  {}{} {}   ",
+                        ui.render_percent_bar(frac_pct, &label_str),
+                        ui.accent(&display_name),
+                        ui.muted(&member_tag),
+                        ui.muted(&format!("· {}s", started.elapsed().as_secs())),
+                    );
+                    let _ = std::io::stderr().flush();
+                }
+            };
+            stream_input_path_dedup_with_progress(path, Some(&mut dedup), Some(&mut on_member), |ev| {
                 meta.file_events = meta.file_events.saturating_add(1);
                 if ev.timestamp_ms > 0 {
                     meta.min_ts =
@@ -1484,23 +1599,46 @@ pub fn run_onprem_analysis(opts: &AnalyzeOptions) -> Result<OnPremAnalysisReport
                     .file_findings
                     .saturating_add(engine.ingest_event(&ev) as u64);
 
-                if !opts.quiet
-                    && meta.file_events.is_multiple_of(10_000)
-                    && last_tick.elapsed().as_millis() >= 400
-                {
-                    last_tick = Instant::now();
-                    let ev_str = crate::cli_ui::format_u64_commas(meta.file_events);
-                    eprint!(
-                        "\r  {}  {} {}   ",
-                        ui.render_progress_bar(current, total_files),
-                        ui.accent(&display_name),
-                        ui.muted(&format!(
-                            "({ev_str}건) · 경보 {} · {}s",
-                            engine.total_findings(),
-                            started.elapsed().as_secs()
-                        )),
-                    );
-                    let _ = std::io::stderr().flush();
+                if !opts.quiet && meta.file_events.is_multiple_of(512) {
+                    let now_ms = file_started.elapsed().as_millis() as u64;
+                    if now_ms.saturating_sub(last_tick_ms.get()) >= 250 {
+                        last_tick_ms.set(now_ms);
+                        let m_idx = cur_member_idx.get();
+                        let m_total = cur_member_total.get();
+                        let frac_pct = if total_files > 0 {
+                            let base = (current.saturating_sub(1)) as f64;
+                            let inner = if m_total > 0 {
+                                (m_idx as f64) / (m_total as f64)
+                            } else {
+                                0.5
+                            };
+                            ((base + inner) * 100.0) / (total_files as f64)
+                        } else {
+                            100.0
+                        };
+                        let member_tag = if m_total > 0 {
+                            format!(" [{m_idx}/{m_total}]")
+                        } else if m_idx > 0 {
+                            format!(" [#{m_idx}]")
+                        } else {
+                            String::new()
+                        };
+                        let ev_str = crate::cli_ui::format_u64_commas(meta.file_events);
+                        let rate = (meta.file_events as f64 / file_started.elapsed().as_secs_f64().max(0.1)) as u64;
+                        let rate_str = crate::cli_ui::format_u64_commas(rate);
+                        eprint!(
+                            "\r  {}  {}{} {}   ",
+                            ui.render_percent_bar(frac_pct, &label_str),
+                            ui.accent(&display_name),
+                            ui.muted(&member_tag),
+                            ui.muted(&format!(
+                                "({ev_str}건 · {rate_str}/s) · 경보 {} · {}s",
+                                engine.total_findings(),
+                                started.elapsed().as_secs()
+                            )),
+                        );
+                        let _ = std::io::stderr().flush();
+                    }
                 }
             })
         }));
