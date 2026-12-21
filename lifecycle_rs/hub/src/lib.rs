@@ -4,6 +4,7 @@ pub mod customer_installation_release;
 pub mod issuer_carrier;
 pub mod hub_bootstrap;
 pub mod hub_bootstrap_exec;
+pub mod hub_bootstrap_validation;
 pub mod hub_catalog;
 pub mod hub_routes;
 pub mod hub_state;

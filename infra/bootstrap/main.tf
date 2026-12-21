@@ -7,6 +7,12 @@ locals {
   suffix          = "${var.workload}-${var.env}-${var.region_short}"
   runner_vm_name  = var.runner_vm_name != "" ? var.runner_vm_name : "vm-runner-${local.suffix}"
   runner_nic_name = replace(local.runner_vm_name, "vm-runner-", "nic-runner-")
+  ops_vnet_name   = var.ops_vnet_name != null ? var.ops_vnet_name : "vnet-${var.workload}-ops-${var.region_short}"
+
+  # Subnets default to quarters of the ops CIDR (a /24 yields two /26 blocks
+  # plus room for a /26 Bastion subnet).
+  runner_subnet_prefix = var.runner_subnet_prefix != null ? var.runner_subnet_prefix : cidrsubnet(var.ops_address_space, 2, 0)
+  pe_subnet_prefix     = var.pe_subnet_prefix != null ? var.pe_subnet_prefix : cidrsubnet(var.ops_address_space, 2, 1)
 
   # FDAI tag taxonomy - same `fdai:` namespace as the app config (infra/main.tf).
   # The ops/hub layer is cross-vertical, so fdai:vertical is always 'shared'.
@@ -34,7 +40,7 @@ resource "azurerm_resource_group" "ops" {
 # by the app config (which owns the spoke side).
 # -----------------------------------------------------------------------
 resource "azurerm_virtual_network" "ops" {
-  name                = "vnet-${var.workload}-ops-${var.region_short}"
+  name                = local.ops_vnet_name
   location            = var.region
   resource_group_name = azurerm_resource_group.ops.name
   address_space       = [var.ops_address_space]
@@ -45,7 +51,7 @@ resource "azurerm_subnet" "runner" {
   name                 = "snet-runner"
   resource_group_name  = azurerm_resource_group.ops.name
   virtual_network_name = azurerm_virtual_network.ops.name
-  address_prefixes     = [var.runner_subnet_prefix]
+  address_prefixes     = [local.runner_subnet_prefix]
 }
 
 # Defense-in-depth NSG on the runner subnet. The VM has no public IP so
@@ -81,7 +87,7 @@ resource "azurerm_subnet" "pe" {
   name                              = "snet-pe"
   resource_group_name               = azurerm_resource_group.ops.name
   virtual_network_name              = azurerm_virtual_network.ops.name
-  address_prefixes                  = [var.pe_subnet_prefix]
+  address_prefixes                  = [local.pe_subnet_prefix]
   private_endpoint_network_policies = "Disabled"
 }
 

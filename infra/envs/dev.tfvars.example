@@ -98,3 +98,8 @@ additional_tags = {
 # can; other metrics fail-closed.
 # prometheus_endpoint = "https://<data-collection-endpoint>.prometheus.monitor.azure.com"
 # prometheus_audience = "https://prometheus.monitor.azure.com"
+
+# App (spoke) VNet. Defaults: generated name, 10.60.0.0/24 (compact subnet layout).
+# Must not overlap the ops hub VNet (ops_address_space, default 10.70.0.0/24).
+# app_vnet_name          = "vnet-fdai-dev-krc"
+# app_vnet_address_space = "10.60.0.0/24"

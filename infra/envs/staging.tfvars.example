@@ -17,6 +17,10 @@ enable_private_networking = true
 # runner_vnet_id          = "/subscriptions/.../virtualNetworks/vnet-fdai-ops-krc"
 # runner_vnet_name        = "vnet-fdai-ops-krc"
 # ops_resource_group_name = "rg-fdai-ops-krc"
+# App (spoke) VNet (default /24 supports both ACA and AKS Overlay).
+# Run scripts/deployment/azure/select-vnet-cidr.sh --count 2 --format tfvars to pick free /24 CIDRs.
+# app_vnet_name          = "vnet-fdai-staging-krc"
+# app_vnet_address_space = "10.60.0.0/24"
 
 # Hardening: staging keeps longer retention without blocking teardown.
 enable_resource_locks          = false

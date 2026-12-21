@@ -318,6 +318,8 @@ pub struct BootstrapExecTarget<'a> {
     pub region: &'a str,
     pub subscription_id: Option<&'a str>,
     pub resource_group: Option<&'a str>,
+    pub vnet_name: Option<&'a str>,
+    pub vnet_cidr: Option<&'a str>,
     pub release_hub_url: Option<&'a str>,
     pub edition: Option<&'a str>,
     pub default_lang: Option<&'a str>,
@@ -340,6 +342,8 @@ pub fn prepare_exec_spec_with_options(
         region,
         subscription_id: None,
         resource_group: None,
+        vnet_name: None,
+        vnet_cidr: None,
         release_hub_url: None,
         edition,
         default_lang,
@@ -373,6 +377,16 @@ pub fn prepare_exec_spec_with_target(
             argv.push(String::from("--resource-group"));
             argv.push(valid_rg);
         }
+    }
+    if let Some(raw) = target.vnet_name.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid = crate::hub_bootstrap::validate_vnet_name(raw)?;
+        argv.push(String::from("--vnet-name"));
+        argv.push(valid);
+    }
+    if let Some(raw) = target.vnet_cidr.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid = crate::hub_bootstrap::validate_vnet_cidr(raw)?;
+        argv.push(String::from("--vnet-cidr"));
+        argv.push(valid);
     }
     if let Some(raw_lang) = target.default_lang.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_lang = crate::hub_bootstrap::validate_bootstrap_lang(raw_lang)?;

@@ -87,6 +87,12 @@ finally:
 PY
 
 echo "== 2/3 terraform apply (ops VNet + PE + runner VM + roles) =="
+if ! grep -Eq '^\s*ops_address_space\s*=' bootstrap.tfvars; then
+  OPS_CIDR="$(/bin/bash "$HERE/../../scripts/deployment/azure/select-vnet-cidr.sh" \
+    --subscription "$EXPECTED_SUBSCRIPTION" --count 1 --format plain)"
+  echo "Selected non-overlapping ops VNet CIDR: ${OPS_CIDR}"
+  printf '\nops_address_space = "%s"\n' "$OPS_CIDR" >> bootstrap.tfvars
+fi
 terraform init -input=false >/dev/null
 terraform apply -input=false -auto-approve -var-file=bootstrap.tfvars
 

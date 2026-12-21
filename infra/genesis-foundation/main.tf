@@ -163,6 +163,7 @@ module "bootstrap" {
   app_resource_group_name              = azapi_resource.app_resource_group.name
   state_storage_account_name           = azapi_resource.state.name
   ops_address_space                    = var.ops_address_space
+  ops_vnet_name                        = var.ops_vnet_name
   runner_subnet_prefix                 = var.runner_subnet_prefix
   pe_subnet_prefix                     = var.pe_subnet_prefix
   enable_bastion                       = var.enable_bastion

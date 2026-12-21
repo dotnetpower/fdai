@@ -81,98 +81,12 @@ struct BootstrapLogEntry {
     message: String,
 }
 
-pub fn validate_bootstrap_edition(raw: &str) -> Result<String, &'static str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(String::from("lite-observe-alert"));
-    }
-    if let Some(canonical) = fdai_contracts::console_menu_catalog::normalize_edition_id(trimmed) {
-        return Ok(canonical.to_string());
-    }
-    if fdai_contracts::console_menu_catalog::is_valid_stencil_slug(trimmed) {
-        return Ok(trimmed.to_string());
-    }
-    Err("invalid_bootstrap_edition")
-}
-
-pub fn validate_bootstrap_lang(raw: &str) -> Result<String, &'static str> {
-    let trimmed = raw.trim().to_ascii_lowercase();
-    if trimmed.is_empty() || trimmed == "en" {
-        return Ok(String::from("en"));
-    }
-    if trimmed == "ko" {
-        return Ok(String::from("ko"));
-    }
-    Err("invalid_bootstrap_lang")
-}
-
-pub fn validate_azure_resource_group(raw: &str) -> Result<String, &'static str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(String::new());
-    }
-    if trimmed.len() > 90
-        || !trimmed.as_bytes()[0].is_ascii_alphanumeric()
-        || trimmed.ends_with('.')
-        || trimmed.contains("..")
-    {
-        return Err("invalid_resource_group");
-    }
-    let valid_chars = trimmed.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')')
-    });
-    if !valid_chars {
-        return Err("invalid_resource_group");
-    }
-    Ok(trimmed.to_string())
-}
-
-pub fn validate_azure_subscription_id(raw: &str) -> Result<String, &'static str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(String::new());
-    }
-    if trimmed.len() > 128
-        || !trimmed.as_bytes()[0].is_ascii_alphanumeric()
-        || trimmed.contains("..")
-    {
-        return Err("invalid_subscription_id");
-    }
-    let valid_chars = trimmed
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
-    if !valid_chars {
-        return Err("invalid_subscription_id");
-    }
-    Ok(trimmed.to_string())
-}
-
-#[must_use]
-pub fn default_resource_group_name(
-    runtime_platform: &str,
-    region: &str,
-    subscription_id: Option<&str>,
-) -> String {
-    let runtime_slug = if runtime_platform.eq_ignore_ascii_case("container-apps")
-        || runtime_platform.eq_ignore_ascii_case("aca")
-    {
-        "aca"
-    } else {
-        "aks"
-    };
-    let clean_region = region.trim().to_ascii_lowercase();
-    let region_slug = if clean_region.is_empty() {
-        "westus3"
-    } else {
-        clean_region.as_str()
-    };
-    if let Some(sub_id) = subscription_id.map(str::trim).filter(|s| !s.is_empty()) {
-        let sub_hash = &sha256_hex(sub_id.as_bytes())[..6];
-        format!("rg-fdai-{runtime_slug}-{region_slug}-{sub_hash}")
-    } else {
-        format!("rg-fdai-{runtime_slug}-{region_slug}")
-    }
-}
+pub use crate::hub_bootstrap_validation::{
+    build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
+    build_bootstrap_plan_details_with_target, default_resource_group_name,
+    validate_azure_resource_group, validate_azure_subscription_id, validate_bootstrap_edition,
+    validate_bootstrap_lang, validate_vnet_cidr, validate_vnet_name,
+};
 
 #[derive(Clone, Debug)]
 pub struct BootstrapDefaults {
@@ -181,6 +95,8 @@ pub struct BootstrapDefaults {
     pub deployment_mode: String,
     pub region: String,
     pub resource_group: Option<String>,
+    pub vnet_name: Option<String>,
+    pub vnet_cidr: Option<String>,
     pub release_hub_url: String,
     pub edition: String,
     pub default_lang: String,
@@ -252,12 +168,22 @@ impl BootstrapDefaults {
             .ok()
             .and_then(|s| validate_azure_resource_group(&s).ok())
             .filter(|s| !s.is_empty());
+        let vnet_name = std::env::var("FDAI_BOOTSTRAP_VNET_NAME")
+            .ok()
+            .and_then(|s| validate_vnet_name(&s).ok())
+            .filter(|s| !s.is_empty());
+        let vnet_cidr = std::env::var("FDAI_BOOTSTRAP_VNET_CIDR")
+            .ok()
+            .and_then(|s| validate_vnet_cidr(&s).ok())
+            .filter(|s| !s.is_empty());
         Self {
             runtime_platform,
             database_placement,
             deployment_mode,
             region,
             resource_group,
+            vnet_name,
+            vnet_cidr,
             release_hub_url,
             edition,
             default_lang,
@@ -388,6 +314,8 @@ struct BootstrapSessionState {
     deployment_mode: String,
     region: String,
     resource_group: Option<String>,
+    vnet_name: Option<String>,
+    vnet_cidr: Option<String>,
     monthly_cost_ceiling: u64,
     release_hub_url: String,
     edition: String,
@@ -497,6 +425,8 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         deployment_mode: defaults.deployment_mode,
         region: defaults.region,
         resource_group: defaults.resource_group,
+        vnet_name: defaults.vnet_name,
+        vnet_cidr: defaults.vnet_cidr,
         monthly_cost_ceiling: 1500,
         release_hub_url: defaults.release_hub_url,
         edition: defaults.edition,
@@ -591,57 +521,7 @@ pub fn validate_bootstrap_matrix(
     })
 }
 
-#[must_use]
-pub fn build_bootstrap_plan_details(sel: &BootstrapMatrixSelection, release_hub_url: &str) -> Vec<String> {
-    let default_rg = default_resource_group_name(&sel.runtime_platform, &sel.region, None);
-    build_bootstrap_plan_details_with_target(sel, &default_rg, "auto", None, release_hub_url)
-}
 
-#[must_use]
-pub fn build_bootstrap_plan_details_with_target(
-    sel: &BootstrapMatrixSelection,
-    resource_group: &str,
-    resource_group_mode: &str,
-    subscription_name: Option<&str>,
-    release_hub_url: &str,
-) -> Vec<String> {
-    let runtime_flag = if sel.runtime_platform == "container-apps" { "aca" } else { "aks" };
-    let db_flag = if sel.database_placement == "postgres-flex" { "managed" } else { "self-hosted" };
-    let rg_mode_note = if resource_group_mode == "custom" {
-        "custom name; created automatically if absent"
-    } else {
-        "auto-created if absent"
-    };
-    let db_summary = match sel.database_placement.as_str() {
-        "postgres-flex" => format!(
-            "Database: Managed Azure PostgreSQL Flexible Server (PG 16, SSL, co-located in {})",
-            sel.region
-        ),
-        "postgres-aks" => format!(
-            "Database: Self-hosted AKS StatefulSet (deploy_rs/k8s-postgres-statefulset.yaml, 32 GiB managed-csi-premium PVC, same region {})",
-            sel.region
-        ),
-        "postgres-aca" => format!(
-            "Database: Self-hosted ACA internal TCP container ca-fdai-postgres:5432 (pgvector/pgvector:pg16, same region {})",
-            sel.region
-        ),
-        _ => String::from("Database: PostgreSQL Flexible Server"),
-    };
-    let mut lines = Vec::with_capacity(7);
-    if let Some(sub_name) = subscription_name.map(str::trim).filter(|s| !s.is_empty()) {
-        lines.push(format!("Subscription: {sub_name}"));
-    }
-    lines.push(format!("Resource group: {resource_group} ({rg_mode_note})"));
-    lines.push(format!("Runtime: {} (same-region co-located in {})", sel.runtime_platform, sel.region));
-    lines.push(db_summary);
-    lines.push(format!("Deployment mode: {}", sel.deployment_mode));
-    lines.push(format!("Artifact origin: global Release Hub ({release_hub_url})"));
-    lines.push(format!(
-        "Equivalent CLI: scripts/deployment/azure/deploy-console-azure.sh --runtime {runtime_flag} --database {db_flag} --region {} --resource-group {resource_group}",
-        sel.region
-    ));
-    lines
-}
 
 fn require_csrf(headers: &HeaderMap, expected: &str, is_remote_mode: bool) -> Result<(), Response> {
     if let Err((status, code)) = check_bootstrap_request_origin(headers, is_remote_mode) {
@@ -787,6 +667,8 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
             "resource_group": effective_rg,
             "default_resource_group": default_rg,
             "resource_group_mode": rg_mode,
+            "vnet_name": s.vnet_name,
+            "vnet_cidr": s.vnet_cidr,
             "runtime_platform": s.runtime_platform,
             "database_placement": s.database_placement,
             "deployment_mode": s.deployment_mode,
@@ -1088,6 +970,26 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     );
                 }
             }
+            for (key, slot_is_name) in [("vnet_name", true), ("vnet_cidr", false)] {
+                if let Some(v) = payload.get(key) {
+                    let parsed = if v.is_null() {
+                        Ok(String::new())
+                    } else if let Some(raw) = v.as_str() {
+                        if slot_is_name { validate_vnet_name(raw) } else { validate_vnet_cidr(raw) }
+                    } else {
+                        Err(if slot_is_name { "invalid_vnet_name" } else { "invalid_vnet_cidr" })
+                    };
+                    match parsed {
+                        Ok(val) => {
+                            let val = if val.is_empty() { None } else { Some(val) };
+                            if slot_is_name { guard.vnet_name = val } else { guard.vnet_cidr = val }
+                        }
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
+                }
+            }
             guard.runtime_platform = sel.runtime_platform.clone();
             guard.database_placement = sel.database_placement.clone();
             guard.deployment_mode = sel.deployment_mode.clone();
@@ -1140,8 +1042,14 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 effective_sub_id.as_deref(),
             );
             let log_msg = format!(
-                "Configured target runtime={} db={} region={} resource_group={} edition={}",
-                sel.runtime_platform, sel.database_placement, sel.region, effective_rg, guard.edition
+                "Configured target runtime={} db={} region={} resource_group={} vnet={} cidr={} edition={}",
+                sel.runtime_platform,
+                sel.database_placement,
+                sel.region,
+                effective_rg,
+                guard.vnet_name.as_deref().unwrap_or("auto"),
+                guard.vnet_cidr.as_deref().unwrap_or("auto/24"),
+                guard.edition
             );
             guard.push_log("info", action, &log_msg);
 
@@ -1149,12 +1057,14 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 let created_unix = now_unix_secs();
                 let nonce = generate_hex_random(16);
                 let effective_release_hub_url = resolve_effective_release_hub_url(&guard, &ctx.hub);
-                let details = build_bootstrap_plan_details_with_target(
+                let details = build_bootstrap_plan_details_with_network(
                     &sel,
                     &effective_rg,
                     rg_mode,
                     effective_sub_name.as_deref(),
                     &effective_release_hub_url,
+                    guard.vnet_name.as_deref(),
+                    guard.vnet_cidr.as_deref(),
                 );
                 let stencil_hash = guard
                     .stencil_profile_json
@@ -1168,7 +1078,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         .map(str::to_owned)
                 });
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     sel.runtime_platform,
                     sel.database_placement,
                     sel.deployment_mode,
@@ -1181,7 +1091,9 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     guard.default_lang,
                     stencil_hash,
                     created_unix,
-                    nonce
+                    nonce,
+                    guard.vnet_name.as_deref().unwrap_or(""),
+                    guard.vnet_cidr.as_deref().unwrap_or("")
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
                 let req_id = format!("req-{}", &sha256_hex(digest.as_bytes())[..12]);
@@ -1218,6 +1130,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "deployment_mode": sel.deployment_mode,
                         "edition": guard.edition,
                         "release_hub_url": effective_release_hub_url,
+                        "vnet_name": guard.vnet_name,
+                        "vnet_cidr": guard.vnet_cidr,
                     },
                 }));
             } else {
@@ -1393,6 +1307,16 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
                 .effective_resource_group_for(&decision_runtime, &decision_region, decision_sub_id.as_deref())
                 .0
         });
+    let decision_vnet_name = review
+        .get("target")
+        .and_then(|t| t.get("vnet_name"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let decision_vnet_cidr = review
+        .get("target")
+        .and_then(|t| t.get("vnet_cidr"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let decision_release_hub_url = review
         .get("target")
         .and_then(|t| t.get("release_hub_url"))
@@ -1412,6 +1336,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         "region": decision_region,
         "subscription_id": decision_sub_id,
         "resource_group": decision_rg,
+        "vnet_name": decision_vnet_name,
+        "vnet_cidr": decision_vnet_cidr,
         "release_hub_url": decision_release_hub_url,
     }));
     guard.review = None;
@@ -1450,6 +1376,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         region: &decision_region,
         subscription_id: decision_sub_id.as_deref(),
         resource_group: Some(&decision_rg),
+        vnet_name: decision_vnet_name.as_deref(),
+        vnet_cidr: decision_vnet_cidr.as_deref(),
         release_hub_url: Some(&decision_release_hub_url),
         edition: Some(&decision_edition),
         default_lang: Some(&decision_lang),
@@ -1635,6 +1563,15 @@ async fn handle_setup_api_preflight(
         active_sub_id.as_deref(),
     );
     let rg_ok = validate_azure_resource_group(&effective_rg).is_ok();
+    let vnet_name_ok = guard
+        .vnet_name
+        .as_deref()
+        .map_or(true, |v| validate_vnet_name(v).is_ok());
+    let vnet_cidr_ok = guard
+        .vnet_cidr
+        .as_deref()
+        .map_or(true, |v| validate_vnet_cidr(v).is_ok());
+    let vnet_ok = vnet_name_ok && vnet_cidr_ok;
     let has_account = !guard.accounts.is_empty();
     let is_lite_free = guard.edition == "lite-observe-alert"
         || guard
@@ -1678,6 +1615,17 @@ async fn handle_setup_api_preflight(
             ),
         }),
         json!({
+            "id": "target-vnet",
+            "label": "Virtual Network & CIDR range",
+            "label_ko": "가상 네트워크(VNet) 및 CIDR 대역",
+            "status": if vnet_ok { "pass" } else { "fail" },
+            "detail": format!(
+                "{} · {}",
+                guard.vnet_name.as_deref().unwrap_or("auto-generated"),
+                guard.vnet_cidr.as_deref().unwrap_or("auto-select free /24")
+            ),
+        }),
+        json!({
             "id": "release-hub-trust",
             "label": "Release Hub HTTPS endpoint & key trust",
             "label_ko": "Release Hub HTTPS 엔드포인트 및 신뢰 키",
@@ -1704,7 +1652,7 @@ async fn handle_setup_api_preflight(
         }),
     ];
     let toolchain = probe_local_toolchain();
-    let ready_for_plan = matrix_ok && rg_ok && hub_url_ok && edition_ok;
+    let ready_for_plan = matrix_ok && rg_ok && vnet_ok && hub_url_ok && edition_ok;
     json_resp(
         StatusCode::OK,
         &json!({

@@ -30,6 +30,12 @@ create_runner_vm = true
 # Keep the state account removable so the complete environment can be rebuilt.
 enable_state_lock = false
 
+# Optional ops (hub) VNet name and CIDR. Default is a /24 (10.70.0.0/24);
+# onboard.sh auto-selects a non-overlapping /24 via select-vnet-cidr.sh if omitted.
+# Subnets (runner /26, PE /26) are derived automatically from ops_address_space.
+# ops_vnet_name     = "vnet-fdai-ops-krc"
+# ops_address_space = "10.70.0.0/24"
+
 # Independent service plans and applies already use per-service concurrency
 # groups. Increase this only when the VM has enough CPU and memory for parallel
 # Terraform jobs; every slot uses the same stable deploy UAMI and its own workdir.
