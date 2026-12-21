@@ -43,6 +43,8 @@
         const k = b.getAttribute("data-vr-tier") || "all";
         if (tierLabels[k]) b.textContent = tierLabels[k];
       });
+      const vrRiskTabBadge = document.getElementById("vrViewBadgeRisk");
+      if (vrRiskTabBadge) vrRiskTabBadge.textContent = opsFormatNumber(totalCnt);
       document.querySelectorAll("[data-vr-exp]").forEach((b) => {
         const k = b.getAttribute("data-vr-exp") || "all";
         const badge = b.querySelector(".tab-count, .cs-badge");
@@ -412,6 +414,58 @@
       const cur = rows.find((r) => r.id === selectedVrId) || pageRows[0];
       renderVulnRiskInspector(cur);
     }
+    let vrActiveView = "risk";
+    const VR_VIEW_HINTS = {
+      risk: "항목을 클릭하면 우측 상세 사이드바에 영향 경로 · 판단 한계 · 권장 조치가 표시됩니다.",
+      entra: "이상 신호 행 · 일자별 추이 · 가명화 액터를 클릭하면 우측 상세 사이드바에 분석 상세가 표시됩니다.",
+      shield: "구독 경계 · 차단점 · 탐지 시그니처 · 분석 카드를 클릭하면 우측 상세 사이드바가 열립니다.",
+      advisor: "보안 권장사항 행을 클릭하면 우측 상세 사이드바에 영향 리소스 및 Fix PR 검토 패널이 열립니다.",
+    };
+    function setVrActiveView(viewKey, opts = {}) {
+      const valid = new Set(["risk", "entra", "shield", "advisor"]);
+      const next = valid.has(String(viewKey || "")) ? String(viewKey) : "risk";
+      const changed = next !== vrActiveView;
+      vrActiveView = next;
+      document.querySelectorAll("[data-vr-view]").forEach((btn) => {
+        const on = btn.getAttribute("data-vr-view") === next;
+        btn.classList.toggle("is-active", on);
+        btn.setAttribute("aria-selected", String(on));
+      });
+      document.querySelectorAll("[data-vr-view-pane]").forEach((pane) => {
+        pane.hidden = pane.getAttribute("data-vr-view-pane") !== next;
+      });
+      const hintEl = document.getElementById("vrSubviewHint");
+      if (hintEl && VR_VIEW_HINTS[next]) hintEl.textContent = VR_VIEW_HINTS[next];
+      const filterHost = document.getElementById("vrFilterCollapseHost");
+      if (filterHost) filterHost.hidden = next !== "risk";
+      if (changed && !opts.keepDrawer && typeof window.fdaiCloseFloatingDrawer === "function") {
+        window.fdaiCloseFloatingDrawer(false);
+      }
+      if (!opts.skipUrl) {
+        if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
+          window.FdaiUrlState.set({ view: next === "risk" ? null : next });
+        } else if (typeof window.fdaiOpsUrlSet === "function") {
+          window.fdaiOpsUrlSet({ view: next === "risk" ? null : next });
+        }
+      }
+    }
+    window.fdaiSetVrSubView = setVrActiveView;
+    document.querySelectorAll("[data-vr-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const next = btn.getAttribute("data-vr-view") || "risk";
+        setVrActiveView(next);
+        window.fdaiAnnounce?.(`보안 하위 보기 전환: ${btn.textContent?.trim() || next}`);
+      });
+    });
+    (() => {
+      try {
+        const initView = new URLSearchParams(location.search || "").get("view");
+        if (initView && ["risk", "entra", "shield", "advisor"].includes(initView)) {
+          setVrActiveView(initView, { skipUrl: true, keepDrawer: true });
+        }
+      } catch (_e) { /* ignore malformed query */ }
+    })();
+
     document.querySelectorAll("[data-vr-tier]").forEach((b) => b.addEventListener("click", () => {
       vrTier = b.getAttribute("data-vr-tier") || "all";
       vrPage = 1;

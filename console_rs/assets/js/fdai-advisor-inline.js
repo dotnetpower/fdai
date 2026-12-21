@@ -1607,24 +1607,41 @@
     if (!panel || panel.hidden) return;
     const data = await fetchJson("/api/v4/advisor/recommendations?pillar=security&viewing=active", null, "adv_ops_sec");
     if (!data) return;
+    const mountTarget = panel.querySelector("#vrViewPaneAdvisor") || panel;
     let box = panel.querySelector("#advOpsSecMount");
     if (!box) {
       box = document.createElement("details");
       box.id = "advOpsSecMount";
       box.className = "adv-inline-disclosure";
       box.open = true;
-      panel.appendChild(box);
+      mountTarget.appendChild(box);
+    } else if (box.parentElement !== mountTarget) {
+      mountTarget.appendChild(box);
     }
     const items = data.items || [];
+    const tabBadge = document.getElementById("vrViewBadgeAdvisor");
+    if (tabBadge) tabBadge.textContent = String(items.length);
     box.innerHTML = `
       <summary><span>Advisor 보안 하드닝 권장사항 (${items.length}건 · 활성 ${data.kpi?.active_resources ?? 0}/${data.kpi?.evaluated_resources ?? 0})</span><span class="adv-pill is-human">Forseti · Fix PR</span></summary>
       <div class="adv-inline-body">
         <div class="adv-inline-table-wrap"><table class="adv-inline-table"><thead><tr><th>보안 권장사항</th><th>영향도</th><th>활성 리소스</th><th>준수율</th></tr></thead><tbody>
-          ${items.map((r) => `<tr class="adv-click-row" data-adv-open="${esc(r.id)}"><td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td><td>${impactPill(r.impact)}</td><td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td><td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td></tr>`).join("")}
+          ${items.map((r) => `<tr class="adv-click-row" data-adv-open="${esc(r.id)}" tabindex="0"><td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td><td>${impactPill(r.impact)}</td><td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td><td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td></tr>`).join("")}
         </tbody></table></div>
       </div>
     `;
     bindOpenTriggers(box);
+    box.querySelectorAll("tr.adv-click-row[data-adv-open]").forEach((row) => {
+      row.addEventListener("click", () => {
+        box.querySelectorAll("tr.adv-click-row").forEach((r) => r.classList.toggle("row-active", r === row));
+      });
+      row.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          box.querySelectorAll("tr.adv-click-row").forEach((r) => r.classList.toggle("row-active", r === row));
+          openRuleDrawer(row.getAttribute("data-adv-open"));
+        }
+      });
+    });
   }
 
   async function enhanceOpsAlerts() {

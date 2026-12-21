@@ -199,6 +199,37 @@
         grid.replaceChildren(frag);
       }
 
+      function openEntraDrawer(opts, triggerEl) {
+        if (typeof window.fdaiOpenFloatingDrawer !== "function") return;
+        window.fdaiOpenFloatingDrawer(
+          Object.assign(
+            {
+              userGesture: true,
+              triggerEl: triggerEl || null,
+              source_domain: "operations",
+              source_panel: "vulnerability-risk",
+              footerLinks: [
+                {
+                  href: "/evidence/reports?report_id=security-posture-live",
+                  label: tr("보안 보고서 열기", "Open Security Report"),
+                },
+              ],
+            },
+            opts
+          )
+        );
+      }
+
+      function updateEntraTabBadge(data, dedupCount) {
+        const badge = document.getElementById("vrViewBadgeEntra");
+        if (!badge) return;
+        if (data.measurement_state === "not-measured") {
+          badge.textContent = tr("미측정", "N/A");
+        } else {
+          badge.textContent = typeof opsFormatNumber === "function" ? opsFormatNumber(dedupCount) : String(dedupCount);
+        }
+      }
+
       function renderDailyBars(data) {
         const wrap = document.getElementById("entraLogDailyBars");
         if (!wrap) return;
@@ -240,7 +271,7 @@
             )
           )
         );
-        rows.forEach((r) => {
+        rows.forEach((r, dayIdx) => {
           const total = Number(r.total_events || 0);
           const highRisk = Number(r.high_risk_events || 0);
           const auditChg = Number(r.audit_changes || 0);
@@ -254,10 +285,46 @@
               ? "var(--sig-human, #d97706)"
               : "transparent";
 
+          const openDayDetail = (el) => {
+            wrap.querySelectorAll("[data-entra-day-idx]").forEach((n) => n.classList.toggle("is-selected", n === el));
+            const dayStr = String(r.date || "-");
+            const daySignals = (Array.isArray(data.recent_signals) ? data.recent_signals : []).filter((s) =>
+              String(s.timestamp_utc || "").startsWith(dayStr)
+            );
+            openEntraDrawer(
+              {
+                title: `${tr("Entra 일자별 이상 요약", "Entra Daily Anomaly Summary")} · ${dayStr}`,
+                subtitle: tr("Microsoft Graph · Log Analytics 읽기 전용 일별 집계", "Read-only daily aggregation (Graph & Log Analytics)"),
+                badgeText: isSpike ? tr("급증 감지", "Spike Detected") : highRisk > 0 ? tr("위험 신호 있음", "Risk Signals") : tr("정상 범위", "Normal"),
+                badgeTone: isSpike ? "sec" : highRisk > 0 ? "human" : "live",
+                body: `${dayStr} ${tr("기준 전체", "total")} ${total}${tr("건의 로그인·감사 이벤트 중 고위험", " events evaluated; high-risk")} ${highRisk}${tr("건, 디렉터리 감사 변경", ", directory audit changes")} ${auditChg}${tr("건이 관측되었습니다.", " observed.")}${daySignals.length ? ` ${tr("해당 일자 세부 이상 신호", "Matched detailed signals")}: ${daySignals.length}${tr("건", "")}.` : ""}`,
+                facts: [
+                  [tr("집계 일자", "Date"), dayStr],
+                  [tr("전체 이벤트", "Total Events"), `${total}${tr("건", "")}`],
+                  [tr("고위험 로그인", "High-Risk Events"), `${highRisk}${tr("건", "")}`],
+                  [tr("디렉터리 감사 변경", "Audit Changes"), `${auditChg}${tr("건", "")}`],
+                  [tr("급증 플래그", "Spike Flag"), isSpike ? tr("급증 (Spike)", "Spike") : tr("정상", "Normal")],
+                ],
+                askChatPrompt: `${dayStr} Entra ID 로그인·감사 이벤트(전체 ${total}건, 위험 ${highRisk}건, 감사 ${auditChg}건${isSpike ? ", 급증" : ""})의 원인과 점검 우선순위를 분석해 줘.`,
+              },
+              el
+            );
+          };
+
           const rowEl = domEl(
             "div",
             {
               style: "display:grid;grid-template-columns:86px 1fr auto;align-items:center;gap:10px;padding:5px 0;",
+              attrs: { "data-entra-day-idx": String(dayIdx), tabindex: "0", role: "button" },
+              on: {
+                click: (ev) => openDayDetail(ev.currentTarget),
+                keydown: (ev) => {
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    openDayDetail(ev.currentTarget);
+                  }
+                },
+              },
             },
             domEl("span", { className: "ops-mono ops-muted", style: "font-size:12px;", text: String(r.date || "-") }),
             domEl(
@@ -325,6 +392,7 @@
           }
         });
         const frag = document.createDocumentFragment();
+        updateEntraTabBadge(data, rows.length);
         if (rows.length === 0) {
           const emptyMsg =
             data.measurement_state === "not-measured"
@@ -352,7 +420,7 @@
         const startIdx = (state.page - 1) * ENTRA_PAGE_SIZE;
         const pageRows = rows.slice(startIdx, startIdx + ENTRA_PAGE_SIZE);
 
-        pageRows.forEach((sig) => {
+        pageRows.forEach((sig, localIdx) => {
           const sev = severityMeta(sig.severity);
           const actorFull = String(sig.actor_hmac || "-");
           const hasIp = Boolean(sig.ip_hmac && sig.ip_hmac !== "ip_unknown");
@@ -377,17 +445,67 @@
                 mkBadge("neutral", `×${sig._dupCount}`, false)
               )
             : catText;
+          const summaryTxt = pickBilingual(sig.summary_ko, sig.summary_en);
+          const actionTxt = pickBilingual(sig.recommended_action_ko, sig.recommended_action_en);
+          const tsDisplay = fmtTimestamp(sig.timestamp_utc);
+
+          const openSigDetail = (el) => {
+            tbody.querySelectorAll("tr[data-entra-sig-idx]").forEach((r) => {
+              const on = r === el;
+              r.classList.toggle("row-active", on);
+              r.setAttribute("aria-selected", String(on));
+            });
+            const facts = [
+              [tr("탐지 시각 (KST)", "Detected (KST)"), tsDisplay],
+              [tr("로그 평면", "Plane"), planeLabel(sig.plane)],
+              [tr("심각도", "Severity"), sev.label],
+              [tr("탐지 카테고리", "Category"), catText],
+              [tr("가명화 액터", "Pseudonymized Actor"), actorFull],
+            ];
+            if (hasIp) facts.push([tr("소스 IP (HMAC)", "Source IP (HMAC)"), ipFull]);
+            if (sig._dupCount > 1) facts.push([tr("동일 시각 중복", "Duplicate Count"), `${sig._dupCount}${tr("건 병합됨", " merged")}`]);
+            if (actionTxt) facts.push([tr("권장 조치", "Recommended Action"), actionTxt]);
+            openEntraDrawer(
+              {
+                title: catText,
+                subtitle: `${planeLabel(sig.plane)} · ${tsDisplay}`,
+                badgeText: sev.label,
+                badgeTone: sev.tone,
+                body: summaryTxt || tr("상세 분석 요약이 기록되지 않았습니다.", "No analysis summary recorded."),
+                facts,
+                techFacts: [
+                  ["MITRE ATT&CK", sig.mitre_technique || "-"],
+                  [tr("원시 UTC 시각", "Raw UTC"), sig.timestamp_utc || "-"],
+                  [tr("액터 HMAC", "Actor HMAC"), actorFull],
+                  hasIp ? [tr("IP HMAC", "IP HMAC"), ipFull] : null,
+                ].filter(Boolean),
+                askChatPrompt: `[Entra ID · ${catText}] ${tsDisplay}에 탐지된 ${planeLabel(sig.plane)} 이상 신호(${summaryTxt})의 보안 영향과 권장 대응 절차를 설명해 줘.`,
+              },
+              el
+            );
+          };
 
           const trEl = domEl(
             "tr",
-            null,
-            domEl("td", { className: "ops-mono ops-muted", text: fmtTimestamp(sig.timestamp_utc) }),
+            {
+              attrs: { "data-entra-sig-idx": String(startIdx + localIdx), tabindex: "0", "aria-selected": "false" },
+              on: {
+                click: (ev) => openSigDetail(ev.currentTarget),
+                keydown: (ev) => {
+                  if (ev.key === "Enter" || ev.key === " ") {
+                    ev.preventDefault();
+                    openSigDetail(ev.currentTarget);
+                  }
+                },
+              },
+            },
+            domEl("td", { className: "ops-mono ops-muted", text: tsDisplay }),
             domEl("td", null, mkBadge(sig.plane === "entra_audit" ? "human" : "neutral", planeLabel(sig.plane), false)),
             domEl("td", null, typeof catCell === "string" ? document.createTextNode(catCell) : catCell),
             domEl("td", null, mkBadge(sev.tone, sev.label, true)),
             domEl("td", null, actorCell),
-            domEl("td", { text: pickBilingual(sig.summary_ko, sig.summary_en) }),
-            domEl("td", { className: "ops-muted", text: pickBilingual(sig.recommended_action_ko, sig.recommended_action_en) })
+            domEl("td", { text: summaryTxt }),
+            domEl("td", { className: "ops-muted", text: actionTxt })
           );
           frag.appendChild(trEl);
         });
@@ -435,13 +553,45 @@
               text: tr("상위 가명화 액터 (HMAC-SHA256)", "Top Pseudonymized Actors (HMAC-SHA256)"),
             })
           );
-          actors.forEach((a) => {
+          actors.forEach((a, actorIdx) => {
             const planes = Array.isArray(a.planes) ? a.planes.map(planeLabel).join(" · ") : "-";
+            const openActorDetail = (el) => {
+              const actorId = String(a.actor_hmac || "-");
+              const relSigs = (Array.isArray(data.recent_signals) ? data.recent_signals : []).filter((s) => s.actor_hmac === actorId);
+              openEntraDrawer(
+                {
+                  title: `${tr("가명화 액터 상세", "Pseudonymized Actor Detail")} · ${shortHmacToken(actorId)}`,
+                  subtitle: tr("Zero-PII HMAC-SHA256 경계 (원본 사용자 PII 미보관)", "Zero-PII HMAC-SHA256 boundary"),
+                  badgeText: `${Number(a.hit_count || 0)} ${tr("건", "hits")}`,
+                  badgeTone: Number(a.hit_count || 0) >= 3 ? "sec" : "human",
+                  body: `${actorId} ${tr("액터에서", "recorded")} ${Number(a.hit_count || 0)}${tr("건의 이상 신호가 탐지되었습니다. 주요 유형은", " anomaly hits. Primary category:")} '${categoryLabel(a.top_category)}'${tr("이며 관측 평면은", " across")} ${planes}${tr("입니다.", ".")}`,
+                  facts: [
+                    [tr("가명화 액터 (HMAC)", "Actor HMAC"), actorId],
+                    [tr("탐지 건수", "Hit Count"), `${Number(a.hit_count || 0)}${tr("건", "")}`],
+                    [tr("주요 탐지 유형", "Top Category"), categoryLabel(a.top_category)],
+                    [tr("관측 평면", "Observed Planes"), planes],
+                    [tr("연관 최근 신호", "Related Recent Signals"), `${relSigs.length}${tr("건", "")}`],
+                  ],
+                  askChatPrompt: `Entra ID 가명화 액터 ${actorId} (${planes}, 주요 유형: ${categoryLabel(a.top_category)}, ${Number(a.hit_count || 0)}건)의 이상 행위 패턴과 점검 방법을 알려 줘.`,
+                },
+                el
+              );
+            };
             actorBox.appendChild(
               domEl(
                 "div",
                 {
-                  style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid var(--cs-border, rgba(148,163,184,0.14));",
+                  style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 6px;border-radius:6px;border-top:1px solid var(--cs-border, rgba(148,163,184,0.14));",
+                  attrs: { "data-entra-actor-idx": String(actorIdx), tabindex: "0", role: "button" },
+                  on: {
+                    click: (ev) => openActorDetail(ev.currentTarget),
+                    keydown: (ev) => {
+                      if (ev.key === "Enter" || ev.key === " ") {
+                        ev.preventDefault();
+                        openActorDetail(ev.currentTarget);
+                      }
+                    },
+                  },
                 },
                 domEl(
                   "div",
@@ -467,14 +617,45 @@
               text: tr("서비스 주체 시크릿·자격 증명 추적", "Service Principal Secret & Credential Tracking"),
             })
           );
-          spList.forEach((sp) => {
+          spList.forEach((sp, spIdx) => {
             const sev = severityMeta(sp.severity);
             const errSuffix = sp.error_code != null ? ` (${sp.error_code})` : "";
+            const recTxt = pickBilingual(sp.recommendation_ko, sp.recommendation_en);
+            const openSpDetail = (el) => {
+              openEntraDrawer(
+                {
+                  title: `${tr("SP 자격 증명 추적", "SP Credential Tracking")} · ${sp.app_pseudonym || "-"}`,
+                  subtitle: `${sp.event_type || "-"}${errSuffix}`,
+                  badgeText: `${sev.label} · ${Number(sp.count || 0)}`,
+                  badgeTone: sev.tone,
+                  body: recTxt || tr("서비스 주체 시크릿 및 자격 증명 만료·변경 이력을 확인하세요.", "Review service principal secret rotation and expiration records."),
+                  facts: [
+                    [tr("앱 가명화 ID", "App Pseudonym"), String(sp.app_pseudonym || "-")],
+                    [tr("이벤트 유형", "Event Type"), String(sp.event_type || "-")],
+                    [tr("오류 코드", "Error Code"), sp.error_code != null ? String(sp.error_code) : "-"],
+                    [tr("발생 횟수", "Count"), `${Number(sp.count || 0)}${tr("건", "")}`],
+                    [tr("심각도", "Severity"), sev.label],
+                  ],
+                  askChatPrompt: `서비스 주체(${sp.app_pseudonym || "-"})의 ${sp.event_type || "-"}${errSuffix} 이벤트(${Number(sp.count || 0)}건) 원인과 시크릿 로테이션 대응 절차를 안내해 줘.`,
+                },
+                el
+              );
+            };
             spBox.appendChild(
               domEl(
                 "div",
                 {
-                  style: "padding:7px 0;border-top:1px solid var(--cs-border, rgba(148,163,184,0.14));",
+                  style: "padding:7px 6px;border-radius:6px;border-top:1px solid var(--cs-border, rgba(148,163,184,0.14));",
+                  attrs: { "data-entra-sp-idx": String(spIdx), tabindex: "0", role: "button" },
+                  on: {
+                    click: (ev) => openSpDetail(ev.currentTarget),
+                    keydown: (ev) => {
+                      if (ev.key === "Enter" || ev.key === " ") {
+                        ev.preventDefault();
+                        openSpDetail(ev.currentTarget);
+                      }
+                    },
+                  },
                 },
                 domEl(
                   "div",
@@ -485,7 +666,7 @@
                 domEl("div", {
                   className: "ops-muted",
                   style: "font-size:12px;margin-top:3px;",
-                  text: pickBilingual(sp.recommendation_ko, sp.recommendation_en),
+                  text: recTxt,
                 })
               )
             );
