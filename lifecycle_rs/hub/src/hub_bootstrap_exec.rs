@@ -1325,13 +1325,13 @@ pub fn probe_workstation_azure_accounts(
             continue;
         }
         let is_enabled = state.eq_ignore_ascii_case("enabled");
-        let rank = match (user_match && tid_match, user_match || tid_match, is_default, is_enabled) {
-            (true, _, true, true) => 0,
-            (true, _, _, true) => 1,
-            (_, true, true, true) => 2,
-            (_, true, _, true) => 3,
-            (_, _, true, true) => 4,
-            (_, _, _, true) => 5,
+        let rank = match (is_default, user_match && tid_match, user_match || tid_match, is_enabled) {
+            (true, true, _, true) => 0,
+            (true, _, true, true) => 1,
+            (true, _, _, true) => 2,
+            (false, true, _, true) => 3,
+            (false, _, true, true) => 4,
+            (false, _, _, true) => 5,
             _ => 6,
         };
         ranked.push((
@@ -1444,10 +1444,11 @@ pub fn build_bootstrap_telemetry_with_permissions(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let operator_user = entra_principal
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or(account_user);
+    let operator_user = account_user.or_else(|| {
+        entra_principal
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    });
     let sub_enabled = account
         .and_then(|a| a.get("state"))
         .and_then(Value::as_str)
@@ -1507,7 +1508,12 @@ pub fn sync_hub_entra_from_account(hub: &LifecycleHubState, account: &Value) {
         return;
     }
     if let Ok(mut guard) = hub.entra_session.write() {
-        if guard.is_none() {
+        let should_sync = guard.as_ref().is_none_or(|existing| {
+            existing.auth_method == "entra-workstation"
+                && (!existing.principal.eq_ignore_ascii_case(user)
+                    || (!tid.is_empty() && !existing.tenant_id.eq_ignore_ascii_case(tid)))
+        });
+        if should_sync {
             let sub_name = account.get("name").and_then(Value::as_str).unwrap_or("").trim();
             let display = if sub_name.is_empty() { user.to_string() } else { format!("{user} ({sub_name})") };
             *guard = Some(ActiveEntraSession {

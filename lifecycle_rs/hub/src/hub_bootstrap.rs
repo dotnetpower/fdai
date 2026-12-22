@@ -11,7 +11,7 @@ use crate::hub_bootstrap_exec::{
     build_bootstrap_telemetry_with_permissions, build_inspect_summary,
     build_rollback_plan_payload_with_target_and_app, classify_bootstrap_failure,
     extract_verified_console_url, prepare_exec_spec_with_target, prepare_lifecycle_hub_exec_spec,
-    probe_active_azure_accounts_with_preference, probe_local_toolchain,
+    probe_active_azure_accounts, probe_active_azure_accounts_with_preference, probe_local_toolchain,
     is_live_bootstrap_execute_enabled, probe_workstation_azure_accounts, run_az_login_interactive,
     run_exec_spec_with_serial,
     sync_hub_entra_from_account, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
@@ -674,7 +674,7 @@ fn sync_accounts_with_hub_entra(s: &mut BootstrapSessionState, hub: &LifecycleHu
         return;
     };
     let matches_user = s.accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).is_some_and(|u| u.eq_ignore_ascii_case(&sess.principal));
-    if s.accounts.is_empty() || !matches_user {
+    if s.accounts.is_empty() || (s.synced_from_entra && !matches_user) {
         s.accounts = probe_workstation_azure_accounts(Some(&sess.principal), Some(&sess.tenant_id));
         s.synced_from_entra = true;
     }
@@ -773,8 +773,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             );
         }
         let active_entra = ctx.hub.entra_session.read().ok().and_then(|g| g.clone());
-        let pref_user = active_entra.as_ref().map(|e| e.principal.as_str());
-        let pref_tid = req_tenant.as_deref().or_else(|| active_entra.as_ref().map(|e| e.tenant_id.as_str()));
+        let pref_user = if action == "accounts" { None } else { active_entra.as_ref().map(|e| e.principal.as_str()) };
+        let pref_tid = if action == "accounts" { req_tenant.as_deref() } else { req_tenant.as_deref().or_else(|| active_entra.as_ref().map(|e| e.tenant_id.as_str())) };
         let force_interactive = action == "login" && (use_dc || req_tenant.is_some() || already_signed_in);
         let probed = if force_interactive {
             Vec::new()
@@ -813,7 +813,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     None
                 };
                 if let Ok(mut s) = ctx_bg.session.write() {
-                    s.accounts = refreshed; s.permissions_probe = perm_probe; s.phase = String::from("idle");
+                    s.accounts = refreshed; s.synced_from_entra = false; s.permissions_probe = perm_probe; s.phase = String::from("idle");
                     match res {
                         Ok(_) if !s.accounts.is_empty() => { s.error_code = None; s.message = String::from("Signed in. Review the active subscription and choose AKS or ACA."); s.push_log("info", "login", "Azure CLI sign-in succeeded and subscription refreshed."); }
                         Ok(_) => { s.message = String::from("Signed in, but no enabled Azure subscription was returned. Refresh after selecting a subscription."); s.push_log("warn", "login", "Azure sign-in completed with 0 subscriptions."); }
@@ -834,7 +834,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             None
         };
         let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
-        guard.action = Some(action.to_string()); guard.accounts = probed; guard.permissions_probe = perm_probe; guard.error_code = None;
+        guard.action = Some(action.to_string()); guard.accounts = probed; guard.synced_from_entra = false; guard.permissions_probe = perm_probe; guard.error_code = None;
         guard.message = if guard.accounts.is_empty() { String::from("No active Azure CLI subscription detected locally. Run `az login` and refresh.") }
             else if action == "login" { guard.push_log("info", "login", "Synced active Azure subscription with Lifecycle Hub session."); String::from("Signed in. Review the active subscription and choose AKS or ACA.") }
             else { guard.push_log("info", "accounts", "Refreshed active read-only Azure CLI subscription."); String::from("Active Azure subscription refreshed.") };
@@ -843,6 +843,28 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
 
     if action == "verify_handoff" {
         return diagnostics::handle_verify_handoff_action(&ctx).await;
+    }
+    if action == "resume" {
+        let had_execution = ctx.session.read().map(|g| g.execution.is_some()).unwrap_or(false);
+        let live_accounts = if had_execution { probe_active_azure_accounts().await } else { Vec::new() };
+        if let Some(first) = live_accounts.first() { sync_hub_entra_from_account(&ctx.hub, first); }
+        let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
+        if !live_accounts.is_empty() {
+            let prev_user = guard.accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).map(str::to_string);
+            let new_user = live_accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).map(str::to_string);
+            if prev_user.as_deref().map(str::to_ascii_lowercase) != new_user.as_deref().map(str::to_ascii_lowercase) {
+                guard.permissions_probe = None;
+                if let Some(ref nu) = new_user { guard.push_log("info", "resume", &format!("Synced active Azure CLI identity on resume: {nu}.")); }
+            }
+            guard.accounts = live_accounts;
+            guard.synced_from_entra = false;
+        }
+        guard.action = Some(String::from("resume")); guard.phase = String::from("idle"); guard.request_id = None; guard.error_code = None;
+        guard.review = None; guard.review_id = None; guard.review_nonce = None; guard.review_expires_at_unix = None;
+        guard.handoff_verification = None;
+        guard.message = String::from("Retained setup session resumed. Review the active target and choose Deploy to generate a fresh plan.");
+        guard.push_log("info", "resume", "Operator resumed bootstrap session for fresh plan review.");
+        return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
     }
 
     let Ok(mut guard) = ctx.session.write() else {
@@ -1424,14 +1446,6 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             guard.action = Some(String::from("inspect")); guard.message = summary.clone(); guard.push_log("info", "inspect", &summary);
             json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
         }
-        "resume" => {
-            guard.action = Some(String::from("resume")); guard.phase = String::from("idle"); guard.request_id = None; guard.error_code = None;
-            guard.review = None; guard.review_id = None; guard.review_nonce = None; guard.review_expires_at_unix = None;
-            guard.handoff_verification = None;
-            guard.message = String::from("Retained setup session resumed. Review the active target and choose Deploy to generate a fresh plan.");
-            guard.push_log("info", "resume", "Operator resumed bootstrap session for fresh plan review.");
-            json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
-        }
         "bind_hub_entra" => always_on::handle_bind_hub_entra(&ctx, guard, &payload),
         _ => json_resp(StatusCode::BAD_REQUEST, &json!({"error": "unsupported_setup_action"})),
     }
@@ -1766,6 +1780,26 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             let job_id_bg = job_id.clone();
             let cleanup_stencil = ephemeral_stencil_path.clone();
             let handle = tokio::spawn(async move {
+                if !spec.dry_run {
+                    let live_accounts = probe_active_azure_accounts().await;
+                    if let Some(first) = live_accounts.first() {
+                        sync_hub_entra_from_account(&ctx_bg.hub, first);
+                        let live_user = first.get("user").and_then(Value::as_str).unwrap_or("unknown");
+                        let live_sub = first.get("id").and_then(Value::as_str).unwrap_or("unknown");
+                        if let Ok(mut s) = ctx_bg.session.write() {
+                            let prev_user = s.accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).map(str::to_string);
+                            if let Some(ref pu) = prev_user {
+                                if !pu.eq_ignore_ascii_case(live_user) {
+                                    s.push_log("warn", "execute", &format!("Active Azure CLI identity is '{live_user}' (previously displayed '{pu}'); synced session to active CLI identity."));
+                                    s.permissions_probe = None;
+                                }
+                            }
+                            s.push_log("info", "execute", &format!("Executing deployment with active Azure CLI identity: {live_user} (subscription={live_sub})."));
+                            s.accounts = live_accounts;
+                            s.synced_from_entra = false;
+                        }
+                    }
+                }
                 let (code, log_tail, err_code) =
                     run_exec_spec_with_serial(&spec, DEFAULT_EXEC_TIMEOUT_SECS, serial).await;
                 if let Some(ref p) = cleanup_stencil {

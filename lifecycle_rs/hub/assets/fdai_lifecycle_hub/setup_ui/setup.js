@@ -2467,7 +2467,7 @@
         )
       )
     );
-    const connectedUser = tel?.operator_user || status?.entra_session?.principal || account?.user || "";
+    const connectedUser = account?.user || tel?.operator_user || status?.entra_session?.principal || "";
     const accountConnected = Boolean(connectedUser || account);
     if ($("perm-strip")) {
       $("perm-strip").dataset.connected = String(accountConnected);

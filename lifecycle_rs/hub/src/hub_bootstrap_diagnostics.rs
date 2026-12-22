@@ -25,10 +25,14 @@ pub(super) async fn handle_setup_api_preflight(
             .and_then(Value::as_str)
             .map(str::to_string);
         let needs_probe = sub_id.as_deref().is_some_and(|sid| {
-            guard
-                .permissions_probe
-                .as_ref()
-                .is_none_or(|p| p.subscription_id != sid)
+            guard.permissions_probe.as_ref().is_none_or(|p| {
+                let user_changed = match (p.account_user.as_deref(), user.as_deref()) {
+                    (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
+                    (None, None) => false,
+                    _ => true,
+                };
+                p.subscription_id != sid || user_changed
+            })
         });
         if needs_probe {
             sub_id.map(|sid| (sid, user))
@@ -1240,4 +1244,119 @@ pub(super) async fn handle_verify_handoff_action(ctx: &Arc<BootstrapContext>) ->
     );
     guard.handoff_verification = Some(result);
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+}
+
+#[cfg(test)]
+mod account_sync_tests {
+    use super::*;
+    use crate::hub_bootstrap_exec::build_bootstrap_telemetry_with_permissions;
+    use crate::hub_state::ActiveEntraSession;
+
+    #[test]
+    fn sync_hub_entra_updates_workstation_session_on_account_switch_and_preserves_msal() {
+        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+        let admin_acct = json!({
+            "id": "sub-1",
+            "name": "Prod Sub",
+            "tenant_id": "11111111-1111-1111-1111-111111111111",
+            "user": "admin@example.com",
+            "state": "Enabled",
+        });
+        let contrib_acct = json!({
+            "id": "sub-1",
+            "name": "Prod Sub",
+            "tenant_id": "11111111-1111-1111-1111-111111111111",
+            "user": "contrib@example.com",
+            "state": "Enabled",
+        });
+
+        sync_hub_entra_from_account(&hub, &admin_acct);
+        assert_eq!(
+            hub.entra_session.read().unwrap().as_ref().unwrap().principal,
+            "admin@example.com"
+        );
+
+        // Switching workstation Azure CLI account updates entra-workstation session
+        sync_hub_entra_from_account(&hub, &contrib_acct);
+        assert_eq!(
+            hub.entra_session.read().unwrap().as_ref().unwrap().principal,
+            "contrib@example.com"
+        );
+
+        // Explicit browser MSAL session is preserved, while telemetry still shows active CLI user
+        if let Ok(mut g) = hub.entra_session.write() {
+            *g = Some(ActiveEntraSession {
+                principal: String::from("msal-admin@example.com"),
+                display_name: String::from("MSAL Admin"),
+                tenant_id: String::from("11111111-1111-1111-1111-111111111111"),
+                auth_method: String::from("entra-msal-pkce"),
+                signed_in_at: String::from("2026-12-22T00:00:00Z"),
+            });
+        }
+        sync_hub_entra_from_account(&hub, &contrib_acct);
+        assert_eq!(
+            hub.entra_session.read().unwrap().as_ref().unwrap().principal,
+            "msal-admin@example.com"
+        );
+
+        let tel = build_bootstrap_telemetry_with_permissions(
+            Some("msal-admin@example.com"),
+            Some("entra-msal-pkce"),
+            &[contrib_acct],
+            "container-apps",
+            "koreacentral",
+            None,
+        );
+        assert_eq!(tel["operator_user"], "contrib@example.com");
+
+        let tel_fallback = build_bootstrap_telemetry_with_permissions(
+            Some("msal-admin@example.com"),
+            Some("entra-msal-pkce"),
+            &[],
+            "container-apps",
+            "koreacentral",
+            None,
+        );
+        assert_eq!(tel_fallback["operator_user"], "msal-admin@example.com");
+    }
+
+    #[test]
+    fn sync_accounts_preserves_explicit_cli_account_and_surfaces_identity_in_rbac_error() {
+        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+        if let Ok(mut g) = hub.entra_session.write() {
+            *g = Some(ActiveEntraSession {
+                principal: String::from("admin@example.com"),
+                display_name: String::from("Admin"),
+                tenant_id: String::from("11111111-1111-1111-1111-111111111111"),
+                auth_method: String::from("entra-msal-pkce"),
+                signed_in_at: String::from("2026-12-22T00:00:00Z"),
+            });
+        }
+        let mut session = new_bootstrap_session(BootstrapDefaults::from_env());
+        session.accounts = vec![json!({
+            "id": "sub-1",
+            "name": "Prod Sub",
+            "tenant_id": "11111111-1111-1111-1111-111111111111",
+            "user": "contrib@example.com",
+            "state": "Enabled",
+        })];
+        session.synced_from_entra = false;
+
+        sync_accounts_with_hub_entra(&mut session, &hub);
+        assert_eq!(session.accounts.len(), 1);
+        assert_eq!(session.accounts[0]["user"], "contrib@example.com");
+        assert!(!session.synced_from_entra);
+
+        let diag = classify_bootstrap_failure(
+            "[deploy-console-azure] Active Azure CLI identity: contrib@example.com (type=user, subscription=sub-1)\n\
+             ERROR: Current Azure identity (contrib@example.com) lacks Microsoft.Authorization/roleAssignments/write (uami-console -> Cognitive Services OpenAI User @ /subscriptions/sub-1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai-1): AuthorizationFailed\n\
+             --- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---\n\
+             az role assignment create --assignee-object-id \"111\" --role \"Cognitive Services OpenAI User\" --scope \"/subscriptions/sub-1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai-1\"\n\
+             --- FDAI_PRIVILEGED_HANDOFF_END ---",
+        );
+        assert_eq!(diag.category, "rbac_role_assignment_denied");
+        let detail = diag.error_detail.as_deref().unwrap_or("");
+        assert!(detail.contains("contrib@example.com"));
+        assert!(detail.contains("Cognitive Services OpenAI User"));
+    }
 }
