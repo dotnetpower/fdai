@@ -45,14 +45,28 @@ pub(super) async fn handle_setup_api_preflight(
         deployment_mode: guard.deployment_mode.clone(),
         region: guard.region.clone(),
     };
-    let pf_planned = resolve_planned_resources(
+    let pf_planned = resolve_planned_resources_with_network(
         &sel_pf,
         active_sub_id.as_deref(),
         guard.resource_group.as_deref(),
         guard.vnet_name.as_deref(),
         guard.vnet_cidr.as_deref(),
+        &guard.network_access_mode,
         &guard.naming,
     );
+    let net_mode_ok = validate_network_access_mode(&guard.network_access_mode).is_ok()
+        && validate_vnet_cidr_for_network_mode(
+            guard.vnet_cidr.as_deref(),
+            &guard.runtime_platform,
+            &guard.network_access_mode,
+        )
+        .is_ok()
+        && (guard.network_access_mode == "public"
+            || guard.private_dns_mode != "existing"
+            || guard
+                .private_dns_resource_group
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty()));
     let pf_effective_rg = pf_planned
         .iter()
         .find(|r| r.key == "resource_group")
@@ -172,6 +186,22 @@ pub(super) async fn handle_setup_api_preflight(
             "detail_ko": format!("{pf_effective_vnet} · {vnet_cidr_ko}"),
         }),
         json!({
+            "id": "private-endpoints",
+            "label": "Network isolation & Private Endpoints",
+            "label_ko": "네트워크 격리 및 Private Endpoint",
+            "status": if !net_mode_ok { "fail" } else if guard.network_access_mode == "full-private" { "warn" } else { "pass" },
+            "detail": match guard.network_access_mode.as_str() {
+                "private-backends" => String::from("private-backends (ACR Premium PE + DB/Storage PE; public HTTPS Console + Easy Auth)"),
+                "full-private" => String::from("full-private (All backend PEs + Private Console Ingress; VPN/Bastion/VNet access required)"),
+                _ => String::from("public (default compatibility profile)"),
+            },
+            "detail_ko": match guard.network_access_mode.as_str() {
+                "private-backends" => String::from("백엔드 Private Endpoint (ACR Premium PE + DB/스토리지 PE · 콘솔 HTTPS + Easy Auth)"),
+                "full-private" => String::from("완전 폐쇄망 (백엔드 PE + 콘솔 내부 전용 진입점 · VPN/Bastion/VNet 접속 필요)"),
+                _ => String::from("공개 기본 프로필 (하위 호환)"),
+            },
+        }),
+        json!({
             "id": "resource-naming",
             "label": "Pre-creation Azure resource naming rules",
             "label_ko": "생성 전 Azure 리소스 명명 규칙 검증",
@@ -220,7 +250,8 @@ pub(super) async fn handle_setup_api_preflight(
             "detail_ko": "128비트 논스, 15분 검토 만료 시간, 상수 시간 확인 검증",
         }),
     ];
-    let ready_for_plan = matrix_ok && rg_ok && vnet_ok && naming_ok && hub_url_ok && edition_ok;
+    let ready_for_plan =
+        matrix_ok && rg_ok && vnet_ok && net_mode_ok && naming_ok && hub_url_ok && edition_ok;
     json_resp(
         StatusCode::OK,
         &json!({
@@ -464,12 +495,13 @@ pub(super) fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
         deployment_mode: guard.deployment_mode.clone(),
         region: guard.region.clone(),
     };
-    let planned = resolve_planned_resources(
+    let planned = resolve_planned_resources_with_network(
         &sel,
         active_sub_id.as_deref(),
         guard.resource_group.as_deref(),
         guard.vnet_name.as_deref(),
         guard.vnet_cidr.as_deref(),
+        &guard.network_access_mode,
         &guard.naming,
     );
     if guard.naming.is_custom_active() {
@@ -549,13 +581,21 @@ pub(super) async fn handle_setup_api_naming_preview(
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
+    let network_mode = match payload.get("network_access_mode") {
+        Some(v) if !v.is_null() => match v.as_str().ok_or("invalid_network_access_mode").and_then(validate_network_access_mode) {
+            Ok(m) => m,
+            Err(code) => return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+        },
+        _ => guard.network_access_mode.clone(),
+    };
     let (active_sub_id, _) = guard.active_subscription();
-    let planned = resolve_planned_resources(
+    let planned = resolve_planned_resources_with_network(
         &sel,
         active_sub_id.as_deref(),
         explicit_rg,
         explicit_vnet,
         explicit_cidr,
+        &network_mode,
         &naming,
     );
     let invalid_count = planned.iter().filter(|r| !r.valid).count();
@@ -564,8 +604,9 @@ pub(super) async fn handle_setup_api_naming_preview(
         &json!({
             "valid": invalid_count == 0,
             "invalid_count": invalid_count,
+            "network_access_mode": network_mode,
             "planned_resources": planned_resources_to_json(&planned),
-            "fixed_resources": fixed_azure_resources(&sel),
+            "fixed_resources": fixed_azure_resources_with_network(&sel, &network_mode),
         }),
     )
 }

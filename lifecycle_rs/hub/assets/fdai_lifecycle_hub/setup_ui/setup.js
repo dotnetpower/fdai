@@ -73,6 +73,25 @@
     reviewPreapplyNote: "No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.",
     reviewTargetSubscription: "Azure subscription", reviewTargetRg: "Target resource group", reviewTargetRegion: "Azure region",
     reviewTargetRuntime: "Runtime & database", reviewTargetEdition: "Edition & artifacts", reviewTargetResources: "Azure resources",
+    reviewTargetNetwork: "Network isolation",
+    networkAccessLabel: "Network isolation & Private Endpoints",
+    networkAccessAria: "Network isolation mode",
+    netModePublicTitle: "Public (default)",
+    netModePublicDesc: "Standard quick setup. Only ACA self-hosted NFS storage uses a Private Endpoint.",
+    netModePrivateBackendsTitle: "Private Backends (PE)",
+    netModePrivateBackendsDesc: "ACR Premium, PostgreSQL & Storage via Private Endpoints (public access disabled); Console HTTPS + Easy Auth.",
+    netModeFullPrivateTitle: "Full Private (Closed Network)",
+    netModeFullPrivateDesc: "All backend PEs + Private Console Ingress (ACA internal-only / AKS private cluster). Requires VPN/Bastion/VNet.",
+    privateNetBackendsNotice: "Uses ACR Premium SKU + Private Endpoints (ACR, PostgreSQL/Storage) and runs DB migrations inside the VNet with no public DB firewall.",
+    privateNetFullNotice: "Full Private mode deploys Console inside the VNet (ACA internal-only or AKS private cluster). Browser access requires VPN, Bastion, or VNet peering with Private DNS resolution.",
+    privateDnsModeLabel: "Private DNS Zones",
+    privateDnsAuto: "Auto-create in target resource group",
+    privateDnsExisting: "Reuse existing central Private DNS RG",
+    privateDnsRgLabel: "Existing Private DNS resource group",
+    consoleAllowedCidrsLabel: "Console HTTPS allowlist CIDRs (optional)",
+    invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
+    invalidAllowedCidrs: "Enter comma-separated canonical IPv4 CIDRs (e.g. 203.0.113.0/24).",
+    aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
     reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
     namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, sbn, acr, pgdb, st, cae, ca, caj, law, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
@@ -267,6 +286,25 @@
     reviewPreapplyNote: "아직 Azure 리소스가 생성되거나 변경되지 않았습니다. 아래 계획을 승인해야 배포가 시작됩니다.",
     reviewTargetSubscription: "Azure 구독", reviewTargetRg: "설치 리소스 그룹", reviewTargetRegion: "대상 리전",
     reviewTargetRuntime: "런타임 · 데이터베이스", reviewTargetEdition: "에디션 · 아티팩트", reviewTargetResources: "생성 · 구성될 Azure 리소스",
+    reviewTargetNetwork: "네트워크 격리 (Private Endpoint)",
+    networkAccessLabel: "네트워크 격리 및 Private Endpoint",
+    networkAccessAria: "네트워크 격리 모드",
+    netModePublicTitle: "공개 기본 (Public)",
+    netModePublicDesc: "기존 기본 구성. ACA 자체 호스팅 NFS 스토리지에만 Private Endpoint를 생성합니다.",
+    netModePrivateBackendsTitle: "백엔드 Private Endpoint (권장)",
+    netModePrivateBackendsDesc: "ACR Premium·PostgreSQL·스토리지를 Private Endpoint로 잠그고(공개 차단), 콘솔은 HTTPS + Easy Auth로 접속합니다.",
+    netModeFullPrivateTitle: "완전 폐쇄망 (Full Private)",
+    netModeFullPrivateDesc: "백엔드 PE + 콘솔 내부 전용 진입점(ACA internal-only / AKS Private Cluster). VPN·Bastion·VNet 접속이 필요합니다.",
+    privateNetBackendsNotice: "ACR Premium SKU + Private Endpoint(ACR, PostgreSQL/스토리지)가 활성화되며, DB 마이그레이션은 공개 방화벽 없이 VNet 내부 Job으로 실행됩니다.",
+    privateNetFullNotice: "완전 폐쇄망 모드는 콘솔까지 VNet 내부 전용으로 배포합니다. 배포 후 브라우저 접속에는 VPN, Bastion 또는 VNet 피어링 및 Private DNS 연동이 필요합니다.",
+    privateDnsModeLabel: "Private DNS 영역 정책",
+    privateDnsAuto: "대상 리소스 그룹에 자동 생성",
+    privateDnsExisting: "기존 중앙 Private DNS 리소스 그룹 재사용",
+    privateDnsRgLabel: "기존 Private DNS 리소스 그룹",
+    consoleAllowedCidrsLabel: "콘솔 HTTPS 허용 IP CIDR (선택)",
+    invalidPrivateDnsRg: "기존 Private DNS 영역이 있는 유효한 Azure 리소스 그룹 이름을 입력하세요.",
+    invalidAllowedCidrs: "쉼표로 구분된 유효한 IPv4 CIDR을 입력하세요 (예: 203.0.113.0/24).",
+    aksPrivateCidrTooSmall: "AKS Private Endpoint 모드에서는 /24 이상의 VNet CIDR이 필요합니다 (예: 10.42.0.0/24).",
     reviewDetailsSummary: "상세 배포 계획 및 동등 CLI 명령",
     railResourceGroup: "리소스 그룹",
     reviewTargetVnet: "가상 네트워크 (VNet)",
@@ -889,11 +927,58 @@
   };
   const MAX_LEN_BY_KEY = {
     resource_group: 90, aks_node_rg: 90, acr: 50, storage_account: 24, storage_share: 63,
-    vnet: 64, pe_file: 64, pe_file_psc: 64, subnet_aca: 80, subnet_pe: 80, subnet_aks: 80,
-    private_dns_link: 80, log_analytics: 63, aca_env: 32, ca_console: 32, ca_operator: 32,
+    vnet: 64, pe_file: 64, pe_file_psc: 80, pe_acr: 64, pe_acr_psc: 80, pe_postgres: 64, pe_postgres_psc: 80,
+    subnet_aca: 80, subnet_pe: 80, subnet_aks: 80,
+    private_dns_link: 80, dns_link_acr: 80, dns_link_postgres: 80,
+    log_analytics: 63, aca_env: 32, ca_console: 32, ca_operator: 32,
     ca_core: 32, ca_postgres: 32, caj_pg_migrate: 32, aks_cluster: 63, aks_nodepool: 12,
     postgres: 63, uami_console: 128, uami_core: 128, entra_app: 120,
   };
+  let networkModeTouched = false;
+  function getSelectedNetworkMode() {
+    return qs('input[name="network-access-mode"]:checked')?.value || status?.guided_profile?.network_access_mode || "public";
+  }
+  function formatNetworkModeLabel(mode) {
+    if (mode === "private-backends") return text("netModePrivateBackendsTitle");
+    if (mode === "full-private") return text("netModeFullPrivateTitle");
+    return text("netModePublicTitle");
+  }
+  function isValidCidrListClient(raw) {
+    const t = String(raw || "").trim();
+    if (!t) return true;
+    const parts = t.split(",").map(s => s.trim()).filter(Boolean);
+    if (!parts.length || parts.length > 16) return false;
+    return parts.every(p => /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(p) && p.split("/")[0].split(".").every(o => Number(o) <= 255) && Number(p.split("/")[1]) <= 32);
+  }
+  function syncNetworkAccessUi() {
+    const srvMode = status?.guided_profile?.network_access_mode || "public";
+    if (!networkModeTouched) {
+      const radio = qs(`input[name="network-access-mode"][value="${srvMode}"]`);
+      if (radio) radio.checked = true;
+      if ($("private-dns-mode") && status?.guided_profile?.private_dns_mode) {
+        $("private-dns-mode").value = status.guided_profile.private_dns_mode;
+      }
+      if ($("private-dns-rg") && status?.guided_profile?.private_dns_resource_group) {
+        $("private-dns-rg").value = status.guided_profile.private_dns_resource_group;
+      }
+      if ($("console-allowed-cidrs") && status?.guided_profile?.console_allowed_cidrs) {
+        $("console-allowed-cidrs").value = status.guided_profile.console_allowed_cidrs;
+      }
+    }
+    const mode = getSelectedNetworkMode();
+    const isPrivate = mode !== "public";
+    const panel = $("private-network-options");
+    if (panel) panel.hidden = !isPrivate;
+    const notice = $("private-network-notice");
+    if (notice) {
+      const key = mode === "full-private" ? "privateNetFullNotice" : "privateNetBackendsNotice";
+      notice.dataset.i18n = key;
+      notice.textContent = text(key);
+    }
+    const dnsMode = $("private-dns-mode")?.value || "auto";
+    if ($("private-dns-rg-field")) $("private-dns-rg-field").hidden = !isPrivate || dnsMode !== "existing";
+    if ($("console-allowed-cidrs-field")) $("console-allowed-cidrs-field").hidden = mode !== "private-backends";
+  }
   const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "postgres"]);
   function syncNamingFromServer() {
     const srv = status?.guided_profile?.naming;
@@ -964,9 +1049,9 @@
         return t.length >= 1 && t.length <= 63 && /^[A-Za-z0-9]([A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$/.test(t);
       case "aks_nodepool":
         return /^[a-z][a-z0-9]{0,11}$/.test(t);
-      case "vnet": case "pe_file": case "pe_file_psc":
+      case "vnet": case "pe_file": case "pe_acr": case "pe_postgres":
         return t.length >= (key === "vnet" ? 1 : 2) && t.length <= 64 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/.test(t);
-      case "subnet_aca": case "subnet_pe": case "subnet_aks": case "private_dns_link":
+      case "subnet_aca": case "subnet_pe": case "subnet_aks": case "pe_file_psc": case "pe_acr_psc": case "pe_postgres_psc": case "private_dns_link": case "dns_link_acr": case "dns_link_postgres":
         return t.length >= 1 && t.length <= 80 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$/.test(t);
       case "uami_console": case "uami_core":
         return t.length >= 3 && t.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/.test(t);
@@ -1082,7 +1167,9 @@
     const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : "";
     const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
-    const hasVnet = !isAca || isSelfPg || Boolean(explicitVnet || explicitCidr || cfg.overrides.vnet);
+    const netMode = getSelectedNetworkMode();
+    const isPrivate = netMode !== "public";
+    const hasVnet = isPrivate || !isAca || isSelfPg || Boolean(explicitVnet || explicitCidr || cfg.overrides.vnet);
     const row = (key, category, resource_type, label, label_ko, cafName, patName, extraOv) => {
       const ov = (extraOv && extraOv.trim()) || cfg.overrides[key] || "";
       const name = ov || (isCustom ? patName : cafName);
@@ -1096,7 +1183,8 @@
     };
     const out = [];
     out.push(row("resource_group", "foundation", "Microsoft.Resources/resourceGroups", "Resource group", "리소스 그룹", computeDefaultResourceGroup(runtimeVal, regionVal), buildFor("resource_group", "default", "rg", "", "", "", false), explicitRg));
-    out.push(row("acr", "alphanumeric", "Microsoft.ContainerRegistry/registries", "Container Registry (ACR)", "컨테이너 레지스트리 (ACR)", subHash ? `crfdaiconsole${subHash}` : "crfdaiconsole", buildFor("acr", "alphanumeric", "acr", "", "", "", true)));
+    const acrRow = row("acr", "alphanumeric", "Microsoft.ContainerRegistry/registries", isPrivate ? "Container Registry (ACR Premium)" : "Container Registry (ACR)", isPrivate ? "컨테이너 레지스트리 (ACR Premium)" : "컨테이너 레지스트리 (ACR)", subHash ? `crfdaiconsole${subHash}` : "crfdaiconsole", buildFor("acr", "alphanumeric", "acr", "", "", "", true));
+    out.push(acrRow);
     let resolvedVnet = `vnet-fdai-${rtSlug}-${regShort}`;
     if (hasVnet) {
       const vr = row("vnet", "network", "Microsoft.Network/virtualNetworks", "Virtual Network (VNet)", "가상 네트워크 (VNet)", `vnet-fdai-${rtSlug}-${regShort}`, buildFor("vnet", "default", "vnet", "", "", "", false), explicitVnet);
@@ -1104,10 +1192,16 @@
       out.push(vr);
       if (isAca) {
         out.push(row("subnet_aca", "subnet", "Microsoft.Network/virtualNetworks/subnets", "ACA infrastructure subnet", "ACA 인프라 서브넷", "snet-fdai-aca", buildFor("subnet_aca", "subnet", "subnet", "app", "pri", "", false)));
-        if (isSelfPg) out.push(row("subnet_pe", "subnet", "Microsoft.Network/virtualNetworks/subnets", "Private Endpoint subnet", "Private Endpoint 서브넷", "snet-fdai-pe", buildFor("subnet_pe", "subnet", "subnet", "db", "pri", "", false)));
+        if (isSelfPg || isPrivate) out.push(row("subnet_pe", "subnet", "Microsoft.Network/virtualNetworks/subnets", "Private Endpoint subnet", "Private Endpoint 서브넷", "snet-fdai-pe", buildFor("subnet_pe", "subnet", "subnet", "db", "pri", "", false)));
       } else {
         out.push(row("subnet_aks", "subnet", "Microsoft.Network/virtualNetworks/subnets", "AKS node subnet", "AKS 노드 서브넷", "snet-fdai-aks", buildFor("subnet_aks", "subnet", "subnet", "aks", "pri", "", false)));
+        if (isPrivate) out.push(row("subnet_pe", "subnet", "Microsoft.Network/virtualNetworks/subnets", "Private Endpoint subnet", "Private Endpoint 서브넷", "snet-fdai-pe", buildFor("subnet_pe", "subnet", "subnet", "pe", "pri", "", false)));
       }
+    }
+    if (isPrivate) {
+      out.push(row("pe_acr", "network", "Microsoft.Network/privateEndpoints", "ACR Private Endpoint", "ACR Private Endpoint", `pep-${acrRow.name}-acr`, buildFor("pe_acr", "default", "pe", "acr", "", "", false)));
+      out.push(row("pe_acr_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "ACR Private Service Connection", "ACR Private Service 연결", `psc-${acrRow.name}-acr`, buildFor("pe_acr_psc", "default", "psc", "acr", "", "", false)));
+      out.push(row("dns_link_acr", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "ACR Private DNS VNet Link", "ACR Private DNS VNet 링크", `link-${resolvedVnet}-acr`, buildFor("dns_link_acr", "default", "dnslink", "acr", "", "", false)));
     }
     if (isAca) {
       out.push(row("log_analytics", "aca", "Microsoft.OperationalInsights/workspaces", "Log Analytics Workspace", "Log Analytics 작업 영역", `law-fdai-console-${regShort}`, buildFor("log_analytics", "default", "law", "", "", "", false)));
@@ -1124,6 +1218,8 @@
         out.push(row("pe_file", "network", "Microsoft.Network/privateEndpoints", "Storage Private Endpoint", "스토리지 Private Endpoint", `pep-${sa.name}-file`, buildFor("pe_file", "default", "pe", "file", "", "", false)));
         out.push(row("pe_file_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "Storage Private Service Connection", "스토리지 Private Service 연결", `psc-${sa.name}-file`, buildFor("pe_file_psc", "default", "psc", "file", "", "", false)));
         out.push(row("private_dns_link", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "Private DNS VNet Link", "Private DNS VNet 링크", `link-${resolvedVnet}`, buildFor("private_dns_link", "default", "dnslink", "file", "", "", false)));
+      } else if (isPrivate) {
+        out.push(row("caj_pg_migrate", "aca", "Microsoft.App/jobs", "PostgreSQL VNet migration job", "PostgreSQL VNet 마이그레이션 Job", "caj-fdai-pg-migrate", buildFor("caj_pg_migrate", "container_app", "caj", "mig", "", "", false)));
       }
     } else {
       out.push(row("aks_cluster", "aks", "Microsoft.ContainerService/managedClusters", "AKS cluster", "AKS 클러스터", subHash ? `aks-fdai-console-${regShort}-${subHash}` : `aks-fdai-console-${regShort}`, buildFor("aks_cluster", "default", "aks", "", "", "", false)));
@@ -1133,7 +1229,13 @@
       out.push(row("aks_nodepool", "aks", "Microsoft.ContainerService/managedClusters/agentPools", "AKS system node pool", "AKS 시스템 노드 풀", "nodepool1", npPat));
     }
     if (!isSelfPg) {
-      out.push(row("postgres", "database", "Microsoft.DBforPostgreSQL/flexibleServers", "PostgreSQL Flexible Server", "PostgreSQL Flexible Server", subHash ? `psql-fdai-console-${regShort}-${subHash}` : `psql-fdai-console-${regShort}`, buildFor("postgres", "default", "postgres", "", "", "", false)));
+      const pgRow = row("postgres", "database", "Microsoft.DBforPostgreSQL/flexibleServers", "PostgreSQL Flexible Server", "PostgreSQL Flexible Server", subHash ? `psql-fdai-console-${regShort}-${subHash}` : `psql-fdai-console-${regShort}`, buildFor("postgres", "default", "postgres", "", "", "", false));
+      out.push(pgRow);
+      if (isPrivate) {
+        out.push(row("pe_postgres", "network", "Microsoft.Network/privateEndpoints", "PostgreSQL Private Endpoint", "PostgreSQL Private Endpoint", `pep-${pgRow.name}-pg`, buildFor("pe_postgres", "default", "pe", "pg", "", "", false)));
+        out.push(row("pe_postgres_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "PostgreSQL Private Service Connection", "PostgreSQL Private Service 연결", `psc-${pgRow.name}-pg`, buildFor("pe_postgres_psc", "default", "psc", "pg", "", "", false)));
+        out.push(row("dns_link_postgres", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "PostgreSQL Private DNS VNet Link", "PostgreSQL Private DNS VNet 링크", `link-${resolvedVnet}-pg`, buildFor("dns_link_postgres", "default", "dnslink", "pg", "", "", false)));
+      }
     }
     out.push(row("uami_console", "identity", "Microsoft.ManagedIdentity/userAssignedIdentities", "Console Managed Identity", "콘솔 관리 ID", `id-fdai-console-${regShort}`, buildFor("uami_console", "default", "uami", "console", "", "", false)));
     out.push(row("uami_core", "identity", "Microsoft.ManagedIdentity/userAssignedIdentities", "Core Observer Managed Identity", "코어 관찰자 관리 ID", `id-fdai-core-observer-${regShort}`, buildFor("uami_core", "default", "uami", "core", "", "", false)));
@@ -1181,6 +1283,7 @@
       resource_group: explicitRg || null,
       vnet_name: explicitVnet || null,
       vnet_cidr: explicitCidr || null,
+      network_access_mode: getSelectedNetworkMode(),
       naming: cfg,
     };
     const key = JSON.stringify(body);
@@ -1355,6 +1458,7 @@
         ? composeDelimited([cfg.prefix, cfg.org_code, cfg.system_code || "fdai", cfg.type_codes.vnet || "vnet", cfg.env_code, cfg.workload_code, cfg.mgmt_code, cfg.zone_code, cfg.postfix], cfg.delimiter || "-")
         : computeDefaultVnetName(runtimeVal, regionVal));
     syncVnetFields(runtimeVal, regionVal, plannedVnetName);
+    syncNetworkAccessUi();
     const isAca = runtimeVal === "container-apps";
     const isSelfPg = dbPlacement !== "postgres-flex";
     const defaultFixed = (isAca && isSelfPg)
@@ -2065,6 +2169,7 @@
       setText("review-target-rg-badge", text(rgMode === "custom" ? "rgModeCustom" : "rgModeAuto"));
     }
     setText("review-target-vnet", formatVnetSummary(target.vnet_name ?? profile.effective_vnet_name ?? profile.vnet_name, target.vnet_cidr ?? profile.vnet_cidr));
+    setText("review-target-network", formatNetworkModeLabel(target.network_access_mode ?? profile.network_access_mode ?? "public"));
     setText("review-target-region", regionVal);
     setText("review-target-runtime", `${formatRuntimeShort(runtimeVal)} · ${formatDbShort(dbVal, locale)}`);
     const revVer = target.release_version || profile.release_version || getSelectedReleaseInfo().version || "";
@@ -2848,6 +2953,27 @@
     $("vnet-cidr").addEventListener("input", () => { renderTelemetryAndArch(); controls(); }, listenerOpts);
     $("vnet-cidr").addEventListener("blur", () => { vnetInputFocused = false; renderTelemetryAndArch(); controls(); }, listenerOpts);
   }
+  qsa('input[name="network-access-mode"]').forEach(el => {
+    el.addEventListener("change", () => {
+      networkModeTouched = true;
+      syncNetworkAccessUi();
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
+  });
+  if ($("private-dns-mode")) {
+    $("private-dns-mode").addEventListener("change", () => {
+      networkModeTouched = true;
+      syncNetworkAccessUi();
+      controls();
+    }, listenerOpts);
+  }
+  if ($("private-dns-rg")) {
+    $("private-dns-rg").addEventListener("input", () => { networkModeTouched = true; controls(); }, listenerOpts);
+  }
+  if ($("console-allowed-cidrs")) {
+    $("console-allowed-cidrs").addEventListener("input", () => { networkModeTouched = true; controls(); }, listenerOpts);
+  }
   if ($("open-naming-details-btn")) {
     $("open-naming-details-btn").addEventListener("click", () => {
       const disc = $("naming-disclosure");
@@ -3109,8 +3235,45 @@
     }
     const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
     const submitVnetName = vnetManuallyEdited ? vnetNameVal : "";
+    const networkAccessMode = getSelectedNetworkMode();
+    const privateDnsMode = $("private-dns-mode")?.value || "auto";
+    const privateDnsRg = ($("private-dns-rg")?.value || "").trim();
+    const consoleAllowedCidrs = ($("console-allowed-cidrs")?.value || "").trim();
+    const privateNetErr = $("private-net-error");
+    if (networkAccessMode !== "public") {
+      if (runtimePlatform === "aks" && vnetCidrVal) {
+        const prefixLen = Number(vnetCidrVal.split("/")[1]);
+        if (prefixLen > 24) {
+          if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("aksPrivateCidrTooSmall"); }
+          if ($("vnet-cidr")) $("vnet-cidr").focus();
+          return;
+        }
+      }
+      if (privateDnsMode === "existing" && !isValidResourceGroup(privateDnsRg)) {
+        if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidPrivateDnsRg"); }
+        if ($("private-dns-rg")) $("private-dns-rg").focus();
+        return;
+      }
+      if (networkAccessMode === "private-backends" && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {
+        if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidAllowedCidrs"); }
+        if ($("console-allowed-cidrs")) $("console-allowed-cidrs").focus();
+        return;
+      }
+    }
+    if (privateNetErr) privateNetErr.hidden = true;
     const relChoice = getSelectedReleaseInfo();
-    const payload = { runtime_platform: runtimePlatform, subscription_id: subscriptionId, edition, default_lang: locale, vnet_name: submitVnetName, vnet_cidr: vnetCidrVal };
+    const payload = {
+      runtime_platform: runtimePlatform,
+      subscription_id: subscriptionId,
+      edition,
+      default_lang: locale,
+      vnet_name: submitVnetName,
+      vnet_cidr: vnetCidrVal,
+      network_access_mode: networkAccessMode,
+      private_dns_mode: privateDnsMode,
+      private_dns_resource_group: privateDnsMode === "existing" ? privateDnsRg : "",
+      console_allowed_cidrs: networkAccessMode === "private-backends" ? consoleAllowedCidrs : "",
+    };
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
     if (qRegion) payload.region = qRegion;

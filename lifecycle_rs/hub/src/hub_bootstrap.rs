@@ -83,20 +83,24 @@ struct BootstrapLogEntry {
 }
 
 pub use crate::hub_bootstrap_naming::{
-    append_naming_cli_args, fixed_azure_resources, format_equivalent_cli_naming_suffix,
-    parse_and_validate_naming_convention, planned_resources_digest_input, planned_resources_to_json,
-    resolve_planned_resources, validate_arm_name_for_key, NamingConvention, PlannedResourceName,
+    append_naming_cli_args, fixed_azure_resources, fixed_azure_resources_with_network,
+    format_equivalent_cli_naming_suffix, parse_and_validate_naming_convention,
+    planned_resources_digest_input, planned_resources_to_json, resolve_planned_resources,
+    resolve_planned_resources_with_network, validate_arm_name_for_key, NamingConvention,
+    PlannedResourceName,
 };
 pub use crate::hub_bootstrap_validation::{
     build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
-    build_bootstrap_plan_details_with_target, build_hub_entra_handoff_payload,
-    build_lifecycle_hub_plan_details, default_lifecycle_hub_app_name,
-    default_lifecycle_hub_resource_group, default_resource_group_name,
-    validate_azure_resource_group, validate_azure_subscription_id, validate_bootstrap_edition,
-    validate_bootstrap_lang, validate_install_target, validate_optional_hub_app_name,
+    build_bootstrap_plan_details_with_network_profile, build_bootstrap_plan_details_with_target,
+    build_hub_entra_handoff_payload, build_lifecycle_hub_plan_details,
+    default_lifecycle_hub_app_name, default_lifecycle_hub_resource_group,
+    default_resource_group_name, validate_azure_resource_group, validate_azure_subscription_id,
+    validate_bootstrap_edition, validate_bootstrap_lang, validate_install_target,
+    validate_network_access_mode, validate_optional_cidr_list, validate_optional_hub_app_name,
     validate_optional_hub_image, validate_optional_operator_scope, validate_optional_uuid,
-    validate_optional_uuid_list, validate_release_channel, validate_release_version,
-    validate_vnet_cidr, validate_vnet_name,
+    validate_optional_uuid_list, validate_private_dns_mode, validate_release_channel,
+    validate_release_version, validate_vnet_cidr, validate_vnet_cidr_for_network_mode,
+    validate_vnet_name,
 };
 
 #[derive(Clone, Debug)]
@@ -108,6 +112,10 @@ pub struct BootstrapDefaults {
     pub resource_group: Option<String>,
     pub vnet_name: Option<String>,
     pub vnet_cidr: Option<String>,
+    pub network_access_mode: String,
+    pub private_dns_mode: String,
+    pub private_dns_resource_group: Option<String>,
+    pub console_allowed_cidrs: Option<String>,
     pub release_hub_url: String,
     pub release_version: Option<String>,
     pub release_channel: Option<String>,
@@ -189,6 +197,7 @@ impl BootstrapDefaults {
             .ok()
             .and_then(|s| validate_vnet_cidr(&s).ok())
             .filter(|s| !s.is_empty());
+        let net_defaults = network::load_network_defaults_from_env();
         let release_version = std::env::var("FDAI_BOOTSTRAP_RELEASE_VERSION")
             .or_else(|_| std::env::var("FDAI_RELEASE_VERSION"))
             .ok()
@@ -207,6 +216,10 @@ impl BootstrapDefaults {
             resource_group,
             vnet_name,
             vnet_cidr,
+            network_access_mode: net_defaults.network_access_mode,
+            private_dns_mode: net_defaults.private_dns_mode,
+            private_dns_resource_group: net_defaults.private_dns_resource_group,
+            console_allowed_cidrs: net_defaults.console_allowed_cidrs,
             release_hub_url,
             release_version,
             release_channel,
@@ -349,6 +362,10 @@ struct BootstrapSessionState {
     resource_group: Option<String>,
     vnet_name: Option<String>,
     vnet_cidr: Option<String>,
+    network_access_mode: String,
+    private_dns_mode: String,
+    private_dns_resource_group: Option<String>,
+    console_allowed_cidrs: Option<String>,
     naming: NamingConvention,
     monthly_cost_ceiling: u64,
     release_hub_url: String,
@@ -486,6 +503,10 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         resource_group: defaults.resource_group,
         vnet_name: defaults.vnet_name,
         vnet_cidr: defaults.vnet_cidr,
+        network_access_mode: defaults.network_access_mode,
+        private_dns_mode: defaults.private_dns_mode,
+        private_dns_resource_group: defaults.private_dns_resource_group,
+        console_allowed_cidrs: defaults.console_allowed_cidrs,
         naming: NamingConvention::default(),
         monthly_cost_ceiling: 1500,
         release_hub_url: defaults.release_hub_url,
@@ -679,12 +700,13 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         deployment_mode: s.deployment_mode.clone(),
         region: s.region.clone(),
     };
-    let planned_resources = resolve_planned_resources(
+    let planned_resources = resolve_planned_resources_with_network(
         &sel_for_plan,
         active_sub_id.as_deref(),
         s.resource_group.as_deref(),
         s.vnet_name.as_deref(),
         s.vnet_cidr.as_deref(),
+        &s.network_access_mode,
         &s.naming,
     );
     let effective_rg = if s.naming.is_custom_active() {
@@ -761,9 +783,13 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "effective_vnet_name": effective_vnet_name,
         "vnet_name_mode": vnet_name_mode,
         "vnet_cidr": s.vnet_cidr,
+        "network_access_mode": s.network_access_mode,
+        "private_dns_mode": s.private_dns_mode,
+        "private_dns_resource_group": s.private_dns_resource_group,
+        "console_allowed_cidrs": s.console_allowed_cidrs,
         "naming": s.naming,
         "planned_resources": planned_resources_to_json(&planned_resources),
-        "fixed_resources": fixed_azure_resources(&sel_for_plan),
+        "fixed_resources": fixed_azure_resources_with_network(&sel_for_plan, &s.network_access_mode),
         "runtime_platform": s.runtime_platform,
         "database_placement": s.database_placement,
         "deployment_mode": s.deployment_mode,
@@ -1155,6 +1181,11 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }
                 }
             }
+            if let Err(code) =
+                network::apply_network_target_fields(&mut guard, &payload, &sel.runtime_platform)
+            {
+                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+            }
             if let Some(raw_naming) = payload.get("naming") {
                 if raw_naming.is_null() {
                     guard.naming = NamingConvention::default();
@@ -1224,12 +1255,13 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 &sel.region,
                 effective_sub_id.as_deref(),
             );
-            let planned_resources = resolve_planned_resources(
+            let planned_resources = resolve_planned_resources_with_network(
                 &sel,
                 effective_sub_id.as_deref(),
                 guard.resource_group.as_deref(),
                 guard.vnet_name.as_deref(),
                 guard.vnet_cidr.as_deref(),
+                &guard.network_access_mode,
                 &guard.naming,
             );
             if let Some(bad) = planned_resources.iter().find(|r| !r.valid) {
@@ -1290,7 +1322,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         guard.hub_entra_client_id.as_deref(),
                     )
                 } else {
-                    let mut d = build_bootstrap_plan_details_with_network(
+                    let mut d = build_bootstrap_plan_details_with_network_profile(
                         &sel,
                         &effective_rg,
                         rg_mode,
@@ -1298,6 +1330,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         &effective_release_hub_url,
                         effective_vnet_name.as_deref(),
                         guard.vnet_cidr.as_deref(),
+                        &guard.network_access_mode,
+                        &guard.private_dns_mode,
+                        guard.private_dns_resource_group.as_deref(),
+                        guard.console_allowed_cidrs.as_deref(),
                     );
                     let cli_naming_suffix = format_equivalent_cli_naming_suffix(&guard.naming);
                     if let Some(last) = d.last_mut() {
@@ -1338,7 +1374,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 });
                 let planned_digest_part = planned_resources_digest_input(&planned_resources);
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     guard.install_target,
                     sel.runtime_platform,
                     sel.database_placement,
@@ -1361,6 +1397,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     nonce,
                     effective_vnet_name.as_deref().unwrap_or(""),
                     guard.vnet_cidr.as_deref().unwrap_or(""),
+                    guard.network_access_mode,
+                    guard.private_dns_mode,
+                    guard.private_dns_resource_group.as_deref().unwrap_or(""),
+                    guard.console_allowed_cidrs.as_deref().unwrap_or(""),
                     format!("{}|{}", guard.naming.digest_fragment(), planned_digest_part)
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
@@ -1408,7 +1448,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "details": details,
                     "naming": guard.naming,
                     "planned_resources": planned_resources_to_json(&planned_resources),
-                    "fixed_resources": fixed_azure_resources(&sel),
+                    "fixed_resources": fixed_azure_resources_with_network(&sel, &guard.network_access_mode),
                     "target": {
                         "install_target": guard.install_target,
                         "hub_app_name": effective_hub_app_name,
@@ -1433,6 +1473,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "release_channel": guard.release_channel,
                         "vnet_name": effective_vnet_name,
                         "vnet_cidr": guard.vnet_cidr,
+                        "network_access_mode": guard.network_access_mode,
+                        "private_dns_mode": guard.private_dns_mode,
+                        "private_dns_resource_group": guard.private_dns_resource_group,
+                        "console_allowed_cidrs": guard.console_allowed_cidrs,
                     },
                 }));
             } else {
@@ -1619,6 +1663,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         .and_then(|t| t.get("vnet_cidr"))
         .and_then(Value::as_str)
         .map(str::to_string);
+    let decision_net = network::extract_decision_network_fields(&review, &guard);
     let decision_naming: NamingConvention = review
         .get("naming")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -1665,6 +1710,10 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         "resource_group": decision_rg,
         "vnet_name": decision_vnet_name,
         "vnet_cidr": decision_vnet_cidr,
+        "network_access_mode": decision_net.network_access_mode,
+        "private_dns_mode": decision_net.private_dns_mode,
+        "private_dns_resource_group": decision_net.private_dns_resource_group,
+        "console_allowed_cidrs": decision_net.console_allowed_cidrs,
         "release_hub_url": decision_release_hub_url,
         "release_version": decision_release_version,
         "release_channel": decision_release_channel,
@@ -1731,6 +1780,10 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             resource_group: Some(&decision_rg),
             vnet_name: decision_vnet_name.as_deref(),
             vnet_cidr: decision_vnet_cidr.as_deref(),
+            network_access_mode: Some(&decision_net.network_access_mode),
+            private_dns_mode: Some(&decision_net.private_dns_mode),
+            private_dns_resource_group: decision_net.private_dns_resource_group.as_deref(),
+            console_allowed_cidrs: decision_net.console_allowed_cidrs.as_deref(),
             naming: Some(&decision_naming),
             planned_resources: Some(&decision_planned),
             release_hub_url: Some(&decision_release_hub_url),
@@ -1906,6 +1959,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
 mod always_on;
 #[path = "hub_bootstrap_diagnostics.rs"]
 mod diagnostics;
+#[path = "hub_bootstrap_network.rs"]
+mod network;
 
 pub fn build_bootstrap_routes_with_defaults(
     hub: Arc<LifecycleHubState>,

@@ -50,7 +50,15 @@ installations, supply your independently trusted Ed25519 Release public key via
 never replaces that trust root.
 
 The launcher accepts `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
-and `--mode production|test`, keeping compute and PostgreSQL co-located in the same Azure region.
+`--network-mode public|private-backends|full-private`, and `--mode production|test`, keeping
+compute and PostgreSQL co-located in the same Azure region.
+In `/setup`, operators can also select the network isolation profile before plan approval:
+`public` (default compatibility), `private-backends` (ACR Premium, PostgreSQL, and Storage over
+Private Endpoints with `publicNetworkAccess` disabled and VNet-internal DB migrations, while
+keeping Console HTTPS + Entra Easy Auth with optional CIDR allowlisting), or `full-private`
+(backend Private Endpoints plus internal-only ACA with Private DNS or AKS private cluster,
+requiring VPN/Bastion/VNet access). Both private profiles support automatic Private DNS Zone
+creation or reusing an existing central Private DNS resource group (`--private-dns-mode existing`).
 `/setup` and `/setup/api/*` remain fail-closed when remote Hub mode is active.
 
 ## Complete installation

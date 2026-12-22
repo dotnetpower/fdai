@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: 1730895c8b30490aa6a64543be45ec6e855223fb
-translation_revised: 2026-12-01
+translation_source_sha: 5f37b6f5c7265d9db9a44c2e2e0ae6843f74b66e
+translation_revised: 2026-12-22
 ---
 # Lifecycle Hub Bootstrap
 
@@ -53,7 +53,15 @@ fdai-hub start \
 하며, 카탈로그 콘텐츠가 이 신뢰 루트를 대체할 수 없습니다.
 
 시작 명령은 `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
-`--mode production|test` 옵션을 지원하며 컴퓨팅과 PostgreSQL을 같은 Azure 리전에 배치합니다.
+`--network-mode public|private-backends|full-private`, `--mode production|test` 옵션을 지원하며
+컴퓨팅과 PostgreSQL을 같은 Azure 리전에 배치합니다.
+`/setup` 화면에서도 계획 승인 전에 네트워크 격리 프로필을 선택할 수 있습니다:
+`public`(기본 호환 모드), `private-backends`(ACR Premium·PostgreSQL·스토리지를 Private
+Endpoint로 연결하고 공개 접근을 차단하며 VNet 내부 Job으로 DB 마이그레이션을 실행하되,
+콘솔은 HTTPS + Entra Easy Auth 및 선택적 허용 CIDR 유지), `full-private`(백엔드 Private
+Endpoint에 더해 ACA 내부 전용 환경 + Private DNS 또는 AKS Private Cluster로 구성, VPN·Bastion·VNet
+접속 필요). 두 Private 프로필 모두 Private DNS 영역 자동 생성 또는 기존 중앙 Private DNS 리소스
+그룹 재사용(`--private-dns-mode existing`)을 지원합니다.
 원격 Hub 모드가 활성화되면 `/setup`과 `/setup/api/*`는 기본 차단(fail-closed) 상태를 유지합니다.
 
 ## 설치 완료
