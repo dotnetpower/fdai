@@ -98,6 +98,7 @@
     idle: "Not started", working: "Working", reviewPhase: "Approval required", ready: "Verified ready", unverified: "Readiness not verified", dryRunVerified: "Dry-run verified",
     dryRunHeading: "Dry-run verification passed", dryRunZeroChanges: "0 Azure changes",
     dryRunSummaryCopy: "The deployment plan and preflight checks passed without creating or modifying any Azure resources.",
+    dryRunPlannedLabel: "Planned resources",
     dryRunEnableLiveHint: "To deploy live Azure resources from this Hub, restart the server with live execution enabled:",
     dryRunProceedLive: "Proceed to live Azure deploy →", dryRunViewLogs: "Inspect verification logs", dryRunEditTarget: "Edit deployment target",
     copyCmd: "Copy", copiedCmd: "Copied!",
@@ -326,6 +327,7 @@
     idle: "시작 전", working: "진행 중", reviewPhase: "승인 대기", ready: "준비 완료 검증됨", unverified: "준비 완료 미검증", dryRunVerified: "드라이런 완료",
     dryRunHeading: "드라이런 검증 완료", dryRunZeroChanges: "Azure 변경 0건",
     dryRunSummaryCopy: "배포 계획과 사전 점검을 통과했으며 실제 Azure 리소스는 생성·변경되지 않았습니다.",
+    dryRunPlannedLabel: "예정 Azure 리소스",
     dryRunEnableLiveHint: "이 Hub에서 실제 Azure 리소스를 배포하려면 아래 명령으로 서버를 다시 시작하세요:",
     dryRunProceedLive: "실제 Azure 배포로 진행 →", dryRunViewLogs: "검증 로그 확인", dryRunEditTarget: "설치 대상 수정",
     copyCmd: "복사", copiedCmd: "복사됨!",
@@ -2008,6 +2010,26 @@
     const resEl = $("review-target-resources");
     if (resEl) { resEl.replaceChildren(...resourceItems.map(item => { const chip = document.createElement("span"); chip.className = "resource-chip"; chip.textContent = item; return chip; })); }
     const planned = Array.isArray(review?.planned_resources) ? review.planned_resources : [];
+    const mismatchEl = $("review-version-mismatch");
+    if (mismatchEl) {
+      const uiCfg = readNamingConfigFromUi();
+      const uiHasCustomNaming = hasCustomPatternInputs(uiCfg) || Object.keys(uiCfg.overrides).length > 0;
+      const backendHasNaming = Boolean(
+        Object.prototype.hasOwnProperty.call(profile, "naming") ||
+        Object.prototype.hasOwnProperty.call(review || {}, "naming")
+      );
+      const clientRgRow = computeClientPlannedResources(runtimeVal, dbVal, regionVal).find(r => r.key === "resource_group");
+      const rgDiffersFromCustom = uiHasCustomNaming && clientRgRow && rgName && clientRgRow.name !== rgName;
+      if ((uiHasCustomNaming && (!backendHasNaming || planned.length === 0)) || rgDiffersFromCustom) {
+        mismatchEl.hidden = false;
+        mismatchEl.textContent = locale === "ko"
+          ? `주의: 실행 중인 fdai-hub 백엔드가 구버전이거나 커스텀 명명 규칙(${clientRgRow?.name || "사용자 지정"})을 반영하지 않았습니다(계획 RG: ${rgName}). 최신 fdai-hub 바이너리로 업데이트·재시작한 뒤 계획을 다시 생성하세요.`
+          : `Warning: The running fdai-hub backend did not apply your custom naming policy (${clientRgRow?.name || "custom"}; planned RG: ${rgName}). Update and restart the fdai-hub binary to match this UI before deploying.`;
+      } else {
+        mismatchEl.hidden = true;
+        mismatchEl.textContent = "";
+      }
+    }
     const plannedCard = $("review-planned-card");
     const plannedBody = $("review-planned-body");
     if (plannedCard && plannedBody) {
@@ -2214,11 +2236,25 @@
         const rt = exec.runtime_platform || status?.guided_profile?.runtime_platform || "container-apps";
         const db = exec.database_placement || status?.guided_profile?.database_placement || "postgres-aca";
         const reg = exec.region || status?.guided_profile?.region || status?.telemetry?.region || "westus3";
-        const rg = exec.resource_group || status?.guided_profile?.resource_group || computeDefaultResourceGroup(rt, reg);
+        const rg = exec.resource_group || status?.last_decision?.resource_group || status?.guided_profile?.resource_group || computeDefaultResourceGroup(rt, reg);
+        const vnetName = status?.last_decision?.vnet_name ?? status?.guided_profile?.effective_vnet_name ?? status?.guided_profile?.vnet_name;
+        const vnetCidr = status?.last_decision?.vnet_cidr ?? status?.guided_profile?.vnet_cidr;
+        const plannedList = Array.isArray(status?.guided_profile?.planned_resources) ? status.guided_profile.planned_resources : [];
+        const srvNaming = status?.guided_profile?.naming || {};
+        const customNamingActive = srvNaming.mode === "custom" || Boolean(srvNaming.org_code || srvNaming.env_code || (srvNaming.overrides && Object.keys(srvNaming.overrides).length));
         setText("dryrun-sub", acc?.name || acc?.id || "-");
         setText("dryrun-rg", rg);
+        if ($("dryrun-vnet")) setText("dryrun-vnet", formatVnetSummary(vnetName, vnetCidr));
         setText("dryrun-region", reg);
         setText("dryrun-runtime", `${formatRuntimeShort(rt)} · ${formatDbShort(db)}`);
+        if ($("dryrun-planned")) {
+          const modeTxt = customNamingActive
+            ? (locale === "ko" ? "사용자 지정 규칙" : "Custom naming")
+            : (locale === "ko" ? "Microsoft CAF 기본" : "Microsoft CAF default");
+          setText("dryrun-planned", plannedList.length > 0
+            ? (locale === "ko" ? `${plannedList.length}개 · ${modeTxt}` : `${plannedList.length} resources · ${modeTxt}`)
+            : modeTxt);
+        }
         const liveEnabled = status?.telemetry?.execute_live_enabled === true;
         if ($("dryrun-proceed-live")) $("dryrun-proceed-live").hidden = !liveEnabled;
         if ($("dryrun-live-hint")) $("dryrun-live-hint").hidden = liveEnabled;
@@ -2365,18 +2401,46 @@
     const queryKey = JSON.stringify([
       status?.phase, status?.log_count, status?.accounts?.length || 0,
       status?.guided_profile?.region, status?.guided_profile?.runtime_platform,
-      status?.guided_profile?.database_placement, status?.guided_profile?.edition, lvl, locale,
+      status?.guided_profile?.database_placement, status?.guided_profile?.edition,
+      status?.guided_profile?.resource_group, status?.guided_profile?.effective_vnet_name,
+      status?.guided_profile?.vnet_cidr, status?.guided_profile?.naming || null,
+      lvl, locale,
     ]);
     if (!force && queryKey === lastPfLogQueryKey) return;
     lastPfLogQueryKey = queryKey;
     try {
       const pf = await request("preflight");
       lastPreflight = pf;
-      const pfKey = JSON.stringify([locale, pf.toolchain, pf.checks]);
+      const pfKey = JSON.stringify([locale, pf.toolchain, pf.toolchain_meta || null, pf.checks]);
       if (pfKey !== lastPfRenderKey) {
         lastPfRenderKey = pfKey;
         const tcWrap = $("toolchain-chips");
-        if (tcWrap && pf.toolchain && typeof pf.toolchain === "object") {
+        if (tcWrap && Array.isArray(pf.toolchain_meta) && pf.toolchain_meta.length > 0) {
+          tcWrap.replaceChildren(...pf.toolchain_meta.map(item => {
+            const chip = document.createElement("span");
+            chip.className = "tool-chip";
+            const optionalMissing = !item.present && !item.required;
+            if (optionalMissing) chip.dataset.optional = "true";
+            const reasonText = (locale === "ko" && item.reason_ko) ? item.reason_ko : (item.reason || "");
+            if (reasonText) chip.title = reasonText;
+            const dot = document.createElement("span");
+            dot.className = "pf-dot";
+            dot.dataset.status = item.status || (item.present ? "pass" : (item.required ? "fail" : "optional"));
+            dot.setAttribute("aria-hidden", "true");
+            const lbl = document.createElement("span");
+            lbl.textContent = item.tool;
+            chip.append(dot, lbl);
+            if (!item.present) {
+              const tag = document.createElement("span");
+              tag.className = "tool-chip-tag";
+              tag.textContent = item.required
+                ? (locale === "ko" ? "필수" : "req")
+                : (locale === "ko" ? "선택" : "opt");
+              chip.append(tag);
+            }
+            return chip;
+          }));
+        } else if (tcWrap && pf.toolchain && typeof pf.toolchain === "object") {
           tcWrap.replaceChildren(...Object.entries(pf.toolchain).map(([tool, present]) => {
             const chip = document.createElement("span");
             chip.className = "tool-chip";
@@ -2412,7 +2476,7 @@
             title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
             const detail = document.createElement("div");
             detail.className = "muted";
-            detail.textContent = chk.detail || "";
+            detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
             body.append(title, detail);
             li.append(dot, body);
             return li;

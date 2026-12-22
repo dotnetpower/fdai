@@ -36,7 +36,11 @@ const exactReview = () => ({
 const runtimePlatform = (page: Page) =>
   page.locator('[role="radiogroup"][data-i18n-aria-label="runtimePlatformAria"]');
 
-async function fixture(page: Page, initial: Record<string, unknown> = idle()) {
+async function fixture(
+  page: Page,
+  initial: Record<string, unknown> = idle(),
+  preflightData: Record<string, unknown> = { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] },
+) {
   let state = initial;
   let statusFails = false;
   let actionFails = false;
@@ -48,6 +52,14 @@ async function fixture(page: Page, initial: Record<string, unknown> = idle()) {
     const url = new URL(request.url());
     requests.push(url.pathname);
     expect(url.origin).toBe(origin);
+    if (url.pathname === "/setup/api/naming/preview") {
+      if (statusFails) return route.abort("connectionfailed");
+      return route.fulfill({ json: { valid: true, invalid_count: 0, planned_resources: [], fixed_resources: [] } });
+    }
+    if (url.pathname === "/setup/api/releases") {
+      if (statusFails) return route.abort("connectionfailed");
+      return route.fulfill({ json: { releases: [] } });
+    }
     if (request.method() === "POST") {
       posts.push({ path: url.pathname, body: request.postDataJSON(), headers: request.headers(), pageUrl: page.url() });
       if (actionFails) return route.abort("connectionfailed");
@@ -61,9 +73,7 @@ async function fixture(page: Page, initial: Record<string, unknown> = idle()) {
     // Read-only diagnostics the wizard reads beside status: preflight checklist and bounded logs.
     if (url.pathname === "/setup/api/preflight") {
       if (statusFails) return route.abort("connectionfailed");
-      return route.fulfill({
-        json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] },
-      });
+      return route.fulfill({ json: preflightData });
     }
     if (url.pathname === "/setup/api/logs") {
       if (statusFails) return route.abort("connectionfailed");
@@ -830,4 +840,62 @@ test("dry-run completion renders dedicated summary card instead of crash-recover
   await app.refresh();
   await expect(page.locator("#dryrun-proceed-live")).toBeVisible();
   await expect(page.locator("#dryrun-live-hint")).toBeHidden();
+});
+
+test("preflight renders Korean details with optional tool badges and review flags stale-backend naming mismatch", async ({ page }) => {
+  const preflightPayload = {
+    schema_version: "fdai.bootstrap-preflight.v1",
+    toolchain: { az: true, curl: true, jq: true, openssl: true, kubectl: true, psql: false, docker: false },
+    toolchain_meta: [
+      { tool: "az", present: true, required: true, status: "pass", reason: "Azure CLI", reason_ko: "Azure CLI (필수)" },
+      { tool: "docker", present: false, required: false, status: "optional", reason: "Optional", reason_ko: "선택 (소스 빌드 시에만 필요)" },
+      { tool: "psql", present: false, required: false, status: "optional", reason: "Optional", reason_ko: "선택 (자체 호스팅 PG는 컨테이너 내부에서 실행)" },
+    ],
+    checks: [
+      {
+        id: "target-resource-group",
+        label: "Target Azure resource group",
+        label_ko: "대상 Azure 리소스 그룹",
+        status: "pass",
+        detail: "hictest-fdai-rg-prd (custom · created automatically if absent)",
+        detail_ko: "hictest-fdai-rg-prd (사용자 지정 · 없으면 자동 생성)",
+      },
+    ],
+  };
+  const app = await fixture(page, idle(), preflightPayload);
+  await app.open();
+  await page.locator("#locale").selectOption("ko");
+
+  // Configure custom org naming in Step 2 (idle() with an account opens directly on Step 2)
+  // while backend lacks naming support (stale binary simulation).
+  await page.locator('button[data-naming-preset="org"]').click();
+  await page.locator("#naming-org").fill("hictest");
+  await page.locator("#naming-env").fill("prd");
+
+  // Backend responds with legacy review (no planned_resources, default CAF RG).
+  app.set({
+    ...idle(),
+    phase: "review",
+    request_id: "req-stale-1",
+    review: {
+      ...exactReview(),
+      target: {
+        runtime_platform: "container-apps",
+        database_placement: "postgres-aca",
+        region: "koreacentral",
+        resource_group: "rg-fdai-aca-koreacentral-ddcc51",
+        resource_group_mode: "auto",
+      },
+    },
+  });
+  await app.refresh();
+  await expect(page.locator("#review-version-mismatch")).toBeVisible();
+  await expect(page.locator("#review-version-mismatch")).toContainText("hictest-fdai-rg-prd");
+  await expect(page.locator("#review-version-mismatch")).toContainText("rg-fdai-aca-koreacentral-ddcc51");
+
+  // Preflight panel shows Korean detail_ko and optional tool tags instead of warning dots.
+  await page.locator("#advanced-diag-details summary").click();
+  await expect(page.locator("#preflight-list")).toContainText("hictest-fdai-rg-prd (사용자 지정 · 없으면 자동 생성)");
+  await expect(page.locator('#toolchain-chips .tool-chip[data-optional="true"]')).toHaveCount(2);
+  await expect(page.locator("#toolchain-chips")).toContainText("선택");
 });

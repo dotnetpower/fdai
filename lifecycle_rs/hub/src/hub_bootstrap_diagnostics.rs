@@ -31,7 +31,6 @@ pub(super) async fn handle_setup_api_preflight(
         &guard.region,
         active_sub_id.as_deref(),
     );
-    let rg_ok = validate_azure_resource_group(&effective_rg).is_ok();
     let vnet_name_ok = guard
         .vnet_name
         .as_deref()
@@ -40,7 +39,6 @@ pub(super) async fn handle_setup_api_preflight(
         .vnet_cidr
         .as_deref()
         .map_or(true, |v| validate_vnet_cidr(v).is_ok());
-    let vnet_ok = vnet_name_ok && vnet_cidr_ok;
     let sel_pf = BootstrapMatrixSelection {
         runtime_platform: guard.runtime_platform.clone(),
         database_placement: guard.database_placement.clone(),
@@ -60,12 +58,19 @@ pub(super) async fn handle_setup_api_preflight(
         .find(|r| r.key == "resource_group")
         .map(|r| r.name.as_str())
         .unwrap_or(effective_rg.as_str());
+    let rg_ok = validate_azure_resource_group(pf_effective_rg).is_ok();
     let pf_effective_vnet = pf_planned
         .iter()
         .find(|r| r.key == "vnet")
         .map(|r| r.name.as_str())
         .or(guard.vnet_name.as_deref())
         .unwrap_or("auto-generated");
+    let vnet_ok = vnet_name_ok
+        && vnet_cidr_ok
+        && pf_planned
+            .iter()
+            .find(|r| r.key == "vnet")
+            .map_or(true, |r| r.valid);
     let naming_ok = pf_planned.iter().all(|r| r.valid);
     let has_account = !guard.accounts.is_empty();
     let is_lite_free = guard.edition == "lite-observe-alert"
@@ -75,6 +80,12 @@ pub(super) async fn handle_setup_api_preflight(
             .and_then(|v| v.get("watermark_free"))
             .and_then(Value::as_bool)
             .unwrap_or(false);
+    let toolchain = probe_local_toolchain();
+    let (toolchain_meta, required_present, required_missing, optional_missing) =
+        build_toolchain_requirements(&toolchain, &guard.runtime_platform, &guard.database_placement);
+    let rg_is_custom = rg_mode == "custom" || guard.naming.is_custom_active();
+    let vnet_cidr_en = guard.vnet_cidr.as_deref().unwrap_or("auto-select free /24");
+    let vnet_cidr_ko = guard.vnet_cidr.as_deref().unwrap_or("빈 /24 자동 선택");
     let checks = vec![
         json!({
             "id": "azure-subscription",
@@ -86,6 +97,39 @@ pub(super) async fn handle_setup_api_preflight(
             } else {
                 String::from("No subscription refreshed yet; click 'Refresh active subscription' or sign in.")
             },
+            "detail_ko": if has_account {
+                format!("활성 구독 {}개 확인됨", guard.accounts.len())
+            } else {
+                String::from("연결된 구독이 아직 없습니다. '현재 구독 새로 고침' 또는 Azure 로그인을 실행하세요.")
+            },
+        }),
+        json!({
+            "id": "local-toolchain",
+            "label": "Local CLI toolchain for selected target",
+            "label_ko": "선택 대상용 로컬 CLI 도구 준비 상태",
+            "status": if required_missing.is_empty() { "pass" } else { "warn" },
+            "detail": if !required_missing.is_empty() {
+                format!("Missing required CLI tool(s): {}", required_missing.join(", "))
+            } else if optional_missing.is_empty() {
+                format!("All required and optional CLI tools installed ({})", required_present.join(", "))
+            } else {
+                format!(
+                    "Required tools ready ({}) · optional tools not needed for this target: {}",
+                    required_present.join(", "),
+                    optional_missing.join(", ")
+                )
+            },
+            "detail_ko": if !required_missing.is_empty() {
+                format!("필수 CLI 도구 미설치: {}", required_missing.join(", "))
+            } else if optional_missing.is_empty() {
+                format!("필수 및 선택 CLI 도구 모두 준비됨 ({})", required_present.join(", "))
+            } else {
+                format!(
+                    "필수 도구 준비됨 ({}) · 현재 구성에 불필요한 선택 도구: {}",
+                    required_present.join(", "),
+                    optional_missing.join(", ")
+                )
+            },
         }),
         json!({
             "id": "matrix-colocation",
@@ -93,6 +137,7 @@ pub(super) async fn handle_setup_api_preflight(
             "label_ko": "2×2 동일 리전 런타임·PostgreSQL 정합성",
             "status": if matrix_ok { "pass" } else { "fail" },
             "detail": format!("{} + {} in {}", guard.runtime_platform, guard.database_placement, guard.region),
+            "detail_ko": format!("{} + {} · 리전 {}", guard.runtime_platform, guard.database_placement, guard.region),
         }),
         json!({
             "id": "target-resource-group",
@@ -102,10 +147,19 @@ pub(super) async fn handle_setup_api_preflight(
             "detail": format!(
                 "{} ({})",
                 pf_effective_rg,
-                if rg_mode == "custom" || guard.naming.is_custom_active() {
+                if rg_is_custom {
                     "custom · created automatically if absent"
                 } else {
                     "auto-created if absent"
+                }
+            ),
+            "detail_ko": format!(
+                "{} ({})",
+                pf_effective_rg,
+                if rg_is_custom {
+                    "사용자 지정 · 없으면 자동 생성"
+                } else {
+                    "기본 자동 생성 · 없으면 자동 생성"
                 }
             ),
         }),
@@ -114,11 +168,8 @@ pub(super) async fn handle_setup_api_preflight(
             "label": "Virtual Network & CIDR range",
             "label_ko": "가상 네트워크(VNet) 및 CIDR 대역",
             "status": if vnet_ok { "pass" } else { "fail" },
-            "detail": format!(
-                "{} · {}",
-                pf_effective_vnet,
-                guard.vnet_cidr.as_deref().unwrap_or("auto-select free /24")
-            ),
+            "detail": format!("{pf_effective_vnet} · {vnet_cidr_en}"),
+            "detail_ko": format!("{pf_effective_vnet} · {vnet_cidr_ko}"),
         }),
         json!({
             "id": "resource-naming",
@@ -130,6 +181,11 @@ pub(super) async fn handle_setup_api_preflight(
                 if guard.naming.is_custom_active() { "custom naming" } else { "Microsoft CAF default" },
                 pf_planned.len()
             ),
+            "detail_ko": format!(
+                "{} ({}개 예정 리소스 이름 검증 완료)",
+                if guard.naming.is_custom_active() { "사용자 지정 명명 규칙" } else { "Microsoft CAF 기본 규칙" },
+                pf_planned.len()
+            ),
         }),
         json!({
             "id": "release-hub-trust",
@@ -137,6 +193,7 @@ pub(super) async fn handle_setup_api_preflight(
             "label_ko": "Release Hub HTTPS 엔드포인트 및 신뢰 키",
             "status": if hub_url_ok { "pass" } else { "fail" },
             "detail": guard.release_hub_url,
+            "detail_ko": guard.release_hub_url,
         }),
         json!({
             "id": "edition-stencil",
@@ -148,6 +205,11 @@ pub(super) async fn handle_setup_api_preflight(
             } else {
                 format!("{} (Requires upstream Ed25519 entitlement; otherwise Trial watermark)", guard.edition)
             },
+            "detail_ko": if is_lite_free {
+                format!("{} (무료 · 워터마크 없는 경량 Lite 범위)", guard.edition)
+            } else {
+                format!("{} (업스트림 Ed25519 서명 권한 필요 · 미적용 시 체험판 워터마크)", guard.edition)
+            },
         }),
         json!({
             "id": "approval-guard",
@@ -155,9 +217,9 @@ pub(super) async fn handle_setup_api_preflight(
             "label_ko": "명시적 계획 다이제스트 및 확인 게이트",
             "status": "pass",
             "detail": "128-bit nonce, 15-minute review TTL, constant-time confirmation check",
+            "detail_ko": "128비트 논스, 15분 검토 만료 시간, 상수 시간 확인 검증",
         }),
     ];
-    let toolchain = probe_local_toolchain();
     let ready_for_plan = matrix_ok && rg_ok && vnet_ok && naming_ok && hub_url_ok && edition_ok;
     json_resp(
         StatusCode::OK,
@@ -166,9 +228,114 @@ pub(super) async fn handle_setup_api_preflight(
             "checked_at": format_unix_rfc3339(now_unix_secs()),
             "ready_for_plan": ready_for_plan,
             "toolchain": toolchain,
+            "toolchain_meta": toolchain_meta,
             "checks": checks,
         }),
     )
+}
+
+fn build_toolchain_requirements(
+    toolchain: &Value,
+    runtime_platform: &str,
+    database_placement: &str,
+) -> (Vec<Value>, Vec<String>, Vec<String>, Vec<String>) {
+    let is_aks = runtime_platform == "aks";
+    let is_managed_pg = database_placement == "postgres-flex";
+    let specs: &[(&str, bool, &str, &str)] = &[
+        (
+            "az",
+            true,
+            "Azure CLI (required for all deployments)",
+            "Azure CLI (모든 배포에 필수)",
+        ),
+        (
+            "curl",
+            true,
+            "HTTPS client for Release Hub catalog & probes",
+            "Release Hub 카탈로그 및 헬스 프로브에 필수",
+        ),
+        (
+            "jq",
+            true,
+            "JSON processor for Azure CLI/ARM payloads",
+            "Azure CLI/ARM JSON 처리에 필수",
+        ),
+        (
+            "openssl",
+            true,
+            "Signature verification & secret generation",
+            "서명 검증 및 비밀 값 생성에 필수",
+        ),
+        (
+            "kubectl",
+            is_aks,
+            if is_aks {
+                "Required for AKS cluster deployment"
+            } else {
+                "Optional (only required for AKS runtime)"
+            },
+            if is_aks {
+                "AKS 클러스터 배포에 필수"
+            } else {
+                "선택 (AKS 런타임 선택 시에만 필요)"
+            },
+        ),
+        (
+            "psql",
+            is_managed_pg,
+            if is_managed_pg {
+                "Required for Managed PostgreSQL Flexible Server migrations"
+            } else {
+                "Optional (self-hosted PostgreSQL runs migrations inside its container)"
+            },
+            if is_managed_pg {
+                "관리형 PostgreSQL Flexible Server 마이그레이션에 필수"
+            } else {
+                "선택 (자체 호스팅 PG는 컨테이너 내부에서 마이그레이션 실행)"
+            },
+        ),
+        (
+            "docker",
+            false,
+            "Optional (only required for --source local builds; Release Hub images use az acr import)",
+            "선택 (--source 소스 빌드 시에만 필요 · Release Hub 이미지는 az acr import 사용)",
+        ),
+    ];
+    let mut meta = Vec::with_capacity(specs.len());
+    let mut req_present = Vec::new();
+    let mut req_missing = Vec::new();
+    let mut opt_missing = Vec::new();
+    for &(tool, required, reason, reason_ko) in specs {
+        let present = toolchain
+            .get(tool)
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if required {
+            if present {
+                req_present.push(tool.to_string());
+            } else {
+                req_missing.push(tool.to_string());
+            }
+        } else if !present {
+            opt_missing.push(tool.to_string());
+        }
+        let status = if present {
+            "pass"
+        } else if required {
+            "fail"
+        } else {
+            "optional"
+        };
+        meta.push(json!({
+            "tool": tool,
+            "present": present,
+            "required": required,
+            "status": status,
+            "reason": reason,
+            "reason_ko": reason_ko,
+        }));
+    }
+    (meta, req_present, req_missing, opt_missing)
 }
 
 pub(super) async fn handle_setup_api_logs(

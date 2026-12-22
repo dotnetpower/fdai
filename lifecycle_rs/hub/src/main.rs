@@ -285,7 +285,15 @@ async fn main() {
         true,
         &args,
     );
-    if cfg.static_dir.is_none() {
+    let explicit_static_dir = args.iter().any(|a| a == "--static-dir")
+        || std::env::var("FDAI_LIFECYCLE_HUB_STATIC_DIR")
+            .ok()
+            .is_some_and(|v| !v.trim().is_empty());
+    if !explicit_static_dir {
+        if let Some(embedded_dir) = materialize_embedded_spa_dir() {
+            cfg.static_dir = Some(embedded_dir);
+        }
+    } else if cfg.static_dir.is_none() {
         cfg.static_dir = materialize_embedded_spa_dir();
     }
     if print_launch_url {

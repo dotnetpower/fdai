@@ -466,6 +466,7 @@
                 <span id="review-mode-pill" class="badge" data-phase="review" data-i18n="dryRunModePill">Dry-run verification</span>
               </div>
               <p class="review-lead" data-i18n="reviewHelp">Confirm the target subscription, resource group, and Azure resources below before running.</p>
+              <p id="review-version-mismatch" class="warning" hidden></p>
               <dl id="review-target-grid" class="review-target-grid" aria-label="Deployment target blueprint" data-i18n-aria-label="reviewTargetBlueprintAria">
                 <div class="rt-sub"><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="review-target-sub">-</dd></div>
                 <div id="review-tenant-row" hidden><dt data-i18n="reviewTargetTenant">Azure tenant</dt><dd id="review-target-tenant">-</dd></div>
@@ -550,8 +551,10 @@
               <dl id="dryrun-target-summary" class="dry-run-summary-grid">
                 <div><dt data-i18n="reviewTargetSubscription">Azure subscription</dt><dd id="dryrun-sub">-</dd></div>
                 <div><dt data-i18n="reviewTargetRg">Target resource group</dt><dd id="dryrun-rg" class="mono-id">-</dd></div>
+                <div><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="dryrun-vnet" class="mono-id">-</dd></div>
                 <div><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="dryrun-region" class="mono-id">-</dd></div>
                 <div><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="dryrun-runtime">-</dd></div>
+                <div><dt data-i18n="dryRunPlannedLabel">Planned resources</dt><dd id="dryrun-planned">-</dd></div>
               </dl>
               <div id="dryrun-live-hint" class="mode-callout dry-run-live-hint" hidden>
                 <div class="dry-run-hint-body">
