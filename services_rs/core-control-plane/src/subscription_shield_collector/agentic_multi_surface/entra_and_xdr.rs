@@ -487,7 +487,9 @@ pub fn parse_entra_and_graph_agentic_logs(
             || activity_norm.contains("delete authentication method")
             || activity_norm.contains("disable strong authentication")
             || activity_norm == "dismissuser"
-            || activity_norm.contains("dismiss user");
+            || activity_norm.contains("dismiss user")
+            || activity_norm == "confirmaccountcompromised"
+            || activity_norm.contains("confirm user compromised");
         if is_policy_or_mfa_tamper {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("entra-policy-mfa-tamper-{idx}-{ts}"),

@@ -692,7 +692,6 @@ fn detects_full_compromise_hardening_matrix_with_zero_fp_on_sync_and_nat() {
         evaluate_m365_audit_records, parse_m365_audit_record_from_json,
     };
     use crate::subscription_security_shield::EntraStreamingWatchlists;
-    use std::collections::BTreeSet;
 
     assert_eq!(
         classify_entra_error_code(53011),
@@ -934,6 +933,19 @@ fn detects_full_compromise_hardening_matrix_with_zero_fp_on_sync_and_nat() {
         },
         81,
     );
+    for i in 0..3_usize {
+        push_e(
+            EntraSignInRecord {
+                timestamp_ms: base_ms + 11_110_000 + (i as i64) * 1_000,
+                event_id: format!("evt-blk-preca-{i}"),
+                user_principal_name: format!("blk-victim-{i}@contoso.invalid"),
+                ip_address: String::from("203.0.113.250"),
+                error_code: Some(50053),
+                ..Default::default()
+            },
+            82 + i as u64,
+        );
+    }
 
     let e_rep = entra.finish();
     let batch_rep = evaluate_entra_signin_records(&batch_entra, base_ms);
@@ -959,6 +971,10 @@ fn detects_full_compromise_hardening_matrix_with_zero_fp_on_sync_and_nat() {
     assert!(e_rep.summary.prior_ioc_hits >= 1);
     assert!(e_rep.summary.blocked_location_bypasses >= 1);
     assert!(
+        e_rep.category_totals.contains_key("blocked_location_pre_ca_spray"),
+        "expected blocked_location_pre_ca_spray category"
+    );
+    assert!(
         e_rep.category_totals.contains_key("distributed_spray_valid_password"),
         "expected distributed_spray_valid_password category"
     );
@@ -967,9 +983,10 @@ fn detects_full_compromise_hardening_matrix_with_zero_fp_on_sync_and_nat() {
     //    sync Delete user suppression, PIM permanent vs eligible, partner cross-tenant setting,
     //    MultiTenantOrg delete, platform cred delete, mass app mutation, off-NAT admin, sync re-enable)
     let mut m365 = StreamingM365AuditEvaluator::new(budget.clone());
-    let mut corp_nat = BTreeSet::new();
-    corp_nat.insert(String::from("192.0.2.10"));
-    m365.set_corp_nat_ips(corp_nat);
+    let mut m_wl = EntraStreamingWatchlists::default();
+    m_wl.corp_nat_ips.insert(String::from("192.0.2.10"));
+    m_wl.prior_ioc_apps.insert(String::from("legacy-test-app"));
+    m365.set_watchlists(&m_wl);
     let mut batch_audits: Vec<M365AuditRecord> = Vec::new();
     let mut push_m = |rec: M365AuditRecord, line: u64| {
         batch_audits.push(rec.clone());
@@ -1077,7 +1094,7 @@ fn detects_full_compromise_hardening_matrix_with_zero_fp_on_sync_and_nat() {
             60 + i as u64,
         );
     }
-    // Mass Update application burst (10 distinct apps)
+    // Mass Update application burst (10 distinct apps) by prior-IOC app even from corp NAT (C11)
     for i in 0..10_usize {
         push_m(
             M365AuditRecord {
@@ -1087,11 +1104,26 @@ fn detects_full_compromise_hardening_matrix_with_zero_fp_on_sync_and_nat() {
                 operation: String::from("Update application"),
                 target_app_id: format!("app-target-{i}"),
                 target_hint: format!("App {i}"),
+                client_ip: String::from("192.0.2.10"),
                 ..Default::default()
             },
             90 + i as u64,
         );
     }
+    // ConfirmAccountCompromised for audit-only confirmed account (C04 + IR gap correlation)
+    push_m(
+        M365AuditRecord {
+            timestamp_ms: base_ms + 7_000_000,
+            event_id: String::from("audit-confirm-comp-1"),
+            actor: String::from("secadmin@contoso.invalid"),
+            operation: String::from("ConfirmAccountCompromised"),
+            target_user_or_object: String::from("audit-only-victim@contoso.invalid"),
+            target_hint: String::from("audit-only-victim@contoso.invalid"),
+            client_ip: String::from("192.0.2.10"),
+            ..Default::default()
+        },
+        105,
+    );
     // Containment reverted by AD sync (Disable account -> Enable account 59m later)
     push_m(
         M365AuditRecord {
@@ -1131,6 +1163,12 @@ fn detects_full_compromise_hardening_matrix_with_zero_fp_on_sync_and_nat() {
     assert_eq!(m_rep.summary.cross_tenant_policy_changes, 1);
     assert_eq!(m_rep.summary.mfa_method_deletions, 1);
     assert_eq!(m_rep.summary.mass_app_mutation_bursts, 1);
+    assert_eq!(m_rep.summary.account_compromised_confirmations, 1);
+    assert_eq!(batch_m365.summary.account_compromised_confirmations, 1);
+    assert!(
+        m_rep.category_totals.contains_key("entra_prior_ioc_audit_activity"),
+        "prior-IOC app mutating apps from corp NAT must fire C11 alert"
+    );
     assert!(m_rep.summary.off_nat_admin_events >= 1);
 
     // 9. Cross-plane IR gap & defense evasion correlation

@@ -707,6 +707,39 @@ pub(super) fn describe_extended_category(
                 "차단 목록 IP의 성공을 허용한 조건부 액세스 제외 대상 및 교차 테넌트 정책 공백을 즉시 보완하세요.",
             ),
         },
+        "blocked_location_pre_ca_spray" => CategoryExplanation {
+            display_name: locale.pick("Blocked-Location Pre-CA Spray Exposure", "차단 목록 IP의 CA 평가 전 스프레이·잠금 노출"),
+            description: locale.pick(
+                "Repeated password failures or account lockouts arrived from Conditional Access Named Location blocked IPs before CA evaluation.",
+                "조건부 액세스 차단 목록 IP에서 CA 평가 전 단계(1차 인증)로 반복 비밀번호 오류·계정 잠금 시도가 유입되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Tune Entra Smart Lockout and block attacking ASN/IP ranges at network edge where applicable, since CA evaluates post-1st-factor.",
+                "조건부 액세스는 1차 인증 이후 평가되므로 Smart Lockout 임계치를 강화하고 경계 차단 및 레거시 인증 차단을 병행하세요.",
+            ),
+        },
+        "entra_account_compromised_confirmed" => CategoryExplanation {
+            display_name: locale.pick("Identity Protection Compromise Confirmed", "Identity Protection 침해 확정(ConfirmAccountCompromised)"),
+            description: locale.pick(
+                "An account was explicitly marked confirmed compromised in Entra Identity Protection AuditLogs.",
+                "Entra 감사 로그에서 계정이 침해 확정(ConfirmAccountCompromised) 상태로 기록되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify post-compromise password reset, refresh-token revocation, MFA re-registration, and ensure risk is not prematurely dismissed.",
+                "침해 확정 시점 이후 비밀번호 재설정·세션 폐기·MFA 재등록 완료 여부와 위험 해제(DismissUser) 오조치 여부를 검증하세요.",
+            ),
+        },
+        "entra_prior_ioc_audit_activity" => CategoryExplanation {
+            display_name: locale.pick("Prior-IOC App/Actor Directory Mutation", "이전 침해 IOC 앱·계정의 디렉터리 변경"),
+            description: locale.pick(
+                "An application, actor, or IP from a prior incident IOC watchlist performed Entra directory or app mutations (including from corporate NAT).",
+                "이전 침해 사건 IOC 목록의 앱·계정 또는 외부 IP가 사내 NAT 포함 경로에서 Entra 디렉터리·앱·MFA 변경을 수행했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify IR change authorization and confirm the executing application's own secrets/certificates have been rotated.",
+                "승인된 IR/운영 자동화인지 확인하고 해당 앱 자체의 시크릿·인증서 교체 완료 여부를 즉시 검증하세요.",
+            ),
+        },
         "entra_risk_dismissal_burst" => CategoryExplanation {
             display_name: locale.pick("Mass Identity Protection Risk Dismissal", "위험 사용자 대량 해제(DismissUser 버스트)"),
             description: locale.pick(

@@ -305,6 +305,8 @@ pub struct StreamingEntraSignInEvaluator {
     ips: BTreeMap<String, StreamIpState>,
     advanced: sp_secret_and_advanced::StreamingAdvancedEntraState,
     watchlists: EntraStreamingWatchlists,
+    blocked_location_pre_ca_hits: usize,
+    emitted_blocked_loc_pre_ca: bool,
     seen_event_ids: BTreeSet<String>,
     seen_event_order: VecDeque<String>,
     suspicious_actors: BTreeSet<String>,
@@ -335,6 +337,8 @@ impl StreamingEntraSignInEvaluator {
             ips: BTreeMap::new(),
             advanced: sp_secret_and_advanced::StreamingAdvancedEntraState::default(),
             watchlists: EntraStreamingWatchlists::default(),
+            blocked_location_pre_ca_hits: 0,
+            emitted_blocked_loc_pre_ca: false,
             seen_event_ids: BTreeSet::new(),
             seen_event_order: VecDeque::new(),
             suspicious_actors: BTreeSet::new(),
@@ -715,6 +719,47 @@ impl StreamingEntraSignInEvaluator {
                     source_line,
                     detail,
                 });
+            } else if err_class != EntraSignInErrorClass::Success
+                && err_class != EntraSignInErrorClass::ConditionalAccessBlocked
+                && self.watchlists.blocked_location_ips.contains(&ip_key)
+            {
+                self.blocked_location_pre_ca_hits =
+                    self.blocked_location_pre_ca_hits.saturating_add(1);
+                if self.blocked_location_pre_ca_hits >= 3 && !self.emitted_blocked_loc_pre_ca {
+                    self.emitted_blocked_loc_pre_ca = true;
+                    record_is_suspicious = true;
+                    self.record_category_and_actor("blocked_location_pre_ca_spray", &actor_key);
+                    let sid = self.next_sig_id("entra-blocked-loc-preca");
+                    let detail = format!(
+                        "Named Location blocked-IP pre-CA password spray/lockout exposure: {} attempts reached 1st-factor auth without CA block (latest ip=`{ip_key}`, err_class={err_class:?})",
+                        self.blocked_location_pre_ca_hits
+                    );
+                    self.push_signal(SecurityActivitySignal {
+                        signal_id: sid,
+                        event_time_ms: rec.timestamp_ms,
+                        actor_id: format!("ip:{ip_key}"),
+                        target_node_id: String::from("entra:named-location-blocklist"),
+                        kind: ActivitySignalKind::DeniedProbeAttempt,
+                        anomaly_score_x100: 850,
+                        detail: detail.clone(),
+                    });
+                    self.push_forensic(ForensicEvidenceItem {
+                        timestamp_ms: rec.timestamp_ms,
+                        plane: String::from("entra_signin"),
+                        category: String::from("blocked_location_pre_ca_spray"),
+                        severity: String::from("high"),
+                        score_x100: 850,
+                        actor: actor_key.clone(),
+                        ip_address: ip_key.clone(),
+                        country: country.clone(),
+                        user_agent: rec.user_agent.clone(),
+                        app_or_workload: rec.app_display_name.clone(),
+                        target_resource: rec.resource_display_name.clone(),
+                        source_file: source_file.to_string(),
+                        source_line,
+                        detail,
+                    });
+                }
             }
         }
 

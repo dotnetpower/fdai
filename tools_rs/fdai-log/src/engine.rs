@@ -1183,7 +1183,7 @@ pub fn run_analyze(opts: &AnalyzeOptions) -> Result<FullAnalysisBundle, String> 
     let mut entra_eval = StreamingEntraSignInEvaluator::new(budget.clone());
     entra_eval.set_watchlists(opts.watchlists.clone());
     let mut m365_eval = StreamingM365AuditEvaluator::new(budget.clone());
-    m365_eval.set_corp_nat_ips(opts.watchlists.corp_nat_ips.clone());
+    m365_eval.set_watchlists(&opts.watchlists);
 
     let mut ctx = AnalyzeContext {
         now_ms,
@@ -1617,6 +1617,10 @@ pub fn run_analyze(opts: &AnalyzeOptions) -> Result<FullAnalysisBundle, String> 
         m365_metrics.insert(
             String::from("mfa_method_deletions"),
             s.mfa_method_deletions as u64,
+        );
+        m365_metrics.insert(
+            String::from("account_compromised_confirmations"),
+            s.account_compromised_confirmations as u64,
         );
         m365_metrics.insert(
             String::from("duplicate_rows_skipped"),

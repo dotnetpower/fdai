@@ -461,6 +461,19 @@ pub(super) fn classify_directory_audit_event(
                 String::from("Confirm whether the change was user-initiated or ticketed, and remove unauthorized authentication methods."),
                 None,
             )
+        } else if low == "confirmaccountcompromised"
+            || low.contains("confirm user compromised")
+        {
+            (
+                "account_compromised_confirmed",
+                "critical",
+                "T1078.004",
+                String::from("Identity Protection 침해 확정(ConfirmAccountCompromised) 이벤트가 감지되었습니다."),
+                String::from("Identity Protection account compromise confirmation (ConfirmAccountCompromised) event was detected."),
+                String::from("대상 계정의 세션 폐기·비밀번호 재설정·MFA 재등록 및 온프레미스 AD 격리 완료 여부를 즉시 검증하세요."),
+                String::from("Verify session revocation, password reset, MFA re-registration, and on-premises AD isolation for the confirmed compromised account."),
+                None,
+            )
         } else if low == "dismissuser"
             || low.contains("dismiss user")
             || low.contains("confirm user safe")

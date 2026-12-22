@@ -113,6 +113,7 @@ pub struct M365AuditDetectionSummary {
     pub mass_app_mutation_bursts: usize,
     pub off_nat_admin_events: usize,
     pub mfa_method_deletions: usize,
+    pub account_compromised_confirmations: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1149,7 +1150,31 @@ pub fn evaluate_m365_audit_records(
             }
         }
 
-        // Identity Protection risk dismissal tracking (C12)
+        // Identity Protection risk dismissal & compromise confirmation tracking (C04 / C12)
+        if op_clean == "confirmaccountcompromised" || op_clean.contains("confirm user compromised") {
+            summary.account_compromised_confirmations += 1;
+            let tgt = if !rec.target_user_or_object.trim().is_empty() {
+                rec.target_user_or_object.trim()
+            } else {
+                rec.target_hint.trim()
+            };
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-account-compromised-confirmed-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor_label.to_string(),
+                target_node_id: if tgt.is_empty() {
+                    String::from("entra:identity-protection")
+                } else {
+                    tgt.to_string()
+                },
+                kind: ActivitySignalKind::RbacEscalation,
+                anomaly_score_x100: 660,
+                detail: format!(
+                    "Identity Protection ConfirmAccountCompromised recorded (`{}`, target=`{tgt}`)",
+                    rec.operation
+                ),
+            });
+        }
         if op_clean == "dismissuser"
             || op_clean.contains("dismiss user")
             || op_clean.contains("confirm user safe")
