@@ -25,6 +25,7 @@
       "Choose the subscriptions and resource groups FDAI observes. Saving a scope grants no Azure access and changes no resource.",
     ],
     "azureScope.card.checking": ["확인 중", "Checking"],
+    "azureScope.card.identities": ["배포 계정 · 실권한 확인", "Deployment Identities & RBAC"],
     "azureScope.card.open": ["범위 설정", "Set scope"],
     "azureScope.card.disconnect": ["연결 해제", "Disconnect"],
     "azureScope.card.loading": ["Azure 범위 불러오는 중", "Loading Azure scope"],

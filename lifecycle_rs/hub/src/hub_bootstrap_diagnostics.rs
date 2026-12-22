@@ -522,6 +522,115 @@ pub(super) async fn handle_setup_api_preflight(
             rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
         }
         checks.push(rp_check);
+
+        // C6: Runtime discovery Resource Providers check (non-blocking for deployment, proactive handoff for FDAI observation)
+        let mut rt_rp_check = json!({
+            "id": "azure-runtime-discovery-providers",
+            "label": "Runtime Discovery Resource Providers (7 domains)",
+            "label_ko": "런타임 리소스 탐지용 Azure RP 등록 상태 (7개)",
+            "status": if probe.runtime_discovery_missing_providers.is_empty() { "pass" } else { "warn" },
+            "detail": if probe.runtime_discovery_missing_providers.is_empty() {
+                format!(
+                    "{}/{} runtime discovery Resource Providers registered",
+                    probe.runtime_discovery_registered_providers,
+                    probe.runtime_discovery_total_providers
+                )
+            } else {
+                format!(
+                    "{}/{} registered · missing for full observation: {}",
+                    probe.runtime_discovery_registered_providers,
+                    probe.runtime_discovery_total_providers,
+                    probe.runtime_discovery_missing_providers.join(", ")
+                )
+            },
+            "detail_ko": if probe.runtime_discovery_missing_providers.is_empty() {
+                format!(
+                    "런타임 탐지용 Azure RP {}/{}개 등록 완료",
+                    probe.runtime_discovery_registered_providers,
+                    probe.runtime_discovery_total_providers
+                )
+            } else {
+                format!(
+                    "{}/{}개 등록됨 · 전체 탐지용 미등록 RP: {}",
+                    probe.runtime_discovery_registered_providers,
+                    probe.runtime_discovery_total_providers,
+                    probe.runtime_discovery_missing_providers.join(", ")
+                )
+            },
+        });
+        if !probe.runtime_discovery_missing_providers.is_empty() {
+            let mut lines = vec![
+                String::from("# Run as Azure Subscription Contributor or Owner (enables full ARG/Policy/Defender/Cost/Monitor discovery):"),
+                format!("az account set --subscription \"{sub_placeholder}\""),
+            ];
+            for ns in &probe.runtime_discovery_missing_providers {
+                lines.push(format!(
+                    "az provider register --namespace \"{ns}\" --subscription \"{sub_placeholder}\""
+                ));
+            }
+            rt_rp_check["action_commands"] = Value::String(lines.join("\n"));
+            rt_rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
+        }
+        checks.push(rt_rp_check);
+
+        // C9/P7: Zero-mutation read-only Azure Policy inspection summary
+        if let Some(pol) = &probe.policy_inspection {
+            let has_constraints = pol.public_network_access_restricted
+                || pol.private_endpoint_mandated
+                || pol.shared_key_or_dataplane_restricted
+                || pol.allowed_locations_restricted
+                || pol.tag_or_naming_restricted;
+            let pol_status = if pol.status != "measured" || has_constraints {
+                "warn"
+            } else {
+                "pass"
+            };
+            let detail_en = if pol.status != "measured" {
+                format!(
+                    "Read-only policy inspection unavailable ({})",
+                    pol.error.as_deref().unwrap_or("not_measured")
+                )
+            } else if !has_constraints {
+                format!(
+                    "Scanned {} Azure Policy assignment(s): no blocking public-access/PE/region constraints detected",
+                    pol.total_assignments_scanned
+                )
+            } else {
+                format!(
+                    "Scanned {} assignment(s) · {} constraint(s): {}",
+                    pol.total_assignments_scanned,
+                    pol.constraints.len(),
+                    pol.recommendations.join(" | ")
+                )
+            };
+            let detail_ko = if pol.status != "measured" {
+                format!(
+                    "읽기 전용 Azure Policy 점검 불가 ({})",
+                    pol.error.as_deref().unwrap_or("not_measured")
+                )
+            } else if !has_constraints {
+                format!(
+                    "Azure Policy 할당 {}건 스캔 완료: 차단성 네트워크/PE/리전 정책 미감지",
+                    pol.total_assignments_scanned
+                )
+            } else {
+                format!(
+                    "Policy {}건 스캔 · 제약 {}건 감지: {}",
+                    pol.total_assignments_scanned,
+                    pol.constraints.len(),
+                    pol.recommendations_ko.join(" | ")
+                )
+            };
+            checks.push(json!({
+                "id": "azure-readonly-policy-inspection",
+                "label": "Azure Policy Constraints (Read-Only Inspection)",
+                "label_ko": "Azure Policy 제약 사전 점검 (읽기 전용)",
+                "status": pol_status,
+                "detail": detail_en,
+                "detail_ko": detail_ko,
+                "policy_inspection": pol,
+            }));
+        }
     }
     let ready_for_plan =
         matrix_ok && rg_ok && vnet_ok && net_mode_ok && naming_ok && hub_url_ok && edition_ok;
@@ -1620,7 +1729,15 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
         let missing = guard
             .permissions_probe
             .as_ref()
-            .map(|p| p.missing_providers.clone())
+            .map(|p| {
+                let mut combined = p.missing_providers.clone();
+                for rt_ns in &p.runtime_discovery_missing_providers {
+                    if !combined.iter().any(|x| x.eq_ignore_ascii_case(rt_ns)) {
+                        combined.push(rt_ns.clone());
+                    }
+                }
+                combined
+            })
             .unwrap_or_default();
         let user = guard.accounts.first().and_then(account_identity_key);
         let sel = BootstrapMatrixSelection {
