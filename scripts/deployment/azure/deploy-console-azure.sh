@@ -430,6 +430,14 @@ while [[ $# -gt 0 ]]; do
     --region|-l) REGION="$2"; shift 2 ;;
     --acr-name) ACR_NAME="$2"; shift 2 ;;
     --entra-app-name) ENTRA_APP_NAME="$2"; shift 2 ;;
+    --entra-app-id)
+      if [[ ! "$2" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]; then
+        echo "ERROR: --entra-app-id must be a valid UUID (got: $2)" >&2
+        exit 2
+      fi
+      ENTRA_APP_ID="$2"
+      shift 2
+      ;;
     --custom-domain) CUSTOM_DOMAIN="$2"; shift 2 ;;
     --dns-rg) DNS_RG="$2"; shift 2 ;;
     --dns-zone) DNS_ZONE="$2"; shift 2 ;;
@@ -1854,20 +1862,42 @@ DOCKER_EOF
 fi
 
 print_azure_rbac_handoff() {
-  cat >&2 <<RBAC_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---
-# Run as Azure Subscription Owner or User Access Administrator, then click Resume in /setup:
-az role assignment create --assignee-object-id "${UAMI_CONSOLE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "${ACR_ID}"
-az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "${ACR_ID}"
-az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Reader" --scope "/subscriptions/${SUB_ID}"
-# Optional read-only observability roles (FinOps, Monitor, Security, Log Analytics):
-az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Cost Management Reader" --scope "/subscriptions/${SUB_ID}"
-az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Monitoring Reader" --scope "/subscriptions/${SUB_ID}"
-az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Security Reader" --scope "/subscriptions/${SUB_ID}"
-az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Log Analytics Reader" --scope "/subscriptions/${SUB_ID}"
-az role assignment create --assignee-object-id "${UAMI_CONSOLE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Log Analytics Reader" --scope "/subscriptions/${SUB_ID}"
---- FDAI_PRIVILEGED_HANDOFF_END ---
-RBAC_HANDOFF_EOF
+  local extra_principal="${1:-}"
+  local extra_role="${2:-}"
+  local extra_scope="${3:-}"
+  {
+    echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---"
+    echo "# Run as Azure Subscription Owner or User Access Administrator (NOT Entra ID Admin), then click Verify & Resume in /setup:"
+    echo "az account show --query \"{user:user.name,subscription:id}\" -o table"
+    echo "az account set --subscription \"${SUB_ID}\""
+    echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
+    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
+    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    if [[ -n "${OAI_ID:-}" ]]; then
+      echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+      echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+    fi
+    if [[ -n "$extra_principal" && -n "$extra_role" && -n "$extra_scope" ]]; then
+      local already_listed=0
+      if [[ "$extra_role" == "AcrPull" && "$extra_scope" == "${ACR_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
+        already_listed=1
+      elif [[ "$extra_role" == "Reader" && "$extra_scope" == "/subscriptions/${SUB_ID}" && "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ]]; then
+        already_listed=1
+      elif [[ -n "${OAI_ID:-}" && "$extra_role" == "Cognitive Services OpenAI User" && "$extra_scope" == "${OAI_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
+        already_listed=1
+      fi
+      if [[ "$already_listed" -eq 0 ]]; then
+        echo "az role assignment create --assignee-object-id \"${extra_principal}\" --assignee-principal-type ServicePrincipal --role \"${extra_role}\" --scope \"${extra_scope}\""
+      fi
+    fi
+    echo "# Optional read-only observability roles (FinOps, Monitor, Security, Log Analytics):"
+    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cost Management Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Monitoring Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Security Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
+  } >&2
 }
 
 # Fail-closed RBAC role assignment helper with AAD principal propagation retry & readback proof.
@@ -1905,7 +1935,7 @@ ensure_role_assignment_with_readback() {
       fi
     elif echo "$err_out" | grep -qiE "AuthorizationFailed|roleAssignments/write"; then
       echo "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write (${label} -> ${role_name} @ ${scope}): ${err_out}" >&2
-      print_azure_rbac_handoff
+      print_azure_rbac_handoff "$principal_id" "$role_name" "$scope"
       exit 1
     fi
     echo "[deploy-console-azure] Waiting for AAD propagation/RBAC (${label} -> ${role_name}, attempt ${attempt}/12)..." >&2
@@ -1922,6 +1952,58 @@ UAMI_CONSOLE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query c
 UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" --query id -o tsv)"
 UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query principalId -o tsv)"
 UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
+
+# Pre-discover Azure OpenAI / AI Services account (read-only) BEFORE RBAC assignment so a Contributor-only
+# handoff prints ACR, Subscription Reader, and OpenAI User roles together in one single admin handoff.
+OAI_RG=""
+OAI_NAME=""
+OAI_ID=""
+OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
+OAI_DEPLOYMENT="${AZURE_OPENAI_DEPLOYMENT_NAME:-}"
+OAI_API_VERSION="${AZURE_OPENAI_API_VERSION:-2024-10-21}"
+if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
+  OAI_ACCOUNTS_JSON="$(az cognitiveservices account list -o json 2>/dev/null || echo '[]')"
+  while IFS=$'\t' read -r cand_rg cand_name cand_id cand_ep; do
+    [[ -n "$cand_rg" && -n "$cand_name" && -n "$cand_ep" ]] || continue
+    cand_deps="$(az cognitiveservices account deployment list -g "$cand_rg" -n "$cand_name" -o json 2>/dev/null || echo '[]')"
+    cand_dep="$(printf '%s' "$cand_deps" | jq -r '
+      [ .[]
+        | select((.properties.provisioningState // "Succeeded") == "Succeeded")
+        | { name: .name, model: ((.properties.model.name // .name) | ascii_downcase) }
+        | select((.model | test("embedding|whisper|tts|dall-e|sora|speech|transcribe|audio|moderation")) | not)
+        | . + { score: (
+            if (.name | ascii_downcase | test("gpt-6-luna|t1-gpt-6|gpt-5\\.4|t2\\.reasoner")) then 100
+            elif (.model | test("gpt-6|gpt-5|gpt-4\\.1|gpt-4o|gpt-chat")) then 80
+            elif (.model | test("gpt-|phi-4|mai-")) then 50
+            else 20 end
+          ) }
+      ] | sort_by(-.score) | .[0].name // empty
+    ' 2>/dev/null || true)"
+    if [[ -n "$cand_dep" ]]; then
+      OAI_RG="$cand_rg"
+      OAI_NAME="$cand_name"
+      OAI_ID="$cand_id"
+      OAI_ENDPOINT="${cand_ep%/}"
+      OAI_DEPLOYMENT="${OAI_DEPLOYMENT:-$cand_dep}"
+      break
+    fi
+  done < <(printf '%s' "$OAI_ACCOUNTS_JSON" | jq -r --arg reg "$REGION" '
+    [ .[]
+      | select(.kind == "OpenAI" or .kind == "AIServices")
+      | {
+          rg: .resourceGroup,
+          name: .name,
+          id: .id,
+          ep: (.properties.endpoint // ""),
+          prio: (
+            (if .kind == "OpenAI" then 100 else 50 end)
+            + (if ((.location // "") | ascii_downcase) == ($reg | ascii_downcase) then 30 else 0 end)
+          )
+        }
+      | select(.ep != "")
+    ] | sort_by(-.prio) | .[] | [.rg, .name, .id, .ep] | @tsv
+  ' 2>/dev/null || true)
+fi
 
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
 for console_ro_role in "Log Analytics Reader"; do
@@ -1963,55 +2045,11 @@ if [[ -n "$CORE_SUB_WRITE" ]]; then
 fi
 echo "[deploy-console-azure] Least-privilege RBAC separation verified (${UAMI_CONSOLE}=AcrPull-only, ${UAMI_CORE}=AcrPull+Reader+ReadOnlyObservability)"
 
-# 4b. Smart auto-discovery of Azure OpenAI / AI Services account with an active chat deployment
-OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
-OAI_DEPLOYMENT="${AZURE_OPENAI_DEPLOYMENT_NAME:-}"
-OAI_API_VERSION="${AZURE_OPENAI_API_VERSION:-2024-10-21}"
-if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
-  OAI_ACCOUNTS_JSON="$(az cognitiveservices account list -o json 2>/dev/null || echo '[]')"
-  while IFS=$'\t' read -r cand_rg cand_name cand_id cand_ep; do
-    [[ -n "$cand_rg" && -n "$cand_name" && -n "$cand_ep" ]] || continue
-    cand_deps="$(az cognitiveservices account deployment list -g "$cand_rg" -n "$cand_name" -o json 2>/dev/null || echo '[]')"
-    cand_dep="$(printf '%s' "$cand_deps" | jq -r '
-      [ .[]
-        | select((.properties.provisioningState // "Succeeded") == "Succeeded")
-        | { name: .name, model: ((.properties.model.name // .name) | ascii_downcase) }
-        | select((.model | test("embedding|whisper|tts|dall-e|sora|speech|transcribe|audio|moderation")) | not)
-        | . + { score: (
-            if (.name | ascii_downcase | test("gpt-6-luna|t1-gpt-6|gpt-5\\.4|t2\\.reasoner")) then 100
-            elif (.model | test("gpt-6|gpt-5|gpt-4\\.1|gpt-4o|gpt-chat")) then 80
-            elif (.model | test("gpt-|phi-4|mai-")) then 50
-            else 20 end
-          ) }
-      ] | sort_by(-.score) | .[0].name // empty
-    ' 2>/dev/null || true)"
-    if [[ -n "$cand_dep" ]]; then
-      OAI_RG="$cand_rg"
-      OAI_NAME="$cand_name"
-      OAI_ID="$cand_id"
-      OAI_ENDPOINT="${cand_ep%/}"
-      OAI_DEPLOYMENT="${OAI_DEPLOYMENT:-$cand_dep}"
-      ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
-      ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CORE"
-      echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
-      break
-    fi
-  done < <(printf '%s' "$OAI_ACCOUNTS_JSON" | jq -r --arg reg "$REGION" '
-    [ .[]
-      | select(.kind == "OpenAI" or .kind == "AIServices")
-      | {
-          rg: .resourceGroup,
-          name: .name,
-          id: .id,
-          ep: (.properties.endpoint // ""),
-          prio: (
-            (if .kind == "OpenAI" then 100 else 50 end)
-            + (if ((.location // "") | ascii_downcase) == ($reg | ascii_downcase) then 30 else 0 end)
-          )
-        }
-      | select(.ep != "")
-    ] | sort_by(-.prio) | .[] | [.rg, .name, .id, .ep] | @tsv
-  ' 2>/dev/null || true)
+# 4b. Assign Cognitive Services OpenAI User to discovered Azure OpenAI / AI Services account (if present)
+if [[ -n "$OAI_ID" && -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
+  ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
+  ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CORE"
+  echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
 fi
 
 # Helper: emit ordered migration SQL stream using pure Bash + jq
@@ -2127,9 +2165,11 @@ if [[ -z "$APP_ID" ]]; then
     echo "ERROR: Entra ID app registration failed (${ENTRA_APP_NAME}): ${APP_CREATE_OUT}" >&2
     cat >&2 <<ENTRA_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Developer or Cloud Application Administrator, then click Resume in /setup:
-APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)
-az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}"
+# Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
+az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
+APP_ID=\$(az ad app list --display-name "${ENTRA_APP_NAME}" --query "[0].appId" -o tsv)
+if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi
+az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
 az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
 echo "ENTRA_APP_ID=\$APP_ID"
 --- FDAI_PRIVILEGED_HANDOFF_END ---
@@ -2202,8 +2242,9 @@ ENTRA_EOF
     echo "ERROR: Entra ID application PATCH failed (appId=${APP_ID}): ${patch_err}" >&2
     cat >&2 <<ENTRA_PATCH_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
-az ad app owner add --id "${APP_ID}" --owner-object-id "${owner_target}"
+# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
+az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
+az ad app owner add --id "${APP_ID}" --owner-object-id "${owner_target}" 2>/dev/null || true
 az ad sp create --id "${APP_ID}" -o none 2>/dev/null || true
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_PATCH_HANDOFF_EOF
@@ -2236,8 +2277,9 @@ PREAUTH_EOF
       echo "ERROR: Entra ID Service Principal creation failed (appId=${APP_ID}): ${sp_id}" >&2
       cat >&2 <<ENTRA_SP_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
-SP_ID=\$(az ad sp create --id "${APP_ID}" --query id -o tsv)
+# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
+az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
+SP_ID=\$(az ad sp show --id "${APP_ID}" --query id -o tsv 2>/dev/null || az ad sp create --id "${APP_ID}" --query id -o tsv)
 az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"'"\${SP_ID}"'","appRoleId":"${ROLE_OWNER}"}'
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_SP_HANDOFF_EOF
@@ -2263,7 +2305,8 @@ ENTRA_SP_HANDOFF_EOF
       echo "ERROR: Entra Owner appRole assignment denied for deployer=${DEPLOYER_OID} on app=${APP_ID}: ${role_err}" >&2
       cat >&2 <<ENTRA_APPROLE_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
+# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
+az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
 az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"${sp_id}","appRoleId":"${ROLE_OWNER}"}'
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_APPROLE_HANDOFF_EOF
@@ -2277,7 +2320,8 @@ ENTRA_APPROLE_HANDOFF_EOF
     echo "ERROR: Entra Owner appRole assignment failed readback verification for deployer=${DEPLOYER_OID} on app=${APP_ID}" >&2
     cat >&2 <<ENTRA_APPROLE_FALLBACK_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
+# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
+az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
 az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"${sp_id}","appRoleId":"${ROLE_OWNER}"}'
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_APPROLE_FALLBACK_EOF
@@ -2489,8 +2533,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
         SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
         az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --enable-smb-oauth true -o none
         az containerapp env identity assign -g "$RG" -n "$ENV_NAME" --user-assigned "$UAMI_CONSOLE_ID" -o none
-        az role assignment create --assignee-object-id "$UAMI_CONSOLE_PID" --assignee-principal-type ServicePrincipal \
-          --role "a235d3ee-5935-4cfb-8cc5-a3303ad5995e" --scope "$SA_ID" -o none 2>/dev/null || true
+        ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Storage File Data Privileged Contributor" "$SA_ID" "$UAMI_CONSOLE"
         az containerapp env storage set -g "$RG" -n "$ENV_NAME" \
           --storage-name pgdata --azure-file-account-name "$STORAGE_ACCOUNT" \
           --azure-file-share-name "$STORAGE_SHARE" --azure-file-identity "$UAMI_CONSOLE_ID" \
@@ -2876,7 +2919,8 @@ MIG_PRIV_DOCKER_EOF
       echo "ERROR: Entra ID app credential reset failed (${APP_ID}): ${ENTRA_SECRET}" >&2
       cat >&2 <<ENTRA_OWNER_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
+# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
+az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
 az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_OWNER_HANDOFF_EOF

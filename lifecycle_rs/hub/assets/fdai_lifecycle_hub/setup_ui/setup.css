@@ -131,7 +131,21 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .hub-bind-form { padding-top: 10px; border-top: 1px solid var(--setup-rule); display: grid; gap: 10px; }
 .failure-handoff-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--setup-rule); display: grid; gap: 8px; }
 .failure-handoff-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12.5px; }
+.failure-handoff-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .failure-handoff-pre { margin: 0; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--setup-rule-strong); background: var(--setup-surface); color: var(--setup-text); font-family: var(--setup-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; overflow-x: auto; max-height: 240px; }
+.failure-wrong-role-note { margin: 6px 0 0; padding: 8px 11px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--setup-warn, #d97706) 35%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-warn, #d97706) 10%, var(--setup-surface)); color: var(--setup-text); font-size: 12px; line-height: 1.45; }
+#failure-diagnosis-card[data-handoff="true"] { border-color: color-mix(in srgb, var(--setup-accent) 40%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-accent) 5%, var(--setup-surface)); }
+#failure-diagnosis-card[data-handoff="true"] #failure-diag-badge { background: color-mix(in srgb, var(--setup-accent) 14%, var(--setup-surface)); color: var(--setup-accent); border-color: color-mix(in srgb, var(--setup-accent) 35%, transparent); }
+.handoff-verify-panel { margin-top: 4px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--setup-rule); background: var(--setup-surface); display: grid; gap: 6px; }
+.handoff-verify-panel[data-verified="true"] { border-color: color-mix(in srgb, var(--setup-success) 40%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-success-bg) 55%, var(--setup-surface)); }
+.handoff-verify-summary { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--setup-text); }
+.handoff-verify-panel[data-verified="true"] .handoff-verify-summary { color: var(--setup-success); }
+.handoff-verify-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12px; }
+.handoff-verify-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 6px; border-radius: 4px; background: var(--setup-shade); }
+.handoff-verify-item[data-verified="true"] { color: var(--setup-success); }
+.handoff-verify-item .handoff-tag { font-size: 11px; color: var(--setup-muted); white-space: nowrap; }
+#recovery-section[data-handoff="true"] { border-color: color-mix(in srgb, var(--setup-accent) 35%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-accent) 4%, var(--setup-surface)); }
+#recovery-section[data-handoff="true"] #reset { opacity: 0.72; font-size: 12px; }
 .button-link.secondary-link { background: var(--setup-surface); color: var(--setup-text); border-color: var(--setup-rule-strong); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 .button-link.secondary-link:hover { background: var(--setup-shade); border-color: var(--setup-accent); text-decoration: none; }
 .meta-tag { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 5px; background: var(--setup-shade); border: 1px solid var(--setup-rule); font-size: 12px; font-weight: 500; color: var(--setup-muted); font-family: var(--setup-font); white-space: nowrap; }
@@ -268,6 +282,7 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .provision-meter-fill[data-completed="14"] { width: 93.3%; }
 .provision-meter-fill[data-completed="15"] { width: 100%; }
 .provision-meter.is-failed .provision-meter-fill { background: var(--setup-danger); }
+.provision-meter.is-handoff .provision-meter-fill { background: var(--setup-accent); }
 .provision-meter.is-done .provision-meter-fill { background: var(--setup-success); }
 .provision-progress-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-top: 8px; color: var(--setup-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .provision-progress-facts strong { color: var(--setup-text); font-weight: 650; }
@@ -275,6 +290,9 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 /* Account & Permissions Progressive Disclosure Strip */
 .perm-strip { border: 1px solid var(--setup-rule); border-radius: 7px; background: var(--setup-shade); padding: 9px 15px; }
 .perm-strip[data-connected="true"] { background: color-mix(in srgb, var(--setup-success-bg) 42%, var(--setup-surface)); border-color: color-mix(in srgb, var(--setup-success) 24%, var(--setup-rule)); }
+.perm-strip[data-split="true"] { background: color-mix(in srgb, var(--setup-accent) 7%, var(--setup-surface)); border-color: color-mix(in srgb, var(--setup-accent) 30%, var(--setup-rule)); }
+.perm-strip[data-split="true"] .perm-status-dot { background: var(--setup-accent); }
+.perm-strip[data-split="true"] .check-badge { color: var(--setup-accent); }
 .perm-strip-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .perm-strip-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; font-size: 12.5px; min-width: 0; }
 .perm-status-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: var(--setup-muted); }
@@ -290,6 +308,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .perm-row-desc { color: var(--setup-muted); overflow-wrap: anywhere; }
 .perm-row-status { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; background: var(--setup-surface); border: 1px solid var(--setup-rule); color: var(--setup-muted); font-weight: 600; font-size: 11px; white-space: nowrap; }
 .perm-row-status[data-verified="true"] { background: var(--setup-success-bg); border-color: color-mix(in srgb, var(--setup-success) 30%, transparent); color: var(--setup-success); }
+.perm-row-status[data-state="handoff"] { background: color-mix(in srgb, var(--setup-accent) 12%, var(--setup-surface)); border-color: color-mix(in srgb, var(--setup-accent) 30%, transparent); color: var(--setup-accent); }
+.perm-row-status[data-state="missing"] { background: var(--setup-danger-bg); border-color: color-mix(in srgb, var(--setup-danger) 30%, transparent); color: var(--setup-danger); }
 
 /* Single-Step Workspace & LR Step Motion */
 .workspace { display: block; min-width: 0; }

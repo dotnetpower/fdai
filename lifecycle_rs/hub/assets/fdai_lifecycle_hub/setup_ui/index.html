@@ -144,22 +144,22 @@
           <div id="perm-drawer" class="perm-drawer" hidden>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permSubTitle">Subscription provisioning</span>
-              <span class="perm-row-desc" data-i18n="permSubDesc">Create ops/app resource groups, VNet, Bastion, AKS/ACA, PostgreSQL, and Key Vault (Owner or Contributor)</span>
+              <span class="perm-row-desc" data-i18n="permSubDesc">Create resource group, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities (Owner or Contributor)</span>
               <span id="perm-sub-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permUamiTitle">Managed Identity RBAC delegation</span>
-              <span class="perm-row-desc" data-i18n="permUamiDesc">Assign Reader, AcrPull, and Key Vault Secrets User roles to workload identities (Owner or User Access Admin)</span>
+              <span class="perm-row-desc" data-i18n="permUamiDesc">Assign AcrPull, Reader, Cognitive Services OpenAI User, and optional read-only observability roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)</span>
               <span id="perm-uami-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
-              <span class="perm-row-title" data-i18n="permEntraTitle">Entra ID apps &amp; RBAC groups</span>
-              <span class="perm-row-desc" data-i18n="permEntraDesc">Configure fdai-api, fdai-console-spa, and 5 role groups (aw-owners, aw-approvers, aw-contributors, aw-readers, aw-break-glass)</span>
+              <span class="perm-row-title" data-i18n="permEntraTitle">Microsoft Entra ID Easy Auth app</span>
+              <span class="perm-row-desc" data-i18n="permEntraDesc">Create or reuse the Console Entra App Registration with Owner/Approver/Contributor/Reader App Roles (Entra handoff or pre-provisioned App ID supported)</span>
               <span id="perm-entra-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
-              <span class="perm-row-title" data-i18n="permRpTitle">Azure Policy &amp; 18 Resource Providers</span>
-              <span class="perm-row-desc" data-i18n="permRpDesc">No blocking Deny assignments; Microsoft.ContainerService, Microsoft.App, Microsoft.DBforPostgreSQL, Microsoft.KeyVault registered</span>
+              <span class="perm-row-title" data-i18n="permRpTitle">Azure Policy &amp; Resource Providers</span>
+              <span class="perm-row-desc" data-i18n="permRpDesc">No blocking Deny assignments; core providers registered (Microsoft.App, Microsoft.ContainerRegistry, Microsoft.ContainerService, Microsoft.DBforPostgreSQL, Microsoft.ManagedIdentity, Microsoft.Network, etc.)</span>
               <span id="perm-rp-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
           </div>
@@ -383,6 +383,12 @@
                       <input id="stencil-profile-file" type="file" accept="application/json,.json">
                       <span id="stencil-file-status" class="muted"></span>
                     </div>
+                  </div>
+                  <div class="field field--full" id="console-entra-app-id-field">
+                    <label class="field-label" for="console-entra-app-id" data-i18n="consoleEntraAppIdLabel">Pre-provisioned Entra App ID (optional · for split-privilege customers)</label>
+                    <input id="console-entra-app-id" name="console_entra_app_id" type="text" maxlength="36" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-entra-app-id-help">
+                    <p id="console-entra-app-id-help" class="hint" data-i18n="consoleEntraAppIdHelp">Leave empty to create/reuse the Entra Easy Auth app automatically. If your Entra administrator pre-created an app and added you as owner, paste its Application (client) ID here to avoid an Entra handoff pause.</p>
+                    <p id="console-entra-app-id-error" class="field-error" role="alert" hidden></p>
                   </div>
                 </div>
                 <details id="naming-disclosure" class="setup-disclosure setup-disclosure--card">
@@ -684,12 +690,20 @@
                 <span id="failure-diag-badge" class="badge"></span>
               </div>
               <p id="failure-diag-text" class="muted"></p>
+              <p id="failure-wrong-role-note" class="failure-wrong-role-note" hidden></p>
               <div id="failure-handoff-box" class="failure-handoff-box" hidden>
                 <div class="failure-handoff-head">
                   <strong id="failure-handoff-role-title" data-i18n="failureHandoffTitle">Privileged handoff commands</strong>
-                  <button id="copy-failure-handoff" type="button" class="secondary" data-i18n="copyFailureHandoff">Copy privileged CLI commands</button>
+                  <div class="failure-handoff-actions">
+                    <button id="verify-handoff-btn" type="button" class="secondary" data-i18n="verifyHandoff">Verify handoff</button>
+                    <button id="copy-failure-handoff" type="button" class="secondary" data-i18n="copyFailureHandoff">Copy privileged CLI commands</button>
+                  </div>
                 </div>
                 <pre id="failure-handoff-code" class="failure-handoff-pre"></pre>
+                <div id="handoff-verify-panel" class="handoff-verify-panel" hidden>
+                  <p id="handoff-verify-summary" class="handoff-verify-summary"></p>
+                  <ul id="handoff-verify-list" class="handoff-verify-list"></ul>
+                </div>
               </div>
             </section>
             <section id="stages-section" class="provision-panel" aria-labelledby="stages-heading" hidden>
