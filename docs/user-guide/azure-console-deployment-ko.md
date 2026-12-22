@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 51f83e65fee93beaf8e392d652a0af61fb3862c3
-translation_revised: 2026-12-01
+translation_source_sha: 8b940e7d6c3ba4818c6006a015d80176b4104830
+translation_revised: 2026-12-22
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -119,11 +119,13 @@ FDAI의 간소화 Azure 설치 스크립트는 컴퓨팅과 PostgreSQL을 항상
 스크립트를 실행하기 전에 다음 항목을 확인하세요.
 
 - 대상 구독에 로그인된 Azure CLI 세션(`az login`).
-- 대상 구독에서 리소스 그룹, Azure Container Registry(ACR), User-Assigned Managed Identity(UAMI)와
-  선택한 런타임(ACA는 `Microsoft.App`, AKS는 `Microsoft.ContainerService` 및 로컬 `kubectl`) 및
-  데이터베이스(`managed` 선택 시 `Microsoft.DBforPostgreSQL`)를 생성할 권한.
-- Microsoft Entra ID에서 앱 등록을 생성하고 본인 계정에 `Owner` 앱 역할을 할당할 권한.
+- 아래 세 가지 권한 영역(단일 전체 관리자 계정이 모두 보유하거나, 1회성 CLI 핸드오프로 계정을 분리해 수행 가능):
+  - **리소스 프로비저닝 (Azure `Contributor` 또는 `Owner`):** 대상 구독에서 리소스 그룹, Azure Container Registry(ACR), User-Assigned Managed Identity(UAMI), 선택한 런타임(ACA는 `Microsoft.App`, AKS는 `Microsoft.ContainerService` 및 로컬 `kubectl`), 데이터베이스(`managed` 선택 시 `Microsoft.DBforPostgreSQL`) 생성 권한.
+  - **UAMI RBAC 역할 할당 (Azure `Owner` 또는 `User Access Administrator`):** `Microsoft.Authorization/roleAssignments/write`(`az role assignment create`) 권한으로 콘솔 및 Core UAMI에 `AcrPull`, 구독 `Reader` 및 선택 관측 읽기 역할을 부여할 권한.
+  - **Entra ID 앱 등록 (Entra `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator`):** Microsoft Entra ID에서 앱 등록을 생성하고 운영자 계정에 `Owner` 앱 역할을 할당할 권한.
 - 선택 사항: `console.example.com` 같은 사용자 지정 도메인을 연결할 경우 해당 Azure DNS 영역.
+
+> **분리 권한 주의:** Entra ID 디렉터리 역할에는 Azure 구독 RBAC 쓰기 권한(`Microsoft.Authorization/roleAssignments/write`)이 포함되지 않습니다. 구독 `Contributor` 계정으로 배포해 출력된 `az role assignment create` 핸드오프 명령은 Entra 전용 계정이 아니라 반드시 Azure 구독 **`Owner`** 또는 **`User Access Administrator`** 계정으로 실행해야 합니다.
 
 ### 배포 스크립트 실행
 
@@ -321,6 +323,7 @@ curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v1/chat/health
 | VM 사용자 지정 도메인에서 80/443 포트 시간 초과 발생 | NIC NSG가 허용되어 있어도 서브넷 수준 NSG가 인바운드 `80`, `443`을 차단함 | VM Virtual Network의 NIC NSG와 서브넷 NSG를 모두 점검해 인바운드 `80`/`443` 허용 규칙을 추가하세요 |
 | 새 데이터베이스에서 운영 규칙 일부나 기능/워크플로우가 비어 있음 | `fdai-core-control-plane`의 시작 시 카탈로그 적재가 해당 DB에서 실행되지 않음 | `ca-fdai-core`가 동일한 `FDAI_DATABASE_URL`에 연결되어 있는지 확인하고 시작 로그를 점검하거나, `fdai-core-control-plane --materialize-catalogs`를 1회 실행하세요 |
 | 채팅 패널에서 LLM 미구성 또는 `403` 오류 표시 | `Cognitive Services OpenAI User` 역할 누락 또는 UAMI의 `AZURE_CLIENT_ID` 누락 | Operator Managed Identity에 Azure OpenAI 리소스의 `Cognitive Services OpenAI User` 역할을 부여하고 `AZURE_CLIENT_ID`, `FDAI_LLM_ENDPOINT`, `FDAI_LLM_DEPLOYMENT`를 확인하세요 |
+| `az role assignment create` 핸드오프 실행 시 `AuthorizationFailed` (`Microsoft.Authorization/roleAssignments/write`) 발생 | `Contributor` 계정 또는 Entra ID 전용 관리자 계정(예: 구독에 `Reader`만 가진 `Cloud Application Administrator`)으로 실행함 | Azure 구독 `Owner` 또는 `User Access Administrator` 계정으로 로그인해 `az role assignment create` 핸드오프 명령을 실행한 뒤 `/setup`에서 **권한 반영 확인** 후 **작업 재개**를 누르세요 |
 
 ## 다음 단계
 

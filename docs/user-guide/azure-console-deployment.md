@@ -122,13 +122,13 @@ remains available as a backwards-compatible wrapper for `--runtime aca`.
 Confirm the following prerequisites before running the script:
 
 - Azure CLI signed in to the target subscription (`az login`).
-- Permission in the target subscription to create resource groups, Azure Container Registry (ACR),
-  User-Assigned Managed Identities (UAMIs), and your chosen runtime (`Microsoft.App` for ACA or
-  `Microsoft.ContainerService` plus `kubectl` for AKS) and database (`Microsoft.DBforPostgreSQL`
-  for `managed`).
-- Permission in Microsoft Entra ID to create an App Registration and assign its `Owner` app role
-  to your account.
+- Required permissions across three distinct domains (held by one full-admin account, or split across separate accounts via one-time CLI handoffs):
+  - **Resource provisioning (Azure `Contributor` or `Owner`):** Create resource groups, Azure Container Registry (ACR), User-Assigned Managed Identities (UAMIs), your chosen runtime (`Microsoft.App` for ACA or `Microsoft.ContainerService` plus `kubectl` for AKS), and database (`Microsoft.DBforPostgreSQL` for `managed`).
+  - **UAMI RBAC role assignment (Azure `Owner` or `User Access Administrator`):** Execute `Microsoft.Authorization/roleAssignments/write` (`az role assignment create`) to grant the Console and Core UAMIs `AcrPull`, subscription `Reader`, and optional read-only observability roles.
+  - **Entra ID app registration (Entra `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator`):** Create the Entra App Registration and assign its `Owner` app role to the operator account.
 - Optional: an Azure DNS zone if you want to bind a custom domain such as `console.example.com`.
+
+> **Split-privilege note:** Entra ID directory roles do **not** grant Azure subscription RBAC write permission (`Microsoft.Authorization/roleAssignments/write`). If you deploy as a subscription `Contributor`, the printed `az role assignment create` handoff commands must be run by an Azure subscription **`Owner`** or **`User Access Administrator`** - not by an Entra ID-only administrator account.
 
 ### Run the deployment script
 
@@ -326,6 +326,7 @@ question in the Command Deck chat panel.
 | VM custom domain times out on ports 80/443 | A subnet-level NSG blocks inbound `80` and `443` even when the NIC NSG allows them | Check both NIC and subnet NSGs on the VM's virtual network and add explicit inbound `80`/`443` rules |
 | Fresh database shows partial rules or empty capabilities/workflows | `fdai-core-control-plane` has not run startup catalog materialization against the database | Confirm `ca-fdai-core` is connected to the same `FDAI_DATABASE_URL` and check startup logs for catalog materialization, or run `fdai-core-control-plane --materialize-catalogs` once |
 | Chat panel reports unconfigured LLM or `403` | Missing `Cognitive Services OpenAI User` role or missing `AZURE_CLIENT_ID` on UAMI | Grant `Cognitive Services OpenAI User` on the Azure OpenAI resource to the Operator Managed Identity and verify `AZURE_CLIENT_ID`, `FDAI_LLM_ENDPOINT`, and `FDAI_LLM_DEPLOYMENT` |
+| `az role assignment create` handoff fails with `AuthorizationFailed` (`Microsoft.Authorization/roleAssignments/write`) | Commands were run with a `Contributor` account or an Entra ID-only admin account (such as `Cloud Application Administrator` with only `Reader` on the subscription) | Sign in as an Azure subscription `Owner` or `User Access Administrator` to run the `az role assignment create` handoff commands, then click **Verify handoff** and **Resume** in `/setup` |
 
 ## Next steps
 
