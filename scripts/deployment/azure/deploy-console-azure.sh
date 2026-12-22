@@ -37,6 +37,7 @@
 set -euo pipefail
 set +x
 umask 077
+export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
@@ -695,8 +696,10 @@ resolve_vnet_cidr() {
     done < <(jq -r '.. | strings' <<<"$vnet_json")
     return 0
   fi
-  vnet_json="$(az network vnet list --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors)" \
-    || { echo "ERROR: cannot list VNets to pick a non-overlapping range; pass --vnet-cidr." >&2; exit 2; }
+  if ! vnet_json="$(az network vnet list --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors 2>/dev/null)"; then
+    echo "[deploy-console-azure] NOTE: subscription-wide VNet list unavailable (RG-scoped Contributor); checking VNets in resource group '${RG}'." >&2
+    vnet_json="$(az network vnet list -g "$RG" --query '[].{l:addressSpace.addressPrefixes,p:virtualNetworkPeerings[].remoteAddressSpace.addressPrefixes}' -o json --only-show-errors 2>/dev/null || echo '[]')"
+  fi
   rt_json="$(az network route-table list --query '[].routes[].addressPrefix' -o json --only-show-errors 2>/dev/null || echo '[]')"
   local -a used_s=() used_e=()
   while IFS= read -r c; do
@@ -1488,6 +1491,11 @@ if [[ "$UPGRADE_EDITION_IN_PLACE" -eq 1 || "$ATTACH_UPGRADE_PROFILE" -eq 1 ]]; t
 fi
 
 DEPLOYER_OID="${FDAI_DEPLOYER_OID:-$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)}"
+if [[ -z "$DEPLOYER_OID" || ! "$DEPLOYER_OID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+  if [[ -n "${ACTIVE_AZ_USER:-}" && "$ACTIVE_AZ_USER" != "unknown" ]]; then
+    DEPLOYER_OID="$(az ad user show --id "$ACTIVE_AZ_USER" --query id -o tsv 2>/dev/null || true)"
+  fi
+fi
 if [[ -z "$DEPLOYER_OID" ]]; then
   DEPLOYER_OID="$(az account show --query user.name -o tsv 2>/dev/null || echo 'managed-identity')"
 fi
@@ -1542,6 +1550,12 @@ if should_skip_stage providers_rg && az group show -n "$RG" >/dev/null 2>&1; the
   emit_stage_skipped providers_rg
 else
   emit_stage_start providers_rg
+  if [[ "$RUNTIME" == "aca" ]]; then
+    if ! az extension show --name containerapp >/dev/null 2>&1; then
+      echo "[deploy-console-azure] Installing Azure CLI 'containerapp' extension (non-interactive)..."
+      az extension add --name containerapp --upgrade --only-show-errors >/dev/null 2>&1 || true
+    fi
+  fi
   PROVIDERS=(Microsoft.ContainerRegistry Microsoft.ManagedIdentity Microsoft.OperationalInsights)
   if [[ "$RUNTIME" == "aca" ]]; then
     PROVIDERS+=(Microsoft.App)

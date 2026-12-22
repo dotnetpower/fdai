@@ -200,13 +200,13 @@
     showPermDetails: "Permission details", hidePermDetails: "Hide details",
     showRailSummary: "Show summary details", hideRailSummary: "Hide summary details",
     permSubTitle: "Subscription provisioning",
-    permSubDesc: "Create resource group, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities (Owner or Contributor)",
+    permSubDesc: "Create/use target resource group, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities (Subscription or RG-scoped Contributor/Owner)",
     permUamiTitle: "Managed Identity RBAC delegation",
-    permUamiDesc: "Assign AcrPull, Reader, Cognitive Services OpenAI User, and optional read-only observability roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)",
+    permUamiDesc: "Assign AcrPull, Reader, and optional observability/OpenAI roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)",
     permEntraTitle: "Microsoft Entra ID Easy Auth app",
     permEntraDesc: "Create or reuse the Console Entra App Registration with Owner/Approver/Contributor/Reader App Roles (Entra handoff or pre-provisioned App ID supported)",
     permRpTitle: "Azure Policy & Resource Providers",
-    permRpDesc: "No blocking Deny assignments; core providers registered (Microsoft.App, Microsoft.ContainerRegistry, Microsoft.ContainerService, Microsoft.DBforPostgreSQL, Microsoft.ManagedIdentity, Microsoft.Network, etc.)",
+    permRpDesc: "No blocking Deny assignments; target-matrix Azure Resource Providers registered (auto-register button or 1-time Subscription Admin CLI supported)",
     permStateReady: "Checked on preflight", permStateVerified: "✓ Verified", permStateHandoff: "1-time admin handoff", permStateMissing: "Missing permission",
     runtimePlatformLabel: "Deployment runtime platform", runtimePlatformAria: "Deployment runtime platform",
     readOnlyTargetAria: "Read-only deployment target",
@@ -471,13 +471,13 @@
     showPermDetails: "권한 상세 보기", hidePermDetails: "상세 접기",
     showRailSummary: "요약 상세 보기", hideRailSummary: "요약 상세 접기",
     permSubTitle: "구독 리소스 프로비저닝 권한",
-    permSubDesc: "리소스 그룹, VNet, ACR, ACA/AKS, PostgreSQL, 스토리지, 관리 ID 생성 (Owner 또는 Contributor)",
+    permSubDesc: "대상 리소스 그룹, VNet, ACR, ACA/AKS, PostgreSQL, 스토리지, 관리 ID 생성 (구독 또는 RG 범위 Contributor/Owner)",
     permUamiTitle: "Managed Identity RBAC 위임 권한",
-    permUamiDesc: "워크로드 UAMI에 AcrPull, Reader, Cognitive Services OpenAI User 및 선택 관측 읽기 권한 할당 (Owner 또는 User Access Admin · Contributor는 1회 CLI 핸드오프 지원)",
+    permUamiDesc: "워크로드 UAMI에 AcrPull, Reader 및 선택 관측·OpenAI 권한 할당 (Owner 또는 User Access Admin · Contributor는 1회 CLI 핸드오프 지원)",
     permEntraTitle: "Microsoft Entra ID Easy Auth 앱",
     permEntraDesc: "Console Entra 앱 등록 및 Owner·Approver·Contributor·Reader App Role 구성 (Entra 핸드오프 또는 사전 등록 App ID 입력 지원)",
     permRpTitle: "Azure Policy 및 필수 리소스 공급자",
-    permRpDesc: "차단 Deny 정책 없음 · Microsoft.App, Microsoft.ContainerRegistry, Microsoft.ContainerService, Microsoft.DBforPostgreSQL, Microsoft.ManagedIdentity, Microsoft.Network 등 필수 공급자 등록",
+    permRpDesc: "차단 Deny 정책 없음 · 선택한 런타임/DB 매트릭스 필수 리소스 공급자 등록 (UI 1클릭 등록 또는 구독 관리자 1회 CLI 지원)",
     permStateReady: "사전 점검 예정", permStateVerified: "✓ 검증 완료", permStateHandoff: "관리자 1회 핸드오프", permStateMissing: "권한/등록 필요",
     runtimePlatformLabel: "배포 런타임 아키텍처 (ACA vs AKS)", runtimePlatformAria: "배포 런타임 플랫폼",
     readOnlyTargetAria: "읽기 전용 배포 대상",
@@ -802,23 +802,25 @@
     }
     return value;
   }
-  const STAGE_CATALOG = [
-    { id: "toolchain", enTitle: "Toolchain prerequisites", enDesc: "Verify Terraform and CLI binaries", koTitle: "도구 체인 사전 점검", koDesc: "Terraform 및 실행 도구 해시 검증" },
-    { id: "target", enTitle: "Azure target & quota check", enDesc: "Verify subscription, tenant, and VM/DB SKU quota", koTitle: "Azure 대상 및 쿼터 검증", koDesc: "구독·테넌트 권한 및 VM/DB SKU 가용성 확인" },
-    { id: "source", enTitle: "Source snapshot verification", enDesc: "Verify clean committed source checkout", koTitle: "소스 스냅샷 무결성 검증", koDesc: "커밋된 소스 체크아웃 및 스냅샷 검증" },
-    { id: "providers", enTitle: "Azure resource providers", enDesc: "Reconcile required Azure resource providers", koTitle: "Azure 리소스 공급자 확인", koDesc: "필수 Azure 리소스 공급자 등록 상태 확인" },
-    { id: "policy", enTitle: "Tenant policy inspection", enDesc: "Inspect Azure Policy assignments in scope", koTitle: "테넌트 정책 경로 확인", koDesc: "구독 내 Azure Policy 할당 및 제약 확인" },
-    { id: "route", enTitle: "Deployment route selection", enDesc: "Select private-runner foundation route", koTitle: "배포 경로 결정", koDesc: "프라이빗 실행기(Runner) 기반 배포 경로 설정" },
-    { id: "runner-image-plan", enTitle: "Runner image plan", enDesc: "Online marketplace image selected (skipped)", koTitle: "실행기 이미지 계획", koDesc: "온라인 마켓플레이스 이미지 사용 (건너뜀)" },
-    { id: "runner-image-apply", enTitle: "Runner image apply", enDesc: "Online bootstrap mode (skipped)", koTitle: "실행기 이미지 생성", koDesc: "온라인 부트스트랩 모드 사용 (건너뜀)" },
-    { id: "foundation-plan", enTitle: "Foundation exact plan", enDesc: "Generate VNet, Storage, Bastion & Runner VM plan", koTitle: "Foundation 계획 생성", koDesc: "VNet·상태 저장소·Bastion·VM Terraform 계획 수립" },
-    { id: "foundation-apply", enTitle: "Foundation exact apply", enDesc: "Provision ops RG, VNet, Storage, Bastion & Runner VM", koTitle: "Foundation 인프라 배포", koDesc: "운영 리소스 그룹·VNet·저장소·Bastion·실행기 VM 생성" },
-    { id: "runner-enrollment", enTitle: "Runner enrollment", enDesc: "Attest and enroll private deployment runner VM", koTitle: "프라이빗 실행기 등록 및 검증", koDesc: "배포 실행기 VM 상태 확인 및 등록 승인" },
-    { id: "foundation-state", enTitle: "Foundation state handoff", enDesc: "Migrate Terraform state to private Azure Blob", koTitle: "Foundation 상태 저장소 이관", koTitleDesc: "", koDesc: "로컬 Terraform 상태를 프라이빗 Blob으로 이관" },
-    { id: "application-plan", enTitle: "Application & Entra plan", enDesc: "Plan Entra ID roles, AKS, PostgreSQL & services", koTitle: "애플리케이션 및 Entra 계획", koDesc: "Entra ID·AKS·PostgreSQL·서비스 배포 계획 수립" },
-    { id: "application-apply", enTitle: "Application exact apply", enDesc: "Deploy AKS, PostgreSQL, migrations & workloads", koTitle: "애플리케이션 및 런타임 배포", koDesc: "AKS·PostgreSQL·마이그레이션·컨테이너 배포" },
-    { id: "verification", enTitle: "Health & zero-change verification", enDesc: "Verify service health and second zero-change plan", koTitle: "최종 상태 및 무변경 검증", koDesc: "서비스 정상 응답 및 Terraform 무변경 검증" },
+  const CONSOLE_STAGE_CATALOG = [
+    { id: "providers_rg", enTitle: "Providers & Resource Group", enDesc: "Verify CLI extensions, register required Azure providers, and ensure target resource group", koTitle: "리소스 공급자 및 리소스 그룹", koDesc: "Azure CLI 확장 확인, 필수 리소스 공급자(RP) 등록 및 대상 리소스 그룹 준비" },
+    { id: "acr_images", enTitle: "ACR & Container Images", enDesc: "Ensure Azure Container Registry and import signed release images", koTitle: "ACR 및 컨테이너 이미지 준비", koDesc: "ACR 확인/생성 및 Release Hub 서명 릴리스 이미지 가져오기" },
+    { id: "identities_rbac", enTitle: "Managed Identities & RBAC", enDesc: "Provision least-privilege UAMIs and verify required AcrPull/Reader RBAC assignments", koTitle: "관리 ID 및 RBAC 권한 부여", koDesc: "최소 권한 UAMI 생성 및 필수 AcrPull·Reader RBAC 역할 할당 검증" },
+    { id: "database", enTitle: "Database Provisioning", enDesc: "Provision Managed PostgreSQL Flexible Server (self-hosted DB is wired in Network & Runtime)", koTitle: "데이터베이스 프로비저닝", koDesc: "Managed PostgreSQL 생성 (자체 호스팅 선택 시 런타임 인프라 단계에서 구성)" },
+    { id: "entra_app", enTitle: "Entra ID Authentication", enDesc: "Create or reuse Entra ID Easy Auth v2 app registration and App Roles", koTitle: "Entra ID 인증 앱 구성", koDesc: "Entra ID Easy Auth v2 앱 등록/재사용 및 App Role 준비" },
+    { id: "runtime_infra", enTitle: "Network & Runtime Infrastructure", enDesc: "Provision VNet, Private Endpoints, Storage/NFS, ACA Environment or AKS Cluster", koTitle: "네트워크 및 런타임 인프라", koDesc: "VNet, Private Endpoint, 스토리지(NFS), ACA 환경 또는 AKS 클러스터 구성" },
+    { id: "db_migrations", enTitle: "Database Schema Migrations", enDesc: "Apply ordered SQL migrations and verify database schema readiness", koTitle: "데이터베이스 마이그레이션", koDesc: "순차 SQL 마이그레이션 적용 및 데이터베이스 스키마 검증" },
+    { id: "workloads_verify", enTitle: "Workloads & Readiness Verification", enDesc: "Deploy Core/Operator/Console apps, bind Easy Auth, and verify HTTPS readiness", koTitle: "워크로드 배포 및 정상 동작 검증", koDesc: "Core/Operator/Console 배포, Easy Auth 연동 및 HTTPS 정상 응답 검증" },
   ];
+  const LIFECYCLE_HUB_STAGE_CATALOG = [
+    { id: "providers_rg", enTitle: "Resource Group", enDesc: "Verify CLI extensions and ensure target Azure resource group", koTitle: "리소스 그룹 준비", koDesc: "Azure CLI 확장 확인 및 대상 리소스 그룹 준비" },
+    { id: "acr_images", enTitle: "Hub Container Image", enDesc: "Resolve or build fdai-lifecycle-hub image in ACR", koTitle: "Hub 컨테이너 이미지 준비", koDesc: "ACR에서 fdai-lifecycle-hub 이미지 준비" },
+    { id: "runtime_infra", enTitle: "ACA Environment & Log Analytics", enDesc: "Ensure Log Analytics workspace and Container Apps environment", koTitle: "ACA 환경 및 Log Analytics", koDesc: "Log Analytics 및 Container Apps 환경 구성" },
+    { id: "database", enTitle: "Durable State Storage", enDesc: "Configure Azure Files share or Managed PostgreSQL Flexible Server", koTitle: "영구 상태 저장소 구성", koDesc: "Azure Files 공유 또는 Managed PostgreSQL 구성" },
+    { id: "workloads_verify", enTitle: "Deploy Lifecycle Hub App", enDesc: "Deploy or update fdai-hub Container App and lock HTTPS origin", koTitle: "Lifecycle Hub 앱 배포", koDesc: "fdai-hub Container App 배포 및 HTTPS 오리진 고정" },
+    { id: "verify", enTitle: "Readiness Verification", enDesc: "Verify HTTPS /healthz readiness and Phase 2 Entra handoff", koTitle: "정상 동작 검증", koDesc: "HTTPS /healthz 정상 응답 확인 및 Phase 2 핸드오프 생성" },
+  ];
+  const STAGE_CATALOG = CONSOLE_STAGE_CATALOG;
   const stageStateLabels = {
     en: { completed: "Completed", skipped: "Skipped", active: "In progress", waiting: "Approval required", failed: "Failed", blocked: "Blocked", pending: "Pending" },
     ko: { completed: "완료", skipped: "건너뜀", active: "진행 중", waiting: "승인 필요", failed: "실패", blocked: "차단됨", pending: "대기 중" },
@@ -828,36 +830,73 @@
     const match = iso.match(/T(\d{2}:\d{2}:\d{2})/);
     return match ? match[1] : iso;
   }
-  function resolveStageProgress() {
-    const phase = status?.phase || "idle";
-    const msg = status?.message || "";
-    const exec = status?.execution || null;
+  function formatElapsedBetween(startedIso, finishedIso) {
+    if (typeof startedIso !== "string" || !startedIso) return "";
+    const s = Date.parse(startedIso);
+    const e = (typeof finishedIso === "string" && finishedIso) ? Date.parse(finishedIso) : Date.now();
+    if (!Number.isFinite(s) || !Number.isFinite(e) || e < s) return "";
+    const secs = Math.floor((e - s) / 1000);
+    if (secs < 60) return `${secs}s`;
+    const mins = Math.floor(secs / 60);
+    const rem = secs % 60;
+    return `${mins}m ${rem}s`;
+  }
+  function getCanonicalStageCatalog() {
     const dynamicDefs = Array.isArray(status?.telemetry?.deploy_stages) ? status.telemetry.deploy_stages : [];
-    const execTimings = Array.isArray(exec?.stage_timings) ? exec.stage_timings : [];
-    const hasDynamicRun = dynamicDefs.length > 0 && exec && execTimings.length > 0 &&
-      (phase === "working" || ["failed", "blocked", "interrupted"].includes(phase) || (phase === "ready" && status?.deployment_ready) || (phase === "unverified" && exec.dry_run === false));
-    if (hasDynamicRun) {
-      const catalog = dynamicDefs.map(s => ({
+    if (dynamicDefs.length > 0) {
+      return dynamicDefs.map(s => ({
         id: s.id,
         enTitle: s.title || s.id,
         koTitle: s.title_ko || s.title || s.id,
         enDesc: s.desc || "",
         koDesc: s.desc_ko || s.desc || "",
       }));
+    }
+    const target = status?.guided_profile?.install_target || getSelectedInstallTarget();
+    return target === "lifecycle-hub" ? LIFECYCLE_HUB_STAGE_CATALOG : CONSOLE_STAGE_CATALOG;
+  }
+  function resolveStageProgress() {
+    const phase = status?.phase || "idle";
+    const exec = status?.execution || null;
+    const catalog = getCanonicalStageCatalog();
+    const total = catalog.length;
+    const execTimings = Array.isArray(exec?.stage_timings) ? exec.stage_timings : [];
+    const isLiveRun = Boolean(
+      exec && (
+        phase === "working" ||
+        ["failed", "blocked", "interrupted"].includes(phase) ||
+        (phase === "ready" && status?.deployment_ready) ||
+        (phase === "unverified" && exec.dry_run === false)
+      )
+    );
+    if (isLiveRun) {
       const timingById = new Map(execTimings.map(t => [t.id, t]));
-      const states = catalog.map(st => {
+      const hasAnyReportedTiming = execTimings.some(t => t && t.status && t.status !== "pending");
+      const states = catalog.map((st, idx) => {
         const t = timingById.get(st.id);
-        if (t && typeof t.status === "string" && t.status) return t.status;
+        if (t && typeof t.status === "string" && t.status) {
+          if (phase === "ready" && status?.deployment_ready && t.status === "pending") return "completed";
+          return t.status;
+        }
         if (phase === "ready" && status?.deployment_ready) return "completed";
+        if (!hasAnyReportedTiming && idx === 0) {
+          if (phase === "failed") return "failed";
+          if (phase === "blocked" || phase === "interrupted") return "blocked";
+          if (phase === "working") return "active";
+        }
         return "pending";
       });
-      const timings = catalog.map(st => {
+      const timings = catalog.map((st, idx) => {
         const t = timingById.get(st.id);
         if (!t) return null;
+        const stState = states[idx];
+        const dur = t.started_at
+          ? formatElapsedBetween(t.started_at, t.finished_at || (stState === "active" ? null : t.started_at))
+          : "";
         return {
           start_time: formatIsoHms(t.started_at),
           end_time: formatIsoHms(t.finished_at),
-          duration: "",
+          duration: dur,
         };
       });
       let currentIdx = -1;
@@ -871,63 +910,42 @@
       }
       if (currentIdx < 0) {
         const lastDone = states.reduce((acc, s, i) => (s === "completed" || s === "skipped" ? i : acc), -1);
-        currentIdx = phase === "ready" && status?.deployment_ready ? catalog.length - 1 : Math.min(catalog.length - 1, Math.max(0, lastDone + 1));
+        currentIdx = phase === "ready" && status?.deployment_ready
+          ? Math.max(0, total - 1)
+          : Math.min(Math.max(0, total - 1), Math.max(0, lastDone + 1));
       }
       const completedCount = states.filter(s => s === "completed" || s === "skipped").length;
       const activeCount = states.filter(s => s === "active" || s === "waiting" || s === "failed" || s === "blocked").length;
-      const queuedCount = catalog.length - completedCount - activeCount;
-      return { catalog, timings, isDynamic: true, currentIdx, completedCount, activeCount, queuedCount, elapsed: "", states };
+      const queuedCount = total - completedCount - activeCount;
+      const elapsed = exec.started_at ? formatElapsedBetween(exec.started_at, exec.finished_at) : "";
+      return { catalog, timings, isDynamic: true, currentIdx, completedCount, activeCount, queuedCount, elapsed, states };
     }
 
-    const total = STAGE_CATALOG.length;
     if (phase === "ready" && status?.deployment_ready) {
-      return { catalog: STAGE_CATALOG, timings: null, isDynamic: false, currentIdx: 14, completedCount: 15, activeCount: 0, queuedCount: 0, elapsed: "", states: STAGE_CATALOG.map((_, i) => (i === 6 || i === 7 ? "skipped" : "completed")) };
+      return {
+        catalog,
+        timings: null,
+        isDynamic: true,
+        currentIdx: Math.max(0, total - 1),
+        completedCount: total,
+        activeCount: 0,
+        queuedCount: 0,
+        elapsed: "",
+        states: catalog.map(() => "completed"),
+      };
     }
-    let currentIdx = -1;
-    let elapsed = "";
-    const elapsedMatch = msg.match(/elapsed\s+([0-9:]+)/);
-    if (elapsedMatch) elapsed = elapsedMatch[1];
-    const bracketMatch = msg.match(/^\[(\d{2})\/15\]/);
-    if (bracketMatch) {
-      currentIdx = Math.max(0, Math.min(14, Number(bracketMatch[1]) - 1));
-    } else if (phase === "review" && status?.review) {
-      const details = (status.review.details || []).join(" ") + " " + (status.review.title || "");
-      if (details.includes("foundation-apply")) currentIdx = 9;
-      else if (details.includes("runner-enrollment")) currentIdx = 10;
-      else if (details.includes("foundation-state")) currentIdx = 11;
-      else if (details.includes("entra-config") || details.includes("application-plan")) currentIdx = 12;
-      else currentIdx = -1;
-    } else if (msg.startsWith("Stage '")) {
-      const stName = msg.split("'")[1];
-      currentIdx = STAGE_CATALOG.findIndex(s => s.id === stName);
-    } else if (phase === "working" && ["install", "resume"].includes(status?.action)) {
-      if (msg.includes("zero-change Terraform") || msg.includes("Console redirect") || msg.includes("initial inventory") || msg.includes("catalog review") || msg.includes("Trial window")) currentIdx = 14;
-      else if (msg.includes("infrastructure") || msg.includes("private access") || /^"[a-z0-9_]+":\s*\d+/.test(msg) || msg.includes("AKS runtime") || msg.includes("Container Insights") || msg.includes("runtime images") || msg.includes("database migrations") || msg.includes("application plan") || msg.includes("planning the application") || msg.includes("keyless Trial")) currentIdx = 13;
-      else if (msg.includes("Bastion transfer")) currentIdx = 12;
-      else if (msg.includes("source snapshot")) currentIdx = 2;
-      else if (msg.includes("AKS SKU") || msg.includes("Container Apps") || msg.includes("identity names") || msg.includes("compute estimate")) currentIdx = 1;
-      else if (msg.includes("Terraform executable")) currentIdx = 0;
-      else if (msg.includes("Foundation inputs")) currentIdx = 5;
-      else if (msg.includes("Decision submitted")) currentIdx = 9;
-      else currentIdx = 0;
-    } else if (["blocked", "failed", "interrupted"].includes(phase) && status?.request_id) {
-      currentIdx = msg.includes("preflight") ? 1 : 9;
-    }
-    const states = STAGE_CATALOG.map((item, idx) => {
-      if (currentIdx < 0) return "pending";
-      if (idx < currentIdx) return (idx === 6 || idx === 7) ? "skipped" : "completed";
-      if (idx === currentIdx) {
-        if (phase === "review") return "waiting";
-        if (phase === "failed") return "failed";
-        if (phase === "blocked" || phase === "interrupted") return "blocked";
-        return "active";
-      }
-      return "pending";
-    });
-    const completedCount = states.filter(s => s === "completed" || s === "skipped").length;
-    const activeCount = states.filter(s => s === "active" || s === "waiting" || s === "failed" || s === "blocked").length;
-    const queuedCount = total - completedCount - activeCount;
-    return { catalog: STAGE_CATALOG, timings: null, isDynamic: false, currentIdx, completedCount, activeCount, queuedCount, elapsed, states };
+    const states = catalog.map(() => "pending");
+    return {
+      catalog,
+      timings: null,
+      isDynamic: true,
+      currentIdx: -1,
+      completedCount: 0,
+      activeCount: 0,
+      queuedCount: total,
+      elapsed: "",
+      states,
+    };
   }
   let rgManuallyEdited = false;
   let rgInputFocused = false;
@@ -2659,25 +2677,18 @@
       : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
     const phaseOverview = $("phase-overview");
     if (phaseOverview) {
-      const groups = prog.isDynamic
-        ? (total === 6
-            ? [
-                { num: "1", en: "RG & Image", ko: "리소스 그룹 · 이미지", range: [0, 1] },
-                { num: "2", en: "ACA & State", ko: "ACA 환경 · 저장소", range: [2, 3] },
-                { num: "3", en: "Hub Deploy", ko: "Hub 앱 배포", range: [4, 4] },
-                { num: "4", en: "Readiness", ko: "정상 동작 확인", range: [5, 5] },
-              ]
-            : [
-                { num: "1", en: "Providers & ACR", ko: "공급자 · ACR 이미지", range: [0, 1] },
-                { num: "2", en: "Identity, DB & Entra", ko: "권한 · DB · Entra", range: [2, 4] },
-                { num: "3", en: "Infra & Migrations", ko: "인프라 · 마이그레이션", range: [5, 6] },
-                { num: "4", en: "Workloads & Verify", ko: "앱 배포 · 검증", range: [7, Math.max(7, total - 1)] },
-              ])
+      const groups = total === 6
+        ? [
+            { num: "1", en: "RG & Image", ko: "리소스 그룹 · 이미지", range: [0, 1] },
+            { num: "2", en: "ACA & State", ko: "ACA 환경 · 저장소", range: [2, 3] },
+            { num: "3", en: "Hub Deploy", ko: "Hub 앱 배포", range: [4, 4] },
+            { num: "4", en: "Readiness", ko: "정상 동작 확인", range: [5, 5] },
+          ]
         : [
-            { num: "1", en: "Preflight & policy", ko: "환경 · 정책 점검", range: [0, 5] },
-            { num: "2", en: "Network & foundation", ko: "네트워크 · 기반 구성", range: [6, 11] },
-            { num: "3", en: "FDAI & PostgreSQL", ko: "FDAI · DB 설치", range: [12, 13] },
-            { num: "4", en: "Readiness verification", ko: "정상 동작 확인", range: [14, 14] },
+            { num: "1", en: "Providers & ACR", ko: "공급자 · ACR 이미지", range: [0, 1] },
+            { num: "2", en: "Identity, DB & Entra", ko: "권한 · DB · Entra", range: [2, 4] },
+            { num: "3", en: "Infra & Migrations", ko: "인프라 · 마이그레이션", range: [5, 6] },
+            { num: "4", en: "Workloads & Verify", ko: "앱 배포 · 검증", range: [7, Math.max(7, total - 1)] },
           ];
       const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
       phaseOverview.replaceChildren(...groups.map(group => {

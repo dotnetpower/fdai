@@ -21,8 +21,8 @@ pub const CONSOLE_DEPLOY_STAGES: &[DeployStageMeta] = &[
         id: "providers_rg",
         title: "Providers & Resource Group",
         title_ko: "리소스 공급자 및 리소스 그룹",
-        desc: "Register required Azure providers and ensure target resource group",
-        desc_ko: "필수 Azure 리소스 공급자 등록 및 대상 리소스 그룹 확인",
+        desc: "Verify CLI extensions, register required Azure providers, and ensure target resource group",
+        desc_ko: "Azure CLI 확장 확인, 필수 Azure 리소스 공급자 등록 및 대상 리소스 그룹 확인",
     },
     DeployStageMeta {
         id: "acr_images",
@@ -35,15 +35,15 @@ pub const CONSOLE_DEPLOY_STAGES: &[DeployStageMeta] = &[
         id: "identities_rbac",
         title: "Managed Identities & RBAC",
         title_ko: "관리 ID 및 RBAC 권한 부여",
-        desc: "Provision least-privilege UAMIs and verify required role assignments",
-        desc_ko: "최소 권한 UAMI 생성 및 필수 RBAC 역할 할당 검증",
+        desc: "Provision least-privilege UAMIs and verify required AcrPull/Reader RBAC assignments",
+        desc_ko: "최소 권한 UAMI 생성 및 필수 AcrPull·Reader RBAC 역할 할당 검증",
     },
     DeployStageMeta {
         id: "database",
         title: "Database Provisioning",
         title_ko: "데이터베이스 프로비저닝",
-        desc: "Prepare Managed PostgreSQL Flexible Server or self-hosted DB config",
-        desc_ko: "Managed PostgreSQL 또는 자체 호스팅 DB 준비",
+        desc: "Provision Managed PostgreSQL Flexible Server (self-hosted DB is wired in Network & Runtime)",
+        desc_ko: "Managed PostgreSQL 생성 (자체 호스팅 선택 시 런타임 인프라 단계에서 구성)",
     },
     DeployStageMeta {
         id: "entra_app",
@@ -309,6 +309,7 @@ where
     use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 
     let mut cmd = Command::new(&spec.script_path);
+    cmd.env("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "yes_without_prompt");
     if serial.is_some() {
         if spec.dry_run {
             return (

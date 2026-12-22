@@ -139,19 +139,19 @@
             <div class="perm-strip-summary">
               <span id="perm-status-dot" class="perm-status-dot" aria-hidden="true"></span>
               <strong id="perm-heading" class="check-badge" data-i18n="permRequired">Required Azure permissions</strong>
-              <span id="perm-summary-text" class="muted" data-i18n="permSummaryDefault">Subscription Owner/Contributor, UAMI RBAC delegation, Entra ID apps/groups, and 18 Azure resource providers</span>
+              <span id="perm-summary-text" class="muted" data-i18n="permSummaryDefault">Subscription/RG Contributor or Owner, UAMI RBAC delegation, Entra ID Easy Auth app, and target-matrix Azure resource providers</span>
             </div>
             <button id="toggle-perm-btn" type="button" class="link-btn disclosure-btn" aria-expanded="false" aria-controls="perm-drawer" data-i18n="showPermDetails">Permission details</button>
           </div>
           <div id="perm-drawer" class="perm-drawer" hidden>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permSubTitle">Subscription provisioning</span>
-              <span class="perm-row-desc" data-i18n="permSubDesc">Create resource group, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities (Owner or Contributor)</span>
+              <span class="perm-row-desc" data-i18n="permSubDesc">Create/use target resource group, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities (Subscription or RG-scoped Contributor/Owner)</span>
               <span id="perm-sub-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permUamiTitle">Managed Identity RBAC delegation</span>
-              <span class="perm-row-desc" data-i18n="permUamiDesc">Assign AcrPull, Reader, Cognitive Services OpenAI User, and optional read-only observability roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)</span>
+              <span class="perm-row-desc" data-i18n="permUamiDesc">Assign AcrPull, Reader, and optional observability/OpenAI roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)</span>
               <span id="perm-uami-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
             <div class="perm-row">
@@ -161,7 +161,7 @@
             </div>
             <div class="perm-row">
               <span class="perm-row-title" data-i18n="permRpTitle">Azure Policy &amp; Resource Providers</span>
-              <span class="perm-row-desc" data-i18n="permRpDesc">No blocking Deny assignments; core providers registered (Microsoft.App, Microsoft.ContainerRegistry, Microsoft.ContainerService, Microsoft.DBforPostgreSQL, Microsoft.ManagedIdentity, Microsoft.Network, etc.)</span>
+              <span class="perm-row-desc" data-i18n="permRpDesc">No blocking Deny assignments; target-matrix Azure Resource Providers registered (auto-register button or 1-time Subscription Admin CLI supported)</span>
               <span id="perm-rp-state" class="perm-row-status" data-i18n="permStateReady">Checked on preflight</span>
             </div>
           </div>
