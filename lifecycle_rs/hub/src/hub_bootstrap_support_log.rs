@@ -266,6 +266,12 @@ impl SupportLogMasker {
         // 1. Secrets (tokens, credentials, query signatures, embedded URL creds, JWTs).
         s = self.mask_secrets(&s);
 
+        // 1b. Customer FQDNs / URL hosts BEFORE exact identifier replacement so
+        // replacing a subdomain prefix (e.g. ca-core -> res#5035) never injects '#'
+        // into a URL host and leaves '.internal.<env-random>.<region>.azurecontainerapps.io'
+        // unmasked or double-tagged.
+        s = self.mask_hosts_and_urls(&s);
+
         // 2. Registered session identifiers (exact case-insensitive replacement, longest first).
         let registered = self.registered.clone();
         for item in &registered {
@@ -296,7 +302,7 @@ impl SupportLogMasker {
         // 5. Generic UUIDs (8-4-4-4-12 hex).
         s = self.mask_uuids(&s);
 
-        // 6. Customer FQDNs / URL hosts (preserving Azure service suffixes & public platform hosts).
+        // 6. Second pass for any bare FQDNs exposed after earlier scrubbing.
         s = self.mask_hosts_and_urls(&s);
 
         // 7. IPv4 addresses and CIDRs (preserving RFC1918 class + /prefix length).
@@ -464,6 +470,16 @@ impl SupportLogMasker {
             while let Some(rel) = s[cursor..].to_ascii_lowercase().find(scheme) {
                 let host_start = cursor + rel + scheme.len();
                 let rest = &s[host_start..];
+                let authority_end = rest
+                    .find(|c: char| {
+                        c.is_whitespace() || matches!(c, '/' | ':' | '?' | '"' | '\'' | ')' | ',' | ';' | ']')
+                    })
+                    .unwrap_or(rest.len());
+                let authority = &rest[..authority_end];
+                if is_already_masked_host(authority) {
+                    cursor = host_start + authority_end;
+                    continue;
+                }
                 let host_end = rest
                     .find(|c: char| {
                         c.is_whitespace() || matches!(c, '/' | ':' | '?' | '#' | '"' | '\'' | ')' | ',' | ';' | ']')
@@ -498,7 +514,11 @@ impl SupportLogMasker {
                     }
                 }
                 let full_host = &s[host_start..suf_end];
-                if full_host.len() > suffix.len() && !full_host.starts_with("host#") {
+                let host_prefix = &full_host[..full_host.len().saturating_sub(suffix.len())];
+                let already_clean_masked = host_prefix
+                    .strip_prefix("host#")
+                    .is_some_and(|hex| hex.len() == 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+                if full_host.len() > suffix.len() && !already_clean_masked {
                     if let Some(masked) = self.pseudonym_host(full_host) {
                         s = format!("{}{}{}", &s[..host_start], masked, &s[suf_end..]);
                         self.stats.hosts += 1;
@@ -809,6 +829,18 @@ impl SupportLogMasker {
         }
         s
     }
+}
+
+fn is_already_masked_host(host: &str) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    let Some(after) = lower.strip_prefix("host#") else {
+        return false;
+    };
+    if after.len() < 4 || !after.as_bytes()[..4].iter().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let tail = &after[4..];
+    tail.is_empty() || AZURE_RESOURCE_SUFFIXES.contains(&tail)
 }
 
 fn strip_ansi_and_cr(raw: &str) -> String {
@@ -1811,5 +1843,32 @@ mod tests {
         );
         assert!(!bare_acr.contains("customregistry01"), "{bare_acr}");
         assert!(bare_acr.contains("-> acr#"), "{bare_acr}");
+    }
+
+    #[test]
+    fn support_log_masker_masks_internal_and_external_aca_urls_without_subdomain_leak() {
+        let mut masker = SupportLogMasker::new("unit-test-aca-salt");
+        masker.register_customer_prefix("acme");
+        masker.register_identifier("res", "acme-fdai-ca-core-dev", "identifiers");
+        masker.register_identifier("res", "acme-fdai-ca-web-dev", "identifiers");
+
+        let internal_line = masker.mask_line(
+            "Container app created. Access your app at https://acme-fdai-ca-core-dev.internal.coolbreeze-12345678.westus3.azurecontainerapps.io/",
+        );
+        let external_line = masker.mask_line(
+            "Ensure redirect URIs [\"https://acme-fdai-ca-web-dev.coolbreeze-12345678.westus3.azurecontainerapps.io/.auth/login/aad/callback\"]",
+        );
+
+        for out in [&internal_line, &external_line] {
+            for forbidden in ["acme", "coolbreeze", "12345678", ".internal.", "westus3.azurecontainerapps"] {
+                assert!(
+                    !out.to_ascii_lowercase().contains(forbidden),
+                    "leaked '{forbidden}' in masked ACA URL:\n{out}"
+                );
+            }
+            assert!(out.contains("https://host#"), "{out}");
+            assert!(out.contains(".azurecontainerapps.io/"), "{out}");
+            assert_eq!(out.matches('#').count(), 1, "unexpected double-tag in: {out}");
+        }
     }
 }
