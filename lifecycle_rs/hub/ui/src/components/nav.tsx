@@ -1,5 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { HubSetupStatus } from "../api";
+import {
+  formatHubBuildLabel,
+  formatHubBuildTooltip,
+  formatHubBuiltShort,
+  type HubSetupStatus,
+} from "../api";
 import {
   getEntraSession,
   refreshEntraSession,
@@ -51,6 +56,9 @@ export function Nav({ route, setupStatus, entraStatus }: NavProps) {
   const pendingCount = setupStatus?.pending_count ?? 0;
   const remoteMode = Boolean(setupStatus?.remote_mode);
   const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
+  const buildLabel = formatHubBuildLabel(setupStatus);
+  const buildTooltip = formatHubBuildTooltip(setupStatus);
+  const builtShort = formatHubBuiltShort(setupStatus?.hub_built_at);
 
   return (
     <aside
@@ -143,6 +151,12 @@ export function Nav({ route, setupStatus, entraStatus }: NavProps) {
             {setupStatus.storage_backend === "file"
               ? tr(locale, "local file", "로컬 파일")
               : setupStatus.storage_backend}
+          </p>
+        )}
+        {buildLabel && (
+          <p class="mono side-note-meta" title={buildTooltip || buildLabel}>
+            {buildLabel}
+            {builtShort && !buildLabel.includes(builtShort) ? ` · ${builtShort}` : ""}
           </p>
         )}
       </div>

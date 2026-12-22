@@ -47,9 +47,10 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
     let ui_url = format!("http://{host}:{port}/");
     let setup_url = format!("http://{host}:{port}/setup");
     let az_installed = command_on_path("az");
+    let build = fdai_hub::hub_build_info();
     if defaults.default_lang == "ko" {
         println!();
-        println!("FDAI Lifecycle Hub 실행 중 (v{})", env!("CARGO_PKG_VERSION"));
+        println!("FDAI Lifecycle Hub 실행 중 ({})", build.build_label);
         println!("  Lifecycle Hub UI      : {ui_url}");
         println!("  Azure 배포 마법사     : {setup_url}");
         println!("  Release Hub           : {}", defaults.release_hub_url);
@@ -60,7 +61,7 @@ fn print_bootstrap_banner(host: &str, port: u16, defaults: &BootstrapDefaults) {
         println!();
     } else {
         println!();
-        println!("FDAI Lifecycle Hub running (v{})", env!("CARGO_PKG_VERSION"));
+        println!("FDAI Lifecycle Hub running ({})", build.build_label);
         println!("  Lifecycle Hub UI      : {ui_url}");
         println!("  Azure Setup Wizard    : {setup_url}");
         println!("  Release Hub           : {}", defaults.release_hub_url);
@@ -87,7 +88,12 @@ async fn main() {
         return;
     }
     if raw_args.iter().any(|a| a == "-V" || a == "--version") {
-        println!("fdai-hub {}", env!("CARGO_PKG_VERSION"));
+        let build = fdai_hub::hub_build_info();
+        if build.built_at.is_empty() {
+            println!("fdai-hub {}", build.build_label);
+        } else {
+            println!("fdai-hub {} [built {}]", build.build_label, build.built_at);
+        }
         return;
     }
     if raw_args.first().is_some_and(|verb| verb == "enroll-serial") {

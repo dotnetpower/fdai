@@ -8,14 +8,17 @@
 //! - Strict boolean `approved` + `request_id` + `review_id` + constant-time `digest` & `confirmation` verification.
 
 use crate::hub_bootstrap_exec::{
-    build_bootstrap_telemetry_with_permissions, build_inspect_summary,
+    append_resume_stage_to_spec, build_bootstrap_telemetry_with_permissions, build_inspect_summary,
     build_rollback_plan_payload_with_target_and_app, classify_bootstrap_failure,
-    extract_verified_console_url, prepare_exec_spec_with_target, prepare_lifecycle_hub_exec_spec,
-    probe_active_azure_accounts, probe_active_azure_accounts_with_preference, probe_local_toolchain,
-    is_live_bootstrap_execute_enabled, probe_workstation_azure_accounts, run_az_login_interactive,
-    run_exec_spec_with_serial,
-    sync_hub_entra_from_account, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
-    BootstrapExecutionRecord, LifecycleHubExecTarget, DEFAULT_EXEC_TIMEOUT_SECS,
+    deploy_stages_for_target, deploy_stages_json, extract_verified_console_url, find_deploy_stage,
+    init_stage_timings, is_live_bootstrap_execute_enabled, prepare_exec_spec_with_target,
+    prepare_lifecycle_hub_exec_spec, probe_active_azure_accounts,
+    probe_active_azure_accounts_with_preference, probe_local_toolchain,
+    probe_workstation_azure_accounts, resolve_failed_stage, run_az_login_interactive,
+    run_exec_spec_streaming, run_exec_spec_with_serial, stages_before, sync_hub_entra_from_account,
+    validate_resume_stage, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
+    BootstrapExecutionRecord, LifecycleHubExecTarget, StageProgressEvent,
+    DEFAULT_EXEC_TIMEOUT_SECS,
 };
 use crate::hub_bootstrap_permissions::{
     probe_azure_bootstrap_permissions, verify_privileged_handoff, AzurePermissionsProbe,
@@ -392,6 +395,7 @@ struct BootstrapSessionState {
     last_failure_diagnosis: Option<Value>,
     permissions_probe: Option<AzurePermissionsProbe>,
     handoff_verification: Option<HandoffVerificationResult>,
+    retained_plan: Option<resume::RetainedExecutionPlan>,
     execution: Option<BootstrapExecutionRecord>,
 }
 
@@ -470,6 +474,8 @@ struct BootstrapContext {
     hub: Arc<LifecycleHubState>,
     session: RwLock<BootstrapSessionState>,
     active_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    #[cfg(test)]
+    test_script_override: Option<(std::path::PathBuf, bool)>,
 }
 
 fn generate_hex_random(num_bytes: usize) -> String {
@@ -542,6 +548,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         last_failure_diagnosis: None,
         permissions_probe: None,
         handoff_verification: None,
+        retained_plan: None,
         execution: None,
     }
 }
@@ -845,8 +852,22 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         return diagnostics::handle_verify_handoff_action(&ctx).await;
     }
     if action == "resume" {
+        let skip_live_az_probe = {
+            #[cfg(test)]
+            {
+                ctx.test_script_override.is_some()
+            }
+            #[cfg(not(test))]
+            {
+                false
+            }
+        };
         let had_execution = ctx.session.read().map(|g| g.execution.is_some()).unwrap_or(false);
-        let live_accounts = if had_execution { probe_active_azure_accounts().await } else { Vec::new() };
+        let live_accounts = if had_execution && !skip_live_az_probe {
+            probe_active_azure_accounts().await
+        } else {
+            Vec::new()
+        };
         if let Some(first) = live_accounts.first() { sync_hub_entra_from_account(&ctx.hub, first); }
         let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
         if !live_accounts.is_empty() {
@@ -859,12 +880,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             guard.accounts = live_accounts;
             guard.synced_from_entra = false;
         }
-        guard.action = Some(String::from("resume")); guard.phase = String::from("idle"); guard.request_id = None; guard.error_code = None;
-        guard.review = None; guard.review_id = None; guard.review_nonce = None; guard.review_expires_at_unix = None;
-        guard.handoff_verification = None;
-        guard.message = String::from("Retained setup session resumed. Review the active target and choose Deploy to generate a fresh plan.");
-        guard.push_log("info", "resume", "Operator resumed bootstrap session for fresh plan review.");
-        return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
+        return resume::handle_resume_action(&ctx, guard, &payload);
     }
 
     let Ok(mut guard) = ctx.session.write() else {
@@ -1415,6 +1431,21 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         exec.status = String::from("cancelled");
                         exec.finished_at = Some(format_unix_rfc3339(now_unix_secs()));
                         exec.error_code = Some(String::from("operator_cancelled"));
+                        let failed_st = resolve_failed_stage(
+                            &exec.install_target,
+                            exec.current_stage.as_deref(),
+                            &exec.completed_stages,
+                            &exec.skipped_stages,
+                            exec.resume_from_stage.as_deref(),
+                            &exec.log_tail,
+                        );
+                        if let Some(ref st_id) = failed_st {
+                            if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == *st_id) {
+                                t.status = String::from("blocked");
+                                t.finished_at = exec.finished_at.clone();
+                            }
+                        }
+                        exec.failed_stage = failed_st;
                     }
                 }
                 guard.phase = String::from("interrupted");
@@ -1435,6 +1466,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 guard.review_expires_at_unix = None;
                 guard.last_failure_diagnosis = None;
                 guard.handoff_verification = None;
+                guard.retained_plan = None;
                 guard.execution = None;
                 guard.message = String::from("Bootstrap setup reset. Select your runtime and database placement to begin.");
                 guard.push_log("info", "reset", "Bootstrap setup session reset by operator.");
@@ -1656,287 +1688,40 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     let decision_edition = guard.edition.clone();
     let decision_lang = guard.default_lang.clone();
     let hub_fields = always_on::extract_decision_hub_fields(&review, &guard);
-    let decision_install_target = hub_fields.install_target;
-    let decision_hub_entra_inline = hub_fields.entra_inline;
-    let job_id = format!("job-{}", generate_hex_random(6));
-    let ephemeral_stencil_path = if decision_install_target == "lifecycle-hub" {
-        None
-    } else {
-        match guard.stencil_profile_json.as_deref() {
-            Some(raw) => match write_ephemeral_stencil_profile_file(&job_id, raw) {
-                Ok(p) => Some(p),
-                Err(code) => {
-                    guard.phase = String::from("blocked");
-                    guard.error_code = Some(code.to_string());
-                    guard.message = String::from("Failed to stage uploaded Stencil profile JSON.");
-                    return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
-                }
-            },
-            None => None,
-        }
+    let plan = resume::RetainedExecutionPlan {
+        request_id: decision_req_id.clone(),
+        review_id: decision_rev_id.clone(),
+        install_target: hub_fields.install_target,
+        runtime_platform: decision_runtime,
+        database_placement: decision_db,
+        region: decision_region,
+        subscription_id: decision_sub_id,
+        resource_group: decision_rg,
+        vnet_name: decision_vnet_name,
+        vnet_cidr: decision_vnet_cidr,
+        network_access_mode: decision_net.network_access_mode,
+        private_dns_mode: decision_net.private_dns_mode,
+        private_dns_resource_group: decision_net.private_dns_resource_group,
+        console_allowed_cidrs: decision_net.console_allowed_cidrs,
+        console_entra_app_id: decision_console_entra_app_id,
+        naming: decision_naming,
+        planned_resources: decision_planned,
+        release_hub_url: decision_release_hub_url,
+        release_version: decision_release_version,
+        release_channel: decision_release_channel,
+        edition: decision_edition,
+        default_lang: decision_lang,
+        hub_app_name: hub_fields.hub_app_name,
+        hub_image: hub_fields.hub_image,
+        hub_entra_tenant_id: hub_fields.entra_tid,
+        hub_entra_client_id: hub_fields.entra_cid,
+        hub_entra_operator_scope: hub_fields.entra_scope,
+        hub_entra_operator_ids: hub_fields.entra_oids,
+        hub_entra_inline: hub_fields.entra_inline,
+        live_apply_requested,
     };
-    guard.last_failure_diagnosis = None;
-    guard.handoff_verification = None;
     record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
-    let exec_spec_res = if decision_install_target == "lifecycle-hub" {
-        prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
-            region: &decision_region,
-            database_placement: &decision_db,
-            subscription_id: decision_sub_id.as_deref(),
-            resource_group: Some(&decision_rg),
-            hub_app_name: hub_fields.hub_app_name.as_deref(),
-            hub_image: hub_fields.hub_image.as_deref(),
-            release_hub_url: Some(&decision_release_hub_url),
-            entra_tenant_id: hub_fields.entra_tid.as_deref(),
-            entra_client_id: hub_fields.entra_cid.as_deref(),
-            entra_operator_scope: hub_fields.entra_scope.as_deref(),
-            entra_operator_ids: hub_fields.entra_oids.as_deref(),
-            bind_entra_only: false,
-            live_apply_requested,
-        })
-    } else {
-        prepare_exec_spec_with_target(&BootstrapExecTarget {
-            runtime_platform: &decision_runtime,
-            database_placement: &decision_db,
-            region: &decision_region,
-            subscription_id: decision_sub_id.as_deref(),
-            resource_group: Some(&decision_rg),
-            vnet_name: decision_vnet_name.as_deref(),
-            vnet_cidr: decision_vnet_cidr.as_deref(),
-            network_access_mode: Some(&decision_net.network_access_mode),
-            private_dns_mode: Some(&decision_net.private_dns_mode),
-            private_dns_resource_group: decision_net.private_dns_resource_group.as_deref(),
-            console_allowed_cidrs: decision_net.console_allowed_cidrs.as_deref(),
-            console_entra_app_id: decision_console_entra_app_id.as_deref(),
-            naming: Some(&decision_naming),
-            planned_resources: Some(&decision_planned),
-            release_hub_url: Some(&decision_release_hub_url),
-            release_version: decision_release_version.as_deref(),
-            release_channel: decision_release_channel.as_deref(),
-            edition: Some(&decision_edition),
-            default_lang: Some(&decision_lang),
-            stencil_profile_path: ephemeral_stencil_path.as_deref(),
-            live_apply_requested,
-        })
-    };
-    match exec_spec_res {
-        Ok(mut spec) => {
-            let preview = format!("{} {}", spec.script_path.display(), spec.argv.join(" "));
-            let serial = if let Some((serial, tenant)) = enrollment {
-                spec.argv.extend(["--enroll-serial-stdin".into(), tenant]);
-                Some(serial)
-            } else {
-                None
-            };
-            let started_at = format_unix_rfc3339(now_unix_secs());
-            guard.phase = String::from("working");
-            guard.deployment_ready = false;
-            guard.console_url = None;
-            guard.message = if spec.dry_run {
-                format!(
-                    "Approved exact plan ({decision_runtime} + {decision_db} in {decision_region} / {decision_rg}). Running bounded dry-run preflight ({job_id})."
-                )
-            } else {
-                format!(
-                    "Approved exact plan ({decision_runtime} + {decision_db} in {decision_region} / {decision_rg}). Executing Azure deployment ({job_id})."
-                )
-            };
-            guard.execution = Some(BootstrapExecutionRecord {
-                job_id: job_id.clone(),
-                request_id: decision_req_id.clone(),
-                review_id: decision_rev_id.clone(),
-                status: String::from("running"),
-                dry_run: spec.dry_run,
-                runtime_platform: decision_runtime.clone(),
-                database_placement: decision_db.clone(),
-                region: decision_region.clone(),
-                resource_group: Some(decision_rg.clone()),
-                started_at,
-                finished_at: None,
-                exit_code: None,
-                command_preview: preview,
-                console_url: None,
-                error_code: None,
-                log_tail: String::new(),
-            });
-            guard.push_log(
-                "info",
-                "execute",
-                &format!(
-                    "Started {} execution ({}: {} + {}, region={}, job={}).",
-                    if spec.dry_run { "dry-run" } else { "live" },
-                    decision_install_target,
-                    decision_runtime,
-                    decision_db,
-                    decision_region,
-                    job_id
-                ),
-            );
-            record_bootstrap_audit(&ctx.hub, "bootstrap_exec_started", &job_id);
-            let payload_resp = render_status_payload(&guard, &ctx.hub);
-            drop(guard);
-
-            let ctx_bg = Arc::clone(&ctx);
-            let job_id_bg = job_id.clone();
-            let cleanup_stencil = ephemeral_stencil_path.clone();
-            let handle = tokio::spawn(async move {
-                if !spec.dry_run {
-                    let live_accounts = probe_active_azure_accounts().await;
-                    if let Some(first) = live_accounts.first() {
-                        sync_hub_entra_from_account(&ctx_bg.hub, first);
-                        let live_user = first.get("user").and_then(Value::as_str).unwrap_or("unknown");
-                        let live_sub = first.get("id").and_then(Value::as_str).unwrap_or("unknown");
-                        if let Ok(mut s) = ctx_bg.session.write() {
-                            let prev_user = s.accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).map(str::to_string);
-                            if let Some(ref pu) = prev_user {
-                                if !pu.eq_ignore_ascii_case(live_user) {
-                                    s.push_log("warn", "execute", &format!("Active Azure CLI identity is '{live_user}' (previously displayed '{pu}'); synced session to active CLI identity."));
-                                    s.permissions_probe = None;
-                                }
-                            }
-                            s.push_log("info", "execute", &format!("Executing deployment with active Azure CLI identity: {live_user} (subscription={live_sub})."));
-                            s.accounts = live_accounts;
-                            s.synced_from_entra = false;
-                        }
-                    }
-                }
-                let (code, log_tail, err_code) =
-                    run_exec_spec_with_serial(&spec, DEFAULT_EXEC_TIMEOUT_SECS, serial).await;
-                if let Some(ref p) = cleanup_stencil {
-                    let _ = std::fs::remove_file(p);
-                }
-                let parsed_url = extract_verified_console_url(&log_tail);
-                let failure_diag = if code != 0 {
-                    Some(classify_bootstrap_failure(&log_tail))
-                } else {
-                    None
-                };
-                let finished_at = format_unix_rfc3339(now_unix_secs());
-                if let Ok(mut s) = ctx_bg.session.write() {
-                    let is_same_job = s
-                        .execution
-                        .as_ref()
-                        .is_some_and(|e| e.job_id == job_id_bg && e.status == "running");
-                    if is_same_job {
-                        if let Some(ref mut exec) = s.execution {
-                            exec.finished_at = Some(finished_at);
-                            exec.exit_code = Some(code);
-                            exec.log_tail = log_tail;
-                            exec.error_code = err_code.clone();
-                            exec.console_url = parsed_url.clone();
-                            exec.status = if code == 0 {
-                                String::from("succeeded")
-                            } else {
-                                String::from("failed")
-                            };
-                        }
-                        if code == 0 {
-                            s.last_failure_diagnosis = None;
-                            s.push_log("info", "execute", "Bootstrap execution completed cleanly.");
-                            if !spec.dry_run && parsed_url.is_some() {
-                                s.phase = String::from("ready");
-                                s.deployment_ready = true;
-                                s.console_url = parsed_url;
-                                s.error_code = None;
-                                if decision_install_target == "lifecycle-hub" {
-                                    s.hub_entra_bound = decision_hub_entra_inline;
-                                    s.message = if decision_hub_entra_inline {
-                                        format!("Always-on Lifecycle Hub verified ready with Entra operator auth in {decision_region}.")
-                                    } else {
-                                        format!("Always-on Lifecycle Hub verified ready in {decision_region}. Complete Phase 2 Entra operator auth handoff below.")
-                                    };
-                                } else {
-                                    s.message = format!(
-                                        "Deployment verified ready ({decision_runtime} + {decision_db} in {decision_region})."
-                                    );
-                                }
-                            } else {
-                                s.phase = String::from("unverified");
-                                s.deployment_ready = false;
-                                s.console_url = parsed_url;
-                                s.error_code = None;
-                                s.message = if spec.dry_run {
-                                    format!(
-                                        "Dry-run plan verified ({decision_runtime} + {decision_db} in {decision_region}). No Azure resources were modified. Set FDAI_BOOTSTRAP_EXECUTE=1 with execute_live=true to apply."
-                                    )
-                                } else {
-                                    String::from("Deployment finished without an independently verified HTTPS Console URL. Inspect retained state before opening Console.")
-                                };
-                            }
-                            record_bootstrap_audit(&ctx_bg.hub, "bootstrap_exec_succeeded", &job_id_bg);
-                        } else {
-                            let is_handoff_pause = failure_diag.as_ref().is_some_and(|d| d.is_handoff);
-                            s.phase = String::from(if is_handoff_pause { "blocked" } else { "failed" });
-                            s.deployment_ready = false;
-                            s.error_code = if is_handoff_pause {
-                                failure_diag.as_ref().map(|d| d.category.clone()).or(err_code)
-                            } else {
-                                err_code
-                            };
-                            if let Some(ref diag) = failure_diag {
-                                s.last_failure_diagnosis = serde_json::to_value(diag).ok();
-                                let mut diag_log = format!(
-                                    "{} classified as {} (retryable={}): {}",
-                                    if is_handoff_pause { "Admin handoff checkpoint" } else { "Failure" },
-                                    diag.category,
-                                    diag.retryable,
-                                    diag.remediation
-                                );
-                                if let Some(ref detail) = diag.error_detail {
-                                    diag_log.push_str(&format!("\nDetail: {detail}"));
-                                }
-                                s.push_log(if is_handoff_pause { "warn" } else { "error" }, "execute", &diag_log);
-                                s.message = if is_handoff_pause {
-                                    format!(
-                                        "Admin handoff required ({}): {}",
-                                        diag.category, diag.remediation
-                                    )
-                                } else {
-                                    format!(
-                                        "Bootstrap execution failed (exit_code={code}, category={}): {}",
-                                        diag.category, diag.remediation
-                                    )
-                                };
-                            } else {
-                                s.message = format!(
-                                    "Bootstrap execution failed (exit_code={code}). Inspect execution log tail before resuming."
-                                );
-                            }
-                            record_bootstrap_audit(
-                                &ctx_bg.hub,
-                                if is_handoff_pause { "bootstrap_handoff_required" } else { "bootstrap_exec_failed" },
-                                &job_id_bg,
-                            );
-                        }
-                    }
-                }
-                if let Ok(mut tg) = ctx_bg.active_task.lock() {
-                    *tg = None;
-                }
-            });
-            if let Ok(mut tg) = ctx.active_task.lock() {
-                *tg = Some(handle);
-            }
-            json_resp(StatusCode::OK, &payload_resp)
-        }
-        Err(code) => {
-            if let Some(ref p) = ephemeral_stencil_path {
-                let _ = std::fs::remove_file(p);
-            }
-            guard.phase = String::from("blocked");
-            guard.error_code = Some(code.to_string());
-            guard.message = format!(
-                "Approved exact plan ({decision_runtime} + {decision_db} in {decision_region}), but local executor could not start ({code})."
-            );
-            guard.push_log(
-                "error",
-                "execute",
-                &format!("Local executor blocked before launch ({code})."),
-            );
-            record_bootstrap_audit(&ctx.hub, "bootstrap_exec_blocked", code);
-            json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
-        }
-    }
+    resume::launch_retained_execution(&ctx, guard, plan, "install", None, Vec::new(), enrollment)
 }
 
 #[path = "hub_bootstrap_always_on.rs"]
@@ -1945,6 +1730,8 @@ mod always_on;
 mod diagnostics;
 #[path = "hub_bootstrap_network.rs"]
 mod network;
+#[path = "hub_bootstrap_resume.rs"]
+mod resume;
 #[path = "hub_bootstrap_support_log.rs"]
 mod support_log;
 
@@ -1952,10 +1739,35 @@ pub fn build_bootstrap_routes_with_defaults(
     hub: Arc<LifecycleHubState>,
     defaults: BootstrapDefaults,
 ) -> Router<Arc<LifecycleHubState>> {
+    build_bootstrap_routes_inner(
+        hub,
+        defaults,
+        #[cfg(test)]
+        None,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn build_bootstrap_routes_with_test_executor(
+    hub: Arc<LifecycleHubState>,
+    defaults: BootstrapDefaults,
+    script_override: std::path::PathBuf,
+    force_live: bool,
+) -> Router<Arc<LifecycleHubState>> {
+    build_bootstrap_routes_inner(hub, defaults, Some((script_override, force_live)))
+}
+
+fn build_bootstrap_routes_inner(
+    hub: Arc<LifecycleHubState>,
+    defaults: BootstrapDefaults,
+    #[cfg(test)] test_script_override: Option<(std::path::PathBuf, bool)>,
+) -> Router<Arc<LifecycleHubState>> {
     let ctx = Arc::new(BootstrapContext {
         hub,
         session: RwLock::new(new_bootstrap_session(defaults)),
         active_task: std::sync::Mutex::new(None),
+        #[cfg(test)]
+        test_script_override,
     });
     Router::new()
         .route("/setup", get(handle_setup_index))

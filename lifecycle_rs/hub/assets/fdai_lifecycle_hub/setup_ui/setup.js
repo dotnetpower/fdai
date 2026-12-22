@@ -823,12 +823,65 @@
     en: { completed: "Completed", skipped: "Skipped", active: "In progress", waiting: "Approval required", failed: "Failed", blocked: "Blocked", pending: "Pending" },
     ko: { completed: "완료", skipped: "건너뜀", active: "진행 중", waiting: "승인 필요", failed: "실패", blocked: "차단됨", pending: "대기 중" },
   };
+  function formatIsoHms(iso) {
+    if (typeof iso !== "string" || !iso) return "";
+    const match = iso.match(/T(\d{2}:\d{2}:\d{2})/);
+    return match ? match[1] : iso;
+  }
   function resolveStageProgress() {
     const phase = status?.phase || "idle";
     const msg = status?.message || "";
+    const exec = status?.execution || null;
+    const dynamicDefs = Array.isArray(status?.telemetry?.deploy_stages) ? status.telemetry.deploy_stages : [];
+    const execTimings = Array.isArray(exec?.stage_timings) ? exec.stage_timings : [];
+    const hasDynamicRun = dynamicDefs.length > 0 && exec && execTimings.length > 0 &&
+      (phase === "working" || ["failed", "blocked", "interrupted"].includes(phase) || (phase === "ready" && status?.deployment_ready) || (phase === "unverified" && exec.dry_run === false));
+    if (hasDynamicRun) {
+      const catalog = dynamicDefs.map(s => ({
+        id: s.id,
+        enTitle: s.title || s.id,
+        koTitle: s.title_ko || s.title || s.id,
+        enDesc: s.desc || "",
+        koDesc: s.desc_ko || s.desc || "",
+      }));
+      const timingById = new Map(execTimings.map(t => [t.id, t]));
+      const states = catalog.map(st => {
+        const t = timingById.get(st.id);
+        if (t && typeof t.status === "string" && t.status) return t.status;
+        if (phase === "ready" && status?.deployment_ready) return "completed";
+        return "pending";
+      });
+      const timings = catalog.map(st => {
+        const t = timingById.get(st.id);
+        if (!t) return null;
+        return {
+          start_time: formatIsoHms(t.started_at),
+          end_time: formatIsoHms(t.finished_at),
+          duration: "",
+        };
+      });
+      let currentIdx = -1;
+      if (exec.failed_stage) {
+        currentIdx = catalog.findIndex(s => s.id === exec.failed_stage);
+      } else if (exec.current_stage) {
+        currentIdx = catalog.findIndex(s => s.id === exec.current_stage);
+      }
+      if (currentIdx < 0) {
+        currentIdx = states.findIndex(s => s === "failed" || s === "blocked" || s === "active");
+      }
+      if (currentIdx < 0) {
+        const lastDone = states.reduce((acc, s, i) => (s === "completed" || s === "skipped" ? i : acc), -1);
+        currentIdx = phase === "ready" && status?.deployment_ready ? catalog.length - 1 : Math.min(catalog.length - 1, Math.max(0, lastDone + 1));
+      }
+      const completedCount = states.filter(s => s === "completed" || s === "skipped").length;
+      const activeCount = states.filter(s => s === "active" || s === "waiting" || s === "failed" || s === "blocked").length;
+      const queuedCount = catalog.length - completedCount - activeCount;
+      return { catalog, timings, isDynamic: true, currentIdx, completedCount, activeCount, queuedCount, elapsed: "", states };
+    }
+
     const total = STAGE_CATALOG.length;
     if (phase === "ready" && status?.deployment_ready) {
-      return { currentIdx: 14, completedCount: 15, activeCount: 0, queuedCount: 0, elapsed: "", states: STAGE_CATALOG.map((_, i) => (i === 6 || i === 7 ? "skipped" : "completed")) };
+      return { catalog: STAGE_CATALOG, timings: null, isDynamic: false, currentIdx: 14, completedCount: 15, activeCount: 0, queuedCount: 0, elapsed: "", states: STAGE_CATALOG.map((_, i) => (i === 6 || i === 7 ? "skipped" : "completed")) };
     }
     let currentIdx = -1;
     let elapsed = "";
@@ -874,7 +927,7 @@
     const completedCount = states.filter(s => s === "completed" || s === "skipped").length;
     const activeCount = states.filter(s => s === "active" || s === "waiting" || s === "failed" || s === "blocked").length;
     const queuedCount = total - completedCount - activeCount;
-    return { currentIdx, completedCount, activeCount, queuedCount, elapsed, states };
+    return { catalog: STAGE_CATALOG, timings: null, isDynamic: false, currentIdx, completedCount, activeCount, queuedCount, elapsed, states };
   }
   let rgManuallyEdited = false;
   let rgInputFocused = false;
@@ -2406,6 +2459,20 @@
     syncNamingPreview(runtimeVal, activeDbPlacement, regionVal);
     const archTag = isHub ? `Lifecycle Hub · ${dbHeaderLabel}` : `${runtimeLabel} · ${dbHeaderLabel}`;
     if ($("header-arch-tag")) setText("header-arch-tag", archTag);
+    const verEl = $("header-hub-version");
+    if (verEl) {
+      const verLabel = status?.hub_build_label || (status?.hub_version ? `v${status.hub_version}` : "");
+      verEl.hidden = !verLabel;
+      if (verLabel) {
+        setText("header-hub-version", verLabel);
+        const tipParts = [];
+        if (status?.hub_version) tipParts.push(`v${status.hub_version}`);
+        if (status?.hub_git_sha) tipParts.push(`commit ${status.hub_git_sha}`);
+        if (status?.hub_built_at) tipParts.push(`built ${status.hub_built_at}`);
+        if (status?.hub_revision) tipParts.push(`rev ${status.hub_revision}`);
+        verEl.title = tipParts.join(" · ") || verLabel;
+      }
+    }
     if (onArchChange) onArchChange(archTag);
     if ($("rail-runtime-val")) setText("rail-runtime-val", runtimeLabel);
     if ($("rail-subscription-val")) setText("rail-subscription-val", subscriptionLabel);
@@ -2532,9 +2599,10 @@
   let stageRenderKey = "";
   function renderProvisionStages() {
     const prog = resolveStageProgress();
-    const total = STAGE_CATALOG.length;
+    const catalog = prog.catalog || STAGE_CATALOG;
+    const total = catalog.length;
     const tel = status?.telemetry || null;
-    const timings = Array.isArray(tel?.stage_timings) ? tel.stage_timings : [];
+    const timings = prog.timings || (Array.isArray(tel?.stage_timings) ? tel.stage_timings : []);
     const hasRun = prog.currentIdx >= 0 || (status?.phase === "ready" && status?.deployment_ready) || timings.some(t => t && t.start_time);
     const stagesSec = $("stages-section");
     if (stagesSec) stagesSec.hidden = !hasRun;
@@ -2548,9 +2616,9 @@
       bar.hidden = !hasRun;
       if (hasRun) {
         const curNum = Math.min(total, Math.max(1, prog.currentIdx + 1));
-        const curStage = STAGE_CATALOG[Math.max(0, prog.currentIdx)] || STAGE_CATALOG[0];
+        const curStage = catalog[Math.max(0, prog.currentIdx)] || catalog[0];
         const curTitle = locale === "ko" ? curStage.koTitle : curStage.enTitle;
-        const pct = Math.min(100, Math.round((prog.completedCount / total) * 1000) / 10);
+        const pct = total > 0 ? Math.min(100, Math.round((prog.completedCount / total) * 1000) / 10) : 0;
         setText("stage-progress-label", locale === "ko"
           ? `전체 ${total}단계 중 ${curNum}단계 (${curTitle})`
           : `Stage ${curNum} of ${total} (${curTitle})`);
@@ -2560,6 +2628,7 @@
           const metaParts = [];
           if (tel?.region) metaParts.push(tel.region);
           if (tel?.ops_rg && tel?.dev_rg) metaParts.push(`${tel.ops_rg} / ${tel.dev_rg}`);
+          else if (status?.execution?.resource_group) metaParts.push(status.execution.resource_group);
           metaParts.push(runtimeLabel);
           if (tel?.started_at && tel?.completed_at) metaParts.push(`${tel.started_at} ~ ${tel.completed_at}`);
           setText("deploy-sub-meta", metaParts.join(" · "));
@@ -2571,7 +2640,7 @@
           meter.setAttribute("aria-valuenow", String(pct));
         }
         const fill = $("stage-progress-fill");
-        if (fill) fill.dataset.completed = String(prog.completedCount);
+        if (fill) fill.dataset.completed = String(total > 0 ? Math.round((prog.completedCount / total) * 15) : 0);
         $("fact-complete").replaceChildren();
         const cStrong = document.createElement("strong"); cStrong.textContent = String(prog.completedCount);
         $("fact-complete").append(cStrong, locale === "ko" ? " 완료" : " complete");
@@ -2590,12 +2659,26 @@
       : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
     const phaseOverview = $("phase-overview");
     if (phaseOverview) {
-      const groups = [
-        { num: "1", en: "Preflight & policy", ko: "환경 · 정책 점검", range: [0, 5] },
-        { num: "2", en: "Network & foundation", ko: "네트워크 · 기반 구성", range: [6, 11] },
-        { num: "3", en: "FDAI & PostgreSQL", ko: "FDAI · DB 설치", range: [12, 13] },
-        { num: "4", en: "Readiness verification", ko: "정상 동작 확인", range: [14, 14] },
-      ];
+      const groups = prog.isDynamic
+        ? (total === 6
+            ? [
+                { num: "1", en: "RG & Image", ko: "리소스 그룹 · 이미지", range: [0, 1] },
+                { num: "2", en: "ACA & State", ko: "ACA 환경 · 저장소", range: [2, 3] },
+                { num: "3", en: "Hub Deploy", ko: "Hub 앱 배포", range: [4, 4] },
+                { num: "4", en: "Readiness", ko: "정상 동작 확인", range: [5, 5] },
+              ]
+            : [
+                { num: "1", en: "Providers & ACR", ko: "공급자 · ACR 이미지", range: [0, 1] },
+                { num: "2", en: "Identity, DB & Entra", ko: "권한 · DB · Entra", range: [2, 4] },
+                { num: "3", en: "Infra & Migrations", ko: "인프라 · 마이그레이션", range: [5, 6] },
+                { num: "4", en: "Workloads & Verify", ko: "앱 배포 · 검증", range: [7, Math.max(7, total - 1)] },
+              ])
+        : [
+            { num: "1", en: "Preflight & policy", ko: "환경 · 정책 점검", range: [0, 5] },
+            { num: "2", en: "Network & foundation", ko: "네트워크 · 기반 구성", range: [6, 11] },
+            { num: "3", en: "FDAI & PostgreSQL", ko: "FDAI · DB 설치", range: [12, 13] },
+            { num: "4", en: "Readiness verification", ko: "정상 동작 확인", range: [14, 14] },
+          ];
       const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
       phaseOverview.replaceChildren(...groups.map(group => {
         const slice = prog.states.slice(group.range[0], group.range[1] + 1);
@@ -2628,7 +2711,7 @@
     const list = $("provision-stages");
     if (!list) return;
     const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
-    list.replaceChildren(...STAGE_CATALOG.map((stage, idx) => {
+    list.replaceChildren(...catalog.map((stage, idx) => {
       const st = prog.states[idx];
       const timing = timings[idx] || null;
       const li = document.createElement("li");
@@ -3219,6 +3302,36 @@
         const pk = isHandoffPause ? "recoveryHandoffHelp" : "recoveryHelp";
         recHelp.dataset.i18n = pk;
         recHelp.textContent = text(pk);
+      }
+      const ckpt = status?.telemetry?.resume_checkpoint || null;
+      const ckptBox = $("resume-checkpoint-box");
+      const resumeBtn = $("resume");
+      if (ckpt && ckpt.can_resume_in_place) {
+        const stageLabel = (locale === "ko" ? ckpt.resume_from_stage_title_ko : ckpt.resume_from_stage_title)
+          || ckpt.resume_from_stage || "";
+        const doneN = Number(ckpt.completed_count || 0);
+        const totalN = Number(ckpt.total_stages || 0);
+        if (ckptBox) {
+          ckptBox.hidden = false;
+          setText("resume-checkpoint-title", locale === "ko"
+            ? `중단 체크포인트 저장됨 (${doneN}/${totalN}단계 완료)`
+            : `Checkpoint retained (${doneN}/${totalN} stages completed)`);
+          setText("resume-checkpoint-detail", stageLabel
+            ? (locale === "ko"
+                ? `'${stageLabel}' 단계부터 이어서 재개합니다. 이미 완료된 앞 단계는 자동으로 건너뜁니다.`
+                : `Resuming from '${stageLabel}'. Previously completed stages will be skipped automatically.`)
+            : (locale === "ko"
+                ? "저장된 동일 배포 계획으로 중단 지점부터 이어서 재개합니다."
+                : "Resuming the retained deployment plan from the interruption point."));
+        }
+        if (resumeBtn) {
+          resumeBtn.textContent = stageLabel
+            ? (locale === "ko" ? `'${stageLabel}'부터 재개` : `Resume from '${stageLabel}'`)
+            : text("resume");
+        }
+      } else {
+        if (ckptBox) ckptBox.hidden = true;
+        if (resumeBtn) resumeBtn.textContent = text("resume");
       }
     }
     if (diagCard) {

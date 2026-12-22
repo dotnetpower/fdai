@@ -2,7 +2,11 @@
 // Houses the product title, live catalog/mode status pill, Entra ID operator
 // identity controls (optional attribution in local mode, mandatory in remote
 // mode), EN/KO language switch, and light/dark theme toggle.
-import type { HubSetupStatus } from "../api";
+import {
+  formatHubBuildLabel,
+  formatHubBuildTooltip,
+  type HubSetupStatus,
+} from "../api";
 import { isRemoteMsalSession, type EntraSessionStatus } from "../auth";
 import { tr, useHubLocale } from "../locale";
 
@@ -30,6 +34,8 @@ export function WorkspaceBar({
   const catalogConfigured = Boolean(setupStatus?.catalog_configured);
   const acceptedCount = setupStatus?.accepted_release_count ?? 0;
   const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
+  const buildLabel = formatHubBuildLabel(setupStatus);
+  const buildTooltip = formatHubBuildTooltip(setupStatus);
 
   return (
     <header class="workspace-bar" aria-label={tr(locale, "Workspace header", "워크스페이스 상단 바")}>
@@ -37,6 +43,15 @@ export function WorkspaceBar({
         <strong class="workspace-title">
           {tr(locale, "FDAI Lifecycle Hub", "FDAI 라이프사이클 허브")}
         </strong>
+        {buildLabel && (
+          <span
+            class="hub-version-tag mono"
+            title={buildTooltip || buildLabel}
+            aria-label={tr(locale, `Hub version ${buildLabel}`, `허브 버전 ${buildLabel}`)}
+          >
+            {buildLabel}
+          </span>
+        )}
         {setupStatus && (
           <span
             class={`live-pill ${catalogConfigured ? "is-live" : remoteMode ? "is-warn" : "is-live"}`}

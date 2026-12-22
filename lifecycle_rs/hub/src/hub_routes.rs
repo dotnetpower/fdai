@@ -135,7 +135,20 @@ fn entra_status_val(st: &LifecycleHubState) -> Value {
     })
 }
 
-async fn handle_healthz() -> Response { json_resp(StatusCode::OK, &json!({"status": "ok"})) }
+async fn handle_healthz() -> Response {
+    let build = crate::hub_build_info();
+    json_resp(
+        StatusCode::OK,
+        &json!({
+            "status": "ok",
+            "version": build.version,
+            "git_sha": build.git_sha,
+            "built_at": build.built_at,
+            "build_label": build.build_label,
+            "revision": build.revision,
+        }),
+    )
+}
 
 async fn handle_readyz(State(st): State<Arc<LifecycleHubState>>) -> Response {
     let pg_ok = if let Some(ref pg) = st.pg_ledger {
@@ -220,9 +233,15 @@ async fn handle_setup_status(State(st): State<Arc<LifecycleHubState>>) -> Respon
     let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
     let is_remote = st.remote_policy.is_remote_mode();
     let accepted = guard.accepted_catalog.as_ref();
+    let build = crate::hub_build_info();
     json_resp(StatusCode::OK, &json!({
         "ready": true,
         "hub_key_id": st.hub_key_id,
+        "hub_version": build.version,
+        "hub_git_sha": build.git_sha,
+        "hub_built_at": build.built_at,
+        "hub_build_label": build.build_label,
+        "hub_revision": build.revision,
         "remote_mode": is_remote,
         "bootstrap_setup_available": !is_remote,
         "dev_channel_enabled": st.dev_channel_enabled,

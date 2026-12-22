@@ -649,6 +649,11 @@ async function listBindableInstallations(): Promise<readonly BindableInstallatio
 export interface HubSetupStatus {
   ready: boolean;
   hub_key_id: string;
+  hub_version?: string;
+  hub_git_sha?: string | null;
+  hub_built_at?: string;
+  hub_build_label?: string;
+  hub_revision?: string | null;
   remote_mode: boolean;
   bootstrap_setup_available: boolean;
   dev_channel_enabled?: boolean;
@@ -661,6 +666,32 @@ export interface HubSetupStatus {
   accepted_release_count: number;
   release_hub_endpoint: string;
   storage_backend: string;
+}
+
+export function formatHubBuildLabel(status: HubSetupStatus | null): string {
+  if (!status) return "";
+  if (status.hub_build_label) return status.hub_build_label;
+  if (status.hub_version) {
+    return status.hub_git_sha
+      ? `v${status.hub_version} (${status.hub_git_sha})`
+      : `v${status.hub_version}`;
+  }
+  return "";
+}
+
+export function formatHubBuildTooltip(status: HubSetupStatus | null): string {
+  if (!status) return "";
+  const parts: string[] = [];
+  if (status.hub_version) parts.push(`v${status.hub_version}`);
+  if (status.hub_git_sha) parts.push(`commit ${status.hub_git_sha}`);
+  if (status.hub_built_at) parts.push(`built ${status.hub_built_at}`);
+  if (status.hub_revision) parts.push(`rev ${status.hub_revision}`);
+  return parts.join(" · ");
+}
+
+export function formatHubBuiltShort(builtAt?: string): string {
+  if (!builtAt || builtAt.length < 16) return "";
+  return `${builtAt.slice(0, 10)} ${builtAt.slice(11, 16)}Z`;
 }
 
 /** `GET /setup/api/status`: advisory local bootstrap status & synced Release Hub catalog. */
