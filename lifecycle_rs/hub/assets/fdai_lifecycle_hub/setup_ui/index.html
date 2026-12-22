@@ -46,6 +46,7 @@
         <p class="muted" data-i18n="standalone">This local Hub starts without an FDAI Runtime or PostgreSQL.</p>
       </div>
       <div class="wizard-header-actions">
+        <button id="open-support-log" type="button" class="quiet" data-i18n="viewLogs">View logs</button>
         <button id="refresh" type="button" class="quiet" data-i18n="refresh">Refresh status</button>
       </div>
     </div>
@@ -861,6 +862,36 @@
           </button>
           <button id="install" type="submit" form="install-form" aria-describedby="prepare-help" data-i18n="prepare" hidden>Next: Review plan →</button>
         </div>
+      </div>
+    </div>
+    <div id="support-log-drawer" class="support-log-overlay" role="dialog" aria-modal="true" aria-labelledby="support-log-title" hidden>
+      <div class="support-log-panel">
+        <header class="support-log-header">
+          <div class="support-log-title-group">
+            <h2 id="support-log-title" data-i18n="supportLogTitle">Install diagnostic logs</h2>
+            <span id="support-log-mask-pill" class="support-log-mask-pill" data-i18n="supportLogMaskDefault">Auto-masked</span>
+          </div>
+          <button id="support-log-close" type="button" class="quiet" data-i18n="supportLogClose">Close</button>
+        </header>
+        <div class="support-log-toolbar">
+          <div class="support-log-controls">
+            <select id="support-log-level" aria-label="Log level filter" data-i18n-aria-label="logLevelFilterAria">
+              <option value="all" data-i18n="logAll">All</option>
+              <option value="warn" data-i18n="logWarn">Warn</option>
+              <option value="error" data-i18n="logError">Error</option>
+            </select>
+            <select id="support-log-format" aria-label="Log format" data-i18n-aria-label="supportLogFormatAria">
+              <option value="text" data-i18n="supportLogFormatText">Summary (Text)</option>
+              <option value="json" data-i18n="supportLogFormatJson">Structured JSON</option>
+            </select>
+            <button id="support-log-refresh" type="button" class="quiet" data-i18n="supportLogRefresh">Refresh</button>
+          </div>
+          <button id="support-log-copy" type="button" class="support-log-copy-btn" data-i18n="supportLogCopy">Copy masked log</button>
+        </div>
+        <pre id="support-log-preview" class="support-log-pre" role="log" aria-live="polite" tabindex="0"></pre>
+        <footer class="support-log-footer">
+          <p class="muted" data-i18n="supportLogMaskNote">Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.</p>
+        </footer>
       </div>
     </div>
   </main>

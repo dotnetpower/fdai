@@ -222,6 +222,7 @@ dialog.lc-setup-modal.is-closing::backdrop {
   flex: 0 0 auto;
 }
 
+.lc-setup-modal-logs,
 .lc-setup-modal-refresh,
 .lc-setup-modal-popout {
   display: inline-flex;
@@ -241,12 +242,25 @@ dialog.lc-setup-modal.is-closing::backdrop {
   transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
 }
 
+.lc-setup-modal-logs:hover,
 .lc-setup-modal-refresh:hover,
 .lc-setup-modal-popout:hover {
   color: var(--setup-accent, #0f766e);
   border-color: var(--setup-accent, #0f766e);
   background: var(--setup-active, rgba(15, 118, 110, 0.08));
   text-decoration: none;
+}
+
+.lc-setup-modal-log-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 6px;
+  background: var(--setup-warning, #b25000);
+}
+
+.lc-setup-modal-logs[data-log-tone="error"] .lc-setup-modal-log-dot {
+  background: var(--setup-danger, #c42b1c);
 }
 
 .lc-setup-modal-close {
