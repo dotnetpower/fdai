@@ -1151,6 +1151,31 @@ pub(super) fn build_bootstrap_support_log(
     if let Some(ref u) = account_user {
         masker.register_identifier("user", u, "emails");
     }
+    if let Some(acct) = guard.accounts.first() {
+        if let Some(oid) = acct
+            .get("principal_oid")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            masker.register_identifier("id", oid, "uuids");
+        }
+        if let Some(info) = acct
+            .get("assigned_identity_info")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            masker.register_identifier("uami", info, "identifiers");
+            if let Some(cid) = info.strip_prefix("MSIClient-") {
+                masker.register_identifier("id", cid, "uuids");
+            } else if let Some(arm_path) = info.strip_prefix("MSIResource-") {
+                if let Some(uami_name) = arm_path.rsplit('/').next().filter(|s| s.len() >= 3) {
+                    masker.register_identifier("uami", uami_name, "identifiers");
+                }
+            }
+        }
+    }
     if let Some(ref app_id) = guard.console_entra_app_id {
         masker.register_identifier("app", app_id, "uuids");
     }

@@ -8,14 +8,16 @@
 //! - Strict boolean `approved` + `request_id` + `review_id` + constant-time `digest` & `confirmation` verification.
 
 use crate::hub_bootstrap_exec::{
-    append_resume_stage_to_spec, build_bootstrap_telemetry_with_permissions, build_inspect_summary,
-    build_rollback_plan_payload_with_target_and_app, classify_bootstrap_failure,
-    deploy_stages_for_target, deploy_stages_json, extract_verified_console_url, find_deploy_stage,
-    init_stage_timings, is_live_bootstrap_execute_enabled, prepare_exec_spec_with_target,
+    account_identity_key, append_resume_stage_to_spec, build_bootstrap_telemetry_with_permissions,
+    build_inspect_summary, build_rollback_plan_payload_with_target_and_app,
+    classify_bootstrap_failure, deploy_stages_for_target, deploy_stages_json,
+    extract_verified_console_url, find_deploy_stage, init_stage_timings,
+    is_live_bootstrap_execute_enabled, is_managed_identity_account, prepare_exec_spec_with_target,
     prepare_lifecycle_hub_exec_spec, probe_active_azure_accounts,
     probe_active_azure_accounts_with_preference, probe_local_toolchain,
     probe_workstation_azure_accounts, resolve_failed_stage, run_az_login_interactive,
-    run_exec_spec_streaming, run_exec_spec_with_serial, stages_before, sync_hub_entra_from_account,
+    run_az_login_managed_identity, run_exec_spec_streaming, run_exec_spec_with_serial,
+    stages_before, sync_hub_entra_from_account, validate_managed_identity_id,
     validate_resume_stage, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
     BootstrapExecutionRecord, LifecycleHubExecTarget, StageProgressEvent,
     DEFAULT_EXEC_TIMEOUT_SECS,
@@ -763,6 +765,20 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
     if action == "accounts" || action == "login" {
         let req_tenant = payload.get("tenant_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
         let use_dc = payload.get("use_device_code").and_then(Value::as_bool).unwrap_or(false);
+        let use_mi = payload.get("use_managed_identity").and_then(Value::as_bool).unwrap_or(false);
+        let mi_id_raw = payload.get("managed_identity_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+        let mi_id = if use_mi {
+            match mi_id_raw {
+                Some(raw) => match validate_managed_identity_id(raw) {
+                    Ok(v) if !v.is_empty() => Some(v),
+                    Ok(_) => None,
+                    Err(code) => return json_resp(StatusCode::BAD_REQUEST, &json!({"error": code})),
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
         let (already_signed_in, exec_running) = ctx
             .session
             .read()
@@ -778,6 +794,9 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 StatusCode::CONFLICT,
                 &json!({"error": "execution_already_running"}),
             );
+        }
+        if action == "login" && use_mi {
+            return diagnostics::handle_managed_identity_login_action(&ctx, mi_id, req_tenant).await;
         }
         let active_entra = ctx.hub.entra_session.read().ok().and_then(|g| g.clone());
         let pref_user = if action == "accounts" { None } else { active_entra.as_ref().map(|e| e.principal.as_str()) };
@@ -858,10 +877,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     });
                 let perm_probe = if let Some(first) = refreshed.first() {
                     let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
-                    let user = first.get("user").and_then(Value::as_str);
+                    let user_key = account_identity_key(first);
                     probe_azure_bootstrap_permissions_for_target(
                         sub_id,
-                        user,
+                        user_key.as_deref(),
                         target_rg.as_deref(),
                         &rt,
                         &db,
@@ -931,10 +950,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             });
         let perm_probe = if let Some(first) = probed.first() {
             let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
-            let user = first.get("user").and_then(Value::as_str);
+            let user_key = account_identity_key(first);
             probe_azure_bootstrap_permissions_for_target(
                 sub_id,
-                user,
+                user_key.as_deref(),
                 target_rg.as_deref(),
                 &rt,
                 &db,

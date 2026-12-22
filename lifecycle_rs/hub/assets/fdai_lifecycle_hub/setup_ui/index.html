@@ -193,6 +193,12 @@
                   <p id="tenant-help" class="hint" data-i18n="tenantHelp">Leave blank to use your active Azure CLI tenant.</p>
                 </div>
                 <label class="checkbox-option"><input id="device-code" type="checkbox" disabled><span data-i18n="deviceCode">Use device code sign-in for SSH or headless terminals.</span></label>
+                <label class="checkbox-option"><input id="managed-identity" type="checkbox" disabled><span data-i18n="managedIdentity">Sign in with VM Managed Identity (for VMs where interactive az login is blocked by policy).</span></label>
+                <div id="managed-identity-id-field" class="field compact-field" hidden>
+                  <label for="managed-identity-id" data-i18n="managedIdentityId">User-Assigned Managed Identity Client ID or Resource ID (optional)</label>
+                  <input id="managed-identity-id" name="managed_identity_id" maxlength="256" autocomplete="off" spellcheck="false" disabled aria-describedby="managed-identity-id-help">
+                  <p id="managed-identity-id-help" class="hint" data-i18n="managedIdentityIdHelp">Leave blank to use the VM's default Managed Identity, or paste the User-Assigned Managed Identity Client ID / Resource ID when multiple identities are attached.</p>
+                </div>
               </details>
             </section>
           </div>

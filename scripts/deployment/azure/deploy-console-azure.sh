@@ -1446,12 +1446,21 @@ done
 
 account_args=()
 if [[ -n "$SUBSCRIPTION_ID" ]]; then account_args=(--subscription "$SUBSCRIPTION_ID"); fi
-ACCOUNT_JSON="$(az account show "${account_args[@]}" --query '{subscription_id:id,tenant_id:tenantId,user_name:user.name,user_type:user.type}' -o json)"
+ACCOUNT_JSON="$(az account show "${account_args[@]}" --query '{subscription_id:id,tenant_id:tenantId,user_name:user.name,user_type:user.type,assigned_identity_info:user.assignedIdentityInfo}' -o json)"
 SUB_ID="$(jq -er '.subscription_id | strings | select(length > 0) | ascii_downcase' <<<"$ACCOUNT_JSON")"
 TENANT_ID="$(jq -er '.tenant_id | strings | select(length > 0) | ascii_downcase' <<<"$ACCOUNT_JSON")"
 ACTIVE_AZ_USER="$(jq -r '.user_name // "unknown"' <<<"$ACCOUNT_JSON")"
 ACTIVE_AZ_USER_TYPE="$(jq -r '.user_type // "unknown"' <<<"$ACCOUNT_JSON")"
-echo "[deploy-console-azure] Active Azure CLI identity: ${ACTIVE_AZ_USER} (type=${ACTIVE_AZ_USER_TYPE}, subscription=${SUB_ID}, tenant=${TENANT_ID})"
+ACTIVE_AZ_IDENTITY_INFO="$(jq -r '.assigned_identity_info // ""' <<<"$ACCOUNT_JSON")"
+DEPLOYER_IS_MANAGED_IDENTITY=0
+if [[ "$ACTIVE_AZ_USER" == "userAssignedIdentity" || "$ACTIVE_AZ_USER" == "systemAssignedIdentity" || "$ACTIVE_AZ_USER_TYPE" == "servicePrincipal" || -n "$ACTIVE_AZ_IDENTITY_INFO" ]]; then
+  DEPLOYER_IS_MANAGED_IDENTITY=1
+fi
+if [[ -n "$ACTIVE_AZ_IDENTITY_INFO" ]]; then
+  echo "[deploy-console-azure] Active Azure CLI identity: ${ACTIVE_AZ_USER} (${ACTIVE_AZ_IDENTITY_INFO}, type=${ACTIVE_AZ_USER_TYPE}, subscription=${SUB_ID}, tenant=${TENANT_ID})"
+else
+  echo "[deploy-console-azure] Active Azure CLI identity: ${ACTIVE_AZ_USER} (type=${ACTIVE_AZ_USER_TYPE}, subscription=${SUB_ID}, tenant=${TENANT_ID})"
+fi
 # Pin every Azure mutation to the account that supplies the installation binding.
 az() { command az "$@" --subscription "$SUB_ID"; }
 if [[ -n "${ENROLLMENT_TENANT:-}" ]]; then
@@ -1490,10 +1499,38 @@ if [[ "$UPGRADE_EDITION_IN_PLACE" -eq 1 || "$ATTACH_UPGRADE_PROFILE" -eq 1 ]]; t
   exit 0
 fi
 
+resolve_active_principal_oid() {
+  local tok payload oid
+  tok="$(command az account get-access-token --subscription "$SUB_ID" --resource https://management.azure.com --query accessToken -o tsv 2>/dev/null || true)"
+  if [[ -n "$tok" && "$tok" == *.*.* ]]; then
+    payload="$(printf '%s' "$tok" | cut -d. -f2 | tr '_-' '/+')"
+    case $(( ${#payload} % 4 )) in
+      2) payload="${payload}==" ;;
+      3) payload="${payload}=" ;;
+    esac
+    oid="$(printf '%s' "$payload" | base64 -d 2>/dev/null | jq -r '.oid // empty' 2>/dev/null || true)"
+    if [[ "$oid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+      printf '%s\n' "$oid"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+DEPLOYER_PRINCIPAL_OID="$(resolve_active_principal_oid || true)"
+EXPLICIT_DEPLOYER_OID=0
+if [[ -n "${FDAI_DEPLOYER_OID:-}" && "${FDAI_DEPLOYER_OID}" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+  EXPLICIT_DEPLOYER_OID=1
+fi
 DEPLOYER_OID="${FDAI_DEPLOYER_OID:-$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)}"
 if [[ -z "$DEPLOYER_OID" || ! "$DEPLOYER_OID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
-  if [[ -n "${ACTIVE_AZ_USER:-}" && "$ACTIVE_AZ_USER" != "unknown" ]]; then
+  if [[ -n "${ACTIVE_AZ_USER:-}" && "$ACTIVE_AZ_USER" != "unknown" && "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 0 ]]; then
     DEPLOYER_OID="$(az ad user show --id "$ACTIVE_AZ_USER" --query id -o tsv 2>/dev/null || true)"
+  fi
+fi
+if [[ -z "$DEPLOYER_OID" || ! "$DEPLOYER_OID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+  if [[ -n "$DEPLOYER_PRINCIPAL_OID" ]]; then
+    DEPLOYER_OID="$DEPLOYER_PRINCIPAL_OID"
   fi
 fi
 if [[ -z "$DEPLOYER_OID" ]]; then
@@ -1621,7 +1658,11 @@ else
           echo "az account set --subscription \"${SUB_ID}\""
           echo "az group create --name \"${RG}\" --location \"${REGION}\""
           echo "# Also grant the installer account Contributor on the created RG if it is not already assigned:"
-          echo "az role assignment create --assignee \"${ACTIVE_AZ_USER:-<installer-upn>}\" --role \"Contributor\" --scope \"/subscriptions/${SUB_ID}/resourceGroups/${RG}\""
+          if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 && -n "${DEPLOYER_PRINCIPAL_OID:-}" ]]; then
+            echo "az role assignment create --assignee-object-id \"${DEPLOYER_PRINCIPAL_OID}\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/${SUB_ID}/resourceGroups/${RG}\""
+          else
+            echo "az role assignment create --assignee \"${ACTIVE_AZ_USER:-<installer-upn>}\" --role \"Contributor\" --scope \"/subscriptions/${SUB_ID}/resourceGroups/${RG}\""
+          fi
           echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
         } >&2
       else
@@ -2517,7 +2558,7 @@ if [[ -z "$APP_ID" ]]; then
   set -e
   if [[ "$APP_CREATE_RC" -ne 0 ]]; then
     SIGNED_IN_OID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
-    OWNER_TARGET="${SIGNED_IN_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
+    OWNER_TARGET="${SIGNED_IN_OID:-${DEPLOYER_PRINCIPAL_OID:-${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}}}"
     echo "ERROR: Entra ID app registration failed (${ENTRA_APP_NAME}): ${APP_CREATE_OUT}" >&2
     cat >&2 <<ENTRA_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
@@ -2663,6 +2704,13 @@ az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/
 ENTRA_SP_HANDOFF_EOF
       exit 1
     fi
+  fi
+  # ROLE_OWNER allows only User members (not Managed Identities/ServicePrincipals).
+  # When deploying via VM Managed Identity without an explicit human FDAI_DEPLOYER_OID,
+  # skip assigning the MI itself to the User-only Owner role and log operator guidance.
+  if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 && "$EXPLICIT_DEPLOYER_OID" -eq 0 ]]; then
+    echo "[deploy-console-azure] NOTE: Deployed via Managed Identity (${ACTIVE_AZ_USER}); skipping User-only Owner appRole assignment for MI principal. Assign human operators to the 'Owner' App Role on Enterprise Application '${ENTRA_APP_NAME}' (appId=${APP_ID}), or pass FDAI_DEPLOYER_OID=<human-user-oid>."
+    return 0
   fi
   local attempt assigned
   for attempt in $(seq 1 8); do
@@ -3330,8 +3378,15 @@ MIG_PRIV_DOCKER_EOF
 
   patch_entra_app "$REDIRECTS_JSON"
 
+  EXISTING_AUTH_SECRET_NAME=""
+  if [[ -z "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -z "$OBJ_ID" ]]; then
+    EXISTING_AUTH_SECRET_NAME="$(az containerapp secret list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?name=='microsoft-provider-authentication-secret'].name | [0]" -o tsv 2>/dev/null || true)"
+  fi
   if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
     ENTRA_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
+    az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
+  elif [[ -n "$EXISTING_AUTH_SECRET_NAME" ]]; then
+    echo "[deploy-console-azure] Reusing existing ACA secret 'microsoft-provider-authentication-secret' on ${CA_CONSOLE_NAME} (Managed Identity / no-Graph-write idempotent rerun)."
   else
     set +e
     ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>&1)"
@@ -3339,19 +3394,31 @@ MIG_PRIV_DOCKER_EOF
     set -e
     if [[ "$ENTRA_SECRET_RC" -ne 0 ]]; then
       SIGNED_IN_OID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
-      OWNER_TARGET="${SIGNED_IN_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
+      OWNER_TARGET="${SIGNED_IN_OID:-${DEPLOYER_PRINCIPAL_OID:-${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}}}"
       echo "ERROR: Entra ID app credential reset failed (${APP_ID}): ${ENTRA_SECRET}" >&2
-      cat >&2 <<ENTRA_OWNER_HANDOFF_EOF
+      if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 ]]; then
+        cat >&2 <<ENTRA_OWNER_HANDOFF_MI_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator:
+# Option A: Create an Easy Auth client secret on the Entra app and place it on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE:
+az ad app credential reset --id "${APP_ID}" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
+# Option B: Grant this VM Managed Identity (${OWNER_TARGET}) App Owner + Microsoft Graph Application.ReadWrite.OwnedBy, then click Verify & Resume in /setup:
+az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_OWNER_HANDOFF_MI_EOF
+      else
+        cat >&2 <<ENTRA_OWNER_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
 az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
 az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_OWNER_HANDOFF_EOF
+      fi
       exit 1
     fi
+    az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
   fi
-  az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
   unset ENTRA_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
 
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
