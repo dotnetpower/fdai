@@ -11,7 +11,9 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
-use fdai_log::engine::{run_analyze, run_inspect, AnalyzeOptions, InspectOptions};
+use fdai_log::engine::{
+    load_watchlists_from_files, run_analyze, run_inspect, AnalyzeOptions, InspectOptions,
+};
 use fdai_log::reader::CustomColumnMap;
 use fdai_log::report::{
     parse_report_locale, render_csv_timeline, render_html_report, render_markdown_report,
@@ -178,6 +180,9 @@ pub fn run_log_analyze_with_cfg(
     let mut report_xlsx: Option<PathBuf> = None;
     let mut report_locale = WorkbookLocale::Ko;
     let mut summary_json: Option<PathBuf> = None;
+    let mut ioc_file: Option<PathBuf> = None;
+    let mut blocked_ip_file: Option<PathBuf> = None;
+    let mut corp_nat_ips: Vec<String> = Vec::new();
     let mut custom_cols = CustomColumnMap::default();
     let mut copilot_mode = CopilotCliMode::Off;
     let mut copilot_mode_explicit = false;
@@ -278,6 +283,28 @@ pub fn run_log_analyze_with_cfg(
                 custom_cols.severity_col =
                     Some(take_flag_value(args, &mut i, inline_val, "--severity-col")?)
             }
+            "--ioc-file" => {
+                ioc_file = Some(PathBuf::from(take_flag_value(
+                    args,
+                    &mut i,
+                    inline_val,
+                    "--ioc-file",
+                )?))
+            }
+            "--blocked-ip-file" => {
+                blocked_ip_file = Some(PathBuf::from(take_flag_value(
+                    args,
+                    &mut i,
+                    inline_val,
+                    "--blocked-ip-file",
+                )?))
+            }
+            "--corp-nat-ip" => corp_nat_ips.push(take_flag_value(
+                args,
+                &mut i,
+                inline_val,
+                "--corp-nat-ip",
+            )?),
             "--copilot" => {
                 let v = take_flag_value(args, &mut i, inline_val, "--copilot")?;
                 copilot_mode = CopilotCliMode::parse_flag(&v)?;
@@ -334,6 +361,12 @@ pub fn run_log_analyze_with_cfg(
         to_iso.as_deref(),
     )?;
 
+    let watchlists = load_watchlists_from_files(
+        ioc_file.as_deref(),
+        blocked_ip_file.as_deref(),
+        &corp_nat_ips,
+    )?;
+
     let bundle = run_analyze(&AnalyzeOptions {
         inputs,
         from_ms,
@@ -345,6 +378,7 @@ pub fn run_log_analyze_with_cfg(
         no_cache,
         quiet,
         custom_cols,
+        watchlists,
     })?;
 
     let mut output_sections = Vec::new();
@@ -524,6 +558,7 @@ fn run_log_interactive(args: &[String]) -> Result<String, String> {
         no_cache,
         quiet: false,
         custom_cols: CustomColumnMap::default(),
+        watchlists: Default::default(),
     })?;
 
     let md = render_markdown_report(&bundle);
