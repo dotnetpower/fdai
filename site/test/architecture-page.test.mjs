@@ -48,17 +48,17 @@ test("architecture pages preserve bilingual diagram parity and alt-text consiste
     readFile(new URL("src/content/docs/ko/architecture.md", root), "utf8"),
   ]);
 
-  // Six diagrams are embedded through the explicit wrapper. The code and data
+  // Seven diagrams are embedded through the explicit wrapper. The code and data
   // boundaries diagram uses plain markdown image syntax, which the
   // fdai-diagrams remark plugin transforms into the identical interactive
   // wrapper at build time. No diagram is embedded twice.
   assert.equal(
     [...english.matchAll(/<fdai-architecture-diagram /gu)].length,
-    6,
+    7,
   );
   assert.equal(
     [...korean.matchAll(/<fdai-architecture-diagram /gu)].length,
-    6,
+    7,
   );
   assert.equal(english.match(/^!\[/gmu)?.length, 1);
   assert.equal(korean.match(/^!\[/gmu)?.length, 1);
@@ -68,6 +68,7 @@ test("architecture pages preserve bilingual diagram parity and alt-text consiste
       "fdai-reference-architecture",
       "fdai-system-overview",
       "fdai-azure-aks-deployment",
+      "fdai-azure-aca-deployment",
       "fdai-azure-resource-network-flow",
       "fdai-agent-driven-runtime",
       "fdai-code-dependency-boundaries",
@@ -89,6 +90,7 @@ test("architecture pages preserve bilingual diagram parity and alt-text consiste
     "fdai-system-overview",
     "fdai-azure-resource-network-flow",
     "fdai-azure-aks-deployment",
+    "fdai-azure-aca-deployment",
     "fdai-code-dependency-boundaries",
   ]) {
     const manifest = await loadManifest(name);

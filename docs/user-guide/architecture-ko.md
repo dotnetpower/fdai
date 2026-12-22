@@ -4,8 +4,8 @@ description: FDAI의 15개 에이전트 조직이 이벤트 기반 컨트롤 플
 sidebar:
   order: 2
 translation_of: architecture.md
-translation_source_sha: 5db83ba1f6e0b45ef2e33ba760c1f031f4f33c2d
-translation_revised: 2026-10-28
+translation_source_sha: d524860e0306c6f14b94ed1b4b54cc4e6f2b89f4
+translation_revised: 2026-12-22
 ---
 
 # FDAI 아키텍처
@@ -78,70 +78,130 @@ Container Apps는 호환성 프로필로 유지됩니다. 두 런타임의 논�
 
 ### AKS 배포
 
-이 보기는 인증된 공개 콘솔과 `postgres-flex`를 사용하는 AKS 프로필입니다.
-Azure Static Web Apps는 클러스터 밖에서 브라우저 애플리케이션을 호스팅합니다.
-Azure API Management(APIM)는 HTTPS API 게이트웨이를 제공하며 Operator 요청과
-`/ingestion` 요청을 각각의 AKS 서비스로 전달합니다.
+이 보기는 인증된 공개 콘솔, `postgres-flex`, 그리고 애플리케이션 VNet 서브넷
+구성을 포함한 AKS 프로필입니다. Azure Static Web Apps는 클러스터 밖에서 브라우저
+애플리케이션을 호스팅합니다. Azure API Management(APIM)는 Consumption HTTPS API
+게이트웨이를 제공하며 Operator 요청과 `/ingestion` 요청을 별도의 Azure Load
+Balancer 서비스를 통해 각 AKS API로 전달합니다.
 
-다이어그램은 왼쪽의 인증된 접근 경로에서 가운데 AKS 런타임을 거쳐 오른쪽의 Azure
-데이터 및 운영 서비스 순서로 읽습니다. 공통 의존 서비스는 주요 흐름 아래에 배치했습니다.
-API 접근 경계에는 예약 작업이 포함되지 않습니다. Event Hubs 연결선은 Core 전용 버스가
-아니라 여러 서비스가 함께 사용하는 이벤트 전송 경로를 나타냅니다.
+다이어그램은 왼쪽의 인증된 공개 접근 및 선택적 Ops 허브 VNet에서 가운데
+애플리케이션 VNet(AKS 및 프라이빗 데이터 플레인 서브넷)을 거쳐 오른쪽의 Azure
+인벤토리, 데이터 및 운영 서비스 순서로 읽습니다. 공통 의존 서비스는 주요 흐름 아래에
+배치했습니다. API 접근 경계에는 예약 작업이 포함되지 않으며, Event Hubs 연결선은
+Core 전용 버스가 아니라 여러 서비스가 함께 사용하는 이벤트 전송 경로를 나타냅니다.
 
 <fdai-architecture-diagram manifest="../../diagrams/generated/fdai-azure-aks-deployment.manifest.json" locale="ko" style="display:block">
-  <img src="../../diagrams/generated/fdai-azure-aks-deployment.ko.svg" alt="운영자는 Microsoft Entra ID로 인증하고 Azure Static Web Apps의 콘솔을 사용합니다. Azure API Management는 브라우저 요청을 AKS의 Operator Service와 Document Ingestion API로 전달합니다. 클러스터는 관리형 API 서버, 시스템 및 사용자 노드 풀, 5개 서비스 Deployment와 CronJob을 구분합니다. Event Hubs는 스키마가 검증된 서비스 이벤트를 전달합니다. PostgreSQL과 문서 저장소는 클러스터 밖에 있습니다. Workload Identity와 Key Vault는 서비스별 ID와 비밀을 분리합니다. 격리된 실행기만 승인된 리소스 변경 권한을 보유할 수 있습니다. Container Registry는 다이제스트로 고정된 이미지를 제공하고 Azure OpenAI와 모니터링은 공유 의존 서비스입니다. 이 그림은 배포 프로파일이며 실시간 상태나 사설망 검증 근거가 아닙니다." loading="lazy" style="display:block;width:100%;height:auto" />
+  <img src="../../diagrams/generated/fdai-azure-aks-deployment.ko.svg" alt="운영자는 Microsoft Entra ID로 인증하고 Azure Static Web Apps의 콘솔을 사용합니다. Azure API Management는 브라우저 요청을 Azure Load Balancer를 통해 AKS의 Operator Service와 Document Ingestion API로 전달합니다. 애플리케이션 VNet 내부의 위임된 snet-aks-api 서브넷은 API Server VNet Integration을 호스팅하고, snet-aks 서브넷은 nsg-aks, NAT Gateway 아웃바운드, Azure CNI Overlay와 Cilium NetworkPolicy 기반의 시스템 및 사용자 노드 풀, 5개 서비스 Deployment, Kubernetes CronJob을 실행합니다. 전용 snet-pe 서브넷과 위임된 snet-postgres 서브넷은 프라이빗 엔드포인트, Private DNS 영역, 선택적 위임 PostgreSQL 접근을 제공합니다. 선택적 Ops 허브 VNet은 snet-runner와 snet-pe 서브넷을 갖추고 애플리케이션 VNet과 피어링되며 Private DNS 링크를 공유합니다. Event Hubs는 스키마가 검증된 서비스 이벤트를 전달하고, PostgreSQL Flexible Server와 Azure Storage는 통제된 상태와 문서를 보관하며, 격리된 실행기만 승인된 리소스 변경 역할을 보유할 수 있습니다. Workload Identity, Key Vault CSI, Container Registry, Azure OpenAI 및 Foundry, Azure Monitor가 공유 플랫폼을 구성합니다. 이 그림은 배포 프로파일이며 실시간 상태나 사설망 검증 근거가 아닙니다." loading="lazy" style="display:block;width:100%;height:auto" />
 </fdai-architecture-diagram>
 
 - **서비스 배치**: Core Control Plane, Operator Service, Document Ingestion API,
   Document Processing Worker, 격리된 실행기를 각각 독립적인 Deployment로 실행합니다.
   Worker에는 ClamAV 사이드카가 포함됩니다. 예약 작업은 Container Apps Jobs가 아니라
   CronJob으로 실행합니다.
-- **API 접근**: 외부에 노출하는 API는 Kubernetes `LoadBalancer` Service를 사용하고
-  나머지는 `ClusterIP`를 사용합니다. API 서비스는 Entra 토큰을 검증합니다. APIM은
-  브라우저 게이트웨이이며 Kubernetes 관리 API가 아닙니다.
+- **API 접근**: 외부에 노출하는 API는 `nsg-aks`로 보호되는 Kubernetes
+  `LoadBalancer` Service를 사용하고(`AllowBrowserGatewayBackends` 규칙이
+  `AzureCloud`에서 두 API LoadBalancer 주소로의 TCP 80만 허용), 내부 서비스는
+  `ClusterIP`를 사용합니다. API 서비스는 Entra 토큰을 검증하며, APIM은 브라우저
+  게이트웨이이지 Kubernetes 관리 API가 아닙니다.
+- **VNet 및 서브넷 토폴로지**: 애플리케이션 VNet은 기본 `/24` 컴팩트 레이아웃
+  (`10.60.0.0/24`, `/16`-`/24` 또는 별도 AKS CIDR 지정 가능)을 사용하며 모든
+  서브넷에서 `default_outbound_access_enabled = false`를 적용합니다.
+  - `snet-aks-api` (`/28`, `Microsoft.ContainerService/managedClusters` 위임):
+    API Server VNet Integration을 호스팅합니다. 기본 프로필은 허용 IP 범위와
+    Entra RBAC(로컬 계정 비활성)로 관리 접근을 제한하며, `private_cluster_enabled`를
+    활성화하면 System Private DNS 영역 기반 프라이빗 클러스터로 전환됩니다.
+  - `snet-aks` (`/26` 또는 별도 AKS CIDR): Azure Linux 기반 시스템 노드 풀과
+    `runtime` 사용자 노드 풀을 실행하며 Azure CNI Overlay + Cilium(데이터 플레인 및
+    워크로드별 `NetworkPolicy`, Pod CIDR `10.44.0.0/16`, Service CIDR
+    `10.43.0.0/24`)과 Standard NAT Gateway + 고정 Public IP
+    (`userAssignedNATGateway`) 아웃바운드를 사용합니다.
+  - `snet-pe` (`/26` 또는 `/24`, `private_endpoint_network_policies = Disabled`):
+    사설망 또는 정책 복구 프로필에서 Key Vault, ACR Premium, Event Hubs, ADLS Gen2
+    Blob/DFS, OpenAI/Foundry 및 공용 모드 PostgreSQL용 프라이빗 엔드포인트와
+    `privatelink.*` Private DNS 영역을 제공합니다.
+  - `snet-postgres` (`/27` 또는 `/24`,
+    `Microsoft.DBforPostgreSQL/flexibleServers` 위임):
+    `enable_private_postgres=true` 선택 시 `private.postgres.database.azure.com`
+    Private DNS와 함께 PostgreSQL Flexible Server를 위임 서브넷에 배치합니다.
+  - **Ops 허브 VNet 피어링(선택)**: 프라이빗 데이터 플레인 접근을 활성화하면
+    애플리케이션 VNet이 Ops 허브 VNet(`vnet-fdai-ops`: 인터넷 인바운드를 차단하는
+    `nsg-runner`가 연결된 `snet-runner`와 원격 Terraform 상태용 `snet-pe`)과
+    양방향 피어링되고 동일한 Private DNS 영역을 공유합니다.
 - **신원과 이미지**: 네임스페이스별 ServiceAccount는 AKS Workload Identity를 통해
   각각의 관리 ID와 페더레이션됩니다. Key Vault는 CSI 드라이버를 통해 서비스별 비밀
   참조를 제공하고 Container Registry는 다이제스트로 고정된 이미지를 제공합니다.
   격리된 실행기만 승인된 리소스 변경 역할을 보유할 수 있으며 런타임 선택만으로 실행이
   활성화되지는 않습니다.
-- **데이터와 이벤트**: Event Hubs가 스키마가 검증된 서비스 이벤트를 전달하며 에이전트는
-  서로 직접 호출하지 않습니다. PostgreSQL은 서비스별 역할을 사용하고 Azure Storage는
-  문서와 이력을 보관합니다. 그룹 단위 연결선은 이 경로를 요약한 것이며 자격 증명 공유나
-  무제한 데이터 접근을 뜻하지 않습니다.
-  공통 의존 서비스와 운영 영역은 지원 서비스를 표시하며 ID, 이미지, 모델, 승인 및
-  관찰 데이터 연결을 모두 반복해서 그리지는 않습니다. Azure 제품은 해당 제품 아이콘을,
-  Kubernetes Deployment, 노드 및 CronJob은 해당 Kubernetes 아이콘을 사용합니다.
-- **네트워크 범위**: AKS는 애플리케이션 VNet, 노드 서브넷 및 API Server VNet
-  Integration을 사용하는 위임된 API 서버 서브넷으로 구성됩니다. 기본 프로필은
-  CIDR과 Entra RBAC로 공개 관리 접근을 제한합니다. 비공개 클러스터 접근, 서비스
-  비공개 엔드포인트, 피어링 및 비공개 DNS는 선택한 네트워크 프로필에 따라 달라지며
-  이 그림은 해당 기능이 활성화되었다는 의미가 아닙니다.
+- **데이터, 인벤토리 및 관찰**: Event Hubs가 Kafka `:9093`을 통해 스키마가 검증된
+  서비스 이벤트를 전달하며 에이전트는 서로 직접 호출하지 않습니다. PostgreSQL은
+  서비스별 역할을 사용하고 Azure Storage는 ADLS Gen2 문서와 사례 이력을 보관합니다.
+  Azure Resource Graph는 읽기 전용 인벤토리를 제공하고, Azure Monitor는 Container
+  Insights DCR, Application Insights 추적, Log Analytics 로그를 수집합니다.
 
 이 그림은 재사용 가능한 배포 구성을 설명하며 특정 테넌트의 리소스 목록이나 실시간 상태
 보고서가 아닙니다. 모델 접근, 승인 채널, 진단 데이터 수집은 각각 별도로 구성하고
-검증해야 합니다. 선택 사항인 `postgres-aks` 프로필은 PostgreSQL을 AKS 안에 배치하며 이
-그림에는 표시하지 않습니다. 배치 및 준비 상태 요건은
+검증해야 합니다. `postgres-aks`(클러스터 내부 PostgreSQL)나 격리된 `deny-all` 스캐너
+네임스페이스를 사용하는 `code-security-worker` 같은 선택적 애드온은 별도로 구성하며
+기본 보기에는 표시하지 않습니다. 배치 및 준비 상태 요건은
 [런타임 배포 프로필](../roadmap/deployment/runtime-deployment-profiles-ko.md)을
 참조하세요.
 
 ### Container Apps 배포
 
-Container Apps는 같은 5개 서비스, 컨트롤 루프, 권한 경계를 유지하는 호환 프로필입니다.
-다음 절의 리소스 네트워크 흐름이 이 프로필의 배포 보기입니다. VNet에 통합된 Container
-Apps 환경의 5개 서비스, Azure 서비스로 이어지는 비공개 엔드포인트 경로, 전달 채널을
-보여 줍니다.
+Container Apps는 가이드 콘솔 설치와 기존 환경을 지원하는 배포 프로필로, AKS와 동일한
+5개 독립 서비스, 컨트롤 루프, 권한 경계를 유지합니다.
 
-이 보기는 특정 테넌트의 리소스 이름이 아니라 매개 변수화된 Terraform 배포를 나타냅니다.
-Azure OpenAI와 일부 비공개 엔드포인트는 선택 사항입니다. 사용자 App 역할과 권한 있는
-실행기의 Managed Identity는 모든 프로필에서 분리됩니다.
+다이어그램은 왼쪽의 인증된 접근 및 선택적 Ops 허브 VNet에서 가운데 애플리케이션
+VNet(VNet 통합 Container Apps 환경과 프라이빗 데이터 플레인 서브넷)을 거쳐 오른쪽의
+Azure 인벤토리, 데이터 및 운영 서비스 순서로 읽습니다. 공통 의존 서비스는 주요 흐름
+아래에 배치했습니다.
+
+<fdai-architecture-diagram manifest="../../diagrams/generated/fdai-azure-aca-deployment.manifest.json" locale="ko" style="display:block">
+  <img src="../../diagrams/generated/fdai-azure-aca-deployment.ko.svg" alt="운영자는 Microsoft Entra ID로 인증하고 Azure Static Web Apps의 콘솔을 사용합니다. 브라우저 요청은 Entra JWT 검증과 CORS가 적용된 Container Apps 외부 HTTPS 인그레스를 통해 Operator Service와 Document Ingestion API로 전달됩니다. 애플리케이션 VNet 내부의 위임된 snet-infra 서브넷은 VNet에 통합된 Container Apps 환경을 호스팅하며, 5개 독립 Container App과 예약 Container Apps Job을 실행합니다. Core Control Plane, ClamAV 사이드카를 포함한 Document Processing Worker, 격리된 실행기는 외부 인그레스 없이 내부 전용으로 동작합니다. 전용 snet-pe 서브넷과 위임된 snet-postgres 서브넷은 프라이빗 엔드포인트, Private DNS 영역, 선택적 위임 PostgreSQL 접근을 제공합니다. 선택적 Ops 허브 VNet은 snet-runner와 snet-pe 서브넷을 갖추고 애플리케이션 VNet과 피어링되며 Private DNS 링크를 공유합니다. Event Hubs는 스키마가 검증된 서비스 이벤트를 전달하고, PostgreSQL Flexible Server와 Azure Storage는 통제된 상태와 문서를 보관하며, 격리된 실행기만 승인된 리소스 변경 역할을 보유할 수 있습니다. 사용자 할당 관리 ID, 네이티브 Key Vault 비밀 참조, Container Registry, Azure OpenAI 및 Foundry, Azure Monitor가 공유 플랫폼을 구성합니다. 이 그림은 배포 프로파일이며 실시간 상태나 사설망 검증 근거가 아닙니다." loading="lazy" style="display:block;width:100%;height:auto" />
+</fdai-architecture-diagram>
+
+- **서비스 배치**: Consumption 워크로드 프로필 환경 안에서 Core Control Plane,
+  Operator Service, Document Ingestion API, Document Processing Worker(ClamAV
+  사이드카 포함), 격리된 실행기를 각각 독립적인 Container App으로 실행합니다. 예약
+  작업(인벤토리, 분석, 예측, 스케줄러, 카나리, 규칙 감시, SLO 소진, 관찰, DR 훈련 등)은
+  Container Apps Jobs로 실행합니다.
+- **API 접근**: Operator Service와 Document Ingestion API는 Static Web Apps 콘솔을
+  위해 Entra JWT 검증과 CORS가 적용된 Container Apps 네이티브 외부 HTTPS 인그레스를
+  노출합니다. Core Control Plane, Document Processing Worker, 격리된 실행기는 외부
+  인그레스 없이 내부 전용으로 실행합니다.
+- **VNet 및 서브넷 토폴로지**: `enable_private_networking=true`를 활성화하면
+  애플리케이션 VNet(기본 `10.60.0.0/24` 컴팩트 레이아웃 또는 `/22+` 여유 레이아웃,
+  모든 서브넷 `default_outbound_access_enabled = false`)이 세 서브넷으로 트래픽을
+  분리합니다.
+  - `snet-infra` (워크로드 프로필 `/26` 또는 레거시 `/23`,
+    `Microsoft.App/environments` 위임): VNet에 통합된 Container Apps 환경을
+    호스팅하여 모든 앱과 작업이 VNet 내부에서 프라이빗 엔드포인트와 위임 PostgreSQL을
+    해석합니다.
+  - `snet-pe` (`/26` 또는 `/24`, `private_endpoint_network_policies = Disabled`):
+    Event Hubs, ACR Premium, Key Vault, Azure OpenAI 및 Foundry, ADLS Gen2 Blob/DFS,
+    공용 모드 PostgreSQL(`enable_private_postgres=false`)용 프라이빗 엔드포인트와
+    `privatelink.*` Private DNS 영역을 제공합니다.
+  - `snet-postgres` (`/27` 또는 `/24`,
+    `Microsoft.DBforPostgreSQL/flexibleServers` 위임):
+    `enable_private_postgres=true` 선택 시 PostgreSQL 프라이빗 엔드포인트를 대체하여
+    `private.postgres.database.azure.com` Private DNS와 함께 위임 서브넷에 배치합니다.
+  - **Ops 허브 VNet 피어링(선택)**: AKS와 동일하게 `vnet-fdai-ops`(`nsg-runner`가
+    적용된 `snet-runner` 및 원격 Terraform 상태용 `snet-pe`)와 양방향 피어링되고
+    공유 Private DNS 영역을 연결해 공용 접근 없이 사설 `terraform apply`를 수행합니다.
+- **신원과 비밀**: 각 서비스와 작업은 별도의 사용자 할당 관리 ID를 연결하고,
+  Kubernetes CSI 마운트 대신 Container Apps 네이티브 Key Vault 비밀 참조를 사용합니다.
+  사용자 App 역할과 격리된 실행기의 관리 ID는 모든 프로필에서 분리됩니다.
 
 ## Azure 리소스 네트워크 흐름
 
-이 보기는 Container Apps의 사설망 참조 구성이며 앞에서 설명한 AKS 프로필과 구분됩니다.
+이 보기는 앞서 설명한 현재 상태의 AKS 및 Container Apps 배포 프로필과 구분되는
+Container Apps의 목표 상태(Target-state) 사설망 참조 구성입니다.
 
-현재 상태와 목표 상태의 연결을 Azure 리소스 수준에서 추적하려면 이 보기를 사용하세요.
-비공개 Application Gateway, Container Apps 인프라, 비공개 엔드포인트 서브넷을
-분리하고, 각 비공개 엔드포인트를 해당 관리형 서비스 백엔드에 연결합니다.
+계획된 사설 Application Gateway 및 WAF 정책, 선택적 Microsoft Foundry, 계획된
+Managed Grafana, 승인 및 Git 전달 채널을 포함해 현재 상태와 목표 상태의 연결을 Azure
+리소스 수준에서 추적하려면 이 보기를 사용하세요. 계획된 Application Gateway, Container
+Apps 인프라, 비공개 엔드포인트 서브넷을 분리하고, 각 비공개 엔드포인트를 해당 관리형
+서비스 백엔드에 연결합니다.
 이 다이어그램은 FDAI Web Console 경로를 표시합니다. FDAI CLI는 동일한 Operator API를
 사용하지만 다이어그램을 간결하게 유지하기 위해 이 보기에서는 생략합니다.
 
