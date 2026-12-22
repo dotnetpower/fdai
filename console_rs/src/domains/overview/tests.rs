@@ -116,14 +116,14 @@ async fn overview_pages_render_all_7_panels_without_legacy_mockup_links() -> Res
 async fn overview_all_8_apis_return_not_measured_when_upstream_offline() -> Result<(), String> {
     let app = build_router(test_state_with_url("http://127.0.0.1:9".to_string()));
     let urls = [
-        "/api/v4/overview/summary",
-        "/api/v4/overview/dashboard?subscription=prod-core-kr&window=1h",
-        "/api/v4/overview/resources?lens=availability&limit=50&search=prod-aks",
-        "/api/v4/overview/outcomes?period=90d&metric=mttr",
-        "/api/v4/overview/control-assurance",
-        "/api/v4/overview/verticals?period=7d",
-        "/api/v4/overview/cost-governance?surface=efficiency&budget=prod-core-kr",
-        "/api/v4/overview/llm-cost?range=24h",
+        "/api/v1/overview/summary",
+        "/api/v1/overview/dashboard?subscription=prod-core-kr&window=1h",
+        "/api/v1/overview/resources?lens=availability&limit=50&search=prod-aks",
+        "/api/v1/overview/outcomes?period=90d&metric=mttr",
+        "/api/v1/overview/control-assurance",
+        "/api/v1/overview/verticals?period=7d",
+        "/api/v1/overview/cost-governance?surface=efficiency&budget=prod-core-kr",
+        "/api/v1/overview/llm-cost?range=24h",
     ];
     for url in urls {
         let (status, body) = get_json_with_auth(&app, url, None).await?;
@@ -279,7 +279,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
 
     // 1. Summary with valid auth returns fully measured data
     let (st, summary) =
-        get_json_with_auth(&app, "/api/v4/overview/summary", Some("Bearer test-token")).await?;
+        get_json_with_auth(&app, "/api/v1/overview/summary", Some("Bearer test-token")).await?;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         summary.get("measurement_state").and_then(Value::as_str),
@@ -301,7 +301,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
     // 2. Dashboard returns measured posture and forwards query filters
     let (st, dash) = get_json_with_auth(
         &app,
-        "/api/v4/overview/dashboard?subscription=prod-core-kr&window=24h",
+        "/api/v1/overview/dashboard?subscription=prod-core-kr&window=24h",
         Some("Bearer test-token"),
     )
     .await?;
@@ -323,7 +323,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
     // 3. Resources returns measured snapshot
     let (st, res) = get_json_with_auth(
         &app,
-        "/api/v4/overview/resources?lens=serving&limit=25&search=aks",
+        "/api/v1/overview/resources?lens=serving&limit=25&search=aks",
         Some("Bearer test-token"),
     )
     .await?;
@@ -340,7 +340,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
     // 4. Outcomes preserves honest partial/not-measured boundary for cost-per-event
     let (st, out) = get_json_with_auth(
         &app,
-        "/api/v4/overview/outcomes?period=30d&metric=cost-per-event",
+        "/api/v1/overview/outcomes?period=30d&metric=cost-per-event",
         Some("Bearer test-token"),
     )
     .await?;
@@ -358,7 +358,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
     // 5. Control assurance returns measured maturity and signals
     let (st, ctrl) = get_json_with_auth(
         &app,
-        "/api/v4/overview/control-assurance",
+        "/api/v1/overview/control-assurance",
         Some("Bearer test-token"),
     )
     .await?;
@@ -376,7 +376,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
     // 6. Verticals returns measured 3-axis payload
     let (st, verts) = get_json_with_auth(
         &app,
-        "/api/v4/overview/verticals?period=30d",
+        "/api/v1/overview/verticals?period=30d",
         Some("Bearer test-token"),
     )
     .await?;
@@ -389,7 +389,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
     // 7. Cost governance returns measured overview
     let (st, cost) = get_json_with_auth(
         &app,
-        "/api/v4/overview/cost-governance?surface=overview&budget=all",
+        "/api/v1/overview/cost-governance?surface=overview&budget=all",
         Some("Bearer test-token"),
     )
     .await?;
@@ -402,7 +402,7 @@ async fn overview_all_8_apis_hydrate_from_live_upstream_and_forward_auth() -> Re
     // 8. LLM cost returns measured metering with unit price protection
     let (st, llm) = get_json_with_auth(
         &app,
-        "/api/v4/overview/llm-cost?range=7d",
+        "/api/v1/overview/llm-cost?range=7d",
         Some("Bearer test-token"),
     )
     .await?;
@@ -535,7 +535,7 @@ async fn overview_security_headers_and_auth_failures_preserve_upstream_status() 
 
     // Verify 401 upstream preserves upstream_status=401 and auth_required=true
     let api_req = Request::builder()
-        .uri("/api/v4/overview/summary")
+        .uri("/api/v1/overview/summary")
         .body(Body::empty())
         .map_err(|e| format!("req build failed: {e}"))?;
     let api_resp = app
@@ -648,7 +648,7 @@ async fn overview_cost_unavailable_and_incomplete_resources_preserve_not_measure
 
     let app = build_router(test_state_with_url(format!("http://{addr}")));
 
-    let (st, cost) = get_json_with_auth(&app, "/api/v4/overview/cost-governance", None).await?;
+    let (st, cost) = get_json_with_auth(&app, "/api/v1/overview/cost-governance", None).await?;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         cost.get("measurement_state").and_then(Value::as_str),
@@ -656,7 +656,7 @@ async fn overview_cost_unavailable_and_incomplete_resources_preserve_not_measure
     );
     assert_eq!(cost.get("data"), Some(&Value::Null));
 
-    let (st, res) = get_json_with_auth(&app, "/api/v4/overview/resources", None).await?;
+    let (st, res) = get_json_with_auth(&app, "/api/v1/overview/resources", None).await?;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
         res.get("measurement_state").and_then(Value::as_str),

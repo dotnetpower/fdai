@@ -28,7 +28,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
 
     for lang in ["ko", "en"] {
         let uri = format!(
-            "/api/v4/evidence/reports/export.xlsx?report_id=security-posture-live&lang={lang}&window=7d&scope=all&mode=sample"
+            "/api/v1/evidence/reports/export.xlsx?report_id=security-posture-live&lang={lang}&window=7d&scope=all&mode=sample"
         );
         let resp = app
             .clone()
@@ -42,7 +42,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
 
     for lang in ["ko", "en"] {
         let uri = format!(
-            "/api/v4/evidence/reports/export.pdf?report_id=security-posture-live&variant=detailed&lang={lang}&window=7d&scope=all&mode=sample"
+            "/api/v1/evidence/reports/export.pdf?report_id=security-posture-live&variant=detailed&lang={lang}&window=7d&scope=all&mode=sample"
         );
         let resp = app
             .clone()
@@ -58,7 +58,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/operations/entra-logs?window=7d&mode=sample&plane=all&severity=all")
+                .uri("/api/v1/operations/entra-logs?window=7d&mode=sample&plane=all&severity=all")
                 .body(Body::empty())?,
         )
         .await?;
@@ -90,7 +90,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v4/evidence/reports/schedules")
+                .uri("/api/v1/evidence/reports/schedules")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "127.0.0.1:5290")
                 .header(header::ORIGIN, "http://127.0.0.1:5290")
@@ -118,7 +118,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v4/evidence/reports/schedules/acs-activate")
+                .uri("/api/v1/evidence/reports/schedules/acs-activate")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::HOST, "127.0.0.1:5290")
                 .header(header::ORIGIN, "http://127.0.0.1:5290")
@@ -132,7 +132,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri(format!("/api/v4/evidence/reports/schedules/{sched_id}/run-now"))
+                .uri(format!("/api/v1/evidence/reports/schedules/{sched_id}/run-now"))
                 .header(header::HOST, "127.0.0.1:5290")
                 .header(header::ORIGIN, "http://127.0.0.1:5290")
                 .body(Body::empty())?,
@@ -154,7 +154,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
         .oneshot(
             Request::builder()
                 .method("DELETE")
-                .uri(format!("/api/v4/evidence/reports/schedules/{sched_id}"))
+                .uri(format!("/api/v1/evidence/reports/schedules/{sched_id}"))
                 .header(header::HOST, "127.0.0.1:5290")
                 .header(header::ORIGIN, "http://127.0.0.1:5290")
                 .body(Body::empty())?,
@@ -200,7 +200,7 @@ async fn security_posture_report_exports_xlsx_and_vector_pdf_and_entra_api_works
     let cap_list = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/evidence/site-login-captures")
+                .uri("/api/v1/evidence/site-login-captures")
                 .body(Body::empty())?,
         )
         .await?;

@@ -540,7 +540,7 @@
       /* C100-032: Cost Governance Spend CSV Export (with 미측정 explicit) */
       document.getElementById("ovCostSpendCsvBtn")?.addEventListener("click", () => {
         const rows = Array.from(document.querySelectorAll("#ovSpendList .ov-spend-row"));
-        const safe = window.fdaiV4Table?.csvSafeCell || csvSafeCell;
+        const safe = window.fdaiV1Table?.csvSafeCell || csvSafeCell;
         const subScope = document.getElementById("ovCostBudgetSelect")?.value || resState.sub || "all";
         const lines = [["구독 범위", "서비스 그룹", "금액 / 규모", "통화 · 측정 상태"].map(safe).join(",")];
         if (!rows.length) {
@@ -937,7 +937,7 @@
         }
       });
 
-      /* 7. Pure-Rust Live Hydration (/api/v4/overview/* with race guard, XSS-safe DOM & Sample restore) */
+      /* 7. Pure-Rust Live Hydration (/api/v1/overview/* with race guard, XSS-safe DOM & Sample restore) */
       let activeCostSurface = "overview";
       let activeCostBudget = "all";
       let activeDashWindow = "15m";

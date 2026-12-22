@@ -1166,7 +1166,7 @@
         if (corrTimelineCache[rec.corr]) {
           renderCorrTimelineItems(corrTimelineCache[rec.corr]);
         } else {
-          liveFetchJson("/api/v4/evidence/audit?correlation_id=" + encodeURIComponent(rec.corr) + "&limit=20", "corr-timeline").then(function (res) {
+          liveFetchJson("/api/v1/evidence/audit?correlation_id=" + encodeURIComponent(rec.corr) + "&limit=20", "corr-timeline").then(function (res) {
             if (!isEvidenceLiveMode() || (res && res.aborted)) return;
             if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
             var mapped = (res.data.data.items || []).map(mapLiveAuditItem);

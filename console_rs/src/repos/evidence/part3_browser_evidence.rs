@@ -86,7 +86,7 @@ pub async fn fetch_rca(
         db.query_single_readonly(snap_link_sql),
     );
     let (Ok(ir), Ok(tr)) = (inc_res, trans_res) else {
-        return db.not_measured("evidence", "/api/v4/evidence/rca", "postgres_unreachable");
+        return db.not_measured("evidence", "/api/v1/evidence/rca", "postgres_unreachable");
     };
 
     let (snap_res_cnt, snap_link_cnt) = snap_res
@@ -758,7 +758,7 @@ pub async fn fetch_browser_evidence_filtered(
     let Ok(res) = db.query_single_readonly(&sql).await else {
         return db.not_measured(
             "evidence",
-            "/api/v4/evidence/browser-evidence",
+            "/api/v1/evidence/browser-evidence",
             "postgres_unreachable",
         );
     };
@@ -852,7 +852,7 @@ pub async fn fetch_conversations(
     let Ok(res) = db.query_single_readonly(&sql).await else {
         return db.not_measured(
             "evidence",
-            "/api/v4/evidence/conversations",
+            "/api/v1/evidence/conversations",
             "postgres_unreachable",
         );
     };
@@ -1049,7 +1049,7 @@ pub async fn fetch_reports(
     let (Ok(rr), Ok(cr)) = (ret_res, cnt_res) else {
         return db.not_measured(
             "evidence",
-            "/api/v4/evidence/reports",
+            "/api/v1/evidence/reports",
             "postgres_unreachable",
         );
     };
@@ -1647,7 +1647,7 @@ pub async fn fetch_reports(
         json!({
             "id": "security-posture-live",
             "title": "보안 · Entra 로그인·감사 로그 종합 분석 보고서",
-            "version": "v4-live",
+            "version": "v1-live",
             "category": "보안 · Entra 포렌식",
             "status": if entra_high_risk > 0 || vuln_crit_high > 0 || open_ont_crit_high > 0 { "검토 필요" } else if entra_measured || vuln_measured || effective_exposure_findings > 0 { "수집 완료" } else { "부분 수집" },
             "tone": if entra_high_risk > 0 || vuln_crit_high > 0 || open_ont_crit_high > 0 { "sec" } else if entra_measured || vuln_measured { "live" } else { "human" },
@@ -1694,7 +1694,7 @@ pub async fn fetch_reports(
         json!({
             "id": "executive-brief-live",
             "title": "FDAI 자율 운영 현황 보고서",
-            "version": "v4-live",
+            "version": "v1-live",
             "category": "종합 운영 요약",
             "status": if integrity_alert { "무결성 경고" } else if inc_open > 0 || cs_crit_high > 0 || hil_pending_total > 0 { "검토 필요" } else { "안정 운영" },
             "tone": if integrity_alert || cs_crit_high > 0 { "sec" } else if inc_open > 0 || hil_pending_total > 0 { "human" } else { "live" },
@@ -1740,7 +1740,7 @@ pub async fn fetch_reports(
         json!({
             "id": "audit-governance-live",
             "title": "운영 이력 · 위변조 점검 및 운영 현황 보고서",
-            "version": "v4-live",
+            "version": "v1-live",
             "category": "이력 · 무결성",
             "status": if integrity_status == "verified" { "수집 완료" } else if integrity_status == "tampered" { "무결성 경고" } else { "무결성 미수집" },
             "tone": if integrity_status == "verified" { "live" } else if integrity_status == "tampered" { "sec" } else { "neutral" },
@@ -1781,7 +1781,7 @@ pub async fn fetch_reports(
         json!({
             "id": "retention-policy-live",
             "title": "운영 데이터 보관 정책 보고서",
-            "version": "v4-live",
+            "version": "v1-live",
             "category": "보관 · 컴플라이언스",
             "status": "수집 완료",
             "tone": "live",
@@ -1814,7 +1814,7 @@ pub async fn fetch_reports(
         json!({
             "id": "ontology-scope-inventory-live",
             "title": "연결 구독 · 리소스 그룹 관리 범위 보고서",
-            "version": "v4-live",
+            "version": "v1-live",
             "category": "구독 · 자산 범위",
             "status": "수집 완료",
             "tone": "live",

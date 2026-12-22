@@ -98,46 +98,46 @@ pub fn panel_ids() -> &'static [&'static str] {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/evidence", get(page_evidence))
-        .route("/api/v4/evidence/summary", get(api_evidence_summary))
-        .route("/api/v4/evidence/audit", get(api_evidence_audit))
-        .route("/api/v4/evidence/trace", get(api_evidence_trace))
-        .route("/api/v4/evidence/rca", get(api_evidence_rca))
+        .route("/api/v1/evidence/summary", get(api_evidence_summary))
+        .route("/api/v1/evidence/audit", get(api_evidence_audit))
+        .route("/api/v1/evidence/trace", get(api_evidence_trace))
+        .route("/api/v1/evidence/rca", get(api_evidence_rca))
         .route(
-            "/api/v4/evidence/browser-evidence",
+            "/api/v1/evidence/browser-evidence",
             get(api_evidence_browser_evidence),
         )
         .route(
-            "/api/v4/evidence/conversations",
+            "/api/v1/evidence/conversations",
             get(api_evidence_conversations),
         )
-        .route("/api/v4/evidence/reports", get(api_evidence_reports))
+        .route("/api/v1/evidence/reports", get(api_evidence_reports))
         .route(
-            "/api/v4/evidence/reports/detailed",
+            "/api/v1/evidence/reports/detailed",
             get(api_evidence_reports_detailed),
         )
         .route(
-            "/api/v4/evidence/reports/export.pdf",
+            "/api/v1/evidence/reports/export.pdf",
             get(api_evidence_reports_export_pdf),
         )
         .route(
-            "/api/v4/evidence/reports/export.xlsx",
+            "/api/v1/evidence/reports/export.xlsx",
             get(api_evidence_reports_export_xlsx),
         )
         .route(
-            "/api/v4/evidence/reports/schedules",
+            "/api/v1/evidence/reports/schedules",
             get(api_evidence_report_schedules_list).post(api_evidence_report_schedules_create),
         )
         .route(
-            "/api/v4/evidence/reports/schedules/acs-activate",
+            "/api/v1/evidence/reports/schedules/acs-activate",
             post(api_evidence_report_schedules_acs_activate),
         )
         .route(
-            "/api/v4/evidence/reports/schedules/{schedule_id}",
+            "/api/v1/evidence/reports/schedules/{schedule_id}",
             patch(api_evidence_report_schedules_patch)
                 .delete(api_evidence_report_schedules_delete),
         )
         .route(
-            "/api/v4/evidence/reports/schedules/{schedule_id}/run-now",
+            "/api/v1/evidence/reports/schedules/{schedule_id}/run-now",
             post(api_evidence_report_schedules_run_now),
         )
         .route(
@@ -145,22 +145,22 @@ pub fn router() -> Router<AppState> {
             get(page_demo_login_site),
         )
         .route(
-            "/api/v4/evidence/site-login-captures",
+            "/api/v1/evidence/site-login-captures",
             get(api_evidence_site_login_captures),
         )
         .route(
-            "/api/v4/evidence/site-login-captures/scan",
+            "/api/v1/evidence/site-login-captures/scan",
             post(api_evidence_site_login_captures_scan),
         )
         .route(
-            "/api/v4/evidence/site-login-captures/{site_id}/screenshot.png",
+            "/api/v1/evidence/site-login-captures/{site_id}/screenshot.png",
             get(api_evidence_site_login_screenshot),
         )
 }
 
 pub(super) async fn page_evidence(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("evidence");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "evidence",
         "audit",
@@ -168,16 +168,16 @@ pub(super) async fn page_evidence(State(state): State<AppState>) -> Response {
         json!({
             "panels": PANELS,
             "api_endpoints": {
-                "summary": "/api/v4/evidence/summary",
-                "audit": "/api/v4/evidence/audit",
-                "trace": "/api/v4/evidence/trace",
-                "rca": "/api/v4/evidence/rca",
-                "browser_evidence": "/api/v4/evidence/browser-evidence",
-                "conversations": "/api/v4/evidence/conversations",
-                "reports": "/api/v4/evidence/reports",
-                "reports_detailed": "/api/v4/evidence/reports/detailed",
-                "reports_export_pdf": "/api/v4/evidence/reports/export.pdf",
-                "reports_export_xlsx": "/api/v4/evidence/reports/export.xlsx"
+                "summary": "/api/v1/evidence/summary",
+                "audit": "/api/v1/evidence/audit",
+                "trace": "/api/v1/evidence/trace",
+                "rca": "/api/v1/evidence/rca",
+                "browser_evidence": "/api/v1/evidence/browser-evidence",
+                "conversations": "/api/v1/evidence/conversations",
+                "reports": "/api/v1/evidence/reports",
+                "reports_detailed": "/api/v1/evidence/reports/detailed",
+                "reports_export_pdf": "/api/v1/evidence/reports/export.pdf",
+                "reports_export_xlsx": "/api/v1/evidence/reports/export.xlsx"
             }
         }),
         state.stencil_script_tag(),
@@ -239,7 +239,7 @@ pub(super) async fn api_evidence_summary(
                     "source": "postgres-direct",
                     "domain": "evidence",
                     "domain_panels_count": PANELS.len(),
-                    "endpoint": "/api/v4/evidence/summary",
+                    "endpoint": "/api/v1/evidence/summary",
                     "panels": PANELS,
                     "measurement_state": "measured",
                     "measurement_status": "measured",
@@ -424,10 +424,10 @@ pub(super) async fn api_evidence_summary(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": if final_any_measured { "operator-service" } else { "console-v4-rust" },
+            "source": if final_any_measured { "operator-service" } else { "console-v1-rust" },
             "domain": "evidence",
             "domain_panels_count": PANELS.len(),
-            "endpoint": "/api/v4/evidence/summary",
+            "endpoint": "/api/v1/evidence/summary",
             "panels": PANELS,
             "measurement_state": measurement_state,
             "availability": availability,
@@ -672,7 +672,7 @@ pub(super) async fn api_evidence_audit(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "audit",
             "endpoint": path,
@@ -855,7 +855,7 @@ pub(super) async fn api_evidence_trace(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "trace",
             "mode": mode,
@@ -984,7 +984,7 @@ pub(super) async fn api_evidence_rca(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "rca",
             "endpoint": path,
@@ -1124,7 +1124,7 @@ pub(super) async fn api_evidence_browser_evidence(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "browser-evidence",
             "endpoint": path,
@@ -1299,7 +1299,7 @@ pub(super) async fn api_evidence_conversations(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "conversation-search",
             "endpoint": search_path,
@@ -1459,7 +1459,7 @@ pub(super) async fn api_evidence_reports(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "reports",
             "endpoint": reports_path,
@@ -1658,7 +1658,7 @@ pub(super) async fn api_evidence_reports_detailed(
     }
 
     let endpoint = build_forwarded_path(
-        "/api/v4/evidence/reports/detailed",
+        "/api/v1/evidence/reports/detailed",
         &pairs,
         &REPORT_QUERY_KEYS,
     );
@@ -1667,7 +1667,7 @@ pub(super) async fn api_evidence_reports_detailed(
             StatusCode::OK,
             json!({
                 "schema_version": SCHEMA_VERSION,
-                "source": "console-v4-rust",
+                "source": "console-v1-rust",
                 "domain": "evidence",
                 "panel": "reports",
                 "endpoint": endpoint,
@@ -1729,7 +1729,7 @@ pub(super) async fn api_evidence_reports_detailed(
         StatusCode::OK,
         json!({
             "schema_version": SCHEMA_VERSION,
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "evidence",
             "panel": "reports",
             "endpoint": endpoint,

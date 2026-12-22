@@ -3,13 +3,13 @@
 //!
 //! Pure-Rust Axum handlers for:
 //! - `GET /evidence`
-//! - `GET /api/v4/evidence/summary`
-//! - `GET /api/v4/evidence/audit`
-//! - `GET /api/v4/evidence/trace`
-//! - `GET /api/v4/evidence/rca`
-//! - `GET /api/v4/evidence/browser-evidence`
-//! - `GET /api/v4/evidence/conversations`
-//! - `GET /api/v4/evidence/reports`
+//! - `GET /api/v1/evidence/summary`
+//! - `GET /api/v1/evidence/audit`
+//! - `GET /api/v1/evidence/trace`
+//! - `GET /api/v1/evidence/rca`
+//! - `GET /api/v1/evidence/browser-evidence`
+//! - `GET /api/v1/evidence/conversations`
+//! - `GET /api/v1/evidence/reports`
 
 use axum::{
     extract::State,

@@ -19,14 +19,14 @@
     ]);
 
     const LAB_API_MAP = {
-      "labs": "/api/v4/labs/summary",
-      "aks-commerce": "/api/v4/labs/aks-commerce",
-      "assurance-twin": "/api/v4/labs/assurance-twin",
-      "forecast-learning": "/api/v4/labs/forecast-learning",
-      "conversation-assurance": "/api/v4/labs/conversation-assurance",
-      "context-selection-comparisons": "/api/v4/labs/context-comparisons",
-      "agent-gateway": "/api/v4/labs/agent-gateway/summary",
-      "threat-map": "/api/v4/operations/threat-map"
+      "labs": "/api/v1/labs/summary",
+      "aks-commerce": "/api/v1/labs/aks-commerce",
+      "assurance-twin": "/api/v1/labs/assurance-twin",
+      "forecast-learning": "/api/v1/labs/forecast-learning",
+      "conversation-assurance": "/api/v1/labs/conversation-assurance",
+      "context-selection-comparisons": "/api/v1/labs/context-comparisons",
+      "agent-gateway": "/api/v1/labs/agent-gateway/summary",
+      "threat-map": "/api/v1/operations/threat-map"
     };
 
     /* Safe DOM helpers: zero innerHTML assignment across all labs interactions */
@@ -813,7 +813,7 @@
             const tb = (b.children[colIdx]?.textContent || "").trim();
             const cmp = sortType === "num"
               ? parseNum(ta) - parseNum(tb)
-              : ta.localeCompare(tb, window.fdaiV4I18n && window.fdaiV4I18n.isEn && window.fdaiV4I18n.isEn() ? "en" : "ko");
+              : ta.localeCompare(tb, window.fdaiV1I18n && window.fdaiV1I18n.isEn && window.fdaiV1I18n.isEn() ? "en" : "ko");
             return nextDir === "ascending" ? cmp : -cmp;
           });
           const frag = document.createDocumentFragment();
@@ -1301,20 +1301,20 @@
     /* --- Shared Humanizer & Deep-Link Selection Adapters --- */
     const H = {
       resourceType(raw) {
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function") {
-          return window.fdaiV4Humanize.resourceType(raw);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.resourceType === "function") {
+          return window.fdaiV1Humanize.resourceType(raw);
         }
         return String(raw || "관측 대상");
       },
       action(raw) {
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
-          return window.fdaiV4Humanize.action(raw);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.action === "function") {
+          return window.fdaiV1Humanize.action(raw);
         }
         return String(raw || "운영 이벤트");
       },
       actor(raw) {
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
-          return window.fdaiV4Humanize.actor(raw);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.actor === "function") {
+          return window.fdaiV1Humanize.actor(raw);
         }
         return String(raw || "FDAI 시스템");
       },
@@ -1323,8 +1323,8 @@
         if (key === "shadow") return "그림자 검증";
         if (key === "enforce") return "강제 적용";
         if (key === "advisory") return "권고 모드";
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.mode === "function") {
-          return window.fdaiV4Humanize.mode(raw);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.mode === "function") {
+          return window.fdaiV1Humanize.mode(raw);
         }
         return raw ? String(raw) : "미측정";
       },
@@ -1336,22 +1336,22 @@
         return labFormatTimestamp(raw || new Date().toISOString(), { clockOnly: true });
       },
       ruleId(raw) {
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function") {
-          return window.fdaiV4Humanize.ruleId(raw);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function") {
+          return window.fdaiV1Humanize.ruleId(raw);
         }
         return String(raw || "");
       },
       remediationAction(raw) {
         const s = String(raw || "").trim();
         if (!s || s.toLowerCase() === "none") return "수동 검토 (자동 조치 없음)";
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.remediationAction === "function") {
-          return window.fdaiV4Humanize.remediationAction(s);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
+          return window.fdaiV1Humanize.remediationAction(s);
         }
         return s;
       },
       severity(raw) {
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.severity === "function") {
-          return window.fdaiV4Humanize.severity(raw);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.severity === "function") {
+          return window.fdaiV1Humanize.severity(raw);
         }
         return String(raw || "정보");
       },
@@ -1419,8 +1419,8 @@
 
     const Sel = {
       get() {
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.getSelectedItem === "function") {
-          return window.fdaiV4Selection.getSelectedItem();
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.getSelectedItem === "function") {
+          return window.fdaiV1Selection.getSelectedItem();
         }
         try {
           return (new URLSearchParams(location.search || "").get("item") || "").trim();
@@ -1429,8 +1429,8 @@
         }
       },
       set(itemId, opts) {
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
-          window.fdaiV4Selection.setSelectedItem(itemId, opts || {});
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.setSelectedItem === "function") {
+          window.fdaiV1Selection.setSelectedItem(itemId, opts || {});
           return;
         }
         try {
@@ -1441,15 +1441,15 @@
         } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
       },
       clear(opts) {
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.clearSelectedItem === "function") {
-          window.fdaiV4Selection.clearSelectedItem(opts || {});
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.clearSelectedItem === "function") {
+          window.fdaiV1Selection.clearSelectedItem(opts || {});
           return;
         }
         Sel.set(null, opts);
       },
       buildUrl(panelId, itemId, extra) {
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function") {
-          return window.fdaiV4Selection.buildItemUrl(panelId, itemId, extra);
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function") {
+          return window.fdaiV1Selection.buildItemUrl(panelId, itemId, extra);
         }
         const destinations = {
           "ontology": "/governance/ontology", "rules": "/governance/rules",
@@ -1469,8 +1469,8 @@
       },
       focus(el) {
         if (!el) return;
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.focusItemElement === "function") {
-          window.fdaiV4Selection.focusItemElement(el);
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.focusItemElement === "function") {
+          window.fdaiV1Selection.focusItemElement(el);
           return;
         }
         try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
@@ -1479,23 +1479,23 @@
 
     const Shim = {
       border(el, ms) {
-        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.border === "function") {
-          window.fdaiV4Shimmer.border(el, ms);
+        if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
+          window.fdaiV1Shimmer.border(el, ms);
         }
       },
       bg(el, ms) {
-        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.bg === "function") {
-          window.fdaiV4Shimmer.bg(el, ms);
+        if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.bg === "function") {
+          window.fdaiV1Shimmer.bg(el, ms);
         }
       },
       pulse(el, ms) {
-        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
-          window.fdaiV4Shimmer.pulse(el, ms);
+        if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.pulse === "function") {
+          window.fdaiV1Shimmer.pulse(el, ms);
         }
       },
       markStreaming(el, on) {
-        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
-          window.fdaiV4Shimmer.markStreaming(el, on);
+        if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
+          window.fdaiV1Shimmer.markStreaming(el, on);
         }
       }
     };

@@ -409,7 +409,7 @@
         const applyBtn = document.getElementById("hoEditApply");
         if (applyBtn) applyBtn.disabled = true;
         try {
-          const resp = await fetch("/api/v4/agents/handover/stewards", {
+          const resp = await fetch("/api/v1/agents/handover/stewards", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({ agent: a.name, primary: pVal, backup: bVal, sla: sVal }),

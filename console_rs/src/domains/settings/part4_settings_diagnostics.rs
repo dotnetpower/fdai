@@ -139,7 +139,7 @@ pub(super) async fn api_settings_diagnostics(
             let source = if db_measured && measured_count == 0 {
                 "postgres-direct"
             } else {
-                "console-v4-rust-probe"
+                "console-v1-rust-probe"
             };
 
             let redacted_summary = json!({
@@ -571,7 +571,7 @@ pub(super) async fn api_settings_memory_create(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &record.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.memory.create",
                 &idem,
             )
@@ -600,7 +600,7 @@ pub(super) async fn api_settings_memory_create(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-memory",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -714,7 +714,7 @@ pub(super) async fn api_settings_memory_extend(
     } else if state.db.is_configured() {
         "postgres-direct"
     } else {
-        "console-v4-rust"
+        "console-v1-rust"
     };
     settings_json_response(
         StatusCode::OK,
@@ -787,7 +787,7 @@ pub(super) async fn api_settings_memory_delete(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &rec.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.memory.delete",
                 &idem,
             )
@@ -824,7 +824,7 @@ pub(super) async fn api_settings_memory_delete(
     } else if state.db.is_configured() {
         "postgres-direct"
     } else {
-        "console-v4-rust"
+        "console-v1-rust"
     };
     settings_json_response(
         StatusCode::OK,

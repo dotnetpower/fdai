@@ -26,8 +26,8 @@
       var acsBusy = false;
 
       function tr(ko, en) {
-        if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-          return window.fdaiV4I18n.t(ko, en);
+        if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+          return window.fdaiV1I18n.t(ko, en);
         }
         return ko;
       }
@@ -220,7 +220,7 @@
             "Automatically configuring and linking ACS Email Service and Azure-managed sender domain in your Azure subscription (30–60s)..."
           )
         );
-        fetch("/api/v4/evidence/reports/schedules/acs-activate", {
+        fetch("/api/v1/evidence/reports/schedules/acs-activate", {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -407,7 +407,7 @@
       }
 
       function loadSchedules() {
-        fetch("/api/v4/evidence/reports/schedules", {
+        fetch("/api/v1/evidence/reports/schedules", {
           method: "GET",
           credentials: "same-origin",
           headers: { Accept: "application/json" }
@@ -436,7 +436,7 @@
           btn.textContent = tr("생성·발송 중...", "Sending...");
         }
         setFeedback("busy", tr("실측 Excel/PDF 첨부파일을 생성해 이메일 발송을 진행하고 있습니다...", "Generating real Excel/PDF attachments and dispatching email..."));
-        fetch("/api/v4/evidence/reports/schedules/" + encodeURIComponent(id) + "/run-now", {
+        fetch("/api/v1/evidence/reports/schedules/" + encodeURIComponent(id) + "/run-now", {
           method: "POST",
           credentials: "same-origin",
           headers: { Accept: "application/json" }
@@ -478,7 +478,7 @@
       }
 
       function toggleScheduleEnabled(id, enabled) {
-        fetch("/api/v4/evidence/reports/schedules/" + encodeURIComponent(id), {
+        fetch("/api/v1/evidence/reports/schedules/" + encodeURIComponent(id), {
           method: "PATCH",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -495,7 +495,7 @@
       }
 
       function deleteSchedule(id) {
-        fetch("/api/v4/evidence/reports/schedules/" + encodeURIComponent(id), {
+        fetch("/api/v1/evidence/reports/schedules/" + encodeURIComponent(id), {
           method: "DELETE",
           credentials: "same-origin",
           headers: { Accept: "application/json" }
@@ -596,7 +596,7 @@
           if (submitBtn) submitBtn.disabled = true;
           setFeedback("busy", tr("정기 이메일 발송 일정을 저장하고 있습니다...", "Saving scheduled email delivery..."));
 
-          fetch("/api/v4/evidence/reports/schedules", {
+          fetch("/api/v1/evidence/reports/schedules", {
             method: "POST",
             credentials: "same-origin",
             headers: { "Content-Type": "application/json", Accept: "application/json" },

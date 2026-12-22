@@ -22,7 +22,7 @@
         const subQ = resState.sub && resState.sub !== "all" ? `&subscription=${encodeURIComponent(resState.sub)}` : "";
         switch (panelId) {
           case "dashboard":
-            return `/api/v4/overview/dashboard?subscription=${encodeURIComponent(resState.sub)}&window=${encodeURIComponent(activeDashWindow)}`;
+            return `/api/v1/overview/dashboard?subscription=${encodeURIComponent(resState.sub)}&window=${encodeURIComponent(activeDashWindow)}`;
           case "resources": {
             const p = new URLSearchParams();
             p.set("subscription", resState.sub || "all");
@@ -40,20 +40,20 @@
             if (resState.query && resState.query.trim()) {
               p.set("search", resState.query.trim());
             }
-            return `/api/v4/overview/resources?${p.toString()}`;
+            return `/api/v1/overview/resources?${p.toString()}`;
           }
           case "operating-outcomes":
-            return `/api/v4/overview/outcomes?period=${encodeURIComponent(outPeriod)}&metric=auto-resolution${subQ}`;
+            return `/api/v1/overview/outcomes?period=${encodeURIComponent(outPeriod)}&metric=auto-resolution${subQ}`;
           case "control-assurance":
-            return subQ ? `/api/v4/overview/control-assurance?subscription=${encodeURIComponent(resState.sub)}` : "/api/v4/overview/control-assurance";
+            return subQ ? `/api/v1/overview/control-assurance?subscription=${encodeURIComponent(resState.sub)}` : "/api/v1/overview/control-assurance";
           case "verticals":
-            return `/api/v4/overview/verticals?period=${encodeURIComponent(outPeriod)}${subQ}`;
+            return `/api/v1/overview/verticals?period=${encodeURIComponent(outPeriod)}${subQ}`;
           case "cost-governance":
-            return `/api/v4/overview/cost-governance?surface=${encodeURIComponent(activeCostSurface)}&budget=${encodeURIComponent(activeCostBudget)}${subQ}`;
+            return `/api/v1/overview/cost-governance?surface=${encodeURIComponent(activeCostSurface)}&budget=${encodeURIComponent(activeCostBudget)}${subQ}`;
           case "llm-cost":
-            return `/api/v4/overview/llm-cost?range=${encodeURIComponent(activeLlmRange)}${subQ}`;
+            return `/api/v1/overview/llm-cost?range=${encodeURIComponent(activeLlmRange)}${subQ}`;
           default:
-            return "/api/v4/overview/summary";
+            return "/api/v1/overview/summary";
         }
       }
 
@@ -78,8 +78,8 @@
         }
         const sig = localCtrl ? localCtrl.signal : externalSignal;
         try {
-          if (window.fdaiV4Live && typeof window.fdaiV4Live.fetchJson === "function") {
-            const r = await window.fdaiV4Live.fetchJson(url, sig ? { signal: sig } : {});
+          if (window.fdaiV1Live && typeof window.fdaiV1Live.fetchJson === "function") {
+            const r = await window.fdaiV1Live.fetchJson(url, sig ? { signal: sig } : {});
             if (timedOut) return { ok: false, status: 408, timedOut: true, data: null };
             return r;
           }
@@ -903,8 +903,8 @@
           ctx.restore();
 
           const ovCanvasTr = (ko, en) => (
-            window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-              ? window.fdaiV4I18n.t(ko, en)
+            window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+              ? window.fdaiV1I18n.t(ko, en)
               : ko
           );
 
@@ -1341,8 +1341,8 @@
           // Empty state message (distinguish zoomed empty gap vs truly 0 events in window)
           if (hasEmpty) {
             const ovHudTr = (ko, en) => (
-              window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-                ? window.fdaiV4I18n.t(ko, en)
+              window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+                ? window.fdaiV1I18n.t(ko, en)
                 : ko
             );
             const pMid = (g.xLeft + g.xDiv) / 2;

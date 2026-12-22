@@ -7,7 +7,7 @@ title: Package Assurance
 > **Deployment distribution:** The [constitution](fdai-constitution.md#article-1-purpose-and-scope) defines three installation paths: the one-command source deployment, the signed offline package, and the [Hub-managed lifecycle](../deployment/hub-managed-lifecycle.md), which is designed but not yet implemented. Any installation gate in this document that the constitution does not list is superseded and no longer applies.
 
 > **Pure-Rust cutover notice:** Per [ADR-0005](decisions/0005-pure-rust-runtime-cutover.md),
-> active FDAI runtime services, `fdai-deployment-cli` (`tools_rs/fdai-deployment-cli/`), Console v4
+> active FDAI runtime services, `fdai-deployment-cli` (`tools_rs/fdai-deployment-cli/`), Console v1
 > (`console_rs/`), and lifecycle hubs (`lifecycle_rs/`) are built as Pure-Rust crates pinned by
 > `Cargo.toml`, `Cargo.lock`, and `deny.toml` and packaged into distroless OCI images
 > (`deploy_rs/Dockerfile.distroless`). The signed offline package checksum contract (`SHA256SUMS` +

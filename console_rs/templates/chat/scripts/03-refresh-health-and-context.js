@@ -575,7 +575,7 @@
       if (!isLiveMode()) return;
       const loadSeq = ++state.scopesLoadSeq;
       try {
-        const resp = await fetch("/api/v4/governance/scope", { headers: { Accept: "application/json" } });
+        const resp = await fetch("/api/v1/governance/scope", { headers: { Accept: "application/json" } });
         if (!resp.ok) throw new Error("HTTP " + resp.status);
         const data = await resp.json();
         if (!isLiveMode() || loadSeq !== state.scopesLoadSeq) return;
@@ -1419,7 +1419,7 @@
 
     window.addEventListener("fdai:live-pulse", (ev) => {
       if (!isLiveMode() || document.visibilityState === "hidden") return;
-      const pulse = ev.detail || (window.fdaiV4Live && window.fdaiV4Live.getLastPulse && window.fdaiV4Live.getLastPulse());
+      const pulse = ev.detail || (window.fdaiV1Live && window.fdaiV1Live.getLastPulse && window.fdaiV1Live.getLastPulse());
       if (!pulse || pulse.measurement_status !== "measured") return;
 
       // Always merge finite KPI metrics into memory without clobbering existing measured values

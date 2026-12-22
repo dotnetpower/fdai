@@ -372,7 +372,7 @@ pub(super) async fn api_chat_ui_action(
     }
 }
 
-/// Phase 1 Read-Only Azure Support Preflight (`GET /api/v4/chat/support-tickets/preflight`).
+/// Phase 1 Read-Only Azure Support Preflight (`GET /api/v1/chat/support-tickets/preflight`).
 /// Never creates or mutates any Azure Support Ticket (`submission_enabled = false`).
 pub(super) async fn api_chat_support_preflight() -> Response {
     let preflight = fetch_azure_support_preflight_readonly().await;
@@ -413,7 +413,7 @@ pub(super) async fn api_chat_support_classifications(
     )
 }
 
-/// Phase 1 Read-Only Azure Support Ticket Draft Composer (`POST /api/v4/chat/support-tickets/draft`).
+/// Phase 1 Read-Only Azure Support Ticket Draft Composer (`POST /api/v1/chat/support-tickets/draft`).
 /// Uses FDAI's LLM (via `operator-service`) to synthesize a crisp Microsoft Support engineer-ready
 /// title & structured description in Korean or English (with deterministic fallback + secret redaction),
 /// auto-prefills signed-in operator profile, matches official `Microsoft.Support` services & problem
@@ -849,7 +849,7 @@ pub(super) async fn api_chat_support_draft(
     )
 }
 
-/// HIL-Gated Azure Support Request (SR) Submission Endpoint (`POST /api/v4/chat/support-tickets/submit`).
+/// HIL-Gated Azure Support Request (SR) Submission Endpoint (`POST /api/v1/chat/support-tickets/submit`).
 /// Enforces:
 /// 1) Explicit human approval confirmation (`confirm_human_approval == true`),
 /// 2) Extra Severity-A cost/impact confirmation (`confirm_severity_a == true` when `severity == "critical"`),

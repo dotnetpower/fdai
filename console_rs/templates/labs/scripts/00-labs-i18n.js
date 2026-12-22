@@ -1,6 +1,6 @@
-  /* FDAI Console v4: Labs Domain i18n Catalog & Rules (ko -> en)
+  /* FDAI Console v1: Labs Domain i18n Catalog & Rules (ko -> en)
    * Load-order independent registration for all 7 labs panels, JS dynamic strings,
-   * and Rust /api/v4/labs/* API response strings.
+   * and Rust /api/v1/labs/* API response strings.
    */
   (function () {
     "use strict";
@@ -1309,8 +1309,8 @@
 
     const tr = (s) => {
       if (!s) return "";
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-        return window.fdaiV4I18n.translate(s);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+        return window.fdaiV1I18n.translate(s);
       }
       return LABS_I18N_CATALOG[s] || s;
     };
@@ -1653,9 +1653,9 @@
       [/^(.+?)에 대해 설명해 주세요\.\n([\s\S]+?)\n운영 리소스 무영향 · 샌드박스 전용\. 변경 실행이 아닌 근거 설명만 요청합니다\.$/, (_, t, s) => `Please explain ${tr(t)}.\n${tr(s)}\nZero production impact · Sandbox only. Requesting evidence explanation only, not change execution.`]
     ];
 
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {
-      window.fdaiV4I18n.registerCatalog(LABS_I18N_CATALOG);
-      window.fdaiV4I18n.registerRules(LABS_I18N_RULES);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerCatalog === "function") {
+      window.fdaiV1I18n.registerCatalog(LABS_I18N_CATALOG);
+      window.fdaiV1I18n.registerRules(LABS_I18N_RULES);
     } else {
       window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || [];
       window.__FDAI_I18N_DOMAIN_CATALOGS__.push(LABS_I18N_CATALOG);

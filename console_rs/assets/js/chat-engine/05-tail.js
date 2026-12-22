@@ -72,7 +72,7 @@
     traj.setFlow(flow.el);
 
     const isMeasured = measurement === "measured";
-    const isConv = turn.source === "console-v4-conversation";
+    const isConv = turn.source === "console-v1-conversation";
     const srcLabel = isConv
       ? "일반 대화"
       : turn.source === "postgres-direct"
@@ -88,7 +88,7 @@
       reqId: turn.request_id || "stored-turn",
       sessionId: turn.session_id || o.sessionId || "active",
       turnIndex: turnIdx,
-      source: turn.source || "console-v4-rust",
+      source: turn.source || "console-v1-rust",
       measurement,
       policyGuard: turn.policy_guard || "read_only_enforced",
       model: publicText(turn.model),
@@ -122,7 +122,7 @@
     focusHashedTurnIfPresent(container);
   }
 
-  /* 7. Primary Unified Streaming Turn Executor (POST /api/v4/chat/stream) */
+  /* 7. Primary Unified Streaming Turn Executor (POST /api/v1/chat/stream) */
   async function streamTurn(params) {
     const p = params || {};
     const rawText = String(p.message || "").trim();
@@ -250,14 +250,14 @@
       const ms = payload.measurement_status || payload.measurement_state || lastMeasurement;
       const guard = String(payload.policy_guard || lastPolicyGuard);
       const reqId = String(payload.request_id || lastRequestId || "");
-      const srcName = String(payload.source || "console-v4-rust");
+      const srcName = String(payload.source || "console-v1-rust");
       if (payload.session_id) resolvedSessionId = String(payload.session_id);
       const isMeasured = ms === "measured";
       const isBlocked = guard === "read_only_mutation_blocked";
       const isPgDirect = srcName === "postgres-direct";
       const topic = String(payload.topic || lastMeta.topic || "");
       const isConversational =
-        srcName === "console-v4-conversation" || topic === "chitchat" || topic === "general_chat";
+        srcName === "console-v1-conversation" || topic === "chitchat" || topic === "general_chat";
 
       if (isBlocked) {
         setBadge(badgeEl, "tone-sec", "직접 변경 차단 · 조회 전용", true);
@@ -437,7 +437,7 @@
           }
         }
       }
-      const resp = await fetch("/api/v4/chat/stream", {
+      const resp = await fetch("/api/v1/chat/stream", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -463,12 +463,12 @@
         const cnt = pendingChunkSignals;
         pendingChunkSignals = 0;
         lastChunkSignalTs = now;
-        if (window.fdaiV4Live && typeof window.fdaiV4Live.recordSseSignal === "function") {
-          window.fdaiV4Live.recordSseSignal({
+        if (window.fdaiV1Live && typeof window.fdaiV1Live.recordSseSignal === "function") {
+          window.fdaiV1Live.recordSseSignal({
             weight: Math.min(2.0, cnt * 0.35),
             count: cnt,
             isPing: true,
-            source: "/api/v4/chat/stream",
+            source: "/api/v1/chat/stream",
             kind: "delta",
           });
         }
@@ -484,7 +484,7 @@
         if (dataLines.length) {
           try {
             const parsedEv = JSON.parse(dataLines.join("\n"));
-            if (window.fdaiV4Live && typeof window.fdaiV4Live.recordSseSignal === "function") {
+            if (window.fdaiV1Live && typeof window.fdaiV1Live.recordSseSignal === "function") {
               const evLow = String(evName || "").toLowerCase();
               const isChunk = evLow === "token" || evLow === "delta" || evLow === "chunk";
               if (isChunk) {
@@ -492,11 +492,11 @@
                 flushChunkSignals(false);
               } else {
                 flushChunkSignals(true);
-                window.fdaiV4Live.recordSseSignal({
+                window.fdaiV1Live.recordSseSignal({
                   weight: 1.2,
                   count: 1,
                   isPing: true,
-                  source: "/api/v4/chat/stream",
+                  source: "/api/v1/chat/stream",
                   kind: evLow || "chat",
                 });
               }
@@ -849,7 +849,7 @@
       e.publicMessage = tUi("첨부 파일이 최대 인메모리 분석 한도(160 MiB)를 초과했습니다.", "Attachment exceeds maximum in-memory analysis limit (160 MiB).");
       throw e;
     }
-    const resp = await fetch("/api/v4/chat/analyze-attachment", {
+    const resp = await fetch("/api/v1/chat/analyze-attachment", {
       method: "POST",
       headers: {
         "Content-Type": "application/octet-stream",

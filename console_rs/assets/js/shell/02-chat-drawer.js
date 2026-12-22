@@ -573,7 +573,7 @@
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
 
     if (isShellLiveMode()) {
-      fetch("/api/v4/chat/messages", {
+      fetch("/api/v1/chat/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
@@ -719,8 +719,8 @@
       document.body.appendChild(el);
     }
     el.textContent =
-      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(msg)
+      window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+        ? window.fdaiV1I18n.t(msg)
         : msg;
     el.hidden = false;
     if (toastTimer) window.clearTimeout(toastTimer);
@@ -934,8 +934,8 @@
             } else {
               const subQ = activeSub && activeSub !== "all" ? `&subscription=${encodeURIComponent(activeSub)}` : "";
               const url = trimmed
-                ? `/api/v4/console/autocomplete?limit=${reqLimit}${subQ}&q=${encodeURIComponent(normQ)}`
-                : `/api/v4/console/autocomplete?limit=${reqLimit}${subQ}`;
+                ? `/api/v1/console/autocomplete?limit=${reqLimit}${subQ}&q=${encodeURIComponent(normQ)}`
+                : `/api/v1/console/autocomplete?limit=${reqLimit}${subQ}`;
               const resp = await fetch(url, { headers: { Accept: "application/json" }, signal: ctrl ? ctrl.signal : undefined });
               if (mySeq !== liveCmdSeq || bd.hidden) return;
               if (!resp.ok) {
@@ -1133,8 +1133,8 @@
             window.dispatchEvent(ev);
             if (ev.defaultPrevented) return;
           }
-          if (itemId && window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function") {
-            location.href = window.fdaiV4Selection.buildItemUrl("resources", itemId, {
+          if (itemId && window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function") {
+            location.href = window.fdaiV1Selection.buildItemUrl("resources", itemId, {
               q: queryStr || undefined,
               view: "list",
             });
@@ -1437,7 +1437,7 @@
     }
     if (chatEngineLoadPromise) return chatEngineLoadPromise;
     chatEngineLoadPromise = new Promise((resolve) => {
-      const ver = window.__FDAI_V4_BOOTSTRAP__?.assetVersions?.chatEngine;
+      const ver = window.__FDAI_V1_BOOTSTRAP__?.assetVersions?.chatEngine;
       const src = ver ? `/assets/fdai-chat-engine.js?v=${encodeURIComponent(ver)}` : "/assets/fdai-chat-engine.js";
       const s = document.createElement("script");
       s.src = src;
@@ -1664,8 +1664,8 @@
     const escD = escapeShellHtml;
 
     const tD = (v) =>
-      v && window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(String(v))
+      v && window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+        ? window.fdaiV1I18n.t(String(v))
         : String(v ?? "");
     const rawTitle = tD(el.getAttribute("data-drawer-title") || "상세 보기");
     const rawMeta = tD(el.getAttribute("data-drawer-meta") || "");

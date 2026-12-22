@@ -409,7 +409,7 @@ impl UpstreamClient {
         reason: &str,
     ) -> Value {
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": domain,
             "endpoint": endpoint,
             "measurement_state": "not-measured",

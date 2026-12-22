@@ -1058,7 +1058,7 @@ pub async fn run_site_login_capture_scan(
                             Some(sha),
                             len,
                             Some(format!(
-                                "/api/v4/evidence/site-login-captures/{}/screenshot.png",
+                                "/api/v1/evidence/site-login-captures/{}/screenshot.png",
                                 cand.site_id
                             )),
                         )
@@ -1220,7 +1220,7 @@ mod tests {
             "http://127.0.0.1:5290/demo-sites/login/portal-healthy",
             base
         ));
-        assert!(!is_allowed_probe_url("http://127.0.0.1:5290/api/v4/evidence/audit", base));
+        assert!(!is_allowed_probe_url("http://127.0.0.1:5290/api/v1/evidence/audit", base));
         assert!(!is_allowed_probe_url("http://169.254.169.254/metadata/instance", base));
         assert!(!is_allowed_probe_url("https://169.254.169.254/metadata/instance", base));
         assert!(!is_allowed_probe_url("https://localhost/login", base));

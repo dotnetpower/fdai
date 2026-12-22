@@ -189,7 +189,7 @@
       const qs = new URLSearchParams(window.location.search).get("theme");
       if (qs === "dark" || qs === "light") return qs;
       try {
-        const stored = localStorage.getItem("fdai_v4_theme");
+        const stored = localStorage.getItem("fdai_v1_theme");
         if (stored === "dark" || stored === "light") return stored;
       } catch (_) {}
       return "dark";
@@ -569,7 +569,7 @@
       const qs = new URLSearchParams(window.location.search).get("lang");
       if (qs === "en" || qs === "ko") return qs;
       try {
-        const stored = localStorage.getItem("fdai_v4_lang");
+        const stored = localStorage.getItem("fdai_v1_lang");
         if (stored === "en" || stored === "ko") return stored;
       } catch (_) {}
       return (navigator.language || "ko").toLowerCase().startsWith("en") ? "en" : "ko";
@@ -876,7 +876,7 @@
         setError("");
       }
       try {
-        const res = await fetch("/api/v4/auth/self", {
+        const res = await fetch("/api/v1/auth/self", {
           headers: { Accept: "application/json" },
           cache: "no-store",
         });
@@ -902,7 +902,7 @@
       setError("");
       try {
         const reason = $("arReasonInput").value.trim();
-        const res = await fetch("/api/v4/auth/access-requests/self", {
+        const res = await fetch("/api/v1/auth/access-requests/self", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -953,19 +953,19 @@
 
     $("arThemeBtn").addEventListener("click", () => {
       currentTheme = currentTheme === "dark" ? "light" : "dark";
-      try { localStorage.setItem("fdai_v4_theme", currentTheme); } catch (_) {}
+      try { localStorage.setItem("fdai_v1_theme", currentTheme); } catch (_) {}
       applyTheme(currentTheme);
     });
 
     $("arLangKo").addEventListener("click", () => {
       lang = "ko";
-      try { localStorage.setItem("fdai_v4_lang", "ko"); } catch (_) {}
+      try { localStorage.setItem("fdai_v1_lang", "ko"); } catch (_) {}
       render();
     });
 
     $("arLangEn").addEventListener("click", () => {
       lang = "en";
-      try { localStorage.setItem("fdai_v4_lang", "en"); } catch (_) {}
+      try { localStorage.setItem("fdai_v1_lang", "en"); } catch (_) {}
       render();
     });
 

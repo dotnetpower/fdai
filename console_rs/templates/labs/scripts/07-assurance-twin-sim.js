@@ -392,7 +392,7 @@
         btn.textContent = "시뮬레이션 실행 중...";
       }
       try {
-        const res = await fetch("/api/v4/labs/assurance-twin/simulate", {
+        const res = await fetch("/api/v1/labs/assurance-twin/simulate", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           signal: ctrl ? ctrl.signal : undefined,

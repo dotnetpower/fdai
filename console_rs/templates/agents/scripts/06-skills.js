@@ -165,8 +165,8 @@
       const measured = !liveMode || skillState.measured;
 
       const agSel = document.getElementById("skillAgentFilter");
-      const curLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function")
-        ? window.fdaiV4I18n.getLang()
+      const curLang = (window.fdaiV1I18n && typeof window.fdaiV1I18n.getLang === "function")
+        ? window.fdaiV1I18n.getLang()
         : (document.documentElement.lang || "ko");
       if (agSel && (agSel.options.length === 0 || agSel.dataset.i18nLang !== curLang)) {
         const frag = document.createDocumentFragment();
@@ -1531,9 +1531,9 @@
       const status = (searchParams.get("status") || "all").toLowerCase();
       const rawView = (searchParams.get("view") || searchParams.get("tab") || "").trim().toLowerCase();
       const pathDelibId = typeof parseDelibPathSessionId === "function" ? parseDelibPathSessionId() : "";
-      const bootDelibId = (window.__FDAI_V4_BOOTSTRAP__
-        && ((window.__FDAI_V4_BOOTSTRAP__.extra && window.__FDAI_V4_BOOTSTRAP__.extra.deliberationSessionId)
-          || window.__FDAI_V4_BOOTSTRAP__.deliberationSessionId)) || "";
+      const bootDelibId = (window.__FDAI_V1_BOOTSTRAP__
+        && ((window.__FDAI_V1_BOOTSTRAP__.extra && window.__FDAI_V1_BOOTSTRAP__.extra.deliberationSessionId)
+          || window.__FDAI_V1_BOOTSTRAP__.deliberationSessionId)) || "";
       const rawDelib = (pathDelibId || bootDelibId || searchParams.get("delib") || searchParams.get("session_id") || searchParams.get("session") || "").trim();
       const isDelibPath = typeof isDelibPathLocation === "function" && isDelibPathLocation();
       const rawDtab = (searchParams.get("dtab") || "").trim().toLowerCase();

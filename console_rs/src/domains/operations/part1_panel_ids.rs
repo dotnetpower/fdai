@@ -25,33 +25,33 @@ pub(super) const PANELS: [&str; 15] = [
 ];
 
 pub(super) const API_ENDPOINTS: [&str; 27] = [
-    "/api/v4/operations/summary",
-    "/api/v4/operations/live",
-    "/api/v4/operations/live/stream",
-    "/api/v4/operations/incidents",
-    "/api/v4/operations/incidents/intervention",
-    "/api/v4/operations/hil-queue",
-    "/api/v4/operations/hil-queue/decision",
-    "/api/v4/operations/alert-quality",
-    "/api/v4/operations/detection-readiness",
-    "/api/v4/operations/gpu",
-    "/api/v4/operations/gpu/driver-policy",
-    "/api/v4/operations/gpu/driver-probe/dry-run",
-    "/api/v4/operations/gpu/driver-probe/execute",
-    "/api/v4/operations/gpu/driver-observations/ingest",
-    "/api/v4/operations/security",
-    "/api/v4/operations/threat-map",
-    "/api/v4/operations/baselines",
-    "/api/v4/operations/conversation-delivery",
-    "/api/v4/operations/automation",
-    "/api/v4/operations/workflow-apps",
-    "/api/v4/operations/automation-blueprints",
-    "/api/v4/operations/processes",
-    "/api/v4/operations/scheduler-runs",
-    "/api/v4/operations/background-tasks",
-    "/api/v4/operations/scheduled-continuations",
-    "/api/v4/operations/provision",
-    "/api/v4/operations/onboarding",
+    "/api/v1/operations/summary",
+    "/api/v1/operations/live",
+    "/api/v1/operations/live/stream",
+    "/api/v1/operations/incidents",
+    "/api/v1/operations/incidents/intervention",
+    "/api/v1/operations/hil-queue",
+    "/api/v1/operations/hil-queue/decision",
+    "/api/v1/operations/alert-quality",
+    "/api/v1/operations/detection-readiness",
+    "/api/v1/operations/gpu",
+    "/api/v1/operations/gpu/driver-policy",
+    "/api/v1/operations/gpu/driver-probe/dry-run",
+    "/api/v1/operations/gpu/driver-probe/execute",
+    "/api/v1/operations/gpu/driver-observations/ingest",
+    "/api/v1/operations/security",
+    "/api/v1/operations/threat-map",
+    "/api/v1/operations/baselines",
+    "/api/v1/operations/conversation-delivery",
+    "/api/v1/operations/automation",
+    "/api/v1/operations/workflow-apps",
+    "/api/v1/operations/automation-blueprints",
+    "/api/v1/operations/processes",
+    "/api/v1/operations/scheduler-runs",
+    "/api/v1/operations/background-tasks",
+    "/api/v1/operations/scheduled-continuations",
+    "/api/v1/operations/provision",
+    "/api/v1/operations/onboarding",
 ];
 
 pub fn panel_ids() -> &'static [&'static str] {
@@ -61,59 +61,59 @@ pub fn panel_ids() -> &'static [&'static str] {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/operations", get(page_operations))
-        .route("/api/v4/operations/summary", get(api_operations_summary))
-        .route("/api/v4/operations/live", get(api_operations_live))
+        .route("/api/v1/operations/summary", get(api_operations_summary))
+        .route("/api/v1/operations/live", get(api_operations_live))
         .route(
-            "/api/v4/operations/live/stream",
+            "/api/v1/operations/live/stream",
             get(api_operations_live_stream),
         )
         .route(
-            "/api/v4/operations/incidents",
+            "/api/v1/operations/incidents",
             get(api_operations_incidents).post(api_operations_create_incident),
         )
         .route(
-            "/api/v4/operations/incidents/intervention",
+            "/api/v1/operations/incidents/intervention",
             post(api_operations_incident_intervention),
         )
-        .route("/api/v4/operations/hil-queue", get(api_operations_hil_queue))
+        .route("/api/v1/operations/hil-queue", get(api_operations_hil_queue))
         .route(
-            "/api/v4/operations/hil-queue/decision",
+            "/api/v1/operations/hil-queue/decision",
             post(api_operations_hil_decision),
         )
         .route(
-            "/api/v4/operations/alert-quality",
+            "/api/v1/operations/alert-quality",
             get(api_operations_alert_quality),
         )
         .route(
-            "/api/v4/operations/detection-readiness",
+            "/api/v1/operations/detection-readiness",
             get(api_operations_detection_readiness),
         )
-        .route("/api/v4/operations/gpu", get(api_operations_gpu))
+        .route("/api/v1/operations/gpu", get(api_operations_gpu))
         .route(
-            "/api/v4/operations/gpu/driver-policy",
+            "/api/v1/operations/gpu/driver-policy",
             get(api_operations_gpu_driver_policy),
         )
         .route(
-            "/api/v4/operations/gpu/driver-probe/dry-run",
+            "/api/v1/operations/gpu/driver-probe/dry-run",
             post(api_operations_gpu_driver_probe_dry_run),
         )
         .route(
-            "/api/v4/operations/gpu/driver-probe/execute",
+            "/api/v1/operations/gpu/driver-probe/execute",
             post(api_operations_gpu_driver_probe_execute),
         )
         .route(
-            "/api/v4/operations/gpu/driver-observations/ingest",
+            "/api/v1/operations/gpu/driver-observations/ingest",
             post(api_operations_gpu_driver_observations_ingest),
         )
-        .route("/api/v4/operations/security", get(api_operations_security))
-        .route("/api/v4/operations/entra-logs", get(api_operations_entra_logs))
+        .route("/api/v1/operations/security", get(api_operations_security))
+        .route("/api/v1/operations/entra-logs", get(api_operations_entra_logs))
         .route(
-            "/api/v4/operations/entra-logs/refresh",
+            "/api/v1/operations/entra-logs/refresh",
             post(api_operations_entra_logs_refresh),
         )
-        .route("/api/v4/operations/threat-map", get(api_operations_threat_map))
+        .route("/api/v1/operations/threat-map", get(api_operations_threat_map))
         .route(
-            "/api/v4/operations/easm/status",
+            "/api/v1/operations/easm/status",
             get(|| async {
                 json_no_store_response(
                     StatusCode::OK,
@@ -122,7 +122,7 @@ pub fn router() -> Router<AppState> {
             }),
         )
         .route(
-            "/api/v4/operations/threat-coverage-specs",
+            "/api/v1/operations/threat-coverage-specs",
             get(|| async {
                 use fdai_domain_core::threat_coverage_control_plane::CANONICAL_THREAT_TRENDS;
                 json_no_store_response(
@@ -138,7 +138,7 @@ pub fn router() -> Router<AppState> {
             }),
         )
         .route(
-            "/api/v4/operations/threat-coverage-matrix",
+            "/api/v1/operations/threat-coverage-matrix",
             get(|State(state): State<AppState>, headers: HeaderMap| async move {
                 let auth = auth_header_str(&headers);
                 let body = ops_repo::fetch_live_threat_coverage_matrix(
@@ -151,7 +151,7 @@ pub fn router() -> Router<AppState> {
             }),
         )
         .route(
-            "/api/v4/operations/observability-closed-loop",
+            "/api/v1/operations/observability-closed-loop",
             get(|State(state): State<AppState>| async move {
                 json_no_store_response(
                     StatusCode::OK,
@@ -160,7 +160,7 @@ pub fn router() -> Router<AppState> {
             }),
         )
         .route(
-            "/api/v4/operations/observability-closed-loop/ack",
+            "/api/v1/operations/observability-closed-loop/ack",
             post(|State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>| async move {
                 let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
                     Ok(a) => a,
@@ -178,142 +178,142 @@ pub fn router() -> Router<AppState> {
             }),
         )
         .route(
-            "/api/v4/operations/threat-map/rules",
+            "/api/v1/operations/threat-map/rules",
             get(api_operations_threat_map_rules),
         )
         .route(
-            "/api/v4/operations/threat-map/ingest",
+            "/api/v1/operations/threat-map/ingest",
             post(api_operations_threat_map_ingest).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
         )
         .route(
-            "/api/v4/operations/code-security/issues/{issue_id}/source-context",
+            "/api/v1/operations/code-security/issues/{issue_id}/source-context",
             get(api_code_security_source_context),
         )
         .route(
-            "/api/v4/operations/code-security/repositories",
+            "/api/v1/operations/code-security/repositories",
             get(api_cs_list_repositories).post(api_cs_register_repository),
         )
         .route(
-            "/api/v4/operations/code-security/scans",
+            "/api/v1/operations/code-security/scans",
             post(api_cs_trigger_scan),
         )
         .route(
-            "/api/v4/operations/code-security/import-sarif",
+            "/api/v1/operations/code-security/import-sarif",
             post(api_cs_import_sarif).layer(DefaultBodyLimit::max(3 * 1024 * 1024)),
         )
         .route(
-            "/api/v4/operations/code-security/osv-db/refresh",
+            "/api/v1/operations/code-security/osv-db/refresh",
             post(api_cs_refresh_osv_db),
         )
         .route(
-            "/api/v4/operations/code-security/scan-image",
+            "/api/v1/operations/code-security/scan-image",
             post(api_cs_scan_container_image).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route(
-            "/api/v4/operations/code-security/cwe-coverage",
+            "/api/v1/operations/code-security/cwe-coverage",
             get(api_cs_cwe_coverage),
         )
         .route(
-            "/api/v4/operations/code-security/framework-scorecard",
+            "/api/v1/operations/code-security/framework-scorecard",
             get(api_cs_framework_scorecard),
         )
         .route(
-            "/api/v4/operations/code-security/attack-paths",
+            "/api/v1/operations/code-security/attack-paths",
             get(api_cs_attack_paths),
         )
         .route(
-            "/api/v4/operations/code-security/compliance-summary",
+            "/api/v1/operations/code-security/compliance-summary",
             get(api_cs_compliance_summary),
         )
         .route(
-            "/api/v4/operations/code-security/compare-images",
+            "/api/v1/operations/code-security/compare-images",
             post(api_cs_compare_images).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route(
-            "/api/v4/operations/code-security/hot-attack-paths",
+            "/api/v1/operations/code-security/hot-attack-paths",
             get(api_cs_hot_attack_paths),
         )
         .route(
-            "/api/v4/operations/code-security/counterfactual-remediation",
+            "/api/v1/operations/code-security/counterfactual-remediation",
             post(api_cs_counterfactual_remediation).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route(
-            "/api/v4/operations/code-security/hot-calibration",
+            "/api/v1/operations/code-security/hot-calibration",
             get(api_cs_hot_calibration),
         )
         .route(
-            "/api/v4/operations/code-security/hot-preregister",
+            "/api/v1/operations/code-security/hot-preregister",
             post(api_cs_hot_preregister).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route(
-            "/api/v4/operations/code-security/hot-settle",
+            "/api/v1/operations/code-security/hot-settle",
             post(api_cs_hot_settle).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route(
-            "/api/v4/operations/code-security/hot-attack-path-drift",
+            "/api/v1/operations/code-security/hot-attack-path-drift",
             post(api_cs_hot_attack_path_drift).layer(DefaultBodyLimit::max(1024 * 1024)),
         )
         .route(
-            "/api/v4/operations/code-security/policy-gate",
+            "/api/v1/operations/code-security/policy-gate",
             get(api_cs_policy_gate),
         )
         .route(
-            "/api/v4/operations/code-security/pipeline-readiness",
+            "/api/v1/operations/code-security/pipeline-readiness",
             get(api_cs_pipeline_readiness),
         )
         .route(
-            "/api/v4/operations/code-security/issues/{issue_id}/adjudicate",
+            "/api/v1/operations/code-security/issues/{issue_id}/adjudicate",
             post(api_cs_adjudicate_issue),
         )
         .route(
-            "/api/v4/operations/code-security/fix-groups/{group_id}/remediation-pack",
+            "/api/v1/operations/code-security/fix-groups/{group_id}/remediation-pack",
             post(api_cs_remediation_pack),
         )
         .route(
-            "/api/v4/operations/code-security/sbom",
+            "/api/v1/operations/code-security/sbom",
             get(api_cs_query_sbom),
         )
         .route(
-            "/api/v4/operations/code-security/sbom/export",
+            "/api/v1/operations/code-security/sbom/export",
             get(api_cs_export_sbom_cyclonedx),
         )
         .route(
-            "/api/v4/operations/code-security/policy",
+            "/api/v1/operations/code-security/policy",
             post(api_cs_update_policy),
         )
-        .route("/api/v4/operations/baselines", get(api_operations_baselines))
+        .route("/api/v1/operations/baselines", get(api_operations_baselines))
         .route(
-            "/api/v4/operations/conversation-delivery",
+            "/api/v1/operations/conversation-delivery",
             get(api_operations_conversation_delivery),
         )
         .route(
-            "/api/v4/operations/automation",
+            "/api/v1/operations/automation",
             get(api_operations_automation),
         )
         .route(
-            "/api/v4/operations/workflow-apps",
+            "/api/v1/operations/workflow-apps",
             get(api_operations_workflow_apps),
         )
         .route(
-            "/api/v4/operations/automation-blueprints",
+            "/api/v1/operations/automation-blueprints",
             get(api_operations_automation_blueprints),
         )
-        .route("/api/v4/operations/processes", get(api_operations_processes))
+        .route("/api/v1/operations/processes", get(api_operations_processes))
         .route(
-            "/api/v4/operations/scheduler-runs",
+            "/api/v1/operations/scheduler-runs",
             get(api_operations_scheduler_runs),
         )
         .route(
-            "/api/v4/operations/background-tasks",
+            "/api/v1/operations/background-tasks",
             get(api_operations_background_tasks),
         )
         .route(
-            "/api/v4/operations/scheduled-continuations",
+            "/api/v1/operations/scheduled-continuations",
             get(api_operations_scheduled_continuations),
         )
-        .route("/api/v4/operations/provision", get(api_operations_provision))
+        .route("/api/v1/operations/provision", get(api_operations_provision))
         .route(
-            "/api/v4/operations/onboarding",
+            "/api/v1/operations/onboarding",
             get(api_operations_onboarding),
         )
 }
@@ -682,7 +682,7 @@ pub(super) fn aggregate_upstream_response(
 
 pub(super) async fn page_operations(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("operations");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "operations",
         "live",
@@ -1030,7 +1030,7 @@ pub(super) async fn api_operations_live(
         ],
         db_live,
         json!({
-            "stream_endpoint": "/api/v4/operations/live/stream",
+            "stream_endpoint": "/api/v1/operations/live/stream",
             "dropped_frames": 0
         }),
     )
@@ -1147,7 +1147,7 @@ pub(super) async fn build_live_stream_payload(
         "seq": seq,
         "domain": "operations",
         "panel": "live",
-        "source": "console-v4-rust",
+        "source": "console-v1-rust",
         "measurement_state": "not-measured",
         "measurement_status": "not-measured",
         "execution_authority": false,
@@ -1170,7 +1170,7 @@ pub(super) async fn api_operations_live_stream(
         let mut resp = json_no_store_response(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({
-                "source": "console-v4-rust",
+                "source": "console-v1-rust",
                 "domain": "operations",
                 "panel": "live",
                 "measurement_state": "not-measured",
@@ -1282,7 +1282,7 @@ pub(super) async fn api_operations_incidents(
         up,
         db_fallback,
         json!({
-            "intervention_endpoint": "/api/v4/operations/incidents/intervention",
+            "intervention_endpoint": "/api/v1/operations/incidents/intervention",
             "lifecycle_phases": ["investigate", "approve", "respond", "verify"]
         }),
     )
@@ -1556,7 +1556,7 @@ pub(super) async fn api_operations_create_incident(
                 return json_no_store_response(
                     status,
                     json!({
-                        "source": "console-v4-rust",
+                        "source": "console-v1-rust",
                         "domain": "operations",
                         "panel": "incidents",
                         "endpoint": "/incidents",
@@ -1594,7 +1594,7 @@ pub(super) async fn api_operations_create_incident(
                 );
             }
         };
-        let kv_key = format!("console_v4:operations:incident:{inc_id}");
+        let kv_key = format!("console_v1:operations:incident:{inc_id}");
         let stored = json!({
             "id": inc_id,
             "title": title,
@@ -1673,7 +1673,7 @@ pub(super) async fn api_operations_create_incident(
     json_no_store_response(
         status,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "operations",
             "panel": "incidents",
             "endpoint": "/incidents",

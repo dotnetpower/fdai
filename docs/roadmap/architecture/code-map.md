@@ -13,7 +13,7 @@ This page maps FDAI runtime distributions and repository areas to their source, 
 
 - **Hexagonal crate ownership:** Pure domain logic lives in `crates/core/fdai-domain-core` (enforced I/O-free), provider traits live in `crates/ports/fdai-ports`, wire contracts live in `crates/contracts/`, and async runtime/infrastructure drivers live in `crates/adapters/`.
 - **Service ownership:** Each deployable Rust service under `services_rs/` and `lifecycle_rs/` owns its `Cargo.toml`, Axum entrypoint, handlers, and tests.
-- **Standalone Console:** `console_rs/` (`fdai-console-v4`) serves the Pure-Rust operator web console over Axum without requiring a Node.js runtime.
+- **Standalone Console:** `console_rs/` (`fdai-console-v1`) serves the Pure-Rust operator web console over Axum without requiring a Node.js runtime.
 - **Workspace gates:** `tools_rs/fdai-xtask/` enforces Zero-Python active boundaries, hexagonal core isolation, SQL migration ordering (`migrations/`), and repository hygiene. Legacy Python code is archived read-only under `_archive/python/`.
 
 ## Physical crate and service ownership
@@ -26,7 +26,7 @@ This page maps FDAI runtime distributions and repository areas to their source, 
 | Document Processing Worker | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) | `cargo test -p fdai-document-processing-worker` | `fdai-document-processing-worker` |
 | Isolated Executor | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) | `cargo test -p fdai-isolated-executor` | `fdai-isolated-executor` |
 | System Knowledge Service | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) | `cargo test -p fdai-system-knowledge-service` | `fdai-system-knowledge-service` |
-| Operator Console v4 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v4` | `fdai-console-v4` |
+| Operator Console v1 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v1` | `fdai-console-v1` |
 | Domain Core (I/O-free) | [crates/core/fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | `cargo test -p fdai-domain-core` | `fdai-domain-core` |
 | Provider Ports | [crates/ports/fdai-ports](../../../crates/ports/fdai-ports/src/) | `cargo test -p fdai-ports` | `fdai-ports` |
 | Service Contracts | [crates/contracts/fdai-contracts](../../../crates/contracts/fdai-contracts/src/) | `cargo test -p fdai-contracts` | `fdai-contracts` |
@@ -62,7 +62,7 @@ Domain logic is split cleanly between the I/O-free [`fdai-domain-core`](../../..
 | Document Processing Worker | Durable extraction, local Rust OCR, indexing, and publication | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) and [design](../interfaces/document-lifecycle-governance.md) |
 | Isolated Executor | Thor-owned command handling, provider effects, and execution receipts | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) and [design](../decisioning/execution-model.md) |
 | System Knowledge Service | Release-bound repository knowledge retrieval through mutually exclusive Bot Framework or HMAC-authenticated Outgoing Webhook mention ingress, with no operational authority | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) and [design](../interfaces/system-knowledge-service.md) |
-| Operator Console v4 | Pure-Rust Axum SSR operator console with 8 domain hubs, live PostgreSQL read projections, streaming chat, and Typst PDF reports | [console_rs](../../../console_rs/) and [design](../interfaces/operator-console.md) |
+| Operator Console v1 | Pure-Rust Axum SSR operator console with 8 domain hubs, live PostgreSQL read projections, streaming chat, and Typst PDF reports | [console_rs](../../../console_rs/) and [design](../interfaces/operator-console.md) |
 | Lifecycle Hub & Release Hub | Fleet release cataloging, signed bundle governance, and managed upgrade control plane | [lifecycle_rs/hub](../../../lifecycle_rs/hub/) and [lifecycle_rs/release-hub](../../../lifecycle_rs/release-hub/) |
 
 Services depend on [`fdai-contracts`](../../../crates/contracts/fdai-contracts/) and [`fdai-ports`](../../../crates/ports/fdai-ports/), never on another service's implementation crate. Local and deployed composition preserve the same logical topics, idempotency, readiness, and receipt boundaries.

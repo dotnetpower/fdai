@@ -1,11 +1,11 @@
-/* FDAI Console v4 — Unified Client-Side i18n Engine (ko <-> en)
+/* FDAI Console v1 — Unified Client-Side i18n Engine (ko <-> en)
  *
  * Design invariants:
  * - Zero `innerHTML` mutations (DOM `Text.nodeValue`, safe `setAttribute`, `document.title` only).
  * - Lossless round-trip (`ko -> en -> ko`) backed by `WeakMap` original-Korean snapshots.
  * - Zero overhead in default Korean (`ko`) mode: MutationObserver stays disconnected.
  * - Protects code blocks, raw URLs, scripts, styles, and user-typed input values from translation.
- * - Single source of truth synced with `window.fdaiV4Prefs` (`fdai-console-browser-prefs.lang`).
+ * - Single source of truth synced with `window.fdaiV1Prefs` (`fdai-console-browser-prefs.lang`).
  */
 (function () {
   "use strict";

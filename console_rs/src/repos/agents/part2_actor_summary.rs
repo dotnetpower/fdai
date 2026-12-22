@@ -35,7 +35,7 @@ pub async fn fetch_actor_summary(db: &DbHandle) -> Value {
         fetch_supplementary_activities(db),
     );
     let (Ok(totals_res), Ok(actors_res)) = (totals_q, actors_q) else {
-        return db.not_measured("agents", "/api/v4/agents/summary", "postgres_unreachable");
+        return db.not_measured("agents", "/api/v1/agents/summary", "postgres_unreachable");
     };
 
     let tr = totals_res.rows.first().map(Vec::as_slice).unwrap_or(&[]);
@@ -347,7 +347,7 @@ pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<u
         fetch_supplementary_activities(db),
     );
     let (Ok(cnt_res), Ok(list_res)) = (cnt_q, list_q) else {
-        return db.not_measured("agents", "/api/v4/agents/pantheon", "postgres_unreachable");
+        return db.not_measured("agents", "/api/v1/agents/pantheon", "postgres_unreachable");
     };
     let detail_cids: BTreeSet<String> = list_res
         .rows
@@ -652,7 +652,7 @@ pub async fn fetch_handover_stewardship(db: &DbHandle) -> Value {
     );
 
     let Ok(kv_res) = db.query_single_readonly(&kv_sql).await else {
-        return db.not_measured("agents", "/api/v4/agents/handover", "postgres_unreachable");
+        return db.not_measured("agents", "/api/v1/agents/handover", "postgres_unreachable");
     };
     let (parsed, updated_at, source_tag) = if let Some(first_row) = kv_res.rows.first() {
         let raw_json = cell_str(first_row, 0);
@@ -1133,7 +1133,7 @@ pub async fn fetch_activity(
         fetch_supplementary_activities(db),
     );
     let (Ok(list_res), Ok(total_res)) = (list_q, total_q) else {
-        return db.not_measured("agents", "/api/v4/agents/activity", "postgres_unreachable");
+        return db.not_measured("agents", "/api/v1/agents/activity", "postgres_unreachable");
     };
 
     let mut total_matching = total_res
@@ -1457,7 +1457,7 @@ pub async fn fetch_skills(db: &DbHandle) -> Value {
         db.query_single_readonly(wf_sql),
     );
     let (Ok(at_res), Ok(wf_res)) = (at_q, wf_q) else {
-        return db.not_measured("agents", "/api/v4/agents/skills", "postgres_unreachable");
+        return db.not_measured("agents", "/api/v1/agents/skills", "postgres_unreachable");
     };
 
     let (action_types, action_types_revision, action_types_updated_at) =
@@ -1505,7 +1505,7 @@ pub async fn fetch_skills(db: &DbHandle) -> Value {
         .collect();
 
     if action_types.is_empty() && workflows.is_empty() {
-        return db.not_measured("agents", "/api/v4/agents/skills", "skills_catalog_empty");
+        return db.not_measured("agents", "/api/v1/agents/skills", "skills_catalog_empty");
     }
 
     json!({
@@ -1534,14 +1534,14 @@ pub async fn fetch_capabilities(db: &DbHandle) -> Value {
     let Ok(res) = db.query_single_readonly(&sql).await else {
         return db.not_measured(
             "agents",
-            "/api/v4/agents/capabilities",
+            "/api/v1/agents/capabilities",
             "postgres_unreachable",
         );
     };
     let Some(row) = res.rows.first() else {
         return db.not_measured(
             "agents",
-            "/api/v4/agents/capabilities",
+            "/api/v1/agents/capabilities",
             "capabilities_projection_not_found",
         );
     };
@@ -1550,7 +1550,7 @@ pub async fn fetch_capabilities(db: &DbHandle) -> Value {
     let Ok(parsed) = serde_json::from_str::<Value>(&raw) else {
         return db.not_measured(
             "agents",
-            "/api/v4/agents/capabilities",
+            "/api/v1/agents/capabilities",
             "capabilities_projection_invalid_json",
         );
     };
@@ -1622,7 +1622,7 @@ pub async fn fetch_stream_snapshot(db: &DbHandle) -> Value {
         fetch_supplementary_activities(db),
     );
     let (Ok(sum_res), Ok(rec_res)) = (sum_q, rec_q) else {
-        return db.not_measured("agents", "/api/v4/agents/stream", "postgres_unreachable");
+        return db.not_measured("agents", "/api/v1/agents/stream", "postgres_unreachable");
     };
     let stream_cids: BTreeSet<String> = rec_res
         .rows

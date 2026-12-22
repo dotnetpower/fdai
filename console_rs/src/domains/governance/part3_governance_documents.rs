@@ -13,7 +13,7 @@ pub(super) async fn api_governance_documents(
             StatusCode::BAD_REQUEST,
             json!({
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/documents",
+                "endpoint": "/api/v1/governance/documents",
                 "error": governance_error_payload("invalid_authorization_header", msg)
             }),
         );
@@ -23,7 +23,7 @@ pub(super) async fn api_governance_documents(
             StatusCode::BAD_REQUEST,
             json!({
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/documents",
+                "endpoint": "/api/v1/governance/documents",
                 "error": governance_error_payload("invalid_query", msg)
             }),
         );
@@ -40,7 +40,7 @@ pub(super) async fn api_governance_documents(
         let lim = query_usize(&params, "limit");
         let data = gov_repo::fetch_operational_documents_unified(&state.db, col, search, lim).await;
         if is_repo_measured(&data) {
-            return postgres_measured_envelope("/api/v4/governance/documents", data, contract);
+            return postgres_measured_envelope("/api/v1/governance/documents", data, contract);
         }
     }
     let path = build_upstream_path(
@@ -53,7 +53,7 @@ pub(super) async fn api_governance_documents(
         &state,
         &headers,
         &path,
-        "/api/v4/governance/documents",
+        "/api/v1/governance/documents",
         contract,
         move || async move {
             let col_s = params.get("collection").map(String::as_str);
@@ -100,7 +100,7 @@ pub(super) async fn api_governance_documents_save(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/documents";
+    let ep = "/api/v1/governance/documents";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -160,7 +160,7 @@ pub(super) async fn api_governance_documents_analyze_upload(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/documents/analyze-upload";
+    let ep = "/api/v1/governance/documents/analyze-upload";
     let _actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -198,7 +198,7 @@ pub(super) async fn api_governance_documents_commit_upload(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/documents/commit-upload";
+    let ep = "/api/v1/governance/documents/commit-upload";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -274,7 +274,7 @@ pub(super) async fn api_governance_documents_toggle_active(
     AxumPath(doc_id): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/documents/{doc_id}/toggle-active";
+    let ep = "/api/v1/governance/documents/{doc_id}/toggle-active";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -321,7 +321,7 @@ pub(super) async fn api_governance_documents_revert(
     AxumPath(doc_id): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/documents/{doc_id}/revert";
+    let ep = "/api/v1/governance/documents/{doc_id}/revert";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -367,7 +367,7 @@ pub(super) async fn api_governance_documents_delete(
     headers: HeaderMap,
     AxumPath(doc_id): AxumPath<String>,
 ) -> Response {
-    let ep = "/api/v4/governance/documents/{doc_id}";
+    let ep = "/api/v1/governance/documents/{doc_id}";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -397,7 +397,7 @@ pub(super) async fn api_governance_documents_reconcile(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    let ep = "/api/v4/governance/documents/reconcile";
+    let ep = "/api/v1/governance/documents/reconcile";
     if let Err(resp) = check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         return resp;
     }
@@ -421,7 +421,7 @@ pub(super) async fn api_governance_documents_distill(
     AxumPath(doc_id): AxumPath<String>,
     Json(_body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/documents/{doc_id}/distill";
+    let ep = "/api/v1/governance/documents/{doc_id}/distill";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -452,7 +452,7 @@ pub(super) async fn api_governance_documents_causal_infer(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/documents/causal-infer";
+    let ep = "/api/v1/governance/documents/causal-infer";
     let _actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -564,7 +564,7 @@ pub(super) async fn api_governance_trust_routing(
         &state,
         &headers,
         &path,
-        "/api/v4/governance/trust-routing",
+        "/api/v1/governance/trust-routing",
         json!({
             "panel": "trust-routing",
             "tiers": ["T0", "T1", "T2"],
@@ -591,7 +591,7 @@ pub(super) async fn api_governance_scope(
         &state,
         &headers,
         &path,
-        "/api/v4/governance/scope",
+        "/api/v1/governance/scope",
         json!({
             "panel": "scope",
             "axes": ["monitoring", "action"],
@@ -663,7 +663,7 @@ pub(super) async fn api_governance_frameworks(
             let payload = match loaded {
                 Ok(v) | Err(v) => v,
             };
-            return postgres_measured_envelope("/api/v4/governance/frameworks", payload, contract);
+            return postgres_measured_envelope("/api/v1/governance/frameworks", payload, contract);
         }
         let payload =
             gov_repo::fetch_csa_assessment(&db, csa_key, search.as_deref(), lim, off).await;
@@ -672,7 +672,7 @@ pub(super) async fn api_governance_frameworks(
             json!({
                 "source": "official-catalog-offline",
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/frameworks",
+                "endpoint": "/api/v1/governance/frameworks",
                 "measurement_state": "not-measured",
                 "measurement_status": "not-measured",
                 "contract": contract,
@@ -718,7 +718,7 @@ pub(super) async fn api_governance_frameworks(
         };
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
-                "/api/v4/governance/frameworks",
+                "/api/v1/governance/frameworks",
                 db_payload,
                 fw_contract,
             );
@@ -728,7 +728,7 @@ pub(super) async fn api_governance_frameworks(
         &state,
         &headers,
         &path,
-        "/api/v4/governance/frameworks",
+        "/api/v1/governance/frameworks",
         fw_contract,
         move || async move {
             let fw = params.get("framework").map(String::as_str);
@@ -846,7 +846,7 @@ pub(super) async fn api_governance_frameworks_summary(
             json!({
                 "source": "official-catalog-offline",
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/frameworks/summary",
+                "endpoint": "/api/v1/governance/frameworks/summary",
                 "measurement_state": "not-measured",
                 "measurement_status": "not-measured",
                 "contract": contract,
@@ -920,7 +920,7 @@ pub(super) async fn api_governance_frameworks_summary(
     let payload = match loaded {
         Ok(v) | Err(v) => v,
     };
-    postgres_measured_envelope("/api/v4/governance/frameworks/summary", payload, contract)
+    postgres_measured_envelope("/api/v1/governance/frameworks/summary", payload, contract)
 }
 
 pub(super) async fn api_governance_rule_request_verify(
@@ -928,7 +928,7 @@ pub(super) async fn api_governance_rule_request_verify(
     headers: HeaderMap,
     AxumPath(rule_id): AxumPath<String>,
 ) -> Response {
-    let ep = "/api/v4/governance/rules/{rule_id}/request-verify";
+    let ep = "/api/v1/governance/rules/{rule_id}/request-verify";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -1074,7 +1074,7 @@ pub(super) async fn api_governance_interviews_queue(
         json!({
             "source": if state.db.is_configured() { "postgres-direct" } else { "offline" },
             "domain": "governance",
-            "endpoint": "/api/v4/governance/interviews/queue",
+            "endpoint": "/api/v1/governance/interviews/queue",
             "measurement_state": mstate,
             "execution_authority": false,
             "data": data
@@ -1095,7 +1095,7 @@ pub(super) async fn api_governance_assessment_interviews_list(
         json!({
             "source": if state.db.is_configured() { "postgres-direct" } else { "offline" },
             "domain": "governance",
-            "endpoint": "/api/v4/governance/assessments/interviews",
+            "endpoint": "/api/v1/governance/assessments/interviews",
             "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
             "execution_authority": false,
             "data": {
@@ -1119,7 +1119,7 @@ pub(super) async fn api_governance_assessment_interviews_save(
             StatusCode::FORBIDDEN,
             json!({
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/assessments/interviews",
+                "endpoint": "/api/v1/governance/assessments/interviews",
                 "persisted": false,
                 "error": governance_error_payload("cross_origin_forbidden", msg)
             }),
@@ -1130,7 +1130,7 @@ pub(super) async fn api_governance_assessment_interviews_save(
             status,
             json!({
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/assessments/interviews",
+                "endpoint": "/api/v1/governance/assessments/interviews",
                 "persisted": false,
                 "error": err_val
             }),
@@ -1180,7 +1180,7 @@ pub(super) async fn api_governance_assessment_interviews_save(
                 json!({
                     "source": "postgres-direct",
                     "domain": "governance",
-                    "endpoint": "/api/v4/governance/assessments/interviews",
+                    "endpoint": "/api/v1/governance/assessments/interviews",
                     "measurement_state": "measured",
                     "execution_authority": false,
                     "persisted": true,
@@ -1194,7 +1194,7 @@ pub(super) async fn api_governance_assessment_interviews_save(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": "/api/v4/governance/assessments/interviews",
+                    "endpoint": "/api/v1/governance/assessments/interviews",
                     "persisted": false,
                     "error": err_val
                 }),
@@ -1233,7 +1233,7 @@ pub(super) async fn api_governance_security_posture(
         StatusCode::OK,
         json!({
             "domain": "governance",
-            "endpoint": "/api/v4/governance/security/posture",
+            "endpoint": "/api/v1/governance/security/posture",
             "measurement_state": mstate,
             "data": data
         }),
@@ -1312,7 +1312,7 @@ pub(super) async fn api_governance_security_cves(
         StatusCode::OK,
         json!({
             "domain": "governance",
-            "endpoint": "/api/v4/governance/security/cves",
+            "endpoint": "/api/v1/governance/security/cves",
             "measurement_state": mstate,
             "data": data
         }),
@@ -1331,7 +1331,7 @@ pub(super) async fn api_governance_security_cves_sync(
             StatusCode::FORBIDDEN,
             json!({
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/security/cves/sync",
+                "endpoint": "/api/v1/governance/security/cves/sync",
                 "error": governance_error_payload("cross_origin_forbidden", msg)
             }),
         );
@@ -1341,7 +1341,7 @@ pub(super) async fn api_governance_security_cves_sync(
             status,
             json!({
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/security/cves/sync",
+                "endpoint": "/api/v1/governance/security/cves/sync",
                 "error": err_val
             }),
         );
@@ -1361,7 +1361,7 @@ pub(super) async fn api_governance_security_cves_sync(
         http_status,
         json!({
             "domain": "governance",
-            "endpoint": "/api/v4/governance/security/cves/sync",
+            "endpoint": "/api/v1/governance/security/cves/sync",
             "measurement_state": if status == "synced" || status == "partial" { "measured" } else { "not-measured" },
             "execution_authority": false,
             "data": data
@@ -1385,7 +1385,7 @@ pub(super) async fn api_governance_security_unknown_vulns(
         StatusCode::OK,
         json!({
             "domain": "governance",
-            "endpoint": "/api/v4/governance/security/unknown-vulns",
+            "endpoint": "/api/v1/governance/security/unknown-vulns",
             "measurement_state": mstate,
             "data": data
         }),
@@ -1470,7 +1470,7 @@ pub(super) async fn api_governance_security_subscription_shield(
                     obj.insert("alerts".to_string(), Value::Array(alerts));
                 }
                 return measured_envelope(
-                    "/api/v4/governance/security/subscription-shield",
+                    "/api/v1/governance/security/subscription-shield",
                     merged,
                     json!({ "panel": "rules", "autonomy_mode": "shadow", "requires_hil_approval": true }),
                 );
@@ -1482,7 +1482,7 @@ pub(super) async fn api_governance_security_subscription_shield(
         let data = load_live_subscription_shield_cached(&state.db).await;
         if is_repo_measured(&data) {
             return postgres_measured_envelope(
-                "/api/v4/governance/security/subscription-shield",
+                "/api/v1/governance/security/subscription-shield",
                 data,
                 json!({ "panel": "rules", "autonomy_mode": "shadow", "requires_hil_approval": true }),
             );
@@ -1492,7 +1492,7 @@ pub(super) async fn api_governance_security_subscription_shield(
             json!({
                 "source": "postgres-direct",
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/security/subscription-shield",
+                "endpoint": "/api/v1/governance/security/subscription-shield",
                 "measurement_state": "not-measured",
                 "execution_authority": false,
                 "data": data
@@ -1505,7 +1505,7 @@ pub(super) async fn api_governance_security_subscription_shield(
         json!({
             "source": "console-fallback",
             "domain": "governance",
-            "endpoint": "/api/v4/governance/security/subscription-shield",
+            "endpoint": "/api/v1/governance/security/subscription-shield",
             "measurement_state": "not-measured",
             "execution_authority": false,
             "data": {
@@ -1570,7 +1570,7 @@ pub(super) async fn api_governance_ontology_lineage_graph(
         StatusCode::OK,
         json!({
             "domain": "governance",
-            "endpoint": "/api/v4/governance/ontology/lineage/graph",
+            "endpoint": "/api/v1/governance/ontology/lineage/graph",
             "measurement_state": mstate,
             "data": data
         }),

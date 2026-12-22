@@ -571,19 +571,19 @@ mod tests {
         assert_eq!(
             resolve_console_public_base_url(
                 Some("https://console.example.com/overview"),
-                "http://127.0.0.1:5290/api/v4/chat/messages",
+                "http://127.0.0.1:5290/api/v1/chat/messages",
             ),
             (String::from("https://console.example.com"), false)
         );
         assert_eq!(
-            resolve_console_public_base_url(None, "http://127.0.0.1:5290/api/v4/chat/messages"),
+            resolve_console_public_base_url(None, "http://127.0.0.1:5290/api/v1/chat/messages"),
             (String::from("http://127.0.0.1:5290"), true)
         );
         // Reject userinfo and non-http schemes, falling back cleanly.
         assert_eq!(
             resolve_console_public_base_url(
                 Some("https://user:pass@evil.example.com"),
-                "http://127.0.0.1:5290/api/v4/chat/messages",
+                "http://127.0.0.1:5290/api/v1/chat/messages",
             ),
             (String::from("http://127.0.0.1:5290"), true)
         );

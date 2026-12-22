@@ -1071,7 +1071,7 @@
     }
     if (enCatalogLoadPromise) return enCatalogLoadPromise;
     enCatalogLoadPromise = new Promise((resolve) => {
-      const ver = window.__FDAI_V4_BOOTSTRAP__?.assetVersions?.i18nCatalog;
+      const ver = window.__FDAI_V1_BOOTSTRAP__?.assetVersions?.i18nCatalog;
       const s = document.createElement("script");
       s.src = ver ? `/assets/fdai-console-i18n-catalog.js?v=${encodeURIComponent(ver)}` : "/assets/fdai-console-i18n-catalog.js";
       s.async = true;
@@ -1127,8 +1127,8 @@
 
   function setLang(lang) {
     const resolved = lang === "en" ? "en" : "ko";
-    if (window.fdaiV4Prefs && typeof window.fdaiV4Prefs.set === "function") {
-      window.fdaiV4Prefs.set({ lang: resolved });
+    if (window.fdaiV1Prefs && typeof window.fdaiV1Prefs.set === "function") {
+      window.fdaiV1Prefs.set({ lang: resolved });
     } else {
       try {
         const cur = JSON.parse(localStorage.getItem(BROWSER_PREFS_KEY) || "{}");
@@ -1194,7 +1194,7 @@
     }
   }
 
-  window.fdaiV4I18n = {
+  window.fdaiV1I18n = {
     getLang: () => currentLang,
     isEn: () => currentLang === "en",
     setLang,

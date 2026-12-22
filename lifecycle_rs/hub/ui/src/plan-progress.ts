@@ -37,7 +37,7 @@ const COMPONENT_ROLLOUT_RANK: Record<string, number> = {
   "document-processing-worker": 4,
   "isolated-executor": 5,
   "system-knowledge-service": 6,
-  "console-v4": 7,
+  "console-v1": 7,
 };
 
 /** Format elapsed milliseconds as a compact localized duration string. */

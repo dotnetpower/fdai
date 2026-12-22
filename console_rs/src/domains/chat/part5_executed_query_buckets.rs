@@ -558,11 +558,11 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
     let source_name = if upstream_measured {
         "operator-service"
     } else if is_local_conversational {
-        "console-v4-conversation"
+        "console-v1-conversation"
     } else if db_measured {
         "postgres-direct"
     } else {
-        "console-v4-rust"
+        "console-v1-rust"
     };
     let policy_guard = if req.mutation_blocked {
         "read_only_mutation_blocked"
@@ -574,7 +574,7 @@ pub(super) fn build_chat_turn_bundle_with_timings_and_focus(
         build_mutation_blocked_reply(req)
     } else if let Some(up_answer) = &upstream.answer {
         if conv_kind != ConversationalKind::Operational
-            || upstream.source.as_deref() == Some("console-v4-conversation")
+            || upstream.source.as_deref() == Some("console-v1-conversation")
             || is_clean_conversational_or_meta_prompt(&req.prompt)
         {
             let (_fallback, _cites, _prop, next_chips, tag) =
@@ -1024,7 +1024,7 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
     // 5. evidence (includes full trajectory snapshot)
     let has_db_ctx = db_measured || (upstream_measured && db_evidence.is_some());
     let lineage = if is_clean_conversational_or_meta_prompt(&req.prompt)
-        || bundle.source_name == "console-v4-conversation"
+        || bundle.source_name == "console-v1-conversation"
         || classify_conversational_kind(&req.prompt).skips_db_lookup()
     {
         json!({ "nodes": [], "edges": [] })
@@ -1080,7 +1080,7 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
 
     // 6. done (compatible with fdai-http-runtime /chat/stream contract)
     let model_name = if req.mutation_blocked {
-        "console-v4-policy-guard".to_string()
+        "console-v1-policy-guard".to_string()
     } else if upstream_measured {
         upstream
             .model
@@ -1092,7 +1092,7 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
         upstream
             .model
             .clone()
-            .unwrap_or_else(|| "console-v4-not-measured".to_string())
+            .unwrap_or_else(|| "console-v1-not-measured".to_string())
     };
     let verification = if req.mutation_blocked {
         json!({
@@ -1208,7 +1208,7 @@ pub(super) fn build_chat_sse_events_from_bundle_with_opts(
         upstream.verification.clone().unwrap_or_else(|| {
             json!({
                 "status": "not-measured",
-                "authority": "console-v4-read-only-fallback",
+                "authority": "console-v1-read-only-fallback",
                 "checks_completed": 3,
                 "checks_total": 3,
                 "evidence_refs": ["boundary:read-only", "guard:seven-safeguards", "upstream:not-measured"],

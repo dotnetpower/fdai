@@ -448,7 +448,7 @@
         btn.disabled = true;
         btn.setAttribute("aria-busy", "true");
         btn.textContent = "이전 기록 조회 중...";
-        liveFetchJson("/api/v4/evidence/audit?from_seq=" + encodeURIComponent(String(rec.prevSeq)) + "&through_seq=" + encodeURIComponent(String(rec.prevSeq)) + "&limit=1", "audit-prev-chain")
+        liveFetchJson("/api/v1/evidence/audit?from_seq=" + encodeURIComponent(String(rec.prevSeq)) + "&through_seq=" + encodeURIComponent(String(rec.prevSeq)) + "&limit=1", "audit-prev-chain")
           .then(function (res) {
             btn.removeAttribute("aria-busy");
             if (!isEvidenceLiveMode() || (res && res.aborted)) {

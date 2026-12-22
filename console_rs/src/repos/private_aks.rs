@@ -1,5 +1,5 @@
 //! Live PostgreSQL repository for Private AKS Outbound Connector discovery, recommendation,
-//! operator configuration, and audited HIL approval submission in Console v4.
+//! operator configuration, and audited HIL approval submission in Console v1.
 //!
 //! Reads real `ontology_resource` rows (`private_cluster_enabled = true`) and `state_kv` records
 //! without fabricating health or mutating clusters (`execution_authority = false`).
@@ -218,7 +218,7 @@ pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/private-aks/proposals",
+            "/api/v1/operations/private-aks/proposals",
             "postgres_unreachable",
         );
     };
@@ -628,7 +628,7 @@ pub async fn fetch_active_operations_jobs(db: &DbHandle, jobs: &PrivateAksJobReg
                 obj.entry(String::from("href"))
                     .or_insert_with(|| Value::String(String::from("/operations/provision")));
                 obj.entry(String::from("cancel_url")).or_insert_with(|| {
-                    Value::String(format!("/api/v4/operations/private-aks/jobs/{cref}/cancel"))
+                    Value::String(format!("/api/v1/operations/private-aks/jobs/{cref}/cancel"))
                 });
             }
             val

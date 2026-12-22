@@ -281,8 +281,8 @@
     const SAMPLE_AGENTS_SNAPSHOT = JSON.parse(JSON.stringify(AGENTS));
 
     function isLiveModeNow() {
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function") {
-        return Boolean(window.fdaiV4Live.isLiveMode());
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
+        return Boolean(window.fdaiV1Live.isLiveMode());
       }
       const active = document.querySelector("[data-data-mode].is-active");
       return !active || active.getAttribute("data-data-mode") === "live";
@@ -464,8 +464,8 @@
 
     function enhanceAgentAction(button) {
       const label = extractCleanActionLabel(button);
-      const translatedLabel = (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function")
-        ? window.fdaiV4I18n.t(label)
+      const translatedLabel = (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function")
+        ? window.fdaiV1I18n.t(label)
         : label;
       if (!button.hasAttribute("data-ut-title")) button.setAttribute("data-ut-title", translatedLabel);
       if (!button.hasAttribute("data-ut-body")) {
@@ -941,7 +941,7 @@
       "fdai.delivery.ontology_projection": "온톨로지 그래프 프로젝터 (Muninn)",
       "fdai-aks-observer-provision-executor": "AKS 관측기 실행기 (Thor/Vidar)",
       "local-console-operator": "콘솔 운영자 요청·승인 (Var/Odin)",
-      "console-v4-operator": "콘솔 감사 기록기 (Saga)",
+      "console-v1-operator": "콘솔 감사 기록기 (Saga)",
       "fdai.system": "시스템 조정기 (Odin)"
     };
 
@@ -1176,9 +1176,9 @@
 
     const H = {
       humanize() {
-        return (window.fdaiV4Humanize && typeof window.fdaiV4Humanize === "object")
-          ? window.fdaiV4Humanize
-          : (window.fdaiV4Live && window.fdaiV4Live.humanize) || null;
+        return (window.fdaiV1Humanize && typeof window.fdaiV1Humanize === "object")
+          ? window.fdaiV1Humanize
+          : (window.fdaiV1Live && window.fdaiV1Live.humanize) || null;
       },
       resourceType(raw) {
         const s = String(raw || "").trim();

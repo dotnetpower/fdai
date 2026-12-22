@@ -1019,7 +1019,7 @@ pub fn resolve_planned_resources(
             "Microsoft.App/containerApps",
             "Console web app",
             "콘솔 웹 앱",
-            String::from("ca-fdai-console-v4"),
+            String::from("ca-fdai-console-v1"),
             build_for("ca_console", "container_app", "ca", "web", "", "1", false),
             None,
         ));

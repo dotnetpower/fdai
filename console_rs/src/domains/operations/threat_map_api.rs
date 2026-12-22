@@ -1,4 +1,4 @@
-//! Live Threat Detection Map HTTP API (`GET /api/v4/operations/threat-map`).
+//! Live Threat Detection Map HTTP API (`GET /api/v1/operations/threat-map`).
 //!
 //! Combines PostgreSQL direct threat telemetry (`ops_repo::fetch_threat_map`) with
 //! optional upstream `operator-service` Subscription Shield inbox alerts when reachable.
@@ -174,7 +174,7 @@ pub(super) async fn api_operations_threat_map(
             }
             return postgres_direct_response(
                 "threat-map",
-                "/api/v4/operations/threat-map",
+                "/api/v1/operations/threat-map",
                 db_val,
                 json!({
                     "covered_panels": ["threat-map"],
@@ -192,7 +192,7 @@ pub(super) async fn api_operations_threat_map(
             StatusCode::OK,
             json!({
                 "panel": "threat-map",
-                "endpoint": "/api/v4/operations/threat-map",
+                "endpoint": "/api/v1/operations/threat-map",
                 "measurement_status": "measured",
                 "source": "operator-service",
                 "execution_authority": false,
@@ -223,7 +223,7 @@ pub(super) async fn api_operations_threat_map(
 
     let mut env = state.upstream.not_measured_envelope(
         "operations",
-        "/api/v4/operations/threat-map",
+        "/api/v1/operations/threat-map",
         not_measured_reason(&shield_up),
     );
     if let Value::Object(ref mut map) = env {
@@ -1023,13 +1023,13 @@ pub(super) fn detect_airgapped_telemetry(
     (detected, surfaces)
 }
 
-/// Read-only authoritative threat signature catalog endpoint (`GET /api/v4/operations/threat-map/rules`).
+/// Read-only authoritative threat signature catalog endpoint (`GET /api/v1/operations/threat-map/rules`).
 pub(super) async fn api_operations_threat_map_rules() -> Response {
     json_no_store_response(
         StatusCode::OK,
         json!({
             "panel": "threat-map",
-            "endpoint": "/api/v4/operations/threat-map/rules",
+            "endpoint": "/api/v1/operations/threat-map/rules",
             "execution_authority": false,
             "summary": fdai_domain_core::subscription_security_shield::threat_catalog_summary_json(),
             "rules": fdai_domain_core::subscription_security_shield::threat_catalog_rules_json(),
@@ -1094,7 +1094,7 @@ pub(super) async fn api_operations_threat_map_ingest(
         StatusCode::OK,
         json!({
             "panel": "threat-map",
-            "endpoint": "/api/v4/operations/threat-map/ingest",
+            "endpoint": "/api/v1/operations/threat-map/ingest",
             "air_gapped_ready": true,
             "external_dependencies": 0,
             "actor": verified_actor,
@@ -1134,7 +1134,7 @@ mod tests {
                     "bucket": "2026-04-01T00:04:00Z",
                     "total_requests": 4200,
                     "unique_ips": 1450,
-                    "top_path": "/api/v4/login",
+                    "top_path": "/api/v1/login",
                     "top_source_ip": "45.95.147.22",
                     "target_resource": "appgw-krc-01"
                 }),

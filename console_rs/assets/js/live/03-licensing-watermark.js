@@ -46,7 +46,7 @@
     const timeout = setTimeout(() => request.abort(), requestMs);
     try {
       // Reload bypasses the shared Console GET deduplicator and its in-memory cache.
-      const response = await fetch("/api/v4/console/licensing/notice", {
+      const response = await fetch("/api/v1/console/licensing/notice", {
         cache: "reload",
         credentials: "same-origin",
         redirect: "error",

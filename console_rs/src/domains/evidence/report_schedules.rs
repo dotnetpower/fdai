@@ -1,5 +1,5 @@
 //! HTTP API handlers for Scheduled Operational & Security Report Email Delivery
-//! (`GET/POST /api/v4/evidence/reports/schedules`, `PATCH/DELETE .../schedules/{id}`,
+//! (`GET/POST /api/v1/evidence/reports/schedules`, `PATCH/DELETE .../schedules/{id}`,
 //! `POST .../schedules/{id}/run-now`).
 
 use axum::{

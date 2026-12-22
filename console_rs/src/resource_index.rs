@@ -1,4 +1,4 @@
-//! Ultra-fast in-memory resource autocomplete index for FDAI Console v4.
+//! Ultra-fast in-memory resource autocomplete index for FDAI Console v1.
 //!
 //! Eliminates per-keystroke multi-query PostgreSQL full scans by maintaining a
 //! bounded, read-only, stale-while-revalidate snapshot of `ontology_resource`

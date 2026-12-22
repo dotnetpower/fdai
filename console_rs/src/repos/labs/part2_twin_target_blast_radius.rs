@@ -184,7 +184,7 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "labs",
-            "/api/v4/labs/forecast-learning",
+            "/api/v1/labs/forecast-learning",
             "postgres_unreachable",
         );
     };
@@ -469,7 +469,7 @@ pub async fn fetch_conversation_assurance(db: &DbHandle) -> Value {
     else {
         return db.not_measured(
             "labs",
-            "/api/v4/labs/conversation-assurance",
+            "/api/v1/labs/conversation-assurance",
             "postgres_unreachable",
         );
     };
@@ -831,7 +831,7 @@ pub async fn fetch_context_comparisons(db: &DbHandle) -> Value {
     else {
         return db.not_measured(
             "labs",
-            "/api/v4/labs/context-comparisons",
+            "/api/v1/labs/context-comparisons",
             "postgres_unreachable",
         );
     };

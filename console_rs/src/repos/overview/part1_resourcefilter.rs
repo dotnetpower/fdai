@@ -1654,7 +1654,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
     let (Ok(a), Ok(r), Ok(i)) = (audit, resources, incidents) else {
         return db.not_measured(
             "overview",
-            "/api/v4/overview/summary",
+            "/api/v1/overview/summary",
             "postgres_unreachable",
         );
     };

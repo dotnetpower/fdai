@@ -1,16 +1,16 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: fdai-console-v4
+  name: fdai-console-v1
 spec:
   replicas: 2
   selector:
     matchLabels:
-      app: fdai-console-v4
+      app: fdai-console-v1
   template:
     metadata:
       labels:
-        app: fdai-console-v4
+        app: fdai-console-v1
     spec:
       securityContext:
         runAsNonRoot: true
@@ -20,8 +20,8 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       containers:
-        - name: console-v4
-          image: fdai-console-v4:distroless
+        - name: console-v1
+          image: fdai-console-v1:distroless
           ports:
             - containerPort: 5290
           env:
@@ -39,9 +39,9 @@ spec:
               value: "/usr/bin/chromium"
             - name: FDAI_SITE_CAPTURE_DIR
               value: "/tmp/fdai-site-login-captures"
-            - name: FDAI_CONSOLE_V4_HOST
+            - name: FDAI_CONSOLE_V1_HOST
               value: "0.0.0.0"
-            - name: FDAI_CONSOLE_V4_PORT
+            - name: FDAI_CONSOLE_V1_PORT
               value: "5290"
             - name: FDAI_OPERATOR_URL
               value: "http://fdai-operator-service:8010"
@@ -57,7 +57,7 @@ spec:
               value: "http://fdai-system-knowledge-service:8016"
             - name: FDAI_STENCIL_ENFORCE_INACTIVE_MENUS
               value: "1"
-            - name: FDAI_CONSOLE_V4_ALLOW_DB_WRITES
+            - name: FDAI_CONSOLE_V1_ALLOW_DB_WRITES
               value: "1"
             - name: FDAI_EASM_MONITORED_DOMAINS
               valueFrom:

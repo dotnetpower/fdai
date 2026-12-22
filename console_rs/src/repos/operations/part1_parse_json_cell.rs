@@ -48,7 +48,10 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                      AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                      AND NOT EXISTS ( \
                        SELECT 1 FROM state_kv dec \
-                       WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                       WHERE dec.key IN ( \
+                         'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)), \
+                         'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                       ) \
                      )";
     let find_sql =
         "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'";
@@ -93,7 +96,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
     else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/summary",
+            "/api/v1/operations/summary",
             "postgres_unreachable",
         );
     };
@@ -239,7 +242,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                          AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                          AND NOT EXISTS ( \
                            SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
                          )";
     let hil_top_sql = "SELECT kv.key, kv.value::text, \
                        to_char(kv.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -248,7 +251,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                          AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                          AND NOT EXISTS ( \
                            SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
                          ) \
                        ORDER BY kv.updated_at DESC LIMIT 8";
     let src_sql = "SELECT key, value::text, \
@@ -391,7 +394,7 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
     else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/live",
+            "/api/v1/operations/live",
             "postgres_unreachable",
         );
     };
@@ -684,7 +687,7 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                          AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                          AND NOT EXISTS ( \
                            SELECT 1 FROM state_kv dec \
-                           WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                           WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
                          )";
     let hil_sql = "SELECT kv.key, kv.value::text, \
                    to_char(kv.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
@@ -693,7 +696,10 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                      AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                      AND NOT EXISTS ( \
                        SELECT 1 FROM state_kv dec \
-                       WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                       WHERE dec.key IN ( \
+                         'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)), \
+                         'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                       ) \
                      ) \
                    ORDER BY kv.updated_at DESC LIMIT 16";
     let snap_sql = "SELECT \
@@ -783,7 +789,7 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
     else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/live/stream",
+            "/api/v1/operations/live/stream",
             "postgres_unreachable",
         );
     };
@@ -1121,7 +1127,7 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
     let Ok(res) = obs_res else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/gpu",
+            "/api/v1/operations/gpu",
             "postgres_unreachable",
         );
     };
@@ -1507,11 +1513,11 @@ pub async fn fetch_incidents_filtered_scoped(
     );
     let local_inc_sql = "SELECT key, value::text, \
                          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                         FROM state_kv WHERE key LIKE 'console_v4:operations:incident:%' \
+                         FROM state_kv WHERE (key LIKE 'console_v1:operations:incident:%' OR key LIKE 'console_v4:operations:incident:%') \
                          ORDER BY updated_at DESC LIMIT 30";
     let local_int_sql = "SELECT key, value::text, \
                          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                         FROM state_kv WHERE key LIKE 'console_v4:operations:intervention:%' \
+                         FROM state_kv WHERE (key LIKE 'console_v1:operations:intervention:%' OR key LIKE 'console_v4:operations:intervention:%') \
                          ORDER BY updated_at DESC LIMIT 50";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
 
@@ -1523,7 +1529,7 @@ pub async fn fetch_incidents_filtered_scoped(
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/incidents",
+            "/api/v1/operations/incidents",
             "postgres_unreachable",
         );
     };
@@ -1721,7 +1727,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                        ) \
                        AND NOT EXISTS ( \
                          SELECT 1 FROM state_kv dec \
-                         WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                         WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
                        ) \
                    ) \
                    FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'";
@@ -1735,7 +1741,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 60";
     let dec_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM state_kv WHERE key LIKE 'console_v4:operations:hil_decision:%' \
+                   FROM state_kv WHERE (key LIKE 'console_v1:operations:hil_decision:%' OR key LIKE 'console_v4:operations:hil_decision:%') \
                    ORDER BY updated_at DESC LIMIT 60";
     let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), \
                      COALESCE(entry->>'approval_id', ''), \
@@ -1750,7 +1756,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/hil-queue",
+            "/api/v1/operations/hil-queue",
             "postgres_unreachable",
         );
     };

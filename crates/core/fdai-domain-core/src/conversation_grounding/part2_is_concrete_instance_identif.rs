@@ -95,7 +95,7 @@ pub(super) fn is_concrete_instance_identifier(tok: &str) -> bool {
 
     // Short prefixes that can collide with ordinary English compounds (`ci-cd`, `ca-cert`,
     // `app-service`, `sub-domain`, `pod-security`) require either a digit or 2+ hyphens
-    // (e.g. `ca-fdai-operator`, `ci-fdai-console-v4`, `pod-web-01`, `sub-001`).
+    // (e.g. `ca-fdai-operator`, `ci-fdai-console-v1`, `pod-web-01`, `sub-001`).
     let compound_known_prefix = ["ca-", "ci-", "sub-", "pod-", "app-", "func-"]
         .iter()
         .any(|p| low.starts_with(p));

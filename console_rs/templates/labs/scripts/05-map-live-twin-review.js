@@ -994,8 +994,8 @@
           }
         });
         probePanelApi(activePid, buildActiveLabQuery(activePid), { force: true });
-        if (window.fdaiV4Live && typeof window.fdaiV4Live.getLastPulse === "function") {
-          const lastP = window.fdaiV4Live.getLastPulse();
+        if (window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function") {
+          const lastP = window.fdaiV1Live.getLastPulse();
           if (lastP) {
             lastLabPulseTick = -1;
             handleLabLivePulse(lastP);
@@ -1005,7 +1005,7 @@
     }
 
     function syncLabsLocaleAwareElements(rootEl) {
-      const i18n = window.fdaiV4I18n;
+      const i18n = window.fdaiV1I18n;
       if (!i18n || typeof i18n.isEn !== "function" || typeof i18n.translate !== "function") return;
       const isEn = i18n.isEn();
       const scope = rootEl || document.getElementById("fdaiMain") || document;
@@ -1058,7 +1058,7 @@
     window.addEventListener("fdai:locale-change", (ev) => {
       const lang = ev && ev.detail && (ev.detail.lang === "en" || ev.detail.lang === "ko")
         ? ev.detail.lang
-        : (window.fdaiV4I18n && window.fdaiV4I18n.isEn && window.fdaiV4I18n.isEn() ? "en" : "ko");
+        : (window.fdaiV1I18n && window.fdaiV1I18n.isEn && window.fdaiV1I18n.isEn() ? "en" : "ko");
       const activePid = getActivePanelId();
       const mainEl = document.getElementById("fdaiMain");
       const drawerEl = document.getElementById("fdaiDrawerBackdrop");
@@ -1075,9 +1075,9 @@
         renderTwinSimReport(lastSimReport);
       }
 
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.apply === "function") {
-        if (mainEl) window.fdaiV4I18n.apply(lang, mainEl);
-        if (drawerEl) window.fdaiV4I18n.apply(lang, drawerEl);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.apply === "function") {
+        if (mainEl) window.fdaiV1I18n.apply(lang, mainEl);
+        if (drawerEl) window.fdaiV1I18n.apply(lang, drawerEl);
       }
       syncLabsLocaleAwareElements(mainEl);
       enhancePanelTips(activePid);
@@ -1106,7 +1106,7 @@
       }
       const m = location.hash.match(/tab=([a-z0-9-]+)/i);
       if (m && LAB_IDS.has(m[1])) return m[1];
-      return window.__FDAI_V4_BOOTSTRAP__?.defaultPanel || "labs";
+      return window.__FDAI_V1_BOOTSTRAP__?.defaultPanel || "labs";
     }
 
     window.addEventListener("DOMContentLoaded", () => {

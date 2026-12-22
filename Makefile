@@ -1,10 +1,10 @@
 # Convenience targets (100% Pure-Rust workspace & local dev stack):
 #   `dev-*`            - local dev stack (pgvector + Redpanda + ClamAV), see `infra/local/`.
 #   `build*`           - selective module builds (`make modules`, `make build MODULES="core console"`).
-#   `console-v4-up`    - Pure-Rust FDAI Console v4 web server on 127.0.0.1:5290.
+#   `console-v1-up`    - Pure-Rust FDAI Console v1 web server on 127.0.0.1:5290.
 #   `release-hub-up`   - Pure-Rust FDAI Release Hub server + UI on 127.0.0.1:8022.
 #   `lifecycle-hub-up` - Pure-Rust FDAI Lifecycle Hub server + UI on 127.0.0.1:8021.
-#   `rust-fullstack-*` - Pure-Rust Axum services + Hubs + Console v4 (supports `FDAI_MODULES=...`).
+#   `rust-fullstack-*` - Pure-Rust Axum services + Hubs + Console v1 (supports `FDAI_MODULES=...`).
 #   `lint`, `format`, `test`, `gates`, `xtask`, `check` - Pure-Rust validation entry points.
 #
 # Fresh clones default to `--locked` so Cargo downloads exact Cargo.lock dependencies once.
@@ -27,7 +27,7 @@ endif
 	modules build build-core build-console build-services build-hubs build-security \
 	build-benchmarks build-tools build-fdai-log-win build-analyzer build-analyzer-lite build-all \
 	check-modules lint-fast test-modules \
-	console-v4-up release-hub-up lifecycle-hub-up lint format test test-timings xtask check-migrations gates check \
+	console-v1-up release-hub-up lifecycle-hub-up lint format test test-timings xtask check-migrations gates check \
 	leaderboard-list leaderboard-scaffold leaderboard-validate leaderboard-probe leaderboard-eval-all \
 	pre-commit-install hooks-install azd-up genesis-up
 
@@ -46,14 +46,14 @@ dev-logs: ## tail postgres + redpanda logs (optional: SERVICE=postgres)
 dev-nuke: ## stop the stack AND drop its volumes (fresh state next `dev-up`)
 	@docker compose -f infra/local/docker-compose.yml down -v
 
-rust-fullstack-up: ## build and start all 9 Pure-Rust Axum services + Hubs + Console v4
+rust-fullstack-up: ## build and start all 9 Pure-Rust Axum services + Hubs + Console v1
 	@bash deploy_rs/start-fullstack-rust.sh
 
 rust-fullstack-down: ## stop the local Pure-Rust fullstack services
 	@bash deploy_rs/stop-fullstack-rust.sh
 
-console-v4-up: ## run Pure-Rust FDAI Console v4 server on 127.0.0.1:5290
-	@bash -c 'set -a; [ -f .fdai/local-runtime.env ] && . ./.fdai/local-runtime.env; set +a; exec cargo run $(CARGO_FLAGS) -p fdai-console-v4 -- --host 127.0.0.1 --port 5290'
+console-v1-up: ## run Pure-Rust FDAI Console v1 server on 127.0.0.1:5290
+	@bash -c 'set -a; [ -f .fdai/local-runtime.env ] && . ./.fdai/local-runtime.env; set +a; exec cargo run $(CARGO_FLAGS) -p fdai-console-v1 -- --host 127.0.0.1 --port 5290'
 
 release-hub-up: ## run Pure-Rust FDAI Release Hub server + UI on 127.0.0.1:8022
 	cargo run $(CARGO_FLAGS) -p fdai-release-hub -- --host 127.0.0.1 --port 8022 --static-dir lifecycle_rs/release-hub/ui/dist
@@ -89,7 +89,7 @@ test-modules: ## cargo test only selected modules (e.g. make test-modules MODULE
 build-core: ## build core runtime crates + control-plane + operator-service
 	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) core
 
-build-console: ## build only Pure-Rust Console v4 (fdai-console-v4)
+build-console: ## build only Pure-Rust Console v1 (fdai-console-v1)
 	@CARGO_FLAGS="$(CARGO_FLAGS)" bash scripts/build/build-modules.sh --mode build $(BUILD_PROFILE_FLAG) console
 
 build-services: ## build all 6 services_rs microservices
@@ -157,11 +157,11 @@ leaderboard-validate: ## validate all generated official submission packs in .fd
 		cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- validate --benchmark "$$id" --dir ".fdai/leaderboards/$$id" || exit 1; \
 	done
 
-leaderboard-probe: ## run live 10-case mini-model + HOT + causal probe against /api/v4/chat/benchmark
-	cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- probe --url http://127.0.0.1:5290/api/v4/chat/benchmark --model-pref mini
+leaderboard-probe: ## run live 10-case mini-model + HOT + causal probe against /api/v1/chat/benchmark
+	cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- probe --url http://127.0.0.1:5290/api/v1/chat/benchmark --model-pref mini
 
-leaderboard-eval-all: ## run live executable 9-benchmark evaluation suite (all 9 benchmarks) against /api/v4/chat/benchmark
-	cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- eval-all --url http://127.0.0.1:5290/api/v4/chat/benchmark --model-pref mini
+leaderboard-eval-all: ## run live executable 9-benchmark evaluation suite (all 9 benchmarks) against /api/v1/chat/benchmark
+	cargo run $(CARGO_FLAGS) -p fdai-leaderboard-kit -- eval-all --url http://127.0.0.1:5290/api/v1/chat/benchmark --model-pref mini
 
 pre-commit-install: hooks-install ## backwards-compatible alias for hooks-install
 	@echo "pre-commit-install is configured through the tracked .githooks/pre-commit hook."

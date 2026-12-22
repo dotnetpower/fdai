@@ -59,9 +59,9 @@ itself (`execution_authority: false`, `direct_infra_mutation_blocked: true`):
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/v4/settings/iam/vm-forensic-danger-zone` | Read fail-closed policy, honest private/public/unknown VM inventory counts, and `.tfvars` preview |
-| `PATCH /api/v4/settings/iam/vm-forensic-danger-zone` | Owner-only (`403` otherwise) policy validation (`422` on unknown fields, SSH, public SAS, wildcard, HCL injection) and audited KV persistence |
-| `POST /api/v4/settings/iam/vm-forensic-danger-zone/evaluate` | Deterministic dry-run posture + gate evaluation with Heimdall `object.drift` preview (`grants_authority: false`) |
+| `GET /api/v1/settings/iam/vm-forensic-danger-zone` | Read fail-closed policy, honest private/public/unknown VM inventory counts, and `.tfvars` preview |
+| `PATCH /api/v1/settings/iam/vm-forensic-danger-zone` | Owner-only (`403` otherwise) policy validation (`422` on unknown fields, SSH, public SAS, wildcard, HCL injection) and audited KV persistence |
+| `POST /api/v1/settings/iam/vm-forensic-danger-zone/evaluate` | Deterministic dry-run posture + gate evaluation with Heimdall `object.drift` preview (`grants_authority: false`) |
 
 Fail-closed block actions enforced by `evaluate_vm_forensic_trigger_gate`:
 - `block_danger_zone_grant_expired` (TTL grant expired or missing `expires_at_epoch_s`)

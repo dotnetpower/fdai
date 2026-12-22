@@ -256,7 +256,7 @@ async fn verify_danger_zone_owner_auth(
 /// When `db_configured` is true or any control-token / Entra / E2E / LocalCLI authenticator
 /// is configured, requests without valid cryptographic proof are rejected fail-closed.
 /// When `db_configured` is false and no authenticator is configured (offline dry-run tests),
-/// returns `"console-v4-offline-dryrun"`.
+/// returns `"console-v1-offline-dryrun"`.
 pub(super) async fn verify_settings_mutation_auth_with_token(
     headers: &HeaderMap,
     db_configured: bool,
@@ -599,7 +599,7 @@ mod vm_forensic_danger_zone_tests {
 
         let get_req = HttpRequest::builder()
             .method("GET")
-            .uri("/api/v4/settings/iam/vm-forensic-danger-zone")
+            .uri("/api/v1/settings/iam/vm-forensic-danger-zone")
             .body(Body::empty())
             .expect("build GET req");
         let get_resp = app.clone().oneshot(get_req).await.expect("GET oneshot");
@@ -615,7 +615,7 @@ mod vm_forensic_danger_zone_tests {
         // Missing role header MUST fail closed with 403 Forbidden (RT-VMOOB-01)
         let missing_role_req = HttpRequest::builder()
             .method("PATCH")
-            .uri("/api/v4/settings/iam/vm-forensic-danger-zone")
+            .uri("/api/v1/settings/iam/vm-forensic-danger-zone")
             .header("content-type", "application/json")
             .body(Body::from(
                 json!({"enabled": false, "mode": "off"}).to_string(),
@@ -630,7 +630,7 @@ mod vm_forensic_danger_zone_tests {
 
         let forbidden_req = HttpRequest::builder()
             .method("PATCH")
-            .uri("/api/v4/settings/iam/vm-forensic-danger-zone")
+            .uri("/api/v1/settings/iam/vm-forensic-danger-zone")
             .header("content-type", "application/json")
             .header("x-fdai-actor-role", "Contributor")
             .header("x-fdai-actor-id", "eng@example.com")
@@ -652,7 +652,7 @@ mod vm_forensic_danger_zone_tests {
         ] {
             let bad_req = HttpRequest::builder()
                 .method("PATCH")
-                .uri("/api/v4/settings/iam/vm-forensic-danger-zone")
+                .uri("/api/v1/settings/iam/vm-forensic-danger-zone")
                 .header("content-type", "application/json")
                 .header("x-fdai-actor-role", "Owner")
                 .header("x-fdai-actor-id", "owner@example.com")
@@ -679,7 +679,7 @@ mod vm_forensic_danger_zone_tests {
         });
         let patch_req = HttpRequest::builder()
             .method("PATCH")
-            .uri("/api/v4/settings/iam/vm-forensic-danger-zone")
+            .uri("/api/v1/settings/iam/vm-forensic-danger-zone")
             .header("content-type", "application/json")
             .header("x-fdai-actor-role", "Owner")
             .header("x-fdai-actor-id", "owner@example.com")
@@ -708,7 +708,7 @@ mod vm_forensic_danger_zone_tests {
         // Non-object vm_meta fails closed with 400 Bad Request (RT-VMOOB-20)
         let bad_meta = HttpRequest::builder()
             .method("POST")
-            .uri("/api/v4/settings/iam/vm-forensic-danger-zone/evaluate")
+            .uri("/api/v1/settings/iam/vm-forensic-danger-zone/evaluate")
             .header("content-type", "application/json")
             .body(Body::from(
                 json!({"signal": {}, "vm_meta": "invalid"}).to_string(),
@@ -723,7 +723,7 @@ mod vm_forensic_danger_zone_tests {
 
         let eval_iac = HttpRequest::builder()
             .method("POST")
-            .uri("/api/v4/settings/iam/vm-forensic-danger-zone/evaluate")
+            .uri("/api/v1/settings/iam/vm-forensic-danger-zone/evaluate")
             .header("content-type", "application/json")
             .body(Body::from(
                 json!({
@@ -770,7 +770,7 @@ mod vm_forensic_danger_zone_tests {
 
         let eval_oob = HttpRequest::builder()
             .method("POST")
-            .uri("/api/v4/settings/iam/vm-forensic-danger-zone/evaluate")
+            .uri("/api/v1/settings/iam/vm-forensic-danger-zone/evaluate")
             .header("content-type", "application/json")
             .body(Body::from(
                 json!({

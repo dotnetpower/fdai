@@ -1,7 +1,7 @@
-/* FDAI Console v4 - Agents Domain i18n Catalog & Rules (ko <-> en)
+/* FDAI Console v1 - Agents Domain i18n Catalog & Rules (ko <-> en)
  * Covers all 6 panels (agents, pantheon, handover, agent-activity, skills, capabilities),
  * static HTML/SVG/attributes, dynamic JS strings/interpolations, and Rust API labels.
- * DOM-safe text/attribute mutations only; relies on window.fdaiV4I18n.registerCatalog / registerRules.
+ * DOM-safe text/attribute mutations only; relies on window.fdaiV1I18n.registerCatalog / registerRules.
  */
 (function () {
   "use strict";
@@ -10,8 +10,8 @@
   function tr(s) {
     const raw = String(s == null ? "" : s);
     if (!raw || !KO_RE.test(raw)) return raw;
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-      return window.fdaiV4I18n.translate(raw);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+      return window.fdaiV1I18n.translate(raw);
     }
     return raw;
   }

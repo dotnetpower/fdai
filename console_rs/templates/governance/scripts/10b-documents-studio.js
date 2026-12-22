@@ -7,8 +7,8 @@
 
     function docPostJson(url, bodyObj, idemPrefix) {
       const headers = { "Content-Type": "application/json" };
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
-        const authHdrs = window.fdaiV4Live.getAuthHeaders() || {};
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.getAuthHeaders === "function") {
+        const authHdrs = window.fdaiV1Live.getAuthHeaders() || {};
         Object.keys(authHdrs).forEach((k) => {
           if (authHdrs[k]) headers[k] = authHdrs[k];
         });
@@ -26,8 +26,8 @@
 
     function docDeleteJson(url, idemPrefix) {
       const headers = {};
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
-        const authHdrs = window.fdaiV4Live.getAuthHeaders() || {};
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.getAuthHeaders === "function") {
+        const authHdrs = window.fdaiV1Live.getAuthHeaders() || {};
         Object.keys(authHdrs).forEach((k) => {
           if (authHdrs[k]) headers[k] = authHdrs[k];
         });
@@ -47,8 +47,8 @@
     }
 
     function docT(ko, en) {
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-        return window.fdaiV4I18n.t(ko, en);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+        return window.fdaiV1I18n.t(ko, en);
       }
       return docIsEn() ? en : ko;
     }
@@ -644,7 +644,7 @@
       if (runBtn) runBtn.disabled = true;
       const seq = ++docCausalSeq;
       try {
-        const resp = await docPostJson("/api/v4/governance/documents/causal-infer", payload, "");
+        const resp = await docPostJson("/api/v1/governance/documents/causal-infer", payload, "");
         if (seq !== docCausalSeq) return;
         const jsonResp = await resp.json().catch(() => ({}));
         if (seq !== docCausalSeq) return;
@@ -1002,7 +1002,7 @@
       if (fb) fb.textContent = docT("버전 커밋 및 온톨로지 인과 증류 저장 중...", "Committing version and distilling causal ontology...");
 
       try {
-        const resp = await docPostJson("/api/v4/governance/documents", {
+        const resp = await docPostJson("/api/v1/governance/documents", {
           doc_id: docEditorState.docId,
           title,
           collection,
@@ -1042,7 +1042,7 @@
 
     async function toggleUserDocActive(docId, nextActive) {
       try {
-        const resp = await docPostJson(`/api/v4/governance/documents/${encodeURIComponent(docId)}/toggle-active`, {
+        const resp = await docPostJson(`/api/v1/governance/documents/${encodeURIComponent(docId)}/toggle-active`, {
           active: nextActive,
           reason: nextActive ? "운영자 활성화 전환" : "운영자 비활성화 (검색·인과 추론 제외)"
         }, "gov-doc-toggle");
@@ -1062,7 +1062,7 @@
 
     async function revertUserDocVersion(docId, targetVersion) {
       try {
-        const resp = await docPostJson(`/api/v4/governance/documents/${encodeURIComponent(docId)}/revert`, {
+        const resp = await docPostJson(`/api/v1/governance/documents/${encodeURIComponent(docId)}/revert`, {
           target_version: targetVersion
         }, "gov-doc-revert");
         const body = await resp.json().catch(() => ({}));
@@ -1081,7 +1081,7 @@
 
     async function deleteUserDocPermanently(docId) {
       try {
-        const resp = await docDeleteJson(`/api/v4/governance/documents/${encodeURIComponent(docId)}`, "gov-doc-delete");
+        const resp = await docDeleteJson(`/api/v1/governance/documents/${encodeURIComponent(docId)}`, "gov-doc-delete");
         const body = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           setGovPanelInlineNotice("documents", "error", docT("문서 영구 삭제 실패", "Failed to permanently delete document"), String(body?.error?.message || body?.error || `HTTP ${resp.status}`));
@@ -1099,7 +1099,7 @@
 
     async function distillUserDocNow(docId) {
       try {
-        const resp = await docPostJson(`/api/v4/governance/documents/${encodeURIComponent(docId)}/distill`, {}, "gov-doc-distill");
+        const resp = await docPostJson(`/api/v1/governance/documents/${encodeURIComponent(docId)}/distill`, {}, "gov-doc-distill");
         const body = await resp.json().catch(() => ({}));
         if (!resp.ok) {
           setGovPanelInlineNotice("documents", "error", docT("온톨로지 재증류 실패", "Failed to re-distill ontology"), String(body?.error?.message || body?.error || `HTTP ${resp.status}`));
@@ -1239,7 +1239,7 @@
         try {
           const dataUrl = String(reader.result || "");
           const col = document.getElementById("govDocUploadCol")?.value || "sre-runbooks";
-          const resp = await docPostJson("/api/v4/governance/documents/analyze-upload", {
+          const resp = await docPostJson("/api/v1/governance/documents/analyze-upload", {
             filename: file.name,
             collection: col,
             content_base64: dataUrl
@@ -1490,7 +1490,7 @@
       const statusEl = document.getElementById("govDocUploadStatus");
       if (btn) btn.disabled = true;
       try {
-        const resp = await docPostJson("/api/v4/governance/documents/commit-upload", {
+        const resp = await docPostJson("/api/v1/governance/documents/commit-upload", {
           filename: docUploadAnalysis.filename,
           format: docUploadAnalysis.format,
           title,

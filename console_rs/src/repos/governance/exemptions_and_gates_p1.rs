@@ -214,7 +214,7 @@ pub async fn create_governance_exemption(
         })),
         Err(reason_code) => Err((
             503,
-            db.not_measured("governance", "/api/v4/governance/exemptions", &reason_code),
+            db.not_measured("governance", "/api/v1/governance/exemptions", &reason_code),
         )),
     }
 }
@@ -273,7 +273,7 @@ pub async fn revoke_governance_exemption(
             503,
             db.not_measured(
                 "governance",
-                "/api/v4/governance/exemptions/revoke",
+                "/api/v1/governance/exemptions/revoke",
                 &reason_code,
             ),
         )),
@@ -297,7 +297,7 @@ pub async fn list_governance_exemptions(db: &DbHandle) -> Value {
     else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/exemptions",
+            "/api/v1/governance/exemptions",
             "postgres_unreachable",
         );
     };
@@ -467,7 +467,7 @@ pub async fn register_candidate_rule(
             503,
             db.not_measured(
                 "governance",
-                "/api/v4/governance/rules/candidates",
+                "/api/v1/governance/rules/candidates",
                 &reason_code,
             ),
         )),
@@ -491,7 +491,7 @@ pub async fn list_candidate_rules(db: &DbHandle) -> Value {
     else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/rules/candidates",
+            "/api/v1/governance/rules/candidates",
             "postgres_unreachable",
         );
     };
@@ -681,7 +681,7 @@ pub async fn promote_candidate_rule(
             503,
             db.not_measured(
                 "governance",
-                "/api/v4/governance/rules/candidates/promote",
+                "/api/v1/governance/rules/candidates/promote",
                 &reason_code,
             ),
         )),
@@ -748,7 +748,7 @@ pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
     let Ok(tier_q) = tier_res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/trust-routing",
+            "/api/v1/governance/trust-routing",
             "postgres_unreachable",
         );
     };
@@ -953,7 +953,7 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
     let Ok(kv_q) = kv_res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/scope",
+            "/api/v1/governance/scope",
             "postgres_unreachable",
         );
     };
@@ -1338,7 +1338,7 @@ pub async fn fetch_architecture(
     let Ok(tq) = type_res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/architecture",
+            "/api/v1/governance/architecture",
             "postgres_unreachable",
         );
     };

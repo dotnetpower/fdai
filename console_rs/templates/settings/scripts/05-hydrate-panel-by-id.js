@@ -330,7 +330,7 @@
         bar.hidden = true;
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/summary", "GET", undefined, { noPanelAbort: true });
+      const res = await callSettingsApi("/api/v1/settings/summary", "GET", undefined, { noPanelAbort: true });
       if (res?.aborted || !isLiveMode()) return;
       const badge = document.getElementById("slLiveBoundaryBadge");
       const text = document.getElementById("slLiveBoundaryText");
@@ -444,7 +444,7 @@
       if (isLiveMode()) {
         applyLiveUnmeasuredBaseline();
         hydratePanelById(getActivePanelId(), { force: true }).catch(() => {});
-        const lastP = window.fdaiV4Live?.getLastPulse?.();
+        const lastP = window.fdaiV1Live?.getLastPulse?.();
         if (lastP) {
           lastAppliedPulseTick = null;
           applyLivePulse(lastP);
@@ -496,7 +496,7 @@
     }
 
     async function hydrateAzureIamGroups() {
-      const res = await callSettingsApi("/api/v4/settings/iam/azure-groups", "GET");
+      const res = await callSettingsApi("/api/v1/settings/iam/azure-groups", "GET");
       if (res?.aborted || !isLiveMode()) return null;
       const payload = res?.data?.azure_iam_groups;
       if (!payload || !payload.catalog_valid) return;
@@ -654,7 +654,7 @@
           toast(`Sample 모드: ${publisher} · ${family} 모델 배포를 등록했습니다.`);
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/models/deployments", "POST", {
+        const res = await callSettingsApi("/api/v1/settings/models/deployments", "POST", {
           publisher,
           family,
           deployment_name: deploymentName,
@@ -759,7 +759,7 @@
             toast(`Sample 모드: ${depId} 모델 배포를 화면에서 제거했습니다.`);
             return;
           }
-          const res = await callSettingsApi("/api/v4/settings/models/deployments/delete", "POST", {
+          const res = await callSettingsApi("/api/v1/settings/models/deployments/delete", "POST", {
             deployment_id: depId,
             confirmed: true
           });
@@ -813,7 +813,7 @@
           toast("Sample 모드: 운영 참조 메모를 등록했습니다.");
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/memory", "POST", {
+        const res = await callSettingsApi("/api/v1/settings/memory", "POST", {
           scope,
           scope_ref: scopeRef,
           body,
@@ -917,10 +917,10 @@
           toast(`Sample 모드: ${subjectId} 역할을 화면에서 회수했습니다.`);
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/iam/users/revoke", "POST", {
+        const res = await callSettingsApi("/api/v1/settings/iam/users/revoke", "POST", {
           subject_id: subjectId,
           reason,
-          actor_subject_id: currentIamActorId || "console-v4-operator"
+          actor_subject_id: currentIamActorId || "console-v1-operator"
         });
         if (!res.ok) {
           const msg = res.data?.message || `역할 회수가 거부되었습니다 (${res.status}).`;
@@ -1066,14 +1066,14 @@
           toast(`Sample 모드: ${displayName} → ${slHumanize.role(role)} 할당 완료`);
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/iam/users", "POST", {
+        const res = await callSettingsApi("/api/v1/settings/iam/users", "POST", {
           subject_id: subjectId,
           display_name: displayName,
           principal_kind: principalKind,
           role,
           scope,
           justification,
-          actor_subject_id: currentIamActorId || "console-v4-operator"
+          actor_subject_id: currentIamActorId || "console-v1-operator"
         });
         if (!res.ok) {
           const msg = res.data?.message || `역할 할당이 거부되었습니다 (${res.status}).`;
@@ -1085,7 +1085,7 @@
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
             ? `${displayName}에 ${slHumanize.role(role)}(${role}) 역할이 감사 기록과 함께 저장되었습니다.`
-            : `안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 저장을 원하면 FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1로 기동하세요).`;
+            : `안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 저장을 원하면 FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1로 기동하세요).`;
         }
         if (res.data?.persisted) {
           if (subEl) subEl.value = "";
@@ -1175,11 +1175,11 @@
           toast(`Sample 모드: ${agent} (${duty}) 담당 배정을 해제했습니다.`);
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/iam/assignments/revoke", "POST", {
+        const res = await callSettingsApi("/api/v1/settings/iam/assignments/revoke", "POST", {
           agent,
           duty,
           reason,
-          actor_subject_id: currentIamActorId || "console-v4-operator"
+          actor_subject_id: currentIamActorId || "console-v1-operator"
         });
         if (!res.ok) {
           const msg = res.data?.message || `담당 배정 해제가 거부되었습니다 (${res.status}).`;
@@ -1264,14 +1264,14 @@
           toast(`Sample 모드: ${agent} 담당자 배정 완료`);
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/iam/assignments", "POST", {
+        const res = await callSettingsApi("/api/v1/settings/iam/assignments", "POST", {
           agent,
           duty,
           assignee_id: assigneeId,
           assignee_name: assigneeName,
           role,
           justification,
-          actor_subject_id: currentIamActorId || "console-v4-operator"
+          actor_subject_id: currentIamActorId || "console-v1-operator"
         });
         if (!res.ok) {
           const msg = res.data?.message || `담당자 배정이 거부되었습니다 (${res.status}).`;
@@ -1311,7 +1311,7 @@
       }
       if (open) {
         const reqEl = document.getElementById("slIamReqRequester");
-        if (reqEl && !reqEl.value.trim() && currentIamActorId && currentIamActorId !== "console-v4-operator") {
+        if (reqEl && !reqEl.value.trim() && currentIamActorId && currentIamActorId !== "console-v1-operator") {
           reqEl.value = currentIamActorId;
         }
         iamNewReqCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
@@ -1377,7 +1377,7 @@
           toast(`Sample 모드: ${target} 대상 ${slHumanize.role(requestedRole)} 권한 요청을 등록했습니다.`);
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/iam/requests", "POST", {
+        const res = await callSettingsApi("/api/v1/settings/iam/requests", "POST", {
           requester_subject_id: requester,
           target_subject_id: target,
           requested_role: requestedRole,
@@ -1441,7 +1441,7 @@
           toast("Sample 모드: Azure 권한 그룹 초안 검증을 통과했습니다.");
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/iam/azure-groups", "PATCH", body);
+        const res = await callSettingsApi("/api/v1/settings/iam/azure-groups", "PATCH", body);
         if (res.ok && res.data?.validated) {
           if (res.data.tfvars_preview) {
             const prev = document.getElementById("slIamAzureTfPreview");
@@ -1530,7 +1530,7 @@
           }
         }
         // Single SSE subscription via window "fdai:live-pulse" listener above (no duplicate onPulse binding).
-        const bootPulse = window.fdaiV4Live?.getLastPulse?.();
+        const bootPulse = window.fdaiV1Live?.getLastPulse?.();
         if (bootPulse) applyLivePulse(bootPulse);
         applyBrowserPrefsToControls();
         syncThemeButtonsFromDom();
@@ -1604,16 +1604,16 @@
       }
       document.querySelectorAll("[data-sl-autosave-status]").forEach((el) => {
         if (el.dataset.slStatusKo) {
-          el.textContent = window.fdaiV4I18n?.t
-            ? window.fdaiV4I18n.t(el.dataset.slStatusKo)
+          el.textContent = window.fdaiV1I18n?.t
+            ? window.fdaiV1I18n.t(el.dataset.slStatusKo)
             : el.dataset.slStatusKo;
         }
       });
       document.querySelectorAll("[data-sl-form-panel]").forEach((panel) => {
         evaluateFormPanel(panel);
       });
-      if (nextLang === "en" && window.fdaiV4I18n?.apply) {
-        window.fdaiV4I18n.apply("en", document.getElementById("fdaiMain") || document);
+      if (nextLang === "en" && window.fdaiV1I18n?.apply) {
+        window.fdaiV1I18n.apply("en", document.getElementById("fdaiMain") || document);
       }
     });
   })();

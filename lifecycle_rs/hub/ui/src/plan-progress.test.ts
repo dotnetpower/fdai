@@ -133,14 +133,14 @@ describe("plan-progress rollout stepper and auto-poll derivation", () => {
 
   it("orders target workload images in Core -> Operator -> Console sequence", () => {
     const ordered = orderedTargetComponents({
-      "console-v4": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+      "console-v1": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
       "operator-service": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
       "core-control-plane": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
     });
     expect(ordered.map((c) => c.component)).toEqual([
       "core-control-plane",
       "operator-service",
-      "console-v4",
+      "console-v1",
     ]);
     expect(ordered[0]!.shortDigest).toBe("sha256:111111111111…");
     expect(formatElapsedDuration(3665_000, "en")).toBe("1h 1m 5s");

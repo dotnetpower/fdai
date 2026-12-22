@@ -104,8 +104,8 @@ fn v21_allows_leading_namespace_flag_before_kubectl_verb_in_diag_and_mit() {
     assert!(validate_kubectl_args("diagnosis", &mit_patch).is_err());
     assert!(validate_kubectl_args("mitigation", &mit_patch).is_ok());
     assert_eq!(
-        benchmark_sub_url("http://127.0.0.1:5297/api/v4/chat/benchmark/", "verify-submission"),
-        "http://127.0.0.1:5297/api/v4/chat/benchmark/verify-submission"
+        benchmark_sub_url("http://127.0.0.1:5297/api/v1/chat/benchmark/", "verify-submission"),
+        "http://127.0.0.1:5297/api/v1/chat/benchmark/verify-submission"
     );
     // Prompt-cache invariant: every immutable rule chunk stays <= 2950 chars (zero :5297 3000-char truncation!)
     assert!(SREGYM_DIAGNOSIS_STATIC_RULES.len() > 1_200 && SREGYM_DIAGNOSIS_STATIC_RULES.len() <= 2_950);

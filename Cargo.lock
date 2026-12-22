@@ -878,7 +878,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "fdai-console-v4"
+name = "fdai-console-v1"
 version = "0.1.0"
 dependencies = [
  "axum",

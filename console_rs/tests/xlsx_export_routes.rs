@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
-use fdai_console_v4::{build_router, AppState};
+use fdai_console_v1::{build_router, AppState};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
@@ -29,7 +29,7 @@ async fn evidence_reports_export_xlsx_returns_bilingual_workbooks_and_fail_close
     let app = test_app();
     for lang in ["ko", "en"] {
         let uri = format!(
-            "/api/v4/evidence/reports/export.xlsx?lang={lang}&window=7d&scope=all&mode=sample"
+            "/api/v1/evidence/reports/export.xlsx?lang={lang}&window=7d&scope=all&mode=sample"
         );
         let resp = app
             .clone()
@@ -63,7 +63,7 @@ async fn evidence_reports_export_xlsx_returns_bilingual_workbooks_and_fail_close
     let live_resp = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/evidence/reports/export.xlsx?lang=ko&window=7d&scope=all&mode=live")
+                .uri("/api/v1/evidence/reports/export.xlsx?lang=ko&window=7d&scope=all&mode=live")
                 .body(Body::empty())?,
         )
         .await?;
@@ -75,7 +75,7 @@ async fn evidence_reports_export_xlsx_returns_bilingual_workbooks_and_fail_close
 async fn advisor_export_xlsx_returns_bilingual_workbooks() -> TestResult {
     let app = test_app();
     for lang in ["ko", "en"] {
-        let uri = format!("/api/v4/advisor/export?format=xlsx&lang={lang}");
+        let uri = format!("/api/v1/advisor/export?format=xlsx&lang={lang}");
         let resp = app
             .clone()
             .oneshot(Request::builder().uri(&uri).body(Body::empty())?)
@@ -111,7 +111,7 @@ async fn evidence_page_includes_excel_button_and_preserves_plain_korean_invarian
     let html = String::from_utf8(bytes.to_vec())?;
     assert!(html.contains("evRepXlsx"), "missing Excel button id in /evidence");
     assert!(
-        html.contains("/api/v4/evidence/reports/export.xlsx"),
+        html.contains("/api/v1/evidence/reports/export.xlsx"),
         "missing XLSX endpoint wiring in /evidence"
     );
     Ok(())
@@ -168,13 +168,13 @@ async fn chat_cli_summary_attachment_and_direct_post_export_xlsx_enforces_zero_p
         ]
     });
 
-    // 1. Upload Zero-PII summary JSON to /api/v4/chat/analyze-attachment
+    // 1. Upload Zero-PII summary JSON to /api/v1/chat/analyze-attachment
     let resp1 = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/analyze-attachment")
+                .uri("/api/v1/chat/analyze-attachment")
                 .header(header::CONTENT_TYPE, "application/octet-stream")
                 .header("x-fdai-filename", "incident-2026-04-01-summary.json")
                 .header(header::ORIGIN, "http://127.0.0.1:5290")
@@ -194,9 +194,9 @@ async fn chat_cli_summary_attachment_and_direct_post_export_xlsx_enforces_zero_p
         .as_str()
         .ok_or("missing xlsx_export_url")?
         .to_string();
-    assert_eq!(export_url, format!("/api/v4/chat/attachments/{token}/export.xlsx"));
+    assert_eq!(export_url, format!("/api/v1/chat/attachments/{token}/export.xlsx"));
 
-    // 2. Consume attachment in /api/v4/chat/stream and confirm SSE response includes the .xlsx link
+    // 2. Consume attachment in /api/v1/chat/stream and confirm SSE response includes the .xlsx link
     let stream_req = serde_json::json!({
         "message": "로컬 CLI 대용량 로그 요약 결과 정리해줘",
         "session_id": "sess-xlsx-bridge-e2e",
@@ -208,7 +208,7 @@ async fn chat_cli_summary_attachment_and_direct_post_export_xlsx_enforces_zero_p
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/stream")
+                .uri("/api/v1/chat/stream")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(stream_req.to_string()))?,
         )
@@ -262,13 +262,13 @@ async fn chat_cli_summary_attachment_and_direct_post_export_xlsx_enforces_zero_p
         assert!(bytes.len() > 4_096, "unexpectedly small xlsx: {}", bytes.len());
     }
 
-    // 4. Direct POST /api/v4/chat/cli-summary/export.xlsx succeeds for Zero-PII & blocks raw PII
+    // 4. Direct POST /api/v1/chat/cli-summary/export.xlsx succeeds for Zero-PII & blocks raw PII
     let resp_post_ok = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/cli-summary/export.xlsx?lang=ko")
+                .uri("/api/v1/chat/cli-summary/export.xlsx?lang=ko")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::ORIGIN, "http://127.0.0.1:5290")
                 .body(Body::from(summary_payload.to_string().into_bytes()))?,
@@ -289,7 +289,7 @@ async fn chat_cli_summary_attachment_and_direct_post_export_xlsx_enforces_zero_p
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/cli-summary/export.xlsx?lang=en")
+                .uri("/api/v1/chat/cli-summary/export.xlsx?lang=en")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header(header::ORIGIN, "http://127.0.0.1:5290")
                 .body(Body::from(leaked_pii.to_string().into_bytes()))?,
@@ -301,7 +301,7 @@ async fn chat_cli_summary_attachment_and_direct_post_export_xlsx_enforces_zero_p
     let resp_404 = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/chat/attachments/att-does-not-exist/export.xlsx?lang=ko")
+                .uri("/api/v1/chat/attachments/att-does-not-exist/export.xlsx?lang=ko")
                 .body(Body::empty())?,
         )
         .await?;

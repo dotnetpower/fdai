@@ -247,8 +247,8 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("stencil_profile_invalid"),
             retryable: false,
-            remediation: String::from("Stencil profile JSON failed schema validation. Validate it with `fdai-console-v4 --validate-stencil` first."),
-            remediation_ko: String::from("Stencil 프로필 JSON 검증에 실패했습니다. `fdai-console-v4 --validate-stencil`로 먼저 확인하세요."),
+            remediation: String::from("Stencil profile JSON failed schema validation. Validate it with `fdai-console-v1 --validate-stencil` first."),
+            remediation_ko: String::from("Stencil 프로필 JSON 검증에 실패했습니다. `fdai-console-v1 --validate-stencil`로 먼저 확인하세요."),
         };
     }
     if lower.contains("429") || lower.contains("too many requests") || lower.contains("temporarily unavailable") || lower.contains("timed out") {
@@ -961,7 +961,7 @@ pub fn build_rollback_plan_payload_with_target_and_app(
     let ca_name = console_app_name
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("ca-fdai-console-v4");
+        .unwrap_or("ca-fdai-console-v1");
     let inspect_rg_cmd = match rg_opt {
         Some(rg) => format!("az group show -n {rg} -o table"),
         None => format!(
@@ -974,7 +974,7 @@ pub fn build_rollback_plan_payload_with_target_and_app(
             None => format!("az containerapp revision list -g <rg> -n {ca_name} -o table"),
         }
     } else {
-        String::from("kubectl -n fdai rollout history deployment/fdai-console-v4")
+        String::from("kubectl -n fdai rollout history deployment/fdai-console-v1")
     };
     json!({
         "schema_version": "fdai.bootstrap-rollback-plan.v1",

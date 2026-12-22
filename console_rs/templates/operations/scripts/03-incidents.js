@@ -932,10 +932,10 @@
         if (btn) { btn.disabled = true; btn.textContent = "기록 중…"; }
         const actionLabels = { guidance: "운영 가이드 메모", dev_exception: "개발 예외 요청", close: "종결 요청" };
         try {
-          const live = window.fdaiV4Live;
+          const live = window.fdaiV1Live;
           if (isLiveDataMode()) {
             if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
-            const res = await live.fetchJson("/api/v4/operations/incidents/intervention", {
+            const res = await live.fetchJson("/api/v1/operations/incidents/intervention", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
               body: JSON.stringify({ correlation_id: cur.correlationId || cur.id, action, reason }),
@@ -1303,14 +1303,14 @@
       incCreateInFlight = true;
       if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "인시던트 등록 중..."; }
       try {
-        const live = window.fdaiV4Live;
+        const live = window.fdaiV1Live;
         if (isLiveDataMode()) {
           if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
           const fingerprint = JSON.stringify(payload);
           if (incCreateAttempt?.fingerprint !== fingerprint) {
             incCreateAttempt = { fingerprint, key: crypto.randomUUID() };
           }
-          const res = await live.fetchJson("/api/v4/operations/incidents", {
+          const res = await live.fetchJson("/api/v1/operations/incidents", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({ ...payload, idempotency_key: incCreateAttempt.key }),

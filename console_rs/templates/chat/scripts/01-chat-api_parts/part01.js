@@ -8,11 +8,11 @@
     let initialChatPathConsumed = false;
 
     const CHAT_API = {
-      health: "/api/v4/chat/health",
-      sessions: "/api/v4/chat/sessions",
-      context: "/api/v4/chat/context",
-      memory: "/api/v4/chat/memory",
-      stream: "/api/v4/chat/stream",
+      health: "/api/v1/chat/health",
+      sessions: "/api/v1/chat/sessions",
+      context: "/api/v1/chat/context",
+      memory: "/api/v1/chat/memory",
+      stream: "/api/v1/chat/stream",
     };
 
     function safeInternalHref(raw, fallback) {
@@ -103,19 +103,19 @@
     }
 
     function isLiveMode() {
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function") {
-        return window.fdaiV4Live.isLiveMode();
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
+        return window.fdaiV1Live.isLiveMode();
       }
       return true;
     }
 
     function chatIsEn() {
-      return Boolean(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+      return Boolean(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     }
 
     function chatT(koText, enOverride) {
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-        return window.fdaiV4I18n.t(koText, enOverride);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+        return window.fdaiV1I18n.t(koText, enOverride);
       }
       return chatIsEn() && typeof enOverride === "string" && enOverride.length > 0 ? enOverride : String(koText ?? "");
     }
@@ -163,8 +163,8 @@
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return String(iso);
       const activeTz = getActiveTimezoneName();
-      if (activeTz !== "UTC" && window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
-        return window.fdaiV4Humanize.timestamp(iso);
+      if (activeTz !== "UTC" && window.fdaiV1Humanize && typeof window.fdaiV1Humanize.timestamp === "function") {
+        return window.fdaiV1Humanize.timestamp(iso);
       }
       const loc = chatNumberLocale();
       try {
@@ -221,7 +221,7 @@
         }
       }
       const params = new URLSearchParams(window.location.search);
-      const selected = window.fdaiV4Selection?.getSelectedItem?.() || "";
+      const selected = window.fdaiV1Selection?.getSelectedItem?.() || "";
       return sanitizeSessionPathId(params.get("item") || params.get("session") || selected);
     }
 
@@ -313,8 +313,8 @@
 
     function buildCrossUrl(panelId, itemId, fallbackHref) {
       const cleanItem = itemId == null ? "" : String(itemId).trim();
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function" && panelId) {
-        return safeInternalHref(window.fdaiV4Selection.buildItemUrl(panelId, cleanItem), fallbackHref || "/chat");
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function" && panelId) {
+        return safeInternalHref(window.fdaiV1Selection.buildItemUrl(panelId, cleanItem), fallbackHref || "/chat");
       }
       const url = new URL(safeInternalHref(fallbackHref || "/chat"), window.location.origin);
       if (cleanItem && cleanItem !== "active-scope") url.searchParams.set("item", cleanItem);

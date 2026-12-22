@@ -1,4 +1,4 @@
-//! Pure-Rust Axum library root for FDAI Console v4 (`fdai-console-v4`).
+//! Pure-Rust Axum library root for FDAI Console v1 (`fdai-console-v1`).
 
 #![recursion_limit = "256"]
 
@@ -218,16 +218,27 @@ fn build_stencil_script_tag(policy: &stencil::StencilPolicy) -> Arc<str> {
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--");
     Arc::from(format!(
-        "<script>window.__FDAI_V4_STENCIL__={safe_json};</script>\n"
+        "<script>window.__FDAI_V1_STENCIL__={safe_json};</script>\n"
     ))
+}
+
+/// Reads a Console v1 environment variable, falling back to its legacy `FDAI_CONSOLE_V4_*` name
+/// so existing Azure Container Apps / Kubernetes deployments remain seamlessly compatible.
+#[must_use]
+pub fn env_var_console(v1_key: &str, v4_legacy_key: &str) -> Option<String> {
+    std::env::var(v1_key)
+        .ok()
+        .or_else(|| std::env::var(v4_legacy_key).ok())
 }
 
 fn trust_easy_auth_from_env() -> bool {
     matches!(
-        std::env::var("FDAI_CONSOLE_V4_TRUST_EASY_AUTH")
-            .ok()
-            .as_deref()
-            .map(str::trim),
+        env_var_console(
+            "FDAI_CONSOLE_V1_TRUST_EASY_AUTH",
+            "FDAI_CONSOLE_V4_TRUST_EASY_AUTH",
+        )
+        .as_deref()
+        .map(str::trim),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
     )
 }
@@ -360,7 +371,10 @@ fn build_cors_layer() -> CorsLayer {
         HeaderValue::from_static("http://localhost:5273"),
         HeaderValue::from_static("http://127.0.0.1:8010"),
     ];
-    if let Ok(extra) = std::env::var("FDAI_CONSOLE_V4_CORS_ORIGINS") {
+    if let Some(extra) = env_var_console(
+        "FDAI_CONSOLE_V1_CORS_ORIGINS",
+        "FDAI_CONSOLE_V4_CORS_ORIGINS",
+    ) {
         for raw in extra.split(',') {
             let trimmed = raw.trim();
             if !trimmed.is_empty() && trimmed != "*" {
@@ -614,7 +628,7 @@ fn stencil_blocked_response(
             .replace('<', "&lt;")
             .replace('>', "&gt;");
         let body = format!(
-            "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><title>비활성화된 메뉴 — FDAI Console v4</title></head><body><main style=\"font-family:system-ui,sans-serif;max-width:560px;margin:48px auto;padding:24px\"><h1>이 메뉴는 현재 Stencil 구성에서 제외되었습니다</h1><p>요청한 메뉴(<code>{safe_id}</code>)는 현재 배포된 Stencil 정책에 포함되지 않아 접근할 수 없습니다.</p><p><a href=\"/overview/dashboard\">대시보드로 돌아가기</a></p></main></body></html>"
+            "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><title>비활성화된 메뉴 — FDAI Console v1</title></head><body><main style=\"font-family:system-ui,sans-serif;max-width:560px;margin:48px auto;padding:24px\"><h1>이 메뉴는 현재 Stencil 구성에서 제외되었습니다</h1><p>요청한 메뉴(<code>{safe_id}</code>)는 현재 배포된 Stencil 정책에 포함되지 않아 접근할 수 없습니다.</p><p><a href=\"/overview/dashboard\">대시보드로 돌아가기</a></p></main></body></html>"
         );
         let mut resp = (status, Html(body)).into_response();
         resp.headers_mut()
@@ -624,7 +638,7 @@ fn stencil_blocked_response(
 }
 
 /// Opt-in middleware for Azure Container Apps / App Service Built-in Authentication (Easy Auth).
-/// Only active when `FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1` (default false = fail-closed).
+/// Only active when `FDAI_CONSOLE_V1_TRUST_EASY_AUTH=1` (default false = fail-closed).
 /// Promotes `x-ms-token-aad-access-token` (or `x-ms-token-aad-id-token` fallback) to
 /// `Authorization: Bearer <token>`, or mints a short-lived (60s) HMAC-SHA256 signed assertion
 /// from `x-ms-client-principal` when `FDAI_EASY_AUTH_ASSERTION_KEY` is configured (for
@@ -697,37 +711,37 @@ pub fn build_router(state: AppState) -> Router {
     let access_state = state.clone();
     let auth_state = state.clone();
 
-    Router::new()
+    let canonical_routes = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route("/api/v4/meta", get(api_meta))
-        .route("/api/v4/health/diagnostics", get(api_health_diagnostics))
-        .route("/api/v4/health/metrics", get(api_health_metrics))
-        .route("/api/v4/console/search", get(api_console_search))
+        .route("/api/v1/meta", get(api_meta))
+        .route("/api/v1/health/diagnostics", get(api_health_diagnostics))
+        .route("/api/v1/health/metrics", get(api_health_metrics))
+        .route("/api/v1/console/search", get(api_console_search))
         .route(
-            "/api/v4/console/autocomplete",
+            "/api/v1/console/autocomplete",
             get(api_console_autocomplete),
         )
         .route(
-            "/api/v4/console/autocomplete-index",
+            "/api/v1/console/autocomplete-index",
             get(api_console_autocomplete_index),
         )
         .route(
-            "/api/v4/console/capabilities",
+            "/api/v1/console/capabilities",
             get(api_console_capabilities),
         )
-        .route("/api/v4/console/routes", get(api_console_routes))
+        .route("/api/v1/console/routes", get(api_console_routes))
         .route(
-            "/api/v4/console/licensing/notice",
+            "/api/v1/console/licensing/notice",
             get(licensing_notice::api_notice),
         )
-        .route("/api/v4/console/changelog", get(api_console_changelog))
-        .route("/api/v4/console/shortcuts", get(api_console_shortcuts))
+        .route("/api/v1/console/changelog", get(api_console_changelog))
+        .route("/api/v1/console/shortcuts", get(api_console_shortcuts))
         .route(
-            "/api/v4/console/design-tokens",
+            "/api/v1/console/design-tokens",
             get(api_console_design_tokens),
         )
-        .route("/api/v4/live/pulse", get(api_live_pulse_stream))
+        .route("/api/v1/live/pulse", get(api_live_pulse_stream))
         // Legacy mockup path redirects so zero links ever 404
         .route(
             "/mockup-overview.html",
@@ -764,6 +778,34 @@ pub fn build_router(state: AppState) -> Router {
         .merge(access_gate::router())
         .merge(assets::router())
         .merge(domains::router())
+        .with_state(state);
+
+    let legacy_api_dispatch = canonical_routes.clone();
+    canonical_routes
+        .fallback(move |mut req: Request<Body>| {
+            let svc = legacy_api_dispatch.clone();
+            async move {
+                let path = req.uri().path();
+                if path == "/api/v4" || path.starts_with("/api/v4/") {
+                    let rest = &path["/api/v4".len()..];
+                    let rewritten = match req.uri().query() {
+                        Some(q) => format!("/api/v1{rest}?{q}"),
+                        None => format!("/api/v1{rest}"),
+                    };
+                    if let Ok(pq) = rewritten.parse::<axum::http::uri::PathAndQuery>() {
+                        let mut parts = req.uri().clone().into_parts();
+                        parts.path_and_query = Some(pq);
+                        if let Ok(new_uri) = axum::http::Uri::from_parts(parts) {
+                            *req.uri_mut() = new_uri;
+                            return tower::ServiceExt::oneshot(svc, req)
+                                .await
+                                .unwrap_or_else(|e| match e {});
+                        }
+                    }
+                }
+                StatusCode::NOT_FOUND.into_response()
+            }
+        })
         .layer(middleware::from_fn_with_state(
             access_state,
             access_gate::enforce_console_access_gate,
@@ -780,7 +822,6 @@ pub fn build_router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(GLOBAL_MAX_REQUEST_BODY_BYTES))
         .layer(middleware::from_fn(apply_security_headers))
         .layer(cors)
-        .with_state(state)
 }
 
 async fn healthz() -> Response {
@@ -788,7 +829,7 @@ async fn healthz() -> Response {
         StatusCode::OK,
         Json(json!({
             "status": "ok",
-            "service": "fdai-console-v4",
+            "service": "fdai-console-v1",
             "engine": "pure-rust-axum",
             "python_free": true
         })),
@@ -803,7 +844,7 @@ async fn readyz(State(state): State<AppState>) -> Response {
         StatusCode::OK,
         Json(json!({
             "status": "ready",
-            "service": "fdai-console-v4",
+            "service": "fdai-console-v1",
             "operator_service_url": state.operator_url,
             "operator_service_reachable": up.reachable,
             "operator_service_status": up.status,
@@ -845,7 +886,7 @@ async fn api_health_diagnostics(State(state): State<AppState>) -> Response {
         ],
         Json(json!({
             "status": "ok",
-            "service": "fdai-console-v4",
+            "service": "fdai-console-v1",
             "engine": "pure-rust-axum",
             "uptime_seconds": now_s.saturating_sub(started_s),
             "domains_registered": 8,
@@ -854,9 +895,9 @@ async fn api_health_diagnostics(State(state): State<AppState>) -> Response {
             "active_sse_leases": state.active_sse.load(Ordering::SeqCst),
             "db_configured": db_snap.configured,
             "db_reachable": db_snap.reachable,
-            "metrics_endpoint": "/api/v4/health/metrics",
-            "search_endpoint": "/api/v4/console/search",
-            "capabilities_endpoint": "/api/v4/console/capabilities",
+            "metrics_endpoint": "/api/v1/health/metrics",
+            "search_endpoint": "/api/v1/console/search",
+            "capabilities_endpoint": "/api/v1/console/capabilities",
             "wave_capabilities": [
                 "saved-views",
                 "column-picker",
@@ -871,9 +912,11 @@ async fn api_health_diagnostics(State(state): State<AppState>) -> Response {
                 "operator-scratchpad",
                 "focus-mode"
             ],
-            "settings_writes_allowed": std::env::var("FDAI_CONSOLE_V4_ALLOW_DB_WRITES")
-                .ok()
-                .as_deref()
+            "settings_writes_allowed": env_var_console(
+                "FDAI_CONSOLE_V1_ALLOW_DB_WRITES",
+                "FDAI_CONSOLE_V4_ALLOW_DB_WRITES",
+            )
+            .as_deref()
                 == Some("1")
         })),
     )
@@ -889,7 +932,7 @@ async fn api_health_metrics(State(state): State<AppState>) -> Response {
     let db_snap = state.db.health_snapshot().await;
     let telem = perf_http::perf_telemetry_snapshot();
     let body = format!(
-        "# HELP fdai_console_uptime_seconds Console v4 process uptime in seconds.\n\
+        "# HELP fdai_console_uptime_seconds Console v1 process uptime in seconds.\n\
          # TYPE fdai_console_uptime_seconds gauge\n\
          fdai_console_uptime_seconds {uptime_s}\n\
          # HELP fdai_console_domains_total Registered top-level console domains.\n\
@@ -1171,7 +1214,7 @@ async fn api_console_capabilities(
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Json(json!({
-            "service": "fdai-console-v4",
+            "service": "fdai-console-v1",
             "engine": "pure-rust-axum",
             "python_free": true,
             "locale": locale.as_str(),
@@ -1182,15 +1225,15 @@ async fn api_console_capabilities(
             "endpoints": {
                 "healthz": "/healthz",
                 "readyz": "/readyz",
-                "diagnostics": "/api/v4/health/diagnostics",
-                "metrics": "/api/v4/health/metrics",
-                "search": "/api/v4/console/search",
-                "capabilities": "/api/v4/console/capabilities",
-                "routes": "/api/v4/console/routes",
-                "changelog": "/api/v4/console/changelog",
-                "shortcuts": "/api/v4/console/shortcuts",
-                "design_tokens": "/api/v4/console/design-tokens",
-                "live_pulse": "/api/v4/live/pulse"
+                "diagnostics": "/api/v1/health/diagnostics",
+                "metrics": "/api/v1/health/metrics",
+                "search": "/api/v1/console/search",
+                "capabilities": "/api/v1/console/capabilities",
+                "routes": "/api/v1/console/routes",
+                "changelog": "/api/v1/console/changelog",
+                "shortcuts": "/api/v1/console/shortcuts",
+                "design_tokens": "/api/v1/console/design-tokens",
+                "live_pulse": "/api/v1/live/pulse"
             },
             "security_headers": [
                 "cache-control: no-store",
@@ -1245,7 +1288,7 @@ async fn api_console_changelog() -> Response {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Json(json!({
-            "service": "fdai-console-v4",
+            "service": "fdai-console-v1",
             "latest_wave": 8,
             "total_verified_upgrades": 880,
             "waves": [
@@ -1279,8 +1322,8 @@ async fn api_console_shortcuts() -> Response {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Json(json!({
-            "service": "fdai-console-v4",
-            "version": "v4-wave8",
+            "service": "fdai-console-v1",
+            "version": "v1-wave8",
             "global_shortcuts": [
                 { "keys": "Ctrl+K", "action": "command_palette", "label": "명령 팔레트 열기 (32개 액션)" },
                 { "keys": "Ctrl+Shift+N", "action": "notification_center", "label": "통합 알림 센터" },
@@ -1320,9 +1363,9 @@ async fn api_console_design_tokens(State(state): State<AppState>) -> Response {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Json(json!({
-            "service": "fdai-console-v4",
+            "service": "fdai-console-v1",
             "design_system": "calm-slate",
-            "api_version": "v4-wave8",
+            "api_version": "v1-wave8",
             "min_font_size_px": 12,
             "themes": ["light", "dark", "system"],
             "contrast_modes": ["standard", "high"],
@@ -1366,7 +1409,7 @@ async fn api_console_routes(State(state): State<AppState>) -> Response {
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         ],
         Json(json!({
-            "service": "fdai-console-v4",
+            "service": "fdai-console-v1",
             "total_routes": routes.len(),
             "routes": routes,
             "migrated_redirects": [
@@ -1384,7 +1427,7 @@ async fn api_console_routes(State(state): State<AppState>) -> Response {
 
 async fn api_meta(State(state): State<AppState>, headers: axum::http::HeaderMap) -> Response {
     Json(json!({
-        "service": "fdai-console-v4",
+        "service": "fdai-console-v1",
         "engine": "pure-rust-axum",
         "python_free": true,
         "db_configured": state.db.is_configured(),
@@ -1454,7 +1497,10 @@ async fn sample_live_pulse(
                AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                AND NOT EXISTS ( \
                  SELECT 1 FROM state_kv dec \
-                 WHERE dec.key = 'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                 WHERE dec.key IN ( \
+                   'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)), \
+                   'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                 ) \
                )"
         ),
     );

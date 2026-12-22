@@ -92,7 +92,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     let r_hot = send_oneshot(
         app.clone(),
         Request::builder()
-            .uri("/api/v4/operations/code-security/hot-attack-paths")
+            .uri("/api/v1/operations/code-security/hot-attack-paths")
             .body(Body::empty())
             .map_err(|e| e.to_string())?,
     )
@@ -118,7 +118,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     let r_ap = send_oneshot(
         app.clone(),
         Request::builder()
-            .uri("/api/v4/operations/code-security/attack-paths")
+            .uri("/api/v1/operations/code-security/attack-paths")
             .body(Body::empty())
             .map_err(|e| e.to_string())?,
     )
@@ -133,7 +133,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     let r_pg = send_oneshot(
         app.clone(),
         Request::builder()
-            .uri("/api/v4/operations/code-security/policy-gate")
+            .uri("/api/v1/operations/code-security/policy-gate")
             .body(Body::empty())
             .map_err(|e| e.to_string())?,
     )
@@ -148,7 +148,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     let r_cal = send_oneshot(
         app.clone(),
         Request::builder()
-            .uri("/api/v4/operations/code-security/hot-calibration")
+            .uri("/api/v1/operations/code-security/hot-calibration")
             .body(Body::empty())
             .map_err(|e| e.to_string())?,
     )
@@ -161,7 +161,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
         app.clone(),
         Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/code-security/counterfactual-remediation")
+            .uri("/api/v1/operations/code-security/counterfactual-remediation")
             .header("content-type", "application/json")
             .body(Body::from("{}"))
             .map_err(|e| e.to_string())?,
@@ -175,7 +175,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
         app.clone(),
         Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/code-security/hot-attack-path-drift")
+            .uri("/api/v1/operations/code-security/hot-attack-path-drift")
             .header("content-type", "application/json")
             .body(Body::from("{}"))
             .map_err(|e| e.to_string())?,
@@ -188,7 +188,7 @@ async fn code_security_hot_causal_http_wire_contracts() -> Result<(), String> {
     let r_pr = send_oneshot(
         app,
         Request::builder()
-            .uri("/api/v4/operations/code-security/pipeline-readiness")
+            .uri("/api/v1/operations/code-security/pipeline-readiness")
             .body(Body::empty())
             .map_err(|e| e.to_string())?,
     )

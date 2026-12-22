@@ -33,6 +33,7 @@ const MANIFEST_TTL_SECS: u64 = 3600;
 const MAX_CONCURRENT_DOWNLOADS: usize = 16;
 
 pub const ALLOWED_DOWNLOAD_TOOLS: &[&str] = &[
+    "fdai-console-v1",
     "fdai-console-v4",
     "fdai-hub",
     "fdaictl",
@@ -474,7 +475,7 @@ pub fn render_posix_install_script(base_url: &str, release_version: &str, channe
         r#"#!/usr/bin/env sh
 # FDAI Pure-Rust one-line installer (served by global Release Hub).
 # Supports two user paths:
-#   1. Direct Console Web: fdai-console-v4 --host 127.0.0.1 --port 5290
+#   1. Direct Console Web: fdai-console-v1 --host 127.0.0.1 --port 5290
 #   2. Lifecycle Hub Bootstrap: fdai-hub start --release-hub {hub}
 #
 # Usage:
@@ -506,7 +507,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      echo "Usage: install.sh [--tool all|fdai-console-v4|fdai-hub|fdaictl|fdai-log] [--dir <path>] [--channel RELEASE|RELEASE_CANDIDATE|DEV] [--public-key <ed25519.pem>]"
+      echo "Usage: install.sh [--tool all|fdai-console-v1|fdai-hub|fdaictl|fdai-log] [--dir <path>] [--channel RELEASE|RELEASE_CANDIDATE|DEV] [--public-key <ed25519.pem>]"
       exit 0
       ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
@@ -540,9 +541,9 @@ esac
 TARGET="${{OS_SLUG}}-${{ARCH_SLUG}}"
 
 case "$REQUESTED_TOOL" in
-  all) TOOLS="fdai-console-v4 fdai-hub fdaictl fdai-log" ;;
-  fdai-console-v4|fdai-hub|fdaictl|fdai-log) TOOLS="$REQUESTED_TOOL" ;;
-  console) TOOLS="fdai-console-v4" ;;
+  all) TOOLS="fdai-console-v1 fdai-hub fdaictl fdai-log" ;;
+  fdai-console-v1|fdai-hub|fdaictl|fdai-log) TOOLS="$REQUESTED_TOOL" ;;
+  console) TOOLS="fdai-console-v1" ;;
   hub) TOOLS="fdai-hub" ;;
   cli) TOOLS="fdaictl" ;;
   log) TOOLS="fdai-log" ;;
@@ -634,7 +635,7 @@ done
 
 echo ""
 echo "[fdai-install] Done. Ensure ${{INSTALL_DIR}} is on your PATH, then choose your workflow:"
-echo "  1) Direct Console Web (local / quick test): fdai-console-v4 --host 127.0.0.1 --port 5290"
+echo "  1) Direct Console Web (local / quick test): fdai-console-v1 --host 127.0.0.1 --port 5290"
 echo "  2) Lifecycle Hub guided Azure install (ACA/AKS x Managed/Self-hosted PG): fdai-hub start --release-hub ${{HUB_URL}}"
 "#
     )
@@ -855,7 +856,7 @@ async fn build_signed_manifest_parts(
                 "ga_published": true
             },
             "curl_console": {
-                "command": format!("curl -fsSL {base_url}/install | sh -s -- --tool fdai-console-v4"),
+                "command": format!("curl -fsSL {base_url}/install | sh -s -- --tool fdai-console-v1"),
                 "ga_published": true
             },
             "curl_cli": {
@@ -883,7 +884,7 @@ async fn build_signed_manifest_parts(
             "uvx_optional": { "command": "uvx fdai-cli", "ga_published": false }
         },
         "user_workflows": {
-            "direct_console_web": "fdai-console-v4 --host 127.0.0.1 --port 5290",
+            "direct_console_web": "fdai-console-v1 --host 127.0.0.1 --port 5290",
             "lifecycle_hub_bootstrap": format!("fdai-hub start --release-hub {base_url}")
         },
         "supported_deployment_matrix": {
@@ -923,7 +924,7 @@ pub fn render_powershell_install_script(base_url: &str, version: &str, channel: 
 #   irm {safe_base}/install.ps1 | iex
 #   & ([scriptblock]::Create((irm {safe_base}/install.ps1))) -Tool fdaictl
 param(
-  [ValidateSet("fdaictl", "fdai-log", "fdai-log-win", "fdai-console-v4", "fdai-hub")]
+  [ValidateSet("fdaictl", "fdai-log", "fdai-log-win", "fdai-console-v1", "fdai-hub")]
   [string]$Tool = "fdaictl",
   [string]$InstallDir = "$env:LOCALAPPDATA\FDAI\bin",
   [string]$HubUrl = "{safe_base}",
@@ -1430,8 +1431,8 @@ mod tests {
             Ok(("fdai-hub", "linux-x86_64"))
         );
         assert_eq!(
-            validate_download_slugs("fdai-console-v4", "darwin-aarch64"),
-            Ok(("fdai-console-v4", "darwin-aarch64"))
+            validate_download_slugs("fdai-console-v1", "darwin-aarch64"),
+            Ok(("fdai-console-v1", "darwin-aarch64"))
         );
         assert!(validate_download_slugs("../etc/passwd", "linux-x86_64").is_err());
         assert!(validate_download_slugs("fdai-hub", "../../etc/shadow").is_err());
@@ -1466,7 +1467,7 @@ mod tests {
         assert!(script.contains("/v1/downloads/checksums.txt"));
         assert!(script.contains("/v1/downloads/manifest.sig"));
         assert!(script.contains("STAGED_TMP=\"${INSTALL_DIR}/.${tool}.tmp.$$\""));
-        assert!(script.contains("fdai-console-v4 --host 127.0.0.1 --port 5290"));
+        assert!(script.contains("fdai-console-v1 --host 127.0.0.1 --port 5290"));
         assert!(script.contains("fdai-hub start --release-hub https://hub.msfdai.com"));
         assert!(script.contains("fdai-log"));
         let ps1 = render_powershell_install_script("https://hub.msfdai.com", "0.9.0", "RELEASE");
@@ -1750,7 +1751,7 @@ mod tests {
         assert!(root_html.contains("<a href=\"/v1/downloads/fdai-log-win/\">fdai-log-win/</a>"));
         assert!(!root_html.contains("fdai-hub/"));
         assert!(!root_html.contains("fdaictl/"));
-        assert!(!root_html.contains("fdai-console-v4/"));
+        assert!(!root_html.contains("fdai-console-v1/"));
         assert!(!root_html.contains("checksums.txt"));
         assert!(!root_html.contains("/v1/downloads/manifest"));
         assert!(!root_html.contains("manifest.sig"));

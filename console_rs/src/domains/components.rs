@@ -13,7 +13,7 @@ pub fn router() -> Router<AppState> {
 
 async fn page_components(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("components");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "components",
         "components",
@@ -28,7 +28,7 @@ async fn page_components(State(state): State<AppState>) -> Response {
 /// so both versions can be compared side by side.
 async fn page_components_v2(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("components_v2");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "components",
         "components-v2",
@@ -97,8 +97,8 @@ mod tests {
         assert!(v2_html.contains("data-density-set=\"comfortable\""));
         assert!(v2_html.contains("data-density-set=\"compact\""));
 
-        // finalize_v4_html injection contract: bootstrap + i18n right before the single </body>.
-        assert!(v2_html.contains("window.__FDAI_V4_BOOTSTRAP__="));
+        // finalize_v1_html injection contract: bootstrap + i18n right before the single </body>.
+        assert!(v2_html.contains("window.__FDAI_V1_BOOTSTRAP__="));
         assert!(v2_html.contains("\"canonicalPath\":\"/components-v2\""));
         assert!(v2_html.contains("\"catalogVersion\":2"));
         assert!(v2_html.contains("data-locale"));

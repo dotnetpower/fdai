@@ -6,8 +6,8 @@
       const el = document.getElementById("opsToast");
       const txt = document.getElementById("opsToastMsg");
       if (!el || !txt) return;
-      const text = window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()
-        ? window.fdaiV4I18n.translate(msg)
+      const text = window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()
+        ? window.fdaiV1I18n.translate(msg)
         : String(msg ?? "");
       txt.textContent = text;
       el.hidden = false;
@@ -65,8 +65,8 @@
           }
         }
       }
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.localClock === "function") {
-        const out = window.fdaiV4Humanize.localClock(iso);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.localClock === "function") {
+        const out = window.fdaiV1Humanize.localClock(iso);
         if (out && out !== "--:--:--") return out;
       }
       const d = typeof iso === "number" ? new Date(iso) : new Date(String(iso));
@@ -107,8 +107,8 @@
     }
 
     function isLiveDataMode() {
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function") {
-        return window.fdaiV4Live.isLiveMode();
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
+        return window.fdaiV1Live.isLiveMode();
       }
       const active = document.querySelector("[data-data-mode].is-active");
       return !active || active.getAttribute("data-data-mode") === "live";
@@ -138,29 +138,29 @@
 
     function shimmerBorder(el, ms) {
       if (isOpsReducedMotion()) return;
-      if (el && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.border === "function") {
-        window.fdaiV4Shimmer.border(el, ms);
+      if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
+        window.fdaiV1Shimmer.border(el, ms);
       }
     }
     function shimmerBg(el, ms) {
       if (isOpsReducedMotion()) return;
-      if (el && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.bg === "function") {
-        window.fdaiV4Shimmer.bg(el, ms);
+      if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.bg === "function") {
+        window.fdaiV1Shimmer.bg(el, ms);
       }
     }
     function shimmerPulse(el, ms) {
       if (isOpsReducedMotion()) return;
-      if (el && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
-        window.fdaiV4Shimmer.pulse(el, ms);
+      if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.pulse === "function") {
+        window.fdaiV1Shimmer.pulse(el, ms);
       }
     }
     function setStreamingVisual(on) {
       const active = Boolean(on) && isLiveDataMode() && !livePaused && !isOpsReducedMotion();
       const wallCard = document.getElementById("liveTileWallCard");
       const wall = document.getElementById("liveTileWall");
-      if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
-        window.fdaiV4Shimmer.markStreaming(wallCard, active);
-        window.fdaiV4Shimmer.markStreaming(wall, active);
+      if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
+        window.fdaiV1Shimmer.markStreaming(wallCard, active);
+        window.fdaiV1Shimmer.markStreaming(wall, active);
       }
     }
 
@@ -579,8 +579,8 @@
       const sampleBtn = document.querySelector('[data-data-mode="sample"]');
       if (sampleBtn instanceof HTMLElement) {
         sampleBtn.click();
-      } else if (window.fdaiV4Live && typeof window.fdaiV4Live.setMode === "function") {
-        window.fdaiV4Live.setMode("sample");
+      } else if (window.fdaiV1Live && typeof window.fdaiV1Live.setMode === "function") {
+        window.fdaiV1Live.setMode("sample");
       }
     }
 
@@ -753,8 +753,8 @@
       if (!s) return "관측 대상";
       const low = s.toLowerCase();
       if (OPS_RESOURCE_KO[low]) return OPS_RESOURCE_KO[low];
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function") {
-        const mapped = window.fdaiV4Humanize.resourceType(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.resourceType === "function") {
+        const mapped = window.fdaiV1Humanize.resourceType(s);
         if (mapped && mapped !== s) return mapped;
       }
       if (low.includes("virtualmachines") || low.includes("compute/vm")) return "가상 머신 (VM)";
@@ -773,13 +773,13 @@
       const low = s.toLowerCase();
       if (low === "provision.aks-outbound-observer") return "비공개 AKS 관측 커넥터 배포";
       if (low.includes("assign") && low.includes("identity")) return "관리 ID 자동 할당";
-      if (low.startsWith("remediate.") && window.fdaiV4Humanize && typeof window.fdaiV4Humanize.remediationAction === "function") {
-        const rem = window.fdaiV4Humanize.remediationAction(s);
+      if (low.startsWith("remediate.") && window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
+        const rem = window.fdaiV1Humanize.remediationAction(s);
         if (rem && rem !== s) return rem;
       }
       if (OPS_ACTION_KO[low]) return OPS_ACTION_KO[low];
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
-        const mapped = window.fdaiV4Humanize.action(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.action === "function") {
+        const mapped = window.fdaiV1Humanize.action(s);
         if (mapped && mapped !== s) return mapped;
       }
       return OPS_RESOURCE_KO[low] || s;
@@ -788,8 +788,8 @@
     function hSev(raw) {
       const s = String(raw || "").trim();
       if (!s) return "미측정";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.severity === "function") {
-        return window.fdaiV4Humanize.severity(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.severity === "function") {
+        return window.fdaiV1Humanize.severity(s);
       }
       return hMode(s);
     }
@@ -860,16 +860,16 @@
         return PANTHEON_ACTOR_KO.odin;
       }
 
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
-        return window.fdaiV4Humanize.actor(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.actor === "function") {
+        return window.fdaiV1Humanize.actor(s);
       }
       return s;
     }
 
     function hCleanParens(raw) {
       const s = String(raw || "");
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.cleanParens === "function") {
-        return window.fdaiV4Humanize.cleanParens(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.cleanParens === "function") {
+        return window.fdaiV1Humanize.cleanParens(s);
       }
       return s.replace(/\(([^()]*\([^()]+\)[^()]*)\)/g, "$1").replace(/([가-힣])\(([A-Za-z])/g, "$1 ($2");
     }
@@ -877,8 +877,8 @@
     function hSub(raw) {
       const s = String(raw || "").trim();
       if (!s || s === "미지정" || s === "-" || s === "\u2014") return s || "미지정";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.shortSubscription === "function") {
-        return window.fdaiV4Humanize.shortSubscription(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") {
+        return window.fdaiV1Humanize.shortSubscription(s);
       }
       const m = s.match(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
       return m ? `구독 ${m[1]}…` : s;
@@ -887,8 +887,8 @@
     function hShortRes(raw) {
       const s = String(raw || "").trim();
       if (!s) return "";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.shortResourceId === "function") {
-        return window.fdaiV4Humanize.shortResourceId(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortResourceId === "function") {
+        return window.fdaiV1Humanize.shortResourceId(s);
       }
       return s;
     }
@@ -913,8 +913,8 @@
           return `매주 ${dowMap[dow]} ${String(hr).padStart(2, "0")}:${String(min).padStart(2, "0")} (UTC)`;
         }
       }
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.cron === "function") {
-        const out = window.fdaiV4Humanize.cron(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.cron === "function") {
+        const out = window.fdaiV1Humanize.cron(s);
         if (out && out !== s) return out;
       }
       return s;
@@ -1104,16 +1104,16 @@
       if (!s) return "미측정";
       const low = s.toLowerCase();
       if (OPS_RESOURCE_KO[low]) return OPS_RESOURCE_KO[low];
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.mode === "function") {
-        return window.fdaiV4Humanize.mode(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.mode === "function") {
+        return window.fdaiV1Humanize.mode(s);
       }
       return s;
     }
 
     function hTime(iso) {
       if (!iso) return "미측정";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
-        return window.fdaiV4Humanize.timestamp(iso);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.timestamp === "function") {
+        return window.fdaiV1Humanize.timestamp(iso);
       }
       return shortClock(iso);
     }
@@ -1122,8 +1122,8 @@
       const s = String(raw || "").trim();
       if (!s) return "운영 정책 규칙";
       const stripped = s.replace(/^(rule:|analyzer:)/i, "");
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function") {
-        const mapped = window.fdaiV4Humanize.ruleId(stripped);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function") {
+        const mapped = window.fdaiV1Humanize.ruleId(stripped);
         if (mapped && mapped !== stripped && mapped !== stripped.replace(/[._-]+/g, " ")) return mapped;
       }
       const low = s.toLowerCase();
@@ -1173,8 +1173,8 @@
       if (low.includes("memory") || low.includes("mem")) return "메모리 사용률";
       if (low.includes("latency")) return "응답 지연 시간";
       if (low.includes("error")) return "오류 발생률";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
-        const mapped = window.fdaiV4Humanize.action(clean);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.action === "function") {
+        const mapped = window.fdaiV1Humanize.action(clean);
         if (mapped && mapped !== clean) return mapped;
       }
       return clean.replace(/[._-]+/g, " ");
@@ -1207,8 +1207,8 @@
     }
 
     function hEvent(ev) {
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.eventSummary === "function") {
-        return window.fdaiV4Humanize.eventSummary(ev || {});
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.eventSummary === "function") {
+        return window.fdaiV1Humanize.eventSummary(ev || {});
       }
       const actionKo = hAct(ev?.action_kind || ev?.action);
       const actorKo = hActor(ev?.actor);
@@ -1283,8 +1283,8 @@
     }
 
     function getUrlSelectedItem() {
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.getSelectedItem === "function") {
-        return window.fdaiV4Selection.getSelectedItem() || "";
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.getSelectedItem === "function") {
+        return window.fdaiV1Selection.getSelectedItem() || "";
       }
       try {
         const sp = new URLSearchParams(location.search || "");
@@ -1297,14 +1297,14 @@
     }
 
     function reflectSelectedItemUrl(itemId, opts = {}) {
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
-        window.fdaiV4Selection.setSelectedItem(itemId, Object.assign({ silent: true }, opts));
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.setSelectedItem === "function") {
+        window.fdaiV1Selection.setSelectedItem(itemId, Object.assign({ silent: true }, opts));
       }
     }
 
     function clearSelectedItemUrl() {
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.clearSelectedItem === "function") {
-        window.fdaiV4Selection.clearSelectedItem({ silent: true });
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.clearSelectedItem === "function") {
+        window.fdaiV1Selection.clearSelectedItem({ silent: true });
       }
     }
 
@@ -1328,8 +1328,8 @@
           ? `/governance/automation-blueprints?item=${encodedItem}`
           : "/governance/automation-blueprints";
       }
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function") {
-        return window.fdaiV4Selection.buildItemUrl(panelId, itemId);
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function") {
+        return window.fdaiV1Selection.buildItemUrl(panelId, itemId);
       }
       const q = itemId ? `?item=${encodeURIComponent(String(itemId))}` : "";
       if (["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].includes(panelId)) {
@@ -1394,8 +1394,8 @@
 
     function highlightItemEl(el) {
       if (!el) return;
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.focusItemElement === "function") {
-        window.fdaiV4Selection.focusItemElement(el);
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.focusItemElement === "function") {
+        window.fdaiV1Selection.focusItemElement(el);
       } else {
         try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
@@ -1491,8 +1491,8 @@
         window.fdaiExportTableCsv(tbl, filename);
         return;
       }
-      if (window.fdaiV4Table?.exportCsv) {
-        window.fdaiV4Table.exportCsv(tbl, filename);
+      if (window.fdaiV1Table?.exportCsv) {
+        window.fdaiV1Table.exportCsv(tbl, filename);
         return;
       }
       const csvLines = Array.from(tbl.querySelectorAll("tr")).map((tr) =>

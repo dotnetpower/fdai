@@ -134,8 +134,8 @@
                 topViol.forEach((r) => {
                   const ruleTitle = r.name && !/^[a-z0-9_.:/-]+$/i.test(String(r.name).trim())
                     ? humanizeDrawerText(r.name)
-                    : (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function"
-                      ? window.fdaiV4Humanize.ruleId(String(r.name || r.id || "").replace(/^rule:/i, ""))
+                    : (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function"
+                      ? window.fdaiV1Humanize.ruleId(String(r.name || r.id || "").replace(/^rule:/i, ""))
                       : humanizeDrawerText(r.name || r.id));
                   rList.appendChild(drItemLink({
                     icon: r.domain === "sec" ? "/azure-icons/key-vault.svg" : "/azure-icons/monitor.svg",
@@ -272,7 +272,7 @@
             mountRichDrawerSlot(rich, false);
 
             if (vKey !== "unattributed") {
-              const dashSnap = liveDashData || await fetchDrawerLazyJson("/api/v4/overview/dashboard", signal);
+              const dashSnap = liveDashData || await fetchDrawerLazyJson("/api/v1/overview/dashboard", signal);
               if (reqId !== drawerRichReqSeq) return;
               const frag = document.createDocumentFragment();
               if (vKey === "resilience" && dashSnap) {
@@ -319,7 +319,7 @@
                   }));
                 });
               } else if (vKey === "cost-governance") {
-                const cgSnap = liveCostData || await fetchDrawerLazyJson("/api/v4/overview/cost-governance", signal);
+                const cgSnap = liveCostData || await fetchDrawerLazyJson("/api/v1/overview/cost-governance", signal);
                 if (reqId !== drawerRichReqSeq) return;
                 const invGrps = cgSnap && Array.isArray(cgSnap.inventory_groups) ? cgSnap.inventory_groups : [];
                 invGrps.slice(0, 3).forEach((g) => {
@@ -597,8 +597,8 @@
                 document.getElementById("fdaiDrawerClose")?.click();
                 const liveBtn = document.querySelector('[data-data-mode="live"]');
                 if (liveBtn) liveBtn.click();
-                else if (window.fdaiV4DataMode && typeof window.fdaiV4DataMode.set === "function") {
-                  window.fdaiV4DataMode.set("live");
+                else if (window.fdaiV1DataMode && typeof window.fdaiV1DataMode.set === "function") {
+                  window.fdaiV1DataMode.set("live");
                 }
               },
             },
@@ -633,7 +633,7 @@
           return;
         }
         if (!liveDashData) {
-          const dashUrl = `/api/v4/overview/dashboard?subscription=${encodeURIComponent(resState.sub || "all")}&window=${encodeURIComponent(activeDashWindow || "15m")}`;
+          const dashUrl = `/api/v1/overview/dashboard?subscription=${encodeURIComponent(resState.sub || "all")}&window=${encodeURIComponent(activeDashWindow || "15m")}`;
           const loadedDash = await fetchDrawerLazyJson(dashUrl, signal);
           if (reqId !== drawerRichReqSeq || !loadedDash) return;
           liveDashData = loadedDash;
@@ -818,7 +818,7 @@
           mountRichDrawerSlot(rich, false);
 
           if (unobsCnt > 0 && unobsList) {
-            const unobsData = await fetchDrawerLazyJson("/api/v4/overview/resources?status=uncollected&limit=3", signal);
+            const unobsData = await fetchDrawerLazyJson("/api/v1/overview/resources?status=uncollected&limit=3", signal);
             if (reqId !== drawerRichReqSeq) return;
             const unobsItems = unobsData && (
               Array.isArray(unobsData.items) && unobsData.items.length
@@ -974,7 +974,7 @@
           ]));
           mountRichDrawerSlot(rich, false);
 
-          const hilData = await fetchDrawerLazyJson("/api/v4/operations/hil-queue?limit=5", signal);
+          const hilData = await fetchDrawerLazyJson("/api/v1/operations/hil-queue?limit=5", signal);
           if (reqId !== drawerRichReqSeq) return;
           const hItems = hilData && Array.isArray(hilData.items) ? hilData.items : [];
           const queueTotal = hilData && typeof hilData.total_count === "number"
@@ -1071,7 +1071,7 @@
           ]));
           mountRichDrawerSlot(rich, false);
 
-          const ctrlData = await fetchDrawerLazyJson("/api/v4/overview/control-assurance", signal);
+          const ctrlData = await fetchDrawerLazyJson("/api/v1/overview/control-assurance", signal);
           if (reqId !== drawerRichReqSeq) return;
           const guards = ctrlData && Array.isArray(ctrlData.guards) ? ctrlData.guards : [];
           const attentionGuards = guards.filter((g) => g && g.status !== "pass");
@@ -1998,8 +1998,8 @@
       });
 
       window.addEventListener("DOMContentLoaded", () => {
-        if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
-          window.fdaiV4Live.onPulse(handleLivePulse);
+        if (window.fdaiV1Live && typeof window.fdaiV1Live.onPulse === "function") {
+          window.fdaiV1Live.onPulse(handleLivePulse);
         }
         window.requestAnimationFrame(() => {
           syncOverviewViewStateFromUrl({ resetMissing: false });

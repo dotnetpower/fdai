@@ -886,8 +886,8 @@ pub(super) async fn api_chat_stream(
                     reachable: true,
                     status: 200,
                     answer: Some(conv_ans),
-                    model: Some(String::from("console-v4-conversation")),
-                    source: Some(String::from("console-v4-conversation")),
+                    model: Some(String::from("console-v1-conversation")),
+                    source: Some(String::from("console-v1-conversation")),
                     usage: None,
                     verification: Some(json!({
                         "status": "conversational_boundary",
@@ -1666,8 +1666,8 @@ pub(super) async fn api_chat_messages(
             reachable: true,
             status: 200,
             answer: Some(conv_ans),
-            model: Some(String::from("console-v4-conversation")),
-            source: Some(String::from("console-v4-conversation")),
+            model: Some(String::from("console-v1-conversation")),
+            source: Some(String::from("console-v1-conversation")),
             usage: None,
             verification: Some(json!({
                 "status": "conversational_boundary",

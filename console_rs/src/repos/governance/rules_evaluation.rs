@@ -579,14 +579,14 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         }
         return db.not_measured(
             "governance",
-            "/api/v4/governance/rules",
+            "/api/v1/governance/rules",
             "postgres_unreachable",
         );
     };
 
     let overrides_map = match overrides_res {
         Ok(overrides) => overrides,
-        Err(reason) => return db.not_measured("governance", "/api/v4/governance/rules", reason),
+        Err(reason) => return db.not_measured("governance", "/api/v1/governance/rules", reason),
     };
     let total_all = snap.details_total + sub_shield_total;
     let mandatory_total = snap.details_mandatory + sub_shield_total;
@@ -1318,7 +1318,7 @@ pub async fn fetch_rules_findings_summary(db: &DbHandle) -> Value {
     let (Ok(fq), Ok(aq), Ok(rsnap)) = (f_res, a_res, r_res) else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/rules/findings-summary",
+            "/api/v1/governance/rules/findings-summary",
             "postgres_unreachable",
         );
     };
@@ -1453,7 +1453,7 @@ pub async fn update_rule_activation(
             503,
             db.not_measured(
                 "governance",
-                "/api/v4/governance/rules/activation",
+                "/api/v1/governance/rules/activation",
                 &reason_code,
             ),
         )),
@@ -1479,7 +1479,7 @@ pub async fn enforce_mandatory_rules(
                 503,
                 db.not_measured(
                     "governance",
-                    "/api/v4/governance/rules/enforce-mandatory",
+                    "/api/v1/governance/rules/enforce-mandatory",
                     "postgres_unreachable",
                 ),
             ));
@@ -1517,7 +1517,7 @@ pub async fn enforce_mandatory_rules(
             503,
             db.not_measured(
                 "governance",
-                "/api/v4/governance/rules/enforce-mandatory",
+                "/api/v1/governance/rules/enforce-mandatory",
                 &reason_code,
             ),
         )),

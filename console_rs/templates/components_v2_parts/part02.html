@@ -30,7 +30,7 @@
                     <span class="hb-specimen-cap">실시간 · 이벤트 강도</span>
                   </div>
                   <div class="hb-specimen-item">
-                    <button type="button" class="fdai-heartbeat-indicator is-connecting" data-hb="연결 확인 중" aria-label="실시간 연결 확인 중" data-ut-title="실시간 연결 확인 중" data-ut-val="대기 중" data-ut-body="운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다." data-ut-meta="4초 간격 자동 갱신 · 클릭하면 스윕을 2회 재생" data-ut-tone="neutral">
+                    <button type="button" class="fdai-heartbeat-indicator is-connecting" data-hb="연결 확인 중" aria-label="실시간 연결 확인 중" data-ut-title="실시간 연결 확인 중" data-ut-val="대기 중" data-ut-body="운영 원장 실시간 스트림(/api/v1/live/pulse)에 연결하는 중입니다." data-ut-meta="4초 간격 자동 갱신 · 클릭하면 스윕을 2회 재생" data-ut-tone="neutral">
                       <svg class="fdai-heartbeat-svg" viewBox="0 0 114 28" width="114" height="28" aria-hidden="true" focusable="false">
                         <line class="fdai-heartbeat-baseline" x1="0" y1="15" x2="114" y2="15"></line>
                         <path class="fdai-heartbeat-trace-bg" pathLength="100" d="M 2 15 Q 29.5 11 57 15 T 112 15"></path>
@@ -78,7 +78,7 @@
             <p class="v2-sec-desc">데이터가 담긴 모든 카드는 최좁은 상세 라우트로 드릴다운하며, 미측정 상태 <code class="inline-code">not-measured</code>는 절대 0으로 대체하지 않습니다.</p>
             <div class="v2-src">
               <button type="button" class="v2-src-chip" data-copy="console_rs/assets/css/fdai-console-shared.css">fdai-console-shared.css</button>
-              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-shell.js">window.fdaiV4Table</button>
+              <button type="button" class="v2-src-chip" data-copy="console_rs/assets/js/fdai-console-shell.js">window.fdaiV1Table</button>
             </div>
           </header>
           <div class="v2-grid">
@@ -317,7 +317,7 @@
         <section class="v2-sec" id="sec-webgl" data-cat="webgl_studio" aria-labelledby="h-webgl">
           <header class="v2-sec-head">
             <div class="v2-sec-title"><span class="v2-sec-num">12</span><h2 id="h-webgl">WebGL2 온톨로지 · 지식 그래프 · 실시간 관제 산점도 · 토폴로지</h2><button type="button" class="v2-anchor" data-copy-link="#sec-webgl" aria-label="섹션 링크 복사">#</button></div>
-            <p class="v2-sec-desc">실제 Pure-Rust Console v4(<code class="inline-code">/governance/ontology</code>, <code class="inline-code">/overview/dashboard</code>, <code class="inline-code">/governance/blast-radius</code>, <code class="inline-code">/operations/live</code>)에서 동작하는 WebGL2 셰이더(+ 2D 자동 폴백) 및 인터랙티브 캔버스 시각화 5종입니다.</p>
+            <p class="v2-sec-desc">실제 Pure-Rust Console v1(<code class="inline-code">/governance/ontology</code>, <code class="inline-code">/overview/dashboard</code>, <code class="inline-code">/governance/blast-radius</code>, <code class="inline-code">/operations/live</code>)에서 동작하는 WebGL2 셰이더(+ 2D 자동 폴백) 및 인터랙티브 캔버스 시각화 5종입니다.</p>
             <div class="v2-src">
               <button type="button" class="v2-src-chip" data-copy="console_rs/templates/governance/scripts/07-hydrate-live-ontology.js">07-hydrate-live-ontology.js</button>
               <button type="button" class="v2-src-chip" data-copy="console_rs/templates/overview/scripts/04-ensure-panel-live-reset.js">04-ensure-panel-live-reset.js</button>

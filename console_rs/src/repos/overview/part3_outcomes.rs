@@ -335,7 +335,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
     let (Ok(a), Ok(cov)) = (audit_res, cov_res) else {
         return db.not_measured(
             "overview",
-            "/api/v4/overview/outcomes",
+            "/api/v1/overview/outcomes",
             "postgres_unreachable",
         );
     };
@@ -792,7 +792,7 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
     let (Ok(a), Ok(cat)) = (audit_res, catalog_res) else {
         return db.not_measured(
             "overview",
-            "/api/v4/overview/control-assurance",
+            "/api/v1/overview/control-assurance",
             "postgres_unreachable",
         );
     };
@@ -1103,7 +1103,7 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
     let (Ok(a), Ok(inc)) = (audit_res, inc_res) else {
         return db.not_measured(
             "overview",
-            "/api/v4/overview/verticals",
+            "/api/v1/overview/verticals",
             "postgres_unreachable",
         );
     };
@@ -1399,7 +1399,7 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
     let (Ok(rec_q), Ok(sum_q)) = (rec_res, sum_res) else {
         return db.not_measured(
             "overview",
-            "/api/v4/overview/cost-governance",
+            "/api/v1/overview/cost-governance",
             "postgres_unreachable",
         );
     };
@@ -1689,7 +1689,7 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
     let Ok(mq) = models_res else {
         return db.not_measured(
             "overview",
-            "/api/v4/overview/llm-cost",
+            "/api/v1/overview/llm-cost",
             "postgres_unreachable",
         );
     };

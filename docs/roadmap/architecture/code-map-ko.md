@@ -16,7 +16,7 @@ translation_revised: 2026-11-30
 
 - **헥사고널 크레이트 소유권:** 순수 도메인 로직은 I/O 금지 경계인 `crates/core/fdai-domain-core`에, 공급자 트레이트는 `crates/ports/fdai-ports`에, 와이어 계약은 `crates/contracts/`에, 비동기 런타임/인프라 드라이버는 `crates/adapters/`에 배치합니다.
 - **서비스 소유권:** `services_rs/` 및 `lifecycle_rs/` 아래의 배포 가능한 각 Rust 서비스는 자체 `Cargo.toml`, Axum 진입점, 핸들러, 테스트를 소유합니다.
-- **독립형 콘솔:** `console_rs/`(`fdai-console-v4`)는 Node.js 런타임 없이 Axum으로 Pure-Rust 운영자 웹 콘솔을 직접 제공합니다.
+- **독립형 콘솔:** `console_rs/`(`fdai-console-v1`)는 Node.js 런타임 없이 Axum으로 Pure-Rust 운영자 웹 콘솔을 직접 제공합니다.
 - **워크스페이스 게이트:** `tools_rs/fdai-xtask/`가 Zero-Python 활성 경계, 헥사고널 코어 격리, SQL 마이그레이션 순서(`migrations/`), 저장소 위생을 강제합니다. 기존 Python 코드는 `_archive/python/`에 읽기 전용 보관합니다.
 
 ## 물리 크레이트 및 서비스 소유권
@@ -29,7 +29,7 @@ translation_revised: 2026-11-30
 | Document Processing Worker | [services_rs/document-processing-worker](../../../services_rs/document-processing-worker/src/) | `cargo test -p fdai-document-processing-worker` | `fdai-document-processing-worker` |
 | Isolated Executor | [services_rs/isolated-executor](../../../services_rs/isolated-executor/src/) | `cargo test -p fdai-isolated-executor` | `fdai-isolated-executor` |
 | System Knowledge Service | [services_rs/system-knowledge-service](../../../services_rs/system-knowledge-service/src/) | `cargo test -p fdai-system-knowledge-service` | `fdai-system-knowledge-service` |
-| 운영자 콘솔 v4 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v4` | `fdai-console-v4` |
+| 운영자 콘솔 v4 | [console_rs](../../../console_rs/src/) | `cargo test -p fdai-console-v1` | `fdai-console-v1` |
 | 도메인 코어 (I/O 금지) | [crates/core/fdai-domain-core](../../../crates/core/fdai-domain-core/src/) | `cargo test -p fdai-domain-core` | `fdai-domain-core` |
 | 공급자 포트 | [crates/ports/fdai-ports](../../../crates/ports/fdai-ports/src/) | `cargo test -p fdai-ports` | `fdai-ports` |
 | 서비스 계약 | [crates/contracts/fdai-contracts](../../../crates/contracts/fdai-contracts/src/) | `cargo test -p fdai-contracts` | `fdai-contracts` |

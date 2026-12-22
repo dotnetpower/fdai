@@ -681,7 +681,7 @@
         if (!accepted) return;
         let persistMsg = "Sample 표본 변경 · 운영 요청 없음";
         if (isGovernanceLiveMode()) {
-          const resp = await fetch(`/api/v4/governance/rules/${encodeURIComponent(rule.id)}/activation`, {
+          const resp = await fetch(`/api/v1/governance/rules/${encodeURIComponent(rule.id)}/activation`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({ enabled: desiredEnabled, mode: nextMode, severity: rule.severity, reason: reasonText })
@@ -690,11 +690,11 @@
           if (!resp.ok || !governanceMutationPersisted(payload)) {
             throw new Error(`Rule activation persistence was not confirmed (HTTP ${resp.status}).`);
           }
-          const detailRb = await fetch(`/api/v4/governance/rules/${encodeURIComponent(rule.id)}`, { cache: "no-store", headers: { Accept: "application/json" } });
+          const detailRb = await fetch(`/api/v1/governance/rules/${encodeURIComponent(rule.id)}`, { cache: "no-store", headers: { Accept: "application/json" } });
           const detailObs = detailRb.ok ? await detailRb.json().catch(() => null) : null;
           let current = detailObs?.measurement_state === "measured" && detailObs?.data?.rule ? detailObs.data.rule : null;
           if (!current || current.enabled !== desiredEnabled) {
-            const readback = await fetch(`/api/v4/governance/rules?limit=200&view=summary&search=${encodeURIComponent(rule.id)}`, { cache: "no-store", headers: { Accept: "application/json" } });
+            const readback = await fetch(`/api/v1/governance/rules?limit=200&view=summary&search=${encodeURIComponent(rule.id)}`, { cache: "no-store", headers: { Accept: "application/json" } });
             const observed = await readback.json();
             const rows = observed?.data?.rules || observed?.data?.items || [];
             current = (readback.ok && observed.measurement_state === "measured" && Array.isArray(rows))
@@ -790,10 +790,10 @@
           verifyFb.textContent = "에이전트 관측 재확인 요청을 기록하는 중...";
           try {
             const headers = { "Idempotency-Key": `gov-rule-verify-${Date.now()}` };
-            if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
-              Object.assign(headers, window.fdaiV4Live.getAuthHeaders() || {});
+            if (window.fdaiV1Live && typeof window.fdaiV1Live.getAuthHeaders === "function") {
+              Object.assign(headers, window.fdaiV1Live.getAuthHeaders() || {});
             }
-            const resp = await fetch(`/api/v4/governance/rules/${encodeURIComponent(opts.ruleId)}/request-verify`, {
+            const resp = await fetch(`/api/v1/governance/rules/${encodeURIComponent(opts.ruleId)}/request-verify`, {
               method: "POST",
               credentials: "same-origin",
               headers
@@ -1293,10 +1293,10 @@
                   "Content-Type": "application/json",
                   "Idempotency-Key": idemKey
                 };
-                if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
-                  Object.assign(headers, window.fdaiV4Live.getAuthHeaders() || {});
+                if (window.fdaiV1Live && typeof window.fdaiV1Live.getAuthHeaders === "function") {
+                  Object.assign(headers, window.fdaiV1Live.getAuthHeaders() || {});
                 }
-                const resp = await fetch("/api/v4/governance/assessments/interviews", {
+                const resp = await fetch("/api/v1/governance/assessments/interviews", {
                   method: "POST",
                   credentials: "same-origin",
                   headers,

@@ -273,8 +273,8 @@
       const instPane = document.querySelector('.panel-view[data-panel-id="ontology"] [data-graph-view-pane="instance"]');
       if (instPane) instPane.setAttribute("aria-busy", "true");
       const url = rootId
-        ? `/api/v4/governance/ontology/instances/explore?root=${encodeURIComponent(rootId)}&depth=1&limit=150`
-        : "/api/v4/governance/ontology/instances/explore?depth=1&limit=150";
+        ? `/api/v1/governance/ontology/instances/explore?root=${encodeURIComponent(rootId)}&depth=1&limit=150`
+        : "/api/v1/governance/ontology/instances/explore?depth=1&limit=150";
       try {
         const res = await govFetchAbortable("onto:explore", url);
         if (seq !== ontoExploreSeq || res?.aborted || !isGovernanceLiveMode()) return;
@@ -544,8 +544,8 @@
         SecurityAdvisory: "보안 권고"
       };
       if (map[s]) return map[s];
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.objectType === "function") {
-        const res = window.fdaiV4Humanize.objectType(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.objectType === "function") {
+        const res = window.fdaiV1Humanize.objectType(s);
         if (res && res !== s) return res;
       }
       const low = s.toLowerCase();
@@ -1468,7 +1468,7 @@
     async function probeLiveOntologyGraph(targetTab) {
       if (!isGovernanceLiveMode()) return;
       if (!liveOntologyGraphData) {
-        const res = await govFetchAbortable("onto:graph", "/api/v4/governance/ontology/graph");
+        const res = await govFetchAbortable("onto:graph", "/api/v1/governance/ontology/graph");
         if (res?.aborted || !isGovernanceLiveMode()) return;
         if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
           liveOntologyGraphData = null;
@@ -1749,8 +1749,8 @@
               if (!isGovernanceLiveMode()) return collectSampleOntoItems(q);
               const seq = ++ontoSearchSeq;
               const url = q
-                ? `/api/v4/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`
-                : "/api/v4/governance/ontology/instances?limit=16";
+                ? `/api/v1/governance/ontology/instances?search=${encodeURIComponent(q)}&limit=20`
+                : "/api/v1/governance/ontology/instances?limit=16";
               const res = await govFetchAbortable("onto:search", url);
               if (res?.aborted) {
                 const err = new Error("Aborted");
@@ -1941,7 +1941,7 @@
           return;
         }
         const seq = ++linTargetSeq;
-        const resp = await govFetchAbortable("onto:lineage-target", `/api/v4/governance/ontology/lineage?resource_id=${encodeURIComponent(rid)}&include_audit=true`);
+        const resp = await govFetchAbortable("onto:lineage-target", `/api/v1/governance/ontology/lineage?resource_id=${encodeURIComponent(rid)}&include_audit=true`);
         if (seq !== linTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
         if (resp && resp.ok && resp.data && resp.data.data) {
           liveLineageTargetDetail = resp.data.data;

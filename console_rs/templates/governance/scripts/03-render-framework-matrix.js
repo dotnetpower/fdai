@@ -623,8 +623,8 @@
         host.appendChild(btn);
       }
       const labelKo = "상세";
-      const targetTxt = isGovEnglishLocale() && window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(labelKo, "Details")
+      const targetTxt = isGovEnglishLocale() && window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+        ? window.fdaiV1I18n.t(labelKo, "Details")
         : labelKo;
       if (btn.textContent !== targetTxt) {
         btn.textContent = targetTxt;
@@ -834,12 +834,12 @@
           showRuleToggleToast("Sample 필수 규칙 표시 변경 · 운영 요청 없음", "neutral");
           return;
         }
-        const resp = await fetch("/api/v4/governance/rules/enforce-mandatory", {
+        const resp = await fetch("/api/v1/governance/rules/enforce-mandatory", {
           method: "POST",
           headers: {
             Accept: "application/json",
             "x-fdai-operator-token": "console-local-session",
-            "x-fdai-actor": "console-v4-operator"
+            "x-fdai-actor": "console-v1-operator"
           }
         });
         const data = await resp.json();
@@ -974,8 +974,8 @@
 
     function truncateAsciiEllipsis(raw, maxLen) {
       let s = String(raw || "");
-      if (isGovEnglishLocale() && s && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-        s = window.fdaiV4I18n.translate(s);
+      if (isGovEnglishLocale() && s && window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+        s = window.fdaiV1I18n.translate(s);
       }
       const limit = Math.max(4, Number(maxLen || 16));
       let units = 0;

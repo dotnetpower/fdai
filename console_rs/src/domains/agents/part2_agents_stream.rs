@@ -645,7 +645,7 @@ pub(super) async fn api_agents_deliberations(
     json_no_store(
         StatusCode::OK,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "agents",
             "panel": "agent-activity",
             "measurement_status": "not-measured",
@@ -733,7 +733,7 @@ pub(super) async fn api_agents_deliberation_one(
     json_no_store(
         StatusCode::OK,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "measurement_status": "not-measured",
             "reason": "core_deliberation_unavailable",
             "data": Value::Null
@@ -1075,7 +1075,7 @@ pub(super) async fn api_agents_deliberation_policy_get(State(state): State<AppSt
     json_no_store(
         StatusCode::OK,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "measurement_status": "not-measured",
             "reason": "core_deliberation_unavailable",
             "data": Value::Null

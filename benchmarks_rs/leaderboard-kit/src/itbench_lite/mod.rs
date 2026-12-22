@@ -141,7 +141,7 @@ pub struct BenchmarkCallParams<'a> {
     pub max_input_tokens: u64,
 }
 
-/// Calls FDAI's `/api/v4/chat/benchmark` endpoint with strict per-task token budget enforcement.
+/// Calls FDAI's `/api/v1/chat/benchmark` endpoint with strict per-task token budget enforcement.
 pub async fn call_benchmark_channel(
     p: &BenchmarkCallParams<'_>,
 ) -> Result<BenchmarkLlmReply, String> {
@@ -157,7 +157,7 @@ pub async fn call_benchmark_channel(
     }
 
     let endpoint = format!(
-        "{}/api/v4/chat/benchmark",
+        "{}/api/v1/chat/benchmark",
         p.fdai_base_url.trim_end_matches('/')
     );
     let payload = serde_json::json!({
@@ -383,9 +383,9 @@ pub async fn run_itbench_lite(cfg: &ItBenchLiteConfig) -> Result<ItBenchLiteSumm
         outcomes,
     };
 
-    // Report external-oracle outcomes to `:5297/api/v4/chat/benchmark/outcome` (`self_reward == 0.0`)
+    // Report external-oracle outcomes to `:5297/api/v1/chat/benchmark/outcome` (`self_reward == 0.0`)
     let outcome_endpoint = format!(
-        "{}/api/v4/chat/benchmark/outcome",
+        "{}/api/v1/chat/benchmark/outcome",
         cfg.fdai_base_url.trim_end_matches('/')
     );
     let client = Client::builder(TokioExecutor::new()).build_http();

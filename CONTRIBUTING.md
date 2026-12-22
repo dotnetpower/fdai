@@ -51,10 +51,10 @@ The [`Makefile`](Makefile) provides local run and validation entry points (defau
 
 | Command | What it runs |
 |--------|--------------|
-| `make console-v4-up` | Runs Pure-Rust FDAI Console v4 on `http://127.0.0.1:5290`. |
+| `make console-v1-up` | Runs Pure-Rust FDAI Console v1 on `http://127.0.0.1:5290`. |
 | `make release-hub-up` | Runs Pure-Rust FDAI Release Hub + UI on `http://127.0.0.1:8022`. |
 | `make lifecycle-hub-up` | Runs Pure-Rust FDAI Lifecycle Hub + UI on `http://127.0.0.1:8021`. |
-| `make rust-fullstack-up` | Builds and starts all 9 Pure-Rust Axum services (Core + Operator + Hubs + Console v4). |
+| `make rust-fullstack-up` | Builds and starts all 9 Pure-Rust Axum services (Core + Operator + Hubs + Console v1). |
 | `make rust-fullstack-down` | Stops the local Pure-Rust full-stack services. |
 | `make dev-up` / `make dev-down` | Starts or stops optional Docker PostgreSQL (`5432`/`5433`), Redpanda (`19092`), and ClamAV (`3310`). |
 | `make lint` | `cargo check --workspace --locked`. |
@@ -118,7 +118,7 @@ relative Markdown link must pass [`scripts/quality/repository/check-doc-links.sh
 The Postgres (pgvector) + Redpanda dev stack is not required for pure
 unit tests. Bring it up only when you want to exercise the PostgreSQL
 adapter (`crates/adapters/fdai-adapter-postgres`), migrations, or live
-Console v4 queries (`FDAI_DATABASE_URL`):
+Console v1 queries (`FDAI_DATABASE_URL`):
 
 ```bash
 make dev-up                       # starts docker-compose (PostgreSQL 5432/5433, Redpanda 19092, ClamAV 3310)

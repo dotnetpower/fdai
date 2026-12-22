@@ -221,7 +221,7 @@
                     btn.disabled = true;
                     btn.textContent = "동기화 중…";
                     try {
-                      const resp = await fetch("/api/v4/governance/security/cves/sync", {
+                      const resp = await fetch("/api/v1/governance/security/cves/sync", {
                         method: "POST",
                         headers: { "content-type": "application/json" },
                         body: "{}",
@@ -230,7 +230,7 @@
                         showToast(`CVE 피드 동기화 실패 (HTTP ${resp.status})`);
                         return;
                       }
-                      const schedResp = await fetch("/api/v4/operations/scheduler-runs", {
+                      const schedResp = await fetch("/api/v1/operations/scheduler-runs", {
                         cache: "no-store",
                         headers: { Accept: "application/json" },
                       });
@@ -1005,23 +1005,23 @@
     }
     /* deferred via registerPanelRenderer("onboarding") (Wave 4 R040) */
 
-    /* ---------------- 18. PURE-RUST V4 LIVE API, DB HYDRATION & SSE BRIDGE ---------------- */
+    /* ---------------- 18. PURE-RUST V1 LIVE API, DB HYDRATION & SSE BRIDGE ---------------- */
     const PANEL_API_MAP = {
-      live: "/api/v4/operations/live",
-      gpu: "/api/v4/operations/gpu",
-      incidents: "/api/v4/operations/incidents",
-      "code-security": "/api/v4/operations/security",
-      "vulnerability-risk": "/api/v4/operations/security",
-      "configuration-baselines": "/api/v4/operations/baselines",
-      "hil-queue": "/api/v4/operations/hil-queue",
-      "alert-quality": "/api/v4/operations/alert-quality",
-      "detection-readiness": "/api/v4/operations/detection-readiness",
-      "workflow-apps": "/api/v4/operations/workflow-apps",
-      processes: "/api/v4/operations/processes",
-      "scheduler-runs": "/api/v4/operations/scheduler-runs",
-      "background-tasks": "/api/v4/operations/background-tasks",
-      "change-requests": "/api/v4/changes/requests",
-      "change-calendar": "/api/v4/changes/calendar",
+      live: "/api/v1/operations/live",
+      gpu: "/api/v1/operations/gpu",
+      incidents: "/api/v1/operations/incidents",
+      "code-security": "/api/v1/operations/security",
+      "vulnerability-risk": "/api/v1/operations/security",
+      "configuration-baselines": "/api/v1/operations/baselines",
+      "hil-queue": "/api/v1/operations/hil-queue",
+      "alert-quality": "/api/v1/operations/alert-quality",
+      "detection-readiness": "/api/v1/operations/detection-readiness",
+      "workflow-apps": "/api/v1/operations/workflow-apps",
+      processes: "/api/v1/operations/processes",
+      "scheduler-runs": "/api/v1/operations/scheduler-runs",
+      "background-tasks": "/api/v1/operations/background-tasks",
+      "change-requests": "/api/v1/changes/requests",
+      "change-calendar": "/api/v1/changes/calendar",
     };
 
     const SAMPLE_SNAPSHOT = {

@@ -264,10 +264,10 @@
     }
 
     function renderTipContent(p) {
-      const lang = window.fdaiV4I18n?.getLang?.() || document.documentElement.lang || "ko";
+      const lang = window.fdaiV1I18n?.getLang?.() || document.documentElement.lang || "ko";
       const tTip = (v) =>
-        v && window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-          ? window.fdaiV4I18n.t(String(v))
+        v && window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+          ? window.fdaiV1I18n.t(String(v))
           : String(v ?? "");
       const key = `${lang}|${JSON.stringify(p)}`;
       if (key === lastPayloadKey) return;

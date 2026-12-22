@@ -871,15 +871,15 @@
         }],
     ];
 
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {
-      window.fdaiV4I18n.registerCatalog(CHAT_I18N_CATALOG);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerCatalog === "function") {
+      window.fdaiV1I18n.registerCatalog(CHAT_I18N_CATALOG);
     } else {
       window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || [];
       window.__FDAI_I18N_DOMAIN_CATALOGS__.push(CHAT_I18N_CATALOG);
     }
 
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerRules === "function") {
-      window.fdaiV4I18n.registerRules(CHAT_I18N_RULES);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerRules === "function") {
+      window.fdaiV1I18n.registerRules(CHAT_I18N_RULES);
     } else {
       window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || [];
       window.__FDAI_I18N_DOMAIN_RULES__.push(CHAT_I18N_RULES);

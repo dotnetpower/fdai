@@ -14,8 +14,8 @@
   "use strict";
 
   function tUi(ko, en) {
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-      return window.fdaiV4I18n.t(ko, en);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+      return window.fdaiV1I18n.t(ko, en);
     }
     let lang = "";
     try {
@@ -23,7 +23,7 @@
       if (parsed && (parsed.lang === "en" || parsed.lang === "ko")) lang = parsed.lang;
     } catch (_e) { /* ignore storage restrictions */ }
     if (!lang) {
-      lang = (window.fdaiV4Prefs && window.fdaiV4Prefs.lang) ||
+      lang = (window.fdaiV1Prefs && window.fdaiV1Prefs.lang) ||
         (document.documentElement && document.documentElement.lang) || "ko";
     }
     return String(lang).toLowerCase().startsWith("en") ? en : ko;
@@ -735,12 +735,12 @@
 
   async function refreshAll() {
     const [cat, ov, cp, al, hc, dr] = await Promise.all([
-      st.catalog ? Promise.resolve(st.catalog) : fetchJson("/api/v4/subscription-shield/catalog", "cat"),
-      fetchJson("/api/v4/subscription-shield/overview", "ov"),
-      fetchJson("/api/v4/subscription-shield/choke-points", "cp"),
-      fetchJson("/api/v4/subscription-shield/inbox-alerts", "al"),
-      fetchJson("/api/v4/subscription-shield/hot-causal", "hc"),
-      fetchJson("/api/v4/subscription-shield/threat-intel/dynamic-rules", "ti"),
+      st.catalog ? Promise.resolve(st.catalog) : fetchJson("/api/v1/subscription-shield/catalog", "cat"),
+      fetchJson("/api/v1/subscription-shield/overview", "ov"),
+      fetchJson("/api/v1/subscription-shield/choke-points", "cp"),
+      fetchJson("/api/v1/subscription-shield/inbox-alerts", "al"),
+      fetchJson("/api/v1/subscription-shield/hot-causal", "hc"),
+      fetchJson("/api/v1/subscription-shield/threat-intel/dynamic-rules", "ti"),
     ]);
     if (cat) st.catalog = cat;
     if (ov) st.overview = ov;

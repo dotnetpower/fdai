@@ -11,7 +11,7 @@
 //! - OWASP Top 10 for LLM Applications (2025) & MITRE ATLAS Agentic AI / MCP / RAG Guards
 //!
 //! Consumed identically by `core-control-plane` (Heimdall/Vidar/Forseti Subscription Shield
-//! collectors & gateway) and `console_rs` (`/api/v4/operations/threat-map*`) so zero detection
+//! collectors & gateway) and `console_rs` (`/api/v1/operations/threat-map*`) so zero detection
 //! logic is fragmented or bypassed.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

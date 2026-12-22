@@ -84,7 +84,7 @@
     if (samplesProbed) return;
     samplesProbed = true;
     try {
-      const r = await fetch("/api/v4/settings/integrations/ocr-benchmark/samples", {
+      const r = await fetch("/api/v1/settings/integrations/ocr-benchmark/samples", {
         headers: { Accept: "application/json" }
       });
       const j = await r.json().catch(() => null);
@@ -277,7 +277,7 @@
     });
 
     try {
-      const resp = await fetch("/api/v4/settings/integrations/ocr-benchmark", {
+      const resp = await fetch("/api/v1/settings/integrations/ocr-benchmark", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify(payload)

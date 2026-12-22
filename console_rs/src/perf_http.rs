@@ -1,4 +1,4 @@
-//! Shared performance primitives for FDAI Console v4:
+//! Shared performance primitives for FDAI Console v1:
 //! - Deterministic FNV-1a ETag computation & `If-None-Match` matching
 //! - Pure-Rust HTTP `gzip` compression (`flate2`) with SSE/binary exclusions
 //! - Bounded `SingleflightTtlCache<K, V>` to eliminate thundering-herd DB/upstream bursts
@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn gzip_compresses_repetitive_payload_significantly() {
-        let sample = "FDAI Console v4 performance payload ".repeat(100);
+        let sample = "FDAI Console v1 performance payload ".repeat(100);
         let compressed = gzip_compress_bytes(sample.as_bytes(), Compression::fast());
         assert!(compressed.is_some());
         if let Some(bytes) = compressed {

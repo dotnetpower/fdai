@@ -35,7 +35,7 @@ async fn manual_incident_lost_upstream_reply_does_not_fall_back_to_db() -> Resul
     });
     let request = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/incidents")
+        .uri("/api/v1/operations/incidents")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer fixture")
         .body(Body::from(

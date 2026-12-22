@@ -1237,7 +1237,7 @@ mod tests {
         let (put_code, put_hdrs, _) = send_req(
             addr.port(),
             "PUT",
-            "/v2/fdai/console-v4/manifests/0.6.0",
+            "/v2/fdai/console-v1/manifests/0.6.0",
             Some(oci_payload),
             None,
         )
@@ -1271,10 +1271,10 @@ mod tests {
         .await;
         assert_eq!(compose_code, StatusCode::OK);
         let composed: Value = serde_json::from_slice(&compose_body).expect("json");
-        assert_eq!(composed["release_manifest"]["images"]["console-v4"], expected_oci_digest);
+        assert_eq!(composed["release_manifest"]["images"]["console-v1"], expected_oci_digest);
         assert_eq!(composed["release_manifest"]["images"]["core-control-plane"], explicit_core);
         assert_eq!(composed["release_manifest"]["images"]["operator-service"], explicit_op);
-        assert_eq!(composed["footprint"]["image_provenance"]["console-v4"], "uploaded-oci-manifest");
+        assert_eq!(composed["footprint"]["image_provenance"]["console-v1"], "uploaded-oci-manifest");
         assert_eq!(composed["footprint"]["image_provenance"]["core-control-plane"], "explicit-image-digest");
         assert_eq!(composed["footprint"]["all_real_digests_bound"], true);
 
@@ -1347,7 +1347,7 @@ mod tests {
                         "schema_version": "fdai.application-release.v1",
                         "release_id": "0.7.0",
                         "source_commit": "a".repeat(40),
-                        "images": [{"component": "console-v4", "image_digest": "latest"}]
+                        "images": [{"component": "console-v1", "image_digest": "latest"}]
                     }).to_string()
                 })
                 .to_string(),
@@ -1362,7 +1362,7 @@ mod tests {
             "schema_version": "fdai.application-release.v1",
             "release_id": "0.7.0",
             "source_commit": "b".repeat(40),
-            "images": [{"component": "console-v4", "image_digest": format!("sha256:{}", "c".repeat(64))}]
+            "images": [{"component": "console-v1", "image_digest": format!("sha256:{}", "c".repeat(64))}]
         })
         .to_string();
         let (reg_code, _, _) = send_req(

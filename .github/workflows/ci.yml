@@ -180,8 +180,8 @@ jobs:
           if [ "$run_scope" = "ALL" ]; then
             echo "Running full workspace tests (--lib --bins --tests)..."
             cargo test --workspace --locked --lib --bins --tests
-            cargo build --locked --bin fdai-console-v4 --bin fdai-deployment-cli
-            ./target/debug/fdai-console-v4 --check
+            cargo build --locked --bin fdai-console-v1 --bin fdai-deployment-cli
+            ./target/debug/fdai-console-v1 --check
             ./target/debug/fdai-deployment-cli --check
             ./target/debug/fdai-deployment-cli verify-assets
             echo "full_build=true" >> "$GITHUB_OUTPUT"
@@ -201,9 +201,9 @@ jobs:
               [ -n "$crate" ] || continue
               pkg_args+=(-p "$crate")
               tested_count=$((tested_count + 1))
-              if [ "$crate" = "fdai-console-v4" ]; then
+              if [ "$crate" = "fdai-console-v1" ]; then
                 run_console_check=true
-                bin_args+=(--bin fdai-console-v4)
+                bin_args+=(--bin fdai-console-v1)
               fi
               if [ "$crate" = "fdai-deployment-cli" ]; then
                 run_deploy_check=true
@@ -218,7 +218,7 @@ jobs:
               cargo build --locked "${pkg_args[@]}" "${bin_args[@]}"
             fi
             if [ "$run_console_check" = "true" ]; then
-              ./target/debug/fdai-console-v4 --check
+              ./target/debug/fdai-console-v1 --check
             fi
             if [ "$run_deploy_check" = "true" ]; then
               ./target/debug/fdai-deployment-cli --check

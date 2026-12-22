@@ -1,4 +1,4 @@
-//! Private AKS Outbound Connector Console v4 REST API (`/api/v4/operations/private-aks/*`).
+//! Private AKS Outbound Connector Console v1 REST API (`/api/v1/operations/private-aks/*`).
 //!
 //! Integrated inline under the existing `Operations` domain (zero 9th rail menu).
 //! Surfaces live `private_cluster_enabled = true` AKS clusters from PostgreSQL, lets
@@ -161,27 +161,27 @@ async fn api_private_aks_verify_plan(Json(body): Json<VerifyPlanBody>) -> Respon
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
-            "/api/v4/operations/private-aks/proposals",
+            "/api/v1/operations/private-aks/proposals",
             get(api_private_aks_proposals),
         )
         .route(
-            "/api/v4/operations/private-aks/configure",
+            "/api/v1/operations/private-aks/configure",
             post(api_private_aks_configure),
         )
         .route(
-            "/api/v4/operations/private-aks/verify-plan",
+            "/api/v1/operations/private-aks/verify-plan",
             post(api_private_aks_verify_plan),
         )
         .route(
-            "/api/v4/operations/jobs/active",
+            "/api/v1/operations/jobs/active",
             get(api_operations_active_jobs),
         )
         .route(
-            "/api/v4/operations/private-aks/jobs/{cluster_ref}",
+            "/api/v1/operations/private-aks/jobs/{cluster_ref}",
             get(api_private_aks_job_status),
         )
         .route(
-            "/api/v4/operations/private-aks/jobs/{cluster_ref}/cancel",
+            "/api/v1/operations/private-aks/jobs/{cluster_ref}/cancel",
             post(api_private_aks_job_cancel),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -211,7 +211,7 @@ mod tests {
     async fn private_aks_proposals_preserves_not_measured_when_offline() -> Result<(), String> {
         let app = router().with_state(offline_state());
         let req = Request::builder()
-            .uri("/api/v4/operations/private-aks/proposals")
+            .uri("/api/v1/operations/private-aks/proposals")
             .body(Body::empty())
             .map_err(|e| e.to_string())?;
         let Ok(resp) = app.oneshot(req).await;
@@ -293,7 +293,7 @@ mod tests {
         let body = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
         let req_http = Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/private-aks/configure")
+            .uri("/api/v1/operations/private-aks/configure")
             .header("content-type", "application/json")
             .body(Body::from(body))
             .map_err(|e| e.to_string())?;
@@ -375,7 +375,7 @@ mod tests {
         let body = serde_json::to_vec(&raw_body).map_err(|e| e.to_string())?;
         let req_http = Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/private-aks/configure")
+            .uri("/api/v1/operations/private-aks/configure")
             .header("content-type", "application/json")
             .body(Body::from(body))
             .map_err(|e| e.to_string())?;
@@ -451,7 +451,7 @@ mod tests {
         });
         let req_bad = Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/private-aks/configure")
+            .uri("/api/v1/operations/private-aks/configure")
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&bad_req).map_err(|e| e.to_string())?,
@@ -475,7 +475,7 @@ mod tests {
         });
         let req_ok = Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/private-aks/configure")
+            .uri("/api/v1/operations/private-aks/configure")
             .header("content-type", "application/json")
             .body(Body::from(
                 serde_json::to_vec(&ok_req).map_err(|e| e.to_string())?,
@@ -535,7 +535,7 @@ mod tests {
         let _ = state.private_aks_jobs.try_register_job(&spec)?;
         let app = router().with_state(state);
         let req = Request::builder()
-            .uri("/api/v4/operations/jobs/active")
+            .uri("/api/v1/operations/jobs/active")
             .body(Body::empty())
             .map_err(|e| e.to_string())?;
         let Ok(resp) = app.oneshot(req).await;
@@ -561,7 +561,7 @@ mod tests {
 
         let req_forged = Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/private-aks/jobs/aks-test/cancel")
+            .uri("/api/v1/operations/private-aks/jobs/aks-test/cancel")
             .header("authorization", "Bearer 12345678")
             .body(Body::empty())
             .map_err(|e| e.to_string())?;
@@ -570,7 +570,7 @@ mod tests {
 
         let req_csrf = Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/private-aks/jobs/aks-test/cancel")
+            .uri("/api/v1/operations/private-aks/jobs/aks-test/cancel")
             .header("origin", "https://evil.example")
             .body(Body::empty())
             .map_err(|e| e.to_string())?;

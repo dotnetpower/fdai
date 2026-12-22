@@ -96,7 +96,7 @@
         const msg = "심층 추론 주 모델(T2)과 독립 교차 검증 모델을 모두 선택한 뒤 검증을 실행하세요.";
         if (statusEl) {
           statusEl.classList.add("sl-hint-err");
-          statusEl.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(msg) : msg;
+          statusEl.textContent = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(msg) : msg;
         }
         toast(msg);
         (!primary ? primaryEl : secondaryEl)?.focus();
@@ -117,7 +117,7 @@
           : "Sample 모드: T2 교차 검증 차단 (동일 공급자 금지)");
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/models/validate-t2", "POST", { primary, secondary });
+      const res = await callSettingsApi("/api/v1/settings/models/validate-t2", "POST", { primary, secondary });
       if (!res.ok) {
         if (statusEl) {
           statusEl.classList.add("sl-hint-err");
@@ -352,7 +352,7 @@
         const box = btn.closest("[data-iam-req]");
         const reasonInput = box?.querySelector("[data-iam-reason]");
         const reason = (reasonInput?.value || "").trim();
-        const actorId = box?.getAttribute("data-iam-actor") || (isLiveMode() ? (currentIamActorId || "console-v4-operator") : "kim.lead@org");
+        const actorId = box?.getAttribute("data-iam-actor") || (isLiveMode() ? (currentIamActorId || "console-v1-operator") : "kim.lead@org");
         const requesterId = box?.getAttribute("data-iam-requester") || (isLiveMode() ? "" : "park.sre@org");
         const targetId = box?.getAttribute("data-iam-target") || (isLiveMode() ? "" : "sre.oncall@org");
         if (!isLiveMode()) {
@@ -384,7 +384,7 @@
           toast(`Sample 모드: ${reqId} ${decision === "approve" ? "권한 승인이 기록" : "반려 처리"}되었습니다.`);
           return;
         }
-        const res = await callSettingsApi("/api/v4/settings/iam/decisions", "POST", {
+        const res = await callSettingsApi("/api/v1/settings/iam/decisions", "POST", {
           request_id: reqId,
           decision,
           reason,
@@ -498,7 +498,7 @@
             toast(`Sample 모드: ${whId} 알림 채널 연결을 해제했습니다.`);
             return;
           }
-          const delRes = await callSettingsApi("/api/v4/settings/integrations/webhooks/delete", "POST", { id: whId });
+          const delRes = await callSettingsApi("/api/v1/settings/integrations/webhooks/delete", "POST", { id: whId });
           if (!delRes.ok) {
             toast(`채널 연결 해제 실패 (${delRes.status || "연결 오류"})`);
             return;
@@ -548,7 +548,7 @@
             : `${ch} 차단됨 (400): HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.`);
           return;
         }
-        const apiRes = await callSettingsApi("/api/v4/settings/integrations/test", "POST", {
+        const apiRes = await callSettingsApi("/api/v1/settings/integrations/test", "POST", {
           channel: ch,
           webhook_url: testUrl,
           boundary: "notification_only"
@@ -581,7 +581,7 @@
         toast("Sample 모드: Teams A1 승인 콜백 경계 점검 완료 (실제 전송 없음)");
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/test", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/test", "POST", {
         channel: "Microsoft Teams A1 Approval",
         boundary: "a1_approval_callback"
       });
@@ -633,7 +633,7 @@
         toast("Sample 모드: 웹훅 주소 안전성 사전 점검을 통과했습니다.");
         return;
       }
-      const apiRes = await callSettingsApi("/api/v4/settings/integrations/test", "POST", {
+      const apiRes = await callSettingsApi("/api/v1/settings/integrations/test", "POST", {
         channel: "사전 점검 웹훅",
         webhook_url: rawUrl,
         boundary: "notification_only"

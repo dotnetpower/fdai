@@ -256,7 +256,7 @@
 
     async function queryLiveInventory(q) {
       if (IS_STATIC_MOCK) return;
-      const isLive = window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function" ? window.fdaiV4Live.isLiveMode() : true;
+      const isLive = window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function" ? window.fdaiV1Live.isLiveMode() : true;
       if (!isLive) { liveInventory = null; liveInventoryQuery = ""; liveSourceLabel = "전체 인벤토리 (Sample 모드)"; return; }
       const trimmed = String(q || "").trim();
       if (liveInventoryAbort) {
@@ -266,7 +266,7 @@
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       liveInventoryAbort = ctrl;
       const mySeq = ++liveInventorySeq;
-      const url = `/api/v4/governance/ontology/instances?limit=200${trimmed ? `&search=${encodeURIComponent(trimmed)}` : ""}`;
+      const url = `/api/v1/governance/ontology/instances?limit=200${trimmed ? `&search=${encodeURIComponent(trimmed)}` : ""}`;
       try {
         const resp = await fetch(url, {
           headers: { Accept: "application/json" },
@@ -391,7 +391,7 @@
 
       // Trigger live explore query when connected
       if (!IS_STATIC_MOCK) {
-        fetch(`/api/v4/governance/ontology/instances/explore?root=${encodeURIComponent(item.id)}&depth=8&limit=200&activity_limit=30`, { headers: { Accept: "application/json" } }).catch(() => {});
+        fetch(`/api/v1/governance/ontology/instances/explore?root=${encodeURIComponent(item.id)}&depth=8&limit=200&activity_limit=30`, { headers: { Accept: "application/json" } }).catch(() => {});
       }
     }
 
@@ -1050,7 +1050,7 @@ fn project_instance(raw: &ArmSnapshot) -> OntologyInstance {
     async function loadLiveLineageInstances() {
       if (!isShellLiveMode() || IS_STATIC_MOCK) return;
       try {
-        const resp = await fetch("/api/v4/governance/ontology/instances?limit=250", { headers: { Accept: "application/json" } });
+        const resp = await fetch("/api/v1/governance/ontology/instances?limit=250", { headers: { Accept: "application/json" } });
         if (!resp.ok) { liveInstancesLoaded = true; allInstances = []; renderAll(); return; }
         const data = await resp.json().catch(() => null);
         const rows = Array.isArray(data?.items) ? data.items : Array.isArray(data?.instances) ? data.instances : [];
@@ -1576,7 +1576,7 @@ stream::iter(arm_inventory_pages) // 2,213+ Azure Resources
       const allBtn = document.getElementById("linShowAllFleetBtn");
       if (allBtn) allBtn.classList.toggle("is-active", activeId === "__all__");
       if (!IS_STATIC_MOCK && activeId !== "__all__") {
-        fetch(`/api/v4/governance/ontology/lineage?resource_id=${encodeURIComponent(activeId)}&include_audit=true`, { headers: { Accept: "application/json" } }).catch(() => {});
+        fetch(`/api/v1/governance/ontology/lineage?resource_id=${encodeURIComponent(activeId)}&include_audit=true`, { headers: { Accept: "application/json" } }).catch(() => {});
       }
     });
     document.getElementById("linShowAllFleetBtn")?.addEventListener("click", () => {

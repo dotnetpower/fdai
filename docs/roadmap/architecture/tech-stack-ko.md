@@ -56,7 +56,7 @@ translation_revised: 2026-11-30
 | 시크릿 저장소 | Azure 에서는 **Container Apps native 시크릿 + Key Vault 참조**; 앱은 주입된 `SecretProvider` 를 통해 env 변수만 읽음 - [csp-neutrality-ko.md](csp-neutrality-ko.md#3-시크릿-계약--환경변수--k8s-secret) 참조 | 앱이 시크릿 SDK 를 가져오기 하지 않음; 비-Azure 대상에서는 **외부 Secrets Operator (ESO)** 가 AWS Secrets Manager / GCP 시크릿 Manager / HashiCorp Vault 를 동일 env 계약으로 이어줌 | ESO + Secrets Manager / GCP 시크릿 Manager / Vault; dev/로컬 에서만 SOPS + age |
 | Feature flags / shadow 토글 | OSS 플래그 서비스 (OpenFeature + flagd) | 재배포 없이 액션별 shadow-vs-enforce 승격 게이팅 | 상태 저장소의 config-driven 플래그 |
 | DB migrations | `migrations/0000_execution_order.json`으로 순서를 추적하고 `fdai-xtask check-migrations`로 검증하는 `migrations/` 하위 순수 SQL 파일 | 스키마 변경이 결정론적이고 검토 가능하며 인터프리터 런타임 의존성이 없음 | Flyway / Prisma Migrate (외부 마이그레이션 실행기가 필요한 경우) |
-| 운영자 콘솔 | **Pure-Rust `console_rs/` (`fdai-console-v4`)** - Axum SSR + 내장 템플릿 + 모듈화 바닐라 JS/CSS + Typst PDF | Node 런타임 없이 로컬/배포 콘솔 운영, 라이브 PostgreSQL 조회 투영, SSE 채팅 스트리밍, 결정론적 PDF 보고서 제공 | `console/` 하위 기존 Vite/React SPA (선택적 UI 편집 표면) |
+| 운영자 콘솔 | **Pure-Rust `console_rs/` (`fdai-console-v1`)** - Axum SSR + 내장 템플릿 + 모듈화 바닐라 JS/CSS + Typst PDF | Node 런타임 없이 로컬/배포 콘솔 운영, 라이브 PostgreSQL 조회 투영, SSE 채팅 스트리밍, 결정론적 PDF 보고서 제공 | `console/` 하위 기존 Vite/React SPA (선택적 UI 편집 표면) |
 | CI/CD | GitHub Actions 또는 Azure Pipelines | lint, tests, 커버리지 게이트, 시크릿 검사 (gitleaks), 의존성/SBOM 감사 실행 | GitLab CI |
 | PR 게이트 | **GitHub App** (Checks API) 또는 Azure DevOps 서비스 hooks | 감사/롤백/승인이 이미 git에 존재 | 호스트에 관계없이 교정은 PR로 전달 |
 | HIL 채널 | **Bot Framework / Teams** Adaptive Cards | 운영자가 있는 곳에서 도달 | Slack 어댑터; notifier 인터페이스 뒤의 이메일/웹훅 대체 경로 - [channels-and-notifications-ko.md](../interfaces/channels-and-notifications-ko.md) 참조 |

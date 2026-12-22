@@ -2,17 +2,17 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "FDAI Console v4 (Pure-Rust :5290)",
+      "name": "FDAI Console v1 (Pure-Rust :5290)",
       "type": "lldb",
       "request": "launch",
       "cargo": {
         "args": [
           "build",
-          "--bin=fdai-console-v4",
-          "--package=fdai-console-v4"
+          "--bin=fdai-console-v1",
+          "--package=fdai-console-v1"
         ],
         "filter": {
-          "name": "fdai-console-v4",
+          "name": "fdai-console-v1",
           "kind": "bin"
         }
       },

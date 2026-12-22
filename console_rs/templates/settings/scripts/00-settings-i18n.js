@@ -1,4 +1,4 @@
-/* FDAI Console v4 - Settings Domain i18n Catalog & Rules (ko <-> en)
+/* FDAI Console v1 - Settings Domain i18n Catalog & Rules (ko <-> en)
  *
  * Loaded via settings.html before 01-settings-ids.js.
  * Uses the load-order-independent queues provided by fdai-console-i18n.js.
@@ -9,8 +9,8 @@
   function tr(text) {
     if (text == null) return "";
     const s = String(text);
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-      return window.fdaiV4I18n.translate(s);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+      return window.fdaiV1I18n.translate(s);
     }
     return s;
   }
@@ -1038,8 +1038,8 @@
     "온톨로지 계통 워터마크": "Ontology Lineage Watermark",
     "최신 관측 이벤트": "Latest Observed Event",
     "읽기 전용 보호 모드 안내": "Read-Only Protection Mode Notice",
-    "현재 콘솔은 안전한 검증 전용으로 실행 중이어서 DB 영속 저장이 잠겨 있습니다. 로컬 개발 환경에서 저장이 필요하면 FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1로 기동하세요.":
-      "The console is running in safe validation-only mode with DB persistence locked. For local development saves, restart with FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1.",
+    "현재 콘솔은 안전한 검증 전용으로 실행 중이어서 DB 영속 저장이 잠겨 있습니다. 로컬 개발 환경에서 저장이 필요하면 FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1로 기동하세요.":
+      "The console is running in safe validation-only mode with DB persistence locked. For local development saves, restart with FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1.",
     "✕ 오류": "✕ Error",
     "이 브라우저에서는 클립보드를 사용할 수 없습니다. 복사할 내용을 직접 선택하세요.":
       "Clipboard is unavailable in this browser. Select and copy the content manually.",
@@ -1623,8 +1623,8 @@
     "구독 기본": "Subscription default",
     "사용자 이메일 또는 Entra 그룹 ID를 입력하세요.": "Enter a user email or Entra group ID.",
     "할당 사유는 최소 10자 이상 입력해야 합니다.": "Assignment rationale must be at least 10 characters.",
-    "안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 저장을 원하면 FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1로 기동하세요).":
-      "Safety rules passed (read-only protection mode: restart with FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 to enable DB saves).",
+    "안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 저장을 원하면 FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1로 기동하세요).":
+      "Safety rules passed (read-only protection mode: restart with FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1 to enable DB saves).",
     "담당자 이메일 또는 계정 ID를 입력하세요.": "Enter a steward email or account ID.",
     "배정 사유는 최소 10자 이상 입력해야 합니다.": "Assignment rationale must be at least 10 characters.",
     "안전 규칙 검증 통과 (읽기 전용 보호 모드: DB 영속 저장 비활성).":
@@ -1785,8 +1785,8 @@
     "역할 등록": "Register Role",
   };
 
-  if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {
-    window.fdaiV4I18n.registerCatalog(CATALOG);
+  if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerCatalog === "function") {
+    window.fdaiV1I18n.registerCatalog(CATALOG);
   } else {
     (window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || []).push(CATALOG);
   }

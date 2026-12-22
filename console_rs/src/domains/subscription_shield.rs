@@ -1,4 +1,4 @@
-//! Inline Subscription-Wide Security Shield API for FDAI Console v4 (`/api/v4/subscription-shield/*`).
+//! Inline Subscription-Wide Security Shield API for FDAI Console v1 (`/api/v1/subscription-shield/*`).
 //!
 //! Integrates Choke Point cards and shadow-mode attack-path alerts directly into the
 //! existing Governance and Operations Inbox menus without adding a 9th top-level rail menu.
@@ -364,30 +364,30 @@ async fn handle_threat_intel_dynamic_rules(
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v4/subscription-shield/catalog", get(handle_catalog))
+        .route("/api/v1/subscription-shield/catalog", get(handle_catalog))
         .route(
-            "/api/v4/subscription-shield/threat-intel/dynamic-rules",
+            "/api/v1/subscription-shield/threat-intel/dynamic-rules",
             get(handle_threat_intel_dynamic_rules),
         )
-        .route("/api/v4/subscription-shield/overview", get(handle_overview))
+        .route("/api/v1/subscription-shield/overview", get(handle_overview))
         .route(
-            "/api/v4/subscription-shield/choke-points",
+            "/api/v1/subscription-shield/choke-points",
             get(handle_choke_points),
         )
         .route(
-            "/api/v4/subscription-shield/inbox-alerts",
+            "/api/v1/subscription-shield/inbox-alerts",
             get(handle_inbox_alerts),
         )
         .route(
-            "/api/v4/subscription-shield/inbox-alerts/action",
+            "/api/v1/subscription-shield/inbox-alerts/action",
             post(handle_inbox_alert_action),
         )
         .route(
-            "/api/v4/subscription-shield/hot-causal",
+            "/api/v1/subscription-shield/hot-causal",
             get(handle_hot_causal),
         )
         .route(
-            "/api/v4/subscription-shield/hot-causal/{subscription_id}",
+            "/api/v1/subscription-shield/hot-causal/{subscription_id}",
             get(handle_hot_causal_detail),
         )
 }
@@ -415,7 +415,7 @@ mod tests {
     {
         let app = test_app();
         let req = Request::builder()
-            .uri("/api/v4/subscription-shield/catalog")
+            .uri("/api/v1/subscription-shield/catalog")
             .body(Body::empty())
             .map_err(|e| e.to_string())?;
         let Ok(resp) = app.oneshot(req).await;
@@ -473,7 +473,7 @@ mod tests {
     ) -> Result<(), String> {
         let app = test_app();
         let req = Request::builder()
-            .uri("/api/v4/subscription-shield/choke-points")
+            .uri("/api/v1/subscription-shield/choke-points")
             .body(Body::empty())
             .map_err(|e| e.to_string())?;
         let Ok(resp) = app.oneshot(req).await;
@@ -494,7 +494,7 @@ mod tests {
     {
         let app = test_app();
         let req = Request::builder()
-            .uri("/api/v4/subscription-shield/threat-intel/dynamic-rules")
+            .uri("/api/v1/subscription-shield/threat-intel/dynamic-rules")
             .body(Body::empty())
             .map_err(|e| e.to_string())?;
         let Ok(resp) = app.oneshot(req).await;
@@ -548,7 +548,7 @@ mod tests {
         );
         let app = router().with_state(state);
         let req = Request::builder()
-            .uri("/api/v4/subscription-shield/threat-intel/dynamic-rules")
+            .uri("/api/v1/subscription-shield/threat-intel/dynamic-rules")
             .body(Body::empty())
             .map_err(|e| e.to_string())?;
         let Ok(resp) = app.oneshot(req).await;
@@ -582,8 +582,8 @@ mod tests {
     fn inline_widget_asset_forbids_colored_left_or_top_accent_borders() {
         let js = crate::assets::SUBSCRIPTION_SHIELD_INLINE_JS;
         assert!(js.contains("fdai-choke-point-card"));
-        assert!(js.contains("/api/v4/subscription-shield/choke-points"));
-        assert!(js.contains("/api/v4/subscription-shield/threat-intel/dynamic-rules"));
+        assert!(js.contains("/api/v1/subscription-shield/choke-points"));
+        assert!(js.contains("/api/v1/subscription-shield/threat-intel/dynamic-rules"));
         assert!(js.contains("data-threat-intel-dynamic"));
         assert!(!js.contains("border-left"));
         assert!(!js.contains("border-top-color"));
@@ -629,7 +629,7 @@ mod tests {
         // 1. Unauthenticated caller fails closed (401)
         let unauth = Request::builder()
             .method("POST")
-            .uri("/api/v4/subscription-shield/inbox-alerts/action")
+            .uri("/api/v1/subscription-shield/inbox-alerts/action")
             .header("content-type", "application/json")
             .body(Body::from(
                 json!({ "subscription_id": "sub-1", "dedup_key": "k1", "action": "ack" }).to_string(),
@@ -641,7 +641,7 @@ mod tests {
         // 2. Authenticated snooze of constitutional floor propagates 409 fail-closed
         let conflict = Request::builder()
             .method("POST")
-            .uri("/api/v4/subscription-shield/inbox-alerts/action")
+            .uri("/api/v1/subscription-shield/inbox-alerts/action")
             .header("x-fdai-operator-token", "test-op-token-123456")
             .header("content-type", "application/json")
             .body(Body::from(
@@ -655,7 +655,7 @@ mod tests {
         // 3. Authenticated ack propagates 200 OK
         let ok_req = Request::builder()
             .method("POST")
-            .uri("/api/v4/subscription-shield/inbox-alerts/action")
+            .uri("/api/v1/subscription-shield/inbox-alerts/action")
             .header("x-fdai-operator-token", "test-op-token-123456")
             .header("content-type", "application/json")
             .body(Body::from(

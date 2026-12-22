@@ -143,7 +143,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
     let Ok(tq) = t_res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/blast-radius",
+            "/api/v1/governance/blast-radius",
             "postgres_unreachable",
         );
     };
@@ -365,7 +365,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
     let (Ok(cnt_q), Ok(bq)) = (cnt_res, bq_res) else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/blast-radius",
+            "/api/v1/governance/blast-radius",
             "postgres_unreachable",
         );
     };

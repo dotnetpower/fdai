@@ -232,8 +232,8 @@
       }
       const kpiRow = document.getElementById("cdWelcomeKpis");
       const welcomeVisible = Boolean(welcomeHeroEl && !welcomeHeroEl.hidden);
-      if (!silent && welcomeVisible && kpiRow && !prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
-        kpiRow.querySelectorAll(".cd-live-metric-pill").forEach((pill) => window.fdaiV4Shimmer.pulse(pill));
+      if (!silent && welcomeVisible && kpiRow && !prefersReducedMotion() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.pulse === "function") {
+        kpiRow.querySelectorAll(".cd-live-metric-pill").forEach((pill) => window.fdaiV1Shimmer.pulse(pill));
       }
     }
 
@@ -571,8 +571,8 @@
       syncCitedChipHighlight(targetIdx);
       if (matchedBtn) {
         matchedBtn.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
-        if (!prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.border === "function") {
-          window.fdaiV4Shimmer.border(matchedBtn);
+        if (!prefersReducedMotion() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
+          window.fdaiV1Shimmer.border(matchedBtn);
         }
         matchedBtn.focus({ preventScroll: true });
       }
@@ -598,8 +598,8 @@
 
     function fetchJsonDedup(url, opts) {
       const o = opts || {};
-      if (!o.signal && window.fdaiV4Live && typeof window.fdaiV4Live.fetchJsonSafe === "function") {
-        return window.fdaiV4Live.fetchJsonSafe(url, { force: Boolean(o.force) }).catch(() => null);
+      if (!o.signal && window.fdaiV1Live && typeof window.fdaiV1Live.fetchJsonSafe === "function") {
+        return window.fdaiV1Live.fetchJsonSafe(url, { force: Boolean(o.force) }).catch(() => null);
       }
       const ownedCtrl = !o.signal && typeof AbortController === "function" ? new AbortController() : null;
       const timerId = ownedCtrl

@@ -295,7 +295,7 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
         kv_counts,
         extra_counts,
     ) else {
-        return db.not_measured("labs", "/api/v4/labs/summary", "postgres_unreachable");
+        return db.not_measured("labs", "/api/v1/labs/summary", "postgres_unreachable");
     };
 
     let batch_count = b.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
@@ -826,7 +826,7 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
         batch_cnt,
         demo_repo,
     ) else {
-        return db.not_measured("labs", "/api/v4/labs/aks-commerce", "postgres_unreachable");
+        return db.not_measured("labs", "/api/v1/labs/aks-commerce", "postgres_unreachable");
     };
 
     let mut edge_count = 0_i64;
@@ -1256,7 +1256,7 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
     ) else {
         return db.not_measured(
             "labs",
-            "/api/v4/labs/assurance-twin",
+            "/api/v1/labs/assurance-twin",
             "postgres_unreachable",
         );
     };

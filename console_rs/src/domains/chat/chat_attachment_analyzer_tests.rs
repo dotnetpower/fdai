@@ -227,7 +227,7 @@ async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() ->
     );
     let req1 = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/chat/analyze-attachment")
+        .uri("/api/v1/chat/analyze-attachment")
         .header("content-type", "application/octet-stream")
         .header("x-fdai-filename", "entra-sample.csv")
         .body(Body::from(csv.as_bytes().to_vec()))
@@ -261,7 +261,7 @@ async fn e2e_http_analyze_attachment_to_chat_stream_sse_consumes_token_once() ->
     });
     let req2 = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header("content-type", "application/json")
         .body(Body::from(stream_body.to_string()))
         .map_err(|e| e.to_string())?;
@@ -324,7 +324,7 @@ async fn e2e_http_m365_unified_audit_csv_routes_to_ual_detector_with_zero_pii_le
     );
     let req1 = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/chat/analyze-attachment")
+        .uri("/api/v1/chat/analyze-attachment")
         .header("content-type", "application/octet-stream")
         .header("x-fdai-filename", "audit_records.csv")
         .body(Body::from(csv.as_bytes().to_vec()))
@@ -356,7 +356,7 @@ async fn e2e_http_m365_unified_audit_csv_routes_to_ual_detector_with_zero_pii_le
     });
     let req2 = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header("content-type", "application/json")
         .body(Body::from(stream_body.to_string()))
         .map_err(|e| e.to_string())?;
@@ -449,7 +449,7 @@ async fn http_analyze_and_stream_ingests_fdai_cli_zero_pii_summary_and_rejects_r
 
     let req1 = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/chat/analyze-attachment")
+        .uri("/api/v1/chat/analyze-attachment")
         .header("content-type", "application/octet-stream")
         .header("x-fdai-filename", "fdai-summary.json")
         .body(Body::from(valid_summary.to_string().into_bytes()))
@@ -477,7 +477,7 @@ async fn http_analyze_and_stream_ingests_fdai_cli_zero_pii_summary_and_rejects_r
     });
     let req2 = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header("content-type", "application/json")
         .body(Body::from(stream_body.to_string()))
         .map_err(|e| e.to_string())?;
@@ -505,7 +505,7 @@ async fn http_analyze_and_stream_ingests_fdai_cli_zero_pii_summary_and_rejects_r
     });
     let req_bad = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/chat/analyze-attachment")
+        .uri("/api/v1/chat/analyze-attachment")
         .header("content-type", "application/octet-stream")
         .header("x-fdai-filename", "bad-summary.json")
         .body(Body::from(leaked_pii.to_string().into_bytes()))
@@ -524,7 +524,7 @@ async fn http_analyze_and_stream_ingests_fdai_cli_zero_pii_summary_and_rejects_r
     });
     let req_v6 = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/chat/analyze-attachment")
+        .uri("/api/v1/chat/analyze-attachment")
         .header("content-type", "application/octet-stream")
         .header("x-fdai-filename", "bad-v6.json")
         .body(Body::from(leaked_v6.to_string().into_bytes()))

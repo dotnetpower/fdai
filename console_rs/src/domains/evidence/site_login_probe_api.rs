@@ -2,9 +2,9 @@
 //!
 //! Routes:
 //! - `GET  /demo-sites/login/{site_id}`
-//! - `GET  /api/v4/evidence/site-login-captures`
-//! - `POST /api/v4/evidence/site-login-captures/scan`
-//! - `GET  /api/v4/evidence/site-login-captures/{site_id}/screenshot.png`
+//! - `GET  /api/v1/evidence/site-login-captures`
+//! - `POST /api/v1/evidence/site-login-captures/scan`
+//! - `GET  /api/v1/evidence/site-login-captures/{site_id}/screenshot.png`
 
 use super::*;
 use crate::repos::evidence::site_login_probe::{
@@ -34,8 +34,7 @@ fn resolve_loopback_base_url(headers: &HeaderMap) -> String {
             return format!("http://{host}");
         }
     }
-    let port = std::env::var("FDAI_CONSOLE_V4_PORT")
-        .ok()
+    let port = crate::env_var_console("FDAI_CONSOLE_V1_PORT", "FDAI_CONSOLE_V4_PORT")
         .and_then(|v| v.trim().parse::<u16>().ok())
         .filter(|&p| p > 0)
         .unwrap_or(5290);
@@ -79,7 +78,7 @@ pub(super) async fn api_evidence_site_login_screenshot(
     let trimmed = site_id.trim();
     if !is_safe_site_id(trimmed) {
         return bad_request_response(
-            "/api/v4/evidence/site-login-captures/screenshot.png",
+            "/api/v1/evidence/site-login-captures/screenshot.png",
             "invalid_site_id",
         );
     }

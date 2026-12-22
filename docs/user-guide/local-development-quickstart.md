@@ -5,7 +5,7 @@ description: Learn how to run FDAI Console Web, Release Hub, the 9-service Pure-
 
 # Local Development Quickstart
 
-After cloning FDAI, you can launch the Pure-Rust **Console Web** (`fdai-console-v4` on port
+After cloning FDAI, you can launch the Pure-Rust **Console Web** (`fdai-console-v1` on port
 `5290`), **Release Hub** (`fdai-release-hub` on port `8022`), or the complete 9-service Pure-Rust
 stack with only the Rust stable toolchain and `make`. Docker is optional for live PostgreSQL,
 Redpanda, and ClamAV bindings, and Node.js is only required when editing SPA source files.
@@ -14,14 +14,14 @@ Redpanda, and ClamAV bindings, and Node.js is only required when editing SPA sou
 
 | Path | Command | Browser / health URL | External prerequisites |
 |------|---------|----------------------|------------------------|
-| Console Web standalone | `make console-v4-up` | `http://127.0.0.1:5290` | Rust stable (`cargo`), `make` |
+| Console Web standalone | `make console-v1-up` | `http://127.0.0.1:5290` | Rust stable (`cargo`), `make` |
 | Release Hub standalone | `make release-hub-up` | `http://127.0.0.1:8022` | Rust stable (`cargo`), `make` |
 | Lifecycle Hub standalone | `make lifecycle-hub-up` | `http://127.0.0.1:8021` | Rust stable (`cargo`), `make` |
 | Complete Pure-Rust stack (9 services) | `make rust-fullstack-up` | Console `5290`, Release Hub `8022`, Lifecycle Hub `8021`, Operator API `8010` | Rust stable (`cargo`), `make` |
 | Docker data stack | `make dev-up` | PostgreSQL `5432` / `5433`, Redpanda `19092`, ClamAV `3310` | Docker Engine + Compose v2 |
 | Optional SPA UI live-reload dev | `npm --prefix console run dev` or `npm --prefix lifecycle_rs/release-hub/ui run dev` | Console SPA `5273`, Release Hub UI `5291` | Node.js 22+ and `npm` |
 
-Console Web (`fdai-console-v4`) and Release Hub (`fdai-release-hub`) start cleanly on loopback
+Console Web (`fdai-console-v1`) and Release Hub (`fdai-release-hub`) start cleanly on loopback
 without Azure sign-in, Entra app registrations, or Python. When PostgreSQL or upstream Azure
 sources are unconfigured, Console Web shows honest `not-measured` or offline states instead of
 fabricating runtime data.
@@ -68,41 +68,41 @@ docker info
 ### Optional: Node.js 22+ for SPA source editing
 
 Pre-built Release Hub UI assets (`lifecycle_rs/release-hub/ui/dist`) and Lifecycle Hub UI assets
-(`lifecycle_rs/hub/ui/dist`) are tracked in the repository, and Console v4 (`console_rs/`) serves
+(`lifecycle_rs/hub/ui/dist`) are tracked in the repository, and Console v1 (`console_rs/`) serves
 its templates and assets directly from the Rust binary. Install Node.js 22 or later only when you
 modify TypeScript or Preact UI sources under `console/`, `lifecycle_rs/release-hub/ui/`, or
 `lifecycle_rs/hub/ui/`.
 
 ## Run Console Web (`http://127.0.0.1:5290`)
 
-From the repository root, start the standalone Pure-Rust Console v4 server:
+From the repository root, start the standalone Pure-Rust Console v1 server:
 
 ```bash
-make console-v4-up
+make console-v1-up
 ```
 
 Equivalent direct Cargo command:
 
 ```bash
-cargo run --locked -p fdai-console-v4 -- --host 127.0.0.1 --port 5290
+cargo run --locked -p fdai-console-v1 -- --host 127.0.0.1 --port 5290
 ```
 
 Open `http://127.0.0.1:5290` in your browser, or verify readiness from another terminal:
 
 ```bash
-cargo run --locked -p fdai-console-v4 -- --check
-curl -sS http://127.0.0.1:5290/api/v4/meta
+cargo run --locked -p fdai-console-v1 -- --check
+curl -sS http://127.0.0.1:5290/api/v1/meta
 ```
 
 ### Console Web options and live PostgreSQL binding
 
-- **Custom host or port**: pass `--host` / `--port` or set `FDAI_CONSOLE_V4_HOST` and
-  `FDAI_CONSOLE_V4_PORT`.
+- **Custom host or port**: pass `--host` / `--port` or set `FDAI_CONSOLE_V1_HOST` and
+  `FDAI_CONSOLE_V1_PORT`.
 - **Live local PostgreSQL binding**: start Docker with `make dev-up` and export
-  `FDAI_DATABASE_URL` (or let `fdai-console-v4` automatically read a loopback `FDAI_DATABASE_URL`
-  from `.fdai/local-runtime.env`). Set `FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1` only when you
+  `FDAI_DATABASE_URL` (or let `fdai-console-v1` automatically read a loopback `FDAI_DATABASE_URL`
+  from `.fdai/local-runtime.env`). Set `FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1` only when you
   explicitly want local loopback write endpoints enabled.
-- **Operator API upstream proxy**: `fdai-console-v4` proxies operator routes to
+- **Operator API upstream proxy**: `fdai-console-v1` proxies operator routes to
   `FDAI_OPERATOR_URL` (default `http://127.0.0.1:8010`).
 
 ## Run Release Hub (`http://127.0.0.1:8022`)
@@ -176,7 +176,7 @@ make rust-fullstack-down
 
 | Service | Default address | Health / metadata endpoint |
 |---------|-----------------|----------------------------|
-| Console Web (`fdai-console-v4`) | `http://127.0.0.1:5290` | `http://127.0.0.1:5290/api/v4/meta` |
+| Console Web (`fdai-console-v1`) | `http://127.0.0.1:5290` | `http://127.0.0.1:5290/api/v1/meta` |
 | Release Hub (`fdai-release-hub`) | `http://127.0.0.1:8022` | `http://127.0.0.1:8022/healthz` |
 | Lifecycle Hub (`fdai-hub`) | `http://127.0.0.1:8021` | `http://127.0.0.1:8021/healthz` |
 | Operator API (`fdai-operator-service`) | `http://127.0.0.1:8010` | `http://127.0.0.1:8010/healthz` |
@@ -186,7 +186,7 @@ make rust-fullstack-down
 | Core Control Plane | `http://127.0.0.1:8014` | `http://127.0.0.1:8014/healthz` |
 | System Knowledge Service | `http://127.0.0.1:8016` | `http://127.0.0.1:8016/healthz` |
 
-In VS Code, you can also open **Tasks: Run Task** and choose `console-v4: serve (5290)`,
+In VS Code, you can also open **Tasks: Run Task** and choose `console-v1: serve (5290)`,
 `release-hub: serve (8022)`, `lifecycle-hub: serve (8021)`, `fullstack: start Pure-Rust stack`,
 or `fullstack: stop Pure-Rust stack`.
 
@@ -246,7 +246,7 @@ dependencies with `npm --prefix console ci --no-audit --no-fund` and run
 ### `cargo` not found or offline cache error
 
 - Install the Rust stable toolchain via `rustup` and add `$HOME/.cargo/bin` to your `PATH`.
-- On a fresh clone, use the default `--locked` build (`make console-v4-up`, `make release-hub-up`,
+- On a fresh clone, use the default `--locked` build (`make console-v1-up`, `make release-hub-up`,
   or `make rust-fullstack-up`). Avoid passing `--offline` until Cargo has downloaded the workspace
   crates once.
 

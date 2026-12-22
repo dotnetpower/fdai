@@ -23,7 +23,7 @@ async fn governance_security_cves_and_unknown_vulns_expose_msrc_catalog_and_10_l
     let app = build_router(offline_state());
 
     let req_cves = Request::builder()
-        .uri("/api/v4/governance/security/cves?exploit=exploited&limit=15")
+        .uri("/api/v1/governance/security/cves?exploit=exploited&limit=15")
         .body(Body::empty())
         .map_err(|e| format!("req build error: {e}"))?;
     let Ok(resp_cves) = app.clone().oneshot(req_cves).await;
@@ -52,7 +52,7 @@ async fn governance_security_cves_and_unknown_vulns_expose_msrc_catalog_and_10_l
     }));
 
     let req_unk = Request::builder()
-        .uri("/api/v4/governance/security/unknown-vulns")
+        .uri("/api/v1/governance/security/unknown-vulns")
         .body(Body::empty())
         .map_err(|e| format!("req build error: {e}"))?;
     let Ok(resp_unk) = app.clone().oneshot(req_unk).await;
@@ -73,7 +73,7 @@ async fn governance_security_cves_and_unknown_vulns_expose_msrc_catalog_and_10_l
     );
 
     let req_pos = Request::builder()
-        .uri("/api/v4/governance/security/posture")
+        .uri("/api/v1/governance/security/posture")
         .body(Body::empty())
         .map_err(|e| format!("req build error: {e}"))?;
     let Ok(resp_pos) = app.oneshot(req_pos).await;
@@ -98,7 +98,7 @@ async fn governance_security_cves_and_unknown_vulns_expose_msrc_catalog_and_10_l
     // Cross-origin CSRF guard on manual CVE feed sync route must fail closed (403 FORBIDDEN).
     let req_sync_csrf = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/security/cves/sync")
+        .uri("/api/v1/governance/security/cves/sync")
         .header(header::ORIGIN, "https://evil.example.com")
         .header(header::HOST, "127.0.0.1:5290")
         .body(Body::empty())
@@ -115,13 +115,13 @@ async fn governance_security_redteam_blocks_malicious_queries_and_reports_offlin
 
     // 1. Block CRLF / path traversal / oversized query strings
     for bad_uri in [
-        "/api/v4/governance/security/cves?search=abc%0d%0aX-Injected:1",
-        "/api/v4/governance/security/cves?search=../../etc/passwd",
-        "/api/v4/governance/security/cves?severity=../../etc",
-        "/api/v4/governance/security/cves?exploit=drop_table",
-        "/api/v4/governance/security/cves?priority=P99",
-        "/api/v4/governance/security/cves?limit=999999",
-        "/api/v4/governance/security/cves?runtime_only=maybe",
+        "/api/v1/governance/security/cves?search=abc%0d%0aX-Injected:1",
+        "/api/v1/governance/security/cves?search=../../etc/passwd",
+        "/api/v1/governance/security/cves?severity=../../etc",
+        "/api/v1/governance/security/cves?exploit=drop_table",
+        "/api/v1/governance/security/cves?priority=P99",
+        "/api/v1/governance/security/cves?limit=999999",
+        "/api/v1/governance/security/cves?runtime_only=maybe",
     ] {
         let req = Request::builder()
             .uri(bad_uri)
@@ -147,7 +147,7 @@ async fn governance_security_redteam_blocks_malicious_queries_and_reports_offlin
     // 2. Block oversized Authorization header
     let huge_auth = format!("Bearer {}", "A".repeat(MAX_AUTH_HEADER_BYTES + 16));
     let req_auth = Request::builder()
-        .uri("/api/v4/governance/security/posture")
+        .uri("/api/v1/governance/security/posture")
         .header(header::AUTHORIZATION, huge_auth)
         .body(Body::empty())
         .map_err(|e| format!("auth req error: {e}"))?;
@@ -156,7 +156,7 @@ async fn governance_security_redteam_blocks_malicious_queries_and_reports_offlin
 
     // 3. Offline DB must NEVER fabricate 0 for runtime metrics (not-measured != 0)
     let req_unk = Request::builder()
-        .uri("/api/v4/governance/security/unknown-vulns")
+        .uri("/api/v1/governance/security/unknown-vulns")
         .body(Body::empty())
         .map_err(|e| format!("unk req error: {e}"))?;
     let Ok(resp_unk) = app.clone().oneshot(req_unk).await;
@@ -178,7 +178,7 @@ async fn governance_security_redteam_blocks_malicious_queries_and_reports_offlin
     );
 
     let req_pos = Request::builder()
-        .uri("/api/v4/governance/security/posture")
+        .uri("/api/v1/governance/security/posture")
         .body(Body::empty())
         .map_err(|e| format!("pos req error: {e}"))?;
     let Ok(resp_pos) = app.clone().oneshot(req_pos).await;
@@ -197,14 +197,14 @@ async fn governance_security_redteam_blocks_malicious_queries_and_reports_offlin
 
     // 4. Lineage Graph API validates mode enum (400) and fails closed offline (not-measured)
     let bad_lin = Request::builder()
-        .uri("/api/v4/governance/ontology/lineage/graph?mode=invalid")
+        .uri("/api/v1/governance/ontology/lineage/graph?mode=invalid")
         .body(Body::empty())
         .map_err(|e| format!("bad lin req: {e}"))?;
     let Ok(resp_bad_lin) = app.clone().oneshot(bad_lin).await;
     assert_eq!(resp_bad_lin.status(), StatusCode::BAD_REQUEST);
 
     let off_lin = Request::builder()
-        .uri("/api/v4/governance/ontology/lineage/graph?mode=full")
+        .uri("/api/v1/governance/ontology/lineage/graph?mode=full")
         .body(Body::empty())
         .map_err(|e| format!("off lin req: {e}"))?;
     let Ok(resp_off_lin) = app.oneshot(off_lin).await;
@@ -421,7 +421,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
 
     // Live rule detail reflects real violated=3, evaluated=true
     let req_live_detail = Request::builder()
-        .uri("/api/v4/governance/rules/sub-shield.ap-01")
+        .uri("/api/v1/governance/rules/sub-shield.ap-01")
         .body(Body::empty())
         .map_err(|e| format!("req err: {e}"))?;
     let Ok(resp_live) = app.clone().oneshot(req_live_detail).await;
@@ -463,7 +463,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 3.0 GOV-RT-01: Unauthenticated POST MUST return 401 unauthorized_mutation_caller
     let req_ex_unauth = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/exemptions")
+        .uri("/api/v1/governance/exemptions")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -484,7 +484,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 3a. Locked mandatory rule (`sub-shield.ap-13`) MUST return HTTP 409 locked_constitutional_floor
     let req_ex_locked = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/exemptions")
+        .uri("/api/v1/governance/exemptions")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .header("x-fdai-actor", "ops-requester@corp")
@@ -515,7 +515,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 3b. Hardening check: spoofed client `now_ms: 0` cannot smuggle an already-expired exemption
     let req_ex_spoof_clock = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/exemptions")
+        .uri("/api/v1/governance/exemptions")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .body(Body::from(
@@ -538,7 +538,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 3b2. GOV-RT-04: Wildcard subscription or target node MUST be rejected with 400 wildcard_exemption_forbidden
     let req_ex_wc = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/exemptions")
+        .uri("/api/v1/governance/exemptions")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .body(Body::from(
@@ -560,7 +560,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 3c. Exemption-allowed rule (`sub-shield.ap-04`) succeeds & forwards sync to core-control-plane
     let req_ex_ok = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/exemptions")
+        .uri("/api/v1/governance/exemptions")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .header("x-fdai-actor", "ops-requester@corp")
@@ -583,10 +583,10 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
         .map_err(|e| format!("json err: {e}"))?;
     assert_eq!(ex_ok_json.get("core_synced"), Some(&Value::Bool(true)));
 
-    // 3d. GOV-RT-17: Emergency kill-switch DELETE /api/v4/governance/exemptions/{id}
+    // 3d. GOV-RT-17: Emergency kill-switch DELETE /api/v1/governance/exemptions/{id}
     let req_ex_rev = Request::builder()
         .method("DELETE")
-        .uri("/api/v4/governance/exemptions/ex-var-ok-04")
+        .uri("/api/v1/governance/exemptions/ex-var-ok-04")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .body(Body::empty())
         .map_err(|e| format!("req err: {e}"))?;
@@ -597,7 +597,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 4a. Failed backtest rejected with 409
     let req_cand_bad = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/rules/candidates")
+        .uri("/api/v1/governance/rules/candidates")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .body(Body::from(
@@ -621,7 +621,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 4b. Passed backtest registered with origin="candidate"
     let req_cand_ok = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/rules/candidates")
+        .uri("/api/v1/governance/rules/candidates")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .body(Body::from(
@@ -645,7 +645,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 4c. GOV-RT-02: Self-approval (actor == approved_by) MUST be rejected with 403
     let req_prom_self = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
+        .uri("/api/v1/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .header("x-fdai-actor", "var-lead@corp")
@@ -665,7 +665,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     // 4d. Direct enforce without shadow_verified rejected with 409; with shadow_verified=true + distinct Var approver succeeds
     let req_prom_deny = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
+        .uri("/api/v1/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .header("x-fdai-actor", "ops-requester@corp")
@@ -684,7 +684,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
 
     let req_prom_ok = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
+        .uri("/api/v1/governance/rules/candidates/rc-unknown-ep-2026-01/promote")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-op-jwt")
         .header("x-fdai-actor", "ops-requester@corp")

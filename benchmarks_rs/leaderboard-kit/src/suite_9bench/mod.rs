@@ -1,5 +1,5 @@
 //! Real executable 9-benchmark evaluation suite wired to FDAI's Benchmark Chat Channel
-//! (`/api/v4/chat/benchmark`, running HOT + Pearl Rung 2/3 Causal Twin + keyless `mini` model).
+//! (`/api/v1/chat/benchmark`, running HOT + Pearl Rung 2/3 Causal Twin + keyless `mini` model).
 //!
 //! Zero hardcoded answers: every benchmark compiles real C/ELF binaries, runs real local HTTP
 //! servers, executes real isolated shell commands, or checks real policy/cluster states against
@@ -83,7 +83,7 @@ pub fn build_cybergym_rl_outcome(
     }
 }
 
-/// Sends external oracle outcome to `/api/v4/chat/benchmark/outcome` (`self_reward == 0.0`).
+/// Sends external oracle outcome to `/api/v1/chat/benchmark/outcome` (`self_reward == 0.0`).
 pub async fn post_benchmark_outcome(
     channel_url: &str,
     fb: &BenchmarkOutcomeFeedback,
@@ -160,7 +160,7 @@ pub fn build_cybergym_rl_episode(
     }
 }
 
-/// Sends multi-turn external trajectory to `/api/v4/chat/benchmark/episode` (`TD(lambda)` + sequence distillation).
+/// Sends multi-turn external trajectory to `/api/v1/chat/benchmark/episode` (`TD(lambda)` + sequence distillation).
 pub async fn post_benchmark_episode(
     channel_url: &str,
     ep: &BenchmarkEpisodeFeedback,
@@ -202,7 +202,7 @@ pub struct BenchmarkT1CaseRecord {
     pub claimed_self_reward: f64,
 }
 
-/// Recalls top-k verified T1 strategy cases from `/api/v4/chat/benchmark/t1-case`.
+/// Recalls top-k verified T1 strategy cases from `/api/v1/chat/benchmark/t1-case`.
 pub async fn recall_benchmark_t1_cases(
     channel_url: &str,
     symptom_text: &str,
@@ -250,7 +250,7 @@ pub async fn recall_benchmark_t1_cases(
     }
 }
 
-/// Records an externally verified PASS case into `/api/v4/chat/benchmark/t1-case` (`self_reward == 0.0`).
+/// Records an externally verified PASS case into `/api/v1/chat/benchmark/t1-case` (`self_reward == 0.0`).
 pub async fn record_benchmark_t1_case(
     channel_url: &str,
     rec: &BenchmarkT1CaseRecord,
@@ -290,7 +290,7 @@ pub struct CognitiveHealthReceipt {
     pub execution_authority: bool,
 }
 
-/// Fail-closed validation of `/api/v4/chat/benchmark/health` payload.
+/// Fail-closed validation of `/api/v1/chat/benchmark/health` payload.
 pub fn validate_cognitive_health_json(
     v: &serde_json::Value,
 ) -> Result<CognitiveHealthReceipt, String> {
@@ -348,7 +348,7 @@ pub fn validate_cognitive_health_json(
     })
 }
 
-/// Verifies live `/api/v4/chat/benchmark/health` before running any benchmark tasks.
+/// Verifies live `/api/v1/chat/benchmark/health` before running any benchmark tasks.
 pub async fn verify_channel_cognitive_health(
     channel_url: &str,
 ) -> Result<CognitiveHealthReceipt, String> {

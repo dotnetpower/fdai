@@ -158,8 +158,8 @@
           if (!s) return "관측 대상";
           const norm = s.toLowerCase().replace(/\s+/g, "-");
           if (OV_RES_TYPE_KO[norm]) return OV_RES_TYPE_KO[norm];
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function") {
-            const res = window.fdaiV4Humanize.resourceType(s);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.resourceType === "function") {
+            const res = window.fdaiV1Humanize.resourceType(s);
             const resNorm = String(res || "").trim().toLowerCase().replace(/\s+/g, "-");
             if (OV_RES_TYPE_KO[resNorm]) return OV_RES_TYPE_KO[resNorm];
             return res;
@@ -174,8 +174,8 @@
         },
         clean(raw) {
           const s = String(raw || "");
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.cleanParens === "function") {
-            return window.fdaiV4Humanize.cleanParens(s);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.cleanParens === "function") {
+            return window.fdaiV1Humanize.cleanParens(s);
           }
           return s.replace(/\s*\(([^()]*)\(([^()]*)\)([^()]*)\)/g, " ($1·$2$3)");
         },
@@ -183,8 +183,8 @@
           const s = String(raw || "").trim();
           if (!s) return "구독";
           if (/^sub-[0-9a-f]{6,}$/i.test(s)) return `구독 ${s.slice(4, 12)}`;
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.shortSubscription === "function") {
-            return window.fdaiV4Humanize.shortSubscription(s);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") {
+            return window.fdaiV1Humanize.shortSubscription(s);
           }
           return s.length > 22 ? `${s.slice(0, 14)}…` : s;
         },
@@ -196,37 +196,37 @@
           if (mcMatch) return `AKS 관리 그룹 · ${mcMatch[1]}`;
           const meMatch = s.match(/^me_([^_]+)_[^_]+$/i);
           if (meMatch) return `컨테이너 앱 그룹 · ${meMatch[1]}`;
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.shortResourceId === "function") {
-            return window.fdaiV4Humanize.shortResourceId(s);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortResourceId === "function") {
+            return window.fdaiV1Humanize.shortResourceId(s);
           }
           return s.length > 34 ? `${s.slice(0, 22)}…${s.slice(-8)}` : s;
         },
         action(raw) {
           const s = String(raw || "").trim();
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
-            const shared = window.fdaiV4Humanize.action(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.action === "function") {
+            const shared = window.fdaiV1Humanize.action(raw);
             if (shared && shared !== s) return shared;
           }
           return ovFallbackActionKo(s);
         },
         actor(raw) {
           const s = String(raw || "").trim();
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
-            const shared = window.fdaiV4Humanize.actor(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.actor === "function") {
+            const shared = window.fdaiV1Humanize.actor(raw);
             if (shared && shared !== s) return shared;
           }
           return ovFallbackActorKo(s);
         },
         mode(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.mode === "function") {
-            return window.fdaiV4Humanize.mode(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.mode === "function") {
+            return window.fdaiV1Humanize.mode(raw);
           }
           const s = String(raw || "").trim();
           return s || "미측정";
         },
         tableName(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.tableName === "function") {
-            return window.fdaiV4Humanize.tableName(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.tableName === "function") {
+            return window.fdaiV1Humanize.tableName(raw);
           }
           const map = {
             audit_log: "운영 이력",
@@ -241,15 +241,15 @@
           return map[k] || String(raw || "").trim() || "운영 원장";
         },
         timestamp(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
-            return window.fdaiV4Humanize.timestamp(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.timestamp === "function") {
+            return window.fdaiV1Humanize.timestamp(raw);
           }
           const s = String(raw || "").trim();
           return s ? s.slice(0, 19).replace("T", " ") : "미측정";
         },
         localClock(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.localClock === "function") {
-            return window.fdaiV4Humanize.localClock(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.localClock === "function") {
+            return window.fdaiV1Humanize.localClock(raw);
           }
           if (raw == null || raw === "") return "--:--:--";
           const d = typeof raw === "number" ? new Date(raw) : new Date(String(raw));
@@ -258,22 +258,22 @@
           return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
         },
         ruleId(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function") {
-            return window.fdaiV4Humanize.ruleId(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function") {
+            return window.fdaiV1Humanize.ruleId(raw);
           }
           const s = String(raw || "").trim();
           return s ? s.replace(/[._-]+/g, " ") : "";
         },
         remediationAction(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.remediationAction === "function") {
-            return window.fdaiV4Humanize.remediationAction(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
+            return window.fdaiV1Humanize.remediationAction(raw);
           }
           const s = String(raw || "").trim();
           return s ? this.action(s) : "";
         },
         severity(raw) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.severity === "function") {
-            return window.fdaiV4Humanize.severity(raw);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.severity === "function") {
+            return window.fdaiV1Humanize.severity(raw);
           }
           const k = String(raw || "").trim().toLowerCase();
           if (k === "critical") return "긴급";
@@ -284,8 +284,8 @@
           return raw ? String(raw) : "정보";
         },
         eventSummary(ev) {
-          if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.eventSummary === "function") {
-            return window.fdaiV4Humanize.eventSummary(ev);
+          if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.eventSummary === "function") {
+            return window.fdaiV1Humanize.eventSummary(ev);
           }
           const actorKo = this.actor(ev && ev.actor);
           const actionKo = this.action(ev && (ev.action_kind || ev.action));
@@ -309,8 +309,8 @@
       }
 
       function ovBuildItemUrl(panelId, itemId, extraParams) {
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function") {
-          return window.fdaiV4Selection.buildItemUrl(panelId, itemId, extraParams);
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function") {
+          return window.fdaiV1Selection.buildItemUrl(panelId, itemId, extraParams);
         }
         const fallbackPaths = {
           dashboard: "/overview/dashboard",
@@ -353,21 +353,21 @@
       }
 
       function ovSetSelectedItem(itemId, pushHistory) {
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
-          window.fdaiV4Selection.setSelectedItem(itemId, { push: Boolean(pushHistory) });
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.setSelectedItem === "function") {
+          window.fdaiV1Selection.setSelectedItem(itemId, { push: Boolean(pushHistory) });
         }
       }
 
       function ovClearSelectedItem() {
         lastAppliedDeepLinkKey = "";
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.clearSelectedItem === "function") {
-          window.fdaiV4Selection.clearSelectedItem({ clearCompat: false });
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.clearSelectedItem === "function") {
+          window.fdaiV1Selection.clearSelectedItem({ clearCompat: false });
         }
       }
 
       function ovGetSelectedItem() {
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.getSelectedItem === "function") {
-          return window.fdaiV4Selection.getSelectedItem() || "";
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.getSelectedItem === "function") {
+          return window.fdaiV1Selection.getSelectedItem() || "";
         }
         try {
           return (new URLSearchParams(location.search || "").get("item") || "").trim();
@@ -478,8 +478,8 @@
             .find((n) => (n.getAttribute("data-res-select") || n.getAttribute("data-res-row-id")) === matched.id);
           if (!suppressOverlay) {
             if (el) {
-              if (window.fdaiV4Selection?.focusItemElement) {
-                window.fdaiV4Selection.focusItemElement(el);
+              if (window.fdaiV1Selection?.focusItemElement) {
+                window.fdaiV1Selection.focusItemElement(el);
               } else if (typeof el.scrollIntoView === "function") {
                 el.scrollIntoView({ block: "nearest" });
               }
@@ -512,8 +512,8 @@
             b.setAttribute("aria-pressed", String(on));
           });
           renderVerticalDetail(vKey, false);
-          if (window.fdaiV4Selection?.focusItemElement) {
-            window.fdaiV4Selection.focusItemElement(cardBtn);
+          if (window.fdaiV1Selection?.focusItemElement) {
+            window.fdaiV1Selection.focusItemElement(cardBtn);
           }
           lastAppliedDeepLinkKey = dedupKey;
           return true;
@@ -543,8 +543,8 @@
             p.hidden = p.getAttribute("data-cost-pane") !== paneKey;
           });
         }
-        if (window.fdaiV4Selection?.focusItemElement) {
-          window.fdaiV4Selection.focusItemElement(matchedEl);
+        if (window.fdaiV1Selection?.focusItemElement) {
+          window.fdaiV1Selection.focusItemElement(matchedEl);
         }
         matchedEl.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
         lastAppliedDeepLinkKey = dedupKey;

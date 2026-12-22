@@ -1,5 +1,5 @@
 //! Unified Operations End-to-End Observability Closed-Loop Repository
-//! (`GET /api/v4/operations/observability-closed-loop`).
+//! (`GET /api/v1/operations/observability-closed-loop`).
 //!
 //! Combines bounded read-only PostgreSQL snapshots of all 4 closed-loop pillars:
 //! 1. **Collection**: live dynamic source freshness (`observation-campaign:source:*`)
@@ -17,7 +17,7 @@ pub async fn fetch_observability_closed_loop(db: &DbHandle) -> Value {
     if !db.is_configured() {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/observability-closed-loop",
+            "/api/v1/operations/observability-closed-loop",
             "postgres_unconfigured",
         );
     }
@@ -172,7 +172,7 @@ pub async fn fetch_observability_closed_loop(db: &DbHandle) -> Value {
     })
 }
 
-/// Single-roundtrip read-only counter snapshot for `/api/v4/operations/live/stream` SSE ticks.
+/// Single-roundtrip read-only counter snapshot for `/api/v1/operations/live/stream` SSE ticks.
 /// Returns `(open_operational_alerts, open_preventive_guard_gaps, unauthorized_changes_open, latest_rca_present)`.
 pub async fn fetch_closed_loop_live_counts(db: &DbHandle) -> (i64, i64, i64, bool) {
     if !db.is_configured() {

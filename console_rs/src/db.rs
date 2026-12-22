@@ -147,9 +147,11 @@ impl DbHandle {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let allow_mutations = std::env::var("FDAI_CONSOLE_V4_ALLOW_DB_WRITES")
-            .ok()
-            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let allow_mutations = crate::env_var_console(
+            "FDAI_CONSOLE_V1_ALLOW_DB_WRITES",
+            "FDAI_CONSOLE_V4_ALLOW_DB_WRITES",
+        )
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         Self::from_dsn_opt(dsn.as_deref(), allow_mutations)
     }
 
@@ -159,16 +161,20 @@ impl DbHandle {
         if direct.is_configured() {
             return direct;
         }
-        if std::env::var("FDAI_CONSOLE_V4_DISABLE_DOTENV")
-            .ok()
-            .as_deref()
+        if crate::env_var_console(
+            "FDAI_CONSOLE_V1_DISABLE_DOTENV",
+            "FDAI_CONSOLE_V4_DISABLE_DOTENV",
+        )
+        .as_deref()
             == Some("1")
         {
             return direct;
         }
-        let allow_mutations = std::env::var("FDAI_CONSOLE_V4_ALLOW_DB_WRITES")
-            .ok()
-            .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+        let allow_mutations = crate::env_var_console(
+            "FDAI_CONSOLE_V1_ALLOW_DB_WRITES",
+            "FDAI_CONSOLE_V4_ALLOW_DB_WRITES",
+        )
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         let env_path = repo_root.join(".fdai/local-runtime.env");
         if let Ok(raw) = std::fs::read_to_string(&env_path) {
             for line in raw.lines() {
@@ -205,12 +211,14 @@ impl DbHandle {
     }
 
     /// Enables audited `settings:*` KV persistence on loopback local PostgreSQL when running the
-    /// interactive Console v4 server binary, unless explicitly disabled via
-    /// `FDAI_CONSOLE_V4_ALLOW_DB_WRITES=0` / `false`. Never enables writes on non-loopback hosts.
+    /// interactive Console v1 server binary, unless explicitly disabled via
+    /// `FDAI_CONSOLE_V1_ALLOW_DB_WRITES=0` / `false`. Never enables writes on non-loopback hosts.
     pub fn enable_loopback_settings_writes(&mut self) {
-        let explicitly_disabled = std::env::var("FDAI_CONSOLE_V4_ALLOW_DB_WRITES")
-            .ok()
-            .is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
+        let explicitly_disabled = crate::env_var_console(
+            "FDAI_CONSOLE_V1_ALLOW_DB_WRITES",
+            "FDAI_CONSOLE_V4_ALLOW_DB_WRITES",
+        )
+        .is_some_and(|v| v == "0" || v.eq_ignore_ascii_case("false"));
         if explicitly_disabled {
             return;
         }

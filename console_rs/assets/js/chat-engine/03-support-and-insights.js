@@ -208,7 +208,7 @@
         : safeInternalHref(pr.href, buildDeepLink("hil-queue", pr.item_id || pr.id));
       const ontHref = buildDeepLink("ontology", pr.target_id || o.selectedNode || "");
       const sgs = Array.isArray(pr.safeguards) ? pr.safeguards : [];
-      const shortFn = window.fdaiV4Humanize && window.fdaiV4Humanize.shortResourceId;
+      const shortFn = window.fdaiV1Humanize && window.fdaiV1Humanize.shortResourceId;
       const cleanTitle = shortFn ? shortFn(pr.title || "조회 전용 검토 초안") : String(pr.title || "조회 전용 검토 초안");
       const sgDetails = sgs.length
         ? el("details", { className: "ed-proposal-sg" }, [
@@ -421,7 +421,7 @@
         reportBtn.disabled = true;
         reportBtn.textContent = "저장 중…";
         try {
-          const resp = await fetch("/api/v4/chat/reports", {
+          const resp = await fetch("/api/v1/chat/reports", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({
@@ -481,7 +481,7 @@
       el("div", { className: "drawer-tech-list" }, [
         el("div", { className: "drawer-tech-row" }, [el("span", null, "요청 ID"), el("code", null, o.reqId || "req-chat")]),
         el("div", { className: "drawer-tech-row" }, [el("span", null, "세션 ID"), el("code", null, o.sessionId || "active")]),
-        el("div", { className: "drawer-tech-row" }, [el("span", null, "데이터 출처"), el("code", null, o.source || "console-v4-rust")]),
+        el("div", { className: "drawer-tech-row" }, [el("span", null, "데이터 출처"), el("code", null, o.source || "console-v1-rust")]),
         el("div", { className: "drawer-tech-row" }, [el("span", null, "측정 상태"), el("code", null, o.measurement || "measured")]),
         el("div", { className: "drawer-tech-row" }, [el("span", null, "정책 경계"), el("code", null, o.policyGuard || "read_only_enforced")]),
         o.model ? el("div", { className: "drawer-tech-row" }, [el("span", null, "응답 모델"), el("code", null, String(o.model))]) : null,
@@ -562,7 +562,7 @@
   }
 
   async function openSupportPipHelperWindow(draftState) {
-    const isEn = !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+    const isEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     const t = (ko, en) => (isEn ? en : ko);
     const buildHelperDom = (doc) => {
       const mk = (tag, styleText, text) => {
@@ -685,7 +685,7 @@
   }
 
   function openAzureSupportDraftModal(ctx) {
-    const isEn = !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+    const isEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     const t = (ko, en) => (isEn ? en : ko);
 
     let closed = false;
@@ -739,7 +739,7 @@
         }, SUPPORT_DRAFT_TIMEOUT_MS)
         : null;
       try {
-        const resp = await fetch("/api/v4/chat/support-tickets/draft", {
+        const resp = await fetch("/api/v1/chat/support-tickets/draft", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           signal: ctrl ? ctrl.signal : undefined,
@@ -840,7 +840,7 @@
         if (!svcName) { syncAll(); return; }
         pcSelect.disabled = true;
         try {
-          const r = await fetch(`/api/v4/chat/support-tickets/classifications?service=${encodeURIComponent(svcName)}`, { headers: { Accept: "application/json" } });
+          const r = await fetch(`/api/v1/chat/support-tickets/classifications?service=${encodeURIComponent(svcName)}`, { headers: { Accept: "application/json" } });
           const j = await r.json().catch(() => null);
           if (r.ok && j && Array.isArray(j.problem_classifications)) {
             pcs = j.problem_classifications;
@@ -1322,7 +1322,7 @@
           finalExecBtn.disabled = true;
           finalExecBtn.textContent = t("Azure 사전 검증 · SR 처리 중…", "Verifying & creating SR…");
           try {
-            const resp = await fetch("/api/v4/chat/support-tickets/submit", {
+            const resp = await fetch("/api/v1/chat/support-tickets/submit", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
               body: JSON.stringify({

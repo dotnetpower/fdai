@@ -1,7 +1,7 @@
 //! Pure-Rust Azure Container Apps (ACA) `WorkloadExecutor` using Azure ARM REST API.
 //!
 //! Enforces FDAI's seven safeguards without shelling out to `az` CLI:
-//! - Deterministic dependency rollout order (`core-control-plane` -> `operator-service` -> `console-v4`)
+//! - Deterministic dependency rollout order (`core-control-plane` -> `operator-service` -> `console-v1`)
 //! - Strict local app allowlist (`component_apps`) and digest-pinned image references (`@sha256:...`)
 //! - Pre-mutation snapshot + dry-run ARM & registry boundary verification
 //! - Template-scoped ARM PATCH that preserves secrets, ingress, custom domains, Easy Auth, and scale
@@ -27,7 +27,12 @@ const MAX_ARM_BODY_BYTES: usize = 1024 * 1024;
 const MAX_PROBE_BODY_BYTES: usize = 64 * 1024;
 const DEFAULT_ARM_BASE_URL: &str = "https://management.azure.com";
 const DEFAULT_ACA_API_VERSION: &str = "2024-03-01";
-const ROLLOUT_PRIORITY: [&str; 3] = ["core-control-plane", "operator-service", "console-v4"];
+const ROLLOUT_PRIORITY: [&str; 4] = [
+    "core-control-plane",
+    "operator-service",
+    "console-v1",
+    "console-v4",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AcaAppTarget {
@@ -98,10 +103,10 @@ impl AcaTargetConfig {
     ) -> Self {
         let mut apps = BTreeMap::new();
         apps.insert(
-            String::from("console-v4"),
+            String::from("console-v1"),
             AcaAppTarget {
-                app_name: String::from("ca-fdai-console-v4"),
-                container_name: String::from("ca-fdai-console-v4"),
+                app_name: String::from("ca-fdai-console-v1"),
+                container_name: String::from("ca-fdai-console-v1"),
                 health_url: console_url.map(|u| u.trim().trim_end_matches('/').to_string()),
                 require_auth_boundary: true,
             },
@@ -163,7 +168,7 @@ pub fn parse_aca_app_spec(raw: &str) -> Result<(String, AcaAppTarget), String> {
             app_name,
             container_name,
             health_url: None,
-            require_auth_boundary: comp == "console-v4",
+            require_auth_boundary: matches!(comp.as_str(), "console-v1" | "console-v4"),
         },
     ))
 }
@@ -487,10 +492,10 @@ async fn verify_http_health_and_boundary(target: &AcaAppTarget) -> Result<(), St
         return Err(format!("{root}/readyz returned HTTP {r_code}"));
     }
     if target.require_auth_boundary {
-        let meta_code = http_probe_status(&format!("{root}/api/v4/meta")).await?;
+        let meta_code = http_probe_status(&format!("{root}/api/v1/meta")).await?;
         if meta_code == 200 || !matches!(meta_code, 302 | 401 | 403) {
             return Err(format!(
-                "fail-closed auth boundary violated on {root}/api/v4/meta (expected 302/401/403, got HTTP {meta_code})"
+                "fail-closed auth boundary violated on {root}/api/v1/meta (expected 302/401/403, got HTTP {meta_code})"
             ));
         }
     }

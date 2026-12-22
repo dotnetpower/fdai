@@ -973,12 +973,12 @@ mod tests {
         assert!(bindings["console2"].contains("oid-c"));
 
         assert!(is_release_hub_service_read_route(&Method::GET, "/v1/catalog/export"));
-        assert!(is_release_hub_service_read_route(&Method::GET, "/v2/fdai/console-v4/manifests/0.5.3"));
+        assert!(is_release_hub_service_read_route(&Method::GET, "/v2/fdai/console-v1/manifests/0.5.3"));
         assert!(!is_release_hub_service_read_route(&Method::POST, "/v1/releases/0.5.3/publish"));
 
         // Release.Publish CI/CD routes are tightly scoped to catalog reads, OCI manifest PUT, and release register/publish/promote.
         assert!(is_release_hub_publisher_route(&Method::GET, "/v1/catalog"));
-        assert!(is_release_hub_publisher_route(&Method::PUT, "/v2/fdai/console-v4/manifests/0.5.5"));
+        assert!(is_release_hub_publisher_route(&Method::PUT, "/v2/fdai/console-v1/manifests/0.5.5"));
         assert!(is_release_hub_publisher_route(&Method::POST, "/v1/releases/0.5.5/register"));
         assert!(is_release_hub_publisher_route(&Method::POST, "/v1/releases/0.5.5/publish"));
         assert!(is_release_hub_publisher_route(&Method::POST, "/v1/releases/0.5.5/promote"));

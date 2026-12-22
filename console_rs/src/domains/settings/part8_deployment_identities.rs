@@ -1,5 +1,5 @@
 //! Deployment Identity Manifest & Live Azure RBAC Reconciliation API.
-//! Exposes `/api/v4/settings/iam/identities` and `/api/v4/settings/iam/identities/export`.
+//! Exposes `/api/v1/settings/iam/identities` and `/api/v1/settings/iam/identities/export`.
 //! Strictly read-only: never mutates Azure RBAC or infrastructure directly.
 
 #[allow(unused_imports)]
@@ -1573,7 +1573,7 @@ mod deployment_identities_tests {
             .clone()
             .oneshot(
                 axum::http::Request::builder()
-                    .uri("/api/v4/settings/iam/identities?mode=blueprint")
+                    .uri("/api/v1/settings/iam/identities?mode=blueprint")
                     .body(Body::empty())
                     .expect("req"),
             )
@@ -1592,7 +1592,7 @@ mod deployment_identities_tests {
         let csv_resp = app.clone().clone()
             .oneshot(
                 axum::http::Request::builder()
-                    .uri("/api/v4/settings/iam/identities/export?format=csv")
+                    .uri("/api/v1/settings/iam/identities/export?format=csv")
                     .body(Body::empty())
                     .expect("csv req"),
             )
@@ -1620,7 +1620,7 @@ mod deployment_identities_tests {
         let bp_json_resp = app
             .oneshot(
                 axum::http::Request::builder()
-                    .uri("/api/v4/settings/iam/identities/export?format=json&mode=blueprint")
+                    .uri("/api/v1/settings/iam/identities/export?format=json&mode=blueprint")
                     .body(Body::empty())
                     .expect("bp json req"),
             )

@@ -811,8 +811,8 @@
           ? window.fdaiTimezone.format(nowIso, { timeOnly: true })
           : "";
         const clock = tzClock
-          || (window.fdaiV4Humanize?.localClock
-            ? `${window.fdaiV4Humanize.localClock(nowIso)} KST`
+          || (window.fdaiV1Humanize?.localClock
+            ? `${window.fdaiV1Humanize.localClock(nowIso)} KST`
             : `${new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date())} KST`);
         el.setAttribute("data-live-reltime", nowIso);
         el.className = "cs-badge tone-live";
@@ -1388,7 +1388,7 @@
                 on: {
                   click: async () => {
                     try {
-                      const res = await fetch("/api/v4/operations/gpu/driver-probe/dry-run", {
+                      const res = await fetch("/api/v1/operations/gpu/driver-probe/dry-run", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
                         body: JSON.stringify({ targets: [cur.id] }),

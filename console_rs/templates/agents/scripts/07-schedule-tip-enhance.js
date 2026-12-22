@@ -16,7 +16,7 @@
       window.setTimeout(() => button.classList.remove("ag-action-pressed"), 350);
     }, { capture: true, passive: true });
 
-    // Pure-Rust v4 Live API & SSE Hydration (6 panels PostgreSQL-direct + strict Live/Sample isolation)
+    // Pure-Rust v1 Live API & SSE Hydration (6 panels PostgreSQL-direct + strict Live/Sample isolation)
     const SAMPLE_TRAJECTORIES_SNAPSHOT = JSON.parse(JSON.stringify(TRAJECTORIES));
     const SAMPLE_SKILLS_SNAPSHOT = JSON.parse(JSON.stringify(SKILLS));
     const SAMPLE_CAPABILITIES_SNAPSHOT = JSON.parse(JSON.stringify(CAPABILITIES));
@@ -33,12 +33,12 @@
     let lastPulseRefreshAt = 0;
     const pulseTimers = new Map();
     const PANEL_API_MAP = {
-      agents: "/api/v4/agents/summary",
-      pantheon: "/api/v4/agents/pantheon",
-      handover: "/api/v4/agents/handover",
-      "agent-activity": "/api/v4/agents/activity",
-      skills: "/api/v4/agents/skills",
-      capabilities: "/api/v4/agents/capabilities"
+      agents: "/api/v1/agents/summary",
+      pantheon: "/api/v1/agents/pantheon",
+      handover: "/api/v1/agents/handover",
+      "agent-activity": "/api/v1/agents/activity",
+      skills: "/api/v1/agents/skills",
+      capabilities: "/api/v1/agents/capabilities"
     };
     const panelMeasurementState = {};
 
@@ -284,7 +284,7 @@
         if (kind.includes("plan.")) return "Odin";
         return "Saga";
       }
-      if (low === "console-v4-operator") {
+      if (low === "console-v1-operator") {
         return kind.startsWith("hil.") ? "Var" : "Saga";
       }
       if (low === "fdai.system") {
@@ -424,7 +424,7 @@
     }
 
     async function refreshOnAuditDelta() {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || !isLiveModeNow() || document.hidden) return;
       // Suppress background DOM refreshes while Chat, Inspector/Drawer, or an Input is active
       if (isInteractiveOverlayOrInputBusy()) return;
@@ -886,7 +886,7 @@
     }
 
     function handleLivePulse(payload) {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || !isLiveModeNow() || document.hidden || !payload || typeof payload !== "object") return;
       const ms = payload.measurement_status || payload.measurement_state || "not-measured";
       const seq = Number(payload.audit_latest_seq || (payload.latest_event && payload.latest_event.seq) || 0);
@@ -1052,7 +1052,7 @@
     const scheduleSyncClockRender = rafThrottle(renderLiveSyncClockMeta);
 
     function openAgentsSse() {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || !isLiveModeNow() || typeof live.openSse !== "function") return;
       if (document.hidden) {
         agentsSsePausedByHidden = true;
@@ -1152,7 +1152,7 @@
           }
         } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
       };
-      agentsSse = live.openSse("/api/v4/agents/stream", (msg) => {
+      agentsSse = live.openSse("/api/v1/agents/stream", (msg) => {
         agentsSseState = "connected";
         syncSseButton();
         onStateEv(msg);
@@ -1482,7 +1482,7 @@
     let pantheonReqSeq = 0;
     let pantheonAbortCtrl = null;
     async function fetchPantheonAgentLive(agentName) {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || !isLiveModeNow() || typeof live.fetchJson !== "function") return;
       if (pantheonAbortCtrl) {
         try { pantheonAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
@@ -1495,7 +1495,7 @@
       let res;
       try {
         res = await live.fetchJson(
-          `/api/v4/agents/pantheon/${encodeURIComponent(slug)}`,
+          `/api/v1/agents/pantheon/${encodeURIComponent(slug)}`,
           ctrl ? { signal: ctrl.signal } : undefined
         );
       } catch (_err) {

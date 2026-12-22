@@ -1,4 +1,4 @@
-/* FDAI Console v4 Design System Tokens (Deep Amethyst & Teal + Neutral White / Dark)
+/* FDAI Console v1 Design System Tokens (Deep Amethyst & Teal + Neutral White / Dark)
    Invariants: >= 12px typography, 0 colored left/top accent rails, quiet neutral borders,
    localized semantic status dots/badges, WCAG AA contrast, tabular-nums metrics. */
 :root {

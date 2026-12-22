@@ -850,7 +850,7 @@
       }
     }
 
-    /* Live Hydration from dedicated GET /api/v4/operations/threat-map */
+    /* Live Hydration from dedicated GET /api/v1/operations/threat-map */
     function mapBackendEvent(item, idx) {
       var cat = CAT_TONE[item.category] ? item.category : "exploit";
       var tsRaw = String(item.detected_at || "");
@@ -896,7 +896,7 @@
       var qs = (st.subFilter && st.subFilter !== "all")
         ? ("?subscription=" + encodeURIComponent(st.subFilter))
         : "";
-      fetch("/api/v4/operations/threat-map" + qs, { headers: { Accept: "application/json" } })
+      fetch("/api/v1/operations/threat-map" + qs, { headers: { Accept: "application/json" } })
         .then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
         .then(function (resp) {
@@ -1511,7 +1511,7 @@
     var rulesBtn = rootEl.querySelector("[data-tm-rules-btn]");
     if (rulesBtn) {
       rulesBtn.addEventListener("click", function () {
-        fetch("/api/v4/operations/threat-map/rules", { headers: { Accept: "application/json" } })
+        fetch("/api/v1/operations/threat-map/rules", { headers: { Accept: "application/json" } })
           .then(function (r) { return r.ok ? r.json() : null; })
           .catch(function () { return null; })
           .then(function (resp) {
@@ -1535,7 +1535,7 @@
                   { tone: "live", label: tUi("폐쇄망 내장 " + (sum.total_rules || rules.length) + "종", (sum.total_rules || rules.length) + " Air-Gapped Rules") },
                   { tone: "sec", label: "MITRE · OWASP · CISA KEV · ATLAS" }
                 ],
-                itemsTitle: tUi("대표 권위 탐지 규칙 샘플 (상위 8종 · 전체 /api/v4/operations/threat-map/rules)", "Representative Rules (Top 8 · Full API available)"),
+                itemsTitle: tUi("대표 권위 탐지 규칙 샘플 (상위 8종 · 전체 /api/v1/operations/threat-map/rules)", "Representative Rules (Top 8 · Full API available)"),
                 items: rules.slice(0, 8).map(function (r) {
                   return {
                     title: r.rule_id + " · " + r.title,
@@ -1646,7 +1646,7 @@
               [tUi("관측 상태", "Status"), obs ? tUi("관측 중 (Observed)", "Observed") : tUi("아직 수집되지 않은 항목 (미수집)", "Not yet collected")],
               [tUi("수집 신호 수", "Signals"), String(cov.signal_count || 0) + tUi("건", "")],
               [tUi("외부 의존성", "External deps"), tUi("0개 (100% Pure-Rust 폐쇄망 동작)", "0 (100% Pure-Rust Air-Gapped)")],
-              [tUi("로컬 Ingest API", "Local Ingest API"), "POST " + (cov.ingest_endpoint || "/api/v4/operations/threat-map/ingest")]
+              [tUi("로컬 Ingest API", "Local Ingest API"), "POST " + (cov.ingest_endpoint || "/api/v1/operations/threat-map/ingest")]
             ],
             tUi(cov.detail_ko || "", cov.detail_en || "") + "\n\n" + tUi("폐쇄망 환경에서는 사내 방화벽·WAF·NetFlow·SIEM·EDR 로그를 로컬 Ingest API로 전송하면 외부 인터넷이나 상용 GeoIP DB 없이 즉시 탐지 및 WebGL 궤적 시각화가 동작합니다. 사내 정밀 IP 대역은 FDAI_OFFLINE_GEOIP_PATH CSV 파일로 확장할 수 있습니다.", "In air-gapped environments, forward local firewall/WAF/NetFlow/SIEM/EDR logs to the local Ingest API for instant zero-dependency detection and WebGL trajectory rendering. Extend internal CIDR mappings via FDAI_OFFLINE_GEOIP_PATH CSV."),
             null,
@@ -1657,7 +1657,7 @@
               ],
               techRows: [
                 ["Surface ID", cov.id],
-                ["Ingest Endpoint", "POST /api/v4/operations/threat-map/ingest"],
+                ["Ingest Endpoint", "POST /api/v1/operations/threat-map/ingest"],
                 ["Offline GeoIP Env", "FDAI_OFFLINE_GEOIP_PATH (CIDR,CC,Name,RIR,Lon,Lat)"]
               ]
             }

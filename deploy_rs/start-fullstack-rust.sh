@@ -71,7 +71,7 @@ for tok in "${_MOD_TOKS[@]}"; do
     knowledge|system-knowledge-service) ENABLE_SVC[knowledge]=1 ;;
     release-hub) ENABLE_SVC[release-hub]=1 ;;
     lifecycle-hub|hub) ENABLE_SVC[lifecycle-hub]=1 ;;
-    console|console-v4) ENABLE_SVC[console]=1 ;;
+    console|console-v1) ENABLE_SVC[console]=1 ;;
     *)
       echo "error: unknown service module '$tok' in FDAI_MODULES='$SELECTED_MODULES'" >&2
       exit 2
@@ -106,7 +106,7 @@ BUILD_PKGS=()
 [[ "${ENABLE_SVC[knowledge]}" == "1" ]] && BUILD_PKGS+=(-p fdai-system-knowledge-service --bin fdai-system-knowledge-service)
 [[ "${ENABLE_SVC[release-hub]}" == "1" ]] && BUILD_PKGS+=(-p fdai-release-hub --bin fdai-release-hub)
 [[ "${ENABLE_SVC[lifecycle-hub]}" == "1" ]] && BUILD_PKGS+=(-p fdai-hub --bin fdai-hub)
-[[ "${ENABLE_SVC[console]}" == "1" ]] && BUILD_PKGS+=(-p fdai-console-v4 --bin fdai-console-v4)
+[[ "${ENABLE_SVC[console]}" == "1" ]] && BUILD_PKGS+=(-p fdai-console-v1 --bin fdai-console-v1)
 
 if [[ ${#BUILD_PKGS[@]} -eq 0 ]]; then
   echo "error: no services selected by FDAI_MODULES='$SELECTED_MODULES'" >&2
@@ -268,10 +268,10 @@ if [[ "${ENABLE_SVC[lifecycle-hub]}" == "1" ]]; then
     start_bg lifecycle-hub "$BIN/fdai-hub" --host 127.0.0.1 --port "${FDAI_LIFECYCLE_HUB_PORT:-8021}" --static-dir "$ROOT/lifecycle_rs/hub/ui/dist"
 fi
 if [[ "${ENABLE_SVC[console]}" == "1" ]]; then
-  FDAI_CONSOLE_V4_ALLOW_DB_WRITES="${FDAI_CONSOLE_V4_ALLOW_DB_WRITES:-1}" \
+  FDAI_CONSOLE_V1_ALLOW_DB_WRITES="${FDAI_CONSOLE_V1_ALLOW_DB_WRITES:-1}" \
   FDAI_ALLOW_RUNTIME_5432_MUTATION="${FDAI_ALLOW_RUNTIME_5432_MUTATION:-1}" \
   FDAI_CONSOLE_DEV_RELOAD="${FDAI_CONSOLE_DEV_RELOAD:-1}" \
-    start_bg console-v4 "$BIN/fdai-console-v4" --host 127.0.0.1 --port "${FDAI_CONSOLE_PORT:-5290}"
+    start_bg console-v1 "$BIN/fdai-console-v1" --host 127.0.0.1 --port "${FDAI_CONSOLE_PORT:-5290}"
 fi
 
 wait_url() {
@@ -296,7 +296,7 @@ echo "[fullstack] Verifying selected Pure-Rust endpoints (modules=$SELECTED_MODU
 [[ "${ENABLE_SVC[knowledge]}" == "1" ]] && wait_url "System Knowledge Service"   "http://127.0.0.1:8016/healthz"
 [[ "${ENABLE_SVC[release-hub]}" == "1" ]] && wait_url "Release Hub (Axum)"         "http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}/healthz"
 [[ "${ENABLE_SVC[lifecycle-hub]}" == "1" ]] && wait_url "Lifecycle Hub (Axum)"       "http://127.0.0.1:${FDAI_LIFECYCLE_HUB_PORT:-8021}/healthz"
-[[ "${ENABLE_SVC[console]}" == "1" ]] && wait_url "Console v4 (Pure-Rust)"     "http://127.0.0.1:${FDAI_CONSOLE_PORT:-5290}/api/v4/meta"
+[[ "${ENABLE_SVC[console]}" == "1" ]] && wait_url "Console v1 (Pure-Rust)"     "http://127.0.0.1:${FDAI_CONSOLE_PORT:-5290}/api/v1/meta"
 echo "[fullstack] SELECTED PURE-RUST SERVICES READY (PIDs in $PID_FILE)"
 [[ "${ENABLE_SVC[console]}" == "1" ]] && echo "  Console Web (v4): http://127.0.0.1:${FDAI_CONSOLE_PORT:-5290}"
 [[ "${ENABLE_SVC[release-hub]}" == "1" ]] && echo "  Release Hub:      http://127.0.0.1:${FDAI_RELEASE_HUB_PORT:-8022}"

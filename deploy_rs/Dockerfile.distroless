@@ -84,7 +84,7 @@ RUN set -eu; \
       -p fdai-isolated-executor --bin fdai-isolated-executor \
       -p fdai-core-control-plane --bin fdai-core-control-plane \
       -p fdai-system-knowledge-service --bin fdai-system-knowledge-service \
-      -p fdai-console-v4 --bin fdai-console-v4; \
+      -p fdai-console-v1 --bin fdai-console-v1; \
     rm -rf \
       /usr/local/cargo/registry/cache \
       target/x86_64-unknown-linux-musl/release/.fingerprint/fdai-* \
@@ -123,7 +123,7 @@ RUN cargo build --release --locked --target x86_64-unknown-linux-musl \
       -p fdai-isolated-executor --bin fdai-isolated-executor \
       -p fdai-core-control-plane --bin fdai-core-control-plane \
       -p fdai-system-knowledge-service --bin fdai-system-knowledge-service \
-      -p fdai-console-v4 --bin fdai-console-v4 \
+      -p fdai-console-v1 --bin fdai-console-v1 \
     && install -d /out /out-tmp \
     && chmod 1777 /out-tmp \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-operator-service /out/fdai-operator-service \
@@ -132,7 +132,7 @@ RUN cargo build --release --locked --target x86_64-unknown-linux-musl \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-isolated-executor /out/fdai-isolated-executor \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-core-control-plane /out/fdai-core-control-plane \
     && cp /src/target/x86_64-unknown-linux-musl/release/fdai-system-knowledge-service /out/fdai-system-knowledge-service \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-console-v4 /out/fdai-console-v4 \
+    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-console-v1 /out/fdai-console-v1 \
     && for bin in /out/fdai-*; do \
          if readelf -l "$bin" | grep -q 'INTERP'; then \
            echo "ERROR: $bin is dynamically linked and cannot run in FROM scratch" >&2; \
@@ -189,12 +189,12 @@ ENV FDAI_REPO_ROOT=/app \
 USER 65532:65532
 
 FROM console-runtime-base AS console
-COPY --from=builder /out/fdai-console-v4 /app/fdai-console-v4
+COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
-ENV FDAI_CONSOLE_V4_HOST=0.0.0.0 FDAI_CONSOLE_V4_PORT=5290
+ENV FDAI_CONSOLE_V1_HOST=0.0.0.0 FDAI_CONSOLE_V1_PORT=5290
 EXPOSE 5290
-ENTRYPOINT ["/app/fdai-console-v4", "--host", "0.0.0.0", "--port", "5290"]
+ENTRYPOINT ["/app/fdai-console-v1", "--host", "0.0.0.0", "--port", "5290"]
 
 FROM runtime-base AS operator
 COPY --from=builder /out/fdai-operator-service /app/fdai-operator-service
@@ -240,8 +240,8 @@ COPY --from=builder /out/fdai-document-processing-worker /app/fdai-document-proc
 COPY --from=builder /out/fdai-isolated-executor /app/fdai-isolated-executor
 COPY --from=builder /out/fdai-core-control-plane /app/fdai-core-control-plane
 COPY --from=builder /out/fdai-system-knowledge-service /app/fdai-system-knowledge-service
-COPY --from=builder /out/fdai-console-v4 /app/fdai-console-v4
+COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /src/tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 EXPOSE 8010 8011 8012 8013 8014 8016 5290
-ENTRYPOINT ["/app/fdai-console-v4", "--host", "0.0.0.0", "--port", "5290"]
+ENTRYPOINT ["/app/fdai-console-v1", "--host", "0.0.0.0", "--port", "5290"]

@@ -387,7 +387,7 @@ pub(super) async fn handle_a2a_post(
 }
 
 // ============================================================================
-// Lab Management API (`/api/v4/labs/agent-gateway/*`)
+// Lab Management API (`/api/v1/labs/agent-gateway/*`)
 // ============================================================================
 
 #[derive(Debug, Default, Deserialize)]
@@ -562,7 +562,7 @@ pub(super) async fn api_labs_agent_gateway_summary(
             "source": "console-lab-gateway",
             "schema_version": SCHEMA_VERSION,
             "panel": "agent-gateway",
-            "upstream_endpoint": "/api/v4/labs/agent-gateway",
+            "upstream_endpoint": "/api/v1/labs/agent-gateway",
             "measurement_state": "measured",
             "measurement_status": "measured",
             "isolation": lab_isolation_boundary(),
@@ -598,7 +598,7 @@ pub(super) async fn verify_gateway_config_patch_auth_with_token(
     )
     .await
     {
-        Ok(actor) if actor == "console-v4-offline-dryrun" => Ok(sanitize_caller_id(headers, None)),
+        Ok(actor) if actor == "console-v1-offline-dryrun" => Ok(sanitize_caller_id(headers, None)),
         other => other,
     }
 }
@@ -835,27 +835,27 @@ pub fn router() -> Router<AppState> {
         .route("/a2a/v1", post(handle_a2a_post))
         // Domain 7 Labs Management API
         .route(
-            "/api/v4/labs/agent-gateway",
+            "/api/v1/labs/agent-gateway",
             get(api_labs_agent_gateway_summary),
         )
         .route(
-            "/api/v4/labs/agent-gateway/summary",
+            "/api/v1/labs/agent-gateway/summary",
             get(api_labs_agent_gateway_summary),
         )
         .route(
-            "/api/v4/labs/agent-gateway/config",
+            "/api/v1/labs/agent-gateway/config",
             patch(api_labs_agent_gateway_config_patch),
         )
         .route(
-            "/api/v4/labs/agent-gateway/agent-card",
+            "/api/v1/labs/agent-gateway/agent-card",
             get(handle_a2a_agent_card),
         )
         .route(
-            "/api/v4/labs/agent-gateway/handoff-prompt",
+            "/api/v1/labs/agent-gateway/handoff-prompt",
             get(api_labs_agent_gateway_handoff_prompt),
         )
         .route(
-            "/api/v4/labs/agent-gateway/sandbox-invoke",
+            "/api/v1/labs/agent-gateway/sandbox-invoke",
             post(api_labs_agent_gateway_sandbox_invoke),
         )
 }

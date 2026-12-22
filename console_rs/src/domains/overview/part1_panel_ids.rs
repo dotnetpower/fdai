@@ -17,14 +17,14 @@ pub(super) const PANELS: [&str; 7] = [
 ];
 
 pub(super) const API_ENDPOINTS: [&str; 8] = [
-    "/api/v4/overview/summary",
-    "/api/v4/overview/dashboard",
-    "/api/v4/overview/resources",
-    "/api/v4/overview/outcomes",
-    "/api/v4/overview/control-assurance",
-    "/api/v4/overview/verticals",
-    "/api/v4/overview/cost-governance",
-    "/api/v4/overview/llm-cost",
+    "/api/v1/overview/summary",
+    "/api/v1/overview/dashboard",
+    "/api/v1/overview/resources",
+    "/api/v1/overview/outcomes",
+    "/api/v1/overview/control-assurance",
+    "/api/v1/overview/verticals",
+    "/api/v1/overview/cost-governance",
+    "/api/v1/overview/llm-cost",
 ];
 
 pub fn panel_ids() -> &'static [&'static str] {
@@ -44,20 +44,20 @@ pub fn router() -> Router<AppState> {
             get(redirect_short_resource),
         )
         .route("/resource/{*resource_path}", get(redirect_short_resource))
-        .route("/api/v4/overview/summary", get(api_overview_summary))
-        .route("/api/v4/overview/dashboard", get(api_overview_dashboard))
-        .route("/api/v4/overview/resources", get(api_overview_resources))
-        .route("/api/v4/overview/outcomes", get(api_overview_outcomes))
+        .route("/api/v1/overview/summary", get(api_overview_summary))
+        .route("/api/v1/overview/dashboard", get(api_overview_dashboard))
+        .route("/api/v1/overview/resources", get(api_overview_resources))
+        .route("/api/v1/overview/outcomes", get(api_overview_outcomes))
         .route(
-            "/api/v4/overview/control-assurance",
+            "/api/v1/overview/control-assurance",
             get(api_overview_control_assurance),
         )
-        .route("/api/v4/overview/verticals", get(api_overview_verticals))
+        .route("/api/v1/overview/verticals", get(api_overview_verticals))
         .route(
-            "/api/v4/overview/cost-governance",
+            "/api/v1/overview/cost-governance",
             get(api_overview_cost_governance),
         )
-        .route("/api/v4/overview/llm-cost", get(api_overview_llm_cost))
+        .route("/api/v1/overview/llm-cost", get(api_overview_llm_cost))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -382,7 +382,7 @@ pub(super) fn build_envelope(
 
     if data.is_none() || measured_count == 0 {
         return json_ok_no_store(json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "overview",
             "panel": panel,
             "endpoint": endpoint,
@@ -686,7 +686,7 @@ pub(super) fn encode_resource_subpath_segments(raw: &str) -> Option<String> {
 
 pub(super) async fn page_overview(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("overview");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "overview",
         "dashboard",
@@ -710,7 +710,7 @@ pub(super) async fn page_overview_resource(
         );
     }
     let tpl = crate::template_loader::domain_html("overview");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "overview",
         "resources",
@@ -790,7 +790,7 @@ pub(super) async fn api_overview_summary(
             return build_db_envelope(
                 &state,
                 "summary",
-                "/api/v4/overview/summary",
+                "/api/v1/overview/summary",
                 &sources,
                 db_val,
                 &[],
@@ -805,7 +805,7 @@ pub(super) async fn api_overview_summary(
         return build_envelope(
             &state,
             "summary",
-            "/api/v4/overview/summary",
+            "/api/v1/overview/summary",
             &sources,
             None,
             &[
@@ -879,7 +879,7 @@ pub(super) async fn api_overview_summary(
         return build_enriched_envelope(
             &state,
             "summary",
-            "/api/v4/overview/summary",
+            "/api/v1/overview/summary",
             &sources,
             payload,
             db_val,
@@ -891,7 +891,7 @@ pub(super) async fn api_overview_summary(
     build_envelope(
         &state,
         "summary",
-        "/api/v4/overview/summary",
+        "/api/v1/overview/summary",
         &sources,
         Some(payload),
         &missing,
@@ -931,7 +931,7 @@ pub(super) async fn api_overview_dashboard(
             return build_db_envelope(
                 &state,
                 "dashboard",
-                "/api/v4/overview/dashboard",
+                "/api/v1/overview/dashboard",
                 &sources,
                 db_val,
                 &[],
@@ -941,7 +941,7 @@ pub(super) async fn api_overview_dashboard(
         return build_envelope(
             &state,
             "dashboard",
-            "/api/v4/overview/dashboard",
+            "/api/v1/overview/dashboard",
             &sources,
             None,
             &["kpi", "incidents", "hil_queue", "routing", "posture"],
@@ -1033,7 +1033,7 @@ pub(super) async fn api_overview_dashboard(
         return build_enriched_envelope(
             &state,
             "dashboard",
-            "/api/v4/overview/dashboard",
+            "/api/v1/overview/dashboard",
             &sources,
             payload,
             db_val,
@@ -1045,7 +1045,7 @@ pub(super) async fn api_overview_dashboard(
     build_envelope(
         &state,
         "dashboard",
-        "/api/v4/overview/dashboard",
+        "/api/v1/overview/dashboard",
         &sources,
         Some(payload),
         &missing,
@@ -1159,7 +1159,7 @@ pub(super) async fn api_overview_resources(
             return build_db_envelope(
                 &state,
                 "resources",
-                "/api/v4/overview/resources",
+                "/api/v1/overview/resources",
                 &sources,
                 db_val,
                 &[],
@@ -1169,7 +1169,7 @@ pub(super) async fn api_overview_resources(
         return build_envelope(
             &state,
             "resources",
-            "/api/v4/overview/resources",
+            "/api/v1/overview/resources",
             &sources,
             None,
             &["resources", "total_count", "uncollected_count", "coverage"],
@@ -1300,7 +1300,7 @@ pub(super) async fn api_overview_resources(
         return build_enriched_envelope(
             &state,
             "resources",
-            "/api/v4/overview/resources",
+            "/api/v1/overview/resources",
             &sources,
             payload,
             db_val,
@@ -1312,7 +1312,7 @@ pub(super) async fn api_overview_resources(
     build_envelope(
         &state,
         "resources",
-        "/api/v4/overview/resources",
+        "/api/v1/overview/resources",
         &sources,
         Some(payload),
         &missing,
@@ -1347,7 +1347,7 @@ pub(super) async fn api_overview_outcomes(
             return build_db_envelope(
                 &state,
                 "operating-outcomes",
-                "/api/v4/overview/outcomes",
+                "/api/v1/overview/outcomes",
                 &sources,
                 db_val,
                 &["cost-per-event"],
@@ -1363,7 +1363,7 @@ pub(super) async fn api_overview_outcomes(
         return build_envelope(
             &state,
             "operating-outcomes",
-            "/api/v4/overview/outcomes",
+            "/api/v1/overview/outcomes",
             &sources,
             None,
             &[
@@ -1462,7 +1462,7 @@ pub(super) async fn api_overview_outcomes(
         return build_enriched_envelope(
             &state,
             "operating-outcomes",
-            "/api/v4/overview/outcomes",
+            "/api/v1/overview/outcomes",
             &sources,
             payload,
             db_val,
@@ -1474,7 +1474,7 @@ pub(super) async fn api_overview_outcomes(
     build_envelope(
         &state,
         "operating-outcomes",
-        "/api/v4/overview/outcomes",
+        "/api/v1/overview/outcomes",
         &sources,
         Some(payload),
         &missing,
@@ -1515,7 +1515,7 @@ pub(super) async fn api_overview_control_assurance(
             return build_db_envelope(
                 &state,
                 "control-assurance",
-                "/api/v4/overview/control-assurance",
+                "/api/v1/overview/control-assurance",
                 &sources,
                 db_val,
                 unmeasured_guards,
@@ -1529,7 +1529,7 @@ pub(super) async fn api_overview_control_assurance(
         return build_envelope(
             &state,
             "control-assurance",
-            "/api/v4/overview/control-assurance",
+            "/api/v1/overview/control-assurance",
             &sources,
             None,
             &[
@@ -1608,7 +1608,7 @@ pub(super) async fn api_overview_control_assurance(
         return build_enriched_envelope(
             &state,
             "control-assurance",
-            "/api/v4/overview/control-assurance",
+            "/api/v1/overview/control-assurance",
             &sources,
             payload,
             db_val,
@@ -1620,7 +1620,7 @@ pub(super) async fn api_overview_control_assurance(
     build_envelope(
         &state,
         "control-assurance",
-        "/api/v4/overview/control-assurance",
+        "/api/v1/overview/control-assurance",
         &sources,
         Some(payload),
         &missing,
@@ -1655,7 +1655,7 @@ pub(super) async fn api_overview_verticals(
             return build_db_envelope(
                 &state,
                 "verticals",
-                "/api/v4/overview/verticals",
+                "/api/v1/overview/verticals",
                 &sources,
                 db_val,
                 &[],
@@ -1670,7 +1670,7 @@ pub(super) async fn api_overview_verticals(
         return build_envelope(
             &state,
             "verticals",
-            "/api/v4/overview/verticals",
+            "/api/v1/overview/verticals",
             &sources,
             None,
             &[
@@ -1723,7 +1723,7 @@ pub(super) async fn api_overview_verticals(
         return build_enriched_envelope(
             &state,
             "verticals",
-            "/api/v4/overview/verticals",
+            "/api/v1/overview/verticals",
             &sources,
             payload,
             db_val,
@@ -1735,7 +1735,7 @@ pub(super) async fn api_overview_verticals(
     build_envelope(
         &state,
         "verticals",
-        "/api/v4/overview/verticals",
+        "/api/v1/overview/verticals",
         &sources,
         Some(payload),
         &missing,

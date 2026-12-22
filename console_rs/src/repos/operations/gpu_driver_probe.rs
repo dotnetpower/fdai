@@ -1,5 +1,5 @@
 //! Safe Zero-Touch-First NVIDIA GPU driver provenance merger, passive observation ingest,
-//! and Opt-In Tier 4 HITL read-only probe repository for `/api/v4/operations/gpu/*`.
+//! and Opt-In Tier 4 HITL read-only probe repository for `/api/v1/operations/gpu/*`.
 
 use crate::db::{cell_str, DbHandle};
 use fdai_contracts::aks_outbound_connector::sha256_hex;
@@ -349,7 +349,7 @@ pub async fn load_recent_tier4_audit_records(db: &DbHandle, limit: usize) -> Vec
         .collect()
 }
 
-/// Builds the read-only safety policy & 5-tier transparency contract for `/api/v4/operations/gpu/driver-policy`.
+/// Builds the read-only safety policy & 5-tier transparency contract for `/api/v1/operations/gpu/driver-policy`.
 #[must_use]
 pub fn build_gpu_driver_safety_policy_summary(
     policy: &Tier4ProbePolicy,

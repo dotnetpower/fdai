@@ -1,4 +1,4 @@
-//! Release Hub Stencils, FDAI Console v4 (8 domains / 68 panels) alignment, feature flags, and decisions.
+//! Release Hub Stencils, FDAI Console v1 (8 domains / 68 panels) alignment, feature flags, and decisions.
 
 use crate::hub_state::{
     canonical_json_bytes, is_hex_len, is_valid_semver, is_valid_sha256_digest, sha256_hex,
@@ -11,7 +11,7 @@ use std::path::Path;
 
 pub const STENCIL_DEFINITION_SCHEMA: &str = "fdai.stencil-definition.v1";
 pub const STENCIL_FEATURE_FLAGS_SCHEMA: &str = "fdai.stencil-feature-flags.v1";
-pub const CONSOLE_V4_GROUPS: &[&str] = &[
+pub const CONSOLE_V1_GROUPS: &[&str] = &[
     "overview",
     "operations",
     "agents",
@@ -339,7 +339,7 @@ fn evaluate_footprint(inp: &FootprintInput<'_>) -> Value {
             "enable_isolated_executor": includes_exec,
             "product_profile_mode": "observation-first",
         },
-        "console_build_command": format!("FDAI_STENCIL_ENABLED_PANELS='{}' cargo build -p fdai-console-v4", inp.panels.join(",")),
+        "console_build_command": format!("FDAI_STENCIL_ENABLED_PANELS='{}' cargo build -p fdai-console-v1", inp.panels.join(",")),
     })
 }
 
@@ -442,7 +442,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
             title: "Full Enterprise: Complete Platform, Knowledge & FinOps",
             title_ko: "엔터프라이즈 에디션: 지식베이스·FinOps·코드보안 전체 통합",
             desc: "Enables all workloads, document ingestion, cost governance, code security, and assurance twin.",
-            desc_ko: "문서 지식 수집, 비용 거버넌스, 코드 보안, 보증 트윈 등 전체 68개 Console v4 메뉴를 활성화합니다.",
+            desc_ko: "문서 지식 수집, 비용 거버넌스, 코드 보안, 보증 트윈 등 전체 68개 Console v1 메뉴를 활성화합니다.",
             topo: "full-enterprise",
             workloads: ALL_WORKLOADS,
             jobs: ALL_JOBS,
@@ -494,7 +494,7 @@ pub fn stencil_catalog_payload(state: &ReleaseHubState) -> Value {
     json!({
         "detected_source_commit": commit_sha,
         "detected_source_ref": "HEAD",
-        "navigation_groups": CONSOLE_V4_GROUPS,
+        "navigation_groups": CONSOLE_V1_GROUPS,
         "registry": state.registry_inventory_payload(),
         "presets": presets,
         "panels": panels_json,
@@ -744,8 +744,8 @@ pub fn compose_stencil_response(
     }
 
     let mut image_components = ws_vec.clone();
-    if !image_components.iter().any(|c| c == "console-v4") {
-        image_components.insert(0, String::from("console-v4"));
+    if !image_components.iter().any(|c| c == "console-v1") {
+        image_components.insert(0, String::from("console-v1"));
     }
     let mut images = Map::new();
     let mut image_provenance = Map::new();
@@ -879,7 +879,7 @@ mod tests {
         ids
     }
 
-    fn expected_console_v4_canonical_path(group: &str, panel_id: &str) -> String {
+    fn expected_console_v1_canonical_path(group: &str, panel_id: &str) -> String {
         if panel_id == "command-deck-chat" {
             return String::from("/chat");
         }
@@ -923,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn stencil_panels_match_console_v4_domains_paths_and_labels() {
+    fn stencil_panels_match_console_v1_domains_paths_and_labels() {
         let root = repo_root();
         let domain_files = [
             ("overview", "console_rs/src/domains/overview.rs"),
@@ -965,7 +965,7 @@ mod tests {
             .iter()
             .map(|p| (p.group, p.id.to_string()))
             .collect();
-        assert_eq!(actual_pairs, expected_pairs, "Release Hub PANELS must match Console v4 8 domains / 66 panels");
+        assert_eq!(actual_pairs, expected_pairs, "Release Hub PANELS must match Console v1 8 domains / 66 panels");
 
         let shell_js_raw = fs::read_to_string(root.join("console_rs/assets/js/fdai-console-shell.js"))
             .expect("fdai-console-shell.js");
@@ -1012,10 +1012,10 @@ mod tests {
 
         let mut seen_paths = BTreeSet::new();
         for panel in PANELS {
-            let expected_path = expected_console_v4_canonical_path(panel.group, panel.id);
+            let expected_path = expected_console_v1_canonical_path(panel.group, panel.id);
             assert_eq!(
                 panel.path, expected_path,
-                "panel '{}' path must match Console v4 canonical_panel_path",
+                "panel '{}' path must match Console v1 canonical_panel_path",
                 panel.id
             );
             assert!(
@@ -1028,14 +1028,14 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing panel '{}' in fdai-console-shell.js", panel.id));
             assert_eq!(
                 panel.label_ko, expected_ko,
-                "panel '{}' Korean label must match Console v4 shell navigation",
+                "panel '{}' Korean label must match Console v1 shell navigation",
                 panel.id
             );
         }
     }
 
     #[test]
-    fn stencil_presets_and_console_build_command_align_with_console_v4() {
+    fn stencil_presets_and_console_build_command_align_with_console_v1() {
         let st = ReleaseHubState::open_ephemeral();
         let catalog = stencil_catalog_payload(&st);
         let panels = catalog["panels"].as_array().expect("panels array");
@@ -1052,8 +1052,8 @@ mod tests {
                     .as_str()
                     .unwrap_or("");
                 assert!(
-                    cmd.contains("cargo build -p fdai-console-v4"),
-                    "preset '{id}' build command must target fdai-console-v4"
+                    cmd.contains("cargo build -p fdai-console-v1"),
+                    "preset '{id}' build command must target fdai-console-v1"
                 );
                 (id, n)
             })

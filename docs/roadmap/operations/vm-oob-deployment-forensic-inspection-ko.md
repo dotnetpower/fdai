@@ -60,9 +60,9 @@ translation_revised: 2026-12-04
 
 | 엔드포인트 | 역할 |
 |---|---|
-| `GET /api/v4/settings/iam/vm-forensic-danger-zone` | 기본 OFF 정책, 사설망/공용/미확인 VM 정직 집계, Opt-in `.tfvars` 미리보기 조회 |
-| `PATCH /api/v4/settings/iam/vm-forensic-danger-zone` | Owner 전용(`403`) 정책 검증(`422`: 미등록 키, SSH, 공용 SAS, 와일드카드, HCL 주입 차단) 및 운영 이력 저장 |
-| `POST /api/v4/settings/iam/vm-forensic-danger-zone/evaluate` | 규칙 기반 시뮬레이션 및 Heimdall `object.drift` 이벤트 미리보기(`grants_authority: false`) |
+| `GET /api/v1/settings/iam/vm-forensic-danger-zone` | 기본 OFF 정책, 사설망/공용/미확인 VM 정직 집계, Opt-in `.tfvars` 미리보기 조회 |
+| `PATCH /api/v1/settings/iam/vm-forensic-danger-zone` | Owner 전용(`403`) 정책 검증(`422`: 미등록 키, SSH, 공용 SAS, 와일드카드, HCL 주입 차단) 및 운영 이력 저장 |
+| `POST /api/v1/settings/iam/vm-forensic-danger-zone/evaluate` | 규칙 기반 시뮬레이션 및 Heimdall `object.drift` 이벤트 미리보기(`grants_authority: false`) |
 
 `evaluate_vm_forensic_trigger_gate`가 강제하는 주요 차단 코드:
 - `block_danger_zone_grant_expired` (TTL 만료 또는 `expires_at_epoch_s` 누락)

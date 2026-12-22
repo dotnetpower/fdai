@@ -7,7 +7,7 @@
 // (Playwright or its Chromium build is not installed). It is intentionally not a `*.test.cjs`
 // file so that `node --test` never reports a missing browser as a pass.
 //
-// The API surface is a fixture: `/api/v4/overview/dashboard` returns one open incident so that the
+// The API surface is a fixture: `/api/v1/overview/dashboard` returns one open incident so that the
 // `?item=corr-local-incident-001` deep link resolves; every other API answers 503. This validates
 // shipped templates, CSS and scripts in a real engine; it does not validate a deployed server.
 const http = require("node:http");
@@ -68,7 +68,7 @@ const DASHBOARD_FIXTURE = {
 function startServer({ runtimeAssets = false } = {}) {
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url, "http://harness").pathname;
-    if (runtimeAssets && (pathname === "/api/v4/operations/live/stream" || pathname === "/api/v4/live/pulse")) {
+    if (runtimeAssets && (pathname === "/api/v1/operations/live/stream" || pathname === "/api/v1/live/pulse")) {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
       res.write(": ready\n\n");
       return;
@@ -89,7 +89,7 @@ function startServer({ runtimeAssets = false } = {}) {
       res.writeHead(200, { "content-type": "image/svg+xml" });
       return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     }
-    if (pathname === "/api/v4/overview/dashboard") {
+    if (pathname === "/api/v1/overview/dashboard") {
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify(DASHBOARD_FIXTURE));
     }

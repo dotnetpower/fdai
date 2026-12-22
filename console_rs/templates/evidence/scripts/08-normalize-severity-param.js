@@ -672,10 +672,10 @@
         if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey]) {
           deepLinkFallbackTried[dlKey] = true;
           var singleUrl = isNumericSeq
-            ? ("/api/v4/evidence/audit?from_seq=" + encodeURIComponent(String(seqNum)) + "&through_seq=" + encodeURIComponent(String(seqNum)) + "&limit=1")
+            ? ("/api/v1/evidence/audit?from_seq=" + encodeURIComponent(String(seqNum)) + "&through_seq=" + encodeURIComponent(String(seqNum)) + "&limit=1")
             : (isResourceRefValue
-              ? ("/api/v4/evidence/audit?q=" + encodeURIComponent(shortResName) + "&limit=25")
-              : ("/api/v4/evidence/audit?correlation_id=" + encodeURIComponent(value) + "&limit=1"));
+              ? ("/api/v1/evidence/audit?q=" + encodeURIComponent(shortResName) + "&limit=25")
+              : ("/api/v1/evidence/audit?correlation_id=" + encodeURIComponent(value) + "&limit=1"));
           liveFetchJson(singleUrl, "audit-deeplink").then(function (res) {
             if (!isEvidenceLiveMode() || (res && res.aborted)) return;
             var items = res && res.ok && res.data && res.data.measurement_state === "measured" && res.data.data && Array.isArray(res.data.data.items)
@@ -843,7 +843,7 @@
           }
         } else if (isEvidenceLiveMode() && !deepLinkFallbackTried[dlKey]) {
           deepLinkFallbackTried[dlKey] = true;
-          liveFetchJson("/api/v4/evidence/rca?case_id=" + encodeURIComponent(rcaCaseTarget), "rca-deeplink").then(function (res) {
+          liveFetchJson("/api/v1/evidence/rca?case_id=" + encodeURIComponent(rcaCaseTarget), "rca-deeplink").then(function (res) {
             if (!isEvidenceLiveMode() || (res && res.aborted)) return;
             var payload = res && res.ok && res.data && res.data.measurement_state === "measured" ? res.data : null;
             var foundCases = payload && payload.data && Array.isArray(payload.data.cases) ? payload.data.cases : [];
@@ -1034,29 +1034,29 @@
         var modeParam = auditModeParamValue(auditState.mode);
         if (modeParam) params.push("mode=" + encodeURIComponent(modeParam));
         if (auditState.win && auditState.win !== "all") params.push("window=" + encodeURIComponent(auditState.win));
-        return "/api/v4/evidence/audit?" + params.join("&");
+        return "/api/v1/evidence/audit?" + params.join("&");
       }
       if (panelId === "trace") {
         var effectiveCid = corrId || parseDeepLinkItem("trace", getUrlSelectedItem());
-        return effectiveCid ? ("/api/v4/evidence/trace?correlation_id=" + encodeURIComponent(effectiveCid)) : "/api/v4/evidence/trace";
+        return effectiveCid ? ("/api/v1/evidence/trace?correlation_id=" + encodeURIComponent(effectiveCid)) : "/api/v1/evidence/trace";
       }
-      if (panelId === "rca") return "/api/v4/evidence/rca";
+      if (panelId === "rca") return "/api/v1/evidence/rca";
       if (panelId === "browser-evidence") {
         var beParams = [];
         if (beState.retention && beState.retention !== "all") beParams.push("retention=" + encodeURIComponent(beState.retention));
         if (beState.finding && beState.finding !== "all") beParams.push("finding=" + encodeURIComponent(beState.finding));
         if (beState.q && beState.q.trim()) beParams.push("q=" + encodeURIComponent(beState.q.trim()));
-        return beParams.length ? ("/api/v4/evidence/browser-evidence?" + beParams.join("&")) : "/api/v4/evidence/browser-evidence";
+        return beParams.length ? ("/api/v1/evidence/browser-evidence?" + beParams.join("&")) : "/api/v1/evidence/browser-evidence";
       }
       if (panelId === "conversation-search") {
         var cvParams = [];
         if (convState.q && convState.q.trim()) cvParams.push("q=" + encodeURIComponent(convState.q.trim()));
         if (convState.mode && convState.mode !== "terms") cvParams.push("mode=" + encodeURIComponent(convState.mode));
         if (convState.role && convState.role !== "all") cvParams.push("role=" + encodeURIComponent(convState.role));
-        return cvParams.length ? ("/api/v4/evidence/conversations?" + cvParams.join("&")) : "/api/v4/evidence/conversations";
+        return cvParams.length ? ("/api/v1/evidence/conversations?" + cvParams.join("&")) : "/api/v1/evidence/conversations";
       }
-      if (panelId === "reports") return "/api/v4/evidence/reports?window=" + encodeURIComponent(repState.win) + "&scope=" + encodeURIComponent(repState.scope);
-      return "/api/v4/evidence/summary";
+      if (panelId === "reports") return "/api/v1/evidence/reports?window=" + encodeURIComponent(repState.win) + "&scope=" + encodeURIComponent(repState.scope);
+      return "/api/v1/evidence/summary";
     }
 
     var lastHydrateKey = "";
@@ -1185,7 +1185,7 @@
           renderLiveBridgeBadge();
           if (liveBridgeState.integrity === "not-measured" && targetPanel !== "audit" && !window.__evIntegrityProbeStarted) {
             window.__evIntegrityProbeStarted = true;
-            liveFetchJson("/api/v4/evidence/audit?limit=1", "ev-integrity-probe").then(function (intRes) {
+            liveFetchJson("/api/v1/evidence/audit?limit=1", "ev-integrity-probe").then(function (intRes) {
               var ai = intRes && intRes.ok && intRes.data && intRes.data.audit_integrity;
               if (ai && typeof ai.status === "string" && ai.status) {
                 liveBridgeState.integrity = ai.status;
@@ -1227,7 +1227,7 @@
     function hydrateLiveScopesFromSummary() {
       if (!isEvidenceLiveMode()) return;
       clearMockScopesForLive();
-      liveFetchJson("/api/v4/evidence/summary").then(function (res) {
+      liveFetchJson("/api/v1/evidence/summary").then(function (res) {
         if (!isEvidenceLiveMode()) return;
         if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
         applyLiveScopesToSelects(res.data.data.available_scopes, res.data.data.ontology_resource_count);
@@ -1438,8 +1438,8 @@
         applyEvidenceRefreshInterval(nextMs);
       });
       window.addEventListener("pagehide", clearAllEvidenceIntervals);
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
-        window.fdaiV4Live.onPulse(handleLivePulse);
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.onPulse === "function") {
+        window.fdaiV1Live.onPulse(handleLivePulse);
       }
       var syncBadge = document.getElementById("evLiveBridgeBadge");
       if (syncBadge && !syncBadge.dataset.syncBound) {
@@ -2070,7 +2070,7 @@
         lastTraceRenderSig = "";
         lastRcaSvgSig = "";
         lastReportChartsSig = "";
-        var curLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko";
+        var curLang = (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) ? "en" : "ko";
         repState.lang = curLang;
         var rlSync = document.getElementById("evRepLang");
         if (rlSync) rlSync.value = curLang;

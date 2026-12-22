@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const t = (ko, en) => (window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(ko, en) : ko);
+  const t = (ko, en) => (window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko, en) : ko);
   const isLive = () => {
     const mode = document.body?.getAttribute("data-console-mode") || window.fdaiConsoleMode || "live";
     return String(mode).toLowerCase() !== "sample";
@@ -612,7 +612,7 @@
     if (!isForced && (now - Math.max(t1ProbeLastAt, globalLast) < 15000)) return;
     t1ProbeLastAt = now;
     window.__fdaiT1ProbeLastAt = now;
-    const req = apiJson("/api/v4/settings/models/t1-probe", "GET")
+    const req = apiJson("/api/v1/settings/models/t1-probe", "GET")
       .then((res) => {
         t1ProbeLastAt = Date.now();
         window.__fdaiT1ProbeLastAt = t1ProbeLastAt;
@@ -634,7 +634,7 @@
       showToast(t("Sample 모드에서는 서버 프로브 설정을 변경하지 않습니다.", "Probe config is not saved in Sample mode."));
       return;
     }
-    const res = await apiJson("/api/v4/settings/models/t1-probe", "PATCH", patch);
+    const res = await apiJson("/api/v1/settings/models/t1-probe", "PATCH", patch);
     if (res.ok && res.data) {
       if (res.data.routing) {
         renderT1ProbeState(res.data);
@@ -845,7 +845,7 @@
       const qs = new URLSearchParams({ auth_mode: getSelectedAuthMode() });
       const acc = getSelectedAccountName();
       if (acc) qs.set("account", acc);
-      const res = await apiJson(`/api/v4/settings/models/arm-catalog?${qs.toString()}`, "GET");
+      const res = await apiJson(`/api/v1/settings/models/arm-catalog?${qs.toString()}`, "GET");
       if (res.ok && res.data) {
         renderArmCatalog(res.data);
       } else {
@@ -933,7 +933,7 @@
       showToast(t("Sample 모드에서는 Azure 배포 계획을 생성할 수 없습니다.", "Provisioning plans require Live mode."));
       return;
     }
-    const res = await apiJson("/api/v4/settings/models/provision/plan", "POST", {
+    const res = await apiJson("/api/v1/settings/models/provision/plan", "POST", {
       auth_mode: getSelectedAuthMode(),
       account: getSelectedAccountName() || undefined,
       tier_scope: tierScope,
@@ -1007,7 +1007,7 @@
     stopJobPolling();
     activeJobPollTimer = setInterval(async () => {
       if (document.hidden) return;
-      const res = await apiJson("/api/v4/settings/models/provision/jobs", "GET");
+      const res = await apiJson("/api/v1/settings/models/provision/jobs", "GET");
       if (!res.ok || !Array.isArray(res.data?.jobs)) return;
       const found = res.data.jobs.find((j) => j.job_id === jobId) || res.data.jobs[0];
       if (!found) return;
@@ -1067,7 +1067,7 @@
       if (t1Group) t1Group.setAttribute("aria-busy", "true");
       if (fb) fb.textContent = t("전체 T1 배포 모델의 실시간 TTFT 및 총 지연을 측정하고 있습니다...", "Measuring live TTFT and total latency across deployed T1 models...");
       try {
-        const res = await apiJson("/api/v4/settings/models/t1-probe/run", "POST", {
+        const res = await apiJson("/api/v1/settings/models/t1-probe/run", "POST", {
           auth_mode: getSelectedAuthMode()
         });
         if (res.ok && res.data?.routing) {
@@ -1263,7 +1263,7 @@
       applyBtn.dataset.confirmedStep = "0";
       applyBtn.textContent = t("Azure 배포 시작 중...", "Starting Azure provisioning...");
       try {
-        const res = await apiJson("/api/v4/settings/models/provision/apply", "POST", {
+        const res = await apiJson("/api/v1/settings/models/provision/apply", "POST", {
           auth_mode: pendingPlan.auth_mode || getSelectedAuthMode(),
           subscription_id: pendingPlan.subscription_id,
           account: pendingPlan.account?.name,
@@ -1285,7 +1285,7 @@
 
     document.getElementById("slProvisionJobCancelBtn")?.addEventListener("click", async () => {
       if (!activeJobId) return;
-      await apiJson("/api/v4/settings/models/provision/cancel", "POST", { job_id: activeJobId });
+      await apiJson("/api/v1/settings/models/provision/cancel", "POST", { job_id: activeJobId });
       showToast(t("배포 작업 취소를 요청했습니다.", "Requested provisioning job cancellation."));
     });
 

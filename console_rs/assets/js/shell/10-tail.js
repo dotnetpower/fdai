@@ -917,7 +917,7 @@
       }
       liveResIndexSub = activeSub;
       const subQ = activeSub && activeSub !== "all" ? `?subscription=${encodeURIComponent(activeSub)}` : "";
-      const p = fetch(`/api/v4/console/autocomplete-index${subQ}`, {
+      const p = fetch(`/api/v1/console/autocomplete-index${subQ}`, {
         headers: { Accept: "application/json" },
       })
         .then((resp) => (resp.ok ? resp.json() : null))
@@ -1047,7 +1047,7 @@
         const params = [`limit=${limit}`];
         if (activeSub && activeSub !== "all") params.push(`subscription=${encodeURIComponent(activeSub)}`);
         if (normQ) params.push(`q=${encodeURIComponent(normQ)}`);
-        const url = `/api/v4/console/autocomplete?${params.join("&")}`;
+        const url = `/api/v1/console/autocomplete?${params.join("&")}`;
         const resp = await fetch(url, {
           headers: { Accept: "application/json" },
           signal: localCtrl ? localCtrl.signal : undefined,
@@ -1302,7 +1302,7 @@
     }
 
     window.fdaiConsoleApi = {
-      version: "v4-wave8",
+      version: "v1-wave8",
       actionAffordance: window.fdaiActionAffordance,
       savedViews: window.fdaiSavedViews,
       notifications: window.fdaiNotifications,

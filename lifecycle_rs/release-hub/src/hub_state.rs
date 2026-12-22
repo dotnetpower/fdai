@@ -32,7 +32,7 @@ pub const OCI_IMAGE_MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.image.manif
 
 pub const CANDIDATE_DOCKER_TAGS: &[(&str, &[&str])] = &[
     ("clamav", &["clamav/clamav:stable", "clamav/clamav:latest"]),
-    ("console-v4", &["fdai-console-v4:distroless", "fdai-console-v4:latest", "fdai-console-v4:local"]),
+    ("console-v1", &["fdai-console-v1:distroless", "fdai-console-v1:latest", "fdai-console-v1:local"]),
     ("core-control-plane", &["fdai-core-control-plane:lite-release", "fdai-core-control-plane:latest", "fdai-core-control-plane:local"]),
     ("document-ingestion-api", &["fdai-document-ingestion-api:lite-release", "fdai-document-ingestion-api:latest", "fdai-document-ingestion-api:local"]),
     ("document-processing-worker", &["fdai-document-processing-worker:lite-release", "fdai-document-processing-worker:latest", "fdai-document-processing-worker:local"]),
@@ -42,7 +42,7 @@ pub const CANDIDATE_DOCKER_TAGS: &[(&str, &[&str])] = &[
 ];
 
 pub const SYNCED_COMPONENT_DIGESTS: &[(&str, &str)] = &[
-    ("console-v4", "sha256:4f5c7e8a9b1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f"),
+    ("console-v1", "sha256:4f5c7e8a9b1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f"),
     ("core-control-plane", "sha256:a613c32d0c56d9a6ef85a5549ab10e8eb44a54b3fad79ca6a11edb7e73d2ab21"),
     ("operator-service", "sha256:7d446ca2cf9e57ca471ebdb2b6ef0dee65bf51a2d452bfc05aebfd9a16b2c7c1"),
     ("pgvector", "sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"),

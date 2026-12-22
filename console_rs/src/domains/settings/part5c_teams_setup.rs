@@ -436,7 +436,7 @@ pub(super) async fn api_settings_a1_teams_config_post(
             StatusCode::FORBIDDEN,
             json!({
                 "error": "settings_writes_disabled",
-                "message": "Teams settings writes require FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1.",
+                "message": "Teams settings writes require FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1.",
                 "secrets_exposed": false
             }),
         );
@@ -582,7 +582,7 @@ pub(super) async fn api_settings_a1_teams_config_post(
             .execute_audited_kv_mutation(
                 A1_BIDIRECTIONAL_KV_KEY,
                 &next_val.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.integrations.a1_channel.teams_config",
                 &idem,
             )
@@ -936,7 +936,7 @@ async fn run_az_json(args: &[&str], timeout_secs: u64) -> Result<Value, String> 
     serde_json::from_slice::<Value>(&out.stdout).map_err(|_| String::from("az_invalid_json"))
 }
 
-/// `POST /api/v4/settings/integrations/a1-channel/teams-bot-provision/plan`:
+/// `POST /api/v1/settings/integrations/a1-channel/teams-bot-provision/plan`:
 /// Read-only dry-run preflight that inspects the logged-in `az` Azure account, checks whether
 /// the FDAI Teams Entra App Registration already exists, and returns an explicit provision plan.
 pub(super) async fn api_settings_a1_teams_bot_provision_plan_post(
@@ -1077,7 +1077,7 @@ pub(super) struct TeamsBotProvisionApplyRequest {
     pub(super) resource_group: Option<String>,
 }
 
-/// `POST /api/v4/settings/integrations/a1-channel/teams-bot-provision/apply`:
+/// `POST /api/v1/settings/integrations/a1-channel/teams-bot-provision/apply`:
 /// Requires explicit `confirmed: true` approval. Creates (or reuses idempotently) the Entra ID
 /// App Registration + Service Principal and attempts Azure Bot F0 + Teams channel registration,
 /// then persists the resulting `app_id` and `tenant_id` into Console settings KV.
@@ -1092,7 +1092,7 @@ pub(super) async fn api_settings_a1_teams_bot_provision_apply_post(
             json!({
                 "ok": false,
                 "error": "settings_writes_disabled",
-                "message": "Automatic bot provisioning requires FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1.",
+                "message": "Automatic bot provisioning requires FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1.",
                 "secrets_exposed": false
             }),
         );
@@ -1306,7 +1306,7 @@ pub(super) async fn api_settings_a1_teams_bot_provision_apply_post(
             .execute_audited_kv_mutation(
                 A1_BIDIRECTIONAL_KV_KEY,
                 &next_val.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.integrations.a1_channel.teams_bot_provision",
                 &idem,
             )

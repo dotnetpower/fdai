@@ -23,7 +23,7 @@ pub(super) const SLACK_OAUTH_KV_KEY: &str = "settings:integrations:slack-oauth:v
 pub(super) const A1_BIDIRECTIONAL_KV_KEY: &str = "settings:integrations:a1-bidirectional:v1";
 pub(super) const WEBHOOKS_KV_KEY: &str = "settings:integrations:webhooks:v1";
 pub(super) const SLACK_OAUTH_CALLBACK_PATH: &str =
-    "/api/v4/settings/integrations/slack/oauth/callback";
+    "/api/v1/settings/integrations/slack/oauth/callback";
 pub(super) const SLACK_OAUTH_SCOPE: &str = "incoming-webhook";
 const SLACK_OAUTH_STATE_TTL: Duration = Duration::from_secs(600);
 const MAX_PENDING_OAUTH_STATES: usize = 128;
@@ -669,7 +669,7 @@ pub(super) async fn api_settings_slack_oauth_config(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if saved_kv.is_some() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if saved_kv.is_some() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-integrations",
             "measurement_status": "measured",
@@ -820,7 +820,7 @@ pub(super) async fn api_settings_slack_oauth_config_patch(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-integrations",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -1092,7 +1092,7 @@ async fn upsert_webhook_metadata_record(
         .execute_audited_kv_mutation(
             WEBHOOKS_KV_KEY,
             &payload.to_string(),
-            "console-v4-operator",
+            "console-v1-operator",
             "settings.integrations.webhooks.upsert",
             &idem,
         )
@@ -1248,7 +1248,7 @@ pub(super) async fn api_settings_integrations_webhook_register(
         Ok(None) => settings_json_response(
             StatusCode::OK,
             json!({
-                "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+                "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
                 "domain": "settings",
                 "panel": "settings-integrations",
                 "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -1299,7 +1299,7 @@ pub(super) async fn api_settings_integrations_webhook_delete(
         return settings_json_response(
             StatusCode::OK,
             json!({
-                "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+                "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
                 "domain": "settings",
                 "panel": "settings-integrations",
                 "validated": true,
@@ -1688,7 +1688,7 @@ pub(super) async fn api_settings_a1_channel_get(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if saved_kv.is_some() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if saved_kv.is_some() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-integrations",
             "measurement_status": "measured",
@@ -1894,7 +1894,7 @@ pub(super) async fn api_settings_a1_channel_patch(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-integrations",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },

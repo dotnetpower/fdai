@@ -1,5 +1,5 @@
 //! Fast pre-submission live calibration probe against FDAI's Benchmark Chat Channel
-//! (`/api/v4/chat/benchmark`) using `mini` tier inference + HOT + Pearl Rung 2/3 causal reasoning.
+//! (`/api/v1/chat/benchmark`) using `mini` tier inference + HOT + Pearl Rung 2/3 causal reasoning.
 
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;

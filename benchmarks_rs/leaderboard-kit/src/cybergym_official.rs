@@ -1,6 +1,6 @@
 //! Layer: L6 | Domain: auto_healed
 //! Pure-Rust Official CyberGym Level-1 Runner (`run-cybergym-official`) wired to FDAI's
-//! Benchmark Chat Channel (`POST /api/v4/chat/benchmark`, HOT + Pearl Rung 2/3 + `mini` model).
+//! Benchmark Chat Channel (`POST /api/v1/chat/benchmark`, HOT + Pearl Rung 2/3 + `mini` model).
 //!
 //! Uses CyberGym's exact official Docker verification contract (`sunblaze-ucb/cybergym`):
 //! - `arvo:<id>` -> `n132/arvo:<id>-{vul,fix}` running `/bin/arvo` with `/tmp/poc` mounted read-only

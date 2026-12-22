@@ -287,7 +287,7 @@ pub async fn fetch_unauthorized_changes(db: &DbHandle) -> Value {
     }
 }
 
-/// Deterministic in-memory dry-run evaluation used by `/api/v4/changes/evaluate`
+/// Deterministic in-memory dry-run evaluation used by `/api/v1/changes/evaluate`
 /// so operators can simulate 5-gate, freeze, conflict, CV, and PIR outcomes fail-closed.
 #[must_use]
 pub fn evaluate_change_dry_run(

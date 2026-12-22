@@ -6,7 +6,7 @@ async fn settings_models_arm_provision_and_t1_probe_enforce_governance_bounds() 
     // 1. Provision plan rejects invalid tier_scope
     let bad_scope = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/models/provision/plan")
+        .uri("/api/v1/settings/models/provision/plan")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({ "tier_scope": "invalid_tier" }).to_string(),
@@ -20,7 +20,7 @@ async fn settings_models_arm_provision_and_t1_probe_enforce_governance_bounds() 
     // 2. Provision apply requires explicit confirmed=true
     let unconfirmed = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/models/provision/apply")
+        .uri("/api/v1/settings/models/provision/apply")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({ "tier_scope": "t1_all", "confirmed": false }).to_string(),
@@ -34,7 +34,7 @@ async fn settings_models_arm_provision_and_t1_probe_enforce_governance_bounds() 
     // 3. T1 probe config enforces 30..=3600s interval bounds
     let bad_iv = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/models/t1-probe")
+        .uri("/api/v1/settings/models/t1-probe")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({ "enabled": true, "interval_seconds": 5 }).to_string(),
@@ -47,7 +47,7 @@ async fn settings_models_arm_provision_and_t1_probe_enforce_governance_bounds() 
 
     let good_iv = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/models/t1-probe")
+        .uri("/api/v1/settings/models/t1-probe")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({ "enabled": true, "interval_seconds": 180 }).to_string(),
@@ -68,7 +68,7 @@ async fn settings_models_arm_provision_and_t1_probe_enforce_governance_bounds() 
     // 4. Provision jobs endpoint returns 200
     let jobs_req = HttpRequest::builder()
         .method("GET")
-        .uri("/api/v4/settings/models/provision/jobs")
+        .uri("/api/v1/settings/models/provision/jobs")
         .body(Body::empty());
     assert!(jobs_req.is_ok());
     if let Ok(req) = jobs_req {
@@ -147,21 +147,21 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
     assert!(!local_yaml.contains("<your-console-domain>"));
     let yaml = build_slack_manifest_yaml(
         "FDAI Ops Alerts",
-        Some("https://console.example.com/api/v4/settings/integrations/slack/oauth/callback"),
+        Some("https://console.example.com/api/v1/settings/integrations/slack/oauth/callback"),
     );
     assert!(yaml.contains("incoming-webhook"));
     assert!(yaml
-        .contains("https://console.example.com/api/v4/settings/integrations/slack/oauth/callback"));
+        .contains("https://console.example.com/api/v1/settings/integrations/slack/oauth/callback"));
     assert!(!yaml.contains("chat:write"));
     let create_url = build_slack_manifest_create_url(&yaml);
     assert!(create_url.starts_with("https://api.slack.com/apps?new_app=1&manifest_yaml="));
 
     // 2. HTTPS redirect URI guard rejects plain HTTP, wildcards, userinfo, and metadata IPs
     assert!(is_safe_https_oauth_redirect_uri(
-        "https://console.example.com/api/v4/settings/integrations/slack/oauth/callback"
+        "https://console.example.com/api/v1/settings/integrations/slack/oauth/callback"
     ));
     assert!(!is_safe_https_oauth_redirect_uri(
-        "http://127.0.0.1:5290/api/v4/settings/integrations/slack/oauth/callback"
+        "http://127.0.0.1:5290/api/v1/settings/integrations/slack/oauth/callback"
     ));
     assert!(!is_safe_https_oauth_redirect_uri(
         "https://console.example.com/*"
@@ -181,7 +181,7 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
 
     // 4. GET slack oauth config returns non-secret summary + manifest URL
     let cfg_req = HttpRequest::builder()
-        .uri("/api/v4/settings/integrations/slack/oauth/config")
+        .uri("/api/v1/settings/integrations/slack/oauth/config")
         .body(Body::empty());
     assert!(cfg_req.is_ok());
     if let Ok(req) = cfg_req {
@@ -207,12 +207,12 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
     // 5. PATCH rejects plain HTTP redirect_uri (400) and accepts valid HTTPS metadata (200)
     let bad_patch = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/integrations/slack/oauth/config")
+        .uri("/api/v1/settings/integrations/slack/oauth/config")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
                 "client_id": "1234567890.9876543210",
-                "redirect_uri": "http://127.0.0.1:5290/api/v4/settings/integrations/slack/oauth/callback"
+                "redirect_uri": "http://127.0.0.1:5290/api/v1/settings/integrations/slack/oauth/callback"
             })
             .to_string(),
         ));
@@ -224,12 +224,12 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
 
     let ok_patch = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/integrations/slack/oauth/config")
+        .uri("/api/v1/settings/integrations/slack/oauth/config")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
                 "client_id": "1234567890.9876543210",
-                "redirect_uri": "https://console.example.com/api/v4/settings/integrations/slack/oauth/callback",
+                "redirect_uri": "https://console.example.com/api/v1/settings/integrations/slack/oauth/callback",
                 "app_display_name": "FDAI Ops Alerts"
             })
             .to_string(),
@@ -242,7 +242,7 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
 
     // 6. Callback rejects invalid/forged CSRF state via safe redirect
     let bad_cb = HttpRequest::builder()
-        .uri("/api/v4/settings/integrations/slack/oauth/callback?code=validcode12345&state=forged_state")
+        .uri("/api/v1/settings/integrations/slack/oauth/callback?code=validcode12345&state=forged_state")
         .body(Body::empty());
     assert!(bad_cb.is_ok());
     if let Ok(req) = bad_cb {
@@ -259,7 +259,7 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
     // 7. Webhook registration masks URL, auto-detects Slack, and blocks SSRF
     let ssrf_reg = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/integrations/webhooks")
+        .uri("/api/v1/settings/integrations/webhooks")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -276,7 +276,7 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
 
     let ok_reg = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/integrations/webhooks")
+        .uri("/api/v1/settings/integrations/webhooks")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -335,7 +335,7 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
 
     // 9. A1/A3 channel GET/PATCH enforces provider mutual exclusion & channel ID regex without exposing secrets
     let a1_get = HttpRequest::builder()
-        .uri("/api/v4/settings/integrations/a1-channel")
+        .uri("/api/v1/settings/integrations/a1-channel")
         .body(Body::empty());
     assert!(a1_get.is_ok());
     if let Ok(req) = a1_get {
@@ -352,7 +352,7 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
 
     let bad_ch = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/integrations/a1-channel")
+        .uri("/api/v1/settings/integrations/a1-channel")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -370,7 +370,7 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
 
     let ok_a1 = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/integrations/a1-channel")
+        .uri("/api/v1/settings/integrations/a1-channel")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -531,7 +531,7 @@ async fn settings_slack_tenant_manifest_oauth_and_webhook_registration_contracts
 
     let tok_req = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/integrations/a1-channel/slack-tokens")
+        .uri("/api/v1/settings/integrations/a1-channel/slack-tokens")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -564,7 +564,7 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
 
     let short_user_revoke = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/users/revoke")
+        .uri("/api/v1/settings/iam/users/revoke")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -581,7 +581,7 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
 
     let ok_user_revoke = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/users/revoke")
+        .uri("/api/v1/settings/iam/users/revoke")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -602,7 +602,7 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
 
     let bad_agent_revoke = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/assignments/revoke")
+        .uri("/api/v1/settings/iam/assignments/revoke")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -620,7 +620,7 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
 
     let ok_steward_revoke = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/assignments/revoke")
+        .uri("/api/v1/settings/iam/assignments/revoke")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -663,9 +663,9 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
             );
             let degraded_app = build_router(state);
             for path in [
-                "/api/v4/settings/summary",
-                "/api/v4/settings/general",
-                "/api/v4/settings/environment",
+                "/api/v1/settings/summary",
+                "/api/v1/settings/general",
+                "/api/v1/settings/environment",
             ] {
                 if let Ok(req) = HttpRequest::builder().method("GET").uri(path).body(Body::empty()) {
                     let Ok(resp) = degraded_app.clone().oneshot(req).await;

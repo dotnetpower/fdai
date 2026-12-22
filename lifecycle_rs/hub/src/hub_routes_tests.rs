@@ -143,7 +143,7 @@ async fn signed_plan_embeds_target_images_and_verifies_signed_agent_reports() {
                 schema_target: Some(2),
                 schema_range: None,
                 images: vec![
-                    json!({"component": "console-v4", "image_digest": dg_console}),
+                    json!({"component": "console-v1", "image_digest": dg_console}),
                     json!({"component": "core-control-plane", "image_digest": dg_core}),
                 ],
                 source_registry: None,
@@ -160,7 +160,7 @@ async fn signed_plan_embeds_target_images_and_verifies_signed_agent_reports() {
     let plan: Value = serde_json::from_slice(&pb).expect("plan json");
     assert_eq!(plan["target_release_id"], "0.6.0");
     assert_eq!(plan["target_schema_revision"], 2);
-    assert_eq!(plan["target_images"]["console-v4"], dg_console);
+    assert_eq!(plan["target_images"]["console-v1"], dg_console);
     assert_eq!(plan["target_images"]["core-control-plane"], dg_core);
     let plan_id = plan["plan_id"].as_str().expect("plan_id");
     let exact_digest = plan["exact_plan_digest"].as_str().expect("digest");
@@ -336,7 +336,7 @@ async fn maintenance_windows_and_upgrade_policies_gate_plan_issuance_until_appro
             channels: vec![String::from("RELEASE")],
             schema_target: Some(1),
             schema_range: None,
-            images: vec![json!({"component": "console-v4", "image_digest": format!("sha256:{}", "1".repeat(64))})],
+            images: vec![json!({"component": "console-v1", "image_digest": format!("sha256:{}", "1".repeat(64))})],
             source_registry: Some(String::from("crvendor.azurecr.io")),
             recall_notices: Vec::new(),
             recalled: false,
@@ -426,7 +426,7 @@ async fn maintenance_windows_and_upgrade_policies_gate_plan_issuance_until_appro
                 channels: vec![String::from("RELEASE")],
                 schema_target: Some(2),
                 schema_range: None,
-                images: vec![json!({"component": "console-v4", "image_digest": format!("sha256:{}", "2".repeat(64))})],
+                images: vec![json!({"component": "console-v1", "image_digest": format!("sha256:{}", "2".repeat(64))})],
                 source_registry: Some(String::from("crvendor.azurecr.io")),
                 recall_notices: Vec::new(),
                 recalled: false,

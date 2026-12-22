@@ -128,26 +128,26 @@
       }
     },
     {
-      "label": "console-v4: serve (5290)",
+      "label": "console-v1: serve (5290)",
       "type": "shell",
-      "command": "cargo run --locked -p fdai-console-v4 -- --host 127.0.0.1 --port 5290",
+      "command": "cargo run --locked -p fdai-console-v1 -- --host 127.0.0.1 --port 5290",
       "options": {
         "cwd": "${workspaceFolder}"
       },
       "isBackground": true,
       "problemMatcher": {
-        "owner": "console-v4",
+        "owner": "console-v1",
         "pattern": { "regexp": "^(?!)$" },
         "background": {
           "activeOnStart": true,
           "beginsPattern": "(Compiling|Finished|Running)",
-          "endsPattern": "fdai-console-v4 listening on http://127\\.0\\.0\\.1:5290"
+          "endsPattern": "fdai-console-v1 listening on http://127\\.0\\.0\\.1:5290"
         }
       },
       "presentation": {
         "reveal": "always",
         "panel": "dedicated",
-        "group": "console-v4",
+        "group": "console-v1",
         "showReuseMessage": false
       },
       "runOptions": { "instanceLimit": 1 }

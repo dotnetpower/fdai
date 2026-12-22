@@ -874,7 +874,7 @@ pub(super) async fn multiturn_history_session_url_and_actor_classification_invar
         &req_blocked,
         "[차단됨] vm-ghost-99는 삭제할 수 없습니다.",
         "not-measured",
-        "console-v4-rust",
+        "console-v1-rust",
         "read_only_mutation_blocked",
         None,
         1,
@@ -957,7 +957,7 @@ pub(super) async fn safe_memory_merge_and_live_report_api_contracts() {
         "not-measured"
     );
 
-    // 3. GET/POST /api/v4/chat/memory and /api/v4/chat/reports return valid structured responses
+    // 3. GET/POST /api/v1/chat/memory and /api/v1/chat/reports return valid structured responses
     let state = crate::AppState::from_repo_root(
         std::path::PathBuf::from("."),
         String::from("http://127.0.0.1:9"),
@@ -967,7 +967,7 @@ pub(super) async fn safe_memory_merge_and_live_report_api_contracts() {
         .clone()
         .oneshot(
             axum::http::Request::builder()
-                .uri("/api/v4/chat/memory")
+                .uri("/api/v1/chat/memory")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -977,7 +977,7 @@ pub(super) async fn safe_memory_merge_and_live_report_api_contracts() {
     let rep_resp = app
         .oneshot(
             axum::http::Request::builder()
-                .uri("/api/v4/chat/reports")
+                .uri("/api/v1/chat/reports")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -994,12 +994,12 @@ pub(super) async fn constitutional_command_deck_api_and_distill_contracts() {
     );
     let app = router().with_state(state);
 
-    // 1. GET /api/v4/chat/distill-rule returns shadow-only list contract
+    // 1. GET /api/v1/chat/distill-rule returns shadow-only list contract
     let list_resp = app
         .clone()
         .oneshot(
             axum::http::Request::builder()
-                .uri("/api/v4/chat/distill-rule")
+                .uri("/api/v1/chat/distill-rule")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1010,13 +1010,13 @@ pub(super) async fn constitutional_command_deck_api_and_distill_contracts() {
     assert_eq!(list_json["promotion_mode"], "shadow");
     assert_eq!(list_json["execution_authority"], false);
 
-    // 2. POST /api/v4/chat/distill-rule synthesizes Shadow OPA Rego v1 rule with execution_authority=false
+    // 2. POST /api/v1/chat/distill-rule synthesizes Shadow OPA Rego v1 rule with execution_authority=false
     let distill_resp = app
         .clone()
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/distill-rule")
+                .uri("/api/v1/chat/distill-rule")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1044,13 +1044,13 @@ pub(super) async fn constitutional_command_deck_api_and_distill_contracts() {
         .unwrap_or("")
         .contains("import rego.v1"));
 
-    // 2b. POST /api/v4/chat/distill-rule rejects enforce/auto_promote/execution_authority bypass with 403
+    // 2b. POST /api/v1/chat/distill-rule rejects enforce/auto_promote/execution_authority bypass with 403
     let bypass_resp = app
         .clone()
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/distill-rule")
+                .uri("/api/v1/chat/distill-rule")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1071,12 +1071,12 @@ pub(super) async fn constitutional_command_deck_api_and_distill_contracts() {
     assert_eq!(bypass_json["error"], "shadow_only_enforcement_violation");
     assert_eq!(bypass_json["execution_authority"], false);
 
-    // 3. POST /api/v4/chat/messages returns 7-pillar constitutional bundle with execution_authority=false
+    // 3. POST /api/v1/chat/messages returns 7-pillar constitutional bundle with execution_authority=false
     let msg_resp = app
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/messages")
+                .uri("/api/v1/chat/messages")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1148,7 +1148,7 @@ pub(super) async fn ag_ui_zero_dep_surfaces_and_readonly_action_contracts() {
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/ui-action")
+                .uri("/api/v1/chat/ui-action")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1177,7 +1177,7 @@ pub(super) async fn ag_ui_zero_dep_surfaces_and_readonly_action_contracts() {
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/ui-action")
+                .uri("/api/v1/chat/ui-action")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1210,7 +1210,7 @@ pub(super) async fn azure_support_ticket_preflight_and_draft_readonly_contracts(
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/support-tickets/draft")
+                .uri("/api/v1/chat/support-tickets/draft")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1243,7 +1243,7 @@ pub(super) async fn azure_support_ticket_preflight_and_draft_readonly_contracts(
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/support-tickets/draft")
+                .uri("/api/v1/chat/support-tickets/draft")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1270,7 +1270,7 @@ pub(super) async fn chat_messages_answers_iql_question_from_distilled_l0_meta_wi
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/messages")
+                .uri("/api/v1/chat/messages")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1331,7 +1331,7 @@ pub(super) async fn chat_messages_auto_updates_knowledge_when_design_doc_changes
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/messages")
+                .uri("/api/v1/chat/messages")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1365,7 +1365,7 @@ pub(super) async fn chat_messages_auto_updates_knowledge_when_design_doc_changes
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/messages")
+                .uri("/api/v1/chat/messages")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({
@@ -1401,7 +1401,7 @@ pub(super) async fn chat_self_knowledge_api_reports_revision_and_refreshes() {
         .oneshot(
             axum::http::Request::builder()
                 .method("GET")
-                .uri("/api/v4/chat/self-knowledge?q=IQL")
+                .uri("/api/v1/chat/self-knowledge?q=IQL")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1418,7 +1418,7 @@ pub(super) async fn chat_self_knowledge_api_reports_revision_and_refreshes() {
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/self-knowledge/refresh")
+                .uri("/api/v1/chat/self-knowledge/refresh")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -1463,7 +1463,7 @@ pub(super) async fn chat_stream_sse_answers_iql_with_l0_meta_citations_and_zero_
         .oneshot(
             axum::http::Request::builder()
                 .method("POST")
-                .uri("/api/v4/chat/stream")
+                .uri("/api/v1/chat/stream")
                 .header("content-type", "application/json")
                 .body(Body::from(
                     json!({

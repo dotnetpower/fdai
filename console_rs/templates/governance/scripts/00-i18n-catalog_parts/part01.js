@@ -1,15 +1,15 @@
-/* FDAI Console v4 - Governance Domain i18n Catalog & Dynamic Rules (ko -> en)
+/* FDAI Console v1 - Governance Domain i18n Catalog & Dynamic Rules (ko -> en)
  *
  * Registered via load-order-independent queues (`__FDAI_I18N_DOMAIN_CATALOGS__` /
- * `__FDAI_I18N_DOMAIN_RULES__`) and immediate `window.fdaiV4I18n.register*` calls.
+ * `__FDAI_I18N_DOMAIN_RULES__`) and immediate `window.fdaiV1I18n.register*` calls.
  * Preserves Korean canonical HTML/API invariants while delivering clean English UI in `en` mode.
  */
 (function () {
   "use strict";
 
   function tr(seg) {
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-      return window.fdaiV4I18n.translate(seg);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+      return window.fdaiV1I18n.translate(seg);
     }
     return String(seg == null ? "" : seg);
   }

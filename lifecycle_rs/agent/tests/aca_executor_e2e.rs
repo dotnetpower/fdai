@@ -133,7 +133,7 @@ async fn mock_patch_app(
         app.image = new_img.clone();
         app.rev_num += 1;
     }
-    if app_name == "ca-fdai-console-v4" && new_img.ends_with(":0.5.3") {
+    if app_name == "ca-fdai-console-v1" && new_img.ends_with(":0.5.3") {
         st.console_fail_open_auth.store(false, Ordering::SeqCst);
         st.console_healthy.store(true, Ordering::SeqCst);
     }
@@ -180,7 +180,7 @@ async fn spawn_mock_arm_and_console(state: MockArmState) -> (String, String) {
             }),
         )
         .route(
-            "/api/v4/meta",
+            "/api/v1/meta",
             get(|State(st): State<MockArmState>| async move {
                 if st.console_fail_open_auth.load(Ordering::SeqCst) {
                     (StatusCode::OK, Json(json!({ "leak": true })))
@@ -311,7 +311,7 @@ fn initial_mock_apps() -> MockArmState {
     for (app, img) in [
         ("ca-fdai-core", format!("{TEST_REGISTRY}/fdai-core-control-plane:0.5.3")),
         ("ca-fdai-operator", format!("{TEST_REGISTRY}/fdai-operator-service:0.5.3")),
-        ("ca-fdai-console-v4", format!("{TEST_REGISTRY}/fdai-console-v4:0.5.3")),
+        ("ca-fdai-console-v1", format!("{TEST_REGISTRY}/fdai-console-v1:0.5.3")),
     ] {
         apps.insert(
             app.to_string(),
@@ -349,7 +349,7 @@ async fn aca_upgrade_full_lifecycle_succeeds_in_dependency_order_and_verifies_ea
         vec![
             json!({ "component": "core-control-plane", "image_digest": dg_core }),
             json!({ "component": "operator-service", "image_digest": dg_op }),
-            json!({ "component": "console-v4", "image_digest": dg_con }),
+            json!({ "component": "console-v1", "image_digest": dg_con }),
         ],
     )
     .await;
@@ -388,7 +388,7 @@ async fn aca_upgrade_full_lifecycle_succeeds_in_dependency_order_and_verifies_ea
         "expected Applied(0.5.4), got {outcome:?}"
     );
 
-    // Dependency rollout order MUST be core -> operator -> console-v4.
+    // Dependency rollout order MUST be core -> operator -> console-v1.
     let order: Vec<String> = mock_arm
         .patch_order
         .lock()
@@ -396,7 +396,7 @@ async fn aca_upgrade_full_lifecycle_succeeds_in_dependency_order_and_verifies_ea
         .iter()
         .map(|(app, _)| app.clone())
         .collect();
-    assert_eq!(order, vec!["ca-fdai-core", "ca-fdai-operator", "ca-fdai-console-v4"]);
+    assert_eq!(order, vec!["ca-fdai-core", "ca-fdai-operator", "ca-fdai-console-v1"]);
 
     let data = hub_state.data.read().unwrap();
     let inst = data.installations.get("inst-aca-1").unwrap();
@@ -407,7 +407,7 @@ async fn aca_upgrade_full_lifecycle_succeeds_in_dependency_order_and_verifies_ea
 #[tokio::test]
 async fn aca_upgrade_rolls_back_in_reverse_order_when_easy_auth_boundary_fails_open() {
     let mock_arm = initial_mock_apps();
-    // Simulate a broken console revision that exposes /api/v4/meta unauthenticated (HTTP 200).
+    // Simulate a broken console revision that exposes /api/v1/meta unauthenticated (HTTP 200).
     mock_arm.console_fail_open_auth.store(true, Ordering::SeqCst);
     let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
     let (key_file, journal_file, inst_pub_b64) = temp_agent_files("rb");
@@ -419,7 +419,7 @@ async fn aca_upgrade_rolls_back_in_reverse_order_when_easy_auth_boundary_fails_o
         vec![
             json!({ "component": "core-control-plane", "image_digest": format!("sha256:{}", "4".repeat(64)) }),
             json!({ "component": "operator-service", "image_digest": format!("sha256:{}", "5".repeat(64)) }),
-            json!({ "component": "console-v4", "image_digest": format!("sha256:{}", "6".repeat(64)) }),
+            json!({ "component": "console-v1", "image_digest": format!("sha256:{}", "6".repeat(64)) }),
         ],
     )
     .await;
@@ -460,8 +460,8 @@ async fn aca_upgrade_rolls_back_in_reverse_order_when_easy_auth_boundary_fails_o
 
     let apps = mock_arm.apps.lock().unwrap();
     assert_eq!(
-        apps.get("ca-fdai-console-v4").unwrap().image,
-        format!("{TEST_REGISTRY}/fdai-console-v4:0.5.3")
+        apps.get("ca-fdai-console-v1").unwrap().image,
+        format!("{TEST_REGISTRY}/fdai-console-v1:0.5.3")
     );
     let data = hub_state.data.read().unwrap();
     let inst = data.installations.get("inst-aca-rb").unwrap();
@@ -479,7 +479,7 @@ async fn aca_dry_run_blocks_unconfigured_registry_without_mutating_apps() {
         "inst-aca-dry",
         &inst_pub_b64,
         "0.5.6",
-        vec![json!({ "component": "console-v4", "image_digest": format!("sha256:{}", "7".repeat(64)) })],
+        vec![json!({ "component": "console-v1", "image_digest": format!("sha256:{}", "7".repeat(64)) })],
     )
     .await;
 
@@ -538,7 +538,7 @@ async fn aca_upgrade_imports_digest_pinned_images_across_acr_before_rollout() {
         vec![
             json!({ "component": "core-control-plane", "image_digest": dg_core }),
             json!({ "component": "operator-service", "image_digest": dg_op }),
-            json!({ "component": "console-v4", "image_digest": dg_con }),
+            json!({ "component": "console-v1", "image_digest": dg_con }),
         ],
         Some(String::from("crvendor.azurecr.io")),
     )
@@ -582,7 +582,7 @@ async fn aca_upgrade_imports_digest_pinned_images_across_acr_before_rollout() {
     assert_eq!(imports.len(), 3, "all 3 digest-pinned images must be imported into customer ACR");
     assert_eq!(imports[0], (String::from("crtest"), String::from("crvendor.azurecr.io"), format!("fdai-core-control-plane@{dg_core}")));
     assert_eq!(imports[1], (String::from("crtest"), String::from("crvendor.azurecr.io"), format!("fdai-operator-service@{dg_op}")));
-    assert_eq!(imports[2], (String::from("crtest"), String::from("crvendor.azurecr.io"), format!("fdai-console-v4@{dg_con}")));
+    assert_eq!(imports[2], (String::from("crtest"), String::from("crvendor.azurecr.io"), format!("fdai-console-v1@{dg_con}")));
 
     let data = hub_state.data.read().unwrap();
     assert_eq!(data.installations.get("inst-aca-xacr").unwrap().current_release.as_deref(), Some("0.5.7"));
@@ -599,7 +599,7 @@ async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fail
         "inst-aca-xacr-fail",
         &inst_pub_b64,
         "0.5.8",
-        vec![json!({ "component": "console-v4", "image_digest": format!("sha256:{}", "d".repeat(64)) })],
+        vec![json!({ "component": "console-v1", "image_digest": format!("sha256:{}", "d".repeat(64)) })],
         Some(String::from("crvendor.azurecr.io")),
     )
     .await;

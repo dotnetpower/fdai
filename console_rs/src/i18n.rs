@@ -1,4 +1,4 @@
-//! Shared backend internationalization (i18n) helpers for FDAI Console v4.
+//! Shared backend internationalization (i18n) helpers for FDAI Console v1.
 //!
 //! English (`Locale::En`) is the canonical source and mandatory fallback.
 //! Korean (`Locale::Ko`) overlays are resolved explicitly from user preference,
@@ -6,7 +6,7 @@
 
 use axum::http::HeaderMap;
 
-/// Supported operator display locales for Console v4 API responses and exports.
+/// Supported operator display locales for Console v1 API responses and exports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Locale {
     En,

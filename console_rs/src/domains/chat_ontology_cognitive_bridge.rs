@@ -1,6 +1,6 @@
 //! Product Chat Pre-Flight Ontology-Causal, Higher-Order Thought (HOT), and Sutton Continual RL Bridge.
 //!
-//! Closes three cognitive wiring gaps in FDAI Console Chat (`/api/v4/chat`):
+//! Closes three cognitive wiring gaps in FDAI Console Chat (`/api/v1/chat`):
 //! 1. Direct live 3-hop `ontology_link` (`multihop_graph`) -> `fdai_domain_core::causal_ontology::CausalGraph`
 //!    Pearl Rung 2 (`do_intervention`) + Rung 3 (`evaluate_counterfactual`) inference.
 //! 2. Pre-Flight HOT (`evaluate_pre_reasoning_meta` + `bind_higher_order_thought`) executed BEFORE
@@ -586,7 +586,7 @@ pub(super) fn prompt_needs_preflight_multihop_graph(
 }
 
 /// Evaluates Pre-Flight HOT + live Ontology-Graph Causality + read-only Sutton Continual RL
-/// BEFORE calling the upstream LLM in Product Chat (`/api/v4/chat`).
+/// BEFORE calling the upstream LLM in Product Chat (`/api/v1/chat`).
 #[must_use]
 pub(super) fn evaluate_chat_preflight_hot_and_rl(
     workspace_root: Option<&std::path::Path>,

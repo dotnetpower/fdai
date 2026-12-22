@@ -58,7 +58,7 @@ workspace crates organized along hexagonal boundaries:
      `services_rs/document-ingestion-api`, `services_rs/document-processing-worker`,
      `services_rs/isolated-executor`, and `services_rs/system-knowledge-service`.
 3. **Standalone Pure-Rust Operator Console (`console_rs/`):**
-   - `fdai-console-v4` serves the operator UI directly over Axum (`http://127.0.0.1:5290`) with
+   - `fdai-console-v1` serves the operator UI directly over Axum (`http://127.0.0.1:5290`) with
      embedded templates, modular vanilla JS/CSS assets, live PostgreSQL read projections,
      streaming chat, and Typst-backed PDF report generation.
 4. **Lifecycle, extensions, tools, and benchmarks:**
@@ -99,7 +99,7 @@ workspace crates organized along hexagonal boundaries:
 ## Consequences
 
 - **Positive:** Compile-time enforcement of hexagonal core isolation, `unsafe_code = "forbid"`,
-  and strict Clippy lints; single lockfile (`Cargo.lock`); fast local launch (`make console-v4-up`,
+  and strict Clippy lints; single lockfile (`Cargo.lock`); fast local launch (`make console-v1-up`,
   `make rust-fullstack-up`); distroless runtime images with minimal CVE surface.
 - **Negative:** Contributors require a Rust stable toolchain (`rustup` / `cargo`); initial cold
   workspace compilation takes longer than interpreted startup without warm build caches.

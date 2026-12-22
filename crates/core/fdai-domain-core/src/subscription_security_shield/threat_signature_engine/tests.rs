@@ -123,7 +123,7 @@ fn real_raw_production_logs_trigger_canonical_rules_without_synthetic_labels() {
 #[test]
 fn benign_production_telemetry_produces_zero_false_positives_across_all_surfaces() {
     let benign_cases: &[(ThreatSurface, &str)] = &[
-        (ThreatSurface::L7WafHttp, "GET /api/v4/operations/threat-map HTTP/2 200 OK user_agent=Mozilla/5.0"),
+        (ThreatSurface::L7WafHttp, "GET /api/v1/operations/threat-map HTTP/2 200 OK user_agent=Mozilla/5.0"),
         (ThreatSurface::L7WafHttp, "GET /healthz HTTP/1.1 200 OK user_agent=kube-probe/1.30"),
         (ThreatSurface::L7WafHttp, "POST /api/v1/orders body={\"sku\":\"A100\",\"qty\":2,\"currency\":\"KRW\"}"),
         (ThreatSurface::CloudIam, "Entra SignIn user=operator@contoso.com status=0 mfa=satisfied country=KR"),

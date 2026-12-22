@@ -15,14 +15,14 @@ async fn overview_all_8_apis_return_not_measured_when_postgres_unreachable() -> 
     let app = build_router(st);
 
     let urls = [
-        "/api/v4/overview/summary",
-        "/api/v4/overview/dashboard?window=1h",
-        "/api/v4/overview/resources?limit=20&offset=0&search=nsg",
-        "/api/v4/overview/outcomes?period=30d",
-        "/api/v4/overview/control-assurance",
-        "/api/v4/overview/verticals?period=30d",
-        "/api/v4/overview/cost-governance?surface=overview",
-        "/api/v4/overview/llm-cost?range=30d",
+        "/api/v1/overview/summary",
+        "/api/v1/overview/dashboard?window=1h",
+        "/api/v1/overview/resources?limit=20&offset=0&search=nsg",
+        "/api/v1/overview/outcomes?period=30d",
+        "/api/v1/overview/control-assurance",
+        "/api/v1/overview/verticals?period=30d",
+        "/api/v1/overview/cost-governance?surface=overview",
+        "/api/v1/overview/llm-cost?range=30d",
     ];
     for url in urls {
         let (status, body) = get_json_with_auth(&app, url, None).await?;
@@ -55,7 +55,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
     let app = build_router(st);
 
     // 1. Summary
-    let (code, summary) = get_json_with_auth(&app, "/api/v4/overview/summary", None).await?;
+    let (code, summary) = get_json_with_auth(&app, "/api/v1/overview/summary", None).await?;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         summary.get("source").and_then(Value::as_str),
@@ -86,7 +86,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
 
     // 2. Dashboard
     let (code, dash) =
-        get_json_with_auth(&app, "/api/v4/overview/dashboard?window=24h", None).await?;
+        get_json_with_auth(&app, "/api/v1/overview/dashboard?window=24h", None).await?;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         dash.get("source").and_then(Value::as_str),
@@ -183,7 +183,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
     // 3. Resources with filter, search, limit, and offset pagination
     let (code, res_p1) = get_json_with_auth(
         &app,
-        "/api/v4/overview/resources?limit=15&offset=0&lens=availability",
+        "/api/v1/overview/resources?limit=15&offset=0&lens=availability",
         None,
     )
     .await?;
@@ -205,7 +205,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
 
     let (code, res_p2) = get_json_with_auth(
         &app,
-        "/api/v4/overview/resources?limit=15&offset=15&search=nsg",
+        "/api/v1/overview/resources?limit=15&offset=15&search=nsg",
         None,
     )
     .await?;
@@ -223,7 +223,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
 
     // 4. Outcomes
     let (code, out) =
-        get_json_with_auth(&app, "/api/v4/overview/outcomes?period=30d", None).await?;
+        get_json_with_auth(&app, "/api/v1/overview/outcomes?period=30d", None).await?;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         out.get("source").and_then(Value::as_str),
@@ -240,7 +240,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
     );
 
     // 5. Control assurance
-    let (code, ctrl) = get_json_with_auth(&app, "/api/v4/overview/control-assurance", None).await?;
+    let (code, ctrl) = get_json_with_auth(&app, "/api/v1/overview/control-assurance", None).await?;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         ctrl.get("source").and_then(Value::as_str),
@@ -258,7 +258,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
 
     // 6. Verticals
     let (code, verts) =
-        get_json_with_auth(&app, "/api/v4/overview/verticals?period=30d", None).await?;
+        get_json_with_auth(&app, "/api/v1/overview/verticals?period=30d", None).await?;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         verts.get("source").and_then(Value::as_str),
@@ -278,7 +278,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
     // 7. Cost governance
     let (code, cost) = get_json_with_auth(
         &app,
-        "/api/v4/overview/cost-governance?surface=overview&budget=all",
+        "/api/v1/overview/cost-governance?surface=overview&budget=all",
         None,
     )
     .await?;
@@ -315,7 +315,7 @@ async fn overview_all_8_apis_hydrate_from_local_postgres_when_upstream_offline(
     );
 
     // 8. LLM cost
-    let (code, llm) = get_json_with_auth(&app, "/api/v4/overview/llm-cost?range=30d", None).await?;
+    let (code, llm) = get_json_with_auth(&app, "/api/v1/overview/llm-cost?range=30d", None).await?;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(
         llm.get("source").and_then(Value::as_str),

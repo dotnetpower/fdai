@@ -71,7 +71,7 @@ async fn licensing_watermark_uses_only_current_authenticated_operator_notice(
         (Some("error-fixture"), "not-activated"),
         (Some("unauthorized-fixture"), "not-activated"),
     ] {
-        let mut req = Request::builder().uri("/api/v4/console/licensing/notice?notice=none");
+        let mut req = Request::builder().uri("/api/v1/console/licensing/notice?notice=none");
         if let Some(token) = token {
             req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }
@@ -126,7 +126,7 @@ async fn healthz_and_all_domain_pages_return_200() {
     let app = build_router(test_state());
     for path in [
         "/healthz",
-        "/api/v4/meta",
+        "/api/v1/meta",
         "/",
         "/overview",
         "/operations",
@@ -243,7 +243,7 @@ async fn health_diagnostics_endpoint_exposes_runtime_snapshot_with_security_head
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
-        .uri("/api/v4/health/diagnostics")
+        .uri("/api/v1/health/diagnostics")
         .body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -258,7 +258,7 @@ async fn health_diagnostics_endpoint_exposes_runtime_snapshot_with_security_head
     assert_eq!(val["status"], "ok");
     assert_eq!(val["domains_registered"], 8);
     assert_eq!(val["total_panels"], 74);
-    assert_eq!(val["metrics_endpoint"], "/api/v4/health/metrics");
+    assert_eq!(val["metrics_endpoint"], "/api/v1/health/metrics");
     Ok(())
 }
 
@@ -267,7 +267,7 @@ async fn health_metrics_endpoint_emits_prometheus_text_format(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
-        .uri("/api/v4/health/metrics")
+        .uri("/api/v1/health/metrics")
         .body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -294,7 +294,7 @@ async fn console_search_endpoint_matches_panels_and_enforces_bounds(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
-        .uri("/api/v4/console/search?q=provision&limit=5")
+        .uri("/api/v1/console/search?q=provision&limit=5")
         .body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -319,7 +319,7 @@ async fn console_autocomplete_endpoints_enforce_bounds_and_not_measured_when_db_
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
-        .uri("/api/v4/console/autocomplete?q=aks&limit=10")
+        .uri("/api/v1/console/autocomplete?q=aks&limit=10")
         .body(Body::empty())?;
     let resp = app.clone().oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -329,7 +329,7 @@ async fn console_autocomplete_endpoints_enforce_bounds_and_not_measured_when_db_
     assert_eq!(val["count"], 0);
 
     let idx_req = Request::builder()
-        .uri("/api/v4/console/autocomplete-index?limit=500")
+        .uri("/api/v1/console/autocomplete-index?limit=500")
         .body(Body::empty())?;
     let idx_resp = app.oneshot(idx_req).await?;
     assert_eq!(idx_resp.status(), StatusCode::OK);
@@ -345,7 +345,7 @@ async fn console_capabilities_endpoint_describes_runtime_and_security_contract(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
-        .uri("/api/v4/console/capabilities")
+        .uri("/api/v1/console/capabilities")
         .body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -357,12 +357,37 @@ async fn console_capabilities_endpoint_describes_runtime_and_security_contract(
     );
     let bytes = resp.into_body().collect().await?.to_bytes();
     let val: serde_json::Value = serde_json::from_slice(&bytes)?;
-    assert_eq!(val["service"], "fdai-console-v4");
+    assert_eq!(val["service"], "fdai-console-v1");
     assert_eq!(val["python_free"], true);
     assert_eq!(val["domains_registered"], 8);
     assert_eq!(val["total_panels"], 74);
-    assert_eq!(val["endpoints"]["metrics"], "/api/v4/health/metrics");
-    assert_eq!(val["endpoints"]["routes"], "/api/v4/console/routes");
+    assert_eq!(val["endpoints"]["metrics"], "/api/v1/health/metrics");
+    assert_eq!(val["endpoints"]["routes"], "/api/v1/console/routes");
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_api_v4_prefix_transparently_routes_to_api_v1(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let app = build_router(test_state());
+    let req = Request::builder()
+        .uri("/api/v4/meta?compat=1")
+        .body(Body::empty())?;
+    let resp = app.clone().oneshot(req).await?;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await?.to_bytes();
+    let val: serde_json::Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(val["service"], "fdai-console-v1");
+    assert_eq!(val["python_free"], true);
+
+    let cap_req = Request::builder()
+        .uri("/api/v4/console/capabilities")
+        .body(Body::empty())?;
+    let cap_resp = app.oneshot(cap_req).await?;
+    assert_eq!(cap_resp.status(), StatusCode::OK);
+    let cap_bytes = cap_resp.into_body().collect().await?.to_bytes();
+    let cap_val: serde_json::Value = serde_json::from_slice(&cap_bytes)?;
+    assert_eq!(cap_val["endpoints"]["metrics"], "/api/v1/health/metrics");
     Ok(())
 }
 
@@ -371,7 +396,7 @@ async fn console_routes_endpoint_lists_all_74_canonical_paths(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
-        .uri("/api/v4/console/routes")
+        .uri("/api/v1/console/routes")
         .body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -398,7 +423,7 @@ async fn console_changelog_endpoint_reports_platform_waves_and_guards(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
-        .uri("/api/v4/console/changelog")
+        .uri("/api/v1/console/changelog")
         .body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -500,14 +525,14 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
     )?;
     let app = build_router(test_state().with_stencil(policy));
 
-    // Enabled panel returns 200 and injects window.__FDAI_V4_STENCIL__
+    // Enabled panel returns 200 and injects window.__FDAI_V1_STENCIL__
     let req = Request::builder()
         .uri("/overview/dashboard")
         .body(Body::empty())?;
     let resp = app.clone().oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
     let html = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
-    assert!(html.contains("window.__FDAI_V4_STENCIL__="));
+    assert!(html.contains("window.__FDAI_V1_STENCIL__="));
     assert!(html.contains("\"stencilId\":\"lite-custom\""));
 
     // Disabled panel page fails closed with 404 + x-fdai-stencil-blocked header
@@ -545,15 +570,15 @@ async fn stencil_policy_enforces_fail_closed_routes_apis_redirects_and_html_inje
 
     // Disabled panel API fails closed with 403 JSON
     let api_req = Request::builder()
-        .uri("/api/v4/operations/hil-queue")
+        .uri("/api/v1/operations/hil-queue")
         .body(Body::empty())?;
     let api_resp = app.clone().oneshot(api_req).await?;
     assert_eq!(api_resp.status(), StatusCode::FORBIDDEN);
     let api_body = String::from_utf8(api_resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(api_body.contains("stencil_panel_disabled"));
 
-    // /api/v4/meta reflects filtered enabled_panels count
-    let meta_req = Request::builder().uri("/api/v4/meta").body(Body::empty())?;
+    // /api/v1/meta reflects filtered enabled_panels count
+    let meta_req = Request::builder().uri("/api/v1/meta").body(Body::empty())?;
     let meta_resp = app.clone().oneshot(meta_req).await?;
     assert_eq!(meta_resp.status(), StatusCode::OK);
     let meta: serde_json::Value =
@@ -798,7 +823,7 @@ async fn console_i18n_asset_is_served_and_injected_across_all_domain_pages(
         .await?;
     assert_eq!(i18n_resp.status(), StatusCode::OK);
     let i18n_js = String::from_utf8(i18n_resp.into_body().collect().await?.to_bytes().to_vec())?;
-    assert!(i18n_js.contains("window.fdaiV4I18n"));
+    assert!(i18n_js.contains("window.fdaiV1I18n"));
     assert!(i18n_js.contains("fdai:locale-change"));
     assert!(i18n_js.contains("translateKoToEn"));
     assert!(!i18n_js.contains(".innerHTML"));
@@ -952,7 +977,7 @@ async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dy
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/console/shortcuts")
+                .uri("/api/v1/console/shortcuts")
                 .body(Body::empty())?,
         )
         .await?;
@@ -966,7 +991,7 @@ async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dy
     );
     let sc_val: serde_json::Value =
         serde_json::from_slice(&sc_resp.into_body().collect().await?.to_bytes())?;
-    assert_eq!(sc_val["version"], "v4-wave8");
+    assert_eq!(sc_val["version"], "v1-wave8");
     assert_eq!(sc_val["domain_chords"].as_array().map(|a| a.len()), Some(8));
     assert_eq!(
         sc_val["table_navigation"].as_array().map(|a| a.len()),
@@ -977,7 +1002,7 @@ async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dy
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/console/design-tokens")
+                .uri("/api/v1/console/design-tokens")
                 .body(Body::empty())?,
         )
         .await?;
@@ -985,7 +1010,7 @@ async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dy
     let dt_val: serde_json::Value =
         serde_json::from_slice(&dt_resp.into_body().collect().await?.to_bytes())?;
     assert_eq!(dt_val["design_system"], "calm-slate");
-    assert_eq!(dt_val["api_version"], "v4-wave8");
+    assert_eq!(dt_val["api_version"], "v1-wave8");
     assert_eq!(dt_val["min_font_size_px"], 12);
     assert_eq!(
         dt_val["visual_invariants"]["zero_colored_left_or_top_accent_bars"],
@@ -996,7 +1021,7 @@ async fn api_console_shortcuts_and_design_tokens_contract() -> Result<(), Box<dy
     let cap_resp = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/console/capabilities")
+                .uri("/api/v1/console/capabilities")
                 .body(Body::empty())?,
         )
         .await?;
@@ -1187,7 +1212,7 @@ async fn sse_streams_are_never_gzip_compressed() -> Result<(), Box<dyn std::erro
     let resp = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/live/pulse")
+                .uri("/api/v1/live/pulse")
                 .header(header::ACCEPT_ENCODING, "gzip, deflate")
                 .body(Body::empty())?,
         )
@@ -1209,7 +1234,7 @@ async fn health_metrics_exports_gzip_304_and_cache_telemetry_and_global_body_lim
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/health/metrics")
+                .uri("/api/v1/health/metrics")
                 .body(Body::empty())?,
         )
         .await?;
@@ -1233,7 +1258,7 @@ async fn health_metrics_exports_gzip_304_and_cache_telemetry_and_global_body_lim
         .oneshot(
             Request::builder()
                 .method(Method::POST)
-                .uri("/api/v4/chat/ui-action")
+                .uri("/api/v1/chat/ui-action")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(oversized))?,
         )
@@ -1252,7 +1277,7 @@ async fn console_capabilities_negotiates_accept_language_and_explicit_lang_query
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/console/capabilities")
+                .uri("/api/v1/console/capabilities")
                 .body(Body::empty())?,
         )
         .await?;
@@ -1266,7 +1291,7 @@ async fn console_capabilities_negotiates_accept_language_and_explicit_lang_query
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/console/capabilities")
+                .uri("/api/v1/console/capabilities")
                 .header("Accept-Language", "ko-KR,ko;q=0.9,en-US;q=0.8")
                 .body(Body::empty())?,
         )
@@ -1280,7 +1305,7 @@ async fn console_capabilities_negotiates_accept_language_and_explicit_lang_query
     let override_resp = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/console/capabilities?lang=en")
+                .uri("/api/v1/console/capabilities?lang=en")
                 .header("Accept-Language", "ko-KR,ko;q=0.9")
                 .body(Body::empty())?,
         )

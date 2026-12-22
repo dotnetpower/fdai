@@ -223,7 +223,7 @@ pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path:
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/security",
+            "/api/v1/operations/security",
             "postgres_unreachable",
         );
     };
@@ -645,7 +645,7 @@ pub async fn fetch_alert_quality(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/alert-quality",
+            "/api/v1/operations/alert-quality",
             "postgres_unreachable",
         );
     };
@@ -973,7 +973,7 @@ pub async fn fetch_detection_readiness(db: &DbHandle) -> Value {
     let (Ok(cov_recent), Ok(kube), Ok(camp)) = (cov_recent_res, kube_res, camp_res) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/detection-readiness",
+            "/api/v1/operations/detection-readiness",
             "postgres_unreachable",
         );
     };
@@ -1150,7 +1150,7 @@ pub async fn fetch_conversation_delivery(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/conversation-delivery",
+            "/api/v1/operations/conversation-delivery",
             "postgres_unreachable",
         );
     };
@@ -1303,7 +1303,7 @@ pub async fn fetch_workflows_and_processes(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/automation",
+            "/api/v1/operations/automation",
             "postgres_unreachable",
         );
     };
@@ -1418,7 +1418,7 @@ pub async fn fetch_scheduler_runs_with_root(
         }
         return db.not_measured(
             "operations",
-            "/api/v4/operations/scheduler-runs",
+            "/api/v1/operations/scheduler-runs",
             "postgres_unreachable",
         );
     };
@@ -1478,7 +1478,7 @@ pub async fn fetch_scheduled_continuations(db: &DbHandle) -> Value {
     let Ok(anc) = db.query_single_readonly(anc_sql).await else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/scheduled-continuations",
+            "/api/v1/operations/scheduled-continuations",
             "postgres_unreachable",
         );
     };
@@ -1548,7 +1548,7 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/provision",
+            "/api/v1/operations/provision",
             "postgres_unreachable",
         );
     };
@@ -1645,7 +1645,7 @@ pub async fn fetch_onboarding(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/onboarding",
+            "/api/v1/operations/onboarding",
             "postgres_unreachable",
         );
     };

@@ -1,7 +1,7 @@
   function buildConstitutionalCard(constData) {
     if (!constData || typeof constData !== "object") return null;
     if (constData.constitutional_scope_skipped) return null;
-    const isEn = !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+    const isEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     const t = (ko, en) => (isEn ? en : ko);
 
     const ledger = constData.epistemic_ledger && typeof constData.epistemic_ledger === "object" ? constData.epistemic_ledger : null;
@@ -244,13 +244,13 @@
         if (nornsSaving || saveBtn.dataset.saved === "1") return;
         nornsSaving = true;
         saveBtn.disabled = true;
-        const liveEn = !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+        const liveEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
         const lt = (ko, en) => (liveEn ? en : ko);
         statusMsg.textContent = lt("Shadow Rego 저장 중…", "Saving Shadow Rego…");
         const ctrl = typeof AbortController === "function" ? new AbortController() : null;
         const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 10000) : null;
         try {
-          const resp = await fetch("/api/v4/chat/distill-rule", {
+          const resp = await fetch("/api/v1/chat/distill-rule", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             signal: ctrl ? ctrl.signal : undefined,
@@ -334,7 +334,7 @@
     }
   }
   function syncVisualToggleButtons(enabled) {
-    const isEn = !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+    const isEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     document.querySelectorAll("[data-chat-visuals-toggle]").forEach((btn) => {
       btn.setAttribute("aria-checked", enabled ? "true" : "false");
       btn.classList.toggle("is-on", enabled);
@@ -419,7 +419,7 @@
   function createAgUiSurfaceCard(surface, opts) {
     if (!surface || typeof surface !== "object" || !surface.kind) return null;
     const o = opts || {};
-    const isEn = !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+    const isEn = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     const t = (ko, en) => (isEn ? en : ko);
     const title = isEn ? (surface.title_en || surface.title_ko || surface.kind) : (surface.title_ko || surface.title_en || surface.kind);
     const subtitle = isEn ? (surface.subtitle_en || surface.subtitle_ko || "") : (surface.subtitle_ko || surface.subtitle_en || "");
@@ -454,7 +454,7 @@
       const ctrl = typeof AbortController === "function" ? new AbortController() : null;
       const timer = ctrl ? window.setTimeout(() => ctrl.abort(), 10000) : null;
       try {
-        const resp = await fetch("/api/v4/chat/ui-action", {
+        const resp = await fetch("/api/v1/chat/ui-action", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           signal: ctrl ? ctrl.signal : undefined,

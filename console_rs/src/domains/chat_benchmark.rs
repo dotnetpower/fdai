@@ -1,4 +1,4 @@
-//! Dedicated Benchmark Chat Channel (`/api/v4/chat/benchmark`) on FDAI's live chat domain.
+//! Dedicated Benchmark Chat Channel (`/api/v1/chat/benchmark`) on FDAI's live chat domain.
 //!
 //! Executes Higher-Order Thought (HOT) metacognitive calibration and Pearl Rung 2/3
 //! causal + counterfactual twin reasoning BEFORE invoking the resolved `mini` tier
@@ -1559,7 +1559,7 @@ pub(super) async fn api_chat_benchmark_health(State(state): State<AppState>) -> 
     let payload = json!({
         "status": if resolved.is_some() { "ready" } else { "model_unconfigured" },
         "channel": "benchmark",
-        "endpoint": "/api/v4/chat/benchmark",
+        "endpoint": "/api/v1/chat/benchmark",
         "model_tier": "mini",
         "resolved_deployment": resolved.map(|r| r.deployment.as_str()),
         "resolved_deployments": target_deployments,
@@ -1582,7 +1582,7 @@ pub(super) async fn api_chat_benchmark_health(State(state): State<AppState>) -> 
         "max_concurrency": BENCH_MAX_CONCURRENCY.load(Ordering::Relaxed),
         "in_flight_llm_calls": BENCH_IN_FLIGHT_CALLS.load(Ordering::Relaxed),
         "avg_sem_wait_ms": avg_sem_wait_ms(),
-        "rl_state_endpoint": "/api/v4/chat/benchmark/rl-state",
+        "rl_state_endpoint": "/api/v1/chat/benchmark/rl-state",
         "execution_authority": false,
         "supported_benchmarks": [
             "cybergym",

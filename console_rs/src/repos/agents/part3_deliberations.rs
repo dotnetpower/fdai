@@ -374,7 +374,7 @@ pub async fn save_deliberation_policy(db: &DbHandle, body: &Value) -> Result<Val
     db.execute_audited_kv_mutation(
         DELIBERATION_POLICY_KV_KEY,
         &body.to_string(),
-        "console-v4-operator",
+        "console-v1-operator",
         "agents.deliberation.policy.update",
         &idem,
     )
@@ -449,7 +449,7 @@ pub async fn save_deliberation_feedback(
     db.execute_audited_kv_mutation(
         DELIBERATION_FEEDBACK_KV_KEY,
         &Value::Object(fb_map).to_string(),
-        "console-v4-operator",
+        "console-v1-operator",
         "agents.deliberation.feedback",
         &idem,
     )

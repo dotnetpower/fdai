@@ -1,4 +1,4 @@
-//! Pure-Rust Excel (`.xlsx`) workbook builder for FDAI Advisor (`GET /api/v4/advisor/export?format=xlsx`).
+//! Pure-Rust Excel (`.xlsx`) workbook builder for FDAI Advisor (`GET /api/v1/advisor/export?format=xlsx`).
 //!
 //! Separated from `advisor.rs` to respect the 2,000-line SRP ceiling while sharing `fdai-xlsx-export`
 //! directly with Evidence Reports and `fdaictl`.

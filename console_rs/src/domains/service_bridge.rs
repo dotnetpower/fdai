@@ -3,7 +3,7 @@
 //! Routes Console alert inbox / HIL approval-to-Thor dispatch, document ingestion, and
 //! knowledge search through the dedicated backend microservices (`core-control-plane` :8014,
 //! `document-ingestion-api` :8011, `system-knowledge-service` :8016) so the Console works
-//! cleanly even when `FDAI_CONSOLE_V4_ALLOW_DB_WRITES=0`.
+//! cleanly even when `FDAI_CONSOLE_V1_ALLOW_DB_WRITES=0`.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -158,10 +158,10 @@ async fn post_knowledge_search(
 
 pub fn router() -> Router<AppState> {
     Router::new()
-        .route("/api/v4/alerts/inbox", get(get_alerts_inbox))
-        .route("/api/v4/alerts/inbox/approve", post(post_alerts_inbox_approve))
-        .route("/api/v4/knowledge/ingest", post(post_knowledge_ingest))
-        .route("/api/v4/knowledge/search", post(post_knowledge_search))
+        .route("/api/v1/alerts/inbox", get(get_alerts_inbox))
+        .route("/api/v1/alerts/inbox/approve", post(post_alerts_inbox_approve))
+        .route("/api/v1/knowledge/ingest", post(post_knowledge_ingest))
+        .route("/api/v1/knowledge/search", post(post_knowledge_search))
 }
 
 #[cfg(test)]

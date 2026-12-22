@@ -370,11 +370,11 @@ pub(super) fn render_easm_attachment_markdown(
         let lang = if english { "en" } else { "ko" };
         if english {
             md.push_str(&format!(
-                "\n**Download ephemeral EASM reports (RAM-only, 15m TTL):** [HTML](/api/v4/chat/attachments/{token}/easm.html?lang={lang}) | [Vector PDF](/api/v4/chat/attachments/{token}/easm.pdf?lang={lang}) | [Excel (.xlsx)](/api/v4/chat/attachments/{token}/easm.xlsx?lang={lang})\n"
+                "\n**Download ephemeral EASM reports (RAM-only, 15m TTL):** [HTML](/api/v1/chat/attachments/{token}/easm.html?lang={lang}) | [Vector PDF](/api/v1/chat/attachments/{token}/easm.pdf?lang={lang}) | [Excel (.xlsx)](/api/v1/chat/attachments/{token}/easm.xlsx?lang={lang})\n"
             ));
         } else {
             md.push_str(&format!(
-                "\n**휘발성 EASM 보고서 다운로드 (RAM 전용 · 15분 TTL):** [HTML 보고서](/api/v4/chat/attachments/{token}/easm.html?lang={lang}) | [벡터 PDF](/api/v4/chat/attachments/{token}/easm.pdf?lang={lang}) | [Excel (.xlsx)](/api/v4/chat/attachments/{token}/easm.xlsx?lang={lang})\n"
+                "\n**휘발성 EASM 보고서 다운로드 (RAM 전용 · 15분 TTL):** [HTML 보고서](/api/v1/chat/attachments/{token}/easm.html?lang={lang}) | [벡터 PDF](/api/v1/chat/attachments/{token}/easm.pdf?lang={lang}) | [Excel (.xlsx)](/api/v1/chat/attachments/{token}/easm.xlsx?lang={lang})\n"
             ));
         }
     }

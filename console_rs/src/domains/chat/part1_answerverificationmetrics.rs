@@ -955,7 +955,7 @@ pub(super) async fn list_stored_session_values(
                 "starred": false,
                 "measurement_status": last_turn.map(|t| t.measurement_status.as_str()).unwrap_or("measured"),
                 "measurement_state": last_turn.map(|t| t.measurement_status.as_str()).unwrap_or("measured"),
-                "source": last_turn.map(|t| t.source.as_str()).unwrap_or("console-v4-rust")
+                "source": last_turn.map(|t| t.source.as_str()).unwrap_or("console-v1-rust")
             })
         })
         .collect()
@@ -1163,119 +1163,119 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/chat", get(page_chat))
         .route("/chat/sessions/{id}", get(page_chat_session))
-        .route("/api/v4/chat/health", get(api_chat_health))
-        .route("/api/v4/chat/sessions", get(api_chat_sessions))
+        .route("/api/v1/chat/health", get(api_chat_health))
+        .route("/api/v1/chat/sessions", get(api_chat_sessions))
         .route(
-            "/api/v4/chat/sessions/{id}/turns",
+            "/api/v1/chat/sessions/{id}/turns",
             get(api_chat_session_turns),
         )
         .route(
-            "/api/v4/chat/sessions/{id}",
+            "/api/v1/chat/sessions/{id}",
             delete(api_chat_session_delete).patch(api_chat_session_rename),
         )
-        .route("/api/v4/chat/context", get(api_chat_context))
+        .route("/api/v1/chat/context", get(api_chat_context))
         .route(
-            "/api/v4/chat/memory",
+            "/api/v1/chat/memory",
             get(api_chat_memory_get).post(api_chat_memory_merge),
         )
         .route(
-            "/api/v4/chat/reports",
+            "/api/v1/chat/reports",
             get(api_chat_reports_list).post(api_chat_reports_save),
         )
         .route(
-            "/api/v4/chat/distill-rule",
+            "/api/v1/chat/distill-rule",
             get(api_chat_distill_rules_list).post(api_chat_distill_rule_create),
         )
-        .route("/api/v4/chat/ui-action", post(api_chat_ui_action))
+        .route("/api/v1/chat/ui-action", post(api_chat_ui_action))
         .route(
-            "/api/v4/chat/support-tickets/preflight",
+            "/api/v1/chat/support-tickets/preflight",
             get(api_chat_support_preflight),
         )
         .route(
-            "/api/v4/chat/support-tickets/classifications",
+            "/api/v1/chat/support-tickets/classifications",
             get(api_chat_support_classifications),
         )
         .route(
-            "/api/v4/chat/support-tickets/draft",
+            "/api/v1/chat/support-tickets/draft",
             post(api_chat_support_draft),
         )
         .route(
-            "/api/v4/chat/support-tickets/submit",
+            "/api/v1/chat/support-tickets/submit",
             post(api_chat_support_submit),
         )
         .route(
-            "/api/v4/chat/self-knowledge",
+            "/api/v1/chat/self-knowledge",
             get(api_chat_self_knowledge_get),
         )
         .route(
-            "/api/v4/chat/self-knowledge/refresh",
+            "/api/v1/chat/self-knowledge/refresh",
             post(api_chat_self_knowledge_refresh),
         )
         .route(
-            "/api/v4/chat/analyze-attachment",
+            "/api/v1/chat/analyze-attachment",
             post(api_chat_analyze_attachment).layer(axum::extract::DefaultBodyLimit::max(
                 MAX_CHAT_ATTACHMENT_BYTES,
             )),
         )
         .route(
-            "/api/v4/chat/attachments/{token}/export.xlsx",
+            "/api/v1/chat/attachments/{token}/export.xlsx",
             get(api_chat_attachment_export_xlsx),
         )
         .route(
-            "/api/v4/chat/attachments/{token}/easm.html",
+            "/api/v1/chat/attachments/{token}/easm.html",
             get(api_chat_attachment_export_easm_html),
         )
         .route(
-            "/api/v4/chat/attachments/{token}/easm.pdf",
+            "/api/v1/chat/attachments/{token}/easm.pdf",
             get(api_chat_attachment_export_easm_pdf),
         )
         .route(
-            "/api/v4/chat/attachments/{token}/easm.xlsx",
+            "/api/v1/chat/attachments/{token}/easm.xlsx",
             get(api_chat_attachment_export_easm_xlsx),
         )
         .route(
-            "/api/v4/chat/cli-summary/export.xlsx",
+            "/api/v1/chat/cli-summary/export.xlsx",
             post(api_chat_cli_summary_post_export_xlsx).layer(
                 axum::extract::DefaultBodyLimit::max(MAX_CHAT_ATTACHMENT_BYTES),
             ),
         )
-        .route("/api/v4/chat/stream", post(api_chat_stream))
-        .route("/api/v4/chat/messages", post(api_chat_messages))
+        .route("/api/v1/chat/stream", post(api_chat_stream))
+        .route("/api/v1/chat/messages", post(api_chat_messages))
         .route(
-            "/api/v4/chat/benchmark/health",
+            "/api/v1/chat/benchmark/health",
             get(api_chat_benchmark_health),
         )
-        .route("/api/v4/chat/benchmark", post(api_chat_benchmark))
+        .route("/api/v1/chat/benchmark", post(api_chat_benchmark))
         .route(
-            "/api/v4/chat/benchmark/outcome",
+            "/api/v1/chat/benchmark/outcome",
             post(api_chat_benchmark_outcome),
         )
         .route(
-            "/api/v4/chat/benchmark/episode",
+            "/api/v1/chat/benchmark/episode",
             post(api_chat_benchmark_episode),
         )
         .route(
-            "/api/v4/chat/benchmark/rl-state",
+            "/api/v1/chat/benchmark/rl-state",
             get(api_chat_benchmark_rl_state),
         )
         .route(
-            "/api/v4/chat/benchmark/verify-submission",
+            "/api/v1/chat/benchmark/verify-submission",
             post(api_chat_benchmark_verify_submission),
         )
         .route(
-            "/api/v4/chat/benchmark/topology-rca",
+            "/api/v1/chat/benchmark/topology-rca",
             post(api_chat_benchmark_topology_rca),
         )
         .route(
-            "/api/v4/chat/benchmark/t1-case",
+            "/api/v1/chat/benchmark/t1-case",
             post(api_chat_benchmark_t1_case),
         )
         .route(
-            "/api/v4/chat/benchmark/v1/chat/completions",
+            "/api/v1/chat/benchmark/v1/chat/completions",
             post(api_chat_benchmark_openai_compat),
         )
         .route(
-            "/api/v4/chat/benchmark/judge/v1/chat/completions",
+            "/api/v1/chat/benchmark/judge/v1/chat/completions",
             post(api_chat_benchmark_judge_openai_compat),
         )
         .layer(Extension(store))
@@ -1300,7 +1300,7 @@ pub(super) fn try_acquire_chat_write_lease() -> Option<ChatWriteLease> {
 }
 
 /// Strip control chars, internal prompt-contract markers, and sensitive secrets from memory entries
-/// to block persistent prompt poisoning through `/api/v4/chat/memory`.
+/// to block persistent prompt poisoning through `/api/v1/chat/memory`.
 pub(super) fn sanitize_memory_learning_text(raw: &str) -> String {
     let cleaned: String = raw
         .trim()

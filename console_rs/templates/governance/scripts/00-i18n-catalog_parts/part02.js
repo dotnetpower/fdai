@@ -448,12 +448,12 @@
   window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || [];
   window.__FDAI_I18N_DOMAIN_RULES__.push(GOVERNANCE_RULES);
 
-  if (window.fdaiV4I18n) {
-    if (typeof window.fdaiV4I18n.registerCatalog === "function") {
-      window.fdaiV4I18n.registerCatalog(GOVERNANCE_CATALOG);
+  if (window.fdaiV1I18n) {
+    if (typeof window.fdaiV1I18n.registerCatalog === "function") {
+      window.fdaiV1I18n.registerCatalog(GOVERNANCE_CATALOG);
     }
-    if (typeof window.fdaiV4I18n.registerRules === "function") {
-      window.fdaiV4I18n.registerRules(GOVERNANCE_RULES);
+    if (typeof window.fdaiV1I18n.registerRules === "function") {
+      window.fdaiV1I18n.registerRules(GOVERNANCE_RULES);
     }
   }
 })();

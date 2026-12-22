@@ -28,8 +28,8 @@
     }
 
     function csEntT(ko, en) {
-      return window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(ko, en)
+      return window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+        ? window.fdaiV1I18n.t(ko, en)
         : ko;
     }
 
@@ -67,7 +67,7 @@
       if (!isLiveDataMode() || csEntRefreshInFlight) return;
       csEntRefreshInFlight = true;
       try {
-        const res = await fetch("/api/v4/operations/security", { headers: { Accept: "application/json" } });
+        const res = await fetch("/api/v1/operations/security", { headers: { Accept: "application/json" } });
         if (!res.ok) return;
         const json = await res.json();
         const data = json?.data || json;
@@ -195,7 +195,7 @@
       csEntScanInFlight = true;
       if (triggerBtn) triggerBtn.disabled = true;
       try {
-        const res = await fetch("/api/v4/operations/code-security/scans", {
+        const res = await fetch("/api/v1/operations/code-security/scans", {
           method: "POST",
           headers: csEntWriteHeaders(),
           body: JSON.stringify({
@@ -292,7 +292,7 @@
               if (!ok) return;
               regBtn.disabled = true;
               try {
-                const res = await fetch("/api/v4/operations/code-security/repositories", {
+                const res = await fetch("/api/v1/operations/code-security/repositories", {
                   method: "POST",
                   headers: csEntWriteHeaders(),
                   body: JSON.stringify({
@@ -516,7 +516,7 @@
             btn.disabled = true;
             btn.textContent = csEntT("OSV DB 동기화 중...", "Syncing OSV DB...");
             try {
-              const res = await fetch("/api/v4/operations/code-security/osv-db/refresh", {
+              const res = await fetch("/api/v1/operations/code-security/osv-db/refresh", {
                 method: "POST",
                 headers: csEntWriteHeaders(),
               });
@@ -673,7 +673,7 @@
               }
               sarifSubmitBtn.disabled = true;
               try {
-                const res = await fetch("/api/v4/operations/code-security/import-sarif", {
+                const res = await fetch("/api/v1/operations/code-security/import-sarif", {
                   method: "POST",
                   headers: csEntWriteHeaders(),
                   body: JSON.stringify({
@@ -770,7 +770,7 @@
               imgScanBtn.disabled = true;
               imgResultNote.textContent = csEntT("레이어 포렌식 · ELF 바이너리 해부 · OSV OS 샤드 매칭 중...", "Running layer forensics, ELF dissection & OSV OS shard matching...");
               try {
-                const res = await fetch("/api/v4/operations/code-security/scan-image", {
+                const res = await fetch("/api/v1/operations/code-security/scan-image", {
                   method: "POST",
                   headers: csEntWriteHeaders(),
                   body: JSON.stringify({
@@ -845,7 +845,7 @@
       csEntSbomAbortCtrl = new AbortController();
       const seq = ++csEntSbomSeq;
       try {
-        const url = `/api/v4/operations/code-security/sbom?q=${encodeURIComponent(csEntSbomQuery)}`;
+        const url = `/api/v1/operations/code-security/sbom?q=${encodeURIComponent(csEntSbomQuery)}`;
         const res = await fetch(url, { headers: { Accept: "application/json" }, signal: csEntSbomAbortCtrl.signal });
         if (seq !== csEntSbomSeq) return;
         if (res.ok) {
@@ -931,7 +931,7 @@
         domEl("a", {
           className: "cs-badge tone-live",
           style: "max-width:100%;white-space:normal;box-sizing:border-box;",
-          href: "/api/v4/operations/code-security/framework-scorecard",
+          href: "/api/v1/operations/code-security/framework-scorecard",
           attrs: { target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("32대 보안 프레임워크 스코어카드 JSON", "32 Security Frameworks Scorecard JSON"),
         }),
@@ -939,22 +939,22 @@
         domEl("span", { className: "cs-badge tone-live", style: "max-width:100%;white-space:normal;box-sizing:border-box;", text: csEntT("HOT 메타인지 · 인과 온톨로지", "HOT Metacognitive · Causal Ontology") }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/hot-attack-paths", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          attrs: { href: "/api/v1/operations/code-security/hot-attack-paths", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("HOT 공격경로 · Min-Cut", "HOT Attack Paths · Min-Cut"),
         }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/hot-calibration", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          attrs: { href: "/api/v1/operations/code-security/hot-calibration", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("HOT 캘리브레이션", "HOT Calibration"),
         }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/policy-gate", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          attrs: { href: "/api/v1/operations/code-security/policy-gate", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("정책 게이트", "Policy Gate"),
         }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/pipeline-readiness", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          attrs: { href: "/api/v1/operations/code-security/pipeline-readiness", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("7단계 파이프라인 (108 에이전트)", "7-Stage Pipeline (108 Agents)"),
         }),
         (() => {
@@ -966,8 +966,8 @@
             domEl("span", { className: "cs-badge tone-neutral", text: csEntT("실측 불러오는 중...", "Loading live telemetry...") })
           );
           Promise.all([
-            fetch("/api/v4/operations/code-security/hot-attack-paths", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-            fetch("/api/v4/operations/code-security/pipeline-readiness", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+            fetch("/api/v1/operations/code-security/hot-attack-paths", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+            fetch("/api/v1/operations/code-security/pipeline-readiness", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
           ])
             .then(([payload, pipePayload]) => {
               const d = payload && payload.data ? payload.data : null;
@@ -1063,17 +1063,17 @@
         })(),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/sbom/export?format=cyclonedx", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          attrs: { href: "/api/v1/operations/code-security/sbom/export?format=cyclonedx", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("서버 CycloneDX 1.5", "Server CycloneDX 1.5"),
         }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/sbom/export?format=spdx", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          attrs: { href: "/api/v1/operations/code-security/sbom/export?format=spdx", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("서버 SPDX 2.3", "Server SPDX 2.3"),
         }),
         domEl("a", {
           className: "cs-btn cs-btn-sm",
-          attrs: { href: "/api/v4/operations/code-security/compliance-summary", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
+          attrs: { href: "/api/v1/operations/code-security/compliance-summary", target: "_blank", rel: "noopener noreferrer", "data-action-surface": "external" },
           text: csEntT("OWASP·CWE 컴플라이언스 JSON", "Compliance Summary JSON"),
         }),
         domEl("span", {
@@ -1142,7 +1142,7 @@
       if (!ok) return;
       if (triggerBtn) triggerBtn.disabled = true;
       try {
-        const res = await fetch(`/api/v4/operations/code-security/fix-groups/${encodeURIComponent(groupId)}/remediation-pack`, {
+        const res = await fetch(`/api/v1/operations/code-security/fix-groups/${encodeURIComponent(groupId)}/remediation-pack`, {
           method: "POST",
           headers: csEntWriteHeaders(),
           body: JSON.stringify({
@@ -1224,7 +1224,7 @@
               if (!ok) return;
               savePolBtn.disabled = true;
               try {
-                const res = await fetch("/api/v4/operations/code-security/policy", {
+                const res = await fetch("/api/v1/operations/code-security/policy", {
                   method: "POST",
                   headers: csEntWriteHeaders(),
                   body: JSON.stringify({
@@ -1733,7 +1733,7 @@
                   repo_id: cur.repo || "",
                   expires_in_days: decision === "accepted_risk" ? Number(ttlInput.value || 30) : null,
                 };
-                const res = await fetch(`/api/v4/operations/code-security/issues/${encodeURIComponent(cur.id)}/adjudicate`, {
+                const res = await fetch(`/api/v1/operations/code-security/issues/${encodeURIComponent(cur.id)}/adjudicate`, {
                   method: "POST",
                   headers: csEntWriteHeaders(),
                   body: JSON.stringify(body),

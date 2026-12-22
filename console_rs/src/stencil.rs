@@ -1,4 +1,4 @@
-//! Build-time and runtime Stencil menu enforcement for FDAI Console v4 (`fdai-console-v4`).
+//! Build-time and runtime Stencil menu enforcement for FDAI Console v1 (`fdai-console-v1`).
 //!
 //! Honors `FDAI_STENCIL_ENABLED_PANELS`, `FDAI_STENCIL_DISABLED_PANELS`, `FDAI_STENCIL_ID`,
 //! and `FDAI_STENCIL_ENFORCE_INACTIVE_MENUS` from both compile-time (`option_env!`, tracked via
@@ -129,7 +129,7 @@ pub struct StencilLayerInput<'a> {
 }
 
 impl StencilPolicy {
-    /// Returns an unscoped policy with all 65 Console v4 panels enabled.
+    /// Returns an unscoped policy with all 65 Console v1 panels enabled.
     #[must_use]
     pub fn unscoped() -> Self {
         let enabled_panels: BTreeSet<String> = domains::all_panel_ids()
@@ -469,7 +469,7 @@ pub enum RouteStencilTarget {
     },
     /// Specific Console panel page (canonical or legacy flat alias).
     PanelPage { panel_id: String },
-    /// Domain/panel JSON API endpoint under `/api/v4/...`.
+    /// Domain/panel JSON API endpoint under `/api/v1/...`.
     ApiEndpoint {
         domain: &'static str,
         panel_id: Option<&'static str>,
@@ -533,7 +533,10 @@ pub fn resolve_route_target(raw_path: &str) -> Option<RouteStencilTarget> {
         _ => {}
     }
 
-    if let Some(rest) = path.strip_prefix("/api/v4/") {
+    if let Some(rest) = path
+        .strip_prefix("/api/v1/")
+        .or_else(|| path.strip_prefix("/api/v4/"))
+    {
         return resolve_api_target(rest);
     }
 
@@ -976,14 +979,14 @@ mod tests {
             })
         );
         assert_eq!(
-            resolve_route_target("/api/v4/operations/hil-queue"),
+            resolve_route_target("/api/v1/operations/hil-queue"),
             Some(RouteStencilTarget::ApiEndpoint {
                 domain: "operations",
                 panel_id: Some("hil-queue")
             })
         );
         assert_eq!(
-            resolve_route_target("/api/v4/chat/send"),
+            resolve_route_target("/api/v1/chat/send"),
             Some(RouteStencilTarget::ApiEndpoint {
                 domain: "chat",
                 panel_id: Some("command-deck-chat")
@@ -1012,35 +1015,35 @@ mod tests {
             })
         );
         assert_eq!(
-            resolve_route_target("/api/v4/changes/requests"),
+            resolve_route_target("/api/v1/changes/requests"),
             Some(RouteStencilTarget::ApiEndpoint {
                 domain: "operations",
                 panel_id: Some("change-requests")
             })
         );
         assert_eq!(
-            resolve_route_target("/api/v4/changes/policies"),
+            resolve_route_target("/api/v1/changes/policies"),
             Some(RouteStencilTarget::ApiEndpoint {
                 domain: "governance",
                 panel_id: Some("change-policies")
             })
         );
         assert_eq!(
-            resolve_route_target("/api/v4/advisor/workbooks"),
+            resolve_route_target("/api/v1/advisor/workbooks"),
             Some(RouteStencilTarget::ApiEndpoint {
                 domain: "governance",
                 panel_id: Some("ontology")
             })
         );
         assert_eq!(
-            resolve_route_target("/api/v4/subscription-shield/overview"),
+            resolve_route_target("/api/v1/subscription-shield/overview"),
             Some(RouteStencilTarget::ApiEndpoint {
                 domain: "operations",
                 panel_id: Some("vulnerability-risk")
             })
         );
         assert_eq!(
-            resolve_route_target("/api/v4/subscription-shield/inbox-alerts/action"),
+            resolve_route_target("/api/v1/subscription-shield/inbox-alerts/action"),
             Some(RouteStencilTarget::ApiEndpoint {
                 domain: "operations",
                 panel_id: Some("alert-quality")

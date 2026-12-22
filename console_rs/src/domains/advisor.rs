@@ -1,6 +1,6 @@
 //! Advisor & Well-Architected Posture Pure-Rust API + legacy `/advisor/*` redirects.
 //!
-//! Serves `/api/v4/advisor/*` for in-place integration across the existing 8 domains
+//! Serves `/api/v1/advisor/*` for in-place integration across the existing 8 domains
 //! (65 panels) without adding any separate top-level rail menu.
 
 use axum::{
@@ -142,59 +142,59 @@ pub fn router() -> Router<AppState> {
             "/advisor/config",
             get(|| async { Redirect::permanent("/settings/runtime") }),
         )
-        .route("/api/v4/advisor/overview", get(api_advisor_overview))
-        .route("/api/v4/advisor/score", get(api_advisor_score))
+        .route("/api/v1/advisor/overview", get(api_advisor_overview))
+        .route("/api/v1/advisor/score", get(api_advisor_score))
         .route(
-            "/api/v4/advisor/recommendations",
+            "/api/v1/advisor/recommendations",
             get(api_advisor_recommendations),
         )
         .route(
-            "/api/v4/advisor/recommendations/{rule_id}",
+            "/api/v1/advisor/recommendations/{rule_id}",
             get(api_advisor_recommendation_detail),
         )
         .route(
-            "/api/v4/advisor/recommendations/{rule_id}/disposition",
+            "/api/v1/advisor/recommendations/{rule_id}/disposition",
             post(api_advisor_disposition),
         )
         .route(
-            "/api/v4/advisor/recommendations/{rule_id}/review-fix",
+            "/api/v1/advisor/recommendations/{rule_id}/review-fix",
             post(api_advisor_review_fix),
         )
         .route(
-            "/api/v4/advisor/recommendations/{rule_id}/feedback",
+            "/api/v1/advisor/recommendations/{rule_id}/feedback",
             post(api_advisor_feedback),
         )
-        .route("/api/v4/advisor/retirements", get(api_advisor_retirements))
+        .route("/api/v1/advisor/retirements", get(api_advisor_retirements))
         .route(
-            "/api/v4/advisor/assessments",
+            "/api/v1/advisor/assessments",
             get(api_advisor_assessments).post(api_advisor_create_assessment),
         )
-        .route("/api/v4/advisor/workbooks", get(api_advisor_workbooks))
+        .route("/api/v1/advisor/workbooks", get(api_advisor_workbooks))
         .route(
-            "/api/v4/advisor/workbooks/query",
+            "/api/v1/advisor/workbooks/query",
             post(api_advisor_workbook_query),
         )
         .route(
-            "/api/v4/advisor/alerts",
+            "/api/v1/advisor/alerts",
             get(api_advisor_alerts).post(api_advisor_upsert_alert),
         )
         .route(
-            "/api/v4/advisor/alerts/batch",
+            "/api/v1/advisor/alerts/batch",
             post(api_advisor_batch_alerts),
         )
         .route(
-            "/api/v4/advisor/digests",
+            "/api/v1/advisor/digests",
             get(api_advisor_digests).post(api_advisor_upsert_digest),
         )
         .route(
-            "/api/v4/advisor/digests/batch",
+            "/api/v1/advisor/digests/batch",
             post(api_advisor_batch_digests),
         )
         .route(
-            "/api/v4/advisor/config",
+            "/api/v1/advisor/config",
             get(api_advisor_config).post(api_advisor_update_config),
         )
-        .route("/api/v4/advisor/export", get(api_advisor_export))
+        .route("/api/v1/advisor/export", get(api_advisor_export))
 }
 
 fn json_no_store(status: StatusCode, payload: Value) -> Response {
@@ -1724,7 +1724,7 @@ mod tests {
         let resp = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v4/advisor/overview")
+                    .uri("/api/v1/advisor/overview")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1746,7 +1746,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/v4/advisor/recommendations/adv.rel.vm-availability-zones/disposition")
+                    .uri("/api/v1/advisor/recommendations/adv.rel.vm-availability-zones/disposition")
                     .header("content-type", "application/json")
                     .body(Body::from(
                         r#"{"resource_ids":["res-1"],"action":"postpone","reason":"다음 변경 창 적용","postpone_days":14}"#,
@@ -1766,7 +1766,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/v4/advisor/config")
+                    .uri("/api/v1/advisor/config")
                     .header("content-type", "application/json")
                     .body(Body::from(
                         r#"{"excluded_resource_groups":[],"low_cpu_threshold_p95":10,"lookback_days":30,"ri_term":"P1Y","min_monthly_savings_usd":0,"environment_profile":"balanced","updated_at":""}"#,
@@ -1797,7 +1797,7 @@ mod tests {
         let resp = app
             .oneshot(
                 Request::builder()
-                    .uri("/api/v4/advisor/export?format=csv")
+                    .uri("/api/v1/advisor/export?format=csv")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -1813,7 +1813,7 @@ mod tests {
     async fn advisor_xlsx_export_returns_valid_workbook_in_ko_and_en() {
         let app = test_app();
         for lang in ["ko", "en"] {
-            let uri = format!("/api/v4/advisor/export?format=xlsx&lang={lang}");
+            let uri = format!("/api/v1/advisor/export?format=xlsx&lang={lang}");
             let resp = app
                 .clone()
                 .oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap())
@@ -1848,7 +1848,7 @@ mod tests {
                 Request::builder()
                     .method("POST")
                     .uri(
-                        "/api/v4/advisor/recommendations/adv.rel.vm-availability-zones/disposition",
+                        "/api/v1/advisor/recommendations/adv.rel.vm-availability-zones/disposition",
                     )
                     .header("content-type", "application/json")
                     .body(Body::from(
@@ -1866,7 +1866,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/v4/advisor/digests")
+                    .uri("/api/v1/advisor/digests")
                     .header("content-type", "application/json")
                     .body(Body::from(
                         r#"{"name":"d1","scope":"all","categories":["cost"],"frequency":"weekly","timezone":"../etc/passwd","locale":"ko","persona":"executive","channels":["Email"]}"#,
@@ -1883,7 +1883,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/v4/advisor/alerts")
+                    .uri("/api/v1/advisor/alerts")
                     .header("content-type", "application/json")
                     .body(Body::from(
                         r#"{"name":"a1","signal":"evil_exec","scope":"all","category":"cost","subcategory":"all","impact":"high","action_group":"ag","channels":["Email"]}"#,
@@ -1908,7 +1908,7 @@ mod tests {
         let valid_cfg_json = r#"{"excluded_resource_groups":[],"low_cpu_threshold_p95":10,"lookback_days":30,"ri_term":"P1Y","min_monthly_savings_usd":0,"environment_profile":"balanced","updated_at":""}"#;
         if let Ok(req_csrf) = Request::builder()
             .method("POST")
-            .uri("/api/v4/advisor/config")
+            .uri("/api/v1/advisor/config")
             .header("content-type", "application/json")
             .header(header::ORIGIN, "https://evil.example")
             .body(Body::from(valid_cfg_json))
@@ -1918,7 +1918,7 @@ mod tests {
         }
         if let Ok(req_forged) = Request::builder()
             .method("POST")
-            .uri("/api/v4/advisor/config")
+            .uri("/api/v1/advisor/config")
             .header("content-type", "application/json")
             .header(header::AUTHORIZATION, "Bearer 12345678")
             .body(Body::from(valid_cfg_json))

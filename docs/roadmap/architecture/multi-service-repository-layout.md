@@ -22,7 +22,7 @@ Shared dependency constraints and security floors are pinned once in `[workspace
 |---------|--------------------|
 | Backend services (`services_rs/*`) | Each `services_rs/*` crate owns its `Cargo.toml`, Axum binary entrypoint (`src/main.rs`), route/handler library (`src/lib.rs`, `src/migrated/`), and unit/integration tests. Six services cover `core-control-plane`, `operator-service`, `document-ingestion-api`, `document-processing-worker`, `isolated-executor`, and `system-knowledge-service`. |
 | Hexagonal shared crates (`crates/*`) | `crates/core/fdai-domain-core` owns pure domain logic and is enforced free of network, DB, and process I/O (`axum`, `reqwest`, `sqlx`, `rdkafka`, `azure_`, `tokio`, `std::net`, `std::process::Command`). `crates/ports/fdai-ports` owns provider-neutral traits. `crates/contracts/{fdai-contracts,fdai-diagnostics}` own versioned cross-service wire types and local diagnostic contracts. `crates/adapters/{fdai-adapter-postgres,fdai-adapter-kafka,fdai-adapter-cloud,fdai-http-runtime}` own real async Tokio/Axum/rustls drivers. |
-| Operator Console (`console_rs/`) | `fdai-console-v4` is a standalone Pure-Rust Axum SSR console serving 8 domain hubs, embedded templates, modular vanilla JS/CSS assets, live PostgreSQL read projections, SSE chat streaming, and Typst PDF report generation without a Node.js runtime. |
+| Operator Console (`console_rs/`) | `fdai-console-v1` is a standalone Pure-Rust Axum SSR console serving 8 domain hubs, embedded templates, modular vanilla JS/CSS assets, live PostgreSQL read projections, SSE chat streaming, and Typst PDF report generation without a Node.js runtime. |
 | Lifecycle & Release Hub (`lifecycle_rs/*`) | `lifecycle_rs/{agent,hub,manager,release-hub}` own fleet release governance, signed bundle metadata, and managed lifecycle operations with prebuilt UI bundles under `lifecycle_rs/{hub,release-hub}/ui/dist`. |
 | Optional extensions (`extensions_rs/*`) | `extensions_rs/{aks-commerce,code-assurance,cost-governance,governed-chaos-provider}` package optional capabilities cleanly without polluting core crates. |
 | CLI & workspace gates (`tools_rs/*`) | `tools_rs/fdai-deployment-cli` owns Azure/offline deployment CLI workflows (`fdaictl`). `tools_rs/fdai-xtask` enforces Zero-Python active paths, hexagonal core isolation, SQL migration integrity, framework-surface manifests, and repository hygiene (`make gates`). |
@@ -57,7 +57,7 @@ fdai/
 │   ├── document-processing-worker/    # Durable extraction, Rust OCR, indexing, publication
 │   ├── isolated-executor/             # Thor-owned command execution, safeguards, execution receipts
 │   └── system-knowledge-service/      # Release-bound repository knowledge retrieval (read-only)
-├── console_rs/                        # Pure-Rust Axum SSR Operator Console v4 (`fdai-console-v4`, :5290) + Typst PDF engine
+├── console_rs/                        # Pure-Rust Axum SSR Operator Console v1 (`fdai-console-v1`, :5290) + Typst PDF engine
 ├── lifecycle_rs/                      # Managed fleet lifecycle: `agent/`, `hub/` (:8021), `manager/`, `release-hub/` (:8022)
 ├── extensions_rs/                     # Optional capabilities: `aks-commerce/`, `code-assurance/`, `cost-governance/`, `governed-chaos-provider/`
 ├── tools_rs/                          # `fdai-deployment-cli/` (`fdaictl`) and `fdai-xtask/` (workspace quality/architecture gates)

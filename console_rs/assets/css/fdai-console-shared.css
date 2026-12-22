@@ -5692,7 +5692,7 @@ table thead th[style*="sticky"] {
 
 /* =====================================================================
    Global Bottom Ticker Bar + Compact Recent-3 Hover Popover
-   (Applied across all Console v4 domains; neutral hairlines only)
+   (Applied across all Console v1 domains; neutral hairlines only)
    ===================================================================== */
 .fdai-global-ticker,
 .ov-bottom-ticker-bar {
@@ -15719,7 +15719,7 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 }
 
 
-/* === FDAI Console v4 Global 112-Upgrade Hardening (C100-003..006) === */
+/* === FDAI Console v1 Global 112-Upgrade Hardening (C100-003..006) === */
 .fdai-skip-link {
   position: fixed;
   top: -64px;
@@ -15892,7 +15892,7 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 }
 
 
-/* === FDAI Console v4 Wave 2 Enterprise Suite (W2-001..015) === */
+/* === FDAI Console v1 Wave 2 Enterprise Suite (W2-001..015) === */
 .console-app[data-density="compact"] .surface-card {
   padding: 12px 14px;
 }
@@ -15968,7 +15968,7 @@ html[data-chat-visuals="off"] [data-agui-surface] {
 }
 
 
-/* === FDAI Console v4 Wave 3 Enterprise Suite (W3-001..019) === */
+/* === FDAI Console v1 Wave 3 Enterprise Suite (W3-001..019) === */
 mark.fdai-hl {
   background: rgba(250, 204, 21, 0.28);
   color: inherit;
@@ -16062,7 +16062,7 @@ mark.fdai-hl {
 }
 
 
-/* === FDAI Console v4 Wave 4 Enterprise Suite (W4-001..019) === */
+/* === FDAI Console v1 Wave 4 Enterprise Suite (W4-001..019) === */
 :root[data-font-scale="110"] {
   font-size: 110%;
 }
@@ -16198,7 +16198,7 @@ mark.fdai-hl {
 }
 
 
-/* === FDAI Console v4 Wave 5 Enterprise Suite (W5-004..016) === */
+/* === FDAI Console v1 Wave 5 Enterprise Suite (W5-004..016) === */
 .console-app[data-focus-mode="1"] #fdaiRail,
 .console-app[data-focus-mode="1"] #fdaiExplorer,
 .console-app[data-focus-mode="1"] #fdaiChatSidebar {
@@ -16253,7 +16253,7 @@ mark.fdai-hl {
 }
 
 
-/* === FDAI Console v4 Wave 6 High Contrast AAA Suite (W6-008) === */
+/* === FDAI Console v1 Wave 6 High Contrast AAA Suite (W6-008) === */
 :root[data-contrast="high"] {
   --cs-text: #090d16;
   --cs-text-soft: #1f2937;
@@ -16280,7 +16280,7 @@ mark.fdai-hl {
 }
 
 
-/* === FDAI Console v4 Wave 7 On-Call War Room & Checklist Suite (W7-008) === */
+/* === FDAI Console v1 Wave 7 On-Call War Room & Checklist Suite (W7-008) === */
 .fdai-warroom-bar {
   display: flex;
   align-items: center;
@@ -16342,7 +16342,7 @@ mark.fdai-hl {
   overflow: hidden;
 }
 
-/* === FDAI Console v4 Wave 8 Perfection & Elegance Suite (W8-009..W8-020) === */
+/* === FDAI Console v1 Wave 8 Perfection & Elegance Suite (W8-009..W8-020) === */
 :is(.kpi-val, .kpi-num, .col-num, .num, time[data-fdai-reltime], [data-fdai-reltime]) {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;

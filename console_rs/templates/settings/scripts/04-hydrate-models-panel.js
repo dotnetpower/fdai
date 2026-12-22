@@ -1,6 +1,6 @@
     async function hydrateModelsPanel() {
       if (!isLiveMode()) return null;
-      const res = await callSettingsApi("/api/v4/settings/models", "GET");
+      const res = await callSettingsApi("/api/v1/settings/models", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
@@ -290,7 +290,7 @@
 
     async function hydrateRuntimePanel() {
       if (!isLiveMode()) return null;
-      const res = await callSettingsApi("/api/v4/settings/runtime", "GET");
+      const res = await callSettingsApi("/api/v1/settings/runtime", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
@@ -439,7 +439,7 @@
     async function hydrateIntegrationsPanel() {
       if (!isLiveMode()) return null;
       captureSampleSnapshots();
-      const res = await callSettingsApi("/api/v4/settings/integrations", "GET");
+      const res = await callSettingsApi("/api/v1/settings/integrations", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
@@ -694,7 +694,7 @@
       const prevText = document.getElementById("slEmailPreviewText");
       if (prevText) {
         const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
-        const title = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t("알림 이메일 · 일반텍스트") : "알림 이메일 · 일반텍스트";
+        const title = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t("알림 이메일 · 일반텍스트") : "알림 이메일 · 일반텍스트";
         const body = lp.text
           ? String(lp.text)
           : "수집된 관측 리소스 없음 (미측정 · 예제 미리보기를 표시하지 않습니다)";
@@ -1056,7 +1056,7 @@
       const fromPulse = Boolean(opts?.fromPulse);
       if (!isLiveMode()) return null;
       captureSampleSnapshots();
-      const res = await callSettingsApi("/api/v4/settings/memory", "GET");
+      const res = await callSettingsApi("/api/v1/settings/memory", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res)) {

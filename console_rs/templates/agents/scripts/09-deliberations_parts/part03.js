@@ -2,7 +2,7 @@
       if (!isLiveModeNow() || typeof EventSource !== "function") return;
       if (delibState.streamEs && delibState.streamEs.readyState !== 2) return;
       try {
-        const es = new EventSource("/api/v4/agents/deliberations/stream");
+        const es = new EventSource("/api/v1/agents/deliberations/stream");
         delibState.streamEs = es;
         es.addEventListener("deliberation-update", (ev) => {
           let msg = null;
@@ -91,7 +91,7 @@
         "Var is mediating your question: specialist agent is researching live data to reply..."
       );
       try {
-        const res = await fetch(`/api/v4/agents/deliberations/${encodeURIComponent(curId)}/intervene`, {
+        const res = await fetch(`/api/v1/agents/deliberations/${encodeURIComponent(curId)}/intervene`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({ message: msgText })
@@ -175,7 +175,7 @@
         "Running Frontier & Mixed-Model escalated deliberation..."
       );
       try {
-        const res = await fetch("/api/v4/agents/deliberations/run", {
+        const res = await fetch("/api/v1/agents/deliberations/run", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({
@@ -233,7 +233,7 @@
       if (statusEl) statusEl.textContent = delibT("저장 중...", "Saving...");
       try {
         const payload = collectDelibPolicyForm();
-        const res = await fetch("/api/v4/agents/deliberations/policy", {
+        const res = await fetch("/api/v1/agents/deliberations/policy", {
           method: "PUT",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(payload)
@@ -271,7 +271,7 @@
       btn.textContent = delibT("4대 주기 실측 중...", "Calibrating 4 cadences...");
       if (statusEl) statusEl.textContent = delibT("실제 토론 4주기 드라이런 측정 중...", "Measuring 4 cadence dry-runs...");
       try {
-        const res = await fetch("/api/v4/agents/deliberations/calibrate", {
+        const res = await fetch("/api/v1/agents/deliberations/calibrate", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: "{}"
@@ -315,7 +315,7 @@
         const body = { cadence, trigger_kind: "manual" };
         if (catRaw !== "auto") body.category = catRaw;
         if (hint) body.custom_topic = hint;
-        const res = await fetch("/api/v4/agents/deliberations/run", {
+        const res = await fetch("/api/v1/agents/deliberations/run", {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(body)

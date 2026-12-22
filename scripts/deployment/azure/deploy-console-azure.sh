@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generic, customer-agnostic Azure deployment script for the Pure-Rust FDAI Management Console
-# 3-service stack (fdai-console-v4 + fdai-operator-service + fdai-core-control-plane).
+# 3-service stack (fdai-console-v1 + fdai-operator-service + fdai-core-control-plane).
 # Zero-Python implementation (Bash + Azure CLI + jq + openssl + sha1sum/sha256sum + awk).
 #
 # Supports a 2x2 same-region deployment matrix (compute and database are ALWAYS co-located):
@@ -849,7 +849,7 @@ resolve_all_resource_names() {
   elif (( use_pat )); then
     CA_CONSOLE_NAME="$(naming_build_hyphen ca web "" 32)"
   else
-    CA_CONSOLE_NAME="ca-fdai-console-v4"
+    CA_CONSOLE_NAME="ca-fdai-console-v1"
   fi
   if [[ -n "$CA_OPERATOR_OVERRIDE" ]]; then
     CA_OPERATOR_NAME="$CA_OPERATOR_OVERRIDE"
@@ -1102,7 +1102,7 @@ if [[ -n "$SOURCE_ACR" ]]; then
   validate_safe_slug "--source-acr" "$SOURCE_ACR"
 fi
 
-STENCIL_ENV_ARGS=("FDAI_CONSOLE_V4_DEFAULT_LANG=${DEFAULT_LANG}")
+STENCIL_ENV_ARGS=("FDAI_CONSOLE_V1_DEFAULT_LANG=${DEFAULT_LANG}")
 if [[ -n "$STENCIL_PROFILE" ]]; then
   if ! command -v jq >/dev/null 2>&1; then
     echo "ERROR: jq is required to parse --stencil-profile" >&2
@@ -1372,7 +1372,10 @@ if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
   if [[ -z "$VERIFIED_INSTALL_RELEASE" && "$PUBLISH_RELEASE_HUB" -eq 0 && "$BUILD_FROM_SOURCE" -eq 0 && -z "$SOURCE_ACR" && -n "$RH_LATEST_ID" ]]; then
     RH_MANIFEST_REG="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '((.manifest | fromjson?) // {}) | (.distributions.oci.registry // .distributions.oci.source_acr // empty)' 2>/dev/null || true)"
     if [[ -z "$RH_MANIFEST_REG" ]]; then
-      RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v4/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
+      RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v1/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
+      if [[ -z "$RH_OCI_REF" ]]; then
+        RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v4/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
+      fi
       if [[ -n "$RH_OCI_REF" && "$RH_OCI_REF" == */* ]]; then
         RH_MANIFEST_REG="${RH_OCI_REF%%/*}"
       fi
@@ -1399,7 +1402,7 @@ fi
 
 if [[ -n "$SOURCE_REGISTRY" ]]; then
   echo "[deploy-console-azure] Importing prebuilt images from registry '${SOURCE_REGISTRY}' into '${ACR_NAME}' (no silent source fallback)..."
-  for pair in "fdai-console-v4:console-v4" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane"; do
+  for pair in "fdai-console-v1:console-v1" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane"; do
     dst_repo="${pair%%:*}"
     src_alt="${pair##*:}"
     imported=0
@@ -1408,19 +1411,28 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       pinned_image="$(application_image "$src_alt")" || exit 1
       src_selector="@${pinned_image##*@}"
     elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
-      manifest_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$src_alt" '
+      legacy_alt=""
+      [[ "$src_alt" == "console-v1" ]] && legacy_alt="console-v4"
+      manifest_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$src_alt" --arg legacy "$legacy_alt" '
         ((.manifest | fromjson?) // {}) as $m
         | (
             ($m.images[]? | select(.component == $comp) | (.image_digest // .digest // empty))
             // ($m.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
             // ($m.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+            // (if $legacy != "" then ($m.images[]? | select(.component == $legacy) | (.image_digest // .digest // empty)) else empty end)
+            // (if $legacy != "" then ($m.workloads[$legacy] | if type == "string" then . else (.image_digest // .digest // empty) end) else empty end)
+            // (if $legacy != "" then ($m.components[$legacy] | if type == "string" then . else (.image_digest // .digest // empty) end) else empty end)
           ) // empty
       ' 2>/dev/null | head -n 1 || true)"
       if [[ "$manifest_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
         src_selector="@${manifest_dg}"
       fi
     fi
-    for src_repo in "$dst_repo" "fdai/${src_alt}" "$src_alt"; do
+    src_repo_candidates=("$dst_repo" "fdai/${src_alt}" "$src_alt")
+    if [[ "$src_alt" == "console-v1" ]]; then
+      src_repo_candidates+=("fdai-console-v4" "fdai/console-v4" "console-v4")
+    fi
+    for src_repo in "${src_repo_candidates[@]}"; do
       if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${src_repo}${src_selector}" -t "${dst_repo}:${IMAGE_TAG}" --force -o none 2>/dev/null; then
         echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${src_repo}${src_selector} -> ${ACR_NAME}/${dst_repo}:${IMAGE_TAG}"
         imported=1
@@ -1464,13 +1476,13 @@ fi
 if [[ "$SKIP_BUILD" != "1" ]]; then
   echo "[deploy-console-azure] Building Pure-Rust release binaries..."
   cargo build --manifest-path "$ROOT/Cargo.toml" --release --locked \
-    -p fdai-console-v4 --bin fdai-console-v4 \
+    -p fdai-console-v1 --bin fdai-console-v1 \
     -p fdai-operator-service --bin fdai-operator-service \
     -p fdai-core-control-plane --bin fdai-core-control-plane
 
   WORK="$(mktemp -d /tmp/fdai-console-stack-XXXXXX)"
   mkdir -p "$WORK/console_rs" "$WORK/tools/architecture-diagrams/assets" "$WORK/docs"
-  cp "$ROOT/target/release/fdai-console-v4" "$WORK/fdai-console-v4"
+  cp "$ROOT/target/release/fdai-console-v1" "$WORK/fdai-console-v1"
   cp "$ROOT/target/release/fdai-operator-service" "$WORK/fdai-operator-service"
   cp "$ROOT/target/release/fdai-core-control-plane" "$WORK/fdai-core-control-plane"
   OPA_BIN_SRC="$(command -v opa || true)"
@@ -1519,7 +1531,7 @@ COPY rule-catalog /app/rule-catalog
 COPY config /app/config
 COPY policies /app/policies
 COPY docs/roadmap /app/docs/roadmap
-COPY fdai-console-v4 /app/fdai-console-v4
+COPY fdai-console-v1 /app/fdai-console-v1
 COPY console_rs/assets /app/console_rs/assets
 COPY tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 ENV FDAI_REPO_ROOT=/app \
@@ -1529,11 +1541,11 @@ ENV FDAI_REPO_ROOT=/app \
     CHROME_BIN=/usr/bin/chromium \
     FDAI_CHROMIUM_BIN=/usr/bin/chromium \
     FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
-    FDAI_CONSOLE_V4_HOST=0.0.0.0 \
-    FDAI_CONSOLE_V4_PORT=5290
+    FDAI_CONSOLE_V1_HOST=0.0.0.0 \
+    FDAI_CONSOLE_V1_PORT=5290
 USER 65532:65532
 EXPOSE 5290
-ENTRYPOINT ["/app/fdai-console-v4", "--host", "0.0.0.0", "--port", "5290"]
+ENTRYPOINT ["/app/fdai-console-v1", "--host", "0.0.0.0", "--port", "5290"]
 
 FROM base AS operator
 COPY fdai-operator-service /app/fdai-operator-service
@@ -1554,16 +1566,16 @@ ENTRYPOINT ["/app/fdai-core-control-plane", "--host", "0.0.0.0", "--port", "8014
 DOCKER_EOF
 
   az acr login -n "$ACR_NAME" >/dev/null
-  docker build -f "$WORK/Dockerfile.stack" --target console -t "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" "$WORK"
+  docker build -f "$WORK/Dockerfile.stack" --target console -t "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}" "$WORK"
   docker build -f "$WORK/Dockerfile.stack" --target operator -t "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" "$WORK"
   docker build -f "$WORK/Dockerfile.stack" --target core -t "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "$WORK"
-  docker push "${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}"
+  docker push "${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}"
   docker push "${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}"
   docker push "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
 
   if [[ "$PUBLISH_RELEASE_HUB" -eq 1 ]]; then
     echo "[deploy-console-azure] Publishing real built OCI manifests to Release Hub (${RELEASE_HUB_URL}) for ${RELEASE_VERSION}..."
-    for comp in console-v4 operator-service core-control-plane; do
+    for comp in console-v1 operator-service core-control-plane; do
       repo_ref="${ACR_LOGIN}/fdai-${comp}:${IMAGE_TAG}"
       repo_digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$repo_ref" 2>/dev/null || true)"
       img_digest="${repo_digest##*@}"
@@ -2332,7 +2344,7 @@ MIG_DOCKER_EOF
 
   CONSOLE_FQDN="$(az containerapp create -g "$RG" -n "$CA_CONSOLE_NAME" \
     --environment "$ENV_NAME" \
-    --image "$(application_image console-v4)" \
+    --image "$(application_image console-v1)" \
     --user-assigned "$UAMI_CONSOLE_ID" \
     --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
     --ingress external --target-port 5290 \
@@ -2356,8 +2368,8 @@ MIG_DOCKER_EOF
       AZURE_TENANT_ID="${TENANT_ID}" \
       FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
       FDAI_API_AUDIENCE="api://${APP_ID}" \
-      FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1 \
-      FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
+      FDAI_CONSOLE_V1_TRUST_EASY_AUTH=1 \
+      FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1 \
       FDAI_ALLOW_RUNTIME_5432_MUTATION=1 \
       FDAI_DATABASE_URL=secretref:fdai-database-url \
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
@@ -2376,7 +2388,7 @@ MIG_DOCKER_EOF
   fi
 
   az containerapp update -g "$RG" -n "$CA_CONSOLE_NAME" \
-    --set-env-vars "FDAI_CONSOLE_V4_CORS_ORIGINS=${CORS_ORIGINS}" "${STENCIL_ENV_ARGS[@]}" -o none
+    --set-env-vars "FDAI_CONSOLE_V1_CORS_ORIGINS=${CORS_ORIGINS}" "${STENCIL_ENV_ARGS[@]}" -o none
 
   patch_entra_app "$REDIRECTS_JSON"
 
@@ -2461,8 +2473,8 @@ AUTH_EOF
     UNAUTH_MUT="000"
     AUTH_BOUNDARY_OK=0
     for _ in $(seq 1 18); do
-      UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v4/meta" 2>/dev/null || echo 000)"
-      UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v4/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+      UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
+      UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
       if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
         echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
         exit 1
@@ -2659,7 +2671,7 @@ unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN
 
 if [[ -n "$REGISTERED_INSTALLATION" ]]; then
   # Render the pinned refs locally; the API server must never receive the template's default tags first.
-  for app_spec in 'core:core-control-plane:core-control-plane' 'operator:operator:operator-service' 'console-v4:console-v4:console-v4'; do
+  for app_spec in 'core:core-control-plane:core-control-plane' 'operator:operator:operator-service' 'console-v1:console-v1:console-v1'; do
     IFS=: read -r template container component <<<"$app_spec"
     image="$(application_image "$component")" || exit 1
     kubectl set image --local -f "$ROOT/deploy_rs/k8s-${template}-deployment.yaml" "${container}=${image}" -o yaml |
@@ -2668,7 +2680,7 @@ if [[ -n "$REGISTERED_INSTALLATION" ]]; then
 else
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-core-deployment.yaml" >/dev/null
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-operator-deployment.yaml" >/dev/null
-  kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-console-v4-deployment.yaml" >/dev/null
+  kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-console-v1-deployment.yaml" >/dev/null
 fi
 
 kubectl -n "$K8S_NAMESPACE" apply -f - <<SVC_EOF
@@ -2699,11 +2711,11 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: fdai-console-v4
+  name: fdai-console-v1
 spec:
   type: ${AKS_SERVICE_TYPE}
   selector:
-    app: fdai-console-v4
+    app: fdai-console-v1
   ports:
     - port: 80
       targetPort: 5290
@@ -2714,15 +2726,15 @@ if [[ -z "$REGISTERED_INSTALLATION" ]]; then
     "core-control-plane=${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" >/dev/null
   kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-operator-service \
     "operator=${ACR_LOGIN}/fdai-operator-service:${IMAGE_TAG}" >/dev/null
-  kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-console-v4 \
-    "console-v4=${ACR_LOGIN}/fdai-console-v4:${IMAGE_TAG}" >/dev/null
+  kubectl -n "$K8S_NAMESPACE" set image deployment/fdai-console-v1 \
+    "console-v1=${ACR_LOGIN}/fdai-console-v1:${IMAGE_TAG}" >/dev/null
 fi
 
 kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-core-control-plane --type=merge -p \
   '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-core-sa"}}}}' >/dev/null
 kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-operator-service --type=merge -p \
   '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-console-sa"}}}}' >/dev/null
-kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-console-v4 --type=merge -p \
+kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-console-v1 --type=merge -p \
   '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-console-sa"}}}}' >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
@@ -2767,7 +2779,7 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
   "${K8S_LLM_ENVS[@]}" >/dev/null
 
-kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v4 \
+kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-easy-auth-secret \
   --from=secret/fdai-control-token-secret \
@@ -2781,13 +2793,13 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v4 \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
-  FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 \
+  FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1 \
   "${STENCIL_ENV_ARGS[@]}" \
   "${K8S_LLM_ENVS[@]}" >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
 kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s
-kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-console-v4 --timeout=240s
+kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-console-v1 --timeout=240s
 
 REDIRECT_BASE="${CUSTOM_DOMAIN:+https://${CUSTOM_DOMAIN}}"
 if [[ -n "$REDIRECT_BASE" ]]; then
@@ -2798,4 +2810,4 @@ fi
 
 if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
-echo "[deploy-console-azure] NOTE: Expose fdai-console-v4 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."
+echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."

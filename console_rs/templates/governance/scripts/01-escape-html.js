@@ -200,7 +200,7 @@
       badgeEl.appendChild(document.createTextNode(String(label || "")));
     }
 
-    /* ── Humanize & Selection / Deep-Link Helpers (bridging fdaiV4Humanize & fdaiV4Selection) ── */
+    /* ── Humanize & Selection / Deep-Link Helpers (bridging fdaiV1Humanize & fdaiV1Selection) ── */
     const EXTRA_RESOURCE_TYPE_KO = {
       "resource-group": "리소스 그룹",
       "subscription": "Azure 구독",
@@ -339,8 +339,8 @@
         return `OPA 정책 규칙 · ${stem}`;
       }
       if (RULE_KEY_KO[low]) return RULE_KEY_KO[low];
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function") {
-        const fromShared = window.fdaiV4Humanize.ruleId(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function") {
+        const fromShared = window.fdaiV1Humanize.ruleId(s);
         if (fromShared && fromShared !== s && !fromShared.includes(".")) return fromShared;
       }
       if (low.includes("policy.required") || low.endsWith(".required")) {
@@ -471,10 +471,10 @@
     };
 
     function isGovEnglishLocale() {
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function") {
-        return Boolean(window.fdaiV4I18n.isEn());
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function") {
+        return Boolean(window.fdaiV1I18n.isEn());
       }
-      const prefLang = window.fdaiV4Prefs?.get?.()?.lang;
+      const prefLang = window.fdaiV1Prefs?.get?.()?.lang;
       if (prefLang === "en" || prefLang === "ko") return prefLang === "en";
       const docLang = String(document.documentElement.lang || "ko").trim().toLowerCase();
       return docLang === "en" || docLang.startsWith("en-");
@@ -503,8 +503,8 @@
       if (norm.includes("current resourcetype")) return "전체 리소스";
       if (compact.includes("roleassignment")) return "역할 할당 (RBAC)";
       if (compact.includes("outboundtraffic")) return "아웃바운드 트래픽";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function") {
-        const res = window.fdaiV4Humanize.resourceType(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.resourceType === "function") {
+        const res = window.fdaiV1Humanize.resourceType(s);
         const resLow = String(res || "").trim().toLowerCase();
         if (EXTRA_RESOURCE_TYPE_KO[resLow]) return EXTRA_RESOURCE_TYPE_KO[resLow];
         const resNorm = resLow.replace(/^[-_.\s]+|[-_.\s]+$/g, "").replace(/[-_.\s]+/g, " ");
@@ -542,14 +542,14 @@
       if (low === "governance.grant-exemption") return "거버넌스 예외 승인";
       if (low === "remediate.right-size-role") return "최소 권한 역할 조정";
       if (low.startsWith("remediate.")) {
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.remediationAction === "function") {
-          return window.fdaiV4Humanize.remediationAction(s);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
+          return window.fdaiV1Humanize.remediationAction(s);
         }
         return `자동 교정 · ${s.slice(10).replace(/[-_.]+/g, " ")}`;
       }
       if (low.startsWith("governance.")) return `거버넌스 조치 · ${s.slice(11).replace(/[-_.]+/g, " ")}`;
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.action === "function") {
-        return window.fdaiV4Humanize.action(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.action === "function") {
+        return window.fdaiV1Humanize.action(s);
       }
       return s;
     }
@@ -558,15 +558,15 @@
       const s = String(raw || "").trim();
       if (!s) return "정책 기준 준수";
       if (s.toLowerCase() === "remediate.right-size-role") return "최소 권한 역할 조정";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.remediationAction === "function") {
-        return window.fdaiV4Humanize.remediationAction(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
+        return window.fdaiV1Humanize.remediationAction(s);
       }
       return hAction(s);
     }
 
     function hSeverity(raw) {
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.severity === "function") {
-        return window.fdaiV4Humanize.severity(raw);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.severity === "function") {
+        return window.fdaiV1Humanize.severity(raw);
       }
       return String(raw || "미측정");
     }
@@ -618,8 +618,8 @@
       if (window.__govActiveTimezone) {
         return govFormatTimezone(isoOrMs, { timeOnly: true });
       }
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.localClock === "function") {
-        return window.fdaiV4Humanize.localClock(isoOrMs);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.localClock === "function") {
+        return window.fdaiV1Humanize.localClock(isoOrMs);
       }
       return govFormatTimezone(isoOrMs, { timeOnly: true });
     }
@@ -691,8 +691,8 @@
         if (tokenSet.has("operator")) return "운영자 서비스";
         return PANTHEON_ACTOR_KO.odin;
       }
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.actor === "function") {
-        return window.fdaiV4Humanize.actor(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.actor === "function") {
+        return window.fdaiV1Humanize.actor(s);
       }
       return s;
     }
@@ -702,8 +702,8 @@
       if (!s) return "미측정";
       const low = s.toLowerCase();
       if (EXTRA_MODE_KO[low]) return EXTRA_MODE_KO[low];
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.mode === "function") {
-        return window.fdaiV4Humanize.mode(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.mode === "function") {
+        return window.fdaiV1Humanize.mode(s);
       }
       return s;
     }
@@ -716,8 +716,8 @@
       if (window.__govActiveTimezone) {
         return govFormatTimezone(raw);
       }
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
-        return window.fdaiV4Humanize.timestamp(raw);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.timestamp === "function") {
+        return window.fdaiV1Humanize.timestamp(raw);
       }
       return govFormatTimezone(raw);
     }
@@ -784,8 +784,8 @@
       if (low.includes("subnet_of") || low.includes("in_subnet")) return "서브넷 소속";
       if (low.includes("routes_to") || low.includes("route")) return "트래픽 라우팅";
       if (low.includes("exposes")) return "엔드포인트 노출";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.linkType === "function") {
-        const res = window.fdaiV4Humanize.linkType(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.linkType === "function") {
+        const res = window.fdaiV1Humanize.linkType(s);
         if (res && res !== s) return res;
       }
       return s.replace(/[_-]+/g, " ");
@@ -793,8 +793,8 @@
 
     function hCleanParens(raw) {
       const s = String(raw || "");
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.cleanParens === "function") {
-        return window.fdaiV4Humanize.cleanParens(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.cleanParens === "function") {
+        return window.fdaiV1Humanize.cleanParens(s);
       }
       return s.replace(/\(([^()]*\([^()]+\)[^()]*)\)/g, "$1");
     }
@@ -802,8 +802,8 @@
     function hShortSub(raw) {
       const s = String(raw || "").trim();
       if (!s) return "전체 구독";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.shortSubscription === "function") {
-        return window.fdaiV4Humanize.shortSubscription(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") {
+        return window.fdaiV1Humanize.shortSubscription(s);
       }
       if (/^scope-[0-9a-f]{10,}$/i.test(s)) return `구독 범위 · ${s.slice(6, 12)}`;
       if (/^ME-MngEnv/i.test(s)) return `관리 구독 (${s.slice(-6)})`;
@@ -814,8 +814,8 @@
     function hShortResId(raw) {
       const s = String(raw || "").trim();
       if (!s) return "-";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.shortResourceId === "function") {
-        return window.fdaiV4Humanize.shortResourceId(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortResourceId === "function") {
+        return window.fdaiV1Humanize.shortResourceId(s);
       }
       return shortRefName(s);
     }
@@ -823,8 +823,8 @@
     function hWorkflowName(raw) {
       const s = String(raw || "").trim();
       if (!s) return "자동화 워크플로";
-      if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.workflowName === "function") {
-        const res = window.fdaiV4Humanize.workflowName(s);
+      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.workflowName === "function") {
+        const res = window.fdaiV1Humanize.workflowName(s);
         if (res && res !== s) return res;
       }
       const base = s.replace(/\.v\d+\.\d+\.\d+\.yaml$/i, "").replace(/\.yaml$/i, "");
@@ -925,7 +925,7 @@
             const data = await resp.json().catch(() => null);
             return { ok: resp.ok, status: resp.status, data };
           }
-          const live = window.fdaiV4Live;
+          const live = window.fdaiV1Live;
           return live && typeof live.fetchJson === "function" ? await live.fetchJson(url) : { ok: false, status: 0, data: null };
         } catch (err) {
           if (err && err.name === "AbortError") return { ok: false, aborted: true, status: 0, data: null };
@@ -1094,8 +1094,8 @@
     }
 
     function selGetItem() {
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.getSelectedItem === "function") {
-        return window.fdaiV4Selection.getSelectedItem() || "";
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.getSelectedItem === "function") {
+        return window.fdaiV1Selection.getSelectedItem() || "";
       }
       try {
         return (new URLSearchParams(location.search || "").get("item") || "").trim();
@@ -1104,8 +1104,8 @@
 
     function selSetItem(itemId, opts) {
       const clean = itemId == null ? "" : String(itemId).trim();
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
-        try { window.fdaiV4Selection.setSelectedItem(clean || null, opts || {}); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.setSelectedItem === "function") {
+        try { window.fdaiV1Selection.setSelectedItem(clean || null, opts || {}); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
       }
       try {
         const url = new URL(location.href);
@@ -1118,16 +1118,16 @@
     }
 
     function selBuildUrl(panelId, itemId, extra) {
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function") {
-        return window.fdaiV4Selection.buildItemUrl(panelId, itemId, extra);
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function") {
+        return window.fdaiV1Selection.buildItemUrl(panelId, itemId, extra);
       }
       return `/governance/${encodeURIComponent(panelId)}${itemId ? `?item=${encodeURIComponent(itemId)}` : ""}`;
     }
 
     function selFocusEl(el) {
       if (!el) return;
-      if (window.fdaiV4Selection && typeof window.fdaiV4Selection.focusItemElement === "function") {
-        window.fdaiV4Selection.focusItemElement(el);
+      if (window.fdaiV1Selection && typeof window.fdaiV1Selection.focusItemElement === "function") {
+        window.fdaiV1Selection.focusItemElement(el);
       } else {
         try { el.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
       }
@@ -1889,26 +1889,26 @@
 
     function shimmerBorder(el, ms) {
       if (typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion()) return;
-      if (el && isGovernanceLiveMode() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.border === "function") {
-        window.fdaiV4Shimmer.border(el, ms || 1100);
+      if (el && isGovernanceLiveMode() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
+        window.fdaiV1Shimmer.border(el, ms || 1100);
       }
     }
     function shimmerBg(el, ms) {
       if (typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion()) return;
-      if (el && isGovernanceLiveMode() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.bg === "function") {
-        window.fdaiV4Shimmer.bg(el, ms || 1100);
+      if (el && isGovernanceLiveMode() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.bg === "function") {
+        window.fdaiV1Shimmer.bg(el, ms || 1100);
       }
     }
     function shimmerPulse(el, ms) {
       if (typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion()) return;
-      if (el && isGovernanceLiveMode() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
-        window.fdaiV4Shimmer.pulse(el, ms || 1150);
+      if (el && isGovernanceLiveMode() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.pulse === "function") {
+        window.fdaiV1Shimmer.pulse(el, ms || 1150);
       }
     }
     function shimmerStream(el, on) {
       const reduced = typeof govPrefersReducedMotion === "function" && govPrefersReducedMotion();
-      if (el && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
-        window.fdaiV4Shimmer.markStreaming(el, Boolean(on && !reduced && isGovernanceLiveMode()));
+      if (el && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
+        window.fdaiV1Shimmer.markStreaming(el, Boolean(on && !reduced && isGovernanceLiveMode()));
       }
     }
 

@@ -175,7 +175,7 @@ impl SlackRuntimeConfig {
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/messages"));
+            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v1/chat/messages"));
         let public_url_raw = lookup("FDAI_CONSOLE_PUBLIC_URL");
         let (console_public_url, console_url_is_local) =
             crate::slack_channel_formatter::resolve_console_public_base_url(

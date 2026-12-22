@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const t = (ko, en) => (window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(ko, en) : ko);
+  const t = (ko, en) => (window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko, en) : ko);
   const isLive = () => {
     const mode = document.body?.getAttribute("data-console-mode") || window.fdaiConsoleMode || "live";
     return String(mode).toLowerCase() !== "sample";
@@ -201,7 +201,7 @@
       return null;
     }
     try {
-      const resp = await fetch("/api/v4/settings/iam/vm-forensic-danger-zone", {
+      const resp = await fetch("/api/v1/settings/iam/vm-forensic-danger-zone", {
         method: "GET",
         headers: { Accept: "application/json" },
         signal,
@@ -244,7 +244,7 @@
       }
       const actorPrincipal = (document.getElementById("slIamSelfPrincipal")?.textContent || "console-owner").trim();
       const idemKey = `vm-dz-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      const resp = await fetch("/api/v4/settings/iam/vm-forensic-danger-zone", {
+      const resp = await fetch("/api/v1/settings/iam/vm-forensic-danger-zone", {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -371,7 +371,7 @@
         },
       };
       const chosen = presets[scenario] || presets.oob_private_fim;
-      const resp = await fetch("/api/v4/settings/iam/vm-forensic-danger-zone/evaluate", {
+      const resp = await fetch("/api/v1/settings/iam/vm-forensic-danger-zone/evaluate", {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({

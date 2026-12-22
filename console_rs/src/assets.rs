@@ -208,7 +208,7 @@ pub fn asset_version_token(asset_file: &str) -> &'static str {
         "fdai-advisor-inline.js" => prebuilt_advisor_inline_js().version.as_str(),
         "fdai-subscription-shield-inline.js" => prebuilt_subscription_shield_js().version.as_str(),
         "fdai-threat-map-webgl.js" => prebuilt_threat_map_webgl_js().version.as_str(),
-        _ => "v4",
+        _ => "v1",
     }
 }
 
@@ -234,7 +234,7 @@ fn serve_prebuilt_response(
         "public, max-age=300, must-revalidate"
     };
     let etag_val = HeaderValue::from_str(&prebuilt.etag)
-        .unwrap_or_else(|_| HeaderValue::from_static("\"v4\""));
+        .unwrap_or_else(|_| HeaderValue::from_static("\"v1\""));
     if let Some(inm) = headers
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
@@ -410,7 +410,7 @@ pub fn domain_asset_version_token(domain: &str, extension: &str) -> String {
     }
     let version = domain_asset_source(domain, content_type)
         .map(|body| short_content_hash(body.as_bytes()))
-        .unwrap_or_else(|| String::from("v4"));
+        .unwrap_or_else(|| String::from("v1"));
     if !crate::template_loader::dev_reload_enabled() {
         let cache = DOMAIN_ASSET_VERSION_CACHE.get_or_init(|| StdRwLock::new(HashMap::new()));
         if let Ok(mut guard) = cache.write() {

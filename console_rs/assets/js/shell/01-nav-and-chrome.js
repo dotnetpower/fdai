@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  // Deduplicate redundant concurrent/burst GET /api/v4/* calls during page boot & hydration (B9)
+  // Deduplicate redundant concurrent/burst GET /api/v1/* calls during page boot & hydration (B9)
   if (typeof window !== "undefined" && typeof window.fetch === "function" && !window.__fdaiGetDedupInstalled) {
     window.__fdaiGetDedupInstalled = true;
     const origFetch = window.fetch.bind(window);
@@ -11,7 +11,7 @@
     window.fetch = function (input, init) {
       const rawUrl = typeof input === "string" ? input : (input && typeof input.url === "string" ? input.url : "");
       const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
-      const apiIdx = rawUrl.indexOf("/api/v4/");
+      const apiIdx = rawUrl.indexOf("/api/v1/");
       const key = apiIdx >= 0 ? rawUrl.slice(apiIdx) : "";
       const cacheable = method === "GET"
         && key.length > 0
@@ -45,8 +45,8 @@
   }
 
   function tUi(ko, en) {
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-      return window.fdaiV4I18n.t(ko, en);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+      return window.fdaiV1I18n.t(ko, en);
     }
     let lang = "";
     try {
@@ -54,7 +54,7 @@
       if (parsed && (parsed.lang === "en" || parsed.lang === "ko")) lang = parsed.lang;
     } catch (_e) { /* ignore storage restrictions */ }
     if (!lang) {
-      lang = (window.fdaiV4Prefs && window.fdaiV4Prefs.lang) ||
+      lang = (window.fdaiV1Prefs && window.fdaiV1Prefs.lang) ||
         (document.documentElement && document.documentElement.lang) || "ko";
     }
     return String(lang).toLowerCase().startsWith("en") ? en : ko;
@@ -174,7 +174,7 @@
     }
   ];
 
-  const STENCIL_CFG = (typeof window !== "undefined" && window.__FDAI_V4_STENCIL__) || null;
+  const STENCIL_CFG = (typeof window !== "undefined" && window.__FDAI_V1_STENCIL__) || null;
   const STENCIL_ACTIVE = Boolean(STENCIL_CFG && STENCIL_CFG.active);
   const STENCIL_ENABLED_SET = STENCIL_ACTIVE && Array.isArray(STENCIL_CFG.enabledPanels)
     ? new Set(STENCIL_CFG.enabledPanels)
@@ -437,7 +437,7 @@
       return parts[1];
     }
     if (parts.length === 1) return parts[0];
-    const boot = window.__FDAI_V4_BOOTSTRAP__;
+    const boot = window.__FDAI_V1_BOOTSTRAP__;
     if (boot && typeof boot.defaultPanel === "string" && boot.defaultPanel) return boot.defaultPanel;
     return "";
   }
@@ -615,8 +615,8 @@
 
   window.fdaiPanelUrl = panelUrl;
   window.fdaiResolvePanelFromLocation = panelFromLocation;
-  window.fdaiV4NavigatePanel = navigatePanel;
-  window.fdaiV4ActivatePanel = (panelId, pushHistory) => navigatePanel(panelId, !pushHistory);
+  window.fdaiV1NavigatePanel = navigatePanel;
+  window.fdaiV1ActivatePanel = (panelId, pushHistory) => navigatePanel(panelId, !pushHistory);
   window.fdaiNavigatePanel = navigatePanel;
 
   const SELECTION_COMPAT_KEYS = [
@@ -849,7 +849,7 @@
     window.setTimeout(() => el.classList.remove("is-deeplink-focus"), 2400);
   }
 
-  window.fdaiV4Selection = {
+  window.fdaiV1Selection = {
     getSelectedItem: getSelectedItemFromUrl,
     setSelectedItem: setSelectedItemInUrl,
     clearSelectedItem: (opts) => setSelectedItemInUrl(null, Object.assign({ clearCompat: true }, opts || {})),
@@ -983,8 +983,8 @@
   let liveMenuBadges = {};
 
   function isShellLiveMode() {
-    if (window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function") {
-      return window.fdaiV4Live.isLiveMode();
+    if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
+      return window.fdaiV1Live.isLiveMode();
     }
     const active = document.querySelector("[data-data-mode].is-active");
     return !active || active.getAttribute("data-data-mode") === "live";
@@ -1130,7 +1130,7 @@
   }
 
   function renderExplorerLink(it, domId) {
-    const tExp = (ko) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko) : ko);
+    const tExp = (ko) => (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function" ? window.fdaiV1I18n.t(ko) : ko);
     const activeParentId = PANEL_NAV_PARENT_MAP.get(currentPanelId);
     const isChild = it.child === true;
     const isCurrent = it.id === currentPanelId;
@@ -1164,7 +1164,7 @@
       ? NAV_DOMAINS
       : (isLabsOnly ? [labsDomainObj] : isSettingsOnly ? [settingsDomainObj] : NAV_DOMAINS.filter((d) => d.id === explorerDomainId));
     const curDom = isLabsOnly ? labsDomainObj : isSettingsOnly ? settingsDomainObj : (NAV_DOMAINS.find((d) => d.id === explorerDomainId) || NAV_DOMAINS[0] || settingsDomainObj);
-    const tExp = (ko) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko) : ko);
+    const tExp = (ko) => (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function" ? window.fdaiV1I18n.t(ko) : ko);
     const totalVisibleMenus = NAV_DOMAINS.reduce((acc, d) => acc + (d.items ? d.items.length : 0), 0) + (isStencilPanelEnabled("command-deck-chat") ? 1 : 0);
     const headTitle = explorerShowAll
       ? tExp(`전체 메뉴 (${totalVisibleMenus})`)
@@ -1200,8 +1200,8 @@
       </div>
       ${domainsToShow.map(renderDomainSection).join("")}
     `;
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.applyLocale === "function") {
-      try { window.fdaiV4I18n.applyLocale(undefined, explorer); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.applyLocale === "function") {
+      try { window.fdaiV1I18n.applyLocale(undefined, explorer); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
     }
     document.getElementById("explorerScopeBtn")?.addEventListener("click", (e) => {
       e.stopPropagation();
@@ -1350,7 +1350,7 @@
     try {
       const [readyRes, sessRes] = await Promise.all([
         fetch("/readyz", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null),
-        fetch("/api/v4/chat/sessions", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null),
+        fetch("/api/v1/chat/sessions", { headers: { Accept: "application/json" } }).then((r) => r.ok ? r.json() : null).catch(() => null),
       ]);
       liveChatReadySummary = readyRes;
       const items = Array.isArray(sessRes?.items) ? sessRes.items
@@ -1359,8 +1359,8 @@
         : [];
       const fmtTs = (iso) => {
         if (!iso) return "로컬 DB 실측";
-        if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.timestamp === "function") {
-          return window.fdaiV4Humanize.timestamp(iso);
+        if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.timestamp === "function") {
+          return window.fdaiV1Humanize.timestamp(iso);
         }
         return String(iso);
       };
@@ -1405,7 +1405,7 @@
     const scroller = document.getElementById("chatTranscript");
     if (!inner) return;
     try {
-      const resp = await fetch(`/api/v4/chat/sessions/${encodeURIComponent(safeSid)}/turns`, {
+      const resp = await fetch(`/api/v1/chat/sessions/${encodeURIComponent(safeSid)}/turns`, {
         headers: { Accept: "application/json" },
       });
       if (!resp.ok) return;
@@ -1603,7 +1603,7 @@
     if (!inner) return;
     if (isShellLiveMode()) {
       if (!thread || (!thread.user && !(thread.messages && thread.messages.length))) {
-        const pulse = window.fdaiV4Live && typeof window.fdaiV4Live.getLastPulse === "function" ? window.fdaiV4Live.getLastPulse() : null;
+        const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
         const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
         const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
         const statusDesc = (opUp || dbUp)
@@ -1670,7 +1670,7 @@
     const liveDotPill = document.getElementById("chatLiveStatusPill");
     if (liveDotPill) {
       if (liveMode) {
-        const pulse = window.fdaiV4Live && typeof window.fdaiV4Live.getLastPulse === "function" ? window.fdaiV4Live.getLastPulse() : null;
+        const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
         const opUp = Boolean(liveChatReadySummary && liveChatReadySummary.operator_service_reachable);
         const dbUp = Boolean((liveChatReadySummary && liveChatReadySummary.db_configured) || (pulse && pulse.measurement_status === "measured"));
         liveDotPill.className = `cs-badge ${(opUp || dbUp) ? "tone-live" : "tone-neutral"}`;
@@ -1688,7 +1688,7 @@
     if (inspPane) {
       const surfaceMode = chatFullscreen ? "fullscreen" : "sidebar";
       const visOn = window.fdaiChatVisuals ? window.fdaiChatVisuals.isEnabled(surfaceMode) : chatFullscreen;
-      const pulseForSig = liveMode && window.fdaiV4Live && typeof window.fdaiV4Live.getLastPulse === "function" ? window.fdaiV4Live.getLastPulse() : null;
+      const pulseForSig = liveMode && window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
       const nextInspSig = JSON.stringify([
         liveMode,
         surfaceMode,
@@ -1712,7 +1712,7 @@
               </button>
             </div>`;
       if (liveMode) {
-        const pulse = window.fdaiV4Live && typeof window.fdaiV4Live.getLastPulse === "function" ? window.fdaiV4Live.getLastPulse() : null;
+        const pulse = window.fdaiV1Live && typeof window.fdaiV1Live.getLastPulse === "function" ? window.fdaiV1Live.getLastPulse() : null;
         const measured = pulse && pulse.measurement_status === "measured";
         const resTxt = measured && pulse.ontology_resources_total != null ? `${Number(pulse.ontology_resources_total).toLocaleString()}개 실측` : "미측정";
         const syncTxt = measured ? "실시간 연결됨" : "미측정";
