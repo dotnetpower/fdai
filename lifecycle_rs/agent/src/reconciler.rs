@@ -187,6 +187,7 @@ struct SignedReportInput<'a> {
     summary: &'a str,
     observed_schema_revision: Option<u64>,
     observed_health: Option<&'a str>,
+    observed_edition: Option<&'a str>,
 }
 
 impl AgentReconciler {
@@ -286,6 +287,9 @@ impl AgentReconciler {
         if let Some(h) = input.observed_health {
             payload["observed_health"] = json!(h);
         }
+        if let Some(ed) = input.observed_edition {
+            payload["observed_edition"] = json!(ed);
+        }
         if let Some((release_id, image_digest)) = rollback {
             let proof = canonical_json_bytes(&json!({
                 "schema": "fdai.lifecycle.rollback-readback.v1",
@@ -330,6 +334,17 @@ impl AgentReconciler {
         health: &str,
         schema_revision: u64,
     ) -> Result<(), String> {
+        self.post_signed_state_with_edition(current_release, None, health, schema_revision)
+            .await
+    }
+
+    pub async fn post_signed_state_with_edition(
+        &self,
+        current_release: Option<&str>,
+        current_edition: Option<&str>,
+        health: &str,
+        schema_revision: u64,
+    ) -> Result<(), String> {
         let reported_at = format_utc_rfc3339_now();
         let signed_body = canonical_json_bytes(&json!({
             "installation_id": self.config.installation_id,
@@ -339,13 +354,16 @@ impl AgentReconciler {
             "schema_revision": schema_revision,
         }));
         let sig = B64.encode(self.keypair.sign(&signed_body).as_ref());
-        let payload = json!({
+        let mut payload = json!({
             "reported_at": reported_at,
             "current_release": current_release,
             "health": health,
             "schema_revision": schema_revision,
             "signature": sig,
         });
+        if let Some(ed) = current_edition {
+            payload["current_edition"] = json!(ed);
+        }
         let url = format!(
             "{}/v1/installations/{}/state",
             self.config.hub_url, self.config.installation_id
@@ -413,6 +431,9 @@ impl AgentReconciler {
                 target_release_id: plan.target_release_id.clone(),
                 previous_images: Default::default(),
                 target_images: plan.target_images.clone(),
+                target_edition: plan.target_edition.clone(),
+                previous_stencil_env: Default::default(),
+                target_stencil_env: plan.target_stencil_env.clone(),
                 phase: TransitionPhase::Rejected,
                 fencing_generation: journal.fencing_generation,
                 attempts: 1,
@@ -430,6 +451,7 @@ impl AgentReconciler {
                     summary: &rej.detail,
                     observed_schema_revision: None,
                     observed_health: None,
+                    observed_edition: None,
                 })
                 .await;
             return Ok(ReconcileOutcome::Rejected {
@@ -438,11 +460,23 @@ impl AgentReconciler {
             });
         }
 
-        // 1. Snapshot previous images for tested rollback before any mutation.
+        let is_edition_upgrade = plan.plan_type == "edition-upgrade";
+        // 1. Snapshot previous images and/or stencil env for tested rollback before any mutation.
         let components: Vec<String> = plan.target_images.keys().cloned().collect();
-        let previous_images = executor
-            .snapshot_current_images(&self.config.namespace, &components)
-            .await?;
+        let previous_images = if components.is_empty() {
+            std::collections::BTreeMap::new()
+        } else {
+            executor
+                .snapshot_current_images(&self.config.namespace, &components)
+                .await?
+        };
+        let previous_stencil_env = if is_edition_upgrade || !plan.target_stencil_env.is_empty() {
+            executor
+                .snapshot_current_stencil_env(&self.config.namespace)
+                .await?
+        } else {
+            std::collections::BTreeMap::new()
+        };
 
         // 2. Mandatory dry-run safeguard before mutating live workloads.
         if let Err(dry_err) = executor
@@ -465,6 +499,9 @@ impl AgentReconciler {
                 target_release_id: plan.target_release_id.clone(),
                 previous_images,
                 target_images: plan.target_images.clone(),
+                target_edition: plan.target_edition.clone(),
+                previous_stencil_env,
+                target_stencil_env: plan.target_stencil_env.clone(),
                 phase: TransitionPhase::Failed,
                 fencing_generation: journal.fencing_generation,
                 attempts: 1,
@@ -481,6 +518,7 @@ impl AgentReconciler {
                 summary: &dry_err,
                 observed_schema_revision: None,
                 observed_health: None,
+                observed_edition: None,
             })
             .await?;
             return Ok(ReconcileOutcome::Failed {
@@ -514,6 +552,9 @@ impl AgentReconciler {
                 target_release_id: plan.target_release_id.clone(),
                 previous_images: previous_images.clone(),
                 target_images: plan.target_images.clone(),
+                target_edition: plan.target_edition.clone(),
+                previous_stencil_env: previous_stencil_env.clone(),
+                target_stencil_env: plan.target_stencil_env.clone(),
                 phase: TransitionPhase::Applying,
                 fencing_generation: gen,
                 attempts: 1,
@@ -522,10 +563,14 @@ impl AgentReconciler {
             },
         );
         journal.save_atomic(&self.config.journal_path)?;
-        let start_summary = format!(
-            "applying digest-pinned release {} (generation {gen}, key {idem_key})",
-            plan.target_release_id
-        );
+        let start_summary = if let Some(ref ed) = plan.target_edition {
+            format!("applying edition-upgrade to {ed} (generation {gen}, key {idem_key})")
+        } else {
+            format!(
+                "applying digest-pinned release {} (generation {gen}, key {idem_key})",
+                plan.target_release_id
+            )
+        };
         self.post_signed_report(SignedReportInput {
             plan: &plan,
             attempt: 1,
@@ -534,51 +579,25 @@ impl AgentReconciler {
             summary: &start_summary,
             observed_schema_revision: None,
             observed_health: None,
+            observed_edition: None,
         })
         .await?;
 
         // 4. Cross-registry digest sync (when Release source registry differs from local ACR)
         //    before mutating database schema or live workloads.
-        if let Err(sync_err) = executor
-            .sync_target_images(
-                &self.config.registry_prefix,
-                plan.target_source_registry.as_deref(),
-                &plan.target_images,
-            )
-            .await
-        {
-            if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
-                slot.phase = TransitionPhase::Failed;
-                slot.attempts = 2;
-                slot.reason_code = String::from("image_sync_failed");
-                slot.updated_at = format_utc_rfc3339_now();
-            }
-            journal.save_atomic(&self.config.journal_path)?;
-            self.post_signed_report(SignedReportInput {
-                plan: &plan,
-                attempt: 2,
-                outcome: "failed",
-                reason_code: "image_sync_failed",
-                summary: &sync_err,
-                observed_schema_revision: Some(journal.current_schema_revision),
-                observed_health: Some("healthy"),
-            })
-            .await?;
-            return Ok(ReconcileOutcome::Failed {
-                plan_id: plan.plan_id,
-                reason_code: String::from("image_sync_failed"),
-            });
-        }
-
-        // 5. Schema expand + workload rollout + independent health observation.
-        let expand_res = executor.apply_schema_expand(&plan).await;
-        let new_schema = match expand_res {
-            Ok(sr) => sr.unwrap_or(journal.current_schema_revision),
-            Err(err) => {
+        if !plan.target_images.is_empty() {
+            if let Err(sync_err) = executor
+                .sync_target_images(
+                    &self.config.registry_prefix,
+                    plan.target_source_registry.as_deref(),
+                    &plan.target_images,
+                )
+                .await
+            {
                 if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
                     slot.phase = TransitionPhase::Failed;
                     slot.attempts = 2;
-                    slot.reason_code = String::from("schema_expand_failed");
+                    slot.reason_code = String::from("image_sync_failed");
                     slot.updated_at = format_utc_rfc3339_now();
                 }
                 journal.save_atomic(&self.config.journal_path)?;
@@ -586,27 +605,72 @@ impl AgentReconciler {
                     plan: &plan,
                     attempt: 2,
                     outcome: "failed",
-                    reason_code: "schema_expand_failed",
-                    summary: &err,
+                    reason_code: "image_sync_failed",
+                    summary: &sync_err,
                     observed_schema_revision: Some(journal.current_schema_revision),
-                    observed_health: Some("degraded"),
+                    observed_health: Some("healthy"),
+                    observed_edition: journal.current_edition.as_deref(),
                 })
                 .await?;
                 return Ok(ReconcileOutcome::Failed {
                     plan_id: plan.plan_id,
-                    reason_code: String::from("schema_expand_failed"),
+                    reason_code: String::from("image_sync_failed"),
                 });
+            }
+        }
+
+        // 5. Schema expand + workload/stencil rollout + independent health observation.
+        let new_schema = if is_edition_upgrade && plan.target_images.is_empty() {
+            journal.current_schema_revision
+        } else {
+            match executor.apply_schema_expand(&plan).await {
+                Ok(sr) => sr.unwrap_or(journal.current_schema_revision),
+                Err(err) => {
+                    if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
+                        slot.phase = TransitionPhase::Failed;
+                        slot.attempts = 2;
+                        slot.reason_code = String::from("schema_expand_failed");
+                        slot.updated_at = format_utc_rfc3339_now();
+                    }
+                    journal.save_atomic(&self.config.journal_path)?;
+                    self.post_signed_report(SignedReportInput {
+                        plan: &plan,
+                        attempt: 2,
+                        outcome: "failed",
+                        reason_code: "schema_expand_failed",
+                        summary: &err,
+                        observed_schema_revision: Some(journal.current_schema_revision),
+                        observed_health: Some("degraded"),
+                        observed_edition: journal.current_edition.as_deref(),
+                    })
+                    .await?;
+                    return Ok(ReconcileOutcome::Failed {
+                        plan_id: plan.plan_id,
+                        reason_code: String::from("schema_expand_failed"),
+                    });
+                }
             }
         };
 
-        let apply_res = executor
-            .apply_upgrade(
-                &self.config.namespace,
-                &self.config.registry_prefix,
-                &plan.target_images,
-                self.config.rollout_timeout_secs,
-            )
-            .await;
+        let apply_res = if is_edition_upgrade {
+            executor
+                .apply_stencil_env(
+                    &self.config.namespace,
+                    &plan.target_stencil_env,
+                    plan.entitlement_carrier_handoff.as_ref(),
+                    self.config.rollout_timeout_secs,
+                )
+                .await
+        } else {
+            executor
+                .apply_upgrade(
+                    &self.config.namespace,
+                    &self.config.registry_prefix,
+                    &plan.target_images,
+                    self.config.rollout_timeout_secs,
+                )
+                .await
+        };
 
         let observation = match apply_res {
             Ok(_) => {
@@ -615,13 +679,25 @@ impl AgentReconciler {
                     slot.updated_at = format_utc_rfc3339_now();
                 }
                 journal.save_atomic(&self.config.journal_path)?;
-                executor
-                    .observe_health(
-                        &self.config.namespace,
-                        &plan.target_images,
-                        self.config.rollout_timeout_secs,
-                    )
-                    .await
+                if is_edition_upgrade {
+                    let target_ed = plan.target_edition.as_deref().unwrap_or("");
+                    executor
+                        .observe_stencil_env(
+                            &self.config.namespace,
+                            target_ed,
+                            &plan.target_stencil_env,
+                            self.config.rollout_timeout_secs,
+                        )
+                        .await
+                } else {
+                    executor
+                        .observe_health(
+                            &self.config.namespace,
+                            &plan.target_images,
+                            self.config.rollout_timeout_secs,
+                        )
+                        .await
+                }
             }
             Err(err) => Err(err),
         };
@@ -629,7 +705,11 @@ impl AgentReconciler {
         match observation {
             Ok(obs) if obs.healthy => {
                 journal.last_applied_sequence = plan.sequence;
-                journal.current_release = Some(plan.target_release_id.clone());
+                if is_edition_upgrade {
+                    journal.current_edition = plan.target_edition.clone();
+                } else {
+                    journal.current_release = Some(plan.target_release_id.clone());
+                }
                 if new_schema >= journal.current_schema_revision {
                     journal.current_schema_revision = new_schema;
                 }
@@ -648,11 +728,13 @@ impl AgentReconciler {
                     summary: &obs.summary,
                     observed_schema_revision: Some(journal.current_schema_revision),
                     observed_health: Some("healthy"),
+                    observed_edition: journal.current_edition.as_deref(),
                 })
                 .await?;
                 let _ = self
-                    .post_signed_state(
+                    .post_signed_state_with_edition(
                         journal.current_release.as_deref(),
+                        journal.current_edition.as_deref(),
                         "healthy",
                         journal.current_schema_revision,
                     )
@@ -672,13 +754,23 @@ impl AgentReconciler {
                     slot.updated_at = format_utc_rfc3339_now();
                 }
                 journal.save_atomic(&self.config.journal_path)?;
-                let rb = executor
-                    .rollback(
-                        &self.config.namespace,
-                        &previous_images,
-                        self.config.rollout_timeout_secs,
-                    )
-                    .await;
+                let rb = if is_edition_upgrade {
+                    executor
+                        .rollback_stencil_env(
+                            &self.config.namespace,
+                            &previous_stencil_env,
+                            self.config.rollout_timeout_secs,
+                        )
+                        .await
+                } else {
+                    executor
+                        .rollback(
+                            &self.config.namespace,
+                            &previous_images,
+                            self.config.rollout_timeout_secs,
+                        )
+                        .await
+                };
                 match rb {
                     Ok(rb_obs) if rb_obs.healthy => {
                         if let Some(slot) = journal.transitions.get_mut(&plan.plan_id) {
@@ -708,6 +800,7 @@ impl AgentReconciler {
                             summary: &rb_summary,
                             observed_schema_revision: Some(journal.current_schema_revision),
                             observed_health: Some("healthy"),
+                            observed_edition: journal.current_edition.as_deref(),
                         }, console_readback)
                         .await?;
                         Ok(ReconcileOutcome::RolledBack {
@@ -736,6 +829,7 @@ impl AgentReconciler {
                             summary: &fail_summary,
                             observed_schema_revision: Some(journal.current_schema_revision),
                             observed_health: Some("unhealthy"),
+                            observed_edition: journal.current_edition.as_deref(),
                         })
                         .await?;
                         Ok(ReconcileOutcome::Failed {

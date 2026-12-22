@@ -126,6 +126,8 @@ VERIFY_LIVE=1
 DRY_RUN=0
 ENROLLMENT_TENANT=""
 ACTIVATE_EXISTING=0
+UPGRADE_EDITION_IN_PLACE=0
+ATTACH_UPGRADE_PROFILE=0
 VERIFIED_INSTALL_RELEASE=""
 REGISTERED_INSTALLATION=""
 
@@ -483,6 +485,8 @@ while [[ $# -gt 0 ]]; do
     --release-version) RELEASE_VERSION="$2"; shift 2 ;;
     --publish-release-hub) PUBLISH_RELEASE_HUB=1; shift ;;
     --edition) EDITION="$2"; shift 2 ;;
+    --upgrade-edition) EDITION="$2"; UPGRADE_EDITION_IN_PLACE=1; shift 2 ;;
+    --attach-upgrade-profile) ATTACH_UPGRADE_PROFILE=1; shift ;;
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
@@ -1194,6 +1198,10 @@ if [[ "$ACTIVATE_EXISTING" -eq 1 && -z "$RG" ]]; then
   echo "ERROR: existing activation requires the original resource group." >&2
   exit 2
 fi
+if [[ ( "$UPGRADE_EDITION_IN_PLACE" -eq 1 || "$ATTACH_UPGRADE_PROFILE" -eq 1 ) && -z "$RG" ]]; then
+  echo "ERROR: --upgrade-edition and --attach-upgrade-profile require the existing --resource-group." >&2
+  exit 2
+fi
 if [[ -n "${ENROLLMENT_TENANT:-}" ]] && {
   [[ "$DRY_RUN" -eq 1 || -z "$SUBSCRIPTION_ID" || -z "$RELEASE_HUB_URL" ||
      "$BUILD_FROM_SOURCE" -eq 1 || "$PUBLISH_RELEASE_HUB" -eq 1 || -n "$SOURCE_ACR" || "$VERIFY_LIVE" -ne 1 ||
@@ -1272,6 +1280,11 @@ if [[ "$RUNTIME" == "aks" ]]; then
   DB_PROFILE_LABEL="$( [[ "$DATABASE_MODE" == "managed" ]] && echo "postgres-flex" || echo "postgres-aks" )"
 else
   DB_PROFILE_LABEL="$( [[ "$DATABASE_MODE" == "managed" ]] && echo "postgres-flex" || echo "postgres-aca" )"
+fi
+
+if [[ "$DRY_RUN" == "1" && ( "$UPGRADE_EDITION_IN_PLACE" -eq 1 || "$ATTACH_UPGRADE_PROFILE" -eq 1 ) ]]; then
+  apply_in_place_edition_upgrade
+  exit 0
 fi
 
 if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
@@ -1399,6 +1412,11 @@ fi
 if [[ "$ACTIVATE_EXISTING" -eq 1 ]]; then
   prepare_installation_licensing
   enroll_approved_installation
+  exit 0
+fi
+
+if [[ "$UPGRADE_EDITION_IN_PLACE" -eq 1 || "$ATTACH_UPGRADE_PROFILE" -eq 1 ]]; then
+  apply_in_place_edition_upgrade
   exit 0
 fi
 

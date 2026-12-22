@@ -7,6 +7,7 @@ pub mod hub_bootstrap_exec;
 pub mod hub_bootstrap_naming;
 pub mod hub_bootstrap_validation;
 pub mod hub_catalog;
+pub mod hub_edition_routes;
 pub mod hub_routes;
 pub mod hub_state;
 pub use fdai_contracts::sse_guard;

@@ -8,6 +8,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub const ALLOWED_STENCIL_ENV_KEYS: &[&str] = &[
+    "FDAI_STENCIL_EDITION",
+    "FDAI_STENCIL_ID",
+    "FDAI_STENCIL_ENABLED_PANELS",
+    "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS",
+];
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedUpgradePlan {
     pub plan_id: String,
@@ -23,6 +30,12 @@ pub struct SignedUpgradePlan {
     pub target_source_registry: Option<String>,
     #[serde(default)]
     pub target_schema_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_edition: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub target_stencil_env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entitlement_carrier_handoff: Option<Value>,
     pub source_state_digest: String,
     pub configuration_digest: String,
     pub hub_key_id: String,
@@ -30,6 +43,51 @@ pub struct SignedUpgradePlan {
     pub expires_at: String,
     pub exact_plan_digest: String,
     pub signature: String,
+}
+
+/// Validates that every environment variable in a stencil plan belongs strictly to the
+/// allowlisted `FDAI_STENCIL_*` surface and never weakens fail-closed menu enforcement.
+pub fn validate_stencil_env_map(
+    env: &BTreeMap<String, String>,
+    expected_edition: Option<&str>,
+) -> Result<(), PlanRejection> {
+    for (k, v) in env {
+        if !ALLOWED_STENCIL_ENV_KEYS.contains(&k.as_str()) {
+            return Err(PlanRejection::new(
+                "stencil_env_key_forbidden",
+                format!("Environment key '{k}' is outside the allowed FDAI_STENCIL_* boundary"),
+            ));
+        }
+        if v.len() > 8192 || v.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(PlanRejection::new(
+                "stencil_env_value_invalid",
+                format!("Environment key '{k}' contains invalid control characters or exceeds length"),
+            ));
+        }
+        if k == "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS" && v != "1" {
+            return Err(PlanRejection::new(
+                "stencil_enforcement_cannot_disable",
+                "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS must remain '1'",
+            ));
+        }
+        if k == "FDAI_STENCIL_EDITION" {
+            let Some(canon) = fdai_contracts::console_menu_catalog::normalize_edition_id(v) else {
+                return Err(PlanRejection::new(
+                    "target_edition_invalid",
+                    format!("Unknown FDAI_STENCIL_EDITION '{v}'"),
+                ));
+            };
+            if let Some(exp) = expected_edition {
+                if canon != exp {
+                    return Err(PlanRejection::new(
+                        "stencil_edition_mismatch",
+                        format!("FDAI_STENCIL_EDITION '{canon}' does not match target_edition '{exp}'"),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -192,6 +250,17 @@ pub fn canonical_unsigned_plan_bytes(plan: &SignedUpgradePlan) -> Vec<u8> {
     if let (Some(ref src_reg), Some(obj)) = (&plan.target_source_registry, payload.as_object_mut()) {
         obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
     }
+    if let (Some(ref ed), Some(obj)) = (&plan.target_edition, payload.as_object_mut()) {
+        obj.insert(String::from("target_edition"), Value::String(ed.clone()));
+    }
+    if !plan.target_stencil_env.is_empty() {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(String::from("target_stencil_env"), json!(plan.target_stencil_env));
+        }
+    }
+    if let (Some(ref handoff), Some(obj)) = (&plan.entitlement_carrier_handoff, payload.as_object_mut()) {
+        obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
+    }
     canonical_json_bytes(&payload)
 }
 
@@ -233,7 +302,7 @@ pub fn verify_signed_plan(
             ),
         ));
     }
-    if plan.plan_type != "upgrade" {
+    if !matches!(plan.plan_type.as_str(), "upgrade" | "edition-upgrade") {
         return Err(PlanRejection::new(
             "plan_type_unsupported",
             format!("Unsupported plan_type '{}'", plan.plan_type),
@@ -288,11 +357,42 @@ pub fn verify_signed_plan(
             ));
         }
     }
-    if boundary.require_target_images && plan.target_images.is_empty() {
-        return Err(PlanRejection::new(
-            "target_images_missing",
-            "Plan carries no digest-pinned target_images",
-        ));
+    if plan.plan_type == "edition-upgrade" {
+        let Some(raw_ed) = plan.target_edition.as_deref() else {
+            return Err(PlanRejection::new(
+                "target_edition_missing",
+                "edition-upgrade plan must declare target_edition",
+            ));
+        };
+        let Some(canon_ed) = fdai_contracts::console_menu_catalog::normalize_edition_id(raw_ed) else {
+            return Err(PlanRejection::new(
+                "target_edition_invalid",
+                format!("Unsupported target_edition '{raw_ed}'"),
+            ));
+        };
+        if plan.target_stencil_env.is_empty() {
+            return Err(PlanRejection::new(
+                "target_stencil_env_missing",
+                "edition-upgrade plan must carry allowlisted target_stencil_env entries",
+            ));
+        }
+        validate_stencil_env_map(&plan.target_stencil_env, Some(canon_ed))?;
+        if !plan.target_stencil_env.contains_key("FDAI_STENCIL_EDITION") {
+            return Err(PlanRejection::new(
+                "target_stencil_env_missing",
+                "edition-upgrade plan must specify FDAI_STENCIL_EDITION",
+            ));
+        }
+    } else {
+        if boundary.require_target_images && plan.target_images.is_empty() {
+            return Err(PlanRejection::new(
+                "target_images_missing",
+                "Plan carries no digest-pinned target_images",
+            ));
+        }
+        if !plan.target_stencil_env.is_empty() {
+            validate_stencil_env_map(&plan.target_stencil_env, plan.target_edition.as_deref())?;
+        }
     }
     for (comp, dg) in &plan.target_images {
         if !is_valid_component_slug(comp) {

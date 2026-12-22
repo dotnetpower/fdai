@@ -9,6 +9,7 @@ import { Link } from "../components/link";
 import { ConstraintResults } from "../components/constraint-results";
 import { ExecutionSettingsPanel } from "../components/execution-settings";
 import { ApplicationBindingPanel } from "../components/application-binding";
+import { EditionUpgradePanel } from "../components/edition-upgrade-panel";
 import { formatDurationMinutes, formatRelative, formatTimestamp } from "../format";
 import { useAsync } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
@@ -16,7 +17,7 @@ import { deriveInstallationReadiness } from "../readiness-status";
 import { reportSeverity, reportSeverityClass } from "../report-status";
 import { commandsPath, configurationPackagesPath, installationsPath, planPath } from "../router";
 
-type Tab = "constraints" | "entities" | "schedule" | "configuration" | "application";
+type Tab = "constraints" | "edition" | "entities" | "schedule" | "configuration" | "application";
 
 function InstallationConfigurationPanel({ installation }: { installation: InstallationDetail }) {
   const [locale] = useHubLocale();
@@ -368,6 +369,14 @@ export function InstallationPage({ installationId }: { installationId: string })
               </button>
               <button
                 type="button"
+                class={tab === "edition" ? "on" : ""}
+                aria-pressed={tab === "edition"}
+                onClick={() => setTab("edition")}
+              >
+                {tr(locale, "Edition & Entitlement", "에디션 · 라이선스")}
+              </button>
+              <button
+                type="button"
                 class={tab === "entities" ? "on" : ""}
                 aria-pressed={tab === "entities"}
                 onClick={() => setTab("entities")}
@@ -391,6 +400,16 @@ export function InstallationPage({ installationId }: { installationId: string })
                 {tr(locale, "Application", "애플리케이션")}
               </button>
             </nav>
+
+            {tab === "edition" && (
+              <EditionUpgradePanel
+                installationId={installationId}
+                onUpgraded={(msg) => {
+                  setNotice(msg);
+                  detail.reload();
+                }}
+              />
+            )}
 
             {tab === "schedule" && <ExecutionSettingsPanel
               installationId={installationId} blocked={installation.open_plan !== null}
