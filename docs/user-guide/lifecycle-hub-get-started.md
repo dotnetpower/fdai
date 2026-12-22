@@ -14,7 +14,7 @@ FDAI Lifecycle Hub (`fdai-hub`) is the Pure-Rust installer and fleet lifecycle m
 | Environment | Where `fdai-hub` runs | Access & Azure sign-in | Best fit |
 |-------------|-----------------------|------------------------|----------|
 | **1. Local PC / WSL2** | Operator workstation (`127.0.0.1:8021`) | Local browser (`http://127.0.0.1:8021/setup`) + interactive `az login` | Fastest initial setup and PoC when your workstation can reach Azure APIs |
-| **2. Azure Linux VM (Jumpbox / Private VNet)** | Linux VM inside customer VNet (`127.0.0.1:8021`) | SSH port forwarding (`ssh -L 8021:127.0.0.1:8021`) or Azure Bastion tunnel + `az login --use-device-code` (or VM Managed Identity) | Restricted corporate networks, Private VNet / Private Endpoint access, zero public ports on VM |
+| **2. Azure Linux VM (Jumpbox / Private VNet)** | Linux VM inside customer VNet (`127.0.0.1:8021`) | SSH port forwarding (`ssh -L 127.0.0.1:8021:127.0.0.1:8021`) or Azure Bastion tunnel + `az login --use-device-code` (or VM Managed Identity) | Restricted corporate networks, Private VNet / Private Endpoint access, zero public ports on VM |
 | **3. Always-on Azure Hub** | Azure Container Apps / AKS (`infra/lifecycle-hub`) or dedicated Linux VM (`systemd` + HTTPS proxy) | Entra ID authentication (`operator_auth`) over corporate HTTPS domain | Ongoing multi-installation channel upgrades, rollbacks, and drift governance |
 
 ## Prerequisites
@@ -142,8 +142,8 @@ echo "VM_IP=$VM_IP"
 Connect to the VM terminal while forwarding port `8021` for the local browser in one session:
 
 ```bash
-# Terminal session + 8021 port forwarding together:
-ssh -L 8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
+# Terminal session + IPv4 loopback 8021 port forwarding together:
+ssh -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
 
 # Or terminal session only:
 # ssh "${ADMIN_USER}@${VM_IP}"
@@ -182,11 +182,11 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --region ko
 
 ### 3. Tunnel port `8021` from your operator PC
 
-If you already connected using `ssh -L 8021:127.0.0.1:8021` above, skip opening a second tunnel and go straight to `http://127.0.0.1:8021/setup`. Otherwise, run one of the following on your operator PC:
+If you already connected using `ssh -L 127.0.0.1:8021:127.0.0.1:8021` above, skip opening a second tunnel and go straight to `http://127.0.0.1:8021/setup`. Otherwise, run one of the following on your operator PC:
 
 ```bash
-# Direct SSH port forwarding:
-ssh -N -L 8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
+# Direct SSH port forwarding (explicit 127.0.0.1 avoids IPv6-only [::1] binding on WSL2/Linux):
+ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
 
 # Or via Azure Bastion (zero public IP on the VM):
 az network bastion tunnel \

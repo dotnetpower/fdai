@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 1d21f784410965df8a0566611109ba3cae2f168f
+translation_source_sha: 2e3417e0b46df1f4189ff3711099b272db43585e
 translation_revised: 2026-12-22
 ---
 
@@ -17,7 +17,7 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 | 환경 | `fdai-hub` 실행 위치 | 접속 및 Azure 로그인 방식 | 적합한 환경 |
 |------|----------------------|--------------------------|-------------|
 | **1. 로컬 PC / WSL2** | 운영자 워크스테이션 (`127.0.0.1:8021`) | 로컬 브라우저 (`http://127.0.0.1:8021/setup`) + 대화형 `az login` | 운영자 PC에서 Azure API에 직접 접근할 수 있는 빠른 초기 설치 및 PoC |
-| **2. Azure Linux VM (Jumpbox / 프라이빗 VNet)** | 고객 VNet 내부 Linux VM (`127.0.0.1:8021`) | SSH 포트 포워딩 (`ssh -L 8021:127.0.0.1:8021`) 또는 Azure Bastion 터널 + `az login --use-device-code` (또는 VM Managed Identity) | 사내 PC 직접 접근이 제한된 보안 환경, Private VNet / Private Endpoint 접근, VM 공인 포트 개방 0건 |
+| **2. Azure Linux VM (Jumpbox / 프라이빗 VNet)** | 고객 VNet 내부 Linux VM (`127.0.0.1:8021`) | SSH 포트 포워딩 (`ssh -L 127.0.0.1:8021:127.0.0.1:8021`) 또는 Azure Bastion 터널 + `az login --use-device-code` (또는 VM Managed Identity) | 사내 PC 직접 접근이 제한된 보안 환경, Private VNet / Private Endpoint 접근, VM 공인 포트 개방 0건 |
 | **3. Azure 상시 서비스** | Azure Container Apps / AKS (`infra/lifecycle-hub`) 또는 전용 Linux VM (`systemd` + HTTPS 프록시) | 사내 HTTPS 도메인 기반 Entra ID 인증 (`operator_auth`) | 여러 설치본의 지속적인 채널 업그레이드, 롤백, 드리프트 거버넌스 |
 
 ## 사전 요구 사항
@@ -145,8 +145,8 @@ echo "VM_IP=$VM_IP"
 하나의 SSH 세션으로 VM 터미널에 접속하면서 로컬 브라우저용 `8021` 포트 포워딩을 동시에 열 수 있습니다:
 
 ```bash
-# 터미널 접속 + 8021 포트 포워딩 동시 실행:
-ssh -L 8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
+# 터미널 접속 + IPv4 루프백 8021 포트 포워딩 동시 실행:
+ssh -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
 
 # 터미널만 단독 접속할 때:
 # ssh "${ADMIN_USER}@${VM_IP}"
@@ -185,11 +185,11 @@ FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --lang ko -
 
 ### 3. 운영자 PC에서 `8021` 포트 터널 연결
 
-위에서 이미 `ssh -L 8021:127.0.0.1:8021`로 접속했다면 별도 터널을 열 필요 없이 바로 `http://127.0.0.1:8021/setup`에 접속하면 됩니다. 그렇지 않다면 운영자 PC에서 아래 중 하나를 실행하세요:
+위에서 이미 `ssh -L 127.0.0.1:8021:127.0.0.1:8021`로 접속했다면 별도 터널을 열 필요 없이 바로 `http://127.0.0.1:8021/setup`에 접속하면 됩니다. 그렇지 않다면 운영자 PC에서 아래 중 하나를 실행하세요:
 
 ```bash
-# 직접 SSH 포트 포워딩:
-ssh -N -L 8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
+# 직접 SSH 포트 포워딩 (127.0.0.1 명시로 WSL2/Linux의 IPv6([::1]) 단독 바인딩 방지):
+ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
 
 # 또는 Azure Bastion 터널 (VM 공인 IP 불필요):
 az network bastion tunnel \
