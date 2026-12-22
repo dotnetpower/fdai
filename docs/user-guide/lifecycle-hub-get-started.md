@@ -26,6 +26,18 @@ Install these tools on the machine where `fdai-hub` runs (Linux x86-64/ARM64, ma
 - **Required only when running from source (`git clone`):** `git`, Rust stable (`cargo`), `make`
 - **Not required to run:** Python and Node.js are not needed (the prebuilt UI bundle is embedded in `fdai-hub` and committed under `lifecycle_rs/hub/ui/dist`).
 
+### Required Azure and Entra ID permissions (split-privilege handoff)
+
+Deploying through `/setup` touches three separate permission domains. One account with all three can complete setup without pauses, or you can split responsibilities across accounts using one-time CLI handoffs:
+
+| Permission domain | Required role | Scope | Used for |
+|-------------------|---------------|-------|----------|
+| **1. Resource provisioning** | Azure `Contributor` or `Owner` | Target subscription | Creating resource groups, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities |
+| **2. Managed Identity RBAC delegation** | Azure `Owner` or `User Access Administrator` | Target subscription and ACR | Running `az role assignment create` (`Microsoft.Authorization/roleAssignments/write`) to grant UAMIs `AcrPull`, `Reader`, and optional observability roles |
+| **3. Entra ID app registration** | Entra `Cloud Application Administrator`, `Application Administrator`, or `Global Administrator` | Microsoft Entra tenant | Creating the Entra app registration (`az ad app create`), redirect URI, and App Roles |
+
+> **Do not mix Entra ID and Azure RBAC handoffs:** An Entra ID-only administrator (for example `Cloud Application Administrator` or `User Administrator`) does **not** hold Azure subscription `Microsoft.Authorization/roleAssignments/write` permission, and a pure `Contributor` cannot assign RBAC roles either. When `/setup` pauses at an **Azure RBAC handoff (`az role assignment create`)**, run those commands as an Azure subscription **`Owner`** or **`User Access Administrator`** - not with the Entra-only admin account.
+
 ### Optional: install prerequisites on a clean Linux VM
 
 If you are starting from a fresh Ubuntu/Debian or RHEL/Rocky/Alma Linux VM without Azure CLI (`az`) or `jq`:
@@ -203,7 +215,7 @@ Then open **`http://127.0.0.1:8021/setup`** in your local browser. Because the b
 
 When you manage multiple FDAI installations over time (signed channel upgrades, rollbacks, and drift checks), deploy Lifecycle Hub itself as a managed service rather than a temporary local tool:
 
-- **Guided Setup Wizard deployment (fastest, recommended):** Open **`/setup`** using Option 1 or Option 2, select **Always-on Lifecycle Hub (ACA)** in Step 2, choose durable state storage (**Azure Files durable state** or **Managed PostgreSQL Flexible Server**), and deploy. Supports **2-phase Contributor + Entra Admin handoff**:
+- **Guided Setup Wizard deployment (fastest, recommended):** Open **`/setup`** using Option 1 or Option 2, select **Always-on Lifecycle Hub (ACA)** in Step 2, choose durable state storage (**Azure Files durable state** or **Managed PostgreSQL Flexible Server**), and deploy. Supports **2-phase Contributor + Entra Admin handoff** (FDAI Management Console deployments as a pure `Contributor` additionally pause for a one-time **Azure Subscription `Owner` or `User Access Administrator`** RBAC handoff):
   1. **Phase 1 (Azure Contributor, zero Entra permissions needed):** Leave Entra fields blank to deploy the Container App safely in fail-closed remote standby and obtain its exact HTTPS URL.
   2. **Phase 2 (Entra Operator Auth handoff):** In Step 4, copy the generated **SPA Redirect URI** or **Entra Admin CLI** snippet for your Entra administrator, then enter the returned Tenant ID and App Client ID and click **Bind Entra Operator Auth** (or run `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only`).
 - **Enterprise Terraform IaC deployment:** Use the Terraform root in [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md) when organizational standards require reviewed Terraform state, custom domains, or signed TUF catalog adoption policies.

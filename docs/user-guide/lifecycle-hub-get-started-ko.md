@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 3ae9ef0412523cbb7438c2d7bda7b977083c9d3f
+translation_source_sha: 742dbaec8a9558404c7912e6de1ee0f13667cd9c
 translation_revised: 2026-12-22
 ---
 
@@ -28,6 +28,18 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 - **AKS 배포 시 필수:** `kubectl`
 - **소스 체크아웃(`git clone`) 실행 시에만 필요:** `git`, Rust stable (`cargo`), `make`
 - **실행에 불필요:** Python과 Node.js는 필요하지 않습니다(사전 빌드된 UI 번들이 `fdai-hub` 바이너리에 내장되어 있으며 `lifecycle_rs/hub/ui/dist`에도 커밋되어 있습니다).
+
+### 필요한 Azure 및 Entra ID 권한 (분리 권한 핸드오프)
+
+`/setup` 마법사로 배포할 때는 아래 세 가지 권한 영역이 구분됩니다. 세 권한을 모두 가진 단일 계정으로 중단 없이 설치하거나, 역할이 분리된 계정 간에 1회성 CLI 핸드오프로 나누어 진행할 수 있습니다:
+
+| 권한 영역 | 필요한 역할 | 적용 범위 | 수행 작업 |
+|-----------|-------------|-----------|-----------|
+| **1. 리소스 프로비저닝** | Azure `Contributor` 또는 `Owner` | 대상 구독 | 리소스 그룹, VNet, ACR, ACA/AKS, PostgreSQL, 스토리지, Managed Identity 생성 |
+| **2. Managed Identity RBAC 위임** | Azure `Owner` 또는 `User Access Administrator` | 대상 구독 및 ACR | `az role assignment create`(`Microsoft.Authorization/roleAssignments/write`)로 워크로드 UAMI에 `AcrPull`, `Reader` 및 선택 관측 역할 할당 |
+| **3. Entra ID 앱 등록** | Entra `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator` | Microsoft Entra 테넌트 | Entra 앱 등록(`az ad app create`), 리디렉션 URI 및 App Role 구성 |
+
+> **Entra 관리자와 Azure RBAC 관리자를 혼동하지 마세요:** Entra ID 전용 관리자(예: `Cloud Application Administrator`, `User Administrator`)에는 Azure 구독의 `Microsoft.Authorization/roleAssignments/write` 권한이 없으며, 순수 `Contributor` 역시 RBAC 역할을 할당할 수 없습니다. `/setup`이 **Azure RBAC 핸드오프(`az role assignment create`)**에서 일시 중지되면 Entra 전용 계정이 아니라 반드시 Azure 구독의 **`Owner`** 또는 **`User Access Administrator`** 계정으로 해당 명령을 실행하세요.
 
 ### 선택: 클린 Linux VM에 사전 도구 설치
 
@@ -206,7 +218,7 @@ az network bastion tunnel \
 
 여러 FDAI 설치본의 서명된 채널 업그레이드, 롤백, 드리프트 감시를 지속적으로 운영해야 한다면 일회성 로컬 실행 대신 관리형 상시 서비스로 배포하세요:
 
-- **설치 마법사(`/setup`) 원클릭 배포 (가장 간편, 권장):** 방법 1 또는 방법 2로 **`/setup`** 을 연 뒤 2단계에서 **상시 Lifecycle Hub (ACA)** 를 선택하고 상태 저장소(**Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 골라 바로 배포합니다. **Contributor + Entra 담당자 2단계 핸드오프**를 기본 지원합니다:
+- **설치 마법사(`/setup`) 원클릭 배포 (가장 간편, 권장):** 방법 1 또는 방법 2로 **`/setup`** 을 연 뒤 2단계에서 **상시 Lifecycle Hub (ACA)** 를 선택하고 상태 저장소(**Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 골라 바로 배포합니다. **Contributor + Entra 담당자 2단계 핸드오프**를 기본 지원합니다(순수 `Contributor`로 FDAI 관리 콘솔을 배포할 때는 **Azure 구독 `Owner` 또는 `User Access Administrator`**의 1회성 RBAC 핸드오프가 추가로 필요합니다):
   1. **1단계 (Azure Contributor, Entra 권한 불필요):** Entra 항목을 비워 두고 배포하면 안전 잠금(fail-closed) 대기 상태로 Container App이 먼저 배포되고 정확한 HTTPS 주소가 발급됩니다.
   2. **2단계 (Entra 운영자 인증 핸드오프):** 4단계 화면에서 자동 생성된 **SPA Redirect URI** 또는 **Entra 담당자 CLI** 명령을 복사해 Entra 담당자에게 전달한 뒤, 발급받은 Tenant ID와 App Client ID를 입력하고 **Entra 운영자 인증 연결**을 누르면 완료됩니다(또는 `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only` 실행).
 - **엔터프라이즈 Terraform IaC 배포:** 사내 표준상 검토된 Terraform 상태 파일, 커스텀 도메인, 또는 서명된 TUF 카탈로그 자동 채택 정책이 필요한 경우 [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md)를 사용합니다.
