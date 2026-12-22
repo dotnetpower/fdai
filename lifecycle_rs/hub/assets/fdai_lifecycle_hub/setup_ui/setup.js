@@ -141,6 +141,7 @@
     copyDiagnostics: "Copy diagnostic JSON", copiedDiagnostics: "Copied!",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
     rollbackPlanTitle: "Non-destructive rollback checklist", failureDiagTitle: "Failure root-cause diagnosis",
+    failureHandoffTitle: "Run with privileged account, then click Resume", copyFailureHandoff: "Copy privileged CLI commands",
     abortPrompt: "Type ABORT to safely interrupt the bootstrap session:",
     abortConfirmBtn: "Confirm abort", abortCancelBtn: "Cancel",
     tooLarge: "The request exceeds 16 KiB. Shorten the supplied input.",
@@ -212,6 +213,7 @@
     copyDiagnostics: "진단 JSON 복사", copiedDiagnostics: "복사됨!",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
     rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", failureDiagTitle: "실패 원인 진단 및 복구 가이드",
+    failureHandoffTitle: "권한이 있는 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
     abortPrompt: "진행 중인 부트스트랩을 안전하게 중단하려면 정확히 ABORT 를 입력하세요:",
     abortConfirmBtn: "중단 확인", abortCancelBtn: "취소",
     status: "설치 상태", refresh: "상태 새로 고침", connecting: "연결 중",
@@ -2390,6 +2392,22 @@
         if ($("failure-diag-text")) {
           $("failure-diag-text").textContent = (locale === "ko" && diag.remediation_ko) ? diag.remediation_ko : (diag.remediation || "");
         }
+        const handoffBox = $("failure-handoff-box");
+        const handoffCmds = typeof diag.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
+        if (handoffBox) {
+          handoffBox.hidden = !handoffCmds;
+          if (handoffCmds) {
+            const roleLabel = (locale === "ko" && diag.handoff_role_ko) ? diag.handoff_role_ko : (diag.handoff_role || "");
+            if ($("failure-handoff-role-title")) {
+              $("failure-handoff-role-title").textContent = roleLabel
+                ? (locale === "ko" ? `권한 계정 실행 명령 (${roleLabel})` : `Privileged account commands (${roleLabel})`)
+                : text("failureHandoffTitle");
+            }
+            if ($("failure-handoff-code")) {
+              $("failure-handoff-code").textContent = handoffCmds;
+            }
+          }
+        }
       } else {
         diagCard.hidden = true;
       }
@@ -3125,6 +3143,12 @@
       syncInstallTargetUi();
     }, listenerOpts);
   });
+  if ($("copy-failure-handoff")) {
+    $("copy-failure-handoff").addEventListener("click", () => {
+      const val = status?.last_failure_diagnosis?.handoff_commands || "";
+      if (val) copyWithFeedback($("copy-failure-handoff"), val);
+    }, listenerOpts);
+  }
   if ($("copy-hub-redirect-uri")) {
     $("copy-hub-redirect-uri").addEventListener("click", () => {
       const val = status?.hub_entra_handoff?.redirect_uri || status?.console_url || "";

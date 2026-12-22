@@ -129,6 +129,9 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .hub-handoff-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .hub-handoff-head h3 { margin: 0; font-size: 14px; font-weight: 650; }
 .hub-bind-form { padding-top: 10px; border-top: 1px solid var(--setup-rule); display: grid; gap: 10px; }
+.failure-handoff-box { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--setup-rule); display: grid; gap: 8px; }
+.failure-handoff-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 12.5px; }
+.failure-handoff-pre { margin: 0; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--setup-rule-strong); background: var(--setup-surface); color: var(--setup-text); font-family: var(--setup-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; overflow-x: auto; max-height: 240px; }
 .button-link.secondary-link { background: var(--setup-surface); color: var(--setup-text); border-color: var(--setup-rule-strong); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 .button-link.secondary-link:hover { background: var(--setup-shade); border-color: var(--setup-accent); text-decoration: none; }
 .meta-tag { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 5px; background: var(--setup-shade); border: 1px solid var(--setup-rule); font-size: 12px; font-weight: 500; color: var(--setup-muted); font-family: var(--setup-font); white-space: nowrap; }

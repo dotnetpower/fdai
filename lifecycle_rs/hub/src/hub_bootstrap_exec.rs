@@ -217,18 +217,63 @@ pub struct FailureClassification {
     pub retryable: bool,
     pub remediation: String,
     pub remediation_ko: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_role_ko: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_commands: Option<String>,
+}
+
+fn extract_privileged_handoff_block(log_text: &str) -> Option<(String, String)> {
+    const BEGIN_PREFIX: &str = "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (";
+    const END_MARKER: &str = "--- FDAI_PRIVILEGED_HANDOFF_END ---";
+    let mut active_tag: Option<String> = None;
+    let mut active_lines: Vec<&str> = Vec::new();
+    let mut last_found: Option<(String, String)> = None;
+    for line in log_text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix(BEGIN_PREFIX) {
+            if let Some(tag) = rest.strip_suffix(") ---") {
+                active_tag = Some(tag.trim().to_ascii_lowercase());
+                active_lines.clear();
+                continue;
+            }
+        }
+        if trimmed == END_MARKER {
+            if let Some(tag) = active_tag.take() {
+                let body = active_lines.join("\n").trim().to_string();
+                if !body.is_empty() {
+                    last_found = Some((tag, body));
+                }
+            }
+            active_lines.clear();
+            continue;
+        }
+        if active_tag.is_some() {
+            active_lines.push(line);
+        }
+    }
+    last_found
 }
 
 /// Classifies bootstrap deployment error logs into an actionable root-cause category.
 #[must_use]
 pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     let lower = log_text.to_ascii_lowercase();
+    let handoff = extract_privileged_handoff_block(log_text);
+    let handoff_tag = handoff.as_ref().map(|(t, _)| t.as_str()).unwrap_or("");
+    let handoff_cmds = handoff.as_ref().map(|(_, c)| c.clone());
+
     if lower.contains("exceeded bounded wall-clock timeout") || lower.contains("executor_timeout") {
         return FailureClassification {
             category: String::from("executor_timeout"),
             retryable: true,
             remediation: String::from("Deployment exceeded bounded timeout. Inspect retained Azure resource group state and resume safely."),
             remediation_ko: String::from("배포 제한 시간을 초과했습니다. 보존된 Azure 리소스 그룹 상태를 확인한 뒤 안전하게 재개하세요."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: None,
         };
     }
     if lower.contains("quota") || lower.contains("skunotavailable") || lower.contains("failed to provision postgresql flexible server") {
@@ -237,6 +282,48 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             retryable: true,
             remediation: String::from("Target Azure region lacks VM or PostgreSQL SKU quota. Switch to --database self-hosted or another region."),
             remediation_ko: String::from("선택한 Azure 리전의 VM 또는 PostgreSQL SKU 쿼터가 부족합니다. --database self-hosted 또는 다른 리전을 선택하세요."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: None,
+        };
+    }
+    if handoff_tag == "azure_rbac_admin"
+        || lower.contains("microsoft.authorization/roleassignments/write")
+        || (lower.contains("authorizationfailed") && lower.contains("roleassignments"))
+    {
+        return FailureClassification {
+            category: String::from("rbac_role_assignment_denied"),
+            retryable: false,
+            remediation: String::from("Current Azure account (for example Contributor) lacks Microsoft.Authorization/roleAssignments/write. Have an Owner or User Access Administrator run the commands below, then click Resume."),
+            remediation_ko: String::from("현재 Azure 계정(예: 순수 Contributor)에 RBAC 역할 할당(Microsoft.Authorization/roleAssignments/write) 권한이 없습니다. Owner 또는 User Access Administrator 권한 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요."),
+            handoff_role: Some(String::from("Azure Subscription Owner or User Access Administrator")),
+            handoff_role_ko: Some(String::from("Azure 구독 Owner 또는 User Access Administrator")),
+            handoff_commands: handoff_cmds,
+        };
+    }
+    if handoff_tag == "entra_app_admin"
+        || lower.contains("authorization_requestdenied")
+        || lower.contains("insufficient privileges")
+    {
+        return FailureClassification {
+            category: String::from("entra_app_permission_denied"),
+            retryable: false,
+            remediation: String::from("Current account lacks Microsoft Entra permission to create or configure the app registration. Have an Entra administrator run the commands below, then click Resume."),
+            remediation_ko: String::from("현재 계정에 Microsoft Entra 앱 등록 생성 또는 구성 권한이 없습니다. Entra 담당자 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요."),
+            handoff_role: Some(String::from("Entra Application Developer or Cloud Application Administrator")),
+            handoff_role_ko: Some(String::from("Entra Application Developer 또는 Cloud Application Administrator")),
+            handoff_commands: handoff_cmds,
+        };
+    }
+    if lower.contains("authorizationfailed") || lower.contains("forbidden") {
+        return FailureClassification {
+            category: String::from("rbac_denied"),
+            retryable: false,
+            remediation: String::from("Signed-in Azure identity lacks Owner/Contributor or Entra App Registration permissions on the target subscription."),
+            remediation_ko: String::from("로그인된 Azure 계정에 대상 구독의 Owner/Contributor 또는 Entra 앱 등록 권한이 부족합니다."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: handoff_cmds,
         };
     }
     let has_acr_pull_error = lower.contains("unauthorized: authentication required")
@@ -259,14 +346,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             retryable: true,
             remediation: String::from("ACR Pull RBAC assignment may still be propagating. Wait 30-60 seconds and retry deployment."),
             remediation_ko: String::from("ACR Pull RBAC 권한 전파가 진행 중일 수 있습니다. 30~60초 후 다시 시도하세요."),
-        };
-    }
-    if lower.contains("authorizationfailed") || lower.contains("forbidden") || lower.contains("insufficient privileges") {
-        return FailureClassification {
-            category: String::from("rbac_denied"),
-            retryable: false,
-            remediation: String::from("Signed-in Azure identity lacks Owner/Contributor or Entra App Registration permissions on the target subscription."),
-            remediation_ko: String::from("로그인된 Azure 계정에 대상 구독의 Owner/Contributor 또는 Entra 앱 등록 권한이 부족합니다."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: None,
         };
     }
     if lower.contains("az login") || lower.contains("aadsts") || lower.contains("token has expired") {
@@ -275,6 +357,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             retryable: true,
             remediation: String::from("Azure CLI authentication expired. Re-authenticate with `az login` and refresh subscriptions."),
             remediation_ko: String::from("Azure CLI 인증 세션이 만료되었습니다. `az login`으로 다시 로그인한 뒤 구독을 새로고침하세요."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: None,
         };
     }
     if lower.contains("password authentication failed") || lower.contains("postgresql migration failed") {
@@ -283,6 +368,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             retryable: false,
             remediation: String::from("PostgreSQL connection or migration failed. Verify firewall rules and existing credentials without deleting persistent storage."),
             remediation_ko: String::from("PostgreSQL 접속 또는 마이그레이션에 실패했습니다. 영구 스토리지를 삭제하지 말고 방화벽과 기존 자격증명을 점검하세요."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: None,
         };
     }
     if lower.contains("stencil-profile") || lower.contains("invalid stencil") {
@@ -291,6 +379,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             retryable: false,
             remediation: String::from("Stencil profile JSON failed schema validation. Validate it with `fdai-console-v1 --validate-stencil` first."),
             remediation_ko: String::from("Stencil 프로필 JSON 검증에 실패했습니다. `fdai-console-v1 --validate-stencil`로 먼저 확인하세요."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: None,
         };
     }
     if lower.contains("429") || lower.contains("too many requests") || lower.contains("temporarily unavailable") || lower.contains("timed out") {
@@ -299,6 +390,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             retryable: true,
             remediation: String::from("Transient Azure API throttling or network error occurred. Safe to retry."),
             remediation_ko: String::from("일시적인 Azure API 스로틀링 또는 네트워크 오류가 발생했습니다. 안전하게 재시도할 수 있습니다."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: None,
         };
     }
     FailureClassification {
@@ -306,6 +400,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         retryable: false,
         remediation: String::from("Inspect the redacted execution log tail and rollback checklist before retrying."),
         remediation_ko: String::from("마스킹된 실행 로그와 롤백 체크리스트를 점검한 뒤 재시도하세요."),
+        handoff_role: None,
+        handoff_role_ko: None,
+        handoff_commands: handoff_cmds,
     }
 }
 
@@ -1395,7 +1492,7 @@ mod tests {
             "acr_pull_rbac_propagation"
         );
         assert_eq!(
-            classify_bootstrap_failure("AuthorizationFailed: insufficient privileges").category,
+            classify_bootstrap_failure("AuthorizationFailed: forbidden").category,
             "rbac_denied"
         );
         assert_eq!(
@@ -1409,13 +1506,25 @@ mod tests {
             .category,
             "deployment_error"
         );
-        assert_eq!(
-            classify_bootstrap_failure(
-                "[deploy-console-azure] RBAC verified: uami-console holds AcrPull on /subscriptions/sub-1\nAuthorizationFailed: insufficient privileges"
-            )
-            .category,
-            "rbac_denied"
+        let rbac_write_err = classify_bootstrap_failure(
+            "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write (uami -> AcrPull): AuthorizationFailed\n\
+             --- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---\n\
+             az role assignment create --assignee-object-id \"111\" --role \"AcrPull\" --scope \"/subscriptions/s/acr\"\n\
+             --- FDAI_PRIVILEGED_HANDOFF_END ---"
         );
+        assert_eq!(rbac_write_err.category, "rbac_role_assignment_denied");
+        assert!(!rbac_write_err.retryable);
+        assert!(rbac_write_err.handoff_commands.as_deref().unwrap().contains("az role assignment create"));
+
+        let entra_err = classify_bootstrap_failure(
+            "ERROR: Entra ID app registration failed: Authorization_RequestDenied: Insufficient privileges\n\
+             --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---\n\
+             APP_ID=$(az ad app create --display-name \"fdai-app\" --query appId -o tsv)\n\
+             --- FDAI_PRIVILEGED_HANDOFF_END ---"
+        );
+        assert_eq!(entra_err.category, "entra_app_permission_denied");
+        assert!(!entra_err.retryable);
+        assert!(entra_err.handoff_commands.as_deref().unwrap().contains("az ad app create"));
         assert!(classify_bootstrap_failure("HTTP 429 Too Many Requests").retryable);
     }
 

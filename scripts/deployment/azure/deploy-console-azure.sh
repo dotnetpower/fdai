@@ -1598,6 +1598,23 @@ DOCKER_EOF
   fi
 fi
 
+print_azure_rbac_handoff() {
+  cat >&2 <<RBAC_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---
+# Run as Azure Subscription Owner or User Access Administrator, then click Resume in /setup:
+az role assignment create --assignee-object-id "${UAMI_CONSOLE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "${ACR_ID}"
+az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "${ACR_ID}"
+az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Reader" --scope "/subscriptions/${SUB_ID}"
+# Optional read-only observability roles (FinOps, Monitor, Security, Log Analytics):
+az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Cost Management Reader" --scope "/subscriptions/${SUB_ID}"
+az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Monitoring Reader" --scope "/subscriptions/${SUB_ID}"
+az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Security Reader" --scope "/subscriptions/${SUB_ID}"
+az role assignment create --assignee-object-id "${UAMI_CORE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Log Analytics Reader" --scope "/subscriptions/${SUB_ID}"
+az role assignment create --assignee-object-id "${UAMI_CONSOLE_PRINCIPAL}" --assignee-principal-type ServicePrincipal --role "Log Analytics Reader" --scope "/subscriptions/${SUB_ID}"
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+RBAC_HANDOFF_EOF
+}
+
 # Fail-closed RBAC role assignment helper with AAD principal propagation retry & readback proof.
 ensure_role_assignment_with_readback() {
   local principal_id="$1"
@@ -1631,6 +1648,10 @@ ensure_role_assignment_with_readback() {
         echo "[deploy-console-azure] RBAC verified: ${label} -> ${role_name} @ ${scope}"
         return 0
       fi
+    elif echo "$err_out" | grep -qiE "AuthorizationFailed|roleAssignments/write"; then
+      echo "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write (${label} -> ${role_name} @ ${scope}): ${err_out}" >&2
+      print_azure_rbac_handoff
+      exit 1
     fi
     echo "[deploy-console-azure] Waiting for AAD propagation/RBAC (${label} -> ${role_name}, attempt ${attempt}/12)..." >&2
     sleep 5
@@ -1827,7 +1848,26 @@ if [[ -z "$APP_ID" ]]; then
   APP_ID="$(az ad app list --display-name "$ENTRA_APP_NAME" --query "[0].appId" -o tsv 2>/dev/null || true)"
 fi
 if [[ -z "$APP_ID" ]]; then
-  APP_ID="$(az ad app create --display-name "$ENTRA_APP_NAME" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)"
+  set +e
+  APP_CREATE_OUT="$(az ad app create --display-name "$ENTRA_APP_NAME" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv 2>&1)"
+  APP_CREATE_RC=$?
+  set -e
+  if [[ "$APP_CREATE_RC" -ne 0 ]]; then
+    SIGNED_IN_OID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
+    OWNER_TARGET="${SIGNED_IN_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
+    echo "ERROR: Entra ID app registration failed (${ENTRA_APP_NAME}): ${APP_CREATE_OUT}" >&2
+    cat >&2 <<ENTRA_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Developer or Cloud Application Administrator, then click Resume in /setup:
+APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)
+az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}"
+az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
+echo "ENTRA_APP_ID=\$APP_ID"
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_HANDOFF_EOF
+    exit 1
+  fi
+  APP_ID="$APP_CREATE_OUT"
 fi
 OBJ_ID="$(az ad app show --id "$APP_ID" --query id -o tsv 2>/dev/null || true)"
 SCOPE_ID="$(az ad app show --id "$APP_ID" --query "api.oauth2PermissionScopes[?value=='access'].id | [0]" -o tsv 2>/dev/null || true)"
@@ -1882,9 +1922,24 @@ patch_entra_app() {
   }
 }
 ENTRA_EOF
-  az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
-    --headers "Content-Type=application/json" --body "@${entra_patch}" -o none
+  set +e
+  patch_err="$(az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
+    --headers "Content-Type=application/json" --body "@${entra_patch}" -o none 2>&1)"
+  patch_rc=$?
+  set -e
   rm -f "$entra_patch"
+  if [[ "$patch_rc" -ne 0 ]]; then
+    local owner_target="${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
+    echo "ERROR: Entra ID application PATCH failed (appId=${APP_ID}): ${patch_err}" >&2
+    cat >&2 <<ENTRA_PATCH_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
+az ad app owner add --id "${APP_ID}" --owner-object-id "${owner_target}"
+az ad sp create --id "${APP_ID}" -o none 2>/dev/null || true
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_PATCH_HANDOFF_EOF
+    exit 1
+  fi
 
   # Step 2: pre-authorize Azure CLI first-party client against the persisted access scope.
   cat > "$entra_preauth" <<PREAUTH_EOF
@@ -1902,7 +1957,24 @@ PREAUTH_EOF
   rm -f "$entra_preauth"
 
   local sp_id
-  sp_id="$(az ad sp show --id "$APP_ID" --query id -o tsv 2>/dev/null || az ad sp create --id "$APP_ID" --query id -o tsv)"
+  sp_id="$(az ad sp show --id "$APP_ID" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$sp_id" ]]; then
+    set +e
+    sp_id="$(az ad sp create --id "$APP_ID" --query id -o tsv 2>&1)"
+    sp_rc=$?
+    set -e
+    if [[ "$sp_rc" -ne 0 ]]; then
+      echo "ERROR: Entra ID Service Principal creation failed (appId=${APP_ID}): ${sp_id}" >&2
+      cat >&2 <<ENTRA_SP_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
+SP_ID=\$(az ad sp create --id "${APP_ID}" --query id -o tsv)
+az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"'"\${SP_ID}"'","appRoleId":"${ROLE_OWNER}"}'
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_SP_HANDOFF_EOF
+      exit 1
+    fi
+  fi
   local attempt assigned
   for attempt in $(seq 1 8); do
     assigned="$(az rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
@@ -1911,16 +1983,35 @@ PREAUTH_EOF
       echo "[deploy-console-azure] Entra Owner appRole assignment verified (app=${ENTRA_APP_NAME}, appId=${APP_ID})"
       return 0
     fi
-    az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
+    set +e
+    role_err="$(az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
       --headers "Content-Type=application/json" \
       --body "{\"principalId\":\"${DEPLOYER_OID}\",\"resourceId\":\"${sp_id}\",\"appRoleId\":\"${ROLE_OWNER}\"}" \
-      -o none 2>/dev/null || true
+      -o none 2>&1)"
+    role_rc=$?
+    set -e
+    if [[ "$role_rc" -ne 0 ]] && echo "$role_err" | grep -qiE "Authorization_RequestDenied|Insufficient privileges|Forbidden"; then
+      echo "ERROR: Entra Owner appRole assignment denied for deployer=${DEPLOYER_OID} on app=${APP_ID}: ${role_err}" >&2
+      cat >&2 <<ENTRA_APPROLE_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
+az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"${sp_id}","appRoleId":"${ROLE_OWNER}"}'
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_APPROLE_HANDOFF_EOF
+      exit 1
+    fi
     sleep 3
   done
   assigned="$(az rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
     --query "value[?principalId=='${DEPLOYER_OID}' && appRoleId=='${ROLE_OWNER}'].id | [0]" -o tsv 2>/dev/null || true)"
   if [[ -z "$assigned" ]]; then
     echo "ERROR: Entra Owner appRole assignment failed readback verification for deployer=${DEPLOYER_OID} on app=${APP_ID}" >&2
+    cat >&2 <<ENTRA_APPROLE_FALLBACK_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
+az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"${sp_id}","appRoleId":"${ROLE_OWNER}"}'
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_APPROLE_FALLBACK_EOF
     exit 1
   fi
   echo "[deploy-console-azure] Entra Owner appRole assignment verified (app=${ENTRA_APP_NAME}, appId=${APP_ID})"
@@ -2395,7 +2486,22 @@ MIG_DOCKER_EOF
   if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
     ENTRA_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
   else
-    ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv)"
+    set +e
+    ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>&1)"
+    ENTRA_SECRET_RC=$?
+    set -e
+    if [[ "$ENTRA_SECRET_RC" -ne 0 ]]; then
+      SIGNED_IN_OID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
+      OWNER_TARGET="${SIGNED_IN_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
+      echo "ERROR: Entra ID app credential reset failed (${APP_ID}): ${ENTRA_SECRET}" >&2
+      cat >&2 <<ENTRA_OWNER_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator, then click Resume in /setup:
+az ad app owner add --id "${APP_ID}" --owner-object-id "${OWNER_TARGET}"
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_OWNER_HANDOFF_EOF
+      exit 1
+    fi
   fi
   az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
   unset ENTRA_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
