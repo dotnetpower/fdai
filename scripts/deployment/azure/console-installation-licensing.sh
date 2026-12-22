@@ -60,9 +60,12 @@ prepare_installation_licensing() {
   fi
 
   local origin="${FDAI_CUSTOMER_RELEASE_HUB_ORIGIN:-}"
+  if [[ -z "$origin" && "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && -n "${RELEASE_HUB_URL:-}" ]]; then
+    origin="$RELEASE_HUB_URL"
+  fi
   if [[ -z "$origin" || "${origin%/}" != "${RELEASE_HUB_URL%/}" ]]; then
-    if [[ -n "$ENROLLMENT_TENANT" ]]; then
-      echo "ERROR: serial enrollment requires a separately approved HTTPS Release Hub origin." >&2
+    if [[ -n "$ENROLLMENT_TENANT" || "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 ]]; then
+      echo "ERROR: serial enrollment and upgrade-profile attachment require a separately approved HTTPS Release Hub origin." >&2
       return 1
     fi
     return 0
@@ -70,7 +73,11 @@ prepare_installation_licensing() {
   LICENSING_CREDENTIAL="$LICENSING_PROFILE_DIR/installation-credential"
   LICENSING_RECIPIENT_KEY="$LICENSING_PROFILE_DIR/recipient.pem"
   if [[ "$ACTIVATE_EXISTING" -eq 1 && ( ! -s "$LICENSING_CREDENTIAL" || ! -s "$LICENSING_RECIPIENT_KEY" ) ]]; then
-    echo "ERROR: the existing installation's original credential or recipient key is unavailable." >&2
+    echo "ERROR: the existing installation's original credential or recipient key is unavailable. Run --attach-upgrade-profile first to prepare an upgrade profile for an existing Lite installation." >&2
+    return 1
+  fi
+  if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && ( -e "$LICENSING_CREDENTIAL" || -e "$LICENSING_RECIPIENT_KEY" ) ]]; then
+    echo "ERROR: refusing to overwrite an existing installation credential or recipient key; retaining the original profile." >&2
     return 1
   fi
   if [[ -n "${FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE:-}" && "$FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE" != "$LICENSING_CREDENTIAL" ]]; then
@@ -168,6 +175,90 @@ mount_aks_licensing() {
     --from-file="FDAI_RUNTIME_INSTALLATION_CREDENTIAL=${LICENSING_CREDENTIAL}" \
     --from-file="FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY=${LICENSING_RECIPIENT_KEY}" \
     --dry-run=client -o yaml | kubectl -n "$K8S_NAMESPACE" apply --server-side --field-manager fdai-licensing -f - >/dev/null
+}
+
+# In-place idempotent upgrade helper: updates ONLY console-v1 FDAI_STENCIL_* env vars
+# (and optionally attaches Core licensing carrier secrets when --attach-upgrade-profile is used)
+# without recreating PostgreSQL, resetting Entra credentials, or touching Trial anchors.
+apply_in_place_edition_upgrade() {
+  local target_ed="$EDITION"
+  local ca_console="${CA_CONSOLE_NAME:-ca-fdai-console-v1}"
+  local ca_core="${CA_CORE_NAME:-ca-fdai-core}"
+  local env_list=(
+    "FDAI_STENCIL_EDITION=${target_ed}"
+    "FDAI_STENCIL_ID=${target_ed}"
+    "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=1"
+  )
+  if [[ -n "${STENCIL_PROFILE:-}" ]]; then
+    env_list=(
+      "FDAI_STENCIL_ID=${STENCIL_ID_PARSED}"
+      "FDAI_STENCIL_ENABLED_PANELS=${STENCIL_PANELS_CSV}"
+      "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS=1"
+    )
+  fi
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "[deploy-console-azure] DRY RUN: in-place edition upgrade (no Azure resources mutated)"
+    echo "  runtime          : ${RUNTIME}"
+    echo "  resource_group   : ${RG}"
+    echo "  target_edition   : ${target_ed}"
+    echo "  attach_profile   : ${ATTACH_UPGRADE_PROFILE:-0}"
+    echo "  stencil_envs     : ${env_list[*]}"
+    return 0
+  fi
+  if [[ "$(az group exists --name "$RG" -o tsv)" != "true" ]]; then
+    echo "ERROR: in-place edition upgrade requires existing resource group '${RG}'." >&2
+    return 1
+  fi
+  if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 ]]; then
+    prepare_installation_licensing
+  fi
+  if [[ "$RUNTIME" == "aca" ]]; then
+    if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && -n "$LICENSING_CREDENTIAL" ]]; then
+      # ARM receives secret values via stdin only, never in CLI arguments or logs.
+      local core_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_core}?api-version=2025-01-01"
+      local existing_secrets
+      existing_secrets="$(az rest --method get --uri "$core_url" --query 'properties.configuration.secrets[].{name:name,keyVaultUrl:keyVaultUrl,identity:identity}' -o json 2>/dev/null || echo '[]')"
+      jq -cn --argjson existing "$existing_secrets" \
+        --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
+        {properties: {configuration: {secrets: (
+          [$existing[] | select(.name != "installation-credential" and .name != "entitlement-recipient")]
+          + [{name:"installation-credential", value:$credential},
+             {name:"entitlement-recipient", value:$recipient}]
+        )}}}' |
+        az rest --method patch --uri "$core_url" --body @/dev/stdin --headers Content-Type=application/json --output none 2>/dev/null || {
+          echo "ERROR: could not attach licensing profile secrets to Core Container App." >&2
+          return 1
+        }
+      az containerapp update -g "$RG" -n "$ca_core" \
+        --set-env-vars "${CORE_LICENSING_ENV[@]}" \
+          "FDAI_RUNTIME_INSTALLATION_CREDENTIAL=secretref:installation-credential" \
+          "FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY=secretref:entitlement-recipient" -o none
+    fi
+    local ca_operator="${CA_OPERATOR_NAME:-ca-fdai-operator}"
+    az containerapp update -g "$RG" -n "$ca_console" \
+      --remove-env-vars FDAI_STENCIL_ENABLED_PANELS -o none 2>/dev/null || true
+    az containerapp update -g "$RG" -n "$ca_console" \
+      --set-env-vars "${env_list[@]}" -o none
+    az containerapp update -g "$RG" -n "$ca_operator" \
+      --remove-env-vars FDAI_STENCIL_ENABLED_PANELS -o none 2>/dev/null || true
+    az containerapp update -g "$RG" -n "$ca_operator" \
+      --set-env-vars "${env_list[@]}" -o none
+  else
+    az aks get-credentials -g "$RG" -n "${AKS_CLUSTER:-aks-fdai}" --overwrite-existing >/dev/null
+    if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && -n "$LICENSING_CREDENTIAL" ]]; then
+      mount_aks_licensing
+      kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
+        --from=secret/fdai-native-licensing "${CORE_LICENSING_ENV[@]}" >/dev/null
+      kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
+    fi
+    kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
+      FDAI_STENCIL_ENABLED_PANELS- "${env_list[@]}" >/dev/null
+    kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
+      FDAI_STENCIL_ENABLED_PANELS- "${env_list[@]}" >/dev/null
+    kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-console-v1 --timeout=240s
+    kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s
+  fi
+  echo "[deploy-console-azure] In-place edition upgrade converged to '${target_ed}' (DB and Entra preserved)."
 }
 
 application_image() {

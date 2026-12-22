@@ -1,7 +1,11 @@
 //! Workload execution boundary for Lifecycle Agent: shell-free `kubectl` AKS rollout/rollback
 //! executor + deterministic in-memory state-machine executor for verification and dry-run.
 
-use crate::plan_verifier::{is_valid_component_slug, is_valid_k8s_namespace, is_valid_sha256_digest, SignedUpgradePlan};
+use crate::plan_verifier::{
+    is_valid_component_slug, is_valid_k8s_namespace, is_valid_sha256_digest,
+    validate_stencil_env_map, SignedUpgradePlan, ALLOWED_STENCIL_ENV_KEYS,
+};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -69,6 +73,48 @@ pub trait WorkloadExecutor: Send + Sync {
         previous_images: &'a BTreeMap<String, String>,
         timeout_secs: u64,
     ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>>;
+
+    /// Snapshots the current allowlisted `FDAI_STENCIL_*` env vars on `console-v1` for rollback.
+    fn snapshot_current_stencil_env<'a>(
+        &'a self,
+        _namespace: &'a str,
+    ) -> BoxFuture<'a, Result<BTreeMap<String, String>, String>> {
+        Box::pin(async { Ok(BTreeMap::new()) })
+    }
+
+    /// Applies allowlisted `FDAI_STENCIL_*` environment variables (and optionally stages an
+    /// opaque signed entitlement carrier handoff without ever deleting accepted grants).
+    fn apply_stencil_env<'a>(
+        &'a self,
+        _namespace: &'a str,
+        _target_stencil_env: &'a BTreeMap<String, String>,
+        _entitlement_carrier_handoff: Option<&'a Value>,
+        _timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async { Err(String::from("stencil_env_update_unsupported")) })
+    }
+
+    /// Independently observes that `console-v1` converged with the target edition and stencil env.
+    fn observe_stencil_env<'a>(
+        &'a self,
+        _namespace: &'a str,
+        _target_edition: &'a str,
+        _target_stencil_env: &'a BTreeMap<String, String>,
+        _timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        Box::pin(async { Err(String::from("stencil_env_observe_unsupported")) })
+    }
+
+    /// Rolls back `console-v1` `FDAI_STENCIL_*` environment variables while preserving any
+    /// already-accepted entitlement grant.
+    fn rollback_stencil_env<'a>(
+        &'a self,
+        _namespace: &'a str,
+        _previous_stencil_env: &'a BTreeMap<String, String>,
+        _timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        Box::pin(async { Err(String::from("stencil_env_rollback_unsupported")) })
+    }
 }
 
 /// Maps logical Release Hub component slug to canonical Kubernetes Deployment and container name.
@@ -400,6 +446,164 @@ impl WorkloadExecutor for KubectlExecutor {
             })
         })
     }
+
+    fn snapshot_current_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> BoxFuture<'a, Result<BTreeMap<String, String>, String>> {
+        Box::pin(async move {
+            if !is_valid_k8s_namespace(namespace) {
+                return Err(format!("invalid namespace '{namespace}'"));
+            }
+            let (deploy, container) = component_k8s_names("console-v1");
+            let args = vec![
+                String::from("-n"),
+                namespace.to_string(),
+                String::from("get"),
+                format!("deployment/{deploy}"),
+                String::from("-o"),
+                String::from("json"),
+            ];
+            let raw = self.run_kubectl(&args, 30).await?;
+            let doc: Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("failed to parse deployment/{deploy} json: {e}"))?;
+            let mut out = BTreeMap::new();
+            if let Some(containers) = doc.pointer("/spec/template/spec/containers").and_then(Value::as_array) {
+                if let Some(c) = containers
+                    .iter()
+                    .find(|c| c.get("name").and_then(Value::as_str) == Some(container.as_str()))
+                    .or_else(|| containers.first())
+                {
+                    if let Some(envs) = c.get("env").and_then(Value::as_array) {
+                        for entry in envs {
+                            if let (Some(k), Some(v)) = (
+                                entry.get("name").and_then(Value::as_str),
+                                entry.get("value").and_then(Value::as_str),
+                            ) {
+                                if ALLOWED_STENCIL_ENV_KEYS.contains(&k) {
+                                    out.insert(k.to_string(), v.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn apply_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+        target_stencil_env: &'a BTreeMap<String, String>,
+        _entitlement_carrier_handoff: Option<&'a Value>,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            if !is_valid_k8s_namespace(namespace) {
+                return Err(format!("invalid namespace '{namespace}'"));
+            }
+            validate_stencil_env_map(target_stencil_env, None).map_err(|r| r.detail)?;
+            let (deploy, _) = component_k8s_names("console-v1");
+            let mut args = vec![
+                String::from("-n"),
+                namespace.to_string(),
+                String::from("set"),
+                String::from("env"),
+                format!("deployment/{deploy}"),
+            ];
+            for (k, v) in target_stencil_env {
+                if v.is_empty() {
+                    args.push(format!("{k}-"));
+                } else {
+                    args.push(format!("{k}={v}"));
+                }
+            }
+            let _ = self.run_kubectl(&args, timeout_secs.min(60)).await?;
+            let rollout_args = vec![
+                String::from("-n"),
+                namespace.to_string(),
+                String::from("rollout"),
+                String::from("status"),
+                format!("deployment/{deploy}"),
+                format!("--timeout={}s", timeout_secs.max(10)),
+            ];
+            let _ = self.run_kubectl(&rollout_args, timeout_secs.max(15)).await?;
+            Ok(format!("applied {} stencil env key(s) on deployment/{deploy}", target_stencil_env.len()))
+        })
+    }
+
+    fn observe_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+        target_edition: &'a str,
+        target_stencil_env: &'a BTreeMap<String, String>,
+        _timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        Box::pin(async move {
+            let live = self.snapshot_current_stencil_env(namespace).await?;
+            let edition_ok = live.get("FDAI_STENCIL_EDITION").map(String::as_str) == Some(target_edition);
+            let env_ok = target_stencil_env.iter().all(|(k, v)| {
+                if v.is_empty() {
+                    live.get(k).is_none_or(String::is_empty)
+                } else {
+                    live.get(k).map(String::as_str) == Some(v.as_str())
+                }
+            });
+            let healthy = edition_ok && env_ok;
+            Ok(ObservedWorkloadHealth {
+                healthy,
+                observed_images: BTreeMap::new(),
+                summary: if healthy {
+                    format!("deployment/fdai-console-v1 independently observed at edition '{target_edition}'")
+                } else {
+                    format!("deployment/fdai-console-v1 stencil env mismatch for edition '{target_edition}'")
+                },
+            })
+        })
+    }
+
+    fn rollback_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+        previous_stencil_env: &'a BTreeMap<String, String>,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        Box::pin(async move {
+            if !is_valid_k8s_namespace(namespace) {
+                return Err(format!("invalid namespace '{namespace}'"));
+            }
+            let (deploy, _) = component_k8s_names("console-v1");
+            let mut args = vec![
+                String::from("-n"),
+                namespace.to_string(),
+                String::from("set"),
+                String::from("env"),
+                format!("deployment/{deploy}"),
+            ];
+            for key in ALLOWED_STENCIL_ENV_KEYS {
+                match previous_stencil_env.get(*key) {
+                    Some(v) if !v.is_empty() => args.push(format!("{key}={v}")),
+                    _ => args.push(format!("{key}-")),
+                }
+            }
+            let _ = self.run_kubectl(&args, timeout_secs.min(60)).await?;
+            let rollout_args = vec![
+                String::from("-n"),
+                namespace.to_string(),
+                String::from("rollout"),
+                String::from("status"),
+                format!("deployment/{deploy}"),
+                format!("--timeout={}s", timeout_secs.max(10)),
+            ];
+            let _ = self.run_kubectl(&rollout_args, timeout_secs.max(15)).await?;
+            Ok(ObservedWorkloadHealth {
+                healthy: true,
+                observed_images: BTreeMap::new(),
+                summary: format!("rolled back stencil env on deployment/{deploy}"),
+            })
+        })
+    }
 }
 
 fn ready_rollback_deployment(doc: &serde_json::Value, container: &str, expected: &str) -> bool {
@@ -444,6 +648,8 @@ pub enum FaultMode {
 #[derive(Clone, Debug)]
 struct InMemoryState {
     live_images: BTreeMap<String, String>,
+    live_stencil_env: BTreeMap<String, String>,
+    staged_entitlement_carriers: Vec<Value>,
     fault: FaultMode,
     history: Vec<String>,
 }
@@ -457,9 +663,20 @@ pub struct InMemoryWorkloadExecutor {
 impl InMemoryWorkloadExecutor {
     #[must_use]
     pub fn new(initial_images: BTreeMap<String, String>, fault: FaultMode) -> Self {
+        Self::with_stencil_env(initial_images, BTreeMap::new(), fault)
+    }
+
+    #[must_use]
+    pub fn with_stencil_env(
+        initial_images: BTreeMap<String, String>,
+        initial_stencil_env: BTreeMap<String, String>,
+        fault: FaultMode,
+    ) -> Self {
         Self {
             inner: Arc::new(Mutex::new(InMemoryState {
                 live_images: initial_images,
+                live_stencil_env: initial_stencil_env,
+                staged_entitlement_carriers: Vec::new(),
                 fault,
                 history: Vec::new(),
             })),
@@ -471,6 +688,22 @@ impl InMemoryWorkloadExecutor {
         self.inner
             .lock()
             .map(|g| g.live_images.clone())
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn live_stencil_env(&self) -> BTreeMap<String, String> {
+        self.inner
+            .lock()
+            .map(|g| g.live_stencil_env.clone())
+            .unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn staged_entitlement_carriers(&self) -> Vec<Value> {
+        self.inner
+            .lock()
+            .map(|g| g.staged_entitlement_carriers.clone())
             .unwrap_or_default()
     }
 
@@ -628,6 +861,122 @@ impl WorkloadExecutor for InMemoryWorkloadExecutor {
                 healthy: true,
                 observed_images: g.live_images.clone(),
                 summary: format!("rolled back {} workloads to previous digests", previous_images.len()),
+            })
+        })
+    }
+
+    fn snapshot_current_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> BoxFuture<'a, Result<BTreeMap<String, String>, String>> {
+        Box::pin(async move {
+            let mut g = self
+                .inner
+                .lock()
+                .map_err(|_| String::from("executor state lock poisoned"))?;
+            g.history.push(format!("snapshot_stencil:{namespace}"));
+            Ok(g.live_stencil_env.clone())
+        })
+    }
+
+    fn apply_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+        target_stencil_env: &'a BTreeMap<String, String>,
+        entitlement_carrier_handoff: Option<&'a Value>,
+        _timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            validate_stencil_env_map(target_stencil_env, None).map_err(|r| r.detail)?;
+            let mut g = self
+                .inner
+                .lock()
+                .map_err(|_| String::from("executor state lock poisoned"))?;
+            g.history.push(format!("apply_stencil:{namespace}"));
+            if g.fault == FaultMode::FailApply {
+                return Err(String::from("injected stencil apply failure"));
+            }
+            if let Some(carrier) = entitlement_carrier_handoff {
+                g.staged_entitlement_carriers.push(carrier.clone());
+            }
+            for (k, v) in target_stencil_env {
+                if v.is_empty() {
+                    g.live_stencil_env.remove(k);
+                } else {
+                    g.live_stencil_env.insert(k.clone(), v.clone());
+                }
+            }
+            Ok(format!("applied {} stencil env key(s)", target_stencil_env.len()))
+        })
+    }
+
+    fn observe_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+        target_edition: &'a str,
+        target_stencil_env: &'a BTreeMap<String, String>,
+        _timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        Box::pin(async move {
+            let mut g = self
+                .inner
+                .lock()
+                .map_err(|_| String::from("executor state lock poisoned"))?;
+            g.history.push(format!("observe_stencil:{namespace}"));
+            if g.fault == FaultMode::FailHealthObservation {
+                return Ok(ObservedWorkloadHealth {
+                    healthy: false,
+                    observed_images: g.live_images.clone(),
+                    summary: String::from("injected post-edition-upgrade readiness failure"),
+                });
+            }
+            let edition_ok = g.live_stencil_env.get("FDAI_STENCIL_EDITION").map(String::as_str)
+                == Some(target_edition);
+            let env_ok = target_stencil_env.iter().all(|(k, v)| {
+                if v.is_empty() {
+                    g.live_stencil_env.get(k).is_none_or(String::is_empty)
+                } else {
+                    g.live_stencil_env.get(k).map(String::as_str) == Some(v.as_str())
+                }
+            });
+            let healthy = edition_ok && env_ok;
+            Ok(ObservedWorkloadHealth {
+                healthy,
+                observed_images: g.live_images.clone(),
+                summary: if healthy {
+                    format!("edition '{target_edition}' independently observed healthy")
+                } else {
+                    format!("live stencil env mismatch for edition '{target_edition}'")
+                },
+            })
+        })
+    }
+
+    fn rollback_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+        previous_stencil_env: &'a BTreeMap<String, String>,
+        _timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        Box::pin(async move {
+            let mut g = self
+                .inner
+                .lock()
+                .map_err(|_| String::from("executor state lock poisoned"))?;
+            g.history.push(format!("rollback_stencil:{namespace}"));
+            if g.fault == FaultMode::FailRollback {
+                return Ok(ObservedWorkloadHealth {
+                    healthy: false,
+                    observed_images: g.live_images.clone(),
+                    summary: String::from("injected stencil rollback failure"),
+                });
+            }
+            // Restore previous stencil env while strictly preserving any accepted entitlement carriers.
+            g.live_stencil_env = previous_stencil_env.clone();
+            Ok(ObservedWorkloadHealth {
+                healthy: true,
+                observed_images: g.live_images.clone(),
+                summary: String::from("rolled back stencil env while preserving accepted entitlement"),
             })
         })
     }

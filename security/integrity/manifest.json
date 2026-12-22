@@ -1,6 +1,6 @@
 {
   "algorithm": "sha256",
-  "file_count": 4905,
+  "file_count": 4906,
   "files": {
     ".github/instructions/agent-pantheon.instructions.md": "8313db353cd6aa5c1e57bba5e259d1a48ace7da67a15646e8e3c51cf80860921",
     ".github/instructions/agent-stewardship.instructions.md": "6d34f24fe8879f3edac388d5e7fd9ab138563ca386a5c401f72d8fc3c1698624",
@@ -4550,7 +4550,7 @@
     "services_rs/core-control-plane/src/vidar_agent.rs": "2b02323f2c3ed2b90dc446adf543f54df19437a1f6b1f2938cf5ede161d71e8f",
     "services_rs/operator-service/Cargo.toml": "8c9b633557aa33b79367b0bf6091de79869b9bc368272910bcb9193a26b07ccb",
     "services_rs/operator-service/assets/fdai_operator_service/templates/incident-opened.html": "6eb25fbd7cd92433383a00fe90b76f6b1b909a89a07db75667684cf636edada7",
-    "services_rs/operator-service/src/lib.rs": "bfb46f0d44850cd10c4a5e7d2df4772651f7017d59b57161a4c676c3bfb4d7a0",
+    "services_rs/operator-service/src/lib.rs": "fc96c74b5d3ec7a65fac06c727e3e2e1dd06b1ba5e6f5e8dfbcc2e0948e0fce9",
     "services_rs/operator-service/src/licensing_notice.rs": "2f00685fedcfdbf0b942c2169f88d1f035beb2e55861a5a2d3cd3edf535028aa",
     "services_rs/operator-service/src/main.rs": "7858fba4d94660dfddaec1a3afdc18a3ff1f6a44c28d1a273544c5ee50261103",
     "services_rs/operator-service/src/migrated/action_confirmation_runtime.rs": "930cfe5c886097cf98cc0a1db16208c87bbc1bb372c781ba48579cf9ef0bca70",
@@ -4897,6 +4897,7 @@
     "services_rs/operator-service/src/slack_bidirectional_gateway_tests.rs": "9958bdace7cdd93d3d34ba1d54a7996a2e78ceee99f482c12b72c1407a3fe9a3",
     "services_rs/operator-service/src/slack_channel_formatter.rs": "d6717d1b05d089e245689a0e76b3fa1ed4170c2b88997dd05ed32ae7ea09e3aa",
     "services_rs/operator-service/src/slack_socket_mode.rs": "57456db5bc30fba2d58426f872146a35320fd3573452aa498b238f83b911f128",
+    "services_rs/operator-service/src/stencil_guard.rs": "f6a693d0b328087b1fe36ad7411bdb18d464bcb328f796b0e3376c4ac385ebf5",
     "services_rs/operator-service/src/subscription_shield_projection.rs": "1d86967388418ed4a9f9c7c96ea1434e71965920f60e8eaa8ba166e93dcf5201",
     "services_rs/operator-service/src/subscription_shield_projection_tests.rs": "ed3f7cc40f27ef5434ddf6312472e3461318559cb2c0399e4a064b42d45e7eee",
     "tools_rs/fdai-xtask/Cargo.toml": "bd9f5508562face6a43a5e75f4733abdae968c26d397620d91e8984e853d4144",
@@ -4908,7 +4909,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "6179b46b507b9ddab9373b5289ae9f0f951a02d9d201cc49adebae4718f42360"
   },
-  "generated_at": "2026-12-22T00:59:08Z",
+  "generated_at": "2026-12-22T04:56:51Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

@@ -1,6 +1,7 @@
 pub mod migrated;
 pub mod slack_bidirectional_gateway;
 pub mod slack_channel_formatter;
+pub mod stencil_guard;
 pub use fdai_contracts::sse_guard;
 pub mod subscription_shield_projection;
 pub use fdai_domain_core::GateVerdict;
@@ -22,6 +23,12 @@ pub fn build_service_http_router() -> fdai_contracts::http_compat::Router {
 }
 
 pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
+    build_service_axum_routes_with_stencil(stencil_guard::OperatorStencilGuard::from_current_env())
+}
+
+pub fn build_service_axum_routes_with_stencil(
+    stencil: stencil_guard::OperatorStencilGuard,
+) -> fdai_http_runtime::axum::Router {
     let base_projection =
         subscription_shield_projection::SubscriptionShieldProjectionState::from_env();
     let slack_state = slack_bidirectional_gateway::SlackBidirectionalState::from_env()
@@ -38,6 +45,10 @@ pub fn build_service_axum_routes() -> fdai_http_runtime::axum::Router {
         .merge(
             slack_bidirectional_gateway::build_slack_bidirectional_routes(slack_state),
         )
+        .layer(fdai_http_runtime::axum::middleware::from_fn_with_state(
+            std::sync::Arc::new(stencil),
+            stencil_guard::stencil_guard_middleware,
+        ))
 }
 
 #[must_use]

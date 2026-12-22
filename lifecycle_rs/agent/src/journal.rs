@@ -28,6 +28,12 @@ pub struct TransitionRecord {
     pub target_release_id: String,
     pub previous_images: BTreeMap<String, String>,
     pub target_images: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_edition: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub previous_stencil_env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub target_stencil_env: BTreeMap<String, String>,
     pub phase: TransitionPhase,
     pub fencing_generation: u64,
     pub attempts: u64,
@@ -41,6 +47,8 @@ pub struct AgentTransitionJournal {
     pub fencing_generation: u64,
     pub last_applied_sequence: u64,
     pub current_release: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_edition: Option<String>,
     pub current_schema_revision: u64,
     #[serde(default)]
     pub transitions: BTreeMap<String, TransitionRecord>,
@@ -54,6 +62,7 @@ impl AgentTransitionJournal {
             fencing_generation: 0,
             last_applied_sequence: 0,
             current_release,
+            current_edition: None,
             current_schema_revision: schema_revision,
             transitions: BTreeMap::new(),
         }

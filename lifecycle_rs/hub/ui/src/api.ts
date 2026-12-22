@@ -52,8 +52,14 @@ export interface InstallationSummary {
   reported_at?: string;
   entity_count?: number;
   current_release: string | null;
+  current_edition?: string | null;
+  desired_edition?: string | null;
+  entitlement_status?: string | null;
+  database_mode?: string | null;
   target_release_id: string | null;
   open_plan_id?: string | null;
+  open_plan_type?: string | null;
+  open_plan_target_edition?: string | null;
   open_plan_expires_at?: string | null;
   report_freshness?: ReportFreshness;
   lifecycle_stage?: LifecycleStage;
@@ -113,8 +119,67 @@ export interface Suppression {
 export interface OpenPlanRef {
   plan_id: string;
   sequence: number;
+  plan_type?: string;
   target_release_id: string;
+  target_edition?: string | null;
   expires_at: string;
+}
+
+export interface EditionUpgradeCandidate {
+  from_edition: string;
+  to_edition: string;
+  from_panel_count: number;
+  to_panel_count: number;
+  added_panels: readonly string[];
+  removed_panels: readonly string[];
+  requires_entitlement: boolean;
+  managed_db_recommended: boolean;
+  required_workloads?: readonly string[];
+  required_jobs?: readonly string[];
+  requires_executor_identity?: boolean;
+  missing_workloads?: readonly string[];
+  topology_ready?: boolean;
+  is_current: boolean;
+  ready_for_direct_upgrade: boolean;
+}
+
+export interface EditionUpgradeReadiness {
+  installation_id: string;
+  current_edition: string | null;
+  effective_current_edition: string;
+  desired_edition: string | null;
+  approved_target_edition: string | null;
+  database_mode: string | null;
+  managed_db_warning: boolean;
+  observed_workloads?: readonly string[];
+  entitlement_status: string | null;
+  entitlement_staged: boolean;
+  entitlement_handoff: {
+    tier?: string | null;
+    issued_at?: string | null;
+    expires_at?: string | null;
+  } | null;
+  agent_enrolled: boolean;
+  open_plan: OpenPlanRef | null;
+  candidates: readonly EditionUpgradeCandidate[];
+}
+
+export interface EditionUpgradeRequest {
+  target_edition: string;
+  confirmation: string;
+  reason?: string;
+  allow_trial_watermark?: boolean;
+  carrier_b64?: string;
+  tier?: string;
+}
+
+export interface EditionUpgradeResponse {
+  installation_id: string;
+  current_edition: string | null;
+  desired_edition: string;
+  diff: EditionUpgradeCandidate;
+  evaluation: Evaluation;
+  open_plan: OpenPlanRef | null;
 }
 
 export interface PlanReportView {
@@ -146,6 +211,18 @@ export interface InstallationDetail {
   reported_at: string;
   schema_revision: number;
   current_release: string | null;
+  current_edition?: string | null;
+  desired_edition?: string | null;
+  approved_target_edition?: string | null;
+  database_mode?: string | null;
+  entitlement_status?: string | null;
+  entitlement_handoff?: {
+    staged: boolean;
+    tier?: string | null;
+    issued_at?: string | null;
+    expires_at?: string | null;
+    hub_key_id?: string | null;
+  } | null;
   health: Health | null;
   entities: readonly EntityView[];
   suppressions: readonly Suppression[];
@@ -645,6 +722,32 @@ export const hubApi = {
     request<InstallationDetail>(`/v1/installations/${encodeURIComponent(installationId)}`, {
       signal: AbortSignal.timeout(10_000),
     }),
+  getEditionUpgradeReadiness: (installationId: string) =>
+    request<EditionUpgradeReadiness>(
+      `/v1/installations/${encodeURIComponent(installationId)}/edition-upgrade`,
+      { signal: AbortSignal.timeout(10_000) },
+    ),
+  approveEditionUpgrade: (installationId: string, body: EditionUpgradeRequest) =>
+    request<EditionUpgradeResponse>(
+      `/v1/installations/${encodeURIComponent(installationId)}/edition-upgrade`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      },
+    ),
+  stageEntitlementHandoff: (
+    installationId: string,
+    body: { carrier_b64: string; tier?: string; expires_at?: string },
+  ) =>
+    request<Record<string, unknown>>(
+      `/v1/installations/${encodeURIComponent(installationId)}/entitlement-handoff`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      },
+    ),
   getExecutionSettings: (installationId: string) =>
     request<ExecutionSettings>(
       `/v1/installations/${encodeURIComponent(installationId)}/execution-settings`,

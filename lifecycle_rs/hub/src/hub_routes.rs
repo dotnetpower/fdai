@@ -9,6 +9,11 @@ use crate::hub_catalog::{
     fetch_http_get_bounded, fetch_release_hub_catalog_preview, normalize_release_hub_endpoint,
     parse_export_releases, provision_from_release_catalog, resolve_catalog_import_bytes,
 };
+use crate::hub_edition_routes::{
+    handle_entitlement_handoff, handle_get_edition_upgrade_readiness, handle_post_edition_upgrade,
+    handle_post_entitlement_handoff, handle_stencil_readiness_get, handle_stencil_reconcile_post,
+    handle_stencil_state_put,
+};
 use crate::hub_state::{
     canonical_json_bytes, compute_settings_digest, detect_workstation_accounts,
     is_valid_installation_id, parse_strict_json_object, sha256_hex, ActiveEntraSession,
@@ -29,7 +34,7 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-fn json_resp(status: StatusCode, val: &Value) -> Response {
+pub(crate) fn json_resp(status: StatusCode, val: &Value) -> Response {
     let bytes = serde_json::to_vec(val).unwrap_or_else(|_| b"{}".to_vec());
     Response::builder()
         .status(status)
@@ -46,7 +51,7 @@ fn json_resp(status: StatusCode, val: &Value) -> Response {
         .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
-fn empty_resp(status: StatusCode) -> Response {
+pub(crate) fn empty_resp(status: StatusCode) -> Response {
     Response::builder()
         .status(status)
         .header(header::CACHE_CONTROL, "no-store")
@@ -57,12 +62,12 @@ fn empty_resp(status: StatusCode) -> Response {
         .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
-fn err_resp(e: &HubError) -> Response {
+pub(crate) fn err_resp(e: &HubError) -> Response {
     let st = StatusCode::from_u16(e.status).unwrap_or(StatusCode::BAD_REQUEST);
     json_resp(st, &json!({"error": e.code}))
 }
 
-fn check_mutation_origin(headers: &HeaderMap) -> Result<(), HubError> {
+pub(crate) fn check_mutation_origin(headers: &HeaderMap) -> Result<(), HubError> {
     if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
         let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").trim();
         if host.is_empty() {
@@ -81,7 +86,7 @@ fn check_mutation_origin(headers: &HeaderMap) -> Result<(), HubError> {
     Ok(())
 }
 
-async fn read_json_limited(req: Request, max_bytes: usize) -> Result<(HeaderMap, Map<String, Value>), HubError> {
+pub(crate) async fn read_json_limited(req: Request, max_bytes: usize) -> Result<(HeaderMap, Map<String, Value>), HubError> {
     let headers = req.headers().clone();
     check_mutation_origin(&headers)?;
     let ct = headers
@@ -407,6 +412,28 @@ async fn handle_post_enrollment(
             return err_resp(&HubError::unprocessable("console_url_invalid"));
         }
     }
+    let current_edition = body
+        .get("current_edition")
+        .or_else(|| body.get("edition"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw| {
+            fdai_contracts::console_menu_catalog::normalize_edition_id(raw)
+                .map(String::from)
+                .ok_or_else(|| HubError::unprocessable("invalid_edition"))
+        })
+        .transpose();
+    let current_edition = match current_edition {
+        Ok(v) => v,
+        Err(e) => return err_resp(&e),
+    };
+    let database_mode = body
+        .get("database_mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| matches!(*s, "managed" | "self-hosted"))
+        .map(String::from);
     let rec = PendingEnrollmentRecord {
         installation_id: inst_id.clone(),
         installation_key_id: key_id.clone(),
@@ -424,6 +451,8 @@ async fn handle_post_enrollment(
         schema_revision,
         configuration_digest: cfg_dig,
         console_url,
+        current_edition,
+        database_mode,
     };
     guard.pending_enrollments.insert(inst_id.clone(), rec.clone());
     LifecycleHubState::append_audit(&mut guard, "enrollment_requested", &inst_id, &key_id);
@@ -499,6 +528,23 @@ async fn handle_approve_enrollment(
         last_evaluation: None,
         plan_sequence: 0,
         console_url: pending.console_url,
+        entitlement_status: pending.current_edition.as_deref().map(|ed| {
+            if crate::hub_state::edition_requires_entitlement(ed) {
+                String::from("not-activated")
+            } else {
+                String::from("lite-free")
+            }
+        }),
+        current_edition: pending.current_edition,
+        desired_edition: None,
+        approved_target_edition: None,
+        allow_trial_watermark_upgrade: false,
+        database_mode: pending.database_mode,
+        observed_workloads: vec![
+            String::from("core-control-plane"),
+            String::from("operator-service"),
+            String::from("console-v1"),
+        ],
     });
     LifecycleHubState::append_audit(&mut guard, "enrollment_approved", &inst_id, key_id);
     let _ = st.evaluate_and_plan_locked(&mut guard, &inst_id);
@@ -581,6 +627,17 @@ async fn handle_get_plan(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_i
     if let (Some(ref src_reg), Some(obj)) = (&plan.target_source_registry, payload.as_object_mut()) {
         obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
     }
+    if let (Some(ref ed), Some(obj)) = (&plan.target_edition, payload.as_object_mut()) {
+        obj.insert(String::from("target_edition"), Value::String(ed.clone()));
+    }
+    if !plan.target_stencil_env.is_empty() {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(String::from("target_stencil_env"), json!(plan.target_stencil_env));
+        }
+    }
+    if let (Some(ref handoff), Some(obj)) = (&plan.entitlement_carrier_handoff, payload.as_object_mut()) {
+        obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
+    }
     json_resp(StatusCode::OK, &payload)
 }
 
@@ -615,6 +672,17 @@ async fn handle_get_plan_detail(
     });
     if let (Some(ref src_reg), Some(obj)) = (&plan.target_source_registry, payload.as_object_mut()) {
         obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
+    }
+    if let (Some(ref ed), Some(obj)) = (&plan.target_edition, payload.as_object_mut()) {
+        obj.insert(String::from("target_edition"), Value::String(ed.clone()));
+    }
+    if !plan.target_stencil_env.is_empty() {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert(String::from("target_stencil_env"), json!(plan.target_stencil_env));
+        }
+    }
+    if let (Some(ref handoff), Some(obj)) = (&plan.entitlement_carrier_handoff, payload.as_object_mut()) {
+        obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
     }
     json_resp(StatusCode::OK, &payload)
 }
@@ -661,6 +729,7 @@ async fn handle_post_state(
     inst.reported_at = reported_at.to_string();
     if let Some(sr) = body.get("schema_revision").and_then(Value::as_u64) { inst.schema_revision = sr; }
     if let Some(cr) = body.get("current_release").and_then(Value::as_str) { inst.current_release = Some(cr.to_string()); }
+    crate::hub_edition_routes::apply_reported_edition_and_topology(inst, &body);
     if let Some(h) = body.get("health").and_then(Value::as_str) { inst.health = Some(h.to_string()); }
     if let Some(ents) = body.get("entities").and_then(|v| serde_json::from_value::<Vec<EntityRecord>>(v.clone()).ok()) {
         inst.entities = ents;
@@ -770,8 +839,21 @@ async fn handle_post_report(
         return err_resp(&HubError::conflict("report_conflict"));
     }
     let now_s = format_utc_rfc3339_now();
+    let plan_type = plan.plan_type.clone();
     let target_rel = plan.target_release_id.clone();
+    let target_ed = plan.target_edition.clone();
     let target_schema = plan.target_schema_revision;
+    let observed_edition = body
+        .get("observed_edition")
+        .and_then(Value::as_str)
+        .and_then(fdai_contracts::console_menu_catalog::normalize_edition_id)
+        .map(String::from);
+    let observed_entitlement_status = body
+        .get("observed_entitlement_status")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| matches!(*s, "lite-free" | "carrier-staged" | "active-full" | "trial-active" | "not-activated"))
+        .map(String::from);
     plan.reports.push(PlanReportRecord {
         plan_id: plan_id.clone(),
         attempt,
@@ -786,10 +868,29 @@ async fn handle_post_report(
     });
     if matches!(outcome.as_str(), "succeeded" | "applied") {
         if let Some(inst) = guard.installations.get_mut(&inst_id) {
-            if inst.approved_target_release.as_deref() == Some(target_rel.as_str()) {
-                inst.approved_target_release = None;
+            if plan_type == "edition-upgrade" {
+                let effective_ed = observed_edition.or(target_ed);
+                if let Some(ref ed) = effective_ed {
+                    inst.current_edition = Some(ed.clone());
+                    if inst.approved_target_edition.as_deref() == Some(ed.as_str()) {
+                        inst.approved_target_edition = None;
+                    }
+                    if inst.desired_edition.as_deref() == Some(ed.as_str()) {
+                        inst.desired_edition = Some(ed.clone());
+                    }
+                }
+                if let Some(es) = observed_entitlement_status {
+                    inst.entitlement_status = Some(es);
+                }
+                if inst.current_release.is_none() && target_rel != "current" {
+                    inst.current_release = Some(target_rel);
+                }
+            } else {
+                if inst.approved_target_release.as_deref() == Some(target_rel.as_str()) {
+                    inst.approved_target_release = None;
+                }
+                inst.current_release = Some(target_rel);
             }
-            inst.current_release = Some(target_rel);
             inst.reported_at = reported_at;
             inst.health = Some(observed_health.unwrap_or_else(|| String::from("healthy")));
             if let Some(sr) = observed_schema_revision.or(target_schema) {
@@ -815,60 +916,6 @@ async fn handle_post_report(
     LifecycleHubState::append_audit(&mut guard, "plan_report_recorded", &inst_id, &format!("{plan_id}:{outcome}"));
     if let Err(e) = st.persist(&guard) { return err_resp(&e); }
     empty_resp(StatusCode::ACCEPTED)
-}
-
-async fn handle_entitlement_handoff(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_id): AxPath<String>) -> Response {
-    let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    if !guard.installations.contains_key(&inst_id) {
-        return err_resp(&HubError::not_found("unknown_installation"));
-    }
-    let Some(carrier) = guard.entitlement_handoffs.get(&inst_id) else {
-        return empty_resp(StatusCode::NO_CONTENT);
-    };
-    json_resp(StatusCode::OK, carrier)
-}
-
-async fn handle_post_entitlement_handoff(
-    State(st): State<Arc<LifecycleHubState>>,
-    AxPath(inst_id): AxPath<String>,
-    req: Request,
-) -> Response {
-    let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
-    let carrier_payload = body.get("carrier_b64").and_then(Value::as_str).unwrap_or("").trim();
-    let tier = body.get("tier").and_then(Value::as_str).unwrap_or("enterprise").trim();
-    if carrier_payload.is_empty() {
-        return err_resp(&HubError::unprocessable("entitlement_carrier_required"));
-    }
-    let now_s = format_utc_rfc3339_now();
-    let expires_at = body.get("expires_at").and_then(Value::as_str)
-        .map(String::from)
-        .unwrap_or_else(|| crate::hub_state::format_unix_rfc3339(crate::hub_state::now_unix_secs().saturating_add(30 * 86_400)));
-    let unsigned = json!({
-        "installation_id": inst_id,
-        "tier": tier,
-        "carrier_b64": carrier_payload,
-        "issued_at": now_s,
-        "expires_at": expires_at,
-        "hub_key_id": st.hub_key_id,
-    });
-    let sig = st.sign_b64(&canonical_json_bytes(&unsigned));
-    let signed = json!({
-        "installation_id": inst_id,
-        "tier": tier,
-        "carrier_b64": carrier_payload,
-        "issued_at": now_s,
-        "expires_at": expires_at,
-        "hub_key_id": st.hub_key_id,
-        "signature": sig,
-    });
-    let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    if !guard.installations.contains_key(&inst_id) {
-        return err_resp(&HubError::not_found("unknown_installation"));
-    }
-    guard.entitlement_handoffs.insert(inst_id.clone(), signed.clone());
-    LifecycleHubState::append_audit(&mut guard, "entitlement_handoff_staged", &inst_id, tier);
-    if let Err(e) = st.persist(&guard) { return err_resp(&e); }
-    json_resp(StatusCode::CREATED, &signed)
 }
 
 async fn handle_post_suppression(
@@ -1787,47 +1834,6 @@ async fn handle_native_op(
     json_resp(StatusCode::OK, &rec)
 }
 
-async fn handle_stencil_state_put(
-    State(st): State<Arc<LifecycleHubState>>,
-    AxPath(inst_id): AxPath<String>,
-    req: Request,
-) -> Response {
-    let (_, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
-    if body.contains_key("pinned_grant_id") || body.contains_key("pinned_grant_revision") || body.contains_key("pinned_grant_scope_digest") {
-        return err_resp(&HubError::unprocessable("server_pinned_grant_fields_forbidden"));
-    }
-    let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    let rec = json!({"installation_id": inst_id, "state": Value::Object(body), "updated_at": format_utc_rfc3339_now()});
-    guard.stencil_states.insert(inst_id.clone(), rec.clone());
-    LifecycleHubState::append_audit(&mut guard, "stencil_state_saved", &inst_id, "put");
-    if let Err(e) = st.persist(&guard) { return err_resp(&e); }
-    json_resp(StatusCode::OK, &rec)
-}
-
-async fn handle_stencil_readiness_get(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_id): AxPath<String>) -> Response {
-    let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    let Some(val) = guard.stencil_states.get(&inst_id) else {
-        return err_resp(&HubError::not_found("stencil_state_not_found"));
-    };
-    json_resp(StatusCode::OK, &json!({"installation_id": inst_id, "ready": true, "state": val}))
-}
-
-async fn handle_stencil_reconcile_post(
-    State(st): State<Arc<LifecycleHubState>>,
-    AxPath(inst_id): AxPath<String>,
-    req: Request,
-) -> Response {
-    let (_, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES).await { Ok(v) => v, Err(e) => return err_resp(&e) };
-    let mut guard = match st.data.write() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    if !guard.stencil_states.contains_key(&inst_id) {
-        return err_resp(&HubError::not_found("stencil_state_not_found"));
-    }
-    let rec = json!({"installation_id": inst_id, "reconciled": true, "input_digest": sha256_hex(&canonical_json_bytes(&Value::Object(body))), "reconciled_at": format_utc_rfc3339_now()});
-    LifecycleHubState::append_audit(&mut guard, "stencil_reconciled", &inst_id, "reconcile");
-    if let Err(e) = st.persist(&guard) { return err_resp(&e); }
-    json_resp(StatusCode::OK, &rec)
-}
-
 pub fn build_lifecycle_hub_router_with_state(state: Arc<LifecycleHubState>) -> Router {
     build_lifecycle_hub_router_with_state_and_bootstrap(state, BootstrapDefaults::from_env())
 }
@@ -1882,6 +1888,8 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
         .route("/v1/installations/{installation_id}/suppressions/lift", post(handle_lift_suppression))
         .route("/v1/installations/{installation_id}/execution-settings", get(handle_get_execution_settings).post(handle_post_execution_settings))
         .route("/v1/installations/{installation_id}/approve-upgrade", post(handle_approve_upgrade))
+        .route("/v1/installations/{installation_id}/edition-upgrade", get(handle_get_edition_upgrade_readiness).post(handle_post_edition_upgrade))
+        .route("/v1/installations/{installation_id}/approve-edition-upgrade", post(handle_post_edition_upgrade))
         .route("/v1/installations/{installation_id}/application-binding", get(handle_get_execution_settings).post(handle_post_execution_settings))
         .route("/v1/installations/{installation_id}/channel", post(handle_update_installation_channel))
         .route("/v1/installations/{installation_id}/recompute", post(handle_recompute))

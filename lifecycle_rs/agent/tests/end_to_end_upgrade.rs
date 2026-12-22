@@ -530,6 +530,9 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
         )]),
         target_source_registry: None,
         target_schema_revision: Some(3),
+        target_edition: None,
+        target_stencil_env: BTreeMap::new(),
+        entitlement_carrier_handoff: None,
         source_state_digest: "f".repeat(64),
         configuration_digest: "a".repeat(64),
         hub_key_id: String::from("hub-k1"),
@@ -580,7 +583,7 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
     );
 
     // Mutable tag (not sha256 digest) MUST fail closed
-    let mut bad_img = plan;
+    let mut bad_img = plan.clone();
     bad_img
         .target_images
         .insert(String::from("console-v1"), String::from("latest"));
@@ -589,5 +592,310 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
         Some("image_digest_invalid")
     );
 
+    // Non-allowlisted stencil env injection MUST fail closed
+    let mut bad_env = plan.clone();
+    bad_env.plan_type = String::from("edition-upgrade");
+    bad_env.target_images.clear();
+    bad_env.target_edition = Some(String::from("full-enterprise"));
+    bad_env.target_stencil_env = BTreeMap::from([
+        (String::from("FDAI_STENCIL_EDITION"), String::from("full-enterprise")),
+        (String::from("FDAI_DATABASE_URL"), String::from("postgres://evil")),
+    ]);
+    assert_eq!(
+        verify_signed_plan(&bad_env, &boundary, 1_700_000_000).err().map(|e| e.reason_code),
+        Some("stencil_env_key_forbidden")
+    );
+
+    // Attempting to disable fail-closed inactive menu enforcement MUST fail closed
+    let mut bad_enforce = plan;
+    bad_enforce.plan_type = String::from("edition-upgrade");
+    bad_enforce.target_images.clear();
+    bad_enforce.target_edition = Some(String::from("full-enterprise"));
+    bad_enforce.target_stencil_env = BTreeMap::from([
+        (String::from("FDAI_STENCIL_EDITION"), String::from("full-enterprise")),
+        (String::from("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS"), String::from("0")),
+    ]);
+    assert_eq!(
+        verify_signed_plan(&bad_enforce, &boundary, 1_700_000_000).err().map(|e| e.reason_code),
+        Some("stencil_enforcement_cannot_disable")
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn lite_to_enterprise_edition_upgrade_end_to_end_with_entitlement_carrier() -> Result<(), String> {
+    let dir = temp_dir("edition-upgrade-ok")?;
+    let hub_state = LifecycleHubState::open_ephemeral("http://127.0.0.1:1");
+    let hub_router = build_lifecycle_hub_router_with_state(Arc::clone(&hub_state));
+    let hub_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let hub_port = hub_listener.local_addr().map_err(|e| e.to_string())?.port();
+    let hub_srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(hub_listener, hub_router).await;
+    });
+    let hub_url = format!("http://127.0.0.1:{hub_port}");
+    let (hub_kid, hub_pk) = fdai_agent::reconciler::fetch_hub_public_key(&hub_url).await?;
+
+    let inst_id = "site-lite-upgrade";
+    let reconciler = AgentReconciler::new(ReconcilerConfig {
+        hub_url: hub_url.clone(),
+        installation_id: inst_id.to_string(),
+        pinned_hub_key_id: hub_kid,
+        pinned_hub_public_key_b64: hub_pk,
+        namespace: String::from("fdai"),
+        registry_prefix: String::from("acrfdaiprod.azurecr.io"),
+        allowed_entities: BTreeSet::from([format!("{inst_id}-core")]),
+        journal_path: dir.join("journal.json"),
+        key_file: dir.join("agent-key.pkcs8"),
+        dry_run_only: false,
+        poll_interval_secs: 1,
+        rollout_timeout_secs: 30,
+        max_cycles: Some(1),
+    })?;
+
+    // Enroll as Lite installation on same release (no newer release needed)
+    let enroll_payload = json!({
+        "installation_key_id": "lite-k1",
+        "public_key_b64": reconciler.installation_public_key_b64(),
+        "channel": "RELEASE_CANDIDATE",
+        "version_range": "*",
+        "region": "koreacentral",
+        "schema_revision": 1,
+        "current_edition": "lite-observe-alert",
+        "database_mode": "managed",
+        "entities": [{
+            "entity_id": format!("{inst_id}-core"),
+            "kind": "application",
+            "managed": true,
+            "ownership_gap": null,
+            "release_id": "0.6.0",
+            "health": "healthy"
+        }]
+    });
+    let (st, _, _) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/enrollment"),
+        Some(enroll_payload.to_string()),
+    )
+    .await?;
+    assert_eq!(st, 202);
+    let (st, _, _) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/enrollment/approve"),
+        Some(json!({"installation_key_id": "lite-k1"}).to_string()),
+    )
+    .await?;
+    assert_eq!(st, 200);
+
+    // 1. Enterprise upgrade WITHOUT entitlement carrier MUST fail closed
+    let (st, _, body) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/edition-upgrade"),
+        Some(
+            json!({
+                "target_edition": "full-enterprise",
+                "confirmation": inst_id,
+                "reason": "upgrade to enterprise"
+            })
+            .to_string(),
+        ),
+    )
+    .await?;
+    assert_eq!(st, 422, "expected fail-closed entitlement gate: {}", String::from_utf8_lossy(&body));
+    assert!(String::from_utf8_lossy(&body).contains("entitlement_required_for_enterprise"));
+
+    // 2. Stage opaque signed entitlement carrier and verify silent replacement is rejected
+    let (st, _, _) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/entitlement-handoff"),
+        Some(
+            json!({
+                "tier": "enterprise",
+                "carrier_b64": B64.encode(b"opaque-encrypted-x25519-carrier-v1")
+            })
+            .to_string(),
+        ),
+    )
+    .await?;
+    assert_eq!(st, 201);
+
+    let (st, _, body) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/entitlement-handoff"),
+        Some(
+            json!({
+                "tier": "enterprise",
+                "carrier_b64": B64.encode(b"different-carrier-without-rotation-receipt")
+            })
+            .to_string(),
+        ),
+    )
+    .await?;
+    assert_eq!(st, 409, "silent carrier replacement must be rejected: {}", String::from_utf8_lossy(&body));
+    assert!(String::from_utf8_lossy(&body).contains("entitlement_rotation_receipt_required"));
+
+    // 3. Approve Lite -> Full Enterprise upgrade with explicit confirmation
+    let (st, _, body) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/edition-upgrade"),
+        Some(
+            json!({
+                "target_edition": "full-enterprise",
+                "confirmation": inst_id,
+                "reason": "customer upgraded to enterprise"
+            })
+            .to_string(),
+        ),
+    )
+    .await?;
+    assert_eq!(st, 200, "edition upgrade approval failed: {}", String::from_utf8_lossy(&body));
+    let up_doc: Value = serde_json::from_slice(&body).map_err(|e| e.to_string())?;
+    assert_eq!(up_doc["evaluation"]["outcome"], "issued");
+    assert_eq!(up_doc["open_plan"]["plan_type"], "edition-upgrade");
+    assert_eq!(up_doc["open_plan"]["target_edition"], "full-enterprise");
+
+    // 4. Agent polls, cryptographically verifies, dry-runs, applies stencil env + stages carrier, observes, reports
+    let initial_stencil = BTreeMap::from([
+        (String::from("FDAI_STENCIL_EDITION"), String::from("lite-observe-alert")),
+        (String::from("FDAI_STENCIL_ID"), String::from("lite-observe-alert")),
+        (String::from("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS"), String::from("1")),
+    ]);
+    let executor = InMemoryWorkloadExecutor::with_stencil_env(BTreeMap::new(), initial_stencil, FaultMode::None);
+    let outcome = reconciler.reconcile_once(&executor).await?;
+    assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "unexpected outcome: {outcome:?}");
+    assert_eq!(
+        executor.live_stencil_env().get("FDAI_STENCIL_EDITION").map(String::as_str),
+        Some("full-enterprise")
+    );
+    assert_eq!(executor.staged_entitlement_carriers().len(), 1);
+
+    // 5. Verify Hub reflects current_edition == full-enterprise and no open plan remains
+    let (st, _, detail_bytes) = http_call(hub_port, "GET", &format!("/v1/installations/{inst_id}"), None).await?;
+    assert_eq!(st, 200);
+    let detail: Value = serde_json::from_slice(&detail_bytes).map_err(|e| e.to_string())?;
+    assert_eq!(detail["current_edition"], "full-enterprise");
+    assert!(detail["open_plan"].is_null());
+
+    hub_srv.abort();
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn edition_upgrade_health_failure_rolls_back_stencil_while_preserving_entitlement() -> Result<(), String> {
+    let dir = temp_dir("edition-upgrade-rb")?;
+    let hub_state = LifecycleHubState::open_ephemeral("http://127.0.0.1:1");
+    let hub_router = build_lifecycle_hub_router_with_state(Arc::clone(&hub_state));
+    let hub_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|e| e.to_string())?;
+    let hub_port = hub_listener.local_addr().map_err(|e| e.to_string())?.port();
+    let hub_srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(hub_listener, hub_router).await;
+    });
+    let hub_url = format!("http://127.0.0.1:{hub_port}");
+    let (hub_kid, hub_pk) = fdai_agent::reconciler::fetch_hub_public_key(&hub_url).await?;
+
+    let inst_id = "site-lite-rb";
+    let reconciler = AgentReconciler::new(ReconcilerConfig {
+        hub_url: hub_url.clone(),
+        installation_id: inst_id.to_string(),
+        pinned_hub_key_id: hub_kid,
+        pinned_hub_public_key_b64: hub_pk,
+        namespace: String::from("fdai"),
+        registry_prefix: String::from("acrfdaiprod.azurecr.io"),
+        allowed_entities: BTreeSet::from([format!("{inst_id}-core")]),
+        journal_path: dir.join("journal.json"),
+        key_file: dir.join("agent-key.pkcs8"),
+        dry_run_only: false,
+        poll_interval_secs: 1,
+        rollout_timeout_secs: 30,
+        max_cycles: Some(1),
+    })?;
+
+    let (st, _, _) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/enrollment"),
+        Some(
+            json!({
+                "installation_key_id": "rb-k1",
+                "public_key_b64": reconciler.installation_public_key_b64(),
+                "channel": "RELEASE_CANDIDATE",
+                "current_edition": "lite-observe-alert",
+                "entities": [{
+                    "entity_id": format!("{inst_id}-core"),
+                    "kind": "application",
+                    "managed": true,
+                    "ownership_gap": null,
+                    "release_id": "0.6.0",
+                    "health": "healthy"
+                }]
+            })
+            .to_string(),
+        ),
+    )
+    .await?;
+    assert_eq!(st, 202);
+    let (st, _, _) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/enrollment/approve"),
+        Some(json!({"installation_key_id": "rb-k1"}).to_string()),
+    )
+    .await?;
+    assert_eq!(st, 200);
+    let (st, _, _) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst_id}/edition-upgrade"),
+        Some(
+            json!({
+                "target_edition": "full-enterprise",
+                "confirmation": inst_id,
+                "carrier_b64": B64.encode(b"opaque-carrier-rb-test"),
+                "tier": "enterprise"
+            })
+            .to_string(),
+        ),
+    )
+    .await?;
+    assert_eq!(st, 200);
+
+    let initial_stencil = BTreeMap::from([
+        (String::from("FDAI_STENCIL_EDITION"), String::from("lite-observe-alert")),
+        (String::from("FDAI_STENCIL_ID"), String::from("lite-observe-alert")),
+        (String::from("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS"), String::from("1")),
+    ]);
+    let executor = InMemoryWorkloadExecutor::with_stencil_env(
+        BTreeMap::new(),
+        initial_stencil,
+        FaultMode::FailHealthObservation,
+    );
+    let outcome = reconciler.reconcile_once(&executor).await?;
+    assert!(matches!(outcome, ReconcileOutcome::RolledBack { .. }), "expected rollback: {outcome:?}");
+    // Stencil env MUST revert to lite-observe-alert
+    assert_eq!(
+        executor.live_stencil_env().get("FDAI_STENCIL_EDITION").map(String::as_str),
+        Some("lite-observe-alert")
+    );
+    // Accepted entitlement carrier MUST remain preserved even on stencil rollback
+    assert_eq!(executor.staged_entitlement_carriers().len(), 1);
+
+    let (st, _, detail_bytes) = http_call(hub_port, "GET", &format!("/v1/installations/{inst_id}"), None).await?;
+    assert_eq!(st, 200);
+    let detail: Value = serde_json::from_slice(&detail_bytes).map_err(|e| e.to_string())?;
+    assert_eq!(detail["current_edition"], "lite-observe-alert");
+
+    hub_srv.abort();
+    let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }

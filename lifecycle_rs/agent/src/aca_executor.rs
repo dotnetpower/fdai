@@ -10,7 +10,10 @@
 
 use crate::azure_auth::{AzureTokenProvider, ARM_RESOURCE_URI};
 use crate::executor::{format_pinned_image_ref, BoxFuture, ObservedWorkloadHealth, WorkloadExecutor};
-use crate::plan_verifier::{is_valid_component_slug, is_valid_sha256_digest, SignedUpgradePlan};
+use crate::plan_verifier::{
+    is_valid_component_slug, is_valid_sha256_digest, validate_stencil_env_map, SignedUpgradePlan,
+    ALLOWED_STENCIL_ENV_KEYS,
+};
 use fdai_http_runtime::axum::body::Bytes;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::Request as HyperRequest;
@@ -862,6 +865,182 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                     issues.join("; ")
                 },
             })
+        })
+    }
+
+    fn snapshot_current_stencil_env<'a>(
+        &'a self,
+        _namespace: &'a str,
+    ) -> BoxFuture<'a, Result<BTreeMap<String, String>, String>> {
+        Box::pin(async move {
+            let Some(target) = self.config.component_apps.get("console-v1") else {
+                return Err(String::from("console-v1 target missing from ACA executor config"));
+            };
+            let current = self.fetch_app(&target.app_name).await?;
+            let mut out = BTreeMap::new();
+            if let Some(containers) = current.pointer("/properties/template/containers").and_then(Value::as_array) {
+                if let Some(c) = containers
+                    .iter()
+                    .find(|c| c.get("name").and_then(Value::as_str) == Some(target.container_name.as_str()))
+                {
+                    if let Some(envs) = c.get("env").and_then(Value::as_array) {
+                        for entry in envs {
+                            if let (Some(k), Some(v)) = (
+                                entry.get("name").and_then(Value::as_str),
+                                entry.get("value").and_then(Value::as_str),
+                            ) {
+                                if ALLOWED_STENCIL_ENV_KEYS.contains(&k) {
+                                    out.insert(k.to_string(), v.to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    fn apply_stencil_env<'a>(
+        &'a self,
+        _namespace: &'a str,
+        target_stencil_env: &'a BTreeMap<String, String>,
+        _entitlement_carrier_handoff: Option<&'a Value>,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let env_map = target_stencil_env.clone();
+        Box::pin(async move {
+            validate_stencil_env_map(&env_map, None).map_err(|r| r.detail)?;
+            let Some(target) = self.config.component_apps.get("console-v1") else {
+                return Err(String::from("console-v1 target missing from ACA executor config"));
+            };
+            let current = self.fetch_app(&target.app_name).await?;
+            let mut template = current
+                .pointer("/properties/template")
+                .cloned()
+                .ok_or_else(|| format!("ACA app '{}' missing properties.template", target.app_name))?;
+            let containers = template
+                .get_mut("containers")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(|| format!("ACA app '{}' missing template.containers", target.app_name))?;
+            let mut updated = false;
+            for c in containers.iter_mut() {
+                if c.get("name").and_then(Value::as_str) == Some(target.container_name.as_str()) {
+                    let mut env_arr = c
+                        .get("env")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    env_arr.retain(|item| {
+                        item.get("name")
+                            .and_then(Value::as_str)
+                            .is_none_or(|k| !env_map.contains_key(k))
+                    });
+                    for (k, v) in &env_map {
+                        if !v.is_empty() {
+                            env_arr.push(json!({"name": k, "value": v}));
+                        }
+                    }
+                    c["env"] = Value::Array(env_arr);
+                    updated = true;
+                    break;
+                }
+            }
+            if !updated {
+                return Err(format!(
+                    "ACA app '{}' does not contain container '{}'",
+                    target.app_name, target.container_name
+                ));
+            }
+            let patch_body = serde_json::to_vec(&json!({ "properties": { "template": template } }))
+                .map_err(|e| format!("failed to serialize ACA stencil PATCH body: {e}"))?;
+            let url = self.app_arm_url(&target.app_name);
+            let (status, doc) = self.arm_request("PATCH", &url, Some(patch_body)).await?;
+            if !(200..300).contains(&status) {
+                let err_msg = doc.pointer("/error/message").and_then(Value::as_str).unwrap_or("ARM PATCH rejected");
+                return Err(format!("ARM PATCH stencil env '{}' failed (HTTP {status}): {err_msg}", target.app_name));
+            }
+            let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+            let poll_interval = Duration::from_millis(self.config.poll_ready_interval_ms.max(10));
+            loop {
+                let live = self.fetch_app(&target.app_name).await?;
+                let prov = live.pointer("/properties/provisioningState").and_then(Value::as_str).unwrap_or("");
+                let latest = live.pointer("/properties/latestRevisionName").and_then(Value::as_str).unwrap_or("");
+                let ready = live.pointer("/properties/latestReadyRevisionName").and_then(Value::as_str).unwrap_or("");
+                if prov == "Failed" || prov == "Canceled" {
+                    return Err(format!("ACA app '{}' entered terminal provisioningState '{prov}'", target.app_name));
+                }
+                if prov == "Succeeded" && !ready.is_empty() && ready == latest {
+                    return Ok(format!("ACA app '{}' converged on revision '{ready}'", target.app_name));
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!("ACA app '{}' timed out waiting for stencil revision convergence", target.app_name));
+                }
+                tokio::time::sleep(poll_interval).await;
+            }
+        })
+    }
+
+    fn observe_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+        target_edition: &'a str,
+        target_stencil_env: &'a BTreeMap<String, String>,
+        _timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        Box::pin(async move {
+            let live = self.snapshot_current_stencil_env(namespace).await?;
+            let Some(target) = self.config.component_apps.get("console-v1") else {
+                return Err(String::from("console-v1 target missing from ACA executor config"));
+            };
+            let probe_ok = verify_http_health_and_boundary(target).await.is_ok();
+            let edition_ok = live.get("FDAI_STENCIL_EDITION").map(String::as_str) == Some(target_edition);
+            let env_ok = target_stencil_env.iter().all(|(k, v)| {
+                if v.is_empty() {
+                    live.get(k).is_none_or(String::is_empty)
+                } else {
+                    live.get(k).map(String::as_str) == Some(v.as_str())
+                }
+            });
+            let healthy = probe_ok && edition_ok && env_ok;
+            Ok(ObservedWorkloadHealth {
+                healthy,
+                observed_images: BTreeMap::new(),
+                summary: if healthy {
+                    format!("ACA console-v1 independently observed healthy at edition '{target_edition}'")
+                } else {
+                    format!("ACA console-v1 stencil verification failed (probe_ok={probe_ok}, edition_ok={edition_ok}, env_ok={env_ok})")
+                },
+            })
+        })
+    }
+
+    fn rollback_stencil_env<'a>(
+        &'a self,
+        namespace: &'a str,
+        previous_stencil_env: &'a BTreeMap<String, String>,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
+        let mut restore = BTreeMap::new();
+        for key in ALLOWED_STENCIL_ENV_KEYS {
+            restore.insert(
+                (*key).to_string(),
+                previous_stencil_env.get(*key).cloned().unwrap_or_default(),
+            );
+        }
+        Box::pin(async move {
+            match self.apply_stencil_env(namespace, &restore, None, timeout_secs).await {
+                Ok(msg) => Ok(ObservedWorkloadHealth {
+                    healthy: true,
+                    observed_images: BTreeMap::new(),
+                    summary: format!("ACA stencil rollback succeeded: {msg}"),
+                }),
+                Err(e) => Ok(ObservedWorkloadHealth {
+                    healthy: false,
+                    observed_images: BTreeMap::new(),
+                    summary: format!("ACA stencil rollback failed: {e}"),
+                }),
+            }
         })
     }
 }
