@@ -92,7 +92,7 @@
     invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
     invalidAllowedCidrs: "Enter comma-separated canonical IPv4 CIDRs (e.g. 203.0.113.0/24).",
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
-    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
+    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
     namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, sbn, acr, pgdb, st, cae, ca, caj, law, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
@@ -359,6 +359,7 @@
     invalidNamingToken: "소문자 영문과 숫자만 입력하세요 (접두사/접미사는 '-' 허용).",
     invalidPlannedNames: "Azure 명명 규칙에 맞지 않는 리소스 이름이 있습니다.",
     vnetCidrLabel: "VNet CIDR (선택)",
+    vnetCidrHelp: "비워 두면 빈 /24를 자동 선택하며, 필요 시 사설 IPv4 CIDR(/16~/25)을 지정합니다.",
     vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 직접 수정하거나 사설 IPv4 CIDR(/16~/25)을 지정할 수 있습니다.",
     invalidVnetCidr: "/16~/25 사설 IPv4 CIDR을 입력하세요 (예: 10.42.0.0/24).",
     invalidVnetName: "영문, 숫자, - _ . 만 사용 (최대 64자).",
@@ -832,6 +833,8 @@
   let rgResetToAuto = false;
   let vnetManuallyEdited = false;
   let vnetInputFocused = false;
+  let vnetCidrManuallyEdited = false;
+  let vnetCidrInputFocused = false;
   let vnetResetToAuto = false;
   function isValidVnetName(raw) {
     const trimmed = String(raw || "").trim();
@@ -871,6 +874,7 @@
     const autoVnet = plannedVnetName || profile.default_vnet_name || computeDefaultVnetName(runtimeVal, regionVal);
     if (status?.phase === "review" || status?.phase === "working") {
       vnetManuallyEdited = false;
+      vnetCidrManuallyEdited = false;
     }
     if (profile.vnet_name_mode !== "custom") {
       vnetResetToAuto = false;
@@ -882,16 +886,17 @@
         nameEl.value = srvCustom ? profile.vnet_name : autoVnet;
       }
     }
-    if (cidrEl && !vnetManuallyEdited && !vnetInputFocused && document.activeElement !== cidrEl) {
-      cidrEl.value = profile.vnet_cidr || "";
+    if (cidrEl && !vnetCidrManuallyEdited && !vnetCidrInputFocused && document.activeElement !== cidrEl) {
+      cidrEl.value = vnetResetToAuto ? "" : (profile.vnet_cidr || "");
     }
     const nameVal = nameEl ? nameEl.value.trim() : (profile.effective_vnet_name || autoVnet);
     const cidrVal = cidrEl ? cidrEl.value.trim() : (profile.vnet_cidr || "");
     const nameOk = isValidVnetName(nameVal);
     const cidrOk = isValidVnetCidr(cidrVal);
+    const aksPrivateTooSmall = runtimeVal === "aks" && getSelectedNetworkMode() !== "public" && cidrOk && Boolean(cidrVal) && Number(cidrVal.split("/")[1]) > 24;
     if (nameEl) nameEl.setAttribute("aria-invalid", nameOk ? "false" : "true");
-    if (cidrEl) cidrEl.setAttribute("aria-invalid", cidrOk ? "false" : "true");
-    const isCustom = Boolean(vnetManuallyEdited && nameVal && nameVal !== autoVnet);
+    if (cidrEl) cidrEl.setAttribute("aria-invalid", (cidrOk && !aksPrivateTooSmall) ? "false" : "true");
+    const isCustom = Boolean((vnetManuallyEdited && nameVal && nameVal !== autoVnet) || cidrVal);
     if (badge) {
       badge.dataset.mode = isCustom ? "custom" : "auto";
       const key = isCustom ? "vnetModeCustom" : "vnetModeAuto";
@@ -903,6 +908,9 @@
       if (!cidrOk) {
         errEl.hidden = false;
         errEl.textContent = text("invalidVnetCidr");
+      } else if (aksPrivateTooSmall) {
+        errEl.hidden = false;
+        errEl.textContent = text("aksPrivateCidrTooSmall");
       } else if (!nameOk) {
         errEl.hidden = false;
         errEl.textContent = text("invalidVnetName");
@@ -952,6 +960,23 @@
     if (!parts.length || parts.length > 16) return false;
     return parts.every(p => /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(p) && p.split("/")[0].split(".").every(o => Number(o) <= 255) && Number(p.split("/")[1]) <= 32);
   }
+  function isPrivateNetworkValidNow(runtimeVal) {
+    const mode = getSelectedNetworkMode();
+    if (mode === "public") return true;
+    const cidrVal = ($("vnet-cidr")?.value || "").trim();
+    if (runtimeVal === "aks" && cidrVal && isValidVnetCidr(cidrVal) && Number(cidrVal.split("/")[1]) > 24) {
+      return false;
+    }
+    const dnsMode = $("private-dns-mode")?.value || "auto";
+    if (dnsMode === "existing" && !isValidResourceGroup(($("private-dns-rg")?.value || "").trim())) {
+      return false;
+    }
+    if (mode === "private-backends") {
+      const cidrs = ($("console-allowed-cidrs")?.value || "").trim();
+      if (cidrs && !isValidCidrListClient(cidrs)) return false;
+    }
+    return true;
+  }
   function syncNetworkAccessUi() {
     const srvMode = status?.guided_profile?.network_access_mode || "public";
     if (!networkModeTouched) {
@@ -968,6 +993,10 @@
       }
     }
     const mode = getSelectedNetworkMode();
+    qsa(".net-card").forEach(card => {
+      const input = card.querySelector('input[type="radio"]');
+      card.classList.toggle("is-selected", Boolean(input?.checked));
+    });
     const isPrivate = mode !== "public";
     const panel = $("private-network-options");
     if (panel) panel.hidden = !isPrivate;
@@ -980,6 +1009,27 @@
     const dnsMode = $("private-dns-mode")?.value || "auto";
     if ($("private-dns-rg-field")) $("private-dns-rg-field").hidden = !isPrivate || dnsMode !== "existing";
     if ($("console-allowed-cidrs-field")) $("console-allowed-cidrs-field").hidden = mode !== "private-backends";
+    const dnsRgEl = $("private-dns-rg");
+    const cidrsEl = $("console-allowed-cidrs");
+    const errEl = $("private-net-error");
+    const dnsRgVal = (dnsRgEl?.value || "").trim();
+    const cidrsVal = (cidrsEl?.value || "").trim();
+    const dnsRgInvalid = isPrivate && dnsMode === "existing" && (!dnsRgVal || !isValidResourceGroup(dnsRgVal));
+    const cidrsInvalid = mode === "private-backends" && Boolean(cidrsVal) && !isValidCidrListClient(cidrsVal);
+    if (dnsRgEl) dnsRgEl.setAttribute("aria-invalid", dnsRgInvalid ? "true" : "false");
+    if (cidrsEl) cidrsEl.setAttribute("aria-invalid", cidrsInvalid ? "true" : "false");
+    if (errEl) {
+      if (dnsRgInvalid && (dnsRgVal || networkModeTouched)) {
+        errEl.hidden = false;
+        errEl.textContent = text("invalidPrivateDnsRg");
+      } else if (cidrsInvalid) {
+        errEl.hidden = false;
+        errEl.textContent = text("invalidAllowedCidrs");
+      } else {
+        errEl.hidden = true;
+        errEl.textContent = "";
+      }
+    }
   }
   const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "postgres"]);
   function syncNamingFromServer() {
@@ -1988,6 +2038,13 @@
     }
   }
   function syncNamingPreview(runtimeVal, dbPlacement, regionVal) {
+    const isHub = getSelectedInstallTarget() === "lifecycle-hub";
+    if (isHub) {
+      renderNetworkWhitelistCard("step2-whitelist-card", lastServerPreview?.whitelist || status?.guided_profile?.network_whitelist || null, "step2-wl-summary-pills");
+      scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal);
+      if ($("naming-error")) { $("naming-error").hidden = true; $("naming-error").textContent = ""; }
+      return;
+    }
     syncNamingFromServer();
     const cfg = readNamingConfigFromUi();
     const isCustomMode = hasCustomPatternInputs(cfg);
@@ -2050,6 +2107,9 @@
     if ($("card-target-hub")) $("card-target-hub").classList.toggle("is-selected", isHub);
     if ($("console-runtime-field")) $("console-runtime-field").hidden = isHub;
     if ($("console-edition-field")) $("console-edition-field").hidden = isHub;
+    if ($("vnet-name-field")) $("vnet-name-field").hidden = isHub;
+    if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = isHub;
+    if ($("network-access-field")) $("network-access-field").hidden = isHub;
     if ($("org-prefix-card")) $("org-prefix-card").hidden = isHub;
     if ($("hub-entra-config-card")) $("hub-entra-config-card").hidden = !isHub;
     if (isHub) {
@@ -2283,16 +2343,19 @@
     const activeDbPlacement = formEditable
       ? (checkedDbMode === "self-hosted" ? (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-aks") : "postgres-flex")
       : (reviewTarget?.database_placement || profile?.database_placement || (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-flex"));
-    const dbLabel = formatDbShort(activeDbPlacement, locale);
+    const isHub = getSelectedInstallTarget() === "lifecycle-hub";
+    const dbLabel = isHub && activeDbPlacement !== "postgres-flex"
+      ? (locale === "ko" ? "Azure Files (/state)" : "Azure Files (/state)")
+      : formatDbShort(activeDbPlacement, locale);
     const dbHeaderLabel = activeDbPlacement === "postgres-flex"
       ? dbLabel
-      : (locale === "ko" ? "자체 호스팅 PG" : "Self-hosted PG");
+      : (isHub ? "Azure Files" : (locale === "ko" ? "자체 호스팅 PG" : "Self-hosted PG"));
     if ($("guided-database")) {
       setText("guided-database", activeDbPlacement === "postgres-flex" ? text("dbPostgresFlex") : dbLabel);
     }
     syncResourceGroupField(runtimeVal, regionVal);
     syncNamingPreview(runtimeVal, activeDbPlacement, regionVal);
-    const archTag = `${runtimeLabel} · ${dbHeaderLabel}`;
+    const archTag = isHub ? `Lifecycle Hub · ${dbHeaderLabel}` : `${runtimeLabel} · ${dbHeaderLabel}`;
     if ($("header-arch-tag")) setText("header-arch-tag", archTag);
     if (onArchChange) onArchChange(archTag);
     if ($("rail-runtime-val")) setText("rail-runtime-val", runtimeLabel);
@@ -2599,10 +2662,13 @@
     $("accounts").disabled = !fresh;
     $("configuration-fields").disabled = !fresh || !hasAccounts;
     if ($("install")) {
+      const isHub = getSelectedInstallTarget() === "lifecycle-hub";
+      const runtimeVal = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
       const rgOk = isValidResourceGroup($("resource-group")?.value || "");
-      const vnetOk = isValidVnetName($("vnet-name")?.value || "") && isValidVnetCidr($("vnet-cidr")?.value || "");
-      const namingOk = isNamingValidNow();
-      $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk;
+      const vnetOk = isHub || (isValidVnetName($("vnet-name")?.value || "") && isValidVnetCidr($("vnet-cidr")?.value || ""));
+      const namingOk = isHub || isNamingValidNow();
+      const privateNetOk = isHub || isPrivateNetworkValidNow(runtimeVal);
+      $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk;
     }
     $("refresh").disabled = loading;
     $("approve").disabled = !available || !reviewCurrent() ||
@@ -3505,16 +3571,28 @@
     $("vnet-reset-btn").addEventListener("click", () => {
       vnetManuallyEdited = false;
       vnetInputFocused = false;
+      vnetCidrManuallyEdited = false;
+      vnetCidrInputFocused = false;
       vnetResetToAuto = true;
+      if ($("vnet-cidr")) $("vnet-cidr").value = "";
       delete namingOverrides.vnet;
       renderTelemetryAndArch();
       controls();
     }, listenerOpts);
   }
   if ($("vnet-cidr")) {
-    $("vnet-cidr").addEventListener("focus", () => { vnetInputFocused = true; }, listenerOpts);
-    $("vnet-cidr").addEventListener("input", () => { renderTelemetryAndArch(); controls(); }, listenerOpts);
-    $("vnet-cidr").addEventListener("blur", () => { vnetInputFocused = false; renderTelemetryAndArch(); controls(); }, listenerOpts);
+    $("vnet-cidr").addEventListener("focus", () => { vnetCidrInputFocused = true; }, listenerOpts);
+    $("vnet-cidr").addEventListener("input", () => {
+      vnetCidrManuallyEdited = true;
+      vnetResetToAuto = false;
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
+    $("vnet-cidr").addEventListener("blur", () => {
+      vnetCidrInputFocused = false;
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
   }
   qsa('input[name="network-access-mode"]').forEach(el => {
     el.addEventListener("change", () => {
@@ -3528,14 +3606,30 @@
     $("private-dns-mode").addEventListener("change", () => {
       networkModeTouched = true;
       syncNetworkAccessUi();
+      renderTelemetryAndArch();
       controls();
     }, listenerOpts);
   }
   if ($("private-dns-rg")) {
-    $("private-dns-rg").addEventListener("input", () => { networkModeTouched = true; controls(); }, listenerOpts);
+    $("private-dns-rg").addEventListener("input", () => {
+      networkModeTouched = true;
+      syncNetworkAccessUi();
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
   }
   if ($("console-allowed-cidrs")) {
-    $("console-allowed-cidrs").addEventListener("input", () => { networkModeTouched = true; controls(); }, listenerOpts);
+    $("console-allowed-cidrs").addEventListener("input", () => {
+      networkModeTouched = true;
+      syncNetworkAccessUi();
+      renderTelemetryAndArch();
+      controls();
+    }, listenerOpts);
+  }
+  if ($("hub-app-name")) {
+    $("hub-app-name").addEventListener("input", () => {
+      renderTelemetryAndArch();
+    }, listenerOpts);
   }
   if ($("open-naming-details-btn")) {
     $("open-naming-details-btn").addEventListener("click", () => {
@@ -3867,6 +3961,8 @@
       rgManuallyEdited = false;
       rgResetToAuto = false;
       syncInstallTargetUi();
+      renderTelemetryAndArch();
+      controls();
     }, listenerOpts);
   });
   if ($("copy-failure-handoff")) {
