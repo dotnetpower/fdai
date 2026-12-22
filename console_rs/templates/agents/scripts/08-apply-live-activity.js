@@ -422,7 +422,7 @@
     let activityReqSeq = 0;
     let activityAbortCtrl = null;
     async function probeActivityWithFilters(opts) {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || !isLiveModeNow() || typeof live.fetchJson !== "function") return;
       const fromPulse = Boolean(opts && opts.fromPulse);
       if (fromPulse && isInteractiveOverlayOrInputBusy()) return;
@@ -442,7 +442,7 @@
         if (!fromPulse) setPanelBusy("agent-activity", true);
         try {
           return await live.fetchJson(
-            `/api/v4/agents/activity?${params.toString()}`,
+            `/api/v1/agents/activity?${params.toString()}`,
             ctrl ? { signal: ctrl.signal } : undefined
           );
         } catch (_err) {
@@ -706,7 +706,7 @@
     }
 
     async function probePanelEndpoint(panelId, opts) {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       const url = PANEL_API_MAP[panelId];
       if (!live || typeof live.fetchJson !== "function" || !url) return;
       if (!isLiveModeNow()) return;
@@ -810,8 +810,8 @@
       }
     }
 
-    async function hydrateAgentsV4Live() {
-      const live = window.fdaiV4Live;
+    async function hydrateAgentsV1Live() {
+      const live = window.fdaiV1Live;
       panelLastFetchedAt.clear();
       panelLastDataSig.clear();
       lastAgentsSseSig = "";
@@ -877,8 +877,8 @@
       const onCustomPulse = (ev) => handleLivePulse(ev && ev.detail);
       window.addEventListener("fdai:live-pulse", onCustomPulse);
       let offCb = null;
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
-        offCb = window.fdaiV4Live.onPulse(handleLivePulse);
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.onPulse === "function") {
+        offCb = window.fdaiV1Live.onPulse(handleLivePulse);
       }
       unsubscribePulse = () => {
         window.removeEventListener("fdai:live-pulse", onCustomPulse);
@@ -975,7 +975,7 @@
     window.addEventListener("DOMContentLoaded", () => {
       hydrateAgentNodeTooltips();
       bindLivePulseSubscription();
-      hydrateAgentsV4Live();
+      hydrateAgentsV1Live();
       if (typeof window.fdaiAttachColumnPicker === "function") {
         try {
           const agTbl = document.querySelector(".ag-roster-table");
@@ -998,7 +998,7 @@
       if (modeSyncTimer) window.clearTimeout(modeSyncTimer);
       modeSyncTimer = window.setTimeout(() => {
         modeSyncTimer = null;
-        hydrateAgentsV4Live();
+        hydrateAgentsV1Live();
       }, 24);
     }
 

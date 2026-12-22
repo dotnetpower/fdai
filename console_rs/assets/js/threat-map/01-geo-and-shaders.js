@@ -6,8 +6,8 @@
   "use strict";
 
   function tUi(ko, en) {
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-      return window.fdaiV4I18n.t(ko, en);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+      return window.fdaiV1I18n.t(ko, en);
     }
     var lang = (document.documentElement && document.documentElement.lang) || "ko";
     return String(lang).toLowerCase().startsWith("en") ? en : ko;
@@ -183,8 +183,8 @@
   }
 
   function isConsoleLiveMode() {
-    if (window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function") {
-      return Boolean(window.fdaiV4Live.isLiveMode());
+    if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
+      return Boolean(window.fdaiV1Live.isLiveMode());
     }
     var sp = new URLSearchParams(location.search || "");
     return sp.get("mode") !== "sample";

@@ -153,7 +153,7 @@ pub(super) async fn api_operations_incident_intervention(
                 return json_no_store_response(
                     status,
                     json!({
-                        "source": "console-v4-rust",
+                        "source": "console-v1-rust",
                         "domain": "operations",
                         "panel": "incidents",
                         "endpoint": upstream_path,
@@ -179,7 +179,7 @@ pub(super) async fn api_operations_incident_intervention(
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("inc-int-{corr_id}-{ts}"));
-        let kv_key = format!("console_v4:operations:intervention:{corr_id}:{ts}");
+        let kv_key = format!("console_v1:operations:intervention:{corr_id}:{ts}");
         let stored = json!({
             "correlation_id": corr_id,
             "action": action,
@@ -252,7 +252,7 @@ pub(super) async fn api_operations_incident_intervention(
     json_no_store_response(
         status,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "operations",
             "panel": "incidents",
             "endpoint": upstream_path,
@@ -308,7 +308,7 @@ pub(super) async fn api_operations_hil_queue(
         ],
         db_fallback,
         json!({
-            "decision_endpoint": "/api/v4/operations/hil-queue/decision",
+            "decision_endpoint": "/api/v1/operations/hil-queue/decision",
             "silence_denies": true,
             "safeguards_required": 7
         }),
@@ -495,7 +495,7 @@ pub(super) async fn api_operations_hil_decision(
                 return json_no_store_response(
                     status,
                     json!({
-                        "source": "console-v4-rust",
+                        "source": "console-v1-rust",
                         "domain": "operations",
                         "panel": "hil-queue",
                         "endpoint": used_path,
@@ -524,7 +524,7 @@ pub(super) async fn api_operations_hil_decision(
             .filter(|s| !s.is_empty())
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("hil-dec-{approval_id}-{ts}"));
-        let kv_key = format!("console_v4:operations:hil_decision:{approval_id}");
+        let kv_key = format!("console_v1:operations:hil_decision:{approval_id}");
         let stored = json!({
             "approval_id": approval_id,
             "decision": decision,
@@ -604,7 +604,7 @@ pub(super) async fn api_operations_hil_decision(
     json_no_store_response(
         status,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "operations",
             "panel": "hil-queue",
             "endpoint": used_path,

@@ -898,14 +898,14 @@
     [/^(.+?)\s+완료$/, (_, lbl) => `${tr(lbl)} completed`],
   ];
 
-  if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {
-    window.fdaiV4I18n.registerCatalog(CATALOG);
+  if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerCatalog === "function") {
+    window.fdaiV1I18n.registerCatalog(CATALOG);
   } else {
     (window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || []).push(CATALOG);
   }
 
-  if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerRules === "function") {
-    window.fdaiV4I18n.registerRules(RULES);
+  if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerRules === "function") {
+    window.fdaiV1I18n.registerRules(RULES);
   } else {
     (window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || []).push(RULES);
   }

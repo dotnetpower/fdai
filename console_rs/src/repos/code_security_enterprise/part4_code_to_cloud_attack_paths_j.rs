@@ -359,7 +359,7 @@ pub async fn export_sbom_cyclonedx_json(db: &DbHandle, repo_filter: Option<&str>
                 "name": repo_label,
                 "version": "1.0.0"
             },
-            "tools": [{ "vendor": "FDAI", "name": "fdai-console-v4/code-security", "version": "0.1.0" }]
+            "tools": [{ "vendor": "FDAI", "name": "fdai-console-v1/code-security", "version": "0.1.0" }]
         },
         "components": comps,
         "dependencies": [{
@@ -488,7 +488,7 @@ pub async fn export_sbom_spdx_2_3_json(db: &DbHandle, repo_filter: Option<&str>)
         "documentNamespace": format!("https://spdx.fdai.local/spdxdocs/{repo_label}-{}", &seed[..16]),
         "creationInfo": {
             "created": unix_s_to_rfc3339_utc(now_epoch_s().max(0) as u64),
-            "creators": ["Tool: fdai-console-v4-0.1.0", "Organization: FDAI"]
+            "creators": ["Tool: fdai-console-v1-0.1.0", "Organization: FDAI"]
         },
         "packages": packages,
         "relationships": relationships

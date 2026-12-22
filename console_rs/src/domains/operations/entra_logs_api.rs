@@ -1,7 +1,7 @@
 //! Entra ID Sign-In & Directory Audit log monitoring HTTP API handlers.
 //!
-//! Exposes read-only analysis snapshots (`GET /api/v4/operations/entra-logs`) and
-//! auth-gated on-demand refresh (`POST /api/v4/operations/entra-logs/refresh`) with
+//! Exposes read-only analysis snapshots (`GET /api/v1/operations/entra-logs`) and
+//! auth-gated on-demand refresh (`POST /api/v1/operations/entra-logs/refresh`) with
 //! strict `Cache-Control: no-store` and Zero-PII enforcement.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

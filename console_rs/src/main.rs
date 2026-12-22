@@ -1,7 +1,7 @@
-//! Pure-Rust Axum binary for FDAI Console v4 (`fdai-console-v4`).
+//! Pure-Rust Axum binary for FDAI Console v1 (`fdai-console-v1`).
 //! Default bind: 127.0.0.1:5290 (keeps existing console/ untouched on :5273).
 
-use fdai_console_v4::{build_router, domains, AppState};
+use fdai_console_v1::{build_router, domains, AppState};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -27,12 +27,12 @@ fn detect_repo_root() -> PathBuf {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut host =
-        std::env::var("FDAI_CONSOLE_V4_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let mut port: u16 = std::env::var("FDAI_CONSOLE_V4_PORT")
-        .ok()
-        .and_then(|v| v.parse::<u16>().ok())
-        .unwrap_or(5290);
+    let mut host = fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_HOST", "FDAI_CONSOLE_V4_HOST")
+        .unwrap_or_else(|| "127.0.0.1".to_string());
+    let mut port: u16 =
+        fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_PORT", "FDAI_CONSOLE_V4_PORT")
+            .and_then(|v| v.parse::<u16>().ok())
+            .unwrap_or(5290);
     let mut operator_url =
         std::env::var("FDAI_OPERATOR_URL").unwrap_or_else(|_| "http://127.0.0.1:8010".to_string());
     let mut check_only = false;
@@ -66,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let repo_root = detect_repo_root();
-    let stencil_policy = fdai_console_v4::stencil::StencilPolicy::from_current_env_checked()
+    let stencil_policy = fdai_console_v1::stencil::StencilPolicy::from_current_env_checked()
         .map_err(|err| format!("invalid Stencil configuration (fail-closed): {err}"))?;
     let mut state = AppState::from_repo_root_with_local_db(repo_root, operator_url.clone())
         .with_stencil(stencil_policy);
@@ -74,7 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if check_only {
         println!(
-            "fdai-console-v4 --check ok: domains=8 panels={} enabled_panels={} stencil_source={} db_configured={} settings_writes_allowed={} operator_url={}",
+            "fdai-console-v1 --check ok: domains=8 panels={} enabled_panels={} stencil_source={} db_configured={} settings_writes_allowed={} operator_url={}",
             domains::all_panel_ids().len(),
             state.stencil.enabled_panels.len(),
             state.stencil.source,
@@ -89,29 +89,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db_configured = state.db.is_configured();
     let settings_writes_allowed = state.db.settings_mutations_allowed();
     if db_configured {
-        fdai_console_v4::spawn_live_pulse_recorder(state.db.clone());
-        fdai_console_v4::resource_index::spawn_warmup(state.db.clone());
-        fdai_console_v4::repos::governance::spawn_rule_catalog_warmup(state.db.clone());
-        fdai_console_v4::repos::governance::spawn_document_projection_reconciler(state.db.clone());
+        fdai_console_v1::spawn_live_pulse_recorder(state.db.clone());
+        fdai_console_v1::resource_index::spawn_warmup(state.db.clone());
+        fdai_console_v1::repos::governance::spawn_rule_catalog_warmup(state.db.clone());
+        fdai_console_v1::repos::governance::spawn_document_projection_reconciler(state.db.clone());
     }
-    fdai_console_v4::repos::model_provision_executor::spawn_t1_latency_probe_worker(
+    fdai_console_v1::repos::model_provision_executor::spawn_t1_latency_probe_worker(
         state.workspace_root.clone(),
         state.db.clone(),
     );
-    fdai_console_v4::repos::governance::spawn_live_cve_feed_sync_worker(
+    fdai_console_v1::repos::governance::spawn_live_cve_feed_sync_worker(
         state.workspace_root.clone(),
         state.db.clone(),
     );
-    fdai_console_v4::repos::operations::easm_live_poller::spawn_easm_live_poller_worker();
-    fdai_console_v4::repos::operations::entra_log_monitor::spawn_entra_log_monitor_worker(
+    fdai_console_v1::repos::operations::easm_live_poller::spawn_easm_live_poller_worker();
+    fdai_console_v1::repos::operations::entra_log_monitor::spawn_entra_log_monitor_worker(
         state.db.clone(),
     );
-    fdai_console_v4::repos::evidence::report_schedules::spawn_report_schedule_worker(
+    fdai_console_v1::repos::evidence::report_schedules::spawn_report_schedule_worker(
         state.db.clone(),
     );
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!("fdai-console-v4 listening on http://{addr} (db_configured={db_configured} settings_writes_allowed={settings_writes_allowed} operator_url={operator_url})");
+    println!("fdai-console-v1 listening on http://{addr} (db_configured={db_configured} settings_writes_allowed={settings_writes_allowed} operator_url={operator_url})");
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

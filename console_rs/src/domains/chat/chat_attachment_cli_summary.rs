@@ -543,8 +543,8 @@ pub(super) fn render_cli_log_summary_markdown(
     }
 
     if let Some(ref token) = s.export_token {
-        let ko_href = format!("/api/v4/chat/attachments/{token}/export.xlsx?lang=ko");
-        let en_href = format!("/api/v4/chat/attachments/{token}/export.xlsx?lang=en");
+        let ko_href = format!("/api/v1/chat/attachments/{token}/export.xlsx?lang=ko");
+        let en_href = format!("/api/v1/chat/attachments/{token}/export.xlsx?lang=en");
         if english {
             md.push_str(&format!(
                 "**Executive Excel (.xlsx) Report**: [Download Executive Excel (.xlsx)]({en_href}) · [한국어 (.xlsx)]({ko_href}) *(Zero-PII in-memory workbook · zero disk/DB persistence)*\n\n"

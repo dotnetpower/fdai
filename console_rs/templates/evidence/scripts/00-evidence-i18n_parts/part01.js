@@ -1,4 +1,4 @@
-/* FDAI Console v4: Evidence & Audit Domain i18n Catalog & Rules (ko <-> en)
+/* FDAI Console v1: Evidence & Audit Domain i18n Catalog & Rules (ko <-> en)
  * Covers all 6 panels: audit, trace, rca, browser-evidence, conversation-search, reports
  * plus Rust API responses, Sample datasets, PDF/Markdown exports, drawers, and toasts.
  */
@@ -11,7 +11,7 @@
   function subTr(text) {
     var s = String(text == null ? "" : text);
     if (!s || !KO_RE.test(s) || _depth > 3) return s;
-    var api = window.fdaiV4I18n;
+    var api = window.fdaiV1I18n;
     if (!api || typeof api.translate !== "function") return s;
     _depth += 1;
     try {

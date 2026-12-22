@@ -138,7 +138,7 @@ async fn evidence_page_has_all_six_panels_normalized_links_and_tooltips() -> Tes
     assert!(html.contains("\"/operations/hil-queue\""));
     assert!(html.contains("\"/operations/incidents\""));
     assert!(html.contains("data-ut-title"));
-    assert!(html.contains("/api/v4/evidence/audit"));
+    assert!(html.contains("/api/v1/evidence/audit"));
     assert!(TEMPLATE.contains("<title>FDAI 운영 콘솔 · 감사 · 이력</title>"));
     assert!(!TEMPLATE.contains("공유 디자인 시스템(fdai-console-shared.css)"));
     assert!(
@@ -146,16 +146,16 @@ async fn evidence_page_has_all_six_panels_normalized_links_and_tooltips() -> Tes
         "evidence.html must not use innerHTML"
     );
     assert!(
-        TEMPLATE.contains("fdaiV4Humanize"),
-        "evidence.html must use fdaiV4Humanize"
+        TEMPLATE.contains("fdaiV1Humanize"),
+        "evidence.html must use fdaiV1Humanize"
     );
     assert!(
-        TEMPLATE.contains("fdaiV4Selection"),
-        "evidence.html must use fdaiV4Selection"
+        TEMPLATE.contains("fdaiV1Selection"),
+        "evidence.html must use fdaiV1Selection"
     );
     assert!(
-        TEMPLATE.contains("fdaiV4Shimmer"),
-        "evidence.html must use fdaiV4Shimmer"
+        TEMPLATE.contains("fdaiV1Shimmer"),
+        "evidence.html must use fdaiV1Shimmer"
     );
     assert!(
         TEMPLATE.contains("localClock"),
@@ -255,14 +255,14 @@ async fn evidence_apis_preserve_not_measured_and_integrity_when_upstream_offline
     let app = build_router(test_state("http://127.0.0.1:1".to_string()));
 
     for uri in [
-        "/api/v4/evidence/summary",
-        "/api/v4/evidence/audit?limit=10&mode=enforce",
-        "/api/v4/evidence/trace",
-        "/api/v4/evidence/trace?correlation_id=corr-8a91f",
-        "/api/v4/evidence/rca?correlation_id=corr-8a91f",
-        "/api/v4/evidence/browser-evidence?retention=held",
-        "/api/v4/evidence/conversations?q=pool&mode=terms",
-        "/api/v4/evidence/reports?window=7d&scope=all",
+        "/api/v1/evidence/summary",
+        "/api/v1/evidence/audit?limit=10&mode=enforce",
+        "/api/v1/evidence/trace",
+        "/api/v1/evidence/trace?correlation_id=corr-8a91f",
+        "/api/v1/evidence/rca?correlation_id=corr-8a91f",
+        "/api/v1/evidence/browser-evidence?retention=held",
+        "/api/v1/evidence/conversations?q=pool&mode=terms",
+        "/api/v1/evidence/reports?window=7d&scope=all",
     ] {
         let (status, bytes) = fetch_body(&app, uri).await?;
         assert_eq!(status, StatusCode::OK, "expected 200 for {uri}");
@@ -272,7 +272,7 @@ async fn evidence_apis_preserve_not_measured_and_integrity_when_upstream_offline
         assert_eq!(json.get("data"), Some(&Value::Null));
     }
 
-    let (_, audit_bytes) = fetch_body(&app, "/api/v4/evidence/audit").await?;
+    let (_, audit_bytes) = fetch_body(&app, "/api/v1/evidence/audit").await?;
     let audit_json: Value = serde_json::from_slice(&audit_bytes)?;
     let integrity = audit_json
         .get("audit_integrity")
@@ -282,7 +282,7 @@ async fn evidence_apis_preserve_not_measured_and_integrity_when_upstream_offline
 
     let (bad_status, bad_bytes) = fetch_body(
         &app,
-        "/api/v4/evidence/trace?correlation_id=..%2Fetc%2Fpasswd",
+        "/api/v1/evidence/trace?correlation_id=..%2Fetc%2Fpasswd",
     )
     .await?;
     assert_eq!(bad_status, StatusCode::BAD_REQUEST);
@@ -376,7 +376,7 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
 
     let app = build_router(test_state(format!("http://{addr}")));
 
-    let (sum_status, sum_bytes) = fetch_body(&app, "/api/v4/evidence/summary").await?;
+    let (sum_status, sum_bytes) = fetch_body(&app, "/api/v1/evidence/summary").await?;
     assert_eq!(sum_status, StatusCode::OK);
     let sum_json: Value = serde_json::from_slice(&sum_bytes)?;
     assert_eq!(sum_json.get("measurement_state"), Some(&json!("measured")));
@@ -391,7 +391,7 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
     );
 
     let (tr_status, tr_bytes) =
-        fetch_body(&app, "/api/v4/evidence/trace?correlation_id=corr-8a91f").await?;
+        fetch_body(&app, "/api/v1/evidence/trace?correlation_id=corr-8a91f").await?;
     assert_eq!(tr_status, StatusCode::OK);
     let tr_json: Value = serde_json::from_slice(&tr_bytes)?;
     assert_eq!(tr_json.get("measurement_state"), Some(&json!("measured")));
@@ -401,13 +401,13 @@ async fn evidence_apis_proxy_measured_upstream_and_preserve_verified_integrity()
         Some(&json!("verified"))
     );
 
-    let (conv_status, conv_bytes) = fetch_body(&app, "/api/v4/evidence/conversations?q=pg").await?;
+    let (conv_status, conv_bytes) = fetch_body(&app, "/api/v1/evidence/conversations?q=pg").await?;
     assert_eq!(conv_status, StatusCode::OK);
     let conv_json: Value = serde_json::from_slice(&conv_bytes)?;
     assert_eq!(conv_json.get("measurement_state"), Some(&json!("measured")));
     assert_eq!(conv_json.get("endpoint"), Some(&json!("/me/context")));
 
-    let (rep_status, rep_bytes) = fetch_body(&app, "/api/v4/evidence/reports?window=7d").await?;
+    let (rep_status, rep_bytes) = fetch_body(&app, "/api/v1/evidence/reports?window=7d").await?;
     assert_eq!(rep_status, StatusCode::OK);
     let rep_json: Value = serde_json::from_slice(&rep_bytes)?;
     assert_eq!(rep_json.get("measurement_state"), Some(&json!("measured")));
@@ -433,7 +433,7 @@ async fn evidence_redteam_security_headers_and_input_validation() -> TestResult 
 
     let app = build_router(test_state("http://127.0.0.1:1".to_string()));
     let req = Request::builder()
-        .uri("/api/v4/evidence/audit")
+        .uri("/api/v1/evidence/audit")
         .body(Body::empty())?;
     let resp = app.clone().oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -451,14 +451,14 @@ async fn evidence_redteam_security_headers_and_input_validation() -> TestResult 
     );
 
     for bad_uri in [
-        "/api/v4/evidence/audit?limit=999",
-        "/api/v4/evidence/audit?limit=0",
-        "/api/v4/evidence/audit?from_seq=200&through_seq=100",
-        "/api/v4/evidence/audit?mode=evil",
-        "/api/v4/evidence/audit?q=bad%0Aline",
-        "/api/v4/evidence/browser-evidence?retention=invalid",
-        "/api/v4/evidence/conversations?role=root",
-        "/api/v4/evidence/reports?window=999d",
+        "/api/v1/evidence/audit?limit=999",
+        "/api/v1/evidence/audit?limit=0",
+        "/api/v1/evidence/audit?from_seq=200&through_seq=100",
+        "/api/v1/evidence/audit?mode=evil",
+        "/api/v1/evidence/audit?q=bad%0Aline",
+        "/api/v1/evidence/browser-evidence?retention=invalid",
+        "/api/v1/evidence/conversations?role=root",
+        "/api/v1/evidence/reports?window=999d",
     ] {
         let (st, _bytes) = fetch_body(&app, bad_uri).await?;
         assert_eq!(st, StatusCode::BAD_REQUEST, "expected 400 for {bad_uri}");
@@ -514,13 +514,13 @@ async fn evidence_redteam_tamper_alert_browser_scrub_and_auth_reason() -> TestRe
 
     let app = build_router(test_state(format!("http://{addr}")));
 
-    let (audit_st, audit_bytes) = fetch_body(&app, "/api/v4/evidence/audit").await?;
+    let (audit_st, audit_bytes) = fetch_body(&app, "/api/v1/evidence/audit").await?;
     assert_eq!(audit_st, StatusCode::OK);
     let audit_json: Value = serde_json::from_slice(&audit_bytes)?;
     assert_eq!(audit_json.get("integrity_verified"), Some(&json!(false)));
     assert_eq!(audit_json.get("integrity_alert"), Some(&json!(true)));
 
-    let (be_st, be_bytes) = fetch_body(&app, "/api/v4/evidence/browser-evidence").await?;
+    let (be_st, be_bytes) = fetch_body(&app, "/api/v1/evidence/browser-evidence").await?;
     assert_eq!(be_st, StatusCode::OK);
     let be_json: Value = serde_json::from_slice(&be_bytes)?;
     assert_eq!(be_json.get("scrubbed_sensitive_fields"), Some(&json!(3)));
@@ -530,7 +530,7 @@ async fn evidence_redteam_tamper_alert_browser_scrub_and_auth_reason() -> TestRe
     assert!(!serialized.contains("Bearer secret"));
     assert!(serialized.contains("\"safe\":\"ok\""));
 
-    let (conv_st, conv_bytes) = fetch_body(&app, "/api/v4/evidence/conversations?q=test").await?;
+    let (conv_st, conv_bytes) = fetch_body(&app, "/api/v1/evidence/conversations?q=test").await?;
     assert_eq!(conv_st, StatusCode::OK);
     let conv_json: Value = serde_json::from_slice(&conv_bytes)?;
     assert_eq!(conv_json.get("upstream_status"), Some(&json!(401)));
@@ -557,10 +557,10 @@ async fn evidence_mode_labels_and_before_seq_validation() -> TestResult {
     assert_eq!(crate::repos::evidence::mode_label_ko("shadow"), "감시 전용");
 
     let app = build_router(test_state("http://127.0.0.1:1".to_string()));
-    let (bad_st, _) = fetch_body(&app, "/api/v4/evidence/audit?before_seq=not-a-num").await?;
+    let (bad_st, _) = fetch_body(&app, "/api/v1/evidence/audit?before_seq=not-a-num").await?;
     assert_eq!(bad_st, StatusCode::BAD_REQUEST);
     let (ok_st, _) =
-        fetch_body(&app, "/api/v4/evidence/audit?before_seq=86600&search=Saga").await?;
+        fetch_body(&app, "/api/v1/evidence/audit?before_seq=86600&search=Saga").await?;
     assert_eq!(ok_st, StatusCode::OK);
     Ok(())
 }
@@ -578,7 +578,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
     let app = build_router(state);
 
     // 1. Summary
-    let (st, bytes) = fetch_body(&app, "/api/v4/evidence/summary").await?;
+    let (st, bytes) = fetch_body(&app, "/api/v1/evidence/summary").await?;
     assert_eq!(st, StatusCode::OK);
     let sum: Value = serde_json::from_slice(&bytes)?;
     if sum.get("source") != Some(&json!("postgres-direct")) {
@@ -592,7 +592,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
     );
 
     // 2. Audit with progressive disclosure + cursor + search
-    let (st, bytes) = fetch_body(&app, "/api/v4/evidence/audit?limit=20").await?;
+    let (st, bytes) = fetch_body(&app, "/api/v1/evidence/audit?limit=20").await?;
     assert_eq!(st, StatusCode::OK);
     let aud: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(aud.get("source"), Some(&json!("postgres-direct")));
@@ -611,7 +611,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
     if let Some(seq) = next_before {
         let (st2, b2) = fetch_body(
             &app,
-            &format!("/api/v4/evidence/audit?limit=10&before_seq={seq}"),
+            &format!("/api/v1/evidence/audit?limit=10&before_seq={seq}"),
         )
         .await?;
         assert_eq!(st2, StatusCode::OK);
@@ -621,7 +621,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
 
     // 2b. Audit server-side category filter & Korean search
     let (st_cat, b_cat) =
-        fetch_body(&app, "/api/v4/evidence/audit?limit=10&category=approval").await?;
+        fetch_body(&app, "/api/v1/evidence/audit?limit=10&category=approval").await?;
     assert_eq!(st_cat, StatusCode::OK);
     let aud_cat: Value = serde_json::from_slice(&b_cat)?;
     assert_eq!(aud_cat.get("measurement_status"), Some(&json!("measured")));
@@ -635,7 +635,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
     );
 
     let (st_ko, b_ko) =
-        fetch_body(&app, "/api/v4/evidence/audit?limit=10&q=%EC%8A%B9%EC%9D%B8").await?;
+        fetch_body(&app, "/api/v1/evidence/audit?limit=10&q=%EC%8A%B9%EC%9D%B8").await?;
     assert_eq!(st_ko, StatusCode::OK);
     let aud_ko: Value = serde_json::from_slice(&b_ko)?;
     let ko_items = aud_ko
@@ -648,7 +648,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
     );
 
     // 3. Trace
-    let (st, bytes) = fetch_body(&app, "/api/v4/evidence/trace").await?;
+    let (st, bytes) = fetch_body(&app, "/api/v1/evidence/trace").await?;
     assert_eq!(st, StatusCode::OK);
     let tr: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(tr.get("source"), Some(&json!("postgres-direct")));
@@ -659,7 +659,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
         .is_some());
 
     // 4. RCA
-    let (st, bytes) = fetch_body(&app, "/api/v4/evidence/rca").await?;
+    let (st, bytes) = fetch_body(&app, "/api/v1/evidence/rca").await?;
     assert_eq!(st, StatusCode::OK);
     let rca: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(rca.get("source"), Some(&json!("postgres-direct")));
@@ -670,7 +670,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
         .is_some());
 
     // 5. Browser evidence (honest empty measured when table has 0 rows)
-    let (st, bytes) = fetch_body(&app, "/api/v4/evidence/browser-evidence").await?;
+    let (st, bytes) = fetch_body(&app, "/api/v1/evidence/browser-evidence").await?;
     assert_eq!(st, StatusCode::OK);
     let be: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(be.get("source"), Some(&json!("postgres-direct")));
@@ -681,7 +681,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
         .is_some());
 
     // 6. Conversations
-    let (st, bytes) = fetch_body(&app, "/api/v4/evidence/conversations").await?;
+    let (st, bytes) = fetch_body(&app, "/api/v1/evidence/conversations").await?;
     assert_eq!(st, StatusCode::OK);
     let conv: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(conv.get("source"), Some(&json!("postgres-direct")));
@@ -692,7 +692,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
         .is_some());
 
     // 7. Reports (real PostgreSQL scopes from ontology_resource, zero mock subscriptions)
-    let (st, bytes) = fetch_body(&app, "/api/v4/evidence/reports?window=7d").await?;
+    let (st, bytes) = fetch_body(&app, "/api/v1/evidence/reports?window=7d").await?;
     assert_eq!(st, StatusCode::OK);
     let rep: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(rep.get("source"), Some(&json!("postgres-direct")));
@@ -716,7 +716,7 @@ async fn evidence_postgres_direct_fallback_covers_all_six_panels() -> TestResult
     assert!(!rep_serialized.contains("sec-shared-hub"));
 
     // 8. Audit server-side agent filter (Korean alias + raw actor)
-    let (st_ag, b_ag) = fetch_body(&app, "/api/v4/evidence/audit?limit=10&agent=Odin").await?;
+    let (st_ag, b_ag) = fetch_body(&app, "/api/v1/evidence/audit?limit=10&agent=Odin").await?;
     assert_eq!(st_ag, StatusCode::OK);
     let aud_ag: Value = serde_json::from_slice(&b_ag)?;
     assert_eq!(aud_ag.get("measurement_status"), Some(&json!("measured")));
@@ -1009,7 +1009,7 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
 
     // 3. Audit ?agent= API query validation passes through cleanly
     let app = build_router(test_state("http://127.0.0.1:1".to_string()));
-    let (st, bytes) = fetch_body(&app, "/api/v4/evidence/audit?agent=Heimdall&limit=10").await?;
+    let (st, bytes) = fetch_body(&app, "/api/v1/evidence/audit?agent=Heimdall&limit=10").await?;
     assert_eq!(st, StatusCode::OK);
     let body: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(body.get("domain"), Some(&json!("evidence")));
@@ -1276,7 +1276,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
     // 1. Without DB configured, 503/404 preserve not-measured and empty items stay honest.
     let no_db_app = build_router(test_state(format!("http://{addr}")));
 
-    let (rca_st, rca_bytes) = fetch_body(&no_db_app, "/api/v4/evidence/rca").await?;
+    let (rca_st, rca_bytes) = fetch_body(&no_db_app, "/api/v1/evidence/rca").await?;
     assert_eq!(rca_st, StatusCode::OK);
     let rca_no_db: Value = serde_json::from_slice(&rca_bytes)?;
     assert_eq!(
@@ -1286,7 +1286,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
     assert_eq!(rca_no_db.get("upstream_reachable"), Some(&json!(true)));
     assert_eq!(rca_no_db.get("upstream_status"), Some(&json!(503)));
 
-    let (rep_st, rep_bytes) = fetch_body(&no_db_app, "/api/v4/evidence/reports?window=7d").await?;
+    let (rep_st, rep_bytes) = fetch_body(&no_db_app, "/api/v1/evidence/reports?window=7d").await?;
     assert_eq!(rep_st, StatusCode::OK);
     let rep_no_db: Value = serde_json::from_slice(&rep_bytes)?;
     assert_eq!(
@@ -1296,7 +1296,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
     assert_eq!(rep_no_db.get("upstream_reachable"), Some(&json!(true)));
     assert_eq!(rep_no_db.get("upstream_status"), Some(&json!(404)));
 
-    let (be_st, be_bytes) = fetch_body(&no_db_app, "/api/v4/evidence/browser-evidence").await?;
+    let (be_st, be_bytes) = fetch_body(&no_db_app, "/api/v1/evidence/browser-evidence").await?;
     assert_eq!(be_st, StatusCode::OK);
     let be_no_db: Value = serde_json::from_slice(&be_bytes)?;
     assert_eq!(be_no_db.get("source"), Some(&json!("operator-service")));
@@ -1311,7 +1311,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
     if db_state.db.is_configured() {
         let db_app = build_router(db_state);
 
-        let (rca_db_st, rca_db_bytes) = fetch_body(&db_app, "/api/v4/evidence/rca").await?;
+        let (rca_db_st, rca_db_bytes) = fetch_body(&db_app, "/api/v1/evidence/rca").await?;
         assert_eq!(rca_db_st, StatusCode::OK);
         let rca_db: Value = serde_json::from_slice(&rca_db_bytes)?;
         if rca_db.get("source") == Some(&json!("postgres-direct")) {
@@ -1324,7 +1324,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
                 .is_some());
 
             let (rep_db_st, rep_db_bytes) =
-                fetch_body(&db_app, "/api/v4/evidence/reports?window=7d").await?;
+                fetch_body(&db_app, "/api/v1/evidence/reports?window=7d").await?;
             assert_eq!(rep_db_st, StatusCode::OK);
             let rep_db: Value = serde_json::from_slice(&rep_db_bytes)?;
             assert_eq!(rep_db.get("source"), Some(&json!("postgres-direct")));
@@ -1338,7 +1338,7 @@ async fn evidence_upstream_503_404_and_empty_items_fallback_to_local_db() -> Tes
             assert!(!rep_items.is_empty());
 
             let (be_db_st, be_db_bytes) =
-                fetch_body(&db_app, "/api/v4/evidence/browser-evidence").await?;
+                fetch_body(&db_app, "/api/v1/evidence/browser-evidence").await?;
             assert_eq!(be_db_st, StatusCode::OK);
             let be_db: Value = serde_json::from_slice(&be_db_bytes)?;
             assert_eq!(be_db.get("source"), Some(&json!("postgres-direct")));
@@ -1401,9 +1401,9 @@ async fn evidence_trace_discovery_synthesizes_spans_from_audit_items_and_uses_db
         let _ = axum::serve(listener, mock_upstream).await;
     });
 
-    // Without DB configured, /api/v4/evidence/trace still synthesizes spans, available_correlations & honest 6-stage lifecycle
+    // Without DB configured, /api/v1/evidence/trace still synthesizes spans, available_correlations & honest 6-stage lifecycle
     let no_db_app = build_router(test_state(format!("http://{addr}")));
-    let (st, bytes) = fetch_body(&no_db_app, "/api/v4/evidence/trace").await?;
+    let (st, bytes) = fetch_body(&no_db_app, "/api/v1/evidence/trace").await?;
     assert_eq!(st, StatusCode::OK);
     let body: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(body.get("measurement_state"), Some(&json!("measured")));
@@ -1428,7 +1428,7 @@ async fn evidence_trace_discovery_synthesizes_spans_from_audit_items_and_uses_db
     assert_eq!(lifecycle.len(), 6);
     assert_eq!(lifecycle[4].get("state"), Some(&json!("미수행")));
 
-    // With local DB configured, /api/v4/evidence/trace enriches from repos::evidence::fetch_trace (postgres-direct)
+    // With local DB configured, /api/v1/evidence/trace enriches from repos::evidence::fetch_trace (postgres-direct)
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .map(PathBuf::from)
@@ -1436,7 +1436,7 @@ async fn evidence_trace_discovery_synthesizes_spans_from_audit_items_and_uses_db
     let db_state = AppState::from_repo_root_with_local_db(root, format!("http://{addr}"));
     if db_state.db.is_configured() {
         let db_app = build_router(db_state);
-        let (db_st, db_bytes) = fetch_body(&db_app, "/api/v4/evidence/trace").await?;
+        let (db_st, db_bytes) = fetch_body(&db_app, "/api/v1/evidence/trace").await?;
         assert_eq!(db_st, StatusCode::OK);
         let db_body: Value = serde_json::from_slice(&db_bytes)?;
         if db_body.get("source") == Some(&json!("postgres-direct")) {
@@ -1468,7 +1468,7 @@ async fn evidence_reports_detailed_endpoint_returns_valid_json_or_not_measured(
     let no_db_app = build_router(test_state("http://127.0.0.1:9".to_string()));
     let (st, bytes) = fetch_body(
         &no_db_app,
-        "/api/v4/evidence/reports/detailed?window=7d&scope=all",
+        "/api/v1/evidence/reports/detailed?window=7d&scope=all",
     )
     .await?;
     assert_eq!(st, StatusCode::OK);
@@ -1479,7 +1479,7 @@ async fn evidence_reports_detailed_endpoint_returns_valid_json_or_not_measured(
 
     let (bad_st, _) = fetch_body(
         &no_db_app,
-        "/api/v4/evidence/reports/detailed?window=invalid",
+        "/api/v1/evidence/reports/detailed?window=invalid",
     )
     .await?;
     assert_eq!(bad_st, StatusCode::BAD_REQUEST);
@@ -1493,7 +1493,7 @@ async fn evidence_reports_detailed_endpoint_returns_valid_json_or_not_measured(
         let db_app = build_router(db_state);
         let (db_st, db_bytes) = fetch_body(
             &db_app,
-            "/api/v4/evidence/reports/detailed?window=7d&scope=all",
+            "/api/v1/evidence/reports/detailed?window=7d&scope=all",
         )
         .await?;
         assert_eq!(db_st, StatusCode::OK);
@@ -1687,7 +1687,7 @@ async fn evidence_wef_vector_pdf_endpoint_compiles_all_variants_ko_and_en() -> T
         ("detailed", "en"),
     ] {
         let uri = format!(
-            "/api/v4/evidence/reports/export.pdf?variant={variant}&lang={lang}&window=7d&scope=all&mode=sample"
+            "/api/v1/evidence/reports/export.pdf?variant={variant}&lang={lang}&window=7d&scope=all&mode=sample"
         );
         let resp = app
             .clone()
@@ -1722,7 +1722,7 @@ async fn evidence_xlsx_export_endpoint_compiles_ko_and_en_sample_workbooks() -> 
     let app = build_router(test_state("http://127.0.0.1:1".to_string()));
     for lang in ["ko", "en"] {
         let uri = format!(
-            "/api/v4/evidence/reports/export.xlsx?lang={lang}&window=7d&scope=all&mode=sample"
+            "/api/v1/evidence/reports/export.xlsx?lang={lang}&window=7d&scope=all&mode=sample"
         );
         let resp = app
             .clone()
@@ -1759,7 +1759,7 @@ async fn evidence_xlsx_export_endpoint_compiles_ko_and_en_sample_workbooks() -> 
     let live_resp = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/evidence/reports/export.xlsx?lang=ko&window=7d&scope=all&mode=live")
+                .uri("/api/v1/evidence/reports/export.xlsx?lang=ko&window=7d&scope=all&mode=live")
                 .body(Body::empty())?,
         )
         .await?;

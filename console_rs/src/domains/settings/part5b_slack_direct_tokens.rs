@@ -837,7 +837,7 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
             StatusCode::FORBIDDEN,
             json!({
                 "error": "settings_writes_disabled",
-                "message": "Direct token writes require FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1 (write-enabled console mode).",
+                "message": "Direct token writes require FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1 (write-enabled console mode).",
                 "secrets_exposed": false,
                 "persisted": false
             }),
@@ -1046,7 +1046,7 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
             .execute_audited_kv_mutation(
                 A1_BIDIRECTIONAL_KV_KEY,
                 &next_val.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.integrations.a1_channel.slack_app_id",
                 &idem,
             )
@@ -1099,7 +1099,7 @@ pub(super) async fn api_settings_a1_slack_tokens_post(
     )
 }
 
-/// `GET /api/v4/settings/integrations/a1-channel/slack-channels`:
+/// `GET /api/v1/settings/integrations/a1-channel/slack-channels`:
 /// Lists workspace Slack channels via `conversations.list` using the server-side Bot Token
 /// so operators can pick a channel from a dropdown without copying raw Channel IDs.
 pub(super) async fn api_settings_a1_slack_channels_get(
@@ -1187,7 +1187,7 @@ pub(super) struct SlackChannelSelectRequest {
     pub(super) auto_join: Option<bool>,
 }
 
-/// `POST /api/v4/settings/integrations/a1-channel/slack-channel-select`:
+/// `POST /api/v1/settings/integrations/a1-channel/slack-channel-select`:
 /// Persists the selected Slack channel ID and optionally calls `conversations.join`
 /// so the bot joins public channels automatically without manual `/invite`.
 pub(super) async fn api_settings_a1_slack_channel_select_post(
@@ -1200,7 +1200,7 @@ pub(super) async fn api_settings_a1_slack_channel_select_post(
             StatusCode::FORBIDDEN,
             json!({
                 "error": "settings_writes_disabled",
-                "message": "Channel selection writes require FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1.",
+                "message": "Channel selection writes require FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1.",
                 "secrets_exposed": false
             }),
         );
@@ -1247,7 +1247,7 @@ pub(super) async fn api_settings_a1_slack_channel_select_post(
         .execute_audited_kv_mutation(
             A1_BIDIRECTIONAL_KV_KEY,
             &next_val.to_string(),
-            "console-v4-operator",
+            "console-v1-operator",
             "settings.integrations.a1_channel.slack_channel_select",
             &idem,
         )
@@ -1319,7 +1319,7 @@ pub(super) struct SlackAutoMapSelfRequest {
     pub(super) owner_id: Option<String>,
 }
 
-/// `POST /api/v4/settings/integrations/a1-channel/slack-auto-map-self`:
+/// `POST /api/v1/settings/integrations/a1-channel/slack-auto-map-self`:
 /// Looks up the operator's Slack member ID (`U...`) via `users.lookupByEmail`
 /// and atomically merges it into `FDAI_SLACK_PRINCIPAL_MAP_JSON` (`0600`).
 pub(super) async fn api_settings_a1_slack_auto_map_self_post(
@@ -1332,7 +1332,7 @@ pub(super) async fn api_settings_a1_slack_auto_map_self_post(
             StatusCode::FORBIDDEN,
             json!({
                 "error": "settings_writes_disabled",
-                "message": "Principal mapping writes require FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1.",
+                "message": "Principal mapping writes require FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1.",
                 "secrets_exposed": false
             }),
         );
@@ -1490,7 +1490,7 @@ pub(super) struct SlackSendTestRequest {
     pub(super) text: Option<String>,
 }
 
-/// `POST /api/v4/settings/integrations/a1-channel/slack-send-test`:
+/// `POST /api/v1/settings/integrations/a1-channel/slack-send-test`:
 /// Sends a real test message to the configured Slack channel via `operator-service`
 /// (with direct Slack `chat.postMessage` fallback when operator-service is offline)
 /// so operators can verify end-to-end delivery directly inside Slack.

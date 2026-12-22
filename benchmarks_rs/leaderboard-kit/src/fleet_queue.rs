@@ -12,7 +12,7 @@
 //! - Spot eviction recovery: evicting an active VM re-queues only its in-flight leased task and
 //!   promotes a standby VM in the same region (falling back to any healthy standby region).
 //! - Every VM enforces `--disk-cap-gb 200 --auto-pull --cleanup-images --cleanup-all-on-exit`
-//!   and connects through an SSH reverse tunnel to FDAI's local `/api/v4/chat/benchmark`
+//!   and connects through an SSH reverse tunnel to FDAI's local `/api/v1/chat/benchmark`
 //!   channel (HOT + Pearl Rung 2/3 Causality Fail-Closed).
 
 use serde::{Deserialize, Serialize};

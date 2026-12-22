@@ -47,7 +47,7 @@ pub(super) async fn api_overview_cost_governance(
             return build_db_envelope(
                 &state,
                 "cost-governance",
-                "/api/v4/overview/cost-governance",
+                "/api/v1/overview/cost-governance",
                 &sources,
                 db_val,
                 uncollected,
@@ -62,7 +62,7 @@ pub(super) async fn api_overview_cost_governance(
         return build_envelope(
             &state,
             "cost-governance",
-            "/api/v4/overview/cost-governance",
+            "/api/v1/overview/cost-governance",
             &sources,
             None,
             &[
@@ -108,7 +108,7 @@ pub(super) async fn api_overview_cost_governance(
                 return build_enriched_envelope(
                     &state,
                     "cost-governance",
-                    "/api/v4/overview/cost-governance",
+                    "/api/v1/overview/cost-governance",
                     &sources,
                     json!({
                         "filters": { "surface": ui_surface, "budget": &budget },
@@ -127,7 +127,7 @@ pub(super) async fn api_overview_cost_governance(
             return build_envelope(
                 &state,
                 "cost-governance",
-                "/api/v4/overview/cost-governance",
+                "/api/v1/overview/cost-governance",
                 &sources,
                 None,
                 &missing,
@@ -170,7 +170,7 @@ pub(super) async fn api_overview_cost_governance(
         return build_enriched_envelope(
             &state,
             "cost-governance",
-            "/api/v4/overview/cost-governance",
+            "/api/v1/overview/cost-governance",
             &sources,
             payload,
             db_val,
@@ -182,7 +182,7 @@ pub(super) async fn api_overview_cost_governance(
     build_envelope(
         &state,
         "cost-governance",
-        "/api/v4/overview/cost-governance",
+        "/api/v1/overview/cost-governance",
         &sources,
         Some(payload),
         &missing,
@@ -207,7 +207,7 @@ pub(super) async fn api_overview_llm_cost(
             return build_db_envelope(
                 &state,
                 "llm-cost",
-                "/api/v4/overview/llm-cost",
+                "/api/v1/overview/llm-cost",
                 &sources,
                 db_val,
                 &["prompt_cache_hit_rate"],
@@ -222,7 +222,7 @@ pub(super) async fn api_overview_llm_cost(
         return build_envelope(
             &state,
             "llm-cost",
-            "/api/v4/overview/llm-cost",
+            "/api/v1/overview/llm-cost",
             &sources,
             None,
             &[
@@ -257,7 +257,7 @@ pub(super) async fn api_overview_llm_cost(
         return build_enriched_envelope(
             &state,
             "llm-cost",
-            "/api/v4/overview/llm-cost",
+            "/api/v1/overview/llm-cost",
             &sources,
             payload,
             db_val,
@@ -269,7 +269,7 @@ pub(super) async fn api_overview_llm_cost(
     build_envelope(
         &state,
         "llm-cost",
-        "/api/v4/overview/llm-cost",
+        "/api/v1/overview/llm-cost",
         &sources,
         Some(payload),
         &[],

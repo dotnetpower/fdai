@@ -1,4 +1,4 @@
-/* FDAI Console v4 - Operations Domain i18n Catalog & Rules (ko <-> en)
+/* FDAI Console v1 - Operations Domain i18n Catalog & Rules (ko <-> en)
  * Covers all 20 operations panels, dynamic scripts, drawers, toasts, charts,
  * 2-step inline confirmations, and Rust API validation/event messages.
  */
@@ -8,8 +8,8 @@
   const tr = (s) => {
     const str = String(s ?? "");
     if (!str) return str;
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-      return window.fdaiV4I18n.translate(str);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+      return window.fdaiV1I18n.translate(str);
     }
     return str;
   };

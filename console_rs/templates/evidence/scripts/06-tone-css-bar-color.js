@@ -265,7 +265,7 @@
 
     function buildHighlightedHighlightNodes(txt) {
       var s = evTr(String(txt || ""));
-      var isEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn();
+      var isEn = window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn();
       var re = isEn
         ? /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?%?)/g
         : /(\d[\d,]*(?:\.\d+)?(?:\s*\/\s*\d[\d,]*)?(?:%|건|개))/g;
@@ -710,8 +710,8 @@
         if (myHashGen === reportHashGen) {
           if (hashEl) hashEl.textContent = digest;
           var provKindOut = rep.provKind
-            ? (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-              ? window.fdaiV4I18n.t(rep.provKind, evTr(rep.provKind))
+            ? (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+              ? window.fdaiV1I18n.t(rep.provKind, evTr(rep.provKind))
               : rep.provKind)
             : null;
           renderHighlightedCodeInto(
@@ -837,15 +837,15 @@
     });
     var repLangEl = document.getElementById("evRepLang");
     if (repLangEl) {
-      var initEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn();
+      var initEn = window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn();
       repState.lang = initEn ? "en" : "ko";
       repLangEl.value = repState.lang;
       repLangEl.addEventListener("change", function (e) {
         var nextLang = e.target.value === "en" ? "en" : "ko";
         repState.lang = nextLang;
         syncEvidenceUrlParams({ lang: nextLang });
-        if (window.fdaiV4I18n && typeof window.fdaiV4I18n.setLocale === "function") {
-          try { window.fdaiV4I18n.setLocale(nextLang); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
+        if (window.fdaiV1I18n && typeof window.fdaiV1I18n.setLocale === "function") {
+          try { window.fdaiV1I18n.setLocale(nextLang); } catch (_e) { window.__fdaiReportDiag?.("evidence", _e); }
         }
         renderReports();
         showToast(nextLang === "en" ? "보고서 언어를 English (EN)로 전환했습니다." : "보고서 언어를 한국어 (KO)로 전환했습니다.");
@@ -868,7 +868,7 @@
             category: rep.cat || "",
             window: repState.win || "7d",
             scope: repState.scope || "all",
-            lang: repState.lang || ((window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko"),
+            lang: repState.lang || ((window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) ? "en" : "ko"),
             availability: rep.availLabel || rep.status || "",
             integrity_summary: rep.integritySummary || "",
             content_hash_sha256: digest,
@@ -1153,11 +1153,11 @@
 
       var pdfLang = (repState.lang === "en" || repState.lang === "ko")
         ? repState.lang
-        : ((window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko");
+        : ((window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) ? "en" : "ko");
       var pdfMode = isEvidenceLiveMode() ? "live" : "sample";
       var filename = buildReportPdfFilename(rep, variant, repState.win);
       var variantLabel = variant === "detailed" ? "상세 운영 보고서" : "요약 운영 보고서";
-      var vectorUrl = "/api/v4/evidence/reports/export.pdf?variant=" + encodeURIComponent(variant) +
+      var vectorUrl = "/api/v1/evidence/reports/export.pdf?variant=" + encodeURIComponent(variant) +
         "&lang=" + encodeURIComponent(pdfLang) +
         "&window=" + encodeURIComponent(repState.win) +
         "&scope=" + encodeURIComponent(repState.scope) +
@@ -1231,7 +1231,7 @@
         var detailedPromise = (variant === "detailed")
           ? (isEvidenceLiveMode()
             ? liveFetchJson(
-                "/api/v4/evidence/reports/detailed?window=" + encodeURIComponent(repState.win) +
+                "/api/v1/evidence/reports/detailed?window=" + encodeURIComponent(repState.win) +
                 "&scope=" + encodeURIComponent(repState.scope) +
                 "&report_id=" + encodeURIComponent(rep.id || ""),
                 "reports-detailed"
@@ -1316,12 +1316,12 @@
         var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
         var xlsxLang = (repState.lang === "en" || repState.lang === "ko")
           ? repState.lang
-          : ((window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko");
+          : ((window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) ? "en" : "ko");
         var xlsxMode = isEvidenceLiveMode() ? "live" : "sample";
         var safeWin = String(repState.win || "7d").replace(/[^a-zA-Z0-9_-]/g, "");
         var isSecRep = rep && rep.id === "security-posture-live";
         var filename = (isSecRep ? "fdai-security-entra-report-" : "fdai-evidence-report-") + safeWin + "-" + xlsxLang + ".xlsx";
-        var xlsxUrl = "/api/v4/evidence/reports/export.xlsx?lang=" + encodeURIComponent(xlsxLang) +
+        var xlsxUrl = "/api/v1/evidence/reports/export.xlsx?lang=" + encodeURIComponent(xlsxLang) +
           "&window=" + encodeURIComponent(repState.win || "7d") +
           "&scope=" + encodeURIComponent(repState.scope || "all") +
           "&mode=" + encodeURIComponent(xlsxMode) +
@@ -1506,7 +1506,7 @@
     }
 
     function isEvidenceLiveMode() {
-      var liveApi = window.fdaiV4Live;
+      var liveApi = window.fdaiV1Live;
       return !liveApi || typeof liveApi.isLiveMode !== "function" || liveApi.isLiveMode();
     }
 
@@ -1612,7 +1612,7 @@
           try { ctrl.abort(); } catch (_e) {}
         }, 15000);
       }
-      var liveApi = window.fdaiV4Live;
+      var liveApi = window.fdaiV1Live;
       if (!ctrl && liveApi && typeof liveApi.fetchJson === "function") {
         return liveApi.fetchJson(url);
       }

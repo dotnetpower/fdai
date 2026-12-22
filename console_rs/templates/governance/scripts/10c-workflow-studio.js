@@ -60,8 +60,8 @@
     }
 
     function wfStudioT(ko, en) {
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-        return window.fdaiV4I18n.t(ko, en);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+        return window.fdaiV1I18n.t(ko, en);
       }
       return wfStudioIsEn() ? en : ko;
     }
@@ -117,8 +117,8 @@
 
     function wfAuthHeaders(idemPrefix) {
       const headers = { "Content-Type": "application/json" };
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.getAuthHeaders === "function") {
-        const authHdrs = window.fdaiV4Live.getAuthHeaders() || {};
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.getAuthHeaders === "function") {
+        const authHdrs = window.fdaiV1Live.getAuthHeaders() || {};
         Object.keys(authHdrs).forEach((k) => {
           if (authHdrs[k]) headers[k] = authHdrs[k];
         });
@@ -980,7 +980,7 @@
       wfInFlight = true;
       if (btn) btn.disabled = true;
       try {
-        const resp = await wfFetchWithTimeout("/api/v4/governance/workflows/validate", {
+        const resp = await wfFetchWithTimeout("/api/v1/governance/workflows/validate", {
           method: "POST",
           credentials: "same-origin",
           headers: wfAuthHeaders("gov-wf-val"),
@@ -1056,7 +1056,7 @@
           steps: wfStudioState.steps,
           anti_scope: wfStudioState.anti_scope
         };
-        const resp = await wfFetchWithTimeout("/api/v4/governance/workflows/drafts", {
+        const resp = await wfFetchWithTimeout("/api/v1/governance/workflows/drafts", {
           method: "POST",
           credentials: "same-origin",
           headers: wfAuthHeaders("gov-wf-save"),
@@ -1115,7 +1115,7 @@
       wfInFlight = true;
       if (triggerBtn) triggerBtn.disabled = true;
       try {
-        const resp = await wfFetchWithTimeout(`/api/v4/governance/workflows/drafts/${encodeURIComponent(wfStudioState.draftId)}`, {
+        const resp = await wfFetchWithTimeout(`/api/v1/governance/workflows/drafts/${encodeURIComponent(wfStudioState.draftId)}`, {
           method: "DELETE",
           credentials: "same-origin",
           headers: wfAuthHeaders("gov-wf-del")

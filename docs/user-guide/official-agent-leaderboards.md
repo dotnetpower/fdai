@@ -78,10 +78,10 @@ cargo run --locked -p fdai-leaderboard-kit -- audit --dir .fdai/leaderboards/sre
 
 ## Benchmark Chat Channel (`mini` + HOT + Pearl Rung 2/3)
 
-FDAI exposes a dedicated read-only benchmark reasoning channel on Console v4:
+FDAI exposes a dedicated read-only benchmark reasoning channel on Console v1:
 
-- `GET /api/v4/chat/benchmark/health` — confirms resolved `mini` deployment (`gpt-5.4-mini`), Higher-Order Thought (HOT) monitor, Pearl Rung 2/3 causal twin, and `execution_authority: false`.
-- `POST /api/v4/chat/benchmark` — runs HOT pre-reasoning and binding calibration plus Pearl Rung 2/3 causal and counterfactual twin analysis before invoking the keyless `mini` model, returning exact token/latency usage and a JSONL `trajectory_event`.
+- `GET /api/v1/chat/benchmark/health` — confirms resolved `mini` deployment (`gpt-5.4-mini`), Higher-Order Thought (HOT) monitor, Pearl Rung 2/3 causal twin, and `execution_authority: false`.
+- `POST /api/v1/chat/benchmark` — runs HOT pre-reasoning and binding calibration plus Pearl Rung 2/3 causal and counterfactual twin analysis before invoking the keyless `mini` model, returning exact token/latency usage and a JSONL `trajectory_event`.
 
 Run the 10-case pre-submission calibration probe (SREGym, CyberGym-E2E, CVE-Bench, ITBench):
 
@@ -97,7 +97,7 @@ cargo run --locked -p fdai-leaderboard-kit -- run-cybergym \
   --out <output-dir> \
   --mode e2e \
   --task <masked-task-id> \
-  --channel-url http://127.0.0.1:5290/api/v4/chat/benchmark
+  --channel-url http://127.0.0.1:5290/api/v1/chat/benchmark
 ```
 
 Run the Pure-Rust SREGym autonomous driver against a live SREGym Conductor API:
@@ -105,7 +105,7 @@ Run the Pure-Rust SREGym autonomous driver against a live SREGym Conductor API:
 ```bash
 cargo run --locked -p fdai-leaderboard-kit -- run-sregym \
   --conductor-url http://127.0.0.1:8090 \
-  --channel-url http://127.0.0.1:5290/api/v4/chat/benchmark \
+  --channel-url http://127.0.0.1:5290/api/v1/chat/benchmark \
   --model-pref mini
 ```
 

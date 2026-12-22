@@ -307,7 +307,7 @@
     async function pollJobs() {
       if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       try {
-        const res = await fetch("/api/v4/operations/jobs/active", { credentials: "same-origin" });
+        const res = await fetch("/api/v1/operations/jobs/active", { credentials: "same-origin" });
         if (res.ok) {
           const data = await res.json();
           const jobs = Array.isArray(data.jobs) ? data.jobs : [];
@@ -345,7 +345,7 @@
   wirePageInteractions();
   initFloatingInspectors();
   initCollapsibleLeftRails();
-  window.fdaiV4Table.initAll();
+  window.fdaiV1Table.initAll();
   initCrispSvgScaleGuard();
   initDiagramCanvasUx();
   initUltraFastTooltips();
@@ -1159,7 +1159,7 @@
     if (queryPart && !/^[a-zA-Z0-9_=&%.-]+$/.test(queryPart)) return null;
     const basePath = "/" + segs.join("/");
     const pair = FDAI_SHARED_ROUTE_LABELS[basePath];
-    const isEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function" && window.fdaiV4I18n.getLang() === "en";
+    const isEn = window.fdaiV1I18n && typeof window.fdaiV1I18n.getLang === "function" && window.fdaiV1I18n.getLang() === "en";
     const label = pair ? (isEn ? pair[1] : pair[0]) : segs.join(" · ");
     return { href: clean, label, ko: pair ? pair[0] : "", en: pair ? pair[1] : "" };
   }

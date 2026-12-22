@@ -1,4 +1,4 @@
-//! Shared HTML rendering utilities for FDAI Console v4 Pure-Rust pages.
+//! Shared HTML rendering utilities for FDAI Console v1 Pure-Rust pages.
 
 use axum::{
     http::{header, StatusCode},
@@ -8,12 +8,12 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-/// Response extension marker indicating `window.__FDAI_V4_STENCIL__` was already
+/// Response extension marker indicating `window.__FDAI_V1_STENCIL__` was already
 /// injected during 1-pass HTML assembly so the stencil middleware skips `to_bytes`.
 #[derive(Clone, Copy, Debug)]
 pub struct StencilScriptInjected;
 
-/// Maps a canonical FDAI Console v4 panel ID to its unique domain-scoped HTTP path (zero `#tab=`).
+/// Maps a canonical FDAI Console v1 panel ID to its unique domain-scoped HTTP path (zero `#tab=`).
 pub fn canonical_panel_path(panel_id: &str) -> String {
     match panel_id {
         "command-deck-chat" => "/chat".to_string(),
@@ -269,8 +269,8 @@ fn build_deferred_scripts_for_domain(domain: &str) -> String {
 }
 
 /// Rewrites any remaining mockup HTML relative links to canonical Pure-Rust Axum routes
-/// and injects the v4 runtime bootstrap script (plus optional 1-pass stencil script) before `</body>`.
-pub fn finalize_v4_html_with_stencil(
+/// and injects the v1 runtime bootstrap script (plus optional 1-pass stencil script) before `</body>`.
+pub fn finalize_v1_html_with_stencil(
     raw_html: &str,
     domain: &str,
     default_panel: &str,
@@ -298,7 +298,7 @@ pub fn finalize_v4_html_with_stencil(
 
     let bootstrap_obj = json!({
         "engine": "pure-rust-axum",
-        "version": "v4",
+        "version": "v1",
         "domain": domain,
         "defaultPanel": default_panel,
         "canonicalPath": canonical_panel_path(default_panel),
@@ -317,10 +317,10 @@ pub fn finalize_v4_html_with_stencil(
     let body_closing = if parts.has_body_close { "</body>" } else { "" };
     let licensing_watermark = include_str!("../templates/components/licensing-watermark.html");
     let inject_body = format!(
-        "{licensing_watermark}<script>window.__FDAI_V4_BOOTSTRAP__={safe_json};(function(){{try{{var p=JSON.parse(localStorage.getItem(\"fdai-console-browser-prefs\")||\"{{}}\");if(p&&(p.lang===\"en\"||p.lang===\"ko\")){{document.documentElement.lang=p.lang;document.documentElement.setAttribute(\"data-locale\",p.lang);}}}}catch(_e){{}}try{{var b=window.__FDAI_V4_BOOTSTRAP__;var pid=b&&b.defaultPanel;if(pid){{var pv=document.querySelector('.panel-view[data-panel-id=\"'+pid+'\"]');if(pv){{var all=document.querySelectorAll('.panel-view[data-panel-id]');for(var i=0;i<all.length;i++){{var on=all[i]===pv;all[i].hidden=!on;all[i].classList.toggle('is-active',on);}}}}}}}}catch(_e){{}}}})();</script>\n{deferred_scripts}{body_closing}"
+        "{licensing_watermark}<script>window.__FDAI_V1_BOOTSTRAP__={safe_json};(function(){{try{{var p=JSON.parse(localStorage.getItem(\"fdai-console-browser-prefs\")||\"{{}}\");if(p&&(p.lang===\"en\"||p.lang===\"ko\")){{document.documentElement.lang=p.lang;document.documentElement.setAttribute(\"data-locale\",p.lang);}}}}catch(_e){{}}try{{var b=window.__FDAI_V1_BOOTSTRAP__;var pid=b&&b.defaultPanel;if(pid){{var pv=document.querySelector('.panel-view[data-panel-id=\"'+pid+'\"]');if(pv){{var all=document.querySelectorAll('.panel-view[data-panel-id]');for(var i=0;i<all.length;i++){{var on=all[i]===pv;all[i].hidden=!on;all[i].classList.toggle('is-active',on);}}}}}}}}catch(_e){{}}}})();</script>\n{deferred_scripts}{body_closing}"
     );
 
-    const HEAD_BOOT_DEDUP: &str = "<script>(function(){try{var l=new URLSearchParams(location.search||'').get('lang');if(l==='en'||l==='ko'){document.documentElement.lang=l;document.documentElement.setAttribute('data-locale',l);}}catch(_e){}if(typeof window!=='undefined'&&typeof window.fetch==='function'&&!window.__fdaiGetDedupInstalled){window.__fdaiGetDedupInstalled=true;var of=window.fetch.bind(window),inf=new Map(),rec=new Map(),TTL=6000;window.fetch=function(inp,init){var u=typeof inp==='string'?inp:(inp&&typeof inp.url==='string'?inp.url:String(inp||''));var m=String((init&&init.method)||(inp&&inp.method)||'GET').toUpperCase();var i=u.indexOf('/api/v4/'),k=i>=0?u.slice(i):'';if(m!=='GET'||!k||/\\/(stream|events|health|ping)/.test(k)||(init&&init.cache==='reload'))return of(inp,init);var c=rec.get(k);if(c&&Date.now()-c.ts<TTL)return Promise.resolve(c.r.clone());if(inf.has(k))return inf.get(k).then(function(r){return r.clone();});var sh=init?Object.assign({},init):{};delete sh.signal;var p=of(inp,sh).then(function(r){if(r&&r.ok){rec.set(k,{ts:Date.now(),r:r.clone()});if(rec.size>64){var k0=rec.keys().next().value;if(k0)rec.delete(k0);}}return r;}).finally(function(){inf.delete(k);});inf.set(k,p);return p.then(function(r){return r.clone();});};}})();</script>\n";
+    const HEAD_BOOT_DEDUP: &str = "<script>(function(){try{var l=new URLSearchParams(location.search||'').get('lang');if(l==='en'||l==='ko'){document.documentElement.lang=l;document.documentElement.setAttribute('data-locale',l);}}catch(_e){}if(typeof window!=='undefined'&&typeof window.fetch==='function'&&!window.__fdaiGetDedupInstalled){window.__fdaiGetDedupInstalled=true;var of=window.fetch.bind(window),inf=new Map(),rec=new Map(),TTL=6000;window.fetch=function(inp,init){var u=typeof inp==='string'?inp:(inp&&typeof inp.url==='string'?inp.url:String(inp||''));var m=String((init&&init.method)||(inp&&inp.method)||'GET').toUpperCase();var i=u.indexOf('/api/v1/'),k=i>=0?u.slice(i):'';if(m!=='GET'||!k||/\\/(stream|events|health|ping)/.test(k)||(init&&init.cache==='reload'))return of(inp,init);var c=rec.get(k);if(c&&Date.now()-c.ts<TTL)return Promise.resolve(c.r.clone());if(inf.has(k))return inf.get(k).then(function(r){return r.clone();});var sh=init?Object.assign({},init):{};delete sh.signal;var p=of(inp,sh).then(function(r){if(r&&r.ok){rec.set(k,{ts:Date.now(),r:r.clone()});if(rec.size>64){var k0=rec.keys().next().value;if(k0)rec.delete(k0);}}return r;}).finally(function(){inf.delete(k);});inf.set(k,p);return p.then(function(r){return r.clone();});};}})();</script>\n";
     let domain_css_v = crate::assets::domain_asset_version_token(domain, "css");
     let domain_css = format!(
         "<link rel=\"stylesheet\" href=\"/assets/fdai-domain/{domain}.css?v={domain_css_v}\">\n"
@@ -349,15 +349,15 @@ pub fn finalize_v4_html_with_stencil(
 }
 
 /// Rewrites any remaining mockup HTML relative links to canonical Pure-Rust Axum routes
-/// and injects the v4 runtime bootstrap script before `</body>`.
-pub fn finalize_v4_html(
+/// and injects the v1 runtime bootstrap script before `</body>`.
+pub fn finalize_v1_html(
     raw_html: &str,
     domain: &str,
     default_panel: &str,
     operator_url: &str,
     extra_bootstrap: Value,
 ) -> String {
-    finalize_v4_html_with_stencil(
+    finalize_v1_html_with_stencil(
         raw_html,
         domain,
         default_panel,
@@ -367,7 +367,7 @@ pub fn finalize_v4_html(
     )
 }
 
-/// Normalizes operator-facing Korean UI strings across all Console v4 domains,
+/// Normalizes operator-facing Korean UI strings across all Console v1 domains,
 /// replacing internal jargon and em-dashes with plain Korean while preserving
 /// safety/read-only semantics and machine identifiers.
 pub use fdai_domain_core::korean_text::{attach_particle, ParticlePair};

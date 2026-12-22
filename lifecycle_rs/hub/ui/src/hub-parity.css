@@ -1,7 +1,7 @@
 /* FDAI Lifecycle Hub — Release Hub 1:1 Design Parity & Onboarding Layer
  * Loaded last in main.tsx so shell chrome, sticky 52px workspace-bar, 248px sidebar,
  * kicker+h1 headers, 3-tier product guide, auth comparison, and grouped subnav
- * share identical Calm-Slate + Deep Teal geometry with Release Hub and Console v4.
+ * share identical Calm-Slate + Deep Teal geometry with Release Hub and Console v1.
  * Invariants: 0 colored left/top accent rails, neutral 1px borders, Light/Dark parity. */
 
 :root {

@@ -335,30 +335,30 @@
       }
     });
 
-    /* ── 9. Pure-Rust Live API Hydration Bridge (/api/v4/governance/*) ────── */
+    /* ── 9. Pure-Rust Live API Hydration Bridge (/api/v1/governance/*) ────── */
     const PANEL_API_MAP = {
-      "rules": "/api/v4/governance/rules",
-      "trust-routing": "/api/v4/governance/trust-routing",
-      "ontology": "/api/v4/governance/ontology/instances",
-      "scope": "/api/v4/governance/scope",
-      "architecture": "/api/v4/governance/architecture",
-      "blast-radius": "/api/v4/governance/blast-radius",
-      "promotion-gates": "/api/v4/governance/promotion-gates",
-      "change-policies": "/api/v4/changes/policies",
-      "workflow-builder": "/api/v4/governance/workflows",
-      "automation-blueprints": "/api/v4/operations/automation-blueprints",
-      "knowledge": "/api/v4/governance/knowledge",
-      "github": "/api/v4/governance/knowledge/github",
-      "gitlab": "/api/v4/governance/knowledge/gitlab",
-      "azure-devops": "/api/v4/governance/knowledge/azure-devops",
-      "documents": "/api/v4/governance/documents"
+      "rules": "/api/v1/governance/rules",
+      "trust-routing": "/api/v1/governance/trust-routing",
+      "ontology": "/api/v1/governance/ontology/instances",
+      "scope": "/api/v1/governance/scope",
+      "architecture": "/api/v1/governance/architecture",
+      "blast-radius": "/api/v1/governance/blast-radius",
+      "promotion-gates": "/api/v1/governance/promotion-gates",
+      "change-policies": "/api/v1/changes/policies",
+      "workflow-builder": "/api/v1/governance/workflows",
+      "automation-blueprints": "/api/v1/operations/automation-blueprints",
+      "knowledge": "/api/v1/governance/knowledge",
+      "github": "/api/v1/governance/knowledge/github",
+      "gitlab": "/api/v1/governance/knowledge/gitlab",
+      "azure-devops": "/api/v1/governance/knowledge/azure-devops",
+      "documents": "/api/v1/governance/documents"
     };
     let lastLivePulse = null;
     let lastPulseTickHandled = -1;
     let livePulseRefreshing = false;
 
     function isGovernanceLiveMode() {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       return !live || typeof live.isLiveMode !== "function" ? true : live.isLiveMode();
     }
 
@@ -682,7 +682,7 @@
       updateRulesInfiniteBar();
       if (!window.__govRuleFindingsFetching && !window.__govRuleFindingsCounts) {
         window.__govRuleFindingsFetching = true;
-        fetch("/api/v4/governance/rules/findings-summary", { credentials: "same-origin" })
+        fetch("/api/v1/governance/rules/findings-summary", { credentials: "same-origin" })
           .then((r) => (r.ok ? r.json() : null))
           .then((j) => {
             const counts = j && j.data && j.data.counts && typeof j.data.counts === "object" ? j.data.counts : null;
@@ -747,7 +747,7 @@
 
     async function fetchLiveRulesPage(opts = {}) {
       if (!isGovernanceLiveMode()) return;
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
       const reset = opts.reset !== false;
       if (!reset && (rulesInfLoading || !rulesHasMore)) return;
@@ -813,7 +813,7 @@
       const reqRail = activeRail;
       rulesInfLoading = true;
       updateRulesInfiniteBar();
-      const res = await govFetchAbortable("rules:page", `/api/v4/governance/rules?${qs.toString()}`);
+      const res = await govFetchAbortable("rules:page", `/api/v1/governance/rules?${qs.toString()}`);
       if (seq !== rulesReqSeq || res?.aborted || !isGovernanceLiveMode()) {
         if (seq === rulesReqSeq) {
           rulesInfLoading = false;
@@ -845,7 +845,7 @@
         if (selectedRuleId === rule.id) renderInspectorRule(rule);
         return;
       }
-      const res = await govFetchAbortable("rules:detail", `/api/v4/governance/rules/${encodeURIComponent(rule.id)}`);
+      const res = await govFetchAbortable("rules:detail", `/api/v1/governance/rules/${encodeURIComponent(rule.id)}`);
       if (!isGovernanceLiveMode() || res?.aborted || !res || !res.ok || !res.data?.data?.rule) return;
       const raw = res.data.data.rule;
       const patch = {
@@ -912,7 +912,7 @@
     async function fetchLiveFramework(fwKey, countsOnly) {
       if (!isGovernanceLiveMode()) return;
       const epoch = governanceDataEpoch;
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
       const apiKey = fwKey.replace(/^fw-/, "");
       if (!countsOnly && loadedLiveFrameworks.has(fwKey)) {
@@ -920,7 +920,7 @@
         return;
       }
       const lim = countsOnly ? 1 : 100;
-      const res = await live.fetchJson(`/api/v4/governance/frameworks?framework=${encodeURIComponent(apiKey)}&limit=${lim}`);
+      const res = await live.fetchJson(`/api/v1/governance/frameworks?framework=${encodeURIComponent(apiKey)}&limit=${lim}`);
       if (!isGovernanceLiveMode() || epoch !== governanceDataEpoch) return;
       if (countsOnly && loadedLiveFrameworks.has(fwKey)) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {

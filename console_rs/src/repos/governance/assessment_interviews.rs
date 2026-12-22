@@ -871,7 +871,7 @@ pub async fn fetch_frameworks(
     let Ok(cached_counts) = counts_res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/frameworks",
+            "/api/v1/governance/frameworks",
             "postgres_unreachable",
         );
     };

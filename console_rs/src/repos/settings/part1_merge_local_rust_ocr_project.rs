@@ -194,7 +194,7 @@ pub async fn fetch_settings_summary(db: &DbHandle) -> Value {
     let Ok(kv) = kv_r else {
         return db.not_measured(
             "settings",
-            "/api/v4/settings/summary",
+            "/api/v1/settings/summary",
             "postgres_unreachable",
         );
     };
@@ -718,7 +718,7 @@ pub async fn fetch_settings_environment(db: &DbHandle) -> Option<Value> {
 
 /// Loads local `resolved-models-local.json` or `resolved-models.json` from `workspace_root`
 /// (or `FDAI_RESOLVED_MODELS_PATH` if explicitly set) and returns a secret/tenant-free
-/// projection for `/api/v4/settings/models` enrichment.
+/// projection for `/api/v1/settings/models` enrichment.
 pub fn load_local_resolved_models(workspace_root: &Path) -> Option<Value> {
     struct CachedResolvedModels {
         path: PathBuf,

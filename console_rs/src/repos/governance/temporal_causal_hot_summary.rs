@@ -1,7 +1,7 @@
 //! SRP Submodule `repos::governance::temporal_causal_hot_summary`:
 //! Read-only PostgreSQL telemetry, bitemporal topology, empirical causal evidence,
 //! preventive guard gap, and HOT calibration/ticket summary exposed via
-//! `/api/v4/governance/ontology/instances/states`.
+//! `/api/v1/governance/ontology/instances/states`.
 
 use super::{cell_i64, cell_str, DbHandle};
 use serde_json::{json, Value};

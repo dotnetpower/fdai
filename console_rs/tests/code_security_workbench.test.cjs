@@ -353,7 +353,7 @@ test("localizeFindingTitle translates English SAST and SCA scanner titles in Kor
 
   assert.equal(localizeWeakness("cross_site_scripting", "fdai.js.inner-html"), "크로스 사이트 스크립팅(XSS) 위험");
 
-  window.fdaiV4I18n = { isEn: () => true, t: (_ko, en) => en };
+  window.fdaiV1I18n = { isEn: () => true, t: (_ko, en) => en };
   try {
     const enTitle = localizeFindingTitle({
       ruleId: "fdai-ql/path-traversal",
@@ -361,7 +361,7 @@ test("localizeFindingTitle translates English SAST and SCA scanner titles in Kor
     });
     assert.equal(enTitle, "Uncontrolled data used in file path expression (CWE-22)");
   } finally {
-    delete window.fdaiV4I18n;
+    delete window.fdaiV1I18n;
   }
 });
 

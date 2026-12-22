@@ -314,7 +314,7 @@
                       btn.disabled = true;
                       btn.textContent = "처리 중...";
                       try {
-                        const resp = await fetch("/api/v4/operations/observability-closed-loop/ack", {
+                        const resp = await fetch("/api/v1/operations/observability-closed-loop/ack", {
                           method: "POST",
                           headers: { "Content-Type": "application/json", Accept: "application/json" },
                           body: JSON.stringify({ alert_id: aid }),
@@ -322,7 +322,7 @@
                         const body = await resp.json().catch(() => ({}));
                         if (resp.ok && body.acknowledged) {
                           showToast(`알림 ${aid} 확인(Ack) 완료`);
-                          const refreshed = await fetch("/api/v4/operations/alert-quality", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
+                          const refreshed = await fetch("/api/v1/operations/alert-quality", { cache: "no-store" }).then((r) => r.json()).catch(() => null);
                           if (refreshed?.data) hydrateAlertQualityPanel(refreshed.data);
                         } else {
                           btn.disabled = false;

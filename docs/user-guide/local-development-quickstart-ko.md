@@ -9,7 +9,7 @@ translation_revised: 2026-11-30
 # 로컬 개발 빠른 시작
 
 FDAI 저장소를 복제한 뒤 Rust stable 도구 모음과 `make`만 있으면 Pure-Rust **콘솔 웹**
-(`fdai-console-v4`, 포트 `5290`), **Release Hub**(`fdai-release-hub`, 포트 `8022`), 또는 9개
+(`fdai-console-v1`, 포트 `5290`), **Release Hub**(`fdai-release-hub`, 포트 `8022`), 또는 9개
 Pure-Rust 전체 스택을 바로 실행할 수 있습니다. Docker는 로컬 PostgreSQL, Redpanda, ClamAV
 연동이 필요할 때만 선택적으로 사용하며, Node.js는 SPA 소스를 직접 수정할 때만 필요합니다.
 
@@ -17,14 +17,14 @@ Pure-Rust 전체 스택을 바로 실행할 수 있습니다. Docker는 로컬 P
 
 | 경로 | 명령 | 브라우저 / 상태 확인 URL | 외부 필수 도구 |
 |------|------|--------------------------|----------------|
-| 콘솔 웹 단독 실행 | `make console-v4-up` | `http://127.0.0.1:5290` | Rust stable (`cargo`), `make` |
+| 콘솔 웹 단독 실행 | `make console-v1-up` | `http://127.0.0.1:5290` | Rust stable (`cargo`), `make` |
 | Release Hub 단독 실행 | `make release-hub-up` | `http://127.0.0.1:8022` | Rust stable (`cargo`), `make` |
 | Lifecycle Hub 단독 실행 | `make lifecycle-hub-up` | `http://127.0.0.1:8021` | Rust stable (`cargo`), `make` |
 | Pure-Rust 전체 스택(9개 서비스) | `make rust-fullstack-up` | Console `5290`, Release Hub `8022`, Lifecycle Hub `8021`, Operator API `8010` | Rust stable (`cargo`), `make` |
 | Docker 데이터 스택 | `make dev-up` | PostgreSQL `5432` / `5433`, Redpanda `19092`, ClamAV `3310` | Docker Engine + Compose v2 |
 | 선택적 SPA UI 실시간 리로드 개발 | `npm --prefix console run dev` 또는 `npm --prefix lifecycle_rs/release-hub/ui run dev` | Console SPA `5273`, Release Hub UI `5291` | Node.js 22+ 및 `npm` |
 
-콘솔 웹(`fdai-console-v4`)과 Release Hub(`fdai-release-hub`)는 Azure 로그인, Entra 앱 등록,
+콘솔 웹(`fdai-console-v1`)과 Release Hub(`fdai-release-hub`)는 Azure 로그인, Entra 앱 등록,
 Python 없이도 루프백에서 정상적으로 시작됩니다. PostgreSQL이나 업스트림 Azure 원본이 구성되지
 않은 경우, 콘솔 웹은 가짜 런타임 데이터를 만들지 않고 `not-measured` 또는 오프라인 상태를 그대로
 표시합니다.
@@ -71,41 +71,41 @@ docker info
 ### 선택 사항: SPA 소스 편집용 Node.js 22+
 
 사전 빌드된 Release Hub UI(`lifecycle_rs/release-hub/ui/dist`)와 Lifecycle Hub UI
-(`lifecycle_rs/hub/ui/dist`)는 저장소에 함께 추적되며, Console v4(`console_rs/`)는 HTML
+(`lifecycle_rs/hub/ui/dist`)는 저장소에 함께 추적되며, Console v1(`console_rs/`)는 HTML
 템플릿과 정적 에셋을 Rust 바이너리에서 직접 제공합니다. Node.js 22 이상은 `console/`,
 `lifecycle_rs/release-hub/ui/`, `lifecycle_rs/hub/ui/`의 TypeScript 또는 Preact UI 소스를
 수정할 때만 설치하세요.
 
 ## 콘솔 웹 실행 (`http://127.0.0.1:5290`)
 
-저장소 루트에서 독립 실행형 Pure-Rust Console v4 서버를 시작합니다.
+저장소 루트에서 독립 실행형 Pure-Rust Console v1 서버를 시작합니다.
 
 ```bash
-make console-v4-up
+make console-v1-up
 ```
 
 동일한 직접 Cargo 명령은 다음과 같습니다.
 
 ```bash
-cargo run --locked -p fdai-console-v4 -- --host 127.0.0.1 --port 5290
+cargo run --locked -p fdai-console-v1 -- --host 127.0.0.1 --port 5290
 ```
 
 브라우저에서 `http://127.0.0.1:5290`을 열거나 다른 터미널에서 준비 상태를 확인하세요.
 
 ```bash
-cargo run --locked -p fdai-console-v4 -- --check
-curl -sS http://127.0.0.1:5290/api/v4/meta
+cargo run --locked -p fdai-console-v1 -- --check
+curl -sS http://127.0.0.1:5290/api/v1/meta
 ```
 
 ### 콘솔 웹 옵션 및 실시간 PostgreSQL 연동
 
-- **사용자 지정 호스트/포트**: `--host` / `--port` 인수를 전달하거나 `FDAI_CONSOLE_V4_HOST`,
-  `FDAI_CONSOLE_V4_PORT` 환경 변수를 설정합니다.
+- **사용자 지정 호스트/포트**: `--host` / `--port` 인수를 전달하거나 `FDAI_CONSOLE_V1_HOST`,
+  `FDAI_CONSOLE_V1_PORT` 환경 변수를 설정합니다.
 - **실시간 로컬 PostgreSQL 연결**: `make dev-up`으로 Docker를 시작한 뒤 `FDAI_DATABASE_URL`을
-  내보내거나 `.fdai/local-runtime.env`의 루프백 `FDAI_DATABASE_URL`을 `fdai-console-v4`가
+  내보내거나 `.fdai/local-runtime.env`의 루프백 `FDAI_DATABASE_URL`을 `fdai-console-v1`가
   자동으로 읽도록 합니다. 로컬 루프백 쓰기 엔드포인트를 명시적으로 허용할 때만
-  `FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1`을 설정하세요.
-- **Operator API 업스트림 프록시**: `fdai-console-v4`는 운영자 경로를 `FDAI_OPERATOR_URL`
+  `FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1`을 설정하세요.
+- **Operator API 업스트림 프록시**: `fdai-console-v1`는 운영자 경로를 `FDAI_OPERATOR_URL`
   (기본값 `http://127.0.0.1:8010`)로 프록시합니다.
 
 ## Release Hub 실행 (`http://127.0.0.1:8022`)
@@ -181,7 +181,7 @@ make rust-fullstack-down
 
 | 서비스 | 기본 주소 | 상태 / 메타데이터 엔드포인트 |
 |--------|-----------|------------------------------|
-| 콘솔 웹 (`fdai-console-v4`) | `http://127.0.0.1:5290` | `http://127.0.0.1:5290/api/v4/meta` |
+| 콘솔 웹 (`fdai-console-v1`) | `http://127.0.0.1:5290` | `http://127.0.0.1:5290/api/v1/meta` |
 | Release Hub (`fdai-release-hub`) | `http://127.0.0.1:8022` | `http://127.0.0.1:8022/healthz` |
 | Lifecycle Hub (`fdai-hub`) | `http://127.0.0.1:8021` | `http://127.0.0.1:8021/healthz` |
 | Operator API (`fdai-operator-service`) | `http://127.0.0.1:8010` | `http://127.0.0.1:8010/healthz` |
@@ -191,7 +191,7 @@ make rust-fullstack-down
 | Core Control Plane | `http://127.0.0.1:8014` | `http://127.0.0.1:8014/healthz` |
 | System Knowledge Service | `http://127.0.0.1:8016` | `http://127.0.0.1:8016/healthz` |
 
-VS Code에서는 **Tasks: Run Task**에서 `console-v4: serve (5290)`, `release-hub: serve (8022)`,
+VS Code에서는 **Tasks: Run Task**에서 `console-v1: serve (5290)`, `release-hub: serve (8022)`,
 `lifecycle-hub: serve (8021)`, `fullstack: start Pure-Rust stack`, `fullstack: stop Pure-Rust stack`
 작업을 선택해 실행할 수 있습니다.
 
@@ -251,7 +251,7 @@ Preact SPA(`console/`, 포트 `5273`)를 개발하려면 `npm --prefix console c
 ### `cargo`를 찾을 수 없거나 오프라인 캐시 오류가 발생함
 
 - `rustup`으로 Rust stable 도구 모음을 설치하고 `$HOME/.cargo/bin`을 `PATH`에 추가하세요.
-- 저장소를 새로 복제한 직후에는 기본 `--locked` 빌드(`make console-v4-up`, `make release-hub-up`,
+- 저장소를 새로 복제한 직후에는 기본 `--locked` 빌드(`make console-v1-up`, `make release-hub-up`,
   `make rust-fullstack-up`)를 사용합니다. Cargo가 워크스페이스 크레이트를 한 번 다운로드하기 전에는
   `--offline` 옵션을 지정하지 마세요.
 

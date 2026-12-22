@@ -1,6 +1,6 @@
     async function hydrateIamPanel() {
       if (!isLiveMode()) return null;
-      const res = await callSettingsApi("/api/v4/settings/iam", "GET");
+      const res = await callSettingsApi("/api/v1/settings/iam", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
@@ -87,7 +87,7 @@
       const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
       currentIamActorId = d.self?.principal?.subject_id
         ? String(d.self.principal.subject_id).trim()
-        : "console-v4-operator";
+        : "console-v1-operator";
       const selfPrincipalRaw = d.self?.principal?.username
         || d.self?.principal?.display_name
         || d.self?.principal?.subject_id
@@ -525,7 +525,7 @@
             box.setAttribute("data-iam-role", reqRole);
             box.setAttribute("data-sl-item-id", itemId);
             box.tabIndex = 0;
-            const resolvedActorId = String(req.actor_subject_id || currentIamActorId || "console-v4-operator");
+            const resolvedActorId = String(req.actor_subject_id || currentIamActorId || "console-v1-operator");
             box.setAttribute("data-iam-actor", resolvedActorId);
             const requesterSub = String(req.requester_subject_id || "").trim();
             const targetSub = String(req.target_subject_id || "").trim();

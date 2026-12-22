@@ -334,7 +334,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let (Ok(a), Ok(r)) = (audit_res, res_stats) else {
         return db.not_measured(
             "overview",
-            "/api/v4/overview/dashboard",
+            "/api/v1/overview/dashboard",
             "postgres_unreachable",
         );
     };
@@ -1472,7 +1472,7 @@ pub async fn fetch_resources(db: &DbHandle, filter: &ResourceFilter<'_>) -> Valu
     let (Ok(sum_q), Ok(cnt_q), Ok(list_q)) = (summary_res, cnt_res, list_res) else {
         return db.not_measured(
             "overview",
-            "/api/v4/overview/resources",
+            "/api/v1/overview/resources",
             "postgres_unreachable",
         );
     };

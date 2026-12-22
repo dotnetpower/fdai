@@ -48,8 +48,8 @@ resolution: independent rescanning and sufficient coverage are still required.
 ## Source context API
 
 ```text
-GET /api/v4/operations/code-security/issues/{issue_id}/source-context?radius=12
-GET /api/v4/operations/code-security/issues/{issue_id}/source-context?step=0&line=40&radius=12
+GET /api/v1/operations/code-security/issues/{issue_id}/source-context?radius=12
+GET /api/v1/operations/code-security/issues/{issue_id}/source-context?step=0&line=40&radius=12
 ```
 
 The server resolves the registered repository or retained acquisition snapshot and revision from

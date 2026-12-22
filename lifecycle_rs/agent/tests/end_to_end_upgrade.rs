@@ -85,7 +85,7 @@ async fn setup_release_hub_with_v060() -> Result<(u16, tokio::task::JoinHandle<(
     // 1. Upload real OCI manifests for all 3 Lite stack workloads at tag 0.6.0
     let mut expected_digests = BTreeMap::new();
     for (comp, seed) in [
-        ("console-v4", "1"),
+        ("console-v1", "1"),
         ("core-control-plane", "2"),
         ("operator-service", "3"),
     ] {
@@ -316,8 +316,8 @@ async fn full_release_hub_to_lifecycle_hub_to_agent_in_place_upgrade_and_idempot
 
     let initial_images = BTreeMap::from([
         (
-            String::from("console-v4"),
-            format!("acr.azurecr.io/fdai-console-v4@sha256:{}", "a".repeat(64)),
+            String::from("console-v1"),
+            format!("acr.azurecr.io/fdai-console-v1@sha256:{}", "a".repeat(64)),
         ),
         (
             String::from("core-control-plane"),
@@ -392,11 +392,11 @@ async fn unhealthy_rollout_triggers_tested_rollback_and_preserves_previous_relea
     let (hub_port, hub_srv, hub_kid, hub_pk) =
         setup_hub_and_enroll(rh_port, "inst-e2e-rb", &key_path).await?;
 
-    let prev_console = format!("acr.azurecr.io/fdai-console-v4@sha256:{}", "a".repeat(64));
+    let prev_console = format!("acr.azurecr.io/fdai-console-v1@sha256:{}", "a".repeat(64));
     let prev_core = format!("acr.azurecr.io/fdai-core-control-plane@sha256:{}", "b".repeat(64));
     let prev_op = format!("acr.azurecr.io/fdai-operator-service@sha256:{}", "c".repeat(64));
     let initial_images = BTreeMap::from([
-        (String::from("console-v4"), prev_console.clone()),
+        (String::from("console-v1"), prev_console.clone()),
         (String::from("core-control-plane"), prev_core.clone()),
         (String::from("operator-service"), prev_op.clone()),
     ]);
@@ -431,7 +431,7 @@ async fn unhealthy_rollout_triggers_tested_rollback_and_preserves_previous_relea
 
     // Live images MUST be restored to exact previous v0.5.1 digests
     let live = executor.live_images();
-    assert_eq!(live.get("console-v4").map(String::as_str), Some(prev_console.as_str()));
+    assert_eq!(live.get("console-v1").map(String::as_str), Some(prev_console.as_str()));
     assert_eq!(live.get("core-control-plane").map(String::as_str), Some(prev_core.as_str()));
     assert_eq!(live.get("operator-service").map(String::as_str), Some(prev_op.as_str()));
 
@@ -470,8 +470,8 @@ async fn dry_run_failure_never_mutates_live_workloads() -> Result<(), String> {
     let (hub_port, hub_srv, hub_kid, hub_pk) =
         setup_hub_and_enroll(rh_port, "inst-e2e-dry", &key_path).await?;
 
-    let prev_console = format!("acr.azurecr.io/fdai-console-v4@sha256:{}", "d".repeat(64));
-    let initial_images = BTreeMap::from([(String::from("console-v4"), prev_console.clone())]);
+    let prev_console = format!("acr.azurecr.io/fdai-console-v1@sha256:{}", "d".repeat(64));
+    let initial_images = BTreeMap::from([(String::from("console-v1"), prev_console.clone())]);
     let executor = InMemoryWorkloadExecutor::new(initial_images, FaultMode::FailDryRun);
 
     let reconciler = AgentReconciler::new(ReconcilerConfig {
@@ -499,7 +499,7 @@ async fn dry_run_failure_never_mutates_live_workloads() -> Result<(), String> {
         }
     );
     assert_eq!(
-        executor.live_images().get("console-v4").map(String::as_str),
+        executor.live_images().get("console-v1").map(String::as_str),
         Some(prev_console.as_str())
     );
     assert!(!executor.history().iter().any(|h| h.starts_with("apply:")));
@@ -525,7 +525,7 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
         target_release_id: String::from("0.6.0"),
         target_release_digest: "e".repeat(64),
         target_images: BTreeMap::from([(
-            String::from("console-v4"),
+            String::from("console-v1"),
             format!("sha256:{}", "1".repeat(64)),
         )]),
         target_source_registry: None,
@@ -583,7 +583,7 @@ fn plan_verifier_fails_closed_on_tampered_signature_boundary_and_schema_downgrad
     let mut bad_img = plan;
     bad_img
         .target_images
-        .insert(String::from("console-v4"), String::from("latest"));
+        .insert(String::from("console-v1"), String::from("latest"));
     assert_eq!(
         verify_signed_plan(&bad_img, &boundary, 1_700_000_000).err().map(|e| e.reason_code),
         Some("image_digest_invalid")

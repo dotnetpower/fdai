@@ -1,6 +1,6 @@
     const guestLogReviewKey = "operations:guest-log-collection";
     const guestLogDialog = document.getElementById("liveGuestLogReview");
-    const guestLogText = (ko, en) => window.fdaiV4I18n?.t?.(ko, en) ?? en;
+    const guestLogText = (ko, en) => window.fdaiV1I18n?.t?.(ko, en) ?? en;
     let guestLogSource = null;
     let guestLogSubscriptions = [];
     let renderGuestLogDetails = null;

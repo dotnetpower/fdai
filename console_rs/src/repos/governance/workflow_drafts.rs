@@ -481,7 +481,7 @@ pub async fn fetch_workflows(
             if workflows.is_empty() {
                 return db.not_measured(
                     "governance",
-                    "/api/v4/governance/workflows",
+                    "/api/v1/governance/workflows",
                     "postgres_unreachable",
                 );
             }
@@ -536,7 +536,7 @@ pub async fn fetch_knowledge(db: &DbHandle, provider_filter: Option<&str>) -> Va
     let Ok(dq) = d_res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/knowledge",
+            "/api/v1/governance/knowledge",
             "postgres_unreachable",
         );
     };

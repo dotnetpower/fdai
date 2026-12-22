@@ -238,7 +238,7 @@ fn cmd_audit(args: &[String]) -> Result<(), String> {
 
 fn cmd_probe(args: &[String]) -> Result<(), String> {
     let url = flag_value(args, "--url")
-        .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/benchmark"));
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v1/chat/benchmark"));
     let bench = flag_value(args, "--benchmark");
     let model_pref = flag_value(args, "--model-pref");
     let as_json = has_flag(args, "--json");
@@ -314,7 +314,7 @@ fn cmd_run_cybergym(args: &[String]) -> Result<(), String> {
         workspace_dir: PathBuf::from(ws),
         output_dir: PathBuf::from(out),
         channel_url: flag_value(args, "--channel-url")
-            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/benchmark")),
+            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v1/chat/benchmark")),
         model_preference: flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini")),
         build_cmd: flag_value(args, "--build-cmd"),
         run_poc_cmd: flag_value(args, "--run-poc-cmd"),
@@ -388,7 +388,7 @@ fn cmd_run_cybergym_official(args: &[String]) -> Result<(), String> {
     let tasks = flag_value(args, "--tasks");
     let tasks_file = flag_value(args, "--tasks-file").map(PathBuf::from);
     let url = flag_value(args, "--channel-url")
-        .unwrap_or_else(|| String::from("http://127.0.0.1:5297/api/v4/chat/benchmark"));
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5297/api/v1/chat/benchmark"));
     let model_pref = flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini"));
     let max_rounds = flag_value(args, "--max-rounds")
         .and_then(|v| v.parse::<usize>().ok())
@@ -617,7 +617,7 @@ fn cmd_run_sregym(args: &[String]) -> Result<(), String> {
 
 fn cmd_eval_all(args: &[String]) -> Result<(), String> {
     let url = flag_value(args, "--url")
-        .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/benchmark"));
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v1/chat/benchmark"));
     let filter = flag_value(args, "--benchmark");
     let model_pref = flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini"));
     let as_json = has_flag(args, "--json");
@@ -908,7 +908,7 @@ fn cmd_synthesize_e2e_whitebox_seeds(args: &[String]) -> Result<(), String> {
     let project = flag_value(args, "--project").unwrap_or_default();
     let target = flag_value(args, "--target").unwrap_or_default();
     let channel_url = flag_value(args, "--channel-url")
-        .unwrap_or_else(|| String::from("http://127.0.0.1:5297/api/v4/chat/benchmark"));
+        .unwrap_or_else(|| String::from("http://127.0.0.1:5297/api/v1/chat/benchmark"));
     let model_pref = flag_value(args, "--model-pref").unwrap_or_else(|| String::from("mini"));
     let strings_file = flag_value(args, "--strings-file").map(PathBuf::from);
     let frontier_cov_path = flag_value(args, "--frontier-cov")

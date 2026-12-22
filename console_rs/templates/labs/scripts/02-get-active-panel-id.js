@@ -9,8 +9,8 @@
       if (htmlMode === "live") return true;
       const active = document.querySelector("[data-data-mode].is-active");
       if (active) return active.getAttribute("data-data-mode") === "live";
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function") {
-        return window.fdaiV4Live.isLiveMode();
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") {
+        return window.fdaiV1Live.isLiveMode();
       }
       return true;
     }
@@ -321,9 +321,9 @@
       }
       let res;
       try {
-        const useCustomAbort = Boolean(controller && !(window.fdaiV4Live && typeof window.fdaiV4Live.fetchJson === "function"));
-        if (!useCustomAbort && window.fdaiV4Live && typeof window.fdaiV4Live.fetchJson === "function") {
-          res = await window.fdaiV4Live.fetchJson(url, controller ? { signal: controller.signal } : undefined);
+        const useCustomAbort = Boolean(controller && !(window.fdaiV1Live && typeof window.fdaiV1Live.fetchJson === "function"));
+        if (!useCustomAbort && window.fdaiV1Live && typeof window.fdaiV1Live.fetchJson === "function") {
+          res = await window.fdaiV1Live.fetchJson(url, controller ? { signal: controller.signal } : undefined);
         } else {
           const r = await fetch(url, {
             headers: { Accept: "application/json" },

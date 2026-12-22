@@ -1791,21 +1791,21 @@ pub(super) async fn api_chat_analyze_attachment(
                     cs.export_token = Some(token.clone());
                 }
                 store_ephemeral_cli_summary_export(&token, &analysis.filename, body.to_vec());
-                Some(format!("/api/v4/chat/attachments/{token}/export.xlsx"))
+                Some(format!("/api/v1/chat/attachments/{token}/export.xlsx"))
             } else if is_easm_csv {
                 if let Some(ref mut es) = analysis.easm_summary {
                     es.export_token = Some(token.clone());
                     store_ephemeral_easm_export(&token, &analysis.filename, es.report.clone());
                 }
-                Some(format!("/api/v4/chat/attachments/{token}/easm.xlsx"))
+                Some(format!("/api/v1/chat/attachments/{token}/easm.xlsx"))
             } else {
                 None
             };
             let easm_export_urls = if is_easm_csv {
                 Some(json!({
-                    "html": format!("/api/v4/chat/attachments/{token}/easm.html"),
-                    "pdf": format!("/api/v4/chat/attachments/{token}/easm.pdf"),
-                    "xlsx": format!("/api/v4/chat/attachments/{token}/easm.xlsx"),
+                    "html": format!("/api/v1/chat/attachments/{token}/easm.html"),
+                    "pdf": format!("/api/v1/chat/attachments/{token}/easm.pdf"),
+                    "xlsx": format!("/api/v1/chat/attachments/{token}/easm.xlsx"),
                 }))
             } else {
                 None

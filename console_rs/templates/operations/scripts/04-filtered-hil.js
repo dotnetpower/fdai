@@ -651,10 +651,10 @@
         if (approveBtn) { approveBtn.disabled = true; if (kind === "approve") approveBtn.textContent = "승인 기록 중…"; }
         if (rejectBtn) { rejectBtn.disabled = true; if (kind === "reject") rejectBtn.textContent = "거절 기록 중…"; }
         try {
-          const live = window.fdaiV4Live;
+          const live = window.fdaiV1Live;
           if (isLiveDataMode()) {
             if (!live?.isLiveMode?.() || typeof live.fetchJson !== "function") throw new Error("Live request client unavailable");
-            const res = await live.fetchJson("/api/v4/operations/hil-queue/decision", {
+            const res = await live.fetchJson("/api/v1/operations/hil-queue/decision", {
               method: "POST",
               headers: { "Content-Type": "application/json", Accept: "application/json" },
               body: JSON.stringify({ approval_id: cur.id, decision: kind, reason }),
@@ -1059,7 +1059,7 @@
           const query = new URLSearchParams({ radius: String(radius) });
           if (step != null) query.set("step", String(step));
           if (line != null) query.set("line", String(line));
-          const response = await fetch(`/api/v4/operations/code-security/issues/${encodeURIComponent(cur.id)}/source-context?${query}`, {
+          const response = await fetch(`/api/v1/operations/code-security/issues/${encodeURIComponent(cur.id)}/source-context?${query}`, {
             headers: { Accept: "application/json" }, signal: controller.signal,
           });
           const payload = await response.json();
@@ -1752,8 +1752,8 @@
       const filename = "fdai-code-security.csv";
       if (typeof window.fdaiExportTableCsv === "function") {
         window.fdaiExportTableCsv(tbl, filename);
-      } else if (window.fdaiV4Table?.exportCsv) {
-        window.fdaiV4Table.exportCsv(tbl, filename);
+      } else if (window.fdaiV1Table?.exportCsv) {
+        window.fdaiV1Table.exportCsv(tbl, filename);
       } else {
         const csvLines = Array.from(tbl.querySelectorAll("tr")).map((tr) =>
           Array.from(tr.querySelectorAll("th, td"))

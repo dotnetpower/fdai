@@ -756,7 +756,7 @@
   "운영 우수성": "Operational excellence",
   "운영 우수성 · 35/41": "Operational excellence · 35/41",
   "운영 원장": "Operations ledger",
-  "운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다.": "Connecting to the live operations ledger stream (/api/v4/live/pulse).",
+  "운영 원장 실시간 스트림(/api/v1/live/pulse)에 연결하는 중입니다.": "Connecting to the live operations ledger stream (/api/v1/live/pulse).",
   "운영 원칙": "Operating principles",
   "운영 이력 #86641(sha256:9f4a...c10e)에 기록되었으며 Forseti가 고위험 승인 필수로 판정했습니다. 승인 요청 #8839에서 회수 승인을 진행할 수 있습니다.": "Recorded in operational history #86641 (sha256:9f4a...c10e) and classified by Forseti as high-risk approval required. Proceed with revocation approval in approval request #8839.",
   "운영 이력 (Saga)": "Audit History (Saga)",

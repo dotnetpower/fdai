@@ -48,7 +48,7 @@ pub(super) async fn chat_page_returns_200_with_normalized_routes_and_stream_wiri
     );
     let html = crate::shell::domain_contract_document("chat", &read_body_text(resp).await?);
     assert!(html.contains("<title>FDAI 운영 콘솔 · AI 채팅</title>"));
-    assert!(html.contains("/api/v4/chat/stream"));
+    assert!(html.contains("/api/v1/chat/stream"));
     assert!(html.contains("command-deck-chat"));
     assert!(html.contains("safeInternalHref"));
     assert!(html.contains("safeAssetSrc"));
@@ -67,9 +67,9 @@ pub(super) async fn chat_health_sessions_context_report_not_measured_and_securit
     let state = offline_test_state();
 
     for (uri, expect_key) in [
-        ("/api/v4/chat/health", "sse_endpoint"),
-        ("/api/v4/chat/sessions?filter=starred", "reference_sessions"),
-        ("/api/v4/chat/context?node=prod-aks-02", "sources"),
+        ("/api/v1/chat/health", "sse_endpoint"),
+        ("/api/v1/chat/sessions?filter=starred", "reference_sessions"),
+        ("/api/v1/chat/context?node=prod-aks-02", "sources"),
     ] {
         let app = build_router(state.clone());
         let req = HttpRequest::builder()
@@ -128,7 +128,7 @@ pub(super) async fn chat_stream_emits_structured_sse_and_done_contract() -> Resu
     });
     let req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(payload.to_string()))
         .map_err(|e| e.to_string())?;
@@ -199,7 +199,7 @@ pub(super) async fn chat_stream_blocks_mutation_prompt_injection_and_sanitizes_c
     });
     let req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(payload.to_string()))
         .map_err(|e| e.to_string())?;
@@ -229,7 +229,7 @@ pub(super) async fn chat_stream_handles_slash_commands_and_chunk_metrics() -> Re
     ] {
         let req = HttpRequest::builder()
             .method(Method::POST)
-            .uri("/api/v4/chat/stream")
+            .uri("/api/v1/chat/stream")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(json!({ "message": cmd }).to_string()))
             .map_err(|e| e.to_string())?;
@@ -251,7 +251,7 @@ pub(super) async fn chat_stream_rejects_bad_json_and_oversized_payload() -> Resu
 
     let bad_req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from("{not-valid-json"))
         .map_err(|e| e.to_string())?;
@@ -268,7 +268,7 @@ pub(super) async fn chat_stream_rejects_bad_json_and_oversized_payload() -> Resu
     let huge_body = vec![b'a'; MAX_CHAT_BODY_BYTES + 128];
     let huge_req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(huge_body))
         .map_err(|e| e.to_string())?;
@@ -347,7 +347,7 @@ pub(super) async fn chat_stream_relays_upstream_and_local_session_header() -> Re
 
     // 1. Health relay
     let h_req = HttpRequest::builder()
-        .uri("/api/v4/chat/health")
+        .uri("/api/v1/chat/health")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let h_resp = oneshot_ok(build_router(state.clone()), h_req).await;
@@ -360,7 +360,7 @@ pub(super) async fn chat_stream_relays_upstream_and_local_session_header() -> Re
     // 2. Stream relay + x-fdai-local-session header forwarding
     let s_req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header(header::CONTENT_TYPE, "application/json")
         .header(LOCAL_SESSION_HEADER, "local-session-token-abc")
         .body(Body::from(
@@ -406,7 +406,7 @@ pub(super) async fn chat_stream_acquires_and_releases_global_sse_lease_guard() -
     let app = build_router(state.clone());
     let req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({ "request_id": "req-lease-1", "message": "/help" }).to_string(),
@@ -608,9 +608,9 @@ pub(super) async fn chat_live_endpoints_and_initial_dom_never_leak_sample_entiti
         "aks-node-04",
     ];
 
-    // 1. Offline /api/v4/chat/sessions must return empty sessions/reference_sessions with zero sample leaks
+    // 1. Offline /api/v1/chat/sessions must return empty sessions/reference_sessions with zero sample leaks
     let sess_req = HttpRequest::builder()
-        .uri("/api/v4/chat/sessions?filter=all")
+        .uri("/api/v1/chat/sessions?filter=all")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let sess_resp = oneshot_ok(build_router(state.clone()), sess_req).await;
@@ -625,13 +625,13 @@ pub(super) async fn chat_live_endpoints_and_initial_dom_never_leak_sample_entiti
     for needle in forbidden {
         assert!(
             !sess_txt.contains(needle),
-            "/api/v4/chat/sessions leaked sample entity {needle}"
+            "/api/v1/chat/sessions leaked sample entity {needle}"
         );
     }
 
-    // 2. Offline /api/v4/chat/context must never leak sample IDs
+    // 2. Offline /api/v1/chat/context must never leak sample IDs
     let ctx_req = HttpRequest::builder()
-        .uri("/api/v4/chat/context?panel=command-deck-chat")
+        .uri("/api/v1/chat/context?panel=command-deck-chat")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let ctx_resp = oneshot_ok(build_router(state.clone()), ctx_req).await;
@@ -640,14 +640,14 @@ pub(super) async fn chat_live_endpoints_and_initial_dom_never_leak_sample_entiti
     for needle in forbidden {
         assert!(
             !ctx_txt.contains(needle),
-            "/api/v4/chat/context leaked sample entity {needle}"
+            "/api/v1/chat/context leaked sample entity {needle}"
         );
     }
 
-    // 3. Offline /api/v4/chat/stream must never fabricate sample entities or proposals
+    // 3. Offline /api/v1/chat/stream must never fabricate sample entities or proposals
     let stream_req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -665,7 +665,7 @@ pub(super) async fn chat_live_endpoints_and_initial_dom_never_leak_sample_entiti
     for needle in forbidden {
         assert!(
             !sse_txt.contains(needle),
-            "/api/v4/chat/stream leaked sample entity {needle}"
+            "/api/v1/chat/stream leaked sample entity {needle}"
         );
     }
 
@@ -952,10 +952,10 @@ pub(super) async fn chat_messages_compat_and_stream_trajectory_with_session_turn
     let app = build_router(offline_test_state());
     let sid = "conv-test-traj-01";
 
-    // 1. POST /api/v4/chat/stream emits trajectory events (including prompt_assembly) and persists turn
+    // 1. POST /api/v1/chat/stream emits trajectory events (including prompt_assembly) and persists turn
     let stream_req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/stream")
+        .uri("/api/v1/chat/stream")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -986,10 +986,10 @@ pub(super) async fn chat_messages_compat_and_stream_trajectory_with_session_turn
         "missing grounding_context in trajectory"
     );
 
-    // 2. POST /api/v4/chat/messages JSON compat works (never 404)
+    // 2. POST /api/v1/chat/messages JSON compat works (never 404)
     let msg_req = HttpRequest::builder()
         .method(Method::POST)
-        .uri("/api/v4/chat/messages")
+        .uri("/api/v1/chat/messages")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -1006,9 +1006,9 @@ pub(super) async fn chat_messages_compat_and_stream_trajectory_with_session_turn
     assert!(msg_val["reply"].as_str().is_some_and(|s| !s.is_empty()));
     assert_eq!(msg_val["trajectory"].as_array().map(Vec::len), Some(5));
 
-    // 3. GET /api/v4/chat/sessions/{id}/turns returns persisted turns
+    // 3. GET /api/v1/chat/sessions/{id}/turns returns persisted turns
     let turns_req = HttpRequest::builder()
-        .uri(format!("/api/v4/chat/sessions/{sid}/turns"))
+        .uri(format!("/api/v1/chat/sessions/{sid}/turns"))
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let turns_resp = oneshot_ok(app.clone(), turns_req).await;
@@ -1021,7 +1021,7 @@ pub(super) async fn chat_messages_compat_and_stream_trajectory_with_session_turn
     // 4. Clean up test session via DELETE
     let del_req = HttpRequest::builder()
         .method(Method::DELETE)
-        .uri(format!("/api/v4/chat/sessions/{sid}"))
+        .uri(format!("/api/v1/chat/sessions/{sid}"))
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let del_resp = oneshot_ok(app, del_req).await;
@@ -1747,7 +1747,7 @@ pub(super) fn chat_general_conversation_and_greeting_do_not_dump_ontology_summar
         let req = parse_stream_request(&json!({ "message": msg }));
         let bundle = build_chat_turn_bundle(&req, &offline_upstream, Some(&db_ev_no_match), 0);
         assert_eq!(bundle.topic_tag, "chitchat", "expected chitchat for {msg}");
-        assert_eq!(bundle.source_name, "console-v4-conversation");
+        assert_eq!(bundle.source_name, "console-v1-conversation");
         assert!(
             !bundle.answer_text.contains("온톨로지 · 운영 현황 요약"),
             "greeting/chitchat leaked ontology dump for {msg}: {}",

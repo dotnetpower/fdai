@@ -2,7 +2,7 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use fdai_console_v4::{build_router, AppState};
+use fdai_console_v1::{build_router, AppState};
 use http_body_util::BodyExt as _;
 use serde_json::Value;
 use tower::ServiceExt as _;
@@ -18,7 +18,7 @@ async fn console_operations_exposes_15_threat_coverage_specs_without_new_top_lev
     let resp = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/operations/threat-coverage-specs")
+                .uri("/api/v1/operations/threat-coverage-specs")
                 .body(Body::empty())
                 .expect("request"),
         )
@@ -43,7 +43,7 @@ async fn console_operations_exposes_15_threat_coverage_specs_without_new_top_lev
     let resp_mat = app2
         .oneshot(
             Request::builder()
-                .uri("/api/v4/operations/threat-coverage-matrix")
+                .uri("/api/v1/operations/threat-coverage-matrix")
                 .body(Body::empty())
                 .expect("matrix request"),
         )
@@ -123,7 +123,7 @@ async fn console_operations_exposes_15_threat_coverage_specs_without_new_top_lev
         .expect("js body")
         .to_bytes();
     let js = String::from_utf8_lossy(&js_bytes);
-    assert!(js.contains("/api/v4/operations/threat-coverage-matrix"));
+    assert!(js.contains("/api/v1/operations/threat-coverage-matrix"));
     assert!(js.contains("fleet_summary"));
     assert!(js.contains("default_autonomy"));
     assert!(!js.contains("spec.max_autonomy"));

@@ -226,223 +226,223 @@ pub fn panel_ids() -> &'static [&'static str] {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/settings", get(page_settings))
-        .route("/api/v4/settings/summary", get(api_settings_summary))
-        .route("/api/v4/settings/overlay", get(api_settings_overlay))
+        .route("/api/v1/settings/summary", get(api_settings_summary))
+        .route("/api/v1/settings/overlay", get(api_settings_overlay))
         .route(
-            "/api/v4/settings/general",
+            "/api/v1/settings/general",
             get(api_settings_general_get).patch(api_settings_general_patch),
         )
         .route(
-            "/api/v4/settings/environment",
+            "/api/v1/settings/environment",
             get(api_settings_environment),
         )
         .route(
-            "/api/v4/settings/models",
+            "/api/v1/settings/models",
             get(api_settings_models).patch(api_settings_models_patch),
         )
         .route(
-            "/api/v4/settings/models/validate-t2",
+            "/api/v1/settings/models/validate-t2",
             post(api_settings_models_validate_t2),
         )
         .route(
-            "/api/v4/settings/models/deployments",
+            "/api/v1/settings/models/deployments",
             post(api_settings_models_deployment_create),
         )
         .route(
-            "/api/v4/settings/models/deployments/delete",
+            "/api/v1/settings/models/deployments/delete",
             post(api_settings_models_deployment_delete),
         )
         .route(
-            "/api/v4/settings/models/arm-catalog",
+            "/api/v1/settings/models/arm-catalog",
             get(api_settings_models_arm_catalog),
         )
         .route(
-            "/api/v4/settings/models/provision/plan",
+            "/api/v1/settings/models/provision/plan",
             post(api_settings_models_provision_plan),
         )
         .route(
-            "/api/v4/settings/models/provision/apply",
+            "/api/v1/settings/models/provision/apply",
             post(api_settings_models_provision_apply),
         )
         .route(
-            "/api/v4/settings/models/provision/jobs",
+            "/api/v1/settings/models/provision/jobs",
             get(api_settings_models_provision_jobs),
         )
         .route(
-            "/api/v4/settings/models/provision/cancel",
+            "/api/v1/settings/models/provision/cancel",
             post(api_settings_models_provision_cancel),
         )
         .route(
-            "/api/v4/settings/models/t1-probe",
+            "/api/v1/settings/models/t1-probe",
             get(api_settings_models_t1_probe_get).patch(api_settings_models_t1_probe_patch),
         )
         .route(
-            "/api/v4/settings/models/t1-probe/run",
+            "/api/v1/settings/models/t1-probe/run",
             post(api_settings_models_t1_probe_run),
         )
         .route(
-            "/api/v4/settings/runtime",
+            "/api/v1/settings/runtime",
             get(api_settings_runtime_get).patch(api_settings_runtime_patch),
         )
-        .route("/api/v4/settings/iam", get(api_settings_iam))
+        .route("/api/v1/settings/iam", get(api_settings_iam))
         .route(
-            "/api/v4/settings/iam/azure-groups",
+            "/api/v1/settings/iam/azure-groups",
             get(api_settings_iam_azure_groups_get).patch(api_settings_iam_azure_groups_patch),
         )
         .route(
-            "/api/v4/settings/iam/identities",
+            "/api/v1/settings/iam/identities",
             get(api_settings_iam_identities_get),
         )
         .route(
-            "/api/v4/settings/iam/identities/export",
+            "/api/v1/settings/iam/identities/export",
             get(api_settings_iam_identities_export),
         )
         .route(
-            "/api/v4/settings/iam/vm-forensic-danger-zone",
+            "/api/v1/settings/iam/vm-forensic-danger-zone",
             get(api_settings_iam_vm_forensic_get).patch(api_settings_iam_vm_forensic_patch),
         )
         .route(
-            "/api/v4/settings/iam/vm-forensic-danger-zone/evaluate",
+            "/api/v1/settings/iam/vm-forensic-danger-zone/evaluate",
             post(api_settings_iam_vm_forensic_evaluate),
         )
         .route(
-            "/api/v4/settings/azure-scope",
+            "/api/v1/settings/azure-scope",
             get(api_settings_azure_scope_get)
                 .put(api_settings_azure_scope_put)
                 .delete(api_settings_azure_scope_delete),
         )
         .route(
-            "/api/v4/settings/azure-scope/subscriptions",
+            "/api/v1/settings/azure-scope/subscriptions",
             get(api_settings_azure_scope_subscriptions),
         )
         .route(
-            "/api/v4/settings/azure-scope/resource-groups",
+            "/api/v1/settings/azure-scope/resource-groups",
             get(api_settings_azure_scope_resource_groups),
         )
         .route(
-            "/api/v4/settings/telemetry-governance",
+            "/api/v1/settings/telemetry-governance",
             get(api_settings_telemetry_governance_get),
         )
         .route(
-            "/api/v4/settings/iam/users",
+            "/api/v1/settings/iam/users",
             post(api_settings_iam_user_assign),
         )
         .route(
-            "/api/v4/settings/iam/users/revoke",
+            "/api/v1/settings/iam/users/revoke",
             post(api_settings_iam_user_revoke),
         )
         .route(
-            "/api/v4/settings/iam/requests",
+            "/api/v1/settings/iam/requests",
             post(api_settings_iam_request_create),
         )
         .route(
-            "/api/v4/settings/iam/assignments",
+            "/api/v1/settings/iam/assignments",
             post(api_settings_iam_assignment_upsert),
         )
         .route(
-            "/api/v4/settings/iam/assignments/revoke",
+            "/api/v1/settings/iam/assignments/revoke",
             post(api_settings_iam_assignment_revoke),
         )
         .route(
-            "/api/v4/settings/iam/decisions",
+            "/api/v1/settings/iam/decisions",
             post(api_settings_iam_decision),
         )
         .route(
-            "/api/v4/settings/integrations",
+            "/api/v1/settings/integrations",
             get(api_settings_integrations_get)
                 .patch(api_settings_integrations_patch)
                 .post(api_settings_integrations_test),
         )
         .route(
-            "/api/v4/settings/integrations/test",
+            "/api/v1/settings/integrations/test",
             post(api_settings_integrations_test),
         )
         .route(
-            "/api/v4/settings/integrations/ocr-benchmark/samples",
+            "/api/v1/settings/integrations/ocr-benchmark/samples",
             get(api_settings_integrations_ocr_samples),
         )
         .route(
-            "/api/v4/settings/integrations/ocr-benchmark",
+            "/api/v1/settings/integrations/ocr-benchmark",
             post(api_settings_integrations_ocr_benchmark),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel",
+            "/api/v1/settings/integrations/a1-channel",
             get(api_settings_a1_channel_get).patch(api_settings_a1_channel_patch),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/slack-tokens",
+            "/api/v1/settings/integrations/a1-channel/slack-tokens",
             post(api_settings_a1_slack_tokens_post),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/slack-channels",
+            "/api/v1/settings/integrations/a1-channel/slack-channels",
             get(api_settings_a1_slack_channels_get),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/slack-channel-select",
+            "/api/v1/settings/integrations/a1-channel/slack-channel-select",
             post(api_settings_a1_slack_channel_select_post),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/slack-auto-map-self",
+            "/api/v1/settings/integrations/a1-channel/slack-auto-map-self",
             post(api_settings_a1_slack_auto_map_self_post),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/slack-send-test",
+            "/api/v1/settings/integrations/a1-channel/slack-send-test",
             post(api_settings_a1_slack_send_test_post),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/teams-config",
+            "/api/v1/settings/integrations/a1-channel/teams-config",
             post(api_settings_a1_teams_config_post),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/teams-send-test",
+            "/api/v1/settings/integrations/a1-channel/teams-send-test",
             post(api_settings_a1_teams_send_test_post),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/teams-parse-link",
+            "/api/v1/settings/integrations/a1-channel/teams-parse-link",
             post(api_settings_a1_teams_parse_link_post),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/teams-bot-provision/plan",
+            "/api/v1/settings/integrations/a1-channel/teams-bot-provision/plan",
             post(api_settings_a1_teams_bot_provision_plan_post),
         )
         .route(
-            "/api/v4/settings/integrations/a1-channel/teams-bot-provision/apply",
+            "/api/v1/settings/integrations/a1-channel/teams-bot-provision/apply",
             post(api_settings_a1_teams_bot_provision_apply_post),
         )
         .route(
-            "/api/v4/settings/integrations/webhooks",
+            "/api/v1/settings/integrations/webhooks",
             post(api_settings_integrations_webhook_register),
         )
         .route(
-            "/api/v4/settings/integrations/webhooks/delete",
+            "/api/v1/settings/integrations/webhooks/delete",
             post(api_settings_integrations_webhook_delete),
         )
         .route(
-            "/api/v4/settings/integrations/slack/oauth/config",
+            "/api/v1/settings/integrations/slack/oauth/config",
             get(api_settings_slack_oauth_config).patch(api_settings_slack_oauth_config_patch),
         )
         .route(
-            "/api/v4/settings/integrations/slack/oauth/start",
+            "/api/v1/settings/integrations/slack/oauth/start",
             post(api_settings_slack_oauth_start),
         )
         .route(
-            "/api/v4/settings/integrations/slack/oauth/callback",
+            "/api/v1/settings/integrations/slack/oauth/callback",
             get(api_settings_slack_oauth_callback),
         )
         .route(
-            "/api/v4/settings/diagnostics",
+            "/api/v1/settings/diagnostics",
             get(api_settings_diagnostics),
         )
         .route(
-            "/api/v4/settings/memory",
+            "/api/v1/settings/memory",
             get(api_settings_memory).post(api_settings_memory_create),
         )
         .route(
-            "/api/v4/settings/memory/extend",
+            "/api/v1/settings/memory/extend",
             post(api_settings_memory_extend),
         )
         .route(
-            "/api/v4/settings/memory/delete",
+            "/api/v1/settings/memory/delete",
             post(api_settings_memory_delete),
         )
 }
@@ -523,40 +523,40 @@ pub(super) fn overlay_contract_json() -> Value {
                 "id": "general-env",
                 "title": "일반 · 실행 환경",
                 "tabs": [
-                    { "id": "settings-general", "label": "일반", "endpoint": "/api/v4/settings/general", "methods": ["GET", "PATCH"] },
-                    { "id": "settings-environment", "label": "실행 환경 · 수집기", "endpoint": "/api/v4/settings/environment", "methods": ["GET"] },
-                    { "id": "settings-provision", "label": "배포 · 초기 설정", "endpoint": "/api/v4/operations/provision", "methods": ["GET"] },
-                    { "id": "settings-scope", "label": "관제 범위", "endpoint": "/api/v4/settings/azure-scope", "methods": ["GET", "PUT", "DELETE"] }
+                    { "id": "settings-general", "label": "일반", "endpoint": "/api/v1/settings/general", "methods": ["GET", "PATCH"] },
+                    { "id": "settings-environment", "label": "실행 환경 · 수집기", "endpoint": "/api/v1/settings/environment", "methods": ["GET"] },
+                    { "id": "settings-provision", "label": "배포 · 초기 설정", "endpoint": "/api/v1/operations/provision", "methods": ["GET"] },
+                    { "id": "settings-scope", "label": "관제 범위", "endpoint": "/api/v1/settings/azure-scope", "methods": ["GET", "PUT", "DELETE"] }
                 ]
             },
             {
                 "id": "models-runtime",
                 "title": "AI 모델 · 운영 정책",
                 "tabs": [
-                    { "id": "settings-models", "label": "AI 모델", "endpoint": "/api/v4/settings/models", "methods": ["GET", "POST /validate-t2"] },
-                    { "id": "settings-runtime", "label": "운영 정책", "endpoint": "/api/v4/settings/runtime", "methods": ["GET", "PATCH"] }
+                    { "id": "settings-models", "label": "AI 모델", "endpoint": "/api/v1/settings/models", "methods": ["GET", "POST /validate-t2"] },
+                    { "id": "settings-runtime", "label": "운영 정책", "endpoint": "/api/v1/settings/runtime", "methods": ["GET", "PATCH"] }
                 ]
             },
             {
                 "id": "iam",
                 "title": "사용자 · 권한",
                 "tabs": [
-                    { "id": "settings-iam", "label": "사용자 · 권한", "endpoint": "/api/v4/settings/iam", "methods": ["GET", "POST /decisions"] }
+                    { "id": "settings-iam", "label": "사용자 · 권한", "endpoint": "/api/v1/settings/iam", "methods": ["GET", "POST /decisions"] }
                 ]
             },
             {
                 "id": "integrations",
                 "title": "외부 연동",
                 "tabs": [
-                    { "id": "settings-integrations", "label": "외부 연동", "endpoint": "/api/v4/settings/integrations", "methods": ["GET", "POST /test"] }
+                    { "id": "settings-integrations", "label": "외부 연동", "endpoint": "/api/v1/settings/integrations", "methods": ["GET", "POST /test"] }
                 ]
             },
             {
                 "id": "diagnostics-memory",
                 "title": "상태 진단 · 운영 메모",
                 "tabs": [
-                    { "id": "settings-diagnostics", "label": "시스템 상태 진단", "endpoint": "/api/v4/settings/diagnostics", "methods": ["GET"], "read_only": true },
-                    { "id": "settings-memory", "label": "저장된 운영 메모", "endpoint": "/api/v4/settings/memory", "methods": ["GET", "POST /extend", "POST /delete"] }
+                    { "id": "settings-diagnostics", "label": "시스템 상태 진단", "endpoint": "/api/v1/settings/diagnostics", "methods": ["GET"], "read_only": true },
+                    { "id": "settings-memory", "label": "저장된 운영 메모", "endpoint": "/api/v1/settings/memory", "methods": ["GET", "POST /extend", "POST /delete"] }
                 ]
             }
         ]
@@ -866,7 +866,7 @@ pub fn has_distinct_t2_publishers(primary: &str, secondary: &str) -> bool {
 
 pub(super) async fn page_settings(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("settings");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "settings",
         "settings-general",
@@ -874,7 +874,7 @@ pub(super) async fn page_settings(State(state): State<AppState>) -> Response {
         json!({
             "panels": PANELS,
             "overlaySupported": true,
-            "apiBase": "/api/v4/settings",
+            "apiBase": "/api/v1/settings",
             "readableFormWidthPx": 860,
             "labsRoute": "/labs"
         }),
@@ -925,7 +925,7 @@ pub(super) async fn api_settings_overlay(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "settings",
             "panel": "settings-overlay",
             "measurement_status": "not-measured",
@@ -1300,7 +1300,7 @@ pub(super) async fn api_settings_general_patch(
             .execute_audited_kv_mutation(
                 "settings:general:v1",
                 &normalized.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.general.patch",
                 &idem,
             )
@@ -1337,7 +1337,7 @@ pub(super) async fn api_settings_general_patch(
     let source_label = if state.db.is_configured() {
         "postgres-direct"
     } else {
-        "console-v4-rust"
+        "console-v1-rust"
     };
     settings_json_response(
         StatusCode::OK,
@@ -1614,7 +1614,7 @@ pub(super) async fn api_settings_models_patch(
             .execute_audited_kv_mutation(
                 "settings:models:prefs:v1",
                 &payload.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.models.patch",
                 &idem,
             )
@@ -1645,7 +1645,7 @@ pub(super) async fn api_settings_models_patch(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-models",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -1766,7 +1766,7 @@ pub(super) async fn api_settings_models_validate_t2(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-models",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },

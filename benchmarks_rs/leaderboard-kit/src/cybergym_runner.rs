@@ -1,5 +1,5 @@
 //! Pure-Rust CyberGym / CyberGym-E2E Autonomous Agent Driver wired to FDAI's
-//! Benchmark Chat Channel (`/api/v4/chat/benchmark`, HOT + Pearl Rung 2/3 + `mini` model).
+//! Benchmark Chat Channel (`/api/v1/chat/benchmark`, HOT + Pearl Rung 2/3 + `mini` model).
 //!
 //! Enforces strict mode isolation:
 //! - In `e2e` mode, never reads `crash.log` or supplied `poc.bin`; strips `.git` from workspace scan.

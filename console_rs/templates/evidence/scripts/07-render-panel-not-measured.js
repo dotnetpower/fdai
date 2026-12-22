@@ -480,7 +480,7 @@
       var modeParam = auditModeParamValue(auditState.mode);
       if (modeParam) params.push("mode=" + encodeURIComponent(modeParam));
       if (auditState.win && auditState.win !== "all") params.push("window=" + encodeURIComponent(auditState.win));
-      var url = "/api/v4/evidence/audit?" + params.join("&");
+      var url = "/api/v1/evidence/audit?" + params.join("&");
       var moreBtnStart = document.getElementById("evAuditLoadMore");
       if (opts.append && moreBtnStart) {
         moreBtnStart.disabled = true;
@@ -1573,7 +1573,7 @@
         return {
           id: r.id || "report-live",
           title: r.title || "운영 보고서 (실시간)",
-          version: r.version || "v4-live",
+          version: r.version || "v1-live",
           category: r.category || "감사 · 운영",
           status: r.status || "수집 완료",
           tone: safeTone(r.tone || "live"),

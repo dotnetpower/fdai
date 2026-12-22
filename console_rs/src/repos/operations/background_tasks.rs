@@ -253,7 +253,7 @@ pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
     let (Ok(proj), Ok(prog)) = (proj_res, prog_res) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/background-tasks",
+            "/api/v1/operations/background-tasks",
             "postgres_unreachable",
         );
     };

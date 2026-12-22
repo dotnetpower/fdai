@@ -75,6 +75,7 @@ pub trait WorkloadExecutor: Send + Sync {
 #[must_use]
 pub fn component_k8s_names(component: &str) -> (String, String) {
     match component {
+        "console-v1" => (String::from("fdai-console-v1"), String::from("console-v1")),
         "console-v4" => (String::from("fdai-console-v4"), String::from("console-v4")),
         "operator-service" => (String::from("fdai-operator-service"), String::from("operator")),
         "core-control-plane" => (String::from("fdai-core-control-plane"), String::from("core-control-plane")),
@@ -419,15 +420,15 @@ fn rollback_readback_refuses_superseded_or_unready_deployment() {
     let image = "registry.example.invalid/console@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let mut doc = serde_json::json!({
         "metadata": {"generation": 4},
-        "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "console-v4", "image": image}]}}},
+        "spec": {"replicas": 1, "template": {"spec": {"containers": [{"name": "console-v1", "image": image}]}}},
         "status": {"observedGeneration": 4, "replicas": 1, "updatedReplicas": 1, "availableReplicas": 1},
     });
-    assert!(ready_rollback_deployment(&doc, "console-v4", image));
+    assert!(ready_rollback_deployment(&doc, "console-v1", image));
     doc["metadata"]["generation"] = serde_json::json!(5);
-    assert!(!ready_rollback_deployment(&doc, "console-v4", image));
+    assert!(!ready_rollback_deployment(&doc, "console-v1", image));
     doc["status"]["observedGeneration"] = serde_json::json!(5);
     doc["spec"]["template"]["spec"]["containers"][0]["image"] = serde_json::json!("different-image");
-    assert!(!ready_rollback_deployment(&doc, "console-v4", image));
+    assert!(!ready_rollback_deployment(&doc, "console-v1", image));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

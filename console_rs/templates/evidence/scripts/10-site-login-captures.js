@@ -212,7 +212,7 @@
   }
 
   function loadCaptures() {
-    fetch("/api/v4/evidence/site-login-captures", { credentials: "same-origin" })
+    fetch("/api/v1/evidence/site-login-captures", { credentials: "same-origin" })
       .then(function (r) { return r.json(); })
       .then(renderSnapshot)
       .catch(function (err) {
@@ -228,7 +228,7 @@
       btn.textContent = tSite("Chromium 캡처 · 점검 중", "Scanning & Capturing");
     }
     setStatusBar(bar, tSite("온톨로지 식별 Azure 사이트의 로그인 화면을 헤드리스 브라우저로 캡처·진단하고 있습니다.", "Capturing and evaluating ontology-discovered Azure login screens via headless Chromium."), false);
-    fetch("/api/v4/evidence/site-login-captures/scan", {
+    fetch("/api/v1/evidence/site-login-captures/scan", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },

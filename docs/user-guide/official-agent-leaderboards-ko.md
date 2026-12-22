@@ -78,10 +78,10 @@ cargo run --locked -p fdai-leaderboard-kit -- audit --dir .fdai/leaderboards/sre
 
 ## 벤치마크 전용 채팅 채널 (`mini` + 고차표상 HOT + Pearl Rung 2/3 인과추론)
 
-FDAI Console v4에는 벤치마크 전용 추론 채널이 탑재되어 있습니다:
+FDAI Console v1에는 벤치마크 전용 추론 채널이 탑재되어 있습니다:
 
-- `GET /api/v4/chat/benchmark/health` — 해석된 `mini` 배포(`gpt-5.4-mini`), 고차표상(HOT) 모니터, Pearl Rung 2/3 인과 트윈 및 `execution_authority: false` 상태 확인
-- `POST /api/v4/chat/benchmark` — 매 턴 HOT 메타인지 보정과 Pearl Rung 2/3 인과·반사실 트윈 분석을 수행한 뒤 키리스 `mini` 모델을 호출하고, 토큰·지연시간 회계 및 JSONL `trajectory_event`를 반환
+- `GET /api/v1/chat/benchmark/health` — 해석된 `mini` 배포(`gpt-5.4-mini`), 고차표상(HOT) 모니터, Pearl Rung 2/3 인과 트윈 및 `execution_authority: false` 상태 확인
+- `POST /api/v1/chat/benchmark` — 매 턴 HOT 메타인지 보정과 Pearl Rung 2/3 인과·반사실 트윈 분석을 수행한 뒤 키리스 `mini` 모델을 호출하고, 토큰·지연시간 회계 및 JSONL `trajectory_event`를 반환
 
 10건 사전 캘리브레이션 프로브(SREGym · CyberGym-E2E · CVE-Bench · ITBench) 실행:
 
@@ -97,7 +97,7 @@ cargo run --locked -p fdai-leaderboard-kit -- run-cybergym \
   --out <output-dir> \
   --mode e2e \
   --task <masked-task-id> \
-  --channel-url http://127.0.0.1:5290/api/v4/chat/benchmark
+  --channel-url http://127.0.0.1:5290/api/v1/chat/benchmark
 ```
 
 Pure-Rust SREGym 자율 드라이버 실행(SREGym Conductor REST API 연동):
@@ -105,7 +105,7 @@ Pure-Rust SREGym 자율 드라이버 실행(SREGym Conductor REST API 연동):
 ```bash
 cargo run --locked -p fdai-leaderboard-kit -- run-sregym \
   --conductor-url http://127.0.0.1:8090 \
-  --channel-url http://127.0.0.1:5290/api/v4/chat/benchmark \
+  --channel-url http://127.0.0.1:5290/api/v1/chat/benchmark \
   --model-pref mini
 ```
 

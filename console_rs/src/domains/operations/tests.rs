@@ -87,7 +87,7 @@ async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<
     assert!(!html.contains("mockup-evidence.html"));
     assert!(!html.contains("mockup-governance.html"));
     assert!(!html.contains("mockup-settings-labs.html"));
-    assert!(html.contains("/api/v4/operations/live/stream"));
+    assert!(html.contains("/api/v1/operations/live/stream"));
     assert!(
         html.contains("/governance/rules?framework=sec-cves"),
         "CVE scheduler sidebar must deep-link directly to sec-cves rail"
@@ -107,25 +107,25 @@ async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<
 #[tokio::test]
 async fn operations_get_endpoints_return_not_measured_when_offline() -> Result<(), String> {
     let endpoints = [
-        "/api/v4/operations/summary",
-        "/api/v4/operations/live",
-        "/api/v4/operations/incidents",
-        "/api/v4/operations/hil-queue",
-        "/api/v4/operations/alert-quality",
-        "/api/v4/operations/detection-readiness",
-        "/api/v4/operations/gpu",
-        "/api/v4/operations/security",
-        "/api/v4/operations/baselines",
-        "/api/v4/operations/conversation-delivery",
-        "/api/v4/operations/automation",
-        "/api/v4/operations/workflow-apps",
-        "/api/v4/operations/automation-blueprints",
-        "/api/v4/operations/processes",
-        "/api/v4/operations/scheduler-runs",
-        "/api/v4/operations/background-tasks",
-        "/api/v4/operations/scheduled-continuations",
-        "/api/v4/operations/provision",
-        "/api/v4/operations/onboarding",
+        "/api/v1/operations/summary",
+        "/api/v1/operations/live",
+        "/api/v1/operations/incidents",
+        "/api/v1/operations/hil-queue",
+        "/api/v1/operations/alert-quality",
+        "/api/v1/operations/detection-readiness",
+        "/api/v1/operations/gpu",
+        "/api/v1/operations/security",
+        "/api/v1/operations/baselines",
+        "/api/v1/operations/conversation-delivery",
+        "/api/v1/operations/automation",
+        "/api/v1/operations/workflow-apps",
+        "/api/v1/operations/automation-blueprints",
+        "/api/v1/operations/processes",
+        "/api/v1/operations/scheduler-runs",
+        "/api/v1/operations/background-tasks",
+        "/api/v1/operations/scheduled-continuations",
+        "/api/v1/operations/provision",
+        "/api/v1/operations/onboarding",
     ];
 
     let app = build_router(offline_state());
@@ -171,7 +171,7 @@ async fn operations_live_stream_emits_sse_snapshot() -> Result<(), String> {
     let _sse_guard = sse_test_lock().lock().await;
     let app = build_router(offline_state());
     let req = Request::builder()
-        .uri("/api/v4/operations/live/stream")
+        .uri("/api/v1/operations/live/stream")
         .header(header::ACCEPT, "text/event-stream")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
@@ -214,7 +214,7 @@ async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), Stri
     let app = build_router(offline_state());
     let short_reason = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -236,7 +236,7 @@ async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), Stri
     let app2 = build_router(offline_state());
     let bad_decision = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -253,7 +253,7 @@ async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), Stri
     let app3 = build_router(offline_state());
     let valid_offline = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -314,7 +314,7 @@ async fn operations_endpoints_proxy_measured_upstream_data() -> Result<(), Strin
 
     let app_inc = build_router(state_for_url(base_url.clone()));
     let req_inc = Request::builder()
-        .uri("/api/v4/operations/incidents")
+        .uri("/api/v1/operations/incidents")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let resp_inc = send_oneshot(app_inc, req_inc).await;
@@ -327,7 +327,7 @@ async fn operations_endpoints_proxy_measured_upstream_data() -> Result<(), Strin
 
     let app_det = build_router(state_for_url(base_url.clone()));
     let req_det = Request::builder()
-        .uri("/api/v4/operations/detection-readiness")
+        .uri("/api/v1/operations/detection-readiness")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let resp_det = send_oneshot(app_det, req_det).await;
@@ -340,7 +340,7 @@ async fn operations_endpoints_proxy_measured_upstream_data() -> Result<(), Strin
     let app_hil = build_router(state_for_url(base_url));
     let req_hil = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -373,7 +373,7 @@ async fn operations_hil_decision_blocks_path_traversal_and_supports_fallback() -
     let app = build_router(offline_state());
     let bad_id = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -402,7 +402,7 @@ async fn operations_hil_decision_blocks_path_traversal_and_supports_fallback() -
     let app_fb = build_router(state_for_url(format!("http://{addr}")));
     let req_fb = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -431,7 +431,7 @@ async fn operations_incident_intervention_and_partial_summary() -> Result<(), St
     let app = build_router(offline_state());
     let bad_action = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/incidents/intervention")
+        .uri("/api/v1/operations/incidents/intervention")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -467,7 +467,7 @@ async fn operations_incident_intervention_and_partial_summary() -> Result<(), St
 
     let app_sum = build_router(state_for_url(base_url.clone()));
     let req_sum = Request::builder()
-        .uri("/api/v4/operations/summary")
+        .uri("/api/v1/operations/summary")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let resp_sum = send_oneshot(app_sum, req_sum).await;
@@ -489,7 +489,7 @@ async fn operations_incident_intervention_and_partial_summary() -> Result<(), St
     let app_int = build_router(state_for_url(base_url));
     let req_int = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/incidents/intervention")
+        .uri("/api/v1/operations/incidents/intervention")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -532,7 +532,7 @@ async fn operations_redteam_security_headers_and_input_guards() -> Result<(), St
     let app_ctrl = build_router(offline_state());
     let req_ctrl = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -571,7 +571,7 @@ async fn operations_redteam_security_headers_and_input_guards() -> Result<(), St
     let _sse_guard = sse_test_lock().lock().await;
     let app_sse = build_router(offline_state());
     let req_sse = Request::builder()
-        .uri("/api/v4/operations/live/stream")
+        .uri("/api/v1/operations/live/stream")
         .header(header::ACCEPT, "text/event-stream")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
@@ -601,7 +601,7 @@ async fn operations_redteam_security_headers_and_input_guards() -> Result<(), St
     }
     let app_full = build_router(offline_state());
     let req_full = Request::builder()
-        .uri("/api/v4/operations/live/stream")
+        .uri("/api/v1/operations/live/stream")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let resp_full = send_oneshot(app_full, req_full).await;
@@ -657,7 +657,7 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
     let app_bad = build_router(offline_state());
     let req_bad = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/incidents")
+        .uri("/api/v1/operations/incidents")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -680,7 +680,7 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
     let app_off = build_router(offline_state());
     let req_off = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/incidents")
+        .uri("/api/v1/operations/incidents")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -737,7 +737,7 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
     let app_ok = build_router(state_for_url(format!("http://{addr}")));
     let req_ok = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/incidents")
+        .uri("/api/v1/operations/incidents")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -763,7 +763,7 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
     for key in ["missing-receipt", "accepted-only", "persisted-false"] {
         let req = Request::builder()
             .method("POST")
-            .uri("/api/v4/operations/incidents")
+            .uri("/api/v1/operations/incidents")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(json!({
                 "title": "Synthetic incident",
@@ -783,7 +783,7 @@ async fn operations_create_incident_validates_and_proxies() -> Result<(), String
     }
 
     let roster = Request::builder()
-        .uri("/api/v4/operations/incidents")
+        .uri("/api/v1/operations/incidents")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let body = read_json(send_oneshot(app_ok, roster).await).await?;
@@ -804,7 +804,7 @@ async fn operations_sse_tracks_active_lease_drop_guard() -> Result<(), String> {
 
     let app = build_router(state);
     let req = Request::builder()
-        .uri("/api/v4/operations/live/stream")
+        .uri("/api/v1/operations/live/stream")
         .header(header::ACCEPT, "text/event-stream")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
@@ -827,7 +827,7 @@ async fn operations_db_write_path_enforces_bearer_and_runtime_guard() -> Result<
     let app_no_auth = build_router(state.clone());
     let req_no_auth = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({
@@ -857,7 +857,7 @@ async fn operations_db_write_path_enforces_bearer_and_runtime_guard() -> Result<
     let app_guard = build_router(state);
     let req_guard = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/hil-queue/decision")
+        .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Bearer test-operator-token-001")
         .body(Body::from(
@@ -938,10 +938,10 @@ fn operations_template_hardening_invariants() {
         "Wave 2 R017 invariant: dashed borders replaced with calm neutral hairlines"
     );
     for required_hook in [
-        "fdaiV4Humanize.localClock",
-        "fdaiV4Humanize.ruleId",
-        "fdaiV4Humanize.remediationAction",
-        "fdaiV4Humanize.severity",
+        "fdaiV1Humanize.localClock",
+        "fdaiV1Humanize.ruleId",
+        "fdaiV1Humanize.remediationAction",
+        "fdaiV1Humanize.severity",
         "fdaiSetInlineInspectorContent",
         "mkStatusInline",
         "cs-status-inline",
@@ -993,7 +993,7 @@ fn operations_template_hardening_invariants() {
         "ops-tile-tier-txt",
         "word-break: keep-all",
         "localTzLabel",
-        "fdaiV4Shimmer",
+        "fdaiV1Shimmer",
         "markStreaming",
         "applyLiveStreamFrameToTiles",
         "buildLiveTilesFromPayload",
@@ -1068,15 +1068,15 @@ fn operations_actions_require_confirmation_before_writes() {
     for (handler, endpoint) in [
         (
             "incInterveneBtn?.addEventListener(\"click\", async",
-            "/api/v4/operations/incidents/intervention",
+            "/api/v1/operations/incidents/intervention",
         ),
         (
             "incCreateForm?.addEventListener(\"submit\", async",
-            "/api/v4/operations/incidents",
+            "/api/v1/operations/incidents",
         ),
         (
             "const recordDecision = async",
-            "/api/v4/operations/hil-queue/decision",
+            "/api/v1/operations/hil-queue/decision",
         ),
     ] {
         let body = TEMPLATE.split(handler).nth(1).expect("action handler");
@@ -1411,7 +1411,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 0. Unauthenticated write rejected with 401 (CS-RT-01)
     let req_unauth = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/repositories")
+        .uri("/api/v1/operations/code-security/repositories")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({"repo_id": "fdai-test", "local_path": "/etc"}).to_string(),
@@ -1423,7 +1423,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 1. System directory /etc rejected with 400 (CS-RT-03)
     let req_sys = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/repositories")
+        .uri("/api/v1/operations/code-security/repositories")
         .header("content-type", "application/json")
         .header("x-fdai-operator", "alice")
         .header("x-requested-with", "XMLHttpRequest")
@@ -1437,7 +1437,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 1b. Git argument injection `--exec=...` rejected with 400 (CS-RT-02)
     let req_git = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/scans")
+        .uri("/api/v1/operations/code-security/scans")
         .header("content-type", "application/json")
         .header("x-fdai-operator", "alice")
         .header("x-requested-with", "XMLHttpRequest")
@@ -1451,7 +1451,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 1c. SARIF 2.1.0 import rejects unauthenticated requests with 401 and invalid JSON/version with 400
     let req_sarif_unauth = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/import-sarif")
+        .uri("/api/v1/operations/code-security/import-sarif")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({"repo_id": "fdai", "sarif_json": "{}"}).to_string(),
@@ -1462,7 +1462,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
 
     let req_sarif_bad = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/import-sarif")
+        .uri("/api/v1/operations/code-security/import-sarif")
         .header("content-type", "application/json")
         .header("x-fdai-operator", "alice")
         .header("x-requested-with", "XMLHttpRequest")
@@ -1503,7 +1503,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 1e. OSV DB refresh & container image scan reject unauthenticated requests with 401
     let req_osv_unauth = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/osv-db/refresh")
+        .uri("/api/v1/operations/code-security/osv-db/refresh")
         .body(Body::empty())
         .unwrap();
     let res_osv_unauth = app.clone().oneshot(req_osv_unauth).await.unwrap();
@@ -1511,7 +1511,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
 
     let req_img_unauth = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/scan-image")
+        .uri("/api/v1/operations/code-security/scan-image")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({"image_target": "docker://alpine:3.20"}).to_string(),
@@ -1523,7 +1523,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 1f. Container image scan rejects path traversal targets with 400
     let req_img_trav = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/scan-image")
+        .uri("/api/v1/operations/code-security/scan-image")
         .header("content-type", "application/json")
         .header("x-fdai-operator", "alice")
         .header("x-requested-with", "XMLHttpRequest")
@@ -1537,7 +1537,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 2. accepted_risk without TTL rejected with 400
     let req_ttl = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/issues/CS-1/adjudicate")
+        .uri("/api/v1/operations/code-security/issues/CS-1/adjudicate")
         .header("content-type", "application/json")
         .header("x-fdai-operator", "alice")
         .header("x-requested-with", "XMLHttpRequest")
@@ -1557,7 +1557,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 3. External provider export fails closed with 403 Forbidden
     let req_exp = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/fix-groups/FG-001/remediation-pack")
+        .uri("/api/v1/operations/code-security/fix-groups/FG-001/remediation-pack")
         .header("content-type", "application/json")
         .header("x-fdai-operator", "alice")
         .header("x-requested-with", "XMLHttpRequest")
@@ -1585,7 +1585,7 @@ async fn enterprise_code_security_routes_enforce_hardening_guards() {
     // 3b. Empty issue_ids rejected with 400 (CS-RT-08)
     let req_empty_ids = Request::builder()
         .method("POST")
-        .uri("/api/v4/operations/code-security/fix-groups/FG-001/remediation-pack")
+        .uri("/api/v1/operations/code-security/fix-groups/FG-001/remediation-pack")
         .header("content-type", "application/json")
         .header("x-fdai-operator", "alice")
         .header("x-requested-with", "XMLHttpRequest")
@@ -1683,7 +1683,7 @@ async fn operations_threat_map_api_enforces_zero_fabrication_and_merges_upstream
     off_state.db = crate::db::DbHandle::from_dsn_opt(None, false);
     let app_off = build_router(off_state);
     let req_off = Request::builder()
-        .uri("/api/v4/operations/threat-map")
+        .uri("/api/v1/operations/threat-map")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let resp_off = send_oneshot(app_off, req_off).await;
@@ -1742,7 +1742,7 @@ async fn operations_threat_map_api_enforces_zero_fabrication_and_merges_upstream
     live_state.db = crate::db::DbHandle::from_dsn_opt(None, false);
     let app_live = build_router(live_state);
     let req_live = Request::builder()
-        .uri("/api/v4/operations/threat-map")
+        .uri("/api/v1/operations/threat-map")
         .body(Body::empty())
         .map_err(|e| e.to_string())?;
     let resp_live = send_oneshot(app_live, req_live).await;

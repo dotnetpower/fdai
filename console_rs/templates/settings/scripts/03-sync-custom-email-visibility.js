@@ -177,7 +177,7 @@
       }
       let res;
       try {
-        res = await callSettingsApi("/api/v4/settings/diagnostics", "GET", undefined, { signal: ctrl.signal });
+        res = await callSettingsApi("/api/v1/settings/diagnostics", "GET", undefined, { signal: ctrl.signal });
       } finally {
         if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
         if (diagAbortController === ctrl) diagAbortController = null;
@@ -597,7 +597,7 @@
             toast(`Sample 모드: ${memId} 보존 기한을 14일 연장했습니다 (화면 표시 전용).`);
             return;
           }
-          const res = await callSettingsApi("/api/v4/settings/memory/extend", "POST", { memory_id: memId, extend_days: 14 });
+          const res = await callSettingsApi("/api/v1/settings/memory/extend", "POST", { memory_id: memId, extend_days: 14 });
           if (!res.ok) {
             toast(`운영 메모 연장 실패 (${res.status})`);
             return;
@@ -651,7 +651,7 @@
             toast(`Sample 모드: ${memId} 운영 메모를 화면에서 제거했습니다.`);
             return;
           }
-          const res = await callSettingsApi("/api/v4/settings/memory/delete", "POST", { memory_id: memId, confirmed: true });
+          const res = await callSettingsApi("/api/v1/settings/memory/delete", "POST", { memory_id: memId, confirmed: true });
           if (!res.ok) {
             toast(`운영 메모 삭제 실패 (${res.status})`);
             return;
@@ -1174,7 +1174,7 @@
       const prevText = document.getElementById("slEmailPreviewText");
       if (prevText) {
         const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
-        const title = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t("알림 이메일 · 일반텍스트") : "알림 이메일 · 일반텍스트";
+        const title = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t("알림 이메일 · 일반텍스트") : "알림 이메일 · 일반텍스트";
         const body = `상태: 미측정 (${msg})`;
         if (codeApi?.highlightElement) {
           codeApi.highlightElement(prevText, "email", { text: body, title, copyable: true });
@@ -1255,7 +1255,7 @@
 
     async function hydrateGeneralPanel() {
       if (!isLiveMode()) return null;
-      const res = await callSettingsApi("/api/v4/settings/general", "GET");
+      const res = await callSettingsApi("/api/v1/settings/general", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
@@ -1272,10 +1272,10 @@
       const storedLabel = d.has_persisted_preference ? "계정 선호 저장됨" : "저장 행 0건 · 기본값";
       setBadgeElement(badge, "live", `운영 데이터 연결 · ${envName} · ${storedLabel} · 브리핑 ${briefCnt}건`);
       if (isFormPanelDirty("settings-general")) return res.data;
-      const localPrefs = window.fdaiV4Prefs?.get?.() || {};
+      const localPrefs = window.fdaiV1Prefs?.get?.() || {};
       if (!localPrefs.lang && (d.locale === "ko" || d.locale === "en")) {
         setControlInitial(document.getElementById("slLocaleSelect"), d.locale);
-        window.fdaiV4I18n?.apply?.(d.locale);
+        window.fdaiV1I18n?.apply?.(d.locale);
       }
       setControlInitial(document.getElementById("slAnswerDetail"), d.answer_detail);
       setControlInitial(document.getElementById("slAnswerFormat"), d.answer_format);
@@ -1301,7 +1301,7 @@
     async function hydrateEnvironmentPanel(opts) {
       const fromPulse = Boolean(opts?.fromPulse);
       if (!isLiveMode()) return null;
-      const res = await callSettingsApi("/api/v4/settings/environment", "GET");
+      const res = await callSettingsApi("/api/v1/settings/environment", "GET");
       if (res?.aborted) return null;
       if (!isLiveMode()) return null;
       if (!isMeasuredResp(res) || !res.data.data) {

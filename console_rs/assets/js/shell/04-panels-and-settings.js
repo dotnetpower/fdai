@@ -408,7 +408,7 @@
     if (tbl) exportTableCsv(tbl, btn.getAttribute("data-csv-name") || undefined);
   });
 
-  window.fdaiV4Table = {
+  window.fdaiV1Table = {
     initSortable: initSortableTable,
     initAll: () => document.querySelectorAll("table[data-sortable]").forEach(initSortableTable),
     exportCsv: exportTableCsv,

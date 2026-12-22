@@ -1077,7 +1077,7 @@
     if (isAca) {
       out.push(row("log_analytics", "aca", "Microsoft.OperationalInsights/workspaces", "Log Analytics Workspace", "Log Analytics 작업 영역", `law-fdai-console-${regShort}`, buildFor("log_analytics", "default", "law", "", "", "", false)));
       out.push(row("aca_env", "aca", "Microsoft.App/managedEnvironments", "Container Apps Environment", "Container Apps 환경", `cae-fdai-console-${regShort}`, buildFor("aca_env", "container_app", "cae", "", "", "", false)));
-      out.push(row("ca_console", "aca", "Microsoft.App/containerApps", "Console web app", "콘솔 웹 앱", "ca-fdai-console-v4", buildFor("ca_console", "container_app", "ca", "web", "", "1", false)));
+      out.push(row("ca_console", "aca", "Microsoft.App/containerApps", "Console web app", "콘솔 웹 앱", "ca-fdai-console-v1", buildFor("ca_console", "container_app", "ca", "web", "", "1", false)));
       out.push(row("ca_operator", "aca", "Microsoft.App/containerApps", "Operator service app", "오퍼레이터 서비스 앱", "ca-fdai-operator", buildFor("ca_operator", "container_app", "ca", "ops", "", "1", false)));
       out.push(row("ca_core", "aca", "Microsoft.App/containerApps", "Core control-plane app", "코어 컨트롤플레인 앱", "ca-fdai-core", buildFor("ca_core", "container_app", "ca", "core", "", "1", false)));
       if (isSelfPg) {

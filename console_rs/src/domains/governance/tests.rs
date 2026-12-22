@@ -123,7 +123,7 @@ async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() ->
     // RT-GOV-01: cross-site Origin MUST be blocked with 403 FORBIDDEN on interviews & activation.
     let csrf_iv_req = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/assessments/interviews")
+        .uri("/api/v1/governance/assessments/interviews")
         .header("content-type", "application/json")
         .header("origin", "https://evil.example")
         .body(Body::from(
@@ -135,7 +135,7 @@ async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() ->
 
     let csrf_act_req = Request::builder()
         .method("PATCH")
-        .uri("/api/v4/governance/rules/RULE-COST-011/activation")
+        .uri("/api/v1/governance/rules/RULE-COST-011/activation")
         .header("content-type", "application/json")
         .header("sec-fetch-site", "cross-site")
         .body(Body::from(r#"{"enabled":false,"severity":"medium"}"#))
@@ -146,7 +146,7 @@ async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() ->
     // GOV-RT-01: unauthenticated POST to assessments/interviews MUST return 401 UNAUTHORIZED.
     let unauth_iv_req = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/assessments/interviews")
+        .uri("/api/v1/governance/assessments/interviews")
         .header("content-type", "application/json")
         .header("origin", "http://127.0.0.1:5290")
         .body(Body::from(r#"{"assessment_key":"casa","control_id":"CASA-01","note":"x"}"#))
@@ -157,7 +157,7 @@ async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() ->
     // RT-GOV-06: spoofed/unknown control_id MUST be rejected with 400 BAD_REQUEST.
     let bad_cid_req = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/assessments/interviews")
+        .uri("/api/v1/governance/assessments/interviews")
         .header("content-type", "application/json")
         .header("origin", "http://127.0.0.1:5290")
         .header("authorization", "Bearer test-op-jwt")
@@ -168,7 +168,7 @@ async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() ->
 
     // RT-GOV-10: offline official assessment MUST NOT claim postgres-direct / measured.
     let offline_fw_req = Request::builder()
-        .uri("/api/v4/governance/frameworks?framework=casa")
+        .uri("/api/v1/governance/frameworks?framework=casa")
         .body(Body::empty())
         .map_err(|e| format!("req build error: {e}"))?;
     let Ok(offline_fw_resp) = app.oneshot(offline_fw_req).await;
@@ -198,7 +198,7 @@ async fn governance_page_renders_all_13_panels_and_svg_canvas_assets() -> Result
     }
     assert!(html.contains("id=\"fdaiOntologyKgCanvas\""));
     assert!(html.contains("/azure-icons/kubernetes-services.svg"));
-    assert!(html.contains("window.__FDAI_V4_BOOTSTRAP__"));
+    assert!(html.contains("window.__FDAI_V1_BOOTSTRAP__"));
     assert!(!html.contains("mockup-governance.html"));
     Ok(())
 }
@@ -226,7 +226,7 @@ async fn governance_all_13_api_endpoints_return_200_not_measured_when_offline() 
             Some("governance"),
             "wrong domain for {endpoint}"
         );
-        if endpoint.starts_with("/api/v4/governance/security/") {
+        if endpoint.starts_with("/api/v1/governance/security/") {
             assert_eq!(
                 parsed
                     .pointer("/data/db_measurement_status")
@@ -348,7 +348,7 @@ async fn governance_endpoints_proxy_measured_upstream_payloads() -> Result<(), S
             Some("measured"),
             "expected measured state for {endpoint}, got {parsed}"
         );
-        if !endpoint.starts_with("/api/v4/governance/security/") {
+        if !endpoint.starts_with("/api/v1/governance/security/") {
             assert_eq!(
                 parsed.get("source").and_then(Value::as_str),
                 Some("operator-service"),
@@ -437,7 +437,7 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
 
     // 3a. Summary returns partial (rules + instances_states ok, findings 503) with security headers.
     let req = Request::builder()
-        .uri("/api/v4/governance/summary")
+        .uri("/api/v1/governance/summary")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp) = app.clone().oneshot(req).await;
@@ -469,7 +469,7 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
 
     // 3b. Ontology instances falls back from /ontology/instances (404) -> /ontology/instances/states (200).
     let req_inst = Request::builder()
-        .uri("/api/v4/governance/ontology/instances")
+        .uri("/api/v1/governance/ontology/instances")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp_inst) = app.clone().oneshot(req_inst).await;
@@ -486,7 +486,7 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
 
     // 3c. Scope returns not-measured with 401 auth reason.
     let req_scope = Request::builder()
-        .uri("/api/v4/governance/scope")
+        .uri("/api/v1/governance/scope")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp_scope) = app.clone().oneshot(req_scope).await;
@@ -503,7 +503,7 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
 
     // 3d. Knowledge returns partial (github ok, cloud-knowledge 503).
     let req_know = Request::builder()
-        .uri("/api/v4/governance/knowledge")
+        .uri("/api/v1/governance/knowledge")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp_know) = app.clone().oneshot(req_know).await;
@@ -516,7 +516,7 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
 
     // 3e. Unregistered path returns 404.
     let req_404 = Request::builder()
-        .uri("/api/v4/governance/does-not-exist")
+        .uri("/api/v1/governance/does-not-exist")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp_404) = app.clone().oneshot(req_404).await;
@@ -539,7 +539,7 @@ async fn governance_rule_activation_enforces_mandatory_critical_high_and_toggles
     ] {
         let req = Request::builder()
             .method("PATCH")
-            .uri(format!("/api/v4/governance/rules/{rule_id}/activation"))
+            .uri(format!("/api/v1/governance/rules/{rule_id}/activation"))
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(
                 json!({ "enabled": false, "severity": sev }).to_string(),
@@ -565,7 +565,7 @@ async fn governance_rule_activation_enforces_mandatory_critical_high_and_toggles
     // 2. Offline Medium toggle returns honest not-measured with persisted=false.
     let req_off = Request::builder()
         .method("PATCH")
-        .uri("/api/v4/governance/rules/RULE-COST-011/activation")
+        .uri("/api/v1/governance/rules/RULE-COST-011/activation")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({ "enabled": false, "severity": "medium" }).to_string(),
@@ -632,7 +632,7 @@ async fn governance_rule_activation_enforces_mandatory_critical_high_and_toggles
 
     let req_toggle = Request::builder()
         .method("PATCH")
-        .uri("/api/v4/governance/rules/RULE-COST-011/activation")
+        .uri("/api/v1/governance/rules/RULE-COST-011/activation")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({ "enabled": true, "severity": "medium", "mode": "Enforce" }).to_string(),
@@ -653,7 +653,7 @@ async fn governance_rule_activation_enforces_mandatory_critical_high_and_toggles
 
     let req_enforce = Request::builder()
         .method("POST")
-        .uri("/api/v4/governance/rules/enforce-mandatory")
+        .uri("/api/v1/governance/rules/enforce-mandatory")
         .header(header::AUTHORIZATION, "Bearer test-operator-token")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
@@ -742,7 +742,7 @@ async fn governance_frameworks_endpoint_returns_not_measured_offline_and_proxies
 ) -> Result<(), String> {
     let offline_app = build_router(offline_state());
     let req_fw_summary = Request::builder()
-        .uri("/api/v4/governance/frameworks/summary")
+        .uri("/api/v1/governance/frameworks/summary")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp_fw_summary) = offline_app.clone().oneshot(req_fw_summary).await;
@@ -759,7 +759,7 @@ async fn governance_frameworks_endpoint_returns_not_measured_offline_and_proxies
     );
 
     let req = Request::builder()
-        .uri("/api/v4/governance/frameworks?framework=mcsb&limit=50")
+        .uri("/api/v1/governance/frameworks?framework=mcsb&limit=50")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp) = offline_app.oneshot(req).await;
@@ -795,7 +795,7 @@ async fn governance_frameworks_endpoint_returns_not_measured_offline_and_proxies
     st.db = crate::db::DbHandle::from_dsn_opt(None, false);
     let live_app = build_router(st);
     let req_live = Request::builder()
-        .uri("/api/v4/governance/frameworks?framework=mcsb")
+        .uri("/api/v1/governance/frameworks?framework=mcsb")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp_live) = live_app.oneshot(req_live).await;
@@ -825,7 +825,7 @@ async fn governance_ontology_instances_states_and_display_name_normalization() -
     // 1. Offline states endpoint returns 200 not-measured (never 404).
     let offline_app = build_router(offline_state());
     let req = Request::builder()
-        .uri("/api/v4/governance/ontology/instances/states")
+        .uri("/api/v1/governance/ontology/instances/states")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp) = offline_app.oneshot(req).await;
@@ -922,7 +922,7 @@ async fn governance_architecture_forwards_scope_and_returns_dynamic_graph_schema
     let app = build_router(st);
 
     let req = Request::builder()
-        .uri("/api/v4/governance/architecture?scope=rg:demo")
+        .uri("/api/v1/governance/architecture?scope=rg:demo")
         .body(Body::empty())
         .map_err(|e| format!("req error: {e}"))?;
     let Ok(resp) = app.oneshot(req).await;
@@ -1024,7 +1024,7 @@ async fn governance_knowledge_provider_routes_validate_and_fail_closed_offline(
     let app = build_router(offline_state());
     for provider in ["github", "gitlab", "azure-devops"] {
         let req = Request::builder()
-            .uri(format!("/api/v4/governance/knowledge/{provider}"))
+            .uri(format!("/api/v1/governance/knowledge/{provider}"))
             .body(Body::empty())
             .map_err(|e| format!("req build error: {e}"))?;
         let Ok(resp) = app.clone().oneshot(req).await;
@@ -1038,7 +1038,7 @@ async fn governance_knowledge_provider_routes_validate_and_fail_closed_offline(
     }
 
     let bad_req = Request::builder()
-        .uri("/api/v4/governance/knowledge/unsupported-provider")
+        .uri("/api/v1/governance/knowledge/unsupported-provider")
         .body(Body::empty())
         .map_err(|e| format!("bad req build error: {e}"))?;
     let Ok(bad_resp) = app.oneshot(bad_req).await;
@@ -1062,9 +1062,9 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     assert!(!html.contains("href=\"#\""));
     assert!(!html.contains("Shared Design System"));
     assert!(!html.contains("소속 리소스 그룹"));
-    assert!(html.contains("window.fdaiV4Humanize"));
-    assert!(html.contains("window.fdaiV4Selection"));
-    assert!(html.contains("window.fdaiV4Shimmer"));
+    assert!(html.contains("window.fdaiV1Humanize"));
+    assert!(html.contains("window.fdaiV1Selection"));
+    assert!(html.contains("window.fdaiV1Shimmer"));
     assert!(html.contains("data-resource-id"));
     assert!(html.contains("node-hit-area"));
     // Round 2 UI/UX & XSS-hardening invariants

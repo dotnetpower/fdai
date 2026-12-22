@@ -309,51 +309,51 @@ pub fn router() -> Router<AppState> {
             "/agents/deliberations/{session_id}",
             get(page_agents_deliberations_one),
         )
-        .route("/api/v4/agents/summary", get(api_agents_summary))
-        .route("/api/v4/agents/pantheon", get(api_agents_pantheon))
+        .route("/api/v1/agents/summary", get(api_agents_summary))
+        .route("/api/v1/agents/pantheon", get(api_agents_pantheon))
         .route(
-            "/api/v4/agents/pantheon/{slug}",
+            "/api/v1/agents/pantheon/{slug}",
             get(api_agents_pantheon_one),
         )
-        .route("/api/v4/agents/handover", get(api_agents_handover))
+        .route("/api/v1/agents/handover", get(api_agents_handover))
         .route(
-            "/api/v4/agents/handover/stewards",
+            "/api/v1/agents/handover/stewards",
             post(api_agents_handover_steward_upsert),
         )
-        .route("/api/v4/agents/activity", get(api_agents_activity))
-        .route("/api/v4/agents/stream", get(api_agents_stream))
-        .route("/api/v4/agents/skills", get(api_agents_skills))
-        .route("/api/v4/agents/capabilities", get(api_agents_capabilities))
+        .route("/api/v1/agents/activity", get(api_agents_activity))
+        .route("/api/v1/agents/stream", get(api_agents_stream))
+        .route("/api/v1/agents/skills", get(api_agents_skills))
+        .route("/api/v1/agents/capabilities", get(api_agents_capabilities))
         .route(
-            "/api/v4/agents/deliberations",
+            "/api/v1/agents/deliberations",
             get(api_agents_deliberations),
         )
         .route(
-            "/api/v4/agents/deliberations/policy",
+            "/api/v1/agents/deliberations/policy",
             get(api_agents_deliberation_policy_get).put(api_agents_deliberation_policy_put),
         )
         .route(
-            "/api/v4/agents/deliberations/run",
+            "/api/v1/agents/deliberations/run",
             post(api_agents_deliberation_run),
         )
         .route(
-            "/api/v4/agents/deliberations/calibrate",
+            "/api/v1/agents/deliberations/calibrate",
             post(api_agents_deliberation_calibrate),
         )
         .route(
-            "/api/v4/agents/deliberations/stream",
+            "/api/v1/agents/deliberations/stream",
             get(api_agents_deliberation_stream),
         )
         .route(
-            "/api/v4/agents/deliberations/{id}",
+            "/api/v1/agents/deliberations/{id}",
             get(api_agents_deliberation_one),
         )
         .route(
-            "/api/v4/agents/deliberations/{id}/feedback",
+            "/api/v1/agents/deliberations/{id}/feedback",
             post(api_agents_deliberation_feedback),
         )
         .route(
-            "/api/v4/agents/deliberations/{id}/intervene",
+            "/api/v1/agents/deliberations/{id}/intervene",
             post(api_agents_deliberation_intervene),
         )
 }
@@ -510,7 +510,7 @@ pub(super) fn render_agents_shell(
     deliberation_session_id: Option<&str>,
 ) -> Response {
     let tpl = crate::template_loader::domain_html("agents");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "agents",
         default_panel,
@@ -518,16 +518,16 @@ pub(super) fn render_agents_shell(
         json!({
             "panels": PANELS,
             "pantheonCount": PANTHEON_CATALOG.len(),
-            "sseStream": "/api/v4/agents/stream",
+            "sseStream": "/api/v1/agents/stream",
             "deliberationCanonicalRoutes": true,
             "deliberationSessionId": deliberation_session_id,
             "endpoints": {
-                "summary": "/api/v4/agents/summary",
-                "pantheon": "/api/v4/agents/pantheon",
-                "handover": "/api/v4/agents/handover",
-                "activity": "/api/v4/agents/activity",
-                "skills": "/api/v4/agents/skills",
-                "capabilities": "/api/v4/agents/capabilities"
+                "summary": "/api/v1/agents/summary",
+                "pantheon": "/api/v1/agents/pantheon",
+                "handover": "/api/v1/agents/handover",
+                "activity": "/api/v1/agents/activity",
+                "skills": "/api/v1/agents/skills",
+                "capabilities": "/api/v1/agents/capabilities"
             }
         }),
         state.stencil_script_tag(),
@@ -884,7 +884,7 @@ pub(super) async fn api_agents_pantheon(
     json_no_store(
         StatusCode::OK,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "agents",
             "panel": "pantheon",
             "measurement_state": "not-measured",
@@ -989,7 +989,7 @@ pub(super) async fn api_agents_pantheon_one(
     json_no_store(
         StatusCode::OK,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "agents",
             "panel": "pantheon",
             "measurement_state": "not-measured",
@@ -1334,7 +1334,7 @@ pub(super) async fn resolve_stream_probe(
                 }
             }
             let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-            Err(("console-v4-rust", false, up.status, latency_ms, Value::Null))
+            Err(("console-v1-rust", false, up.status, latency_ms, Value::Null))
         })
         .await;
     match loaded {

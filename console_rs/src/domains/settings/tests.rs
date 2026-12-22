@@ -80,16 +80,16 @@ async fn settings_all_get_endpoints_return_200_with_safe_fallback() {
     let app = build_router(offline_state());
     for uri in [
         "/settings",
-        "/api/v4/settings/summary",
-        "/api/v4/settings/overlay",
-        "/api/v4/settings/general",
-        "/api/v4/settings/environment",
-        "/api/v4/settings/models",
-        "/api/v4/settings/runtime",
-        "/api/v4/settings/iam",
-        "/api/v4/settings/integrations",
-        "/api/v4/settings/diagnostics",
-        "/api/v4/settings/memory?scope=all&q=prod",
+        "/api/v1/settings/summary",
+        "/api/v1/settings/overlay",
+        "/api/v1/settings/general",
+        "/api/v1/settings/environment",
+        "/api/v1/settings/models",
+        "/api/v1/settings/runtime",
+        "/api/v1/settings/iam",
+        "/api/v1/settings/integrations",
+        "/api/v1/settings/diagnostics",
+        "/api/v1/settings/memory?scope=all&q=prod",
     ] {
         let req = HttpRequest::builder().uri(uri).body(Body::empty());
         assert!(req.is_ok(), "failed to build request for {uri}");
@@ -106,7 +106,7 @@ async fn settings_general_patch_validates_iana_timezone_and_briefing_hour() {
 
     let bad_tz = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/general")
+        .uri("/api/v1/settings/general")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({ "timezone": "Invalid/Not_A_Zone", "briefing_hour": 9 }).to_string(),
@@ -126,7 +126,7 @@ async fn settings_general_patch_validates_iana_timezone_and_briefing_hour() {
 
     let good = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/general")
+        .uri("/api/v1/settings/general")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -159,7 +159,7 @@ async fn settings_runtime_patch_enforces_invariants_and_risk_ack() {
     // Attempting to disable Shadow invariant must fail with 400.
     let disable_shadow = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/runtime")
+        .uri("/api/v1/settings/runtime")
         .header("content-type", "application/json")
         .body(Body::from(json!({ "shadow_default": false }).to_string()));
     assert!(disable_shadow.is_ok());
@@ -171,7 +171,7 @@ async fn settings_runtime_patch_enforces_invariants_and_risk_ack() {
     // High-impact change without risk_acknowledged=true must fail with 422.
     let no_ack = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/runtime")
+        .uri("/api/v1/settings/runtime")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -189,7 +189,7 @@ async fn settings_runtime_patch_enforces_invariants_and_risk_ack() {
     // High-impact change with explicit risk_acknowledged=true passes validation.
     let with_ack = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/runtime")
+        .uri("/api/v1/settings/runtime")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -215,7 +215,7 @@ async fn settings_iam_decision_blocks_self_approval_and_short_reason() {
 
     let self_approve = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/decisions")
+        .uri("/api/v1/settings/iam/decisions")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -235,7 +235,7 @@ async fn settings_iam_decision_blocks_self_approval_and_short_reason() {
 
     let short_reason = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/decisions")
+        .uri("/api/v1/settings/iam/decisions")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -260,7 +260,7 @@ async fn settings_integrations_test_masks_url_and_blocks_ssrf() {
 
     let ssrf = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/integrations/test")
+        .uri("/api/v1/settings/integrations/test")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -277,7 +277,7 @@ async fn settings_integrations_test_masks_url_and_blocks_ssrf() {
 
     let ok_test = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/integrations/test")
+        .uri("/api/v1/settings/integrations/test")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -306,7 +306,7 @@ async fn settings_diagnostics_is_read_only_with_6_services_and_memory_requires_c
     let app = build_router(offline_state());
 
     let diag_req = HttpRequest::builder()
-        .uri("/api/v4/settings/diagnostics")
+        .uri("/api/v1/settings/diagnostics")
         .body(Body::empty());
     assert!(diag_req.is_ok());
     if let Ok(req) = diag_req {
@@ -335,7 +335,7 @@ async fn settings_diagnostics_is_read_only_with_6_services_and_memory_requires_c
 
     let unconfirmed_del = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/memory/delete")
+        .uri("/api/v1/settings/memory/delete")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({ "memory_id": "om-1", "confirmed": false }).to_string(),
@@ -353,7 +353,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
 
     // 1. Security headers on JSON responses
     let sum_req = HttpRequest::builder()
-        .uri("/api/v4/settings/summary")
+        .uri("/api/v1/settings/summary")
         .body(Body::empty());
     assert!(sum_req.is_ok());
     if let Ok(req) = sum_req {
@@ -398,7 +398,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
     // 3. Policy JSON bomb & prototype pollution blocking
     let proto_req = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/runtime")
+        .uri("/api/v1/settings/runtime")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({ "availability_policy": { "__proto__": { "admin": true } } }).to_string(),
@@ -410,7 +410,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
     }
 
     // 4. Empty general/runtime PATCH must fail-closed (400)
-    for uri in ["/api/v4/settings/general", "/api/v4/settings/runtime"] {
+    for uri in ["/api/v1/settings/general", "/api/v1/settings/runtime"] {
         let empty_req = HttpRequest::builder()
             .method("PATCH")
             .uri(uri)
@@ -430,7 +430,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
     // 5. IAM requester_subject_id omission (400), target self-approval (403), and CRLF log forging (400)
     let missing_requester = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/decisions")
+        .uri("/api/v1/settings/iam/decisions")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -449,7 +449,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
 
     let target_self = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/decisions")
+        .uri("/api/v1/settings/iam/decisions")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -470,7 +470,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
 
     let crlf_reason = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/decisions")
+        .uri("/api/v1/settings/iam/decisions")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -491,7 +491,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
     // 6. T2 publisher separation API
     let same_pub = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/models/validate-t2")
+        .uri("/api/v1/settings/models/validate-t2")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -508,7 +508,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
 
     let diff_pub = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/models/validate-t2")
+        .uri("/api/v1/settings/models/validate-t2")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -525,7 +525,7 @@ async fn settings_redteam_security_headers_and_ssrf_and_policy_hardening() {
 
     // 7. Memory scope whitelist rejection
     let bad_scope = HttpRequest::builder()
-        .uri("/api/v4/settings/memory?scope=invalid_scope")
+        .uri("/api/v1/settings/memory?scope=invalid_scope")
         .body(Body::empty());
     assert!(bad_scope.is_ok());
     if let Ok(req) = bad_scope {
@@ -540,7 +540,7 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
 
     let bad_email = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/integrations")
+        .uri("/api/v1/settings/integrations")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -557,7 +557,7 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
 
     let good_int = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/integrations")
+        .uri("/api/v1/settings/integrations")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -600,7 +600,7 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
 
     let legacy_int = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/integrations")
+        .uri("/api/v1/settings/integrations")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -623,7 +623,7 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
 
     let ocr_probe = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/integrations/test")
+        .uri("/api/v1/settings/integrations/test")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -652,7 +652,7 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
 
     let samples_req = HttpRequest::builder()
         .method("GET")
-        .uri("/api/v4/settings/integrations/ocr-benchmark/samples")
+        .uri("/api/v1/settings/integrations/ocr-benchmark/samples")
         .body(Body::empty());
     assert!(samples_req.is_ok());
     if let Ok(req) = samples_req {
@@ -676,7 +676,7 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
 
     let bench_req = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/integrations/ocr-benchmark")
+        .uri("/api/v1/settings/integrations/ocr-benchmark")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -709,7 +709,7 @@ async fn settings_integrations_patch_and_readonly_writes_return_safe_persisted_f
 
     let invalid_sample_req = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/integrations/ocr-benchmark")
+        .uri("/api/v1/settings/integrations/ocr-benchmark")
         .header("content-type", "application/json")
         .body(Body::from(json!({ "sample_id": "nonexistent" }).to_string()));
     assert!(invalid_sample_req.is_ok());
@@ -724,7 +724,7 @@ async fn settings_iam_azure_groups_exposes_three_tiers_and_enforces_recommendati
     let app = build_router(offline_state());
 
     let get_req = HttpRequest::builder()
-        .uri("/api/v4/settings/iam/azure-groups")
+        .uri("/api/v1/settings/iam/azure-groups")
         .body(Body::empty());
     assert!(get_req.is_ok());
     if let Ok(req) = get_req {
@@ -763,7 +763,7 @@ async fn settings_iam_azure_groups_exposes_three_tiers_and_enforces_recommendati
     }
 
     let get_tel = HttpRequest::builder()
-        .uri("/api/v4/settings/telemetry-governance")
+        .uri("/api/v1/settings/telemetry-governance")
         .body(Body::empty());
     assert!(get_tel.is_ok());
     if let Ok(req) = get_tel {
@@ -787,7 +787,7 @@ async fn settings_iam_azure_groups_exposes_three_tiers_and_enforces_recommendati
     // Reject FDAI Contributor in default production
     let bad_prod = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/iam/azure-groups")
+        .uri("/api/v1/settings/iam/azure-groups")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -808,7 +808,7 @@ async fn settings_iam_azure_groups_exposes_three_tiers_and_enforces_recommendati
     // Accept recommended production operator profile without PIM
     let good_prod = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/iam/azure-groups")
+        .uri("/api/v1/settings/iam/azure-groups")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -884,7 +884,7 @@ async fn settings_critique_hardening_ssrf_t2_iam_and_honest_not_measured() {
     // 3. IAM decision must fail-closed (400) if actor_subject_id is omitted when offline
     let missing_actor = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/decisions")
+        .uri("/api/v1/settings/iam/decisions")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -910,7 +910,7 @@ async fn settings_critique_hardening_ssrf_t2_iam_and_honest_not_measured() {
 
     // 4. Offline integrations must NEVER fabricate demo webhook URLs or preview subjects
     let int_req = HttpRequest::builder()
-        .uri("/api/v4/settings/integrations")
+        .uri("/api/v1/settings/integrations")
         .body(Body::empty());
     assert!(int_req.is_ok());
     if let Ok(req) = int_req {
@@ -937,7 +937,7 @@ async fn settings_critique_hardening_ssrf_t2_iam_and_honest_not_measured() {
 
     // 5. Offline diagnostics must keep read-only invariants and never fabricate 0ms latency
     let diag_req = HttpRequest::builder()
-        .uri("/api/v4/settings/diagnostics")
+        .uri("/api/v1/settings/diagnostics")
         .body(Body::empty());
     assert!(diag_req.is_ok());
     if let Ok(req) = diag_req {
@@ -974,7 +974,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
     // 1. Empty models PATCH fails closed (400)
     let empty = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/models")
+        .uri("/api/v1/settings/models")
         .header("content-type", "application/json")
         .body(Body::from("{}"));
     assert!(empty.is_ok());
@@ -986,7 +986,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
     // 2. T1 narrator + deterministic_first can be saved independently even when T2 verifier is unset
     let t1_only = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/models")
+        .uri("/api/v1/settings/models")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1017,7 +1017,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
     // 3. Same-publisher T2 pair in PATCH is still blocked (422)
     let bad_t2 = HttpRequest::builder()
         .method("PATCH")
-        .uri("/api/v4/settings/models")
+        .uri("/api/v1/settings/models")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1037,7 +1037,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "id=\"slDeterministicFirstSwitch\"",
         "id=\"slTzPresets\"",
         "class=\"cs-subtabs\"",
-        "fdaiV4Prefs",
+        "fdaiV1Prefs",
         "sl-body-wide",
         "cs-sticky-aside",
         "cs-empty-state",
@@ -1081,7 +1081,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "showPanelRecoveryError(",
         "id=\"slBoundaryRetryBtn\"",
         "data-sl-memory-reset",
-        "FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1",
+        "FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1",
         "@media print",
         ":root[data-theme=\"dark\"]",
         "prefers-reduced-motion: reduce",
@@ -1196,7 +1196,7 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
     // 1. Break-Glass console role assignment must be rejected (422)
     let bg_req = Request::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/users")
+        .uri("/api/v1/settings/iam/users")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1213,7 +1213,7 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
     // 2. Self-escalation to Owner must be blocked (403)
     let self_esc = Request::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/users")
+        .uri("/api/v1/settings/iam/users")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1231,7 +1231,7 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
     // 3. Valid user/group role assignment succeeds (200)
     let ok_user = Request::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/users")
+        .uri("/api/v1/settings/iam/users")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1252,7 +1252,7 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
     // 4. Access request with <20 char reason is rejected (422), valid >=20 char succeeds (200)
     let short_req = Request::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/requests")
+        .uri("/api/v1/settings/iam/requests")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1268,7 +1268,7 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
 
     let ok_req = Request::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/requests")
+        .uri("/api/v1/settings/iam/requests")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1287,7 +1287,7 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
     // 5. Invalid pantheon agent rejected (422); valid 15-pantheon steward assignment succeeds (200)
     let bad_agent = Request::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/assignments")
+        .uri("/api/v1/settings/iam/assignments")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1304,7 +1304,7 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
 
     let ok_assign = Request::builder()
         .method("POST")
-        .uri("/api/v4/settings/iam/assignments")
+        .uri("/api/v1/settings/iam/assignments")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1362,9 +1362,9 @@ async fn settings_iam_reports_db_degraded_honestly_when_postgres_fails_while_ope
 
     let req = HttpRequest::builder()
         .method("GET")
-        .uri("/api/v4/settings/iam")
+        .uri("/api/v1/settings/iam")
         .body(Body::empty())
-        .expect("build /api/v4/settings/iam req");
+        .expect("build /api/v1/settings/iam req");
     let resp = app.oneshot(req).await.expect("oneshot");
     assert_eq!(resp.status(), StatusCode::OK);
     let body = read_json(resp).await.expect("valid json body");
@@ -1506,7 +1506,7 @@ async fn settings_models_deployments_and_memory_create_enforce_validation_and_se
     // 1. Model deployment registration validates publisher/family/deployment_name/tier/role
     let bad_pub = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/models/deployments")
+        .uri("/api/v1/settings/models/deployments")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1526,7 +1526,7 @@ async fn settings_models_deployments_and_memory_create_enforce_validation_and_se
 
     let good_dep = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/models/deployments")
+        .uri("/api/v1/settings/models/deployments")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1562,7 +1562,7 @@ async fn settings_models_deployments_and_memory_create_enforce_validation_and_se
     // 2. Delete deployment rejects invalid id format
     let bad_del = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/models/deployments/delete")
+        .uri("/api/v1/settings/models/deployments/delete")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({ "deployment_id": "bad id with spaces", "confirmed": true }).to_string(),
@@ -1598,7 +1598,7 @@ async fn settings_models_deployments_and_memory_create_enforce_validation_and_se
     // 4. Memory create blocks secrets/tokens and accepts valid operational reference
     let secret_mem = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/memory")
+        .uri("/api/v1/settings/memory")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
@@ -1617,7 +1617,7 @@ async fn settings_models_deployments_and_memory_create_enforce_validation_and_se
 
     let good_mem = HttpRequest::builder()
         .method("POST")
-        .uri("/api/v4/settings/memory")
+        .uri("/api/v1/settings/memory")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({

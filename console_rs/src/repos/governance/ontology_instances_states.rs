@@ -38,7 +38,7 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
     let (Ok(tq), Ok(tot_q)) = (types_res, totals_res) else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/ontology/instances/states",
+            "/api/v1/governance/ontology/instances/states",
             "postgres_unreachable",
         );
     };

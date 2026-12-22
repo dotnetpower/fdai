@@ -236,7 +236,7 @@
         if (!tid || !isGovernanceLiveMode()) return;
         if (activeGovernancePanelId() === "blast-radius") selSetItem(tid);
         const seq = ++blastTargetSeq;
-        const resp = await govFetchAbortable("blast:target", `/api/v4/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
+        const resp = await govFetchAbortable("blast:target", `/api/v1/governance/blast-radius?target=${encodeURIComponent(tid)}&hop=3`);
         if (seq !== blastTargetSeq || resp?.aborted || !isGovernanceLiveMode()) return;
         if (resp && resp.ok && resp.data && resp.data.data) {
           hydrateLiveBlastRadius(resp.data.data);
@@ -427,7 +427,7 @@
             }
             const res = await govFetchAbortable(
               "blast:target-search",
-              `/api/v4/governance/ontology/instances?search=${encodeURIComponent(normQ)}&limit=16`
+              `/api/v1/governance/ontology/instances?search=${encodeURIComponent(normQ)}&limit=16`
             );
             if (res?.aborted) {
               const err = new Error("Aborted");

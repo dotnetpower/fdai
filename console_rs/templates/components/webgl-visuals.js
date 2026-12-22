@@ -1,4 +1,4 @@
-/* Pure-Rust Console v4 Catalog Interactive WebGL2 / Canvas / Runtime Specimens
+/* Pure-Rust Console v1 Catalog Interactive WebGL2 / Canvas / Runtime Specimens
  * Strict invariants:
  * - On-demand event-driven rendering only (zero background frame loops or timers)
  * - Pure DOM API rendering only (textContent + createElement, zero HTML string sinks)

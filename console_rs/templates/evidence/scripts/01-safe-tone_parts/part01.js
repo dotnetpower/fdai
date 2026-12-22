@@ -4,8 +4,8 @@
     function evTr(text) {
       var s = String(text == null ? "" : text);
       if (!s) return s;
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
-        return window.fdaiV4I18n.translate(s);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) {
+        return window.fdaiV1I18n.translate(s);
       }
       return s;
     }
@@ -641,8 +641,8 @@
       }
     }
 
-    /* Humanize wrappers backed by window.fdaiV4Humanize (with safe fallbacks) */
-    function hzApi() { return window.fdaiV4Humanize || (window.fdaiV4Live && window.fdaiV4Live.humanize) || null; }
+    /* Humanize wrappers backed by window.fdaiV1Humanize (with safe fallbacks) */
+    function hzApi() { return window.fdaiV1Humanize || (window.fdaiV1Live && window.fdaiV1Live.humanize) || null; }
     var LOCAL_RESOURCE_KO = {
       "network.load-balancer": "부하 분산 장치",
       "network.interface": "네트워크 인터페이스",
@@ -1036,8 +1036,8 @@
       };
     }
 
-    /* Deep-link Selection wrappers backed by window.fdaiV4Selection */
-    function selApi() { return window.fdaiV4Selection || null; }
+    /* Deep-link Selection wrappers backed by window.fdaiV1Selection */
+    function selApi() { return window.fdaiV1Selection || null; }
     function getUrlSelectedItem() {
       var api = selApi();
       if (api && typeof api.getSelectedItem === "function") return api.getSelectedItem() || "";
@@ -1383,8 +1383,8 @@
       ]);
     }
 
-    /* Shimmer visual feedback wrappers backed by window.fdaiV4Shimmer (honors reduced motion) */
-    function shimmerApi() { return window.fdaiV4Shimmer || (window.fdaiV4Live && window.fdaiV4Live.shimmer) || null; }
+    /* Shimmer visual feedback wrappers backed by window.fdaiV1Shimmer (honors reduced motion) */
+    function shimmerApi() { return window.fdaiV1Shimmer || (window.fdaiV1Live && window.fdaiV1Live.shimmer) || null; }
     function shimmerBorder(el, ms) {
       if (prefersReducedMotion()) return;
       var api = shimmerApi();
@@ -1511,7 +1511,7 @@
     }
 
     function currentExportBoundaryMeta() {
-      var isLive = !(window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function") || window.fdaiV4Live.isLiveMode();
+      var isLive = !(window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function") || window.fdaiV1Live.isLiveMode();
       return {
         export_mode: isLive ? "live" : "sample",
         sample_boundary: !isLive,

@@ -1,6 +1,6 @@
-//! Single source of truth for FDAI Console v4 menus, canonical paths, and Release Hub Stencil editions.
+//! Single source of truth for FDAI Console v1 menus, canonical paths, and Release Hub Stencil editions.
 //!
-//! Backed directly by `config/console-menu-catalog.json` via `include_str!` so `fdai-console-v4`,
+//! Backed directly by `config/console-menu-catalog.json` via `include_str!` so `fdai-console-v1`,
 //! `fdai-release-hub`, `fdai-xtask`, and deployment scripts never drift when menus change.
 
 use serde::{Deserialize, Serialize};
@@ -287,7 +287,7 @@ pub struct PanelSetDiff {
     pub common_count: usize,
 }
 
-/// Parsed Stencil profile document accepted by Console v4 (`FDAI_STENCIL_PROFILE_FILE`),
+/// Parsed Stencil profile document accepted by Console v1 (`FDAI_STENCIL_PROFILE_FILE`),
 /// Release Hub, and CLI tools.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ParsedStencilProfile {
@@ -568,7 +568,7 @@ fn percent_decode_once(input: &str) -> Option<String> {
 ///
 /// Defeats common bypass vectors:
 /// - Single and multi-layer percent encoding (`/%67overnance`, `/governance%252frules`),
-/// - Mixed case (`/GOVERNANCE/Rules`, `/API/V4/Governance`),
+/// - Mixed case (`/GOVERNANCE/Rules`, `/API/V1/Governance`),
 /// - Backslashes (`\`), repeated slashes (`//`), trailing slashes (`/labs/`),
 /// - Dot-segment traversal (`/overview/../governance/rules`, `/./labs`),
 /// - Query strings (`?...`) and fragments (`#...`),

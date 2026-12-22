@@ -1093,7 +1093,7 @@ pub(super) fn build_ag_ui_surfaces_for_turn(
     surfaces
 }
 
-/// Redact sensitive tokens from persisted session summary titles before returning in `/api/v4/chat/sessions`.
+/// Redact sensitive tokens from persisted session summary titles before returning in `/api/v1/chat/sessions`.
 pub(super) fn redact_session_summary_title(summary_val: &mut Value) {
     if let Some(obj) = summary_val.as_object_mut() {
         for key in ["title", "display_title"] {

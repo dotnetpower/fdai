@@ -1,6 +1,6 @@
 ---
 title: Commercial-Grade Change Management Integration Plan
-description: Architecture, Console v4 menu integration, and Pure-Rust implementation ledger for FDAI Change Management across Phases 0 to 4.
+description: Architecture, Console v1 menu integration, and Pure-Rust implementation ledger for FDAI Change Management across Phases 0 to 4.
 ---
 
 # Commercial-Grade Change Management Integration Plan
@@ -14,9 +14,9 @@ This document specifies how FDAI incorporates enterprise Change Management capab
 - **Shadow to Enforce Promotion**: Every `StandardChangeTemplateContract` starts in `shadow` mode (`rule-catalog/standard-changes.yaml`) and qualifies for deterministic auto-approval only after promotion to `enforce` with zero policy escapes and a qualifying Change Success Score.
 - **Closed-Loop Verification and Rollback**: Heimdall runs post-execution Continuous Verification (`evaluate_continuous_verification`), Vidar triggers automated rollback on SLO drop, error spike, or drift, and Saga records an immutable Post-Implementation Review (`PostImplementationReviewContract`).
 
-## Console v4 Information Architecture (Zero 9th Rail Menu)
+## Console v1 Information Architecture (Zero 9th Rail Menu)
 
-FDAI Console v4 retains its 8 top-level domain menus (`overview`, `operations`, `agents`, `governance`, `evidence`, `settings`, `labs`, `chat`). New capabilities integrate into existing panels first and add only three minimal subpanels (`65 -> 68` panels), preceded by six shared components in `/components`:
+FDAI Console v1 retains its 8 top-level domain menus (`overview`, `operations`, `agents`, `governance`, `evidence`, `settings`, `labs`, `chat`). New capabilities integrate into existing panels first and add only three minimal subpanels (`65 -> 68` panels), preceded by six shared components in `/components`:
 
 1. `/operations/change-requests` (under `provision` hub): Multimodal Change Requests board, 5-gate dry-run evaluation, CV status, and rollback links.
 2. `/operations/change-calendar` (under `provision` hub): Maintenance, Freeze, and Blackout windows, ontology conflict warnings, and Unauthorized/Out-of-Band change findings.
@@ -28,7 +28,7 @@ FDAI Console v4 retains its 8 top-level domain menus (`overview`, `operations`, 
 | :--- | :--- | :--- | :--- |
 | Phase 0 | Serde contracts, PostgreSQL schema, Standard Change catalog | Implemented | `crates/contracts/fdai-contracts/src/change_management.rs`, `migrations/0003_change_management.sql`, `migrations/0000_execution_order.json`, `rule-catalog/standard-changes.yaml` |
 | Phase 1 | Lifecycle state machine, 5 deterministic gates, freeze/conflict detection, Active Incident Hold, Change Success Score | Implemented | `crates/core/fdai-domain-core/src/change_management.rs` |
-| Phase 2 | Component-First 6 shared catalog specimens, `/api/v4/changes/*` Pure-Rust API, 3 minimal subpanels (`68` panels total) | Implemented | `console_rs/templates/components.html`, `console_rs/src/repos/changes.rs`, `console_rs/src/domains/changes.rs`, `console_rs/templates/operations.html`, `console_rs/templates/governance.html` |
+| Phase 2 | Component-First 6 shared catalog specimens, `/api/v1/changes/*` Pure-Rust API, 3 minimal subpanels (`68` panels total) | Implemented | `console_rs/templates/components.html`, `console_rs/src/repos/changes.rs`, `console_rs/src/domains/changes.rs`, `console_rs/templates/operations.html`, `console_rs/templates/governance.html` |
 | Phase 3 | Heimdall Continuous Verification, Vidar rollback trigger, Unauthorized Change detection, Saga automatic PIR | Implemented | `crates/core/fdai-domain-core/src/change_verification.rs` |
 | Phase 4 | Channel-neutral CI/CD Deployment Gating port and ServiceNow/JSM bidirectional ITSM bridge port | Implemented | `crates/ports/fdai-ports/src/change_bridges.rs` |
 

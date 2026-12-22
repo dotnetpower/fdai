@@ -1,7 +1,7 @@
 # Local development setup
 
 A short, task-oriented checklist for running FDAI locally right after cloning: Pure-Rust Console
-Web (`fdai-console-v4` on `5290`), Release Hub (`fdai-release-hub` on `8022`), Lifecycle Hub
+Web (`fdai-console-v1` on `5290`), Release Hub (`fdai-release-hub` on `8022`), Lifecycle Hub
 (`fdai-hub` on `8021`), the 9-service Pure-Rust stack, optional Docker data services, and optional
 Azure sign-in. For contribution rules (hooks, `make check`, docs-first), see
 [CONTRIBUTING.md](CONTRIBUTING.md); the substantive engineering contract lives under
@@ -20,8 +20,8 @@ not required for standalone loopback runs.
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
 source "$HOME/.cargo/env"
 
-# 2. Run Console Web (Pure-Rust Console v4) -> http://127.0.0.1:5290
-make console-v4-up
+# 2. Run Console Web (Pure-Rust Console v1) -> http://127.0.0.1:5290
+make console-v1-up
 
 # 3. Run Release Hub (Pure-Rust server + prebuilt UI) -> http://127.0.0.1:8022
 make release-hub-up
@@ -37,8 +37,8 @@ make rust-fullstack-down
 Verify readiness from another terminal:
 
 ```bash
-cargo run --locked -p fdai-console-v4 -- --check
-curl -sS http://127.0.0.1:5290/api/v4/meta
+cargo run --locked -p fdai-console-v1 -- --check
+curl -sS http://127.0.0.1:5290/api/v1/meta
 
 cargo run --locked -p fdai-release-hub -- --check
 curl -sS http://127.0.0.1:8022/healthz
@@ -52,7 +52,7 @@ first run. For offline/air-gapped workstations with a warm Cargo cache, run
 
 ### Selective module builds (skip heavy vulnerability analyzer & unused crates)
 
-The root `Cargo.toml` sets `default-members` to the core runtime and Console v4 so plain
+The root `Cargo.toml` sets `default-members` to the core runtime and Console v1 so plain
 `cargo build` / `cargo check` / `cargo test` skips heavy optional crates (`fdai-deployment-cli`,
 `benchmarks_rs/*`, `extensions_rs/*`, `lifecycle_rs/*`, and the standalone `tools/fdai-code-analyzer`
 vulnerability analyzer). Use `--workspace` (or `make check` / `make build-all`) whenever you need
@@ -90,7 +90,7 @@ snippets, MCP servers, UI state, and language models.
 
 In VS Code, run **Tasks: Run Task** to launch Pure-Rust services without remembering flags:
 
-- `console-v4: serve (5290)` - Pure-Rust Console Web on `http://127.0.0.1:5290`
+- `console-v1: serve (5290)` - Pure-Rust Console Web on `http://127.0.0.1:5290`
 - `release-hub: serve (8022)` - Pure-Rust Release Hub + UI on `http://127.0.0.1:8022`
 - `lifecycle-hub: serve (8021)` - Pure-Rust Lifecycle Hub + UI on `http://127.0.0.1:8021`
 - `fullstack: start Pure-Rust stack` / `fullstack: stop Pure-Rust stack` - all 9 Axum services
@@ -105,7 +105,7 @@ make hooks-install
 
 ### Docker data stack (PostgreSQL + Redpanda + ClamAV)
 
-Start Docker dependencies when you want live local PostgreSQL backing `fdai-console-v4` or want to
+Start Docker dependencies when you want live local PostgreSQL backing `fdai-console-v1` or want to
 run persistence tests. Verify Docker Engine and Compose v2 run without `sudo`:
 
 ```bash
@@ -162,10 +162,10 @@ Common local environment variables for Console Web, Release Hub, and the full st
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `FDAI_CONSOLE_V4_HOST` / `FDAI_CONSOLE_V4_PORT` | `127.0.0.1` / `5290` | Bind address and port for `fdai-console-v4` (`FDAI_CONSOLE_PORT` in `start-fullstack-rust.sh`). |
-| `FDAI_OPERATOR_URL` | `http://127.0.0.1:8010` | Upstream Operator API URL proxied by `fdai-console-v4`. |
-| `FDAI_DATABASE_URL` | unset (or loopback `.fdai/local-runtime.env`) | Loopback PostgreSQL DSN for live Console v4 DB queries. Never point local services at Azure PostgreSQL. |
-| `FDAI_CONSOLE_V4_ALLOW_DB_WRITES` | `0` | Opt-in flag (`1`) for local loopback write endpoints in Console v4. |
+| `FDAI_CONSOLE_V1_HOST` / `FDAI_CONSOLE_V1_PORT` | `127.0.0.1` / `5290` | Bind address and port for `fdai-console-v1` (`FDAI_CONSOLE_PORT` in `start-fullstack-rust.sh`). |
+| `FDAI_OPERATOR_URL` | `http://127.0.0.1:8010` | Upstream Operator API URL proxied by `fdai-console-v1`. |
+| `FDAI_DATABASE_URL` | unset (or loopback `.fdai/local-runtime.env`) | Loopback PostgreSQL DSN for live Console v1 DB queries. Never point local services at Azure PostgreSQL. |
+| `FDAI_CONSOLE_V1_ALLOW_DB_WRITES` | `0` | Opt-in flag (`1`) for local loopback write endpoints in Console v1. |
 | `FDAI_RELEASE_HUB_PORT` | `8022` | Listening port for `fdai-release-hub`. |
 | `FDAI_RELEASE_HUB_STATE_PATH` | `.fdai/release-hub-state.json` | Local JSON state store for Release Hub. |
 | `FDAI_LIFECYCLE_HUB_PORT` | `8021` | Listening port for `fdai-hub`. |

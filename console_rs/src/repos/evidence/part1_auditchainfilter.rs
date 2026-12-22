@@ -109,7 +109,7 @@ pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'st
         ("Freyr", "용량 · 예측 (Freyr)", "/agent-icons/freyr.svg")
     } else if has_tok("loki") || low.contains("chaos") {
         ("Loki", "카오스 검증 (Loki)", "/agent-icons/loki.svg")
-    } else if low.contains("console-operator") || low.contains("console-v4-operator") {
+    } else if low.contains("console-operator") || low.contains("console-v1-operator") {
         ("운영자", "운영자 (Console)", "/agent-icons/var.svg")
     } else {
         ("FDAI 시스템", "FDAI 운영 플랫폼", "/agent-icons/saga.svg")
@@ -1607,7 +1607,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         db.query_single_readonly(incident_sql),
     );
     let Ok(res) = rows_res else {
-        return db.not_measured("evidence", "/api/v4/evidence/audit", "postgres_unreachable");
+        return db.not_measured("evidence", "/api/v1/evidence/audit", "postgres_unreachable");
     };
 
     #[derive(Clone, Default)]

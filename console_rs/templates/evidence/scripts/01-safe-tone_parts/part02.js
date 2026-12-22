@@ -288,7 +288,7 @@
         "/Subject " + pdfUtf16Hex(metaObj.subject || "FDAI Operations Assurance Report (Read-Only Projection)") + " " +
         "/Author " + pdfUtf16Hex(metaObj.author || "FDAI Autonomous Cloud Operations") + " " +
         "/Keywords " + pdfUtf16Hex(metaObj.keywords || "FDAI, Operations Assurance, Read-Only Projection, SHA-256") + " " +
-        "/Creator " + pdfUtf16Hex("FDAI Console v4") + " " +
+        "/Creator " + pdfUtf16Hex("FDAI Console v1") + " " +
         "/Producer " + pdfUtf16Hex("FDAI Editorial PDF Exporter (300 DPI)") + " " +
         "/CreationDate (" + pdfDateNow() + ") " +
         ">>\nendobj\n"
@@ -357,7 +357,7 @@
 
     var PDF_HANGUL_RE = /[\uAC00-\uD7A3]/;
     function isPdfEn() {
-      return !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+      return !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     }
     function pdfT(raw) {
       var s = String(raw == null ? "" : raw);

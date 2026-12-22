@@ -6,7 +6,7 @@
 //! 2. Deterministic CPE platform/version-range extraction and NVIDIA driver branch comparison.
 //! 3. Ontology-grounded Azure NVIDIA GPU VM (`Standard_NC/ND/NV*`, excluding AMD GPU SKUs) and
 //!    AKS NVIDIA GPU node-pool detection for CVE scope evaluation (`not_in_scope` vs candidate).
-//! 4. Operations GPU monitoring (`/api/v4/operations/gpu`) driver CVE summary enrichment.
+//! 4. Operations GPU monitoring (`/api/v1/operations/gpu`) driver CVE summary enrichment.
 
 use super::live_cve_feed::{
     fetch_allowlisted_feed_text_with_headers, is_valid_cve_id, LiveCveDeltaEntry,
@@ -1057,7 +1057,7 @@ pub(super) fn apply_nvidia_gpu_workload_vm_scope(
     }
 }
 
-/// Builds a concise NVIDIA GPU driver CVE posture summary for `/api/v4/operations/gpu`,
+/// Builds a concise NVIDIA GPU driver CVE posture summary for `/api/v1/operations/gpu`,
 /// cross-referencing synchronized NVIDIA GPU driver CVEs with discovered GPU nodes/VMs.
 #[must_use]
 pub fn build_nvidia_driver_cve_summary(

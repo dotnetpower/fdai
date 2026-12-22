@@ -402,7 +402,7 @@ export function computeLiveApolloBlueprint(
     jobFeatureFlags,
     addonFeatureFlags,
     runtimeEnvFlags,
-    consoleBuildCommand: `FDAI_STENCIL_ENABLED_PANELS='${effectivePanels.join(",")}' cargo build -p fdai-console-v4`,
+    consoleBuildCommand: `FDAI_STENCIL_ENABLED_PANELS='${effectivePanels.join(",")}' cargo build -p fdai-console-v1`,
   };
 }
 
@@ -1239,8 +1239,8 @@ export function StencilBuilder({
                 </summary>
                 <p>
                   {t(
-                    "Unchecked menus are excluded from the compiled Console v4 build when built with FDAI_STENCIL_ENABLED_PANELS.",
-                    "선택 해제한 메뉴는 FDAI_STENCIL_ENABLED_PANELS로 Console v4를 빌드할 때 최종 실행 메뉴에서 제외됩니다.",
+                    "Unchecked menus are excluded from the compiled Console v1 build when built with FDAI_STENCIL_ENABLED_PANELS.",
+                    "선택 해제한 메뉴는 FDAI_STENCIL_ENABLED_PANELS로 Console v1를 빌드할 때 최종 실행 메뉴에서 제외됩니다.",
                   )}
                 </p>
                 <div class="stencil-menu-toolbar">

@@ -116,9 +116,9 @@
   }
   fdaiEnhanceCodeBlocks(document);
 
-  /* === FDAI Console v4 Global 112-Upgrade Suite (C100-007..016) === */
+  /* === FDAI Console v1 Global 112-Upgrade Suite (C100-007..016) === */
   (() => {
-    const tUi = (ko, en) => (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function" ? window.fdaiV4I18n.t(ko, en) : ko);
+    const tUi = (ko, en) => (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function" ? window.fdaiV1I18n.t(ko, en) : ko);
 
     // Fallback diagnostic ring buffer if shell loads before live.js
     if (typeof window.__fdaiReportDiag !== "function") {
@@ -469,7 +469,7 @@
       }
     });
 
-    /* === FDAI Console v4 Wave 2 Enterprise Suite (W2-001..016) === */
+    /* === FDAI Console v1 Wave 2 Enterprise Suite (W2-001..016) === */
     // W2-005: Safe clipboard text copy with HTTP fallback
     window.fdaiCopyText = async function fdaiCopyText(text, label) {
       const clean = String(text == null ? "" : text);
@@ -727,7 +727,7 @@
       diagBd.hidden = false;
       let serverSnap = null;
       try {
-        const r = await fetch("/api/v4/health/diagnostics", { headers: { Accept: "application/json" } });
+        const r = await fetch("/api/v1/health/diagnostics", { headers: { Accept: "application/json" } });
         if (r.ok) serverSnap = await r.json();
       } catch (err) {
         window.__fdaiReportDiag("diag-fetch", err);
@@ -790,7 +790,7 @@
       }
     });
 
-    /* === FDAI Console v4 Wave 3 Enterprise Suite (W3-001..008, W3-019) === */
+    /* === FDAI Console v1 Wave 3 Enterprise Suite (W3-001..008, W3-019) === */
     // W3-007: Session Activity Feed (max 30 items) & Modal
     const activityLog = [];
     window.__fdaiActivityLog = activityLog;
@@ -1202,7 +1202,7 @@
       window.fdaiExportTableCsv = wrappedCsv;
     }
 
-    /* === FDAI Console v4 Wave 4 Enterprise Suite (W4-004..019) === */
+    /* === FDAI Console v1 Wave 4 Enterprise Suite (W4-004..019) === */
     // W4-018: Common byte & duration formatters
     window.fdaiFormatBytes = function fdaiFormatBytes(bytes) {
       const n = Number(bytes);

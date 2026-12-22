@@ -1,4 +1,4 @@
-//! Real-time Threat Detection Map repository (`GET /api/v4/operations/threat-map`).
+//! Real-time Threat Detection Map repository (`GET /api/v1/operations/threat-map`).
 //!
 //! Combines bounded read-only PostgreSQL queries across:
 //! 1. `ontology_finding` LEFT JOIN `ontology_resource` (real open security/exposure findings + real Azure regions)
@@ -245,7 +245,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
     if !db.is_configured() {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/threat-map",
+            "/api/v1/operations/threat-map",
             "database_not_configured",
         );
     }
@@ -339,7 +339,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
     let Ok(findings) = findings_res else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/threat-map",
+            "/api/v1/operations/threat-map",
             "postgres_unreachable",
         );
     };
@@ -1020,7 +1020,7 @@ pub async fn fetch_threat_map(db: &DbHandle, subscription_filter: Option<&str>) 
                 "signal_count": count,
                 "detail_ko": detail_ko,
                 "detail_en": detail_en,
-                "ingest_endpoint": "/api/v4/operations/threat-map/ingest",
+                "ingest_endpoint": "/api/v1/operations/threat-map/ingest",
             })
         })
         .collect();

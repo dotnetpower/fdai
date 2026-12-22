@@ -321,11 +321,11 @@
       }
     });
 
-    // W4-010: Universal Server Search helper wired for /api/v4/console/search
+    // W4-010: Universal Server Search helper wired for /api/v1/console/search
     window.fdaiUniversalSearch = async function fdaiUniversalSearch(query, limit) {
       try {
         const q = String(query || "").trim().slice(0, 128);
-        const r = await fetch(`/api/v4/console/search?q=${encodeURIComponent(q)}&limit=${Number(limit) || 12}`, {
+        const r = await fetch(`/api/v1/console/search?q=${encodeURIComponent(q)}&limit=${Number(limit) || 12}`, {
           headers: { Accept: "application/json" },
         });
         if (!r.ok) return { query: q, count: 0, items: [] };
@@ -336,9 +336,9 @@
       }
     };
 
-    /* === FDAI Console v4 Wave 5 Enterprise Suite (W5-004..016) === */
+    /* === FDAI Console v1 Wave 5 Enterprise Suite (W5-004..016) === */
     // W5-007: Locale-aware number / percent / currency formatters (never fabricate 0 for unmeasured)
-    const activeLocTag = () => (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn() ? "en-US" : "ko-KR");
+    const activeLocTag = () => (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn() ? "en-US" : "ko-KR");
     window.fdaiFormatNumber = function fdaiFormatNumber(val, maxFrac) {
       if (val === null || val === undefined || val === "") return tUi("미측정", "Not measured");
       const n = Number(val);
@@ -831,7 +831,7 @@
       }
     });
 
-    /* === FDAI Console v4 Wave 7 On-Call War Room, Checklist, Storage Doctor & Clipboard History === */
+    /* === FDAI Console v1 Wave 7 On-Call War Room, Checklist, Storage Doctor & Clipboard History === */
     // W7-007 & W7-017: Redacted Clipboard History (max 10 items)
     const clipHistory = [];
     let clipBd = null;
@@ -954,7 +954,7 @@
       },
       clearTransientCaches() {
         let removed = 0;
-        const transientKeys = ["fdai_recent_panels_v1", "fdai_v4_live_wave_v1"];
+        const transientKeys = ["fdai_recent_panels_v1", "fdai_v1_live_wave_v1"];
         transientKeys.forEach((k) => {
           try {
             if (sessionStorage.getItem(k) !== null) { sessionStorage.removeItem(k); removed += 1; }
@@ -1319,7 +1319,7 @@
       }
     });
 
-    // === FDAI Console v4 Wave 8 Perfection & Elegance Runtime (W8-021..W8-029) ===
+    // === FDAI Console v1 Wave 8 Perfection & Elegance Runtime (W8-021..W8-029) ===
     (() => {
       // W8-027: Global screen-reader polite live announcer
       const ensureAnnouncer = () => {

@@ -142,7 +142,7 @@ describe("stencil-builder helpers", () => {
       "enterprise-identity-governance", "notifications", "policy-administration",
     ]);
     expect(required.consoleBuildCommand).toBe(
-      "FDAI_STENCIL_ENABLED_PANELS='dashboard,policy' cargo build -p fdai-console-v4",
+      "FDAI_STENCIL_ENABLED_PANELS='dashboard,policy' cargo build -p fdai-console-v1",
     );
     expect(required.addonReasons["policy-administration"]).toContain("menu:policy");
     expect(required.addonReasons["enterprise-identity-governance"]).toContain("addon:policy-administration");

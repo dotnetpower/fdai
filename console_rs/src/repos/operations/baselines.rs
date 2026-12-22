@@ -59,7 +59,7 @@ pub async fn fetch_baselines(db: &DbHandle) -> Value {
     ) else {
         return db.not_measured(
             "operations",
-            "/api/v4/operations/baselines",
+            "/api/v1/operations/baselines",
             "postgres_unreachable",
         );
     };

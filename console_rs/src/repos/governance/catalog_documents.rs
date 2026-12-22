@@ -895,7 +895,7 @@ pub async fn fetch_catalog_documents_filtered(
     let Ok(res) = res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/documents",
+            "/api/v1/governance/documents",
             "postgres_unreachable",
         );
     };

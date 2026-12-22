@@ -200,14 +200,14 @@ pub async fn fetch_ontology_instances(
     let Ok(mut results) = batch else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/ontology/instances",
+            "/api/v1/governance/ontology/instances",
             "postgres_unreachable",
         );
     };
     if results.len() < 7 {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/ontology/instances",
+            "/api/v1/governance/ontology/instances",
             "postgres_unreachable",
         );
     }
@@ -928,7 +928,7 @@ pub async fn fetch_ontology_instances_explore(
     let Ok(mut root_res) = root_res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/ontology/instances/explore",
+            "/api/v1/governance/ontology/instances/explore",
             "postgres_unreachable",
         );
     };
@@ -1474,7 +1474,7 @@ pub async fn fetch_lineage(db: &DbHandle, resource_id: Option<&str>) -> Value {
     let (Ok(j), Ok(s)) = (j_res, s_res) else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/ontology/lineage",
+            "/api/v1/governance/ontology/lineage",
             "postgres_unreachable",
         );
     };

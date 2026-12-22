@@ -138,16 +138,16 @@ async fn labs_page_renders_labs_as_default_panel_with_sandbox_bootstrap() {
             "/labs template must subscribe to fdai:data-mode-change for Live/Sample switching"
         );
         assert!(
-            html.contains("fdaiV4Humanize"),
-            "/labs template must integrate shared fdaiV4Humanize adapter"
+            html.contains("fdaiV1Humanize"),
+            "/labs template must integrate shared fdaiV1Humanize adapter"
         );
         assert!(
-            html.contains("fdaiV4Selection"),
-            "/labs template must integrate shared fdaiV4Selection deep-link API"
+            html.contains("fdaiV1Selection"),
+            "/labs template must integrate shared fdaiV1Selection deep-link API"
         );
         assert!(
-            html.contains("fdaiV4Shimmer"),
-            "/labs template must integrate shared fdaiV4Shimmer for live pulse emphasis"
+            html.contains("fdaiV1Shimmer"),
+            "/labs template must integrate shared fdaiV1Shimmer for live pulse emphasis"
         );
         assert!(
             html.contains("fdai-svg-live-ring"),
@@ -204,10 +204,10 @@ async fn labs_rejects_invalid_service_id_and_unsafe_review_keys_with_400() {
     let app = build_router(test_state("http://127.0.0.1:1"));
     let long_review = "r".repeat(MAX_REVIEW_KEY_LEN + 8);
     let bad_uris = [
-        "/api/v4/labs/aks-commerce?service_id=unknown-service".to_string(),
-        "/api/v4/labs/assurance-twin?review=..%2Fsecret".to_string(),
-        "/api/v4/labs/assurance-twin?review=owner%5Cbad".to_string(),
-        format!("/api/v4/labs/assurance-twin?review={long_review}"),
+        "/api/v1/labs/aks-commerce?service_id=unknown-service".to_string(),
+        "/api/v1/labs/assurance-twin?review=..%2Fsecret".to_string(),
+        "/api/v1/labs/assurance-twin?review=owner%5Cbad".to_string(),
+        format!("/api/v1/labs/assurance-twin?review={long_review}"),
     ];
     for uri in bad_uris {
         let res = get_json_val(&app, &uri).await;
@@ -236,24 +236,24 @@ async fn labs_rejects_invalid_service_id_and_unsafe_review_keys_with_400() {
 async fn labs_all_six_apis_return_not_measured_isolation_and_security_headers_when_offline() {
     let app = build_router(test_state("http://127.0.0.1:1"));
     for (uri, expected_panel) in [
-        ("/api/v4/labs/summary", "labs"),
-        ("/api/v4/labs/aks-commerce", "aks-commerce"),
+        ("/api/v1/labs/summary", "labs"),
+        ("/api/v1/labs/aks-commerce", "aks-commerce"),
         (
-            "/api/v4/labs/aks-commerce?service_id=catalog-browse",
+            "/api/v1/labs/aks-commerce?service_id=catalog-browse",
             "aks-commerce",
         ),
-        ("/api/v4/labs/assurance-twin", "assurance-twin"),
+        ("/api/v1/labs/assurance-twin", "assurance-twin"),
         (
-            "/api/v4/labs/assurance-twin?review=owner/infra%23412",
+            "/api/v1/labs/assurance-twin?review=owner/infra%23412",
             "assurance-twin",
         ),
-        ("/api/v4/labs/forecast-learning", "forecast-learning"),
+        ("/api/v1/labs/forecast-learning", "forecast-learning"),
         (
-            "/api/v4/labs/conversation-assurance",
+            "/api/v1/labs/conversation-assurance",
             "conversation-assurance",
         ),
         (
-            "/api/v4/labs/context-comparisons",
+            "/api/v1/labs/context-comparisons",
             "context-selection-comparisons",
         ),
     ] {
@@ -365,22 +365,22 @@ async fn labs_all_six_apis_return_measured_when_mock_upstream_responds_200() {
             let app = build_router(test_state(&format!("http://{addr}")));
 
             let checks = [
-                ("/api/v4/labs/summary", "labs"),
+                ("/api/v1/labs/summary", "labs"),
                 (
-                    "/api/v4/labs/aks-commerce?service_id=catalog-browse",
+                    "/api/v1/labs/aks-commerce?service_id=catalog-browse",
                     "aks-commerce",
                 ),
                 (
-                    "/api/v4/labs/assurance-twin?review=owner/infra%23412",
+                    "/api/v1/labs/assurance-twin?review=owner/infra%23412",
                     "assurance-twin",
                 ),
-                ("/api/v4/labs/forecast-learning", "forecast-learning"),
+                ("/api/v1/labs/forecast-learning", "forecast-learning"),
                 (
-                    "/api/v4/labs/conversation-assurance",
+                    "/api/v1/labs/conversation-assurance",
                     "conversation-assurance",
                 ),
                 (
-                    "/api/v4/labs/context-comparisons",
+                    "/api/v1/labs/context-comparisons",
                     "context-selection-comparisons",
                 ),
             ];
@@ -406,13 +406,13 @@ async fn labs_all_six_apis_return_measured_when_mock_upstream_responds_200() {
             }
 
             if let Some((_, _, aks_body)) =
-                get_json_val(&app, "/api/v4/labs/aks-commerce?service_id=catalog-browse").await
+                get_json_val(&app, "/api/v1/labs/aks-commerce?service_id=catalog-browse").await
             {
                 assert_eq!(aks_body["service_id"], "catalog-browse");
                 assert_eq!(aks_body["data"]["service_id"], "catalog-browse");
             }
             if let Some((_, _, twin_body)) =
-                get_json_val(&app, "/api/v4/labs/assurance-twin?review=owner/infra%23412").await
+                get_json_val(&app, "/api/v1/labs/assurance-twin?review=owner/infra%23412").await
             {
                 assert_eq!(twin_body["data"]["posture"]["revision"], "graph-rev-4812");
                 assert_eq!(twin_body["data"]["detail"]["review"], "owner/infra#412");
@@ -431,16 +431,16 @@ async fn labs_all_six_apis_fall_back_honestly_when_db_dsn_unreachable() {
         "postgresql://fdai:fdai@127.0.0.1:1/fdai",
     ));
     for (uri, expected_panel) in [
-        ("/api/v4/labs/summary", "labs"),
-        ("/api/v4/labs/aks-commerce", "aks-commerce"),
-        ("/api/v4/labs/assurance-twin", "assurance-twin"),
-        ("/api/v4/labs/forecast-learning", "forecast-learning"),
+        ("/api/v1/labs/summary", "labs"),
+        ("/api/v1/labs/aks-commerce", "aks-commerce"),
+        ("/api/v1/labs/assurance-twin", "assurance-twin"),
+        ("/api/v1/labs/forecast-learning", "forecast-learning"),
         (
-            "/api/v4/labs/conversation-assurance",
+            "/api/v1/labs/conversation-assurance",
             "conversation-assurance",
         ),
         (
-            "/api/v4/labs/context-comparisons",
+            "/api/v1/labs/context-comparisons",
             "context-selection-comparisons",
         ),
     ] {
@@ -573,7 +573,7 @@ fn labs_template_enforces_local_clock_humanizers_and_honest_visuals() {
     ] {
         assert!(
             TEMPLATE.contains(fn_name),
-            "labs template must wire fdaiV4Humanize.{fn_name}"
+            "labs template must wire fdaiV1Humanize.{fn_name}"
         );
     }
 }
@@ -1095,7 +1095,7 @@ async fn labs_assurance_twin_simulate_executes_cow_branches_with_zero_authority(
     });
     let req = Request::builder()
         .method("POST")
-        .uri("/api/v4/labs/assurance-twin/simulate")
+        .uri("/api/v1/labs/assurance-twin/simulate")
         .header("content-type", "application/json")
         .body(Body::from(payload.to_string()))
         .ok();
@@ -1146,7 +1146,7 @@ async fn labs_assurance_twin_simulate_rejects_invalid_payloads_with_400() {
     });
     let req = Request::builder()
         .method("POST")
-        .uri("/api/v4/labs/assurance-twin/simulate")
+        .uri("/api/v1/labs/assurance-twin/simulate")
         .header("content-type", "application/json")
         .body(Body::from(bad.to_string()))
         .ok();

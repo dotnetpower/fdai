@@ -66,11 +66,11 @@ pub(super) fn build_conversational_reply(
             let preview: String = req.prompt.trim().chars().take(60).collect();
             if english {
                 format!(
-                    "I received your message (\"{preview}\").\n\nRight now Console v4 is running in **local operational ledger mode** without an active upstream conversational AI model (`operator-service` LLM), so open-ended general Q&A isn't available in this standalone mode. I can still answer live operational questions about your observed resources, incidents, approvals, policies, and audit records right away!"
+                    "I received your message (\"{preview}\").\n\nRight now Console v1 is running in **local operational ledger mode** without an active upstream conversational AI model (`operator-service` LLM), so open-ended general Q&A isn't available in this standalone mode. I can still answer live operational questions about your observed resources, incidents, approvals, policies, and audit records right away!"
                 )
             } else {
                 format!(
-                    "말씀하신 내용(\"{preview}\")을 확인했습니다.\n\n현재 Console v4는 상위 AI 대화 모델(`operator-service` LLM) 없이 **로컬 운영 원장 조회 모드**로 단독 실행 중이라, 일반적인 자유 주제 대화에는 직접 답하기 어렵습니다.\n\n대신 현재 연결된 실측 운영 데이터를 바탕으로 인시던트, 리소스 연결 관계, 승인 대기, 운영 이력 질문에는 바로 답변해 드릴 수 있습니다. 아래 추천 질문을 눌러보시거나 운영 관련 질문을 입력해 주세요."
+                    "말씀하신 내용(\"{preview}\")을 확인했습니다.\n\n현재 Console v1는 상위 AI 대화 모델(`operator-service` LLM) 없이 **로컬 운영 원장 조회 모드**로 단독 실행 중이라, 일반적인 자유 주제 대화에는 직접 답하기 어렵습니다.\n\n대신 현재 연결된 실측 운영 데이터를 바탕으로 인시던트, 리소스 연결 관계, 승인 대기, 운영 이력 질문에는 바로 답변해 드릴 수 있습니다. 아래 추천 질문을 눌러보시거나 운영 관련 질문을 입력해 주세요."
                 )
             }
         }

@@ -366,7 +366,10 @@ fn verified_applied_image<'a>(
     {
         return None;
     }
-    let digest = plan.target_images.get("console-v4")?;
+    let digest = plan
+        .target_images
+        .get("console-v1")
+        .or_else(|| plan.target_images.get("console-v4"))?;
     crate::hub_catalog::is_valid_sha256_digest(digest)
         .then_some((&plan.target_release_id, digest))
         .map(|(release, digest)| (release.as_str(), digest.as_str()))
@@ -546,7 +549,7 @@ mod tests {
         let now = canonical_report_time(at).expect("fixture time");
         let mut plan: crate::hub_state::PlanRecord = serde_json::from_value(serde_json::json!({
             "plan_id": "plan-1", "installation_id": "site-one", "sequence": 1, "plan_type": "upgrade",
-            "target_release_id": "1.2.3", "target_images": {"console-v4": format!("sha256:{}", "a".repeat(64))},
+            "target_release_id": "1.2.3", "target_images": {"console-v1": format!("sha256:{}", "a".repeat(64))},
             "source_state_digest": "", "configuration_digest": "", "hub_key_id": "fixture",
             "entity_ids": [], "expires_at": at, "exact_plan_digest": "fixture-digest", "signature": "",
             "events": [], "evaluations": [], "reports": [

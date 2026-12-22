@@ -351,7 +351,7 @@ pub(super) async fn api_settings_iam_decision(
         .map(str::to_string);
 
     let fallback_actor =
-        if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
+        if state.db.is_configured() || verified_caller != "console-v1-offline-dryrun" {
             Some(verified_caller.as_str())
         } else {
             req.actor_subject_id.as_deref()
@@ -484,7 +484,7 @@ pub(super) async fn api_settings_iam_decision(
         let kv_key = format!("settings:iam:decision:{key_seg}");
         let idem = extract_idempotency_key(&headers, "settings-iam-decision");
         let actor_label = if effective_actor.is_empty() {
-            "console-v4-operator"
+            "console-v1-operator"
         } else {
             effective_actor
         };
@@ -533,7 +533,7 @@ pub(super) async fn api_settings_iam_decision(
     } else if state.db.is_configured() {
         "postgres-direct"
     } else {
-        "console-v4-rust"
+        "console-v1-rust"
     };
     settings_json_response(
         StatusCode::OK,
@@ -716,7 +716,7 @@ pub(super) async fn api_settings_iam_user_assign(
         .and_then(Value::as_str)
         .map(str::to_string);
     let fallback_actor =
-        if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
+        if state.db.is_configured() || verified_caller != "console-v1-offline-dryrun" {
             Some(verified_caller.as_str())
         } else {
             req.actor_subject_id.as_deref()
@@ -740,7 +740,7 @@ pub(super) async fn api_settings_iam_user_assign(
     }
 
     let assigned_by = if effective_actor.is_empty() {
-        "console-v4-operator"
+        "console-v1-operator"
     } else {
         effective_actor
     };
@@ -794,7 +794,7 @@ pub(super) async fn api_settings_iam_user_assign(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-iam",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -966,7 +966,7 @@ pub(super) async fn api_settings_iam_request_create(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-iam",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -1075,14 +1075,14 @@ pub(super) async fn api_settings_iam_assignment_upsert(
         );
     }
 
-    let actor_label = if state.db.is_configured() || verified_actor != "console-v4-offline-dryrun" {
+    let actor_label = if state.db.is_configured() || verified_actor != "console-v1-offline-dryrun" {
         verified_actor.as_str()
     } else {
         req.actor_subject_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty() && !has_control_chars(s))
-            .unwrap_or("console-v4-operator")
+            .unwrap_or("console-v1-operator")
     };
 
     let record = json!({
@@ -1137,7 +1137,7 @@ pub(super) async fn api_settings_iam_assignment_upsert(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-iam",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -1520,7 +1520,7 @@ pub(super) async fn api_settings_integrations_patch(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-integrations",
             "measurement_status": status_label,
@@ -1739,7 +1739,7 @@ pub(super) async fn api_settings_integrations_test(
     } else if state.db.is_configured() {
         "postgres-direct"
     } else {
-        "console-v4-rust"
+        "console-v1-rust"
     };
     settings_json_response(
         StatusCode::OK,

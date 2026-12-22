@@ -122,7 +122,7 @@
     }
   }
 
-  window.fdaiV4Humanize = {
+  window.fdaiV1Humanize = {
     resourceType: humanizeResourceType,
     action: humanizeAction,
     remediationAction: humanizeRemediationAction,
@@ -194,7 +194,7 @@
       pill.setAttribute("aria-label", sr);
       pill.setAttribute("data-ut-title", "실시간 연결 확인 중");
       pill.setAttribute("data-ut-val", "대기 중");
-      pill.setAttribute("data-ut-body", "운영 원장 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다.");
+      pill.setAttribute("data-ut-body", "운영 원장 실시간 스트림(/api/v1/live/pulse)에 연결하는 중입니다.");
       pill.setAttribute("data-ut-meta", "4초 간격 자동 갱신 · 클릭 시 일시정지");
       pill.setAttribute("data-ut-tone", "neutral");
       refreshTip();
@@ -237,8 +237,8 @@
       : (" · 최근 " + PULSE_WAVE_BUCKETS + "초 SSE 0건(연결 핑 정상)");
     const sr = "실시간 연결됨 · " + age + "에 갱신됨" + deltaTxt + recentSseTxt;
     const srOut =
-      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(sr)
+      window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+        ? window.fdaiV1I18n.t(sr)
         : sr;
     if (lbl) lbl.textContent = srOut;
     pill.setAttribute("aria-label", srOut);
@@ -248,8 +248,8 @@
     const rawTarget = (globalLastPulse.latest_event && globalLastPulse.latest_event.target) || "";
     const targetKo = rawTarget ? humanizeResourceType(rawTarget) : "운영 원장";
     const tLive = (v) =>
-      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(String(v))
+      window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+        ? window.fdaiV1I18n.t(String(v))
         : String(v);
     pill.setAttribute("data-ut-title", tLive("실시간 연결됨"));
     pill.setAttribute("data-ut-val", tLive(age + " 갱신"));
@@ -312,7 +312,7 @@
     renderGlobalPulsePill();
     if (globalPulseEs || typeof window.EventSource !== "function") return;
     try {
-      const es = new EventSource("/api/v4/live/pulse");
+      const es = new EventSource("/api/v1/live/pulse");
       es.addEventListener("pulse", (ev) => {
         try {
           const frame = JSON.parse(ev.data);
@@ -385,7 +385,7 @@
     }, ms);
   }
 
-  window.fdaiV4Shimmer = {
+  window.fdaiV1Shimmer = {
     border: (el, ms) => triggerShimmerClass(el, "fdai-shimmer-border", ms),
     bg: (el, ms) => triggerShimmerClass(el, "fdai-shimmer-bg", ms),
     pulse: (el, ms) => triggerShimmerClass(el, "fdai-shimmer-pulse", ms),
@@ -395,7 +395,7 @@
   };
 
   /* =========================================================================
-     Global Bottom Ticker Bar (All Console v4 Pages)
+     Global Bottom Ticker Bar (All Console v1 Pages)
      - 58+ curated & live-ledger messages, deduplicated across page transitions
      - Vertical slide-up every 5s, pause on hover/focus, compact recent-3 popover
      - Clickable links both inline and inside the hover popover
@@ -448,8 +448,8 @@
   ];
 
   const globalTickerEngine = (() => {
-    const STORAGE_KEY = "fdai_v4_ticker_state_v1";
-    const CACHE_KEY = "fdai_v4_ticker_dash_cache_v1";
+    const STORAGE_KEY = "fdai_v1_ticker_state_v1";
+    const CACHE_KEY = "fdai_v1_ticker_dash_cache_v1";
     const TICKER_INTERVAL_MS = 5000;
     const PRIORITY_RANK = { critical: 0, warn: 1, highlight: 2, info: 3 };
 
@@ -887,7 +887,7 @@
           badge: "진행 인시던트",
           tone: "sre",
           text: `진행 중인 운영 인시던트 ${sig.open_incidents}건이 추적 중입니다. 원인 분석과 최근 영향 범위를 확인하세요.`,
-          href: incId && window.fdaiV4Selection ? window.fdaiV4Selection.buildItemUrl("incidents", incId) : "/operations/incidents",
+          href: incId && window.fdaiV1Selection ? window.fdaiV1Selection.buildItemUrl("incidents", incId) : "/operations/incidents",
           linkText: "인시던트",
         });
       }
@@ -1006,7 +1006,7 @@
         badge: tUi("새 기록 감지", "New event"),
         tone: "live",
         text: tUi(`실시간 새 이벤트 감지: ${evSum.title} (${actorTxt})`, `Live event detected: ${evSum.title} (${actorTxt})`),
-        href: seqNum && window.fdaiV4Selection ? window.fdaiV4Selection.buildItemUrl("audit", `audit:${seqNum}`) : "/evidence/audit",
+        href: seqNum && window.fdaiV1Selection ? window.fdaiV1Selection.buildItemUrl("audit", `audit:${seqNum}`) : "/evidence/audit",
         linkText: tUi("운영 이력", "Operations History"),
       }, true);
     }
@@ -1026,7 +1026,7 @@
         }
       } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _e); }
       try {
-        const data = await fetchJsonSafe("/api/v4/overview/dashboard?subscription=all&window=15m");
+        const data = await fetchJsonSafe("/api/v1/overview/dashboard?subscription=all&window=15m");
         if (data && data.measurement_status !== "error") {
           try {
             window.sessionStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
@@ -1075,7 +1075,7 @@
     };
   })();
 
-  window.fdaiV4Ticker = globalTickerEngine;
+  window.fdaiV1Ticker = globalTickerEngine;
 
   function bootGlobalLiveSubscriptions() {
     hydrateGlobalSubscriptionSelects().catch(() => {});
@@ -1530,12 +1530,12 @@
     }
   }
 
-  window.fdaiV4Live = {
+  window.fdaiV1Live = {
     bootstrap: boot,
     panelContracts: PANEL_CONTRACTS,
-    humanize: window.fdaiV4Humanize,
-    shimmer: window.fdaiV4Shimmer,
-    ticker: window.fdaiV4Ticker,
+    humanize: window.fdaiV1Humanize,
+    shimmer: window.fdaiV1Shimmer,
+    ticker: window.fdaiV1Ticker,
     fetchJson: fetchJsonSafe,
     openSse: openSseSafe,
     hydratePanel,

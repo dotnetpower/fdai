@@ -784,10 +784,10 @@
         }
         let rule = findRuleByDeepLink(itemId);
         const isSubShieldId = /^sub-shield\./i.test(itemId);
-        if (!rule && isGovernanceLiveMode() && window.fdaiV4Live?.fetchJson) {
+        if (!rule && isGovernanceLiveMode() && window.fdaiV1Live?.fetchJson) {
           const search = itemId.replace(/^rule[.:]/i, "");
           const fwQ = isSubShieldId ? "&framework=subscription-shield" : "";
-          const resp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/rules?limit=200${fwQ}&search=${encodeURIComponent(search)}`);
+          const resp = await window.fdaiV1Live.fetchJson(`/api/v1/governance/rules?limit=200${fwQ}&search=${encodeURIComponent(search)}`);
           const curSel = selGetItem();
           if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel && curSel !== itemId) || !isGovernanceLiveMode()) return;
           if (resp && resp.ok && resp.data?.measurement_state === "measured" && resp.data?.data) {
@@ -795,7 +795,7 @@
             rule = findRuleByDeepLink(itemId);
           }
           if (!rule) {
-            const detailResp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/rules/${encodeURIComponent(search)}`);
+            const detailResp = await window.fdaiV1Live.fetchJson(`/api/v1/governance/rules/${encodeURIComponent(search)}`);
             const curSel2 = selGetItem();
             if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel2 && curSel2 !== itemId) || !isGovernanceLiveMode()) return;
             const dObj = detailResp?.ok ? (detailResp.data?.data?.rule || detailResp.data?.data) : null;
@@ -1036,8 +1036,8 @@
           }
           return;
         }
-        if (isGovernanceLiveMode() && lastBlastPayload?.target_id !== itemId && window.fdaiV4Live?.fetchJson) {
-          const resp = await window.fdaiV4Live.fetchJson(`/api/v4/governance/blast-radius?target=${encodeURIComponent(itemId)}&hop=3`);
+        if (isGovernanceLiveMode() && lastBlastPayload?.target_id !== itemId && window.fdaiV1Live?.fetchJson) {
+          const resp = await window.fdaiV1Live.fetchJson(`/api/v1/governance/blast-radius?target=${encodeURIComponent(itemId)}&hop=3`);
           if (isGovernanceLiveMode() && resp && resp.ok && resp.data?.data) {
             hydrateLiveBlastRadius(resp.data.data);
           }
@@ -1427,7 +1427,7 @@
 
     async function probeGovernanceApi(panelId, forceRefresh, opts) {
       const fromPulse = Boolean(opts && opts.fromPulse);
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       const isLive = isGovernanceLiveMode();
       const reqSeq = (govPanelProbeSeq.get(panelId) || 0) + 1;
       govPanelProbeSeq.set(panelId, reqSeq);
@@ -1436,8 +1436,8 @@
       if (panelId === "rules") {
         const qParam = window.FdaiUrlState ? window.FdaiUrlState.getParam("q", "") : "";
         url = qParam
-          ? `/api/v4/governance/rules?limit=${RULES_PAGE_SIZE}&offset=0&view=summary&search=${encodeURIComponent(qParam)}`
-          : `/api/v4/governance/rules?limit=${RULES_PAGE_SIZE}&offset=0&view=summary`;
+          ? `/api/v1/governance/rules?limit=${RULES_PAGE_SIZE}&offset=0&view=summary&search=${encodeURIComponent(qParam)}`
+          : `/api/v1/governance/rules?limit=${RULES_PAGE_SIZE}&offset=0&view=summary`;
       } else if (panelId === "architecture") {
         const urlScope = window.FdaiUrlState ? window.FdaiUrlState.getParam("scope", "") : "";
         const scopeParam = urlScope || (archCurrentScope && archCurrentScope !== "all" ? archCurrentScope : "all");
@@ -1448,7 +1448,7 @@
         if (archCurrentScope !== "all") qs.set("scope", archCurrentScope);
         if (itemParam) qs.set("item", itemParam);
         const qStr = qs.toString();
-        url = qStr ? `/api/v4/governance/architecture?${qStr}` : "/api/v4/governance/architecture";
+        url = qStr ? `/api/v1/governance/architecture?${qStr}` : "/api/v1/governance/architecture";
       }
       if (!isLive) {
         setGovPanelInlineNotice(panelId, "clear");
@@ -1597,4 +1597,4 @@
       if (pid) probeGovernanceApi(pid, Boolean(forceRefresh));
     }
 
-    /* ── 10. Real-Time Live Pulse Subscription (/api/v4/live/pulse SSE, Stabilized, Watchdog & Background-Aware) ─ */
+    /* ── 10. Real-Time Live Pulse Subscription (/api/v1/live/pulse SSE, Stabilized, Watchdog & Background-Aware) ─ */

@@ -295,9 +295,9 @@
 
     async function probeLiveOntologyStates() {
       if (!isGovernanceLiveMode()) return;
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
-      const res = await live.fetchJson("/api/v4/governance/ontology/instances/states");
+      const res = await live.fetchJson("/api/v1/governance/ontology/instances/states");
       if (!isGovernanceLiveMode()) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) return;
       const st = res.data.data;
@@ -472,9 +472,9 @@
 
     async function probeLiveLineageSummary() {
       if (!isGovernanceLiveMode()) return;
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
-      const res = await live.fetchJson("/api/v4/governance/ontology/lineage?include_audit=true");
+      const res = await live.fetchJson("/api/v1/governance/ontology/lineage?include_audit=true");
       if (!isGovernanceLiveMode()) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured") return;
       const d = res.data.data || {};
@@ -872,8 +872,8 @@
       const linCardHalfHeight = (n) => Math.round(linCardDims(n).h / 2);
       const fitCanvasText = (ctx2, text, maxPx) => {
         let s = String(text || "");
-        if (isGovEnglishLocale() && s && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-          s = window.fdaiV4I18n.translate(s);
+        if (isGovEnglishLocale() && s && window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+          s = window.fdaiV1I18n.translate(s);
         }
         if (!s || !ctx2 || maxPx <= 16) return s;
         if (ctx2.measureText(s).width <= maxPx) return s;

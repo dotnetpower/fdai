@@ -51,8 +51,8 @@ translation_revised: 2026-12-22
 ## 코드 컨텍스트 API
 
 ```text
-GET /api/v4/operations/code-security/issues/{issue_id}/source-context?radius=12
-GET /api/v4/operations/code-security/issues/{issue_id}/source-context?step=0&line=40&radius=12
+GET /api/v1/operations/code-security/issues/{issue_id}/source-context?radius=12
+GET /api/v1/operations/code-security/issues/{issue_id}/source-context?step=0&line=40&radius=12
 ```
 
 서버는 점검 결과에서 등록 저장소 또는 보존된 소스와 커밋을 확인합니다. 클라이언트는 임의의 저장소나 파일을

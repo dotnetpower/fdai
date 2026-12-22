@@ -165,7 +165,7 @@ test("the new part is bundled in the same order by the manifest and the embedded
 
 test("the draft request keeps its endpoint, payload and timeout; the result shape only grows", () => {
   const request = between(SUPPORT, "const requestDraft = async (optsReq) => {", "finally {");
-  assert.match(request, /fetch\("\/api\/v4\/chat\/support-tickets\/draft", \{\s*method: "POST"/);
+  assert.match(request, /fetch\("\/api\/v1\/chat\/support-tickets\/draft", \{\s*method: "POST"/);
   const keys = Array.from(between(request, "JSON.stringify({", "}),").matchAll(/^\s*([a-z_]+):/gm), (m) => m[1]);
   assert.deepEqual(keys, [
     "session_id",

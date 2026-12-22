@@ -293,7 +293,7 @@
     document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:20px;text-align:center;color:var(--cs-text-soft);font-size:13px;">실측 리소스·이웃 링크·권장 조치를 로드하고 있습니다...</div>`;
 
     const qs = new URLSearchParams({ rg: st.rg, ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
-    const data = await fetchJson(`/api/v4/advisor/recommendations/${encodeURIComponent(ruleId)}?${qs}`, null, "adv_detail");
+    const data = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(ruleId)}?${qs}`, null, "adv_detail");
     if (!data || !data.rule) {
       document.getElementById("advSharedDrawerTitle").textContent = "권장사항 조회 실패";
       document.getElementById("advSharedDrawerBody").innerHTML = `<div style="padding:16px;color:var(--cs-text-soft);font-size:13px;">${esc(data?.reason || data?.error || "데이터 미측정")}</div>`;
@@ -535,7 +535,7 @@
       st.pendingConfirm = null;
       st.statusBanner = `${label || `${targetIds.length}개 리소스`} 대상 7대 안전장치 사전 검증 및 IaC Fix PR 초안을 생성하고 있습니다 (실제 리소스 미변경)…`;
       renderDrawerBody();
-      const plan = await fetchJson(`/api/v4/advisor/recommendations/${encodeURIComponent(r.id)}/review-fix`, {
+      const plan = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(r.id)}/review-fix`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resource_ids: targetIds }),
@@ -549,7 +549,7 @@
         if (box) {
           box.scrollIntoView({ behavior: "smooth", block: "start" });
           box.focus({ preventScroll: true });
-          window.fdaiV4Shimmer?.border?.(box, 1200);
+          window.fdaiV1Shimmer?.border?.(box, 1200);
         }
       } else {
         st.statusBanner = "사전 검증 요청을 완료하지 못했습니다. 상단 오류 안내를 확인해 주세요.";
@@ -597,7 +597,7 @@
       if (!pending) return;
       const execBtn = document.getElementById("advConfirmExecBtn");
       if (execBtn) { execBtn.disabled = true; execBtn.textContent = "기록 중…"; }
-      const ok = await fetchJson(`/api/v4/advisor/recommendations/${encodeURIComponent(r.id)}/disposition`, {
+      const ok = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(r.id)}/disposition`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ resource_ids: pending.ids, action: pending.action, reason: pending.reason, postpone_days: 14 }),
@@ -617,7 +617,7 @@
         const val = b.getAttribute("data-adv-fb");
         const helpful = val === "yes";
         b.disabled = true;
-        const res = await fetchJson(`/api/v4/advisor/recommendations/${encodeURIComponent(r.id)}/feedback`, {
+        const res = await fetchJson(`/api/v1/advisor/recommendations/${encodeURIComponent(r.id)}/feedback`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ helpful, reason: helpful ? "operator_helpful" : "needs_tuning" }),
@@ -653,8 +653,8 @@
         ? `포스처 ${data.overall_score_pct}% · 은퇴 ${s.active_retirements ?? 0}건`
         : "포스처 미측정";
       const nextText =
-        window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-          ? window.fdaiV4I18n.t(rawNextText)
+        window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+          ? window.fdaiV1I18n.t(rawNextText)
           : rawNextText;
       if (foots[1].textContent !== nextText) {
         foots[1].textContent = nextText;
@@ -785,7 +785,7 @@
     if (!panel || panel.hidden) return;
     const qs = new URLSearchParams({ rg: st.rg, ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
     if (forceRefresh) qs.set("refresh", "1");
-    const data = await fetchJson(`/api/v4/advisor/overview?${qs}`, null, "adv_ov");
+    const data = await fetchJson(`/api/v1/advisor/overview?${qs}`, null, "adv_ov");
     if (!data) return;
     st.overview = data;
 
@@ -904,8 +904,8 @@
             <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
             <div class="adv-inline-bar">
               <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 →</a>
-              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=xlsx">Excel</a>
-              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=xlsx">Excel</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=csv">CSV</a>
             </div>
           </div>
         </div>
@@ -922,8 +922,8 @@
             <div class="adv-inline-bar">
               <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
               <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 · 은퇴 →</a>
-              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=xlsx">Excel</a>
-              <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=xlsx">Excel</a>
+              <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=csv">CSV</a>
             </div>
           </div>
           <div class="adv-inline-table-wrap">
@@ -954,7 +954,7 @@
     if (!panel || panel.hidden) return;
     const qs = new URLSearchParams({ rg: st.rg, ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
     if (forceRefresh) qs.set("refresh", "1");
-    const data = await fetchJson(`/api/v4/advisor/score?${qs}`, null, "adv_score");
+    const data = await fetchJson(`/api/v1/advisor/score?${qs}`, null, "adv_score");
     if (!data) return;
     st.score = data;
 
@@ -1050,7 +1050,7 @@
     const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
     if (!panel || panel.hidden) return;
     const qs = new URLSearchParams({ pillar: "cost", viewing: "active", ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
-    const data = await fetchJson(`/api/v4/advisor/recommendations?${qs}`, null, `adv_${panelId}`);
+    const data = await fetchJson(`/api/v1/advisor/recommendations?${qs}`, null, `adv_${panelId}`);
     if (!data) return;
     const items = panelId === "llm-cost"
       ? (data.items || []).filter((r) => r.id === "adv.cost.llm-capacity-opt")
@@ -1138,9 +1138,9 @@
     });
     const ovQs = new URLSearchParams({ rg: st.rg, ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
     const [recs, assess, ovResp] = await Promise.all([
-      fetchJson(`/api/v4/advisor/recommendations?${qs}`, null, "adv_gov_rules"),
-      fetchJson("/api/v4/advisor/assessments", null, "adv_gov_assess"),
-      st.overview ? Promise.resolve(st.overview) : fetchJson(`/api/v4/advisor/overview?${ovQs}`, null, "adv_gov_ov"),
+      fetchJson(`/api/v1/advisor/recommendations?${qs}`, null, "adv_gov_rules"),
+      fetchJson("/api/v1/advisor/assessments", null, "adv_gov_assess"),
+      st.overview ? Promise.resolve(st.overview) : fetchJson(`/api/v1/advisor/overview?${ovQs}`, null, "adv_gov_ov"),
     ]);
     host.setAttribute("aria-busy", "false");
     if (!recs || host.hidden) return;
@@ -1254,9 +1254,9 @@
           <p class="card-desc">비용·보안·신뢰성·운영·성능 5대 영역의 실측 권장사항과 서비스 은퇴 일정을 확인합니다. 항목 클릭 시 상세 검토 · 조치 패널이 열립니다.</p>
         </div>
         <div class="toolbar-inline">
-          <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=xlsx&pillar=${encodeURIComponent(st.pillar)}">Excel (.xlsx)</a>
-          <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv&pillar=${encodeURIComponent(st.pillar)}">CSV 내보내기</a>
-          <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=json&pillar=${encodeURIComponent(st.pillar)}">JSON 내보내기</a>
+          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=xlsx&pillar=${encodeURIComponent(st.pillar)}">Excel (.xlsx)</a>
+          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=csv&pillar=${encodeURIComponent(st.pillar)}">CSV 내보내기</a>
+          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=json&pillar=${encodeURIComponent(st.pillar)}">JSON 내보내기</a>
         </div>
       </div>
 
@@ -1480,7 +1480,7 @@
     host.querySelector("#advGovAssessForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
-      const ok = await fetchJson("/api/v4/advisor/assessments", {
+      const ok = await fetchJson("/api/v1/advisor/assessments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name: fd.get("name"), framework: fd.get("framework"), workload: fd.get("workload") }),
@@ -1509,7 +1509,7 @@
       box.addEventListener("toggle", async () => {
         if (!box.open || box.dataset.loaded === "1") return;
         box.dataset.loaded = "1";
-        const wb = await fetchJson("/api/v4/advisor/workbooks", null, "adv_wb");
+        const wb = await fetchJson("/api/v1/advisor/workbooks", null, "adv_wb");
         if (!wb) { box.dataset.loaded = "0"; return; }
         const body = box.querySelector(".adv-inline-body");
         if (!body) return;
@@ -1525,7 +1525,7 @@
         `;
         const runIql = async () => {
           const iql = box.querySelector("#advOntoIqlInput")?.value || "";
-          const res = await fetchJson("/api/v4/advisor/workbooks/query", {
+          const res = await fetchJson("/api/v1/advisor/workbooks/query", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ iql }),
@@ -1566,7 +1566,7 @@
       box.addEventListener("toggle", async () => {
         if (!box.open || box.dataset.loaded === "1") return;
         box.dataset.loaded = "1";
-        const cfgData = await fetchJson("/api/v4/advisor/config", null, "adv_scope_cfg");
+        const cfgData = await fetchJson("/api/v1/advisor/config", null, "adv_scope_cfg");
         if (!cfgData) { box.dataset.loaded = "0"; return; }
         st.lastConfig = cfgData;
         const sumSpan = box.querySelector("summary > span:first-child");
@@ -1587,7 +1587,7 @@
         box.querySelector("#advScopeSaveBtn")?.addEventListener("click", async () => {
           const excluded = Array.from(box.querySelectorAll(".adv-scope-rg-cb")).filter((c) => !c.checked).map((c) => c.value);
           const next = Object.assign({}, cfgData.config, { excluded_resource_groups: excluded });
-          const res = await fetchJson("/api/v4/advisor/config", {
+          const res = await fetchJson("/api/v1/advisor/config", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(next),
@@ -1605,7 +1605,7 @@
   async function enhanceOpsSecurity() {
     const panel = document.querySelector('.panel-view[data-panel-id="vulnerability-risk"]');
     if (!panel || panel.hidden) return;
-    const data = await fetchJson("/api/v4/advisor/recommendations?pillar=security&viewing=active", null, "adv_ops_sec");
+    const data = await fetchJson("/api/v1/advisor/recommendations?pillar=security&viewing=active", null, "adv_ops_sec");
     if (!data) return;
     const mountTarget = panel.querySelector("#vrViewPaneAdvisor") || panel;
     let box = panel.querySelector("#advOpsSecMount");
@@ -1647,7 +1647,7 @@
   async function enhanceOpsAlerts() {
     const panel = document.querySelector('.panel-view[data-panel-id="alert-quality"]');
     if (!panel || panel.hidden) return;
-    const data = await fetchJson("/api/v4/advisor/alerts", null, "adv_ops_alerts");
+    const data = await fetchJson("/api/v1/advisor/alerts", null, "adv_ops_alerts");
     if (!data) return;
     let box = panel.querySelector("#advOpsAlertsMount");
     if (!box) {
@@ -1678,7 +1678,7 @@
     box.querySelector("#advOpsAlertForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
-      const ok = await fetchJson("/api/v4/advisor/alerts", {
+      const ok = await fetchJson("/api/v1/advisor/alerts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1702,7 +1702,7 @@
   async function enhanceEvidenceReports() {
     const panel = document.querySelector('.panel-view[data-panel-id="reports"]');
     if (!panel || panel.hidden) return;
-    const data = await fetchJson("/api/v4/advisor/digests", null, "adv_ev_digests");
+    const data = await fetchJson("/api/v1/advisor/digests", null, "adv_ev_digests");
     if (!data) return;
     let box = panel.querySelector("#advEvDigestsMount");
     if (!box) {
@@ -1716,9 +1716,9 @@
       <summary>
         <span>Advisor 정기 권장사항 다이제스트 (BriefingSubscription · ${(data.items || []).length}건)</span>
         <span class="adv-inline-bar" data-adv-stop-prop="1">
-          <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=xlsx">Excel (.xlsx)</a>
-          <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=csv">CSV 다운로드</a>
-          <a class="cs-btn cs-btn-sm" href="/api/v4/advisor/export?format=json">JSON 다운로드</a>
+          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=xlsx">Excel (.xlsx)</a>
+          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=csv">CSV 다운로드</a>
+          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=json">JSON 다운로드</a>
         </span>
       </summary>
       <div class="adv-inline-body">
@@ -1750,7 +1750,7 @@
     box.querySelector("#advEvDigestForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
-      const ok = await fetchJson("/api/v4/advisor/digests", {
+      const ok = await fetchJson("/api/v1/advisor/digests", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -1773,7 +1773,7 @@
   async function enhanceSettingsRuntime() {
     const panel = document.querySelector('.panel-view[data-panel-id="settings-runtime"]');
     if (!panel || panel.hidden) return;
-    const cfgData = await fetchJson("/api/v4/advisor/config", null, "adv_set_cfg");
+    const cfgData = await fetchJson("/api/v1/advisor/config", null, "adv_set_cfg");
     if (!cfgData) return;
     st.lastConfig = cfgData;
     const c = cfgData.config || {};
@@ -1810,7 +1810,7 @@
         ri_term: box.querySelector("#advSetRi").value || "P3Y",
         environment_profile: box.querySelector("#advSetProf").value || "balanced",
       });
-      const res = await fetchJson("/api/v4/advisor/config", {
+      const res = await fetchJson("/api/v1/advisor/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(next),

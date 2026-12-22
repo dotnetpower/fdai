@@ -173,7 +173,7 @@ mount_aks_licensing() {
 application_image() {
   local component="$1" digest
   if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
-    digest="$(jq -er --arg name "$component" '.images[$name] | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$VERIFIED_INSTALL_RELEASE")" || return 1
+    digest="$(jq -er --arg name "$component" '(.images[$name] // (if $name == "console-v1" then .images["console-v4"] else empty end)) | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$VERIFIED_INSTALL_RELEASE")" || return 1
     printf '%s/fdai-%s@%s' "$ACR_LOGIN" "$component" "$digest"
   else
     printf '%s/fdai-%s:%s' "$ACR_LOGIN" "$component" "$IMAGE_TAG"
@@ -183,10 +183,10 @@ application_image() {
 report_install_readback() {
   [[ -n "$REGISTERED_INSTALLATION" ]] || return 0
   local component observed image name
-  for component in console-v4 operator-service core-control-plane; do
+  for component in console-v1 operator-service core-control-plane; do
     image="$(application_image "$component")" || return 1
     case "$RUNTIME/$component" in
-      aca/console-v4) name="${CA_CONSOLE_NAME:-ca-fdai-console-v4}" ;;
+      aca/console-v1) name="${CA_CONSOLE_NAME:-ca-fdai-console-v1}" ;;
       aca/operator-service) name="${CA_OPERATOR_NAME:-ca-fdai-operator}" ;;
       aca/core-control-plane) name="${CA_CORE_NAME:-ca-fdai-core}" ;;
       aks/*) name="fdai-$component" ;;
@@ -203,7 +203,7 @@ report_install_readback() {
         .status.updatedReplicas == .spec.replicas and any(.spec.template.spec.containers[]; .image == $image)' <<<"$observed" >/dev/null || return 1
     fi
   done
-  image="$(application_image console-v4)" || return 1
+  image="$(application_image console-v1)" || return 1
   "$ENROLLMENT_HELPER" report-installation-readback "$RELEASE_HUB_URL" "$REGISTERED_INSTALLATION" \
     "$TENANT_ID" "$SUB_ID" "$IMAGE_TAG" "${image##*@}"
 }

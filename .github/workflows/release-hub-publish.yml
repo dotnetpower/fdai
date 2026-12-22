@@ -272,9 +272,9 @@ jobs:
           MANIFEST="$(printf '%s' "$EXPORT_JSON" | jq -r --arg v "$PUBLISHED_VER" '.releases[] | select(.id == $v) | .manifest')"
           DG_CORE="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "core-control-plane") | .image_digest')"
           DG_OP="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "operator-service") | .image_digest')"
-          DG_WEB="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "console-v4") | .image_digest')"
+          DG_WEB="$(printf '%s' "$MANIFEST" | jq -r '.images[] | select(.component == "console-v1") | .image_digest')"
 
           az containerapp update -g "$TARGET_RG" -n "$CORE_APP" --image "${ACR_LOGIN}/fdai-core-control-plane@${DG_CORE}" -o none
           az containerapp update -g "$TARGET_RG" -n "$OPERATOR_APP" --image "${ACR_LOGIN}/fdai-operator-service@${DG_OP}" -o none
-          az containerapp update -g "$TARGET_RG" -n "$CONSOLE_APP" --image "${ACR_LOGIN}/fdai-console-v4@${DG_WEB}" -o none
+          az containerapp update -g "$TARGET_RG" -n "$CONSOLE_APP" --image "${ACR_LOGIN}/fdai-console-v1@${DG_WEB}" -o none
           echo "Direct CD rolled out release ${PUBLISHED_VER} to ${CORE_APP}, ${OPERATOR_APP}, ${CONSOLE_APP}."

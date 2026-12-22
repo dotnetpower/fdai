@@ -336,8 +336,8 @@
         if (!wasDashboardV2) {
           if (typeof window.activatePanel === "function") {
             window.activatePanel("resources");
-          } else if (typeof window.fdaiV4ActivatePanel === "function") {
-            window.fdaiV4ActivatePanel("resources", true);
+          } else if (typeof window.fdaiV1ActivatePanel === "function") {
+            window.fdaiV1ActivatePanel("resources", true);
           } else if (typeof activateOverviewPanel === "function") {
             activateOverviewPanel("resources", true);
           }
@@ -406,8 +406,8 @@
             ovSetSelectedItem(targetItem, true);
           }
           if (!isStaticMock && !String(location.pathname || "").startsWith("/overview/resources")) {
-            const fallbackUrl = window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function"
-              ? window.fdaiV4Selection.buildItemUrl("resources", targetItem, {
+            const fallbackUrl = window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function"
+              ? window.fdaiV1Selection.buildItemUrl("resources", targetItem, {
                 q: targetQuery || undefined,
                 view: resState.view && resState.view !== "cluster" ? resState.view : undefined,
               })
@@ -647,13 +647,13 @@
           if (window.fdaiShowToast) window.fdaiShowToast("현재 리소스 목록을 CSV로 저장했습니다.");
           return;
         }
-        if (tbl && window.fdaiV4Table?.exportCsv) {
-          window.fdaiV4Table.exportCsv(tbl, filename);
+        if (tbl && window.fdaiV1Table?.exportCsv) {
+          window.fdaiV1Table.exportCsv(tbl, filename);
           if (window.fdaiShowToast) window.fdaiShowToast("현재 리소스 목록을 CSV로 저장했습니다.");
           return;
         }
         const items = activeResourceList();
-        const safe = window.fdaiV4Table?.csvSafeCell || csvSafeCell;
+        const safe = window.fdaiV1Table?.csvSafeCell || csvSafeCell;
         const lines = [["리소스", "유형", "스코프", "리소스 그룹", LENS_NAMES[resState.lens] || "리소스 종합 상태", "상태"].map(safe).join(",")];
         items.forEach((r) => {
           lines.push([

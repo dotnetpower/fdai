@@ -129,7 +129,7 @@
         if (!tbody || !badges) return;
         wireThreatCoverageFilters();
         try {
-          const res = await fetch("/api/v4/operations/threat-coverage-matrix", { credentials: "same-origin" });
+          const res = await fetch("/api/v1/operations/threat-coverage-matrix", { credentials: "same-origin" });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
           tcCache = data;

@@ -27,7 +27,7 @@ pub async fn fetch_promotion_gates(
     let Ok(res) = kv_res else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/promotion-gates",
+            "/api/v1/governance/promotion-gates",
             "postgres_unreachable",
         );
     };

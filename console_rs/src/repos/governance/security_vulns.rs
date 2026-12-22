@@ -416,7 +416,7 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
     let (Ok(rq), Ok(lq)) = (res_q, link_q) else {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/ontology/lineage/graph",
+            "/api/v1/governance/ontology/lineage/graph",
             "postgres_unreachable",
         );
     };

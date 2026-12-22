@@ -1,14 +1,14 @@
     let summaryProbeSeq = 0;
     let summaryAbortCtrl = null;
     async function probeSummaryForBadges() {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || !isLiveDataMode()) return;
       if (summaryAbortCtrl) {
         try { summaryAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
       }
       summaryAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const mySeq = ++summaryProbeSeq;
-      const res = await live.fetchJson("/api/v4/operations/summary", summaryAbortCtrl ? { signal: summaryAbortCtrl.signal } : undefined);
+      const res = await live.fetchJson("/api/v1/operations/summary", summaryAbortCtrl ? { signal: summaryAbortCtrl.signal } : undefined);
       if (mySeq !== summaryProbeSeq || !isLiveDataMode() || (res && res.aborted)) return;
       if (res.ok && res.data && (res.data.measurement_status === "measured" || res.data.measurement_status === "partial")) {
         hydrateSummaryBadges(res.data.data);
@@ -19,7 +19,7 @@
       }
       // Hydrate unified end-to-end observability closed-loop state (alerts, RCA, preventive gaps, unauthorized changes)
       try {
-        const clRes = await live.fetchJson("/api/v4/operations/observability-closed-loop", summaryAbortCtrl ? { signal: summaryAbortCtrl.signal } : undefined);
+        const clRes = await live.fetchJson("/api/v1/operations/observability-closed-loop", summaryAbortCtrl ? { signal: summaryAbortCtrl.signal } : undefined);
         if (clRes && clRes.ok && clRes.data && clRes.data.measurement_status === "measured") {
           window.__fdaiObservabilityClosedLoop = clRes.data;
           const clSum = clRes.data.summary || {};
@@ -35,7 +35,7 @@
     window.fdaiAckOperationalAlert = async function fdaiAckOperationalAlert(alertId) {
       const cleanId = String(alertId || "").trim();
       if (!cleanId) return { ok: false, status: "invalid_alert_id" };
-      const resp = await fetch("/api/v4/operations/observability-closed-loop/ack", {
+      const resp = await fetch("/api/v1/operations/observability-closed-loop/ack", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ alert_id: cleanId }),
@@ -888,7 +888,7 @@
         }
         return;
       }
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!isLiveDataMode()) {
         updateLiveStreamBadge("sample", "Sample 시연 스트림 · 46.8/s · 지연 84ms", "live");
         const freshBadge = document.getElementById("liveTileFreshnessBadge");
@@ -1063,7 +1063,7 @@
         if (myEs && liveEventSource !== myEs) return;
         handleFrame(payload);
       };
-      const es = live.openSse("/api/v4/operations/live/stream", safeHandleFrame, () => {
+      const es = live.openSse("/api/v1/operations/live/stream", safeHandleFrame, () => {
         if (myEs && liveEventSource !== myEs) return;
         sseErrorCount += 1;
         liveSseDroppedCount += 1;
@@ -1100,7 +1100,7 @@
     const opsPanelFetchedAt = new Map();
     const OPS_PANEL_TTL_MS = 4000;
     async function probeActivePanelApi(forcedPanelId, opts = {}) {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       const panelId = forcedPanelId || activePanelId();
       if (!isLiveDataMode()) {
         updateLiveMeasurementBar("sample", "", "", "neutral", "sample", panelId);
@@ -1116,7 +1116,7 @@
       }
       opsActiveAbortCtrl = typeof AbortController === "function" ? new AbortController() : null;
       const seq = ++opsProbeSeq;
-      const url = PANEL_API_MAP[panelId] || "/api/v4/operations/summary";
+      const url = PANEL_API_MAP[panelId] || "/api/v1/operations/summary";
       const panelEl = document.querySelector(`.panel-view[data-panel-id="${CSS.escape(panelId)}"]`);
       if (panelEl) opsSetBusy(panelEl, true);
       if (!opts.fromPulse && (!hydratedPanels.has(panelId) || opts.force)) {
@@ -1608,8 +1608,8 @@
       if (ev && ev.detail) handleLivePulse(ev.detail);
     });
     window.addEventListener("load", () => {
-      if (window.fdaiV4Live && typeof window.fdaiV4Live.onPulse === "function") {
-        window.fdaiV4Live.onPulse(handleLivePulse);
+      if (window.fdaiV1Live && typeof window.fdaiV1Live.onPulse === "function") {
+        window.fdaiV1Live.onPulse(handleLivePulse);
       }
       if (isLiveDataMode()) {
         probeSummaryForBadges();
@@ -1618,7 +1618,7 @@
       }
       startLiveSse();
       probeActivePanelApi();
-      window.fdaiV4Table?.initAll?.();
+      window.fdaiV1Table?.initAll?.();
       window.fdaiTip?.enhance?.(document);
     });
 

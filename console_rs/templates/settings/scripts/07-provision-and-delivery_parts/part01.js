@@ -1,12 +1,12 @@
-/* FDAI Console v4 - Settings Provision, Onboarding & Delivery History Module
+/* FDAI Console v1 - Settings Provision, Onboarding & Delivery History Module
  * 100% DOM API rendering, Live/Sample isolation, URL = View State SSOT.
  */
 (function () {
   "use strict";
 
   function isLiveMode() {
-    if (window.fdaiV4Live && typeof window.fdaiV4Live.getMode === "function") {
-      return window.fdaiV4Live.getMode() !== "sample";
+    if (window.fdaiV1Live && typeof window.fdaiV1Live.getMode === "function") {
+      return window.fdaiV1Live.getMode() !== "sample";
     }
     return true;
   }
@@ -14,8 +14,8 @@
   function tr(text) {
     if (text == null) return "";
     const s = String(text);
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-      return window.fdaiV4I18n.translate(s);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+      return window.fdaiV1I18n.translate(s);
     }
     return s;
   }
@@ -552,8 +552,8 @@
   function setProvSection(next, opts) {
     const normalized = next === "onboarding" ? "onboarding" : "provision";
     if (normalized === "onboarding") {
-      if (typeof window.fdaiV4NavigatePanel === "function") {
-        window.fdaiV4NavigatePanel("settings-scope", opts?.push === false);
+      if (typeof window.fdaiV1NavigatePanel === "function") {
+        window.fdaiV1NavigatePanel("settings-scope", opts?.push === false);
       } else {
         location.href = "/settings/scope";
       }
@@ -572,9 +572,9 @@
       params.delete("view");
       const qs = params.toString();
       const target = qs ? `/settings/scope?${qs}` : "/settings/scope";
-      if (typeof window.fdaiV4NavigatePanel === "function") {
+      if (typeof window.fdaiV1NavigatePanel === "function") {
         history.replaceState({ panelId: "settings-scope" }, "", target);
-        window.fdaiV4NavigatePanel("settings-scope", true);
+        window.fdaiV1NavigatePanel("settings-scope", true);
       } else {
         location.replace(target);
       }
@@ -816,7 +816,7 @@
 
     const mySeq = ++privAksSeq;
     try {
-      const res = await fetch("/api/v4/operations/private-aks/proposals", {
+      const res = await fetch("/api/v1/operations/private-aks/proposals", {
         credentials: "same-origin",
         signal,
       });
@@ -947,7 +947,7 @@
           submitBtn.disabled = true;
           statusMsg.textContent = "승인 요청 전송 중...";
           try {
-            const resp = await fetch("/api/v4/operations/private-aks/configure", {
+            const resp = await fetch("/api/v1/operations/private-aks/configure", {
               method: "POST",
               credentials: "same-origin",
               headers: { "Content-Type": "application/json" },
@@ -998,8 +998,8 @@
     const signal = opts?.signal;
 
     const [provRes, onbRes] = await Promise.allSettled([
-      fetch("/api/v4/operations/provision", { credentials: "same-origin", signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-      fetch("/api/v4/operations/onboarding", { credentials: "same-origin", signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+      fetch("/api/v1/operations/provision", { credentials: "same-origin", signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
+      fetch("/api/v1/operations/onboarding", { credentials: "same-origin", signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
       hydratePrivateAks(signal),
     ]);
 
@@ -1455,7 +1455,7 @@
       return;
     }
     try {
-      const res = await fetch("/api/v4/operations/conversation-delivery", {
+      const res = await fetch("/api/v1/operations/conversation-delivery", {
         credentials: "same-origin",
         signal: opts?.signal,
       });

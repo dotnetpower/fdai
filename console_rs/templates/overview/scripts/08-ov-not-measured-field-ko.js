@@ -89,21 +89,21 @@
         }
       }
 
-      /* Delegate bottom ticker to shared window.fdaiV4Ticker (/assets/fdai-console-live.js) */
+      /* Delegate bottom ticker to shared window.fdaiV1Ticker (/assets/fdai-console-live.js) */
       const ovTickerEngine = (() => {
         const pending = [];
         function flush() {
-          if (!window.fdaiV4Ticker) return false;
+          if (!window.fdaiV1Ticker) return false;
           while (pending.length) {
             const [fn, args] = pending.shift();
-            try { window.fdaiV4Ticker[fn](...args); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
+            try { window.fdaiV1Ticker[fn](...args); } catch (_e) { window.__fdaiReportDiag?.("overview", _e); }
           }
           return true;
         }
         function call(fn, ...args) {
-          if (window.fdaiV4Ticker && typeof window.fdaiV4Ticker[fn] === "function") {
+          if (window.fdaiV1Ticker && typeof window.fdaiV1Ticker[fn] === "function") {
             flush();
-            return window.fdaiV4Ticker[fn](...args);
+            return window.fdaiV1Ticker[fn](...args);
           }
           pending.push([fn, args]);
           return undefined;
@@ -418,10 +418,10 @@
           banner.setAttribute("data-hydration-state", "ready");
           banner.setAttribute("data-hydrated-panel", panelId);
         }
-        if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
-          const applyFn = typeof window.fdaiV4I18n.applyLocale === "function"
-            ? window.fdaiV4I18n.applyLocale
-            : (typeof window.fdaiV4I18n.apply === "function" ? window.fdaiV4I18n.apply : null);
+        if (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) {
+          const applyFn = typeof window.fdaiV1I18n.applyLocale === "function"
+            ? window.fdaiV1I18n.applyLocale
+            : (typeof window.fdaiV1I18n.apply === "function" ? window.fdaiV1I18n.apply : null);
           if (applyFn) {
             if (banner) applyFn("en", banner);
             if (panelEl) applyFn("en", panelEl);
@@ -429,7 +429,7 @@
         }
       }
 
-      /* 8. Real-Time Live Pulse Subscription & Shimmer Emphasis (/api/v4/live/pulse) */
+      /* 8. Real-Time Live Pulse Subscription & Shimmer Emphasis (/api/v1/live/pulse) */
       let dashPulsePaused = false;
       let lastPulseKey = "";
       let lastPulsePayload = null;
@@ -443,23 +443,23 @@
 
       const ovShimmer = {
         border(el, ms) {
-          if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.border === "function") {
-            window.fdaiV4Shimmer.border(el, ms);
+          if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
+            window.fdaiV1Shimmer.border(el, ms);
           }
         },
         bg(el, ms) {
-          if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.bg === "function") {
-            window.fdaiV4Shimmer.bg(el, ms);
+          if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.bg === "function") {
+            window.fdaiV1Shimmer.bg(el, ms);
           }
         },
         pulse(el, ms) {
-          if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.pulse === "function") {
-            window.fdaiV4Shimmer.pulse(el, ms);
+          if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.pulse === "function") {
+            window.fdaiV1Shimmer.pulse(el, ms);
           }
         },
         markStreaming(el, active) {
-          if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
-            window.fdaiV4Shimmer.markStreaming(el, active);
+          if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
+            window.fdaiV1Shimmer.markStreaming(el, active);
           }
         },
       };

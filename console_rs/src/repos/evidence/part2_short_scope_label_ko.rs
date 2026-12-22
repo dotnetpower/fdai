@@ -116,14 +116,14 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
     let Ok(cr) = counts_res else {
         return db.not_measured(
             "evidence",
-            "/api/v4/evidence/summary",
+            "/api/v1/evidence/summary",
             "postgres_unreachable",
         );
     };
     let Some(row) = cr.rows.first() else {
         return db.not_measured(
             "evidence",
-            "/api/v4/evidence/summary",
+            "/api/v1/evidence/summary",
             "empty_summary_result",
         );
     };
@@ -752,7 +752,7 @@ pub async fn fetch_trace(
         db.query_single_readonly(hil_map_sql),
     );
     let (Ok(pl), Ok(al)) = (proc_list_res, audit_list_res) else {
-        return db.not_measured("evidence", "/api/v4/evidence/trace", "postgres_unreachable");
+        return db.not_measured("evidence", "/api/v1/evidence/trace", "postgres_unreachable");
     };
 
     let mut hil_target_by_corr: HashMap<String, (String, String, String)> = HashMap::new();

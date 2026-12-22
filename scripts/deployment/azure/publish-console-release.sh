@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generic, customer-agnostic Release Hub publisher for the Pure-Rust FDAI Console 3-service stack
-# (fdai-console-v4 + fdai-operator-service + fdai-core-control-plane).
+# (fdai-console-v1 + fdai-operator-service + fdai-core-control-plane).
 #
 # Resolves immutable sha256 image digests from ACR (optionally building & pushing first and/or
 # mirroring into a target installation ACR), uploads OCI manifests, registers a signed
@@ -215,7 +215,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   echo "[publish-console-release] Building and pushing 3-service stack to ${ACR_LOGIN} (tag=${IMAGE_TAG}, commit=${SOURCE_COMMIT:0:10}, schema=${SCHEMA_TARGET})..."
   if [[ "$DRY_RUN" -eq 0 ]]; then
     az acr login -n "$ACR_NAME" >/dev/null
-    for pair in "console:fdai-console-v4" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
+    for pair in "console:fdai-console-v1" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
       target="${pair%%:*}"
       repo="${pair##*:}"
       full_tag="${ACR_LOGIN}/${repo}:${IMAGE_TAG}"
@@ -250,7 +250,7 @@ fi
 
 declare -A COMP_DIGESTS=()
 declare -A COMP_REPOS=(
-  ["console-v4"]="fdai-console-v4"
+  ["console-v1"]="fdai-console-v1"
   ["operator-service"]="fdai-operator-service"
   ["core-control-plane"]="fdai-core-control-plane"
 )
@@ -258,14 +258,14 @@ declare -A COMP_REPOS=(
 if [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
   echo "[publish-console-release] Release ${VERSION} already registered (--skip-build); reusing existing signed digests for promotion..."
   EXISTING_MANIFEST="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '.releases[] | select(.id == $v) | .manifest')"
-  for comp in core-control-plane operator-service console-v4; do
+  for comp in core-control-plane operator-service console-v1; do
     dg="$(printf '%s' "$EXISTING_MANIFEST" | jq -r --arg c "$comp" '.images[]? | select(.component == $c) | .image_digest' | head -n 1)"
     if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       COMP_DIGESTS["$comp"]="$dg"
     fi
   done
 else
-  for comp in core-control-plane operator-service console-v4; do
+  for comp in core-control-plane operator-service console-v1; do
     repo="${COMP_REPOS[$comp]}"
     dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "$repo" \
       --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
@@ -280,7 +280,7 @@ fi
 
 if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
   echo "[publish-console-release] Mirroring digest-pinned images into target ACR '${MIRROR_ACR}'..."
-  for comp in core-control-plane operator-service console-v4; do
+  for comp in core-control-plane operator-service console-v1; do
     repo="${COMP_REPOS[$comp]}"
     dg="${COMP_DIGESTS[$comp]:-}"
     if [[ -z "$dg" ]]; then continue; fi
@@ -299,7 +299,7 @@ MANIFEST_JSON="$(jq -cn \
   --arg commit "$SOURCE_COMMIT" \
   --arg ptag "v${VERSION}" \
   --arg reg "$ACR_LOGIN" \
-  --arg dg_console "${COMP_DIGESTS[console-v4]:-}" \
+  --arg dg_console "${COMP_DIGESTS[console-v1]:-}" \
   --arg dg_operator "${COMP_DIGESTS[operator-service]:-}" \
   --arg dg_core "${COMP_DIGESTS[core-control-plane]:-}" \
   --argjson schema_rev "$SCHEMA_TARGET" \
@@ -313,13 +313,13 @@ MANIFEST_JSON="$(jq -cn \
     distributions: {
       oci: {
         registry: $reg,
-        workloads: ["core-control-plane", "operator-service", "console-v4"]
+        workloads: ["core-control-plane", "operator-service", "console-v1"]
       }
     },
     images: [
       { component: "core-control-plane", repository: "fdai-core-control-plane", image_digest: $dg_core, image_ref: ($reg + "/fdai-core-control-plane@" + $dg_core) },
       { component: "operator-service", repository: "fdai-operator-service", image_digest: $dg_operator, image_ref: ($reg + "/fdai-operator-service@" + $dg_operator) },
-      { component: "console-v4", repository: "fdai-console-v4", image_digest: $dg_console, image_ref: ($reg + "/fdai-console-v4@" + $dg_console) }
+      { component: "console-v1", repository: "fdai-console-v1", image_digest: $dg_console, image_ref: ($reg + "/fdai-console-v1@" + $dg_console) }
     ]
   }')"
 
@@ -331,7 +331,7 @@ fi
 
 # 1. Upload OCI manifest pointers for each component (skip when promoting an already-registered release).
 if [[ "$ALREADY_REGISTERED" -eq 0 ]]; then
-  for comp in core-control-plane operator-service console-v4; do
+  for comp in core-control-plane operator-service console-v1; do
     repo="${COMP_REPOS[$comp]}"
     dg="${COMP_DIGESTS[$comp]}"
     oci_body="$(jq -cn \

@@ -12,20 +12,20 @@ use axum::http::{header, Request, StatusCode};
 use axum::response::Redirect;
 use axum::routing::get;
 use axum::{Json, Router};
-use fdai_console_v4::domains::chat::chat_attachment_easm::{
+use fdai_console_v1::domains::chat::chat_attachment_easm::{
     build_easm_typst_report_with_visual_assets, EasmVisualCaptureAttachment,
 };
-use fdai_console_v4::pdf_engine::compile_typst_to_pdf;
+use fdai_console_v1::pdf_engine::compile_typst_to_pdf;
 use std::sync::{Arc, Mutex};
 
 use axum::http::HeaderMap;
-use fdai_console_v4::repos::operations::easm_live_poller::{
+use fdai_console_v1::repos::operations::easm_live_poller::{
     build_easm_integrations_summary, cached_live_easm_observations, fetch_easm_feed_json_bounded,
     format_byok_auth_header_value, is_public_ipv4_for_eoc, poll_byok_easm_endpoint_async,
     poll_ct_log_endpoint_async, poll_ip_reputation_eoc_endpoint_async,
     run_easm_scheduled_poll_cycle, validate_easm_feed_url, EasmScheduledPollOverrides,
 };
-use fdai_console_v4::{build_router, AppState};
+use fdai_console_v1::{build_router, AppState};
 use fdai_contracts::external_attack_surface::AuthorizationScopePolicy;
 use fdai_domain_core::subscription_security_shield::external_attack_surface::{
     evaluate_external_surface_observations, parse_easm_inventory_csv, AzureInsideOutInventory,
@@ -186,13 +186,13 @@ async fn easm_live_http_pollers_ssrf_guard_and_settings_integrations_contract() 
     assert_eq!(summary["secrets_exposed"], json!(false));
     assert_eq!(summary["read_only_enforced"], json!(true));
 
-    // Real Axum routes `/api/v4/settings/integrations` and `/api/v4/operations/easm/status`
+    // Real Axum routes `/api/v1/settings/integrations` and `/api/v1/operations/easm/status`
     let app = test_app();
     let resp = app
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/settings/integrations")
+                .uri("/api/v1/settings/integrations")
                 .body(Body::empty())?,
         )
         .await?;
@@ -209,7 +209,7 @@ async fn easm_live_http_pollers_ssrf_guard_and_settings_integrations_contract() 
     let easm_resp = app
         .oneshot(
             Request::builder()
-                .uri("/api/v4/operations/easm/status")
+                .uri("/api/v1/operations/easm/status")
                 .body(Body::empty())?,
         )
         .await?;
@@ -479,7 +479,7 @@ fn easm_kata_manifest_and_egress_guard_enforce_zero_credential_isolation() -> Te
         assert!(kata_yaml.contains(required), "missing Kata isolation invariant: {required}");
     }
 
-    let console_yaml = std::fs::read_to_string(repo_root.join("deploy_rs/k8s-console-v4-deployment.yaml"))?;
+    let console_yaml = std::fs::read_to_string(repo_root.join("deploy_rs/k8s-console-v1-deployment.yaml"))?;
     for required in [
         "FDAI_EASM_MONITORED_DOMAINS",
         "FDAI_BYOK_DEFENDER_EASM_KEY",
@@ -498,7 +498,7 @@ fn easm_kata_manifest_and_egress_guard_enforce_zero_credential_isolation() -> Te
 
 #[test]
 fn easm_projection_honors_verified_monitored_domains_fail_closed() -> TestResult {
-    use fdai_console_v4::repos::operations::{
+    use fdai_console_v1::repos::operations::{
         derive_live_easm_inputs_from_posture, merge_verified_monitored_domains,
         project_outside_in_easm_into_vulnerability_risk,
     };

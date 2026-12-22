@@ -199,7 +199,7 @@ pub async fn fetch_chat_sessions_filtered(db: &DbHandle, filter: &str, search: &
         db.query_single_readonly(inc_sql),
     );
     let Ok(d_res) = deliv_res else {
-        return db.not_measured("chat", "/api/v4/chat/sessions", "postgres_unreachable");
+        return db.not_measured("chat", "/api/v1/chat/sessions", "postgres_unreachable");
     };
     let inc_rows = inc_res.map(|r| r.rows).unwrap_or_default();
 

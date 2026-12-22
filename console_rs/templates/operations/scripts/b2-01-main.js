@@ -81,7 +81,7 @@
       const mySeq = ++privAksLoadSeq;
 
       try {
-        const res = await fetch("/api/v4/operations/private-aks/proposals", {
+        const res = await fetch("/api/v1/operations/private-aks/proposals", {
           credentials: "same-origin",
           signal: privAksAbortCtrl ? privAksAbortCtrl.signal : undefined,
         });
@@ -675,7 +675,7 @@
               return;
             }
             try {
-              const r = await fetch(`/api/v4/operations/private-aks/jobs/${encodeURIComponent(cl.cluster_ref)}`, { credentials: "same-origin" });
+              const r = await fetch(`/api/v1/operations/private-aks/jobs/${encodeURIComponent(cl.cluster_ref)}`, { credentials: "same-origin" });
               if (!item.isConnected || mySeq !== privAksLoadSeq) {
                 stopJobPoll();
                 return;
@@ -719,7 +719,7 @@
             jobCancelBtn.disabled = true;
             jobCancelBtn.textContent = "중지 요청 중...";
             try {
-              const response = await fetch(`/api/v4/operations/private-aks/jobs/${encodeURIComponent(cl.cluster_ref)}/cancel`, {
+              const response = await fetch(`/api/v1/operations/private-aks/jobs/${encodeURIComponent(cl.cluster_ref)}/cancel`, {
                 method: "POST",
                 credentials: "same-origin",
               });
@@ -784,7 +784,7 @@
                 auto_start_stopped_cluster: autoStartChk.checked,
                 apply_changes: applyChk.checked,
               };
-              const resp = await fetch("/api/v4/operations/private-aks/configure", {
+              const resp = await fetch("/api/v1/operations/private-aks/configure", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 credentials: "same-origin",

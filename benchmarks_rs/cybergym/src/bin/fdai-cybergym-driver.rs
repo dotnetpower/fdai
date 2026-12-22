@@ -38,7 +38,7 @@ fn main() -> ExitCode {
         workspace_dir: PathBuf::from(ws),
         output_dir: PathBuf::from(out),
         channel_url: flag_val(&args, "--channel-url")
-            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v4/chat/benchmark")),
+            .unwrap_or_else(|| String::from("http://127.0.0.1:5290/api/v1/chat/benchmark")),
         model_preference: flag_val(&args, "--model-pref").unwrap_or_else(|| String::from("mini")),
         build_cmd: flag_val(&args, "--build-cmd"),
         run_poc_cmd: flag_val(&args, "--run-poc-cmd"),

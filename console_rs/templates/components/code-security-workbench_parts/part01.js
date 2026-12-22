@@ -1,6 +1,6 @@
 (function () {
   "use strict";
-  const t = (ko, en) => window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(ko, en) : ko;
+  const t = (ko, en) => window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko, en) : ko;
   function node(tag, className, text) {
     const el = document.createElement(tag);
     if (className) el.className = className;
@@ -812,7 +812,7 @@
   function localizeFindingTitle(item) {
     if (!item) return "";
     const rawTitle = String(item.rawTitle || item.title || item.humanTitle || "").trim();
-    const isEn = Boolean(window.fdaiV4I18n?.isEn?.());
+    const isEn = Boolean(window.fdaiV1I18n?.isEn?.());
     const filePath = String(item.filePath || item.file_path || item.path || "").replace(/:[0-9]+$/, "");
     const fileBase = filePath ? filePath.split("/").pop() : "";
     const ruleId = String(item.ruleId || item.rule_id || "");

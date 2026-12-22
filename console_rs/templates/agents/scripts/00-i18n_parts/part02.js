@@ -426,9 +426,9 @@
     }],
   ];
 
-  if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {
-    window.fdaiV4I18n.registerCatalog(AGENTS_CATALOG);
-    window.fdaiV4I18n.registerRules(AGENTS_RULES);
+  if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerCatalog === "function") {
+    window.fdaiV1I18n.registerCatalog(AGENTS_CATALOG);
+    window.fdaiV1I18n.registerRules(AGENTS_RULES);
   } else {
     (window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || []).push(AGENTS_CATALOG);
     (window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || []).push(AGENTS_RULES);

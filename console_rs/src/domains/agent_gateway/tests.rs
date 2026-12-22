@@ -141,7 +141,7 @@ async fn mcp_blocks_tier3_tools_and_config_enable_attempts() {
 
     let patch_req = Request::builder()
         .method("PATCH")
-        .uri("/api/v4/labs/agent-gateway/config")
+        .uri("/api/v1/labs/agent-gateway/config")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({ "tool_toggles": { "fdai_grant_iam_role": true } }).to_string(),
@@ -257,7 +257,7 @@ async fn handoff_prompt_generator_builds_prompts_for_copilot_claude_and_foundry(
         "universal",
     ] {
         let uri = format!(
-            "/api/v4/labs/agent-gateway/handoff-prompt?target={target}&protocol=both&base_url=https://fdai.internal"
+            "/api/v1/labs/agent-gateway/handoff-prompt?target={target}&protocol=both&base_url=https://fdai.internal"
         );
         let (st, body) = get_json(&app, &uri).await;
         assert_eq!(st, StatusCode::OK);
@@ -289,7 +289,7 @@ async fn a2a_blocks_external_agent_approval_forgery_on_human_approval_task() {
     // Opt-in Tier 2 remediation proposal skill for this test
     let patch_req = Request::builder()
         .method("PATCH")
-        .uri("/api/v4/labs/agent-gateway/config")
+        .uri("/api/v1/labs/agent-gateway/config")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({ "skill_toggles": { "ops.remediation.propose": true } }).to_string(),
@@ -344,7 +344,7 @@ async fn a2a_blocks_external_agent_approval_forgery_on_human_approval_task() {
     // Reset Tier 2 opt-in back to default false
     let reset_req = Request::builder()
         .method("PATCH")
-        .uri("/api/v4/labs/agent-gateway/config")
+        .uri("/api/v1/labs/agent-gateway/config")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({ "skill_toggles": { "ops.remediation.propose": false } }).to_string(),

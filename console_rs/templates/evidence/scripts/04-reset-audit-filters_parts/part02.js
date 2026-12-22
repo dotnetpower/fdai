@@ -223,7 +223,7 @@
       }
 
       var rcaSvgWrap = document.getElementById("evRcaSvgWrap");
-      var rcaLangTag = (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) ? "en" : "ko";
+      var rcaLangTag = (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) ? "en" : "ko";
       var rcaNodeKey = (c.nodes || []).map(function (nd) { return (nd.title || "") + ":" + (nd.sub || ""); }).join(",");
       var rcaSig = rcaLangTag + "|" + rcaState.caseId + "|" + rcaState.selectedId + "|" + (c.nodes ? c.nodes.length : 0) + "|" + rcaNodeKey;
       var shouldRebuildRcaSvg = (rcaSig !== lastRcaSvgSig) || !rcaSvgWrap.querySelector("svg.ev-rca-svg");

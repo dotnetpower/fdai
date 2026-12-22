@@ -6,7 +6,7 @@
 // Run: node console_rs/tests/azure_scope_browser.check.cjs
 // Optional: FDAI_AZURE_SCOPE_SHOTS=<dir> writes PNG captures of each representative state.
 // Optional: FDAI_AZURE_SCOPE_ORIGIN=http://127.0.0.1:5290 drives the page and assets served by a
-// running console-v4 binary instead of the in-process template server.
+// running console-v1 binary instead of the in-process template server.
 // Exit codes: 0 = every assertion passed, 1 = an assertion failed, 2 = needs-infrastructure
 // (Playwright or its Chromium build is not installed). It is intentionally not a `*.test.cjs`
 // file so that `node --test` never reports a missing browser as a pass.
@@ -20,7 +20,7 @@ const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
 const SHOTS = process.env.FDAI_AZURE_SCOPE_SHOTS || "";
-// Loopback origin of an already running console-v4 server. Only loopback is accepted, and the
+// Loopback origin of an already running console-v1 server. Only loopback is accepted, and the
 // azure-scope APIs stay fixtures, so the run reads the served page and assets and writes nothing.
 const LIVE_ORIGIN = (() => {
   const value = (process.env.FDAI_AZURE_SCOPE_ORIGIN || "").replace(/\/+$/, "");
@@ -126,30 +126,30 @@ async function openPage(browser, origin, viewport, fx) {
     async (route) => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.pathname === "/api/v4/settings/azure-scope" && request.method() === "GET") {
+      if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "GET") {
         const scopes = fx.saved || [];
         return json(route, 200, { source: scopes.length ? "state_kv" : "unconfigured", measurement_status: fx.savedStatus || "measured", connected: scopes.length > 0, scopes, writes_enabled: true, execution_authority: false });
       }
-      if (url.pathname === "/api/v4/settings/azure-scope" && request.method() === "PUT") {
+      if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "PUT") {
         const body = JSON.parse(request.postData() || "{}");
         seen.puts.push({ body, key: request.headers()["idempotency-key"] || "" });
         if (fx.put === "disabled") return json(route, 200, { source: "local-validator", validated: true, persisted: false, connected: false, scopes: body.scopes });
         if (fx.put === "fail") return json(route, 503, { error: "settings_persistence_failed", reason: "db_unconfigured", persisted: false });
         return json(route, 200, { source: "state_kv", validated: true, persisted: true, connected: true, scopes: body.scopes });
       }
-      if (url.pathname === "/api/v4/settings/azure-scope" && request.method() === "DELETE") {
+      if (url.pathname === "/api/v1/settings/azure-scope" && request.method() === "DELETE") {
         seen.deletes.push({ key: request.headers()["idempotency-key"] || "" });
         if (fx.del === "disabled") return json(route, 200, { source: "local-validator", disconnected: false, persisted: false, connected: false, scopes: [] });
         if (fx.del === "fail") return json(route, 503, { error: "settings_persistence_failed", reason: "db_unconfigured", persisted: false });
         fx.saved = [];
         return json(route, 200, { source: "state_kv", disconnected: true, persisted: true, connected: false, scopes: [] });
       }
-      if (url.pathname === "/api/v4/settings/azure-scope/subscriptions") {
+      if (url.pathname === "/api/v1/settings/azure-scope/subscriptions") {
         if (fx.subDelay) await wait(fx.subDelay);
         if (fx.subs === "fail") return json(route, 503, { measurement_status: "not-measured", error: "azure_listing_unavailable", reason: "azure_cli_unavailable" });
         return json(route, 200, { source: "azure-cli", measurement_status: "measured", role_measurement_status: "partial", total: SUBSCRIPTIONS.length, subscriptions: SUBSCRIPTIONS });
       }
-      if (url.pathname === "/api/v4/settings/azure-scope/resource-groups") {
+      if (url.pathname === "/api/v1/settings/azure-scope/resource-groups") {
         const sub = url.searchParams.get("subscription_id");
         seen.rgCalls[sub] = (seen.rgCalls[sub] || 0) + 1;
         if (fx.rgDelay) await wait(fx.rgDelay);
@@ -400,7 +400,7 @@ const COPY = {
 };
 
 async function setLang(page, lang) {
-  await page.evaluate((next) => window.fdaiV4I18n.setLang(next), lang);
+  await page.evaluate((next) => window.fdaiV1I18n.setLang(next), lang);
   await wait(120);
 }
 
@@ -411,7 +411,7 @@ async function rolesDisconnectVariant(browser, origin, viewport, theme, lang, fu
   const c = COPY[lang];
   const saved = [{ subscriptionId: SUB_A, mode: "all", resourceGroups: [] }, { subscriptionId: SUB_C, mode: "resourceGroups", resourceGroups: ["rg-app"] }];
   const { context, page, seen } = await openPage(browser, origin, viewport, { saved, theme, i18n: true });
-  check(`[${tag}] i18n engine is loaded`, await page.evaluate(() => typeof window.fdaiV4I18n?.setLang === "function"));
+  check(`[${tag}] i18n engine is loaded`, await page.evaluate(() => typeof window.fdaiV1I18n?.setLang === "function"));
   await setLang(page, lang);
   const cardTitle = ((await page.locator("#slAzScopeTitle").textContent()) || "").trim();
   check(`[${tag}] card title follows the language`, cardTitle === c.title, cardTitle);
@@ -526,9 +526,9 @@ async function staticMarkupLocale(browser, origin) {
       host.querySelectorAll("[hidden]").forEach((node) => node.removeAttribute("hidden"));
       host.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
       document.body.appendChild(document.adoptNode(host));
-      window.fdaiV4I18n.apply("en", host);
+      window.fdaiV1I18n.apply("en", host);
       await new Promise((resolve) => setTimeout(resolve, 300));
-      window.fdaiV4I18n.apply("en", host);
+      window.fdaiV1I18n.apply("en", host);
       const found = [];
       const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {

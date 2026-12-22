@@ -171,8 +171,8 @@ after cloning with the Rust stable toolchain (`rustup` / `cargo`) and `make` - n
 Node.js build step, or Azure sign-in is required for a local loopback launch:
 
 ```bash
-# Run Console Web (Pure-Rust Console v4) -> http://127.0.0.1:5290
-make console-v4-up
+# Run Console Web (Pure-Rust Console v1) -> http://127.0.0.1:5290
+make console-v1-up
 
 # Run Release Hub (Pure-Rust server + prebuilt UI) -> http://127.0.0.1:8022
 make release-hub-up
@@ -180,7 +180,7 @@ make release-hub-up
 # Run Lifecycle Hub (Azure Setup Wizard + fleet UI) -> http://127.0.0.1:8021
 make lifecycle-hub-up
 
-# Or start all 9 Pure-Rust services together (Core + Operator + Hubs + Console v4)
+# Or start all 9 Pure-Rust services together (Core + Operator + Hubs + Console v1)
 make rust-fullstack-up
 # Stop all 9 services
 make rust-fullstack-down

@@ -1,7 +1,7 @@
 //! Dynamic Research-Backed Proof-Carrying Adversarial Scorecard Builder (`research_proof_scorecard.rs`).
 //!
 //! Zero hardcoded pass scores: executes `evaluate_research_proof_adversarial_suite()` live
-//! and formats the verified receipt for FDAI Console v4's security framework scorecard API.
+//! and formats the verified receipt for FDAI Console v1's security framework scorecard API.
 
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]

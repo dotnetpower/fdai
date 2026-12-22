@@ -42,8 +42,8 @@
     if (!s) return "Azure 리소스";
     const norm = s.toLowerCase().replace(/\s+/g, "-");
     if (RES_TYPE_KO[norm]) return RES_TYPE_KO[norm];
-    if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function") {
-      const h = String(window.fdaiV4Humanize.resourceType(s) || "").trim();
+    if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.resourceType === "function") {
+      const h = String(window.fdaiV1Humanize.resourceType(s) || "").trim();
       const hNorm = h.toLowerCase().replace(/\s+/g, "-");
       if (RES_TYPE_KO[hNorm]) return RES_TYPE_KO[hNorm];
       if (h) return h;
@@ -771,7 +771,7 @@
       return {
         eyebrow: "실측 상세",
         screenRef: "/overview/dashboard?item=kpi:resources",
-        dataSource: "/api/v4/overview/dashboard (Live 실시간)",
+        dataSource: "/api/v1/overview/dashboard (Live 실시간)",
         primitives: ["3열 KPI (통일 호버)", "상태 비중 바", "0-Nesting 목록", "비율 바", "바로가기"],
         title: "관측 중인 Azure 리소스 현황",
         badgeTone: "tone-live",
@@ -845,7 +845,7 @@
       return {
         eyebrow: "실측 상세",
         screenRef: "/overview/dashboard?item=kpi:risks",
-        dataSource: "/api/v4/overview/dashboard (Live 실시간)",
+        dataSource: "/api/v1/overview/dashboard (Live 실시간)",
         primitives: ["3열 KPI", "정직한 상태 행", "추가 감지 요약", "0-Nesting 목록", "바로가기"],
         title: "감지된 운영 · 보안 리스크 현황",
         badgeTone: "tone-sre",
@@ -878,7 +878,7 @@
       return {
         eyebrow: "실측 상세",
         screenRef: "/overview/dashboard?item=kpi:human",
-        dataSource: "/api/v4/overview/dashboard (Live 실시간)",
+        dataSource: "/api/v1/overview/dashboard (Live 실시간)",
         primitives: ["3열 KPI", "0-Nesting 목록", "바로가기"],
         title: "담당자 확인 · 승인 대기 현황",
         badgeTone: "tone-human",
@@ -905,7 +905,7 @@
     return {
       eyebrow: "실측 상세",
       screenRef: "/overview/dashboard?item=kpi:governance",
-      dataSource: "/api/v4/overview/dashboard (Live 실시간)",
+      dataSource: "/api/v1/overview/dashboard (Live 실시간)",
       primitives: ["3열 KPI", "자율성 · AI 티어 KV", "0-Nesting 목록", "바로가기"],
       title: "운영 거버넌스 · 안전 통제 현황",
       badgeTone: "tone-live",
@@ -1178,7 +1178,7 @@
     const refEl = document.getElementById("cdSpecScreenRef");
     if (refEl) refEl.textContent = spec.screenRef || "/overview/dashboard";
     const srcEl = document.getElementById("cdSpecDataSource");
-    if (srcEl) srcEl.textContent = spec.dataSource || "/api/v4/overview/dashboard";
+    if (srcEl) srcEl.textContent = spec.dataSource || "/api/v1/overview/dashboard";
     const tagsHost = document.getElementById("cdSpecPrimTags");
     if (tagsHost) {
       tagsHost.replaceChildren(...(spec.primitives || []).map((t) => el("span", "cd-prim-tag", t)));
@@ -1992,7 +1992,7 @@
   async function hydrateLiveDashboardForSpecimen() {
     const statusEl = document.getElementById("cdLiveDataBadge");
     try {
-      const resp = await fetch("/api/v4/overview/dashboard?subscription=all&window=15m", { cache: "no-store" });
+      const resp = await fetch("/api/v1/overview/dashboard?subscription=all&window=15m", { cache: "no-store" });
       if (resp.ok) {
         const raw = await resp.json();
         const data = raw && raw.data && typeof raw.data === "object" ? raw.data : raw;

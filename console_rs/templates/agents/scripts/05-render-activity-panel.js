@@ -109,8 +109,8 @@
 
       // Populate selects safely via DOM API
       const agSel = document.getElementById("actAgentSelect");
-      const curLang = (window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function")
-        ? window.fdaiV4I18n.getLang()
+      const curLang = (window.fdaiV1I18n && typeof window.fdaiV1I18n.getLang === "function")
+        ? window.fdaiV1I18n.getLang()
         : (document.documentElement.lang || "ko");
       if (agSel && (agSel.options.length === 0 || agSel.dataset.i18nLang !== curLang)) {
         const frag = document.createDocumentFragment();
@@ -1501,7 +1501,7 @@
         if (nextView === "deliberations" && typeof fetchDeliberationsOverview === "function") {
           fetchDeliberationsOverview(wasSame, { silent: delibState.loaded });
         }
-        if (wasSame && nextView === "swimlane" && window.fdaiV4Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+        if (wasSame && nextView === "swimlane" && window.fdaiV1Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
           probeActivityWithFilters();
         }
         const viewStatusEl = document.getElementById("actViewStatus");
@@ -1564,7 +1564,7 @@
       actState.visibleLimit = 20;
       actState.logVisibleLimit = 40;
       Shimmer.bg(document.getElementById("actViewStatus"), 850);
-      if (window.fdaiV4Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+      if (window.fdaiV1Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
         probeActivityWithFilters();
       } else {
         renderActivityPanel();
@@ -1640,7 +1640,7 @@
         Sel.syncIfActive("agent-activity", actState.corrFilter);
       }
       Shimmer.bg(document.getElementById("actViewStatus"), 850);
-      if (window.fdaiV4Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
+      if (window.fdaiV1Live && isLiveModeNow() && typeof probeActivityWithFilters === "function") {
         probeActivityWithFilters();
       } else {
         renderActivityPanel();

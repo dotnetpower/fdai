@@ -212,11 +212,11 @@
           });
         }
         applyDeepLinkSelection("control-assurance", { fromHydration: true });
-        if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
-          if (typeof window.fdaiV4I18n.applyLocale === "function") {
-            window.fdaiV4I18n.applyLocale("en", sec);
-          } else if (typeof window.fdaiV4I18n.apply === "function") {
-            window.fdaiV4I18n.apply("en", sec);
+        if (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) {
+          if (typeof window.fdaiV1I18n.applyLocale === "function") {
+            window.fdaiV1I18n.applyLocale("en", sec);
+          } else if (typeof window.fdaiV1I18n.apply === "function") {
+            window.fdaiV1I18n.apply("en", sec);
           }
         }
       }
@@ -489,7 +489,7 @@
           emptyTr.appendChild(emptyTd);
           frag.appendChild(emptyTr);
           tbody.replaceChildren(frag);
-          window.fdaiV4Table?.initSortable(document.getElementById("tbl-ov-verticals"));
+          window.fdaiV1Table?.initSortable(document.getElementById("tbl-ov-verticals"));
         }
         applyDeepLinkSelection("verticals", { fromHydration: true });
       }
@@ -530,7 +530,7 @@
                 const cleanLbl = rawLbl
                   .replace(/\bdisabled\b/gi, "비활성")
                   .replace(/구독 스코프\s+([0-9a-f-]{8,})\.\.\./i, (_m, sub) => {
-                    const shortSub = window.fdaiV4Humanize?.shortSubscription ? window.fdaiV4Humanize.shortSubscription(sub) : `구독 ${sub.slice(0, 8)}…`;
+                    const shortSub = window.fdaiV1Humanize?.shortSubscription ? window.fdaiV1Humanize.shortSubscription(sub) : `구독 ${sub.slice(0, 8)}…`;
                     return shortSub;
                   });
                 return [String(o.id || "all"), cleanLbl];
@@ -932,7 +932,7 @@
             frag.appendChild(emptyTr);
           }
           effTbody.replaceChildren(frag);
-          window.fdaiV4Table?.initSortable(document.getElementById("tbl-cost-eff"));
+          window.fdaiV1Table?.initSortable(document.getElementById("tbl-cost-eff"));
         }
 
         const casesEmpty = document.getElementById("ovCostCasesEmpty");
@@ -1320,7 +1320,7 @@
           frag.appendChild(emptyTr);
           tbody.replaceChildren(frag);
           const llmTbl = document.getElementById("tbl-llm-models");
-          window.fdaiV4Table?.initSortable(llmTbl);
+          window.fdaiV1Table?.initSortable(llmTbl);
           if (llmTbl && typeof window.fdaiAttachColumnPicker === "function") {
             window.fdaiAttachColumnPicker(llmTbl, "overview:llm-models");
           }

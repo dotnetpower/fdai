@@ -17,7 +17,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
-const DRAFT_API = "**/api/v4/chat/support-tickets/draft";
+const DRAFT_API = "**/api/v1/chat/support-tickets/draft";
 const TURN = {
   user_message: "가상 머신 연결이 간헐적으로 끊기는 원인을 알려줘",
   assistant_answer: "최근 30분 동안 연결 시간 초과가 관측되었습니다. 원인은 아직 확정되지 않았습니다.",

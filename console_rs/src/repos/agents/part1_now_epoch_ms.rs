@@ -106,7 +106,7 @@ pub fn attribute_pantheon_agent(actor: &str, action_kind: &str) -> Option<&'stat
                 Some("Saga")
             }
         }
-        "console-v4-operator" => {
+        "console-v1-operator" => {
             if kind_low.starts_with("hil.") {
                 Some("Var")
             } else {
@@ -914,7 +914,7 @@ pub(super) async fn fetch_supplementary_activities(
             let parsed = serde_json::from_str::<Value>(&raw).unwrap_or(Value::Null);
             let actor = first_json_str(&parsed, &[&["actor"]]);
             let actor = if actor.is_empty() {
-                "console-v4-operator".to_string()
+                "console-v1-operator".to_string()
             } else {
                 actor
             };

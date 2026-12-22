@@ -187,8 +187,8 @@
             if (typeof window.fdaiExportTableCsv === "function") {
               window.fdaiExportTableCsv(tbl, fname);
               flashBtn(expBtn, "내보냄 ✓", 1800);
-            } else if (window.fdaiV4Table && typeof window.fdaiV4Table.exportCsv === "function") {
-              window.fdaiV4Table.exportCsv(tbl, fname);
+            } else if (window.fdaiV1Table && typeof window.fdaiV1Table.exportCsv === "function") {
+              window.fdaiV1Table.exportCsv(tbl, fname);
               flashBtn(expBtn, "내보냄 ✓", 1800);
             } else if (exportGovTableCsvFallback(tbl, fname)) {
               flashBtn(expBtn, "내보냄 ✓", 1800);
@@ -1076,8 +1076,8 @@
             const r2 = mkEl("div", { className: "fdai-shield-row", style: "flex-wrap:wrap;gap:6px" });
             const rawAct = String(cp.recommended_action_type || "");
             const actHuman = rawAct ? hAction(rawAct) : "-";
-            const actLabel = isEn && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function"
-              ? window.fdaiV4I18n.translate(actHuman)
+            const actLabel = isEn && window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function"
+              ? window.fdaiV1I18n.translate(actHuman)
               : actHuman;
             r2.appendChild(mkEl("span", { className: "fdai-shield-code", "data-ut-tip": rawAct }, actLabel));
             const actsGrp = mkEl("div", { className: "toolbar-inline", style: "gap:6px" });
@@ -1221,7 +1221,7 @@
       }
       govShieldLiveInflight = true;
       try {
-        const res = await govFetchAbortable("gov:shield-live", "/api/v4/governance/security/subscription-shield");
+        const res = await govFetchAbortable("gov:shield-live", "/api/v1/governance/security/subscription-shield");
         if (!res || res.aborted || !res.ok || !res.data || !res.data.data) return;
         if (res.data.data.measurement_status === "measured") {
           govShieldLiveCache = res.data.data;
@@ -1302,8 +1302,8 @@
               codeEl.setAttribute("data-ut-tip", raw);
             }
             const human = hAction(raw);
-            const display = isEn && window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function"
-              ? window.fdaiV4I18n.translate(human)
+            const display = isEn && window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function"
+              ? window.fdaiV1I18n.translate(human)
               : human;
             if (display && codeEl.textContent !== display) codeEl.textContent = display;
           });

@@ -48,9 +48,9 @@
 
       function isEnLocale() {
         return Boolean(
-          window.fdaiV4I18n &&
-            typeof window.fdaiV4I18n.isEn === "function" &&
-            window.fdaiV4I18n.isEn()
+          window.fdaiV1I18n &&
+            typeof window.fdaiV1I18n.isEn === "function" &&
+            window.fdaiV1I18n.isEn()
         );
       }
 
@@ -740,7 +740,7 @@
           severity: state.severity,
         });
         try {
-          const res = await fetch(`/api/v4/operations/entra-logs?${params.toString()}`, {
+          const res = await fetch(`/api/v1/operations/entra-logs?${params.toString()}`, {
             credentials: "same-origin",
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -763,7 +763,7 @@
         const btn = document.getElementById("entraLogRefreshBtn");
         if (btn) btn.disabled = true;
         try {
-          const res = await fetch("/api/v4/operations/entra-logs/refresh", {
+          const res = await fetch("/api/v1/operations/entra-logs/refresh", {
             method: "POST",
             credentials: "same-origin",
             headers: { "content-type": "application/json" },

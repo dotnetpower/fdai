@@ -330,8 +330,8 @@
         ? "저장되지 않은 설정 변경 사항이 있습니다. 변경을 취소하고 설정을 닫을까요?"
         : "저장되지 않은 설정 변경 사항이 있습니다. 변경을 취소하고 이동할까요?";
       const btnKo = isClose ? "변경 취소 후 닫기" : "변경 취소 후 이동";
-      if (msgEl) msgEl.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(msgKo) : msgKo;
-      if (goBtn) goBtn.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(btnKo) : btnKo;
+      if (msgEl) msgEl.textContent = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(msgKo) : msgKo;
+      if (goBtn) goBtn.textContent = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(btnKo) : btnKo;
       if (prompt) {
         prompt.hidden = false;
         document.getElementById("slStayHereBtn")?.focus();
@@ -782,7 +782,7 @@
                   : (customChecked && !v
                       ? "전용 온콜 이메일 주소를 입력하면 자동으로 저장됩니다."
                       : "수신할 이메일 주소를 입력하면 저장 버튼 없이 자동으로 저장 및 미리보기에 반영됩니다."));
-            emailHint.textContent = window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(rawHint) : rawHint;
+            emailHint.textContent = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(rawHint) : rawHint;
           }
           if (!emailOk) invalid = true;
         }
@@ -844,8 +844,8 @@
       if (!panel) return;
       panel.querySelectorAll("[data-sl-autosave-status]").forEach((el) => {
         el.dataset.slStatusKo = String(text ?? "");
-        const out = window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-          ? window.fdaiV4I18n.t(text)
+        const out = window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+          ? window.fdaiV1I18n.t(text)
           : text;
         el.textContent = out;
         el.classList.toggle("sl-hint-err", tone === "error" || tone === "warn");
@@ -894,7 +894,7 @@
       }
     }
 
-    // Immediate browser-scope preference persistence (`window.fdaiV4Prefs`)
+    // Immediate browser-scope preference persistence (`window.fdaiV1Prefs`)
     let browserSavedHintTimer = null;
     function flashBrowserSavedHint(previewMsg) {
       const hint = document.getElementById("slBrowserSavedHint");
@@ -906,7 +906,7 @@
     }
 
     function applyBrowserPrefsToControls() {
-      const prefs = window.fdaiV4Prefs?.get?.() || {};
+      const prefs = window.fdaiV1Prefs?.get?.() || {};
       const langSel = document.getElementById("slLocaleSelect");
       if (langSel && (prefs.lang === "ko" || prefs.lang === "en")) {
         langSel.value = prefs.lang;
@@ -943,7 +943,7 @@
         el.addEventListener("click", () => {
           const next = el.getAttribute("aria-checked") !== "true";
           el.setAttribute("aria-checked", String(next));
-          if (window.fdaiV4Prefs?.set) window.fdaiV4Prefs.set({ [key]: next });
+          if (window.fdaiV1Prefs?.set) window.fdaiV1Prefs.set({ [key]: next });
           flashBrowserSavedHint();
           if (key === "reducedMotion") {
             toast(`모션 축소가 ${next ? "활성화" : "해제"}되어 이 브라우저에 즉시 적용되었습니다.`);
@@ -952,9 +952,9 @@
       } else {
         el.addEventListener("change", () => {
           const val = el.value;
-          if (window.fdaiV4Prefs?.set) window.fdaiV4Prefs.set({ [key]: val });
-          if (key === "lang" && window.fdaiV4I18n?.apply) {
-            window.fdaiV4I18n.apply(val);
+          if (window.fdaiV1Prefs?.set) window.fdaiV1Prefs.set({ [key]: val });
+          if (key === "lang" && window.fdaiV1I18n?.apply) {
+            window.fdaiV1I18n.apply(val);
           }
           flashBrowserSavedHint();
           if (key === "lang") {
@@ -1131,7 +1131,7 @@
             show_token_usage: document.getElementById("slShowTokenSwitch")?.getAttribute("aria-checked") === "true",
             capture_model_trace: document.getElementById("slCaptureTraceSwitch")?.getAttribute("aria-checked") === "true"
           };
-          const res = await callSettingsApi("/api/v4/settings/general", "PATCH", payload);
+          const res = await callSettingsApi("/api/v1/settings/general", "PATCH", payload);
           if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `일반 설정 저장 실패 (${res.status || "연결 오류"}): ${res.data?.message || "입력값 또는 서버 연결을 확인하세요."}`;
@@ -1145,8 +1145,8 @@
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
             if (payload.locale === "ko" || payload.locale === "en") {
               document.documentElement.lang = payload.locale;
-              if (window.fdaiV4I18n && typeof window.fdaiV4I18n.setLang === "function") {
-                window.fdaiV4I18n.setLang(payload.locale);
+              if (window.fdaiV1I18n && typeof window.fdaiV1I18n.setLang === "function") {
+                window.fdaiV1I18n.setLang(payload.locale);
               }
               window.dispatchEvent(new CustomEvent("fdai:locale-change", { detail: { lang: payload.locale, source: "settings-general-save" } }));
             }
@@ -1170,7 +1170,7 @@
             payload.t2_primary = primary;
             payload.t2_secondary = secondary;
           }
-          const res = await callSettingsApi("/api/v4/settings/models", "PATCH", payload);
+          const res = await callSettingsApi("/api/v1/settings/models", "PATCH", payload);
           if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `AI 모델 설정 저장 차단 (${res.status || "연결 오류"}): ${res.data?.message || "입력값 또는 공급자 분리를 확인하세요."}`;
@@ -1210,7 +1210,7 @@
           };
           const revision = panel.getAttribute("data-runtime-revision");
           if (revision !== null) payload.revision = Number(revision);
-          const res = await callSettingsApi("/api/v4/settings/runtime", "PATCH", payload);
+          const res = await callSettingsApi("/api/v1/settings/runtime", "PATCH", payload);
           if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
@@ -1256,7 +1256,7 @@
             custom_email: emailMode === "custom" ? (document.getElementById("slCustomEmailInput")?.value || "").trim() : undefined,
             ocr_provider: ocrProvider
           };
-          const res = await callSettingsApi("/api/v4/settings/integrations", "PATCH", payload);
+          const res = await callSettingsApi("/api/v1/settings/integrations", "PATCH", payload);
           if (isLiveMode() !== modeAtStart || meta.seq !== saveSeq) return;
           if (!res.ok) {
             const errMsg = `외부 연동 설정 저장 실패 (${res.status || "연결 오류"}): ${res.data?.message || "입력값을 확인하세요."}`;

@@ -592,7 +592,7 @@
             syncDashObsFooter(0);
           }
         }
-        window.fdaiV4Table?.initSortable(document.getElementById("tbl-dashboard"));
+        window.fdaiV1Table?.initSortable(document.getElementById("tbl-dashboard"));
         applyDeepLinkSelection("dashboard", { fromHydration: true });
         ovTickerEngine.ingestDashboardData(data);
       }
@@ -819,8 +819,8 @@
           const cleanId = idStr.replace(/^rule:/i, "").trim();
           if (!rawName || /^[a-z0-9_.:/-]+$/i.test(rawName)) {
             const candidateId = rawName && !/^scope-[0-9a-f]+/i.test(rawName) ? rawName : cleanId;
-            if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.ruleId === "function" && candidateId) {
-              const ruleKo = String(window.fdaiV4Humanize.ruleId(candidateId) || "").trim();
+            if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.ruleId === "function" && candidateId) {
+              const ruleKo = String(window.fdaiV1Humanize.ruleId(candidateId) || "").trim();
               if (/[\uAC00-\uD7A3]/.test(ruleKo)) {
                 return ruleKo;
               }
@@ -1192,7 +1192,7 @@
             });
           }
           tbody.replaceChildren(frag);
-          window.fdaiV4Table?.initSortable(document.getElementById("ovOutcomeRuleTable"));
+          window.fdaiV1Table?.initSortable(document.getElementById("ovOutcomeRuleTable"));
         }
 
         const topBox = document.getElementById("ovOutcomeTopAlerts");

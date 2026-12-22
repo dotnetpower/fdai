@@ -172,8 +172,8 @@ bash scripts/security/run-full-scorecard.sh
 필요하지 않습니다.
 
 ```bash
-# 콘솔 웹(Pure-Rust Console v4) 실행 -> http://127.0.0.1:5290
-make console-v4-up
+# 콘솔 웹(Pure-Rust Console v1) 실행 -> http://127.0.0.1:5290
+make console-v1-up
 
 # Release Hub(Pure-Rust 서버 + 사전 빌드 UI) 실행 -> http://127.0.0.1:8022
 make release-hub-up
@@ -181,7 +181,7 @@ make release-hub-up
 # Lifecycle Hub(Azure 설치 마법사 + 플릿 UI) 실행 -> http://127.0.0.1:8021
 make lifecycle-hub-up
 
-# 또는 9개 Pure-Rust 서비스 전체 동시 실행(Core + Operator + Hubs + Console v4)
+# 또는 9개 Pure-Rust 서비스 전체 동시 실행(Core + Operator + Hubs + Console v1)
 make rust-fullstack-up
 # 전체 서비스 중지
 make rust-fullstack-down

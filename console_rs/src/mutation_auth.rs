@@ -1,6 +1,6 @@
-//! Unified fail-closed mutation authentication & CSRF origin guard for FDAI Console v4.
+//! Unified fail-closed mutation authentication & CSRF origin guard for FDAI Console v1.
 //!
-//! Single source of truth across Console v4 write domains (`settings`, `agent_gateway`,
+//! Single source of truth across Console v1 write domains (`settings`, `agent_gateway`,
 //! `governance`, `advisor`, `operations`, `agents`). Enforces:
 //! 1. Strict `Authorization` header syntax validation (rejects oversized or control-char headers).
 //! 2. Constant-time `x-fdai-operator-token` verification against `FDAI_OPERATOR_CONTROL_TOKEN` (>=16B).
@@ -249,7 +249,7 @@ pub fn has_env_authenticator_configured() -> bool {
         || is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
 }
 
-/// Core fail-closed mutation authentication verifier shared across all Console v4 write domains.
+/// Core fail-closed mutation authentication verifier shared across all Console v1 write domains.
 pub async fn verify_mutation_auth_with_token(
     headers: &HeaderMap,
     db_configured: bool,
@@ -340,7 +340,7 @@ pub async fn verify_mutation_auth_with_token(
         return Err((StatusCode::FORBIDDEN, "cross_origin_mutation_denied"));
     }
 
-    Ok(String::from("console-v4-offline-dryrun"))
+    Ok(String::from("console-v1-offline-dryrun"))
 }
 
 pub async fn verify_mutation_auth(

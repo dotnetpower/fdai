@@ -9,7 +9,7 @@
 
     function isDelibCanonicalRouteSupported() {
       if (isDelibPathLocation()) return true;
-      const boot = window.__FDAI_V4_BOOTSTRAP__;
+      const boot = window.__FDAI_V1_BOOTSTRAP__;
       return Boolean(
         boot && (
           boot.deliberationCanonicalRoutes
@@ -88,8 +88,8 @@
 
     const Sel = {
       api() {
-        return window.fdaiV4Selection && typeof window.fdaiV4Selection === "object"
-          ? window.fdaiV4Selection
+        return window.fdaiV1Selection && typeof window.fdaiV1Selection === "object"
+          ? window.fdaiV1Selection
           : null;
       },
       get() {
@@ -193,9 +193,9 @@
 
     const Shimmer = {
       api() {
-        return (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer === "object")
-          ? window.fdaiV4Shimmer
-          : (window.fdaiV4Live && window.fdaiV4Live.shimmer) || null;
+        return (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer === "object")
+          ? window.fdaiV1Shimmer
+          : (window.fdaiV1Live && window.fdaiV1Live.shimmer) || null;
       },
       fallbackTrigger(el, cls, ms) {
         if (!el || !(el instanceof Element)) return;
@@ -305,7 +305,7 @@
 
     let agentDetailAbortCtrl = null;
     async function fetchAgentRecentEvents(agentName) {
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || !isLiveModeNow() || typeof live.fetchJson !== "function") return;
       const a = AGENT_MAP[agentName];
       if (!a) return;
@@ -324,7 +324,7 @@
       let res;
       try {
         res = await live.fetchJson(
-          `/api/v4/agents/pantheon/${encodeURIComponent(a.id)}`,
+          `/api/v1/agents/pantheon/${encodeURIComponent(a.id)}`,
           ctrl ? { signal: ctrl.signal } : undefined
         );
       } catch (_err) {
@@ -655,8 +655,8 @@
       const askBtnClose = document.getElementById("fdaiDrawerAskChat");
       if (askBtnClose) delete askBtnClose.dataset.askPrompt;
       if (!opts || opts.clearSelection !== false) {
-        if (window.fdaiV4Selection && typeof window.fdaiV4Selection.clearSelectedItem === "function") {
-          window.fdaiV4Selection.clearSelectedItem();
+        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.clearSelectedItem === "function") {
+          window.fdaiV1Selection.clearSelectedItem();
         } else if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
           window.FdaiUrlState.set({ item: null });
         }
@@ -766,16 +766,16 @@
     }
 
     function i18nText(koText) {
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-        return window.fdaiV4I18n.t(koText);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+        return window.fdaiV1I18n.t(koText);
       }
       return String(koText ?? "");
     }
 
     function applyDomainI18nSync(rootEl) {
       if (!rootEl) return;
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn() && typeof window.fdaiV4I18n.apply === "function") {
-        window.fdaiV4I18n.apply("en", rootEl);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn() && typeof window.fdaiV1I18n.apply === "function") {
+        window.fdaiV1I18n.apply("en", rootEl);
       }
     }
 
@@ -811,8 +811,8 @@
 
     function exportCsvSafe(filename, headers, rows) {
       const translateCell = (val) => {
-        if (typeof val === "string" && window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn()) {
-          return window.fdaiV4I18n.t(val);
+        if (typeof val === "string" && window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) {
+          return window.fdaiV1I18n.t(val);
         }
         return val;
       };

@@ -2,14 +2,14 @@
 //! Owned by the `overview` domain stream.
 //!
 //! Pure-Rust Axum handlers for `/` and `/overview`, plus 8 JSON API endpoints:
-//! - `/api/v4/overview/summary`
-//! - `/api/v4/overview/dashboard`
-//! - `/api/v4/overview/resources`
-//! - `/api/v4/overview/outcomes`
-//! - `/api/v4/overview/control-assurance`
-//! - `/api/v4/overview/verticals`
-//! - `/api/v4/overview/cost-governance`
-//! - `/api/v4/overview/llm-cost`
+//! - `/api/v1/overview/summary`
+//! - `/api/v1/overview/dashboard`
+//! - `/api/v1/overview/resources`
+//! - `/api/v1/overview/outcomes`
+//! - `/api/v1/overview/control-assurance`
+//! - `/api/v1/overview/verticals`
+//! - `/api/v1/overview/cost-governance`
+//! - `/api/v1/overview/llm-cost`
 //!
 //! Preserves honest `not-measured` semantics: unreachable, unauthenticated, or
 //! unconfigured upstream collectors never fabricate `0` values.

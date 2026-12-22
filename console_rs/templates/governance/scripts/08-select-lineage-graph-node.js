@@ -558,7 +558,7 @@
         loadSampleLineageWebgl();
         return;
       }
-      const live = window.fdaiV4Live;
+      const live = window.fdaiV1Live;
       if (!live || typeof live.fetchJson !== "function") return;
       const normMode = "full";
       linGraphState.mode = normMode;
@@ -575,7 +575,7 @@
       const seq = ++linGraphState.reqSeq;
       const badge = document.getElementById("linWebglStatsBadge");
       if (badge && !linGraphState.nodes.length) setBadgeEl(badge, "neutral", "개념·상세 계통 로딩 중…", true);
-      const res = await live.fetchJson("/api/v4/governance/ontology/lineage/graph?mode=full");
+      const res = await live.fetchJson("/api/v1/governance/ontology/lineage/graph?mode=full");
       if (!isGovernanceLiveMode() || seq !== linGraphState.reqSeq) return;
       if (!res || !res.ok || !res.data || res.data.measurement_state !== "measured" || !res.data.data) {
         if (badge && !linGraphState.nodes.length) setBadgeEl(badge, "sec", "미측정 · 계통 API 연결 대기", true);

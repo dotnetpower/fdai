@@ -34,7 +34,7 @@ pub(super) async fn api_governance_rule_detail(
         StatusCode::OK,
         json!({
             "domain": "governance",
-            "endpoint": format!("/api/v4/governance/rules/{trimmed}"),
+            "endpoint": format!("/api/v1/governance/rules/{trimmed}"),
             "measurement_state": mstate,
             "data": data
         }),
@@ -132,7 +132,7 @@ pub(super) async fn api_governance_exemptions_list(
         StatusCode::OK,
         json!({
             "domain": "governance",
-            "endpoint": "/api/v4/governance/exemptions",
+            "endpoint": "/api/v1/governance/exemptions",
             "measurement_state": mstate,
             "data": data
         }),
@@ -151,7 +151,7 @@ pub(super) async fn api_governance_exemptions_create(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": "/api/v4/governance/exemptions",
+                    "endpoint": "/api/v1/governance/exemptions",
                     "error": err_val
                 }),
             );
@@ -165,7 +165,7 @@ pub(super) async fn api_governance_exemptions_create(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": "/api/v4/governance/exemptions",
+                    "endpoint": "/api/v1/governance/exemptions",
                     "error": err_val
                 }),
             );
@@ -179,7 +179,7 @@ pub(super) async fn api_governance_exemptions_create(
                     status,
                     json!({
                         "domain": "governance",
-                        "endpoint": "/api/v4/governance/exemptions",
+                        "endpoint": "/api/v1/governance/exemptions",
                         "core_sync_status": "upstream_rejected",
                         "error": err_val
                     }),
@@ -192,7 +192,7 @@ pub(super) async fn api_governance_exemptions_create(
             StatusCode::OK,
             json!({
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/exemptions",
+                "endpoint": "/api/v1/governance/exemptions",
                 "core_synced": core_sync_status == "synced",
                 "core_sync_status": core_sync_status,
                 "data": val
@@ -204,7 +204,7 @@ pub(super) async fn api_governance_exemptions_create(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": "/api/v4/governance/exemptions",
+                    "endpoint": "/api/v1/governance/exemptions",
                     "error": err_val
                 }),
             )
@@ -293,7 +293,7 @@ pub(super) async fn api_governance_exemptions_revoke(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                    "endpoint": format!("/api/v1/governance/exemptions/{}", exemption_id.trim()),
                     "error": err_val
                 }),
             );
@@ -307,7 +307,7 @@ pub(super) async fn api_governance_exemptions_revoke(
                     status,
                     json!({
                         "domain": "governance",
-                        "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                        "endpoint": format!("/api/v1/governance/exemptions/{}", exemption_id.trim()),
                         "error": err_val
                     }),
                 );
@@ -319,7 +319,7 @@ pub(super) async fn api_governance_exemptions_revoke(
             StatusCode::OK,
             json!({
                 "domain": "governance",
-                "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                "endpoint": format!("/api/v1/governance/exemptions/{}", exemption_id.trim()),
                 "core_synced": core_sync_status == "synced",
                 "core_sync_status": core_sync_status,
                 "data": val
@@ -331,7 +331,7 @@ pub(super) async fn api_governance_exemptions_revoke(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": format!("/api/v4/governance/exemptions/{}", exemption_id.trim()),
+                    "endpoint": format!("/api/v1/governance/exemptions/{}", exemption_id.trim()),
                     "error": err_val
                 }),
             )
@@ -358,7 +358,7 @@ pub(super) async fn api_governance_rule_candidates_list(
         StatusCode::OK,
         json!({
             "domain": "governance",
-            "endpoint": "/api/v4/governance/rules/candidates",
+            "endpoint": "/api/v1/governance/rules/candidates",
             "measurement_state": mstate,
             "data": data
         }),
@@ -377,7 +377,7 @@ pub(super) async fn api_governance_rule_candidates_register(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": "/api/v4/governance/rules/candidates",
+                    "endpoint": "/api/v1/governance/rules/candidates",
                     "error": err_val
                 }),
             );
@@ -389,7 +389,7 @@ pub(super) async fn api_governance_rule_candidates_register(
             StatusCode::CREATED,
             json!({
                 "domain": "governance",
-                "endpoint": "/api/v4/governance/rules/candidates",
+                "endpoint": "/api/v1/governance/rules/candidates",
                 "data": val
             }),
         ),
@@ -399,7 +399,7 @@ pub(super) async fn api_governance_rule_candidates_register(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": "/api/v4/governance/rules/candidates",
+                    "endpoint": "/api/v1/governance/rules/candidates",
                     "error": err_val
                 }),
             )
@@ -420,7 +420,7 @@ pub(super) async fn api_governance_rule_candidates_promote(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": format!("/api/v4/governance/rules/candidates/{}/promote", candidate_id.trim()),
+                    "endpoint": format!("/api/v1/governance/rules/candidates/{}/promote", candidate_id.trim()),
                     "error": err_val
                 }),
             );
@@ -432,7 +432,7 @@ pub(super) async fn api_governance_rule_candidates_promote(
             StatusCode::BAD_REQUEST,
             json!({
                 "domain": "governance",
-                "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
+                "endpoint": format!("/api/v1/governance/rules/candidates/{trimmed}/promote"),
                 "error": governance_error_payload("invalid_candidate_id", "Invalid candidate rule ID.")
             }),
         );
@@ -445,7 +445,7 @@ pub(super) async fn api_governance_rule_candidates_promote(
                 StatusCode::OK,
                 json!({
                     "domain": "governance",
-                    "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
+                    "endpoint": format!("/api/v1/governance/rules/candidates/{trimmed}/promote"),
                     "data": val
                 }),
             )
@@ -456,7 +456,7 @@ pub(super) async fn api_governance_rule_candidates_promote(
                 status,
                 json!({
                     "domain": "governance",
-                    "endpoint": format!("/api/v4/governance/rules/candidates/{trimmed}/promote"),
+                    "endpoint": format!("/api/v1/governance/rules/candidates/{trimmed}/promote"),
                     "error": err_val
                 }),
             )
@@ -484,7 +484,7 @@ pub(super) async fn api_governance_rule_activation_toggle(
         return json_no_store_status(
             StatusCode::BAD_REQUEST,
             json!({
-                "source": "console-v4-rust",
+                "source": "console-v1-rust",
                 "domain": "governance",
                 "error": {
                     "code": "invalid_rule_id",
@@ -497,7 +497,7 @@ pub(super) async fn api_governance_rule_activation_toggle(
         return json_no_store_status(
             StatusCode::BAD_REQUEST,
             json!({
-                "source": "console-v4-rust",
+                "source": "console-v1-rust",
                 "domain": "governance",
                 "error": {
                     "code": "missing_enabled",
@@ -516,7 +516,7 @@ pub(super) async fn api_governance_rule_activation_toggle(
         return json_no_store_status(
             StatusCode::BAD_REQUEST,
             json!({
-                "source": "console-v4-rust",
+                "source": "console-v1-rust",
                 "domain": "governance",
                 "rule_id": trimmed_id,
                 "severity": severity,
@@ -650,7 +650,7 @@ pub(super) async fn api_governance_rule_activation_toggle(
                 return json_no_store_status(
                     status,
                     json!({
-                        "source": "console-v4-rust",
+                        "source": "console-v1-rust",
                         "domain": "governance",
                         "endpoint": upstream_path,
                         "rule_id": trimmed_id,
@@ -764,7 +764,7 @@ pub(super) async fn api_governance_rule_activation_toggle(
     json_no_store_status(
         StatusCode::OK,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "governance",
             "endpoint": upstream_path,
             "measurement_state": "not-measured",
@@ -876,7 +876,7 @@ pub(super) async fn api_governance_rules_enforce_mandatory(
     json_no_store_status(
         StatusCode::OK,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "domain": "governance",
             "endpoint": upstream_path,
             "measurement_state": "not-measured",
@@ -899,7 +899,7 @@ pub(super) async fn api_governance_rules_findings_summary(
         &state,
         &headers,
         "/rules/findings-summary",
-        "/api/v4/governance/rules/findings-summary",
+        "/api/v1/governance/rules/findings-summary",
         json!({
             "panel": "rules",
             "distinguishes_unevaluated_from_zero": true
@@ -997,7 +997,7 @@ pub(super) async fn api_governance_ontology_graph(
         let db_payload = gov_repo::fetch_ontology_graph(&state.db).await;
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
-                "/api/v4/governance/ontology/graph",
+                "/api/v1/governance/ontology/graph",
                 db_payload,
                 contract,
             );
@@ -1104,7 +1104,7 @@ pub(super) async fn api_governance_ontology_instances(
         };
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
-                "/api/v4/governance/ontology/instances",
+                "/api/v1/governance/ontology/instances",
                 db_payload,
                 contract,
             );
@@ -1163,7 +1163,7 @@ pub(super) async fn api_governance_ontology_instances(
             gov_repo::fetch_ontology_instances(&state.db, search, rtype, lim, off).await;
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
-                "/api/v4/governance/ontology/instances",
+                "/api/v1/governance/ontology/instances",
                 db_payload,
                 contract,
             );
@@ -1198,7 +1198,7 @@ pub(super) async fn api_governance_ontology_instances_states(
         let db_payload = gov_repo::fetch_ontology_instances_states(&state.db).await;
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
-                "/api/v4/governance/ontology/instances/states",
+                "/api/v1/governance/ontology/instances/states",
                 db_payload,
                 contract,
             );
@@ -1281,7 +1281,7 @@ pub(super) async fn api_governance_ontology_instances_explore(
             gov_repo::fetch_ontology_instances_explore(&state.db, root, depth, lim).await;
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
-                "/api/v4/governance/ontology/instances/explore",
+                "/api/v1/governance/ontology/instances/explore",
                 db_payload,
                 contract,
             );
@@ -1349,7 +1349,7 @@ pub(super) async fn api_governance_ontology_lineage(
         let db_payload = gov_repo::fetch_lineage(&state.db, rid).await;
         if is_repo_measured(&db_payload) {
             return postgres_measured_envelope(
-                "/api/v4/governance/ontology/lineage",
+                "/api/v1/governance/ontology/lineage",
                 db_payload,
                 contract,
             );
@@ -1381,7 +1381,7 @@ pub(super) async fn api_governance_architecture(
         &headers,
         &primary,
         &fallback,
-        "/api/v4/governance/architecture",
+        "/api/v1/governance/architecture",
         json!({
             "panel": "architecture",
             "views": ["topo", "netpath"],
@@ -1428,7 +1428,7 @@ pub(super) async fn api_governance_blast_radius(
         &state,
         &headers,
         &primary,
-        "/api/v4/governance/blast-radius",
+        "/api/v1/governance/blast-radius",
         json!({
             "panel": "blast-radius",
             "simulation_only": true,
@@ -1468,7 +1468,7 @@ pub(super) async fn api_governance_promotion_gates(
         &state,
         &headers,
         &path,
-        "/api/v4/governance/promotion-gates",
+        "/api/v1/governance/promotion-gates",
         json!({
             "panel": "promotion-gates",
             "required_evidences": [
@@ -1496,7 +1496,7 @@ pub(super) fn validate_workflows_query(raw: Option<&str>) -> Result<(), &'static
     for pair in q.split('&').filter(|s| !s.is_empty()) {
         let key = pair.split('=').next().unwrap_or("").trim();
         if !matches!(key, "mode" | "template") {
-            return Err("unsupported query parameter for /api/v4/governance/workflows (allowed: mode, template)");
+            return Err("unsupported query parameter for /api/v1/governance/workflows (allowed: mode, template)");
         }
     }
     Ok(())
@@ -1617,7 +1617,7 @@ pub(super) async fn api_governance_workflows(
             gov_repo::fetch_workflows(&state.db, mode_owned.as_deref(), tmpl_owned.as_deref())
                 .await;
         if is_repo_measured(&data) {
-            return postgres_measured_envelope("/api/v4/governance/workflows", data, contract);
+            return postgres_measured_envelope("/api/v1/governance/workflows", data, contract);
         }
     }
     let path = build_upstream_path(
@@ -1646,7 +1646,7 @@ pub(super) async fn api_governance_workflows(
             gov_repo::fetch_workflows(&state.db, mode_owned.as_deref(), tmpl_owned.as_deref())
                 .await;
         if is_repo_measured(&data) {
-            return postgres_measured_envelope("/api/v4/governance/workflows", data, contract);
+            return postgres_measured_envelope("/api/v1/governance/workflows", data, contract);
         }
     }
     not_measured_response(&state, &path, &up_out, contract)
@@ -1656,7 +1656,7 @@ pub(super) async fn api_governance_workflows_validate(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/workflows/validate";
+    let ep = "/api/v1/governance/workflows/validate";
     let _actor = match check_doc_mutation_guards(&headers, ep, false).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -1681,7 +1681,7 @@ pub(super) async fn api_governance_workflows_draft_save(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let ep = "/api/v4/governance/workflows/drafts";
+    let ep = "/api/v1/governance/workflows/drafts";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -1717,7 +1717,7 @@ pub(super) async fn api_governance_workflows_draft_delete(
     headers: HeaderMap,
     AxumPath(draft_id): AxumPath<String>,
 ) -> Response {
-    let ep = "/api/v4/governance/workflows/drafts/{draft_id}";
+    let ep = "/api/v1/governance/workflows/drafts/{draft_id}";
     let actor = match check_doc_mutation_guards(&headers, ep, state.db.is_configured()).await {
         Ok(a) => a,
         Err(resp) => return resp,
@@ -1759,7 +1759,7 @@ pub(super) async fn api_governance_knowledge(
     handle_governance_knowledge(
         &state,
         &headers,
-        "/api/v4/governance/knowledge",
+        "/api/v1/governance/knowledge",
         &provider_filter,
         p_filter,
     )
@@ -1786,7 +1786,7 @@ pub(super) async fn api_governance_knowledge_provider(
             }),
         );
     }
-    let endpoint = format!("/api/v4/governance/knowledge/{norm}");
+    let endpoint = format!("/api/v1/governance/knowledge/{norm}");
     let filter_str = format!("provider={norm}");
     handle_governance_knowledge(
         &state,

@@ -1,5 +1,5 @@
 //! Domain registry uniting all 8 top-level menus (68 panels) + Component Catalog.
-//! Advisor (`/api/v4/advisor/*`) and Change Management (`/api/v4/changes/*`) REST APIs
+//! Advisor (`/api/v1/advisor/*`) and Change Management (`/api/v1/changes/*`) REST APIs
 //! are mounted inline across existing domains without adding a 9th top-level rail menu.
 
 pub mod advisor;
@@ -29,7 +29,7 @@ use serde_json::{json, Value};
 
 use crate::{
     shell::{
-        canonical_panel_path, finalize_v4_html_with_stencil, html_response_with_stencil_injected,
+        canonical_panel_path, finalize_v1_html_with_stencil, html_response_with_stencil_injected,
     },
     AppState,
 };
@@ -94,7 +94,7 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
                 }
                 let tpl = crate::template_loader::domain_html(dom);
                 let all_ids = domain_panel_ids(dom);
-                let html = finalize_v4_html_with_stencil(
+                let html = finalize_v1_html_with_stencil(
                     &tpl,
                     dom,
                     pid,

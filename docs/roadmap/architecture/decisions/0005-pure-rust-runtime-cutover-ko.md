@@ -60,7 +60,7 @@ Cargo 워크스페이스**(`Cargo.toml` + `Cargo.lock`)로 운영합니다.
      `services_rs/document-ingestion-api`, `services_rs/document-processing-worker`,
      `services_rs/isolated-executor`, `services_rs/system-knowledge-service`.
 3. **독립형 Pure-Rust 운영자 콘솔 (`console_rs/`):**
-   - `fdai-console-v4`는 내장 템플릿, 모듈화된 바닐라 JS/CSS 자산, 라이브 PostgreSQL 조회
+   - `fdai-console-v1`는 내장 템플릿, 모듈화된 바닐라 JS/CSS 자산, 라이브 PostgreSQL 조회
      데이터, 스트리밍 채팅, Typst 기반 PDF 보고서 생성을 포함한 운영자 UI를 Axum
      (`http://127.0.0.1:5290`)으로 직접 제공합니다.
 4. **수명 주기, 확장, 도구, 벤치마크:**
@@ -101,7 +101,7 @@ Cargo 워크스페이스**(`Cargo.toml` + `Cargo.lock`)로 운영합니다.
 ## 영향
 
 - **긍정적 영향:** 헥사고널 코어 격리, `unsafe_code = "forbid"`, 엄격한 Clippy 규칙의
-  컴파일 타임 강제, 단일 잠금 파일(`Cargo.lock`), 빠른 로컬 기동(`make console-v4-up`,
+  컴파일 타임 강제, 단일 잠금 파일(`Cargo.lock`), 빠른 로컬 기동(`make console-v1-up`,
   `make rust-fullstack-up`), 최소 CVE 표면의 Distroless 런타임 이미지 확보.
 - **부정적 영향:** 기여자는 Rust stable 도구 체인(`rustup` / `cargo`)이 필요하며, 빌드
   캐시가 없는 초기 콜드 컴파일 시간은 인터프리터 기동보다 깁니다.

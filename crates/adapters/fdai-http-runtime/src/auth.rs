@@ -1630,7 +1630,7 @@ fn verify_easy_auth_assertion_jwt(
     build_verified_identity_from_claims(&claims, group_ids)
 }
 
-/// Verifies an internal HS256 Easy Auth assertion JWT minted by Console v4 using the shared
+/// Verifies an internal HS256 Easy Auth assertion JWT minted by Console v1 using the shared
 /// HMAC secret (without requiring Entra JWKS network calls).
 pub fn verify_easy_auth_assertion_jwt_for_secret(
     token: &str,

@@ -1,6 +1,6 @@
-/* FDAI Console v4 - Overview Domain i18n Catalog & Pattern Rules (ko -> en)
+/* FDAI Console v1 - Overview Domain i18n Catalog & Pattern Rules (ko -> en)
  *
- * Registered via window.fdaiV4I18n.registerCatalog / registerRules (with load-order-safe queues).
+ * Registered via window.fdaiV1I18n.registerCatalog / registerRules (with load-order-safe queues).
  * Covers all 7 overview panels: dashboard, resources, operating-outcomes,
  * control-assurance, verticals, cost-governance, llm-cost, plus Rust API labels & drawers.
  */
@@ -12,8 +12,8 @@
   function tr(seg) {
     const s = String(seg == null ? "" : seg).trim();
     if (!s || !KO_RE.test(s)) return s;
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-      return window.fdaiV4I18n.translate(s);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+      return window.fdaiV1I18n.translate(s);
     }
     return s;
   }
@@ -1732,9 +1732,9 @@
   ];
 
   // Register immediately if engine is already present, and also queue for load-order independence.
-  if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerCatalog === "function") {
-    window.fdaiV4I18n.registerCatalog(OVERVIEW_CATALOG);
-    window.fdaiV4I18n.registerRules(OVERVIEW_RULES);
+  if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerCatalog === "function") {
+    window.fdaiV1I18n.registerCatalog(OVERVIEW_CATALOG);
+    window.fdaiV1I18n.registerRules(OVERVIEW_RULES);
   } else {
     (window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || []).push(OVERVIEW_CATALOG);
     (window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || []).push(OVERVIEW_RULES);

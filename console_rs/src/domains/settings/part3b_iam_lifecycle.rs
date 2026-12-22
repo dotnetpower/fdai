@@ -1,4 +1,4 @@
-//! IAM lifecycle guards and audited revocation handlers for FDAI Console v4 Settings.
+//! IAM lifecycle guards and audited revocation handlers for FDAI Console v1 Settings.
 //!
 //! Enforces:
 //! - Collision-free IAM request identifiers (epoch ms + atomic sequence).
@@ -44,7 +44,7 @@ pub(super) fn is_placeholder_dev_principal(subject_id: &str, username: &str) -> 
                     | "dev-operator@local"
                     | "local-dev-operator"
                     | "local-dev@localhost"
-                    | "console-v4-operator"
+                    | "console-v1-operator"
                     | "anonymous"
             )
     };
@@ -716,7 +716,7 @@ pub(super) async fn api_settings_iam_user_revoke(
         .and_then(Value::as_str)
         .map(str::to_string);
     let fallback_actor =
-        if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
+        if state.db.is_configured() || verified_caller != "console-v1-offline-dryrun" {
             Some(verified_caller.as_str())
         } else {
             req.actor_subject_id.as_deref()
@@ -727,7 +727,7 @@ pub(super) async fn api_settings_iam_user_revoke(
         .map(str::trim)
         .unwrap_or("");
     let revoked_by = if effective_actor.is_empty() {
-        "console-v4-operator"
+        "console-v1-operator"
     } else {
         effective_actor
     };
@@ -823,7 +823,7 @@ pub(super) async fn api_settings_iam_user_revoke(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-iam",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -888,14 +888,14 @@ pub(super) async fn api_settings_iam_assignment_revoke(
         }
     };
 
-    let revoked_by = if state.db.is_configured() || verified_caller != "console-v4-offline-dryrun" {
+    let revoked_by = if state.db.is_configured() || verified_caller != "console-v1-offline-dryrun" {
         verified_caller.as_str()
     } else {
         req.actor_subject_id
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("console-v4-operator")
+            .unwrap_or("console-v1-operator")
     };
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -979,7 +979,7 @@ pub(super) async fn api_settings_iam_assignment_revoke(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-iam",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },

@@ -1,4 +1,4 @@
-//! Change Management Pure-Rust API (`/api/v4/changes/*`).
+//! Change Management Pure-Rust API (`/api/v1/changes/*`).
 //!
 //! Integrated inline across the existing 8 top-level Console domains (zero 9th rail menu),
 //! backing the 3 minimal subpanels (`change-requests`, `change-calendar`, `change-policies`)
@@ -96,15 +96,15 @@ pub fn router() -> Router<AppState> {
             get(|| async { Redirect::permanent("/governance/change-policies") }),
         )
         // Versioned Pure-Rust REST APIs
-        .route("/api/v4/changes/overview", get(api_changes_overview))
-        .route("/api/v4/changes/requests", get(api_changes_requests))
-        .route("/api/v4/changes/calendar", get(api_changes_calendar))
-        .route("/api/v4/changes/policies", get(api_changes_policies))
+        .route("/api/v1/changes/overview", get(api_changes_overview))
+        .route("/api/v1/changes/requests", get(api_changes_requests))
+        .route("/api/v1/changes/calendar", get(api_changes_calendar))
+        .route("/api/v1/changes/policies", get(api_changes_policies))
         .route(
-            "/api/v4/changes/unauthorized",
+            "/api/v1/changes/unauthorized",
             get(api_changes_unauthorized),
         )
-        .route("/api/v4/changes/evaluate", post(api_changes_evaluate))
+        .route("/api/v1/changes/evaluate", post(api_changes_evaluate))
 }
 
 async fn api_changes_overview(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -221,7 +221,7 @@ mod tests {
         }
 
         if let Ok(req) = Request::builder()
-            .uri("/api/v4/changes/overview")
+            .uri("/api/v1/changes/overview")
             .body(Body::empty())
         {
             let Ok(resp) = app.clone().oneshot(req).await;
@@ -273,7 +273,7 @@ mod tests {
         });
         let req = Request::builder()
             .method("POST")
-            .uri("/api/v4/changes/evaluate")
+            .uri("/api/v1/changes/evaluate")
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()));
         assert!(req.is_ok());

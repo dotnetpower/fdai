@@ -584,22 +584,22 @@ pub(super) const PANELS: [&str; 15] = [
 ];
 
 pub(super) const API_ENDPOINTS: [&str; 16] = [
-    "/api/v4/governance/summary",
-    "/api/v4/governance/rules",
-    "/api/v4/governance/rules/findings-summary",
-    "/api/v4/governance/ontology/graph",
-    "/api/v4/governance/ontology/instances",
-    "/api/v4/governance/architecture",
-    "/api/v4/governance/blast-radius",
-    "/api/v4/governance/promotion-gates",
-    "/api/v4/governance/workflows",
-    "/api/v4/governance/knowledge",
-    "/api/v4/governance/documents",
-    "/api/v4/governance/trust-routing",
-    "/api/v4/governance/scope",
-    "/api/v4/governance/security/posture",
-    "/api/v4/governance/security/cves",
-    "/api/v4/governance/security/unknown-vulns",
+    "/api/v1/governance/summary",
+    "/api/v1/governance/rules",
+    "/api/v1/governance/rules/findings-summary",
+    "/api/v1/governance/ontology/graph",
+    "/api/v1/governance/ontology/instances",
+    "/api/v1/governance/architecture",
+    "/api/v1/governance/blast-radius",
+    "/api/v1/governance/promotion-gates",
+    "/api/v1/governance/workflows",
+    "/api/v1/governance/knowledge",
+    "/api/v1/governance/documents",
+    "/api/v1/governance/trust-routing",
+    "/api/v1/governance/scope",
+    "/api/v1/governance/security/posture",
+    "/api/v1/governance/security/cves",
+    "/api/v1/governance/security/unknown-vulns",
 ];
 
 pub fn panel_ids() -> &'static [&'static str] {
@@ -613,227 +613,227 @@ pub fn api_endpoints() -> &'static [&'static str] {
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/governance", get(page_governance))
-        .route("/api/v4/governance/summary", get(api_governance_summary))
-        .route("/api/v4/governance/rules", get(api_governance_rules))
+        .route("/api/v1/governance/summary", get(api_governance_summary))
+        .route("/api/v1/governance/rules", get(api_governance_rules))
         .route(
-            "/api/v4/governance/rules/{rule_id}",
+            "/api/v1/governance/rules/{rule_id}",
             get(api_governance_rule_detail),
         )
         .route(
-            "/api/v4/governance/rules/{rule_id}/activation",
+            "/api/v1/governance/rules/{rule_id}/activation",
             patch(
                 api_governance_rule_activation_toggle
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/rules/{rule_id}/request-verify",
+            "/api/v1/governance/rules/{rule_id}/request-verify",
             post(
                 api_governance_rule_request_verify
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/rules/enforce-mandatory",
+            "/api/v1/governance/rules/enforce-mandatory",
             post(
                 api_governance_rules_enforce_mandatory
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/rules/findings-summary",
+            "/api/v1/governance/rules/findings-summary",
             get(api_governance_rules_findings_summary),
         )
         .route(
-            "/api/v4/governance/assessments/interviews",
+            "/api/v1/governance/assessments/interviews",
             get(api_governance_assessment_interviews_list).post(
                 api_governance_assessment_interviews_save
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/interviews/queue",
+            "/api/v1/governance/interviews/queue",
             get(api_governance_interviews_queue),
         )
         .route(
-            "/api/v4/governance/exemptions",
+            "/api/v1/governance/exemptions",
             get(api_governance_exemptions_list).post(
                 api_governance_exemptions_create
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/exemptions/{exemption_id}",
+            "/api/v1/governance/exemptions/{exemption_id}",
             delete(api_governance_exemptions_revoke),
         )
         .route(
-            "/api/v4/governance/rules/candidates",
+            "/api/v1/governance/rules/candidates",
             get(api_governance_rule_candidates_list).post(
                 api_governance_rule_candidates_register
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/rules/candidates/{candidate_id}/promote",
+            "/api/v1/governance/rules/candidates/{candidate_id}/promote",
             post(api_governance_rule_candidates_promote)
                 .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
         )
         .route(
-            "/api/v4/governance/ontology/graph",
+            "/api/v1/governance/ontology/graph",
             get(api_governance_ontology_graph),
         )
         .route(
-            "/api/v4/governance/ontology/instances",
+            "/api/v1/governance/ontology/instances",
             get(api_governance_ontology_instances),
         )
         .route(
-            "/api/v4/governance/ontology/instances/states",
+            "/api/v1/governance/ontology/instances/states",
             get(api_governance_ontology_instances_states),
         )
         .route(
-            "/api/v4/governance/ontology/instances/explore",
+            "/api/v1/governance/ontology/instances/explore",
             get(api_governance_ontology_instances_explore),
         )
         .route(
-            "/api/v4/governance/ontology/lineage",
+            "/api/v1/governance/ontology/lineage",
             get(api_governance_ontology_lineage),
         )
         .route(
-            "/api/v4/governance/ontology/lineage/graph",
+            "/api/v1/governance/ontology/lineage/graph",
             get(api_governance_ontology_lineage_graph),
         )
         .route(
-            "/api/v4/governance/architecture",
+            "/api/v1/governance/architecture",
             get(api_governance_architecture),
         )
         .route(
-            "/api/v4/governance/blast-radius",
+            "/api/v1/governance/blast-radius",
             get(api_governance_blast_radius),
         )
         .route(
-            "/api/v4/governance/promotion-gates",
+            "/api/v1/governance/promotion-gates",
             get(api_governance_promotion_gates),
         )
         .route(
-            "/api/v4/governance/workflows",
+            "/api/v1/governance/workflows",
             get(api_governance_workflows),
         )
         .route(
-            "/api/v4/governance/workflows/validate",
+            "/api/v1/governance/workflows/validate",
             post(api_governance_workflows_validate.layer(DefaultBodyLimit::max(64 * 1024))),
         )
         .route(
-            "/api/v4/governance/workflows/drafts",
+            "/api/v1/governance/workflows/drafts",
             post(api_governance_workflows_draft_save.layer(DefaultBodyLimit::max(64 * 1024))),
         )
         .route(
-            "/api/v4/governance/workflows/drafts/{draft_id}",
+            "/api/v1/governance/workflows/drafts/{draft_id}",
             delete(api_governance_workflows_draft_delete),
         )
         .route(
-            "/api/v4/governance/knowledge",
+            "/api/v1/governance/knowledge",
             get(api_governance_knowledge),
         )
         .route(
-            "/api/v4/governance/knowledge/{provider}",
+            "/api/v1/governance/knowledge/{provider}",
             get(api_governance_knowledge_provider),
         )
         .route(
-            "/api/v4/governance/documents",
+            "/api/v1/governance/documents",
             get(api_governance_documents)
                 .post(api_governance_documents_save.layer(DefaultBodyLimit::max(2 * 1024 * 1024))),
         )
         .route(
-            "/api/v4/governance/documents/analyze-upload",
+            "/api/v1/governance/documents/analyze-upload",
             post(
                 api_governance_documents_analyze_upload
                     .layer(DefaultBodyLimit::max(6 * 1024 * 1024)),
             ),
         )
         .route(
-            "/api/v4/governance/documents/commit-upload",
+            "/api/v1/governance/documents/commit-upload",
             post(
                 api_governance_documents_commit_upload
                     .layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
             ),
         )
         .route(
-            "/api/v4/governance/documents/causal-infer",
+            "/api/v1/governance/documents/causal-infer",
             post(api_governance_documents_causal_infer.layer(DefaultBodyLimit::max(256 * 1024))),
         )
         .route(
-            "/api/v4/governance/documents/{doc_id}/toggle-active",
+            "/api/v1/governance/documents/{doc_id}/toggle-active",
             post(
                 api_governance_documents_toggle_active
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/documents/{doc_id}/revert",
+            "/api/v1/governance/documents/{doc_id}/revert",
             post(
                 api_governance_documents_revert
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/documents/reconcile",
+            "/api/v1/governance/documents/reconcile",
             post(
                 api_governance_documents_reconcile
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/documents/{doc_id}/distill",
+            "/api/v1/governance/documents/{doc_id}/distill",
             post(
                 api_governance_documents_distill
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/documents/{doc_id}",
+            "/api/v1/governance/documents/{doc_id}",
             axum::routing::delete(api_governance_documents_delete),
         )
         .route(
-            "/api/v4/governance/trust-routing",
+            "/api/v1/governance/trust-routing",
             get(api_governance_trust_routing),
         )
-        .route("/api/v4/governance/scope", get(api_governance_scope))
+        .route("/api/v1/governance/scope", get(api_governance_scope))
         .route(
-            "/api/v4/governance/frameworks",
+            "/api/v1/governance/frameworks",
             get(api_governance_frameworks),
         )
         .route(
-            "/api/v4/governance/frameworks/summary",
+            "/api/v1/governance/frameworks/summary",
             get(api_governance_frameworks_summary),
         )
         .route(
-            "/api/v4/governance/security/posture",
+            "/api/v1/governance/security/posture",
             get(api_governance_security_posture),
         )
         .route(
-            "/api/v4/governance/security/cves",
+            "/api/v1/governance/security/cves",
             get(api_governance_security_cves),
         )
         .route(
-            "/api/v4/governance/security/cves/sync",
+            "/api/v1/governance/security/cves/sync",
             post(
                 api_governance_security_cves_sync
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
         .route(
-            "/api/v4/governance/security/unknown-vulns",
+            "/api/v1/governance/security/unknown-vulns",
             get(api_governance_security_unknown_vulns),
         )
         .route(
-            "/api/v4/governance/security/subscription-shield",
+            "/api/v1/governance/security/subscription-shield",
             get(api_governance_security_subscription_shield),
         )
 }
 
 pub(super) async fn page_governance(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("governance");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "governance",
         "rules",
@@ -1433,7 +1433,7 @@ pub(super) async fn api_governance_summary(
             );
             if is_repo_measured(&onto) || is_repo_measured(&rules) {
                 return postgres_measured_envelope(
-                    "/api/v4/governance/summary",
+                    "/api/v1/governance/summary",
                     json!({
                         "measurement_status": "measured",
                         "source": "postgres-direct",
@@ -1468,7 +1468,7 @@ pub(super) async fn api_governance_summary(
     json_no_store_response(json!({
         "source": "operator-service",
         "domain": "governance",
-        "endpoint": "/api/v4/governance/summary",
+        "endpoint": "/api/v1/governance/summary",
         "measurement_state": measurement_state,
         "measurement_status": measurement_state,
         "execution_authority": false,
@@ -1651,13 +1651,13 @@ pub(super) async fn api_governance_rules(
                         RulesListCacheEntry {
                             fetched_at: Instant::now(),
                             is_postgres: true,
-                            endpoint: "/api/v4/governance/rules".to_string(),
+                            endpoint: "/api/v1/governance/rules".to_string(),
                             payload: db_payload.clone(),
                         },
                     );
                 }
             }
-            return postgres_measured_envelope("/api/v4/governance/rules", db_payload, contract);
+            return postgres_measured_envelope("/api/v1/governance/rules", db_payload, contract);
         }
     }
     let _ = requires_pg_local_filter;
@@ -1744,13 +1744,13 @@ pub(super) async fn api_governance_rules(
                         RulesListCacheEntry {
                             fetched_at: Instant::now(),
                             is_postgres: true,
-                            endpoint: "/api/v4/governance/rules".to_string(),
+                            endpoint: "/api/v1/governance/rules".to_string(),
                             payload: db_payload.clone(),
                         },
                     );
                 }
             }
-            return postgres_measured_envelope("/api/v4/governance/rules", db_payload, contract);
+            return postgres_measured_envelope("/api/v1/governance/rules", db_payload, contract);
         }
     }
     not_measured_response(&state, &path, &outcome, contract)

@@ -40,23 +40,23 @@ pub fn router() -> Router<AppState> {
             "/labs/labs",
             get(|| async { axum::response::Redirect::permanent("/labs") }),
         )
-        .route("/api/v4/labs/summary", get(api_labs_summary))
-        .route("/api/v4/labs/aks-commerce", get(api_labs_aks_commerce))
-        .route("/api/v4/labs/assurance-twin", get(api_labs_assurance_twin))
+        .route("/api/v1/labs/summary", get(api_labs_summary))
+        .route("/api/v1/labs/aks-commerce", get(api_labs_aks_commerce))
+        .route("/api/v1/labs/assurance-twin", get(api_labs_assurance_twin))
         .route(
-            "/api/v4/labs/assurance-twin/simulate",
+            "/api/v1/labs/assurance-twin/simulate",
             post(api_labs_assurance_twin_simulate),
         )
         .route(
-            "/api/v4/labs/forecast-learning",
+            "/api/v1/labs/forecast-learning",
             get(api_labs_forecast_learning),
         )
         .route(
-            "/api/v4/labs/conversation-assurance",
+            "/api/v1/labs/conversation-assurance",
             get(api_labs_conversation_assurance),
         )
         .route(
-            "/api/v4/labs/context-comparisons",
+            "/api/v1/labs/context-comparisons",
             get(api_labs_context_comparisons),
         )
 }
@@ -124,44 +124,44 @@ pub(super) fn lab_modules_catalog() -> Value {
     json!([
         {
             "id": "aks-commerce",
-            "api": "/api/v4/labs/aks-commerce",
+            "api": "/api/v1/labs/aks-commerce",
             "upstream": "/aks-commerce/overview",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "assurance-twin",
-            "api": "/api/v4/labs/assurance-twin",
+            "api": "/api/v1/labs/assurance-twin",
             "upstream": "/assurance-twin/posture",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "forecast-learning",
-            "api": "/api/v4/labs/forecast-learning",
+            "api": "/api/v1/labs/forecast-learning",
             "upstream": "/forecast-learning",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "conversation-assurance",
-            "api": "/api/v4/labs/conversation-assurance",
+            "api": "/api/v1/labs/conversation-assurance",
             "upstream": "/conversation-assurance",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "context-selection-comparisons",
-            "api": "/api/v4/labs/context-comparisons",
+            "api": "/api/v1/labs/context-comparisons",
             "upstream": "/context-selection-comparisons",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "agent-gateway",
-            "api": "/api/v4/labs/agent-gateway/summary",
-            "upstream": "/api/v4/labs/agent-gateway",
+            "api": "/api/v1/labs/agent-gateway/summary",
+            "upstream": "/api/v1/labs/agent-gateway",
             "sandbox_scope": SANDBOX_SCOPE
         },
         {
             "id": "threat-map",
-            "api": "/api/v4/operations/threat-map",
-            "upstream": "/api/v4/operations/threat-map",
+            "api": "/api/v1/operations/threat-map",
+            "upstream": "/api/v1/operations/threat-map",
             "sandbox_scope": SANDBOX_SCOPE
         }
     ])
@@ -274,7 +274,7 @@ pub(super) fn build_bad_request_response(panel: &str, endpoint: &str, message: &
     json_lab_response(
         StatusCode::BAD_REQUEST,
         json!({
-            "source": "console-v4-rust",
+            "source": "console-v1-rust",
             "schema_version": SCHEMA_VERSION,
             "domain": "labs",
             "panel": panel,
@@ -431,7 +431,7 @@ where
 
 pub(super) async fn page_labs(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("labs");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "labs",
         "labs",
@@ -441,7 +441,7 @@ pub(super) async fn page_labs(State(state): State<AppState>) -> Response {
             "isolatedSandbox": true,
             "sandboxScope": SANDBOX_SCOPE,
             "schemaVersion": SCHEMA_VERSION,
-            "apiBase": "/api/v4/labs"
+            "apiBase": "/api/v1/labs"
         }),
         state.stencil_script_tag(),
     );
@@ -903,7 +903,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
         Err(msg) => {
             return build_bad_request_response(
                 "assurance-twin",
-                "/api/v4/labs/assurance-twin/simulate",
+                "/api/v1/labs/assurance-twin/simulate",
                 msg,
             );
         }
@@ -912,7 +912,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
     if req.branches.is_empty() || req.branches.len() > 8 {
         return build_bad_request_response(
             "assurance-twin",
-            "/api/v4/labs/assurance-twin/simulate",
+            "/api/v1/labs/assurance-twin/simulate",
             "branches must contain between 1 and 8 scenarios",
         );
     }
@@ -922,7 +922,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
     {
         return build_bad_request_response(
             "assurance-twin",
-            "/api/v4/labs/assurance-twin/simulate",
+            "/api/v1/labs/assurance-twin/simulate",
             "steps must be 1..=32 and damping must be within 0.05..=0.95",
         );
     }
@@ -937,7 +937,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
     let Some(model) = twin_scenario_model(req.scenario_kind.trim(), blast_count) else {
         return build_bad_request_response(
             "assurance-twin",
-            "/api/v4/labs/assurance-twin/simulate",
+            "/api/v1/labs/assurance-twin/simulate",
             "unsupported scenario_kind; allowed: scale_capacity, network_policy, region_failover, cost_sku_rightsize",
         );
     };
@@ -950,7 +950,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
             _ => {
                 return build_bad_request_response(
                     "assurance-twin",
-                    "/api/v4/labs/assurance-twin/simulate",
+                    "/api/v1/labs/assurance-twin/simulate",
                     "each branch_id must be a safe non-empty identifier",
                 );
             }
@@ -958,7 +958,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
         if !b.do_value.is_finite() || b.do_value.abs() > 100.0 {
             return build_bad_request_response(
                 "assurance-twin",
-                "/api/v4/labs/assurance-twin/simulate",
+                "/api/v1/labs/assurance-twin/simulate",
                 "branch do_value must be finite and within -100..=100",
             );
         }
@@ -1001,7 +1001,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
         Err(err) => {
             return build_bad_request_response(
                 "assurance-twin",
-                "/api/v4/labs/assurance-twin/simulate",
+                "/api/v1/labs/assurance-twin/simulate",
                 err,
             );
         }
@@ -1103,7 +1103,7 @@ pub(super) async fn api_labs_assurance_twin_simulate(
     build_measured_response_with_source(
         source,
         "assurance-twin",
-        "/api/v4/labs/assurance-twin/simulate",
+        "/api/v1/labs/assurance-twin/simulate",
         json!({
             "execution_authority": report.execution_authority,
             "scenario_kind": req.scenario_kind,

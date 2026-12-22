@@ -1,5 +1,5 @@
 //! Pure-Rust Autonomous SREGym Agent Driver wired to FDAI's Benchmark Chat Channel
-//! (`/api/v4/chat/benchmark`, running HOT + Pearl Rung 2/3 Causal Twin + keyless `mini` model).
+//! (`/api/v1/chat/benchmark`, running HOT + Pearl Rung 2/3 Causal Twin + keyless `mini` model).
 //!
 //! Anti-cheat & safety invariants:
 //! - Zero fault-specific prompt prescriptions (100% general-purpose SRE investigation loop).
@@ -38,7 +38,7 @@ impl Default for SregymDriverConfig {
     fn default() -> Self {
         Self {
             conductor_url: String::from("http://127.0.0.1:8000"),
-            channel_url: String::from("http://127.0.0.1:5290/api/v4/chat/benchmark"),
+            channel_url: String::from("http://127.0.0.1:5290/api/v1/chat/benchmark"),
             model_preference: String::from("mini"),
             kubeconfig: None,
             trajectory_path: PathBuf::from(".fdai/leaderboards/sregym/trajectories/latest.events.jsonl"),

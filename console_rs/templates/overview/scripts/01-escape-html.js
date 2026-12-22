@@ -301,8 +301,8 @@
       }
 
       function isLiveModeActive() {
-        return window.fdaiV4Live && typeof window.fdaiV4Live.isLiveMode === "function"
-          ? window.fdaiV4Live.isLiveMode()
+        return window.fdaiV1Live && typeof window.fdaiV1Live.isLiveMode === "function"
+          ? window.fdaiV1Live.isLiveMode()
           : !document.querySelector('[data-data-mode="sample"].is-active');
       }
 
@@ -337,7 +337,7 @@
         }, durationMs || 1800);
       }
 
-      const OV_PREFS_KEY = "fdai_v4_overview_prefs_v1";
+      const OV_PREFS_KEY = "fdai_v1_overview_prefs_v1";
       function loadOvViewPrefs() {
         try {
           const raw = window.sessionStorage.getItem(OV_PREFS_KEY);
@@ -664,7 +664,7 @@
         }
         resState.selectedId = item.id;
         if (syncUrl && item.id) {
-          if (window.fdaiV4Selection && typeof window.fdaiV4Selection.setSelectedItem === "function") {
+          if (window.fdaiV1Selection && typeof window.fdaiV1Selection.setSelectedItem === "function") {
             ovSetSelectedItem(item.id, true);
           } else if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
             window.FdaiUrlState.set({ item: item.id }, { push: false });
@@ -837,8 +837,8 @@
           sampleBtn.click();
           return;
         }
-        if (window.fdaiV4DataMode && typeof window.fdaiV4DataMode.set === "function") {
-          window.fdaiV4DataMode.set("sample");
+        if (window.fdaiV1DataMode && typeof window.fdaiV1DataMode.set === "function") {
+          window.fdaiV1DataMode.set("sample");
         }
       }
 
@@ -1381,7 +1381,7 @@
             });
             tbl.appendChild(tbody);
             listPane.replaceChildren(tbl);
-            window.fdaiV4Table?.initSortable(tbl);
+            window.fdaiV1Table?.initSortable(tbl);
             if (typeof window.fdaiAttachColumnPicker === "function") {
               window.fdaiAttachColumnPicker(tbl, "overview:resources");
             }

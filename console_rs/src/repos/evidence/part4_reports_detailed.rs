@@ -12,7 +12,7 @@ pub async fn fetch_reports_detailed(
     if !db.is_configured() {
         return db.not_measured(
             "evidence",
-            "/api/v4/evidence/reports/detailed",
+            "/api/v1/evidence/reports/detailed",
             "postgres_unconfigured",
         );
     }
@@ -277,7 +277,7 @@ pub async fn fetch_reports_detailed(
     let Ok(cr) = cnt_res else {
         return db.not_measured(
             "evidence",
-            "/api/v4/evidence/reports/detailed",
+            "/api/v1/evidence/reports/detailed",
             "postgres_unreachable",
         );
     };

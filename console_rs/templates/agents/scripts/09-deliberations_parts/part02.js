@@ -1233,7 +1233,7 @@
       try {
         const fetchOpts = { headers: { Accept: "application/json" } };
         if (delibDetailAbortCtrl) fetchOpts.signal = delibDetailAbortCtrl.signal;
-        const res = await fetch(`/api/v4/agents/deliberations/${encodeURIComponent(sessionId)}`, fetchOpts);
+        const res = await fetch(`/api/v1/agents/deliberations/${encodeURIComponent(sessionId)}`, fetchOpts);
         if (!res.ok || mySeq !== delibState.detailReqSeq) return;
         const env = await res.json();
         const sess = env && env.data && env.data.session;
@@ -1299,7 +1299,7 @@
         const prevIds = new Set(delibState.sessions.map((s) => s.id));
         const fetchOpts = { headers: { Accept: "application/json" } };
         if (reqCtrl) fetchOpts.signal = reqCtrl.signal;
-        const res = await fetch("/api/v4/agents/deliberations?limit=40", fetchOpts);
+        const res = await fetch("/api/v1/agents/deliberations?limit=40", fetchOpts);
         if (mySeq !== delibState.overviewReqSeq) return;
         if (res.ok) {
           const env = await res.json();

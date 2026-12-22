@@ -152,11 +152,18 @@ fn verify_catalog_selection(
             (_, images) = extract_manifest_images(&json!({"images": workloads}));
         }
     }
-    let selected = ["console-v4", "operator-service", "core-control-plane"]
+    let selected = ["console-v1", "operator-service", "core-control-plane"]
         .into_iter()
         .map(|component| {
             let digest = images
                 .remove(component)
+                .or_else(|| {
+                    if component == "console-v1" {
+                        images.remove("console-v4")
+                    } else {
+                        None
+                    }
+                })
                 .filter(|digest| is_valid_sha256_digest(digest))
                 .ok_or("The signed manifest is missing an application image digest.")?;
             Ok((component.to_owned(), digest))
@@ -187,7 +194,7 @@ mod tests {
         let entry = |id: &str, recalled: Option<&str>| {
             let manifest = json!({
                 "release_id": id, "source_commit": "a".repeat(40),
-                "workloads": {"console-v4": digest, "operator-service": digest, "core-control-plane": digest},
+                "workloads": {"console-v1": digest, "operator-service": digest, "core-control-plane": digest},
             }).to_string();
             let signature = STANDARD.encode(signer.sign(manifest.as_bytes()).as_ref());
             json!({"id": id, "manifest": manifest, "signature": signature, "published_at": at, "recalled_at": recalled})
@@ -212,7 +219,7 @@ mod tests {
         };
         let selected = select(raw.as_bytes(), "RELEASE", None, now)?;
         assert_eq!(selected.release_version, "1.10.0");
-        assert_eq!(&selected.images["console-v4"], &digest);
+        assert_eq!(&selected.images["console-v1"], &digest);
         assert!(select(raw.as_bytes(), "RELEASE", Some("9.0.0"), now).is_err());
         assert!(select(raw.as_bytes(), "OTHER", None, now).is_err());
         assert!(select(raw.as_bytes(), "RELEASE", None, now + 3600).is_err());

@@ -26,7 +26,7 @@
     };
 
     function delibIsEn() {
-      return !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+      return !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
     }
 
     function delibPickBi(koVal, enVal) {
@@ -388,7 +388,7 @@
       if (!session || !session.id) return;
       if (triggerBtn) triggerBtn.disabled = true;
       try {
-        const res = await fetch(`/api/v4/agents/deliberations/${encodeURIComponent(session.id)}/feedback`, {
+        const res = await fetch(`/api/v1/agents/deliberations/${encodeURIComponent(session.id)}/feedback`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({ artifact_index: idx, decision })
@@ -770,8 +770,8 @@
     }
 
     function delibT(ko, en) {
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-        return window.fdaiV4I18n.t(ko, en);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+        return window.fdaiV1I18n.t(ko, en);
       }
       return ko;
     }

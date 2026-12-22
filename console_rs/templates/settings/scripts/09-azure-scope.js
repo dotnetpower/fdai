@@ -1,4 +1,4 @@
-/* FDAI Console v4 - Settings: Azure scope onboarding (subscriptions and resource groups).
+/* FDAI Console v1 - Settings: Azure scope onboarding (subscriptions and resource groups).
  *
  * Saved model, one entry per subscription:
  *   { subscriptionId, mode: "all" | "resourceGroups", resourceGroups: [] }
@@ -9,10 +9,10 @@
 (() => {
   "use strict";
 
-  const API = "/api/v4/settings/azure-scope";
+  const API = "/api/v1/settings/azure-scope";
   const MODE_ALL = "all";
   const MODE_RG = "resourceGroups";
-  const t = (ko, en) => (window.fdaiV4I18n?.t ? window.fdaiV4I18n.t(ko, en) : ko);
+  const t = (ko, en) => (window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko, en) : ko);
   const byId = (id) => document.getElementById(id);
 
   /* Static markup catalog: every `data-i18n*` key used by the Azure scope card and dialog.
@@ -91,7 +91,7 @@
   /* Adds the pairs the Console catalog does not already translate; existing entries win so a
    * shared word keeps one English form across the Console. */
   function registerStaticCatalog() {
-    const i18n = window.fdaiV4I18n;
+    const i18n = window.fdaiV1I18n;
     if (!i18n || typeof i18n.registerCatalog !== "function") return 0;
     const entries = {};
     Object.values(STATIC_TEXT).forEach(([ko, en]) => {

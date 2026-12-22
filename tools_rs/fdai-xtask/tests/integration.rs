@@ -43,7 +43,7 @@ fn sample_graph() -> Vec<WorkspaceCrateInfo> {
             internal_deps: vec![String::from("fdai-domain-core")],
         },
         WorkspaceCrateInfo {
-            name: String::from("fdai-console-v4"),
+            name: String::from("fdai-console-v1"),
             rel_dir: String::from("console_rs"),
             internal_deps: vec![String::from("fdai-domain-core")],
         },
@@ -80,7 +80,7 @@ fn affected_crates_resolves_leaf_transitive_tests_only_global_and_docs_only() {
             ]
         ),
         AffectedScope::Crates(vec![
-            String::from("fdai-console-v4"),
+            String::from("fdai-console-v1"),
             String::from("fdai-contracts"),
             String::from("fdai-domain-core"),
             String::from("fdai-hub"),

@@ -199,7 +199,7 @@ machine keys, API contracts, and safety boundaries while keeping operator-facing
 | `아티팩트`, `상태 전이`, `결정론적` | `수집 자료`, `상태 변경 이력`, `규칙 기반` | Keep technical names inside collapsible technical details only. |
 | Em-dash (`U+2014`) in titles, prose, or blank cells | `:`, `·`, parentheses, or `없음` / `-` for empty cells | Matches `language.instructions.md` ASCII punctuation policy. |
 
-- Route shared UI text through the common Console humanizer (`window.fdaiV4Humanize.plainKo` in
+- Route shared UI text through the common Console humanizer (`window.fdaiV1Humanize.plainKo` in
   `console_rs/assets/js/fdai-console-live.js` and `crate::shell::plain_korean_ui_text` in
   `console_rs/src/shell.rs`) so new panels inherit the same vocabulary automatically.
 

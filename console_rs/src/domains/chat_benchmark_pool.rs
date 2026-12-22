@@ -1,4 +1,4 @@
-//! Per-deployment 429 cooldown + 10-second sliding token-bucket pacer for `/api/v4/chat/benchmark`.
+//! Per-deployment 429 cooldown + 10-second sliding token-bucket pacer for `/api/v1/chat/benchmark`.
 //!
 //! Azure OpenAI enforces TPM limits over tight ~10-second sliding windows and reserves
 //! `prompt_tokens + max_completion_tokens` up front. Without per-deployment pacing, a 44-way

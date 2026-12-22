@@ -31,7 +31,7 @@
     function resolveAutoHttpsRedirectUri() {
       if (latestSlackOauthState?.redirect_uri) return String(latestSlackOauthState.redirect_uri);
       if (location.protocol === "https:") {
-        return `${location.origin}/api/v4/settings/integrations/slack/oauth/callback`;
+        return `${location.origin}/api/v1/settings/integrations/slack/oauth/callback`;
       }
       return "";
     }
@@ -99,11 +99,11 @@
     window.__fdaiRenderSlackOauthState = renderSlackOauthState;
 
     // Fetch non-secret Slack OAuth / Manifest config once on load so 1-Click Manifest link works even when DB/upstream is offline
-    callSettingsApi("/api/v4/settings/integrations/slack/oauth/config", "GET").then((cfgRes) => {
+    callSettingsApi("/api/v1/settings/integrations/slack/oauth/config", "GET").then((cfgRes) => {
       if (cfgRes?.ok && cfgRes.data?.slack_oauth) renderSlackOauthState(cfgRes.data.slack_oauth);
     });
 
-    // Display OAuth callback feedback banner if redirected back from /api/v4/settings/integrations/slack/oauth/callback
+    // Display OAuth callback feedback banner if redirected back from /api/v1/settings/integrations/slack/oauth/callback
     (() => {
       const qp = new URLSearchParams(location.search);
       const cbStatus = qp.get("slack_oauth");
@@ -171,7 +171,7 @@
         }
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/slack/oauth/config", "PATCH", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/slack/oauth/config", "PATCH", {
         client_id: clientId || undefined,
         redirect_uri: redirectUri || undefined,
         app_display_name: appDisplayName || undefined
@@ -205,7 +205,7 @@
       }
       const clientId = (document.getElementById("slSlackClientIdInput")?.value || "").trim();
       const redirectUri = resolveAutoHttpsRedirectUri();
-      const res = await callSettingsApi("/api/v4/settings/integrations/slack/oauth/start", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/slack/oauth/start", "POST", {
         client_id: clientId || undefined,
         redirect_uri: redirectUri || undefined
       });
@@ -257,7 +257,7 @@
         toast("Sample 모드: 마스킹된 웹훅 채널 등록을 시뮬레이션했습니다.");
         return;
       }
-      const apiRes = await callSettingsApi("/api/v4/settings/integrations/webhooks", "POST", {
+      const apiRes = await callSettingsApi("/api/v1/settings/integrations/webhooks", "POST", {
         channel_name: chName || undefined,
         webhook_url: rawUrl,
         trust_tier: "a2_operational_alert"
@@ -1201,7 +1201,7 @@
         preview.textContent = "Sample 모드: Teams 채널 링크 자동 인식을 시뮬레이션했습니다.";
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/teams-parse-link", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-parse-link", "POST", {
         channel_link: raw
       });
       preview.hidden = false;
@@ -1234,7 +1234,7 @@
         setTeamsWizardStep(3);
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/teams-config", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-config", "POST", {
         mode,
         webhook_url: wh || undefined,
         channel_link: link || undefined,
@@ -1269,7 +1269,7 @@
         toast("Sample 모드: Teams Adaptive Card 테스트 발송을 시뮬레이션했습니다.");
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/teams-send-test", "POST", {});
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-send-test", "POST", {});
       if (!res.ok || !res.data?.ok) {
         const errCode = String(res.data?.error_code || res.data?.error || "");
         const httpSt = res.data?.http_status ? ` (HTTP ${res.data.http_status})` : "";
@@ -1301,7 +1301,7 @@
         toast("Sample 모드: Teams를 기본 협업 채널로 전환했습니다.");
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/teams-config", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-config", "POST", {
         activate_provider: true
       });
       if (!res.ok) {
@@ -1335,7 +1335,7 @@
         if (applyBtn) applyBtn.hidden = false;
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/teams-bot-provision/plan", "POST", {});
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-bot-provision/plan", "POST", {});
       if (preview) preview.hidden = false;
       if (!res.ok || !res.data?.ok) {
         if (preview) preview.textContent = `사전 점검 불가: ${res.data?.message || res.data?.reason || "Azure CLI 로그인(az login) 상태를 확인하세요."}`;
@@ -1359,7 +1359,7 @@
         toast("Sample 모드: Teams Azure Bot 자동 생성을 시뮬레이션했습니다.");
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/teams-bot-provision/apply", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-bot-provision/apply", "POST", {
         confirmed: true,
         resource_group: latestTeamsBotPlanRg || undefined
       });
@@ -1493,7 +1493,7 @@
       }
     };
 
-    callSettingsApi("/api/v4/settings/integrations/a1-channel", "GET").then((a1Res) => {
+    callSettingsApi("/api/v1/settings/integrations/a1-channel", "GET").then((a1Res) => {
       if (a1Res?.ok && a1Res.data?.a1_bidirectional) renderA1BidirectionalState(a1Res.data.a1_bidirectional);
     });
 
@@ -1538,7 +1538,7 @@
       const chId = (document.getElementById("slA1SlackChannelInput")?.value || "").trim();
       const appId = (document.getElementById("slA1SlackAppIdInput")?.value || "").trim().toUpperCase();
       const fb = document.getElementById("slA1SlackFeedback");
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel", "PATCH", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel", "PATCH", {
         provider: "slack",
         slack_inbound_mode: mode,
         slack_approval_channel_id: chId || undefined,
@@ -1596,7 +1596,7 @@
         return;
       }
 
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/slack-tokens", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-tokens", "POST", {
         app_token: appToken || undefined,
         bot_token: botToken || undefined,
         signing_secret: signingSecret || undefined,
@@ -1604,7 +1604,7 @@
       });
       if (!res.ok) {
         const msg = res.data?.message || (res.status === 403
-          ? "쓰기 보호 모드입니다. FDAI_CONSOLE_V4_ALLOW_DB_WRITES=1로 기동된 콘솔에서 저장할 수 있습니다."
+          ? "쓰기 보호 모드입니다. FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1로 기동된 콘솔에서 저장할 수 있습니다."
           : "토큰 형식(xapp- / xoxb- / Signing Secret)을 확인하세요.");
         if (fb) {
           fb.classList.add("sl-hint-err");
@@ -1643,7 +1643,7 @@
       if (!forceReload && slackChannelsLoadedForKey && slackChannelsLoadedForKey === cacheKey && sel.options.length > 1) {
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/slack-channels", "GET");
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-channels", "GET");
       if (!res.ok || !res.data?.ok) {
         const missingScope = Boolean(res.data?.missing_scope);
         const opt = document.createElement("option");
@@ -1701,7 +1701,7 @@
         toast(`Sample 모드: 채널(${cid}) 연결 및 봇 자동 초대를 시뮬레이션했습니다.`);
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/slack-channel-select", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-channel-select", "POST", {
         channel_id: cid,
         auto_join: true
       });
@@ -1736,7 +1736,7 @@
         toast("Sample 모드: 이메일 기반 Slack 승인자 자동 매핑을 시뮬레이션했습니다.");
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/slack-auto-map-self", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-auto-map-self", "POST", {
         email
       });
       if (!res.ok) {
@@ -1773,7 +1773,7 @@
         toast("Sample 모드: Slack 채널 테스트 메시지 발송을 시뮬레이션했습니다.");
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/a1-channel/slack-send-test", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-send-test", "POST", {
         channel_id: latestA1Bidirectional?.slack?.channel_id || undefined
       });
       if (!res.ok || !res.data?.ok) {
@@ -1795,7 +1795,7 @@
         toast("Sample 모드: Slack A1/A3 양방향 경계 점검 완료 (실제 외부 전송 없음)");
         return;
       }
-      const res = await callSettingsApi("/api/v4/settings/integrations/test", "POST", {
+      const res = await callSettingsApi("/api/v1/settings/integrations/test", "POST", {
         channel: "Slack A1 Approval & A3 Chat",
         boundary: "a1_approval_callback"
       });

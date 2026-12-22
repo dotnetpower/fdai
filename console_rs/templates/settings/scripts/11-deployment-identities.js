@@ -895,7 +895,7 @@
     state.abortController = controller;
     try {
       const qs = buildQueryParams();
-      const resp = await fetch(`/api/v4/settings/iam/identities?${qs}`, {
+      const resp = await fetch(`/api/v1/settings/iam/identities?${qs}`, {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
         signal: controller ? controller.signal : undefined,
@@ -938,10 +938,10 @@
     });
     refreshBtn?.addEventListener("click", () => hydrate());
     exportCsvBtn?.addEventListener("click", () => {
-      window.location.href = `/api/v4/settings/iam/identities/export?format=csv&${buildQueryParams()}`;
+      window.location.href = `/api/v1/settings/iam/identities/export?format=csv&${buildQueryParams()}`;
     });
     exportJsonBtn?.addEventListener("click", () => {
-      window.location.href = `/api/v4/settings/iam/identities/export?format=json&${buildQueryParams()}`;
+      window.location.href = `/api/v1/settings/iam/identities/export?format=json&${buildQueryParams()}`;
     });
     searchInput?.addEventListener("input", () => {
       state.query = searchInput.value || "";

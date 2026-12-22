@@ -1638,7 +1638,7 @@ pub fn audit_replicaset_revision_drift(ns: &str, rs_items: &[Value]) -> Vec<Stri
 }
 
 /// Builds a generalized Kubernetes service topology payload (`nodes` + `edges`) from live
-/// namespace manifests and audit anomaly lines for `/api/v4/chat/benchmark/topology-rca`.
+/// namespace manifests and audit anomaly lines for `/api/v1/chat/benchmark/topology-rca`.
 pub fn build_k8s_topology_rca_payload(
     ns: &str,
     workload_items: &[Value],
@@ -1793,7 +1793,7 @@ pub fn build_k8s_topology_rca_payload(
     })
 }
 
-/// Collects live manifests in `ns` and builds the `/api/v4/chat/benchmark/topology-rca` payload.
+/// Collects live manifests in `ns` and builds the `/api/v1/chat/benchmark/topology-rca` payload.
 pub fn collect_k8s_topology_rca_payload(
     kubeconfig: Option<&Path>,
     ns: &str,

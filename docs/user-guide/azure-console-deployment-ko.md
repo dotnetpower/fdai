@@ -9,7 +9,7 @@ translation_revised: 2026-12-01
 # Azure에 FDAI 관리 콘솔 배포
 
 Microsoft Entra ID 로그인, Azure Database for PostgreSQL Flexible Server, 키 없는 Azure OpenAI
-채팅을 연동하여 Pure-Rust **FDAI 관리 콘솔**(`fdai-console-v4`)과 동반 서비스
+채팅을 연동하여 Pure-Rust **FDAI 관리 콘솔**(`fdai-console-v1`)과 동반 서비스
 (`fdai-operator-service`, `fdai-core-control-plane`)를 Azure에 배포할 수 있습니다. 이 문서는
 동일한 워크로드 기준으로 실제 배포하여 측정한 5가지 Azure 호스팅 구성을 비교하고, 지연 시간,
 월간 비용, 신원 분리, 운영 부담 사이에서 환경에 맞는 방식을 선택하도록 안내합니다.
@@ -36,7 +36,7 @@ HIL)과 변경 실행에 필요한 상위 권한 신원은 콘솔과 분리되�
 
 ```mermaid
 flowchart LR
-  Browser["운영자 브라우저<br/>(Entra ID SSO)"] -->|HTTPS 443| Console["fdai-console-v4 :5290<br/>(외부 수신 / Easy Auth v2)"]
+  Browser["운영자 브라우저<br/>(Entra ID SSO)"] -->|HTTPS 443| Console["fdai-console-v1 :5290<br/>(외부 수신 / Easy Auth v2)"]
   Console -->|내부 HTTP +<br/>Entra JWT 또는 HS256 어설션| Operator["fdai-operator-service :8010<br/>(내부 전용)"]
   Operator -->|내부 HTTP| Core["fdai-core-control-plane :8014<br/>(내부 전용)"]
   Console -->|풀링된 TLS| PG[("Azure PostgreSQL<br/>Flexible Server (SSL)")]
@@ -48,13 +48,13 @@ flowchart LR
 
 | 서비스 컨테이너 | 포트 및 노출 범위 | 최소 권한 Managed Identity | 주요 역할 |
 |-----------------|-------------------|----------------------------|-----------|
-| `fdai-console-v4` | `5290`, 외부 HTTPS | `AcrPull` 전용 | 콘솔 UI 및 `/api/v4/*` 라우트 제공, Easy Auth 세션 검증 및 브리지, Azure 리소스 변경 권한 없음 |
+| `fdai-console-v1` | `5290`, 외부 HTTPS | `AcrPull` 전용 | 콘솔 UI 및 `/api/v1/*` 라우트 제공, Easy Auth 세션 검증 및 브리지, Azure 리소스 변경 권한 없음 |
 | `fdai-operator-service` | `8010`, 내부 HTTP 전용 | `AcrPull`, `Cognitive Services OpenAI User` | Entra ID RS256 JWKS(및 선택적 내부 HS256 어설션) 기본 차단(fail-closed) 인증 강제, 운영 API 제공, 키 없는 Azure OpenAI 스트리밍 채팅 처리 |
 | `fdai-core-control-plane` | `8014`, 내부 HTTP 전용 | `AcrPull`, 구독 `Reader` | 시작 시 저장소 운영 규칙, 기능 카탈로그, 워크플로우, 담당 체계, 온톨로지 카탈로그 자동 적재, 읽기 전용 실시간 Azure 인벤토리 관측 수행 |
 
 ## 5가지 Azure 호스팅 구성 비교
 
-아래 5가지 구성은 동일한 컨테이너 이미지(`fdai-console-v4`, `fdai-operator-service`,
+아래 5가지 구성은 동일한 컨테이너 이미지(`fdai-console-v1`, `fdai-operator-service`,
 `fdai-core-control-plane`), 동일한 Entra ID v2 앱 등록, 동일한 Azure PostgreSQL Flexible Server
 인스턴스(운영 규칙 8,570건, 기능 60종, 워크플로우 16종, 15개 에이전트 담당 체계, 실시간 관측
 Azure 리소스 820건 적재), 동일한 키 없는 Azure OpenAI 배포본을 기준으로 동시에 실측했습니다.
@@ -65,10 +65,10 @@ Azure 리소스 820건 적재), 동일한 키 없는 Azure OpenAI 배포본을 �
 | 비인증 API 차단 | 기본 차단 (`401`) | 기본 차단 (`401`) | 기본 차단 (`401`) | 기본 차단 (`401`) | 기본 차단 (백엔드 `401`) |
 | 관리형 HTTPS / 자동 TLS | 지원 (ACA Managed TLS) | 지원 (ACA Managed TLS) | 지원 (App Service Managed TLS) | 지원 (Caddy Let's Encrypt TLS 1.3, HTTP/3) | 미지원 (별도 게이트웨이 없으면 평문 HTTP) |
 | DB 왕복 지연 (`db_latency_ms`) | **4 ms** | 147 ms | 142 ms | 40 ms | 147 ms |
-| 다중 쿼리 대시보드 (`/api/v4/overview/dashboard`) | **1,084 ms** | 2,842 ms | 3,465 ms | 1,745 ms | 3,070 ms |
-| 캐시된 규칙 조회 (`/api/v4/governance/rules`, 8,570건) | 640 ms | **58 ms** | **85 ms** | 709 ms | **30 ms** |
-| Core 심의 조회 (`/api/v4/agents/deliberations`) | **631 ms** | 3,897 ms | 4,139 ms | 1,723 ms | 4,251 ms |
-| 키 없는 Azure OpenAI 채팅 (`POST /api/v4/chat/stream`) | 통과 (`4.0 s`) | 통과 (`3.2 s`) | 통과 (`3.1 s`) | 통과 (`4.1 s`) | 통과 (`3.4 s`) |
+| 다중 쿼리 대시보드 (`/api/v1/overview/dashboard`) | **1,084 ms** | 2,842 ms | 3,465 ms | 1,745 ms | 3,070 ms |
+| 캐시된 규칙 조회 (`/api/v1/governance/rules`, 8,570건) | 640 ms | **58 ms** | **85 ms** | 709 ms | **30 ms** |
+| Core 심의 조회 (`/api/v1/agents/deliberations`) | **631 ms** | 3,897 ms | 4,139 ms | 1,723 ms | 4,251 ms |
+| 키 없는 Azure OpenAI 채팅 (`POST /api/v1/chat/stream`) | 통과 (`4.0 s`) | 통과 (`3.2 s`) | 통과 (`3.1 s`) | 통과 (`4.1 s`) | 통과 (`3.4 s`) |
 | 예상 월간 컴퓨팅 비용 (DB 제외) | 약 45-75 USD (3개 앱 상시 기동, scale-to-zero로 절감 가능) | 약 45-75 USD (3개 앱 상시 기동) | **약 13 USD 고정** (단일 Linux B1 플랜) | 약 30-65 USD (VM SKU에 따라 상이) | 약 60-75 USD (2 vCPU / 3.5 GB 상시) |
 | 운영 부담 | 낮음 (완전 관리형, 서비스별 독립 확장) | 낮음 (완전 관리형) | 낮음 (단일 앱, Always On, 내장 TokenStore) | 높음 (OS 패치, Caddy, `oauth2-proxy`, NSG 관리) | 중간 (단일 YAML, 별도 HTTPS/SSO 게이트웨이 필요) |
 
@@ -82,7 +82,7 @@ Azure 리소스 820건 적재), 동일한 키 없는 Azure OpenAI 배포본을 �
 
 - **프로덕션 및 다중 팀 운영(권장):** **PostgreSQL과 동일 리전에 배치한 ACA 3-서비스**를
   선택하세요. 각 서비스가 독립적으로 배포되고 확장되며, 서로 다른 Managed Identity를 유지하고
-  `fdai-console-v4`만 외부 HTTPS로 노출하므로 FDAI의 최소 권한 경계에 가장 잘 맞습니다.
+  `fdai-console-v1`만 외부 HTTPS로 노출하므로 FDAI의 최소 권한 경계에 가장 잘 맞습니다.
 - **소규모 팀 또는 최저 고정 비용:** **PostgreSQL과 동일 리전에 배치한 App Service Linux B1
   Sidecar(`sitecontainers`)**를 권장합니다. 월 약 13 USD 고정 비용의 B1 인스턴스 1대에서 3개
   컨테이너가 `127.0.0.1`로 통신하며, 외부 Storage Account 없이도 App Service 내장 로컬 파일시스템
@@ -191,7 +191,7 @@ scripts/deployment/azure/deploy-console-azure.sh \
    시크릿을 생성합니다.
 5. [`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless)로 distroless
    이미지를 빌드하고(기존 태그 재사용 시 `--skip-build` 사용) `fdai-core-control-plane`,
-   `fdai-operator-service`, `fdai-console-v4`를 ACA(Easy Auth v2 포함) 또는 AKS(Azure Workload
+   `fdai-operator-service`, `fdai-console-v1`를 ACA(Easy Auth v2 포함) 또는 AKS(Azure Workload
    Identity 연합 자격 증명 포함)에 배포합니다.
 
 ## 대안: App Service Linux B1 Sidecar
@@ -205,11 +205,11 @@ Service `sitecontainers` API를 사용해 단일 Linux B1 App Service에 3개 di
    연결한 뒤 `alwaysOn: true`를 활성화합니다.
 2. Web App의 App Settings에 공통 환경 변수(`FDAI_DATABASE_URL`,
    `FDAI_OPERATOR_URL=http://127.0.0.1:8010`, `FDAI_CORE_URL=http://127.0.0.1:8014`,
-   `FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1`, `FDAI_EASY_AUTH_ASSERTION_KEY`, Entra 테넌트/대상
+   `FDAI_CONSOLE_V1_TRUST_EASY_AUTH=1`, `FDAI_EASY_AUTH_ASSERTION_KEY`, Entra 테넌트/대상
    설정, 키 없는 Azure OpenAI 엔드포인트 및 배포 이름)를 한 번만 구성합니다. 모든 Sidecar
    컨테이너가 이 설정을 상속합니다.
 3. ARM `sitecontainers` 엔드포인트로 3개 컨테이너를 등록합니다.
-   - `main` (`isMain: true`, `targetPort: 5290`, `fdai-console-v4`)
+   - `main` (`isMain: true`, `targetPort: 5290`, `fdai-console-v1`)
    - `operator` (`isMain: false`, `targetPort: 8010`, `fdai-operator-service`)
    - `core` (`isMain: false`, `targetPort: 8014`, `fdai-core-control-plane`)
 4. Microsoft Entra ID로 App Service 인증(`authsettingsV2`)을 활성화하고
@@ -238,7 +238,7 @@ v2용 외부 Blob TokenStore를 연결하지 못할 수 있으며, TokenStore가
 
 FDAI는 기본 차단 보안 모델을 유지하면서 브라우저 로그인을 지원하도록 다음 구조를 제공합니다.
 
-- `fdai-console-v4`는 명시적으로 활성화한 경우(`FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1`)에만
+- `fdai-console-v1`는 명시적으로 활성화한 경우(`FDAI_CONSOLE_V1_TRUST_EASY_AUTH=1`)에만
   검증된 Entra 주체 헤더를 해석해, 32바이트 이상의 `FDAI_EASY_AUTH_ASSERTION_KEY`로 서명된
   60초 유효 기간의 HMAC-SHA256 내부 어설션 JWT를 발급합니다.
 - `fdai-operator-service`는 표준 Entra ID RS256 JWKS 베어러 토큰을 기본 검증하며,
@@ -279,7 +279,7 @@ Core 인스턴스에는 `FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=0`을 설정해 �
 ### AKS, Release Hub, Lifecycle Hub와의 일관성
 
 Kubernetes 배포 매니페스트
-([`deploy_rs/k8s-console-v4-deployment.yaml`](../../deploy_rs/k8s-console-v4-deployment.yaml),
+([`deploy_rs/k8s-console-v1-deployment.yaml`](../../deploy_rs/k8s-console-v1-deployment.yaml),
 [`deploy_rs/k8s-core-deployment.yaml`](../../deploy_rs/k8s-core-deployment.yaml))와 통합
 distroless Dockerfile([`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless))은
 동일한 환경 변수 계약, 기본 차단 인증, 시작 시 카탈로그 자동 적재를 공유합니다. 따라서 AKS,
@@ -296,14 +296,14 @@ CONSOLE_URL="https://console.example.com"
 curl -fsS "${CONSOLE_URL}/readyz"
 
 # 2. 기본 차단 인증 확인 (토큰 없이 요청 시 HTTP 401 응답)
-curl -s -o /dev/null -w "%{http_code}\n" "${CONSOLE_URL}/api/v4/overview/dashboard"
+curl -s -o /dev/null -w "%{http_code}\n" "${CONSOLE_URL}/api/v1/overview/dashboard"
 
 # 3. 등록된 API 범위의 Entra v2 액세스 토큰으로 주요 라이브 API 확인
 TOKEN="$(az account get-access-token --scope "api://<app-client-id>/access" --query accessToken -o tsv)"
-curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/overview/dashboard"
-curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/governance/rules?limit=5"
-curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/agents/capabilities"
-curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/chat/health"
+curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v1/overview/dashboard"
+curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v1/governance/rules?limit=5"
+curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v1/agents/capabilities"
+curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v1/chat/health"
 ```
 
 이어서 브라우저에서 `${CONSOLE_URL}`을 열어 Microsoft Entra ID로 로그인하고, 실시간 데이터
@@ -314,7 +314,7 @@ curl -fsS -H "Authorization: Bearer ${TOKEN}" "${CONSOLE_URL}/api/v4/chat/health
 
 | 증상 | 주요 원인 | 권장 조치 |
 |------|-----------|-----------|
-| Entra ID 로그인 후 콘솔 화면에 HTTP `401` 표시 | ACA Easy Auth TokenStore가 비활성화되어 `x-ms-token-aad-access-token`이 전달되지 않거나 어설션 키가 불일치함 | `console-v4`에 `FDAI_CONSOLE_V4_TRUST_EASY_AUTH=1`을 설정하고, `console-v4`와 `operator-service` 양쪽에 동일한 32바이트 이상 `FDAI_EASY_AUTH_ASSERTION_KEY`를 설정하거나 App Service 로컬 TokenStore를 사용하세요 |
+| Entra ID 로그인 후 콘솔 화면에 HTTP `401` 표시 | ACA Easy Auth TokenStore가 비활성화되어 `x-ms-token-aad-access-token`이 전달되지 않거나 어설션 키가 불일치함 | `console-v1`에 `FDAI_CONSOLE_V1_TRUST_EASY_AUTH=1`을 설정하고, `console-v1`와 `operator-service` 양쪽에 동일한 32바이트 이상 `FDAI_EASY_AUTH_ASSERTION_KEY`를 설정하거나 App Service 로컬 TokenStore를 사용하세요 |
 | `/rules`는 빠른데 대시보드가 2.5초 이상 걸림 | 컴퓨팅과 PostgreSQL Flexible Server가 서로 다른 Azure 리전에 배치됨 | ACA 또는 App Service를 PostgreSQL Flexible Server와 동일한 리전에 배치하세요 |
 | PostgreSQL 또는 VM 생성 시 `SkuNotAvailable` / `NotAvailableForSubscription` 오류 발생 | 해당 구독에서 대상 리전의 PostgreSQL 또는 VM SKU가 제한됨 | `deploy-console-aca.sh`에서 `--region`을 생략해 가용 PostgreSQL 리전을 자동 선택하거나, 사전 프로비저닝 전에 `az rest`로 리전별 SKU 가용성을 확인하세요 |
 | Storage Account 생성 실패 또는 Easy Auth Blob TokenStore 차단 | 구독 Azure Policy가 `publicNetworkAccess=Disabled` 또는 `allowSharedKeyAccess=false`를 강제함 | ACA에서는 TokenStore를 끈 채 HS256 어설션 브리지를 사용하거나, 내장 로컬 파일시스템 TokenStore를 제공하는 App Service Linux를 선택하세요 |

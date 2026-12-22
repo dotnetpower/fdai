@@ -1,12 +1,12 @@
-/* FDAI Console v4 — XSS-Safe Full-Stack Live Hydration Engine (65 panels).
+/* FDAI Console v1 — XSS-Safe Full-Stack Live Hydration Engine (65 panels).
    Uses textContent / DOM element creation exclusively (zero untrusted innerHTML).
    Preserves honest not-measured semantics in Live mode without leaking mockup values. */
 (function () {
   "use strict";
 
   function tUi(ko, en) {
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-      return window.fdaiV4I18n.t(ko, en);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+      return window.fdaiV1I18n.t(ko, en);
     }
     let lang = "";
     try {
@@ -14,83 +14,83 @@
       if (parsed && (parsed.lang === "en" || parsed.lang === "ko")) lang = parsed.lang;
     } catch (_e) { /* ignore storage restrictions */ }
     if (!lang) {
-      lang = (window.fdaiV4Prefs && window.fdaiV4Prefs.lang) ||
+      lang = (window.fdaiV1Prefs && window.fdaiV1Prefs.lang) ||
         (document.documentElement && document.documentElement.lang) || "ko";
     }
     return String(lang).toLowerCase().startsWith("en") ? en : ko;
   }
 
   const PANEL_CONTRACTS = {
-    "dashboard": { domain: "overview", endpoint: "/api/v4/overview/dashboard", virtualized: false },
-    "resources": { domain: "overview", endpoint: "/api/v4/overview/resources", virtualized: true },
-    "operating-outcomes": { domain: "overview", endpoint: "/api/v4/overview/outcomes", virtualized: false },
-    "control-assurance": { domain: "overview", endpoint: "/api/v4/overview/control-assurance", virtualized: false },
-    "verticals": { domain: "overview", endpoint: "/api/v4/overview/verticals", virtualized: false },
-    "cost-governance": { domain: "overview", endpoint: "/api/v4/overview/cost-governance", virtualized: false },
-    "llm-cost": { domain: "overview", endpoint: "/api/v4/overview/llm-cost", virtualized: false },
-    "live": { domain: "operations", endpoint: "/api/v4/operations/live", virtualized: false },
-    "gpu": { domain: "operations", endpoint: "/api/v4/operations/gpu", virtualized: false },
-    "incidents": { domain: "operations", endpoint: "/api/v4/operations/incidents", virtualized: true },
-    "code-security": { domain: "operations", endpoint: "/api/v4/operations/security", virtualized: false },
-    "vulnerability-risk": { domain: "operations", endpoint: "/api/v4/operations/security", virtualized: false },
-    "configuration-baselines": { domain: "operations", endpoint: "/api/v4/operations/baselines", virtualized: false },
-    "threat-map": { domain: "labs", endpoint: "/api/v4/operations/threat-map", virtualized: false },
-    "hil-queue": { domain: "operations", endpoint: "/api/v4/operations/hil-queue", virtualized: false },
-    "alert-quality": { domain: "operations", endpoint: "/api/v4/operations/alert-quality", virtualized: false },
-    "detection-readiness": { domain: "operations", endpoint: "/api/v4/operations/detection-readiness", virtualized: false },
-    "conversation-delivery": { domain: "settings", endpoint: "/api/v4/operations/conversation-delivery", virtualized: false },
-    "workflow-apps": { domain: "operations", endpoint: "/api/v4/operations/workflow-apps", virtualized: false },
-    "automation-blueprints": { domain: "governance", endpoint: "/api/v4/operations/automation-blueprints", virtualized: false },
-    "processes": { domain: "operations", endpoint: "/api/v4/operations/processes", virtualized: false },
-    "scheduler-runs": { domain: "operations", endpoint: "/api/v4/operations/scheduler-runs", virtualized: false },
-    "background-tasks": { domain: "operations", endpoint: "/api/v4/operations/background-tasks", virtualized: false },
-    "scheduled-continuations": { domain: "operations", endpoint: "/api/v4/operations/scheduled-continuations", virtualized: false },
-    "provision": { domain: "settings", endpoint: "/api/v4/operations/provision", virtualized: false },
-    "onboarding": { domain: "settings", endpoint: "/api/v4/operations/onboarding", virtualized: false },
-    "change-requests": { domain: "operations", endpoint: "/api/v4/changes/requests", virtualized: false },
-    "change-calendar": { domain: "operations", endpoint: "/api/v4/changes/calendar", virtualized: false },
-    "agents": { domain: "agents", endpoint: "/api/v4/agents/summary", virtualized: false },
-    "pantheon": { domain: "agents", endpoint: "/api/v4/agents/pantheon", virtualized: false },
-    "handover": { domain: "agents", endpoint: "/api/v4/agents/handover", virtualized: false },
-    "agent-activity": { domain: "agents", endpoint: "/api/v4/agents/activity", virtualized: true },
-    "skills": { domain: "agents", endpoint: "/api/v4/agents/skills", virtualized: false },
-    "capabilities": { domain: "agents", endpoint: "/api/v4/agents/capabilities", virtualized: false },
-    "rules": { domain: "governance", endpoint: "/api/v4/governance/rules", virtualized: true },
-    "trust-routing": { domain: "governance", endpoint: "/api/v4/governance/trust-routing", virtualized: false },
-    "ontology": { domain: "governance", endpoint: "/api/v4/governance/ontology/instances", virtualized: true },
-    "scope": { domain: "governance", endpoint: "/api/v4/governance/scope", virtualized: false },
-    "architecture": { domain: "governance", endpoint: "/api/v4/governance/architecture", virtualized: true },
-    "blast-radius": { domain: "governance", endpoint: "/api/v4/governance/blast-radius", virtualized: true },
-    "promotion-gates": { domain: "governance", endpoint: "/api/v4/governance/promotion-gates", virtualized: false },
-    "workflow-builder": { domain: "governance", endpoint: "/api/v4/governance/workflows", virtualized: false },
-    "knowledge": { domain: "governance", endpoint: "/api/v4/governance/knowledge", virtualized: false },
-    "github": { domain: "governance", endpoint: "/api/v4/governance/knowledge/github", virtualized: false },
-    "gitlab": { domain: "governance", endpoint: "/api/v4/governance/knowledge/gitlab", virtualized: false },
-    "azure-devops": { domain: "governance", endpoint: "/api/v4/governance/knowledge/azure-devops", virtualized: false },
-    "documents": { domain: "governance", endpoint: "/api/v4/governance/documents", virtualized: false },
-    "audit": { domain: "evidence", endpoint: "/api/v4/evidence/audit", virtualized: true },
-    "trace": { domain: "evidence", endpoint: "/api/v4/evidence/trace", virtualized: true },
-    "rca": { domain: "evidence", endpoint: "/api/v4/evidence/rca", virtualized: false },
-    "browser-evidence": { domain: "evidence", endpoint: "/api/v4/evidence/browser-evidence", virtualized: false },
-    "conversation-search": { domain: "evidence", endpoint: "/api/v4/evidence/conversations", virtualized: true },
-    "reports": { domain: "evidence", endpoint: "/api/v4/evidence/reports", virtualized: false },
-    "settings-general": { domain: "settings", endpoint: "/api/v4/settings/general", virtualized: false },
-    "settings-environment": { domain: "settings", endpoint: "/api/v4/settings/environment", virtualized: false },
-    "settings-provision": { domain: "settings", endpoint: "/api/v4/operations/provision", virtualized: false },
-    "settings-scope": { domain: "settings", endpoint: "/api/v4/settings/azure-scope", virtualized: false },
-    "settings-models": { domain: "settings", endpoint: "/api/v4/settings/models", virtualized: false },
-    "settings-runtime": { domain: "settings", endpoint: "/api/v4/settings/runtime", virtualized: false },
-    "settings-iam": { domain: "settings", endpoint: "/api/v4/settings/iam", virtualized: false },
-    "settings-integrations": { domain: "settings", endpoint: "/api/v4/settings/integrations", virtualized: false },
-    "settings-diagnostics": { domain: "settings", endpoint: "/api/v4/settings/diagnostics", virtualized: false },
-    "settings-memory": { domain: "settings", endpoint: "/api/v4/settings/memory", virtualized: false },
-    "labs": { domain: "labs", endpoint: "/api/v4/labs/summary", virtualized: false },
-    "aks-commerce": { domain: "labs", endpoint: "/api/v4/labs/aks-commerce", virtualized: false },
-    "assurance-twin": { domain: "labs", endpoint: "/api/v4/labs/assurance-twin", virtualized: false },
-    "forecast-learning": { domain: "labs", endpoint: "/api/v4/labs/forecast-learning", virtualized: false },
-    "conversation-assurance": { domain: "labs", endpoint: "/api/v4/labs/conversation-assurance", virtualized: false },
-    "context-selection-comparisons": { domain: "labs", endpoint: "/api/v4/labs/context-comparisons", virtualized: false },
-    "command-deck-chat": { domain: "chat", endpoint: "/api/v4/chat/sessions", virtualized: false },
+    "dashboard": { domain: "overview", endpoint: "/api/v1/overview/dashboard", virtualized: false },
+    "resources": { domain: "overview", endpoint: "/api/v1/overview/resources", virtualized: true },
+    "operating-outcomes": { domain: "overview", endpoint: "/api/v1/overview/outcomes", virtualized: false },
+    "control-assurance": { domain: "overview", endpoint: "/api/v1/overview/control-assurance", virtualized: false },
+    "verticals": { domain: "overview", endpoint: "/api/v1/overview/verticals", virtualized: false },
+    "cost-governance": { domain: "overview", endpoint: "/api/v1/overview/cost-governance", virtualized: false },
+    "llm-cost": { domain: "overview", endpoint: "/api/v1/overview/llm-cost", virtualized: false },
+    "live": { domain: "operations", endpoint: "/api/v1/operations/live", virtualized: false },
+    "gpu": { domain: "operations", endpoint: "/api/v1/operations/gpu", virtualized: false },
+    "incidents": { domain: "operations", endpoint: "/api/v1/operations/incidents", virtualized: true },
+    "code-security": { domain: "operations", endpoint: "/api/v1/operations/security", virtualized: false },
+    "vulnerability-risk": { domain: "operations", endpoint: "/api/v1/operations/security", virtualized: false },
+    "configuration-baselines": { domain: "operations", endpoint: "/api/v1/operations/baselines", virtualized: false },
+    "threat-map": { domain: "labs", endpoint: "/api/v1/operations/threat-map", virtualized: false },
+    "hil-queue": { domain: "operations", endpoint: "/api/v1/operations/hil-queue", virtualized: false },
+    "alert-quality": { domain: "operations", endpoint: "/api/v1/operations/alert-quality", virtualized: false },
+    "detection-readiness": { domain: "operations", endpoint: "/api/v1/operations/detection-readiness", virtualized: false },
+    "conversation-delivery": { domain: "settings", endpoint: "/api/v1/operations/conversation-delivery", virtualized: false },
+    "workflow-apps": { domain: "operations", endpoint: "/api/v1/operations/workflow-apps", virtualized: false },
+    "automation-blueprints": { domain: "governance", endpoint: "/api/v1/operations/automation-blueprints", virtualized: false },
+    "processes": { domain: "operations", endpoint: "/api/v1/operations/processes", virtualized: false },
+    "scheduler-runs": { domain: "operations", endpoint: "/api/v1/operations/scheduler-runs", virtualized: false },
+    "background-tasks": { domain: "operations", endpoint: "/api/v1/operations/background-tasks", virtualized: false },
+    "scheduled-continuations": { domain: "operations", endpoint: "/api/v1/operations/scheduled-continuations", virtualized: false },
+    "provision": { domain: "settings", endpoint: "/api/v1/operations/provision", virtualized: false },
+    "onboarding": { domain: "settings", endpoint: "/api/v1/operations/onboarding", virtualized: false },
+    "change-requests": { domain: "operations", endpoint: "/api/v1/changes/requests", virtualized: false },
+    "change-calendar": { domain: "operations", endpoint: "/api/v1/changes/calendar", virtualized: false },
+    "agents": { domain: "agents", endpoint: "/api/v1/agents/summary", virtualized: false },
+    "pantheon": { domain: "agents", endpoint: "/api/v1/agents/pantheon", virtualized: false },
+    "handover": { domain: "agents", endpoint: "/api/v1/agents/handover", virtualized: false },
+    "agent-activity": { domain: "agents", endpoint: "/api/v1/agents/activity", virtualized: true },
+    "skills": { domain: "agents", endpoint: "/api/v1/agents/skills", virtualized: false },
+    "capabilities": { domain: "agents", endpoint: "/api/v1/agents/capabilities", virtualized: false },
+    "rules": { domain: "governance", endpoint: "/api/v1/governance/rules", virtualized: true },
+    "trust-routing": { domain: "governance", endpoint: "/api/v1/governance/trust-routing", virtualized: false },
+    "ontology": { domain: "governance", endpoint: "/api/v1/governance/ontology/instances", virtualized: true },
+    "scope": { domain: "governance", endpoint: "/api/v1/governance/scope", virtualized: false },
+    "architecture": { domain: "governance", endpoint: "/api/v1/governance/architecture", virtualized: true },
+    "blast-radius": { domain: "governance", endpoint: "/api/v1/governance/blast-radius", virtualized: true },
+    "promotion-gates": { domain: "governance", endpoint: "/api/v1/governance/promotion-gates", virtualized: false },
+    "workflow-builder": { domain: "governance", endpoint: "/api/v1/governance/workflows", virtualized: false },
+    "knowledge": { domain: "governance", endpoint: "/api/v1/governance/knowledge", virtualized: false },
+    "github": { domain: "governance", endpoint: "/api/v1/governance/knowledge/github", virtualized: false },
+    "gitlab": { domain: "governance", endpoint: "/api/v1/governance/knowledge/gitlab", virtualized: false },
+    "azure-devops": { domain: "governance", endpoint: "/api/v1/governance/knowledge/azure-devops", virtualized: false },
+    "documents": { domain: "governance", endpoint: "/api/v1/governance/documents", virtualized: false },
+    "audit": { domain: "evidence", endpoint: "/api/v1/evidence/audit", virtualized: true },
+    "trace": { domain: "evidence", endpoint: "/api/v1/evidence/trace", virtualized: true },
+    "rca": { domain: "evidence", endpoint: "/api/v1/evidence/rca", virtualized: false },
+    "browser-evidence": { domain: "evidence", endpoint: "/api/v1/evidence/browser-evidence", virtualized: false },
+    "conversation-search": { domain: "evidence", endpoint: "/api/v1/evidence/conversations", virtualized: true },
+    "reports": { domain: "evidence", endpoint: "/api/v1/evidence/reports", virtualized: false },
+    "settings-general": { domain: "settings", endpoint: "/api/v1/settings/general", virtualized: false },
+    "settings-environment": { domain: "settings", endpoint: "/api/v1/settings/environment", virtualized: false },
+    "settings-provision": { domain: "settings", endpoint: "/api/v1/operations/provision", virtualized: false },
+    "settings-scope": { domain: "settings", endpoint: "/api/v1/settings/azure-scope", virtualized: false },
+    "settings-models": { domain: "settings", endpoint: "/api/v1/settings/models", virtualized: false },
+    "settings-runtime": { domain: "settings", endpoint: "/api/v1/settings/runtime", virtualized: false },
+    "settings-iam": { domain: "settings", endpoint: "/api/v1/settings/iam", virtualized: false },
+    "settings-integrations": { domain: "settings", endpoint: "/api/v1/settings/integrations", virtualized: false },
+    "settings-diagnostics": { domain: "settings", endpoint: "/api/v1/settings/diagnostics", virtualized: false },
+    "settings-memory": { domain: "settings", endpoint: "/api/v1/settings/memory", virtualized: false },
+    "labs": { domain: "labs", endpoint: "/api/v1/labs/summary", virtualized: false },
+    "aks-commerce": { domain: "labs", endpoint: "/api/v1/labs/aks-commerce", virtualized: false },
+    "assurance-twin": { domain: "labs", endpoint: "/api/v1/labs/assurance-twin", virtualized: false },
+    "forecast-learning": { domain: "labs", endpoint: "/api/v1/labs/forecast-learning", virtualized: false },
+    "conversation-assurance": { domain: "labs", endpoint: "/api/v1/labs/conversation-assurance", virtualized: false },
+    "context-selection-comparisons": { domain: "labs", endpoint: "/api/v1/labs/context-comparisons", virtualized: false },
+    "command-deck-chat": { domain: "chat", endpoint: "/api/v1/chat/sessions", virtualized: false },
   };
 
   function createTextNodeEl(tag, className, text) {
@@ -266,7 +266,7 @@
       return { ok: false, status: 409, data: { error: "mandatory_severity_cannot_be_disabled", rule_id: ruleId, severity } };
     }
     return submitAuditedMutation(
-      "/api/v4/governance/rules/" + encodeURIComponent(ruleId) + "/activation",
+      "/api/v1/governance/rules/" + encodeURIComponent(ruleId) + "/activation",
       "PATCH",
       { enabled: !!enabled, severity: String(severity || "medium"), reason: String(reason || "") },
       bearerToken,
@@ -276,7 +276,7 @@
 
   async function enforceMandatoryRules(bearerToken) {
     return submitAuditedMutation(
-      "/api/v4/governance/rules/enforce-mandatory",
+      "/api/v1/governance/rules/enforce-mandatory",
       "POST",
       {},
       bearerToken,
@@ -303,7 +303,7 @@
     container.appendChild(createTextNodeEl("span", verified ? "cs-badge tone-live" : "cs-badge tone-neutral", text));
   }
 
-  const boot = window.__FDAI_V4_BOOTSTRAP__ || {};
+  const boot = window.__FDAI_V1_BOOTSTRAP__ || {};
 
   function inferDomainSseSignal(parsed, rawText, frameIndex, lastRaw) {
     if (frameIndex <= 1) {
@@ -405,8 +405,8 @@
     );
     if (!selects.length) return;
     const tSub = (v) =>
-      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(String(v))
+      window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+        ? window.fdaiV1I18n.t(String(v))
         : String(v);
     const isLive = () => {
       const active = document.querySelector("[data-data-mode].is-active");
@@ -446,7 +446,7 @@
         sel.replaceChildren(loadingOpt);
       }
     }
-    const res = await fetchJsonSafe("/api/v4/overview/summary");
+    const res = await fetchJsonSafe("/api/v1/overview/summary");
     if (seq !== subHydrateSeq || !isLive()) return;
     const subs = res && res.ok && res.data && res.data.data && Array.isArray(res.data.data.subscriptions)
       ? res.data.data.subscriptions
@@ -508,7 +508,7 @@
   const PULSE_WAVE_STEP = (PULSE_WAVE_VB_W - PULSE_WAVE_PAD_X * 2) / PULSE_WAVE_BUCKETS;
   const PULSE_WAVE_BRIDGE_SEC = 5;
   const PULSE_WAVE_RAF_MIN_MS = 80;
-  const PULSE_WAVE_STORAGE_KEY = "fdai_v4_live_wave_v1";
+  const PULSE_WAVE_STORAGE_KEY = "fdai_v1_live_wave_v1";
   const pulseWaveMap = new Map();
 
   const HEARTBEAT_PATHS = {
@@ -1072,7 +1072,7 @@
     pill.setAttribute("aria-label", tUi("실시간 연결 확인 중", "Checking live connection"));
     pill.setAttribute("data-ut-title", tUi("실시간 연결 확인 중", "Checking live connection"));
     pill.setAttribute("data-ut-val", tUi("대기 중", "Connecting"));
-    pill.setAttribute("data-ut-body", tUi("운영 이력 실시간 스트림(/api/v4/live/pulse)에 연결하는 중입니다.", "Connecting to the live operations history stream (/api/v4/live/pulse)."));
+    pill.setAttribute("data-ut-body", tUi("운영 이력 실시간 스트림(/api/v1/live/pulse)에 연결하는 중입니다.", "Connecting to the live operations history stream (/api/v1/live/pulse)."));
     pill.setAttribute("data-ut-meta", tUi("4초 간격 자동 갱신 · 클릭 시 일시정지", "Auto-refreshes every 4s · Click to pause"));
     pill.setAttribute("data-ut-tone", "neutral");
     const svg = createHeartbeatSvg();
@@ -1410,7 +1410,7 @@
     if (hasTok("njord") || hasTok("finops")) return "비용 거버넌스 (Njord)";
     if (hasTok("freyr") || hasTok("capacity") || hasTok("forecast")) return "용량·예측 관리 (Freyr)";
     if (hasTok("loki") || hasTok("chaos")) return "카오스 복원력 검증 (Loki)";
-    if (key.includes("console-operator") || key.includes("console-v4-operator")) return "운영자 (Console)";
+    if (key.includes("console-operator") || key.includes("console-v1-operator")) return "운영자 (Console)";
     return s;
   }
 
@@ -1621,8 +1621,8 @@
     if (typeof p.lang === "string" && (p.lang === "ko" || p.lang === "en")) {
       root.lang = p.lang;
       root.setAttribute("data-locale", p.lang);
-      if (window.fdaiV4I18n && typeof window.fdaiV4I18n.apply === "function") {
-        window.fdaiV4I18n.apply(p.lang);
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.apply === "function") {
+        window.fdaiV1I18n.apply(p.lang);
       }
     }
   }
@@ -1634,7 +1634,7 @@
     return next;
   }
   applyBrowserPrefs();
-  window.fdaiV4Prefs = {
+  window.fdaiV1Prefs = {
     key: BROWSER_PREFS_KEY,
     get: readBrowserPrefs,
     set: writeBrowserPrefs,

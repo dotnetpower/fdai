@@ -429,7 +429,7 @@
         if (fwSummaryCache && !force) return fwSummaryCache;
         if (fwSummaryLoading) return fwSummaryCache;
         const fetchJsonSafe = async (url) => {
-          const live = window.fdaiV4Live;
+          const live = window.fdaiV1Live;
           if (live && typeof live.fetchJson === "function") {
             return live.fetchJson(url);
           }
@@ -444,10 +444,10 @@
         fwSummaryLoading = true;
         try {
           const [fwRes, advRes] = await Promise.all([
-            fetchJsonSafe("/api/v4/governance/frameworks/summary"),
+            fetchJsonSafe("/api/v1/governance/frameworks/summary"),
             advSummaryCache && !force
               ? Promise.resolve(null)
-              : fetchJsonSafe("/api/v4/advisor/overview").catch(() => null)
+              : fetchJsonSafe("/api/v1/advisor/overview").catch(() => null)
           ]);
           if (advRes && advRes.ok && advRes.data) {
             advSummaryCache = advRes.data.data || advRes.data;

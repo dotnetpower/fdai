@@ -1,5 +1,5 @@
-/* Native Console v4 Catalog Extension Styles (WebGL2 Studio + Missing Runtime Components)
- * Matches actual Console v4 styles (fdai-console-shared.css, governance/style.css,
+/* Native Console v1 Catalog Extension Styles (WebGL2 Studio + Missing Runtime Components)
+ * Matches actual Console v1 styles (fdai-console-shared.css, governance/style.css,
  * overview/style.css, operations/style.css, fdai-subscription-shield-inline.js).
  * Invariants: font-size >= 12px (px only), neutral 1px borders (no colored left/top rails),
  * localized semantic dots/badges, zero unbounded motion. */

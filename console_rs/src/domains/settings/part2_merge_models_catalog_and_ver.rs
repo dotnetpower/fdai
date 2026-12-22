@@ -325,7 +325,7 @@ pub(super) async fn api_settings_models_deployment_create(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &record.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.models.deployment_create",
                 &idem,
             )
@@ -355,7 +355,7 @@ pub(super) async fn api_settings_models_deployment_create(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-models",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -421,7 +421,7 @@ pub(super) async fn api_settings_models_deployment_delete(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &tombstone.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.models.deployment_delete",
                 &idem,
             )
@@ -450,7 +450,7 @@ pub(super) async fn api_settings_models_deployment_delete(
     settings_json_response(
         StatusCode::OK,
         json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v4-rust" },
+            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
             "domain": "settings",
             "panel": "settings-models",
             "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
@@ -1027,7 +1027,7 @@ pub(super) async fn api_settings_models_provision_apply(
         .filter(|s| !s.is_empty())
         .map(String::from)
         .or_else(|| preflight.principal_label.clone())
-        .unwrap_or_else(|| String::from("console-v4-owner"));
+        .unwrap_or_else(|| String::from("console-v1-owner"));
 
     match crate::repos::model_provision_executor::start_governed_provision_job(
         state.model_provision_jobs.clone(),
@@ -1555,7 +1555,7 @@ pub(super) async fn api_settings_runtime_patch(
             .execute_audited_kv_mutation(
                 "settings:runtime:v1",
                 &upstream_body.to_string(),
-                "console-v4-operator",
+                "console-v1-operator",
                 "settings.runtime.patch",
                 &idem,
             )
@@ -1594,7 +1594,7 @@ pub(super) async fn api_settings_runtime_patch(
     let source_label = if state.db.is_configured() {
         "postgres-direct"
     } else {
-        "console-v4-rust"
+        "console-v1-rust"
     };
     settings_json_response(
         StatusCode::OK,

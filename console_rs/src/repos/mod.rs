@@ -1,4 +1,4 @@
-//! Typed, schema-grounded PostgreSQL repository modules for all Console v4 domains.
+//! Typed, schema-grounded PostgreSQL repository modules for all Console v1 domains.
 
 pub mod advisor;
 pub mod agents;

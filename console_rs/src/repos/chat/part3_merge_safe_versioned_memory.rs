@@ -1041,7 +1041,7 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     );
 
     let (Ok(cnt_r), Ok(link_r), Ok(audit_r), Ok(res_r)) = (cnt_q, link_q, audit_q, res_q) else {
-        return db.not_measured("chat", "/api/v4/chat/context", "postgres_unreachable");
+        return db.not_measured("chat", "/api/v1/chat/context", "postgres_unreachable");
     };
 
     let cr = cnt_r.rows.first().map(Vec::as_slice).unwrap_or(&[]);

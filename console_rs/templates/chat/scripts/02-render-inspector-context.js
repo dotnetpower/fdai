@@ -171,8 +171,8 @@
           });
         }
         readinessGridEl.replaceChildren(frag);
-        if (sources.length && !prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.border === "function") {
-          window.fdaiV4Shimmer.border(readinessGridEl);
+        if (sources.length && !prefersReducedMotion() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.border === "function") {
+          window.fdaiV1Shimmer.border(readinessGridEl);
         }
       }
 
@@ -219,8 +219,8 @@
             if (kindLow === "frameworkcontrol") return chatT("통제 항목", "Framework Control");
             if (!rawKind || kindLow === "resource") return chatT("리소스", "Resource");
             const humanized =
-              window.fdaiV4Humanize && typeof window.fdaiV4Humanize.resourceType === "function"
-                ? window.fdaiV4Humanize.resourceType(rawKind)
+              window.fdaiV1Humanize && typeof window.fdaiV1Humanize.resourceType === "function"
+                ? window.fdaiV1Humanize.resourceType(rawKind)
                 : rawKind;
             return !humanized || humanized.toLowerCase() === "resource" ? chatT("리소스", "Resource") : humanized;
           };
@@ -296,7 +296,7 @@
               a.event_sentence ||
               a.summary ||
               a.display_title ||
-              (window.fdaiV4Humanize?.action ? window.fdaiV4Humanize.action(rawAction) : rawAction) ||
+              (window.fdaiV1Humanize?.action ? window.fdaiV1Humanize.action(rawAction) : rawAction) ||
               "운영 이력";
             const title = sanitizeRawVerificationText(rawTitle);
             const auditTitleEl = el("span", "", title);
@@ -1065,9 +1065,9 @@
         if (prevCtrl) {
           try { prevCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
         }
-        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
-          window.fdaiV4Shimmer.markStreaming(stageStatusBadgeEl, false);
-          if (inspTrajTimelineEl) window.fdaiV4Shimmer.markStreaming(inspTrajTimelineEl, false);
+        if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
+          window.fdaiV1Shimmer.markStreaming(stageStatusBadgeEl, false);
+          if (inspTrajTimelineEl) window.fdaiV1Shimmer.markStreaming(inspTrajTimelineEl, false);
         }
         if (state.prevStageStatus) {
           setStageStatus(state.prevStageStatus.label, state.prevStageStatus.tone, true);
@@ -1239,9 +1239,9 @@
         if (prevCtrl) {
           try { prevCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("chat", _e); }
         }
-        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
-          window.fdaiV4Shimmer.markStreaming(stageStatusBadgeEl, false);
-          if (inspTrajTimelineEl) window.fdaiV4Shimmer.markStreaming(inspTrajTimelineEl, false);
+        if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
+          window.fdaiV1Shimmer.markStreaming(stageStatusBadgeEl, false);
+          if (inspTrajTimelineEl) window.fdaiV1Shimmer.markStreaming(inspTrajTimelineEl, false);
         }
         if (state.prevStageStatus) {
           setStageStatus(state.prevStageStatus.label, state.prevStageStatus.tone, true);
@@ -1648,9 +1648,9 @@
 
       if (turnsContainerEl) turnsContainerEl.setAttribute("aria-busy", "true");
       setStageStatus("실시간 응답 생성 중", "tone-live", true);
-      if (!prefersReducedMotion() && window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
-        window.fdaiV4Shimmer.markStreaming(stageStatusBadgeEl, true);
-        if (inspTrajTimelineEl) window.fdaiV4Shimmer.markStreaming(inspTrajTimelineEl, true);
+      if (!prefersReducedMotion() && window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
+        window.fdaiV1Shimmer.markStreaming(stageStatusBadgeEl, true);
+        if (inspTrajTimelineEl) window.fdaiV1Shimmer.markStreaming(inspTrajTimelineEl, true);
       }
       let streamFailed = false;
       let liveStatusPhase = "lookup";
@@ -1951,9 +1951,9 @@
         }
         annotateTurnButtons();
         turnsContainerEl?.setAttribute("aria-busy", "false");
-        if (window.fdaiV4Shimmer && typeof window.fdaiV4Shimmer.markStreaming === "function") {
-          window.fdaiV4Shimmer.markStreaming(stageStatusBadgeEl, false);
-          if (inspTrajTimelineEl) window.fdaiV4Shimmer.markStreaming(inspTrajTimelineEl, false);
+        if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
+          window.fdaiV1Shimmer.markStreaming(stageStatusBadgeEl, false);
+          if (inspTrajTimelineEl) window.fdaiV1Shimmer.markStreaming(inspTrajTimelineEl, false);
         }
         if (!streamFailed && state.prevStageStatus && state.abortController === ctrl) {
           setStageStatus(state.prevStageStatus.label, state.prevStageStatus.tone, true);

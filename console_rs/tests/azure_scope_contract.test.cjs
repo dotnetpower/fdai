@@ -70,7 +70,7 @@ test("scope model is limited to subscriptions and resource groups", () => {
   }
   assert.ok(!/managementGroup|management_group/i.test(SCRIPT + DIALOG), "no other scope type in the UI");
   assert.ok(BACKEND.includes('"mode": "managementGroup"'), "backend rejects another scope type in its invalid-input test");
-  for (const route of ['"/api/v4/settings/azure-scope"', '"/api/v4/settings/azure-scope/subscriptions"', '"/api/v4/settings/azure-scope/resource-groups"']) {
+  for (const route of ['"/api/v1/settings/azure-scope"', '"/api/v1/settings/azure-scope/subscriptions"', '"/api/v1/settings/azure-scope/resource-groups"']) {
     assert.ok(ROUTER.includes(route), "route " + route);
   }
 });

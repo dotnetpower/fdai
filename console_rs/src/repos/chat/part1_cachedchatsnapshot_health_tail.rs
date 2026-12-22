@@ -25,7 +25,7 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
                 "mode": "postgres-direct-readonly",
                 "read_only_boundary": true,
                 "unmeasured_never_zero": true,
-                "sse_endpoint": "/api/v4/chat/stream",
+                "sse_endpoint": "/api/v1/chat/stream",
                 "counts": {
                     "ontology_resources": cell_i64(row, 0),
                     "ontology_links": cell_i64(row, 2),
@@ -40,7 +40,7 @@ pub async fn fetch_chat_health(db: &DbHandle) -> Value {
                 "latest_resource_at": cell_str(row, 1)
             })
         }
-        Err(_) => db.not_measured("chat", "/api/v4/chat/health", "postgres_unreachable"),
+        Err(_) => db.not_measured("chat", "/api/v1/chat/health", "postgres_unreachable"),
     }
 }
 

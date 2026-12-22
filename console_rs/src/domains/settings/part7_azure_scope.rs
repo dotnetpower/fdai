@@ -537,7 +537,7 @@ async fn mirror_azure_scopes_to_effective_scope(
         .execute_audited_kv_mutation(
             EFFECTIVE_SCOPE_KEY,
             &merged.to_string(),
-            "console-v4-operator",
+            "console-v1-operator",
             "settings.onboarding.effective_scope_mirror",
             &mirror_idem,
         )

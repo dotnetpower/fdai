@@ -556,11 +556,11 @@
       const t0 = performance.now();
       try {
         const [sumRes, cardRes] = await Promise.all([
-          fetch("/api/v4/labs/agent-gateway/summary", {
+          fetch("/api/v1/labs/agent-gateway/summary", {
             headers: { Accept: "application/json" },
             signal: controller ? controller.signal : undefined
           }),
-          fetch("/api/v4/labs/agent-gateway/agent-card", {
+          fetch("/api/v1/labs/agent-gateway/agent-card", {
             headers: { Accept: "application/json" },
             signal: controller ? controller.signal : undefined
           })
@@ -622,7 +622,7 @@
         base_url: agState.baseUrl
       });
       try {
-        const res = await fetch(`/api/v4/labs/agent-gateway/handoff-prompt?${qs.toString()}`, {
+        const res = await fetch(`/api/v1/labs/agent-gateway/handoff-prompt?${qs.toString()}`, {
           headers: { Accept: "application/json" },
           signal: controller ? controller.signal : undefined
         });
@@ -652,7 +652,7 @@
 
     async function agPatchConfig(patchPayload) {
       try {
-        const res = await fetch("/api/v4/labs/agent-gateway/config", {
+        const res = await fetch("/api/v1/labs/agent-gateway/config", {
           method: "PATCH",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(patchPayload)
@@ -1052,7 +1052,7 @@
             "ops.remediation.propose": "롤백 조건을 포함한 제한적 조치 초안을 작성해 담당자 승인 대기열에 올립니다.",
             "labs.twin.simulate": "운영 환경에 영향 없이 읽기 전용 격리 트윈으로 정책 변경 전후를 시뮬레이션합니다.",
           };
-          const isEnLang = !!(window.fdaiV4I18n && typeof window.fdaiV4I18n.isEn === "function" && window.fdaiV4I18n.isEn());
+          const isEnLang = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
           const descText = (!isEnLang && A2A_SKILL_DESC_KO[s.id]) ? A2A_SKILL_DESC_KO[s.id] : (s.description || "");
           const tdDesc = agEl("td", "", descText);
 
@@ -1250,7 +1250,7 @@
       agSummaryAbort = controller;
       const t0 = performance.now();
       try {
-        const res = await fetch("/api/v4/labs/agent-gateway/summary", {
+        const res = await fetch("/api/v1/labs/agent-gateway/summary", {
           headers: { Accept: "application/json" },
           signal: controller ? controller.signal : undefined
         });
@@ -1730,7 +1730,7 @@
         const t0 = performance.now();
 
         try {
-          const res = await fetch("/api/v4/labs/agent-gateway/sandbox-invoke", {
+          const res = await fetch("/api/v1/labs/agent-gateway/sandbox-invoke", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
             signal: invokeController ? invokeController.signal : undefined,

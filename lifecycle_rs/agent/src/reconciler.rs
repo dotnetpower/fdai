@@ -690,10 +690,15 @@ impl AgentReconciler {
                         journal.save_atomic(&self.config.journal_path)?;
                         let rb_summary = format!("{fail_reason}; rollback verified: {}", rb_obs.summary);
                         let console_readback = journal.current_release.as_deref().zip(
-                            rb_obs.observed_images.get("console-v4").and_then(|image| {
-                                let (_, digest) = image.rsplit_once('@')?;
-                                crate::plan_verifier::is_valid_sha256_digest(digest).then_some(digest)
-                            })
+                            rb_obs
+                                .observed_images
+                                .get("console-v1")
+                                .or_else(|| rb_obs.observed_images.get("console-v4"))
+                                .and_then(|image| {
+                                    let (_, digest) = image.rsplit_once('@')?;
+                                    crate::plan_verifier::is_valid_sha256_digest(digest)
+                                        .then_some(digest)
+                                }),
                         );
                         self.post_signed_report_with_rollback(SignedReportInput {
                             plan: &plan,
@@ -947,7 +952,7 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
                 for spec in &aca_app_specs {
                     match parse_aca_app_spec(spec) {
                         Ok((comp, mut target)) => {
-                            if comp == "console-v4" {
+                            if matches!(comp.as_str(), "console-v1" | "console-v4") {
                                 target.health_url = aca_console_url.clone();
                             }
                             aca_cfg.component_apps.insert(comp, target);

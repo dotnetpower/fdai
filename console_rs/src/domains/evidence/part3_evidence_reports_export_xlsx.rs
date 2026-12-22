@@ -1,6 +1,6 @@
 //! SRP submodule `part3_evidence_reports_export_xlsx` for Evidence Reports Excel (`.xlsx`) export.
 //!
-//! Serves `GET /api/v4/evidence/reports/export.xlsx` using the shared `fdai-xlsx-export` renderer
+//! Serves `GET /api/v1/evidence/reports/export.xlsx` using the shared `fdai-xlsx-export` renderer
 //! (identical WCAG 2.1 AAA Editorial palette, live Summary formulas, native charts, and structured
 //! detail sheets as `fdaictl report`).
 

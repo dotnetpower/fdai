@@ -1355,7 +1355,7 @@ pub async fn fetch_ontology_summary(db: &DbHandle) -> Value {
         }
         Err(_) => db.not_measured(
             "governance",
-            "/api/v4/governance/summary",
+            "/api/v1/governance/summary",
             "postgres_unreachable",
         ),
     }
@@ -1366,7 +1366,7 @@ pub async fn fetch_ontology_graph(db: &DbHandle) -> Value {
     if summary.get("measurement_status").and_then(Value::as_str) != Some("measured") {
         return db.not_measured(
             "governance",
-            "/api/v4/governance/ontology/graph",
+            "/api/v1/governance/ontology/graph",
             "postgres_unreachable",
         );
     }

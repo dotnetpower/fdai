@@ -126,7 +126,7 @@ async fn agents_page_contains_all_6_panels_15_icons_and_zero_legacy_links(
         !html.contains("mockup-"),
         "legacy mockup-*.html link must not remain in rendered /agents HTML"
     );
-    assert!(html.contains("/api/v4/agents/stream"));
+    assert!(html.contains("/api/v1/agents/stream"));
     assert!(html.contains("fdai:live-pulse"));
     assert!(html.contains("agLivePulseBanner"));
     if let Some((static_markup, _)) = html.split_once("<script>") {
@@ -153,12 +153,12 @@ async fn agents_all_json_endpoints_return_200_and_not_measured_when_offline(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let state = offline_state();
     let endpoints = [
-        "/api/v4/agents/summary",
-        "/api/v4/agents/pantheon",
-        "/api/v4/agents/handover",
-        "/api/v4/agents/activity?agent=Forseti&limit=25",
-        "/api/v4/agents/skills",
-        "/api/v4/agents/capabilities",
+        "/api/v1/agents/summary",
+        "/api/v1/agents/pantheon",
+        "/api/v1/agents/handover",
+        "/api/v1/agents/activity?agent=Forseti&limit=25",
+        "/api/v1/agents/skills",
+        "/api/v1/agents/capabilities",
     ];
 
     for uri in endpoints {
@@ -206,7 +206,7 @@ async fn agents_redteam_input_validation_and_single_pantheon_lookup(
     // Invalid agent filter must fail-closed with 400 Bad Request
     let app_bad = build_router(state.clone());
     let req_bad = Request::builder()
-        .uri("/api/v4/agents/activity?agent=UnknownEvilAgent")
+        .uri("/api/v1/agents/activity?agent=UnknownEvilAgent")
         .body(Body::empty())?;
     let resp_bad = app_bad.oneshot(req_bad).await?;
     assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
@@ -217,7 +217,7 @@ async fn agents_redteam_input_validation_and_single_pantheon_lookup(
     // Single agent lookup: known -> 200, unknown -> 404
     let app_ok = build_router(state.clone());
     let req_ok = Request::builder()
-        .uri("/api/v4/agents/pantheon/forseti")
+        .uri("/api/v1/agents/pantheon/forseti")
         .body(Body::empty())?;
     let resp_ok = app_ok.oneshot(req_ok).await?;
     assert_eq!(resp_ok.status(), StatusCode::OK);
@@ -227,7 +227,7 @@ async fn agents_redteam_input_validation_and_single_pantheon_lookup(
 
     let app_404 = build_router(state);
     let req_404 = Request::builder()
-        .uri("/api/v4/agents/pantheon/nonexistent")
+        .uri("/api/v1/agents/pantheon/nonexistent")
         .body(Body::empty())?;
     let resp_404 = app_404.oneshot(req_404).await?;
     assert_eq!(resp_404.status(), StatusCode::NOT_FOUND);
@@ -250,7 +250,7 @@ async fn agents_sse_stream_returns_event_stream_with_initial_snapshot(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(offline_state());
     let req = Request::builder()
-        .uri("/api/v4/agents/stream")
+        .uri("/api/v1/agents/stream")
         .body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -325,7 +325,7 @@ async fn agents_sse_lease_guard_tracks_active_stream_lifecycle(
 
     let app = build_router(state.clone());
     let req = Request::builder()
-        .uri("/api/v4/agents/stream")
+        .uri("/api/v1/agents/stream")
         .body(Body::empty())?;
     let resp = app.oneshot(req).await?;
     assert_eq!(resp.status(), StatusCode::OK);
@@ -354,14 +354,14 @@ async fn agents_postgres_direct_fallback_when_local_db_reachable(
     }
 
     let endpoints = [
-        "/api/v4/agents/summary",
-        "/api/v4/agents/pantheon",
-        "/api/v4/agents/pantheon/forseti",
-        "/api/v4/agents/pantheon/loki",
-        "/api/v4/agents/handover",
-        "/api/v4/agents/activity?agent=Forseti&limit=15",
-        "/api/v4/agents/skills",
-        "/api/v4/agents/capabilities",
+        "/api/v1/agents/summary",
+        "/api/v1/agents/pantheon",
+        "/api/v1/agents/pantheon/forseti",
+        "/api/v1/agents/pantheon/loki",
+        "/api/v1/agents/handover",
+        "/api/v1/agents/activity?agent=Forseti&limit=15",
+        "/api/v1/agents/skills",
+        "/api/v1/agents/capabilities",
     ];
     for uri in endpoints {
         let app = build_router(state.clone());
@@ -386,7 +386,7 @@ async fn agents_postgres_direct_fallback_when_local_db_reachable(
             "expected postgres-direct on {uri}"
         );
         assert_eq!(parsed["grants_execution_authority"], json!(false));
-        if uri == "/api/v4/agents/summary" {
+        if uri == "/api/v1/agents/summary" {
             assert_eq!(parsed["data"]["window_days"], json!(7));
             let loki = &parsed["data"]["pantheon_activity"]["Loki"];
             assert_eq!(loki["observed"], json!(true));
@@ -395,7 +395,7 @@ async fn agents_postgres_direct_fallback_when_local_db_reachable(
                 assert_eq!(loki["activity_label"], json!("최근 7일 활동 0건 · 대기"));
             }
         }
-        if uri == "/api/v4/agents/pantheon/loki" {
+        if uri == "/api/v1/agents/pantheon/loki" {
             assert_eq!(parsed["agent"]["accept_autonomous_upstream"], json!(true));
             assert_eq!(parsed["live_activity"]["window_days"], json!(7));
         }
@@ -465,12 +465,12 @@ async fn agents_page_uses_humanize_local_clock_shimmer_and_zero_synthetic_scope(
     assert!(!script_part.contains("innerHTML"));
     assert!(!script_part.contains("formatUtcShort"));
     for needle in [
-        "fdaiV4Humanize",
+        "fdaiV1Humanize",
         "localClock",
         "ruleId",
         "remediationAction",
         "severity",
-        "fdaiV4Shimmer",
+        "fdaiV1Shimmer",
         "fdai-svg-live-ring",
         "actLivePulseBanner",
     ] {
@@ -822,7 +822,7 @@ fn agents_supplementary_attribution_and_recency_status_are_honest() {
         Some("Muninn")
     );
     assert_eq!(
-        repos::agents::attribute_pantheon_agent("console-v4-operator", "settings.general.patch"),
+        repos::agents::attribute_pantheon_agent("console-v1-operator", "settings.general.patch"),
         Some("Saga")
     );
     assert_eq!(
@@ -912,7 +912,7 @@ async fn agents_deliberations_endpoints_and_ui_invariants_when_offline(
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/agents/deliberations")
+                .uri("/api/v1/agents/deliberations")
                 .body(Body::empty())?,
         )
         .await?;
@@ -926,7 +926,7 @@ async fn agents_deliberations_endpoints_and_ui_invariants_when_offline(
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/api/v4/agents/deliberations/..%2Fbad")
+                .uri("/api/v1/agents/deliberations/..%2Fbad")
                 .body(Body::empty())?,
         )
         .await?;
@@ -938,7 +938,7 @@ async fn agents_deliberations_endpoints_and_ui_invariants_when_offline(
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v4/agents/deliberations/run")
+                .uri("/api/v1/agents/deliberations/run")
                 .header(header::ORIGIN, "https://evil.example")
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from("{}"))?,

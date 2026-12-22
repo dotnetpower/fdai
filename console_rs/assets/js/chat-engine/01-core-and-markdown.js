@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Unified streaming chat engine, live reference track, run record and XSS-safe Markdown renderer.
+/* FDAI Console v1 — Unified streaming chat engine, live reference track, run record and XSS-safe Markdown renderer.
    Shared by the dedicated /chat Command Deck and the global right chat sidebar across all panels.
    Invariants:
    - Zero innerHTML / outerHTML for untrusted/API content (pure createElement + textContent).
@@ -13,8 +13,8 @@
   "use strict";
 
   function tUi(ko, en) {
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function") {
-      return window.fdaiV4I18n.t(ko, en);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
+      return window.fdaiV1I18n.t(ko, en);
     }
     let lang = "";
     try {
@@ -22,7 +22,7 @@
       if (parsed && (parsed.lang === "en" || parsed.lang === "ko")) lang = parsed.lang;
     } catch (_e) { /* ignore storage restrictions */ }
     if (!lang) {
-      lang = (window.fdaiV4Prefs && window.fdaiV4Prefs.lang) ||
+      lang = (window.fdaiV1Prefs && window.fdaiV1Prefs.lang) ||
         (document.documentElement && document.documentElement.lang) || "ko";
     }
     return String(lang).toLowerCase().startsWith("en") ? en : ko;
@@ -100,8 +100,8 @@
     if (wantDot) nodes.push(el("span", { className: "cs-dot" }));
     const rawText = String(text ?? "");
     const displayText =
-      window.fdaiV4I18n && typeof window.fdaiV4I18n.t === "function"
-        ? window.fdaiV4I18n.t(rawText)
+      window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
+        ? window.fdaiV1I18n.t(rawText)
         : rawText;
     nodes.push(document.createTextNode(displayText));
     badgeEl.replaceChildren(...nodes);
@@ -109,8 +109,8 @@
 
   function buildDeepLink(panelId, itemId) {
     const cleanItem = itemId == null ? "" : String(itemId).trim();
-    if (panelId && window.fdaiV4Selection && typeof window.fdaiV4Selection.buildItemUrl === "function") {
-      return safeInternalHref(window.fdaiV4Selection.buildItemUrl(panelId, cleanItem), "/overview/dashboard");
+    if (panelId && window.fdaiV1Selection && typeof window.fdaiV1Selection.buildItemUrl === "function") {
+      return safeInternalHref(window.fdaiV1Selection.buildItemUrl(panelId, cleanItem), "/overview/dashboard");
     }
     if (panelId && typeof window.fdaiPanelUrl === "function") {
       const resolved = safeInternalHref(window.fdaiPanelUrl(panelId), "/overview/dashboard");
@@ -196,8 +196,8 @@
   }
 
   function localClockShort(isoOrMs) {
-    if (window.fdaiV4Humanize && typeof window.fdaiV4Humanize.localClock === "function") {
-      return window.fdaiV4Humanize.localClock(isoOrMs || Date.now()).slice(0, 5);
+    if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.localClock === "function") {
+      return window.fdaiV1Humanize.localClock(isoOrMs || Date.now()).slice(0, 5);
     }
     const d = isoOrMs ? new Date(isoOrMs) : new Date();
     if (Number.isNaN(d.getTime())) return "--:--";
@@ -692,7 +692,7 @@
     if (!href) return null;
     const basePath = "/" + segs.join("/");
     const pair = CONSOLE_ROUTE_LABELS[basePath];
-    const isEn = window.fdaiV4I18n && typeof window.fdaiV4I18n.getLang === "function" && window.fdaiV4I18n.getLang() === "en";
+    const isEn = window.fdaiV1I18n && typeof window.fdaiV1I18n.getLang === "function" && window.fdaiV1I18n.getLang() === "en";
     const label = pair
       ? (isEn ? pair[1] : pair[0])
       : segs.join(" · ");
@@ -1932,7 +1932,7 @@
   function readTracePrefs() {
     let prefs = {};
     try {
-      prefs = (window.fdaiV4Prefs && typeof window.fdaiV4Prefs.get === "function" && window.fdaiV4Prefs.get()) || {};
+      prefs = (window.fdaiV1Prefs && typeof window.fdaiV1Prefs.get === "function" && window.fdaiV1Prefs.get()) || {};
     } catch (_e) {
       prefs = {};
     }

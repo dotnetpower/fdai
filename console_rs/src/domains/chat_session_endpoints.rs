@@ -24,17 +24,17 @@ pub(super) async fn page_chat_session(
 
 pub(super) async fn page_chat(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("chat");
-    let html = crate::shell::finalize_v4_html_with_stencil(
+    let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
         "chat",
         "command-deck-chat",
         &state.operator_url,
         json!({
             "panels": PANELS,
-            "sseStream": "/api/v4/chat/stream",
-            "healthEndpoint": "/api/v4/chat/health",
-            "sessionsEndpoint": "/api/v4/chat/sessions",
-            "contextEndpoint": "/api/v4/chat/context",
+            "sseStream": "/api/v1/chat/stream",
+            "healthEndpoint": "/api/v1/chat/health",
+            "sessionsEndpoint": "/api/v1/chat/sessions",
+            "contextEndpoint": "/api/v1/chat/context",
             "readOnlyBoundary": true,
             "unmeasuredNeverZero": true
         }),
@@ -60,7 +60,7 @@ pub(super) async fn api_chat_health(State(state): State<AppState>, headers: Head
                 "measurement_state": "measured",
                 "read_only_boundary": true,
                 "unmeasured_never_zero": true,
-                "sse_endpoint": "/api/v4/chat/stream",
+                "sse_endpoint": "/api/v1/chat/stream",
                 "answer_verification_metrics": snapshot_answer_verification_metrics(),
                 "data": payload
             });
@@ -112,7 +112,7 @@ pub(super) async fn api_chat_health(State(state): State<AppState>, headers: Head
         obj.insert("mode".to_string(), json!("offline-not-measured"));
         obj.insert("read_only_boundary".to_string(), json!(true));
         obj.insert("unmeasured_never_zero".to_string(), json!(true));
-        obj.insert("sse_endpoint".to_string(), json!("/api/v4/chat/stream"));
+        obj.insert("sse_endpoint".to_string(), json!("/api/v1/chat/stream"));
         obj.insert("upstream_status".to_string(), json!(up.status));
         obj.insert("upstream_reachable".to_string(), json!(up.reachable));
         obj.insert(

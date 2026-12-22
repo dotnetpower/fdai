@@ -1,13 +1,13 @@
-//! Console v4 fail-closed RBAC access gate and self-service Access Request surface.
+//! Console v1 fail-closed RBAC access gate and self-service Access Request surface.
 //!
-//! Enforces FDAI's `user-rbac-and-identity.md` §11.3 contract inside `fdai-console-v4`:
+//! Enforces FDAI's `user-rbac-and-identity.md` §11.3 contract inside `fdai-console-v1`:
 //! - When Entra / Easy Auth enforcement is active, every Console page and data/SSE/search API
 //!   requires a verified identity carrying at least one FDAI App Role (`Reader`, `Contributor`,
 //!   `Approver`, or `Owner`).
 //! - Authenticated users without an FDAI App Role are redirected from HTML pages to
 //!   `/access-required` and receive `HTTP 403 Forbidden` JSON on `/api/*` endpoints (including
-//!   `/api/v4/live/pulse` and `/api/v4/console/search`) without executing any DB query.
-//! - Role-optional `/api/v4/auth/self` and `POST /api/v4/auth/access-requests/self` allow the
+//!   `/api/v1/live/pulse` and `/api/v1/console/search`) without executing any DB query.
+//! - Role-optional `/api/v1/auth/self` and `POST /api/v1/auth/access-requests/self` allow the
 //!   signed-in principal to check their status and submit a server-pinned `Reader` access request
 //!   persisted to PostgreSQL `state_kv` (`settings:iam:request:*`) for Owner review in Settings IAM.
 
@@ -44,14 +44,14 @@ const MAX_SELF_REASON_CHARS: usize = 500;
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/access-required", get(page_access_required))
-        .route("/api/v4/auth/self", get(api_auth_self))
+        .route("/api/v1/auth/self", get(api_auth_self))
         .route(
-            "/api/v4/auth/access-requests/self",
+            "/api/v1/auth/access-requests/self",
             post(api_auth_self_access_request_create),
         )
 }
 
-/// Returns `true` when Console v4 must enforce Entra / Easy Auth RBAC on pages and data APIs.
+/// Returns `true` when Console v1 must enforce Entra / Easy Auth RBAC on pages and data APIs.
 /// Local developer mode (`FDAI_OPERATOR_API_DEV_MODE=1` or no Entra/Easy Auth configured) stays open.
 pub fn is_console_access_gate_enforced(state: &AppState) -> bool {
     if state.trust_easy_auth {
@@ -78,6 +78,8 @@ fn is_always_public_path(path: &str) -> bool {
         "/healthz"
             | "/readyz"
             | "/access-required"
+            | "/api/v1/auth/self"
+            | "/api/v1/auth/access-requests/self"
             | "/api/v4/auth/self"
             | "/api/v4/auth/access-requests/self"
             | "/favicon.ico"
@@ -707,9 +709,9 @@ mod tests {
 
         // 2. Live SSE pulse and search APIs return 403 JSON with zero DB data leak
         for api_path in [
-            "/api/v4/live/pulse",
-            "/api/v4/console/search?q=aks",
-            "/api/v4/overview/summary",
+            "/api/v1/live/pulse",
+            "/api/v1/console/search?q=aks",
+            "/api/v1/overview/summary",
         ] {
             let api_resp = app
                 .clone()
@@ -770,7 +772,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/api/v4/auth/self")
+                    .uri("/api/v1/auth/self")
                     .header("x-ms-client-principal", &hdr)
                     .body(Body::empty())
                     .unwrap(),
@@ -829,7 +831,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri("/api/v4/auth/access-requests/self")
+                    .uri("/api/v1/auth/access-requests/self")
                     .header("x-ms-client-principal", &hdr)
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"message":"trying again"}"#))
@@ -848,7 +850,7 @@ mod tests {
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/api/v4/live/pulse")
+                    .uri("/api/v1/live/pulse")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -861,7 +863,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .method(Method::POST)
-                    .uri("/api/v4/auth/access-requests/self")
+                    .uri("/api/v1/auth/access-requests/self")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(r#"{"message":"unauthenticated attempt"}"#))
                     .unwrap(),

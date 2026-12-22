@@ -1,4 +1,4 @@
-/* FDAI Console v4 — Full English Translation Catalog (69 screens + rules 21 sub-tabs + Canvas + 58 live tickers)
+/* FDAI Console v1 — Full English Translation Catalog (69 screens + rules 21 sub-tabs + Canvas + 58 live tickers)
  * Loaded before `/assets/fdai-console-i18n.js` for O(1) exact lookups with zero mixed KO/EN fragments.
  */
 window.__FDAI_I18N_CATALOG__ = {

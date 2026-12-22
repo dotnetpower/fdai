@@ -49,14 +49,14 @@ maintainer's local VS Code state.
 
 ## Local server start requests
 
-### Pure-Rust Console v4 and Release Hub quick start
+### Pure-Rust Console v1 and Release Hub quick start
 
 After the Pure-Rust cutover, standalone and full-stack local launches use the Cargo workspace
 (`Cargo.toml`) and `Makefile` (defaulting to `--locked` so fresh clones fetch pinned crates once):
 
-- **Console Web (Pure-Rust Console v4)**: `make console-v4-up` or VS Code task
-  `console-v4: serve (5290)` -> `http://127.0.0.1:5290` (check: `cargo run --locked -p fdai-console-v4 -- --check`
-  and `GET http://127.0.0.1:5290/api/v4/meta`). Starts cleanly without Python, Node.js, or Azure
+- **Console Web (Pure-Rust Console v1)**: `make console-v1-up` or VS Code task
+  `console-v1: serve (5290)` -> `http://127.0.0.1:5290` (check: `cargo run --locked -p fdai-console-v1 -- --check`
+  and `GET http://127.0.0.1:5290/api/v1/meta`). Starts cleanly without Python, Node.js, or Azure
   login; binds loopback PostgreSQL automatically when `FDAI_DATABASE_URL` or `.fdai/local-runtime.env`
   is present.
 - **Release Hub (Pure-Rust + pre-built UI)**: `make release-hub-up` or VS Code task

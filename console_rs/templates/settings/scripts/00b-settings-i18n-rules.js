@@ -1,12 +1,12 @@
-/* FDAI Console v4 - Settings Domain i18n Dynamic Regex Rules (ko <-> en) */
+/* FDAI Console v1 - Settings Domain i18n Dynamic Regex Rules (ko <-> en) */
 (function () {
   "use strict";
 
   function tr(text) {
     if (text == null) return "";
     const s = String(text);
-    if (window.fdaiV4I18n && typeof window.fdaiV4I18n.translate === "function") {
-      return window.fdaiV4I18n.translate(s);
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.translate === "function") {
+      return window.fdaiV1I18n.translate(s);
     }
     return s;
   }
@@ -303,8 +303,8 @@
     [/^:\s*(.+?)\s*\((.+)\)$/, (_m, cat, st) => `: ${tr(cat)} (${tr(st)})`],
   ];
 
-  if (window.fdaiV4I18n && typeof window.fdaiV4I18n.registerRules === "function") {
-    window.fdaiV4I18n.registerRules(RULES);
+  if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerRules === "function") {
+    window.fdaiV1I18n.registerRules(RULES);
   } else {
     (window.__FDAI_I18N_DOMAIN_RULES__ = window.__FDAI_I18N_DOMAIN_RULES__ || []).push(RULES);
   }

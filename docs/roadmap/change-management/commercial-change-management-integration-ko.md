@@ -14,9 +14,9 @@ description: FDAI 헌법, 15-에이전트 판테온, 8대 콘솔 메뉴 원칙�
 - **Shadow → Enforce 승격 원칙**: 모든 표준 변경 템플릿(`rule-catalog/standard-changes.yaml`)은 `shadow` 모드로 시작하며, 정책 위반 0건과 Change Success Score 기준을 충족해 `enforce`로 승격된 경우에만 자동 승인 자격을 얻습니다.
 - **닫힌 루프(Closed-Loop) 검증 및 롤백**: 실행 후 Heimdall이 Continuous Verification(`evaluate_continuous_verification`)을 수행하고, SLO 저하·오류 급증·드리프트 탐지 시 Vidar 자동 롤백을 트리거하며, Saga가 불변 PIR(`PostImplementationReviewContract`)을 생성합니다.
 
-## Console v4 정보구조(8대 최상위 메뉴 유지)
+## Console v1 정보구조(8대 최상위 메뉴 유지)
 
-FDAI Console v4는 기존 8대 최상위 도메인 메뉴(`overview`, `operations`, `agents`, `governance`, `evidence`, `settings`, `labs`, `chat`)를 유지하며 9번째 레일 메뉴를 추가하지 않습니다. `/components` 카탈로그에 6대 공용 컴포넌트를 선행 등록한 뒤 최소 3개 서브패널만 추가합니다(`65 -> 68`패널).
+FDAI Console v1는 기존 8대 최상위 도메인 메뉴(`overview`, `operations`, `agents`, `governance`, `evidence`, `settings`, `labs`, `chat`)를 유지하며 9번째 레일 메뉴를 추가하지 않습니다. `/components` 카탈로그에 6대 공용 컴포넌트를 선행 등록한 뒤 최소 3개 서브패널만 추가합니다(`65 -> 68`패널).
 
 1. `/operations/change-requests` (`배포 관리` 허브 하위): 변경 요청 보드, 5대 게이트 Dry-Run 평가, CV 검증 및 롤백 연계
 2. `/operations/change-calendar` (`배포 관리` 허브 하위): Maintenance/Freeze/Blackout 창, 온톨로지 충돌 경고 및 미승인 외부 변경 탐지
@@ -28,7 +28,7 @@ FDAI Console v4는 기존 8대 최상위 도메인 메뉴(`overview`, `operation
 | :--- | :--- | :--- | :--- |
 | Phase 0 | Serde 데이터 계약, PostgreSQL 스키마, Standard Change 카탈로그 | 구현 완료 | `crates/contracts/fdai-contracts/src/change_management.rs`, `migrations/0003_change_management.sql`, `migrations/0000_execution_order.json`, `rule-catalog/standard-changes.yaml` |
 | Phase 1 | 변경 상태 머신, 5대 결정론적 게이트, Freeze/충돌 탐지, Active Incident Hold, Change Success Score | 구현 완료 | `crates/core/fdai-domain-core/src/change_management.rs` |
-| Phase 2 | Component-First 6종 공용 컴포넌트 등록, `/api/v4/changes/*` Pure-Rust API, 최소 3개 서브패널(`68`패널) | 구현 완료 | `console_rs/templates/components.html`, `console_rs/src/repos/changes.rs`, `console_rs/src/domains/changes.rs`, `console_rs/templates/operations.html`, `console_rs/templates/governance.html` |
+| Phase 2 | Component-First 6종 공용 컴포넌트 등록, `/api/v1/changes/*` Pure-Rust API, 최소 3개 서브패널(`68`패널) | 구현 완료 | `console_rs/templates/components.html`, `console_rs/src/repos/changes.rs`, `console_rs/src/domains/changes.rs`, `console_rs/templates/operations.html`, `console_rs/templates/governance.html` |
 | Phase 3 | Heimdall Continuous Verification, Vidar 자동 롤백 트리거, 미승인 변경 탐지, Saga 자동 PIR | 구현 완료 | `crates/core/fdai-domain-core/src/change_verification.rs` |
 | Phase 4 | 채널 중립 CI/CD Deployment Gating 포트 및 ServiceNow/JSM 양방향 ITSM 브리지 포트 | 구현 완료 | `crates/ports/fdai-ports/src/change_bridges.rs` |
 
