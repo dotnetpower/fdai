@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 64cd6f87667559bc9beb7da35ed5ba002d5a1de7
-translation_revised: 2026-12-21
+translation_source_sha: 96c5ebc44d89e2f6cd885528eca07c0f1b97a635
+translation_revised: 2026-12-22
 ---
 
 # Lifecycle Hub 시작하기
@@ -103,6 +103,56 @@ FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral FDAI_BOOTSTRAP_LANG=
 ## 방법 2: Azure Linux VM (Jumpbox / 프라이빗 VNet)에서 시작하기
 
 Linux VM에서는 `fdai-hub`를 반드시 **루프백(`127.0.0.1:8021`)에만 바인딩**하세요. 공인 IP나 NSG 인바운드 규칙으로 `8021` 포트를 외부에 열지 마세요. `/setup` API는 기본적으로 루프백 Origin과 CSRF 보안 경계를 강제합니다.
+
+### 선택: 새 Azure Linux VM 생성 및 SSH 접속
+
+아직 사용할 Linux 점프박스 VM이 없다면 Ubuntu 24.04 VM을 새로 생성하고 SSH(`22`번 포트) 인바운드를 현재 본인 공인 IP로만 제한할 수 있습니다:
+
+```bash
+RG="rg-fdai-vm-test"
+LOCATION="koreacentral"        # 다른 리전 예시: westus3, eastus2, japaneast
+VM_NAME="vm-fdai-jumpbox"
+ADMIN_USER="azureuser"
+VM_SIZE="Standard_B2s"         # 리전에서 SkuNotAvailable 발생 시 Standard_D2ds_v7 또는 Standard_D2s_v3 사용
+
+# 1. 리소스 그룹 생성
+az group create --name "$RG" --location "$LOCATION" -o none
+
+# 2. Ubuntu 24.04 LTS Linux VM 생성 (필요 시 SSH 키 자동 생성)
+VM_IP=$(az vm create \
+  --resource-group "$RG" \
+  --name "$VM_NAME" \
+  --location "$LOCATION" \
+  --image Ubuntu2404 \
+  --size "$VM_SIZE" \
+  --admin-username "$ADMIN_USER" \
+  --generate-ssh-keys \
+  --public-ip-sku Standard \
+  --query publicIpAddress -o tsv)
+
+# 3. SSH(22) 인바운드를 현재 내 공인 IP로만 제한
+MY_IP=$(curl -s https://ifconfig.me)
+az network nsg rule update \
+  --resource-group "$RG" \
+  --nsg-name "${VM_NAME}NSG" \
+  --name default-allow-ssh \
+  --source-address-prefixes "${MY_IP}/32" \
+  -o none
+
+echo "VM_IP=$VM_IP"
+```
+
+하나의 SSH 세션으로 VM 터미널에 접속하면서 로컬 브라우저용 `8021` 포트 포워딩을 동시에 열 수 있습니다:
+
+```bash
+# 터미널 접속 + 8021 포트 포워딩 동시 실행:
+ssh -L 8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
+
+# 터미널만 단독 접속할 때:
+# ssh "${ADMIN_USER}@${VM_IP}"
+```
+
+> **참고:** 점프박스 VM 리전과 FDAI 배포 대상 리전이 반드시 같을 필요는 없습니다(예: VM은 `westus3`나 `eastus2`에 두고 FDAI는 `koreacentral`에 배포 가능). 테스트가 끝나면 `az group delete --name "$RG" --yes --no-wait` 명령으로 임시 VM 리소스 그룹을 정리할 수 있습니다.
 
 ### 1. Linux VM에서 Azure 로그인 및 `fdai-hub` 실행
 

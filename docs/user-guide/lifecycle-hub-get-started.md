@@ -101,6 +101,56 @@ Open **`http://127.0.0.1:8021`** (Deploy Center) or **`http://127.0.0.1:8021/set
 
 Keep `fdai-hub` bound strictly to loopback (`127.0.0.1:8021`) on the VM. Do **not** expose port `8021` on a public IP or NSG rule. The `/setup` API enforces loopback Origin and CSRF boundaries by default.
 
+### Optional: create a new Azure Linux VM and connect over SSH
+
+If you do not already have a Linux jumpbox VM, you can provision an Ubuntu 24.04 VM and restrict SSH (port `22`) to your current public IP:
+
+```bash
+RG="rg-fdai-vm-test"
+LOCATION="koreacentral"        # Other region examples: westus3, eastus2, japaneast
+VM_NAME="vm-fdai-jumpbox"
+ADMIN_USER="azureuser"
+VM_SIZE="Standard_B2s"         # If SkuNotAvailable occurs in a region, try Standard_D2ds_v7 or Standard_D2s_v3
+
+# 1. Create the resource group
+az group create --name "$RG" --location "$LOCATION" -o none
+
+# 2. Create an Ubuntu 24.04 LTS Linux VM (generates SSH keys if needed)
+VM_IP=$(az vm create \
+  --resource-group "$RG" \
+  --name "$VM_NAME" \
+  --location "$LOCATION" \
+  --image Ubuntu2404 \
+  --size "$VM_SIZE" \
+  --admin-username "$ADMIN_USER" \
+  --generate-ssh-keys \
+  --public-ip-sku Standard \
+  --query publicIpAddress -o tsv)
+
+# 3. Restrict SSH (22) inbound access to your current public IP only
+MY_IP=$(curl -s https://ifconfig.me)
+az network nsg rule update \
+  --resource-group "$RG" \
+  --nsg-name "${VM_NAME}NSG" \
+  --name default-allow-ssh \
+  --source-address-prefixes "${MY_IP}/32" \
+  -o none
+
+echo "VM_IP=$VM_IP"
+```
+
+Connect to the VM terminal while forwarding port `8021` for the local browser in one session:
+
+```bash
+# Terminal session + 8021 port forwarding together:
+ssh -L 8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
+
+# Or terminal session only:
+# ssh "${ADMIN_USER}@${VM_IP}"
+```
+
+> **Tip:** The jumpbox VM does not have to be in the same region as your FDAI target deployment (for example, you can run the VM in `westus3` or `eastus2` while deploying FDAI to `koreacentral`). When you finish testing, delete the temporary VM resource group with `az group delete --name "$RG" --yes --no-wait`.
+
 ### 1. Prepare and start `fdai-hub` on the Linux VM
 
 ```bash
