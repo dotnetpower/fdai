@@ -195,7 +195,9 @@ pub fn is_entra_signin_headers(headers: &[String]) -> bool {
             | "resulttype"
             | "errorcode"
             | "logontype"
-            | "endpointcall" => {
+            | "endpointcall"
+            | "serviceprincipalcredentialkeyid"
+            | "managedidentitytype" => {
                 has_strong = true;
                 hits += 1;
             }
@@ -208,7 +210,11 @@ pub fn is_entra_signin_headers(headers: &[String]) -> bool {
             | "location.geocoordinates.latitude"
             | "devicedetail.ismanaged"
             | "date (utc)"
-            | "ip address" => {
+            | "ip address"
+            | "serviceprincipalid"
+            | "serviceprincipalname"
+            | "resourcetenantid"
+            | "hometenantid" => {
                 hits += 1;
             }
             _ => {}
@@ -239,6 +245,14 @@ pub fn detect_plane_from_json_value(v: &Value) -> DetectedLogPlane {
             && (v.get("activityDateTime").is_some()
                 || v.get("initiatedBy").is_some()
                 || v.get("loggedByService").is_some()))
+        || (v.get("OperationName").is_some()
+            && (v.get("InitiatedBy").is_some()
+                || v.get("TargetResources").is_some()
+                || v.get("LoggedByService").is_some()
+                || v.get("AADOperationType").is_some()))
+        || v.get("Type")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t.eq_ignore_ascii_case("AuditLogs"))
         || is_m365_audit_headers(&keys)
     {
         return DetectedLogPlane::M365Audit;

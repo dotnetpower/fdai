@@ -86,10 +86,10 @@ pub mod streaming_log;
 pub use streaming_log::{
     classify_arm_high_risk_operation, parse_aoai_diagnostic_record_from_value,
     parse_arm_activity_record_from_value, parse_mg_rbac_record_from_value,
-    synthesize_extended_runtime_events, ForensicEvidenceItem, SpSecretTrackingEntry,
-    StreamingCrossPlaneAggregator, StreamingCrossPlaneReport, StreamingEntraReport,
-    StreamingEntraSignInEvaluator, StreamingM365AuditEvaluator, StreamingM365Report,
-    StreamingWindowBudget,
+    synthesize_extended_runtime_events, EntraStreamingWatchlists, ForensicEvidenceItem,
+    SpSecretTrackingEntry, StreamingCrossPlaneAggregator, StreamingCrossPlaneReport,
+    StreamingEntraReport, StreamingEntraSignInEvaluator, StreamingM365AuditEvaluator,
+    StreamingM365Report, StreamingWindowBudget,
 };
 pub mod external_attack_surface;
 pub use external_attack_surface::{

@@ -47,6 +47,7 @@ pub const UAL_CRED_FAIL_IP_SPRAY_THRESHOLD: usize = 5;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct M365AuditRecord {
     pub timestamp_ms: i64,
+    pub event_id: String,
     pub actor: String,
     pub operation: String,
     pub workload: String,
@@ -55,6 +56,8 @@ pub struct M365AuditRecord {
     pub client_ip: String,
     pub user_agent: String,
     pub target_hint: String,
+    pub target_user_or_object: String,
+    pub initiator_is_sync_service: bool,
     pub logon_error: String,
     pub mail_items_count: usize,
     pub mail_access_type: String,
@@ -80,6 +83,7 @@ pub struct EphemeralSecretWindow {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct M365AuditDetectionSummary {
     pub records_evaluated: usize,
+    pub duplicate_rows_skipped: usize,
     pub distinct_workloads: usize,
     pub entra_persistence_events: usize,
     pub oauth_consent_and_grant_events: usize,
@@ -100,6 +104,15 @@ pub struct M365AuditDetectionSummary {
     pub login_failed_noise_suppressed: usize,
     pub ephemeral_app_secret_chains: usize,
     pub suspicious_secret_naming_events: usize,
+    pub risk_dismissal_events: usize,
+    pub risk_dismissal_bursts: usize,
+    pub mass_user_delete_bursts: usize,
+    pub mass_user_restore_bursts: usize,
+    pub pim_permanent_role_grants: usize,
+    pub cross_tenant_policy_changes: usize,
+    pub mass_app_mutation_bursts: usize,
+    pub off_nat_admin_events: usize,
+    pub mfa_method_deletions: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,6 +126,7 @@ pub struct M365AuditDetectionReport {
 pub fn is_m365_audit_headers(headers: &[String]) -> bool {
     let mut has_audit_data = false;
     let mut hits = 0_usize;
+    let mut la_audit_strong = 0_usize;
     for h in headers {
         let low = h.trim().trim_start_matches('\u{feff}').to_ascii_lowercase();
         match low.as_str() {
@@ -125,10 +139,52 @@ pub fn is_m365_audit_headers(headers: &[String]) -> bool {
             | "시각(utc)" | "시각(kst)" | "resultstatus" | "결과" => {
                 hits += 1;
             }
+            "initiatedby" | "targetresources" | "loggedbyservice" | "aadoperationtype"
+            | "activitydisplayname" => {
+                la_audit_strong += 1;
+            }
+            "operationname" | "additionaldetails" => {
+                // Only strengthens when combined with an Entra AuditLogs marker above
+                hits += 1;
+            }
             _ => {}
         }
     }
-    (has_audit_data && hits >= 3) || hits >= 5
+    (has_audit_data && hits >= 3) || hits >= 5 || (la_audit_strong >= 2) || (la_audit_strong >= 1 && hits >= 1)
+}
+
+#[must_use]
+pub fn is_entra_sync_service_actor(actor: &str) -> bool {
+    let low = actor.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return true;
+    }
+    low.starts_with("sync_")
+        || low.contains("connectsync")
+        || low.contains("syncfabric")
+        || low.contains("microsoft.azure.sync")
+        || low.contains("dirsync")
+        || low.contains("aad connect")
+        || low.contains("entra connect")
+        || low == "microsoft substrate management"
+        || low == "microsoft.online.workflowservices"
+}
+
+fn parse_maybe_json_value(v: &Value) -> Option<Value> {
+    match v {
+        Value::Object(_) | Value::Array(_) => Some(v.clone()),
+        Value::String(s) => {
+            let t = s.trim();
+            if (t.starts_with('{') && t.ends_with('}'))
+                || (t.starts_with('[') && t.ends_with(']'))
+            {
+                serde_json::from_str::<Value>(t).ok()
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 fn classify_ual_logon_error_is_noise(err_low: &str) -> bool {
@@ -328,11 +384,12 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
             }
         }
     }
-    if let Some(targets) = ad
+    let parsed_targets = ad
         .get("Target")
         .or_else(|| ad.get("targetResources"))
-        .and_then(Value::as_array)
-    {
+        .or_else(|| ad.get("TargetResources"))
+        .and_then(parse_maybe_json_value);
+    if let Some(targets) = parsed_targets.as_ref().and_then(Value::as_array) {
         for tgt in targets {
             if rec.target_app_id.is_empty() {
                 if let Some(id) = tgt
@@ -343,6 +400,18 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
                     .filter(|s| !s.is_empty())
                 {
                     rec.target_app_id = id.to_string();
+                }
+            }
+            if rec.target_user_or_object.is_empty() {
+                if let Some(lbl) = tgt
+                    .get("userPrincipalName")
+                    .or_else(|| tgt.get("displayName"))
+                    .or_else(|| tgt.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    rec.target_user_or_object = lbl.to_string();
                 }
             }
             if rec.target_hint.is_empty() {
@@ -357,7 +426,11 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
                     rec.target_hint = label.to_string();
                 }
             }
-            if let Some(mods) = tgt.get("modifiedProperties").and_then(Value::as_array) {
+            if let Some(mods) = tgt
+                .get("modifiedProperties")
+                .or_else(|| tgt.get("ModifiedProperties"))
+                .and_then(Value::as_array)
+            {
                 for prop in mods {
                     let pname = prop
                         .get("displayName")
@@ -419,13 +492,21 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
                         || pname.contains("ipranges")
                         || pname.contains("namedlocation")
                         || pname.contains("temporaryaccesspass")
+                        || pname.contains("isdisabled")
+                        || pname.contains("accountenabled")
+                        || pname.contains("stsrefreshtokenvalidfrom")
+                        || pname.contains("passwordprofile")
+                        || pname.contains("crosstenant")
+                        || pname.contains("multitenant")
+                        || pname.contains("role.displayname")
+                        || pname.contains("strongauthentication")
                     {
                         let val_excerpt = if !new_val.is_empty() && new_val != "[]" {
                             new_val
                         } else {
                             old_val
                         };
-                        if !val_excerpt.is_empty() && rec.modified_properties_summary.len() < 320 {
+                        if !val_excerpt.is_empty() && rec.modified_properties_summary.len() < 480 {
                             if !rec.modified_properties_summary.is_empty() {
                                 rec.modified_properties_summary.push(';');
                             }
@@ -444,6 +525,38 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
                     .filter(|s| !s.is_empty())
                 {
                     rec.target_display_name = dn.chars().take(120).collect();
+                }
+            }
+        }
+    }
+    if let Some(details) = ad
+        .get("AdditionalDetails")
+        .or_else(|| ad.get("additionalDetails"))
+        .and_then(parse_maybe_json_value)
+    {
+        if let Some(arr) = details.as_array() {
+            for item in arr {
+                let k = item
+                    .get("key")
+                    .or_else(|| item.get("Key"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let v = item
+                    .get("value")
+                    .or_else(|| item.get("Value"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim();
+                if k == "user-agent" || k == "useragent" {
+                    if rec.user_agent.is_empty() && !v.is_empty() {
+                        rec.user_agent = v.to_string();
+                    }
+                } else if (k == "ipaddress" || k == "clientip")
+                    && rec.client_ip.is_empty()
+                    && !v.is_empty()
+                {
+                    rec.client_ip = v.to_string();
                 }
             }
         }
@@ -483,6 +596,14 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
             }
         }
     }
+    for k in ["Id", "id", "RecordId", "recordId"] {
+        if let Some(s) = row.get(k).and_then(Value::as_str).map(str::trim) {
+            if !s.is_empty() {
+                rec.event_id = s.to_string();
+                break;
+            }
+        }
+    }
     for k in ["UserId", "UserIds", "계정", "userPrincipalName", "ActorInfoString"] {
         if let Some(s) = row.get(k).and_then(Value::as_str).map(str::trim) {
             if !s.is_empty() {
@@ -491,23 +612,31 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
             }
         }
     }
+    let initiated_parsed = row
+        .get("initiatedBy")
+        .or_else(|| row.get("InitiatedBy"))
+        .and_then(parse_maybe_json_value);
     if rec.actor.is_empty() {
-        for ptr in [
-            "/initiatedBy/user/userPrincipalName",
-            "/initiatedBy/user/displayName",
-            "/initiatedBy/app/displayName",
-            "/initiatedBy/app/servicePrincipalName",
-            "/initiatedBy/app/appId",
-        ] {
-            if let Some(s) = row.pointer(ptr).and_then(Value::as_str).map(str::trim) {
-                if !s.is_empty() {
-                    rec.actor = s.to_string();
-                    break;
+        if let Some(ref init_v) = initiated_parsed {
+            for ptr in [
+                "/user/userPrincipalName",
+                "/user/displayName",
+                "/user/id",
+                "/app/displayName",
+                "/app/servicePrincipalName",
+                "/app/servicePrincipalId",
+                "/app/appId",
+            ] {
+                if let Some(s) = init_v.pointer(ptr).and_then(Value::as_str).map(str::trim) {
+                    if !s.is_empty() {
+                        rec.actor = s.to_string();
+                        break;
+                    }
                 }
             }
         }
     }
-    for k in ["Operation", "Operations", "작업", "activityDisplayName"] {
+    for k in ["Operation", "Operations", "작업", "activityDisplayName", "OperationName"] {
         if let Some(s) = row.get(k).and_then(Value::as_str).map(str::trim) {
             if !s.is_empty() {
                 rec.operation = s.to_string();
@@ -515,7 +644,7 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
             }
         }
     }
-    for k in ["Workload", "서비스", "loggedByService"] {
+    for k in ["Workload", "서비스", "loggedByService", "LoggedByService", "Category"] {
         if let Some(s) = row.get(k).and_then(Value::as_str).map(str::trim) {
             if !s.is_empty() {
                 rec.workload = s.to_string();
@@ -523,7 +652,7 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
             }
         }
     }
-    for k in ["RecordType", "레코드유형"] {
+    for k in ["RecordType", "레코드유형", "AADOperationType"] {
         if let Some(v) = row.get(k) {
             if let Some(s) = v.as_str() {
                 rec.record_type = s.trim().to_string();
@@ -534,7 +663,7 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
             }
         }
     }
-    for k in ["ResultStatus", "결과", "result"] {
+    for k in ["ResultStatus", "결과", "result", "Result"] {
         if let Some(s) = row.get(k).and_then(Value::as_str).map(str::trim) {
             if !s.is_empty() {
                 rec.result_status = s.to_string();
@@ -542,7 +671,7 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
             }
         }
     }
-    for k in ["ClientIP", "ClientIPAddress", "ActorIpAddress", "IP", "ipAddress"] {
+    for k in ["ClientIP", "ClientIPAddress", "ActorIpAddress", "IP", "ipAddress", "IPAddress"] {
         if let Some(s) = row.get(k).and_then(Value::as_str).map(str::trim) {
             if !s.is_empty() {
                 rec.client_ip = s.to_string();
@@ -551,8 +680,12 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
         }
     }
     if rec.client_ip.is_empty() {
-        if let Some(ip) = row
-            .pointer("/initiatedBy/user/ipAddress")
+        if let Some(ip) = initiated_parsed
+            .as_ref()
+            .and_then(|v| {
+                v.pointer("/user/ipAddress")
+                    .or_else(|| v.pointer("/app/ipAddress"))
+            })
             .and_then(Value::as_str)
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -585,6 +718,7 @@ pub fn parse_m365_audit_record_from_json(row: &Value, default_ts_ms: i64) -> M36
     } else {
         enrich_record_from_audit_json(&mut rec, row, default_ts_ms);
     }
+    rec.initiator_is_sync_service = is_entra_sync_service_actor(&rec.actor);
     rec
 }
 
@@ -827,8 +961,18 @@ pub fn evaluate_m365_audit_records(
     let mut user_stats: BTreeMap<String, UalUserStats> = BTreeMap::new();
     let mut ip_stats: BTreeMap<String, UalIpStats> = BTreeMap::new();
     let mut dedup_events: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut seen_event_ids: BTreeSet<&str> = BTreeSet::new();
+    let mut dismissal_ts_by_actor: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut delete_user_ts_by_actor: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut restore_user_ts_by_actor: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut app_mutation_by_actor: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
 
     for (idx, rec) in records.iter().enumerate() {
+        let eid = rec.event_id.trim();
+        if !eid.is_empty() && !seen_event_ids.insert(eid) {
+            summary.duplicate_rows_skipped += 1;
+            continue;
+        }
         let ts = if rec.timestamp_ms > 0 {
             rec.timestamp_ms
         } else {
@@ -845,8 +989,8 @@ pub fn evaluate_m365_audit_records(
         } else {
             "unknown-ual-actor"
         };
-        let op_low = rec.operation.trim().to_ascii_lowercase();
-        let op_clean = op_low.trim_end_matches('.');
+        let op_low = super::account_creation_burst::normalize_entra_operation_name(&rec.operation);
+        let op_clean = op_low.as_str();
 
         let is_app_cred = op_clean.contains("certificates and secrets management")
             || op_clean.contains("add application credentials")
@@ -896,12 +1040,39 @@ pub fn evaluate_m365_audit_records(
 
         let is_role_esc = op_clean.contains("add member to role")
             || op_clean.contains("add eligible member")
+            || op_clean.contains("create role assignment")
             || op_clean.contains("add-rolegroupmember")
             || op_clean.contains("add-managementroleassignment")
             || op_clean.contains("set domain authentication");
+        let is_pim_permanent_active = (op_clean.contains("add member to role")
+            || op_clean.contains("create role assignment"))
+            && !op_clean.contains("eligible")
+            && (op_clean.contains("permanent") || op_clean == "add member to role");
         if is_role_esc {
             summary.role_escalation_events += 1;
-            if dedup_events.insert((actor_label.to_string(), format!("role:{op_clean}"))) {
+            if is_pim_permanent_active {
+                summary.pim_permanent_role_grants += 1;
+            }
+            let high_priv = rec.target_hint.to_ascii_lowercase().contains("global administrator")
+                || rec.target_display_name.to_ascii_lowercase().contains("global administrator")
+                || rec.modified_properties_summary.to_ascii_lowercase().contains("global administrator")
+                || rec.target_hint.to_ascii_lowercase().contains("privileged role");
+            if is_pim_permanent_active {
+                if dedup_events.insert((actor_label.to_string(), format!("pim-perm:{}:{}", rec.target_hint, idx / 8))) {
+                    signals.push(SecurityActivitySignal {
+                        signal_id: format!("entra-pim-permanent-role-{idx}-{ts}"),
+                        event_time_ms: ts,
+                        actor_id: actor_label.to_string(),
+                        target_node_id: String::from("entra:directory-roles:pim-permanent"),
+                        kind: ActivitySignalKind::RbacEscalation,
+                        anomaly_score_x100: if high_priv { 660 } else { 595 },
+                        detail: format!(
+                            "Entra PIM permanent (standing active) role grant (`{}`, target=`{}`, high_priv={high_priv})",
+                            rec.operation, rec.target_hint
+                        ),
+                    });
+                }
+            } else if dedup_events.insert((actor_label.to_string(), format!("role:{op_clean}"))) {
                 signals.push(SecurityActivitySignal {
                     signal_id: format!("ual-role-esc-{idx}-{ts}"),
                     event_time_ms: ts,
@@ -911,6 +1082,109 @@ pub fn evaluate_m365_audit_records(
                     anomaly_score_x100: 580,
                     detail: format!("M365 UAL privileged role / domain escalation (`{}`)", rec.operation),
                 });
+            }
+        }
+
+        // Entra Conditional Access / Named Location / Cross-Tenant / MultiTenantOrg policy tampering
+        let is_cross_tenant_policy = op_clean.contains("cross-tenant")
+            || op_clean.contains("crosstenant")
+            || op_clean.contains("multitenantorg")
+            || op_clean.contains("multi-tenant organization")
+            || op_clean.contains("b2b direct");
+        if is_cross_tenant_policy {
+            summary.cross_tenant_policy_changes += 1;
+            if dedup_events.insert((actor_label.to_string(), format!("xtenant:{op_clean}"))) {
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("entra-cross-tenant-policy-{idx}-{ts}"),
+                    event_time_ms: ts,
+                    actor_id: actor_label.to_string(),
+                    target_node_id: String::from("entra:cross-tenant-access"),
+                    kind: ActivitySignalKind::PolicyExemptionOrBypassRegistered,
+                    anomaly_score_x100: 635,
+                    detail: format!(
+                        "Entra Cross-Tenant / MultiTenantOrg setting modified (`{}`, target=`{}`)",
+                        rec.operation, rec.target_hint
+                    ),
+                });
+            }
+        }
+        if (op_clean.contains("conditional access policy") || op_clean.contains("named location"))
+            && dedup_events.insert((actor_label.to_string(), format!("ca-pol:{op_clean}")))
+        {
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-ca-policy-{idx}-{ts}"),
+                event_time_ms: ts,
+                actor_id: actor_label.to_string(),
+                target_node_id: String::from("entra:conditional-access"),
+                kind: ActivitySignalKind::PolicyExemptionOrBypassRegistered,
+                anomaly_score_x100: if op_clean.contains("delete") { 640 } else { 585 },
+                detail: format!(
+                    "Entra Conditional Access / Named Location modified (`{}`, target=`{}`)",
+                    rec.operation, rec.target_hint
+                ),
+            });
+        }
+
+        // Entra MFA / authentication method deletion (including platform & passwordless credentials)
+        let is_mfa_delete = op_clean.contains("deleted security info")
+            || op_clean.contains("delete platform credential")
+            || op_clean.contains("delete passwordless")
+            || op_clean.contains("delete authentication method")
+            || op_clean.contains("disable strong authentication");
+        if is_mfa_delete {
+            summary.mfa_method_deletions += 1;
+            if dedup_events.insert((actor_label.to_string(), format!("mfa-del:{op_clean}"))) {
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("entra-mfa-delete-{idx}-{ts}"),
+                    event_time_ms: ts,
+                    actor_id: actor_label.to_string(),
+                    target_node_id: String::from("entra:auth-methods"),
+                    kind: ActivitySignalKind::StealthPersistenceMutated,
+                    anomaly_score_x100: 595,
+                    detail: format!(
+                        "Entra MFA / authentication method deleted (`{}`, target=`{}`)",
+                        rec.operation, rec.target_hint
+                    ),
+                });
+            }
+        }
+
+        // Identity Protection risk dismissal tracking (C12)
+        if op_clean == "dismissuser"
+            || op_clean.contains("dismiss user")
+            || op_clean.contains("confirm user safe")
+        {
+            summary.risk_dismissal_events += 1;
+            dismissal_ts_by_actor
+                .entry(actor_label.to_string())
+                .or_default()
+                .push(ts);
+        }
+
+        // Non-sync mass user delete / restore / app-state mutation staging (C09 / C10 / C11)
+        if !rec.initiator_is_sync_service {
+            if op_clean == "delete user" {
+                delete_user_ts_by_actor
+                    .entry(actor_label.to_string())
+                    .or_default()
+                    .push(ts);
+            } else if op_clean == "restore user" {
+                restore_user_ts_by_actor
+                    .entry(actor_label.to_string())
+                    .or_default()
+                    .push(ts);
+            } else if op_clean == "update application" || op_clean == "update service principal" {
+                let target_k = if !rec.target_app_id.trim().is_empty() {
+                    rec.target_app_id.trim().to_ascii_lowercase()
+                } else {
+                    rec.target_hint.trim().to_ascii_lowercase()
+                };
+                if !target_k.is_empty() {
+                    app_mutation_by_actor
+                        .entry(actor_label.to_string())
+                        .or_default()
+                        .push((ts, target_k));
+                }
             }
         }
 
@@ -950,24 +1224,23 @@ pub fn evaluate_m365_audit_records(
             || op_clean == "addedtosecurelink";
         if is_sharing {
             summary.external_sharing_events += 1;
-            if op_clean == "anonymouslinkcreated"
-                || op_clean == "sharinginheritancebroken"
-                || op_clean == "companylinkcreated"
+            if matches!(
+                op_clean,
+                "anonymouslinkcreated" | "sharinginheritancebroken" | "companylinkcreated"
+            ) && dedup_events.insert((actor_label.to_string(), format!("share:{op_clean}")))
             {
-                if dedup_events.insert((actor_label.to_string(), format!("share:{op_clean}"))) {
-                    signals.push(SecurityActivitySignal {
-                        signal_id: format!("ual-share-{idx}-{ts}"),
-                        event_time_ms: ts,
-                        actor_id: actor_label.to_string(),
-                        target_node_id: String::from("m365:sharepoint-onedrive"),
-                        kind: ActivitySignalKind::PublicAccessEnabled,
-                        anomaly_score_x100: if op_clean == "anonymouslinkcreated" { 530 } else { 465 },
-                        detail: format!(
-                            "M365 SharePoint/OneDrive risky sharing or inheritance change (`{}`)",
-                            rec.operation
-                        ),
-                    });
-                }
+                signals.push(SecurityActivitySignal {
+                    signal_id: format!("ual-share-{idx}-{ts}"),
+                    event_time_ms: ts,
+                    actor_id: actor_label.to_string(),
+                    target_node_id: String::from("m365:sharepoint-onedrive"),
+                    kind: ActivitySignalKind::PublicAccessEnabled,
+                    anomaly_score_x100: if op_clean == "anonymouslinkcreated" { 530 } else { 465 },
+                    detail: format!(
+                        "M365 SharePoint/OneDrive risky sharing or inheritance change (`{}`)",
+                        rec.operation
+                    ),
+                });
             }
         }
 
@@ -1285,6 +1558,110 @@ pub fn evaluate_m365_audit_records(
                     ),
                 });
             }
+        }
+    }
+
+    // High-frequency Entra risk dismissal bursts (>=10 in 30m), mass user delete (>=20 in 15m),
+    // mass user restore (>=20 in 15m), and mass app/SP mutation bursts (>=10 distinct apps in 60m)
+    const RISK_DISMISS_WIN_MS: i64 = 30 * 60 * 1_000;
+    const USER_OP_BURST_WIN_MS: i64 = 15 * 60 * 1_000;
+    const APP_MUT_BURST_WIN_MS: i64 = 60 * 60 * 1_000;
+    let max_window_burst = |ts_list: &mut Vec<i64>, win_ms: i64| -> (usize, i64) {
+        ts_list.sort_unstable();
+        let mut best_cnt = 0_usize;
+        let mut best_ts = default_ts_ms;
+        let mut left = 0_usize;
+        for right in 0..ts_list.len() {
+            while ts_list[right].saturating_sub(ts_list[left]) > win_ms {
+                left += 1;
+            }
+            let cnt = right - left + 1;
+            if cnt > best_cnt {
+                best_cnt = cnt;
+                best_ts = ts_list[right];
+            }
+        }
+        (best_cnt, best_ts)
+    };
+    for (actor, mut ts_list) in dismissal_ts_by_actor {
+        let (cnt, ev_ts) = max_window_burst(&mut ts_list, RISK_DISMISS_WIN_MS);
+        if cnt >= 10 {
+            summary.risk_dismissal_bursts += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-risk-dismissal-burst-{actor}-{ev_ts}"),
+                event_time_ms: ev_ts,
+                actor_id: actor.clone(),
+                target_node_id: String::from("entra:identity-protection"),
+                kind: ActivitySignalKind::GuardrailOrResourceDeleted,
+                anomaly_score_x100: 670,
+                detail: format!(
+                    "Mass Identity Protection risk dismissal (DismissUser): `{actor}` dismissed {cnt} risky users within 30m"
+                ),
+            });
+        }
+    }
+    for (actor, mut ts_list) in delete_user_ts_by_actor {
+        let (cnt, ev_ts) = max_window_burst(&mut ts_list, USER_OP_BURST_WIN_MS);
+        if cnt >= 20 {
+            summary.mass_user_delete_bursts += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-mass-user-delete-{actor}-{ev_ts}"),
+                event_time_ms: ev_ts,
+                actor_id: actor.clone(),
+                target_node_id: String::from("entra:users"),
+                kind: ActivitySignalKind::GuardrailOrResourceDeleted,
+                anomaly_score_x100: 665,
+                detail: format!(
+                    "Mass Entra directory user deletion burst (non-sync): `{actor}` deleted {cnt} users within 15m"
+                ),
+            });
+        }
+    }
+    for (actor, mut ts_list) in restore_user_ts_by_actor {
+        let (cnt, ev_ts) = max_window_burst(&mut ts_list, USER_OP_BURST_WIN_MS);
+        if cnt >= 20 {
+            summary.mass_user_restore_bursts += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-mass-user-restore-{actor}-{ev_ts}"),
+                event_time_ms: ev_ts,
+                actor_id: actor.clone(),
+                target_node_id: String::from("entra:users"),
+                kind: ActivitySignalKind::RbacEscalation,
+                anomaly_score_x100: 575,
+                detail: format!(
+                    "Mass Entra directory user restoration burst (non-sync): `{actor}` restored {cnt} users within 15m"
+                ),
+            });
+        }
+    }
+    for (actor, mut evs) in app_mutation_by_actor {
+        evs.sort_by_key(|(t, _)| *t);
+        let mut best_apps = 0_usize;
+        let mut best_ts = default_ts_ms;
+        let mut left = 0_usize;
+        for right in 0..evs.len() {
+            while evs[right].0.saturating_sub(evs[left].0) > APP_MUT_BURST_WIN_MS {
+                left += 1;
+            }
+            let apps: BTreeSet<&str> = evs[left..=right].iter().map(|(_, a)| a.as_str()).collect();
+            if apps.len() > best_apps {
+                best_apps = apps.len();
+                best_ts = evs[right].0;
+            }
+        }
+        if best_apps >= 10 {
+            summary.mass_app_mutation_bursts += 1;
+            signals.push(SecurityActivitySignal {
+                signal_id: format!("entra-mass-app-mutation-{actor}-{best_ts}"),
+                event_time_ms: best_ts,
+                actor_id: actor.clone(),
+                target_node_id: String::from("entra:applications"),
+                kind: ActivitySignalKind::StealthPersistenceMutated,
+                anomaly_score_x100: 590,
+                detail: format!(
+                    "Mass Entra Application/SP state mutation burst: `{actor}` modified {best_apps} distinct apps/SPs within 60m"
+                ),
+            });
         }
     }
 

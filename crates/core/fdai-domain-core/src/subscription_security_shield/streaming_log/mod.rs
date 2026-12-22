@@ -129,6 +129,19 @@ struct GeoStamp {
     lat: f64,
     lon: f64,
     country: String,
+    device_id: String,
+}
+
+const MAX_DEDUP_EVENT_IDS: usize = 65_536;
+
+/// Optional offline/operator IOC & Named Location blocklist matchers for streaming Entra evaluation.
+#[derive(Clone, Debug, Default)]
+pub struct EntraStreamingWatchlists {
+    pub prior_ioc_ips: BTreeSet<String>,
+    pub prior_ioc_actors: BTreeSet<String>,
+    pub prior_ioc_apps: BTreeSet<String>,
+    pub blocked_location_ips: BTreeSet<String>,
+    pub corp_nat_ips: BTreeSet<String>,
 }
 
 const MAX_PER_ACTOR_NOISY_SAMPLES: u16 = 16;
@@ -275,6 +288,7 @@ pub struct StreamingEntraReport {
     pub evicted_ips: u64,
     pub suspicious_actors: BTreeSet<String>,
     pub suspicious_ips: BTreeSet<String>,
+    pub compromised_actors: BTreeMap<String, i64>,
     pub retained_suspicious_records: Vec<EntraSignInRecord>,
     pub sp_secret_tracking: Vec<SpSecretTrackingEntry>,
 }
@@ -290,8 +304,12 @@ pub struct StreamingEntraSignInEvaluator {
     actors: BTreeMap<String, StreamActorState>,
     ips: BTreeMap<String, StreamIpState>,
     advanced: sp_secret_and_advanced::StreamingAdvancedEntraState,
+    watchlists: EntraStreamingWatchlists,
+    seen_event_ids: BTreeSet<String>,
+    seen_event_order: VecDeque<String>,
     suspicious_actors: BTreeSet<String>,
     suspicious_ips: BTreeSet<String>,
+    compromised_actors: BTreeMap<String, i64>,
     retained_suspicious_records: Vec<EntraSignInRecord>,
     total_rows_seen: u64,
     in_window_rows: u64,
@@ -316,8 +334,12 @@ impl StreamingEntraSignInEvaluator {
             actors: BTreeMap::new(),
             ips: BTreeMap::new(),
             advanced: sp_secret_and_advanced::StreamingAdvancedEntraState::default(),
+            watchlists: EntraStreamingWatchlists::default(),
+            seen_event_ids: BTreeSet::new(),
+            seen_event_order: VecDeque::new(),
             suspicious_actors: BTreeSet::new(),
             suspicious_ips: BTreeSet::new(),
+            compromised_actors: BTreeMap::new(),
             retained_suspicious_records: Vec::new(),
             total_rows_seen: 0,
             in_window_rows: 0,
@@ -410,8 +432,37 @@ impl StreamingEntraSignInEvaluator {
         }
     }
 
+    /// Configures optional prior-incident IOCs, Named Location blocked IPs, and corporate NAT IPs.
+    pub fn set_watchlists(&mut self, watchlists: EntraStreamingWatchlists) {
+        self.watchlists = watchlists;
+    }
+
+    fn is_duplicate_event_id(&mut self, event_id: &str) -> bool {
+        let eid = event_id.trim();
+        if eid.is_empty() {
+            return false;
+        }
+        if self.seen_event_ids.contains(eid) {
+            return true;
+        }
+        if self.seen_event_order.len() >= MAX_DEDUP_EVENT_IDS {
+            if let Some(oldest) = self.seen_event_order.pop_front() {
+                let _ = self.seen_event_ids.remove(&oldest);
+            }
+        }
+        let owned = eid.to_string();
+        self.seen_event_ids.insert(owned.clone());
+        self.seen_event_order.push_back(owned);
+        false
+    }
+
     /// Stream one normalized Entra ID Sign-in record into the evaluator.
     pub fn push_record(&mut self, rec: &EntraSignInRecord, source_file: &str, source_line: u64) {
+        if self.is_duplicate_event_id(&rec.event_id) {
+            self.summary.duplicate_rows_skipped =
+                self.summary.duplicate_rows_skipped.saturating_add(1);
+            return;
+        }
         self.total_rows_seen = self.total_rows_seen.saturating_add(1);
         if rec.timestamp_ms > self.max_ts_ms {
             self.max_ts_ms = rec.timestamp_ms;
@@ -517,14 +568,155 @@ impl StreamingEntraSignInEvaluator {
             .risk_event_types
             .iter()
             .any(|t| is_high_risk_event_token(&t.to_ascii_lowercase()));
-        let is_high_risk = risk_state_low == "atrisk"
+        let objective_compromise = err_class == EntraSignInErrorClass::Success
+            && (is_ropc_protocol(rec)
+                || super::entra_advanced_detectors::is_script_tool_user_agent(&rec.user_agent)
+                || super::entra_advanced_detectors::is_cross_tenant_signin(rec));
+        let risk_dismissed_compromise = risk_state_low == "dismissed" && objective_compromise;
+        let is_high_risk = (risk_state_low == "atrisk"
             || risk_state_low == "confirmedcompromised"
             || risk_level_low == "high"
             || risk_level_low == "medium"
-            || has_high_risk_tok;
+            || has_high_risk_tok)
+            && risk_state_low != "remediated"
+            && (risk_state_low != "dismissed" || objective_compromise);
 
         self.access_seq = self.access_seq.saturating_add(1);
         let cur_access_seq = self.access_seq;
+
+        if in_window && objective_compromise && actor_key.contains('@') {
+            let entry = self
+                .compromised_actors
+                .entry(actor_key.clone())
+                .or_insert(rec.timestamp_ms);
+            if rec.timestamp_ms > *entry {
+                *entry = rec.timestamp_ms;
+            }
+        }
+
+        if in_window && risk_dismissed_compromise {
+            record_is_suspicious = true;
+            self.summary.dismissed_risk_compromises =
+                self.summary.dismissed_risk_compromises.saturating_add(1);
+            self.record_category_and_actor("dismissed_risk_compromise", &actor_key);
+            let sid = self.next_sig_id("entra-dismissed-risk-compromise");
+            let detail = format!(
+                "Objective compromise succeeded despite riskState=dismissed (proto={}, app={})",
+                rec.authentication_protocol, rec.app_display_name
+            );
+            self.push_signal(SecurityActivitySignal {
+                signal_id: sid,
+                event_time_ms: rec.timestamp_ms,
+                actor_id: actor_key.clone(),
+                target_node_id: rec.app_display_name.clone(),
+                kind: ActivitySignalKind::RbacEscalation,
+                anomaly_score_x100: 965,
+                detail: detail.clone(),
+            });
+            self.push_forensic(ForensicEvidenceItem {
+                timestamp_ms: rec.timestamp_ms,
+                plane: String::from("entra_signin"),
+                category: String::from("dismissed_risk_compromise"),
+                severity: String::from("critical"),
+                score_x100: 965,
+                actor: actor_key.clone(),
+                ip_address: ip_key.clone(),
+                country: country.clone(),
+                user_agent: rec.user_agent.clone(),
+                app_or_workload: rec.app_display_name.clone(),
+                target_resource: rec.resource_display_name.clone(),
+                source_file: source_file.to_string(),
+                source_line,
+                detail,
+            });
+        }
+
+        // Prior IOC reappearance & Named Location blocked-IP bypass (C07 / C08)
+        if in_window && !ip_key.is_empty() && !self.watchlists.corp_nat_ips.contains(&ip_key) {
+            let ioc_ip_hit = self.watchlists.prior_ioc_ips.contains(&ip_key);
+            let ioc_actor_hit = self.watchlists.prior_ioc_actors.contains(&actor_key);
+            let app_low = rec.app_id.trim().to_ascii_lowercase();
+            let ioc_app_hit =
+                !app_low.is_empty() && self.watchlists.prior_ioc_apps.contains(&app_low);
+            if ioc_ip_hit || ioc_actor_hit || ioc_app_hit {
+                record_is_suspicious = true;
+                self.summary.prior_ioc_hits = self.summary.prior_ioc_hits.saturating_add(1);
+                let succeeded = err_class == EntraSignInErrorClass::Success;
+                self.record_category_and_actor("prior_ioc_reappearance", &actor_key);
+                let sid = self.next_sig_id("entra-prior-ioc");
+                let score = if succeeded { 950 } else { 820 };
+                let detail = format!(
+                    "Prior incident IOC reappearance (ip_hit={ioc_ip_hit}, actor_hit={ioc_actor_hit}, app_hit={ioc_app_hit}, succeeded={succeeded})"
+                );
+                self.push_signal(SecurityActivitySignal {
+                    signal_id: sid,
+                    event_time_ms: rec.timestamp_ms,
+                    actor_id: actor_key.clone(),
+                    target_node_id: rec.app_display_name.clone(),
+                    kind: if succeeded {
+                        ActivitySignalKind::RbacEscalation
+                    } else {
+                        ActivitySignalKind::DeniedProbeAttempt
+                    },
+                    anomaly_score_x100: score,
+                    detail: detail.clone(),
+                });
+                self.push_forensic(ForensicEvidenceItem {
+                    timestamp_ms: rec.timestamp_ms,
+                    plane: String::from("entra_signin"),
+                    category: String::from("prior_ioc_reappearance"),
+                    severity: String::from(if succeeded { "critical" } else { "high" }),
+                    score_x100: score,
+                    actor: actor_key.clone(),
+                    ip_address: ip_key.clone(),
+                    country: country.clone(),
+                    user_agent: rec.user_agent.clone(),
+                    app_or_workload: rec.app_display_name.clone(),
+                    target_resource: rec.resource_display_name.clone(),
+                    source_file: source_file.to_string(),
+                    source_line,
+                    detail,
+                });
+            }
+            if err_class == EntraSignInErrorClass::Success
+                && self.watchlists.blocked_location_ips.contains(&ip_key)
+            {
+                record_is_suspicious = true;
+                self.summary.blocked_location_bypasses =
+                    self.summary.blocked_location_bypasses.saturating_add(1);
+                self.record_category_and_actor("blocked_location_signin_bypass", &actor_key);
+                let sid = self.next_sig_id("entra-blocked-loc-bypass");
+                let detail = format!(
+                    "Sign-in SUCCEEDED from Named Location blocked IP `{ip_key}` (ca=`{}`, app=`{}`)",
+                    rec.conditional_access_status, rec.app_display_name
+                );
+                self.push_signal(SecurityActivitySignal {
+                    signal_id: sid,
+                    event_time_ms: rec.timestamp_ms,
+                    actor_id: actor_key.clone(),
+                    target_node_id: String::from("entra:named-location-blocklist"),
+                    kind: ActivitySignalKind::PolicyExemptionOrBypassRegistered,
+                    anomaly_score_x100: 955,
+                    detail: detail.clone(),
+                });
+                self.push_forensic(ForensicEvidenceItem {
+                    timestamp_ms: rec.timestamp_ms,
+                    plane: String::from("entra_signin"),
+                    category: String::from("blocked_location_signin_bypass"),
+                    severity: String::from("critical"),
+                    score_x100: 955,
+                    actor: actor_key.clone(),
+                    ip_address: ip_key.clone(),
+                    country: country.clone(),
+                    user_agent: rec.user_agent.clone(),
+                    app_or_workload: rec.app_display_name.clone(),
+                    target_resource: rec.resource_display_name.clone(),
+                    source_file: source_file.to_string(),
+                    source_line,
+                    detail,
+                });
+            }
+        }
 
         if is_high_risk && in_window {
             record_is_suspicious = true;
@@ -739,7 +931,7 @@ impl StreamingEntraSignInEvaluator {
         let mut emit_mfa_fatigue_compromise = false;
         let mut emit_bruteforce = false;
         let mut emit_ca_burst = false;
-        let mut impossible_travel_hit: Option<(String, String, f64, f64)> = None;
+        let mut impossible_travel_hit: Option<(String, String, f64, f64, bool)> = None;
 
         {
             let st = self.actors.entry(actor_key.clone()).or_default();
@@ -876,6 +1068,7 @@ impl StreamingEntraSignInEvaluator {
                         emit_mfa_fatigue_compromise = true;
                     }
                     if let Some((lat, lon)) = coords {
+                        let cur_dev = rec.device_id.trim().to_ascii_lowercase();
                         for prev in &st.recent_geos {
                             if prev.ip == ip_key || ip_key.is_empty() {
                                 continue;
@@ -891,12 +1084,15 @@ impl StreamingEntraSignInEvaluator {
                                 && kmh >= IMPOSSIBLE_TRAVEL_MIN_KMH
                             {
                                 if in_window {
+                                    let same_dev =
+                                        !cur_dev.is_empty() && prev.device_id == cur_dev;
                                     st.is_anomalous = true;
                                     impossible_travel_hit = Some((
                                         prev.country.clone(),
                                         country.clone(),
                                         dist_km,
                                         kmh,
+                                        same_dev,
                                     ));
                                 }
                                 break;
@@ -908,6 +1104,7 @@ impl StreamingEntraSignInEvaluator {
                             lat,
                             lon,
                             country: country.clone(),
+                            device_id: cur_dev,
                         });
                         while st.recent_geos.len() > 12 {
                             let _ = st.recent_geos.pop_front();
@@ -1085,7 +1282,7 @@ impl StreamingEntraSignInEvaluator {
                 detail,
             });
         }
-        if let Some((from_c, to_c, dist_km, kmh)) = impossible_travel_hit {
+        if let Some((from_c, to_c, dist_km, kmh, same_dev)) = impossible_travel_hit {
             record_is_suspicious = true;
             self.summary.impossible_travel_pairs =
                 self.summary.impossible_travel_pairs.saturating_add(1);
@@ -1103,8 +1300,14 @@ impl StreamingEntraSignInEvaluator {
             };
             if emit_sample {
                 let sid = self.next_sig_id("entra-impossible-travel");
+                let (sev, score) = if same_dev {
+                    ("low", 680_u32)
+                } else {
+                    ("critical", 900_u32)
+                };
                 let detail = format!(
-                    "Impossible travel {from_c} -> {to_c}: {dist_km:.0} km (~{kmh:.0} km/h)"
+                    "Impossible travel {from_c} -> {to_c}: {dist_km:.0} km (~{kmh:.0} km/h{})",
+                    if same_dev { ", same_device_vpn_likely=true" } else { "" }
                 );
                 self.push_signal(SecurityActivitySignal {
                     signal_id: sid,
@@ -1112,15 +1315,15 @@ impl StreamingEntraSignInEvaluator {
                     actor_id: actor_key.clone(),
                     target_node_id: rec.app_display_name.clone(),
                     kind: ActivitySignalKind::AnomalousOutboundExfiltration,
-                    anomaly_score_x100: 900,
+                    anomaly_score_x100: score,
                     detail: detail.clone(),
                 });
                 self.push_forensic(ForensicEvidenceItem {
                     timestamp_ms: rec.timestamp_ms,
                     plane: String::from("entra_signin"),
                     category: String::from("impossible_travel"),
-                    severity: String::from("critical"),
-                    score_x100: 900,
+                    severity: String::from(sev),
+                    score_x100: score,
                     actor: actor_key.clone(),
                     ip_address: ip_key.clone(),
                     country: country.clone(),
@@ -1336,6 +1539,7 @@ impl StreamingEntraSignInEvaluator {
             evicted_ips: self.evicted_ips,
             suspicious_actors: self.suspicious_actors,
             suspicious_ips: self.suspicious_ips,
+            compromised_actors: self.compromised_actors,
             retained_suspicious_records: self.retained_suspicious_records,
             sp_secret_tracking,
         }

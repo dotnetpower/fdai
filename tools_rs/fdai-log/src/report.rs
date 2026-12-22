@@ -249,6 +249,7 @@ fn contains_raw_email(s: &str) -> bool {
             || matches!(
                 c,
                 '"' | '\''
+                    | '`'
                     | ','
                     | ';'
                     | '<'
@@ -266,7 +267,7 @@ fn contains_raw_email(s: &str) -> bool {
             )
     }) {
         let cleaned = raw_tok.trim_matches(|c: char| {
-            matches!(c, '.' | ':' | '!' | '?' | ',' | ';' | ')' | ']' | '}' | '"' | '\'')
+            matches!(c, '.' | ':' | '!' | '?' | ',' | ';' | ')' | ']' | '}' | '"' | '\'' | '`')
         });
         let cleaned = cleaned
             .strip_prefix("mailto:")
@@ -310,6 +311,7 @@ fn contains_raw_ipv6(s: &str) -> bool {
             || matches!(
                 c,
                 '"' | '\''
+                    | '`'
                     | ','
                     | ';'
                     | '<'
@@ -859,6 +861,7 @@ pub fn build_sp_secret_tracking_rows(
                 invalid_cert_count: e.invalid_cert_count,
                 distinct_ip_count: e.distinct_ip_count,
                 multi_ip_replay_detected: e.multi_ip_replay_detected,
+                key_reuse_detected: e.key_reuse_detected,
                 ephemeral_detected: e.ephemeral_detected,
                 owner_to_cred_detected: e.owner_to_cred_detected,
                 risk_tier: e.risk_tier.clone(),

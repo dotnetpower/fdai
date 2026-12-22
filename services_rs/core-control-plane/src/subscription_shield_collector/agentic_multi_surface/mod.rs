@@ -70,6 +70,10 @@ pub const ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL: &str = concat!(
     "managedIdentityType=coalesce(column_ifexists('ManagedIdentityType', ''), ''), ",
     "federatedCredentialId=coalesce(column_ifexists('FederatedCredentialId', ''), ''), ",
     "resourceDisplayName=coalesce(column_ifexists('ResourceDisplayName', ''), ''), ",
+    "resourceTenantId=coalesce(column_ifexists('ResourceTenantId', ''), ''), ",
+    "homeTenantId=coalesce(column_ifexists('HomeTenantId', ''), ''), ",
+    "crossTenantAccessType=coalesce(column_ifexists('CrossTenantAccessType', ''), ''), ",
+    "id=coalesce(column_ifexists('Id', ''), ''), ",
     "result=coalesce(column_ifexists('Result', ''), iff(toint(column_ifexists('ResultType', 0)) != 0, 'Failure', 'Success')), ",
     "targetRole=coalesce(tostring(column_ifexists('TargetResources', '')), ''), ",
     "TargetResources=column_ifexists('TargetResources', dynamic(null)) ",
@@ -81,18 +85,30 @@ pub const ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL: &str = concat!(
 /// preserving IP-fanout Password Spray, valid-password MFA prompts (50074/50076/50079),
 /// and revoked SP secret (7000215) visibility across interactive, non-interactive, and SP sign-ins.
 pub const ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL: &str = concat!(
-    "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs ",
-    "| where TimeGenerated > ago(45m) ",
-    "| summarize ",
+    "let _base = union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs | where TimeGenerated > ago(45m); ",
+    "let _by_ip = _base | summarize ",
     "TimeGenerated=max(TimeGenerated), ",
     "distinctFailedUsers=dcountif(coalesce(UserPrincipalName, ServicePrincipalName, AppId), tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
     "credFailCount=countif(tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
+    "lockoutCount=countif(tostring(ResultType) == '50053'), ",
     "mfaChallengeCount=countif(tostring(ResultType) in ('50074','50076','50079')), ",
     "revokedSecretCount=countif(tostring(ResultType) in ('7000215','7000216')), ",
     "distinctSuccessUsers=dcountif(coalesce(UserPrincipalName, ServicePrincipalName, AppId), tostring(ResultType) == '0') ",
     "by ipAddress=IPAddress ",
-    "| where distinctFailedUsers >= 5 or mfaChallengeCount >= 3 or revokedSecretCount >= 2 ",
-    "| top 500 by distinctFailedUsers desc"
+    "| where distinctFailedUsers >= 5 or mfaChallengeCount >= 3 or revokedSecretCount >= 2 or lockoutCount >= 5 ",
+    "| top 450 by distinctFailedUsers desc; ",
+    "let _tenant_wave = _base | summarize ",
+    "TimeGenerated=max(TimeGenerated), ",
+    "distinctFailedUsers=dcountif(UserPrincipalName, tostring(ResultType) in ('50126','50053','50034','50055','50056','50057','50144')), ",
+    "distinctSourceIps=dcountif(IPAddress, tostring(ResultType) in ('50126','50053')), ",
+    "credFailCount=countif(tostring(ResultType) in ('50126','50053')), ",
+    "lockoutCount=countif(tostring(ResultType) == '50053'), ",
+    "mfaChallengeCount=countif(tostring(ResultType) in ('50074','50076','50079')), ",
+    "revokedSecretCount=countif(tostring(ResultType) in ('7000215','7000216')), ",
+    "distinctSuccessUsers=tolong(0) ",
+    "| extend ipAddress='tenant-distributed-spray-wave' ",
+    "| where (distinctSourceIps >= 4 and distinctFailedUsers >= 6) or lockoutCount >= 25; ",
+    "union _by_ip, _tenant_wave"
 );
 
 /// KQL query for Microsoft Defender XDR / Endpoint / Identity / Cloud security alerts and host events.

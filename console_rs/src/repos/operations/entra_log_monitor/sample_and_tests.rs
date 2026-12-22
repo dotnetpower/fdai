@@ -577,4 +577,86 @@ mod tests {
             "apply_filters_to_snapshot(24h) must exclude signals older than 24h"
         );
     }
+
+    #[test]
+    fn routes_log_analytics_audit_rows_and_detects_cross_tenant_ropc_and_ir_bursts() {
+        let key = test_hmac_key();
+        let now_ms = 1_766_000_000_000_i64;
+        let mut la_rows = vec![
+            // SigninLogs: Cross-tenant ROPC CA notApplied
+            json!({
+                "TimeGenerated": "2026-12-19T10:00:00Z",
+                "Type": "SigninLogs",
+                "Id": "la-s-1",
+                "UserPrincipalName": "alice@contoso.invalid",
+                "IPAddress": "198.51.100.44",
+                "ResultType": "0",
+                "ConditionalAccessStatus": "notApplied",
+                "AuthenticationProtocol": "ropc",
+                "AuthenticationRequirement": "singleFactorAuthentication",
+                "AppDisplayName": "Microsoft Azure CLI",
+                "ResourceDisplayName": "Azure Resource Manager",
+                "ResourceTenantId": "partner-tenant-22",
+                "HomeTenantId": "home-tenant-11",
+                "UserAgent": "Python-urllib/3.12"
+            }),
+            // AuditLogs: Partner cross-tenant setting change (PascalCase LA format)
+            json!({
+                "TimeGenerated": "2026-12-19T10:05:00Z",
+                "Type": "AuditLogs",
+                "OperationName": "Update a partner cross-tenant access setting",
+                "InitiatedBy": { "user": { "userPrincipalName": "secadmin@contoso.invalid", "ipAddress": "198.51.100.99" } },
+                "TargetResources": [{ "displayName": "CrossTenantAccessPolicy", "id": "partner-tenant-22" }]
+            }),
+            // AuditLogs: PIM permanent active Global Admin grant
+            json!({
+                "TimeGenerated": "2026-12-19T10:06:00Z",
+                "Type": "AuditLogs",
+                "OperationName": "Add member to role in PIM completed (permanent)",
+                "InitiatedBy": { "user": { "userPrincipalName": "shared-ga@contoso.invalid", "ipAddress": "198.51.100.99" } },
+                "TargetResources": [{ "displayName": "Global Administrator", "id": "role-ga" }]
+            }),
+        ];
+        // AuditLogs: DismissUser burst (10 events)
+        for i in 0..10 {
+            la_rows.push(json!({
+                "TimeGenerated": format!("2026-12-19T10:{:02}:00Z", 10 + i),
+                "Type": "AuditLogs",
+                "OperationName": "DismissUser",
+                "InitiatedBy": { "app": { "displayName": "AutoDismissApp" } },
+                "TargetResources": [{ "userPrincipalName": format!("risky-{i}@contoso.invalid"), "id": format!("u-{i}") }]
+            }));
+        }
+        let meta = AnalysisEnvelopeMeta {
+            window: "7d",
+            measurement_state: "measured",
+            reason: "ok",
+            signins_status: "not_configured",
+            audits_status: "not_configured",
+            la_status: "measured",
+            now_ms,
+        };
+        let snap = analyze_entra_payloads_with_key(&[], &[], &la_rows, &meta, &key);
+        assert_eq!(snap["summary"]["signins_evaluated"], 1);
+        assert_eq!(snap["summary"]["audit_events_evaluated"], 12);
+        let sigs = snap["recent_signals"].as_array().expect("recent_signals");
+        assert!(
+            sigs.iter().any(|s| s["category"] == "cross_tenant_ropc_bypass"),
+            "expected cross_tenant_ropc_bypass signal"
+        );
+        assert!(
+            sigs.iter().any(|s| s["category"] == "ca_policy_change" && s["mitre_technique"] == "T1199"),
+            "expected LA AuditLogs partner cross-tenant setting change"
+        );
+        assert!(
+            sigs.iter().any(|s| s["category"] == "privileged_role_change" && s["severity"] == "critical"),
+            "expected LA AuditLogs PIM permanent role grant"
+        );
+        assert!(
+            sigs.iter().any(|s| s["category"] == "risk_dismissal_burst" && s["severity"] == "critical"),
+            "expected LA AuditLogs DismissUser burst"
+        );
+        // Zero-PII boundary must hold strictly
+        assert!(!snap.to_string().contains('@'), "raw email leaked into monitor snapshot");
+    }
 }

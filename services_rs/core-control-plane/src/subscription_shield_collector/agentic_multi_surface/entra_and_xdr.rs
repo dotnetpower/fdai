@@ -475,10 +475,19 @@ pub fn parse_entra_and_graph_agentic_logs(
         let is_policy_or_mfa_tamper = activity_norm.contains("conditional access policy")
             || activity_norm.contains("named location")
             || activity_norm.contains("authorization policy")
-            || activity_norm.contains("cross-tenant access policy")
+            || activity_norm.contains("cross-tenant")
+            || activity_norm.contains("crosstenant")
+            || activity_norm.contains("multitenantorg")
+            || activity_norm.contains("multi-tenant organization")
+            || activity_norm.contains("b2b direct")
             || activity_norm.contains("temporary access pass")
-            || activity_norm.contains("admin deleted security info")
-            || activity_norm.contains("disable strong authentication");
+            || activity_norm.contains("deleted security info")
+            || activity_norm.contains("delete platform credential")
+            || activity_norm.contains("delete passwordless")
+            || activity_norm.contains("delete authentication method")
+            || activity_norm.contains("disable strong authentication")
+            || activity_norm == "dismissuser"
+            || activity_norm.contains("dismiss user");
         if is_policy_or_mfa_tamper {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("entra-policy-mfa-tamper-{idx}-{ts}"),

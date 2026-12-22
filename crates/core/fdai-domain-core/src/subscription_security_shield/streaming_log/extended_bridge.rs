@@ -29,7 +29,11 @@ use super::super::extended_threats::{
 };
 use super::super::m365_audit_detector::M365AuditRecord;
 use super::sp_secret_and_advanced::SpSecretTrackingEntry;
-use super::{push_forensic_stratified, ForensicEvidenceItem};
+use super::{
+    push_forensic_stratified, push_signal_stratified, ForensicEvidenceItem, StreamingEntraReport,
+    StreamingM365Report,
+};
+use fdai_contracts::subscription_security::ActivitySignalKind;
 
 /// Classifies high-risk Azure ARM Activity Log operations (C5).
 /// Returns `(category, severity, score_x100)` if the operation is security-relevant.
@@ -318,8 +322,13 @@ pub fn synthesize_extended_runtime_events(
             );
         }
 
-        // DET-010: Cross-Tenant Sync / B2B Direct Connect update
-        if op.contains("cross-tenant") || op.contains("crosstenant") || op.contains("b2b direct") {
+        // DET-010: Cross-Tenant Sync / B2B Direct Connect / MultiTenantOrg update
+        if op.contains("cross-tenant")
+            || op.contains("crosstenant")
+            || op.contains("multitenantorg")
+            || op.contains("multi-tenant organization")
+            || op.contains("b2b direct")
+        {
             let mut attrs = BTreeMap::new();
             attrs.insert(String::from("approved_partner"), String::from("false"));
             let partner_tid = if !rec.target_hint.trim().is_empty() {
@@ -884,4 +893,284 @@ pub(super) fn merge_sp_secret_tracking(
     });
     out.truncate(256);
     out
+}
+
+/// Cross-plane IR gap & defense-evasion correlation (C12/C13):
+/// - Containment reverted by AD/Entra Connect sync (Disable -> Enable within 2h)
+/// - Compromised account risk dismissed via AuditLogs `DismissUser`
+/// - Compromised account missing post-compromise password reset / session revocation
+#[allow(clippy::too_many_arguments)]
+pub(super) fn correlate_cross_plane_ir_gaps(
+    entra: Option<&StreamingEntraReport>,
+    m365: Option<&StreamingM365Report>,
+    max_signals: usize,
+    cap: usize,
+    signals: &mut Vec<SecurityActivitySignal>,
+    timeline: &mut Vec<ForensicEvidenceItem>,
+    category_totals: &mut BTreeMap<String, u64>,
+) -> (usize, usize, usize) {
+    let mut ir_gap_unremediated_count = 0_usize;
+    let mut ir_dismissed_compromised_count = 0_usize;
+    let mut ir_sync_reenable_count = 0_usize;
+    let Some(m) = m365 else {
+        return (0, 0, 0);
+    };
+    for (target, &(dis_ts, ref dis_actor)) in &m.disabled_accounts {
+        if let Some(&(en_ts, ref en_actor, is_sync)) = m.enabled_accounts.get(target) {
+            if en_ts >= dis_ts && en_ts.saturating_sub(dis_ts) <= 2 * 3_600 * 1_000 {
+                ir_sync_reenable_count += 1;
+                let delta_min = (en_ts - dis_ts) / 60_000;
+                let detail = format!(
+                    "Containment reverted: `{target}` disabled by `{dis_actor}` then re-enabled {delta_min}m later by `{en_actor}` (sync_service={is_sync})"
+                );
+                push_signal_stratified(
+                    signals,
+                    max_signals,
+                    SecurityActivitySignal {
+                        signal_id: format!("xplane-sync-reenable-{target}-{en_ts}"),
+                        event_time_ms: en_ts,
+                        actor_id: en_actor.clone(),
+                        target_node_id: target.clone(),
+                        kind: ActivitySignalKind::GuardrailOrResourceDeleted,
+                        anomaly_score_x100: 960,
+                        detail: detail.clone(),
+                    },
+                );
+                *category_totals
+                    .entry(String::from("xplane_containment_reverted_by_sync"))
+                    .or_insert(0) += 1;
+                push_forensic_stratified(
+                    timeline,
+                    cap,
+                    ForensicEvidenceItem {
+                        timestamp_ms: en_ts,
+                        plane: String::from("cross_plane"),
+                        category: String::from("xplane_containment_reverted_by_sync"),
+                        severity: String::from("critical"),
+                        score_x100: 960,
+                        actor: target.clone(),
+                        ip_address: String::new(),
+                        country: String::new(),
+                        user_agent: String::new(),
+                        app_or_workload: en_actor.clone(),
+                        target_resource: target.clone(),
+                        source_file: String::from("cross_plane_ir"),
+                        source_line: 0,
+                        detail,
+                    },
+                );
+            }
+        }
+    }
+    if let Some(e) = entra {
+        for (comp_actor, &comp_ts) in &e.compromised_actors {
+            if let Some(&(dis_ts, ref dis_actor)) = m.dismissed_risk_targets.get(comp_actor) {
+                ir_dismissed_compromised_count += 1;
+                let detail = format!(
+                    "Compromised account `{comp_actor}` had risk dismissed (DismissUser) by `{dis_actor}` (compromise_ts={comp_ts}, dismiss_ts={dis_ts})"
+                );
+                push_signal_stratified(
+                    signals,
+                    max_signals,
+                    SecurityActivitySignal {
+                        signal_id: format!("xplane-compromised-dismissed-{comp_actor}-{dis_ts}"),
+                        event_time_ms: dis_ts,
+                        actor_id: dis_actor.clone(),
+                        target_node_id: comp_actor.clone(),
+                        kind: ActivitySignalKind::GuardrailOrResourceDeleted,
+                        anomaly_score_x100: 980,
+                        detail: detail.clone(),
+                    },
+                );
+                *category_totals
+                    .entry(String::from("xplane_compromised_actor_dismissed"))
+                    .or_insert(0) += 1;
+                push_forensic_stratified(
+                    timeline,
+                    cap,
+                    ForensicEvidenceItem {
+                        timestamp_ms: dis_ts,
+                        plane: String::from("cross_plane"),
+                        category: String::from("xplane_compromised_actor_dismissed"),
+                        severity: String::from("critical"),
+                        score_x100: 980,
+                        actor: comp_actor.clone(),
+                        ip_address: String::new(),
+                        country: String::new(),
+                        user_agent: String::new(),
+                        app_or_workload: dis_actor.clone(),
+                        target_resource: comp_actor.clone(),
+                        source_file: String::from("cross_plane_ir"),
+                        source_line: 0,
+                        detail,
+                    },
+                );
+            }
+            if m.total_rows_seen > 0 {
+                let remediated_after = m
+                    .remediated_password_or_session
+                    .get(comp_actor)
+                    .is_some_and(|&rem_ts| rem_ts >= comp_ts);
+                if !remediated_after {
+                    ir_gap_unremediated_count += 1;
+                    let detail = format!(
+                        "IR gap: confirmed compromised account `{comp_actor}` has no password reset or session token revocation recorded after last compromise ({comp_ts})"
+                    );
+                    push_signal_stratified(
+                        signals,
+                        max_signals,
+                        SecurityActivitySignal {
+                            signal_id: format!("xplane-unremediated-{comp_actor}-{comp_ts}"),
+                            event_time_ms: comp_ts,
+                            actor_id: comp_actor.clone(),
+                            target_node_id: comp_actor.clone(),
+                            kind: ActivitySignalKind::RbacEscalation,
+                            anomaly_score_x100: 910,
+                            detail: detail.clone(),
+                        },
+                    );
+                    *category_totals
+                        .entry(String::from("xplane_unremediated_compromise"))
+                        .or_insert(0) += 1;
+                    push_forensic_stratified(
+                        timeline,
+                        cap,
+                        ForensicEvidenceItem {
+                            timestamp_ms: comp_ts,
+                            plane: String::from("cross_plane"),
+                            category: String::from("xplane_unremediated_compromise"),
+                            severity: String::from("high"),
+                            score_x100: 910,
+                            actor: comp_actor.clone(),
+                            ip_address: String::new(),
+                            country: String::new(),
+                            user_agent: String::new(),
+                            app_or_workload: String::from("IR Remediation Audit"),
+                            target_resource: comp_actor.clone(),
+                            source_file: String::from("cross_plane_ir"),
+                            source_line: 0,
+                            detail,
+                        },
+                    );
+                }
+            }
+        }
+    }
+    (
+        ir_gap_unremediated_count,
+        ir_dismissed_compromised_count,
+        ir_sync_reenable_count,
+    )
+}
+
+/// Builds prioritized cross-plane remediation checklist items from Entra, M365, IR, and ARM telemetry.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_cross_plane_remediation_checklist(
+    entra: Option<&StreamingEntraReport>,
+    m365: Option<&StreamingM365Report>,
+    ir_dismissed_compromised_count: usize,
+    ir_sync_reenable_count: usize,
+    ir_gap_unremediated_count: usize,
+    ap16_killchain_detected: bool,
+    sprawl_actors: usize,
+    ai_listkeys_calls: usize,
+) -> Vec<String> {
+    let mut checklist: Vec<String> = Vec::new();
+    if let Some(e) = entra {
+        if e.summary.cross_tenant_ropc_bypasses > 0 {
+            checklist.push(String::from(
+                "Audit cross-tenant inbound/outbound Conditional Access policies and block single-factor ROPC across partner tenants.",
+            ));
+        }
+        if e.summary.sp_key_reuse_compromises > 0 || e.summary.sp_cross_sweep_events > 0 {
+            checklist.push(String::from(
+                "Immediately rotate Service Principal secrets showing baseline+external KeyId reuse or cross-SP sweeps and enforce Workload Identity CA IP restrictions.",
+            ));
+        }
+        if e.summary.lockout_dos_waves > 0 {
+            checklist.push(String::from(
+                "Tune Entra Smart Lockout thresholds and mitigate distributed password-spray DoS lockouts.",
+            ));
+        }
+        if e.summary.blocked_location_bypasses > 0 {
+            checklist.push(String::from(
+                "Investigate successful sign-ins originating from Conditional Access Named Location blocked IPs and close CA policy exclusions.",
+            ));
+        }
+        if e.summary.high_risk_compromises > 0
+            || e.summary.spray_ips_compromised > 0
+            || e.summary.post_denial_breakout_users > 0
+        {
+            checklist.push(String::from(
+                "Revoke Entra refresh tokens and require MFA re-registration for compromised accounts.",
+            ));
+        }
+        if e.summary.ropc_bypass_events > 0 || e.summary.mfa_less_ai_app_events > 0 {
+            checklist.push(String::from(
+                "Block legacy ROPC authentication and enforce phishing-resistant MFA on AI application surfaces.",
+            ));
+        }
+        if e.summary.user_bruteforce_actors > 0 || e.summary.spray_ips_detected > 0 {
+            checklist.push(String::from(
+                "Enable Entra Smart Lockout, block password-spray source IPs via Conditional Access Named Locations, and audit affected accounts.",
+            ));
+        }
+        if e.summary.impossible_travel_users > 0 {
+            checklist.push(String::from(
+                "Verify impossible-travel sign-in sessions against corporate VPN/proxy egress and revoke anomalous token sessions.",
+            ));
+        }
+    }
+    if let Some(m) = m365 {
+        if m.summary.entra_persistence_events > 0 || m.summary.ephemeral_app_secret_chains > 0 {
+            checklist.push(String::from(
+                "Audit and revoke newly added Entra Application / Service Principal secrets and certificates.",
+            ));
+        }
+        if m.category_totals.contains_key("entra_ca_policy_tampering")
+            || m.category_totals.contains_key("entra_federation_backdoor")
+        {
+            checklist.push(String::from(
+                "Review and revert unauthorized Conditional Access policy or domain federation trust modifications immediately.",
+            ));
+        }
+        if m.category_totals.contains_key("entra_mfa_method_tampering")
+            || m.category_totals.contains_key("entra_app_owner_hijack")
+        {
+            checklist.push(String::from(
+                "Audit MFA security-info deletions and unexpected Application/Service Principal owner assignments.",
+            ));
+        }
+        if m.summary.inbox_or_forwarding_rule_events > 0 {
+            checklist.push(String::from(
+                "Inspect and remove suspicious Exchange InboxRule / TransportRule auto-forwarding or message-hiding rules.",
+            ));
+        }
+        if m.summary.mass_mail_harvest_users > 0 || m.summary.mass_file_download_users > 0 {
+            checklist.push(String::from(
+                "Scope data exposure for mass MailItemsAccessed / SharePoint FileDownloaded actors and initiate DLP/IR escalation.",
+            ));
+        }
+    }
+    if ir_dismissed_compromised_count > 0 {
+        checklist.push(String::from(
+            "Restore ConfirmedCompromised state for compromised accounts whose risk was prematurely dismissed (DismissUser) and audit the dismissing automation app.",
+        ));
+    }
+    if ir_sync_reenable_count > 0 {
+        checklist.push(String::from(
+            "Disable compromised hybrid accounts in on-premises AD (not only cloud) so Entra Connect synchronization does not re-enable them.",
+        ));
+    }
+    if ir_gap_unremediated_count > 0 {
+        checklist.push(String::from(
+            "Complete password reset and refresh-token revocation for all compromised accounts lacking post-compromise remediation audit records.",
+        ));
+    }
+    if ap16_killchain_detected || sprawl_actors > 0 || ai_listkeys_calls > 0 {
+        checklist.push(String::from(
+            "Rotate Cognitive Services / Storage keys accessed via listKeys and audit cross-subscription AI deployments (AP-16).",
+        ));
+    }
+    checklist
 }

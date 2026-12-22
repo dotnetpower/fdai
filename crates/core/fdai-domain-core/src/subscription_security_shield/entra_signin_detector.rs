@@ -55,6 +55,7 @@ pub enum EntraSignInErrorClass {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EntraSignInRecord {
     pub timestamp_ms: i64,
+    pub event_id: String,
     pub user_principal_name: String,
     pub ip_address: String,
     pub error_code: Option<i64>,
@@ -82,11 +83,17 @@ pub struct EntraSignInRecord {
     pub federated_credential_id: String,
     pub service_principal_id: String,
     pub service_principal_name: String,
+    pub resource_tenant_id: String,
+    pub home_tenant_id: String,
+    pub cross_tenant_access_type: String,
+    pub device_id: String,
+    pub applied_ca_policies_count: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntraSignInDetectionSummary {
     pub records_evaluated: usize,
+    pub duplicate_rows_skipped: usize,
     pub success_count: usize,
     pub credential_failure_count: usize,
     pub mfa_denied_count: usize,
@@ -117,6 +124,17 @@ pub struct EntraSignInDetectionSummary {
     pub mfa_block_to_sf_bypass_events: usize,
     pub cognitive_token_events: usize,
     pub mfa_fatigue_compromises: usize,
+    pub cross_tenant_ropc_bypasses: usize,
+    pub device_code_flow_events: usize,
+    pub lockout_dos_waves: usize,
+    pub proxy_pool_takeovers: usize,
+    pub mfa_cross_country_jumps: usize,
+    pub sp_key_reuse_compromises: usize,
+    pub sp_cross_sweep_events: usize,
+    pub sp_anomalous_script_events: usize,
+    pub prior_ioc_hits: usize,
+    pub blocked_location_bypasses: usize,
+    pub dismissed_risk_compromises: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -141,7 +159,7 @@ pub const fn classify_entra_error_code(error_code: i64) -> EntraSignInErrorClass
         7000222 => EntraSignInErrorClass::ExpiredClientSecret,
         700027 | 7000274 | 7000218 => EntraSignInErrorClass::InvalidClientCertificate,
         700016 | 7000229 | 7000112 => EntraSignInErrorClass::UnregisteredAppOrSp,
-        53003 | 53000 | 53001 | 53002 | 530032 | 530034 | 53004 => {
+        53003 | 53000 | 53001 | 53002 | 530032 | 530034 | 53004 | 53011 => {
             EntraSignInErrorClass::ConditionalAccessBlocked
         }
         50155 | 70044 | 50140 | 50078 | 50133 | 50072 | 50097 | 50158 => {
@@ -500,21 +518,58 @@ fn extract_error_code(row: &Value) -> Option<i64> {
     None
 }
 
+fn parse_embedded_json_value(v: &Value) -> Option<Value> {
+    match v {
+        Value::Object(_) | Value::Array(_) => Some(v.clone()),
+        Value::String(s) => {
+            let t = s.trim();
+            if (t.starts_with('{') && t.ends_with('}'))
+                || (t.starts_with('[') && t.ends_with(']'))
+            {
+                serde_json::from_str::<Value>(t).ok()
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 fn extract_geo_coords(row: &Value) -> (Option<f64>, Option<f64>) {
-    let lat = row
+    let mut lat = row
         .pointer("/location/geoCoordinates/latitude")
         .or_else(|| row.get("location.geoCoordinates.latitude"))
         .or_else(|| row.pointer("/LocationDetails/geoCoordinates/latitude"))
         .or_else(|| row.get("Latitude"))
         .or_else(|| row.get("latitude"))
         .and_then(json_f64);
-    let lon = row
+    let mut lon = row
         .pointer("/location/geoCoordinates/longitude")
         .or_else(|| row.get("location.geoCoordinates.longitude"))
         .or_else(|| row.pointer("/LocationDetails/geoCoordinates/longitude"))
         .or_else(|| row.get("Longitude"))
         .or_else(|| row.get("longitude"))
         .and_then(json_f64);
+    if lat.is_none() || lon.is_none() {
+        if let Some(loc_val) = row
+            .get("LocationDetails")
+            .or_else(|| row.get("location"))
+            .and_then(parse_embedded_json_value)
+        {
+            if lat.is_none() {
+                lat = loc_val
+                    .pointer("/geoCoordinates/latitude")
+                    .or_else(|| loc_val.pointer("/geoCoordinates/Latitude"))
+                    .and_then(json_f64);
+            }
+            if lon.is_none() {
+                lon = loc_val
+                    .pointer("/geoCoordinates/longitude")
+                    .or_else(|| loc_val.pointer("/geoCoordinates/Longitude"))
+                    .and_then(json_f64);
+            }
+        }
+    }
     match (lat, lon) {
         (Some(la), Some(lo)) if !(la == 0.0 && lo == 0.0) => (Some(la), Some(lo)),
         _ => (None, None),
@@ -531,6 +586,21 @@ fn extract_country(row: &Value) -> String {
         .filter(|s| !s.is_empty())
     {
         return c.to_ascii_uppercase();
+    }
+    if let Some(loc_val) = row
+        .get("LocationDetails")
+        .or_else(|| row.get("location"))
+        .and_then(parse_embedded_json_value)
+    {
+        if let Some(c) = loc_val
+            .get("countryOrRegion")
+            .or_else(|| loc_val.get("CountryOrRegion"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return c.to_ascii_uppercase();
+        }
     }
     let fallback = json_str(
         row,
@@ -611,19 +681,46 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
     let explicit_failure = error_code.is_none() && (result_str == "failure" || result_str == "failed");
     let (latitude, longitude) = extract_geo_coords(row);
 
+    let device_val = row
+        .get("DeviceDetail")
+        .or_else(|| row.get("deviceDetail"))
+        .and_then(parse_embedded_json_value);
     let is_managed = row
         .pointer("/deviceDetail/isManaged")
+        .or_else(|| row.pointer("/DeviceDetail/isManaged"))
         .or_else(|| row.get("deviceDetail.isManaged"))
         .or_else(|| row.get("IsManaged"))
+        .or_else(|| device_val.as_ref().and_then(|d| d.get("isManaged")))
         .and_then(json_bool);
     let is_compliant = row
         .pointer("/deviceDetail/isCompliant")
+        .or_else(|| row.pointer("/DeviceDetail/isCompliant"))
         .or_else(|| row.get("deviceDetail.isCompliant"))
         .or_else(|| row.get("IsCompliant"))
+        .or_else(|| device_val.as_ref().and_then(|d| d.get("isCompliant")))
         .and_then(json_bool);
+    let device_id = row
+        .pointer("/deviceDetail/deviceId")
+        .or_else(|| row.pointer("/DeviceDetail/deviceId"))
+        .or_else(|| row.get("deviceDetail.deviceId"))
+        .or_else(|| row.get("DeviceId"))
+        .or_else(|| row.get("deviceId"))
+        .or_else(|| device_val.as_ref().and_then(|d| d.get("deviceId")))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let applied_ca_policies_count = row
+        .get("ConditionalAccessPolicies")
+        .or_else(|| row.get("appliedConditionalAccessPolicies"))
+        .or_else(|| row.get("AppliedConditionalAccessPolicies"))
+        .and_then(parse_embedded_json_value)
+        .and_then(|v| v.as_array().map(Vec::len));
 
     EntraSignInRecord {
         timestamp_ms: ts,
+        event_id: json_str(row, &["Id", "id", "UniqueTokenIdentifier", "uniqueTokenIdentifier"])
+            .to_string(),
         user_principal_name: user,
         ip_address: ip,
         error_code,
@@ -696,6 +793,15 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
             &["servicePrincipalName", "ServicePrincipalName"],
         )
         .to_string(),
+        resource_tenant_id: json_str(row, &["resourceTenantId", "ResourceTenantId"]).to_string(),
+        home_tenant_id: json_str(row, &["homeTenantId", "HomeTenantId"]).to_string(),
+        cross_tenant_access_type: json_str(
+            row,
+            &["crossTenantAccessType", "CrossTenantAccessType"],
+        )
+        .to_ascii_lowercase(),
+        device_id,
+        applied_ca_policies_count,
     }
 }
 
@@ -739,11 +845,14 @@ pub fn parse_rfc4180_csv_row(line: &str) -> Vec<String> {
 #[derive(Default)]
 struct CsvColumnMap {
     created_dt: Option<usize>,
+    event_id: Option<usize>,
     upn: Option<usize>,
     sp_name: Option<usize>,
+    sp_id: Option<usize>,
     ip: Option<usize>,
     err_code: Option<usize>,
     ca_status: Option<usize>,
+    ca_policies: Option<usize>,
     risk_state: Option<usize>,
     risk_lvl_signin: Option<usize>,
     risk_lvl_agg: Option<usize>,
@@ -751,17 +860,27 @@ struct CsvColumnMap {
     risk_events: Option<usize>,
     risk_events_v2: Option<usize>,
     country: Option<usize>,
+    location_details: Option<usize>,
     lat: Option<usize>,
     lon: Option<usize>,
     ua: Option<usize>,
     client_app: Option<usize>,
     app_name: Option<usize>,
+    device_detail: Option<usize>,
+    device_id: Option<usize>,
     is_managed: Option<usize>,
     is_compliant: Option<usize>,
     auth_proto: Option<usize>,
     auth_req: Option<usize>,
     app_id: Option<usize>,
     resource_name: Option<usize>,
+    sp_cred_key_id: Option<usize>,
+    sp_cred_thumbprint: Option<usize>,
+    managed_identity_type: Option<usize>,
+    federated_cred_id: Option<usize>,
+    resource_tenant_id: Option<usize>,
+    home_tenant_id: Option<usize>,
+    cross_tenant_access_type: Option<usize>,
 }
 
 impl CsvColumnMap {
@@ -771,35 +890,58 @@ impl CsvColumnMap {
             let key = h.trim().trim_start_matches('\u{feff}').to_ascii_lowercase();
             match key.as_str() {
                 "createddatetime" | "timegenerated" | "date (utc)" => map.created_dt = Some(i),
+                "id" | "uniquetokenidentifier" => {
+                    if map.event_id.is_none() || key == "id" {
+                        map.event_id = Some(i);
+                    }
+                }
                 "userprincipalname" | "username" => map.upn = Some(i),
                 "serviceprincipalname" => map.sp_name = Some(i),
+                "serviceprincipalid" => map.sp_id = Some(i),
                 "ipaddress" | "ip address" => map.ip = Some(i),
                 "status.errorcode" | "resulttype" | "sign-in error code" | "errorcode" => {
                     map.err_code = Some(i)
                 }
                 "conditionalaccessstatus" | "conditional access" => map.ca_status = Some(i),
+                "conditionalaccesspolicies" | "appliedconditionalaccesspolicies" => {
+                    map.ca_policies = Some(i)
+                }
                 "riskstate" | "risk state" => map.risk_state = Some(i),
                 "risklevelduringsignin" | "risk level (sign-in)" => map.risk_lvl_signin = Some(i),
                 "risklevelaggregated" | "risk level (aggregated)" => map.risk_lvl_agg = Some(i),
                 "riskdetail" | "risk detail" => map.risk_detail = Some(i),
                 "riskeventtypes" => map.risk_events = Some(i),
                 "riskeventtypes_v2" | "risk event types" => map.risk_events_v2 = Some(i),
-                "location.countryorregion" | "country" => map.country = Some(i),
+                "location.countryorregion" | "country" | "location" => map.country = Some(i),
+                "locationdetails" => map.location_details = Some(i),
                 "location.geocoordinates.latitude" | "latitude" => map.lat = Some(i),
                 "location.geocoordinates.longitude" | "longitude" => map.lon = Some(i),
                 "useragent" | "user agent" => map.ua = Some(i),
                 "clientappused" | "client app" => map.client_app = Some(i),
                 "appdisplayname" | "application" => map.app_name = Some(i),
+                "devicedetail" => map.device_detail = Some(i),
+                "devicedetail.deviceid" | "deviceid" => map.device_id = Some(i),
                 "devicedetail.ismanaged" | "managed" => map.is_managed = Some(i),
                 "devicedetail.iscompliant" | "compliant" => map.is_compliant = Some(i),
                 "authenticationprotocol" | "authentication protocol" => map.auth_proto = Some(i),
                 "authenticationrequirement" | "authentication requirement" => {
                     map.auth_req = Some(i)
                 }
-                "appid" | "application id" | "serviceprincipalid" => map.app_id = Some(i),
+                "appid" | "application id" => map.app_id = Some(i),
                 "resourcedisplayname" | "resource" | "resourceid" => {
                     map.resource_name = Some(i)
                 }
+                "serviceprincipalcredentialkeyid" | "credentialkeyid" => {
+                    map.sp_cred_key_id = Some(i)
+                }
+                "serviceprincipalcredentialthumbprint" | "thumbprint" => {
+                    map.sp_cred_thumbprint = Some(i)
+                }
+                "managedidentitytype" => map.managed_identity_type = Some(i),
+                "federatedcredentialid" => map.federated_cred_id = Some(i),
+                "resourcetenantid" => map.resource_tenant_id = Some(i),
+                "hometenantid" => map.home_tenant_id = Some(i),
+                "crosstenantaccesstype" => map.cross_tenant_access_type = Some(i),
                 _ => {}
             }
         }
@@ -925,11 +1067,83 @@ pub fn parse_entra_signin_csv(csv_text: &str, default_ts_ms: i64) -> Vec<EntraSi
         for tok in parse_risk_event_tokens_str(col_val(&cols, cmap.risk_events)) {
             risk_set.insert(tok);
         }
-        let lat_opt = col_val(&cols, cmap.lat).parse::<f64>().ok().filter(|v| v.is_finite());
-        let lon_opt = col_val(&cols, cmap.lon).parse::<f64>().ok().filter(|v| v.is_finite());
+        let loc_json = {
+            let raw = col_val(&cols, cmap.location_details);
+            if raw.starts_with('{') {
+                serde_json::from_str::<Value>(raw).ok()
+            } else {
+                None
+            }
+        };
+        let dev_json = {
+            let raw = col_val(&cols, cmap.device_detail);
+            if raw.starts_with('{') {
+                serde_json::from_str::<Value>(raw).ok()
+            } else {
+                None
+            }
+        };
+        let lat_opt = col_val(&cols, cmap.lat)
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .or_else(|| {
+                loc_json
+                    .as_ref()
+                    .and_then(|v| v.pointer("/geoCoordinates/latitude"))
+                    .and_then(json_f64)
+            });
+        let lon_opt = col_val(&cols, cmap.lon)
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .or_else(|| {
+                loc_json
+                    .as_ref()
+                    .and_then(|v| v.pointer("/geoCoordinates/longitude"))
+                    .and_then(json_f64)
+            });
         let (latitude, longitude) = match (lat_opt, lon_opt) {
             (Some(la), Some(lo)) if !(la == 0.0 && lo == 0.0) => (Some(la), Some(lo)),
             _ => (None, None),
+        };
+        let country = {
+            let c = col_val(&cols, cmap.country);
+            if !c.is_empty() {
+                c.to_ascii_uppercase()
+            } else {
+                loc_json
+                    .as_ref()
+                    .and_then(|v| v.get("countryOrRegion").and_then(Value::as_str))
+                    .map(|s| s.trim().to_ascii_uppercase())
+                    .unwrap_or_default()
+            }
+        };
+        let is_managed = parse_bool_str(col_val(&cols, cmap.is_managed))
+            .or_else(|| dev_json.as_ref().and_then(|d| d.get("isManaged")).and_then(json_bool));
+        let is_compliant = parse_bool_str(col_val(&cols, cmap.is_compliant))
+            .or_else(|| dev_json.as_ref().and_then(|d| d.get("isCompliant")).and_then(json_bool));
+        let device_id = {
+            let d = col_val(&cols, cmap.device_id);
+            if !d.is_empty() {
+                d.to_string()
+            } else {
+                dev_json
+                    .as_ref()
+                    .and_then(|v| v.get("deviceId").and_then(Value::as_str))
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default()
+            }
+        };
+        let applied_ca_policies_count = {
+            let raw = col_val(&cols, cmap.ca_policies);
+            if raw.starts_with('[') {
+                serde_json::from_str::<Value>(raw)
+                    .ok()
+                    .and_then(|v| v.as_array().map(Vec::len))
+            } else {
+                None
+            }
         };
         let risk_lvl = {
             let s = col_val(&cols, cmap.risk_lvl_signin);
@@ -942,6 +1156,7 @@ pub fn parse_entra_signin_csv(csv_text: &str, default_ts_ms: i64) -> Vec<EntraSi
 
         out.push(EntraSignInRecord {
             timestamp_ms: ts,
+            event_id: col_val(&cols, cmap.event_id).to_string(),
             user_principal_name: upn,
             ip_address: col_val(&cols, cmap.ip).to_string(),
             error_code,
@@ -951,19 +1166,37 @@ pub fn parse_entra_signin_csv(csv_text: &str, default_ts_ms: i64) -> Vec<EntraSi
             risk_level_during_signin: risk_lvl,
             risk_detail: col_val(&cols, cmap.risk_detail).to_ascii_lowercase(),
             risk_event_types: risk_set.into_iter().collect(),
-            country_or_region: col_val(&cols, cmap.country).to_ascii_uppercase(),
+            country_or_region: country,
             latitude,
             longitude,
             user_agent: col_val(&cols, cmap.ua).to_string(),
             client_app_used: col_val(&cols, cmap.client_app).to_string(),
             app_display_name: col_val(&cols, cmap.app_name).to_string(),
-            is_managed: parse_bool_str(col_val(&cols, cmap.is_managed)),
-            is_compliant: parse_bool_str(col_val(&cols, cmap.is_compliant)),
+            is_managed,
+            is_compliant,
             authentication_protocol: col_val(&cols, cmap.auth_proto).to_ascii_lowercase(),
             authentication_requirement: col_val(&cols, cmap.auth_req).to_ascii_lowercase(),
-            app_id: col_val(&cols, cmap.app_id).to_string(),
+            app_id: {
+                let a = col_val(&cols, cmap.app_id);
+                if !a.is_empty() {
+                    a.to_string()
+                } else {
+                    col_val(&cols, cmap.sp_id).to_string()
+                }
+            },
             resource_display_name: col_val(&cols, cmap.resource_name).to_string(),
-            ..EntraSignInRecord::default()
+            sp_credential_key_id: col_val(&cols, cmap.sp_cred_key_id).to_string(),
+            sp_credential_thumbprint: col_val(&cols, cmap.sp_cred_thumbprint).to_string(),
+            managed_identity_type: col_val(&cols, cmap.managed_identity_type).to_string(),
+            federated_credential_id: col_val(&cols, cmap.federated_cred_id).to_string(),
+            service_principal_id: col_val(&cols, cmap.sp_id).to_string(),
+            service_principal_name: col_val(&cols, cmap.sp_name).to_string(),
+            resource_tenant_id: col_val(&cols, cmap.resource_tenant_id).to_string(),
+            home_tenant_id: col_val(&cols, cmap.home_tenant_id).to_string(),
+            cross_tenant_access_type: col_val(&cols, cmap.cross_tenant_access_type)
+                .to_ascii_lowercase(),
+            device_id,
+            applied_ca_policies_count,
         });
     }
     out
@@ -1022,6 +1255,7 @@ struct SuccessGeoPoint {
     lon: f64,
     country: String,
     ip: String,
+    device_id: String,
 }
 
 #[derive(Default)]
@@ -1041,16 +1275,22 @@ pub fn evaluate_entra_signin_records(
     records: &[EntraSignInRecord],
     default_ts_ms: i64,
 ) -> EntraSignInDetectionReport {
-    let mut summary = EntraSignInDetectionSummary {
-        records_evaluated: records.len(),
-        ..EntraSignInDetectionSummary::default()
-    };
+    let mut summary = EntraSignInDetectionSummary::default();
     let mut signals: Vec<SecurityActivitySignal> = Vec::new();
     let mut ip_stats: BTreeMap<String, IpStats> = BTreeMap::new();
     let mut user_stats: BTreeMap<String, UserTemporalStats> = BTreeMap::new();
     let mut high_risk_dedup: BTreeSet<(String, String, bool)> = BTreeSet::new();
+    let mut seen_event_ids: BTreeSet<&str> = BTreeSet::new();
+    let mut deduped_records: Vec<EntraSignInRecord> = Vec::with_capacity(records.len());
 
     for (idx, rec) in records.iter().enumerate() {
+        let eid = rec.event_id.trim();
+        if !eid.is_empty() && !seen_event_ids.insert(eid) {
+            summary.duplicate_rows_skipped += 1;
+            continue;
+        }
+        summary.records_evaluated += 1;
+        deduped_records.push(rec.clone());
         let ts = if rec.timestamp_ms > 0 {
             rec.timestamp_ms
         } else {
@@ -1099,9 +1339,15 @@ pub fn evaluate_entra_signin_records(
             EntraSignInErrorClass::OtherFailure => {}
         }
 
-        // 1. Entra Identity Protection high-risk detection (excluding dismissed/remediated)
-        let risk_resolved =
-            rec.risk_state == "dismissed" || rec.risk_state == "remediated";
+        // 1. Entra Identity Protection high-risk detection (excluding remediated; NEVER suppress
+        //    dismissed risk if objective compromise indicators like ROPC/script UA/cross-tenant succeeded)
+        let objective_compromise = is_success
+            && (super::entra_advanced_detectors::is_ropc_protocol(rec)
+                || super::entra_advanced_detectors::is_script_tool_user_agent(&rec.user_agent)
+                || super::entra_advanced_detectors::is_cross_tenant_signin(rec));
+        let risk_dismissed = rec.risk_state == "dismissed";
+        let risk_resolved = (risk_dismissed && !objective_compromise)
+            || rec.risk_state == "remediated";
         let matched_risk_tokens: Vec<&str> = rec
             .risk_event_types
             .iter()
@@ -1116,7 +1362,12 @@ pub fn evaluate_entra_signin_records(
             && (!matched_risk_tokens.is_empty()
                 || is_at_risk
                 || is_high_level
-                || (is_medium_level && is_success));
+                || (is_medium_level && is_success)
+                || (risk_dismissed && objective_compromise));
+
+        if risk_dismissed && objective_compromise {
+            summary.dismissed_risk_compromises += 1;
+        }
 
         if risk_triggered {
             summary.high_risk_events += 1;
@@ -1260,6 +1511,7 @@ pub fn evaluate_entra_signin_records(
                                 lon,
                                 country,
                                 ip: ip_key,
+                                device_id: rec.device_id.trim().to_ascii_lowercase(),
                             });
                         }
                     }
@@ -1452,12 +1704,12 @@ pub fn evaluate_entra_signin_records(
         if st.success_geo_points.len() >= 2 {
             st.success_geo_points.sort_by_key(|p| p.ts_ms);
             let mut user_pairs = 0_usize;
-            let mut worst: Option<(f64, f64, i64, String, String, bool)> = None;
+            let mut worst: Option<(f64, f64, i64, String, String, bool, bool)> = None;
             for pair in st.success_geo_points.windows(2) {
                 let a = &pair[0];
                 let b = &pair[1];
                 let dt_ms = b.ts_ms.saturating_sub(a.ts_ms);
-                if dt_ms < 0 || dt_ms > IMPOSSIBLE_TRAVEL_MAX_WINDOW_MS || a.ip == b.ip {
+                if !(0..=IMPOSSIBLE_TRAVEL_MAX_WINDOW_MS).contains(&dt_ms) || a.ip == b.ip {
                     continue;
                 }
                 let dist_km = haversine_km(a.lat, a.lon, b.lat, b.lon);
@@ -1476,9 +1728,13 @@ pub fn evaluate_entra_signin_records(
                     let cross_country = !a.country.is_empty()
                         && !b.country.is_empty()
                         && a.country != b.country;
-                    let replace = worst
-                        .as_ref()
-                        .is_none_or(|(_, best_speed, _, _, _, _)| speed_kmh > *best_speed);
+                    let same_device = !a.device_id.is_empty() && a.device_id == b.device_id;
+                    let replace = worst.as_ref().is_none_or(
+                        |(_, best_speed, _, _, _, _, prev_same_dev)| {
+                            (*prev_same_dev && !same_device)
+                                || (*prev_same_dev == same_device && speed_kmh > *best_speed)
+                        },
+                    );
                     if replace {
                         worst = Some((
                             dist_km,
@@ -1487,26 +1743,35 @@ pub fn evaluate_entra_signin_records(
                             a.country.clone(),
                             b.country.clone(),
                             cross_country,
+                            same_device,
                         ));
                     }
                 }
             }
-            if let Some((dist_km, speed_kmh, ev_ts, c1, c2, cross_country)) = worst {
+            if let Some((dist_km, speed_kmh, ev_ts, c1, c2, cross_country, same_device)) = worst {
                 summary.impossible_travel_users += 1;
                 summary.impossible_travel_pairs += user_pairs;
+                let score = if same_device {
+                    430
+                } else if cross_country {
+                    565
+                } else {
+                    515
+                };
                 signals.push(SecurityActivitySignal {
                     signal_id: format!("entra-impossible-travel-{user}-{ev_ts}"),
                     event_time_ms: ev_ts,
                     actor_id: user.clone(),
                     target_node_id: String::from("entra:tenant"),
                     kind: ActivitySignalKind::AnomalousOutboundExfiltration,
-                    anomaly_score_x100: if cross_country { 565 } else { 515 },
+                    anomaly_score_x100: score,
                     detail: format!(
-                        "Entra Impossible Travel: {:.0} km at {:.0} km/h ({} -> {}, pairs={user_pairs})",
+                        "Entra Impossible Travel: {:.0} km at {:.0} km/h ({} -> {}, pairs={user_pairs}{})",
                         dist_km,
                         speed_kmh,
                         if c1.is_empty() { "?" } else { c1.as_str() },
-                        if c2.is_empty() { "?" } else { c2.as_str() }
+                        if c2.is_empty() { "?" } else { c2.as_str() },
+                        if same_device { ", same_device_vpn_likely=true" } else { "" }
                     ),
                 });
             }
@@ -1530,7 +1795,7 @@ pub fn evaluate_entra_signin_records(
     }
 
     let advanced_signals = super::entra_advanced_detectors::evaluate_entra_advanced_signals(
-        records,
+        &deduped_records,
         default_ts_ms,
         &mut summary,
     );
@@ -1549,224 +1814,5 @@ pub fn evaluate_entra_signin_records(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn error_code_classifier_separates_benign_device_noise_from_attacks() {
-        assert_eq!(classify_entra_error_code(0), EntraSignInErrorClass::Success);
-        assert_eq!(
-            classify_entra_error_code(50155),
-            EntraSignInErrorClass::BenignDeviceOrSessionNoise
-        );
-        assert_eq!(
-            classify_entra_error_code(70044),
-            EntraSignInErrorClass::BenignDeviceOrSessionNoise
-        );
-        assert_eq!(
-            classify_entra_error_code(50074),
-            EntraSignInErrorClass::MfaChallengeRequired
-        );
-        assert_eq!(
-            classify_entra_error_code(50126),
-            EntraSignInErrorClass::CredentialOrLockout
-        );
-        assert_eq!(
-            classify_entra_error_code(50053),
-            EntraSignInErrorClass::CredentialOrLockout
-        );
-        assert_eq!(classify_entra_error_code(500121), EntraSignInErrorClass::MfaDenied);
-        assert_eq!(
-            classify_entra_error_code(53003),
-            EntraSignInErrorClass::ConditionalAccessBlocked
-        );
-    }
-
-    #[test]
-    fn suppresses_benign_50155_flood_while_detecting_low_and_slow_ip_spray_and_nat_control() {
-        let mut records = Vec::new();
-        // 100 benign 50155 device-auth retries -> MUST emit 0 signals
-        for i in 0..100 {
-            records.push(EntraSignInRecord {
-                timestamp_ms: 1_760_000_000_000 + i * 1_000,
-                user_principal_name: format!("benign{i}@example.invalid"),
-                ip_address: String::from("198.51.100.10"),
-                error_code: Some(50155),
-                ..EntraSignInRecord::default()
-            });
-        }
-        // True Password Spray: 1 IP tries 6 distinct users once each (50126) + 1 compromise success
-        for i in 0..6 {
-            records.push(EntraSignInRecord {
-                timestamp_ms: 1_760_000_100_000 + i * 5_000,
-                user_principal_name: format!("victim{i}@example.invalid"),
-                ip_address: String::from("203.0.113.77"),
-                error_code: Some(50126),
-                ..EntraSignInRecord::default()
-            });
-        }
-        records.push(EntraSignInRecord {
-            timestamp_ms: 1_760_000_140_000,
-            user_principal_name: String::from("victim5@example.invalid"),
-            ip_address: String::from("203.0.113.77"),
-            error_code: Some(0),
-            ..EntraSignInRecord::default()
-        });
-        // Corporate NAT proxy: 60 distinct successful users + 6 credential fails -> dampened
-        for i in 0..60 {
-            records.push(EntraSignInRecord {
-                timestamp_ms: 1_760_000_200_000 + i * 1_000,
-                user_principal_name: format!("corp_ok{i}@example.invalid"),
-                ip_address: String::from("192.0.2.50"),
-                error_code: Some(0),
-                ..EntraSignInRecord::default()
-            });
-        }
-        for i in 0..6 {
-            records.push(EntraSignInRecord {
-                timestamp_ms: 1_760_000_260_000 + i * 1_000,
-                user_principal_name: format!("corp_typo{i}@example.invalid"),
-                ip_address: String::from("192.0.2.50"),
-                error_code: Some(50126),
-                ..EntraSignInRecord::default()
-            });
-        }
-
-        let report = evaluate_entra_signin_records(&records, 1_760_000_000_000);
-        assert_eq!(report.summary.benign_noise_suppressed, 100);
-        assert_eq!(report.summary.spray_ips_detected, 1);
-        assert_eq!(report.summary.spray_ips_compromised, 1);
-        assert_eq!(report.summary.nat_proxy_dampened_ips, 1);
-        assert!(report
-            .signals
-            .iter()
-            .any(|s| s.actor_id == "203.0.113.77" && s.kind == ActivitySignalKind::RbacEscalation));
-        assert!(!report.signals.iter().any(|s| s.actor_id == "192.0.2.50"));
-    }
-
-    #[test]
-    fn parses_csv_with_quoted_json_arrays_and_detects_risk_travel_mfa_and_breakout() {
-        let csv = concat!(
-            "\u{feff}createdDateTime,userPrincipalName,ipAddress,status.errorCode,riskState,riskLevelDuringSignIn,riskEventTypes_v2,location.countryOrRegion,location.geoCoordinates.latitude,location.geoCoordinates.longitude\n",
-            "2026-12-03T01:00:00Z,alice@example.invalid,203.0.113.1,0,atRisk,high,\"[\"\"unfamiliarFeatures\"\", \"\"maliciousIPAddress\"\"]\",KR,37.5665,126.9780\n",
-            "2026-12-03T02:00:00Z,alice@example.invalid,198.51.100.99,0,none,none,\"[]\",US,40.7128,-74.0060\n",
-            "2026-12-03T03:00:00Z,bob@example.invalid,198.51.100.20,500121,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T03:02:00Z,bob@example.invalid,198.51.100.20,500121,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T03:04:00Z,bob@example.invalid,198.51.100.20,500121,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T03:06:00Z,bob@example.invalid,198.51.100.20,0,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T04:00:00Z,carol@example.invalid,198.51.100.30,50126,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T04:01:00Z,carol@example.invalid,198.51.100.30,50126,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T04:02:00Z,carol@example.invalid,198.51.100.30,50053,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T04:03:00Z,carol@example.invalid,198.51.100.30,50126,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T04:04:00Z,carol@example.invalid,198.51.100.30,50126,none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T04:05:00Z,carol@example.invalid,198.51.100.30,0,none,none,\"[]\",KR,37.5665,126.9780\n"
-        );
-        let report = evaluate_entra_signin_csv(csv, 1_760_000_000_000);
-        assert_eq!(report.summary.records_evaluated, 12);
-        assert_eq!(report.summary.high_risk_compromises, 1);
-        assert_eq!(report.summary.impossible_travel_users, 1);
-        assert_eq!(report.summary.mfa_fatigue_users, 1);
-        assert_eq!(report.summary.post_denial_breakout_users, 1);
-        assert!(report
-            .signals
-            .iter()
-            .any(|s| s.signal_id.starts_with("entra-impossible-travel-alice@example.invalid")));
-        assert!(report
-            .signals
-            .iter()
-            .any(|s| s.signal_id.starts_with("entra-mfa-fatigue-compromise-bob@example.invalid")));
-        assert!(report
-            .signals
-            .iter()
-            .any(|s| s.signal_id.starts_with("entra-breakout-carol@example.invalid")));
-    }
-
-    #[test]
-    fn parses_graph_json_array_risk_event_types_v2_and_anonymized_ip() {
-        let row = json!({
-            "createdDateTime": "2026-12-03T05:00:00Z",
-            "userPrincipalName": "dave@example.invalid",
-            "ipAddress": "203.0.113.88",
-            "status": { "errorCode": 0 },
-            "riskState": "atRisk",
-            "riskLevelDuringSignIn": "high",
-            "riskEventTypes_v2": ["anonymizedIPAddress", "unlikelyTravel"]
-        });
-        let rec = parse_entra_signin_record_from_json(&row, 1_760_000_000_000);
-        assert_eq!(rec.error_code, Some(0));
-        assert!(rec.risk_event_types.contains(&String::from("anonymizedipaddress")));
-        assert!(rec.risk_event_types.contains(&String::from("unlikelytravel")));
-        let report = evaluate_entra_signin_records(&[rec], 1_760_000_000_000);
-        assert_eq!(report.summary.high_risk_compromises, 1);
-        assert_eq!(
-            report.signals[0].kind,
-            ActivitySignalKind::AnomalousOutboundExfiltration
-        );
-    }
-
-    #[test]
-    fn hardening_multiline_csv_simultaneous_distant_travel_dismissed_suppression_and_score_tiering() {
-        // 1. Multiline quoted failureReason + simultaneous distant session (dt_ms == 0) + dismissed risk suppression
-        let csv = concat!(
-            "\u{feff}createdDateTime,userPrincipalName,ipAddress,status.errorCode,status.failureReason,riskState,riskLevelDuringSignIn,riskEventTypes_v2,location.countryOrRegion,location.geoCoordinates.latitude,location.geoCoordinates.longitude\n",
-            "2026-12-03T10:00:00Z,simul@example.invalid,203.0.113.10,0,\"Line1\nLine2\",none,none,\"[]\",KR,37.5665,126.9780\n",
-            "2026-12-03T10:00:00Z,simul@example.invalid,198.51.100.44,0,\"OK\",none,none,\"[]\",US,40.7128,-74.0060\n",
-            "2026-12-03T10:05:00Z,dismissed@example.invalid,203.0.113.11,50126,\"Admin cleared\",dismissed,high,\"[\"\"maliciousIPAddress\"\"]\",US,40.7128,-74.0060\n",
-            "2026-12-03T10:06:00Z,unfam@example.invalid,203.0.113.12,50126,\"Fail\",none,none,\"[\"\"unfamiliarFeatures\"\"]\",KR,37.5665,126.9780\n",
-            "2026-12-03T10:07:00Z,malip@example.invalid,203.0.113.13,50126,\"Fail\",none,none,\"[\"\"maliciousIPAddress\"\"]\",US,40.7128,-74.0060\n"
-        );
-        let report = evaluate_entra_signin_csv(csv, 1_760_000_000_000);
-        assert_eq!(report.summary.records_evaluated, 5);
-        assert_eq!(report.summary.impossible_travel_users, 1);
-        assert!(!report.signals.iter().any(|s| s.actor_id == "dismissed@example.invalid"));
-        let unfam = report
-            .signals
-            .iter()
-            .find(|s| s.actor_id == "unfam@example.invalid")
-            .expect("unfamiliarFeatures signal");
-        let malip = report
-            .signals
-            .iter()
-            .find(|s| s.actor_id == "malip@example.invalid")
-            .expect("maliciousIPAddress signal");
-        assert!(malip.anomaly_score_x100 > unfam.anomaly_score_x100);
-    }
-
-    #[test]
-    fn parses_defender_advanced_hunting_entra_signin_events_with_numeric_enums() {
-        let row = serde_json::json!({
-            "Timestamp": "2026-12-07T05:00:12.345Z",
-            "AccountUpn": "hunting.user@example.invalid",
-            "IPAddress": "198.51.100.42",
-            "ErrorCode": 53003,
-            "ConditionalAccessStatus": 1,
-            "RiskState": 4,
-            "RiskLevelAggregated": 3,
-            "IsManaged": 0,
-            "IsCompliant": 1,
-            "Country": "KR",
-            "Latitude": 37.5665,
-            "Longitude": 126.9780,
-            "Application": "Graph Explorer",
-            "ApplicationId": "00000003-0000-0000-c000-000000000000",
-            "ResourceDisplayName": "Microsoft Graph",
-            "AuthenticationRequirement": "singleFactorAuthentication",
-            "LogonType": "[\"nonInteractiveUser\"]"
-        });
-        let rec = parse_entra_signin_record_from_json(&row, 0);
-        assert!(rec.timestamp_ms > 1_700_000_000_000);
-        assert_eq!(rec.user_principal_name, "hunting.user@example.invalid");
-        assert_eq!(rec.ip_address, "198.51.100.42");
-        assert_eq!(rec.error_code, Some(53003));
-        assert_eq!(rec.conditional_access_status, "failure");
-        assert_eq!(rec.risk_state, "atrisk");
-        assert_eq!(rec.risk_level_during_signin, "high");
-        assert_eq!(rec.is_managed, Some(false));
-        assert_eq!(rec.is_compliant, Some(true));
-        assert_eq!(rec.country_or_region, "KR");
-        assert_eq!(rec.app_display_name, "Graph Explorer");
-        assert_eq!(rec.app_id, "00000003-0000-0000-c000-000000000000");
-        assert!(rec.latitude.is_some() && rec.longitude.is_some());
-    }
-}
+#[path = "entra_signin_detector_tests.rs"]
+mod tests;

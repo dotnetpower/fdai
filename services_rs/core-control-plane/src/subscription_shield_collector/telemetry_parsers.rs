@@ -1316,11 +1316,11 @@ pub fn parse_entra_signin_and_audit_logs(
             .iter()
             .any(|t| t == "anonymizedipaddress" || t == "anonymousipaddress");
 
-        let hit = if auth_proto.eq_ignore_ascii_case("deviceCode") {
+        let hit = if auth_proto.to_ascii_lowercase().contains("devicecode") {
             Some((
                 ActivitySignalKind::RbacEscalation,
                 460_u32,
-                "Entra deviceCode authentication flow detected (Storm-2372/CaptiveCrunch pattern)",
+                "Entra deviceCode / deviceCodeFlow authentication flow detected (Storm-2372/CaptiveCrunch pattern)",
             ))
         } else if asn_mismatch || has_anonymized_ip {
             Some((

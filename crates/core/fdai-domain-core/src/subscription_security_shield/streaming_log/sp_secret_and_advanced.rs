@@ -19,11 +19,15 @@ use fdai_contracts::subscription_security::ActivitySignalKind;
 use serde::{Deserialize, Serialize};
 
 use super::super::entra_advanced_detectors::{
-    is_cognitive_services_audience, is_ropc_protocol, is_script_tool_user_agent,
-    is_single_factor_auth, BATCH_RELOGIN_MIN_USERS, BATCH_RELOGIN_WINDOW_MS,
-    DISTRIBUTED_SPRAY_MIN_IPS, DISTRIBUTED_SPRAY_MIN_USERS, DISTRIBUTED_SPRAY_WINDOW_MS,
-    MFA_TO_ROPC_BYPASS_WINDOW_MS, PARALLEL_CLIENT_WINDOW_MS, REVOKED_SECRET_RETRY_WINDOW_MS,
-    SP_MULTI_IP_REPLAY_MIN_IPS, SP_MULTI_IP_REPLAY_WINDOW_MS,
+    attack_ua_family, is_ca_not_applied, is_cognitive_services_audience, is_cross_tenant_signin,
+    is_device_code_protocol, is_ropc_protocol, is_script_tool_user_agent,
+    is_sensitive_sp_resource, is_single_factor_auth, BATCH_RELOGIN_MIN_USERS,
+    BATCH_RELOGIN_WINDOW_MS, DISTRIBUTED_SPRAY_MIN_IPS, DISTRIBUTED_SPRAY_MIN_USERS,
+    DISTRIBUTED_SPRAY_WINDOW_MS, LOCKOUT_DOS_MIN_EVENTS, LOCKOUT_DOS_MIN_USERS,
+    MFA_CROSS_COUNTRY_WINDOW_MS, MFA_TO_ROPC_BYPASS_WINDOW_MS, PARALLEL_CLIENT_WINDOW_MS,
+    PROXY_POOL_TAKEOVER_MIN_IPS, REVOKED_SECRET_RETRY_WINDOW_MS, SP_BASELINE_MIN_DAYS,
+    SP_CROSS_SWEEP_MIN_APPS, SP_CROSS_SWEEP_WINDOW_MS, SP_MULTI_IP_REPLAY_MIN_IPS,
+    SP_MULTI_IP_REPLAY_WINDOW_MS,
 };
 use super::super::entra_signin_detector::{
     EntraSignInDetectionSummary, EntraSignInErrorClass, EntraSignInRecord,
@@ -32,7 +36,8 @@ use super::super::entra_signin_detector::{
 
 const MAX_TRACKED_SP_ENTRIES: usize = 4_096;
 const MAX_SP_DISTINCT_IPS: usize = 32;
-const MAX_RECENT_SPRAY_FAILS: usize = 8_192;
+const MAX_ONLINE_SPRAY_BUCKETS: usize = 512;
+const MAX_PER_BUCKET_CARDINALITY: usize = 4_096;
 const MAX_PER_ACTOR_SAMPLES: u16 = 12;
 
 /// Unified Service Principal / Application credential tracking entry across Sign-in and Audit logs.
@@ -54,6 +59,12 @@ pub struct SpSecretTrackingEntry {
     pub distinct_ips: Vec<String>,
     pub distinct_ip_count: usize,
     pub multi_ip_replay_detected: bool,
+    #[serde(default)]
+    pub key_reuse_detected: bool,
+    #[serde(default)]
+    pub anomalous_script_hits: u64,
+    #[serde(default)]
+    pub baseline_ip_count: usize,
     pub ephemeral_detected: bool,
     pub owner_to_cred_detected: bool,
     pub risk_tier: String,
@@ -64,6 +75,7 @@ impl SpSecretTrackingEntry {
     pub fn recompute_risk_tier(&mut self) {
         self.distinct_ip_count = self.distinct_ip_count.max(self.distinct_ips.len());
         self.risk_tier = if self.multi_ip_replay_detected
+            || self.key_reuse_detected
             || self.ephemeral_detected
             || self.owner_to_cred_detected
             || self.invalid_secret_7000215_count >= 3
@@ -71,6 +83,7 @@ impl SpSecretTrackingEntry {
             String::from("critical")
         } else if self.invalid_secret_7000215_count > 0
             || self.invalid_cert_count > 0
+            || self.anomalous_script_hits > 0
             || self.expired_secret_7000222_count >= 3
             || self.distinct_ip_count >= SP_MULTI_IP_REPLAY_MIN_IPS
         {
@@ -108,22 +121,52 @@ pub(super) struct AdvancedEntraEvent {
 struct SpRuntimeState {
     entry: SpSecretTrackingEntry,
     success_ips: VecDeque<(i64, String)>,
+    ip_days: BTreeMap<String, BTreeSet<i64>>,
+    ip_hits: BTreeMap<String, u64>,
+    success_ip_set: BTreeSet<String>,
     revoked_ts: VecDeque<i64>,
     sample_emits: u16,
     emitted_multi_ip: bool,
+    emitted_key_reuse: bool,
     last_access_seq: u64,
 }
 
 #[derive(Clone, Debug, Default)]
 struct ActorAdvancedState {
     mfa_challenge_ts: VecDeque<i64>,
+    home_block_ts: VecDeque<i64>,
+    mfa_geo_challenges: VecDeque<(i64, String, String)>,
     sf_success_ts: VecDeque<i64>,
     client_events: VecDeque<(i64, String)>,
+    proxy_pool_ips: BTreeSet<String>,
+    proxy_pool_countries: BTreeSet<String>,
+    proxy_pool_hits: u64,
+    valid_pwd_spray_ips: BTreeSet<String>,
+    valid_pwd_spray_hits: u64,
+    valid_pwd_spray_last_ts: i64,
+    device_code_fails: u32,
     script_ua_samples: u16,
     cog_token_samples: u16,
     emitted_mfa_to_sf: bool,
     emitted_parallel_client: bool,
+    emitted_xtenant_ropc: bool,
+    emitted_device_code_success: bool,
+    emitted_device_code_burst: bool,
+    emitted_proxy_pool: bool,
+    emitted_mfa_xcountry: bool,
     last_access_seq: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+struct OnlineSprayBucket {
+    ips: BTreeSet<String>,
+    users: BTreeSet<String>,
+    lockout_users: BTreeSet<String>,
+    lockout_ips: BTreeSet<String>,
+    total_fails: u64,
+    lockout_50053_fails: u64,
+    latest_ts: i64,
+    sample_ip: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -136,13 +179,32 @@ struct IpBatchState {
     last_access_seq: u64,
 }
 
-/// Bounded-memory state machine for A1..A8 streaming Entra detectors & SP KeyId tracking.
+#[derive(Clone, Debug)]
+struct StreamingSpScriptCandidate {
+    ts: i64,
+    sp_id: String,
+    sp_name: String,
+    ip: String,
+    country: String,
+    resource: String,
+    fam: &'static str,
+    succeeded: bool,
+    sfile: String,
+    sline: u64,
+}
+
+/// Bounded-memory state machine for A1..A9 streaming Entra detectors & SP KeyId tracking.
 #[derive(Clone, Debug, Default)]
 pub(super) struct StreamingAdvancedEntraState {
     sp_states: BTreeMap<String, SpRuntimeState>,
+    sp_ip_days_global: BTreeMap<(String, String), BTreeSet<i64>>,
+    sp_sweep_windows: BTreeMap<&'static str, VecDeque<(i64, String, String)>>,
+    sp_sweep_emitted: BTreeSet<&'static str>,
+    sp_script_ip_apps: BTreeMap<String, (BTreeSet<String>, i64)>,
+    sp_script_candidates: Vec<StreamingSpScriptCandidate>,
     actor_states: BTreeMap<String, ActorAdvancedState>,
     ip_batches: BTreeMap<String, IpBatchState>,
-    recent_spray_fails: VecDeque<(i64, String, String)>,
+    spray_buckets: BTreeMap<i64, OnlineSprayBucket>,
 }
 
 fn infer_credential_kind(rec: &EntraSignInRecord, err_class: EntraSignInErrorClass) -> &'static str {
@@ -226,6 +288,107 @@ impl StreamingAdvancedEntraState {
             );
         }
 
+        // 2b. Cross-Tenant ROPC / Single-Factor CA `notApplied` bypass
+        let ua_family = attack_ua_family(rec);
+        if in_window
+            && is_human_upn
+            && is_success
+            && is_cross_tenant_signin(rec)
+            && is_ca_not_applied(rec)
+            && (is_ropc_protocol(rec) || is_single_factor_auth(rec))
+        {
+            let ast = self.actor_entry(actor_key, cur_access_seq, max_actors);
+            let prior_home_block = ast
+                .home_block_ts
+                .iter()
+                .any(|&b| (rec.timestamp_ms - b).abs() <= MFA_TO_ROPC_BYPASS_WINDOW_MS);
+            if !ast.emitted_xtenant_ropc {
+                ast.emitted_xtenant_ropc = true;
+                summary.cross_tenant_ropc_bypasses =
+                    summary.cross_tenant_ropc_bypasses.saturating_add(1);
+                let score = if prior_home_block || ua_family.is_some() { 975 } else { 945 };
+                events.push(AdvancedEntraEvent {
+                    category: "cross_tenant_ropc_ca_bypass",
+                    sig_prefix: "entra-xtenant-ropc-bypass",
+                    severity: "critical",
+                    score_x100: score,
+                    kind: ActivitySignalKind::RbacEscalation,
+                    timestamp_ms: rec.timestamp_ms,
+                    actor: actor_key.to_string(),
+                    ip_address: ip_key.to_string(),
+                    country: country.to_string(),
+                    user_agent: rec.user_agent.clone(),
+                    app_or_workload: rec.app_display_name.clone(),
+                    target_resource: rec.resource_display_name.clone(),
+                    source_file: source_file.to_string(),
+                    source_line,
+                    detail: format!(
+                        "Cross-Tenant ROPC/CA notApplied bypass into resource_tenant=`{}` (ca=`{}`, ua_family={ua_family:?}, prior_home_block={prior_home_block})",
+                        rec.resource_tenant_id, rec.conditional_access_status
+                    ),
+                    emit_sample: true,
+                });
+            }
+        }
+
+        // 2c. Device Code Flow authentication (`deviceCode` / `deviceCodeFlow`)
+        if in_window && is_device_code_protocol(rec) {
+            let ast = self.actor_entry(actor_key, cur_access_seq, max_actors);
+            if is_success && !ast.emitted_device_code_success {
+                ast.emitted_device_code_success = true;
+                summary.device_code_flow_events = summary.device_code_flow_events.saturating_add(1);
+                events.push(AdvancedEntraEvent {
+                    category: "device_code_flow_auth",
+                    sig_prefix: "entra-device-code",
+                    severity: "high",
+                    score_x100: 890,
+                    kind: ActivitySignalKind::RbacEscalation,
+                    timestamp_ms: rec.timestamp_ms,
+                    actor: actor_key.to_string(),
+                    ip_address: ip_key.to_string(),
+                    country: country.to_string(),
+                    user_agent: rec.user_agent.clone(),
+                    app_or_workload: rec.app_display_name.clone(),
+                    target_resource: rec.resource_display_name.clone(),
+                    source_file: source_file.to_string(),
+                    source_line,
+                    detail: format!(
+                        "Device Code Flow sign-in SUCCEEDED (proto=`{}`, app=`{}`)",
+                        rec.authentication_protocol, rec.app_display_name
+                    ),
+                    emit_sample: true,
+                });
+            } else if !is_success {
+                ast.device_code_fails = ast.device_code_fails.saturating_add(1);
+                if ast.device_code_fails >= 3 && !ast.emitted_device_code_burst {
+                    ast.emitted_device_code_burst = true;
+                    summary.device_code_flow_events =
+                        summary.device_code_flow_events.saturating_add(1);
+                    events.push(AdvancedEntraEvent {
+                        category: "device_code_flow_auth",
+                        sig_prefix: "entra-device-code-burst",
+                        severity: "medium",
+                        score_x100: 760,
+                        kind: ActivitySignalKind::DeniedProbeAttempt,
+                        timestamp_ms: rec.timestamp_ms,
+                        actor: actor_key.to_string(),
+                        ip_address: ip_key.to_string(),
+                        country: country.to_string(),
+                        user_agent: rec.user_agent.clone(),
+                        app_or_workload: rec.app_display_name.clone(),
+                        target_resource: rec.resource_display_name.clone(),
+                        source_file: source_file.to_string(),
+                        source_line,
+                        detail: format!(
+                            "Repeated Device Code Flow attempts ({} blocked/failed)",
+                            ast.device_code_fails
+                        ),
+                        emit_sample: true,
+                    });
+                }
+            }
+        }
+
         // 2. A3: Script/CLI User-Agent forensic emission on human sign-in
         if in_window
             && is_human_upn
@@ -305,11 +468,48 @@ impl StreamingAdvancedEntraState {
 
         // 4. A4 (MFA challenge -> 24h single-factor bypass) & A7 (parallel client <=1s burst)
         if is_human_upn {
+            if matches!(
+                err_class,
+                EntraSignInErrorClass::MfaChallengeRequired
+                    | EntraSignInErrorClass::ConditionalAccessBlocked
+                    | EntraSignInErrorClass::MfaDenied
+            ) && ua_family.is_some()
+                && in_window
+            {
+                let ast = self.actor_entry(actor_key, cur_access_seq, max_actors);
+                if !ip_key.is_empty() && ast.valid_pwd_spray_ips.len() < 64 {
+                    ast.valid_pwd_spray_ips.insert(ip_key.to_string());
+                }
+                ast.valid_pwd_spray_hits = ast.valid_pwd_spray_hits.saturating_add(1);
+                ast.valid_pwd_spray_last_ts = ast.valid_pwd_spray_last_ts.max(rec.timestamp_ms);
+            }
+            if matches!(
+                err_class,
+                EntraSignInErrorClass::MfaChallengeRequired
+                    | EntraSignInErrorClass::ConditionalAccessBlocked
+            ) && !is_cross_tenant_signin(rec)
+            {
+                let ast = self.actor_entry(actor_key, cur_access_seq, max_actors);
+                ast.home_block_ts.push_back(rec.timestamp_ms);
+                while ast.home_block_ts.len() > 16 {
+                    let _ = ast.home_block_ts.pop_front();
+                }
+            }
             if err_class == EntraSignInErrorClass::MfaChallengeRequired {
                 let ast = self.actor_entry(actor_key, cur_access_seq, max_actors);
                 ast.mfa_challenge_ts.push_back(rec.timestamp_ms);
                 while ast.mfa_challenge_ts.len() > 16 {
                     let _ = ast.mfa_challenge_ts.pop_front();
+                }
+                if !country.trim().is_empty() {
+                    ast.mfa_geo_challenges.push_back((
+                        rec.timestamp_ms,
+                        country.trim().to_ascii_uppercase(),
+                        rec.device_id.trim().to_ascii_lowercase(),
+                    ));
+                    while ast.mfa_geo_challenges.len() > 16 {
+                        let _ = ast.mfa_geo_challenges.pop_front();
+                    }
                 }
                 if !ast.emitted_mfa_to_sf
                     && ast.sf_success_ts.iter().any(|&sf_ts| {
@@ -443,20 +643,96 @@ impl StreamingAdvancedEntraState {
                     while ipb.human_successes.len() > 48 {
                         let _ = ipb.human_successes.pop_front();
                     }
+                    // MFA challenge -> 3h cross-country & cross-device success check
+                    if !managed && !country.trim().is_empty() {
+                        let c_now = country.trim().to_ascii_uppercase();
+                        let d_now = rec.device_id.trim().to_ascii_lowercase();
+                        let ast = self.actor_entry(actor_key, cur_access_seq, max_actors);
+                        if !ast.emitted_mfa_xcountry {
+                            if let Some((c_ts, c_prev, _)) = ast.mfa_geo_challenges.iter().find(
+                                |(c_ts, c_prev, d_prev)| {
+                                    let dt = rec.timestamp_ms - *c_ts;
+                                    (0..=MFA_CROSS_COUNTRY_WINDOW_MS).contains(&dt)
+                                        && *c_prev != c_now
+                                        && (d_prev.is_empty() || d_now.is_empty() || *d_prev != d_now)
+                                },
+                            ) {
+                                let prev_country = c_prev.clone();
+                                let dt_min = (rec.timestamp_ms - *c_ts) / 60_000;
+                                ast.emitted_mfa_xcountry = true;
+                                summary.mfa_cross_country_jumps =
+                                    summary.mfa_cross_country_jumps.saturating_add(1);
+                                events.push(AdvancedEntraEvent {
+                                    category: "mfa_cross_country_device_jump",
+                                    sig_prefix: "entra-mfa-xcountry-jump",
+                                    severity: "high",
+                                    score_x100: 880,
+                                    kind: ActivitySignalKind::RbacEscalation,
+                                    timestamp_ms: rec.timestamp_ms,
+                                    actor: actor_key.to_string(),
+                                    ip_address: ip_key.to_string(),
+                                    country: c_now.clone(),
+                                    user_agent: rec.user_agent.clone(),
+                                    app_or_workload: rec.app_display_name.clone(),
+                                    target_resource: rec.resource_display_name.clone(),
+                                    source_file: source_file.to_string(),
+                                    source_line,
+                                    detail: format!(
+                                        "MFA bypass suspect: MFA challenge in `{prev_country}` followed {dt_min}m later by unmanaged sign-in from `{c_now}`"
+                                    ),
+                                    emit_sample: true,
+                                });
+                            }
+                        }
+                    }
+                    // Proxy-pool staging (evaluated in finalize() after NAT filtering)
+                    if ua_family.is_some() || is_ropc_protocol(rec) {
+                        let ast = self.actor_entry(actor_key, cur_access_seq, max_actors);
+                        if ast.proxy_pool_ips.len() < 128 {
+                            ast.proxy_pool_ips.insert(ip_key.to_string());
+                        }
+                        if !country.trim().is_empty() && ast.proxy_pool_countries.len() < 32 {
+                            ast.proxy_pool_countries.insert(country.trim().to_ascii_uppercase());
+                        }
+                        ast.proxy_pool_hits = ast.proxy_pool_hits.saturating_add(1);
+                    }
                 }
             } else if err_class == EntraSignInErrorClass::CredentialOrLockout
                 && in_window
                 && !ip_key.is_empty()
             {
-                // A8 staging: distributed IP-rotated password spray ring buffer
-                if self.recent_spray_fails.len() >= MAX_RECENT_SPRAY_FAILS {
-                    let _ = self.recent_spray_fails.pop_front();
+                // A8 online 60m bucket aggregation (O(hours) memory, never evicts older spray waves)
+                let bucket_id = rec.timestamp_ms.div_euclid(DISTRIBUTED_SPRAY_WINDOW_MS);
+                if self.spray_buckets.len() >= MAX_ONLINE_SPRAY_BUCKETS
+                    && !self.spray_buckets.contains_key(&bucket_id)
+                {
+                    if let Some(&oldest) = self.spray_buckets.keys().next() {
+                        let _ = self.spray_buckets.remove(&oldest);
+                    }
                 }
-                self.recent_spray_fails.push_back((
-                    rec.timestamp_ms,
-                    ip_key.to_string(),
-                    actor_key.to_string(),
-                ));
+                let b = self.spray_buckets.entry(bucket_id).or_default();
+                if b.ips.len() < MAX_PER_BUCKET_CARDINALITY {
+                    b.ips.insert(ip_key.to_string());
+                }
+                if b.users.len() < MAX_PER_BUCKET_CARDINALITY {
+                    b.users.insert(actor_key.to_string());
+                }
+                b.total_fails = b.total_fails.saturating_add(1);
+                if rec.error_code == Some(50053) {
+                    b.lockout_50053_fails = b.lockout_50053_fails.saturating_add(1);
+                    if b.lockout_users.len() < MAX_PER_BUCKET_CARDINALITY {
+                        b.lockout_users.insert(actor_key.to_string());
+                    }
+                    if b.lockout_ips.len() < MAX_PER_BUCKET_CARDINALITY {
+                        b.lockout_ips.insert(ip_key.to_string());
+                    }
+                }
+                if rec.timestamp_ms > b.latest_ts {
+                    b.latest_ts = rec.timestamp_ms;
+                }
+                if b.sample_ip.is_empty() {
+                    b.sample_ip = ip_key.to_string();
+                }
             }
         }
     }
@@ -510,7 +786,117 @@ impl StreamingAdvancedEntraState {
             }
         );
 
+        let day_bucket = rec.timestamp_ms.div_euclid(86_400_000);
+        if !ip_key.is_empty() {
+            if self.sp_ip_days_global.len() < 16_384
+                || self.sp_ip_days_global.contains_key(&(sp_id.clone(), ip_key.to_string()))
+            {
+                let dset = self
+                    .sp_ip_days_global
+                    .entry((sp_id.clone(), ip_key.to_string()))
+                    .or_default();
+                if dset.len() < 32 {
+                    dset.insert(day_bucket);
+                }
+            }
+            if let Some(fam) = attack_ua_family(rec) {
+                if in_window {
+                    let win = self.sp_sweep_windows.entry(fam).or_default();
+                    win.push_back((rec.timestamp_ms, sp_id.clone(), ip_key.to_string()));
+                    while win.len() > 256 {
+                        let _ = win.pop_front();
+                    }
+                    if !self.sp_sweep_emitted.contains(fam) {
+                        let mut distinct_sps: BTreeSet<&str> = BTreeSet::new();
+                        for (t, sp, _) in win.iter() {
+                            if (rec.timestamp_ms - *t).abs() <= SP_CROSS_SWEEP_WINDOW_MS {
+                                distinct_sps.insert(sp.as_str());
+                            }
+                        }
+                        if distinct_sps.len() >= SP_CROSS_SWEEP_MIN_APPS {
+                            self.sp_sweep_emitted.insert(fam);
+                            summary.sp_cross_sweep_events =
+                                summary.sp_cross_sweep_events.saturating_add(1);
+                            summary.sp_secret_replay_events =
+                                summary.sp_secret_replay_events.saturating_add(1);
+                            events.push(AdvancedEntraEvent {
+                                category: "sp_cross_sweep",
+                                sig_prefix: "entra-sp-cross-sweep",
+                                severity: "critical",
+                                score_x100: 950,
+                                kind: ActivitySignalKind::AnomalousOutboundExfiltration,
+                                timestamp_ms: rec.timestamp_ms,
+                                actor: format!("sp-sweep:{fam}"),
+                                ip_address: ip_key.to_string(),
+                                country: country.to_string(),
+                                user_agent: rec.user_agent.clone(),
+                                app_or_workload: sp_name.clone(),
+                                target_resource: rec.resource_display_name.clone(),
+                                source_file: source_file.to_string(),
+                                source_line,
+                                detail: format!(
+                                    "Cross-SP secret replay sweep (R3): UA `{fam}` targeted {} distinct SPs within 60s",
+                                    distinct_sps.len()
+                                ),
+                                emit_sample: true,
+                            });
+                        }
+                    }
+                    if self.sp_script_ip_apps.len() < 8_192
+                        || self.sp_script_ip_apps.contains_key(ip_key)
+                    {
+                        let e = self
+                            .sp_script_ip_apps
+                            .entry(ip_key.to_string())
+                            .or_insert_with(|| (BTreeSet::new(), rec.timestamp_ms));
+                        if e.0.len() < 32 {
+                            e.0.insert(sp_id.clone());
+                        }
+                        e.1 = e.1.max(rec.timestamp_ms);
+                    }
+                    let secret_err = matches!(
+                        err_class,
+                        EntraSignInErrorClass::InvalidClientSecret
+                            | EntraSignInErrorClass::ExpiredClientSecret
+                    );
+                    if (secret_err
+                        || (err_class == EntraSignInErrorClass::Success
+                            && is_sensitive_sp_resource(rec))
+                        || fam == "CURL")
+                        && self.sp_script_candidates.len() < 2_048
+                    {
+                        self.sp_script_candidates.push(StreamingSpScriptCandidate {
+                            ts: rec.timestamp_ms,
+                            sp_id: sp_id.clone(),
+                            sp_name: sp_name.clone(),
+                            ip: ip_key.to_string(),
+                            country: country.to_string(),
+                            resource: rec.resource_display_name.clone(),
+                            fam,
+                            succeeded: err_class == EntraSignInErrorClass::Success,
+                            sfile: source_file.to_string(),
+                            sline: source_line,
+                        });
+                    }
+                }
+            }
+        }
+
         let st = self.sp_entry(&state_key, cur_access_seq);
+        if !ip_key.is_empty() {
+            if st.ip_days.len() < 256 || st.ip_days.contains_key(ip_key) {
+                let dset = st.ip_days.entry(ip_key.to_string()).or_default();
+                if dset.len() < 32 {
+                    dset.insert(day_bucket);
+                }
+            }
+            if st.ip_hits.len() < 256 || st.ip_hits.contains_key(ip_key) {
+                *st.ip_hits.entry(ip_key.to_string()).or_insert(0) += 1;
+            }
+            if err_class == EntraSignInErrorClass::Success && st.success_ip_set.len() < 256 {
+                st.success_ip_set.insert(ip_key.to_string());
+            }
+        }
         if st.entry.sp_id.is_empty() {
             st.entry.sp_id = sp_id.clone();
         }
@@ -803,40 +1189,18 @@ impl StreamingAdvancedEntraState {
             }
         }
 
-        // A8: Distributed IP-rotated password spray wave (60m bucket, >=4 IPs x >=6 users)
-        struct SprayWaveBucket<'a> {
-            ips: BTreeSet<&'a str>,
-            users: BTreeSet<&'a str>,
-            total_fails: usize,
-            latest_ts: i64,
-            sample_ip: String,
-        }
-        let mut buckets: BTreeMap<i64, SprayWaveBucket<'_>> = BTreeMap::new();
-        for (ts, ip, user) in &self.recent_spray_fails {
-            if corp_nat_ips.contains(ip) {
-                continue;
-            }
-            let bucket_id = ts.div_euclid(DISTRIBUTED_SPRAY_WINDOW_MS);
-            let entry = buckets.entry(bucket_id).or_insert_with(|| SprayWaveBucket {
-                ips: BTreeSet::new(),
-                users: BTreeSet::new(),
-                total_fails: 0,
-                latest_ts: *ts,
-                sample_ip: ip.clone(),
-            });
-            entry.ips.insert(ip.as_str());
-            entry.users.insert(user.as_str());
-            entry.total_fails = entry.total_fails.saturating_add(1);
-            if *ts > entry.latest_ts {
-                entry.latest_ts = *ts;
-            }
-        }
-        for bucket in buckets.into_values() {
-            if bucket.ips.len() >= DISTRIBUTED_SPRAY_MIN_IPS
+        // A8: Distributed IP-rotated password spray waves & 50053 Lockout DoS waves (online buckets)
+        for bucket in self.spray_buckets.values() {
+            let ext_ips: Vec<&String> = bucket
+                .ips
+                .iter()
+                .filter(|ip| !corp_nat_ips.contains(*ip))
+                .collect();
+            if ext_ips.len() >= DISTRIBUTED_SPRAY_MIN_IPS
                 && bucket.users.len() >= DISTRIBUTED_SPRAY_MIN_USERS
             {
                 summary.distributed_spray_waves = summary.distributed_spray_waves.saturating_add(1);
-                let first_user = bucket.users.iter().next().copied().unwrap_or("multi-user");
+                let first_user = bucket.users.iter().next().map(String::as_str).unwrap_or("multi-user");
                 events.push(AdvancedEntraEvent {
                     category: "distributed_spray_wave",
                     sig_prefix: "entra-distributed-spray-wave",
@@ -845,7 +1209,10 @@ impl StreamingAdvancedEntraState {
                     kind: ActivitySignalKind::DeniedProbeAttempt,
                     timestamp_ms: bucket.latest_ts,
                     actor: first_user.to_string(),
-                    ip_address: bucket.sample_ip,
+                    ip_address: ext_ips
+                        .first()
+                        .map(|s| (*s).clone())
+                        .unwrap_or_else(|| bucket.sample_ip.clone()),
                     country: String::new(),
                     user_agent: String::new(),
                     app_or_workload: String::from("Entra ID Sign-in"),
@@ -853,10 +1220,282 @@ impl StreamingAdvancedEntraState {
                     source_file: String::new(),
                     source_line: 0,
                     detail: format!(
-                        "Distributed IP-rotated password spray wave: {} credential failures across {} distinct IPs targeting {} distinct users within 60m",
+                        "Distributed IP-rotated password spray wave: {} credential failures across {} distinct non-NAT IPs targeting {} distinct users within 60m",
                         bucket.total_fails,
-                        bucket.ips.len(),
+                        ext_ips.len(),
                         bucket.users.len()
+                    ),
+                    emit_sample: true,
+                });
+            }
+            let ext_lock_ips = bucket
+                .lockout_ips
+                .iter()
+                .filter(|ip| !corp_nat_ips.contains(*ip))
+                .count();
+            if ext_lock_ips > 0
+                && (bucket.lockout_users.len() >= LOCKOUT_DOS_MIN_USERS
+                    || bucket.lockout_50053_fails >= LOCKOUT_DOS_MIN_EVENTS as u64)
+            {
+                summary.lockout_dos_waves = summary.lockout_dos_waves.saturating_add(1);
+                events.push(AdvancedEntraEvent {
+                    category: "lockout_dos_wave",
+                    sig_prefix: "entra-lockout-dos",
+                    severity: "high",
+                    score_x100: 880,
+                    kind: ActivitySignalKind::DeniedProbeAttempt,
+                    timestamp_ms: bucket.latest_ts,
+                    actor: format!("lockout-dos:{}-users", bucket.lockout_users.len()),
+                    ip_address: bucket.sample_ip.clone(),
+                    country: String::new(),
+                    user_agent: String::new(),
+                    app_or_workload: String::from("Entra ID Smart Lockout"),
+                    target_resource: String::from("tenant-availability"),
+                    source_file: String::new(),
+                    source_line: 0,
+                    detail: format!(
+                        "Account Lockout DoS wave (AADSTS50053): {} lockouts affecting {} distinct users from {} non-NAT IPs within 60m",
+                        bucket.lockout_50053_fails,
+                        bucket.lockout_users.len(),
+                        ext_lock_ips
+                    ),
+                    emit_sample: true,
+                });
+            }
+        }
+
+        // Finalize proxy-pool account takeovers & distributed-spray valid-password (T3/T4) actors
+        for (actor, ast) in &mut self.actor_states {
+            let ext_proxy_ips = ast
+                .proxy_pool_ips
+                .iter()
+                .filter(|ip| !corp_nat_ips.contains(*ip))
+                .count();
+            if !ast.emitted_proxy_pool && ext_proxy_ips >= PROXY_POOL_TAKEOVER_MIN_IPS {
+                ast.emitted_proxy_pool = true;
+                summary.proxy_pool_takeovers = summary.proxy_pool_takeovers.saturating_add(1);
+                let sample_ip = ast
+                    .proxy_pool_ips
+                    .iter()
+                    .find(|ip| !corp_nat_ips.contains(*ip))
+                    .cloned()
+                    .unwrap_or_default();
+                let ts = ast
+                    .sf_success_ts
+                    .back()
+                    .copied()
+                    .unwrap_or(0);
+                events.push(AdvancedEntraEvent {
+                    category: "proxy_pool_account_takeover",
+                    sig_prefix: "entra-proxy-pool-takeover",
+                    severity: "critical",
+                    score_x100: if ast.proxy_pool_countries.len() >= 2 { 965 } else { 940 },
+                    kind: ActivitySignalKind::RbacEscalation,
+                    timestamp_ms: ts,
+                    actor: actor.clone(),
+                    ip_address: sample_ip,
+                    country: ast.proxy_pool_countries.iter().next().cloned().unwrap_or_default(),
+                    user_agent: String::new(),
+                    app_or_workload: String::from("Entra ID Sign-in"),
+                    target_resource: String::from("tenant-identity"),
+                    source_file: String::new(),
+                    source_line: 0,
+                    detail: format!(
+                        "Residential proxy-pool takeover: `{actor}` succeeded {} times via script/ROPC across {ext_proxy_ips} external IPs ({} countries)",
+                        ast.proxy_pool_hits,
+                        ast.proxy_pool_countries.len().max(1)
+                    ),
+                    emit_sample: true,
+                });
+            }
+            let ext_vp_ips = ast
+                .valid_pwd_spray_ips
+                .iter()
+                .filter(|ip| !corp_nat_ips.contains(*ip))
+                .count();
+            if ext_vp_ips >= 2 || ast.valid_pwd_spray_hits >= 2 {
+                let tier = if ext_vp_ips >= 2 && ast.valid_pwd_spray_hits >= 2 {
+                    "T3"
+                } else {
+                    "T4"
+                };
+                events.push(AdvancedEntraEvent {
+                    category: "distributed_spray_valid_password",
+                    sig_prefix: "entra-distributed-spray-valid-pwd",
+                    severity: if tier == "T3" { "high" } else { "medium" },
+                    score_x100: if tier == "T3" { 870 } else { 790 },
+                    kind: ActivitySignalKind::RbacEscalation,
+                    timestamp_ms: ast.valid_pwd_spray_last_ts,
+                    actor: actor.clone(),
+                    ip_address: ast
+                        .valid_pwd_spray_ips
+                        .iter()
+                        .find(|ip| !corp_nat_ips.contains(*ip))
+                        .cloned()
+                        .unwrap_or_default(),
+                    country: String::new(),
+                    user_agent: String::new(),
+                    app_or_workload: String::from("Entra ID Sign-in"),
+                    target_resource: String::from("tenant-identity"),
+                    source_file: String::new(),
+                    source_line: 0,
+                    detail: format!(
+                        "Valid password ({tier}) matched under attack UA but paused at MFA/CA: {} hits across {} non-NAT IP(s)",
+                        ast.valid_pwd_spray_hits,
+                        ext_vp_ips.max(1)
+                    ),
+                    emit_sample: true,
+                });
+            }
+        }
+
+        // Finalize SP Same-KeyId Reuse (baseline >=3d IP + novel external IP)
+        for st in self.sp_states.values_mut() {
+            let mut baseline_cnt = 0_usize;
+            let mut novel_external = Vec::new();
+            for ip in &st.success_ip_set {
+                let days = self
+                    .sp_ip_days_global
+                    .get(&(st.entry.sp_id.clone(), ip.clone()))
+                    .map_or(0, BTreeSet::len);
+                if days >= SP_BASELINE_MIN_DAYS || corp_nat_ips.contains(ip) {
+                    baseline_cnt += 1;
+                } else {
+                    novel_external.push(ip.clone());
+                }
+            }
+            st.entry.baseline_ip_count = baseline_cnt;
+            if !st.entry.key_id.is_empty()
+                && baseline_cnt > 0
+                && !novel_external.is_empty()
+                && !st.emitted_key_reuse
+            {
+                st.emitted_key_reuse = true;
+                st.entry.key_reuse_detected = true;
+                summary.sp_key_reuse_compromises =
+                    summary.sp_key_reuse_compromises.saturating_add(1);
+                summary.sp_secret_replay_events =
+                    summary.sp_secret_replay_events.saturating_add(1);
+                let ts = st.success_ips.back().map_or(0, |(t, _)| *t);
+                events.push(AdvancedEntraEvent {
+                    category: "sp_key_reuse_compromise",
+                    sig_prefix: "entra-sp-key-reuse",
+                    severity: "critical",
+                    score_x100: 975,
+                    kind: ActivitySignalKind::AnomalousOutboundExfiltration,
+                    timestamp_ms: ts,
+                    actor: st.entry.sp_id.clone(),
+                    ip_address: novel_external.first().cloned().unwrap_or_default(),
+                    country: String::new(),
+                    user_agent: String::new(),
+                    app_or_workload: st.entry.sp_name.clone(),
+                    target_resource: format!("key_id:{}", st.entry.key_id),
+                    source_file: String::new(),
+                    source_line: 0,
+                    detail: format!(
+                        "CONFIRMED SP SECRET REUSE: sp=`{}` key_id=`{}` succeeded from both {baseline_cnt} baseline IP(s) and {} novel external IP(s)",
+                        st.entry.sp_id,
+                        st.entry.key_id,
+                        novel_external.len()
+                    ),
+                    emit_sample: true,
+                });
+            }
+        }
+
+        // Finalize SP low-rate anomalous script access (R2/R4) & multi-SP external IP (R5)
+        let mut dedup_r4: BTreeSet<(String, String)> = BTreeSet::new();
+        for cand in std::mem::take(&mut self.sp_script_candidates) {
+            let StreamingSpScriptCandidate {
+                ts,
+                sp_id,
+                sp_name,
+                ip,
+                country,
+                resource,
+                fam,
+                succeeded,
+                sfile,
+                sline,
+            } = cand;
+            if corp_nat_ips.contains(&ip) {
+                continue;
+            }
+            let days = self
+                .sp_ip_days_global
+                .get(&(sp_id.clone(), ip.clone()))
+                .map_or(0, BTreeSet::len);
+            if days >= SP_BASELINE_MIN_DAYS {
+                continue;
+            }
+            if dedup_r4.insert((sp_id.clone(), ip.clone())) {
+                summary.sp_anomalous_script_events =
+                    summary.sp_anomalous_script_events.saturating_add(1);
+                for st in self.sp_states.values_mut() {
+                    if st.entry.sp_id == sp_id {
+                        st.entry.anomalous_script_hits =
+                            st.entry.anomalous_script_hits.saturating_add(1);
+                    }
+                }
+                events.push(AdvancedEntraEvent {
+                    category: "sp_anomalous_script_access",
+                    sig_prefix: "entra-sp-script-access",
+                    severity: if succeeded { "high" } else { "medium" },
+                    score_x100: if succeeded { 910 } else { 820 },
+                    kind: if succeeded {
+                        ActivitySignalKind::AnomalousOutboundExfiltration
+                    } else {
+                        ActivitySignalKind::DeniedProbeAttempt
+                    },
+                    timestamp_ms: ts,
+                    actor: sp_id,
+                    ip_address: ip,
+                    country,
+                    user_agent: fam.to_string(),
+                    app_or_workload: sp_name,
+                    target_resource: resource,
+                    source_file: sfile,
+                    source_line: sline,
+                    detail: format!(
+                        "Anomalous SP script access ({fam}, R2/R4): non-baseline IP accessed sensitive resource / triggered secret error (succeeded={succeeded})"
+                    ),
+                    emit_sample: true,
+                });
+            }
+        }
+        for (ip, (apps, last_ts)) in &self.sp_script_ip_apps {
+            if corp_nat_ips.contains(ip) || apps.len() < 2 {
+                continue;
+            }
+            let non_baseline = apps
+                .iter()
+                .filter(|sp| {
+                    self.sp_ip_days_global
+                        .get(&((*sp).clone(), ip.clone()))
+                        .map_or(0, BTreeSet::len)
+                        < SP_BASELINE_MIN_DAYS
+                })
+                .count();
+            if non_baseline >= 2 {
+                summary.sp_anomalous_script_events =
+                    summary.sp_anomalous_script_events.saturating_add(1);
+                events.push(AdvancedEntraEvent {
+                    category: "sp_multi_app_external_ip",
+                    sig_prefix: "entra-sp-multi-app-ip",
+                    severity: "high",
+                    score_x100: 890,
+                    kind: ActivitySignalKind::AnomalousOutboundExfiltration,
+                    timestamp_ms: *last_ts,
+                    actor: format!("ip:{ip}"),
+                    ip_address: ip.clone(),
+                    country: String::new(),
+                    user_agent: String::new(),
+                    app_or_workload: String::from("Entra Service Principals"),
+                    target_resource: format!("{non_baseline} distinct SPs"),
+                    source_file: String::new(),
+                    source_line: 0,
+                    detail: format!(
+                        "Non-baseline external IP `{ip}` accessed {non_baseline} distinct Service Principals with script UA (R5)"
                     ),
                     emit_sample: true,
                 });

@@ -544,10 +544,18 @@ async fn query_log_analytics_entra(
     );
     let ago = window_kql_ago(window);
     let kql = format!(
-        "union isfuzzy=true SigninLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs, AuditLogs \
-         | where TimeGenerated > ago({ago}) \
+        "let _signin = SigninLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 2500; \
+         let _nonint = AADNonInteractiveUserSignInLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 500; \
+         let _sp = AADServicePrincipalSignInLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 1500; \
+         let _mi = AADManagedIdentitySignInLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 250; \
+         let _audit = AuditLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 1250; \
+         union isfuzzy=true _signin, _nonint, _sp, _mi, _audit \
          | project TimeGenerated, Type, \
+           Id=coalesce(column_ifexists('Id', ''), ''), \
            UserPrincipalName=coalesce(column_ifexists('UserPrincipalName', ''), column_ifexists('ServicePrincipalName', ''), column_ifexists('AppId', ''), ''), \
+           ServicePrincipalId=coalesce(column_ifexists('ServicePrincipalId', ''), ''), \
+           ServicePrincipalName=coalesce(column_ifexists('ServicePrincipalName', ''), ''), \
+           ServicePrincipalCredentialKeyId=coalesce(column_ifexists('ServicePrincipalCredentialKeyId', ''), ''), \
            IPAddress=coalesce(column_ifexists('IPAddress', ''), ''), \
            ResultType=coalesce(tostring(column_ifexists('ResultType', '')), ''), \
            ConditionalAccessStatus=coalesce(column_ifexists('ConditionalAccessStatus', ''), ''), \
@@ -563,12 +571,16 @@ async fn query_log_analytics_entra(
            AppDisplayName=coalesce(column_ifexists('AppDisplayName', ''), ''), \
            AppId=coalesce(column_ifexists('AppId', ''), ''), \
            ResourceDisplayName=coalesce(column_ifexists('ResourceDisplayName', ''), ''), \
+           ResourceTenantId=coalesce(column_ifexists('ResourceTenantId', ''), ''), \
+           HomeTenantId=coalesce(column_ifexists('HomeTenantId', ''), ''), \
+           CrossTenantAccessType=coalesce(column_ifexists('CrossTenantAccessType', ''), ''), \
            ClientAppUsed=coalesce(column_ifexists('ClientAppUsed', ''), ''), \
            OperationName=coalesce(column_ifexists('OperationName', ''), ''), \
+           LoggedByService=coalesce(column_ifexists('LoggedByService', ''), ''), \
            InitiatedBy=column_ifexists('InitiatedBy', dynamic(null)), \
-           TargetResources=column_ifexists('TargetResources', dynamic(null)) \
-         | order by TimeGenerated desc \
-         | take 1000"
+           TargetResources=column_ifexists('TargetResources', dynamic(null)), \
+           AdditionalDetails=column_ifexists('AdditionalDetails', dynamic(null)) \
+         | order by TimeGenerated desc"
     );
     let body = json!({ "query": kql });
     let client = build_https_client();
@@ -723,342 +735,6 @@ fn is_legacy_auth_record(rec: &EntraSignInRecord) -> bool {
             .any(|tok| contains_client_token(&client, tok))
 }
 
-fn classify_signin_signal_category(signal_id: &str, kind: ActivitySignalKind) -> (&'static str, &'static str, &'static str) {
-    if signal_id.starts_with("entra-ip-spray-compromise-") {
-        ("password_spray", "critical", "T1110.003")
-    } else if signal_id.starts_with("entra-ip-spray-") || signal_id.starts_with("entra-user-bruteforce-") {
-        ("password_spray", "high", "T1110.003")
-    } else if signal_id.starts_with("entra-breakout-") {
-        ("password_spray", "critical", "T1110.001")
-    } else if signal_id.starts_with("entra-impossible-travel-") {
-        ("impossible_travel", "critical", "T1078")
-    } else if signal_id.starts_with("entra-mfa-fatigue-compromise-") {
-        ("mfa_fatigue", "critical", "T1621")
-    } else if signal_id.starts_with("entra-mfa-fatigue-") {
-        ("mfa_fatigue", "high", "T1621")
-    } else if signal_id.starts_with("entra-ca-block-burst-") {
-        ("ca_block_burst", "high", "T1078.004")
-    } else if signal_id.starts_with("entra-risk-") {
-        ("high_risk_signin", "critical", "T1078.004")
-    } else if signal_id.contains("sp-secret") || signal_id.contains("secret") {
-        ("revoked_sp_secret", "high", "T1528")
-    } else if signal_id.contains("ropc") || signal_id.contains("legacy") {
-        ("legacy_auth", "high", "T1078")
-    } else {
-        match kind {
-            ActivitySignalKind::RbacEscalation | ActivitySignalKind::StealthPersistenceMutated => {
-                ("high_risk_signin", "critical", "T1078.004")
-            }
-            ActivitySignalKind::DeniedProbeAttempt => ("password_spray", "medium", "T1110"),
-            _ => ("signin_anomaly", "medium", "T1078"),
-        }
-    }
-}
-
-fn signin_category_copy(category: &str, severity: &str) -> (String, String, String, String) {
-    match category {
-        "password_spray" => (
-            if severity == "critical" {
-                String::from("다수 계정 대상 패스워드 스프레이 이후 성공 로그인 정황이 감지되었습니다.")
-            } else {
-                String::from("동일 발신지 또는 계정 대상 반복 자격 증명 실패(패스워드 스프레이)가 감지되었습니다.")
-            },
-            if severity == "critical" {
-                String::from("Password spray followed by a successful sign-in was detected.")
-            } else {
-                String::from("Repeated credential failures consistent with password spray were detected.")
-            },
-            String::from("대상 세션 토큰을 즉시 폐기하고 발신 IP 차단 및 스마트 잠금·조건부 액세스 정책을 점검하세요."),
-            String::from("Revoke active sessions immediately, block the source IP range, and verify Smart Lockout and Conditional Access policies."),
-        ),
-        "impossible_travel" => (
-            String::from("짧은 시간 내 지리적으로 불가능한 두 위치에서의 성공 로그인이 감지되었습니다."),
-            String::from("Successful sign-ins from geographically impossible locations within a short interval were detected."),
-            String::from("세션 리프레시 토큰을 폐기하고 최근 등록된 인증 수단 및 앱 동의 내역을 확인하세요."),
-            String::from("Revoke refresh tokens and review recently registered authentication methods and OAuth consents."),
-        ),
-        "mfa_fatigue" => (
-            String::from("반복적인 MFA 거부 이후 인증 시도(MFA 피로 공격) 패턴이 감지되었습니다."),
-            String::from("Repeated MFA denials consistent with MFA fatigue prompting were detected."),
-            String::from("계정 암호를 재설정하고 번호 일치(Number Matching) 및 피싱 방지 MFA(FIDO2) 적용을 확인하세요."),
-            String::from("Reset the account password and verify Number Matching or phishing-resistant MFA enforcement."),
-        ),
-        "revoked_sp_secret" => (
-            String::from("무효화되었거나 만료된 서비스 주체 클라이언트 시크릿·인증서 재사용 시도가 감지되었습니다."),
-            String::from("Authentication attempts using an invalid or expired service principal secret or certificate were detected."),
-            String::from("워크로드의 관리 ID 전환을 검토하고 잔존 만료 자격 증명 및 호출 워크로드를 정리하세요."),
-            String::from("Migrate the workload to Managed Identity and purge stale client secrets from calling workloads."),
-        ),
-        "legacy_auth" => (
-            String::from("MFA를 우회할 수 있는 레거시 인증 프로토콜(ROPC/IMAP/SMTP 등) 사용이 감지되었습니다."),
-            String::from("Legacy authentication protocol usage that can bypass MFA was detected."),
-            String::from("조건부 액세스에서 레거시 인증 차단을 강제하고 최신 OAuth2 클라이언트로 전환하세요."),
-            String::from("Enforce Block Legacy Authentication in Conditional Access and migrate clients to modern OAuth2."),
-        ),
-        "ca_block_burst" => (
-            String::from("조건부 액세스 정책에 의한 반복 차단 급증이 감지되었습니다."),
-            String::from("A burst of Conditional Access policy blocks was detected."),
-            String::from("차단된 로그인의 디바이스 준수 상태 및 자격 증명 탈취 여부를 점검하세요."),
-            String::from("Verify device compliance posture and check whether credentials were compromised."),
-        ),
-        _ => (
-            String::from("Entra ID 고위험 로그인 이상 징후가 감지되었습니다."),
-            String::from("High-risk Entra ID sign-in anomaly was detected."),
-            String::from("위험 로그인 상세 컨텍스트와 최근 활동 이력을 검토하고 필요 시 세션을 무효화하세요."),
-            String::from("Review sign-in risk context and recent account activity, and revoke sessions if unauthorized."),
-        ),
-    }
-}
-
-fn audit_initiator_raw(row: &Value) -> (String, String) {
-    let initiated = row.get("initiatedBy");
-    let user = initiated.and_then(|v| v.get("user"));
-    let app = initiated.and_then(|v| v.get("app"));
-
-    let actor = user
-        .and_then(|u| u.get("userPrincipalName").and_then(Value::as_str))
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| {
-            user.and_then(|u| u.get("id").and_then(Value::as_str))
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| {
-            app.and_then(|a| a.get("servicePrincipalId").and_then(Value::as_str))
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| {
-            app.and_then(|a| a.get("appId").and_then(Value::as_str))
-                .filter(|s| !s.trim().is_empty())
-        })
-        .or_else(|| {
-            app.and_then(|a| a.get("displayName").and_then(Value::as_str))
-                .filter(|s| !s.trim().is_empty())
-        })
-        .unwrap_or("")
-        .to_string();
-
-    let ip = user
-        .and_then(|u| u.get("ipAddress").and_then(Value::as_str))
-        .unwrap_or("")
-        .to_string();
-
-    (actor, ip)
-}
-
-fn audit_target_hint(row: &Value) -> (String, bool) {
-    let mut target_id = String::new();
-    let mut has_high_priv_role = false;
-
-    if let Some(targets) = row.get("targetResources").and_then(Value::as_array) {
-        for tgt in targets {
-            let display = tgt
-                .get("displayName")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            let id = tgt.get("id").and_then(Value::as_str).unwrap_or_default();
-            if target_id.is_empty() {
-                if !id.trim().is_empty() {
-                    target_id = id.trim().to_string();
-                } else if !display.trim().is_empty() {
-                    target_id = display.trim().to_string();
-                }
-            }
-            let low = display.to_ascii_lowercase();
-            if low.contains("global administrator")
-                || low.contains("privileged role administrator")
-                || low.contains("security administrator")
-                || low.contains("application administrator")
-                || low.contains("cloud application administrator")
-                || low.contains("company administrator")
-            {
-                has_high_priv_role = true;
-            }
-            if let Some(props) = tgt.get("modifiedProperties").and_then(Value::as_array) {
-                for prop in props {
-                    let new_val = prop
-                        .get("newValue")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_ascii_lowercase();
-                    if new_val.contains("global administrator")
-                        || new_val.contains("privileged role administrator")
-                        || new_val.contains("company administrator")
-                    {
-                        has_high_priv_role = true;
-                    }
-                }
-            }
-        }
-    }
-    (target_id, has_high_priv_role)
-}
-
-type AuditSpTrackingHit = (String, String, i64);
-
-fn classify_directory_audit_event(
-    row: &Value,
-    default_ts_ms: i64,
-    key: &hmac::Key,
-    idx: usize,
-) -> Option<(NormalizedEntraSignal, Option<AuditSpTrackingHit>)> {
-    let activity = row
-        .get("activityDisplayName")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim();
-    if activity.is_empty() {
-        return None;
-    }
-    let low = activity.to_ascii_lowercase();
-    let ts_ms = row
-        .get("activityDateTime")
-        .and_then(Value::as_str)
-        .and_then(parse_iso8601_utc_ms)
-        .unwrap_or(default_ts_ms);
-    let (actor_raw, ip_raw) = audit_initiator_raw(row);
-    let actor_hmac = pseudonymize_with_key(key, "actor", &actor_raw);
-    let ip_hmac = pseudonymize_with_key(key, "ip", &ip_raw);
-    let (target_raw, is_high_priv_role) = audit_target_hint(row);
-
-    let (category, severity, mitre, summary_ko, summary_en, action_ko, action_en, sp_track) =
-        if low.contains("add member to role")
-            || low.contains("add eligible member to role")
-            || low.contains("add scoped member to role")
-        {
-            let sev = if is_high_priv_role { "critical" } else { "high" };
-            (
-                "privileged_role_change",
-                sev,
-                "T1098.003",
-                if is_high_priv_role {
-                    String::from("전역 관리자 또는 특권 역할 관리자 권한 부여가 감지되었습니다.")
-                } else {
-                    String::from("Entra ID 디렉터리 역할 멤버 추가 변경이 감지되었습니다.")
-                },
-                if is_high_priv_role {
-                    String::from("Global Administrator or Privileged Role Administrator assignment was detected.")
-                } else {
-                    String::from("Entra ID directory role member assignment was detected.")
-                },
-                String::from("PIM 승인 티켓 및 변경 창구 일치 여부를 즉시 검증하고 미승인 권한을 회수하세요."),
-                String::from("Verify PIM approval ticket and change window immediately, and revoke unauthorized role grants."),
-                None,
-            )
-        } else if low.contains("add service principal credentials")
-            || low.contains("add application credentials")
-            || low.contains("add service principal password")
-            || low.contains("add key credential")
-            || low.contains("certificates and secrets management")
-            || low.contains("add owner to application")
-            || low.contains("add owner to service principal")
-            || low.contains("federated identity credential")
-        {
-            let app_pseudo = pseudonymize_app(key, if target_raw.is_empty() { &actor_raw } else { &target_raw });
-            (
-                "app_credential_change",
-                "critical",
-                "T1098.001",
-                String::from("애플리케이션 또는 서비스 주체에 신규 시크릿·인증서·페더레이션 자격 증명 또는 소유자가 추가되었습니다."),
-                String::from("A new secret, certificate, federated identity credential, or owner was added to an application or service principal."),
-                String::from("신규 등록된 앱 자격 증명(OIDC 페더레이션 포함)의 승인 근거를 확인하고 미인가 시크릿은 즉시 폐기하세요."),
-                String::from("Validate authorization for the newly added application credential (including OIDC federation) and revoke any unapproved credentials."),
-                Some((app_pseudo, String::from("audit_credential_added"), ts_ms)),
-            )
-        } else if low.contains("conditional access policy")
-            || low.contains("named location")
-            || (low.contains("domain") && low.contains("federat"))
-        {
-            let is_domain_fed = low.contains("domain") && low.contains("federat");
-            let sev = if low.contains("delete") || is_domain_fed {
-                "critical"
-            } else {
-                "high"
-            };
-            let mitre = if is_domain_fed { "T1484.002" } else { "T1562.001" };
-            (
-                "ca_policy_change",
-                sev,
-                mitre,
-                if is_domain_fed {
-                    String::from("Entra ID 도메인 페더레이션 설정 변경(Golden SAML 위험)이 감지되었습니다.")
-                } else if low.contains("named location") {
-                    String::from("조건부 액세스 신뢰 위치(Named Location) 변경이 감지되었습니다.")
-                } else if low.contains("delete") {
-                    String::from("조건부 액세스(Conditional Access) 정책 삭제가 감지되었습니다.")
-                } else {
-                    String::from("조건부 액세스(Conditional Access) 정책 변경이 감지되었습니다.")
-                },
-                if is_domain_fed {
-                    String::from("Entra ID domain federation settings modification (Golden SAML risk) was detected.")
-                } else if low.contains("named location") {
-                    String::from("Conditional Access Named Location modification was detected.")
-                } else if low.contains("delete") {
-                    String::from("Deletion of a Conditional Access policy was detected.")
-                } else {
-                    String::from("Modification of a Conditional Access policy was detected.")
-                },
-                String::from("제외 대상·신뢰 IP·페더레이션 신뢰 변경 여부를 즉시 비교 검토하고 기준 정책으로 복원하세요."),
-                String::from("Diff the policy, trusted IP, or federation change for unauthorized exclusions or trust modifications and restore the baseline."),
-                None,
-            )
-        } else if low.contains("consent to application")
-            || low.contains("add app role assignment")
-            || low.contains("add oauth2permissiongrant")
-            || low.contains("delegated permission grant")
-        {
-            (
-                "consent_grant_change",
-                "high",
-                "T1550.001",
-                String::from("OAuth 애플리케이션 권한 동의 또는 앱 역할 부여가 감지되었습니다."),
-                String::from("OAuth application consent or app role assignment was granted."),
-                String::from("부여된 Graph 권한 범위(Mail.Read, Directory.ReadWrite.All 등)를 점검하고 불필요한 동의를 철회하세요."),
-                String::from("Inspect granted Graph scopes (e.g. Mail.Read, Directory.ReadWrite.All) and revoke unapproved consents."),
-                None,
-            )
-        } else if low.contains("security info")
-            || low.contains("authentication method")
-            || low.contains("strongauthentication")
-            || low.contains("reset user password")
-        {
-            let sev = if low.contains("admin") || low.contains("deleted") {
-                "high"
-            } else {
-                "medium"
-            };
-            (
-                "mfa_auth_method_change",
-                sev,
-                "T1098.005",
-                String::from("사용자 MFA 또는 인증 수단 등록·변경·삭제 이벤트가 감지되었습니다."),
-                String::from("User MFA or authentication method registration, modification, or deletion was detected."),
-                String::from("본인 또는 승인된 헬프데스크 요청 여부를 확인하고 미인가 인증 수단을 제거하세요."),
-                String::from("Confirm whether the change was user-initiated or ticketed, and remove unauthorized authentication methods."),
-                None,
-            )
-        } else {
-            return None;
-        };
-
-    let signal = NormalizedEntraSignal {
-        signal_id: format!("entra-audit-{category}-{actor_hmac}-{ts_ms}-{idx}"),
-        timestamp_ms: ts_ms,
-        timestamp_utc: unix_ms_to_utc_rfc3339(ts_ms),
-        plane: "entra_audit",
-        category,
-        severity,
-        mitre_technique: mitre,
-        actor_hmac,
-        ip_hmac,
-        summary_ko,
-        summary_en,
-        recommended_action_ko: action_ko,
-        recommended_action_en: action_en,
-    };
-
-    Some((signal, sp_track))
-}
-
 fn severity_rank(sev: &str) -> u8 {
     match sev {
         "critical" => 3,
@@ -1078,6 +754,27 @@ struct AnalysisEnvelopeMeta<'a> {
     now_ms: i64,
 }
 
+fn is_la_audit_row(row: &Value) -> bool {
+    if row
+        .get("Type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t.eq_ignore_ascii_case("AuditLogs"))
+    {
+        return true;
+    }
+    let has_op = row
+        .get("OperationName")
+        .or_else(|| row.get("activityDisplayName"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_result_type = row
+        .get("ResultType")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty())
+        || row.get("status").is_some();
+    has_op && !has_result_type
+}
+
 fn analyze_entra_payloads_with_key(
     signin_rows: &[Value],
     audit_rows: &[Value],
@@ -1086,17 +783,28 @@ fn analyze_entra_payloads_with_key(
     key: &hmac::Key,
 ) -> Value {
     let now_ms = meta.now_ms;
+    let mut la_signin_rows: Vec<&Value> = Vec::new();
+    let mut la_audit_rows: Vec<&Value> = Vec::new();
+    for row in la_rows {
+        if is_la_audit_row(row) {
+            la_audit_rows.push(row);
+        } else {
+            la_signin_rows.push(row);
+        }
+    }
+
     let mut all_signin_records: Vec<EntraSignInRecord> =
-        Vec::with_capacity(signin_rows.len() + la_rows.len());
-    for row in signin_rows.iter().chain(la_rows.iter()) {
+        Vec::with_capacity(signin_rows.len() + la_signin_rows.len());
+    for row in signin_rows.iter().chain(la_signin_rows.iter().copied()) {
         all_signin_records.push(parse_entra_signin_record_from_json(row, now_ms));
     }
+    let all_audit_rows: Vec<&Value> = audit_rows.iter().chain(la_audit_rows.iter().copied()).collect();
 
     let report = evaluate_entra_signin_records(&all_signin_records, now_ms);
 
     let mut counts = AnalysisCounts {
         signins_evaluated: all_signin_records.len() as u64,
-        audit_events_evaluated: audit_rows.len() as u64,
+        audit_events_evaluated: all_audit_rows.len() as u64,
         ..AnalysisCounts::default()
     };
     let mut category_counts: BTreeMap<String, u64> = BTreeMap::new();
@@ -1311,10 +1019,11 @@ fn analyze_entra_payloads_with_key(
         });
     }
 
-    // Analyze directory audit events deterministically
-    for (idx, row) in audit_rows.iter().enumerate() {
+    // Analyze directory audit events deterministically (Graph directoryAudits + Log Analytics AuditLogs)
+    for (idx, row) in all_audit_rows.iter().copied().enumerate() {
         let ts = row
             .get("activityDateTime")
+            .or_else(|| row.get("TimeGenerated"))
             .and_then(Value::as_str)
             .and_then(parse_iso8601_utc_ms)
             .unwrap_or(now_ms);
@@ -1357,10 +1066,11 @@ fn analyze_entra_payloads_with_key(
         }
     }
 
-    // High-frequency account creation / privilege / credential burst detection over directory audits
+    // High-frequency account creation / privilege / credential & Entra governance burst detection over directory audits
     let m365_audit_records: Vec<fdai_domain_core::subscription_security_shield::M365AuditRecord> =
-        audit_rows
+        all_audit_rows
             .iter()
+            .copied()
             .map(|row| {
                 fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(
                     row,
@@ -1369,6 +1079,49 @@ fn analyze_entra_payloads_with_key(
             })
             .filter(|rec| !rec.operation.trim().is_empty())
             .collect();
+    let m365_audit_report =
+        fdai_domain_core::subscription_security_shield::evaluate_m365_audit_records(
+            &m365_audit_records,
+            now_ms,
+        );
+    for sig in &m365_audit_report.signals {
+        if sig.signal_id.starts_with("entra-risk-dismissal-burst-")
+            || sig.signal_id.starts_with("entra-mass-user-delete-")
+            || sig.signal_id.starts_with("entra-mass-user-restore-")
+            || sig.signal_id.starts_with("entra-mass-app-mutation-")
+        {
+            let b_ts = if sig.event_time_ms > 0 { sig.event_time_ms } else { now_ms };
+            let actor_hmac = pseudonymize_with_key(key, "actor", &sig.actor_id);
+            let (cat, sev, mitre) = if sig.signal_id.starts_with("entra-risk-dismissal-burst-") {
+                ("risk_dismissal_burst", "critical", "T1562.001")
+            } else if sig.signal_id.starts_with("entra-mass-user-delete-") {
+                ("mass_user_delete", "critical", "T1531")
+            } else if sig.signal_id.starts_with("entra-mass-user-restore-") {
+                ("mass_user_restore", "high", "T1098")
+            } else {
+                ("mass_app_mutation", "high", "T1098.001")
+            };
+            signals.push(NormalizedEntraSignal {
+                signal_id: format!("entra-audit-burst-{}-{b_ts}", sig.signal_id),
+                timestamp_ms: b_ts,
+                timestamp_utc: unix_ms_to_utc_rfc3339(b_ts),
+                plane: "entra_audit",
+                category: cat,
+                severity: sev,
+                mitre_technique: mitre,
+                actor_hmac,
+                ip_hmac: String::from("n/a"),
+                summary_ko: format!("Entra 디렉터리 고위험 대량 조작/위험 해제 버스트 감지: {}", sig.detail),
+                summary_en: sig.detail.clone(),
+                recommended_action_ko: String::from(
+                    "수행 주체(관리자·앱) 승인 여부를 즉시 검증하고 침해 계정 위험 상태 및 디렉터리 변경 사항을 복구하세요.",
+                ),
+                recommended_action_en: String::from(
+                    "Verify initiator authorization immediately and restore affected account risk states and directory objects.",
+                ),
+            });
+        }
+    }
     let acct_events = fdai_domain_core::subscription_security_shield::extract_account_creation_events_from_m365_audits(
         &m365_audit_records,
         now_ms,
@@ -1959,5 +1712,9 @@ pub async fn load_latest_entra_snapshot_value(db: &DbHandle, window: &str, sampl
 }
 
 
+mod classifiers;
+use classifiers::{
+    classify_directory_audit_event, classify_signin_signal_category, signin_category_copy,
+};
 mod sample_and_tests;
 pub use sample_and_tests::sample_entra_log_analysis_snapshot;
