@@ -1201,3 +1201,269 @@ async fn custom_naming_stays_consistent_across_status_review_and_preflight_with_
 
     srv.abort();
 }
+
+#[test]
+fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_contracts() {
+    use crate::hub_bootstrap_exec::{prepare_lifecycle_hub_exec_spec, LifecycleHubExecTarget};
+
+    assert_eq!(validate_install_target("").unwrap(), "console");
+    assert_eq!(validate_install_target("console").unwrap(), "console");
+    assert_eq!(validate_install_target("lifecycle-hub").unwrap(), "lifecycle-hub");
+    assert_eq!(validate_install_target("always-on-hub").unwrap(), "lifecycle-hub");
+    assert_eq!(validate_install_target("invalid-target").unwrap_err(), "invalid_install_target");
+
+    // Phase 1 dry-run (pure Contributor, zero Entra fields required).
+    let phase1 = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
+        region: "koreacentral",
+        database_placement: "postgres-aca",
+        subscription_id: Some("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+        resource_group: Some("rg-fdai-hub-krc-test"),
+        hub_app_name: Some("ca-fdai-hub-krc-test"),
+        hub_image: None,
+        release_hub_url: Some("https://hub.msfdai.com"),
+        entra_tenant_id: None,
+        entra_client_id: None,
+        entra_operator_scope: None,
+        entra_operator_ids: None,
+        bind_entra_only: false,
+        live_apply_requested: false,
+    })
+    .expect("phase 1 lifecycle-hub spec must build");
+    assert!(phase1.dry_run);
+    assert!(phase1.script_path.ends_with("deploy-lifecycle-hub-azure.sh"));
+    assert!(phase1.argv.contains(&String::from("--region")));
+    assert!(phase1.argv.contains(&String::from("koreacentral")));
+    assert!(phase1.argv.contains(&String::from("embedded-files")));
+    assert!(phase1.argv.contains(&String::from("--dry-run")));
+
+    // Unpaired tenant/client IDs must be rejected fail-closed.
+    let unpaired = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
+        region: "koreacentral",
+        database_placement: "postgres-flex",
+        subscription_id: None,
+        resource_group: None,
+        hub_app_name: None,
+        hub_image: None,
+        release_hub_url: None,
+        entra_tenant_id: Some("11111111-1111-1111-1111-111111111111"),
+        entra_client_id: None,
+        entra_operator_scope: None,
+        entra_operator_ids: None,
+        bind_entra_only: false,
+        live_apply_requested: false,
+    });
+    assert_eq!(unpaired.unwrap_err(), "entra_tenant_and_client_must_be_paired");
+
+    // Phase 2 --bind-entra-only requires both tenant and client UUIDs.
+    let missing_phase2 = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
+        region: "koreacentral",
+        database_placement: "postgres-aca",
+        subscription_id: None,
+        resource_group: Some("rg-fdai-hub-krc-test"),
+        hub_app_name: Some("ca-fdai-hub-krc-test"),
+        hub_image: None,
+        release_hub_url: None,
+        entra_tenant_id: None,
+        entra_client_id: None,
+        entra_operator_scope: None,
+        entra_operator_ids: None,
+        bind_entra_only: true,
+        live_apply_requested: false,
+    });
+    assert_eq!(missing_phase2.unwrap_err(), "entra_tenant_and_client_required");
+
+    let phase2 = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
+        region: "koreacentral",
+        database_placement: "postgres-aca",
+        subscription_id: None,
+        resource_group: Some("rg-fdai-hub-krc-test"),
+        hub_app_name: Some("ca-fdai-hub-krc-test"),
+        hub_image: None,
+        release_hub_url: None,
+        entra_tenant_id: Some("11111111-1111-1111-1111-111111111111"),
+        entra_client_id: Some("22222222-2222-2222-2222-222222222222"),
+        entra_operator_scope: Some("api://22222222-2222-2222-2222-222222222222/Hub.Operator"),
+        entra_operator_ids: Some("33333333-3333-3333-3333-333333333333"),
+        bind_entra_only: true,
+        live_apply_requested: false,
+    })
+    .expect("phase 2 bind-entra-only spec must build");
+    assert!(phase2.argv.contains(&String::from("--bind-entra-only")));
+    assert!(phase2.argv.contains(&String::from("--entra-tenant-id")));
+    assert!(phase2.argv.contains(&String::from("--entra-client-id")));
+    assert!(phase2.argv.contains(&String::from("--entra-operator-ids")));
+    assert!(phase2.argv.contains(&String::from("--dry-run")));
+}
+
+#[tokio::test]
+async fn setup_api_supports_always_on_lifecycle_hub_plan_and_phase2_entra_handoff() {
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    let (st_code, st_json) = send("GET", "/setup/api/status", vec![], None).await;
+    assert_eq!(st_code, StatusCode::OK);
+    let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
+    assert!(st_json["supported_matrix"]["install_targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v == "lifecycle-hub"));
+
+    // 1. Submit Always-on Lifecycle Hub install plan (no Entra fields -> Phase 1 standby).
+    let (plan_code, plan_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "install_target": "lifecycle-hub",
+                    "database_placement": "postgres-aca",
+                    "region": "koreacentral",
+                    "resource_group": "rg-fdai-hub-krc-demo",
+                    "hub_app_name": "ca-fdai-hub-krc-demo"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(plan_code, StatusCode::OK);
+    assert_eq!(plan_json["phase"], "review");
+    assert_eq!(plan_json["guided_profile"]["install_target"], "lifecycle-hub");
+    assert!(plan_json["review"]["title"]
+        .as_str()
+        .unwrap()
+        .contains("Always-on Lifecycle Hub"));
+    assert_eq!(
+        plan_json["review"]["confirmation_required"],
+        "DEPLOY lifecycle-hub postgres-aca"
+    );
+    assert_eq!(plan_json["hub_entra_handoff"]["entra_bound"], false);
+    assert!(plan_json["hub_entra_handoff"]["entra_admin_cli_snippet"]
+        .as_str()
+        .unwrap()
+        .contains("az ad app create"));
+
+    // 2. Approve plan in safe dry-run mode and wait for deploy-lifecycle-hub-azure.sh --dry-run.
+    let (dec_code, dec_json) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "approved": true,
+                "request_id": plan_json["request_id"],
+                "review_id": plan_json["review"]["id"],
+                "digest": plan_json["review"]["digest"],
+                "confirmation": "DEPLOY lifecycle-hub postgres-aca",
+                "execute_live": false
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(dec_code, StatusCode::OK);
+    assert_eq!(dec_json["execution"]["dry_run"], true);
+
+    let mut finished = dec_json;
+    for _ in 0..40 {
+        if finished["execution"]["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let (_, next_st) = send("GET", "/setup/api/status", vec![], None).await;
+        finished = next_st;
+    }
+    assert_eq!(finished["execution"]["status"], "succeeded", "dry-run failed: {finished:#?}");
+    assert_eq!(finished["execution"]["exit_code"], 0);
+    assert!(finished["execution"]["log_tail"]
+        .as_str()
+        .unwrap()
+        .contains("DRY-RUN VERIFIED"));
+
+    // 3. Reject invalid UUID on bind_hub_entra, then run Phase 2 dry-run cleanly.
+    let (bad_code, bad_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "bind_hub_entra",
+                "payload": {
+                    "entra_tenant_id": "not-a-uuid",
+                    "entra_client_id": "22222222-2222-2222-2222-222222222222"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(bad_code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_json["error"], "invalid_entra_tenant_id");
+
+    let (bind_code, bind_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "bind_hub_entra",
+                "payload": {
+                    "resource_group": "rg-fdai-hub-krc-demo",
+                    "hub_app_name": "ca-fdai-hub-krc-demo",
+                    "entra_tenant_id": "11111111-1111-1111-1111-111111111111",
+                    "entra_client_id": "22222222-2222-2222-2222-222222222222",
+                    "entra_operator_ids": "33333333-3333-3333-3333-333333333333",
+                    "execute_live": false
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(bind_code, StatusCode::OK);
+    let mut bind_done = bind_json;
+    for _ in 0..40 {
+        if bind_done["execution"]["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let (_, next_st) = send("GET", "/setup/api/status", vec![], None).await;
+        bind_done = next_st;
+    }
+    assert_eq!(bind_done["execution"]["status"], "succeeded", "phase 2 dry-run failed: {bind_done:#?}");
+    assert_eq!(bind_done["execution"]["exit_code"], 0);
+    assert_eq!(bind_done["hub_entra_handoff"]["entra_tenant_id"], "11111111-1111-1111-1111-111111111111");
+    assert_eq!(bind_done["hub_entra_handoff"]["entra_client_id"], "22222222-2222-2222-2222-222222222222");
+
+    srv.abort();
+}

@@ -1,0 +1,504 @@
+#!/usr/bin/env bash
+# Generic, customer-agnostic Azure Container Apps deployment script for an always-on
+# FDAI Lifecycle Hub (fdai-hub).
+# Zero-Python implementation (Bash + Azure CLI + jq + openssl + curl).
+#
+# Supports two-phase customer separation of duties:
+#   Phase 1 (Azure Contributor, zero Entra permissions required):
+#     Provisions Azure Container Apps Environment, durable state storage
+#     (Azure Files /state mount or same-region PostgreSQL Flexible Server),
+#     and the fdai-hub HTTPS Container App in fail-closed remote mode.
+#   Phase 2 (Entra Operator Auth handoff):
+#     Binds Entra ID operator_auth (FDAI_ENTRA_TENANT_ID, FDAI_API_AUDIENCE,
+#     FDAI_HUB_SPA_CLIENT_ID, FDAI_HUB_OPERATOR_SCOPE, optional FDAI_HUB_OPERATOR_IDS)
+#     either inline during Phase 1 or afterwards via --bind-entra-only.
+#
+# Usage:
+#   scripts/deployment/azure/deploy-lifecycle-hub-azure.sh \
+#     [--region <azure-region>] \
+#     [--subscription <subscription-id>] \
+#     [--resource-group <rg-name>] \
+#     [--database embedded-files|managed] \
+#     [--hub-app-name <container-app-name>] \
+#     [--env-name <cae-name>] \
+#     [--acr-name <acr-name>] \
+#     [--hub-image <registry/repo:tag-or-digest>] \
+#     [--release-hub-url <https-url>] \
+#     [--entra-tenant-id <uuid>] \
+#     [--entra-client-id <uuid>] \
+#     [--entra-operator-scope <scope>] \
+#     [--entra-operator-ids <oid1,oid2>] \
+#     [--bind-entra-only] \
+#     [--yes] [--dry-run]
+
+set -euo pipefail
+set +x
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "${SCRIPT_DIR}/../../.." 2>/dev/null && pwd || pwd)"
+
+REGION="${FDAI_BOOTSTRAP_REGION:-koreacentral}"
+SUBSCRIPTION_ID=""
+RG=""
+DATABASE_MODE="embedded-files"
+HUB_APP_NAME=""
+ENV_NAME=""
+LAW_NAME=""
+STORAGE_ACCOUNT=""
+STORAGE_SHARE="fdai-hub-state"
+PG_SERVER=""
+PG_DB="fdai_hub"
+ACR_NAME=""
+HUB_IMAGE="${FDAI_LIFECYCLE_HUB_IMAGE:-}"
+IMAGE_TAG="${FDAI_RELEASE_VERSION:-latest}"
+RELEASE_HUB_URL="${FDAI_RELEASE_HUB_URL:-https://hub.msfdai.com}"
+ENTRA_TENANT_ID=""
+ENTRA_CLIENT_ID=""
+ENTRA_OPERATOR_SCOPE=""
+ENTRA_OPERATOR_IDS=""
+BIND_ENTRA_ONLY=0
+AUTO_APPROVE=0
+DRY_RUN=0
+
+usage() {
+  sed -n '2,32p' "${BASH_SOURCE[0]}"
+}
+
+log_info() {
+  printf '[deploy-lifecycle-hub] %s\n' "$*"
+}
+
+log_warn() {
+  printf '[deploy-lifecycle-hub] WARN: %s\n' "$*" >&2
+}
+
+die() {
+  printf '[deploy-lifecycle-hub] ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+region_short() {
+  case "${1,,}" in
+    koreacentral) printf 'krc' ;;
+    koreasouth) printf 'krs' ;;
+    eastus) printf 'eus' ;;
+    eastus2) printf 'eus2' ;;
+    westus2) printf 'wus2' ;;
+    westus3) printf 'wus3' ;;
+    centralus) printf 'cus' ;;
+    southcentralus) printf 'scus' ;;
+    japaneast) printf 'jpe' ;;
+    japanwest) printf 'jpw' ;;
+    southeastasia) printf 'sea' ;;
+    eastasia) printf 'ea' ;;
+    australiaeast) printf 'aue' ;;
+    swedencentral) printf 'sec' ;;
+    westeurope) printf 'weu' ;;
+    northeurope) printf 'neu' ;;
+    uksouth) printf 'uks' ;;
+    *) printf '%s' "${1,,}" | tr -cd 'a-z0-9' | cut -c1-6 ;;
+  esac
+}
+
+is_uuid() {
+  [[ "$1" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ ]]
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --region) REGION="${2:-}"; shift 2 ;;
+    --subscription) SUBSCRIPTION_ID="${2:-}"; shift 2 ;;
+    --resource-group) RG="${2:-}"; shift 2 ;;
+    --database) DATABASE_MODE="${2:-}"; shift 2 ;;
+    --hub-app-name) HUB_APP_NAME="${2:-}"; shift 2 ;;
+    --env-name) ENV_NAME="${2:-}"; shift 2 ;;
+    --acr-name) ACR_NAME="${2:-}"; shift 2 ;;
+    --hub-image) HUB_IMAGE="${2:-}"; shift 2 ;;
+    --image-tag) IMAGE_TAG="${2:-}"; shift 2 ;;
+    --release-hub-url) RELEASE_HUB_URL="${2:-}"; shift 2 ;;
+    --entra-tenant-id) ENTRA_TENANT_ID="${2:-}"; shift 2 ;;
+    --entra-client-id) ENTRA_CLIENT_ID="${2:-}"; shift 2 ;;
+    --entra-operator-scope) ENTRA_OPERATOR_SCOPE="${2:-}"; shift 2 ;;
+    --entra-operator-ids) ENTRA_OPERATOR_IDS="${2:-}"; shift 2 ;;
+    --bind-entra-only) BIND_ENTRA_ONLY=1; shift ;;
+    --yes) AUTO_APPROVE=1; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "Unknown argument: $1" ;;
+  esac
+done
+
+# Normalize database mode aliases
+case "${DATABASE_MODE,,}" in
+  embedded-files|embedded|self-hosted|postgres-aca|files)
+    DATABASE_MODE="embedded-files"
+    ;;
+  managed|postgres-flex|postgresql)
+    DATABASE_MODE="managed"
+    ;;
+  *)
+    die "Unsupported --database '${DATABASE_MODE}'. Use 'embedded-files' or 'managed'."
+    ;;
+esac
+
+REGION="${REGION,,}"
+if [[ ! "$REGION" =~ ^[a-z0-9]{2,32}$ ]]; then
+  die "Invalid Azure region: '${REGION}'"
+fi
+
+if [[ -n "$ENTRA_TENANT_ID" ]] && ! is_uuid "$ENTRA_TENANT_ID"; then
+  die "Invalid --entra-tenant-id (must be a UUID): '${ENTRA_TENANT_ID}'"
+fi
+if [[ -n "$ENTRA_CLIENT_ID" ]] && ! is_uuid "$ENTRA_CLIENT_ID"; then
+  die "Invalid --entra-client-id (must be a UUID): '${ENTRA_CLIENT_ID}'"
+fi
+if [[ -n "$ENTRA_TENANT_ID" && -z "$ENTRA_CLIENT_ID" ]] || [[ -z "$ENTRA_TENANT_ID" && -n "$ENTRA_CLIENT_ID" ]]; then
+  die "Both --entra-tenant-id and --entra-client-id must be provided together."
+fi
+if [[ "$BIND_ENTRA_ONLY" -eq 1 && ( -z "$ENTRA_TENANT_ID" || -z "$ENTRA_CLIENT_ID" ) ]]; then
+  die "--bind-entra-only requires both --entra-tenant-id and --entra-client-id."
+fi
+
+if [[ -n "$ENTRA_CLIENT_ID" && -z "$ENTRA_OPERATOR_SCOPE" ]]; then
+  ENTRA_OPERATOR_SCOPE="api://${ENTRA_CLIENT_ID}/Hub.Operator"
+fi
+
+# Resolve subscription context when az is logged in (tolerate offline --dry-run)
+if [[ -z "$SUBSCRIPTION_ID" ]]; then
+  if command -v az >/dev/null 2>&1; then
+    SUBSCRIPTION_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
+  fi
+fi
+
+SUB_HASH="000000"
+if [[ -n "$SUBSCRIPTION_ID" ]]; then
+  SUB_HASH="$(printf '%s' "$SUBSCRIPTION_ID" | sha256sum | cut -c1-6)"
+fi
+RSHORT="$(region_short "$REGION")"
+
+[[ -z "$RG" ]] && RG="rg-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$HUB_APP_NAME" ]] && HUB_APP_NAME="ca-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$ENV_NAME" ]] && ENV_NAME="cae-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$LAW_NAME" ]] && LAW_NAME="law-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$STORAGE_ACCOUNT" ]] && STORAGE_ACCOUNT="$(printf 'stfdaihub%s%s' "$RSHORT" "$SUB_HASH" | tr -cd 'a-z0-9' | cut -c1-24)"
+[[ -z "$PG_SERVER" ]] && PG_SERVER="pg-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$ACR_NAME" ]] && ACR_NAME="$(printf 'acrfdaihub%s%s' "$RSHORT" "$SUB_HASH" | tr -cd 'a-z0-9' | cut -c1-50)"
+
+print_phase2_handoff() {
+  local hub_url="$1"
+  cat <<EOF
+------------------------------------------------------------------------
+[deploy-lifecycle-hub] Phase 2: Entra Operator Auth Handoff
+  Hub HTTPS Origin : ${hub_url}
+  SPA Redirect URI : ${hub_url}
+  App Role / Scope : Hub.Operator (api://<APP_CLIENT_ID>/Hub.Operator)
+
+  [Step A - Entra Admin runs once to create the SPA app registration]
+    APP_JSON=\$(az ad app create \\
+      --display-name "fdai-lifecycle-hub" \\
+      --sign-in-audience AzureADMyOrg \\
+      --query "{appId:appId, id:id}" -o json)
+    APP_ID=\$(echo "\$APP_JSON" | jq -r .appId)
+    APP_OBJ=\$(echo "\$APP_JSON" | jq -r .id)
+    az ad app update --id "\$APP_ID" --identifier-uris "api://\${APP_ID}"
+    az rest --method PATCH \\
+      --url "https://graph.microsoft.com/v1.0/applications/\${APP_OBJ}" \\
+      --headers "Content-Type=application/json" \\
+      --body "{\\"spa\\":{\\"redirectUris\\":[\\"${hub_url}\\"]}}"
+    echo "ENTRA_CLIENT_ID=\$APP_ID"
+
+  [Step B - Contributor binds Entra auth onto the deployed Hub]
+    scripts/deployment/azure/deploy-lifecycle-hub-azure.sh \\
+      --bind-entra-only \\
+      --resource-group "${RG}" \\
+      --hub-app-name "${HUB_APP_NAME}" \\
+      --entra-tenant-id "<TENANT_ID>" \\
+      --entra-client-id "<APP_CLIENT_ID>" \\
+      --entra-operator-ids "<OPERATOR_OBJECT_ID>"
+------------------------------------------------------------------------
+EOF
+}
+
+build_entra_env_args() {
+  local -n _out_ref=$1
+  if [[ -n "$ENTRA_TENANT_ID" && -n "$ENTRA_CLIENT_ID" ]]; then
+    _out_ref+=(
+      "FDAI_ENTRA_TENANT_ID=${ENTRA_TENANT_ID}"
+      "FDAI_API_AUDIENCE=api://${ENTRA_CLIENT_ID}"
+      "FDAI_HUB_SPA_CLIENT_ID=${ENTRA_CLIENT_ID}"
+      "FDAI_HUB_OPERATOR_SCOPE=${ENTRA_OPERATOR_SCOPE}"
+    )
+    if [[ -n "$ENTRA_OPERATOR_IDS" ]]; then
+      _out_ref+=("FDAI_HUB_OPERATOR_IDS=${ENTRA_OPERATOR_IDS}")
+    fi
+  fi
+}
+
+# ------------------------------------------------------------------------------
+# Phase 2 only: bind Entra Operator Auth onto an existing Container App
+# ------------------------------------------------------------------------------
+if [[ "$BIND_ENTRA_ONLY" -eq 1 ]]; then
+  log_info "Phase 2 Entra Operator Auth binding plan:"
+  log_info "  Subscription    : ${SUBSCRIPTION_ID:-<active>}"
+  log_info "  Resource Group  : ${RG}"
+  log_info "  Container App   : ${HUB_APP_NAME}"
+  log_info "  Entra Tenant ID : ${ENTRA_TENANT_ID}"
+  log_info "  Entra Client ID : ${ENTRA_CLIENT_ID}"
+  log_info "  Operator Scope  : ${ENTRA_OPERATOR_SCOPE}"
+  log_info "  Operator IDs    : ${ENTRA_OPERATOR_IDS:-<any authenticated tenant user with role/scope>}"
+
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    log_info "DRY-RUN: Would run az containerapp update --resource-group ${RG} --name ${HUB_APP_NAME} with Entra operator_auth env vars."
+    log_info "DRY-RUN VERIFIED (0 Azure resources modified)."
+    exit 0
+  fi
+
+  command -v az >/dev/null 2>&1 || die "Azure CLI (az) is required."
+  [[ -n "$SUBSCRIPTION_ID" ]] && az account set --subscription "$SUBSCRIPTION_ID"
+
+  HUB_FQDN="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query 'properties.configuration.ingress.fqdn' -o tsv)"
+  [[ -n "$HUB_FQDN" ]] || die "Could not resolve HTTPS FQDN for Container App '${HUB_APP_NAME}' in '${RG}'."
+  HUB_URL="https://${HUB_FQDN}"
+
+  ENTRA_ENV_VARS=("FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN=${HUB_URL}")
+  build_entra_env_args ENTRA_ENV_VARS
+
+  log_info "Updating Container App '${HUB_APP_NAME}' with Entra operator_auth..."
+  az containerapp update \
+    -g "$RG" \
+    -n "$HUB_APP_NAME" \
+    --set-env-vars "${ENTRA_ENV_VARS[@]}" \
+    -o none
+
+  log_info "Verifying HTTPS readiness at ${HUB_URL}/healthz..."
+  READY_OK=0
+  for _ in $(seq 1 24); do
+    if curl -fsS --max-time 5 "${HUB_URL}/healthz" >/dev/null 2>&1; then
+      READY_OK=1
+      break
+    fi
+    sleep 5
+  done
+  [[ "$READY_OK" -eq 1 ]] || die "Lifecycle Hub health check failed after Entra binding at ${HUB_URL}/healthz"
+
+  printf 'LIFECYCLE_HUB_ENTRA_BOUND READY %s\n' "$HUB_URL"
+  exit 0
+fi
+
+# ------------------------------------------------------------------------------
+# Phase 1 (+ optional inline Phase 2): Always-on Lifecycle Hub ACA provisioning
+# ------------------------------------------------------------------------------
+log_info "Always-on Lifecycle Hub deployment plan:"
+log_info "  Subscription    : ${SUBSCRIPTION_ID:-<active>}"
+log_info "  Region          : ${REGION}"
+log_info "  Resource Group  : ${RG}"
+log_info "  Database Mode   : ${DATABASE_MODE}"
+log_info "  ACA Environment : ${ENV_NAME}"
+log_info "  Log Analytics   : ${LAW_NAME}"
+log_info "  Container App   : ${HUB_APP_NAME}"
+if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
+  log_info "  State Storage   : ${STORAGE_ACCOUNT} (Azure Files share: ${STORAGE_SHARE}, single replica)"
+else
+  log_info "  PostgreSQL Flex : ${PG_SERVER} (database: ${PG_DB}, same region ${REGION})"
+fi
+log_info "  Container Image : ${HUB_IMAGE:-auto (build/import fdai-lifecycle-hub:${IMAGE_TAG} in ${ACR_NAME})}"
+log_info "  Release Hub URL : ${RELEASE_HUB_URL}"
+if [[ -n "$ENTRA_TENANT_ID" && -n "$ENTRA_CLIENT_ID" ]]; then
+  log_info "  Entra Auth      : inline (${ENTRA_TENANT_ID} / ${ENTRA_CLIENT_ID})"
+else
+  log_info "  Entra Auth      : deferred (fail-closed standby until Phase 2 handoff; zero Entra permissions required)"
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  print_phase2_handoff "https://${HUB_APP_NAME}.<cae-domain>.${REGION}.azurecontainerapps.io"
+  log_info "DRY-RUN VERIFIED (0 Azure resources modified)."
+  exit 0
+fi
+
+for cmd in az jq openssl curl; do
+  command -v "$cmd" >/dev/null 2>&1 || die "Required tool '${cmd}' is not installed."
+done
+
+if [[ -z "$SUBSCRIPTION_ID" ]]; then
+  die "No active Azure subscription found. Run 'az login' or pass --subscription <id>."
+fi
+az account set --subscription "$SUBSCRIPTION_ID"
+
+if [[ "$AUTO_APPROVE" -ne 1 ]]; then
+  printf 'Proceed with always-on Lifecycle Hub deployment into %s (%s)? [y/N]: ' "$RG" "$REGION"
+  read -r REPLY
+  [[ "${REPLY,,}" == "y" || "${REPLY,,}" == "yes" ]] || die "Deployment cancelled by operator."
+fi
+
+log_info "[1/6] Ensuring resource group '${RG}' in '${REGION}'..."
+az group create --name "$RG" --location "$REGION" -o none
+
+log_info "[2/6] Resolving Lifecycle Hub container image..."
+REGISTRY_ARGS=()
+RESOLVED_IMAGE="$HUB_IMAGE"
+if [[ -z "$RESOLVED_IMAGE" ]]; then
+  if [[ -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" ]]; then
+    log_info "Ensuring ACR '${ACR_NAME}' in '${RG}'..."
+    if ! az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
+      az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku Basic --admin-enabled true -o none
+    else
+      az acr update -g "$RG" -n "$ACR_NAME" --admin-enabled true -o none
+    fi
+    ACR_LOGIN="$(az acr show -g "$RG" -n "$ACR_NAME" --query loginServer -o tsv)"
+    log_info "Building lifecycle-hub image in ACR '${ACR_NAME}' (target: lifecycle-hub)..."
+    az acr build \
+      -r "$ACR_NAME" \
+      -g "$RG" \
+      -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" \
+      --target lifecycle-hub \
+      -t "fdai-lifecycle-hub:${IMAGE_TAG}" \
+      "$ROOT"
+    RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
+    ACR_USER="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query username -o tsv)"
+    ACR_PASS="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query 'passwords[0].value' -o tsv)"
+    REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-username "$ACR_USER" --registry-password "$ACR_PASS")
+  else
+    die "No --hub-image specified and '${ROOT}/deploy_rs/Dockerfile.hubs.rust' was not found. Pass --hub-image <registry/fdai-lifecycle-hub:tag> or run from a cloned fdai repository."
+  fi
+fi
+
+log_info "[3/6] Ensuring Log Analytics workspace '${LAW_NAME}' and Container Apps environment '${ENV_NAME}'..."
+if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
+  az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" -o none
+fi
+LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
+LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
+
+if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
+  az containerapp env create \
+    -g "$RG" -n "$ENV_NAME" -l "$REGION" \
+    --logs-workspace-id "$LAW_CUSTOMER_ID" \
+    --logs-workspace-key "$LAW_SHARED_KEY" \
+    -o none
+fi
+
+log_info "[4/6] Provisioning durable state (${DATABASE_MODE})..."
+APP_SECRETS=()
+APP_ENV_VARS=(
+  "FDAI_LIFECYCLE_HUB_HOST=0.0.0.0"
+  "FDAI_LIFECYCLE_HUB_PORT=8080"
+  "FDAI_LIFECYCLE_HUB_STATIC_DIR=/app/ui"
+  "FDAI_LIFECYCLE_HUB_STATE_PATH=/state/lifecycle-hub-state.json"
+  "FDAI_LIFECYCLE_HUB_KEY_FILE=/state/lifecycle-hub-ed25519.pkcs8"
+  "FDAI_RELEASE_HUB_ENDPOINT=${RELEASE_HUB_URL}"
+)
+MAX_REPLICAS="1"
+MOUNT_AZURE_FILES=0
+
+if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
+  if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
+    az storage account create \
+      -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
+      --sku Standard_LRS --kind StorageV2 \
+      --min-tls-version TLS1_2 --allow-blob-public-access false \
+      -o none
+  fi
+  SA_KEY="$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query '[0].value' -o tsv)"
+  az storage share-rm create \
+    --resource-group "$RG" \
+    --storage-account "$STORAGE_ACCOUNT" \
+    --name "$STORAGE_SHARE" \
+    --quota 5 \
+    -o none
+  az containerapp env storage set \
+    -g "$RG" -n "$ENV_NAME" \
+    --storage-name hubstate \
+    --azure-file-account-name "$STORAGE_ACCOUNT" \
+    --azure-file-account-key "$SA_KEY" \
+    --azure-file-share-name "$STORAGE_SHARE" \
+    --access-mode ReadWrite \
+    -o none
+  MOUNT_AZURE_FILES=1
+else
+  PG_ADMIN="fdaihubadmin"
+  PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
+  if ! az postgres flexible-server show -g "$RG" -n "$PG_SERVER" >/dev/null 2>&1; then
+    az postgres flexible-server create \
+      -g "$RG" -n "$PG_SERVER" -l "$REGION" \
+      --admin-user "$PG_ADMIN" --admin-password "$PG_PASS" \
+      --version 16 --tier Burstable --sku-name Standard_B1ms \
+      --storage-size 32 --public-access 0.0.0.0 \
+      --yes -o none
+  fi
+  az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
+  PG_HOST="${PG_SERVER}.postgres.database.azure.com"
+  HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
+  APP_SECRETS+=("fdai-hub-database-url=${HUB_DB_DSN}")
+  APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_DATABASE_URL=secretref:fdai-hub-database-url")
+  MAX_REPLICAS="2"
+fi
+
+build_entra_env_args APP_ENV_VARS
+
+log_info "[5/6] Deploying Container App '${HUB_APP_NAME}'..."
+CREATE_ARGS=(
+  -g "$RG"
+  -n "$HUB_APP_NAME"
+  --environment "$ENV_NAME"
+  --image "$RESOLVED_IMAGE"
+  --ingress external
+  --target-port 8080
+  --min-replicas 1
+  --max-replicas "$MAX_REPLICAS"
+  --cpu 0.5
+  --memory 1.0Gi
+)
+if [[ ${#REGISTRY_ARGS[@]} -gt 0 ]]; then
+  CREATE_ARGS+=("${REGISTRY_ARGS[@]}")
+fi
+if [[ ${#APP_SECRETS[@]} -gt 0 ]]; then
+  CREATE_ARGS+=(--secrets "${APP_SECRETS[@]}")
+fi
+CREATE_ARGS+=(--env-vars "${APP_ENV_VARS[@]}")
+
+if az containerapp show -g "$RG" -n "$HUB_APP_NAME" >/dev/null 2>&1; then
+  log_info "Updating existing Container App '${HUB_APP_NAME}'..."
+  UPDATE_ARGS=(-g "$RG" -n "$HUB_APP_NAME" --image "$RESOLVED_IMAGE" --min-replicas 1 --max-replicas "$MAX_REPLICAS" --set-env-vars "${APP_ENV_VARS[@]}")
+  az containerapp update "${UPDATE_ARGS[@]}" -o none
+else
+  az containerapp create "${CREATE_ARGS[@]}" -o none
+fi
+
+if [[ "$MOUNT_AZURE_FILES" -eq 1 ]]; then
+  log_info "Mounting durable Azure Files volume (/state) on '${HUB_APP_NAME}'..."
+  TMP_YAML="$(mktemp)"
+  trap 'rm -f "$TMP_YAML"' EXIT
+  az containerapp show -g "$RG" -n "$HUB_APP_NAME" -o json \
+    | jq '.properties.template.volumes = [{"name":"hubstate","storageType":"AzureFile","storageName":"hubstate"}]
+          | .properties.template.containers[0].volumeMounts = [{"volumeName":"hubstate","mountPath":"/state"}]' \
+    > "$TMP_YAML"
+  az containerapp update -g "$RG" -n "$HUB_APP_NAME" --yaml "$TMP_YAML" -o none
+fi
+
+HUB_FQDN="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query 'properties.configuration.ingress.fqdn' -o tsv)"
+[[ -n "$HUB_FQDN" ]] || die "Failed to read HTTPS FQDN for '${HUB_APP_NAME}'."
+HUB_URL="https://${HUB_FQDN}"
+
+log_info "Locking remote origin to ${HUB_URL}..."
+az containerapp update \
+  -g "$RG" -n "$HUB_APP_NAME" \
+  --set-env-vars "FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN=${HUB_URL}" \
+  -o none
+
+log_info "[6/6] Verifying HTTPS readiness at ${HUB_URL}/healthz..."
+READY_OK=0
+for _ in $(seq 1 30); do
+  if curl -fsS --max-time 5 "${HUB_URL}/healthz" >/dev/null 2>&1; then
+    READY_OK=1
+    break
+  fi
+  sleep 5
+done
+[[ "$READY_OK" -eq 1 ]] || die "Lifecycle Hub health check timed out at ${HUB_URL}/healthz"
+
+if [[ -z "$ENTRA_TENANT_ID" || -z "$ENTRA_CLIENT_ID" ]]; then
+  print_phase2_handoff "$HUB_URL"
+fi
+
+printf 'LIFECYCLE_HUB_READY %s\n' "$HUB_URL"

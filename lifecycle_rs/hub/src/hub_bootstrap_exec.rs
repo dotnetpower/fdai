@@ -100,6 +100,8 @@ pub fn build_deploy_console_argv_with_edition(
 
 const EMBEDDED_DEPLOY_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/deploy-console-azure.sh");
+const EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT: &str =
+    include_str!("../../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh");
 
 fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
     let dir = std::env::temp_dir().join(format!("fdai-hub-bootstrap-{}", std::process::id()));
@@ -122,6 +124,46 @@ fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
         let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
     }
     validate_script_file(&script_path)
+}
+
+fn materialize_embedded_lifecycle_hub_deploy_script() -> Result<PathBuf, &'static str> {
+    let dir = std::env::temp_dir().join(format!("fdai-hub-bootstrap-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|_| "deploy_script_materialize_failed")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
+    let script_path = dir.join("deploy-lifecycle-hub-azure.sh");
+    fs::write(&script_path, EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT)
+        .map_err(|_| "deploy_script_materialize_failed")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
+    }
+    validate_script_file(&script_path)
+}
+
+pub fn resolve_lifecycle_hub_deploy_script_path() -> Result<PathBuf, &'static str> {
+    if let Ok(explicit) = std::env::var("FDAI_BOOTSTRAP_LIFECYCLE_HUB_DEPLOY_SCRIPT") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            return validate_script_file(&p);
+        }
+    }
+    let candidates = [
+        PathBuf::from("scripts/deployment/azure/deploy-lifecycle-hub-azure.sh"),
+        PathBuf::from("../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh"),
+        PathBuf::from("../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh"),
+    ];
+    for c in &candidates {
+        if let Ok(valid) = validate_script_file(c) {
+            return Ok(valid);
+        }
+    }
+    materialize_embedded_lifecycle_hub_deploy_script()
 }
 
 pub fn resolve_deploy_script_path() -> Result<PathBuf, &'static str> {
@@ -461,6 +503,144 @@ pub fn prepare_exec_spec_with_target(
         }
     }
     let script_path = resolve_deploy_script_path()?;
+    Ok(ExecCommandSpec {
+        script_path,
+        argv,
+        dry_run,
+    })
+}
+
+pub struct LifecycleHubExecTarget<'a> {
+    pub region: &'a str,
+    pub database_placement: &'a str,
+    pub subscription_id: Option<&'a str>,
+    pub resource_group: Option<&'a str>,
+    pub hub_app_name: Option<&'a str>,
+    pub hub_image: Option<&'a str>,
+    pub release_hub_url: Option<&'a str>,
+    pub entra_tenant_id: Option<&'a str>,
+    pub entra_client_id: Option<&'a str>,
+    pub entra_operator_scope: Option<&'a str>,
+    pub entra_operator_ids: Option<&'a str>,
+    pub bind_entra_only: bool,
+    pub live_apply_requested: bool,
+}
+
+pub fn prepare_lifecycle_hub_exec_spec(
+    target: &LifecycleHubExecTarget<'_>,
+) -> Result<ExecCommandSpec, &'static str> {
+    let live_env_enabled = is_live_bootstrap_execute_enabled();
+    let dry_run = !(target.live_apply_requested && live_env_enabled);
+    let clean_region = target.region.trim().to_ascii_lowercase();
+    if !is_valid_azure_region(&clean_region) {
+        return Err("invalid_azure_region");
+    }
+    let db_flag = match target.database_placement.trim().to_ascii_lowercase().as_str() {
+        "" | "postgres-aca" | "self-hosted" | "embedded-files" => "embedded-files",
+        "postgres-flex" | "managed" => "managed",
+        _ => return Err("unsupported_database_placement"),
+    };
+
+    let valid_tid = match target.entra_tenant_id {
+        Some(raw) => crate::hub_bootstrap_validation::validate_optional_uuid(
+            raw,
+            "invalid_entra_tenant_id",
+        )?,
+        None => String::new(),
+    };
+    let valid_cid = match target.entra_client_id {
+        Some(raw) => crate::hub_bootstrap_validation::validate_optional_uuid(
+            raw,
+            "invalid_entra_client_id",
+        )?,
+        None => String::new(),
+    };
+    if valid_tid.is_empty() != valid_cid.is_empty() {
+        return Err("entra_tenant_and_client_must_be_paired");
+    }
+    if target.bind_entra_only && valid_tid.is_empty() {
+        return Err("entra_tenant_and_client_required");
+    }
+
+    let mut argv = Vec::new();
+    if target.bind_entra_only {
+        argv.push(String::from("--bind-entra-only"));
+    } else {
+        argv.push(String::from("--region"));
+        argv.push(clean_region);
+        argv.push(String::from("--database"));
+        argv.push(String::from(db_flag));
+    }
+
+    if let Some(raw_sub) = target.subscription_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_sub = crate::hub_bootstrap::validate_azure_subscription_id(raw_sub)?;
+        if !valid_sub.is_empty() {
+            argv.push(String::from("--subscription"));
+            argv.push(valid_sub);
+        }
+    }
+    if let Some(raw_rg) = target.resource_group.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_rg = crate::hub_bootstrap::validate_azure_resource_group(raw_rg)?;
+        if !valid_rg.is_empty() {
+            argv.push(String::from("--resource-group"));
+            argv.push(valid_rg);
+        }
+    }
+    if let Some(raw_app) = target.hub_app_name.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_app = crate::hub_bootstrap_validation::validate_optional_hub_app_name(raw_app)?;
+        if !valid_app.is_empty() {
+            argv.push(String::from("--hub-app-name"));
+            argv.push(valid_app);
+        }
+    }
+    if !target.bind_entra_only {
+        if let Some(raw_img) = target.hub_image.map(str::trim).filter(|s| !s.is_empty()) {
+            let valid_img = crate::hub_bootstrap_validation::validate_optional_hub_image(raw_img)?;
+            if !valid_img.is_empty() {
+                argv.push(String::from("--hub-image"));
+                argv.push(valid_img);
+            }
+        }
+        if let Some(raw_rh) = target.release_hub_url.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(valid_rh) = crate::hub_bootstrap::validate_release_hub_url(raw_rh) {
+                argv.push(String::from("--release-hub-url"));
+                argv.push(valid_rh);
+            }
+        }
+    }
+    if !valid_tid.is_empty() {
+        argv.push(String::from("--entra-tenant-id"));
+        argv.push(valid_tid);
+        argv.push(String::from("--entra-client-id"));
+        argv.push(valid_cid);
+        if let Some(raw_scope) = target.entra_operator_scope.map(str::trim).filter(|s| !s.is_empty())
+        {
+            let valid_scope =
+                crate::hub_bootstrap_validation::validate_optional_operator_scope(raw_scope)?;
+            if !valid_scope.is_empty() {
+                argv.push(String::from("--entra-operator-scope"));
+                argv.push(valid_scope);
+            }
+        }
+        if let Some(raw_oids) = target.entra_operator_ids.map(str::trim).filter(|s| !s.is_empty()) {
+            let valid_oids = crate::hub_bootstrap_validation::validate_optional_uuid_list(
+                raw_oids,
+                "invalid_entra_operator_ids",
+            )?;
+            if !valid_oids.is_empty() {
+                argv.push(String::from("--entra-operator-ids"));
+                argv.push(valid_oids);
+            }
+        }
+    }
+
+    if dry_run {
+        argv.push(String::from("--dry-run"));
+    } else if !target.bind_entra_only {
+        argv.push(String::from("--yes"));
+    }
+
+    let script_path = resolve_lifecycle_hub_deploy_script_path()?;
     Ok(ExecCommandSpec {
         script_path,
         argv,
