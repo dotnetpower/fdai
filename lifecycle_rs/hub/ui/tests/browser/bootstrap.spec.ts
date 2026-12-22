@@ -899,3 +899,154 @@ test("preflight renders Korean details with optional tool badges and review flag
   await expect(page.locator('#toolchain-chips .tool-chip[data-optional="true"]')).toHaveCount(2);
   await expect(page.locator("#toolchain-chips")).toContainText("선택");
 });
+
+test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and one-click copy in steps 2, 3, and 4", async ({ page }) => {
+  const sampleWhitelist = (stage: "pre-deploy" | "post-deploy") => ({
+    schema_version: "fdai.network-whitelist.v1",
+    stage,
+    install_target: "console",
+    runtime_platform: "container-apps",
+    database_placement: "postgres-aca",
+    region: "koreacentral",
+    resource_group: "hictest-fdai-rg-prd",
+    network_access_mode: "full-private",
+    private_dns_mode: "auto",
+    private_dns_rg: "hictest-fdai-rg-prd",
+    subnet_plan: {
+      vnet_enabled: true,
+      vnet_name: "hictest-fdai-vnet-prd",
+      vnet_cidr: "10.20.0.0/24",
+      vnet_cidr_resolved: true,
+      subnets: [
+        { key: "subnet_aca", name: "hictest-fdai-sbn-aca", cidr: "10.20.0.0/26", purpose: "ACA", purpose_ko: "ACA 인프라 전용" },
+        { key: "subnet_pe", name: "hictest-fdai-sbn-pe", cidr: "10.20.0.64/26", purpose: "PE", purpose_ko: "Private Endpoint 전용" },
+      ],
+      aks_overlay: null,
+    },
+    private_endpoints: [
+      {
+        key: "pe_acr",
+        pe_name: "pep-hictest-acr",
+        target_resource: "hictestfdaiprdacr",
+        target_type: "ACR",
+        target_type_ko: "컨테이너 레지스트리 (ACR)",
+        subnet_name: "hictest-fdai-sbn-pe",
+        subnet_cidr: "10.20.0.64/26",
+        ip_count: 2,
+        assigned_ips: stage === "post-deploy" ? ["10.20.0.68", "10.20.0.69"] : [],
+        dns_zone: "privatelink.azurecr.io",
+        dns_rg: "hictest-fdai-rg-prd",
+        dns_link_name: "link-hictest-acr",
+        fqdns: ["hictestfdaiprdacr.azurecr.io", "hictestfdaiprdacr.koreacentral.data.azurecr.io"],
+        ports: "TCP 443",
+        public_access_disabled: true,
+      },
+    ],
+    rules: [
+      {
+        id: "console-inbound-https",
+        direction: "inbound",
+        source_group: "operator",
+        source: "Corporate VPN",
+        source_ko: "사내 VPN",
+        target_resource: "hictest-fdai-ca-con",
+        purpose: "Console HTTPS",
+        purpose_ko: "FDAI Console HTTPS 접속",
+        fqdns: ["hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io"],
+        ip_or_cidr: stage === "post-deploy" ? "10.20.0.12" : "10.20.0.0/26 (ACA internal staticIp)",
+        service_tag: "VirtualNetwork",
+        protocol_ports: "TCP 443 -> 5290",
+        lifecycle: "always-on",
+        resolution: stage === "post-deploy" ? "observed" : "dynamic-at-deploy",
+        notes: "Internal only",
+        notes_ko: "내부 전용 ACA 환경",
+      },
+      {
+        id: "deploy-host-release-hub",
+        direction: "outbound",
+        source_group: "deploy-host",
+        source: "Deploy host",
+        source_ko: "배포 호스트",
+        target_resource: "Release Hub",
+        purpose: "Signed catalog",
+        purpose_ko: "서명 카탈로그 검증",
+        fqdns: ["hub.msfdai.com"],
+        ip_or_cidr: "Public HTTPS",
+        service_tag: "Internet",
+        protocol_ports: "TCP 443",
+        lifecycle: "deploy-only",
+        resolution: "deterministic",
+        notes: "Deploy time only",
+        notes_ko: "배포 시점에만 필요",
+      },
+    ],
+    resource_endpoints: {
+      acr: { fqdn: "hictestfdaiprdacr.azurecr.io", ports: "TCP 443", via_pe: true },
+    },
+    dns_notes: [{ en: "Forward privatelink.* to 168.63.129.16", ko: "사내 DNS에서 privatelink.* 조건부 전달자 설정 필요" }],
+  });
+
+  const copiedTexts: string[] = [];
+  await page.addInitScript(() => {
+    const store: string[] = [];
+    (window as unknown as Record<string, unknown>).__copied = store;
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (t: string) => { store.push(t); } },
+      configurable: true,
+    });
+  });
+
+  const baseState = {
+    ...idle(),
+    guided_profile: {
+      ...guidedProfile,
+      region: "koreacentral",
+      resource_group: "hictest-fdai-rg-prd",
+      network_access_mode: "full-private",
+      network_whitelist: sampleWhitelist("pre-deploy"),
+    },
+  };
+  const app = await fixture(page, baseState);
+  await app.open();
+  await page.locator("#locale").selectOption("ko");
+
+  // Step 2: summary pills and collapsible whitelist preview
+  await expect(page.locator("#step2-wl-summary-pills")).toContainText("PE 1건");
+  await expect(page.locator("#step2-wl-summary-pills")).toContainText("규칙 2건");
+  await page.locator("#step2-whitelist-disclosure summary").click();
+  await expect(page.locator("#step2-whitelist-card")).toContainText("10.20.0.0/26");
+  await expect(page.locator("#step2-whitelist-card")).toContainText("privatelink.azurecr.io");
+  await expect(page.locator("#step2-whitelist-card")).toContainText("hictestfdaiprdacr.koreacentral.data.azurecr.io");
+
+  // Filter pill narrows table rows
+  await page.locator('#step2-whitelist-card .wl-filter-pill', { hasText: "배포 시점만" }).click();
+  await expect(page.locator("#step2-whitelist-card")).toContainText("hub.msfdai.com");
+  await expect(page.locator("#step2-whitelist-card")).not.toContainText("FDAI Console HTTPS 접속");
+
+  // Copy for Network Team & Excel TSV buttons
+  await page.locator('#step2-whitelist-card button[data-wl-action="copy-handoff"]').click();
+  await page.locator('#step2-whitelist-card button[data-wl-action="copy-tsv"]').click();
+  const captured = await page.evaluate(() => (window as unknown as { __copied: string[] }).__copied);
+  copiedTexts.push(...captured);
+  expect(copiedTexts.length).toBe(2);
+  expect(copiedTexts[0]).toContain("[사전 협의용 · 배포 전 계획]");
+  expect(copiedTexts[0]).toContain("privatelink.azurecr.io");
+  expect(copiedTexts[1]).toContain("\t");
+  expect(copiedTexts[1]).toContain("hub.msfdai.com");
+
+  // Step 4: post-deploy observed IPs rendered in #ready-whitelist-card
+  app.set({
+    ...baseState,
+    phase: "ready",
+    deployment_ready: true,
+    console_url: "https://hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io",
+    guided_profile: {
+      ...baseState.guided_profile,
+      network_whitelist: sampleWhitelist("post-deploy"),
+    },
+  });
+  await app.refresh();
+  await expect(page.locator("#ready-whitelist-card")).toBeVisible();
+  await expect(page.locator("#ready-whitelist-card")).toContainText("최종 확정본");
+  await expect(page.locator("#ready-whitelist-card .wl-mono-chip--observed").first()).toContainText("10.20.0.68");
+});

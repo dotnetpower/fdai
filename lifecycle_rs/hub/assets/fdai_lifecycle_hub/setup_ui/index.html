@@ -499,6 +499,13 @@
                     <p id="naming-fixed-note" class="naming-fixed-note" hidden></p>
                   </div>
                 </details>
+                <details id="step2-whitelist-disclosure" class="setup-disclosure setup-disclosure--card wl-disclosure">
+                  <summary class="wl-disclosure-summary">
+                    <span class="wl-disclosure-title" data-i18n="wlDisclosureTitle">Network, Private Endpoint &amp; Firewall Whitelist Preview</span>
+                    <span id="step2-wl-summary-pills" class="wl-summary-pills"></span>
+                  </summary>
+                  <div id="step2-whitelist-card" class="wl-host"></div>
+                </details>
                 <details class="setup-disclosure">
                   <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
                   <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
@@ -584,6 +591,7 @@
                 </table>
                 <p id="review-fixed-note" class="naming-fixed-note" hidden></p>
               </div>
+              <section id="review-whitelist-card" class="wl-host wl-host--review" hidden aria-label="Network & firewall whitelist"></section>
               <form id="decision-form" class="decision-form">
                 <div id="exec-mode-picker" class="exec-mode-picker" role="radiogroup" aria-label="Execution mode" data-i18n-aria-label="execModeAria" hidden>
                   <label id="exec-mode-live-card" class="exec-mode-card">
@@ -814,6 +822,7 @@
                   </div>
                 </form>
               </section>
+              <section id="ready-whitelist-card" class="wl-host wl-host--ready" hidden aria-label="Confirmed network & firewall whitelist"></section>
               <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
             </section>
           </div>
