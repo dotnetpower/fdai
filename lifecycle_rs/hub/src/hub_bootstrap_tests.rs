@@ -1819,6 +1819,25 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
     let non_handoff = classify_bootstrap_failure("HTTP 429 Too Many Requests");
     assert!(!non_handoff.is_handoff);
 
+    // 1b. Azure Policy blocks classify before generic rbac_denied and carry extracted evidence.
+    let policy_diag = classify_bootstrap_failure(
+        "ERROR: (RequestDisallowedByPolicy) Resource 'acr-test' was disallowed by policy.\n\
+         Policy identifiers: '[{\"policyAssignment\":{\"name\":\"deny-public-endpoint\"}}]'\n\
+         Forbidden"
+    );
+    assert_eq!(policy_diag.category, "azure_policy_denied");
+    assert!(!policy_diag.is_handoff);
+    let p_detail = policy_diag.error_detail.as_deref().unwrap_or("");
+    assert!(p_detail.contains("RequestDisallowedByPolicy") && p_detail.contains("deny-public-endpoint"));
+
+    // 1c. Generic rbac_denied extracts failed action/scope without losing AuthorizationFailed text.
+    let rbac_generic = classify_bootstrap_failure(
+        "AuthorizationFailed: The client does not have authorization to perform action 'Microsoft.Resources/subscriptions/resourceGroups/write' over scope '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-demo'"
+    );
+    assert_eq!(rbac_generic.category, "rbac_denied");
+    let r_detail = rbac_generic.error_detail.as_deref().unwrap_or("");
+    assert!(r_detail.contains("Microsoft.Resources/subscriptions/resourceGroups/write") && r_detail.contains("rg-demo"));
+
     // 2. prepare_exec_spec_with_target validates and forwards --entra-app-id and passes --dry-run.
     let bad_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform: "container-apps",

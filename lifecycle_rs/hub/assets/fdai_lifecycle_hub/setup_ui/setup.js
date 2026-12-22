@@ -175,6 +175,7 @@
     supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
     rollbackPlanTitle: "Non-destructive rollback checklist", failureDiagTitle: "Failure root-cause diagnosis",
+    failureErrorDetailTitle: "Azure error detail (redacted)",
     handoffDiagTitle: "Admin handoff checkpoint (split-privilege)",
     handoffPhase: "Waiting for admin handoff",
     verifyHandoff: "Verify handoff", verifyingHandoff: "Verifying...",
@@ -270,6 +271,7 @@
     supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
     rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", failureDiagTitle: "실패 원인 진단 및 복구 가이드",
+    failureErrorDetailTitle: "Azure 오류 원문 (시크릿 마스킹됨)",
     handoffDiagTitle: "외부 관리자 권한 위임 체크포인트 (분리 권한)",
     handoffPhase: "관리자 작업 대기",
     verifyHandoff: "권한 반영 확인", verifyingHandoff: "확인 중...",
@@ -3234,6 +3236,14 @@
         }
         if ($("failure-diag-text")) {
           $("failure-diag-text").textContent = (locale === "ko" && diag.remediation_ko) ? diag.remediation_ko : (diag.remediation || "");
+        }
+        const detailBox = $("failure-error-detail-box");
+        const errorDetail = typeof diag.error_detail === "string" ? diag.error_detail.trim() : "";
+        if (detailBox) {
+          detailBox.hidden = !errorDetail;
+          if (errorDetail && $("failure-error-detail-code")) {
+            $("failure-error-detail-code").textContent = errorDetail;
+          }
         }
         const wrongRoleEl = $("failure-wrong-role-note");
         if (wrongRoleEl) {

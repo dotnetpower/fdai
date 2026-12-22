@@ -1841,13 +1841,16 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
                             };
                             if let Some(ref diag) = failure_diag {
                                 s.last_failure_diagnosis = serde_json::to_value(diag).ok();
-                                let diag_log = format!(
+                                let mut diag_log = format!(
                                     "{} classified as {} (retryable={}): {}",
                                     if is_handoff_pause { "Admin handoff checkpoint" } else { "Failure" },
                                     diag.category,
                                     diag.retryable,
                                     diag.remediation
                                 );
+                                if let Some(ref detail) = diag.error_detail {
+                                    diag_log.push_str(&format!("\nDetail: {detail}"));
+                                }
                                 s.push_log(if is_handoff_pause { "warn" } else { "error" }, "execute", &diag_log);
                                 s.message = if is_handoff_pause {
                                     format!(
