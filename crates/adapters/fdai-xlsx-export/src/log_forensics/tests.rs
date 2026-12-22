@@ -358,6 +358,7 @@ fn workbook_renders_sp_secret_tracking_sheet_and_new_category_glossary_with_zero
         invalid_cert_count: 0,
         distinct_ip_count: 4,
         multi_ip_replay_detected: true,
+        key_reuse_detected: true,
         ephemeral_detected: true,
         owner_to_cred_detected: true,
         risk_tier: String::from("critical"),

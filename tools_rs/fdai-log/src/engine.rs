@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufRead;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use fdai_domain_core::subscription_security_shield::cross_plane_correlator::ArmActivityRecord;
@@ -23,8 +23,9 @@ use fdai_domain_core::subscription_security_shield::threat_signature_engine::{
 };
 use fdai_domain_core::subscription_security_shield::{
     parse_aoai_diagnostic_record_from_value, parse_arm_activity_record_from_value,
-    parse_mg_rbac_record_from_value, ForensicEvidenceItem, StreamingCrossPlaneAggregator,
-    StreamingEntraSignInEvaluator, StreamingM365AuditEvaluator, StreamingWindowBudget,
+    parse_mg_rbac_record_from_value, EntraStreamingWatchlists, ForensicEvidenceItem,
+    StreamingCrossPlaneAggregator, StreamingEntraSignInEvaluator, StreamingM365AuditEvaluator,
+    StreamingWindowBudget,
 };
 use serde_json::Value;
 
@@ -148,7 +149,7 @@ pub struct InspectOptions {
     pub quiet: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct AnalyzeOptions {
     pub inputs: Vec<PathBuf>,
     pub from_ms: Option<i64>,
@@ -160,6 +161,71 @@ pub struct AnalyzeOptions {
     pub no_cache: bool,
     pub quiet: bool,
     pub custom_cols: CustomColumnMap,
+    pub watchlists: EntraStreamingWatchlists,
+}
+
+/// Parses an offline IOC / blocked-IP CSV or newline-delimited list into `EntraStreamingWatchlists`.
+pub fn load_watchlists_from_files(
+    ioc_file: Option<&Path>,
+    blocked_ip_file: Option<&Path>,
+    corp_nat_ips: &[String],
+) -> Result<EntraStreamingWatchlists, String> {
+    let mut wl = EntraStreamingWatchlists::default();
+    for ip in corp_nat_ips {
+        for part in ip.split(',') {
+            let t = part.trim();
+            if !t.is_empty() {
+                wl.corp_nat_ips.insert(t.to_string());
+            }
+        }
+    }
+    if let Some(p) = ioc_file {
+        let content = std::fs::read_to_string(p)
+            .map_err(|e| format!("failed to read --ioc-file `{}`: {e}", p.display()))?;
+        for raw_line in content.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let first = line
+                .split([',', '\t', ';'])
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"');
+            let low = first.to_ascii_lowercase();
+            if low.is_empty() || matches!(low.as_str(), "ip" | "indicator" | "ioc" | "value" | "actor" | "app_id") {
+                continue;
+            }
+            if first.parse::<std::net::IpAddr>().is_ok() {
+                wl.prior_ioc_ips.insert(first.to_string());
+            } else if first.contains('@') {
+                wl.prior_ioc_actors.insert(low);
+            } else {
+                wl.prior_ioc_apps.insert(low);
+            }
+        }
+    }
+    if let Some(p) = blocked_ip_file {
+        let content = std::fs::read_to_string(p)
+            .map_err(|e| format!("failed to read --blocked-ip-file `{}`: {e}", p.display()))?;
+        for raw_line in content.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let first = line
+                .split([',', '\t', ';'])
+                .next()
+                .unwrap_or("")
+                .trim()
+                .trim_matches('"');
+            if first.parse::<std::net::IpAddr>().is_ok() {
+                wl.blocked_location_ips.insert(first.to_string());
+            }
+        }
+    }
+    Ok(wl)
 }
 
 struct AnalyzeContext {
@@ -855,20 +921,95 @@ fn csv_row_to_entra(headers: &[String], row: &[String], default_ts: i64) -> Entr
     let ts = parse_flexible_timestamp_ms(&ts_str).unwrap_or(default_ts);
     let err_str = get(find(&["status.errorcode", "resulttype", "sign-in error code", "errorcode"]));
     let error_code = err_str.parse::<i64>().ok();
+    let loc_str = get(find(&["locationdetails"]));
+    let loc_val = if loc_str.starts_with('{') {
+        serde_json::from_str::<Value>(&loc_str).ok()
+    } else {
+        None
+    };
+    let dev_str = get(find(&["devicedetail"]));
+    let dev_val = if dev_str.starts_with('{') {
+        serde_json::from_str::<Value>(&dev_str).ok()
+    } else {
+        None
+    };
     let lat = get(find(&["location.geocoordinates.latitude", "latitude"]))
         .parse::<f64>()
-        .ok();
+        .ok()
+        .or_else(|| {
+            loc_val
+                .as_ref()
+                .and_then(|v| v.pointer("/geoCoordinates/latitude"))
+                .and_then(Value::as_f64)
+        });
     let lon = get(find(&["location.geocoordinates.longitude", "longitude"]))
         .parse::<f64>()
-        .ok();
+        .ok()
+        .or_else(|| {
+            loc_val
+                .as_ref()
+                .and_then(|v| v.pointer("/geoCoordinates/longitude"))
+                .and_then(Value::as_f64)
+        });
     let risk_tokens = parse_risk_event_tokens_str(&get(find(&[
         "riskeventtypes_v2",
         "riskeventtypes",
     ])));
+    let sp_name = get(find(&["serviceprincipalname"]));
+    let sp_id = get(find(&["serviceprincipalid"]));
+    let app_id = {
+        let a = get(find(&["appid", "application id"]));
+        if a.is_empty() { sp_id.clone() } else { a }
+    };
+    let upn = {
+        let u = get(find(&["userprincipalname", "user", "username"]));
+        if u.is_empty() { sp_name.clone() } else { u }
+    };
+    let country = {
+        let c = get(find(&["location.countryorregion", "country", "location"]));
+        if !c.is_empty() {
+            c
+        } else {
+            loc_val
+                .as_ref()
+                .and_then(|v| v.get("countryOrRegion").and_then(Value::as_str))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        }
+    };
+    let device_id = {
+        let d = get(find(&["devicedetail.deviceid", "deviceid"]));
+        if !d.is_empty() {
+            d
+        } else {
+            dev_val
+                .as_ref()
+                .and_then(|v| v.get("deviceId").and_then(Value::as_str))
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default()
+        }
+    };
+    let is_managed = dev_val
+        .as_ref()
+        .and_then(|v| v.get("isManaged"))
+        .and_then(Value::as_bool);
+    let is_compliant = dev_val
+        .as_ref()
+        .and_then(|v| v.get("isCompliant"))
+        .and_then(Value::as_bool);
+    let ca_pol_str = get(find(&["conditionalaccesspolicies", "appliedconditionalaccesspolicies"]));
+    let applied_ca_policies_count = if ca_pol_str.starts_with('[') {
+        serde_json::from_str::<Value>(&ca_pol_str)
+            .ok()
+            .and_then(|v| v.as_array().map(Vec::len))
+    } else {
+        None
+    };
 
     EntraSignInRecord {
         timestamp_ms: ts,
-        user_principal_name: get(find(&["userprincipalname", "user", "username"])),
+        event_id: get(find(&["id", "uniquetokenidentifier"])),
+        user_principal_name: upn,
         ip_address: get(find(&["ipaddress", "ip address", "calleripaddress"])),
         error_code,
         explicit_failure: error_code.is_some_and(|c| c != 0),
@@ -877,17 +1018,32 @@ fn csv_row_to_entra(headers: &[String], row: &[String], default_ts: i64) -> Entr
         risk_level_during_signin: get(find(&["risklevelduringsignin", "risklevel"])),
         risk_detail: get(find(&["riskdetail"])),
         risk_event_types: risk_tokens,
-        country_or_region: get(find(&["location.countryorregion", "country", "location"])),
+        country_or_region: country,
         latitude: lat,
         longitude: lon,
         user_agent: get(find(&["useragent"])),
         client_app_used: get(find(&["clientappused"])),
         app_display_name: get(find(&["appdisplayname", "application"])),
+        is_managed,
+        is_compliant,
         authentication_protocol: get(find(&["authenticationprotocol"])),
         authentication_requirement: get(find(&["authenticationrequirement"])),
-        app_id: get(find(&["appid"])),
+        app_id,
         resource_display_name: get(find(&["resourcedisplayname", "resource"])),
-        ..Default::default()
+        sp_credential_key_id: get(find(&["serviceprincipalcredentialkeyid", "credentialkeyid"])),
+        sp_credential_thumbprint: get(find(&[
+            "serviceprincipalcredentialthumbprint",
+            "thumbprint",
+        ])),
+        managed_identity_type: get(find(&["managedidentitytype"])),
+        federated_credential_id: get(find(&["federatedcredentialid"])),
+        service_principal_id: sp_id,
+        service_principal_name: sp_name,
+        resource_tenant_id: get(find(&["resourcetenantid"])),
+        home_tenant_id: get(find(&["hometenantid"])),
+        cross_tenant_access_type: get(find(&["crosstenantaccesstype"])).to_ascii_lowercase(),
+        device_id,
+        applied_ca_policies_count,
     }
 }
 
@@ -920,17 +1076,32 @@ fn csv_row_to_m365(headers: &[String], row: &[String], default_ts: i64) -> M365A
         }
         return rec;
     }
-    let ts_str = get(find(&["creationdate", "creationtime", "시각(utc)", "timestamp"]));
+    // Azure Log Analytics `AuditLogs` CSV format (`OperationName`, `InitiatedBy`, `TargetResources`, `AdditionalDetails`)
+    if find(&["operationname", "initiatedby", "targetresources", "loggedbyservice"]).is_some() {
+        let mut map = serde_json::Map::new();
+        for (i, h) in headers.iter().enumerate() {
+            let key = h.trim().trim_start_matches('\u{feff}');
+            if let Some(val) = row.get(i) {
+                let trimmed = val.trim();
+                if !trimmed.is_empty() {
+                    map.insert(key.to_string(), Value::String(trimmed.to_string()));
+                }
+            }
+        }
+        return parse_m365_audit_record_from_json(&Value::Object(map), default_ts);
+    }
+    let ts_str = get(find(&["creationdate", "creationtime", "timegenerated", "시각(utc)", "timestamp"]));
     let ts = parse_flexible_timestamp_ms(&ts_str).unwrap_or(default_ts);
-    let op = get(find(&["operations", "operation", "작업"]));
+    let op = get(find(&["operations", "operation", "operationname", "작업"]));
     M365AuditRecord {
         timestamp_ms: ts,
+        event_id: get(find(&["id", "recordid"])),
         actor: get(find(&["userids", "userid", "계정"])),
         operation: op.clone(),
-        workload: get(find(&["workload", "서비스"])),
-        record_type: get(find(&["recordtype", "레코드유형"])),
-        result_status: get(find(&["resultstatus", "결과"])),
-        client_ip: get(find(&["clientip", "ip"])),
+        workload: get(find(&["workload", "loggedbyservice", "서비스"])),
+        record_type: get(find(&["recordtype", "aadoperationtype", "레코드유형"])),
+        result_status: get(find(&["resultstatus", "result", "결과"])),
+        client_ip: get(find(&["clientip", "ip", "ipaddress"])),
         target_hint: get(find(&["objectid", "target"])),
         has_forwarding_or_hide_rule: op.to_ascii_lowercase().contains("inboxrule"),
         ..Default::default()
@@ -1009,13 +1180,18 @@ pub fn run_analyze(opts: &AnalyzeOptions) -> Result<FullAnalysisBundle, String> 
         report_to_ms: opts.to_ms,
     };
 
+    let mut entra_eval = StreamingEntraSignInEvaluator::new(budget.clone());
+    entra_eval.set_watchlists(opts.watchlists.clone());
+    let mut m365_eval = StreamingM365AuditEvaluator::new(budget.clone());
+    m365_eval.set_watchlists(&opts.watchlists);
+
     let mut ctx = AnalyzeContext {
         now_ms,
         prewarm_from_ms,
         to_ms: opts.to_ms,
         custom_cols: opts.custom_cols.clone(),
-        entra_eval: StreamingEntraSignInEvaluator::new(budget.clone()),
-        m365_eval: StreamingM365AuditEvaluator::new(budget.clone()),
+        entra_eval,
+        m365_eval,
         cross_agg: StreamingCrossPlaneAggregator::new(budget),
         custom_summary: CustomLogSummary::default(),
         custom_forensic: Vec::new(),
@@ -1320,6 +1496,48 @@ pub fn run_analyze(opts: &AnalyzeOptions) -> Result<FullAnalysisBundle, String> 
             s.mfa_fatigue_compromises as u64,
         );
         entra_metrics.insert(
+            String::from("cross_tenant_ropc_bypasses"),
+            s.cross_tenant_ropc_bypasses as u64,
+        );
+        entra_metrics.insert(
+            String::from("device_code_flow_events"),
+            s.device_code_flow_events as u64,
+        );
+        entra_metrics.insert(String::from("lockout_dos_waves"), s.lockout_dos_waves as u64);
+        entra_metrics.insert(
+            String::from("proxy_pool_takeovers"),
+            s.proxy_pool_takeovers as u64,
+        );
+        entra_metrics.insert(
+            String::from("mfa_cross_country_jumps"),
+            s.mfa_cross_country_jumps as u64,
+        );
+        entra_metrics.insert(
+            String::from("sp_key_reuse_compromises"),
+            s.sp_key_reuse_compromises as u64,
+        );
+        entra_metrics.insert(
+            String::from("sp_cross_sweep_events"),
+            s.sp_cross_sweep_events as u64,
+        );
+        entra_metrics.insert(
+            String::from("sp_anomalous_script_events"),
+            s.sp_anomalous_script_events as u64,
+        );
+        entra_metrics.insert(String::from("prior_ioc_hits"), s.prior_ioc_hits as u64);
+        entra_metrics.insert(
+            String::from("blocked_location_bypasses"),
+            s.blocked_location_bypasses as u64,
+        );
+        entra_metrics.insert(
+            String::from("dismissed_risk_compromises"),
+            s.dismissed_risk_compromises as u64,
+        );
+        entra_metrics.insert(
+            String::from("duplicate_rows_skipped"),
+            s.duplicate_rows_skipped as u64,
+        );
+        entra_metrics.insert(
             String::from("sp_secret_tracked_count"),
             cross_report.sp_secret_tracking.len() as u64,
         );
@@ -1363,6 +1581,50 @@ pub fn run_analyze(opts: &AnalyzeOptions) -> Result<FullAnalysisBundle, String> 
         m365_metrics.insert(
             String::from("ephemeral_app_secret_chains"),
             s.ephemeral_app_secret_chains as u64,
+        );
+        m365_metrics.insert(
+            String::from("risk_dismissal_events"),
+            s.risk_dismissal_events as u64,
+        );
+        m365_metrics.insert(
+            String::from("risk_dismissal_bursts"),
+            s.risk_dismissal_bursts as u64,
+        );
+        m365_metrics.insert(
+            String::from("mass_user_delete_bursts"),
+            s.mass_user_delete_bursts as u64,
+        );
+        m365_metrics.insert(
+            String::from("mass_user_restore_bursts"),
+            s.mass_user_restore_bursts as u64,
+        );
+        m365_metrics.insert(
+            String::from("pim_permanent_role_grants"),
+            s.pim_permanent_role_grants as u64,
+        );
+        m365_metrics.insert(
+            String::from("cross_tenant_policy_changes"),
+            s.cross_tenant_policy_changes as u64,
+        );
+        m365_metrics.insert(
+            String::from("mass_app_mutation_bursts"),
+            s.mass_app_mutation_bursts as u64,
+        );
+        m365_metrics.insert(
+            String::from("off_nat_admin_events"),
+            s.off_nat_admin_events as u64,
+        );
+        m365_metrics.insert(
+            String::from("mfa_method_deletions"),
+            s.mfa_method_deletions as u64,
+        );
+        m365_metrics.insert(
+            String::from("account_compromised_confirmations"),
+            s.account_compromised_confirmations as u64,
+        );
+        m365_metrics.insert(
+            String::from("duplicate_rows_skipped"),
+            s.duplicate_rows_skipped as u64,
         );
         m365_metrics.insert(
             String::from("suspicious_secret_naming_events"),

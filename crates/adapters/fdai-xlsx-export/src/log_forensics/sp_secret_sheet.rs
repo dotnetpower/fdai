@@ -29,6 +29,8 @@ pub struct LogSpSecretTrackingInput {
     pub invalid_cert_count: u64,
     pub distinct_ip_count: usize,
     pub multi_ip_replay_detected: bool,
+    #[serde(default)]
+    pub key_reuse_detected: bool,
     pub ephemeral_detected: bool,
     pub owner_to_cred_detected: bool,
     pub risk_tier: String,
@@ -63,6 +65,9 @@ fn build_risk_flags_label(entry: &LogSpSecretTrackingInput, locale: WorkbookLoca
     let mut flags: Vec<&'static str> = Vec::new();
     if entry.multi_ip_replay_detected {
         flags.push(locale.pick("Multi-IP Replay (60s)", "다중IP 재사용(60초)"));
+    }
+    if entry.key_reuse_detected {
+        flags.push(locale.pick("KeyId Reuse (Baseline+Ext)", "동일 KeyId 재사용(기준선+외부)"));
     }
     if entry.ephemeral_detected {
         flags.push(locale.pick("Ephemeral Secret (<24h)", "단명 시크릿(24h내 삭제)"));
@@ -579,6 +584,259 @@ pub(super) fn describe_extended_category(
             triage_guidance: locale.pick(
                 "Trace the full cross-plane timeline for the linked actor/IP and verify containment across all planes.",
                 "연계된 계정·IP의 전체 크로스플레인 타임라인을 추적하고 모든 플레인에서 격리 완료 여부를 검증하세요.",
+            ),
+        },
+        "cross_tenant_ropc_ca_bypass" => CategoryExplanation {
+            display_name: locale.pick("Cross-Tenant ROPC / CA notApplied Bypass", "교차 테넌트 ROPC · CA 미평가 우회"),
+            description: locale.pick(
+                "Single-factor or ROPC sign-in succeeded into a partner/cross-tenant resource where Conditional Access was notApplied.",
+                "파트너·교차 테넌트 리소스 대상으로 조건부 액세스 미평가(notApplied) 단일요소·ROPC 로그인이 성공했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Revoke tokens, reset passwords, and enforce inbound/outbound Cross-Tenant MFA Conditional Access policies.",
+                "세션 폐기·비밀번호 재설정 및 파트너 테넌트 인바운드·아웃바운드 교차 테넌트 MFA 조건부 액세스 정책을 적용하세요.",
+            ),
+        },
+        "sp_key_reuse_compromise" => CategoryExplanation {
+            display_name: locale.pick("SP KeyId Reuse (Baseline + External IP)", "SP 동일 KeyId 기준선·외부 IP 재사용 확정"),
+            description: locale.pick(
+                "Identical Service Principal KeyId authenticated successfully from both multi-day baseline IP(s) and novel external IP(s).",
+                "동일 Service Principal KeyId가 정상 기준선 IP(3일+ 관측)와 신규 외부 IP 양쪽에서 모두 인증에 성공했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Secret cloning/leakage is confirmed. Rotate the KeyId immediately, audit ARM/Graph/KV calls, and restrict Workload ID IPs.",
+                "시크릿 복제·유출이 확정되었습니다. 해당 KeyId를 즉시 폐기·교체하고 ARM·Graph·Key Vault 호출 감사 및 허용 IP 제한을 적용하세요.",
+            ),
+        },
+        "sp_cross_sweep" | "sp_anomalous_script_access" | "sp_multi_app_external_ip" => CategoryExplanation {
+            display_name: locale.pick("SP Script Replay / Cross-SP Sweep (R2-R5)", "SP 스크립트 비정상 재생 · 다수 SP 스윕(R2~R5)"),
+            description: locale.pick(
+                "Script User-Agent from non-baseline external IP(s) targeted sensitive Azure/Graph resources or swept >=3 Service Principals within 60s.",
+                "비기준선 외부 IP의 스크립트 UA가 민감 리소스에 접근하거나 60초 내 3개 이상의 SP를 일괄 스윕했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Rotate all targeted SP secrets, verify CI/CD secret vaults for leakage, and enforce Workload Identity Conditional Access.",
+                "표적 SP 시크릿을 전수 교체하고 CI/CD·코드 저장소 유출 경로 점검 및 워크로드 ID 조건부 액세스를 적용하세요.",
+            ),
+        },
+        "proxy_pool_account_takeover" => CategoryExplanation {
+            display_name: locale.pick("Residential Proxy-Pool Account Takeover", "주거용 프록시 풀 다중 IP 계정 탈취"),
+            description: locale.pick(
+                "Single human account succeeded via script UA or ROPC across 3+ distinct external IPs.",
+                "단일 사용자 계정이 3개 이상의 외부 프록시 IP에서 스크립트 UA 또는 ROPC로 반복 로그인 성공했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Treat as confirmed takeover: disable account in on-prem AD + Entra, revoke tokens, reset password, and re-register MFA.",
+                "확정 침해로 간주해 온프레미스 AD 포함 계정 격리, 토큰 폐기, 비밀번호 재설정 및 MFA 재등록을 즉시 수행하세요.",
+            ),
+        },
+        "device_code_flow_auth" => CategoryExplanation {
+            display_name: locale.pick("Device Code Flow Authentication", "디바이스 코드 인증 흐름(deviceCodeFlow)"),
+            description: locale.pick(
+                "Entra Device Code Flow sign-in succeeded or experienced repeated attempts (phishing/token theft vector).",
+                "Entra 디바이스 코드 인증 흐름(deviceCodeFlow) 성공 또는 반복 시도가 관측되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify authorization with the user and block Device Code Flow in Conditional Access.",
+                "본인 인증 여부를 확인하고 조건부 액세스 인증 흐름 정책에서 디바이스 코드 흐름을 차단하세요.",
+            ),
+        },
+        "lockout_dos_wave" => CategoryExplanation {
+            display_name: locale.pick("Account Lockout DoS Wave (AADSTS50053)", "계정 잠금 서비스 영향 파동(50053 DoS)"),
+            description: locale.pick(
+                "Distributed password spray triggered widespread AADSTS50053 smart lockouts affecting normal user availability.",
+                "분산 패스워드 스프레이로 다수 계정에 AADSTS50053 잠금이 집중 발생해 정상 사용자 서비스 영향이 발생했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Tune Smart Lockout, investigate blocked spray campaigns, and communicate mitigation to affected users.",
+                "Smart Lockout 임계치를 점검하고 공격 캠페인 지문 차단 및 잠금 영향 계정의 서비스 복구를 지원하세요.",
+            ),
+        },
+        "distributed_spray_valid_password" => CategoryExplanation {
+            display_name: locale.pick("Spray Valid-Password Match Paused at MFA/CA", "스프레이 비밀번호 일치(MFA·CA 차단 T3/T4)"),
+            description: locale.pick(
+                "Attack/script UA matched a valid password and reached MFA/CA challenge (50076/50079/53003).",
+                "공격·스크립트 UA가 올바른 비밀번호와 일치해 MFA/CA 차단 단계(50076/50079/53003)까지 도달했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Force immediate password reset even though MFA/CA blocked sign-in; verify no cross-tenant ROPC bypass exists.",
+                "MFA/CA가 차단했더라도 비밀번호는 이미 유출되었으므로 즉시 비밀번호를 재설정하고 교차 테넌트 우회 경로를 차단하세요.",
+            ),
+        },
+        "mfa_cross_country_device_jump" => CategoryExplanation {
+            display_name: locale.pick("MFA Challenge -> Cross-Country Unmanaged Jump", "MFA 요구 후 3h 내 타 국가·타 단말 성공"),
+            description: locale.pick(
+                "Account hit an MFA challenge and then succeeded within 3h from a different country on an unmanaged/different device.",
+                "MFA 요구 응답 이후 3시간 이내에 다른 국가의 비관리/다른 단말에서 로그인이 성공했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify whether VPN/travel occurred or if MFA/session replay took place; revoke sessions if unconfirmed.",
+                "정상 출장·VPN 사용인지 MFA 우회/세션 재생인지 확인하고 미확인 시 즉시 세션을 폐기하세요.",
+            ),
+        },
+        "dismissed_risk_compromise" => CategoryExplanation {
+            display_name: locale.pick("Objective Compromise Under Dismissed Risk", "위험 해제(dismissed) 상태의 객관적 침해"),
+            description: locale.pick(
+                "ROPC, script UA, or cross-tenant bypass succeeded on a sign-in marked riskState=dismissed.",
+                "riskState=dismissed로 표시된 로그인에서 ROPC·스크립트 UA·교차 테넌트 우회 등 객관적 침해가 성공했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Restore ConfirmedCompromised state immediately and audit who dismissed the user's risk.",
+                "즉시 침해 확인(ConfirmedCompromised) 상태로 복원하고 위험을 해제한 주체·자동화 앱을 감사하세요.",
+            ),
+        },
+        "prior_ioc_reappearance" => CategoryExplanation {
+            display_name: locale.pick("Prior Incident IOC Reappearance", "이전 침해 사건 IOC 재출현"),
+            description: locale.pick(
+                "IP, actor, or application from a prior incident IOC list reappeared in non-NAT sign-in telemetry.",
+                "이전 침해 사건 IOC 목록에 등재된 IP·계정·앱이 비NAT 로그인 로그에 다시 출현했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify whether attacker infrastructure resumed activity and inspect all correlated accounts.",
+                "동일 공격 인프라 재가동 여부를 확인하고 연관된 모든 표적 계정 및 SP의 성공 이력을 점검하세요.",
+            ),
+        },
+        "blocked_location_signin_bypass" => CategoryExplanation {
+            display_name: locale.pick("Named Location Blocklist Bypass", "차단 목록(Named Location) IP 로그인 성공"),
+            description: locale.pick(
+                "A sign-in succeeded from an IP listed on a Conditional Access Named Location blocklist.",
+                "조건부 액세스 차단 목록(Named Location)에 등재된 IP에서 로그인이 성공해 차단 정책이 우회되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Inspect Conditional Access policy exclusions and cross-tenant gaps that allowed the blocked IP to succeed.",
+                "차단 목록 IP의 성공을 허용한 조건부 액세스 제외 대상 및 교차 테넌트 정책 공백을 즉시 보완하세요.",
+            ),
+        },
+        "blocked_location_pre_ca_spray" => CategoryExplanation {
+            display_name: locale.pick("Blocked-Location Pre-CA Spray Exposure", "차단 목록 IP의 CA 평가 전 스프레이·잠금 노출"),
+            description: locale.pick(
+                "Repeated password failures or account lockouts arrived from Conditional Access Named Location blocked IPs before CA evaluation.",
+                "조건부 액세스 차단 목록 IP에서 CA 평가 전 단계(1차 인증)로 반복 비밀번호 오류·계정 잠금 시도가 유입되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Tune Entra Smart Lockout and block attacking ASN/IP ranges at network edge where applicable, since CA evaluates post-1st-factor.",
+                "조건부 액세스는 1차 인증 이후 평가되므로 Smart Lockout 임계치를 강화하고 경계 차단 및 레거시 인증 차단을 병행하세요.",
+            ),
+        },
+        "entra_account_compromised_confirmed" => CategoryExplanation {
+            display_name: locale.pick("Identity Protection Compromise Confirmed", "Identity Protection 침해 확정(ConfirmAccountCompromised)"),
+            description: locale.pick(
+                "An account was explicitly marked confirmed compromised in Entra Identity Protection AuditLogs.",
+                "Entra 감사 로그에서 계정이 침해 확정(ConfirmAccountCompromised) 상태로 기록되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify post-compromise password reset, refresh-token revocation, MFA re-registration, and ensure risk is not prematurely dismissed.",
+                "침해 확정 시점 이후 비밀번호 재설정·세션 폐기·MFA 재등록 완료 여부와 위험 해제(DismissUser) 오조치 여부를 검증하세요.",
+            ),
+        },
+        "entra_prior_ioc_audit_activity" => CategoryExplanation {
+            display_name: locale.pick("Prior-IOC App/Actor Directory Mutation", "이전 침해 IOC 앱·계정의 디렉터리 변경"),
+            description: locale.pick(
+                "An application, actor, or IP from a prior incident IOC watchlist performed Entra directory or app mutations (including from corporate NAT).",
+                "이전 침해 사건 IOC 목록의 앱·계정 또는 외부 IP가 사내 NAT 포함 경로에서 Entra 디렉터리·앱·MFA 변경을 수행했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify IR change authorization and confirm the executing application's own secrets/certificates have been rotated.",
+                "승인된 IR/운영 자동화인지 확인하고 해당 앱 자체의 시크릿·인증서 교체 완료 여부를 즉시 검증하세요.",
+            ),
+        },
+        "entra_risk_dismissal_burst" => CategoryExplanation {
+            display_name: locale.pick("Mass Identity Protection Risk Dismissal", "위험 사용자 대량 해제(DismissUser 버스트)"),
+            description: locale.pick(
+                "10+ risky users were dismissed within 30 minutes via Identity Protection DismissUser.",
+                "30분 이내에 10건 이상의 위험 사용자 해제(DismissUser)가 집중 실행되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Audit the dismissing automation app/admin and restore risk status for any unverified or compromised accounts.",
+                "대량 해제를 수행한 자동화 앱·관리자의 승인 여부를 검증하고 침해 계정의 위험 상태를 즉시 복원하세요.",
+            ),
+        },
+        "entra_mass_user_delete_burst" | "entra_mass_user_restore_burst" => CategoryExplanation {
+            display_name: locale.pick("Mass Entra User Delete/Restore Burst", "Entra 디렉터리 사용자 대량 삭제·복원 버스트"),
+            description: locale.pick(
+                "Non-sync actor deleted or restored 20+ Entra directory users within 15 minutes.",
+                "동기화 서비스가 아닌 주체가 15분 내에 20명 이상의 Entra 디렉터리 사용자를 대량 삭제하거나 복원했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Confirm change ticket authorization and verify whether destructive sabotage or unauthorized account resurrection occurred.",
+                "변경 티켓 승인 여부를 즉시 확인하고 무단 대량 삭제 또는 탈취 계정 일괄 복원 여부를 조사하세요.",
+            ),
+        },
+        "entra_pim_permanent_role_grant" => CategoryExplanation {
+            display_name: locale.pick("PIM Permanent Standing Role Grant", "PIM 영구(상시) 특권 역할 할당"),
+            description: locale.pick(
+                "A standing permanent (non-eligible) Entra directory role assignment was granted.",
+                "적격(eligible)이 아닌 영구 상시 활성 Entra 디렉터리 역할이 부여되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Convert standing privileged role assignments to time-bound PIM eligible grants requiring MFA and approval.",
+                "상시 특권 할당을 회수하고 승인·MFA가 필수인 시간 제한 PIM 적격(eligible) 할당으로 전환하세요.",
+            ),
+        },
+        "entra_cross_tenant_policy_tampering" => CategoryExplanation {
+            display_name: locale.pick("Cross-Tenant / MultiTenantOrg Policy Change", "교차 테넌트 · MultiTenantOrg 정책 변경"),
+            description: locale.pick(
+                "Partner cross-tenant access settings, B2B Direct Connect, or MultiTenantOrg configuration was modified or deleted.",
+                "파트너 교차 테넌트 액세스 설정, B2B Direct Connect 또는 MultiTenantOrg 구성이 변경·삭제되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify partner tenant trust settings and confirm inbound MFA and ROPC restrictions remain enforced.",
+                "파트너 테넌트 신뢰 설정을 검증하고 인바운드 MFA 및 ROPC 차단 통제가 유지되는지 확인하세요.",
+            ),
+        },
+        "entra_mass_app_mutation_burst" => CategoryExplanation {
+            display_name: locale.pick("Mass App/SP State Mutation Burst", "다수 앱·SP 상태 대량 변경 버스트"),
+            description: locale.pick(
+                "Single non-sync actor or app modified 10+ distinct Entra Applications or Service Principals within 60 minutes.",
+                "단일 비동기화 주체 또는 앱이 60분 내에 10개 이상의 서로 다른 앱·SP 설정(IsDisabled 등)을 일괄 변경했습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Verify whether authorized IR automation ran and confirm the executing app's own credentials are not compromised.",
+                "승인된 IR 자동화 작업인지 확인하고 수행 앱 자체의 시크릿 침해 이력 및 교체 여부를 점검하세요.",
+            ),
+        },
+        "entra_off_nat_admin_activity" => CategoryExplanation {
+            display_name: locale.pick("Off-NAT External IP Admin Activity", "사내 NAT 외부 IP 관리자 작업"),
+            description: locale.pick(
+                "High-risk Entra administrative audit operation originated from an external IP outside corporate NAT.",
+                "고위험 Entra 관리자 감사 작업이 사내 NAT 대역 밖의 외부 IP에서 수행되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Confirm out-of-band with the administrator and restrict privileged portal access to compliant corporate networks.",
+                "해당 관리자에게 별도 채널로 본인 수행 여부를 확인하고 특권 관리 작업을 사내 신뢰 네트워크로 제한하세요.",
+            ),
+        },
+        "xplane_compromised_actor_dismissed" => CategoryExplanation {
+            display_name: locale.pick("Cross-Plane: Compromised Account Risk Dismissed", "크로스플레인: 침해 확정 계정 위험 해제"),
+            description: locale.pick(
+                "An account with confirmed compromise signals in SigninLogs had its risk dismissed via AuditLogs DismissUser.",
+                "SigninLogs에서 침해가 확인된 계정에 대해 AuditLogs에서 위험 해제(DismissUser)가 실행되었습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Immediately re-confirm account compromise, revoke tokens, reset password, and audit the dismissing app.",
+                "즉시 침해 상태를 복원하고 세션 폐기·비밀번호 재설정 및 위험 해제 수행 앱을 감사하세요.",
+            ),
+        },
+        "xplane_containment_reverted_by_sync" => CategoryExplanation {
+            display_name: locale.pick("Cross-Plane: Account Disable Reverted by Sync", "크로스플레인: 비활성화 계정 동기화 재활성화"),
+            description: locale.pick(
+                "A disabled account was re-enabled within 2 hours (typically overwritten by on-premises AD / Entra Connect sync).",
+                "비활성화(Disable)된 계정이 2시간 내에 다시 활성화(Enable)되어 격리가 무효화되었습니다(온프레미스 AD 동기화 등).",
+            ),
+            triage_guidance: locale.pick(
+                "Disable the account in on-premises AD as well as Entra ID and re-verify session revocation.",
+                "클라우드뿐만 아니라 온프레미스 AD 원본에서 계정을 비활성화하고 세션 폐기 상태를 재확인하세요.",
+            ),
+        },
+        "xplane_unremediated_compromise" => CategoryExplanation {
+            display_name: locale.pick("Cross-Plane: Unremediated Compromised Account", "크로스플레인: 침해 후 비밀번호·세션 미조치 공백"),
+            description: locale.pick(
+                "Confirmed compromised account has no subsequent password reset or refresh-token revocation recorded in AuditLogs.",
+                "침해가 확인된 계정에 대해 침해 시점 이후 비밀번호 재설정 또는 세션 토큰 폐기 기록이 감사 로그에 없습니다.",
+            ),
+            triage_guidance: locale.pick(
+                "Execute password reset, Revoke-MgUserSignInSession, and MFA re-registration immediately.",
+                "즉시 비밀번호 재설정, 세션 토큰 폐기(Revoke-MgUserSignInSession) 및 MFA 재등록을 완료하세요.",
             ),
         },
         "structured_threat_signature" => CategoryExplanation {

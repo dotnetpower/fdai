@@ -90,6 +90,7 @@ pub fn run_interactive_session(inputs: Vec<PathBuf>, no_cache: bool) -> Result<(
         no_cache,
         quiet: false,
         custom_cols: CustomColumnMap::default(),
+        ..AnalyzeOptions::default()
     })?;
 
     let md = render_markdown_report(&bundle);

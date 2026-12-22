@@ -12,7 +12,7 @@ pub mod time_util;
 use std::fs;
 use std::path::PathBuf;
 
-use engine::{run_analyze, run_inspect, AnalyzeOptions, InspectOptions};
+use engine::{load_watchlists_from_files, run_analyze, run_inspect, AnalyzeOptions, InspectOptions};
 use fdai_contracts::xlsx_workbook::WorkbookLocale;
 use interactive::run_interactive_session;
 use reader::CustomColumnMap;
@@ -44,6 +44,9 @@ ANALYZE OPTIONS:
   --report-xlsx <path>                    Write Executive Excel (.xlsx) workbook with live KPIs & charts
   --lang <ko|en>                          Report locale for --report-xlsx (default: ko)
   --summary-json <path>                   Write Zero-PII JSON (fdai.log_cli_summary.v1) for Console /chat
+  --ioc-file <path>                       Prior incident IOC file (IPs, accounts, app IDs; newline/CSV)
+  --blocked-ip-file <path>                Named Location blocked-IP list to detect policy bypasses
+  --corp-nat-ip <ip[,ip2]>                Corporate NAT egress IP(s) for off-NAT admin & IOC FP control
   --local-ioc-detail                      Reveal raw UPN/IP in OFFLINE HTML/MD/CSV/XLSX reports (never in summary JSON)
   --max-actors <N>                        Bounded actor table ceiling (default: 65536)
   --max-ips <N>                           Bounded IP table ceiling (default: 65536)
@@ -153,6 +156,9 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
     let mut report_xlsx: Option<PathBuf> = None;
     let mut report_locale = WorkbookLocale::Ko;
     let mut summary_json: Option<PathBuf> = None;
+    let mut ioc_file: Option<PathBuf> = None;
+    let mut blocked_ip_file: Option<PathBuf> = None;
+    let mut corp_nat_ips: Vec<String> = Vec::new();
     let mut custom_cols = CustomColumnMap::default();
 
     let mut i = 0_usize;
@@ -187,6 +193,11 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
             "--report-xlsx" => report_xlsx = Some(PathBuf::from(next_val(&mut i, "--report-xlsx")?)),
             "--lang" => report_locale = parse_report_locale(&next_val(&mut i, "--lang")?)?,
             "--summary-json" => summary_json = Some(PathBuf::from(next_val(&mut i, "--summary-json")?)),
+            "--ioc-file" => ioc_file = Some(PathBuf::from(next_val(&mut i, "--ioc-file")?)),
+            "--blocked-ip-file" => {
+                blocked_ip_file = Some(PathBuf::from(next_val(&mut i, "--blocked-ip-file")?))
+            }
+            "--corp-nat-ip" => corp_nat_ips.push(next_val(&mut i, "--corp-nat-ip")?),
             "--ts-col" => custom_cols.ts_col = Some(next_val(&mut i, "--ts-col")?),
             "--actor-col" => custom_cols.actor_col = Some(next_val(&mut i, "--actor-col")?),
             "--ip-col" => custom_cols.ip_col = Some(next_val(&mut i, "--ip-col")?),
@@ -213,6 +224,12 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         to_iso.as_deref(),
     )?;
 
+    let watchlists = load_watchlists_from_files(
+        ioc_file.as_deref(),
+        blocked_ip_file.as_deref(),
+        &corp_nat_ips,
+    )?;
+
     let bundle = run_analyze(&AnalyzeOptions {
         inputs,
         from_ms,
@@ -224,6 +241,7 @@ fn run_analyze_cmd(args: &[String]) -> Result<(), String> {
         no_cache,
         quiet,
         custom_cols,
+        watchlists,
     })?;
 
     let mut written_paths: Vec<String> = Vec::new();
@@ -768,6 +786,7 @@ mod tests {
             no_cache: true,
             quiet: true,
             custom_cols: CustomColumnMap::default(),
+            ..AnalyzeOptions::default()
         })?;
         let tl_rows = crate::report::build_log_forensic_timeline_rows(&bundle);
         let top_actor = bundle
@@ -904,6 +923,92 @@ mod tests {
         assert_eq!(parsed["entra_metrics"]["records_evaluated"].as_u64(), Some(2));
         assert_eq!(parsed["m365_metrics"]["records_evaluated"].as_u64(), Some(1));
         assert!(parsed["custom_summary"].is_null());
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn cli_analyzes_log_analytics_csv_exports_with_ioc_and_blocklist_watchlists() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!(
+            "fdai_log_la_csv_hardening_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+        // 1. Log Analytics SigninLogs CSV (cross-tenant ROPC + deviceCodeFlow + blocked IP + dup row)
+        let signin_csv = dir.join("SigninLogs.csv");
+        fs::write(
+            &signin_csv,
+            "TimeGenerated,Id,UserPrincipalName,IPAddress,ResultType,ConditionalAccessStatus,AuthenticationProtocol,AuthenticationRequirement,AppDisplayName,ResourceDisplayName,ResourceTenantId,HomeTenantId,UserAgent,DeviceDetail\n\
+             2026-12-19T08:00:00Z,id-1,alice@contoso.invalid,198.51.100.70,0,notApplied,ropc,singleFactorAuthentication,Microsoft Azure CLI,Azure Resource Manager,partner-tenant-2,home-tenant-1,Python-urllib/3.12,\"{\"\"deviceId\"\":\"\"dev-1\"\",\"\"isManaged\"\":false}\"\n\
+             2026-12-19T08:00:00Z,id-1,alice@contoso.invalid,198.51.100.70,0,notApplied,ropc,singleFactorAuthentication,Microsoft Azure CLI,Azure Resource Manager,partner-tenant-2,home-tenant-1,Python-urllib/3.12,\"{\"\"deviceId\"\":\"\"dev-1\"\",\"\"isManaged\"\":false}\"\n\
+             2026-12-19T08:05:00Z,id-2,bob@contoso.invalid,203.0.113.200,0,notApplied,deviceCodeFlow,singleFactorAuthentication,Microsoft Azure CLI,Microsoft Graph,home-tenant-1,home-tenant-1,Mozilla/5.0,\n",
+        )
+        .map_err(|e| e.to_string())?;
+
+        // 2. Log Analytics AADServicePrincipalSignInLogs CSV (3-day baseline IP + novel external IP same KeyId)
+        let sp_csv = dir.join("AADServicePrincipalSignInLogs.csv");
+        fs::write(
+            &sp_csv,
+            "TimeGenerated,Id,ServicePrincipalId,ServicePrincipalName,AppId,IPAddress,ResultType,ServicePrincipalCredentialKeyId,ResourceDisplayName,UserAgent\n\
+             2026-12-15T01:00:00Z,sp-1,sp-uuid-1,InvoiceSyncApp,sp-uuid-1,192.0.2.50,0,kid-aaa-1111,Azure Resource Manager,AzureSDK/1.0\n\
+             2026-12-16T01:00:00Z,sp-2,sp-uuid-1,InvoiceSyncApp,sp-uuid-1,192.0.2.50,0,kid-aaa-1111,Azure Resource Manager,AzureSDK/1.0\n\
+             2026-12-17T01:00:00Z,sp-3,sp-uuid-1,InvoiceSyncApp,sp-uuid-1,192.0.2.50,0,kid-aaa-1111,Azure Resource Manager,AzureSDK/1.0\n\
+             2026-12-19T09:00:00Z,sp-4,sp-uuid-1,InvoiceSyncApp,sp-uuid-1,198.51.100.91,0,kid-aaa-1111,Azure Key Vault,Python-urllib/3.12\n",
+        )
+        .map_err(|e| e.to_string())?;
+
+        // 3. Log Analytics AuditLogs CSV (must route to M365Audit, NOT ArmActivity!)
+        let audit_csv = dir.join("AuditLogs.csv");
+        fs::write(
+            &audit_csv,
+            "TimeGenerated,Id,OperationName,LoggedByService,Result,_ResourceId,InitiatedBy,TargetResources\n\
+             2026-12-19T08:30:00Z,au-1,Update a partner cross-tenant access setting,Core Directory,success,/tenants/home,\"{\"\"user\"\":{\"\"userPrincipalName\"\":\"\"admin@contoso.invalid\"\",\"\"ipAddress\"\":\"\"198.51.100.99\"\"}}\",\"[{\"\"displayName\"\":\"\"CrossTenantAccessPolicy\"\",\"\"id\"\":\"\"partner-tenant-2\"\"}]\"\n\
+             2026-12-19T08:35:00Z,au-2,DismissUser,Identity Protection,success,/tenants/home,\"{\"\"app\"\":{\"\"displayName\"\":\"\"AutoDismissApp\"\"}}\",\"[{\"\"userPrincipalName\"\":\"\"alice@contoso.invalid\"\",\"\"id\"\":\"\"u-1\"\"}]\"\n",
+        )
+        .map_err(|e| e.to_string())?;
+
+        let ioc_file = dir.join("prior_iocs.txt");
+        fs::write(&ioc_file, "198.51.100.70\n").map_err(|e| e.to_string())?;
+        let blocked_file = dir.join("blocked_ips.txt");
+        fs::write(&blocked_file, "203.0.113.200\n").map_err(|e| e.to_string())?;
+        let summary_json = dir.join("summary.json");
+        let xlsx_path = dir.join("report.xlsx");
+
+        run_cli(&[
+            String::from("analyze"),
+            signin_csv.to_string_lossy().to_string(),
+            sp_csv.to_string_lossy().to_string(),
+            audit_csv.to_string_lossy().to_string(),
+            String::from("--ioc-file"),
+            ioc_file.to_string_lossy().to_string(),
+            String::from("--blocked-ip-file"),
+            blocked_file.to_string_lossy().to_string(),
+            String::from("--corp-nat-ip"),
+            String::from("192.0.2.10"),
+            String::from("--summary-json"),
+            summary_json.to_string_lossy().to_string(),
+            String::from("--report-xlsx"),
+            xlsx_path.to_string_lossy().to_string(),
+            String::from("--no-cache"),
+            String::from("--quiet"),
+        ])?;
+
+        let raw = fs::read_to_string(&summary_json).map_err(|e| e.to_string())?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        assert_eq!(parsed["entra_metrics"]["duplicate_rows_skipped"].as_u64(), Some(1));
+        assert_eq!(parsed["entra_metrics"]["cross_tenant_ropc_bypasses"].as_u64(), Some(1));
+        assert_eq!(parsed["entra_metrics"]["device_code_flow_events"].as_u64(), Some(1));
+        assert_eq!(parsed["entra_metrics"]["sp_key_reuse_compromises"].as_u64(), Some(1));
+        assert_eq!(parsed["entra_metrics"]["prior_ioc_hits"].as_u64(), Some(1));
+        assert_eq!(parsed["entra_metrics"]["blocked_location_bypasses"].as_u64(), Some(1));
+        assert_eq!(parsed["m365_metrics"]["records_evaluated"].as_u64(), Some(2));
+        assert_eq!(parsed["m365_metrics"]["cross_tenant_policy_changes"].as_u64(), Some(1));
+        assert_eq!(parsed["m365_metrics"]["off_nat_admin_events"].as_u64(), Some(1));
+        assert!(parsed["category_counts"]["xplane_compromised_actor_dismissed"].as_u64().unwrap_or(0) >= 1);
+        assert!(xlsx_path.exists());
 
         let _ = fs::remove_dir_all(&dir);
         Ok(())

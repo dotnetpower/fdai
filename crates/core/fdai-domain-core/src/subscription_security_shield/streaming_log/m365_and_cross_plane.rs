@@ -2,33 +2,18 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
-use serde_json::Value;
 
-use super::extended_bridge::{
-    classify_arm_high_risk_operation, merge_sp_secret_tracking,
-    promote_cross_plane_and_extended_forensics, synthesize_extended_runtime_events,
-};
 use super::m365_extended_rules::{
     is_credential_add_op, is_credential_remove_op, is_fic_operation, M365ExtendedAuditState,
     M365ExtendedEvent,
 };
 use super::sp_secret_and_advanced::SpSecretTrackingEntry;
 use super::{
-    push_forensic_stratified, push_signal_stratified, retain_top_actor_hits, ForensicEvidenceItem,
-    StreamingEntraReport, StreamingWindowBudget,
-};
-use crate::subscription_security_shield::cross_plane_correlator::{
-    evaluate_cross_plane_correlation, extract_subscription_from_arm_id, AoaiDiagnosticRecord,
-    ArmActivityRecord, ContainmentWatchEntry, MgRbacAssignmentRecord, AI_SPRAWL_MIN_ACCOUNTS,
-    AI_SPRAWL_MIN_SUBSCRIPTIONS,
-};
-use crate::subscription_security_shield::entra_signin_detector::parse_iso8601_utc_ms;
-use crate::subscription_security_shield::extended_threats::{
-    evaluate_extended_148_threats, extended_findings_to_activity_signals,
-    promote_extended_findings_to_bitemporal_edges, ExtendedTelemetryBundle,
+    push_forensic_stratified, push_signal_stratified, retain_top_actor_hits,
+    EntraStreamingWatchlists, ForensicEvidenceItem, StreamingWindowBudget,
 };
 use crate::subscription_security_shield::m365_audit_detector::{
     EphemeralSecretWindow, M365AuditDetectionSummary, M365AuditRecord,
@@ -37,9 +22,6 @@ use crate::subscription_security_shield::m365_audit_detector::{
     MAIL_ACCESS_ITEM_BURST_THRESHOLD, MAIL_ACCESS_ITEM_CRITICAL_THRESHOLD,
     MASS_DELETE_BURST_THRESHOLD, SENSITIVITY_OPEN_BURST_THRESHOLD,
     UAL_CRED_FAIL_IP_SPRAY_THRESHOLD, UAL_CRED_FAIL_USER_THRESHOLD,
-};
-use crate::subscription_security_shield::security_ontology_distiller::{
-    distill_security_events_to_ontology, SecurityConfounderContext,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -88,6 +70,11 @@ pub struct StreamingM365Report {
     pub evicted_actors: u64,
     pub suspicious_actors: BTreeSet<String>,
     pub suspicious_ips: BTreeSet<String>,
+    pub dismissed_risk_targets: BTreeMap<String, (i64, String)>,
+    pub confirmed_compromised_targets: BTreeMap<String, i64>,
+    pub disabled_accounts: BTreeMap<String, (i64, String)>,
+    pub enabled_accounts: BTreeMap<String, (i64, String, bool)>,
+    pub remediated_password_or_session: BTreeMap<String, i64>,
     pub retained_suspicious_records: Vec<M365AuditRecord>,
     pub sp_secret_audit_entries: Vec<SpSecretTrackingEntry>,
 }
@@ -99,6 +86,25 @@ pub struct StreamingM365AuditEvaluator {
     workloads: BTreeSet<String>,
     ephemeral_secret_windows: Vec<EphemeralSecretWindow>,
     ext_audit: M365ExtendedAuditState,
+    corp_nat_ips: BTreeSet<String>,
+    prior_ioc_ips: BTreeSet<String>,
+    prior_ioc_actors: BTreeSet<String>,
+    prior_ioc_apps: BTreeSet<String>,
+    seen_event_ids: BTreeSet<String>,
+    seen_event_order: VecDeque<String>,
+    dismissal_ts_by_actor: BTreeMap<String, VecDeque<i64>>,
+    emitted_dismissal_burst: BTreeSet<String>,
+    delete_user_ts_by_actor: BTreeMap<String, VecDeque<i64>>,
+    emitted_delete_user_burst: BTreeSet<String>,
+    restore_user_ts_by_actor: BTreeMap<String, VecDeque<i64>>,
+    emitted_restore_user_burst: BTreeSet<String>,
+    app_mut_by_actor: BTreeMap<String, VecDeque<(i64, String)>>,
+    emitted_app_mut_burst: BTreeSet<String>,
+    dismissed_risk_targets: BTreeMap<String, (i64, String)>,
+    confirmed_compromised_targets: BTreeMap<String, i64>,
+    disabled_accounts: BTreeMap<String, (i64, String)>,
+    enabled_accounts: BTreeMap<String, (i64, String, bool)>,
+    remediated_password_or_session: BTreeMap<String, i64>,
     signals: Vec<SecurityActivitySignal>,
     forensic_items: Vec<ForensicEvidenceItem>,
     category_totals: BTreeMap<String, u64>,
@@ -137,6 +143,25 @@ impl StreamingM365AuditEvaluator {
             workloads: BTreeSet::new(),
             ephemeral_secret_windows: Vec::new(),
             ext_audit: M365ExtendedAuditState::default(),
+            corp_nat_ips: BTreeSet::new(),
+            prior_ioc_ips: BTreeSet::new(),
+            prior_ioc_actors: BTreeSet::new(),
+            prior_ioc_apps: BTreeSet::new(),
+            seen_event_ids: BTreeSet::new(),
+            seen_event_order: VecDeque::new(),
+            dismissal_ts_by_actor: BTreeMap::new(),
+            emitted_dismissal_burst: BTreeSet::new(),
+            delete_user_ts_by_actor: BTreeMap::new(),
+            emitted_delete_user_burst: BTreeSet::new(),
+            restore_user_ts_by_actor: BTreeMap::new(),
+            emitted_restore_user_burst: BTreeSet::new(),
+            app_mut_by_actor: BTreeMap::new(),
+            emitted_app_mut_burst: BTreeSet::new(),
+            dismissed_risk_targets: BTreeMap::new(),
+            confirmed_compromised_targets: BTreeMap::new(),
+            disabled_accounts: BTreeMap::new(),
+            enabled_accounts: BTreeMap::new(),
+            remediated_password_or_session: BTreeMap::new(),
             signals: Vec::new(),
             forensic_items: Vec::new(),
             category_totals: BTreeMap::new(),
@@ -267,8 +292,45 @@ impl StreamingM365AuditEvaluator {
         }
     }
 
-    /// Stream one normalized M365 Unified Audit Log record into the evaluator.
+    /// Configures known corporate NAT egress IPs to flag off-NAT administrative audit actions.
+    pub fn set_corp_nat_ips(&mut self, ips: BTreeSet<String>) {
+        self.corp_nat_ips = ips;
+    }
+
+    /// Configures corporate NAT + prior incident IOC watchlists for audit mutation correlation (C10/C11).
+    pub fn set_watchlists(&mut self, wl: &EntraStreamingWatchlists) {
+        self.corp_nat_ips = wl.corp_nat_ips.clone();
+        self.prior_ioc_ips = wl.prior_ioc_ips.clone();
+        self.prior_ioc_actors = wl.prior_ioc_actors.clone();
+        self.prior_ioc_apps = wl.prior_ioc_apps.clone();
+    }
+
+    fn is_duplicate_event_id(&mut self, event_id: &str) -> bool {
+        let eid = event_id.trim();
+        if eid.is_empty() {
+            return false;
+        }
+        if self.seen_event_ids.contains(eid) {
+            return true;
+        }
+        if self.seen_event_order.len() >= 65_536 {
+            if let Some(oldest) = self.seen_event_order.pop_front() {
+                let _ = self.seen_event_ids.remove(&oldest);
+            }
+        }
+        let owned = eid.to_string();
+        self.seen_event_ids.insert(owned.clone());
+        self.seen_event_order.push_back(owned);
+        false
+    }
+
+    /// Stream one normalized M365 Unified Audit Log / Entra AuditLogs record into the evaluator.
     pub fn push_record(&mut self, rec: &M365AuditRecord, source_file: &str, source_line: u64) {
+        if self.is_duplicate_event_id(&rec.event_id) {
+            self.summary.duplicate_rows_skipped =
+                self.summary.duplicate_rows_skipped.saturating_add(1);
+            return;
+        }
         self.total_rows_seen = self.total_rows_seen.saturating_add(1);
         if rec.timestamp_ms > self.max_ts_ms {
             self.max_ts_ms = rec.timestamp_ms;
@@ -287,9 +349,57 @@ impl StreamingM365AuditEvaluator {
         } else {
             rec.actor.trim().to_ascii_lowercase()
         };
-        let op_low = rec.operation.trim().to_ascii_lowercase();
+        let op_low =
+            crate::subscription_security_shield::account_creation_burst::normalize_entra_operation_name(
+                &rec.operation,
+            );
         let ip_key = rec.client_ip.trim().to_string();
+        let target_norm = if !rec.target_user_or_object.trim().is_empty() {
+            rec.target_user_or_object.trim().to_ascii_lowercase()
+        } else {
+            rec.target_hint.trim().to_ascii_lowercase()
+        };
         let mut suspicious = false;
+
+        // Track IR lifecycle actions for cross-plane correlation (C12 / C13)
+        if !target_norm.is_empty() {
+            let mods_l = rec.modified_properties_summary.to_ascii_lowercase();
+            if op_low == "dismissuser"
+                || op_low.contains("dismiss user")
+                || op_low.contains("confirm user safe")
+            {
+                if self.dismissed_risk_targets.len() < 4_096 {
+                    self.dismissed_risk_targets
+                        .insert(target_norm.clone(), (rec.timestamp_ms, actor_key.clone()));
+                }
+            } else if op_low == "disable account" {
+                if self.disabled_accounts.len() < 4_096 {
+                    self.disabled_accounts
+                        .insert(target_norm.clone(), (rec.timestamp_ms, actor_key.clone()));
+                }
+            } else if op_low == "enable account" {
+                if self.enabled_accounts.len() < 4_096 {
+                    self.enabled_accounts.insert(
+                        target_norm.clone(),
+                        (rec.timestamp_ms, actor_key.clone(), rec.initiator_is_sync_service),
+                    );
+                }
+            } else if op_low.contains("change user password")
+                || op_low.contains("reset user password")
+                || op_low.contains("update passwordprofile")
+                || mods_l.contains("passwordprofile")
+                || mods_l.contains("stsrefreshtokenvalidfrom")
+                || op_low.contains("revoke")
+            {
+                let entry = self
+                    .remediated_password_or_session
+                    .entry(target_norm.clone())
+                    .or_insert(rec.timestamp_ms);
+                if rec.timestamp_ms > *entry {
+                    *entry = rec.timestamp_ms;
+                }
+            }
+        }
 
         let mods_low = rec.modified_properties_summary.to_ascii_lowercase();
         let mut ext_events: Vec<M365ExtendedEvent> = Vec::new();
@@ -566,7 +676,8 @@ impl StreamingM365AuditEvaluator {
                 });
             }
             if op_low.contains("conditional access policy")
-                && (op_low.contains("update")
+                && (op_low.contains("add")
+                    || op_low.contains("update")
                     || op_low.contains("delete")
                     || op_low.contains("disable"))
             {
@@ -602,11 +713,94 @@ impl StreamingM365AuditEvaluator {
                     detail,
                 });
             }
+            if op_low.contains("cross-tenant")
+                || op_low.contains("crosstenant")
+                || op_low.contains("multitenantorg")
+                || op_low.contains("multi-tenant organization")
+                || op_low.contains("b2b direct")
+            {
+                suspicious = true;
+                self.summary.cross_tenant_policy_changes =
+                    self.summary.cross_tenant_policy_changes.saturating_add(1);
+                let sid = self.next_sig_id("entra-cross-tenant-policy");
+                let detail = format!(
+                    "Entra Cross-Tenant / MultiTenantOrg setting modified op={} target={}",
+                    rec.operation, rec.target_hint
+                );
+                self.push_signal(SecurityActivitySignal {
+                    signal_id: sid,
+                    event_time_ms: rec.timestamp_ms,
+                    actor_id: actor_key.clone(),
+                    target_node_id: rec.target_hint.clone(),
+                    kind: ActivitySignalKind::PolicyExemptionOrBypassRegistered,
+                    anomaly_score_x100: 935,
+                    detail: detail.clone(),
+                });
+                self.push_forensic(ForensicEvidenceItem {
+                    timestamp_ms: rec.timestamp_ms,
+                    plane: String::from("m365_audit"),
+                    category: String::from("entra_cross_tenant_policy_tampering"),
+                    severity: String::from("critical"),
+                    score_x100: 935,
+                    actor: actor_key.clone(),
+                    ip_address: ip_key.clone(),
+                    country: String::new(),
+                    user_agent: rec.user_agent.clone(),
+                    app_or_workload: rec.workload.clone(),
+                    target_resource: rec.target_hint.clone(),
+                    source_file: source_file.to_string(),
+                    source_line,
+                    detail,
+                });
+            }
+            if (op_low.contains("add member to role") || op_low.contains("create role assignment"))
+                && !op_low.contains("eligible")
+                && (op_low.contains("permanent") || op_low == "add member to role")
+            {
+                suspicious = true;
+                self.summary.pim_permanent_role_grants =
+                    self.summary.pim_permanent_role_grants.saturating_add(1);
+                let sid = self.next_sig_id("entra-pim-permanent-role");
+                let detail = format!(
+                    "Entra PIM permanent (standing active) role grant op={} target={}",
+                    rec.operation, rec.target_hint
+                );
+                self.push_signal(SecurityActivitySignal {
+                    signal_id: sid,
+                    event_time_ms: rec.timestamp_ms,
+                    actor_id: actor_key.clone(),
+                    target_node_id: rec.target_hint.clone(),
+                    kind: ActivitySignalKind::RbacEscalation,
+                    anomaly_score_x100: 935,
+                    detail: detail.clone(),
+                });
+                self.push_forensic(ForensicEvidenceItem {
+                    timestamp_ms: rec.timestamp_ms,
+                    plane: String::from("m365_audit"),
+                    category: String::from("entra_pim_permanent_role_grant"),
+                    severity: String::from("critical"),
+                    score_x100: 935,
+                    actor: actor_key.clone(),
+                    ip_address: ip_key.clone(),
+                    country: String::new(),
+                    user_agent: rec.user_agent.clone(),
+                    app_or_workload: rec.workload.clone(),
+                    target_resource: rec.target_hint.clone(),
+                    source_file: source_file.to_string(),
+                    source_line,
+                    detail,
+                });
+            }
             if op_low.contains("deleted security info")
+                || op_low.contains("delete platform credential")
+                || op_low.contains("delete passwordless")
+                || op_low.contains("delete authentication method")
                 || op_low.contains("disable strong authentication")
                 || op_low.contains("admin registered security info")
             {
                 suspicious = true;
+                self.summary.mfa_method_deletions =
+                    self.summary.mfa_method_deletions.saturating_add(1);
                 let sid = self.next_sig_id("ual-mfa-tamper");
                 let detail = format!(
                     "Entra MFA / security info mutated op={} target={}",
@@ -637,6 +831,338 @@ impl StreamingM365AuditEvaluator {
                     source_line,
                     detail,
                 });
+            }
+            // ConfirmAccountCompromised tracking (C04 / IR progress)
+            if op_low == "confirmaccountcompromised" || op_low.contains("confirm user compromised") {
+                suspicious = true;
+                self.summary.account_compromised_confirmations =
+                    self.summary.account_compromised_confirmations.saturating_add(1);
+                if !target_norm.is_empty() && self.confirmed_compromised_targets.len() < 4_096 {
+                    let entry = self
+                        .confirmed_compromised_targets
+                        .entry(target_norm.clone())
+                        .or_insert(rec.timestamp_ms);
+                    *entry = (*entry).max(rec.timestamp_ms);
+                }
+                let sid = self.next_sig_id("entra-account-compromised-confirmed");
+                let detail = format!(
+                    "Identity Protection ConfirmAccountCompromised: target `{target_norm}` confirmed compromised by `{actor_key}`"
+                );
+                self.push_signal(SecurityActivitySignal {
+                    signal_id: sid,
+                    event_time_ms: rec.timestamp_ms,
+                    actor_id: actor_key.clone(),
+                    target_node_id: if target_norm.is_empty() {
+                        String::from("entra:identity-protection")
+                    } else {
+                        target_norm.clone()
+                    },
+                    kind: ActivitySignalKind::RbacEscalation,
+                    anomaly_score_x100: 955,
+                    detail: detail.clone(),
+                });
+                self.push_forensic(ForensicEvidenceItem {
+                    timestamp_ms: rec.timestamp_ms,
+                    plane: String::from("m365_audit"),
+                    category: String::from("entra_account_compromised_confirmed"),
+                    severity: String::from("critical"),
+                    score_x100: 955,
+                    actor: actor_key.clone(),
+                    ip_address: ip_key.clone(),
+                    country: String::new(),
+                    user_agent: rec.user_agent.clone(),
+                    app_or_workload: rec.workload.clone(),
+                    target_resource: target_norm.clone(),
+                    source_file: source_file.to_string(),
+                    source_line,
+                    detail,
+                });
+            }
+            // Risk dismissal burst (DismissUser >=10 in 30m)
+            if op_low == "dismissuser"
+                || op_low.contains("dismiss user")
+                || op_low.contains("confirm user safe")
+            {
+                self.summary.risk_dismissal_events =
+                    self.summary.risk_dismissal_events.saturating_add(1);
+                let q = self.dismissal_ts_by_actor.entry(actor_key.clone()).or_default();
+                q.push_back(rec.timestamp_ms);
+                while q.len() > 64 {
+                    let _ = q.pop_front();
+                }
+                let recent = q
+                    .iter()
+                    .filter(|&&t| (rec.timestamp_ms - t).abs() <= 30 * 60 * 1_000)
+                    .count();
+                if recent >= 10 && self.emitted_dismissal_burst.insert(actor_key.clone()) {
+                    suspicious = true;
+                    self.summary.risk_dismissal_bursts =
+                        self.summary.risk_dismissal_bursts.saturating_add(1);
+                    let sid = self.next_sig_id("entra-risk-dismissal-burst");
+                    let detail = format!(
+                        "Mass Identity Protection risk dismissal (DismissUser): {recent} users dismissed within 30m by `{actor_key}`"
+                    );
+                    self.push_signal(SecurityActivitySignal {
+                        signal_id: sid,
+                        event_time_ms: rec.timestamp_ms,
+                        actor_id: actor_key.clone(),
+                        target_node_id: String::from("entra:identity-protection"),
+                        kind: ActivitySignalKind::GuardrailOrResourceDeleted,
+                        anomaly_score_x100: 950,
+                        detail: detail.clone(),
+                    });
+                    self.push_forensic(ForensicEvidenceItem {
+                        timestamp_ms: rec.timestamp_ms,
+                        plane: String::from("m365_audit"),
+                        category: String::from("entra_risk_dismissal_burst"),
+                        severity: String::from("critical"),
+                        score_x100: 950,
+                        actor: actor_key.clone(),
+                        ip_address: ip_key.clone(),
+                        country: String::new(),
+                        user_agent: rec.user_agent.clone(),
+                        app_or_workload: rec.workload.clone(),
+                        target_resource: rec.target_hint.clone(),
+                        source_file: source_file.to_string(),
+                        source_line,
+                        detail,
+                    });
+                }
+            }
+            // Non-sync mass user delete / restore / app-state mutation bursts (C09/C10/C11)
+            if !rec.initiator_is_sync_service {
+                if op_low == "delete user" {
+                    let q = self.delete_user_ts_by_actor.entry(actor_key.clone()).or_default();
+                    q.push_back(rec.timestamp_ms);
+                    while q.len() > 64 {
+                        let _ = q.pop_front();
+                    }
+                    let recent = q
+                        .iter()
+                        .filter(|&&t| (rec.timestamp_ms - t).abs() <= 15 * 60 * 1_000)
+                        .count();
+                    if recent >= 20 && self.emitted_delete_user_burst.insert(actor_key.clone()) {
+                        suspicious = true;
+                        self.summary.mass_user_delete_bursts =
+                            self.summary.mass_user_delete_bursts.saturating_add(1);
+                        let sid = self.next_sig_id("entra-mass-user-delete");
+                        let detail = format!(
+                            "Mass Entra user deletion burst (non-sync): {recent} users deleted within 15m by `{actor_key}`"
+                        );
+                        self.push_signal(SecurityActivitySignal {
+                            signal_id: sid,
+                            event_time_ms: rec.timestamp_ms,
+                            actor_id: actor_key.clone(),
+                            target_node_id: String::from("entra:users"),
+                            kind: ActivitySignalKind::GuardrailOrResourceDeleted,
+                            anomaly_score_x100: 945,
+                            detail: detail.clone(),
+                        });
+                        self.push_forensic(ForensicEvidenceItem {
+                            timestamp_ms: rec.timestamp_ms,
+                            plane: String::from("m365_audit"),
+                            category: String::from("entra_mass_user_delete_burst"),
+                            severity: String::from("critical"),
+                            score_x100: 945,
+                            actor: actor_key.clone(),
+                            ip_address: ip_key.clone(),
+                            country: String::new(),
+                            user_agent: rec.user_agent.clone(),
+                            app_or_workload: rec.workload.clone(),
+                            target_resource: rec.target_hint.clone(),
+                            source_file: source_file.to_string(),
+                            source_line,
+                            detail,
+                        });
+                    }
+                } else if op_low == "restore user" {
+                    let q = self.restore_user_ts_by_actor.entry(actor_key.clone()).or_default();
+                    q.push_back(rec.timestamp_ms);
+                    while q.len() > 64 {
+                        let _ = q.pop_front();
+                    }
+                    let recent = q
+                        .iter()
+                        .filter(|&&t| (rec.timestamp_ms - t).abs() <= 15 * 60 * 1_000)
+                        .count();
+                    if recent >= 20 && self.emitted_restore_user_burst.insert(actor_key.clone()) {
+                        suspicious = true;
+                        self.summary.mass_user_restore_bursts =
+                            self.summary.mass_user_restore_bursts.saturating_add(1);
+                        let sid = self.next_sig_id("entra-mass-user-restore");
+                        let detail = format!(
+                            "Mass Entra user restoration burst (non-sync): {recent} users restored within 15m by `{actor_key}`"
+                        );
+                        self.push_signal(SecurityActivitySignal {
+                            signal_id: sid,
+                            event_time_ms: rec.timestamp_ms,
+                            actor_id: actor_key.clone(),
+                            target_node_id: String::from("entra:users"),
+                            kind: ActivitySignalKind::RbacEscalation,
+                            anomaly_score_x100: 870,
+                            detail: detail.clone(),
+                        });
+                        self.push_forensic(ForensicEvidenceItem {
+                            timestamp_ms: rec.timestamp_ms,
+                            plane: String::from("m365_audit"),
+                            category: String::from("entra_mass_user_restore_burst"),
+                            severity: String::from("high"),
+                            score_x100: 870,
+                            actor: actor_key.clone(),
+                            ip_address: ip_key.clone(),
+                            country: String::new(),
+                            user_agent: rec.user_agent.clone(),
+                            app_or_workload: rec.workload.clone(),
+                            target_resource: rec.target_hint.clone(),
+                            source_file: source_file.to_string(),
+                            source_line,
+                            detail,
+                        });
+                    }
+                } else if op_low == "update application" || op_low == "update service principal" {
+                    let app_t = if !rec.target_app_id.trim().is_empty() {
+                        rec.target_app_id.trim().to_ascii_lowercase()
+                    } else {
+                        target_norm.clone()
+                    };
+                    if !app_t.is_empty() {
+                        let q = self.app_mut_by_actor.entry(actor_key.clone()).or_default();
+                        q.push_back((rec.timestamp_ms, app_t));
+                        while q.len() > 64 {
+                            let _ = q.pop_front();
+                        }
+                        let app_cnt = q
+                            .iter()
+                            .filter(|(t, _)| (rec.timestamp_ms - *t).abs() <= 60 * 60 * 1_000)
+                            .map(|(_, a)| a.as_str())
+                            .collect::<BTreeSet<&str>>()
+                            .len();
+                        if app_cnt >= 10 && self.emitted_app_mut_burst.insert(actor_key.clone()) {
+                            suspicious = true;
+                            self.summary.mass_app_mutation_bursts =
+                                self.summary.mass_app_mutation_bursts.saturating_add(1);
+                            let sid = self.next_sig_id("entra-mass-app-mutation");
+                            let detail = format!(
+                                "Mass Entra Application/SP mutation burst: {app_cnt} distinct apps/SPs modified within 60m by `{actor_key}`"
+                            );
+                            self.push_signal(SecurityActivitySignal {
+                                signal_id: sid,
+                                event_time_ms: rec.timestamp_ms,
+                                actor_id: actor_key.clone(),
+                                target_node_id: String::from("entra:applications"),
+                                kind: ActivitySignalKind::StealthPersistenceMutated,
+                                anomaly_score_x100: 880,
+                                detail: detail.clone(),
+                            });
+                            self.push_forensic(ForensicEvidenceItem {
+                                timestamp_ms: rec.timestamp_ms,
+                                plane: String::from("m365_audit"),
+                                category: String::from("entra_mass_app_mutation_burst"),
+                                severity: String::from("high"),
+                                score_x100: 880,
+                                actor: actor_key.clone(),
+                                ip_address: ip_key.clone(),
+                                country: String::new(),
+                                user_agent: rec.user_agent.clone(),
+                                app_or_workload: rec.workload.clone(),
+                                target_resource: rec.target_hint.clone(),
+                                source_file: source_file.to_string(),
+                                source_line,
+                                detail,
+                            });
+                        }
+                    }
+                }
+                // Prior-incident compromised app / actor / IP performing directory mutations (C11)
+                let ioc_app_or_actor = self.prior_ioc_apps.contains(&actor_key)
+                    || self.prior_ioc_actors.contains(&actor_key);
+                let ioc_ip = !ip_key.is_empty()
+                    && !self.corp_nat_ips.contains(&ip_key)
+                    && self.prior_ioc_ips.contains(&ip_key);
+                if (ioc_app_or_actor || ioc_ip)
+                    && (suspicious
+                        || op_low.contains("update application")
+                        || op_low.contains("update service principal")
+                        || op_low.contains("enable account")
+                        || op_low.contains("delete")
+                        || op_low.contains("add ")
+                        || op_low.contains("update "))
+                {
+                    suspicious = true;
+                    let sid = self.next_sig_id("entra-prior-ioc-audit");
+                    let detail = format!(
+                        "Prior-incident IOC app/actor/IP performed Entra directory mutation (`{}` by `{actor_key}`, target=`{target_norm}`, ip=`{ip_key}`)",
+                        rec.operation
+                    );
+                    self.push_signal(SecurityActivitySignal {
+                        signal_id: sid,
+                        event_time_ms: rec.timestamp_ms,
+                        actor_id: actor_key.clone(),
+                        target_node_id: if target_norm.is_empty() {
+                            rec.target_hint.clone()
+                        } else {
+                            target_norm.clone()
+                        },
+                        kind: ActivitySignalKind::StealthPersistenceMutated,
+                        anomaly_score_x100: 950,
+                        detail: detail.clone(),
+                    });
+                    self.push_forensic(ForensicEvidenceItem {
+                        timestamp_ms: rec.timestamp_ms,
+                        plane: String::from("m365_audit"),
+                        category: String::from("entra_prior_ioc_audit_activity"),
+                        severity: String::from("critical"),
+                        score_x100: 950,
+                        actor: actor_key.clone(),
+                        ip_address: ip_key.clone(),
+                        country: String::new(),
+                        user_agent: rec.user_agent.clone(),
+                        app_or_workload: rec.workload.clone(),
+                        target_resource: target_norm.clone(),
+                        source_file: source_file.to_string(),
+                        source_line,
+                        detail,
+                    });
+                }
+                // Off-NAT external IP high-risk admin action (when corporate NAT baseline configured)
+                if suspicious
+                    && !self.corp_nat_ips.is_empty()
+                    && !ip_key.is_empty()
+                    && !self.corp_nat_ips.contains(&ip_key)
+                {
+                    self.summary.off_nat_admin_events =
+                        self.summary.off_nat_admin_events.saturating_add(1);
+                    let sid = self.next_sig_id("entra-off-nat-admin");
+                    let detail = format!(
+                        "High-risk Entra admin operation performed outside corporate NAT (`{}` from external IP `{ip_key}`)",
+                        rec.operation
+                    );
+                    self.push_signal(SecurityActivitySignal {
+                        signal_id: sid,
+                        event_time_ms: rec.timestamp_ms,
+                        actor_id: actor_key.clone(),
+                        target_node_id: rec.target_hint.clone(),
+                        kind: ActivitySignalKind::PolicyExemptionOrBypassRegistered,
+                        anomaly_score_x100: 855,
+                        detail: detail.clone(),
+                    });
+                    self.push_forensic(ForensicEvidenceItem {
+                        timestamp_ms: rec.timestamp_ms,
+                        plane: String::from("m365_audit"),
+                        category: String::from("entra_off_nat_admin_activity"),
+                        severity: String::from("high"),
+                        score_x100: 855,
+                        actor: actor_key.clone(),
+                        ip_address: ip_key.clone(),
+                        country: String::new(),
+                        user_agent: rec.user_agent.clone(),
+                        app_or_workload: rec.workload.clone(),
+                        target_resource: rec.target_hint.clone(),
+                        source_file: source_file.to_string(),
+                        source_line,
+                        detail,
+                    });
+                }
             }
             if op_low.contains("federation settings on domain")
                 || op_low.contains("set domain authentication")
@@ -1117,477 +1643,17 @@ impl StreamingM365AuditEvaluator {
             evicted_actors: self.evicted_actors,
             suspicious_actors: self.suspicious_actors,
             suspicious_ips: self.suspicious_ips,
+            dismissed_risk_targets: self.dismissed_risk_targets,
+            confirmed_compromised_targets: self.confirmed_compromised_targets,
+            disabled_accounts: self.disabled_accounts,
+            enabled_accounts: self.enabled_accounts,
+            remediated_password_or_session: self.remediated_password_or_session,
             retained_suspicious_records: self.retained_suspicious_records,
             sp_secret_audit_entries,
         }
     }
 }
 
-/// Parse a single ARM Activity Log JSON object without batch row caps.
-#[must_use]
-pub fn parse_arm_activity_record_from_value(row: &Value, default_ts_ms: i64) -> ArmActivityRecord {
-    let ts = row
-        .get("eventTimestampMs")
-        .and_then(Value::as_i64)
-        .or_else(|| {
-            row.get("eventTimestamp")
-                .or_else(|| row.get("TimeGenerated"))
-                .or_else(|| row.get("time"))
-                .and_then(Value::as_str)
-                .and_then(parse_iso8601_utc_ms)
-        })
-        .unwrap_or(default_ts_ms);
-    let resource_id = row
-        .get("resourceId")
-        .or_else(|| row.get("_ResourceId"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let sub = row
-        .get("subscriptionId")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| extract_subscription_from_arm_id(&resource_id));
-    let operation = row
-        .get("operationName")
-        .and_then(|v| v.as_str().or_else(|| v.get("value").and_then(Value::as_str)))
-        .or_else(|| row.get("OperationNameValue").and_then(Value::as_str))
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let caller = row
-        .get("caller")
-        .or_else(|| row.get("Caller"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let caller_ip = row
-        .get("callerIpAddress")
-        .or_else(|| row.get("CallerIpAddress"))
-        .or_else(|| row.pointer("/httpRequest/clientIpAddress"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let user_agent = row
-        .get("userAgent")
-        .or_else(|| row.pointer("/httpRequest/userAgent"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let status = row
-        .get("status")
-        .and_then(|v| v.as_str().or_else(|| v.get("value").and_then(Value::as_str)))
-        .or_else(|| row.get("ActivityStatusValue").and_then(Value::as_str))
-        .unwrap_or("")
-        .to_string();
-
-    ArmActivityRecord {
-        timestamp_ms: ts,
-        subscription_id: sub,
-        caller,
-        caller_ip,
-        user_agent,
-        operation,
-        resource_id,
-        status,
-    }
-}
-
-/// Unified streaming cross-plane correlation report (`Entra + M365 + ARM`).
-#[derive(Clone, Debug, Default)]
-pub struct StreamingCrossPlaneReport {
-    pub arm_rows_seen: u64,
-    pub distinct_subscriptions: usize,
-    pub ai_accounts_created: usize,
-    pub ai_deployments_created: usize,
-    pub ai_listkeys_calls: usize,
-    pub cross_sub_ai_sprawl_actors: usize,
-    pub shared_ip_bridges: usize,
-    pub shared_actor_bridges: usize,
-    pub ap16_killchain_detected: bool,
-    pub extended_148_findings_count: usize,
-    pub bitemporal_edges_count: usize,
-    pub signals: Vec<SecurityActivitySignal>,
-    pub forensic_timeline: Vec<ForensicEvidenceItem>,
-    pub category_totals: BTreeMap<String, u64>,
-    pub actor_hit_totals: BTreeMap<String, (u64, u8)>,
-    pub sp_secret_tracking: Vec<SpSecretTrackingEntry>,
-    pub remediation_checklist: Vec<String>,
-}
-
-/// Cross-plane streaming aggregator correlating Entra Sign-in, M365 UAL, and ARM Activity logs.
-pub struct StreamingCrossPlaneAggregator {
-    budget: StreamingWindowBudget,
-    arm_rows_seen: u64,
-    subscriptions: BTreeSet<String>,
-    ai_accounts_created: usize,
-    ai_deployments_created: usize,
-    ai_listkeys_calls: usize,
-    caller_ai_subs: BTreeMap<String, BTreeSet<String>>,
-    caller_ai_accounts: BTreeMap<String, usize>,
-    arm_actors: BTreeSet<String>,
-    arm_ips: BTreeSet<String>,
-    retained_arm_records: Vec<ArmActivityRecord>,
-    retained_aoai_records: Vec<AoaiDiagnosticRecord>,
-    retained_mg_rbac_records: Vec<MgRbacAssignmentRecord>,
-    containment_watches: Vec<ContainmentWatchEntry>,
-    arm_forensic_items: Vec<ForensicEvidenceItem>,
-}
-
-impl StreamingCrossPlaneAggregator {
-    #[must_use]
-    pub fn new(budget: StreamingWindowBudget) -> Self {
-        Self {
-            budget,
-            arm_rows_seen: 0,
-            subscriptions: BTreeSet::new(),
-            ai_accounts_created: 0,
-            ai_deployments_created: 0,
-            ai_listkeys_calls: 0,
-            caller_ai_subs: BTreeMap::new(),
-            caller_ai_accounts: BTreeMap::new(),
-            arm_actors: BTreeSet::new(),
-            arm_ips: BTreeSet::new(),
-            retained_arm_records: Vec::new(),
-            retained_aoai_records: Vec::new(),
-            retained_mg_rbac_records: Vec::new(),
-            containment_watches: Vec::new(),
-            arm_forensic_items: Vec::new(),
-        }
-    }
-
-    pub fn push_aoai_diagnostic_record(&mut self, rec: AoaiDiagnosticRecord) {
-        if self.budget.in_report_window(rec.timestamp_ms) && self.retained_aoai_records.len() < 4_096
-        {
-            self.retained_aoai_records.push(rec);
-        }
-    }
-
-    pub fn push_mg_rbac_record(&mut self, rec: MgRbacAssignmentRecord) {
-        if self.retained_mg_rbac_records.len() < 2_048 {
-            self.retained_mg_rbac_records.push(rec);
-        }
-    }
-
-    pub fn push_containment_watch(&mut self, watch: ContainmentWatchEntry) {
-        if self.containment_watches.len() < 512 {
-            self.containment_watches.push(watch);
-        }
-    }
-
-    pub fn push_arm_record(
-        &mut self,
-        rec: &ArmActivityRecord,
-        source_file: &str,
-        source_line: u64,
-    ) {
-        if !self.budget.in_report_window(rec.timestamp_ms) {
-            return;
-        }
-        self.arm_rows_seen = self.arm_rows_seen.saturating_add(1);
-        if !rec.subscription_id.is_empty() && self.subscriptions.len() < 4_096 {
-            self.subscriptions.insert(rec.subscription_id.clone());
-        }
-        let op_low = rec.operation.to_ascii_lowercase();
-        let is_ai_acct = op_low.contains("cognitiveservices/accounts/write");
-        let is_ai_dep = op_low.contains("cognitiveservices/accounts/deployments/write");
-        let is_listkeys = op_low.contains("cognitiveservices/accounts/listkeys")
-            || op_low.contains("storageaccounts/listkeys");
-
-        if is_ai_acct {
-            self.ai_accounts_created = self.ai_accounts_created.saturating_add(1);
-            if !rec.caller.is_empty() && self.caller_ai_subs.len() < 4_096 {
-                self.caller_ai_subs
-                    .entry(rec.caller.clone())
-                    .or_default()
-                    .insert(rec.subscription_id.clone());
-                *self.caller_ai_accounts.entry(rec.caller.clone()).or_insert(0) += 1;
-            }
-        }
-        if is_ai_dep {
-            self.ai_deployments_created = self.ai_deployments_created.saturating_add(1);
-        }
-        if is_listkeys {
-            self.ai_listkeys_calls = self.ai_listkeys_calls.saturating_add(1);
-        }
-
-        if let Some((cat, sev, score)) = classify_arm_high_risk_operation(&op_low) {
-            if !rec.caller.is_empty() && self.arm_actors.len() < 4_096 {
-                self.arm_actors.insert(rec.caller.clone());
-            }
-            if !rec.caller_ip.is_empty() && self.arm_ips.len() < 4_096 {
-                self.arm_ips.insert(rec.caller_ip.clone());
-            }
-            if self.retained_arm_records.len() < 4_096 {
-                self.retained_arm_records.push(rec.clone());
-            }
-            if self.arm_forensic_items.len() < self.budget.max_forensic_items {
-                self.arm_forensic_items.push(ForensicEvidenceItem {
-                    timestamp_ms: rec.timestamp_ms,
-                    plane: String::from("arm_activity"),
-                    category: String::from(cat),
-                    severity: String::from(sev),
-                    score_x100: score,
-                    actor: rec.caller.clone(),
-                    ip_address: rec.caller_ip.clone(),
-                    country: String::new(),
-                    user_agent: rec.user_agent.clone(),
-                    app_or_workload: String::from("Azure ARM"),
-                    target_resource: rec.resource_id.clone(),
-                    source_file: source_file.to_string(),
-                    source_line,
-                    detail: format!("ARM op={} status={}", rec.operation, rec.status),
-                });
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn correlate(
-        self,
-        entra: Option<&StreamingEntraReport>,
-        m365: Option<&StreamingM365Report>,
-        now_ms: i64,
-    ) -> StreamingCrossPlaneReport {
-        let entra_recs = entra.map(|e| e.retained_suspicious_records.as_slice()).unwrap_or(&[]);
-        let m365_recs = m365.map(|m| m.retained_suspicious_records.as_slice()).unwrap_or(&[]);
-        let sec_wins = m365
-            .map(|m| m.ephemeral_secret_windows.as_slice())
-            .unwrap_or(&[]);
-
-        let corr = evaluate_cross_plane_correlation(
-            entra_recs,
-            sec_wins,
-            &self.retained_arm_records,
-            &self.retained_aoai_records,
-            &self.retained_mg_rbac_records,
-            &self.containment_watches,
-            now_ms,
-        );
-        let ontology = distill_security_events_to_ontology(
-            entra_recs,
-            sec_wins,
-            &self.retained_arm_records,
-            &self.retained_mg_rbac_records,
-            &corr,
-            &SecurityConfounderContext::default(),
-            now_ms,
-        );
-        let runtime_events =
-            synthesize_extended_runtime_events(entra_recs, m365_recs, &self.retained_arm_records);
-        let ext_bundle = ExtendedTelemetryBundle {
-            now_ms,
-            entra_signins: entra_recs.to_vec(),
-            m365_audits: m365_recs.to_vec(),
-            arm_activities: self.retained_arm_records.clone(),
-            aoai_diagnostics: self.retained_aoai_records.clone(),
-            mg_rbac_assignments: self.retained_mg_rbac_records.clone(),
-            containment_watches: self.containment_watches.clone(),
-            runtime_events,
-            ..Default::default()
-        };
-        let ext_report = evaluate_extended_148_threats(&ext_bundle);
-        let ext_edges = promote_extended_findings_to_bitemporal_edges(&ext_report, now_ms);
-        let ext_signals = extended_findings_to_activity_signals(&ext_report);
-
-        let mut ip_planes: BTreeMap<String, u8> = BTreeMap::new();
-        let mut actor_planes: BTreeMap<String, u8> = BTreeMap::new();
-        if let Some(e) = entra {
-            for ip in &e.suspicious_ips {
-                *ip_planes.entry(ip.clone()).or_insert(0) |= 0b001;
-            }
-            for a in &e.suspicious_actors {
-                *actor_planes.entry(a.clone()).or_insert(0) |= 0b001;
-            }
-        }
-        if let Some(m) = m365 {
-            for ip in &m.suspicious_ips {
-                *ip_planes.entry(ip.clone()).or_insert(0) |= 0b010;
-            }
-            for a in &m.suspicious_actors {
-                *actor_planes.entry(a.clone()).or_insert(0) |= 0b010;
-            }
-        }
-        for ip in &self.arm_ips {
-            *ip_planes.entry(ip.clone()).or_insert(0) |= 0b100;
-        }
-        for a in &self.arm_actors {
-            *actor_planes.entry(a.clone()).or_insert(0) |= 0b100;
-        }
-
-        let shared_ip_bridges = ip_planes
-            .values()
-            .filter(|&&mask| mask.count_ones() >= 2)
-            .count()
-            .max(corr.shared_ip_cross_plane_bridges);
-        let shared_actor_bridges = actor_planes
-            .values()
-            .filter(|&&mask| mask.count_ones() >= 2)
-            .count();
-
-        let sprawl_actors = self
-            .caller_ai_subs
-            .iter()
-            .filter(|(caller, subs)| {
-                subs.len() >= AI_SPRAWL_MIN_SUBSCRIPTIONS
-                    || self.caller_ai_accounts.get(*caller).copied().unwrap_or(0)
-                        >= AI_SPRAWL_MIN_ACCOUNTS
-            })
-            .count()
-            .max(corr.cross_sub_ai_sprawl_actors);
-
-        let mut category_totals: BTreeMap<String, u64> = BTreeMap::new();
-        let mut actor_hit_totals: BTreeMap<String, (u64, u8)> = BTreeMap::new();
-        if let Some(e) = entra {
-            for (cat, &cnt) in &e.category_totals {
-                *category_totals.entry(cat.clone()).or_insert(0) += cnt;
-            }
-            for (actor, &cnt) in &e.actor_hit_totals {
-                let entry = actor_hit_totals.entry(actor.clone()).or_insert((0, 0));
-                entry.0 = entry.0.saturating_add(cnt);
-                entry.1 |= 0b001;
-            }
-        }
-        if let Some(m) = m365 {
-            for (cat, &cnt) in &m.category_totals {
-                *category_totals.entry(cat.clone()).or_insert(0) += cnt;
-            }
-            for (actor, &cnt) in &m.actor_hit_totals {
-                let entry = actor_hit_totals.entry(actor.clone()).or_insert((0, 0));
-                entry.0 = entry.0.saturating_add(cnt);
-                entry.1 |= 0b010;
-            }
-        }
-        for item in &self.arm_forensic_items {
-            *category_totals.entry(item.category.clone()).or_insert(0) += 1;
-            if !item.actor.trim().is_empty() && item.actor != "unknown-actor" {
-                let entry = actor_hit_totals
-                    .entry(item.actor.trim().to_ascii_lowercase())
-                    .or_insert((0, 0));
-                entry.0 = entry.0.saturating_add(1);
-                entry.1 |= 0b100;
-            }
-        }
-
-        // Stratified merge across Entra + M365 + ARM so high-severity & minority-category items
-        // are never starved out before chronological sorting.
-        let mut timeline: Vec<ForensicEvidenceItem> = Vec::new();
-        let cap = self.budget.max_forensic_items;
-        if let Some(e) = entra {
-            for item in &e.forensic_items {
-                push_forensic_stratified(&mut timeline, cap, item.clone());
-            }
-        }
-        if let Some(m) = m365 {
-            for item in &m.forensic_items {
-                push_forensic_stratified(&mut timeline, cap, item.clone());
-            }
-        }
-        for item in self.arm_forensic_items {
-            push_forensic_stratified(&mut timeline, cap, item);
-        }
-        promote_cross_plane_and_extended_forensics(
-            &corr.signals,
-            &ext_report,
-            cap,
-            &mut timeline,
-            &mut category_totals,
-            &mut actor_hit_totals,
-        );
-        timeline.sort_by_key(|item| item.timestamp_ms);
-
-        let mut signals = corr.signals;
-        for sig in ext_signals {
-            push_signal_stratified(&mut signals, self.budget.max_signals, sig);
-        }
-
-        let sp_secret_tracking = merge_sp_secret_tracking(
-            entra.map(|e| e.sp_secret_tracking.as_slice()).unwrap_or(&[]),
-            m365.map(|m| m.sp_secret_audit_entries.as_slice()).unwrap_or(&[]),
-        );
-
-        let mut checklist: Vec<String> = Vec::new();
-        if let Some(e) = entra {
-            if e.summary.high_risk_compromises > 0
-                || e.summary.spray_ips_compromised > 0
-                || e.summary.post_denial_breakout_users > 0
-            {
-                checklist.push(String::from(
-                    "Revoke Entra refresh tokens and require MFA re-registration for compromised accounts.",
-                ));
-            }
-            if e.summary.ropc_bypass_events > 0 || e.summary.mfa_less_ai_app_events > 0 {
-                checklist.push(String::from(
-                    "Block legacy ROPC authentication and enforce phishing-resistant MFA on AI application surfaces.",
-                ));
-            }
-            if e.summary.user_bruteforce_actors > 0 || e.summary.spray_ips_detected > 0 {
-                checklist.push(String::from(
-                    "Enable Entra Smart Lockout, block password-spray source IPs via Conditional Access Named Locations, and audit affected accounts.",
-                ));
-            }
-            if e.summary.impossible_travel_users > 0 {
-                checklist.push(String::from(
-                    "Verify impossible-travel sign-in sessions against corporate VPN/proxy egress and revoke anomalous token sessions.",
-                ));
-            }
-        }
-        if let Some(m) = m365 {
-            if m.summary.entra_persistence_events > 0 || m.summary.ephemeral_app_secret_chains > 0 {
-                checklist.push(String::from(
-                    "Audit and revoke newly added Entra Application / Service Principal secrets and certificates.",
-                ));
-            }
-            if m.category_totals.contains_key("entra_ca_policy_tampering")
-                || m.category_totals.contains_key("entra_federation_backdoor")
-            {
-                checklist.push(String::from(
-                    "Review and revert unauthorized Conditional Access policy or domain federation trust modifications immediately.",
-                ));
-            }
-            if m.category_totals.contains_key("entra_mfa_method_tampering")
-                || m.category_totals.contains_key("entra_app_owner_hijack")
-            {
-                checklist.push(String::from(
-                    "Audit MFA security-info deletions and unexpected Application/Service Principal owner assignments.",
-                ));
-            }
-            if m.summary.inbox_or_forwarding_rule_events > 0 {
-                checklist.push(String::from(
-                    "Inspect and remove suspicious Exchange InboxRule / TransportRule auto-forwarding or message-hiding rules.",
-                ));
-            }
-            if m.summary.mass_mail_harvest_users > 0 || m.summary.mass_file_download_users > 0 {
-                checklist.push(String::from(
-                    "Scope data exposure for mass MailItemsAccessed / SharePoint FileDownloaded actors and initiate DLP/IR escalation.",
-                ));
-            }
-        }
-        if corr.ap16_killchain_detected || sprawl_actors > 0 || self.ai_listkeys_calls > 0 {
-            checklist.push(String::from(
-                "Rotate Cognitive Services / Storage keys accessed via listKeys and audit cross-subscription AI deployments (AP-16).",
-            ));
-        }
-
-        StreamingCrossPlaneReport {
-            arm_rows_seen: self.arm_rows_seen,
-            distinct_subscriptions: self.subscriptions.len(),
-            ai_accounts_created: self.ai_accounts_created,
-            ai_deployments_created: self.ai_deployments_created,
-            ai_listkeys_calls: self.ai_listkeys_calls,
-            cross_sub_ai_sprawl_actors: sprawl_actors,
-            shared_ip_bridges,
-            shared_actor_bridges,
-            ap16_killchain_detected: corr.ap16_killchain_detected
-                || (shared_actor_bridges > 0 && (self.ai_listkeys_calls > 0 || sprawl_actors > 0)),
-            extended_148_findings_count: ext_report.findings.len(),
-            bitemporal_edges_count: ontology.bitemporal_edges.len() + ext_edges.len(),
-            signals,
-            forensic_timeline: timeline,
-            category_totals,
-            actor_hit_totals,
-            sp_secret_tracking,
-            remediation_checklist: checklist,
-        }
-    }
-}
+pub use super::extended_bridge::{
+    parse_arm_activity_record_from_value, StreamingCrossPlaneAggregator, StreamingCrossPlaneReport,
+};
