@@ -336,14 +336,23 @@ where
         .stderr(Stdio::piped())
         .kill_on_drop(true);
 
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(err) => {
-            return (
-                127,
-                redact_log_secrets(&format!("failed_to_spawn_executor: {err}")),
-                Some(String::from("executor_spawn_failed")),
-            );
+    let mut child = {
+        let mut attempt = 0u8;
+        loop {
+            match cmd.spawn() {
+                Ok(c) => break c,
+                Err(err) if err.raw_os_error() == Some(26) && attempt < 6 => {
+                    attempt = attempt.saturating_add(1);
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                }
+                Err(err) => {
+                    return (
+                        127,
+                        redact_log_secrets(&format!("failed_to_spawn_executor: {err}")),
+                        Some(String::from("executor_spawn_failed")),
+                    );
+                }
+            }
         }
     };
 
