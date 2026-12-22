@@ -1050,3 +1050,120 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
   await expect(page.locator("#ready-whitelist-card")).toContainText("최종 확정본");
   await expect(page.locator("#ready-whitelist-card .wl-mono-chip--observed").first()).toContainText("10.20.0.68");
 });
+
+test("vnet cidr persists on blur and setup UI layout/validation stay consistent", async ({ page }) => {
+  const baseState = {
+    ...idle(),
+    guided_profile: {
+      ...guidedProfile,
+      region: "koreacentral",
+      vnet_cidr: "",
+      network_access_mode: "public",
+    },
+  };
+  const app = await fixture(page, baseState);
+  await app.open();
+
+  // 1. VNet CIDR must survive blur and subsequent status refreshes
+  const cidrInput = page.locator("#vnet-cidr");
+  await cidrInput.fill("10.20.0.0/24");
+  await cidrInput.blur();
+  await page.locator("#resource-group").click();
+  await app.refresh();
+  await expect(cidrInput).toHaveValue("10.20.0.0/24");
+  await expect(page.locator("#vnet-mode-badge")).toHaveAttribute("data-mode", "custom");
+  await expect(page.locator("#vnet-reset-btn")).toBeVisible();
+
+  // Reset button clears custom CIDR cleanly
+  await page.locator("#vnet-reset-btn").click();
+  await expect(cidrInput).toHaveValue("");
+  await expect(page.locator("#vnet-mode-badge")).toHaveAttribute("data-mode", "auto");
+
+  // 2. Network isolation cards toggle .is-selected and inline-validate allowlist CIDRs
+  const netCards = page.locator(".net-card");
+  await expect(netCards.nth(0)).toHaveClass(/is-selected/);
+  await netCards.nth(1).click();
+  await expect(netCards.nth(0)).not.toHaveClass(/is-selected/);
+  await expect(netCards.nth(1)).toHaveClass(/is-selected/);
+  await expect(page.locator("#private-network-options")).toBeVisible();
+
+  const cidrsInput = page.locator("#console-allowed-cidrs");
+  await cidrsInput.fill("not-a-cidr");
+  await expect(cidrsInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#private-net-error")).toBeVisible();
+  await expect(page.locator("#install")).toBeDisabled();
+
+  await cidrsInput.fill("203.0.113.0/24");
+  await expect(cidrsInput).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("#private-net-error")).toBeHidden();
+  await expect(page.locator("#install")).toBeEnabled();
+
+  // 3. AKS + Private Backends rejects /25 inline
+  await page.locator('label.seg-card:has(input[name="runtime-platform"][value="aks"])').click();
+  await cidrInput.fill("10.20.0.0/25");
+  await cidrInput.blur();
+  await expect(cidrInput).toHaveValue("10.20.0.0/25");
+  await expect(cidrInput).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#vnet-error")).toBeVisible();
+  await expect(page.locator("#install")).toBeDisabled();
+
+  // Fix CIDR back to /24
+  await cidrInput.fill("10.20.0.0/24");
+  await cidrInput.blur();
+  await expect(cidrInput).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("#install")).toBeEnabled();
+
+  // 4. Always-on Lifecycle Hub hides console-only VNet/network/naming fields and preserves rg-fdai-hub-* across refresh
+  await page.locator("#card-target-hub").click();
+  await expect(page.locator("#vnet-name-field")).toBeHidden();
+  await expect(page.locator("#vnet-cidr-field")).toBeHidden();
+  await expect(page.locator("#network-access-field")).toBeHidden();
+  await expect(page.locator("#org-prefix-card")).toBeHidden();
+  await app.refresh();
+  await expect(page.locator("#resource-group")).toHaveValue(/^rg-fdai-hub-/);
+
+  // 5. Step 3 review-target-grid aligns .rt-rg, .rt-vnet, .rt-net cleanly on one 3-up row with zero overflow
+  app.set({
+    ...baseState,
+    phase: "review",
+    request_id: "req-grid-check",
+    review: {
+      ...exactReview(),
+      target: {
+        subscription_id: "635f8861-9d50-4b05-b1f9-1ae35cf98389",
+        subscription_name: "Demo Sub",
+        resource_group: "rg-fdai-aca-koreacentral",
+        resource_group_mode: "auto",
+        region: "koreacentral",
+        runtime_platform: "container-apps",
+        database_placement: "postgres-aca",
+        edition: "lite-observe-alert",
+        vnet_name: "vnet-fdai-aca-krc",
+        vnet_cidr: "10.20.0.0/24",
+        network_access_mode: "private-backends",
+      },
+    },
+  });
+  await app.refresh();
+  await expect(page.locator("#review-target-grid")).toBeVisible();
+  const geometry = await page.evaluate(() => {
+    const rg = document.querySelector("#review-target-grid .rt-rg")?.getBoundingClientRect();
+    const vnet = document.querySelector("#review-target-grid .rt-vnet")?.getBoundingClientRect();
+    const net = document.querySelector("#review-target-grid .rt-net")?.getBoundingClientRect();
+    const reg = document.querySelector("#review-target-grid .rt-region")?.getBoundingClientRect();
+    const rt = document.querySelector("#review-target-grid .rt-runtime")?.getBoundingClientRect();
+    const ed = document.querySelector("#review-target-grid .rt-edition")?.getBoundingClientRect();
+    const overflowX = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+    return {
+      row2TopDelta: rg && vnet && net ? Math.max(Math.abs(rg.top - vnet.top), Math.abs(rg.top - net.top)) : 999,
+      row2WidthDelta: rg && vnet && net ? Math.max(Math.abs(rg.width - vnet.width), Math.abs(rg.width - net.width)) : 999,
+      row3TopDelta: reg && rt && ed ? Math.max(Math.abs(reg.top - rt.top), Math.abs(reg.top - ed.top)) : 999,
+      overflowX,
+    };
+  });
+  expect(geometry.row2TopDelta).toBeLessThanOrEqual(2);
+  expect(geometry.row2WidthDelta).toBeLessThanOrEqual(3);
+  expect(geometry.row3TopDelta).toBeLessThanOrEqual(2);
+  expect(geometry.overflowX).toBeLessThanOrEqual(1);
+});
+
