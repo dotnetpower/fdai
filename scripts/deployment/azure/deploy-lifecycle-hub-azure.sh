@@ -35,6 +35,7 @@
 set -euo pipefail
 set +x
 umask 077
+export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${SCRIPT_DIR}/../../.." 2>/dev/null && pwd || pwd)"
@@ -372,8 +373,16 @@ if should_skip_stage providers_rg && az group show --name "$RG" >/dev/null 2>&1;
   emit_stage_skipped providers_rg
 else
   emit_stage_start providers_rg
-  log_info "[1/6] Ensuring resource group '${RG}' in '${REGION}'..."
-  az group create --name "$RG" --location "$REGION" -o none
+  if ! az extension show --name containerapp >/dev/null 2>&1; then
+    log_info "[1/6] Installing Azure CLI 'containerapp' extension (non-interactive)..."
+    az extension add --name containerapp --upgrade --only-show-errors >/dev/null 2>&1 || true
+  fi
+  if az group show --name "$RG" >/dev/null 2>&1; then
+    log_info "[1/6] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
+  else
+    log_info "[1/6] Ensuring resource group '${RG}' in '${REGION}'..."
+    az group create --name "$RG" --location "$REGION" -o none
+  fi
   emit_stage_done providers_rg
 fi
 

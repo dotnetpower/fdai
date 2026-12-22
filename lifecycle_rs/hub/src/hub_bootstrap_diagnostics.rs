@@ -449,8 +449,10 @@ pub(super) async fn handle_setup_api_preflight(
         if !pre_app_configured && probe.entra_directory != "verified" {
             entra_check["action_commands"] = Value::String(format!(
                 "# Optional upfront pre-provision (run as Entra Cloud Application Administrator, then paste App ID in Step 2):\n\
-                 APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --query appId -o tsv)\n\
-                 az ad sp create --id \"$APP_ID\" -o none\n\
+                 APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)\n\
+                 OWNER_OID=$(az ad user show --id \"{active_user}\" --query id -o tsv 2>/dev/null || true)\n\
+                 [ -n \"$OWNER_OID\" ] && az ad app owner add --id \"$APP_ID\" --owner-object-id \"$OWNER_OID\" 2>/dev/null || true\n\
+                 az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
                  echo \"Enter this Entra App ID in Step 2: $APP_ID\""
             ));
         }
