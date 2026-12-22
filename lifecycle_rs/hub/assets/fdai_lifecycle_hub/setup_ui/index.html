@@ -633,6 +633,13 @@
                 <span id="failure-diag-badge" class="badge"></span>
               </div>
               <p id="failure-diag-text" class="muted"></p>
+              <div id="failure-handoff-box" class="failure-handoff-box" hidden>
+                <div class="failure-handoff-head">
+                  <strong id="failure-handoff-role-title" data-i18n="failureHandoffTitle">Privileged handoff commands</strong>
+                  <button id="copy-failure-handoff" type="button" class="secondary" data-i18n="copyFailureHandoff">Copy privileged CLI commands</button>
+                </div>
+                <pre id="failure-handoff-code" class="failure-handoff-pre"></pre>
+              </div>
             </section>
             <section id="stages-section" class="provision-panel" aria-labelledby="stages-heading" hidden>
               <div class="provision-section-head">
