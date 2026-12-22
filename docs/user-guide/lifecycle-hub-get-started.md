@@ -151,7 +151,21 @@ ssh -L 8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
 
 > **Tip:** The jumpbox VM does not have to be in the same region as your FDAI target deployment (for example, you can run the VM in `westus3` or `eastus2` while deploying FDAI to `koreacentral`). When you finish testing, delete the temporary VM resource group with `az group delete --name "$RG" --yes --no-wait`.
 
-### 1. Prepare and start `fdai-hub` on the Linux VM
+### 1. Install `fdai-hub` or clone the repository on the Linux VM
+
+On a fresh Linux VM, install the base tools (`az`, `jq`, `openssl`, `git`) - plus Rust stable and `make` if using Path B - from [Optional: install prerequisites on a clean Linux VM](#optional-install-prerequisites-on-a-clean-linux-vm) first, then pick either Path A or Path B:
+
+```bash
+# Path A - Release Hub single binary install (no Rust toolchain needed):
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+
+# Path B - Clone the repository (latest main; requires Rust stable + make):
+# git clone https://github.com/dotnetpower/fdai.git
+# cd fdai
+```
+
+### 2. Sign in to Azure and start `fdai-hub` on the Linux VM
 
 ```bash
 # On the Azure Linux VM: authenticate without a local browser
@@ -159,13 +173,16 @@ az login --use-device-code
 # (Or if the VM has a Managed Identity with target subscription permissions:)
 # az login --identity
 
-# Start Lifecycle Hub bound to loopback only (Path A binary or Path B repo):
+# Path A (installed single binary, loopback only):
 FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --region koreacentral
-# Or from a cloned repo:
+
+# Path B (inside the cloned fdai directory, loopback only):
 # FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral make lifecycle-hub-up
 ```
 
-### 2. Tunnel port `8021` from your operator PC
+### 3. Tunnel port `8021` from your operator PC
+
+If you already connected using `ssh -L 8021:127.0.0.1:8021` above, skip opening a second tunnel and go straight to `http://127.0.0.1:8021/setup`. Otherwise, run one of the following on your operator PC:
 
 ```bash
 # Direct SSH port forwarding:

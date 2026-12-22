@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 96c5ebc44d89e2f6cd885528eca07c0f1b97a635
+translation_source_sha: 1d21f784410965df8a0566611109ba3cae2f168f
 translation_revised: 2026-12-22
 ---
 
@@ -154,7 +154,21 @@ ssh -L 8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
 
 > **참고:** 점프박스 VM 리전과 FDAI 배포 대상 리전이 반드시 같을 필요는 없습니다(예: VM은 `westus3`나 `eastus2`에 두고 FDAI는 `koreacentral`에 배포 가능). 테스트가 끝나면 `az group delete --name "$RG" --yes --no-wait` 명령으로 임시 VM 리소스 그룹을 정리할 수 있습니다.
 
-### 1. Linux VM에서 Azure 로그인 및 `fdai-hub` 실행
+### 1. Linux VM에 `fdai-hub` 설치 또는 저장소 클론
+
+새 Linux VM이라면 먼저 [선택: 클린 Linux VM에 사전 도구 설치](#선택-클린-linux-vm에-사전-도구-설치)의 기본 도구(`az`, `jq`, `openssl`, `git` - 경로 B 사용 시 Rust stable과 `make` 포함)를 설치한 뒤, 경로 A 또는 경로 B 중 하나를 실행합니다:
+
+```bash
+# 경로 A - Release Hub 원라인 단일 바이너리 설치 (Rust 불필요):
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+
+# 경로 B - 저장소 클론 (최신 main; 사전 요구 사항의 Rust stable + make 필요):
+# git clone https://github.com/dotnetpower/fdai.git
+# cd fdai
+```
+
+### 2. Linux VM에서 Azure 로그인 및 `fdai-hub` 실행
 
 ```bash
 # Azure Linux VM에서 브라우저 없이 디바이스 코드로 로그인
@@ -162,13 +176,16 @@ az login --use-device-code
 # (또는 VM에 대상 구독 권한이 있는 Managed Identity가 연결된 경우:)
 # az login --identity
 
-# 루프백 전용으로 Lifecycle Hub 실행 (경로 A 바이너리 또는 경로 B 저장소):
+# 경로 A (설치된 단일 바이너리, 루프백 전용):
 FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --lang ko --region koreacentral
-# 저장소 클론 기준 실행 시:
+
+# 경로 B (클론한 fdai 디렉터리 내부에서 실행, 루프백 전용):
 # FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral FDAI_BOOTSTRAP_LANG=ko make lifecycle-hub-up
 ```
 
-### 2. 운영자 PC에서 `8021` 포트 터널 연결
+### 3. 운영자 PC에서 `8021` 포트 터널 연결
+
+위에서 이미 `ssh -L 8021:127.0.0.1:8021`로 접속했다면 별도 터널을 열 필요 없이 바로 `http://127.0.0.1:8021/setup`에 접속하면 됩니다. 그렇지 않다면 운영자 PC에서 아래 중 하나를 실행하세요:
 
 ```bash
 # 직접 SSH 포트 포워딩:
