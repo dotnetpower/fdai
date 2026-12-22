@@ -4511,7 +4511,7 @@
     "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface/ddos_detector.rs": "889b82f39e0fb664424e752e0d6157fcf4b93729b5d55148ece281696a522c88",
     "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface/entra_and_xdr.rs": "d1d610da2193b3bdbdf42fd6aeb8ad6421ee15857e97cde4cc8ce6f5990b7cf4",
     "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface/l7_and_deception.rs": "c60844e293437ece6e02b5ed00ac28ea97eca4defed8b9971a68a12033d95332",
-    "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface/live_collect.rs": "3f2f9b2d36d134a3a92c3b9857f5063a6994b73034a3ce4463ed4153242695ca",
+    "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface/live_collect.rs": "4262d5dfa7767a4ccc6d906b7f45d5a07c150b839e45c060a6adb6c0ddfe6145",
     "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface/mod.rs": "ac416244ef39f6307dff86dc721537772e0e0860ceb4efcae8233d2b0e3e93ba",
     "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface/tests.rs": "a769b2723a73c5916c39fbf6b13ec9a1cc8ac9b452ff1036b974f1965f575e1a",
     "services_rs/core-control-plane/src/subscription_shield_collector/agentic_multi_surface/time_and_decode.rs": "a94b0bd51229351f8e5f8c904b1d0b4cdfbc1c2757b45279240c8456c7dd5416",
@@ -4916,7 +4916,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
     "tools_rs/fdai-xtask/tests/integration.rs": "6179b46b507b9ddab9373b5289ae9f0f951a02d9d201cc49adebae4718f42360"
   },
-  "generated_at": "2026-12-22T10:18:45Z",
+  "generated_at": "2026-12-22T11:39:55Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
