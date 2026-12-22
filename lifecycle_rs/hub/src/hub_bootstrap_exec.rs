@@ -525,8 +525,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return rg_diag;
     }
     if handoff_tag == "azure_provider_admin"
-        || lower.contains("missingsubscriptionregistration")
-        || lower.contains("microsoft.resources/subscriptions/providers/register/action")
+        || (handoff_tag.is_empty()
+            && (lower.contains("missingsubscriptionregistration")
+                || lower.contains("microsoft.resources/subscriptions/providers/register/action")))
     {
         return FailureClassification {
             category: String::from("azure_provider_registration_denied"),
@@ -543,8 +544,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         };
     }
     if handoff_tag == "azure_rbac_admin"
-        || lower.contains("microsoft.authorization/roleassignments/write")
-        || (lower.contains("authorizationfailed") && lower.contains("roleassignments"))
+        || (handoff_tag.is_empty()
+            && (lower.contains("microsoft.authorization/roleassignments/write")
+                || (lower.contains("authorizationfailed") && lower.contains("roleassignments"))))
     {
         return FailureClassification {
             category: String::from("rbac_role_assignment_denied"),

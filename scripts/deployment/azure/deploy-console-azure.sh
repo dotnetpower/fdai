@@ -62,6 +62,8 @@ VNET_NAME_OVERRIDE=""
 VNET_CIDR=""
 VNET_CIDR_EXPLICIT=0
 NETWORK_MODE="public"
+OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-subscription}"
+OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
 PRIVATE_DNS_MODE="auto"
 PRIVATE_DNS_RG=""
 CONSOLE_ALLOWED_CIDRS=""
@@ -482,6 +484,8 @@ while [[ $# -gt 0 ]]; do
     --vnet-name) VNET_NAME_OVERRIDE="$2"; shift 2 ;;
     --vnet-cidr) VNET_CIDR="$2"; VNET_CIDR_EXPLICIT=1; shift 2 ;;
     --network-mode) NETWORK_MODE="${2,,}"; shift 2 ;;
+    --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
+    --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
     --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
     --private-dns-rg) PRIVATE_DNS_RG="$2"; shift 2 ;;
     --console-allowed-cidrs) CONSOLE_ALLOWED_CIDRS="$2"; shift 2 ;;
@@ -756,6 +760,13 @@ case "$NETWORK_MODE" in
   public|private-backends|full-private) ;;
   *)
     echo "ERROR: --network-mode must be 'public', 'private-backends', or 'full-private', got '${NETWORK_MODE}'" >&2
+    exit 2
+    ;;
+esac
+case "$OBSERVE_SCOPE" in
+  subscription|rg) ;;
+  *)
+    echo "ERROR: --observe-scope must be 'subscription' or 'rg', got '${OBSERVE_SCOPE}'" >&2
     exit 2
     ;;
 esac
@@ -1642,6 +1653,34 @@ else
     exit 1
   fi
 
+  # C6: Best-effort registration for 7 runtime discovery Resource Providers (non-blocking; prints Admin Handoff CLI if absent).
+  RUNTIME_DISCOVERY_PROVIDERS=(
+    Microsoft.ResourceGraph
+    Microsoft.PolicyInsights
+    Microsoft.Security
+    Microsoft.CostManagement
+    Microsoft.ResourceHealth
+    Microsoft.RecoveryServices
+    Microsoft.Insights
+  )
+  MISSING_RUNTIME_PROVIDERS=()
+  for rp in "${RUNTIME_DISCOVERY_PROVIDERS[@]}"; do
+    rp_state="$(az provider show -n "$rp" --query registrationState -o tsv 2>/dev/null || true)"
+    if [[ "$rp_state" != "Registered" ]]; then
+      az provider register -n "$rp" >/dev/null 2>&1 || true
+      rp_state="$(az provider show -n "$rp" --query registrationState -o tsv 2>/dev/null || true)"
+      if [[ "$rp_state" != "Registered" ]]; then
+        MISSING_RUNTIME_PROVIDERS+=("$rp")
+      fi
+    fi
+  done
+  if [[ "${#MISSING_RUNTIME_PROVIDERS[@]}" -gt 0 ]]; then
+    echo "[deploy-console-azure] WARN: Runtime discovery Resource Provider(s) not yet Registered (${MISSING_RUNTIME_PROVIDERS[*]}). Deployment continues; register them for full FDAI observation:" >&2
+    for mrp in "${MISSING_RUNTIME_PROVIDERS[@]}"; do
+      echo "  az provider register --namespace \"${mrp}\" --subscription \"${SUB_ID}\"" >&2
+    done
+  fi
+
   if az group show -n "$RG" >/dev/null 2>&1; then
     echo "[deploy-console-azure] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
   else
@@ -2281,16 +2320,49 @@ for console_ro_role in "Log Analytics Reader"; do
     || echo "[deploy-console-azure] NOTE: optional read-only role '${console_ro_role}' skipped for ${UAMI_CONSOLE} (insufficient privilege or already inherited)" >&2
 done
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
-ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"
+# C2: Support both subscription-wide and RG-scoped least-privilege observation (`--observe-scope subscription|rg`).
+_OBSERVE_TARGET_SCOPES=()
+if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
+  _RAW_RGS="${OBSERVE_RGS:-$RG}"
+  IFS=',' read -r -a _RG_ARR <<< "$_RAW_RGS"
+  for _rg_item in "${_RG_ARR[@]}"; do
+    _rg_trimmed="$(printf '%s' "$_rg_item" | xargs)"
+    if [[ -n "$_rg_trimmed" ]]; then
+      _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}/resourceGroups/${_rg_trimmed}")
+    fi
+  done
+  if [[ ${#_OBSERVE_TARGET_SCOPES[@]} -eq 0 ]]; then
+    _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}/resourceGroups/${RG}")
+  fi
+  echo "[deploy-console-azure] RG-scoped observation enabled (--observe-scope rg): assigning Reader on ${#_OBSERVE_TARGET_SCOPES[@]} resource group(s)."
+  for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
+    ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope" "$UAMI_CORE" \
+      || echo "[deploy-console-azure] WARN: RG Reader assignment deferred on ${_obs_scope}. Admin CLI: az role assignment create --assignee-object-id ${UAMI_CORE_PRINCIPAL} --assignee-principal-type ServicePrincipal --role Reader --scope ${_obs_scope}" >&2
+  done
+else
+  _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}")
+  if ! ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"; then
+    echo "[deploy-console-azure] WARN: subscription-level Reader assignment failed for ${UAMI_CORE} (likely RG-scoped or split-privilege deployer)." >&2
+    echo "[deploy-console-azure] Fallback: assigning RG-level Reader on /subscriptions/${SUB_ID}/resourceGroups/${RG} and printing Admin Handoff CLI." >&2
+    az role assignment create \
+      --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
+      --assignee-principal-type ServicePrincipal \
+      --role "Reader" \
+      --scope "/subscriptions/${SUB_ID}/resourceGroups/${RG}" -o none 2>/dev/null || true
+    echo "[deploy-console-azure] Admin Handoff (subscription Reader or custom 'FDAI Reader v1'): az role assignment create --assignee-object-id ${UAMI_CORE_PRINCIPAL} --assignee-principal-type ServicePrincipal --role \"Reader\" --scope /subscriptions/${SUB_ID}" >&2
+  fi
+fi
 # Strictly read-only FinOps, Monitor, Security, and Log Analytics roles so Cost Management, Azure Monitor, Defender, and KQL telemetry populate on fresh subscriptions.
-for ro_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
-  az role assignment create \
-    --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
-    --assignee-principal-type ServicePrincipal \
-    --role "$ro_role" \
-    --scope "/subscriptions/${SUB_ID}" -o none 2>/dev/null \
-    && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CORE} -> ${ro_role}" \
-    || echo "[deploy-console-azure] NOTE: optional read-only role '${ro_role}' skipped (insufficient privilege or already inherited)" >&2
+for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
+  for ro_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
+    az role assignment create \
+      --assignee-object-id "$UAMI_CORE_PRINCIPAL" \
+      --assignee-principal-type ServicePrincipal \
+      --role "$ro_role" \
+      --scope "$_obs_scope" -o none 2>/dev/null \
+      && echo "[deploy-console-azure] Read-only RBAC assigned: ${UAMI_CORE} -> ${ro_role} (${_obs_scope})" \
+      || echo "[deploy-console-azure] NOTE: optional read-only role '${ro_role}' skipped for ${UAMI_CORE} on ${_obs_scope} (insufficient privilege or already inherited)" >&2
+  done
 done
 
 # Least-privilege RBAC boundary assertion (fail-closed):
@@ -2548,9 +2620,11 @@ run_public_managed_pg_migration() {
 # 6. Shared Entra ID v2 App Registration (pure-shell RFC 4122 UUIDv5)
 EXISTING_ASSERT_KEY=""
 EXISTING_CONTROL_TOKEN=""
+EXISTING_ENTRA_AUTH_SECRET=""
 if [[ "$RUNTIME" == "aca" ]]; then
   EXISTING_ASSERT_KEY="$(az containerapp secret show -g "$RG" -n "$CA_OPERATOR_NAME" --secret-name easy-auth-assertion-key --query value -o tsv 2>/dev/null || true)"
   EXISTING_CONTROL_TOKEN="$(az containerapp secret show -g "$RG" -n "$CA_OPERATOR_NAME" --secret-name operator-control-token --query value -o tsv 2>/dev/null || true)"
+  EXISTING_ENTRA_AUTH_SECRET="$(az containerapp secret show -g "$RG" -n "$CA_CONSOLE_NAME" --secret-name microsoft-provider-authentication-secret --query value -o tsv 2>/dev/null || true)"
 elif command -v kubectl >/dev/null 2>&1; then
   EXISTING_ASSERT_KEY="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-easy-auth-secret -o jsonpath='{.data.FDAI_EASY_AUTH_ASSERTION_KEY}' 2>/dev/null | base64 -d 2>/dev/null || true)"
   EXISTING_CONTROL_TOKEN="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-control-token-secret -o jsonpath='{.data.FDAI_OPERATOR_CONTROL_TOKEN}' 2>/dev/null | base64 -d 2>/dev/null || true)"
@@ -3397,15 +3471,12 @@ MIG_PRIV_DOCKER_EOF
 
   patch_entra_app "$REDIRECTS_JSON"
 
-  EXISTING_AUTH_SECRET_NAME=""
-  if [[ -z "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -z "$OBJ_ID" ]]; then
-    EXISTING_AUTH_SECRET_NAME="$(az containerapp secret list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?name=='microsoft-provider-authentication-secret'].name | [0]" -o tsv 2>/dev/null || true)"
-  fi
   if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
     ENTRA_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
     az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
-  elif [[ -n "$EXISTING_AUTH_SECRET_NAME" ]]; then
-    echo "[deploy-console-azure] Reusing existing ACA secret 'microsoft-provider-authentication-secret' on ${CA_CONSOLE_NAME} (Managed Identity / no-Graph-write idempotent rerun)."
+  elif [[ -n "${EXISTING_ENTRA_AUTH_SECRET:-}" ]]; then
+    echo "[deploy-console-azure] Preserving existing ACA secret 'microsoft-provider-authentication-secret' on ${CA_CONSOLE_NAME} (idempotent rerun without Entra Graph secret reset)."
+    az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${EXISTING_ENTRA_AUTH_SECRET}" -o none
   else
     set +e
     ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>&1)"
@@ -3438,7 +3509,7 @@ ENTRA_OWNER_HANDOFF_EOF
     fi
     az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
   fi
-  unset ENTRA_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
+  unset ENTRA_SECRET EXISTING_ENTRA_AUTH_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
 
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
   TEMP_FILES+=("$AUTH_CFG")
