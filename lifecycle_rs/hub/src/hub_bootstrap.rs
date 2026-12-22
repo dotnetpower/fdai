@@ -10,12 +10,12 @@
 use crate::hub_bootstrap_exec::{
     build_bootstrap_telemetry, build_inspect_summary,
     build_rollback_plan_payload_with_target_and_app, classify_bootstrap_failure,
-    extract_verified_console_url, prepare_exec_spec_with_target,
+    extract_verified_console_url, prepare_exec_spec_with_target, prepare_lifecycle_hub_exec_spec,
     probe_active_azure_accounts_with_preference, probe_local_toolchain,
     is_live_bootstrap_execute_enabled, probe_workstation_azure_accounts, run_az_login_interactive,
     run_exec_spec_with_serial,
     sync_hub_entra_from_account, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
-    BootstrapExecutionRecord, DEFAULT_EXEC_TIMEOUT_SECS,
+    BootstrapExecutionRecord, LifecycleHubExecTarget, DEFAULT_EXEC_TIMEOUT_SECS,
 };
 use crate::hub_state::{
     format_unix_rfc3339, now_unix_secs, sha256_hex, LifecycleHubState, DEFAULT_RELEASE_HUB_ENDPOINT,
@@ -89,9 +89,13 @@ pub use crate::hub_bootstrap_naming::{
 };
 pub use crate::hub_bootstrap_validation::{
     build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
-    build_bootstrap_plan_details_with_target, default_resource_group_name,
+    build_bootstrap_plan_details_with_target, build_hub_entra_handoff_payload,
+    build_lifecycle_hub_plan_details, default_lifecycle_hub_app_name,
+    default_lifecycle_hub_resource_group, default_resource_group_name,
     validate_azure_resource_group, validate_azure_subscription_id, validate_bootstrap_edition,
-    validate_bootstrap_lang, validate_release_channel, validate_release_version,
+    validate_bootstrap_lang, validate_install_target, validate_optional_hub_app_name,
+    validate_optional_hub_image, validate_optional_operator_scope, validate_optional_uuid,
+    validate_optional_uuid_list, validate_release_channel, validate_release_version,
     validate_vnet_cidr, validate_vnet_name,
 };
 
@@ -330,6 +334,14 @@ struct BootstrapSessionState {
     accounts: Vec<Value>,
     synced_from_entra: bool,
     message: String,
+    install_target: String,
+    hub_app_name: Option<String>,
+    hub_image: Option<String>,
+    hub_entra_tenant_id: Option<String>,
+    hub_entra_client_id: Option<String>,
+    hub_entra_operator_scope: Option<String>,
+    hub_entra_operator_ids: Option<String>,
+    hub_entra_bound: bool,
     runtime_platform: String,
     database_placement: String,
     deployment_mode: String,
@@ -386,7 +398,11 @@ impl BootstrapSessionState {
         region: &str,
         subscription_id: Option<&str>,
     ) -> (String, &'static str, String) {
-        let default_rg = default_resource_group_name(runtime_platform, region, subscription_id);
+        let default_rg = if self.install_target == "lifecycle-hub" {
+            default_lifecycle_hub_resource_group(region, subscription_id)
+        } else {
+            default_resource_group_name(runtime_platform, region, subscription_id)
+        };
         if let Some(custom) = self
             .resource_group
             .as_deref()
@@ -398,6 +414,15 @@ impl BootstrapSessionState {
             }
         }
         (default_rg.clone(), "auto", default_rg)
+    }
+
+    fn effective_hub_app_name(&self, region: &str, subscription_id: Option<&str>) -> String {
+        self.hub_app_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| default_lifecycle_hub_app_name(region, subscription_id))
     }
 
     fn push_log(&mut self, level: &str, stage: &str, message: &str) {
@@ -446,6 +471,14 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         accounts: Vec::new(),
         synced_from_entra: false,
         message: String::from("Select runtime (AKS or ACA) and same-region PostgreSQL placement (Managed or Self-hosted) to review an exact deployment plan."),
+        install_target: String::from("console"),
+        hub_app_name: None,
+        hub_image: None,
+        hub_entra_tenant_id: None,
+        hub_entra_client_id: None,
+        hub_entra_operator_scope: None,
+        hub_entra_operator_ids: None,
+        hub_entra_bound: false,
         runtime_platform: defaults.runtime_platform,
         database_placement: defaults.database_placement,
         deployment_mode: defaults.deployment_mode,
@@ -693,7 +726,32 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
     let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
     let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
     let available_releases = diagnostics::collect_sorted_available_releases(s, st);
+    let effective_hub_app_name = s.effective_hub_app_name(&s.region, active_sub_id.as_deref());
+    let hub_entra_handoff = if s.install_target == "lifecycle-hub" {
+        Some(build_hub_entra_handoff_payload(
+            s.console_url.as_deref(),
+            &effective_rg,
+            &effective_hub_app_name,
+            s.hub_entra_tenant_id.as_deref(),
+            s.hub_entra_client_id.as_deref(),
+            s.hub_entra_operator_scope.as_deref(),
+            s.hub_entra_operator_ids.as_deref(),
+            s.hub_entra_bound,
+        ))
+    } else {
+        None
+    };
     let guided_profile = json!({
+        "install_target": s.install_target,
+        "hub_app_name": effective_hub_app_name,
+        "hub_image": s.hub_image,
+        "hub_entra": {
+            "tenant_id": s.hub_entra_tenant_id,
+            "client_id": s.hub_entra_client_id,
+            "operator_scope": s.hub_entra_operator_scope,
+            "operator_ids": s.hub_entra_operator_ids,
+            "bound": s.hub_entra_bound
+        },
         "region": s.region,
         "resource_group": effective_rg,
         "default_resource_group": default_rg,
@@ -729,6 +787,7 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "same_region_colocation": true
     });
     let supported_matrix = json!({
+        "install_targets": ["console", "lifecycle-hub"],
         "runtimes": ["container-apps", "aks"],
         "databases": {
             "container-apps": ["postgres-aca", "postgres-flex"],
@@ -767,6 +826,7 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "review": s.review,
         "last_decision": s.last_decision,
         "last_failure_diagnosis": s.last_failure_diagnosis,
+        "hub_entra_handoff": hub_entra_handoff,
         "execution": s.execution
     })
 }
@@ -923,10 +983,23 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     return json_resp(StatusCode::CONFLICT, &json!({"error": "review_already_pending"}));
                 }
             }
-            let runtime = payload
-                .get("runtime_platform")
-                .and_then(Value::as_str)
-                .unwrap_or(&guard.runtime_platform);
+            let install_target = match payload.get("install_target").and_then(Value::as_str) {
+                Some(raw_target) => match validate_install_target(raw_target) {
+                    Ok(valid) => valid,
+                    Err(code) => {
+                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                    }
+                },
+                None => guard.install_target.clone(),
+            };
+            let runtime = if install_target == "lifecycle-hub" {
+                "container-apps"
+            } else {
+                payload
+                    .get("runtime_platform")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&guard.runtime_platform)
+            };
             let default_db = if runtime.eq_ignore_ascii_case("aca")
                 || runtime.eq_ignore_ascii_case("container-apps")
             {
@@ -1096,6 +1169,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }
                 }
             }
+            if let Err(code) = always_on::apply_hub_target_fields(&mut guard, &payload) {
+                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+            }
+            guard.install_target = install_target.clone();
             guard.runtime_platform = sel.runtime_platform.clone();
             guard.database_placement = sel.database_placement.clone();
             guard.deployment_mode = sel.deployment_mode.clone();
@@ -1196,38 +1273,58 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 let created_unix = now_unix_secs();
                 let nonce = generate_hex_random(16);
                 let effective_release_hub_url = resolve_effective_release_hub_url(&guard, &ctx.hub);
-                let mut details = build_bootstrap_plan_details_with_network(
-                    &sel,
-                    &effective_rg,
-                    rg_mode,
-                    effective_sub_name.as_deref(),
-                    &effective_release_hub_url,
-                    effective_vnet_name.as_deref(),
-                    guard.vnet_cidr.as_deref(),
-                );
-                let cli_naming_suffix = format_equivalent_cli_naming_suffix(&guard.naming);
-                if let Some(last) = details.last_mut() {
-                    if last.starts_with("Equivalent CLI:") {
-                        if let Some(ref rv) = guard.release_version {
-                            last.push_str(&format!(" --release-version {rv}"));
-                        }
-                        if let Some(ref rc) = guard.release_channel {
-                            last.push_str(&format!(" --channel {rc}"));
-                        }
-                        if !cli_naming_suffix.is_empty() {
-                            last.push_str(&cli_naming_suffix);
+                let effective_hub_app_name =
+                    guard.effective_hub_app_name(&sel.region, effective_sub_id.as_deref());
+                let is_hub_target = guard.install_target == "lifecycle-hub";
+                let mut details = if is_hub_target {
+                    build_lifecycle_hub_plan_details(
+                        &sel.region,
+                        &sel.database_placement,
+                        &effective_rg,
+                        rg_mode,
+                        &effective_hub_app_name,
+                        effective_sub_name.as_deref(),
+                        &effective_release_hub_url,
+                        guard.hub_image.as_deref(),
+                        guard.hub_entra_tenant_id.as_deref(),
+                        guard.hub_entra_client_id.as_deref(),
+                    )
+                } else {
+                    let mut d = build_bootstrap_plan_details_with_network(
+                        &sel,
+                        &effective_rg,
+                        rg_mode,
+                        effective_sub_name.as_deref(),
+                        &effective_release_hub_url,
+                        effective_vnet_name.as_deref(),
+                        guard.vnet_cidr.as_deref(),
+                    );
+                    let cli_naming_suffix = format_equivalent_cli_naming_suffix(&guard.naming);
+                    if let Some(last) = d.last_mut() {
+                        if last.starts_with("Equivalent CLI:") {
+                            if let Some(ref rv) = guard.release_version {
+                                last.push_str(&format!(" --release-version {rv}"));
+                            }
+                            if let Some(ref rc) = guard.release_channel {
+                                last.push_str(&format!(" --channel {rc}"));
+                            }
+                            if !cli_naming_suffix.is_empty() {
+                                last.push_str(&cli_naming_suffix);
+                            }
                         }
                     }
-                }
-                if let Some(ref rv) = guard.release_version {
-                    let ch_label = guard
-                        .release_channel
-                        .as_deref()
-                        .map(|c| format!(" [{c}]"))
-                        .unwrap_or_default();
-                    let insert_at = details.len().saturating_sub(1);
-                    details.insert(insert_at, format!("Release version: v{rv}{ch_label}"));
-                }
+                    if let Some(ref rv) = guard.release_version {
+                        let ch_label = guard
+                            .release_channel
+                            .as_deref()
+                            .map(|c| format!(" [{c}]"))
+                            .unwrap_or_default();
+                        let insert_at = d.len().saturating_sub(1);
+                        d.insert(insert_at, format!("Release version: v{rv}{ch_label}"));
+                    }
+                    d
+                };
+                let _ = &mut details;
                 let stencil_hash = guard
                     .stencil_profile_json
                     .as_deref()
@@ -1241,7 +1338,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 });
                 let planned_digest_part = planned_resources_digest_input(&planned_resources);
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    guard.install_target,
                     sel.runtime_platform,
                     sel.database_placement,
                     sel.deployment_mode,
@@ -1249,6 +1347,10 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     effective_sub_id.as_deref().unwrap_or(""),
                     effective_tenant_id.as_deref().unwrap_or(""),
                     effective_rg,
+                    effective_hub_app_name,
+                    guard.hub_image.as_deref().unwrap_or(""),
+                    guard.hub_entra_tenant_id.as_deref().unwrap_or(""),
+                    guard.hub_entra_client_id.as_deref().unwrap_or(""),
                     effective_release_hub_url,
                     guard.release_version.as_deref().unwrap_or(""),
                     guard.release_channel.as_deref().unwrap_or(""),
@@ -1259,28 +1361,48 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     nonce,
                     effective_vnet_name.as_deref().unwrap_or(""),
                     guard.vnet_cidr.as_deref().unwrap_or(""),
-                    guard.naming.digest_fragment(),
-                    planned_digest_part
+                    format!("{}|{}", guard.naming.digest_fragment(), planned_digest_part)
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
                 let req_id = format!("req-{}", &sha256_hex(digest.as_bytes())[..12]);
                 let rev_id = format!("rev-{}", &digest[7..19]);
-                let confirm_phrase = format!("DEPLOY {} {}", sel.runtime_platform, sel.database_placement);
+                let confirm_phrase = if is_hub_target {
+                    format!("DEPLOY lifecycle-hub {}", sel.database_placement)
+                } else {
+                    format!("DEPLOY {} {}", sel.runtime_platform, sel.database_placement)
+                };
+                let review_title = if is_hub_target {
+                    let storage_label = if sel.database_placement == "postgres-flex" {
+                        "PostgreSQL Flexible Server"
+                    } else {
+                        "Azure Files durable state"
+                    };
+                    format!("Deploy Always-on Lifecycle Hub (ACA / {storage_label})")
+                } else {
+                    format!("Deploy FDAI Console ({} / {})", sel.runtime_platform, sel.database_placement)
+                };
                 let expires_unix = created_unix.saturating_add(REVIEW_TTL_SECS);
                 let expires_rfc3339 = format_unix_rfc3339(expires_unix);
                 guard.request_id = Some(req_id.clone());
                 guard.review_id = Some(rev_id.clone());
                 guard.review_nonce = Some(nonce);
                 guard.phase = String::from("review");
-                guard.message = format!(
-                    "Review the exact same-region deployment plan ({} + {} in {} / {}) before approval.",
-                    sel.runtime_platform, sel.database_placement, sel.region, effective_rg
-                );
+                guard.message = if is_hub_target {
+                    format!(
+                        "Review the exact always-on Lifecycle Hub plan (ACA in {} / {}) before approval.",
+                        sel.region, effective_rg
+                    )
+                } else {
+                    format!(
+                        "Review the exact same-region deployment plan ({} + {} in {} / {}) before approval.",
+                        sel.runtime_platform, sel.database_placement, sel.region, effective_rg
+                    )
+                };
                 guard.review_expires_at_unix = Some(expires_unix);
                 guard.review = Some(json!({
                     "id": rev_id,
                     "digest": digest,
-                    "title": format!("Deploy FDAI Console ({} / {})", sel.runtime_platform, sel.database_placement),
+                    "title": review_title,
                     "confirmation_required": confirm_phrase,
                     "expires_at": expires_rfc3339,
                     "details": details,
@@ -1288,6 +1410,13 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "planned_resources": planned_resources_to_json(&planned_resources),
                     "fixed_resources": fixed_azure_resources(&sel),
                     "target": {
+                        "install_target": guard.install_target,
+                        "hub_app_name": effective_hub_app_name,
+                        "hub_image": guard.hub_image,
+                        "hub_entra_tenant_id": guard.hub_entra_tenant_id,
+                        "hub_entra_client_id": guard.hub_entra_client_id,
+                        "hub_entra_operator_scope": guard.hub_entra_operator_scope,
+                        "hub_entra_operator_ids": guard.hub_entra_operator_ids,
                         "subscription_id": effective_sub_id,
                         "tenant_id": effective_tenant_id,
                         "subscription_name": effective_sub_name,
@@ -1360,6 +1489,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             guard.push_log("info", "resume", "Operator resumed bootstrap session for fresh plan review.");
             json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
         }
+        "bind_hub_entra" => always_on::handle_bind_hub_entra(&ctx, guard, &payload),
         _ => json_resp(StatusCode::BAD_REQUEST, &json!({"error": "unsupported_setup_action"})),
     }
 }
@@ -1554,39 +1684,65 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
 
     let decision_edition = guard.edition.clone();
     let decision_lang = guard.default_lang.clone();
+    let hub_fields = always_on::extract_decision_hub_fields(&review, &guard);
+    let decision_install_target = hub_fields.install_target;
+    let decision_hub_entra_inline = hub_fields.entra_inline;
     let job_id = format!("job-{}", generate_hex_random(6));
-    let ephemeral_stencil_path = match guard.stencil_profile_json.as_deref() {
-        Some(raw) => match write_ephemeral_stencil_profile_file(&job_id, raw) {
-            Ok(p) => Some(p),
-            Err(code) => {
-                guard.phase = String::from("blocked");
-                guard.error_code = Some(code.to_string());
-                guard.message = String::from("Failed to stage uploaded Stencil profile JSON.");
-                return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
-            }
-        },
-        None => None,
+    let ephemeral_stencil_path = if decision_install_target == "lifecycle-hub" {
+        None
+    } else {
+        match guard.stencil_profile_json.as_deref() {
+            Some(raw) => match write_ephemeral_stencil_profile_file(&job_id, raw) {
+                Ok(p) => Some(p),
+                Err(code) => {
+                    guard.phase = String::from("blocked");
+                    guard.error_code = Some(code.to_string());
+                    guard.message = String::from("Failed to stage uploaded Stencil profile JSON.");
+                    return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
+                }
+            },
+            None => None,
+        }
     };
     guard.last_failure_diagnosis = None;
     record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
-    match prepare_exec_spec_with_target(&BootstrapExecTarget {
-        runtime_platform: &decision_runtime,
-        database_placement: &decision_db,
-        region: &decision_region,
-        subscription_id: decision_sub_id.as_deref(),
-        resource_group: Some(&decision_rg),
-        vnet_name: decision_vnet_name.as_deref(),
-        vnet_cidr: decision_vnet_cidr.as_deref(),
-        naming: Some(&decision_naming),
-        planned_resources: Some(&decision_planned),
-        release_hub_url: Some(&decision_release_hub_url),
-        release_version: decision_release_version.as_deref(),
-        release_channel: decision_release_channel.as_deref(),
-        edition: Some(&decision_edition),
-        default_lang: Some(&decision_lang),
-        stencil_profile_path: ephemeral_stencil_path.as_deref(),
-        live_apply_requested,
-    }) {
+    let exec_spec_res = if decision_install_target == "lifecycle-hub" {
+        prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
+            region: &decision_region,
+            database_placement: &decision_db,
+            subscription_id: decision_sub_id.as_deref(),
+            resource_group: Some(&decision_rg),
+            hub_app_name: hub_fields.hub_app_name.as_deref(),
+            hub_image: hub_fields.hub_image.as_deref(),
+            release_hub_url: Some(&decision_release_hub_url),
+            entra_tenant_id: hub_fields.entra_tid.as_deref(),
+            entra_client_id: hub_fields.entra_cid.as_deref(),
+            entra_operator_scope: hub_fields.entra_scope.as_deref(),
+            entra_operator_ids: hub_fields.entra_oids.as_deref(),
+            bind_entra_only: false,
+            live_apply_requested,
+        })
+    } else {
+        prepare_exec_spec_with_target(&BootstrapExecTarget {
+            runtime_platform: &decision_runtime,
+            database_placement: &decision_db,
+            region: &decision_region,
+            subscription_id: decision_sub_id.as_deref(),
+            resource_group: Some(&decision_rg),
+            vnet_name: decision_vnet_name.as_deref(),
+            vnet_cidr: decision_vnet_cidr.as_deref(),
+            naming: Some(&decision_naming),
+            planned_resources: Some(&decision_planned),
+            release_hub_url: Some(&decision_release_hub_url),
+            release_version: decision_release_version.as_deref(),
+            release_channel: decision_release_channel.as_deref(),
+            edition: Some(&decision_edition),
+            default_lang: Some(&decision_lang),
+            stencil_profile_path: ephemeral_stencil_path.as_deref(),
+            live_apply_requested,
+        })
+    };
+    match exec_spec_res {
         Ok(mut spec) => {
             let preview = format!("{} {}", spec.script_path.display(), spec.argv.join(" "));
             let serial = if let Some((serial, tenant)) = enrollment {
@@ -1672,9 +1828,18 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
                                 s.deployment_ready = true;
                                 s.console_url = parsed_url;
                                 s.error_code = None;
-                                s.message = format!(
-                                    "Deployment verified ready ({decision_runtime} + {decision_db} in {decision_region})."
-                                );
+                                if decision_install_target == "lifecycle-hub" {
+                                    s.hub_entra_bound = decision_hub_entra_inline;
+                                    s.message = if decision_hub_entra_inline {
+                                        format!("Always-on Lifecycle Hub verified ready with Entra operator auth in {decision_region}.")
+                                    } else {
+                                        format!("Always-on Lifecycle Hub verified ready in {decision_region}. Complete Phase 2 Entra operator auth handoff below.")
+                                    };
+                                } else {
+                                    s.message = format!(
+                                        "Deployment verified ready ({decision_runtime} + {decision_db} in {decision_region})."
+                                    );
+                                }
                             } else {
                                 s.phase = String::from("unverified");
                                 s.deployment_ready = false;
@@ -1737,6 +1902,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     }
 }
 
+#[path = "hub_bootstrap_always_on.rs"]
+mod always_on;
 #[path = "hub_bootstrap_diagnostics.rs"]
 mod diagnostics;
 

@@ -286,3 +286,254 @@ pub fn build_bootstrap_plan_details_with_network(
     lines.push(cli);
     lines
 }
+
+pub fn validate_install_target(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    match trimmed.as_str() {
+        "" | "console" => Ok(String::from("console")),
+        "lifecycle-hub" | "hub" | "always-on-hub" => Ok(String::from("lifecycle-hub")),
+        _ => Err("invalid_install_target"),
+    }
+}
+
+pub fn validate_optional_uuid(raw: &str, err: &'static str) -> Result<String, &'static str> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    let bytes = t.as_bytes();
+    if bytes.len() != 36 {
+        return Err(err);
+    }
+    for (idx, &b) in bytes.iter().enumerate() {
+        if matches!(idx, 8 | 13 | 18 | 23) {
+            if b != b'-' {
+                return Err(err);
+            }
+        } else if !b.is_ascii_hexdigit() {
+            return Err(err);
+        }
+    }
+    Ok(t.to_ascii_lowercase())
+}
+
+pub fn validate_optional_uuid_list(raw: &str, err: &'static str) -> Result<String, &'static str> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    let mut normalized = Vec::new();
+    for part in t.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        normalized.push(validate_optional_uuid(p, err)?);
+    }
+    if normalized.len() > 20 {
+        return Err(err);
+    }
+    Ok(normalized.join(","))
+}
+
+pub fn validate_optional_hub_image(raw: &str) -> Result<String, &'static str> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    let ok = t.len() <= 256
+        && t.as_bytes()[0].is_ascii_alphanumeric()
+        && !t.contains("..")
+        && t.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/' | b':' | b'@')
+        });
+    if ok {
+        Ok(t.to_string())
+    } else {
+        Err("invalid_hub_image")
+    }
+}
+
+pub fn validate_optional_hub_app_name(raw: &str) -> Result<String, &'static str> {
+    let t = raw.trim().to_ascii_lowercase();
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    let bytes = t.as_bytes();
+    let ok = (2..=32).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-');
+    if ok {
+        Ok(t)
+    } else {
+        Err("invalid_hub_app_name")
+    }
+}
+
+pub fn validate_optional_operator_scope(raw: &str) -> Result<String, &'static str> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    let ok = t.len() <= 160
+        && t.as_bytes()[0].is_ascii_alphanumeric()
+        && !t.contains("..")
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'_' | b'-'));
+    if ok {
+        Ok(t.to_string())
+    } else {
+        Err("invalid_entra_operator_scope")
+    }
+}
+
+#[must_use]
+pub fn default_lifecycle_hub_resource_group(region: &str, subscription_id: Option<&str>) -> String {
+    let rshort = crate::hub_bootstrap_naming::region_short_token(region);
+    let sub_hash = subscription_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| sha256_hex(s.as_bytes())[..6].to_string())
+        .unwrap_or_else(|| String::from("000000"));
+    format!("rg-fdai-hub-{rshort}-{sub_hash}")
+}
+
+#[must_use]
+pub fn default_lifecycle_hub_app_name(region: &str, subscription_id: Option<&str>) -> String {
+    let rshort = crate::hub_bootstrap_naming::region_short_token(region);
+    let sub_hash = subscription_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| sha256_hex(s.as_bytes())[..6].to_string())
+        .unwrap_or_else(|| String::from("000000"));
+    format!("ca-fdai-hub-{rshort}-{sub_hash}")
+}
+
+#[must_use]
+pub fn build_lifecycle_hub_plan_details(
+    region: &str,
+    database_placement: &str,
+    resource_group: &str,
+    resource_group_mode: &str,
+    hub_app_name: &str,
+    subscription_name: Option<&str>,
+    release_hub_url: &str,
+    hub_image: Option<&str>,
+    entra_tenant_id: Option<&str>,
+    entra_client_id: Option<&str>,
+) -> Vec<String> {
+    let db_flag = if database_placement == "postgres-flex" {
+        "managed"
+    } else {
+        "embedded-files"
+    };
+    let db_summary = if db_flag == "managed" {
+        format!("State storage: Managed Azure PostgreSQL Flexible Server (PG 16, SSL, same region {region})")
+    } else {
+        format!("State storage: Durable Azure Files mount (/state, single replica in {region})")
+    };
+    let rg_mode_note = if resource_group_mode == "custom" {
+        "custom name; created automatically if absent"
+    } else {
+        "auto-created if absent"
+    };
+    let entra_summary = match (
+        entra_tenant_id.map(str::trim).filter(|s| !s.is_empty()),
+        entra_client_id.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        (Some(tid), Some(cid)) => {
+            format!("Entra operator auth: inline binding (tenant {tid}, app {cid})")
+        }
+        _ => String::from(
+            "Entra operator auth: Phase 2 handoff after deploy (fail-closed standby; zero Entra permissions needed for Phase 1)",
+        ),
+    };
+    let mut cli = format!(
+        "Equivalent CLI: scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --region {region} --database {db_flag} --resource-group {resource_group} --hub-app-name {hub_app_name} --release-hub-url {release_hub_url}"
+    );
+    if let Some(img) = hub_image.map(str::trim).filter(|s| !s.is_empty()) {
+        cli.push_str(&format!(" --hub-image {img}"));
+    }
+    if let (Some(tid), Some(cid)) = (
+        entra_tenant_id.map(str::trim).filter(|s| !s.is_empty()),
+        entra_client_id.map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        cli.push_str(&format!(" --entra-tenant-id {tid} --entra-client-id {cid}"));
+    }
+    let mut lines = Vec::with_capacity(8);
+    if let Some(sub_name) = subscription_name.map(str::trim).filter(|s| !s.is_empty()) {
+        lines.push(format!("Subscription: {sub_name}"));
+    }
+    lines.push(String::from("Install target: Always-on FDAI Lifecycle Hub (Azure Container Apps)"));
+    lines.push(format!("Resource group: {resource_group} ({rg_mode_note})"));
+    lines.push(format!("Container App: {hub_app_name} (external HTTPS :8080 in {region})"));
+    lines.push(db_summary);
+    lines.push(entra_summary);
+    lines.push(format!("Catalog upstream: {release_hub_url} (pull-only)"));
+    lines.push(cli);
+    lines
+}
+
+#[must_use]
+pub fn build_hub_entra_handoff_payload(
+    hub_url: Option<&str>,
+    resource_group: &str,
+    hub_app_name: &str,
+    entra_tenant_id: Option<&str>,
+    entra_client_id: Option<&str>,
+    entra_operator_scope: Option<&str>,
+    entra_operator_ids: Option<&str>,
+    entra_bound: bool,
+) -> serde_json::Value {
+    let effective_url = hub_url
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("https://<hub-fqdn>");
+    let tid_placeholder = entra_tenant_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("<TENANT_ID>");
+    let cid_placeholder = entra_client_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("<APP_CLIENT_ID>");
+    let oid_placeholder = entra_operator_ids
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("<OPERATOR_OBJECT_ID>");
+    let scope_display = entra_operator_scope
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("api://{cid_placeholder}/Hub.Operator"));
+
+    let entra_admin_cli_snippet = format!(
+        "APP_JSON=$(az ad app create --display-name \"fdai-lifecycle-hub\" --sign-in-audience AzureADMyOrg --query \"{{appId:appId, id:id}}\" -o json)\n\
+         APP_ID=$(echo \"$APP_JSON\" | jq -r .appId)\n\
+         APP_OBJ=$(echo \"$APP_JSON\" | jq -r .id)\n\
+         az ad app update --id \"$APP_ID\" --identifier-uris \"api://${{APP_ID}}\"\n\
+         az rest --method PATCH --url \"https://graph.microsoft.com/v1.0/applications/${{APP_OBJ}}\" --headers \"Content-Type=application/json\" --body \"{{\\\"spa\\\":{{\\\"redirectUris\\\":[\\\"{effective_url}\\\"]}}}}\"\n\
+         echo \"ENTRA_CLIENT_ID=$APP_ID\""
+    );
+    let contributor_bind_cli_snippet = format!(
+        "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only --resource-group \"{resource_group}\" --hub-app-name \"{hub_app_name}\" --entra-tenant-id \"{tid_placeholder}\" --entra-client-id \"{cid_placeholder}\" --entra-operator-ids \"{oid_placeholder}\""
+    );
+
+    serde_json::json!({
+        "hub_url": hub_url,
+        "redirect_uri": effective_url,
+        "resource_group": resource_group,
+        "hub_app_name": hub_app_name,
+        "required_scope": scope_display,
+        "entra_bound": entra_bound,
+        "entra_tenant_id": entra_tenant_id,
+        "entra_client_id": entra_client_id,
+        "entra_operator_scope": entra_operator_scope,
+        "entra_operator_ids": entra_operator_ids,
+        "entra_admin_cli_snippet": entra_admin_cli_snippet,
+        "contributor_bind_cli_snippet": contributor_bind_cli_snippet
+    })
+}

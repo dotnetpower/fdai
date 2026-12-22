@@ -29,7 +29,22 @@
     deviceCode: "Use device code sign-in (for SSH or headless terminals without a local browser)",
     invalidTenant: "Enter a valid Azure tenant ID or domain.",
     orderedLifecycle: "ORDERED LIFECYCLE", stagesTitle: "Setup stages",
-    login: "Sign in to Azure", accounts: "Refresh active subscription", configure: "Choose Console runtime",
+    login: "Sign in to Azure", accounts: "Refresh active subscription", configure: "Choose deployment target",
+    installTargetLabel: "What to deploy", installTargetAria: "Deployment target",
+    targetConsoleTitle: "FDAI Management Console", targetConsoleDesc: "Deploy the 3-service FDAI Console stack (ACA or AKS) with same-region PostgreSQL.",
+    targetHubTitle: "Always-on Lifecycle Hub (ACA)", targetHubTag: "24/7 Fleet Hub", targetHubDesc: "Deploy fdai-hub as a managed Container App. Supports 2-phase Contributor + Entra Admin handoff.",
+    hubOptionsSummary: "Always-on Hub options & optional Entra Operator Auth (Phase 2)",
+    hubEntraDeferHint: "Leave Entra fields blank if your Azure Contributor account cannot register Entra apps. Phase 1 deploys safely in fail-closed standby, and Step 4 generates the exact Redirect URI & CLI handoff for your Entra admin.",
+    hubAppNameLabel: "Container App name (optional)", hubImageLabel: "Hub container image (optional)",
+    hubEntraTenantLabel: "Entra Tenant ID (optional)", hubEntraClientLabel: "Entra App Client ID (optional)",
+    hubEntraOperatorIdsLabel: "Operator Entra Object IDs (optional, comma-separated)",
+    hubHandoffTitle: "Phase 2: Entra Operator Auth Handoff", hubHandoffPending: "Pending Entra binding", hubHandoffBound: "Entra Auth Active",
+    hubHandoffDesc: "Your Always-on Lifecycle Hub is running safely in fail-closed standby. Share the Redirect URI or CLI snippet below with your Entra admin, then paste the returned Client ID to enable operator sign-in.",
+    hubHandoffDescBound: "Entra operator authentication is bound and active on your Always-on Lifecycle Hub.",
+    hubHandoffRedirectLabel: "SPA Redirect URI", hubHandoffScopeLabel: "Required scope",
+    copyHubRedirectUri: "Copy Redirect URI", copyHubEntraAdminCli: "Copy Entra Admin CLI",
+    hubBindEntraBtn: "Bind Entra Operator Auth",
+    openLifecycleHub: "Open Always-on Lifecycle Hub", copyLifecycleHubUrl: "Copy Hub URL",
     activeSubscription: "Active subscription",
     region: "Azure region",
     regionHelp: "Enter the supported Azure location name for your target, using lowercase letters and digits.",
@@ -209,7 +224,23 @@
     deviceCode: "브라우저 없는 터미널/SSH 환경: 디바이스 코드로 로그인 (https://microsoft.com/devicelogin)",
     invalidTenant: "유효한 Azure 테넌트 ID 또는 도메인을 입력하세요.",
     orderedLifecycle: "순서가 지정된 수명 주기", stagesTitle: "구성 단계",
-    login: "Azure 로그인", accounts: "현재 구독 새로 고침", configure: "Console 런타임 선택", activeSubscription: "현재 구독",
+    login: "Azure 로그인", accounts: "현재 구독 새로 고침", configure: "배포 대상 선택",
+    installTargetLabel: "배포할 구성 요소", installTargetAria: "배포 대상",
+    targetConsoleTitle: "FDAI 관리 콘솔 (Console)", targetConsoleDesc: "3-서비스 FDAI Console 스택(ACA 또는 AKS)과 동일 리전 PostgreSQL을 배포합니다.",
+    targetHubTitle: "상시 Lifecycle Hub (ACA)", targetHubTag: "24시간 상시 Hub", targetHubDesc: "fdai-hub를 Azure Container Apps 상시 서비스로 배포합니다. Contributor + Entra 담당자 2단계 핸드오프를 지원합니다.",
+    hubOptionsSummary: "상시 Hub 세부 설정 및 선택 Entra 운영자 인증 (2단계)",
+    hubEntraDeferHint: "Azure Contributor 계정에 Entra 앱 등록 권한이 없다면 Entra 항목을 비워 두세요. 1단계는 안전 잠금(fail-closed) 상태로 먼저 배포되며, 4단계에서 Entra 담당자용 Redirect URI와 CLI 명령을 바로 생성해 드립니다.",
+    hubAppNameLabel: "Container App 이름 (선택)", hubImageLabel: "Hub 컨테이너 이미지 (선택)",
+    hubEntraTenantLabel: "Entra 테넌트 ID (선택)", hubEntraClientLabel: "Entra 앱 Client ID (선택)",
+    hubEntraOperatorIdsLabel: "운영자 Entra Object ID (선택, 쉼표 구분)",
+    hubHandoffTitle: "2단계: Entra 운영자 인증 핸드오프", hubHandoffPending: "Entra 연결 대기", hubHandoffBound: "Entra 인증 활성",
+    hubHandoffDesc: "상시 Lifecycle Hub가 안전 잠금(fail-closed) 대기 상태로 정상 가동되었습니다. 아래 Redirect URI 또는 CLI 명령을 Entra 담당자에게 전달한 뒤, 발급된 Client ID를 입력해 운영자 로그인을 활성화하세요.",
+    hubHandoffDescBound: "상시 Lifecycle Hub에 Entra 운영자 인증이 연결되어 정상 활성화되었습니다.",
+    hubHandoffRedirectLabel: "SPA Redirect URI", hubHandoffScopeLabel: "필수 Scope",
+    copyHubRedirectUri: "Redirect URI 복사", copyHubEntraAdminCli: "Entra 담당자 CLI 복사",
+    hubBindEntraBtn: "Entra 운영자 인증 연결",
+    openLifecycleHub: "상시 Lifecycle Hub 열기", copyLifecycleHubUrl: "Hub URL 복사",
+    activeSubscription: "현재 구독",
     region: "Azure 지역", regionHelp: "대상에서 지원하는 Azure 위치 이름을 영문 소문자와 숫자로 입력하세요.",
     cost: "월 비용 상한 (USD)", costHelp: "계획 수립용 한도입니다. 청구 한도나 예상 비용이 아닙니다.",
     workload: "워크로드 토큰 (선택 사항)",
@@ -1342,7 +1373,45 @@
     if (trimmed.length > 90 || trimmed.endsWith(".") || trimmed.includes("..")) return false;
     return /^[A-Za-z0-9][A-Za-z0-9._()-]{0,89}$/.test(trimmed);
   }
+  function getSelectedInstallTarget() {
+    return qs('input[name="install-target"]:checked')?.value || "console";
+  }
+  function syncInstallTargetUi() {
+    const target = getSelectedInstallTarget();
+    const isHub = target === "lifecycle-hub";
+    if ($("card-target-console")) $("card-target-console").classList.toggle("is-selected", !isHub);
+    if ($("card-target-hub")) $("card-target-hub").classList.toggle("is-selected", isHub);
+    if ($("console-runtime-field")) $("console-runtime-field").hidden = isHub;
+    if ($("console-edition-field")) $("console-edition-field").hidden = isHub;
+    if ($("org-prefix-card")) $("org-prefix-card").hidden = isHub;
+    if ($("hub-entra-config-card")) $("hub-entra-config-card").hidden = !isHub;
+    if (isHub) {
+      const acaRadio = qs('input[name="runtime-platform"][value="container-apps"]');
+      if (acaRadio && !acaRadio.checked) acaRadio.checked = true;
+    }
+    const dbSelfTitle = $("card-db-self-hosted")?.querySelector("strong");
+    const dbSelfDesc = $("card-db-self-hosted")?.querySelector(".seg-card-desc");
+    if (dbSelfTitle && dbSelfDesc) {
+      if (isHub) {
+        dbSelfTitle.textContent = locale === "ko" ? "Azure Files 내구성 상태 (/state, 단일 복제본)" : "Azure Files durable state (/state, single replica)";
+        dbSelfDesc.textContent = locale === "ko" ? "PostgreSQL 서버 없이 Azure Files 마운트로 빠르게 상시 Hub를 운영합니다(저비용·기본값)." : "Runs always-on Hub on a private Azure Files mount without provisioning a PostgreSQL server (low-cost default).";
+      } else {
+        dbSelfTitle.textContent = text("dbSelfHostedTitle");
+        dbSelfDesc.textContent = text("dbSelfHostedDesc");
+      }
+    }
+    syncResourceGroupField(qs('input[name="runtime-platform"]:checked')?.value || "container-apps", resolveActiveRegion());
+  }
   function computeDefaultResourceGroup(runtimeVal, regionVal) {
+    if (getSelectedInstallTarget() === "lifecycle-hub") {
+      const regShort = regionShortClient(regionVal);
+      const srvDefault = status?.guided_profile?.default_resource_group;
+      if (typeof srvDefault === "string" && /^rg-fdai-hub-/.test(srvDefault.trim())) {
+        const m = srvDefault.trim().match(/^rg-fdai-hub-[a-z0-9]+(-[a-f0-9]{6})?$/);
+        if (m) return `rg-fdai-hub-${regShort}${m[1] || ""}`;
+      }
+      return `rg-fdai-hub-${regShort}`;
+    }
     const rtSlug = runtimeVal === "container-apps" ? "aca" : "aks";
     const regSlug = String(regionVal || "westus3").trim().toLowerCase() || "westus3";
     const srvDefault = status?.guided_profile?.default_resource_group;
@@ -2269,6 +2338,43 @@
     }
     if ($("copy-console-url")) $("copy-console-url").hidden = !url;
     if (url) $("console-link").href = url;
+    const isHubReady = status?.guided_profile?.install_target === "lifecycle-hub";
+    if ($("console-link")) {
+      $("console-link").textContent = text(isHubReady ? "openLifecycleHub" : "openConsole");
+    }
+    if ($("copy-console-url")) {
+      $("copy-console-url").textContent = text(isHubReady ? "copyLifecycleHubUrl" : "copyConsoleUrl");
+    }
+    if ($("console-ready-handoff")) {
+      $("console-ready-handoff").hidden = isHubReady;
+    }
+    const hubHandoff = status?.hub_entra_handoff;
+    if ($("hub-entra-handoff-section")) {
+      $("hub-entra-handoff-section").hidden = !(ready && isHubReady && hubHandoff);
+      if (ready && isHubReady && hubHandoff) {
+        const bound = Boolean(hubHandoff.entra_bound);
+        if ($("hub-handoff-status-badge")) {
+          $("hub-handoff-status-badge").textContent = text(bound ? "hubHandoffBound" : "hubHandoffPending");
+          $("hub-handoff-status-badge").dataset.phase = bound ? "ready" : "review";
+        }
+        if ($("hub-handoff-desc")) {
+          $("hub-handoff-desc").textContent = text(bound ? "hubHandoffDescBound" : "hubHandoffDesc");
+        }
+        if ($("hub-handoff-redirect-uri")) {
+          $("hub-handoff-redirect-uri").textContent = hubHandoff.redirect_uri || url || "-";
+        }
+        if ($("hub-handoff-scope")) {
+          $("hub-handoff-scope").textContent = hubHandoff.required_scope || "api://<APP_CLIENT_ID>/Hub.Operator";
+        }
+        if ($("hub-bind-tenant-id") && !$("hub-bind-tenant-id").value) {
+          const activeTid = hubHandoff.entra_tenant_id || status?.accounts?.[0]?.tenant_id || "";
+          if (activeTid) $("hub-bind-tenant-id").value = activeTid;
+        }
+        if ($("hub-bind-client-id") && !$("hub-bind-client-id").value && hubHandoff.entra_client_id) {
+          $("hub-bind-client-id").value = hubHandoff.entra_client_id;
+        }
+      }
+    }
     $("console-unavailable").hidden = Boolean(url);
     controls();
     renderTelemetryAndArch();
@@ -2915,7 +3021,9 @@
   }
 
   function submitTargetPlan() {
-    const runtimePlatform = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+    const installTarget = getSelectedInstallTarget();
+    const isHubTarget = installTarget === "lifecycle-hub";
+    const runtimePlatform = isHubTarget ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
     const dbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(runtimePlatform);
     const edition = $("edition-select")?.value || "lite-observe-alert";
     const subscriptionId = status?.accounts?.[0]?.id;
@@ -2929,6 +3037,33 @@
       }
       if ($("resource-group")) $("resource-group").focus();
       return;
+    }
+    if (isHubTarget) {
+      const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
+      const hubPayload = {
+        install_target: "lifecycle-hub",
+        runtime_platform: "container-apps",
+        database_placement: dbMode === "managed" ? "postgres-flex" : "postgres-aca",
+        subscription_id: subscriptionId,
+        default_lang: locale,
+      };
+      if (qRegion) hubPayload.region = qRegion;
+      if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
+        hubPayload.resource_group = rgInputVal;
+      } else if (rgResetToAuto || (!rgManuallyEdited && status?.guided_profile?.resource_group_mode === "custom")) {
+        hubPayload.resource_group = "";
+      }
+      const appName = $("hub-app-name")?.value?.trim() || "";
+      const hubImg = $("hub-image")?.value?.trim() || "";
+      const hubTid = $("hub-entra-tenant-id")?.value?.trim() || "";
+      const hubCid = $("hub-entra-client-id")?.value?.trim() || "";
+      const hubOids = $("hub-entra-operator-ids")?.value?.trim() || "";
+      if (appName) hubPayload.hub_app_name = appName;
+      if (hubImg) hubPayload.hub_image = hubImg;
+      if (hubTid) hubPayload.hub_entra_tenant_id = hubTid;
+      if (hubCid) hubPayload.hub_entra_client_id = hubCid;
+      if (hubOids) hubPayload.hub_entra_operator_ids = hubOids;
+      return action("install", hubPayload);
     }
     const vnetNameVal = $("vnet-name") ? $("vnet-name").value.trim() : "";
     const vnetCidrVal = $("vnet-cidr") ? $("vnet-cidr").value.trim() : "";
@@ -2983,6 +3118,43 @@
     event.preventDefault();
     submitTargetPlan();
   });
+  root.querySelectorAll('input[name="install-target"]').forEach(el => {
+    el.addEventListener("change", () => {
+      rgManuallyEdited = false;
+      rgResetToAuto = false;
+      syncInstallTargetUi();
+    }, listenerOpts);
+  });
+  if ($("copy-hub-redirect-uri")) {
+    $("copy-hub-redirect-uri").addEventListener("click", () => {
+      const val = status?.hub_entra_handoff?.redirect_uri || status?.console_url || "";
+      if (val) copyWithFeedback($("copy-hub-redirect-uri"), val);
+    }, listenerOpts);
+  }
+  if ($("copy-hub-entra-admin-cli")) {
+    $("copy-hub-entra-admin-cli").addEventListener("click", () => {
+      const val = status?.hub_entra_handoff?.entra_admin_cli_snippet || "";
+      if (val) copyWithFeedback($("copy-hub-entra-admin-cli"), val);
+    }, listenerOpts);
+  }
+  if ($("hub-bind-entra-form")) {
+    $("hub-bind-entra-form").addEventListener("submit", event => {
+      event.preventDefault();
+      const tid = $("hub-bind-tenant-id")?.value?.trim() || "";
+      const cid = $("hub-bind-client-id")?.value?.trim() || "";
+      const oids = $("hub-bind-operator-ids")?.value?.trim() || "";
+      const handoff = status?.hub_entra_handoff || {};
+      const liveEnabled = status?.telemetry?.execute_live_enabled === true;
+      action("bind_hub_entra", {
+        resource_group: handoff.resource_group || status?.guided_profile?.resource_group || "",
+        hub_app_name: handoff.hub_app_name || status?.guided_profile?.hub_app_name || "",
+        entra_tenant_id: tid,
+        entra_client_id: cid,
+        entra_operator_ids: oids,
+        execute_live: liveEnabled,
+      });
+    }, listenerOpts);
+  }
   if ($("copy-console-url")) $("copy-console-url").addEventListener("click", () => copyWithFeedback("copy-console-url", safeConsole(status?.console_url), "copiedConsoleUrl", "copyConsoleUrl"));
   if ($("toggle-perm-btn") && $("perm-drawer")) {
     $("toggle-perm-btn").addEventListener("click", () => {

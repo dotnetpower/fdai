@@ -203,18 +203,21 @@ Then open **`http://127.0.0.1:8021/setup`** in your local browser. Because the b
 
 When you manage multiple FDAI installations over time (signed channel upgrades, rollbacks, and drift checks), deploy Lifecycle Hub itself as a managed service rather than a temporary local tool:
 
-- **Cloud-native Azure deployment (recommended):** Use the Terraform root in [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md) to deploy `fdai-hub` with its own PostgreSQL database, Entra ID authentication (`operator_auth`), HTTPS custom domain, and pull-only signed Release Hub catalog sync.
+- **Guided Setup Wizard deployment (fastest, recommended):** Open **`/setup`** using Option 1 or Option 2, select **Always-on Lifecycle Hub (ACA)** in Step 2, choose durable state storage (**Azure Files durable state** or **Managed PostgreSQL Flexible Server**), and deploy. Supports **2-phase Contributor + Entra Admin handoff**:
+  1. **Phase 1 (Azure Contributor, zero Entra permissions needed):** Leave Entra fields blank to deploy the Container App safely in fail-closed remote standby and obtain its exact HTTPS URL.
+  2. **Phase 2 (Entra Operator Auth handoff):** In Step 4, copy the generated **SPA Redirect URI** or **Entra Admin CLI** snippet for your Entra administrator, then enter the returned Tenant ID and App Client ID and click **Bind Entra Operator Auth** (or run `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only`).
+- **Enterprise Terraform IaC deployment:** Use the Terraform root in [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md) when organizational standards require reviewed Terraform state, custom domains, or signed TUF catalog adoption policies.
 - **Dedicated customer Linux VM (`systemd`):** Run `fdai-hub` under `systemd` bound to `127.0.0.1:8021` behind an internal HTTPS reverse proxy (Nginx or Caddy) with Entra ID authentication configured via `FDAI_ENTRA_TENANT_ID` and `FDAI_HUB_REMOTE_ORIGIN`.
 
 ## Walkthrough: 4-step Setup Wizard (`/setup`)
 
 1. **Step 1 - Connect Azure:** Click **Refresh active subscription** (or **Sign in to Azure**) to bind the active Azure CLI subscription.
 2. **Step 2 - Choose target & naming convention:**
-   - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** or **Managed PostgreSQL Flexible Server**).
-   - In the **Organization (Prefix) & Resource Naming** card, pick **CAF Default**, **Org Standard** (enter your org code such as `acme`, system code, and optional env code), or **Custom Template** (combine tokens like `{org}`, `{system}`, `{system_short}`, `{env}`, `{region}`, `{type}`, `{role}`, `{mgmt}`, `{zone}`, `{index}`, `{uniq}` and export/import JSON profiles).
-   - Confirm the auto-populated **Target resource group** and **Target Virtual Network (VNet)**, then expand the naming preview table to verify or override every generated resource name before creation (all 20 ACA+self-hosted resources or 11 AKS+managed resources, with length and ARM validation).
+   - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
+   - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
+   - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
 3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes), then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
-4. **Step 4 - Ready:** Copy or open the verified HTTPS FDAI Console URL.
+4. **Step 4 - Ready:** Copy or open the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
 
 ## Common options & environment variables
 

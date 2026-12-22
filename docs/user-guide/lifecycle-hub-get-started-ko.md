@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 2e3417e0b46df1f4189ff3711099b272db43585e
+translation_source_sha: 3ae9ef0412523cbb7438c2d7bda7b977083c9d3f
 translation_revised: 2026-12-22
 ---
 
@@ -206,18 +206,21 @@ az network bastion tunnel \
 
 여러 FDAI 설치본의 서명된 채널 업그레이드, 롤백, 드리프트 감시를 지속적으로 운영해야 한다면 일회성 로컬 실행 대신 관리형 상시 서비스로 배포하세요:
 
-- **클라우드 네이티브 Azure 배포 (권장):** [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md)의 Terraform 구성을 사용해 전용 PostgreSQL, Entra ID 인증(`operator_auth`), HTTPS 커스텀 도메인, 풀 전용 서명 카탈로그 동기화를 갖춘 `fdai-hub`를 배포합니다.
+- **설치 마법사(`/setup`) 원클릭 배포 (가장 간편, 권장):** 방법 1 또는 방법 2로 **`/setup`** 을 연 뒤 2단계에서 **상시 Lifecycle Hub (ACA)** 를 선택하고 상태 저장소(**Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 골라 바로 배포합니다. **Contributor + Entra 담당자 2단계 핸드오프**를 기본 지원합니다:
+  1. **1단계 (Azure Contributor, Entra 권한 불필요):** Entra 항목을 비워 두고 배포하면 안전 잠금(fail-closed) 대기 상태로 Container App이 먼저 배포되고 정확한 HTTPS 주소가 발급됩니다.
+  2. **2단계 (Entra 운영자 인증 핸드오프):** 4단계 화면에서 자동 생성된 **SPA Redirect URI** 또는 **Entra 담당자 CLI** 명령을 복사해 Entra 담당자에게 전달한 뒤, 발급받은 Tenant ID와 App Client ID를 입력하고 **Entra 운영자 인증 연결**을 누르면 완료됩니다(또는 `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only` 실행).
+- **엔터프라이즈 Terraform IaC 배포:** 사내 표준상 검토된 Terraform 상태 파일, 커스텀 도메인, 또는 서명된 TUF 카탈로그 자동 채택 정책이 필요한 경우 [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md)를 사용합니다.
 - **고객사 전용 Linux VM (`systemd`):** `fdai-hub`를 `127.0.0.1:8021`로 바인딩한 `systemd` 서비스로 구동하고, 앞단에 사내 HTTPS 리버스 프록시(Nginx 또는 Caddy)와 Entra ID 인증(`FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN`)을 구성합니다.
 
 ## 4단계 설치 마법사 (`/setup`) 진행 순서
 
 1. **1단계 - Azure 연결:** **현재 구독 새로 고침** (또는 **Azure 로그인**)을 클릭해 활성 Azure CLI 구독을 연결합니다.
 2. **2단계 - 설치 대상 및 리소스 명명 규칙 선택:**
-   - 런타임(**ACA** 또는 **AKS**)과 동일 리전 데이터베이스(**자체 호스팅 PostgreSQL 16** 또는 **관리형 PostgreSQL Flexible Server**)를 선택합니다.
-   - **조직(Prefix) · 리소스 명명 규칙** 카드에서 **기본 CAF**, **조직 표준**(`acme` 같은 조직 코드, 시스템 코드, 선택 환경 코드 입력), 또는 **커스텀 템플릿**(`{org}`, `{system}`, `{system_short}`, `{env}`, `{region}`, `{type}`, `{role}`, `{mgmt}`, `{zone}`, `{index}`, `{uniq}` 토큰 조합 및 JSON 프로필 내보내기/불러오기)을 선택합니다.
-   - 자동 생성된 **설치 리소스 그룹**과 **대상 가상 네트워크(VNet)**를 확인하고, 전체 리소스 이름 미리보기 표를 열어 생성될 모든 리소스(ACA+자체 호스팅 PG 20종 또는 AKS+관리형 PG 11종)의 이름, 길이 제한, ARM 규칙 검증 결과를 확인하거나 개별 수정합니다.
+   - 배포할 대상(**FDAI 관리 콘솔** 또는 **상시 Lifecycle Hub (ACA)**)을 선택합니다.
+   - 런타임(**ACA** 또는 **AKS**)과 동일 리전 저장소(**자체 호스팅 PostgreSQL 16** / **Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 선택합니다.
+   - 콘솔 배포 시 **조직(Prefix) · 리소스 명명 규칙** 카드에서 **기본 CAF**, **조직 표준**, 또는 **커스텀 템플릿**을 선택해 생성 전 리소스 이름을 검증합니다. 상시 Lifecycle Hub 배포 시에는 필요에 따라 **상시 Hub 세부 설정**을 열어 Container App 이름, 이미지, 또는 인라인 Entra 운영자 인증을 지정할 수 있습니다.
 3. **3단계 - 계획 검토 및 실행:** 계획 다이제스트에 잠긴 정확한 리소스 이름 목록을 검토합니다. 먼저 **드라이런 검증**으로 Azure 변경 없이 점검한 뒤, `FDAI_BOOTSTRAP_EXECUTE=1` 모드에서 **실제 Azure에 배포**를 실행합니다.
-4. **4단계 - 설치 완료:** 검증된 HTTPS FDAI Console 주소를 복사하거나 바로 엽니다.
+4. **4단계 - 설치 완료:** 검증된 HTTPS 주소(FDAI Console 또는 상시 Lifecycle Hub)를 복사하거나 바로 엽니다. 인라인 Entra 인증 없이 배포한 상시 Lifecycle Hub라면 이 화면에서 바로 **2단계: Entra 운영자 인증 핸드오프**를 마무리할 수 있습니다.
 
 ## 주요 옵션 및 환경 변수
 
