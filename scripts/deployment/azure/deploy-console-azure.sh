@@ -2121,6 +2121,33 @@ print_azure_rbac_handoff() {
   } >&2
 }
 
+# Checks whether a role assignment exists at $scope, falling back to RG-scoped
+# `--include-inherited` for RG-scoped Contributor identities (User or UAMI) that
+# lack subscription-level Microsoft.Authorization/roleAssignments/read.
+has_role_assignment_with_rg_fallback() {
+  local principal_id="$1"
+  local role_name="$2"
+  local scope="$3"
+  if az role assignment list \
+    --assignee "$principal_id" \
+    --role "$role_name" \
+    --scope "$scope" \
+    --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+    return 0
+  fi
+  if [[ "$scope" == "/subscriptions/${SUB_ID}" && -n "${RG:-}" ]]; then
+    if az role assignment list \
+      --assignee "$principal_id" \
+      --role "$role_name" \
+      --scope "/subscriptions/${SUB_ID}/resourceGroups/${RG}" \
+      --include-inherited \
+      --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
 # Fail-closed RBAC role assignment helper with AAD principal propagation retry & readback proof.
 ensure_role_assignment_with_readback() {
   local principal_id="$1"
@@ -2129,11 +2156,7 @@ ensure_role_assignment_with_readback() {
   local label="$4"
   local attempt err_out
   for attempt in $(seq 1 12); do
-    if az role assignment list \
-      --assignee "$principal_id" \
-      --role "$role_name" \
-      --scope "$scope" \
-      --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+    if has_role_assignment_with_rg_fallback "$principal_id" "$role_name" "$scope"; then
       echo "[deploy-console-azure] RBAC verified: ${label} -> ${role_name} @ ${scope}"
       return 0
     fi
@@ -2146,11 +2169,7 @@ ensure_role_assignment_with_readback() {
     local rc=$?
     set -e
     if [[ "$rc" -eq 0 ]] || echo "$err_out" | grep -qi "RoleAssignmentExists"; then
-      if az role assignment list \
-        --assignee "$principal_id" \
-        --role "$role_name" \
-        --scope "$scope" \
-        --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+      if has_role_assignment_with_rg_fallback "$principal_id" "$role_name" "$scope"; then
         echo "[deploy-console-azure] RBAC verified: ${label} -> ${role_name} @ ${scope}"
         return 0
       fi

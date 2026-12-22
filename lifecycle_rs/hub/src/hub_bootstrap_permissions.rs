@@ -1242,6 +1242,20 @@ pub async fn verify_privileged_handoff(
     }
     if category == "rbac_role_assignment_denied" {
         let parsed = parse_rbac_handoff_commands(handoff_commands);
+        // Collect any RG scopes referenced in the handoff (e.g. AcrPull on an ACR inside the RG)
+        // so RG-scoped Contributor identities (User or UAMI) lacking subscription-level
+        // roleAssignments/read can still verify inherited subscription-level assignments via
+        // `--scope /subscriptions/{sub}/resourceGroups/{rg} --include-inherited`.
+        let rg_fallback_scopes: BTreeSet<String> = parsed
+            .iter()
+            .filter_map(|p| {
+                let lower = p.scope.to_ascii_lowercase();
+                let rg_idx = lower.find("/resourcegroups/")?;
+                let after = &p.scope[rg_idx + "/resourcegroups/".len()..];
+                let rg_name = after.split('/').next().filter(|s| !s.is_empty())?;
+                Some(format!("{}/resourceGroups/{rg_name}", &p.scope[..rg_idx]))
+            })
+            .collect();
         let mut by_assignee: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let unique_assignees: BTreeSet<String> = parsed
             .iter()
@@ -1275,9 +1289,47 @@ pub async fn verify_privileged_handoff(
                 ])
                 .await
             };
-            let list = res
+            let mut list = res
                 .and_then(|v| v.as_array().cloned())
                 .unwrap_or_default();
+            if list.is_empty() {
+                for rg_scope in &rg_fallback_scopes {
+                    let rg_res = if let Some(sub) = subscription_id.filter(|s| is_valid_uuid_like(s)) {
+                        run_az_json(&[
+                            "role",
+                            "assignment",
+                            "list",
+                            "--assignee",
+                            &assignee,
+                            "--scope",
+                            rg_scope,
+                            "--include-inherited",
+                            "--subscription",
+                            sub,
+                            "-o",
+                            "json",
+                        ])
+                        .await
+                    } else {
+                        run_az_json(&[
+                            "role",
+                            "assignment",
+                            "list",
+                            "--assignee",
+                            &assignee,
+                            "--scope",
+                            rg_scope,
+                            "--include-inherited",
+                            "-o",
+                            "json",
+                        ])
+                        .await
+                    };
+                    if let Some(arr) = rg_res.and_then(|v| v.as_array().cloned()) {
+                        list.extend(arr);
+                    }
+                }
+            }
             by_assignee.insert(assignee, list);
         }
         return evaluate_rbac_handoff_verification(&parsed, &by_assignee);
