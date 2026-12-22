@@ -663,6 +663,11 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
     } else {
         effective_rg
     };
+    let rg_mode = if rg_mode == "custom" || (s.naming.is_custom_active() && effective_rg != default_rg) {
+        "custom"
+    } else {
+        "auto"
+    };
     let default_vnet_name = planned_resources
         .iter()
         .find(|r| r.key == "vnet")
@@ -678,7 +683,9 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         .filter(|v| !v.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| default_vnet_name.clone());
-    let vnet_name_mode = if s.vnet_name.as_deref().is_some_and(|v| !v.trim().is_empty()) {
+    let vnet_name_mode = if s.vnet_name.as_deref().is_some_and(|v| !v.trim().is_empty())
+        || s.naming.is_custom_active()
+    {
         "custom"
     } else {
         "auto"

@@ -1096,3 +1096,108 @@ fn release_version_validation_and_newest_semver_ordering_work() {
         .collect();
     assert_eq!(ids, vec!["0.5.4", "0.5.2", "0.5.1", "0.5.0"]);
 }
+
+#[tokio::test]
+async fn custom_naming_stays_consistent_across_status_review_and_preflight_with_toolchain_meta() {
+    let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+        }
+    };
+
+    let (_, st_json) = send("GET", "/setup/api/status", vec![], None).await;
+    let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
+    let origin = format!("http://127.0.0.1:{port}");
+
+    let (inst_code, inst_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(json!({
+            "action": "install",
+            "payload": {
+                "runtime_platform": "container-apps",
+                "database_placement": "postgres-aca",
+                "region": "koreacentral",
+                "naming": {
+                    "mode": "custom",
+                    "org_code": "hictest",
+                    "system_code": "fdai",
+                    "env_code": "prd"
+                }
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(inst_code, StatusCode::OK);
+    assert_eq!(inst_json["guided_profile"]["resource_group"], "hictest-fdai-rg-prd");
+    assert_eq!(inst_json["guided_profile"]["resource_group_mode"], "custom");
+    assert_eq!(inst_json["guided_profile"]["vnet_name_mode"], "custom");
+    assert_eq!(inst_json["review"]["target"]["resource_group"], "hictest-fdai-rg-prd");
+    assert_eq!(inst_json["review"]["target"]["resource_group_mode"], "custom");
+
+    let (pf_code, pf_json) = send("GET", "/setup/api/preflight", vec![], None).await;
+    assert_eq!(pf_code, StatusCode::OK);
+    assert_eq!(pf_json["ready_for_plan"], true);
+    let checks = pf_json["checks"].as_array().unwrap();
+    let rg_chk = checks.iter().find(|c| c["id"] == "target-resource-group").unwrap();
+    assert!(rg_chk["detail"].as_str().unwrap().contains("hictest-fdai-rg-prd"));
+    assert!(rg_chk["detail_ko"].as_str().unwrap().contains("hictest-fdai-rg-prd"));
+    assert!(checks.iter().all(|c| c["detail_ko"].as_str().is_some_and(|s| !s.is_empty())));
+
+    let tc_meta = pf_json["toolchain_meta"].as_array().unwrap();
+    let find_tool = |name: &str| tc_meta.iter().find(|t| t["tool"] == name).unwrap();
+    assert_eq!(find_tool("az")["required"], true);
+    assert_eq!(find_tool("kubectl")["required"], false);
+    assert_eq!(find_tool("psql")["required"], false);
+    assert_eq!(find_tool("docker")["required"], false);
+
+    // Switch to AKS + managed PostgreSQL and verify kubectl & psql become required.
+    let (cfg_code, _) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin), ("x-fdai-csrf", csrf)],
+        Some(json!({
+            "action": "configure",
+            "payload": {
+                "runtime_platform": "aks",
+                "database_placement": "postgres-flex",
+                "region": "koreacentral"
+            }
+        }).to_string()),
+    )
+    .await;
+    assert_eq!(cfg_code, StatusCode::OK);
+    let (pf2_code, pf2_json) = send("GET", "/setup/api/preflight", vec![], None).await;
+    assert_eq!(pf2_code, StatusCode::OK);
+    let tc_meta2 = pf2_json["toolchain_meta"].as_array().unwrap();
+    let find_tool2 = |name: &str| tc_meta2.iter().find(|t| t["tool"] == name).unwrap();
+    assert_eq!(find_tool2("kubectl")["required"], true);
+    assert_eq!(find_tool2("psql")["required"], true);
+    assert_eq!(find_tool2("docker")["required"], false);
+
+    srv.abort();
+}
