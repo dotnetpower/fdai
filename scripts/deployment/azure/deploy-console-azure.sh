@@ -1404,9 +1404,12 @@ done
 
 account_args=()
 if [[ -n "$SUBSCRIPTION_ID" ]]; then account_args=(--subscription "$SUBSCRIPTION_ID"); fi
-ACCOUNT_JSON="$(az account show "${account_args[@]}" --query '{subscription_id:id,tenant_id:tenantId}' -o json)"
+ACCOUNT_JSON="$(az account show "${account_args[@]}" --query '{subscription_id:id,tenant_id:tenantId,user_name:user.name,user_type:user.type}' -o json)"
 SUB_ID="$(jq -er '.subscription_id | strings | select(length > 0) | ascii_downcase' <<<"$ACCOUNT_JSON")"
 TENANT_ID="$(jq -er '.tenant_id | strings | select(length > 0) | ascii_downcase' <<<"$ACCOUNT_JSON")"
+ACTIVE_AZ_USER="$(jq -r '.user_name // "unknown"' <<<"$ACCOUNT_JSON")"
+ACTIVE_AZ_USER_TYPE="$(jq -r '.user_type // "unknown"' <<<"$ACCOUNT_JSON")"
+echo "[deploy-console-azure] Active Azure CLI identity: ${ACTIVE_AZ_USER} (type=${ACTIVE_AZ_USER_TYPE}, subscription=${SUB_ID}, tenant=${TENANT_ID})"
 # Pin every Azure mutation to the account that supplies the installation binding.
 az() { command az "$@" --subscription "$SUB_ID"; }
 if [[ -n "${ENROLLMENT_TENANT:-}" ]]; then
@@ -1944,7 +1947,7 @@ ensure_role_assignment_with_readback() {
         return 0
       fi
     elif echo "$err_out" | grep -qiE "AuthorizationFailed|roleAssignments/write"; then
-      echo "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write (${label} -> ${role_name} @ ${scope}): ${err_out}" >&2
+      echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Authorization/roleAssignments/write (${label} -> ${role_name} @ ${scope}): ${err_out}" >&2
       print_azure_rbac_handoff "$principal_id" "$role_name" "$scope"
       exit 1
     fi
