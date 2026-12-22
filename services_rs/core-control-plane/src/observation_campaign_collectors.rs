@@ -170,6 +170,8 @@ impl ObservationCampaignCollectorsState {
         let now_iso = format_utc_rfc3339_now();
         let token_res = acquire_arm_token().await;
         let effective_subs = load_effective_subscriptions(dsn, &self.subscriptions).await;
+        let rg_allow_map =
+            crate::azure_log_observer_telemetry::load_saved_scope_rg_map_from_pg(dsn).await;
         let primary_sub = effective_subs.first().cloned();
         let subs_slice: Vec<String> = effective_subs
             .into_iter()
@@ -184,16 +186,16 @@ impl ObservationCampaignCollectorsState {
         let cost_reused_from_cooldown = cached_cost.is_some();
 
         let ((rh, rh_degraded_rids), (sh, sh_active_events), (cost, cost_rows), rec, net, guest) = tokio::join!(
-            probe_resource_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_resource_health_multi(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), &now_iso),
             probe_service_health_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
             async {
                 if let Some(existing) = cached_cost {
                     (existing, Vec::new())
                 } else {
-                    probe_cost_management_multi(&subs_slice, token_res.as_deref().ok(), &now_iso).await
+                    probe_cost_management_multi(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), &now_iso).await
                 }
             },
-            probe_recovery_vaults_multi(&subs_slice, token_res.as_deref().ok(), &now_iso),
+            probe_recovery_vaults_multi(&subs_slice, &rg_allow_map, token_res.as_deref().ok(), &now_iso),
             probe_network_config_from_pg(dsn, &now_iso),
             probe_guest_logs_from_pg(dsn, &now_iso),
         );
@@ -673,7 +675,7 @@ async fn arm_request_json(
             return serde_json::from_slice::<Value>(&bytes)
                 .map_err(|e| format!("arm json parse error: {e}"));
         }
-        last_err = format!("arm http status {status}");
+        last_err = format_arm_http_error(status, &bytes);
         if crate::azure_log_observer_telemetry::is_retryable_azure_status(status)
             && attempt + 1 < MAX_ARM_HTTP_ATTEMPTS
         {
@@ -689,6 +691,43 @@ async fn arm_request_json(
         return Err(last_err);
     }
     Err(last_err)
+}
+
+/// Formats a non-2xx Azure ARM HTTP error preserving structured `error.code` and a bounded,
+/// sanitized message snippet (<=240 chars) so RBAC/RP/policy blocks remain actionable.
+#[must_use]
+pub fn format_arm_http_error(status: u16, body: &[u8]) -> String {
+    let snippet = if let Ok(val) = serde_json::from_slice::<Value>(body) {
+        let err_obj = val.get("error").unwrap_or(&val);
+        let code = err_obj
+            .get("code")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let msg = err_obj
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        match (code.is_empty(), msg.is_empty()) {
+            (false, false) => format!("{code}: {msg}"),
+            (false, true) => code.to_string(),
+            (true, false) => msg.to_string(),
+            (true, true) => String::new(),
+        }
+    } else {
+        String::from_utf8_lossy(body).trim().to_string()
+    };
+    let clean: String = snippet
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(240)
+        .collect();
+    if clean.trim().is_empty() {
+        format!("arm http status {status}")
+    } else {
+        format!("arm http status {status}: {}", clean.trim())
+    }
 }
 
 #[must_use]
@@ -853,22 +892,24 @@ async fn arm_get_paginated_values(initial_url: &str, token: &str) -> Result<Vec<
 
 async fn probe_resource_health_multi(
     subs: &[String],
+    rg_allow_map: &std::collections::BTreeMap<String, Vec<String>>,
     token: Option<&str>,
     now_iso: &str,
 ) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
     if subs.is_empty() {
-        return probe_resource_health(None, token, now_iso).await;
+        return probe_resource_health(None, None, token, now_iso).await;
     }
     let sem = Arc::new(tokio::sync::Semaphore::new(CAMPAIGN_PROBE_CONCURRENCY));
     let mut set = tokio::task::JoinSet::new();
     for sub in subs {
         let permit_sem = Arc::clone(&sem);
         let sub_owned = sub.clone();
+        let rgs_owned = rg_allow_map.get(&sub.to_ascii_lowercase()).cloned();
         let tok_owned = token.map(String::from);
         let now_owned = now_iso.to_string();
         set.spawn(async move {
             let _permit = permit_sem.acquire_owned().await;
-            probe_resource_health(Some(&sub_owned), tok_owned.as_deref(), &now_owned).await
+            probe_resource_health(Some(&sub_owned), rgs_owned.as_deref(), tok_owned.as_deref(), &now_owned).await
         });
     }
     let mut outcomes = Vec::with_capacity(subs.len());
@@ -915,22 +956,24 @@ async fn probe_service_health_multi(
 
 async fn probe_cost_management_multi(
     subs: &[String],
+    rg_allow_map: &std::collections::BTreeMap<String, Vec<String>>,
     token: Option<&str>,
     now_iso: &str,
 ) -> (DomainCollectorOutcome, Vec<ObservedCostRow>) {
     if subs.is_empty() {
-        return probe_cost_management(None, token, now_iso).await;
+        return probe_cost_management(None, None, token, now_iso).await;
     }
     let sem = Arc::new(tokio::sync::Semaphore::new(CAMPAIGN_PROBE_CONCURRENCY));
     let mut set = tokio::task::JoinSet::new();
     for sub in subs {
         let permit_sem = Arc::clone(&sem);
         let sub_owned = sub.clone();
+        let rgs_owned = rg_allow_map.get(&sub.to_ascii_lowercase()).cloned();
         let tok_owned = token.map(String::from);
         let now_owned = now_iso.to_string();
         set.spawn(async move {
             let _permit = permit_sem.acquire_owned().await;
-            probe_cost_management(Some(&sub_owned), tok_owned.as_deref(), &now_owned).await
+            probe_cost_management(Some(&sub_owned), rgs_owned.as_deref(), tok_owned.as_deref(), &now_owned).await
         });
     }
     let mut outcomes = Vec::with_capacity(subs.len());
@@ -946,22 +989,24 @@ async fn probe_cost_management_multi(
 
 async fn probe_recovery_vaults_multi(
     subs: &[String],
+    rg_allow_map: &std::collections::BTreeMap<String, Vec<String>>,
     token: Option<&str>,
     now_iso: &str,
 ) -> DomainCollectorOutcome {
     if subs.is_empty() {
-        return probe_recovery_vaults(None, token, now_iso).await;
+        return probe_recovery_vaults(None, None, token, now_iso).await;
     }
     let sem = Arc::new(tokio::sync::Semaphore::new(CAMPAIGN_PROBE_CONCURRENCY));
     let mut set = tokio::task::JoinSet::new();
     for sub in subs {
         let permit_sem = Arc::clone(&sem);
         let sub_owned = sub.clone();
+        let rgs_owned = rg_allow_map.get(&sub.to_ascii_lowercase()).cloned();
         let tok_owned = token.map(String::from);
         let now_owned = now_iso.to_string();
         set.spawn(async move {
             let _permit = permit_sem.acquire_owned().await;
-            probe_recovery_vaults(Some(&sub_owned), tok_owned.as_deref(), &now_owned).await
+            probe_recovery_vaults(Some(&sub_owned), rgs_owned.as_deref(), tok_owned.as_deref(), &now_owned).await
         });
     }
     let mut outcomes = Vec::with_capacity(subs.len());
@@ -991,6 +1036,7 @@ async fn probe_resource_health_via_arg(sub: &str, token: &str) -> Result<Vec<Val
 
 async fn probe_resource_health(
     sub_id: Option<&str>,
+    rg_allowlist: Option<&[String]>,
     token: Option<&str>,
     now_iso: &str,
 ) -> (DomainCollectorOutcome, Vec<(String, String, String)>) {
@@ -1001,13 +1047,37 @@ async fn probe_resource_health(
         );
     };
     let started = Instant::now();
-    let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.ResourceHealth/availabilityStatuses?api-version=2024-02-01");
-    let res = match arm_get_paginated_values(&url, tok).await {
-        Ok(items) => Ok(items),
-        Err(arm_err) => match probe_resource_health_via_arg(sub, tok).await {
-            Ok(arg_items) => Ok(arg_items),
-            Err(_) => Err(arm_err),
-        },
+    let res = if let Some(rgs) = rg_allowlist.filter(|r| !r.is_empty()) {
+        // C2: RG-scoped Resource Health collection
+        let mut combined = Vec::new();
+        let mut any_ok = false;
+        let mut last_err = None;
+        for rg in rgs {
+            let rg_url = format!(
+                "{ARM_BASE_URL}/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.ResourceHealth/availabilityStatuses?api-version=2024-02-01"
+            );
+            match arm_get_paginated_values(&rg_url, tok).await {
+                Ok(mut items) => {
+                    any_ok = true;
+                    combined.append(&mut items);
+                }
+                Err(err) => last_err = Some(err),
+            }
+        }
+        if any_ok {
+            Ok(combined)
+        } else {
+            Err(last_err.unwrap_or_else(|| String::from("rg_resource_health_failed")))
+        }
+    } else {
+        let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.ResourceHealth/availabilityStatuses?api-version=2024-02-01");
+        match arm_get_paginated_values(&url, tok).await {
+            Ok(items) => Ok(items),
+            Err(arm_err) => match probe_resource_health_via_arg(sub, tok).await {
+                Ok(arg_items) => Ok(arg_items),
+                Err(_) => Err(arm_err),
+            },
+        }
     };
     match res {
         Ok(items) => {
@@ -1112,6 +1182,7 @@ async fn probe_service_health(
 
 async fn probe_cost_management(
     sub_id: Option<&str>,
+    rg_allowlist: Option<&[String]>,
     token: Option<&str>,
     now_iso: &str,
 ) -> (DomainCollectorOutcome, Vec<ObservedCostRow>) {
@@ -1122,7 +1193,6 @@ async fn probe_cost_management(
         );
     };
     let started = Instant::now();
-    let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.CostManagement/query?api-version=2023-11-01");
     let body = json!({
         "type": "ActualCost",
         "timeframe": "MonthToDate",
@@ -1136,12 +1206,42 @@ async fn probe_cost_management(
         }
     })
     .to_string();
-    match arm_request_json(Method::POST, &url, tok, Some(body)).await {
-        Ok(val) => {
-            let rows_slice = val
-                .pointer("/properties/rows")
-                .and_then(Value::as_array)
-                .map_or(&[][..], Vec::as_slice);
+    let cost_res: Result<Vec<Value>, String> = if let Some(rgs) = rg_allowlist.filter(|r| !r.is_empty()) {
+        // C2: RG-scoped Cost Management query (works without subscription-level Cost Management Reader).
+        let mut combined_rows = Vec::new();
+        let mut any_ok = false;
+        let mut last_err = None;
+        for rg in rgs.iter().take(16) {
+            let rg_url = format!("{ARM_BASE_URL}/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.CostManagement/query?api-version=2023-11-01");
+            match arm_request_json(Method::POST, &rg_url, tok, Some(body.clone())).await {
+                Ok(val) => {
+                    any_ok = true;
+                    if let Some(arr) = val.pointer("/properties/rows").and_then(Value::as_array) {
+                        combined_rows.extend(arr.iter().cloned());
+                    }
+                }
+                Err(err) => last_err = Some(err),
+            }
+        }
+        if any_ok {
+            Ok(combined_rows)
+        } else {
+            Err(last_err.unwrap_or_else(|| String::from("rg_cost_query_failed")))
+        }
+    } else {
+        let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.CostManagement/query?api-version=2023-11-01");
+        arm_request_json(Method::POST, &url, tok, Some(body))
+            .await
+            .map(|val| {
+                val.pointer("/properties/rows")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+            })
+    };
+    match cost_res {
+        Ok(rows_vec) => {
+            let rows_slice = rows_vec.as_slice();
             let mut out = Vec::new();
             let mut sub_total = 0.0_f64;
             for r in rows_slice.iter().take(64) {
@@ -1198,6 +1298,7 @@ async fn probe_cost_management(
 
 async fn probe_recovery_vaults(
     sub_id: Option<&str>,
+    rg_allowlist: Option<&[String]>,
     token: Option<&str>,
     now_iso: &str,
 ) -> DomainCollectorOutcome {
@@ -1205,8 +1306,30 @@ async fn probe_recovery_vaults(
         return unconfigured_outcome("recovery", "recovery", "Vidar", now_iso, "subscription_or_token_unavailable");
     };
     let started = Instant::now();
-    let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.RecoveryServices/vaults?api-version=2024-04-01");
-    match arm_get_paginated_values(&url, tok).await {
+    let vaults_res = if let Some(rgs) = rg_allowlist.filter(|r| !r.is_empty()) {
+        let mut combined = Vec::new();
+        let mut any_ok = false;
+        let mut last_err = None;
+        for rg in rgs {
+            let rg_url = format!("{ARM_BASE_URL}/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.RecoveryServices/vaults?api-version=2024-04-01");
+            match arm_get_paginated_values(&rg_url, tok).await {
+                Ok(mut items) => {
+                    any_ok = true;
+                    combined.append(&mut items);
+                }
+                Err(err) => last_err = Some(err),
+            }
+        }
+        if any_ok {
+            Ok(combined)
+        } else {
+            Err(last_err.unwrap_or_else(|| String::from("rg_recovery_vaults_failed")))
+        }
+    } else {
+        let url = format!("{ARM_BASE_URL}/subscriptions/{sub}/providers/Microsoft.RecoveryServices/vaults?api-version=2024-04-01");
+        arm_get_paginated_values(&url, tok).await
+    };
+    match vaults_res {
         Ok(items) => {
             let mut degraded = items
                 .iter()
@@ -1218,14 +1341,22 @@ async fn probe_recovery_vaults(
                 .count() as u64;
             // Also probe recent Failed Backup Jobs inside up to 8 vaults (vault provisioningState alone misses backup failures!)
             let mut failed_backup_jobs = 0u64;
+            let mut backup_job_probe_err: Option<String> = None;
             for vault in items.iter().take(8) {
                 if let Some(vid) = vault.get("id").and_then(Value::as_str).filter(|s| s.starts_with("/subscriptions/")) {
                     let jobs_url = format!(
                         "{ARM_BASE_URL}{vid}/backupJobs?api-version=2024-04-01&$filter=status%20eq%20'Failed'"
                     );
-                    if let Ok(jobs_val) = arm_request_json(Method::GET, &jobs_url, tok, None).await {
-                        let cnt = jobs_val.get("value").and_then(Value::as_array).map_or(0, Vec::len) as u64;
-                        failed_backup_jobs = failed_backup_jobs.saturating_add(cnt);
+                    match arm_request_json(Method::GET, &jobs_url, tok, None).await {
+                        Ok(jobs_val) => {
+                            let cnt = jobs_val.get("value").and_then(Value::as_array).map_or(0, Vec::len) as u64;
+                            failed_backup_jobs = failed_backup_jobs.saturating_add(cnt);
+                        }
+                        Err(err) => {
+                            if backup_job_probe_err.is_none() {
+                                backup_job_probe_err = Some(format!("backup_jobs_probe_failed: {err}"));
+                            }
+                        }
                     }
                 }
             }
@@ -1262,14 +1393,24 @@ async fn probe_recovery_vaults(
                 source_id: String::from("recovery"),
                 domain: String::from("recovery"),
                 owner_agent: String::from("Vidar"),
-                status: if failed_backup_jobs > 0 { String::from("degraded") } else { String::from("healthy") },
-                coverage: String::from("ready"),
+                status: if failed_backup_jobs > 0 {
+                    String::from("degraded")
+                } else if backup_job_probe_err.is_some() {
+                    String::from("partial_degraded")
+                } else {
+                    String::from("healthy")
+                },
+                coverage: if backup_job_probe_err.is_some() {
+                    String::from("partial")
+                } else {
+                    String::from("ready")
+                },
                 freshness: String::from("fresh"),
                 items_observed: items.len() as u64,
                 degraded_items: degraded,
                 duration_ms: started.elapsed().as_millis() as u64,
                 observed_at: now_iso.to_string(),
-                error: None,
+                error: backup_job_probe_err,
             }
         }
         Err(err) => DomainCollectorOutcome {
@@ -1643,5 +1784,15 @@ mod tests {
         assert_eq!(iso.len(), 20);
         assert!(iso.ends_with("T00:00:00Z"));
         assert!(iso.starts_with("20"));
+    }
+
+    #[test]
+    fn format_arm_http_error_extracts_azure_code_and_sanitizes_body() {
+        let body = br#"{"error":{"code":"AuthorizationFailed","message":"The client does not have authorization to perform action 'Microsoft.CostManagement/query/action'.\nDenied."}}"#;
+        let formatted = format_arm_http_error(403, body);
+        assert!(formatted.starts_with("arm http status 403: AuthorizationFailed:"));
+        assert!(!formatted.contains('\n'));
+        assert!(formatted.len() <= 270);
+        assert_eq!(format_arm_http_error(500, b""), "arm http status 500");
     }
 }

@@ -222,16 +222,17 @@ fn format_rfc3339_from_unix_secs(unix_secs: i64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-async fn paginate_graph_collection(
+async fn paginate_graph_collection_ex(
     graph_base: &str,
     initial_url: String,
     graph_token: &str,
     max_pages: usize,
-) -> (bool, Vec<Value>) {
+) -> (bool, Vec<Value>, Option<String>) {
     let mut next_url = Some(initial_url);
     let mut visited: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     let mut rows: Vec<Value> = Vec::new();
     let mut succeeded = false;
+    let mut first_err: Option<String> = None;
     for _ in 0..max_pages.max(1) {
         let Some(url) = next_url.take() else {
             break;
@@ -264,12 +265,26 @@ async fn paginate_graph_collection(
                     }
                 }
             }
-            Err(_) => {
+            Err(err) => {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
                 break;
             }
         }
     }
-    (succeeded, rows)
+    (succeeded, rows, first_err)
+}
+
+async fn paginate_graph_collection(
+    graph_base: &str,
+    initial_url: String,
+    graph_token: &str,
+    max_pages: usize,
+) -> (bool, Vec<Value>) {
+    let (ok, rows, _) =
+        paginate_graph_collection_ex(graph_base, initial_url, graph_token, max_pages).await;
+    (ok, rows)
 }
 
 /// Live read-only multi-surface telemetry collector supporting zero-config multi-workspace
@@ -462,16 +477,24 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                         ("riskyUsers", "/v1.0/identityProtection/riskyUsers?$top=100"),
                     ];
                     for (wrapper_key, rel_path) in wave1_paginated {
-                        let (ok, rows) = paginate_graph_collection(
+                        let (ok, rows, err_opt) = paginate_graph_collection_ex(
                             &graph_base,
                             format!("{graph_base}{rel_path}"),
                             &graph_token,
                             4,
                         )
                         .await;
-                        if ok && !rows.is_empty() {
-                            let wrapped = json!({ wrapper_key: rows });
-                            signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                        if ok {
+                            if !rows.is_empty() {
+                                let wrapped = json!({ wrapper_key: rows });
+                                signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                            }
+                        } else if err_opt.as_deref().is_some_and(|e| {
+                            e.contains("403")
+                                || e.contains("Authorization_RequestDenied")
+                                || e.to_ascii_lowercase().contains("forbidden")
+                        }) {
+                            extra_blind_spots.push(format!("entra_graph_{wrapper_key}:PermissionDenied"));
                         }
                     }
                     for (wrapper_key, rel_path) in [
@@ -479,7 +502,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                         ("authorizationPolicy", "/v1.0/policies/authorizationPolicy"),
                     ] {
                         let ep_url = format!("{graph_base}{rel_path}");
-                        if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
+                        match crate::subscription_shield_collector::send_arm_json(
                             Method::GET,
                             &ep_url,
                             &graph_token,
@@ -487,8 +510,19 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                         )
                         .await
                         {
-                            let wrapped = json!({ wrapper_key: val });
-                            signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                            Ok(val) => {
+                                let wrapped = json!({ wrapper_key: val });
+                                signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                            }
+                            Err(err)
+                                if err.contains("403")
+                                    || err.contains("Authorization_RequestDenied")
+                                    || err.to_ascii_lowercase().contains("forbidden") =>
+                            {
+                                extra_blind_spots
+                                    .push(format!("entra_graph_{wrapper_key}:PermissionDenied"));
+                            }
+                            Err(_) => {}
                         }
                     }
 
@@ -597,7 +631,30 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                                     }
                                     SurfaceObservationStatus::Observed
                                 }
-                                Err(_) => SurfaceObservationStatus::QueryFailed,
+                                Err(err) => {
+                                    let low = err.to_ascii_lowercase();
+                                    let cls = if low.contains("publicnetworkaccess") || low.contains("privatelink") || low.contains("ampls") {
+                                        "PrivateLinkRequired"
+                                    } else if low.contains("403") || low.contains("insufficientaccess") || low.contains("forbidden") {
+                                        "PermissionDenied"
+                                    } else if low.contains("404") || low.contains("workspacenotfound") {
+                                        "WorkspaceNotFound"
+                                    } else {
+                                        "QueryFailed"
+                                    };
+                                    let surface_tag = match slot {
+                                        0 => "l7_waf",
+                                        1 => "entra_la",
+                                        2 => "defender_xdr",
+                                        3 => "dataplane_pii",
+                                        _ => "ddos",
+                                    };
+                                    let spot = format!("log_analytics_{surface_tag}:{cls}");
+                                    if !extra_blind_spots.contains(&spot) {
+                                        extra_blind_spots.push(spot);
+                                    }
+                                    SurfaceObservationStatus::QueryFailed
+                                }
                             };
                             // Do NOT let secondary AI agent telemetry queries mask a failed primary
                             // Entra LA security query (slot 1).

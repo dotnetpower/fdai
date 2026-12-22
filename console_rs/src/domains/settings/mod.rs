@@ -144,6 +144,7 @@ use part5c_teams_setup::{
     TeamsBotProvisionPlanRequest, TeamsConfigRequest, TeamsParseLinkRequest, TeamsSendTestRequest,
 };
 mod part7_azure_scope;
+mod part8_azure_scope_proxy;
 #[allow(unused_imports)]
 use part7_azure_scope::{
     api_settings_azure_scope_delete, api_settings_azure_scope_get, api_settings_azure_scope_put,
@@ -152,10 +153,13 @@ use part7_azure_scope::{
 };
 mod part8_deployment_identities;
 mod part9_deployment_identity_audit;
+mod part10_discovery_readiness;
 #[allow(unused_imports)]
 use part8_deployment_identities::{
     api_settings_iam_identities_export, api_settings_iam_identities_get, resolve_azure_role_name,
 };
+#[allow(unused_imports)]
+use part10_discovery_readiness::api_settings_discovery_readiness;
 
 #[cfg(test)]
 mod tests;

@@ -11,6 +11,8 @@ EXPECTED_TENANT="${AZURE_TENANT_ID:?set AZURE_TENANT_ID}"
 REGION="${REGION:-koreacentral}"
 RUN_ID=""
 OUTPUT_FILE=""
+PROBE_MODE="${FDAI_POLICY_PROBE_MODE:-write}"
+TARGET_RG=""
 GROUP_CLEANUP_REQUIRED=0
 KEY_VAULT_PURGE_REQUIRED=0
 PROBE_COMPLETE=0
@@ -50,10 +52,11 @@ stop_children() {
 
 usage() {
   cat >&2 <<'EOF'
-usage: preflight-policy-check.sh --run-id <12-32 lowercase hex> --output-file <absolute path>
+usage: preflight-policy-check.sh --run-id <12-32 lowercase hex> --output-file <absolute path> [--readonly] [--resource-group <rg>]
 
-Set FDAI_POLICY_PROBE_APPROVED=1 to authorize creation and verified cleanup of
-the tagged throwaway resource group. Output contains no target identifiers.
+Default write mode requires FDAI_POLICY_PROBE_APPROVED=1 to authorize creation and verified
+cleanup of a tagged throwaway resource group. Pass --readonly (or FDAI_POLICY_PROBE_MODE=readonly)
+to inspect Azure Policy assignments with zero mutations (compatible with RG-scoped / restricted users).
 EOF
 }
 
@@ -67,6 +70,14 @@ while (($# > 0)); do
       OUTPUT_FILE="${2:-}"
       shift 2
       ;;
+    --readonly)
+      PROBE_MODE="readonly"
+      shift
+      ;;
+    --resource-group)
+      TARGET_RG="${2:-}"
+      shift 2
+      ;;
     -h | --help)
       usage
       exit 0
@@ -78,10 +89,12 @@ while (($# > 0)); do
   esac
 done
 
-[[ "${FDAI_POLICY_PROBE_APPROVED:-0}" == "1" ]] || {
-  echo "policy probe requires FDAI_POLICY_PROBE_APPROVED=1" >&2
-  exit 64
-}
+if [[ "$PROBE_MODE" != "readonly" ]]; then
+  [[ "${FDAI_POLICY_PROBE_APPROVED:-0}" == "1" ]] || {
+    echo "policy probe requires FDAI_POLICY_PROBE_APPROVED=1 (or pass --readonly for zero-mutation inspection)" >&2
+    exit 64
+  }
+fi
 [[ "$RUN_ID" =~ ^[0-9a-f]{12,32}$ ]] || {
   echo "policy probe run id must be 12-32 lowercase hex characters" >&2
   exit 64
@@ -101,6 +114,60 @@ command -v setsid >/dev/null 2>&1 || {
 
 /bin/bash "$HERE/../../scripts/deployment/azure/verify-azure-context.sh" \
   "$EXPECTED_SUBSCRIPTION" "$EXPECTED_TENANT" >/dev/null
+
+if [[ "$PROBE_MODE" == "readonly" ]]; then
+  policy_args=(policy assignment list --subscription "$EXPECTED_SUBSCRIPTION" --disable-scope-strict-match -o json --only-show-errors)
+  if [[ -n "$TARGET_RG" ]]; then
+    policy_args+=(--resource-group "$TARGET_RG")
+  fi
+  if ! raw_assignments="$(timeout 30s az "${policy_args[@]}" 2>/dev/null)"; then
+    printf '{"mode":"readonly","status":"not_measured","error":"policy_assignments_read_unavailable"}\n' >"$OUTPUT_FILE"
+    exit 0
+  fi
+  python3 - "$OUTPUT_FILE" <<'PY' <<<"$raw_assignments"
+import json, sys
+out_path = sys.argv[1]
+try:
+    items = json.loads(sys.stdin.read() or "[]")
+except Exception:
+    items = []
+pub_net = False
+priv_ep = False
+shared_key = False
+allowed_locs = set()
+for it in items if isinstance(items, list) else []:
+    if str(it.get("enforcementMode") or "").lower() == "donotenforce":
+        continue
+    hay = f"{it.get('name','')} {it.get('displayName','')} {it.get('description','')}".lower()
+    if any(k in hay for k in ("public network access", "publicnetworkaccess", "disable public", "disallow public")):
+        pub_net = True
+    if any(k in hay for k in ("private endpoint", "private link", "privatelink")):
+        priv_ep = True
+    if any(k in hay for k in ("shared key", "allowsharedkeyaccess", "local authentication", "disablelocalaccounts")):
+        shared_key = True
+    params = it.get("parameters") or {}
+    for pkey in ("listOfAllowedLocations", "allowedLocations"):
+        vals = (params.get(pkey) or {}).get("value")
+        if isinstance(vals, list):
+            for v in vals:
+                if isinstance(v, str) and v.strip():
+                    allowed_locs.add(v.strip().lower())
+report = {
+    "mode": "readonly",
+    "status": "measured",
+    "total_assignments_scanned": len(items) if isinstance(items, list) else 0,
+    "public_network_access_restricted": pub_net,
+    "private_endpoint_mandated": priv_ep,
+    "shared_key_or_dataplane_restricted": shared_key,
+    "allowed_locations_restricted": bool(allowed_locs),
+    "allowed_locations": sorted(allowed_locs),
+}
+with open(out_path, "w", encoding="utf-8") as fh:
+    json.dump(report, fh, indent=2)
+    fh.write("\n")
+PY
+  exit 0
+fi
 
 suffix="${RUN_ID:0:12}"
 resource_group="rg-fdai-policy-probe-$suffix"

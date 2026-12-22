@@ -320,6 +320,10 @@ pub fn router() -> Router<AppState> {
             get(api_settings_azure_scope_resource_groups),
         )
         .route(
+            "/api/v1/settings/discovery-readiness",
+            get(api_settings_discovery_readiness),
+        )
+        .route(
             "/api/v1/settings/telemetry-governance",
             get(api_settings_telemetry_governance_get),
         )

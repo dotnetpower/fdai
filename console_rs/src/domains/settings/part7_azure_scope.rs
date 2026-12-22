@@ -619,12 +619,24 @@ impl AzureScopeRoleLevel {
         }
     }
 
-    /// Stable reason a measured level blocks onboarding, or `None` when it is sufficient.
+    /// Stable reason a measured level blocks observation onboarding, or `None` when it is sufficient.
+    ///
+    /// Least-privilege `Reader` (including custom `* Reader` roles such as `FDAI Reader v1`)
+    /// is sufficient for read-only discovery and diagnostics onboarding; write/remediation
+    /// capability is tracked separately via `remediation_capability()`.
     pub(super) fn insufficient_reason(self) -> Option<&'static str> {
         match self {
             Self::None => Some("no_role_assignment"),
-            Self::Reader => Some("insufficient_role"),
-            Self::Other | Self::Contributor | Self::Owner => None,
+            Self::Reader | Self::Other | Self::Contributor | Self::Owner => None,
+        }
+    }
+
+    pub(super) fn remediation_capability(self) -> &'static str {
+        match self {
+            Self::Owner | Self::Contributor => "write-capable",
+            Self::Reader => "read-only",
+            Self::Other => "custom",
+            Self::None => "none",
         }
     }
 }
@@ -879,6 +891,13 @@ pub(super) fn project_subscriptions(
         } else {
             None
         };
+        let (read_only_observation, remediation_capability) = match lookup {
+            Some(AzureRoleLookup::Measured { level, .. }) => (
+                *level == AzureScopeRoleLevel::Reader,
+                json!(level.remediation_capability()),
+            ),
+            _ => (false, Value::Null),
+        };
         out.push(json!({
             "subscriptionId": id,
             "displayName": name,
@@ -888,7 +907,9 @@ pub(super) fn project_subscriptions(
             "role": role,
             "roleLevel": role_level,
             "roleStatus": role_status,
-            "roleReason": role_reason
+            "roleReason": role_reason,
+            "readOnlyObservation": read_only_observation,
+            "remediationCapability": remediation_capability
         }));
     }
     out
@@ -1282,6 +1303,22 @@ pub(super) async fn api_settings_azure_scope_subscriptions(
         }
     }
 
+    if let Ok(subscriptions) =
+        super::part8_azure_scope_proxy::fetch_subscriptions_via_core_proxy().await
+    {
+        let payload = json!({
+            "domain": "settings",
+            "panel": AZURE_SCOPE_PANEL,
+            "source": "core-control-plane-uami",
+            "measurement_status": "measured",
+            "role_measurement_status": role_measurement_status(&subscriptions),
+            "total": subscriptions.len(),
+            "subscriptions": subscriptions
+        });
+        *cache.write().await = Some((Instant::now(), payload.clone()));
+        return settings_json_response(StatusCode::OK, payload);
+    }
+
     if let Ok(subscriptions) = fetch_subscriptions_via_arm().await {
         let payload = json!({
             "domain": "settings",
@@ -1336,6 +1373,26 @@ pub(super) async fn api_settings_azure_scope_resource_groups(
                 return settings_json_response(StatusCode::OK, cached.clone());
             }
         }
+    }
+
+    if let Ok(resource_groups) =
+        super::part8_azure_scope_proxy::fetch_resource_groups_via_core_proxy(&subscription_id).await
+    {
+        let payload = json!({
+            "domain": "settings",
+            "panel": AZURE_SCOPE_PANEL,
+            "source": "core-control-plane-uami",
+            "measurement_status": "measured",
+            "subscriptionId": subscription_id,
+            "total": resource_groups.len(),
+            "resourceGroups": resource_groups
+        });
+        let mut guard = cache.write().await;
+        if guard.len() >= MAX_RG_CACHE_ENTRIES && !guard.contains_key(&subscription_id) {
+            guard.clear();
+        }
+        guard.insert(subscription_id, (Instant::now(), payload.clone()));
+        return settings_json_response(StatusCode::OK, payload);
     }
 
     if let Ok(resource_groups) = fetch_resource_groups_via_arm(&subscription_id).await {
@@ -1628,15 +1685,17 @@ mod azure_scope_tests {
             }
             AzureRoleLookup::NotMeasured(_) => panic!("a role list is always measured"),
         }
+        assert_eq!(AzureScopeRoleLevel::Reader.insufficient_reason(), None);
         assert_eq!(
-            AzureScopeRoleLevel::Reader.insufficient_reason(),
-            Some("insufficient_role")
+            AzureScopeRoleLevel::Reader.remediation_capability(),
+            "read-only"
         );
         assert_eq!(
             AzureScopeRoleLevel::None.insufficient_reason(),
             Some("no_role_assignment")
         );
         for level in [
+            AzureScopeRoleLevel::Reader,
             AzureScopeRoleLevel::Other,
             AzureScopeRoleLevel::Contributor,
             AzureScopeRoleLevel::Owner,
@@ -1700,11 +1759,10 @@ mod azure_scope_tests {
         assert_eq!(subscriptions[0]["unavailableReason"], Value::Null);
 
         assert_eq!(subscriptions[1]["role"], json!("Reader"));
-        assert_eq!(subscriptions[1]["selectable"], json!(false));
-        assert_eq!(
-            subscriptions[1]["unavailableReason"],
-            json!("insufficient_role")
-        );
+        assert_eq!(subscriptions[1]["selectable"], json!(true));
+        assert_eq!(subscriptions[1]["unavailableReason"], Value::Null);
+        assert_eq!(subscriptions[1]["readOnlyObservation"], json!(true));
+        assert_eq!(subscriptions[1]["remediationCapability"], json!("read-only"));
 
         assert_eq!(subscriptions[2]["role"], Value::Null);
         assert_eq!(subscriptions[2]["roleLevel"], json!("none"));

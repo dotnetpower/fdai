@@ -698,6 +698,7 @@ pub(super) async fn query_arg_paginated(
     let url = format!("{arm_base}/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01");
     let mut all_rows = Vec::new();
     let mut all_complete = true;
+    let mut saw_result_truncated = false;
 
     for sub_chunk in subscriptions.chunks(ARG_MAX_SUBS_PER_BATCH) {
         let mut skip_token: Option<String> = None;
@@ -722,6 +723,10 @@ pub(super) async fn query_arg_paginated(
             if let Some(arr) = resp.get("data").and_then(Value::as_array) {
                 all_rows.extend(arr.iter().cloned());
             }
+            let result_truncated = resp.get("resultTruncated").is_some_and(|v| {
+                v.as_bool() == Some(true)
+                    || v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("true"))
+            });
             let next_skip = resp
                 .get("$skipToken")
                 .and_then(Value::as_str)
@@ -729,7 +734,12 @@ pub(super) async fn query_arg_paginated(
                 .filter(|s| !s.is_empty())
                 .map(String::from);
             if next_skip.is_none() {
-                chunk_complete = true;
+                if result_truncated {
+                    saw_result_truncated = true;
+                    chunk_complete = false;
+                } else {
+                    chunk_complete = true;
+                }
                 break;
             }
             skip_token = next_skip;
@@ -738,17 +748,26 @@ pub(super) async fn query_arg_paginated(
     }
 
     if !all_complete {
+        let reason_tag = if saw_result_truncated {
+            "resultTruncated=true without $skipToken"
+        } else {
+            "max_pages cap reached"
+        };
         let alert = crate::realtime_admin_alert_bridge::AdminAlertSignal {
-            dedup_key: format!("arg-inventory:incomplete:subs-{}", subscriptions.len()),
+            dedup_key: format!(
+                "arg-inventory:incomplete:subs-{}:trunc-{}",
+                subscriptions.len(),
+                saw_result_truncated
+            ),
             source: String::from("azure_inventory_observer"),
             severity: String::from("high"),
             scope: String::from("multi-subscription"),
             title: format!(
-                "ARG pagination reached max_pages={max_pages} across {} subscriptions",
+                "ARG inventory query incomplete ({reason_tag}) across {} subscriptions",
                 subscriptions.len()
             ),
             body: format!(
-                "Collected {} rows before hitting FDAI_ARG_MAX_PAGES={max_pages}; increase cap or narrow scope to avoid incomplete inventory coverage.",
+                "Collected {} rows before stopping ({reason_tag}, FDAI_ARG_MAX_PAGES={max_pages}); tombstones are suppressed for this lane to prevent data loss.",
                 all_rows.len()
             ),
             recommended_action: String::from("raise_fdai_arg_max_pages_and_verify_completeness"),

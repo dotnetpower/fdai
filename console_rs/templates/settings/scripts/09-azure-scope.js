@@ -25,6 +25,7 @@
       "Choose the subscriptions and resource groups FDAI observes. Saving a scope grants no Azure access and changes no resource.",
     ],
     "azureScope.card.checking": ["확인 중", "Checking"],
+    "azureScope.card.identities": ["배포 계정 · 실권한 확인", "Deployment Identities & RBAC"],
     "azureScope.card.open": ["범위 설정", "Set scope"],
     "azureScope.card.disconnect": ["연결 해제", "Disconnect"],
     "azureScope.card.loading": ["Azure 범위 불러오는 중", "Loading Azure scope"],
@@ -635,9 +636,9 @@
     const lead = t("선택할 수 없음", "Not selectable") + ": ";
     switch (sub.unavailableReason) {
       case "insufficient_role":
-        return lead + t(`읽기 전용 역할(${sub.role || "Reader"})만 있습니다. Contributor 이상 역할이 필요합니다.`, `only a read-only role (${sub.role || "Reader"}) is assigned. Contributor or higher is required.`);
+        return lead + t(`역할(${sub.role || "None"})이 관찰 권한 요건을 충족하지 않습니다.`, `role (${sub.role || "None"}) does not satisfy observation access requirements.`);
       case "no_role_assignment":
-        return lead + t("이 구독에 할당된 역할이 없습니다. Contributor 이상 역할이 필요합니다.", "no role is assigned on this subscription. Contributor or higher is required.");
+        return lead + t("이 구독에 할당된 역할이 없습니다. 최소 Reader 이상 역할이 필요합니다.", "no role is assigned on this subscription. At least Reader is required.");
       case "subscription_not_enabled":
         return lead + t("구독 상태가 사용 가능이 아닙니다", "the subscription is not enabled") + " (" + sub.state + ")";
       default:
@@ -646,15 +647,15 @@
   }
 
   /* Role cell: the measured role as a badge. An unmeasured role is stated as such and is never
-   * shown as a role name. */
+   * shown as a role name. Read-only (`reader`) roles are selectable for observation. */
   function roleCell(sub) {
     const cell = el("span", { class: "az-scope-cell-soft az-scope-cell-role" });
     const measured = !sub.orphan && sub.roleStatus === "measured";
     const level = measured ? sub.roleLevel || "other" : "unknown";
     const label = !measured ? t("역할 미확인", "Role not measured") : sub.role || t("역할 없음", "No role");
-    const weak = level === "reader" || level === "none";
+    const blocked = level === "none";
     cell.appendChild(
-      el("span", { class: "az-scope-role" + (weak ? " is-insufficient" : measured ? " is-sufficient" : " is-unknown"), "data-az-role": level, text: label })
+      el("span", { class: "az-scope-role" + (blocked ? " is-insufficient" : measured ? " is-sufficient" : " is-unknown"), "data-az-role": level, text: label })
     );
     return cell;
   }
@@ -669,6 +670,14 @@
       title.appendChild(el("span", { class: "az-scope-reason", text: t("찾을 수 없음: 현재 조회되는 구독 목록에 없습니다.", "Not found in the current subscription list.") }));
     } else if (!sub.selectable) {
       title.appendChild(el("span", { class: "az-scope-reason", "data-az-reason": sub.unavailableReason || "unavailable", text: unavailableText(sub) }));
+    } else if (sub.readOnlyObservation || sub.roleLevel === "reader") {
+      title.appendChild(
+        el("span", {
+          class: "az-scope-reason",
+          "data-az-reason": "read_only_observation",
+          text: t("관찰 전용(Reader): 리소스 탐지·진단은 가능하며 자동 조치에는 별도 실행 권한이 필요합니다.", "Read-only observation (Reader): discovery and diagnostics enabled; remediation requires separate write permissions."),
+        })
+      );
     }
     const stateBadge = el("span", { class: "az-scope-cell-state" }, [
       el("span", { class: "cs-badge " + (sub.selectable ? "tone-live" : "tone-neutral") }, [
@@ -1212,6 +1221,70 @@
     registerStaticCatalog();
     applyStaticText();
     hydrateCard();
+    hydrateDiscoveryReadiness();
+  }
+
+  async function hydrateDiscoveryReadiness() {
+    const card = byId("slAzReadinessCard");
+    const grid = byId("slAzReadinessGrid");
+    const badge = byId("slAzReadinessBadge");
+    const badgeText = byId("slAzReadinessBadgeText");
+    const aksBanner = byId("slAzReadinessPrivateAksBanner");
+    if (!card || !grid) return;
+    const res = await fetchJson("/api/v1/settings/discovery-readiness", { method: "GET" });
+    if (!res.ok || !res.data || !Array.isArray(res.data.domains)) {
+      card.hidden = true;
+      return;
+    }
+    const data = res.data;
+    card.hidden = false;
+    if (badge && badgeText) {
+      const ov = data.overallStatus || "not_configured";
+      badge.className = "cs-badge " + (ov === "ready" ? "tone-live" : ov === "degraded" ? "tone-warn" : "tone-neutral");
+      badgeText.textContent = ov === "ready" ? t("전체 정상", "All ready") : ov === "partial" ? t("부분 수집", "Partial") : ov === "degraded" ? t("조치 필요", "Action needed") : t("미측정", "Not measured");
+    }
+    if (aksBanner) {
+      const privAks = Array.isArray(data.privateAksClusters) ? data.privateAksClusters : [];
+      if (privAks.length > 0) {
+        aksBanner.hidden = false;
+        aksBanner.textContent = t(
+          `Private AKS / 로컬 계정 비활성화 클러스터 ${privAks.length}개 감지: 직접 kubeconfig 접근이 차단되므로 아웃바운드 커넥터(fdai-aks-observer) 배포를 권장합니다.`,
+          `Detected ${privAks.length} Private/Entra-only AKS cluster(s): direct credential access is blocked; deploy the read-only outbound fdai-aks-observer connector.`
+        );
+      } else {
+        aksBanner.hidden = true;
+      }
+    }
+    clear(grid);
+    data.domains.forEach((d) => {
+      const st = d.status || "not_configured";
+      const tone = st === "ready" ? "tone-live" : st === "degraded" ? "tone-warn" : "tone-neutral";
+      const stLabel = st === "ready" ? t("정상", "Ready") : st === "partial" ? t("부분", "Partial") : st === "degraded" ? t("저하/차단", "Degraded") : t("미측정", "Not measured");
+      const row = el("div", { class: "insp-kv", "data-readiness-domain": d.domain });
+      const left = el("div", {}, [
+        el("strong", { text: isEn() ? d.label : d.labelKo || d.label }),
+        d.reasonCode ? el("div", { class: "sl-hint", text: `${d.reasonCode} · ${d.requiredRole || ""}` }) : el("div", { class: "sl-hint", text: d.requiredRole || "" }),
+      ]);
+      const right = el("div", { class: "toolbar-inline" }, [
+        el("span", { class: "cs-badge " + tone }, [el("span", { class: "cs-dot" }), el("span", { text: stLabel })]),
+      ]);
+      if (st !== "ready" && d.adminHandoffCli) {
+        const copyBtn = el("button", { type: "button", class: "cs-btn cs-btn-sm", text: t("Admin CLI 복사", "Copy Admin CLI") });
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(d.adminHandoffCli);
+            copyBtn.textContent = t("복사됨", "Copied");
+            window.setTimeout(() => { copyBtn.textContent = t("Admin CLI 복사", "Copy Admin CLI"); }, 1800);
+          } catch {
+            copyBtn.textContent = t("복사 실패", "Copy failed");
+          }
+        });
+        right.appendChild(copyBtn);
+      }
+      row.appendChild(left);
+      row.appendChild(right);
+      grid.appendChild(row);
+    });
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind, { once: true });

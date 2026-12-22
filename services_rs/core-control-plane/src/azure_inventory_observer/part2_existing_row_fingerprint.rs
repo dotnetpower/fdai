@@ -76,6 +76,8 @@ impl AzureInventoryObserverState {
     ) -> Result<SyncCycleReport, String> {
         let arm_base =
             validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
+        let saved_specs = self.load_saved_scope_specs().await;
+        let rg_allow_map = super::rg_allowlist_map(&saved_specs);
         let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
         if subscriptions.is_empty() {
             return Err(String::from(
@@ -95,8 +97,64 @@ impl AzureInventoryObserverState {
             let arm_base_owned = arm_base.clone();
             let token_owned = token.to_string();
             let allow_loopback = self.config.allow_loopback_test;
+            let rg_allow = rg_allow_map.get(&sub_id.to_ascii_lowercase()).cloned();
             join_set.spawn(async move {
                 let _permit = permit_sem.acquire_owned().await.ok();
+                if let Some(rgs) = rg_allow {
+                    // C2: RG-scoped ARM listing (works even when subscription-level Reader is absent).
+                    let mut rg_rows = Vec::new();
+                    let mut res_rows = Vec::new();
+                    let mut rgs_ok = true;
+                    let mut res_ok = true;
+                    let mut any_rg = false;
+                    let mut last_err: Option<String> = None;
+                    for rg in rgs {
+                        let rg_meta_url = format!(
+                            "{arm_base_owned}/subscriptions/{sub_id}/resourcegroups/{rg}?api-version=2021-04-01"
+                        );
+                        match send_arm_json(Method::GET, &rg_meta_url, &token_owned, None).await {
+                            Ok(val) => {
+                                any_rg = true;
+                                rg_rows.push(val);
+                            }
+                            Err(err) => {
+                                rgs_ok = false;
+                                last_err = Some(err);
+                            }
+                        }
+                        let rg_res_url = format!(
+                            "{arm_base_owned}/subscriptions/{sub_id}/resourceGroups/{rg}/resources?api-version=2021-04-01"
+                        );
+                        match list_arm_paginated(&rg_res_url, &token_owned, allow_loopback).await {
+                            Ok(page) => {
+                                any_rg = true;
+                                res_ok &= page.complete;
+                                res_rows.extend(page.rows);
+                            }
+                            Err(err) => {
+                                res_ok = false;
+                                last_err = Some(err);
+                            }
+                        }
+                    }
+                    let rg_res = if any_rg || rgs_ok {
+                        Ok(ArgQueryPageResult {
+                            rows: rg_rows,
+                            complete: rgs_ok,
+                        })
+                    } else {
+                        Err(last_err.clone().unwrap_or_else(|| String::from("rg_arm_list_failed")))
+                    };
+                    let res_res = if any_rg || res_ok {
+                        Ok(ArgQueryPageResult {
+                            rows: res_rows,
+                            complete: res_ok,
+                        })
+                    } else {
+                        Err(last_err.unwrap_or_else(|| String::from("rg_resources_list_failed")))
+                    };
+                    return (sub_id, rg_res, res_res);
+                }
                 let rg_url = format!(
                     "{arm_base_owned}/subscriptions/{sub_id}/resourcegroups?api-version=2021-04-01"
                 );
@@ -165,6 +223,11 @@ impl AzureInventoryObserverState {
             }
         }
 
+        let all_rows = super::filter_rows_by_scope_specs(all_rows, &saved_specs);
+        let mut extra_reason_codes: Vec<String> = Vec::new();
+        if !failed_subscriptions.is_empty() {
+            extra_reason_codes.push(String::from("arm_fast_partial_subscription_failure"));
+        }
         persist_observed_rows(
             &self.config,
             SyncLane::ArmFast,
@@ -180,6 +243,8 @@ impl AzureInventoryObserverState {
                 skip_recent_tombstones: false,
             },
             seed,
+            Some((&arm_base, token)),
+            &extra_reason_codes,
         )
         .await
     }
@@ -191,6 +256,7 @@ impl AzureInventoryObserverState {
     ) -> Result<SyncCycleReport, String> {
         let arm_base =
             validate_arm_base_url(&self.config.arm_base_url, self.config.allow_loopback_test)?;
+        let saved_specs = self.load_saved_scope_specs().await;
         let subscriptions = self.resolve_subscriptions(&arm_base, token).await?;
         if subscriptions.is_empty() {
             return Err(String::from(
@@ -198,54 +264,97 @@ impl AzureInventoryObserverState {
             ));
         }
 
-        let containers =
-            query_arg_paginated(&arm_base, token, &subscriptions, RESOURCE_CONTAINERS_KQL).await?;
-        let resources =
-            query_arg_paginated(&arm_base, token, &subscriptions, RESOURCES_KQL).await?;
+        let containers_kql = super::apply_rg_filter_to_containers_kql(RESOURCE_CONTAINERS_KQL, &saved_specs);
+        let resources_kql = super::apply_rg_filter_to_arg_kql(RESOURCES_KQL, &saved_specs);
+        let authz_kql = super::apply_rg_filter_to_arg_kql(AUTHORIZATION_RESOURCES_KQL, &saved_specs);
+
+        let mut extra_reason_codes: Vec<String> = Vec::new();
+        let (containers, resources) = match (
+            query_arg_paginated(&arm_base, token, &subscriptions, &containers_kql).await,
+            query_arg_paginated(&arm_base, token, &subscriptions, &resources_kql).await,
+        ) {
+            (Ok(c), Ok(r)) => (c, r),
+            (Err(err), _) | (_, Err(err))
+                if err.contains("403")
+                    || err.contains("MissingSubscriptionRegistration")
+                    || err.contains("AuthorizationFailed") =>
+            {
+                // C2: Fall back to ARM fast cycle when Microsoft.ResourceGraph is unregistered or blocked.
+                eprintln!("[azure-inventory-observer] ARG unavailable ({err}); falling back to ARM listing");
+                return self.execute_arm_fast_cycle(token, seed).await;
+            }
+            (Err(err), _) | (_, Err(err)) => return Err(err),
+        };
         let role_assignments = match query_arg_paginated(
             &arm_base,
             token,
             &subscriptions,
-            AUTHORIZATION_RESOURCES_KQL,
+            &authz_kql,
         )
         .await
         {
             Ok(res) => res,
-            Err(_) => ArgQueryPageResult {
-                rows: Vec::new(),
-                complete: false,
-            },
+            Err(err) => {
+                eprintln!("[azure-inventory-observer] ARG role_assignments query failed: {err}");
+                extra_reason_codes.push(String::from("role_assignments_query_failed"));
+                ArgQueryPageResult {
+                    rows: Vec::new(),
+                    complete: false,
+                }
+            }
         };
 
-        let recent_changes = query_arg_paginated(
+        let recent_changes = match query_arg_paginated(
             &arm_base,
             token,
             &subscriptions,
             RESOURCE_CHANGES_DELTA_KQL,
         )
         .await
-        .ok();
-        let defender_assessments = query_arg_paginated(
+        {
+            Ok(res) => Some(res),
+            Err(err) => {
+                eprintln!("[azure-inventory-observer] ARG recent_changes query failed: {err}");
+                extra_reason_codes.push(String::from("recent_changes_query_failed"));
+                None
+            }
+        };
+        let defender_assessments = match query_arg_paginated(
             &arm_base,
             token,
             &subscriptions,
             crate::subscription_shield_collector::DEFENDER_ASSESSMENTS_KQL,
         )
         .await
-        .ok();
-        let policy_noncompliant = query_arg_paginated(
+        {
+            Ok(res) => Some(res),
+            Err(err) => {
+                eprintln!("[azure-inventory-observer] ARG defender_assessments query failed: {err}");
+                extra_reason_codes.push(String::from("defender_assessments_query_failed"));
+                None
+            }
+        };
+        let policy_noncompliant = match query_arg_paginated(
             &arm_base,
             token,
             &subscriptions,
             crate::subscription_shield_collector::POLICY_NONCOMPLIANT_KQL,
         )
         .await
-        .ok();
+        {
+            Ok(res) => Some(res),
+            Err(err) => {
+                eprintln!("[azure-inventory-observer] ARG policy_noncompliant query failed: {err}");
+                extra_reason_codes.push(String::from("policy_noncompliant_query_failed"));
+                None
+            }
+        };
         let mut all_rows =
             Vec::with_capacity(containers.rows.len() + resources.rows.len() + role_assignments.rows.len());
         all_rows.extend(containers.rows);
         all_rows.extend(resources.rows);
         all_rows.extend(role_assignments.rows);
+        let all_rows = super::filter_rows_by_scope_specs(all_rows, &saved_specs);
 
         let mut report = persist_observed_rows(
             &self.config,
@@ -262,6 +371,8 @@ impl AzureInventoryObserverState {
                 skip_recent_tombstones: true,
             },
             seed,
+            Some((&arm_base, token)),
+            &extra_reason_codes,
         )
         .await?;
         if let Some(dsn) = self.config.database_url.as_deref() {
@@ -313,6 +424,8 @@ pub(super) async fn persist_observed_rows(
     rows: &[Value],
     flags: CompletenessFlags,
     seed: &TelemetrySeed,
+    arm_access_ctx: Option<(&str, &str)>,
+    extra_reason_codes: &[String],
 ) -> Result<SyncCycleReport, String> {
     let dsn = config
         .database_url
@@ -475,6 +588,84 @@ pub(super) async fn persist_observed_rows(
             to_delete.push((existing_id.clone(), meta.neutral_type.clone(), scope_ref));
         }
     }
+
+    // Mass-Tombstone Protection Guard (C3): freeze deletions when a scope drops >=50% or to 0
+    // (typical of PIM expiry or RBAC shrinkage where ARG returns HTTP 200 with RBAC-trimmed rows).
+    let guard_decision = super::tombstone_guard::evaluate_tombstone_guard(
+        &observed_scopes,
+        &existing,
+        &projected_by_id,
+        to_delete,
+    );
+    let mut inventory_reason_codes: Vec<String> = guard_decision.reason_codes.clone();
+    for code in extra_reason_codes {
+        if !inventory_reason_codes.contains(code) {
+            inventory_reason_codes.push(code.clone());
+        }
+    }
+    let tombstone_frozen_count = guard_decision.frozen_count;
+    if !guard_decision.frozen_scopes.is_empty() {
+        if let Some((arm_base, token)) = arm_access_ctx {
+            for sub_id in subscriptions {
+                let scope_key = scope_prefix_for_subscription(sub_id);
+                if !guard_decision.frozen_scopes.contains(&scope_key) {
+                    continue;
+                }
+                match super::tombstone_guard::verify_subscription_access_via_arm(
+                    arm_base, token, sub_id,
+                )
+                .await
+                {
+                    super::tombstone_guard::SubscriptionAccessCheck::AccessDenied(_)
+                    | super::tombstone_guard::SubscriptionAccessCheck::EmptyPermissions => {
+                        let code = String::from("subscription_rbac_revoked_or_pim_expired");
+                        if !inventory_reason_codes.contains(&code) {
+                            inventory_reason_codes.push(code);
+                        }
+                    }
+                    super::tombstone_guard::SubscriptionAccessCheck::Unverified(_) => {
+                        let code = String::from("subscription_access_reverify_failed");
+                        if !inventory_reason_codes.contains(&code) {
+                            inventory_reason_codes.push(code);
+                        }
+                    }
+                    super::tombstone_guard::SubscriptionAccessCheck::PermissionsPresent => {}
+                }
+            }
+        }
+        eprintln!(
+            "[azure-inventory-observer] mass-tombstone guard froze {} candidate deletes across {} scope(s): {}",
+            tombstone_frozen_count,
+            guard_decision.frozen_scopes.len(),
+            guard_decision.summary_lines.join("; ")
+        );
+        let alert = crate::realtime_admin_alert_bridge::AdminAlertSignal {
+            dedup_key: format!(
+                "inventory:tombstone-frozen:{}",
+                guard_decision
+                    .frozen_scopes
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            source: String::from("azure_inventory_observer"),
+            severity: String::from("high"),
+            scope: String::from("multi-subscription"),
+            title: format!(
+                "Mass-tombstone guard froze {tombstone_frozen_count} deletions across {} scope(s)",
+                guard_decision.frozen_scopes.len()
+            ),
+            body: format!(
+                "Preserved existing ontology_resource/finding/link rows because observed inventory dropped sharply ({}). Check Managed Identity RBAC or PIM activation status.",
+                guard_decision.summary_lines.join("; ")
+            ),
+            recommended_action: String::from("verify_managed_identity_rbac_or_pim_activation"),
+            requires_hil_approval: false,
+        };
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&[alert]);
+    }
+    let to_delete = guard_decision.filtered_to_delete;
 
     let now_iso = format_utc_rfc3339_now();
     let run_rev = format!("azure-{}:{}", lane.as_str(), current_unix_ms());
@@ -1001,11 +1192,30 @@ pub(super) async fn persist_observed_rows(
         ))
         .await;
 
+    if !flags.resources {
+        let code = String::from("inventory_resources_incomplete");
+        if !inventory_reason_codes.contains(&code) {
+            inventory_reason_codes.push(code);
+        }
+    }
+    if lane == SyncLane::ArgDeep && !flags.role_assignments {
+        let code = String::from("role_assignments_incomplete");
+        if !inventory_reason_codes.contains(&code) {
+            inventory_reason_codes.push(code);
+        }
+    }
+    let (inv_status, inv_coverage) = if tombstone_frozen_count > 0 {
+        ("degraded", "tombstone_frozen")
+    } else if !inventory_reason_codes.is_empty() {
+        ("partial", "partial")
+    } else {
+        ("healthy", "ready")
+    };
     let inv_campaign_val = json!({
         "source_id": "inventory",
         "domain": "inventory",
-        "status": "healthy",
-        "coverage": "ready",
+        "status": inv_status,
+        "coverage": inv_coverage,
         "freshness": "fresh",
         "owner_agent": "Huginn",
         "lane": lane.as_str(),
@@ -1015,7 +1225,8 @@ pub(super) async fn persist_observed_rows(
         "inserted_count": to_insert.len(),
         "updated_count": to_update.len(),
         "deleted_count": to_delete.len(),
-        "reason_codes": [],
+        "tombstone_frozen_count": tombstone_frozen_count,
+        "reason_codes": inventory_reason_codes,
         "observed_at": now_iso,
     });
     let inv_campaign_lit = pg_quote_literal(&inv_campaign_val.to_string());

@@ -1501,6 +1501,11 @@ pub fn build_bootstrap_telemetry_with_permissions(
             "total_providers": p.total_providers,
             "missing_providers": p.missing_providers,
             "rp_register_commands": p.rp_register_commands,
+            "runtime_discovery_registered_providers": p.runtime_discovery_registered_providers,
+            "runtime_discovery_total_providers": p.runtime_discovery_total_providers,
+            "runtime_discovery_missing_providers": p.runtime_discovery_missing_providers,
+            "runtime_discovery_rp_commands": p.runtime_discovery_rp_commands,
+            "policy_inspection": p.policy_inspection,
             "detail": p.detail,
             "detail_ko": p.detail_ko,
         })
@@ -1518,6 +1523,11 @@ pub fn build_bootstrap_telemetry_with_permissions(
             "total_providers": crate::hub_bootstrap_permissions::REQUIRED_RESOURCE_PROVIDERS.len(),
             "missing_providers": [],
             "rp_register_commands": [],
+            "runtime_discovery_registered_providers": 0,
+            "runtime_discovery_total_providers": crate::hub_bootstrap_permissions::RUNTIME_DISCOVERY_RESOURCE_PROVIDERS.len(),
+            "runtime_discovery_missing_providers": [],
+            "runtime_discovery_rp_commands": [],
+            "policy_inspection": null,
         })
     };
     json!({

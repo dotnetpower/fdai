@@ -43,7 +43,7 @@ const SUBSCRIPTIONS = [
   { subscriptionId: SUB_B, displayName: "example-workloads", state: "Enabled", selectable: true, unavailableReason: null, role: null, roleLevel: null, roleStatus: "not-measured", roleReason: "azure_cli_timeout" },
   { subscriptionId: SUB_C, displayName: "example-sandbox", state: "Enabled", selectable: true, unavailableReason: null, role: "Contributor", roleLevel: "contributor", roleStatus: "measured", roleReason: null },
   { subscriptionId: SUB_D, displayName: "example-retired", state: "Disabled", selectable: false, unavailableReason: "subscription_not_enabled", role: null, roleLevel: null, roleStatus: "not-measured", roleReason: "subscription_not_enabled" },
-  { subscriptionId: SUB_E, displayName: "example-audit", state: "Enabled", selectable: false, unavailableReason: "insufficient_role", role: "Reader", roleLevel: "reader", roleStatus: "measured", roleReason: null },
+  { subscriptionId: SUB_E, displayName: "example-audit", state: "Enabled", selectable: true, unavailableReason: null, role: "Reader", roleLevel: "reader", roleStatus: "measured", roleReason: null, readOnlyObservation: true, remediationCapability: "read-only" },
 ];
 const GROUPS_A = ["rg-app", "rg-data", "rg-network", "rg-shared"].map((name) => ({ name, location: "koreacentral" }));
 
@@ -395,8 +395,8 @@ async function mobileAndFailures(browser, origin) {
 
 const HANGUL = /[\uac00-\ud7a3]/;
 const COPY = {
-  ko: { title: "Azure 범위", connected: "연결됨", notConnected: "미연결", disconnect: "연결 해제", confirm: "연결 해제 확인", edit: "범위 편집", set: "범위 설정", dialog: "Azure 범위 설정", search: "구독 이름 또는 ID 검색", close: "Azure 범위 설정 닫기", colRole: "역할", unknown: "역할 미확인", readOnly: "읽기 전용 역할(Reader)", notEnabled: "사용 가능이 아닙니다", done: "연결을 해제했습니다", unsaved: "연결이 해제되지 않았습니다", failed: "연결을 해제하지 못했습니다" },
-  en: { title: "Azure scope", connected: "Connected", notConnected: "Not connected", disconnect: "Disconnect", confirm: "Confirm disconnect", edit: "Edit scope", set: "Set scope", dialog: "Set Azure scope", search: "Search by subscription name or ID", close: "Close Azure scope setup", colRole: "Role", unknown: "Role not measured", readOnly: "read-only role (Reader)", notEnabled: "not enabled", done: "is disconnected", unsaved: "Not disconnected. Settings writes are disabled", failed: "Not disconnected." },
+  ko: { title: "Azure 범위", connected: "연결됨", notConnected: "미연결", disconnect: "연결 해제", confirm: "연결 해제 확인", edit: "범위 편집", set: "범위 설정", dialog: "Azure 범위 설정", search: "구독 이름 또는 ID 검색", close: "Azure 범위 설정 닫기", colRole: "역할", unknown: "역할 미확인", readOnly: "관찰 전용(Reader)", notEnabled: "사용 가능이 아닙니다", done: "연결을 해제했습니다", unsaved: "연결이 해제되지 않았습니다", failed: "연결을 해제하지 못했습니다" },
+  en: { title: "Azure scope", connected: "Connected", notConnected: "Not connected", disconnect: "Disconnect", confirm: "Confirm disconnect", edit: "Edit scope", set: "Set scope", dialog: "Set Azure scope", search: "Search by subscription name or ID", close: "Close Azure scope setup", colRole: "Role", unknown: "Role not measured", readOnly: "Read-only observation (Reader)", notEnabled: "not enabled", done: "is disconnected", unsaved: "Not disconnected. Settings writes are disabled", failed: "Not disconnected." },
 };
 
 async function setLang(page, lang) {
@@ -434,12 +434,12 @@ async function rolesDisconnectVariant(browser, origin, viewport, theme, lang, fu
   check(`[${tag}] owner role badge`, (await text(page, `${subRow(SUB_A)} .az-scope-role`)) === "Owner" && (await page.getAttribute(`${subRow(SUB_A)} .az-scope-role`, "data-az-role")) === "owner");
   check(`[${tag}] contributor role badge`, (await text(page, `${subRow(SUB_C)} .az-scope-role.is-sufficient`)) === "Contributor");
   check(`[${tag}] unmeasured role is not shown as a role`, (await text(page, `${subRow(SUB_B)} .az-scope-role.is-unknown`)) === c.unknown);
-  check(`[${tag}] reader role badge is marked insufficient`, (await text(page, `${subRow(SUB_E)} .az-scope-role.is-insufficient`)) === "Reader");
-  check(`[${tag}] reader-only subscription cannot be selected`, await page.locator(`[data-az-sub-check="${SUB_E}"]`).isDisabled());
-  check(`[${tag}] reader-only subscription states its reason`, (await page.getAttribute(`${subRow(SUB_E)} .az-scope-reason`, "data-az-reason")) === "insufficient_role" && (await text(page, `${subRow(SUB_E)} .az-scope-reason`)).includes(c.readOnly), await text(page, `${subRow(SUB_E)} .az-scope-reason`));
+  check(`[${tag}] reader role badge is selectable for observation`, (await text(page, `${subRow(SUB_E)} .az-scope-role.is-sufficient`)) === "Reader");
+  check(`[${tag}] reader-only subscription can be selected for read-only observation`, await page.locator(`[data-az-sub-check="${SUB_E}"]`).isEnabled());
+  check(`[${tag}] reader-only subscription states its read-only observation note`, (await page.getAttribute(`${subRow(SUB_E)} .az-scope-reason`, "data-az-reason")) === "read_only_observation" && (await text(page, `${subRow(SUB_E)} .az-scope-reason`)).includes(c.readOnly), await text(page, `${subRow(SUB_E)} .az-scope-reason`));
   check(`[${tag}] disabled subscription states its reason`, (await page.locator(`[data-az-sub-check="${SUB_D}"]`).isDisabled()) && (await text(page, `${subRow(SUB_D)} .az-scope-reason`)).includes(c.notEnabled));
-  await page.locator(`${subRow(SUB_E)}`).click({ force: true });
-  check(`[${tag}] clicking a blocked row selects nothing`, !(await page.locator(`[data-az-sub-check="${SUB_E}"]`).isChecked()));
+  await page.locator(`${subRow(SUB_D)}`).click({ force: true });
+  check(`[${tag}] clicking a blocked row selects nothing`, !(await page.locator(`[data-az-sub-check="${SUB_D}"]`).isChecked()));
   if (lang === "en") check(`[${tag}] dialog has no Korean left`, !HANGUL.test(await text(page, "#slAzScopeDialog")), await text(page, "#slAzScopeDialog"));
   check(`[${tag}] role step fits the viewport`, await overflow(page).then((o) => o.doc <= 0 && o.body <= 0 && o.inViewport), await overflow(page));
   check(`[${tag}] role badges are not clipped`, await page.evaluate(() => Array.from(document.querySelectorAll("#slAzScopeSubList .az-scope-role")).every((n) => n.scrollWidth <= n.clientWidth + 1)));

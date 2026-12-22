@@ -173,11 +173,11 @@ test("every static string of the card and dialog is keyed into the ko/en catalog
 
 test("subscription roles are measured, typed and gate selection", () => {
   assert.match(BACKEND, /enum AzureScopeRoleLevel/);
-  for (const token of ['"assignment"', "AZ_ROLE_TIMEOUT", "AZ_ROLE_TOTAL_BUDGET", "kill_on_drop", "insufficient_role", "no_role_assignment", "subscription_not_enabled", "role_measurement_status", '"roleLevel"', '"roleStatus"', '"unavailableReason"']) {
+  for (const token of ['"assignment"', "AZ_ROLE_TIMEOUT", "AZ_ROLE_TOTAL_BUDGET", "kill_on_drop", "readOnlyObservation", "remediationCapability", "no_role_assignment", "subscription_not_enabled", "role_measurement_status", '"roleLevel"', '"roleStatus"', '"unavailableReason"']) {
     assert.ok(BACKEND.includes(token), "backend role token " + token);
   }
   assert.ok(!/"role":\s*(Value::Null|null)\s*,?\s*\/\/\s*stub/i.test(BACKEND), "no role stub");
-  for (const token of ["data-az-role", "unavailableReason", "roleStatus", '"insufficient_role"', '"no_role_assignment"', '"subscription_not_enabled"', "is-insufficient"]) {
+  for (const token of ["data-az-role", "unavailableReason", "roleStatus", '"read_only_observation"', '"no_role_assignment"', '"subscription_not_enabled"', "is-insufficient"]) {
     assert.ok(SCRIPT.includes(token), "script role token " + token);
   }
   assert.ok(STYLE.includes(".az-scope-role.is-insufficient"), "insufficient role style");

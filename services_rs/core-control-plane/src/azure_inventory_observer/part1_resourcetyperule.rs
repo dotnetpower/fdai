@@ -347,12 +347,16 @@ impl SyncLane {
 
 pub(super) type SubscriptionsCache = Arc<RwLock<Option<(Instant, Vec<String>)>>>;
 
+/// Minimum cooldown between forced ARM token refreshes triggered by HTTP `403` (PIM / new RBAC).
+pub(super) const TOKEN_403_REFRESH_COOLDOWN_SECS: u64 = 300;
+
 #[derive(Clone)]
 pub struct AzureInventoryObserverState {
     pub config: Arc<ObserverConfig>,
     pub snapshot: Arc<RwLock<InventoryObserverSnapshot>>,
     pub(super) sync_in_flight: Arc<AtomicBool>,
     pub(super) token_cache: Arc<RwLock<Option<CachedArmToken>>>,
+    pub(super) last_403_refresh_epoch_secs: Arc<std::sync::atomic::AtomicU64>,
     pub(super) subscriptions_cache: SubscriptionsCache,
     pub(super) events_tx: broadcast::Sender<InventoryStreamEvent>,
 }
@@ -385,6 +389,7 @@ impl AzureInventoryObserverState {
             snapshot: Arc::new(RwLock::new(initial)),
             sync_in_flight: Arc::new(AtomicBool::new(false)),
             token_cache: Arc::new(RwLock::new(None)),
+            last_403_refresh_epoch_secs: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             subscriptions_cache: Arc::new(RwLock::new(None)),
             events_tx,
         }
@@ -415,7 +420,7 @@ impl AzureInventoryObserverState {
         Ok(token)
     }
 
-    async fn load_saved_scope_subscriptions(&self) -> Vec<String> {
+    pub(super) async fn load_saved_scope_specs(&self) -> Vec<super::AuthorizedScopeSpec> {
         let Some(dsn) = self.config.database_url.as_deref() else {
             return Vec::new();
         };
@@ -438,7 +443,15 @@ impl AzureInventoryObserverState {
         else {
             return Vec::new();
         };
-        parse_saved_azure_scope_subscription_ids(raw)
+        super::parse_saved_azure_scope_specs(raw)
+    }
+
+    async fn load_saved_scope_subscriptions(&self) -> Vec<String> {
+        self.load_saved_scope_specs()
+            .await
+            .into_iter()
+            .map(|s| s.subscription_id)
+            .collect()
     }
 
     pub(super) async fn resolve_subscriptions(&self, arm_base: &str, token: &str) -> Result<Vec<String>, String> {
@@ -564,6 +577,44 @@ impl AzureInventoryObserverState {
                     s.last_error = Some(err.clone());
                     s.clone()
                 };
+                // Honest status (C5): update observation-campaign:source:inventory on total cycle failure
+                // so stale `healthy/ready` never masks broken RBAC/token/ARM access.
+                if let Some(dsn) = self.config.database_url.as_deref() {
+                    if let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) {
+                        if let Ok(mut client) = PgWireClient::connect(&pg_cfg).await {
+                            let reason_code = if err.contains("403") {
+                                "arm_forbidden_403"
+                            } else if err.contains("401") {
+                                "arm_unauthorized_401"
+                            } else if err.contains("MissingSubscriptionRegistration") {
+                                "resource_provider_unregistered"
+                            } else {
+                                "inventory_cycle_failed"
+                            };
+                            let fail_val = json!({
+                                "source_id": "inventory",
+                                "domain": "inventory",
+                                "status": "degraded",
+                                "coverage": "unreachable",
+                                "freshness": "unavailable",
+                                "owner_agent": "Huginn",
+                                "lane": lane.as_str(),
+                                "reason_codes": [reason_code],
+                                "error": err.chars().take(240).collect::<String>(),
+                                "observed_at": completed_iso,
+                            });
+                            let k_lit = pg_quote_literal("observation-campaign:source:inventory");
+                            let v_lit = pg_quote_literal(&fail_val.to_string());
+                            let _ = client
+                                .simple_query(&format!(
+                                    "INSERT INTO state_kv (key, value, updated_at) VALUES ({k_lit}, {v_lit}::jsonb, NOW()) \
+                                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()"
+                                ))
+                                .await;
+                            let _ = client.terminate().await;
+                        }
+                    }
+                }
                 let _ = self.events_tx.send(InventoryStreamEvent {
                     event_kind: String::from("error"),
                     lane: String::from(lane.as_str()),
@@ -594,6 +645,29 @@ impl AzureInventoryObserverState {
                     SyncLane::ArmFast => self.execute_arm_fast_cycle(&refreshed, seed).await,
                     SyncLane::ArgDeep => self.execute_arg_deep_cycle(&refreshed, seed).await,
                 }
+            }
+            Err(err) if err.contains("ARM HTTP 403") => {
+                // P1: Allow bounded 1-shot token refresh on HTTP 403 (max once per 5m cooldown)
+                // so newly activated PIM roles or fresh RBAC assignments take effect immediately.
+                let now_secs = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let prev = self.last_403_refresh_epoch_secs.load(Ordering::Relaxed);
+                if now_secs.saturating_sub(prev) >= TOKEN_403_REFRESH_COOLDOWN_SECS
+                    && self
+                        .last_403_refresh_epoch_secs
+                        .compare_exchange(prev, now_secs, Ordering::SeqCst, Ordering::Relaxed)
+                        .is_ok()
+                {
+                    if let Ok(refreshed) = self.acquire_cached_arm_token(true).await {
+                        return match lane {
+                            SyncLane::ArmFast => self.execute_arm_fast_cycle(&refreshed, seed).await,
+                            SyncLane::ArgDeep => self.execute_arg_deep_cycle(&refreshed, seed).await,
+                        };
+                    }
+                }
+                Err(err)
             }
             other => other,
         }
@@ -679,6 +753,14 @@ pub fn build_inventory_observer_routes(state: AzureInventoryObserverState) -> Ro
         .route("/internal/inventory/observer/status", get(handle_observer_status))
         .route("/internal/inventory/observer/sync", post(handle_observer_sync))
         .route("/internal/inventory/observer/stream", get(handle_observer_stream))
+        .route(
+            "/internal/inventory/observer/azure-scope/subscriptions",
+            get(super::scope_proxy::handle_azure_scope_subscriptions),
+        )
+        .route(
+            "/internal/inventory/observer/azure-scope/resource-groups",
+            get(super::scope_proxy::handle_azure_scope_resource_groups),
+        )
         .with_state(state)
 }
 
@@ -1283,6 +1365,25 @@ pub(super) fn extract_unverified_telemetry_hints(row: &Value, raw_props: &Value)
         hints.insert(
             String::from("ampls_query_access_mode"),
             Value::String(ampls_mode),
+        );
+    }
+    // P3: Private AKS / disableLocalAccounts detection for outbound connector onboarding guidance
+    let aks_private = raw_props
+        .get("apiServerAccessProfile")
+        .and_then(|p| p.get("enablePrivateCluster"))
+        .and_then(Value::as_bool);
+    let aks_no_local = raw_props.get("disableLocalAccounts").and_then(Value::as_bool);
+    if let Some(v) = aks_private {
+        hints.insert(String::from("aks_private_cluster"), Value::Bool(v));
+    }
+    if let Some(v) = aks_no_local {
+        hints.insert(String::from("aks_disable_local_accounts"), Value::Bool(v));
+    }
+    if aks_private == Some(true) || aks_no_local == Some(true) {
+        hints.insert(String::from("aks_requires_outbound_connector"), Value::Bool(true));
+        hints.insert(
+            String::from("aks_connector_recommendation"),
+            Value::String(String::from("fdai-aks-observer")),
         );
     }
 
