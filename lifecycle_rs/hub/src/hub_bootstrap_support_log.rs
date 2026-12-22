@@ -1016,12 +1016,26 @@ pub(super) fn build_bootstrap_support_log(
             .and_then(Value::as_str)
             .map(|r| masker.mask_line(r))
             .unwrap_or_default();
-        json!({
+        let error_detail = d
+            .get("error_detail")
+            .and_then(Value::as_str)
+            .map(|e| {
+                e.lines()
+                    .map(|l| masker.mask_line(l))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+            .filter(|e| !e.is_empty());
+        let mut obj = json!({
             "category": cat,
             "retryable": retryable,
             "is_handoff": is_handoff,
             "remediation": remediation,
-        })
+        });
+        if let Some(detail) = error_detail {
+            obj["error_detail"] = Value::String(detail);
+        }
+        obj
     });
 
     // Assemble compact AI-ready text report.
@@ -1092,6 +1106,9 @@ pub(super) fn build_bootstrap_support_log(
         ));
         if let Some(rem) = diag.get("remediation").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             text.push_str(&format!("remediation: {rem}\n"));
+        }
+        if let Some(detail) = diag.get("error_detail").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            text.push_str(&format!("error_detail: {detail}\n"));
         }
     }
 

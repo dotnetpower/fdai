@@ -1508,10 +1508,17 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
   PROVIDERS+=(Microsoft.DBforPostgreSQL)
 fi
 for p in "${PROVIDERS[@]}"; do
-  az provider register -n "$p" --wait >/dev/null 2>&1 || true
+  reg_state="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
+  if [[ "$reg_state" != "Registered" ]]; then
+    az provider register -n "$p" --wait >/dev/null 2>&1 || true
+  fi
 done
 
-az group create -n "$RG" -l "$REGION" -o none
+if az group show -n "$RG" >/dev/null 2>&1; then
+  echo "[deploy-console-azure] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
+else
+  az group create -n "$RG" -l "$REGION" -o none
+fi
 
 # 2. ACR (create if absent in subscription; Premium SKU required for Private Endpoint)
 ACR_SKU="Basic"
@@ -1519,6 +1526,9 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
   ACR_SKU="Premium"
 fi
 ACR_RG="$(az acr list --query "[?name=='${ACR_NAME}'].resourceGroup | [0]" -o tsv 2>/dev/null || true)"
+if [[ -z "$ACR_RG" ]] && az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
+  ACR_RG="$RG"
+fi
 if [[ -z "$ACR_RG" ]]; then
   az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false -o none
   ACR_RG="$RG"
@@ -2262,9 +2272,26 @@ ENTRA_PATCH_HANDOFF_EOF
   }
 }
 PREAUTH_EOF
-  az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
-    --headers "Content-Type=application/json" --body "@${entra_preauth}" -o none
+  set +e
+  preauth_err="$(az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" \
+    --headers "Content-Type=application/json" --body "@${entra_preauth}" -o none 2>&1)"
+  preauth_rc=$?
+  set -e
   rm -f "$entra_preauth"
+  if [[ "$preauth_rc" -ne 0 ]]; then
+    local owner_target="${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}"
+    echo "ERROR: Entra ID application preAuthorizedApplications PATCH failed (appId=${APP_ID}): ${preauth_err}" >&2
+    cat >&2 <<ENTRA_PREAUTH_HANDOFF_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
+az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
+az ad app owner add --id "${APP_ID}" --owner-object-id "${owner_target}" 2>/dev/null || true
+az rest --method PATCH --uri "https://graph.microsoft.com/v1.0/applications/${OBJ_ID}" --headers "Content-Type=application/json" --body '{"api":{"preAuthorizedApplications":[{"appId":"04b07795-8ddb-461a-bbee-02f9e1bf7b46","delegatedPermissionIds":["${SCOPE_ID}"]}]}}'
+az ad sp create --id "${APP_ID}" -o none 2>/dev/null || true
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_PREAUTH_HANDOFF_EOF
+    exit 1
+  fi
 
   local sp_id
   sp_id="$(az ad sp show --id "$APP_ID" --query id -o tsv 2>/dev/null || true)"
