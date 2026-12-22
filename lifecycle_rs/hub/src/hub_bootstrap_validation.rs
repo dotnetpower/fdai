@@ -76,6 +76,99 @@ pub fn validate_release_channel(raw: &str) -> Result<String, &'static str> {
     }
 }
 
+/// Validate network isolation / Private Endpoint mode.
+/// Empty defaults to `"public"` for backward compatibility.
+pub fn validate_network_access_mode(raw: &str) -> Result<String, &'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "public" => Ok(String::from("public")),
+        "private-backends" | "private_backends" | "private" => {
+            Ok(String::from("private-backends"))
+        }
+        "full-private" | "full_private" | "closed" => Ok(String::from("full-private")),
+        _ => Err("invalid_network_access_mode"),
+    }
+}
+
+/// Validate Private DNS Zone provisioning mode (`auto` or `existing`).
+pub fn validate_private_dns_mode(raw: &str) -> Result<String, &'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => Ok(String::from("auto")),
+        "existing" => Ok(String::from("existing")),
+        _ => Err("invalid_private_dns_mode"),
+    }
+}
+
+/// Validate an optional comma-separated list of IPv4 CIDRs (up to 16 entries)
+/// for optional Console HTTPS ingress IP restrictions.
+pub fn validate_optional_cidr_list(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let mut normalized = Vec::new();
+    for item in trimmed.split(',') {
+        let entry = item.trim();
+        if entry.is_empty() {
+            continue;
+        }
+        if normalized.len() >= 16 {
+            return Err("invalid_console_allowed_cidrs");
+        }
+        let (addr, len_str) = entry
+            .split_once('/')
+            .ok_or("invalid_console_allowed_cidrs")?;
+        let ip: std::net::Ipv4Addr = addr.parse().map_err(|_| "invalid_console_allowed_cidrs")?;
+        let len: u32 = len_str
+            .parse()
+            .map_err(|_| "invalid_console_allowed_cidrs")?;
+        if len > 32 {
+            return Err("invalid_console_allowed_cidrs");
+        }
+        let host_mask = if len == 0 {
+            u32::MAX
+        } else if len == 32 {
+            0
+        } else {
+            u32::MAX >> len
+        };
+        if (u32::from(ip) & host_mask) != 0 {
+            return Err("invalid_console_allowed_cidrs");
+        }
+        let canonical = format!("{ip}/{len}");
+        if !normalized.contains(&canonical) {
+            normalized.push(canonical);
+        }
+    }
+    if normalized.is_empty() {
+        return Err("invalid_console_allowed_cidrs");
+    }
+    Ok(normalized.join(","))
+}
+
+/// Enforce minimum VNet CIDR size when splitting subnets for Private Endpoints.
+/// AKS private mode requires at least `/24` to carve AKS node subnet (`/25`) + PE subnet (`/26`).
+pub fn validate_vnet_cidr_for_network_mode(
+    cidr: Option<&str>,
+    runtime_platform: &str,
+    network_access_mode: &str,
+) -> Result<(), &'static str> {
+    if network_access_mode == "public" {
+        return Ok(());
+    }
+    let Some(raw) = cidr.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    let clean = validate_vnet_cidr(raw)?;
+    let prefix: u32 = clean
+        .split_once('/')
+        .and_then(|(_, p)| p.parse().ok())
+        .ok_or("invalid_vnet_cidr")?;
+    if runtime_platform == "aks" && prefix > 24 {
+        return Err("aks_private_vnet_cidr_too_small");
+    }
+    Ok(())
+}
+
 /// Validate an optional VNet name (empty means "use the generated default").
 pub fn validate_vnet_name(raw: &str) -> Result<String, &'static str> {
     let t = raw.trim();
@@ -223,6 +316,36 @@ pub fn build_bootstrap_plan_details_with_network(
     vnet_name: Option<&str>,
     vnet_cidr: Option<&str>,
 ) -> Vec<String> {
+    build_bootstrap_plan_details_with_network_profile(
+        sel,
+        resource_group,
+        resource_group_mode,
+        subscription_name,
+        release_hub_url,
+        vnet_name,
+        vnet_cidr,
+        "public",
+        "auto",
+        None,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn build_bootstrap_plan_details_with_network_profile(
+    sel: &BootstrapMatrixSelection,
+    resource_group: &str,
+    resource_group_mode: &str,
+    subscription_name: Option<&str>,
+    release_hub_url: &str,
+    vnet_name: Option<&str>,
+    vnet_cidr: Option<&str>,
+    network_access_mode: &str,
+    private_dns_mode: &str,
+    private_dns_rg: Option<&str>,
+    console_allowed_cidrs: Option<&str>,
+) -> Vec<String> {
     let runtime_flag = if sel.runtime_platform == "container-apps" {
         "aca"
     } else {
@@ -238,6 +361,18 @@ pub fn build_bootstrap_plan_details_with_network(
     } else {
         "auto-created if absent"
     };
+    let net_mode = match network_access_mode.trim() {
+        "private-backends" => "private-backends",
+        "full-private" => "full-private",
+        _ => "public",
+    };
+    let dns_mode = if private_dns_mode.trim() == "existing" {
+        "existing"
+    } else {
+        "auto"
+    };
+    let dns_rg_clean = private_dns_rg.map(str::trim).filter(|s| !s.is_empty());
+    let cidrs_clean = console_allowed_cidrs.map(str::trim).filter(|s| !s.is_empty());
     let vnet_name_clean = vnet_name.map(str::trim).filter(|s| !s.is_empty());
     let vnet_cidr_clean = vnet_cidr.map(str::trim).filter(|s| !s.is_empty());
     let vnet_summary = format!(
@@ -245,11 +380,43 @@ pub fn build_bootstrap_plan_details_with_network(
         vnet_name_clean.unwrap_or("auto-generated"),
         vnet_cidr_clean.unwrap_or("auto-select free /24")
     );
+    let isolation_summary = match net_mode {
+        "private-backends" => {
+            let db_pe = if sel.database_placement == "postgres-flex" {
+                "PostgreSQL Flexible Server PE (VNet migration job, no public firewall)"
+            } else {
+                "Storage Files PE (publicNetworkAccess Disabled)"
+            };
+            format!(
+                "Network isolation: private-backends (ACR Premium PE + {db_pe}; Console HTTPS public + Entra Easy Auth)"
+            )
+        }
+        "full-private" => {
+            let ingress_note = if sel.runtime_platform == "container-apps" {
+                "ACA internal-only environment + Private DNS"
+            } else {
+                "AKS private cluster + internal LoadBalancer/ClusterIP"
+            };
+            format!(
+                "Network isolation: full-private (All backend Private Endpoints + {ingress_note}; VPN/Bastion/VNet access required)"
+            )
+        }
+        _ => String::from("Network isolation: public (default compatibility profile)"),
+    };
     let db_summary = match sel.database_placement.as_str() {
-        "postgres-flex" => format!(
-            "Database: Managed Azure PostgreSQL Flexible Server (PG 16, SSL, co-located in {})",
-            sel.region
-        ),
+        "postgres-flex" => {
+            if net_mode != "public" {
+                format!(
+                    "Database: Managed Azure PostgreSQL Flexible Server (PG 16, Private Endpoint, publicNetworkAccess Disabled, VNet migration job in {})",
+                    sel.region
+                )
+            } else {
+                format!(
+                    "Database: Managed Azure PostgreSQL Flexible Server (PG 16, SSL, co-located in {})",
+                    sel.region
+                )
+            }
+        }
         "postgres-aks" => format!(
             "Database: Self-hosted AKS StatefulSet (deploy_rs/k8s-postgres-statefulset.yaml, 32 GiB managed-csi-premium PVC, same region {})",
             sel.region
@@ -270,12 +437,42 @@ pub fn build_bootstrap_plan_details_with_network(
     if let Some(vc) = vnet_cidr_clean {
         cli.push_str(&format!(" --vnet-cidr {vc}"));
     }
-    let mut lines = Vec::with_capacity(8);
+    if net_mode != "public" {
+        cli.push_str(&format!(" --network-mode {net_mode}"));
+        if sel.database_placement == "postgres-flex" {
+            cli.push_str(" --no-allow-azure-services");
+        }
+        if dns_mode == "existing" {
+            cli.push_str(" --private-dns-mode existing");
+            if let Some(drg) = dns_rg_clean {
+                cli.push_str(&format!(" --private-dns-rg {drg}"));
+            }
+        }
+        if let Some(cidrs) = cidrs_clean {
+            cli.push_str(&format!(" --console-allowed-cidrs {cidrs}"));
+        }
+    }
+    let mut lines = Vec::with_capacity(11);
     if let Some(sub_name) = subscription_name.map(str::trim).filter(|s| !s.is_empty()) {
         lines.push(format!("Subscription: {sub_name}"));
     }
     lines.push(format!("Resource group: {resource_group} ({rg_mode_note})"));
     lines.push(vnet_summary);
+    if net_mode != "public" {
+        lines.push(isolation_summary);
+        let dns_line = if dns_mode == "existing" {
+            format!(
+                "Private DNS: reuse existing Private DNS Zones in resource group {}",
+                dns_rg_clean.unwrap_or("<required>")
+            )
+        } else {
+            String::from("Private DNS: auto-create Private DNS Zones & VNet links in target resource group")
+        };
+        lines.push(dns_line);
+        if let Some(cidrs) = cidrs_clean {
+            lines.push(format!("Console ingress CIDR allowlist: {cidrs}"));
+        }
+    }
     lines.push(format!(
         "Runtime: {} (same-region co-located in {})",
         sel.runtime_platform, sel.region

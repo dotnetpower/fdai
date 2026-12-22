@@ -317,6 +317,47 @@
                     <input id="vnet-cidr" name="vnet_cidr" type="text" maxlength="18" placeholder="10.42.0.0/24" autocomplete="off" spellcheck="false">
                     <p id="vnet-error" class="field-error" role="alert" hidden></p>
                   </div>
+                  <div class="field field--full" id="network-access-field">
+                    <label class="field-label" data-i18n="networkAccessLabel">Network isolation &amp; Private Endpoints</label>
+                    <div class="net-mode-grid" role="radiogroup" aria-label="Network isolation mode" data-i18n-aria-label="networkAccessAria">
+                      <label class="seg-card net-card">
+                        <input type="radio" name="network-access-mode" value="public" checked>
+                        <span class="seg-title" data-i18n="netModePublicTitle">Public (default)</span>
+                        <span class="seg-desc" data-i18n="netModePublicDesc">Standard quick setup. Only ACA self-hosted NFS storage uses a Private Endpoint.</span>
+                      </label>
+                      <label class="seg-card net-card">
+                        <input type="radio" name="network-access-mode" value="private-backends">
+                        <span class="seg-title" data-i18n="netModePrivateBackendsTitle">Private Backends (PE)</span>
+                        <span class="seg-desc" data-i18n="netModePrivateBackendsDesc">ACR Premium, PostgreSQL &amp; Storage via Private Endpoints (public access disabled); Console HTTPS + Easy Auth.</span>
+                      </label>
+                      <label class="seg-card net-card">
+                        <input type="radio" name="network-access-mode" value="full-private">
+                        <span class="seg-title" data-i18n="netModeFullPrivateTitle">Full Private (Closed Network)</span>
+                        <span class="seg-desc" data-i18n="netModeFullPrivateDesc">All backend PEs + Private Console Ingress (ACA internal-only / AKS private cluster). Requires VPN/Bastion/VNet.</span>
+                      </label>
+                    </div>
+                    <div id="private-network-options" class="private-net-panel" hidden>
+                      <p id="private-network-notice" class="hint private-net-notice" data-i18n="privateNetBackendsNotice">Enables ACR Premium SKU + Private Endpoints (ACR, PostgreSQL/Storage) and runs DB migrations inside the VNet.</p>
+                      <div class="private-net-grid">
+                        <div class="field">
+                          <label class="field-label" for="private-dns-mode" data-i18n="privateDnsModeLabel">Private DNS Zones</label>
+                          <select id="private-dns-mode" name="private_dns_mode">
+                            <option value="auto" data-i18n="privateDnsAuto">Auto-create in target resource group</option>
+                            <option value="existing" data-i18n="privateDnsExisting">Reuse existing central Private DNS RG</option>
+                          </select>
+                        </div>
+                        <div class="field" id="private-dns-rg-field" hidden>
+                          <label class="field-label" for="private-dns-rg" data-i18n="privateDnsRgLabel">Existing Private DNS resource group</label>
+                          <input id="private-dns-rg" name="private_dns_resource_group" type="text" maxlength="90" placeholder="rg-hub-dns-prod" autocomplete="off" spellcheck="false">
+                        </div>
+                        <div class="field" id="console-allowed-cidrs-field">
+                          <label class="field-label" for="console-allowed-cidrs" data-i18n="consoleAllowedCidrsLabel">Console HTTPS allowlist CIDRs (optional)</label>
+                          <input id="console-allowed-cidrs" name="console_allowed_cidrs" type="text" maxlength="256" placeholder="203.0.113.0/24, 198.51.100.10/32" autocomplete="off" spellcheck="false">
+                        </div>
+                      </div>
+                      <p id="private-net-error" class="field-error" role="alert" hidden></p>
+                    </div>
+                  </div>
                   <div class="field">
                     <label class="field-label" for="release-version-select" data-i18n="releaseVersionLabel">Release version</label>
                     <select id="release-version-select" name="release_version">
@@ -519,6 +560,7 @@
                 <div id="review-tenant-row" hidden><dt data-i18n="reviewTargetTenant">Azure tenant</dt><dd id="review-target-tenant">-</dd></div>
                 <div class="rt-rg"><dt data-i18n="reviewTargetRg">Target resource group</dt><dd class="review-rg-cell"><span id="review-target-rg" class="mono-strong">-</span><span id="review-target-rg-badge" class="rg-mode-badge" data-mode="auto"></span></dd></div>
                 <div class="rt-vnet"><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="review-target-vnet" class="mono-id">-</dd></div>
+                <div class="rt-net"><dt data-i18n="reviewTargetNetwork">Network isolation</dt><dd id="review-target-network">-</dd></div>
                 <div class="rt-region"><dt data-i18n="reviewTargetRegion">Azure region</dt><dd id="review-target-region" class="mono-id">-</dd></div>
                 <div class="rt-runtime"><dt data-i18n="reviewTargetRuntime">Runtime &amp; database</dt><dd id="review-target-runtime">-</dd></div>
                 <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>

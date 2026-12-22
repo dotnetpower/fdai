@@ -23,6 +23,10 @@
 #     [--storage-account <sa> --storage-share <share> --storage-type NfsAzureFile|AzureFile] \
 #     [--ephemeral-db] \
 #     [--vnet-name <name> --vnet-cidr <cidr, /16-/25; default: first free /24 from the reviewed pool>] \
+#     [--network-mode public|private-backends|full-private] \
+#     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
+#     [--console-allowed-cidrs <cidr1,cidr2,...>] \
+#     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
 #     [--env-name <n> --law-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --caj-migrate-name <n> --pe-file-name <n> --pe-psc-name <n> --dns-link-name <n> --aks-node-rg <n> --aks-nodepool-name <n>] \
 #     [--preview-names] [--yes] \
@@ -56,6 +60,13 @@ EPHEMERAL_DB=0
 VNET_NAME_OVERRIDE=""
 VNET_CIDR=""
 VNET_CIDR_EXPLICIT=0
+NETWORK_MODE="public"
+PRIVATE_DNS_MODE="auto"
+PRIVATE_DNS_RG=""
+CONSOLE_ALLOWED_CIDRS=""
+DEFER_PRIVATE_PG_MIGRATION=0
+PRIVATE_PG_ID=""
+PRIVATE_PG_PW=""
 ALLOW_CUSTOM_NAMING=0
 NAMING_ORG=""
 NAMING_SYSTEM=""
@@ -81,6 +92,12 @@ CAJ_MIGRATE_OVERRIDE=""
 PE_FILE_OVERRIDE=""
 PE_FILE_PSC_OVERRIDE=""
 PRIVATE_DNS_LINK_OVERRIDE=""
+PE_ACR_OVERRIDE=""
+PE_ACR_PSC_OVERRIDE=""
+DNS_LINK_ACR_OVERRIDE=""
+PE_PG_OVERRIDE=""
+PE_PG_PSC_OVERRIDE=""
+DNS_LINK_PG_OVERRIDE=""
 AKS_NODE_RG_OVERRIDE=""
 AKS_NODEPOOL_OVERRIDE=""
 PREVIEW_NAMES=0
@@ -418,6 +435,16 @@ while [[ $# -gt 0 ]]; do
     --ephemeral-db) EPHEMERAL_DB=1; shift ;;
     --vnet-name) VNET_NAME_OVERRIDE="$2"; shift 2 ;;
     --vnet-cidr) VNET_CIDR="$2"; VNET_CIDR_EXPLICIT=1; shift 2 ;;
+    --network-mode) NETWORK_MODE="${2,,}"; shift 2 ;;
+    --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
+    --private-dns-rg) PRIVATE_DNS_RG="$2"; shift 2 ;;
+    --console-allowed-cidrs) CONSOLE_ALLOWED_CIDRS="$2"; shift 2 ;;
+    --pe-acr-name) PE_ACR_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pe-acr-psc-name) PE_ACR_PSC_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --dns-link-acr-name) DNS_LINK_ACR_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pe-pg-name) PE_PG_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pe-pg-psc-name) PE_PG_PSC_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --dns-link-pg-name) DNS_LINK_PG_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --allow-custom-naming) ALLOW_CUSTOM_NAMING=1; shift ;;
     --naming-org) NAMING_ORG="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --naming-system) NAMING_SYSTEM="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
@@ -560,6 +587,14 @@ set_vnet_subnets() {
   fi
   VNET_ACA_PREFIX="$(int_to_ipv4 "$val")/26"
   VNET_PE_PREFIX="$(int_to_ipv4 $(( val + 64 )))/26"
+  VNET_CIDR_PREFIX_LEN=$(( 10#$prefix ))
+  if (( VNET_CIDR_PREFIX_LEN <= 24 )); then
+    VNET_AKS_PREFIX="$(int_to_ipv4 "$val")/25"
+    VNET_AKS_PE_PREFIX="$(int_to_ipv4 $(( val + 128 )))/26"
+  else
+    VNET_AKS_PREFIX="$raw"
+    VNET_AKS_PE_PREFIX=""
+  fi
 }
 
 # Resolve VNET_CIDR for VNet "$1":
@@ -654,6 +689,34 @@ case "$AKS_SERVICE_TYPE" in
     exit 2
     ;;
 esac
+case "$NETWORK_MODE" in
+  public|private-backends|full-private) ;;
+  *)
+    echo "ERROR: --network-mode must be 'public', 'private-backends', or 'full-private', got '${NETWORK_MODE}'" >&2
+    exit 2
+    ;;
+esac
+case "$PRIVATE_DNS_MODE" in
+  auto|existing) ;;
+  *)
+    echo "ERROR: --private-dns-mode must be 'auto' or 'existing', got '${PRIVATE_DNS_MODE}'" >&2
+    exit 2
+    ;;
+esac
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  ALLOW_AZURE_SERVICES_FIREWALL=0
+  if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
+    if [[ -z "$PRIVATE_DNS_RG" ]]; then
+      echo "ERROR: --private-dns-mode existing requires --private-dns-rg <resource-group>" >&2
+      exit 2
+    fi
+    validate_azure_resource_group "--private-dns-rg" "$PRIVATE_DNS_RG"
+  fi
+  if [[ "$RUNTIME" == "aks" && "$VNET_CIDR_EXPLICIT" == "1" && "${VNET_CIDR_PREFIX_LEN:-24}" -gt 24 ]]; then
+    echo "ERROR: AKS private networking requires a VNet CIDR of /24 or larger (got '${VNET_CIDR}')" >&2
+    exit 2
+  fi
+fi
 
 if [[ "$DATABASE_MODE" == "self-hosted" && -n "$EXISTING_PG_SERVER" ]]; then
   echo "ERROR: --pg-server can only be used with --database managed" >&2
@@ -683,6 +746,12 @@ fi
 [[ -n "$PE_FILE_OVERRIDE" ]] && validate_vnet_name "--pe-file-name" "$PE_FILE_OVERRIDE"
 [[ -n "$PE_FILE_PSC_OVERRIDE" ]] && validate_arm_psc_name "--pe-psc-name" "$PE_FILE_PSC_OVERRIDE"
 [[ -n "$PRIVATE_DNS_LINK_OVERRIDE" ]] && validate_arm_subnet_name "--dns-link-name" "$PRIVATE_DNS_LINK_OVERRIDE"
+[[ -n "$PE_ACR_OVERRIDE" ]] && validate_vnet_name "--pe-acr-name" "$PE_ACR_OVERRIDE"
+[[ -n "$PE_ACR_PSC_OVERRIDE" ]] && validate_arm_psc_name "--pe-acr-psc-name" "$PE_ACR_PSC_OVERRIDE"
+[[ -n "$DNS_LINK_ACR_OVERRIDE" ]] && validate_arm_subnet_name "--dns-link-acr-name" "$DNS_LINK_ACR_OVERRIDE"
+[[ -n "$PE_PG_OVERRIDE" ]] && validate_vnet_name "--pe-pg-name" "$PE_PG_OVERRIDE"
+[[ -n "$PE_PG_PSC_OVERRIDE" ]] && validate_arm_psc_name "--pe-pg-psc-name" "$PE_PG_PSC_OVERRIDE"
+[[ -n "$DNS_LINK_PG_OVERRIDE" ]] && validate_arm_subnet_name "--dns-link-pg-name" "$DNS_LINK_PG_OVERRIDE"
 [[ -n "$AKS_NODE_RG_OVERRIDE" ]] && validate_azure_resource_group "--aks-node-rg" "$AKS_NODE_RG_OVERRIDE"
 [[ -n "$AKS_NODEPOOL_OVERRIDE" ]] && validate_arm_aks_nodepool_name "--aks-nodepool-name" "$AKS_NODEPOOL_OVERRIDE"
 
@@ -894,6 +963,48 @@ resolve_all_resource_names() {
   else
     PE_FILE_NAME="pep-${STORAGE_ACCOUNT}-file"
   fi
+  if [[ -n "$PE_ACR_OVERRIDE" ]]; then
+    PE_ACR_NAME="$PE_ACR_OVERRIDE"
+  elif (( use_pat )); then
+    PE_ACR_NAME="$(naming_build_hyphen pe acr "" 64)"
+  else
+    PE_ACR_NAME="pep-${ACR_NAME}-acr"
+  fi
+  if [[ -n "$PE_ACR_PSC_OVERRIDE" ]]; then
+    PE_ACR_PSC_NAME="$PE_ACR_PSC_OVERRIDE"
+  elif (( use_pat )); then
+    PE_ACR_PSC_NAME="$(naming_build_hyphen psc acr "" 80)"
+  else
+    PE_ACR_PSC_NAME="psc-${ACR_NAME}-acr"
+  fi
+  if [[ -n "$DNS_LINK_ACR_OVERRIDE" ]]; then
+    DNS_LINK_ACR_NAME="$DNS_LINK_ACR_OVERRIDE"
+  elif (( use_pat )); then
+    DNS_LINK_ACR_NAME="$(naming_build_hyphen dnslink acr "" 80)"
+  else
+    DNS_LINK_ACR_NAME="link-${RESOLVED_VNET_NAME}-acr"
+  fi
+  if [[ -n "$PE_PG_OVERRIDE" ]]; then
+    PE_PG_NAME="$PE_PG_OVERRIDE"
+  elif (( use_pat )); then
+    PE_PG_NAME="$(naming_build_hyphen pe pg "" 64)"
+  else
+    PE_PG_NAME="pep-${PG_SERVER}-pg"
+  fi
+  if [[ -n "$PE_PG_PSC_OVERRIDE" ]]; then
+    PE_PG_PSC_NAME="$PE_PG_PSC_OVERRIDE"
+  elif (( use_pat )); then
+    PE_PG_PSC_NAME="$(naming_build_hyphen psc pg "" 80)"
+  else
+    PE_PG_PSC_NAME="psc-${PG_SERVER}-pg"
+  fi
+  if [[ -n "$DNS_LINK_PG_OVERRIDE" ]]; then
+    DNS_LINK_PG_NAME="$DNS_LINK_PG_OVERRIDE"
+  elif (( use_pat )); then
+    DNS_LINK_PG_NAME="$(naming_build_hyphen dnslink pg "" 80)"
+  else
+    DNS_LINK_PG_NAME="link-${RESOLVED_VNET_NAME}-pg"
+  fi
   if [[ -n "$PE_FILE_PSC_OVERRIDE" ]]; then
     PE_FILE_PSC_NAME="$PE_FILE_PSC_OVERRIDE"
   elif (( use_pat )); then
@@ -971,6 +1082,20 @@ resolve_all_resource_names() {
   fi
   if [[ "$DATABASE_MODE" == "managed" ]]; then
     validate_arm_pg_name "--pg-server-name" "$PG_SERVER"
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      validate_vnet_name "--pe-pg-name" "$PE_PG_NAME"
+      validate_arm_psc_name "--pe-pg-psc-name" "$PE_PG_PSC_NAME"
+      validate_arm_subnet_name "--dns-link-pg-name" "$DNS_LINK_PG_NAME"
+      if [[ "$RUNTIME" == "aca" ]]; then
+        validate_arm_aca_name "--caj-migrate-name" "$CAJ_MIGRATE_NAME"
+      fi
+    fi
+  fi
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    validate_arm_subnet_name "--subnet-pe-name" "$SUBNET_PE"
+    validate_vnet_name "--pe-acr-name" "$PE_ACR_NAME"
+    validate_arm_psc_name "--pe-acr-psc-name" "$PE_ACR_PSC_NAME"
+    validate_arm_subnet_name "--dns-link-acr-name" "$DNS_LINK_ACR_NAME"
   fi
 }
 
@@ -979,19 +1104,27 @@ print_planned_resource_names() {
   printf '  %-28s : %s\n' "resource_group" "$RG"
   printf '  %-28s : %s\n' "acr" "$ACR_NAME"
   local show_vnet=0
-  if [[ "$RUNTIME" == "aks" || ("$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" && "$STORAGE_TYPE" == "NfsAzureFile") || -n "$VNET_NAME_OVERRIDE" || "$VNET_CIDR_EXPLICIT" == "1" ]]; then
+  if [[ "$NETWORK_MODE" != "public" || "$RUNTIME" == "aks" || ("$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" && "$STORAGE_TYPE" == "NfsAzureFile") || -n "$VNET_NAME_OVERRIDE" || "$VNET_CIDR_EXPLICIT" == "1" ]]; then
     show_vnet=1
   fi
   if (( show_vnet )); then
     printf '  %-28s : %s\n' "vnet" "$RESOLVED_VNET_NAME"
     if [[ "$RUNTIME" == "aca" ]]; then
       printf '  %-28s : %s\n' "subnet_aca" "$SUBNET_ACA"
-      if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
+      if [[ "$NETWORK_MODE" != "public" || ("$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" && "$STORAGE_TYPE" == "NfsAzureFile") ]]; then
         printf '  %-28s : %s\n' "subnet_pe" "$SUBNET_PE"
       fi
     else
       printf '  %-28s : %s\n' "subnet_aks" "$AKS_SUBNET_NAME"
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        printf '  %-28s : %s\n' "subnet_pe" "$SUBNET_PE"
+      fi
     fi
+  fi
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    printf '  %-28s : %s\n' "pe_acr" "$PE_ACR_NAME"
+    printf '  %-28s : %s\n' "pe_acr_psc" "$PE_ACR_PSC_NAME"
+    printf '  %-28s : %s\n' "dns_link_acr" "$DNS_LINK_ACR_NAME"
   fi
   if [[ "$RUNTIME" == "aca" ]]; then
     printf '  %-28s : %s\n' "log_analytics" "$LAW_NAME"
@@ -1005,12 +1138,14 @@ print_planned_resource_names() {
       if [[ "$EPHEMERAL_DB" == "0" ]]; then
         printf '  %-28s : %s\n' "storage_account" "$STORAGE_ACCOUNT"
         printf '  %-28s : %s\n' "storage_share" "$STORAGE_SHARE"
-        if [[ "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
+        if [[ "$STORAGE_TYPE" == "NfsAzureFile" || "$NETWORK_MODE" != "public" ]]; then
           printf '  %-28s : %s\n' "pe_file" "$PE_FILE_NAME"
           printf '  %-28s : %s\n' "pe_file_psc" "$PE_FILE_PSC_NAME"
           printf '  %-28s : %s\n' "private_dns_link" "$PRIVATE_DNS_LINK_NAME"
         fi
       fi
+    elif [[ "$NETWORK_MODE" != "public" ]]; then
+      printf '  %-28s : %s\n' "caj_pg_migrate" "$CAJ_MIGRATE_NAME"
     fi
   else
     printf '  %-28s : %s\n' "aks_cluster" "$AKS_CLUSTER"
@@ -1019,6 +1154,11 @@ print_planned_resource_names() {
   fi
   if [[ "$DATABASE_MODE" == "managed" ]]; then
     printf '  %-28s : %s\n' "postgres" "$PG_SERVER"
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      printf '  %-28s : %s\n' "pe_postgres" "$PE_PG_NAME"
+      printf '  %-28s : %s\n' "pe_postgres_psc" "$PE_PG_PSC_NAME"
+      printf '  %-28s : %s\n' "dns_link_postgres" "$DNS_LINK_PG_NAME"
+    fi
   fi
   printf '  %-28s : %s\n' "uami_console" "$UAMI_CONSOLE"
   printf '  %-28s : %s\n' "uami_core" "$UAMI_CORE"
@@ -1164,13 +1304,19 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   DRY_VNET_NAME="$RESOLVED_VNET_NAME"
   if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then
     if [[ "$RUNTIME" == "aks" ]]; then
-      echo "  vnet             : ${DRY_VNET_NAME} (${VNET_CIDR}; aks=${VNET_CIDR}, overlay)"
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        echo "  vnet             : ${DRY_VNET_NAME} (${VNET_CIDR}; aks=${VNET_AKS_PREFIX}, pe=${VNET_AKS_PE_PREFIX}, overlay)"
+      else
+        echo "  vnet             : ${DRY_VNET_NAME} (${VNET_CIDR}; aks=${VNET_CIDR}, overlay)"
+      fi
     else
       echo "  vnet             : ${DRY_VNET_NAME} (${VNET_CIDR}; aca=${VNET_ACA_PREFIX}, pe=${VNET_PE_PREFIX})"
     fi
   else
     echo "  vnet             : ${DRY_VNET_NAME} (auto-select first free /24 from reviewed pool; default ${VNET_POOL_DEFAULT%% *})"
   fi
+  echo "  network_mode     : ${NETWORK_MODE} (private_dns=${PRIVATE_DNS_MODE}${PRIVATE_DNS_RG:+, dns_rg=${PRIVATE_DNS_RG}}, acr_sku=$([[ "$NETWORK_MODE" != "public" ]] && echo Premium || echo Basic))"
+  [[ -n "$CONSOLE_ALLOWED_CIDRS" ]] && echo "  console_cidrs    : ${CONSOLE_ALLOWED_CIDRS}"
   echo "  image_tag        : ${IMAGE_TAG} (skip_build=${SKIP_BUILD})"
   echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
   [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
@@ -1179,7 +1325,8 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
   if [[ "$RUNTIME" == "aca" ]]; then
-    echo "  compute_topology : ACA Environment (${ENV_NAME}) + ${CA_CORE_NAME} (internal:8014) + ${CA_OPERATOR_NAME} (internal:8010) + ${CA_CONSOLE_NAME} (external:5290 + Easy Auth v2)"
+    local_console_ingress=$([[ "$NETWORK_MODE" == "full-private" ]] && echo "internal-only:5290 + Private DNS + Easy Auth v2" || echo "external:5290 + Easy Auth v2")
+    echo "  compute_topology : ACA Environment (${ENV_NAME}) + ${CA_CORE_NAME} (internal:8014) + ${CA_OPERATOR_NAME} (internal:8010) + ${CA_CONSOLE_NAME} (${local_console_ingress})"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       if [[ "$EPHEMERAL_DB" == "1" ]]; then
         echo "  database_target  : ACA internal TCP app ${CA_POSTGRES_NAME}:5432 (pinned pgvector:pg16@sha256; mount=ephemeral-dev)"
@@ -1187,14 +1334,23 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
         echo "  database_target  : ACA internal TCP app ${CA_POSTGRES_NAME}:5432 (pinned pgvector:pg16@sha256; persistent=${STORAGE_TYPE}, sa=${STORAGE_ACCOUNT:-auto-provision}, share=${STORAGE_SHARE:-fdai-pgdata})"
       fi
     else
-      echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, Private Endpoint=${PE_PG_NAME}, publicNetworkAccess=Disabled, VNet migration job=${CAJ_MIGRATE_NAME})"
+      else
+        echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
+      fi
     fi
   else
-    echo "  compute_topology : AKS cluster (${AKS_CLUSTER:-aks-fdai-console}) namespace=${K8S_NAMESPACE} service_type=${AKS_SERVICE_TYPE} + split secrets (fdai-db-secret / fdai-easy-auth-secret)"
+    local_aks_mode=$([[ "$NETWORK_MODE" == "full-private" ]] && echo "private-cluster" || echo "standard-cluster")
+    echo "  compute_topology : AKS ${local_aks_mode} (${AKS_CLUSTER:-aks-fdai-console}) namespace=${K8S_NAMESPACE} service_type=${AKS_SERVICE_TYPE} + split secrets (fdai-db-secret / fdai-easy-auth-secret)"
     if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
       echo "  database_target  : AKS StatefulSet deploy_rs/k8s-postgres-statefulset.yaml (pinned pgvector:pg16@sha256, 32Gi managed-csi-premium PVC, NetworkPolicy, ClusterIP fdai-postgres:5432)"
     else
-      echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, Private Endpoint=${PE_PG_NAME}, publicNetworkAccess=Disabled, in-cluster migration Job)"
+      else
+        echo "  database_target  : Co-located Azure PostgreSQL Flexible Server (PG 16, SSL required, allow_azure_services=${ALLOW_AZURE_SERVICES_FIREWALL})"
+      fi
     fi
   fi
   print_planned_resource_names
@@ -1314,14 +1470,78 @@ done
 
 az group create -n "$RG" -l "$REGION" -o none
 
-# 2. ACR (create if absent in subscription)
+# 2. ACR (create if absent in subscription; Premium SKU required for Private Endpoint)
+ACR_SKU="Basic"
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  ACR_SKU="Premium"
+fi
 ACR_RG="$(az acr list --query "[?name=='${ACR_NAME}'].resourceGroup | [0]" -o tsv 2>/dev/null || true)"
 if [[ -z "$ACR_RG" ]]; then
-  az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku Basic --admin-enabled false -o none
+  az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false -o none
   ACR_RG="$RG"
+elif [[ "$NETWORK_MODE" != "public" ]]; then
+  EXISTING_ACR_SKU="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query sku.name -o tsv 2>/dev/null || true)"
+  if [[ "$EXISTING_ACR_SKU" != "Premium" ]]; then
+    echo "[deploy-console-azure] Upgrading ACR '${ACR_NAME}' from ${EXISTING_ACR_SKU:-Basic} to Premium for Private Endpoint support..."
+    az acr update -g "$ACR_RG" -n "$ACR_NAME" --sku Premium -o none
+  fi
 fi
 ACR_ID="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query id -o tsv)"
 ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)"
+
+ensure_private_endpoint_and_dns() {
+  local zone_name="$1" group_id="$2" target_id="$3" pe_name="$4" psc_name="$5" dns_link_name="$6" vnet_name="$7" pe_subnet="$8"
+  local dns_rg="$RG"
+  if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
+    dns_rg="$PRIVATE_DNS_RG"
+    if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
+      echo "ERROR: existing Private DNS Zone '${zone_name}' not found in resource group '${dns_rg}'" >&2
+      exit 1
+    fi
+  else
+    if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
+      az network private-dns zone create -g "$dns_rg" -n "$zone_name" -o none
+    fi
+  fi
+  local vnet_id
+  vnet_id="$(az network vnet show -g "$RG" -n "$vnet_name" --query id -o tsv)"
+  if ! az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$dns_link_name" >/dev/null 2>&1; then
+    az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
+      -n "$dns_link_name" --virtual-network "$vnet_id" --registration-enabled false -o none
+  fi
+  if ! az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
+    az network private-endpoint create -g "$RG" -n "$pe_name" -l "$REGION" \
+      --vnet-name "$vnet_name" --subnet "$pe_subnet" \
+      --private-connection-resource-id "$target_id" \
+      --group-id "$group_id" --connection-name "$psc_name" -o none
+  fi
+  local zone_id
+  zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
+  if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "$pe_name" -n default >/dev/null 2>&1; then
+    az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
+      -n default --private-dns-zone "$zone_id" --zone-name "$group_id" -o none
+  fi
+}
+
+lock_acr_private_endpoint() {
+  local vnet_name="$1" pe_subnet="$2"
+  echo "[deploy-console-azure] Binding ACR Private Endpoint (${PE_ACR_NAME}) and disabling public network access on ${ACR_NAME}..."
+  ensure_private_endpoint_and_dns \
+    "privatelink.azurecr.io" "registry" "$ACR_ID" \
+    "$PE_ACR_NAME" "$PE_ACR_PSC_NAME" "$DNS_LINK_ACR_NAME" "$vnet_name" "$pe_subnet"
+  az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-access Disabled --allow-trusted-services true -o none
+}
+
+bind_postgres_private_endpoint() {
+  local vnet_name="$1" pe_subnet="$2"
+  if [[ "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
+    echo "[deploy-console-azure] Binding PostgreSQL Flexible Server Private Endpoint (${PE_PG_NAME}) on ${PG_SERVER}..."
+    ensure_private_endpoint_and_dns \
+      "privatelink.postgres.database.azure.com" "postgresqlServer" "$PRIVATE_PG_ID" \
+      "$PE_PG_NAME" "$PE_PG_PSC_NAME" "$DNS_LINK_PG_NAME" "$vnet_name" "$pe_subnet"
+    az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --public-access Disabled -o none 2>/dev/null || true
+  fi
+}
 
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
 PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
@@ -1795,45 +2015,59 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
   PG_HOST="${PG_SERVER}.postgres.database.azure.com"
   if [[ -z "$EXISTING_PG_SERVER" ]]; then
     PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
+    PG_PUBLIC_ACCESS_FLAG="0.0.0.0"
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      PG_PUBLIC_ACCESS_FLAG="None"
+    fi
     for spec in "Burstable|Standard_B1ms" "GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5"; do
       TIER="${spec%%|*}"
       SKU="${spec#*|}"
       if az postgres flexible-server create -g "$PG_RG" -n "$PG_SERVER" -l "$REGION" \
         --admin-user "$PG_USER" --admin-password "$PG_PW" \
         --sku-name "$SKU" --tier "$TIER" --version 16 --storage-size 32 \
-        --public-access 0.0.0.0 --yes -o none 2>/dev/null; then
+        --public-access "$PG_PUBLIC_ACCESS_FLAG" --yes -o none 2>/dev/null; then
         break
       fi
     done
     az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
-    if [[ "$ALLOW_AZURE_SERVICES_FIREWALL" == "1" ]]; then
-      echo "[deploy-console-azure] NOTE: Enabling AllowAzureServices firewall rule (pass --no-allow-azure-services when using Private Endpoints)."
-      az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n AllowAzureServices --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none 2>/dev/null || true
-    fi
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
+      PRIVATE_PG_PW="$PG_PW"
+      DEFER_PRIVATE_PG_MIGRATION=1
+      echo "[deploy-console-azure] Managed PostgreSQL Flexible Server created with public-access=None; Private Endpoint + VNet migration job will run after VNet provisioning (${PG_HOST})."
+    else
+      if [[ "$ALLOW_AZURE_SERVICES_FIREWALL" == "1" ]]; then
+        echo "[deploy-console-azure] NOTE: Enabling AllowAzureServices firewall rule (pass --no-allow-azure-services when using Private Endpoints)."
+        az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n AllowAzureServices --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none 2>/dev/null || true
+      fi
 
-    MY_IP="$(curl --proto '=https' --tlsv1.2 -fsS -m 10 https://api.ipify.org)"
-    az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n temp-migrate --start-ip-address "$MY_IP" --end-ip-address "$MY_IP" -o none
-    TEMP_FW_PG_RG="$PG_RG"
-    TEMP_FW_PG_SERVER="$PG_SERVER"
+      MY_IP="$(curl --proto '=https' --tlsv1.2 -fsS -m 10 https://api.ipify.org)"
+      az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n temp-migrate --start-ip-address "$MY_IP" --end-ip-address "$MY_IP" -o none
+      TEMP_FW_PG_RG="$PG_RG"
+      TEMP_FW_PG_SERVER="$PG_SERVER"
 
-    PG_MIGRATE_LOG="$(mktemp /tmp/.fdai-pg-migrate-XXXXXX.log)"
-    TEMP_FILES+=("$PG_MIGRATE_LOG")
-    set +e
-    build_migration_sql | PGPASSWORD="$PG_PW" PGSSLMODE=require psql -h "$PG_HOST" -U "$PG_USER" -d "$PG_DB" -q -v ON_ERROR_STOP=0 >"$PG_MIGRATE_LOG" 2>&1
-    PG_EXIT=$?
-    set -e
-    if [[ "$PG_EXIT" -ne 0 ]] || grep -qiE "FATAL:|could not connect|password authentication failed" "$PG_MIGRATE_LOG"; then
-      echo "ERROR: PostgreSQL migration failed (exit=${PG_EXIT}); inspect redacted tail:" >&2
-      tail -n 20 "$PG_MIGRATE_LOG" >&2
-      exit 1
+      PG_MIGRATE_LOG="$(mktemp /tmp/.fdai-pg-migrate-XXXXXX.log)"
+      TEMP_FILES+=("$PG_MIGRATE_LOG")
+      set +e
+      build_migration_sql | PGPASSWORD="$PG_PW" PGSSLMODE=require psql -h "$PG_HOST" -U "$PG_USER" -d "$PG_DB" -q -v ON_ERROR_STOP=0 >"$PG_MIGRATE_LOG" 2>&1
+      PG_EXIT=$?
+      set -e
+      if [[ "$PG_EXIT" -ne 0 ]] || grep -qiE "FATAL:|could not connect|password authentication failed" "$PG_MIGRATE_LOG"; then
+        echo "ERROR: PostgreSQL migration failed (exit=${PG_EXIT}); inspect redacted tail:" >&2
+        tail -n 20 "$PG_MIGRATE_LOG" >&2
+        exit 1
+      fi
+      echo "[deploy-console-azure] Managed PostgreSQL Flexible Server migrations verified (${PG_HOST})"
     fi
-    echo "[deploy-console-azure] Managed PostgreSQL Flexible Server migrations verified (${PG_HOST})"
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
     unset PG_PW
   else
     if [[ -z "${FDAI_DATABASE_URL:-}" ]]; then
       echo "ERROR: --pg-server requires FDAI_DATABASE_URL in environment" >&2
       exit 1
+    fi
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
     fi
     FDAI_DB_DSN="$FDAI_DATABASE_URL"
   fi
@@ -2054,7 +2288,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     NEED_ACA_NFS=1
   fi
   NEED_ACA_VNET=0
-  if [[ "$NEED_ACA_NFS" == "1" || -n "$VNET_NAME_OVERRIDE" || "$VNET_CIDR_EXPLICIT" == "1" ]]; then
+  if [[ "$NETWORK_MODE" != "public" || "$NEED_ACA_NFS" == "1" || -n "$VNET_NAME_OVERRIDE" || "$VNET_CIDR_EXPLICIT" == "1" ]]; then
     NEED_ACA_VNET=1
   fi
   if [[ "$NEED_ACA_VNET" == "1" ]]; then
@@ -2073,11 +2307,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
       --delegations Microsoft.App/environments -o none
     SUBNET_ACA_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query id -o tsv)"
   fi
-  if [[ "$NEED_ACA_NFS" == "1" ]]; then
-    STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
+  if [[ "$NEED_ACA_NFS" == "1" || "$NETWORK_MODE" != "public" ]]; then
     if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
-      # If an existing legacy snet-fdai-aca (e.g. /23) overlaps VNET_PE_PREFIX,
-      # advance VNET_PE_PREFIX to the next /26 block after snet-fdai-aca.
       existing_aca_prefix="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query 'addressPrefix' -o tsv 2>/dev/null || true)"
       if [[ -n "$existing_aca_prefix" ]] && cidrs_overlap "$VNET_PE_PREFIX" "$existing_aca_prefix"; then
         read -r _ aca_end <<<"$(cidr_to_range_loose "$existing_aca_prefix")"
@@ -2090,12 +2321,16 @@ if [[ "$RUNTIME" == "aca" ]]; then
           exit 2
         fi
       fi
-      echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (pe=${VNET_PE_PREFIX})..."
       az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes "$VNET_PE_PREFIX" -o none
-    else
-      echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (reusing ${SUBNET_PE})..."
+        --address-prefixes "$VNET_PE_PREFIX" --disable-private-endpoint-network-policies true -o none
     fi
+  fi
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    bind_postgres_private_endpoint "$VNET_NAME" "$SUBNET_PE"
+  fi
+  if [[ "$NEED_ACA_NFS" == "1" ]]; then
+    STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
+    echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (pe=${VNET_PE_PREFIX})..."
     if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
       az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
         --sku Premium_LRS --kind FileStorage \
@@ -2105,29 +2340,12 @@ if [[ "$RUNTIME" == "aca" ]]; then
       az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
         --quota 100 --enabled-protocols NFS --root-squash NoRootSquash -o none
     fi
-    if ! az network private-dns zone show -g "$RG" -n privatelink.file.core.windows.net >/dev/null 2>&1; then
-      az network private-dns zone create -g "$RG" -n privatelink.file.core.windows.net -o none
-    fi
-    if ! az network private-dns link vnet show -g "$RG" -z privatelink.file.core.windows.net -n "$PRIVATE_DNS_LINK_NAME" >/dev/null 2>&1; then
-      az network private-dns link vnet create -g "$RG" -z privatelink.file.core.windows.net \
-        -n "$PRIVATE_DNS_LINK_NAME" --virtual-network "$VNET_NAME" --registration-enabled false -o none
-    fi
     SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
-    if ! az network private-endpoint show -g "$RG" -n "$PE_FILE_NAME" >/dev/null 2>&1; then
-      az network private-endpoint create -g "$RG" -n "$PE_FILE_NAME" -l "$REGION" \
-        --vnet-name "$VNET_NAME" --subnet "$SUBNET_PE" \
-        --private-connection-resource-id "$SA_ID" \
-        --group-id file --connection-name "$PE_FILE_PSC_NAME" -o none
-    fi
-    DNS_ZONE_ID="$(az network private-dns zone show -g "$RG" -n privatelink.file.core.windows.net --query id -o tsv)"
-    if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "$PE_FILE_NAME" -n default >/dev/null 2>&1; then
-      az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$PE_FILE_NAME" \
-        -n default --private-dns-zone "$DNS_ZONE_ID" --zone-name file -o none
-    fi
-    PE_IP="$(az network private-endpoint show -g "$RG" -n "$PE_FILE_NAME" --query 'customDnsConfigs[0].ipAddresses[0]' -o tsv)"
-    if [[ -n "$PE_IP" ]] && ! az network private-dns record-set a show -g "$RG" -z privatelink.file.core.windows.net -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
-      az network private-dns record-set a add-record -g "$RG" -z privatelink.file.core.windows.net \
-        -n "$STORAGE_ACCOUNT" -a "$PE_IP" -o none
+    ensure_private_endpoint_and_dns \
+      "privatelink.file.core.windows.net" "file" "$SA_ID" \
+      "$PE_FILE_NAME" "$PE_FILE_PSC_NAME" "$PRIVATE_DNS_LINK_NAME" "$VNET_NAME" "$SUBNET_PE"
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --public-network-access Disabled -o none
     fi
   fi
 
@@ -2143,17 +2361,46 @@ if [[ "$RUNTIME" == "aca" ]]; then
       LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
     fi
     if [[ -n "$SUBNET_ACA_ID" ]]; then
+      ACA_INTERNAL_ARGS=()
+      if [[ "$NETWORK_MODE" == "full-private" ]]; then
+        ACA_INTERNAL_ARGS=(--internal-only true)
+      fi
       az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
         "${LAW_ARGS[@]}" \
+        "${ACA_INTERNAL_ARGS[@]}" \
         --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" -o none
     else
       az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
         "${LAW_ARGS[@]}" -o none
     fi
     unset LAW_SHARED_KEY LAW_ARGS
+  elif [[ "$NETWORK_MODE" == "full-private" ]]; then
+    EXISTING_ENV_INTERNAL="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query 'properties.vnetConfiguration.internal' -o tsv 2>/dev/null || echo false)"
+    if [[ "${EXISTING_ENV_INTERNAL,,}" != "true" ]]; then
+      echo "ERROR: existing ACA environment '${ENV_NAME}' is public (internal=false) and cannot be converted to --network-mode full-private in place. Use a new environment name or resource group." >&2
+      exit 2
+    fi
   fi
   ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
   ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
+  if [[ "$NETWORK_MODE" == "full-private" && -n "$ENV_DEFAULT_DOMAIN" ]]; then
+    ENV_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
+    if [[ -n "$ENV_STATIC_IP" ]]; then
+      ACA_DNS_RG="$RG"
+      [[ "$PRIVATE_DNS_MODE" == "existing" ]] && ACA_DNS_RG="$PRIVATE_DNS_RG"
+      if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
+        az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" -o none
+      fi
+      ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
+      if ! az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "link-${VNET_NAME}-aca" >/dev/null 2>&1; then
+        az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
+          -n "link-${VNET_NAME}-aca" --virtual-network "$ACA_VNET_ID" --registration-enabled false -o none
+      fi
+      az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "*" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
+      az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "@" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
+      echo "[deploy-console-azure] Bound ACA internal Private DNS (${ENV_DEFAULT_DOMAIN} -> ${ENV_STATIC_IP})."
+    fi
+  fi
   OPERATOR_INTERNAL_TLS_URL="http://${CA_OPERATOR_NAME}"
   if [[ -n "$ENV_DEFAULT_DOMAIN" ]]; then
     OPERATOR_INTERNAL_TLS_URL="https://${CA_OPERATOR_NAME}.internal.${ENV_DEFAULT_DOMAIN}"
@@ -2194,6 +2441,13 @@ if [[ "$RUNTIME" == "aca" ]]; then
       if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
         az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
           --quota 32 --enabled-protocols SMB -o none
+      fi
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
+        ensure_private_endpoint_and_dns \
+          "privatelink.file.core.windows.net" "file" "$SA_ID" \
+          "$PE_FILE_NAME" "$PE_FILE_PSC_NAME" "$PRIVATE_DNS_LINK_NAME" "$VNET_NAME" "$SUBNET_PE"
+        az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --public-network-access Disabled -o none
       fi
       ALLOW_KEYS="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query allowSharedKeyAccess -o tsv 2>/dev/null || echo true)"
       if [[ "$ALLOW_KEYS" == "false" ]]; then
@@ -2334,6 +2588,10 @@ MIG_DOCKER_EOF
       rm -rf "$MIG_WORK"
     fi
 
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
+    fi
+
     echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     az containerapp job create -g "$RG" -n "$CAJ_MIGRATE_NAME" \
@@ -2373,6 +2631,79 @@ MIG_DOCKER_EOF
 
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
     unset PG_PW
+  elif [[ "$DEFER_PRIVATE_PG_MIGRATION" == "1" ]]; then
+    if [[ "$PREBUILT_MIGRATOR_AVAILABLE" != "1" ]]; then
+      MIG_WORK="$(mktemp -d /tmp/fdai-pg-migrator-XXXXXX)"
+      TEMP_FILES+=("$MIG_WORK")
+      build_migration_sql > "$MIG_WORK/migrations.sql"
+      cat > "$MIG_WORK/run-migrations.sh" <<'MIG_PRIV_EOF'
+#!/bin/sh
+set -eu
+for _ in $(seq 1 40); do
+  if pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" >/dev/null 2>&1; then
+    break
+  fi
+  sleep 3
+done
+pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"
+psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q -v ON_ERROR_STOP=0 -f /tmp/fdai-migrations.sql
+TABLE_COUNT="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
+echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"
+echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
+MIG_PRIV_EOF
+      chmod 0755 "$MIG_WORK/run-migrations.sh"
+      cat > "$MIG_WORK/Dockerfile" <<'MIG_PRIV_DOCKER_EOF'
+FROM pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5
+COPY migrations.sql /tmp/fdai-migrations.sql
+COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
+ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
+MIG_PRIV_DOCKER_EOF
+      az acr login -n "$ACR_NAME" >/dev/null
+      docker build -f "$MIG_WORK/Dockerfile" -t "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" "$MIG_WORK" >/dev/null
+      docker push "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" >/dev/null
+      rm -rf "$MIG_WORK"
+    fi
+    lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
+    echo "[deploy-console-azure] Running VNet-internal ACA migration job (${CAJ_MIGRATE_NAME}) against private PostgreSQL (${PG_HOST}:5432)..."
+    az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+    az containerapp job create -g "$RG" -n "$CAJ_MIGRATE_NAME" \
+      --environment "$ENV_NAME" \
+      --trigger-type Manual \
+      --replica-timeout 300 \
+      --replica-retry-limit 1 \
+      --replica-completion-count 1 \
+      --parallelism 1 \
+      --cpu 0.5 --memory 1.0Gi \
+      --image "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" \
+      --mi-user-assigned "$UAMI_CONSOLE_ID" \
+      --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
+      --secrets "pg-password=${PRIVATE_PG_PW}" \
+      --env-vars \
+        PGHOST="${PG_HOST}" \
+        PGPORT=5432 \
+        PGUSER="${PG_USER}" \
+        PGDATABASE="${PG_DB}" \
+        PGSSLMODE=require \
+        PGPASSWORD=secretref:pg-password \
+      -o none
+    MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
+    MIG_STATUS="Running"
+    for _ in $(seq 1 60); do
+      MIG_STATUS="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
+      if [[ "$MIG_STATUS" == "Succeeded" || "$MIG_STATUS" == "Failed" ]]; then
+        break
+      fi
+      sleep 5
+    done
+    az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+    unset PRIVATE_PG_PW
+    if [[ "$MIG_STATUS" != "Succeeded" ]]; then
+      echo "ERROR: Private Managed PostgreSQL VNet migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS})" >&2
+      exit 1
+    fi
+    echo "[deploy-console-azure] Private Managed PostgreSQL migrations verified inside VNet (${MIG_EXEC_NAME}, ${PG_HOST}:5432)"
+  elif [[ "$NETWORK_MODE" != "public" ]]; then
+    lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
   fi
 
   ENV_LAW_CUSTOMER_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null || true)"
@@ -2481,6 +2812,19 @@ MIG_DOCKER_EOF
   az containerapp update -g "$RG" -n "$CA_CONSOLE_NAME" \
     --set-env-vars "FDAI_CONSOLE_V1_CORS_ORIGINS=${CORS_ORIGINS}" "${STENCIL_ENV_ARGS[@]}" -o none
 
+  if [[ "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
+    echo "[deploy-console-azure] Applying Console HTTPS ingress IP restrictions (${CONSOLE_ALLOWED_CIDRS})..."
+    _cidr_idx=1
+    IFS=',' read -r -a _cidr_arr <<<"$CONSOLE_ALLOWED_CIDRS"
+    for _cidr in "${_cidr_arr[@]}"; do
+      _cidr="${_cidr// /}"
+      [[ -z "$_cidr" ]] && continue
+      az containerapp ingress access-restriction set -g "$RG" -n "$CA_CONSOLE_NAME" \
+        --rule-name "allow-cidr-${_cidr_idx}" --ip-address "$_cidr" --action Allow -o none
+      _cidr_idx=$(( _cidr_idx + 1 ))
+    done
+  fi
+
   patch_entra_app "$REDIRECTS_JSON"
 
   if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
@@ -2560,46 +2904,63 @@ AUTH_EOF
   fi
 
   if [[ "$VERIFY_LIVE" == "1" ]]; then
-    echo "[deploy-console-azure] Running live post-deploy health & Easy Auth boundary checks on https://${CONSOLE_FQDN}..."
-    LIVE_OK=0
-    for _ in $(seq 1 18); do
-      H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
-      R_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/readyz" 2>/dev/null || echo 000)"
-      if [[ "$H_CODE" == "200" && "$R_CODE" == "200" ]]; then
-        LIVE_OK=1
-        break
-      fi
-      sleep 5
-    done
-    if [[ "$LIVE_OK" != "1" ]]; then
-      echo "ERROR: live health verification failed (healthz=${H_CODE:-000}, readyz=${R_CODE:-000})" >&2
-      exit 1
-    fi
-    UNAUTH_META="000"
-    UNAUTH_MUT="000"
-    AUTH_BOUNDARY_OK=0
-    for _ in $(seq 1 18); do
-      UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
-      UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
-      if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
-        echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
+    if [[ "$NETWORK_MODE" == "full-private" ]]; then
+      echo "[deploy-console-azure] Verifying Full Private ACA readiness (internal-only env + active revision + direct VNet probe if reachable)..."
+      PRIV_PROV="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+      PRIV_READY="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+      PRIV_INTERNAL="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.vnetConfiguration.internal -o tsv 2>/dev/null || true)"
+      if [[ "$PRIV_PROV" != "Succeeded" || -z "$PRIV_READY" || "${PRIV_INTERNAL,,}" != "true" ]]; then
+        echo "ERROR: Full Private ACA readiness check failed (provisioning=${PRIV_PROV:-unknown}, ready_rev=${PRIV_READY:-none}, internal=${PRIV_INTERNAL:-false})" >&2
         exit 1
       fi
-      if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401" || "$UNAUTH_META" == "403") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401" || "$UNAUTH_MUT" == "403") ]]; then
-        AUTH_BOUNDARY_OK=1
-        break
+      H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 5 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
+      if [[ "$H_CODE" == "200" ]]; then
+        echo "[deploy-console-azure] Full Private ACA verified via direct VNet HTTPS (healthz=200, revision=${PRIV_READY}, internal=true)"
+      else
+        echo "[deploy-console-azure] Full Private ACA ARM revision & internal-only boundary verified (revision=${PRIV_READY}, internal=true, static_ip=${ENV_STATIC_IP:-unknown}); direct HTTPS from this workstation is blocked as expected (VPN/Bastion/VNet access required)."
       fi
-      sleep 5
-    done
-    if [[ "$AUTH_BOUNDARY_OK" != "1" ]]; then
-      echo "ERROR: fail-closed auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}; expected 302/401/403)" >&2
-      exit 1
+    else
+      echo "[deploy-console-azure] Running live post-deploy health & Easy Auth boundary checks on https://${CONSOLE_FQDN}..."
+      LIVE_OK=0
+      for _ in $(seq 1 18); do
+        H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
+        R_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/readyz" 2>/dev/null || echo 000)"
+        if [[ "$H_CODE" == "200" && "$R_CODE" == "200" ]]; then
+          LIVE_OK=1
+          break
+        fi
+        sleep 5
+      done
+      if [[ "$LIVE_OK" != "1" ]]; then
+        echo "ERROR: live health verification failed (healthz=${H_CODE:-000}, readyz=${R_CODE:-000})" >&2
+        exit 1
+      fi
+      UNAUTH_META="000"
+      UNAUTH_MUT="000"
+      AUTH_BOUNDARY_OK=0
+      for _ in $(seq 1 18); do
+        UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
+        UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+        if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
+          echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
+          exit 1
+        fi
+        if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401" || "$UNAUTH_META" == "403") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401" || "$UNAUTH_MUT" == "403") ]]; then
+          AUTH_BOUNDARY_OK=1
+          break
+        fi
+        sleep 5
+      done
+      if [[ "$AUTH_BOUNDARY_OK" != "1" ]]; then
+        echo "ERROR: fail-closed auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}; expected 302/401/403)" >&2
+        exit 1
+      fi
+      echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
     fi
-    echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
   fi
 
   if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
-  echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+  echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
   exit 0
 fi
 
@@ -2625,13 +2986,29 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   fi
   AKS_VNET_NAME="$RESOLVED_VNET_NAME"
   resolve_vnet_cidr "$AKS_VNET_NAME"
+  AKS_SUBNET_CIDR="$VNET_CIDR"
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    if [[ -z "${VNET_AKS_PE_PREFIX:-}" ]]; then
+      echo "ERROR: AKS private mode requires VNet CIDR /24 or larger to carve AKS + PE subnets (got '${VNET_CIDR}')" >&2
+      exit 2
+    fi
+    AKS_SUBNET_CIDR="$VNET_AKS_PREFIX"
+  fi
   if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
     az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
       --address-prefixes "$VNET_CIDR" \
-      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$VNET_CIDR" -o none
+      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" -o none
   elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
     az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
-      --address-prefixes "$VNET_CIDR" -o none
+      --address-prefixes "$AKS_SUBNET_CIDR" -o none
+  fi
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    if ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
+      az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" \
+        --address-prefixes "$VNET_AKS_PE_PREFIX" --disable-private-endpoint-network-policies true -o none
+    fi
+    lock_acr_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
+    bind_postgres_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
   fi
   AKS_SUBNET_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" --query id -o tsv)"
   AKS_SERVICE_CIDR="10.43.0.0/24"
@@ -2644,7 +3021,11 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if cidrs_overlap "$VNET_CIDR" "$AKS_POD_CIDR"; then
     AKS_POD_CIDR="10.244.0.0/16"
   fi
-  echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, nodepool=${AKS_NODEPOOL_NAME}, node_rg=${AKS_NODE_RG}, vm=${AKS_VM_SIZE}, vnet=${AKS_VNET_NAME} ${VNET_CIDR}, svc=${AKS_SERVICE_CIDR}, pod=${AKS_POD_CIDR})..."
+  AKS_PRIVATE_ARGS=()
+  if [[ "$NETWORK_MODE" == "full-private" ]]; then
+    AKS_PRIVATE_ARGS=(--enable-private-cluster)
+  fi
+  echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, nodepool=${AKS_NODEPOOL_NAME}, node_rg=${AKS_NODE_RG}, vm=${AKS_VM_SIZE}, vnet=${AKS_VNET_NAME} ${VNET_CIDR}, aks_subnet=${AKS_SUBNET_CIDR}, network=${NETWORK_MODE}, svc=${AKS_SERVICE_CIDR}, pod=${AKS_POD_CIDR})..."
   # Azure CNI Overlay + Cilium keeps pod IPs out of the VNet so a /24 VNet fits
   # and stays compatible with AKS NetworkPolicy (Azure NPM rejects overlay mode).
   az aks create -g "$RG" -n "$AKS_CLUSTER" -l "$REGION" \
@@ -2663,6 +3044,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     --enable-oidc-issuer \
     --enable-workload-identity \
     --attach-acr "$ACR_ID" \
+    "${AKS_PRIVATE_ARGS[@]}" \
     --generate-ssh-keys \
     -o none
 fi
@@ -2775,6 +3157,59 @@ stringData:
 RTSEC_EOF
 unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN
 
+if [[ "$DEFER_PRIVATE_PG_MIGRATION" == "1" ]]; then
+  echo "[deploy-console-azure] Running in-cluster AKS PostgreSQL migration Job against private PostgreSQL (${PG_HOST}:5432)..."
+  AKS_MIG_SQL="$(mktemp /tmp/.fdai-aks-mig-XXXXXX.sql)"
+  TEMP_FILES+=("$AKS_MIG_SQL")
+  build_migration_sql > "$AKS_MIG_SQL"
+  kubectl -n "$K8S_NAMESPACE" create configmap fdai-pg-migration-sql --from-file=migrations.sql="$AKS_MIG_SQL" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl -n "$K8S_NAMESPACE" delete job fdai-pg-migrate --ignore-not-found >/dev/null
+  AKS_MIG_IMG="${PGVECTOR_PINNED_IMAGE}"
+  if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" ]]; then
+    AKS_MIG_IMG="${ACR_LOGIN}/fdai-pgvector:pg16"
+  fi
+  kubectl -n "$K8S_NAMESPACE" apply -f - <<MIGJOB_EOF >/dev/null
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fdai-pg-migrate
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: ${AKS_MIG_IMG}
+          command: ["sh", "-eu", "-c", "psql -h \"\$PGHOST\" -p 5432 -U \"\$PGUSER\" -d \"\$PGDATABASE\" -q -v ON_ERROR_STOP=0 -f /migrations/migrations.sql"]
+          env:
+            - name: PGHOST
+              value: "${PG_HOST}"
+            - name: PGUSER
+              value: "${PG_USER}"
+            - name: PGDATABASE
+              value: "${PG_DB}"
+            - name: PGSSLMODE
+              value: "require"
+            - name: PGPASSWORD
+              value: "${PRIVATE_PG_PW}"
+          volumeMounts:
+            - name: sql
+              mountPath: /migrations
+              readOnly: true
+      volumes:
+        - name: sql
+          configMap:
+            name: fdai-pg-migration-sql
+MIGJOB_EOF
+  kubectl -n "$K8S_NAMESPACE" wait --for=condition=complete job/fdai-pg-migrate --timeout=300s >/dev/null
+  kubectl -n "$K8S_NAMESPACE" delete job fdai-pg-migrate --ignore-not-found >/dev/null
+  kubectl -n "$K8S_NAMESPACE" delete configmap fdai-pg-migration-sql --ignore-not-found >/dev/null
+  unset PRIVATE_PG_PW
+  echo "[deploy-console-azure] Private Managed PostgreSQL migrations verified inside AKS (${PG_HOST}:5432)"
+fi
+
 if [[ -n "$REGISTERED_INSTALLATION" ]]; then
   # Render the pinned refs locally; the API server must never receive the template's default tags first.
   for app_spec in 'core:core-control-plane:core-control-plane' 'operator:operator:operator-service' 'console-v1:console-v1:console-v1'; do
@@ -2818,6 +3253,8 @@ apiVersion: v1
 kind: Service
 metadata:
   name: fdai-console-v1
+  annotations:
+    service.beta.kubernetes.io/azure-load-balancer-internal: "$([[ "$NETWORK_MODE" == "full-private" && "$AKS_SERVICE_TYPE" == "LoadBalancer" ]] && echo true || echo false)"
 spec:
   type: ${AKS_SERVICE_TYPE}
   selector:
@@ -2915,5 +3352,5 @@ else
 fi
 
 if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
-echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
+echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."

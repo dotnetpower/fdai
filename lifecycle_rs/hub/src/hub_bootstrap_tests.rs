@@ -492,6 +492,10 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
         resource_group: Some("rg-fdai(prod)"),
         vnet_name: Some("vnet-fdai-custom"),
         vnet_cidr: Some("172.29.0.0/24"),
+        network_access_mode: None,
+        private_dns_mode: None,
+        private_dns_resource_group: None,
+        console_allowed_cidrs: None,
         naming: None,
         planned_resources: None,
         release_hub_url: Some("https://hub.msfdai.com"),
@@ -775,6 +779,10 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
         resource_group: Some(by_key("resource_group")),
         vnet_name: Some(by_key("vnet")),
         vnet_cidr: Some("172.29.0.0/24"),
+        network_access_mode: None,
+        private_dns_mode: None,
+        private_dns_resource_group: None,
+        console_allowed_cidrs: None,
         naming: Some(&naming),
         planned_resources: Some(&planned),
         release_hub_url: Some("https://hub.msfdai.com"),
@@ -934,6 +942,10 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         resource_group: Some(aks_map["resource_group"]),
         vnet_name: Some(aks_map["vnet"]),
         vnet_cidr: Some("172.29.0.0/24"),
+        network_access_mode: None,
+        private_dns_mode: None,
+        private_dns_resource_group: None,
+        console_allowed_cidrs: None,
         naming: Some(&naming_aca),
         planned_resources: Some(&planned_aks),
         release_hub_url: Some("https://hub.msfdai.com"),
@@ -1464,6 +1476,306 @@ async fn setup_api_supports_always_on_lifecycle_hub_plan_and_phase2_entra_handof
     assert_eq!(bind_done["execution"]["exit_code"], 0);
     assert_eq!(bind_done["hub_entra_handoff"]["entra_tenant_id"], "11111111-1111-1111-1111-111111111111");
     assert_eq!(bind_done["hub_entra_handoff"]["entra_client_id"], "22222222-2222-2222-2222-222222222222");
+
+    srv.abort();
+}
+
+#[test]
+fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
+    use crate::hub_bootstrap_exec::{prepare_exec_spec_with_target, BootstrapExecTarget};
+
+    assert_eq!(validate_network_access_mode("").unwrap(), "public");
+    assert_eq!(validate_network_access_mode("private-backends").unwrap(), "private-backends");
+    assert_eq!(validate_network_access_mode("full-private").unwrap(), "full-private");
+    assert_eq!(validate_network_access_mode("invalid-mode"), Err("invalid_network_access_mode"));
+
+    assert_eq!(validate_private_dns_mode("").unwrap(), "auto");
+    assert_eq!(validate_private_dns_mode("existing").unwrap(), "existing");
+    assert_eq!(validate_private_dns_mode("manual"), Err("invalid_private_dns_mode"));
+
+    assert_eq!(
+        validate_optional_cidr_list("203.0.113.0/24, 198.51.100.10/32").unwrap(),
+        "203.0.113.0/24,198.51.100.10/32"
+    );
+    assert!(validate_optional_cidr_list("203.0.113.1/24").is_err());
+    assert!(validate_optional_cidr_list("not-a-cidr").is_err());
+
+    // AKS private mode rejects /25 because it cannot split /25 AKS + /26 PE subnets.
+    assert!(validate_vnet_cidr_for_network_mode(Some("10.42.0.0/25"), "aks", "private-backends").is_err());
+    assert!(validate_vnet_cidr_for_network_mode(Some("10.42.0.0/24"), "aks", "private-backends").is_ok());
+    assert!(validate_vnet_cidr_for_network_mode(Some("10.42.0.0/25"), "container-apps", "full-private").is_ok());
+
+    let sel_aca_managed = BootstrapMatrixSelection {
+        runtime_platform: String::from("container-apps"),
+        database_placement: String::from("postgres-flex"),
+        deployment_mode: String::from("production"),
+        region: String::from("koreacentral"),
+    };
+    let naming = NamingConvention::default();
+    let planned_priv = resolve_planned_resources_with_network(
+        &sel_aca_managed,
+        Some("00000000-1111-2222-3333-444444444444"),
+        None,
+        None,
+        None,
+        "private-backends",
+        &naming,
+    );
+    assert!(planned_priv.iter().all(|r| r.valid), "all private planned resources must be valid: {planned_priv:#?}");
+    let keys: std::collections::BTreeSet<&str> = planned_priv.iter().map(|r| r.key.as_str()).collect();
+    for expected in [
+        "vnet",
+        "subnet_aca",
+        "subnet_pe",
+        "pe_acr",
+        "pe_acr_psc",
+        "dns_link_acr",
+        "caj_pg_migrate",
+        "pe_postgres",
+        "pe_postgres_psc",
+        "dns_link_postgres",
+    ] {
+        assert!(keys.contains(expected), "missing planned key '{expected}' in {keys:?}");
+    }
+
+    let fixed_full = fixed_azure_resources_with_network(&sel_aca_managed, "full-private");
+    let fixed_names: Vec<&str> = fixed_full
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.get("name").and_then(Value::as_str))
+        .collect();
+    assert!(fixed_names.contains(&"privatelink.azurecr.io"));
+    assert!(fixed_names.contains(&"privatelink.postgres.database.azure.com"));
+    assert!(fixed_names.contains(&"privatelink.koreacentral.azurecontainerapps.io"));
+
+    // Existing DNS mode without RG must fail closed.
+    let missing_dns_rg = prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: "container-apps",
+        database_placement: "postgres-flex",
+        region: "koreacentral",
+        subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+        resource_group: Some("rg-fdai-priv"),
+        vnet_name: None,
+        vnet_cidr: Some("10.42.0.0/24"),
+        network_access_mode: Some("private-backends"),
+        private_dns_mode: Some("existing"),
+        private_dns_resource_group: None,
+        console_allowed_cidrs: None,
+        naming: None,
+        planned_resources: None,
+        release_hub_url: Some("https://hub.msfdai.com"),
+        release_version: None,
+        release_channel: None,
+        edition: Some("lite-observe-alert"),
+        default_lang: Some("ko"),
+        stencil_profile_path: None,
+        live_apply_requested: false,
+    });
+    assert_eq!(missing_dns_rg.err(), Some("private_dns_resource_group_required"));
+
+    // Valid private-backends exec spec passes exact flags and succeeds under --dry-run.
+    let spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: "container-apps",
+        database_placement: "postgres-flex",
+        region: "koreacentral",
+        subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+        resource_group: Some("rg-fdai-priv"),
+        vnet_name: Some("vnet-fdai-priv"),
+        vnet_cidr: Some("10.42.0.0/24"),
+        network_access_mode: Some("private-backends"),
+        private_dns_mode: Some("existing"),
+        private_dns_resource_group: Some("rg-hub-dns"),
+        console_allowed_cidrs: Some("203.0.113.0/24"),
+        naming: None,
+        planned_resources: None,
+        release_hub_url: Some("https://hub.msfdai.com"),
+        release_version: None,
+        release_channel: None,
+        edition: Some("lite-observe-alert"),
+        default_lang: Some("ko"),
+        stencil_profile_path: None,
+        live_apply_requested: false,
+    })
+    .expect("private-backends spec should build");
+
+    assert!(spec.argv.windows(2).any(|w| w == ["--network-mode", "private-backends"]));
+    assert!(spec.argv.iter().any(|a| a == "--no-allow-azure-services"));
+    assert!(spec.argv.windows(2).any(|w| w == ["--private-dns-mode", "existing"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--private-dns-rg", "rg-hub-dns"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--console-allowed-cidrs", "203.0.113.0/24"]));
+
+    let out = std::process::Command::new(&spec.script_path)
+        .args(&spec.argv)
+        .output()
+        .expect("deploy-console-azure.sh private-backends dry-run");
+    assert!(
+        out.status.success(),
+        "private-backends dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("network_mode     : private-backends"));
+    assert!(stdout.contains("acr_sku=Premium"));
+    assert!(stdout.contains("pe_acr"));
+    assert!(stdout.contains("pe_postgres"));
+    assert!(stdout.contains("caj_pg_migrate"));
+}
+
+#[tokio::test]
+async fn setup_api_flows_private_endpoint_mode_through_plan_digest_and_dry_run() {
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    let (st_code, st_json) = send("GET", "/setup/api/status", vec![], None).await;
+    assert_eq!(st_code, StatusCode::OK);
+    let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
+    assert_eq!(st_json["guided_profile"]["network_access_mode"], "public");
+
+    // 1. Naming preview with private-backends includes ACR + PG PEs and subnet_pe.
+    let (prev_code, preview) = send(
+        "POST",
+        "/setup/api/naming/preview",
+        vec![("origin", origin.clone())],
+        Some(
+            json!({
+                "runtime_platform": "aks",
+                "database_placement": "postgres-flex",
+                "region": "koreacentral",
+                "network_access_mode": "private-backends"
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(prev_code, StatusCode::OK);
+    assert_eq!(preview["valid"], true);
+    assert_eq!(preview["network_access_mode"], "private-backends");
+    let preview_keys: Vec<&str> = preview["planned_resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r.get("key").and_then(Value::as_str))
+        .collect();
+    assert!(preview_keys.contains(&"subnet_pe"));
+    assert!(preview_keys.contains(&"pe_acr"));
+    assert!(preview_keys.contains(&"pe_postgres"));
+
+    // 2. Reject invalid private_dns_mode=existing without RG.
+    let (bad_code, bad_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-flex",
+                    "region": "koreacentral",
+                    "network_access_mode": "private-backends",
+                    "private_dns_mode": "existing"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(bad_code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_json["error"], "private_dns_resource_group_required");
+
+    // 3. Create valid full-private plan and approve dry-run execution.
+    let (plan_code, plan_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-flex",
+                    "region": "koreacentral",
+                    "vnet_cidr": "10.42.0.0/24",
+                    "network_access_mode": "full-private",
+                    "private_dns_mode": "auto"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(plan_code, StatusCode::OK);
+    assert_eq!(plan_json["review"]["target"]["network_access_mode"], "full-private");
+    let details = plan_json["review"]["details"].as_array().unwrap();
+    assert!(details
+        .iter()
+        .any(|d| d.as_str().unwrap_or("").contains("--network-mode full-private")));
+
+    let (dec_code, dec_json) = send(
+        "POST",
+        "/setup/api/decisions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "request_id": plan_json["request_id"],
+                "review_id": plan_json["review"]["id"],
+                "digest": plan_json["review"]["digest"],
+                "confirmation": plan_json["review"]["confirmation_required"],
+                "approved": true,
+                "execute_live": false
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(dec_code, StatusCode::OK);
+    let mut finished = dec_json;
+    for _ in 0..150 {
+        if finished["execution"]["status"] != "running" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let (_, next_st) = send("GET", "/setup/api/status", vec![], None).await;
+        finished = next_st;
+    }
+    assert_eq!(finished["execution"]["status"], "succeeded", "full-private dry-run failed: {finished:#?}");
+    assert_eq!(finished["execution"]["exit_code"], 0);
+    assert!(finished["execution"]["command_preview"]
+        .as_str()
+        .unwrap()
+        .contains("--network-mode full-private"));
+    assert!(finished["execution"]["log_tail"]
+        .as_str()
+        .unwrap()
+        .contains("internal-only:5290"));
 
     srv.abort();
 }

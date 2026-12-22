@@ -47,6 +47,12 @@ pub const KNOWN_RESOURCE_KEYS: &[&str] = &[
     "pe_file",
     "pe_file_psc",
     "private_dns_link",
+    "pe_acr",
+    "pe_acr_psc",
+    "dns_link_acr",
+    "pe_postgres",
+    "pe_postgres_psc",
+    "dns_link_postgres",
     "aks_cluster",
     "aks_node_rg",
     "aks_nodepool",
@@ -450,8 +456,9 @@ pub fn max_len_for_key(key: &str) -> usize {
         | "caj_pg_migrate" => 32,
         "acr" | "eventhub_namespace" => 50,
         "postgres" | "aks_cluster" | "log_analytics" | "storage_share" => 63,
-        "vnet" | "pe_file" | "vm" => 64,
-        "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "private_dns_link" => 80,
+        "vnet" | "pe_file" | "pe_acr" | "pe_postgres" | "vm" => 64,
+        "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "pe_acr_psc"
+        | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr" | "dns_link_postgres" => 80,
         "resource_group" | "aks_node_rg" => 90,
         "entra_app" => 120,
         "uami_console" | "uami_core" => 128,
@@ -534,15 +541,16 @@ pub fn validate_arm_name_for_key(key: &str, raw: &str) -> Result<String, &'stati
                 && t.as_bytes()[0].is_ascii_lowercase()
                 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         }
-        "vnet" | "pe_file" => {
-            let min_len = if key == "pe_file" { 2 } else { 1 };
+        "vnet" | "pe_file" | "pe_acr" | "pe_postgres" => {
+            let min_len = if key == "vnet" { 1 } else { 2 };
             (min_len..=64).contains(&t.len())
                 && t.as_bytes()[0].is_ascii_alphanumeric()
                 && t.as_bytes()[t.len() - 1].is_ascii_alphanumeric()
                 && t.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         }
-        "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "private_dns_link" => {
+        "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "pe_acr_psc"
+        | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr" | "dns_link_postgres" => {
             (1..=80).contains(&t.len())
                 && t.as_bytes()[0].is_ascii_alphanumeric()
                 && t.as_bytes()[t.len() - 1].is_ascii_alphanumeric()
@@ -722,8 +730,18 @@ pub fn render_naming_template(template: &str, ctx: &TemplateContext<'_>, alnum_o
 /// Return Azure-reserved fixed resources that cannot be renamed (for transparent UI display).
 #[must_use]
 pub fn fixed_azure_resources(sel: &BootstrapMatrixSelection) -> Value {
+    fixed_azure_resources_with_network(sel, "public")
+}
+
+/// Return Azure-reserved fixed resources for the selected network isolation profile.
+#[must_use]
+pub fn fixed_azure_resources_with_network(
+    sel: &BootstrapMatrixSelection,
+    network_access_mode: &str,
+) -> Value {
     let is_aca = sel.runtime_platform == "container-apps";
     let is_self_hosted_pg = sel.database_placement != "postgres-flex";
+    let is_private = network_access_mode != "public";
     let mut items = Vec::new();
     if is_aca && is_self_hosted_pg {
         items.push(json!({
@@ -732,6 +750,30 @@ pub fn fixed_azure_resources(sel: &BootstrapMatrixSelection) -> Value {
             "reason": "Azure-reserved Private Link DNS zone name (cannot be customized)",
             "reason_ko": "Azure 예약 Private Link DNS 영역 이름 (변경 불가)",
         }));
+    }
+    if is_private {
+        items.push(json!({
+            "resource_type": "Microsoft.Network/privateDnsZones",
+            "name": "privatelink.azurecr.io",
+            "reason": "Azure-reserved ACR Premium Private Link DNS zone (cannot be customized)",
+            "reason_ko": "Azure 예약 ACR Premium Private Link DNS 영역 (변경 불가)",
+        }));
+        if !is_self_hosted_pg {
+            items.push(json!({
+                "resource_type": "Microsoft.Network/privateDnsZones",
+                "name": "privatelink.postgres.database.azure.com",
+                "reason": "Azure-reserved PostgreSQL Flexible Server Private Link DNS zone (cannot be customized)",
+                "reason_ko": "Azure 예약 PostgreSQL Flexible Server Private Link DNS 영역 (변경 불가)",
+            }));
+        }
+        if is_aca && network_access_mode == "full-private" {
+            items.push(json!({
+                "resource_type": "Microsoft.Network/privateDnsZones",
+                "name": format!("privatelink.{}.azurecontainerapps.io", sel.region),
+                "reason": "ACA internal-only Private DNS zone (resolves Console FQDN to internal static IP)",
+                "reason_ko": "ACA 내부 전용 Private DNS 영역 (콘솔 FQDN을 내부 고정 IP로 해석)",
+            }));
+        }
     }
     Value::Array(items)
 }
@@ -744,6 +786,29 @@ pub fn resolve_planned_resources(
     explicit_rg: Option<&str>,
     explicit_vnet_name: Option<&str>,
     explicit_vnet_cidr: Option<&str>,
+    naming: &NamingConvention,
+) -> Vec<PlannedResourceName> {
+    resolve_planned_resources_with_network(
+        sel,
+        subscription_id,
+        explicit_rg,
+        explicit_vnet_name,
+        explicit_vnet_cidr,
+        "public",
+        naming,
+    )
+}
+
+/// Resolve the complete list of Azure resources including Private Endpoint resources for the
+/// chosen `network_access_mode` (`"public"`, `"private-backends"`, or `"full-private"`).
+#[must_use]
+pub fn resolve_planned_resources_with_network(
+    sel: &BootstrapMatrixSelection,
+    subscription_id: Option<&str>,
+    explicit_rg: Option<&str>,
+    explicit_vnet_name: Option<&str>,
+    explicit_vnet_cidr: Option<&str>,
+    network_access_mode: &str,
     naming: &NamingConvention,
 ) -> Vec<PlannedResourceName> {
     let rt_slug = if sel.runtime_platform == "container-apps" {
@@ -916,7 +981,9 @@ pub fn resolve_planned_resources(
 
     let is_aca = sel.runtime_platform == "container-apps";
     let is_self_hosted_pg = sel.database_placement != "postgres-flex";
-    let has_vnet = !is_aca
+    let is_private = network_access_mode != "public";
+    let has_vnet = is_private
+        || !is_aca
         || is_self_hosted_pg
         || explicit_vnet_name.map_or(false, |s| !s.trim().is_empty())
         || explicit_vnet_cidr.map_or(false, |s| !s.trim().is_empty())
@@ -927,16 +994,26 @@ pub fn resolve_planned_resources(
     } else {
         format!("crfdaiconsole{sub_hash}")
     };
-    rows.push(make_row(
+    let acr_row = make_row(
         "acr",
         "alphanumeric",
         "Microsoft.ContainerRegistry/registries",
-        "Container Registry (ACR)",
-        "컨테이너 레지스트리 (ACR)",
+        if is_private {
+            "Container Registry (ACR Premium)"
+        } else {
+            "Container Registry (ACR)"
+        },
+        if is_private {
+            "컨테이너 레지스트리 (ACR Premium)"
+        } else {
+            "컨테이너 레지스트리 (ACR)"
+        },
         caf_acr,
         build_for("acr", "alphanumeric", "acr", "", "", "", true),
         None,
-    ));
+    );
+    let resolved_acr_name = acr_row.name.clone();
+    rows.push(acr_row);
 
     // 2. Network & Subnets
     let mut resolved_vnet_for_links = format!("vnet-fdai-{rt_slug}-{region_short}");
@@ -965,7 +1042,7 @@ pub fn resolve_planned_resources(
                 build_for("subnet_aca", "subnet", "subnet", "app", "pri", "", false),
                 None,
             ));
-            if is_self_hosted_pg {
+            if is_self_hosted_pg || is_private {
                 rows.push(make_row(
                     "subnet_pe",
                     "subnet",
@@ -988,7 +1065,51 @@ pub fn resolve_planned_resources(
                 build_for("subnet_aks", "subnet", "subnet", "aks", "pri", "", false),
                 None,
             ));
+            if is_private {
+                rows.push(make_row(
+                    "subnet_pe",
+                    "subnet",
+                    "Microsoft.Network/virtualNetworks/subnets",
+                    "Private Endpoint subnet",
+                    "Private Endpoint 서브넷",
+                    String::from("snet-fdai-pe"),
+                    build_for("subnet_pe", "subnet", "subnet", "pe", "pri", "", false),
+                    None,
+                ));
+            }
         }
+    }
+    if is_private {
+        rows.push(make_row(
+            "pe_acr",
+            "network",
+            "Microsoft.Network/privateEndpoints",
+            "ACR Private Endpoint",
+            "ACR Private Endpoint",
+            format!("pep-{resolved_acr_name}-acr"),
+            build_for("pe_acr", "default", "pe", "acr", "", "", false),
+            None,
+        ));
+        rows.push(make_row(
+            "pe_acr_psc",
+            "network",
+            "Microsoft.Network/privateEndpoints/privateLinkServiceConnections",
+            "ACR Private Service Connection",
+            "ACR Private Service 연결",
+            format!("psc-{resolved_acr_name}-acr"),
+            build_for("pe_acr_psc", "default", "psc", "acr", "", "", false),
+            None,
+        ));
+        rows.push(make_row(
+            "dns_link_acr",
+            "network",
+            "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+            "ACR Private DNS VNet Link",
+            "ACR Private DNS VNet 링크",
+            format!("link-{resolved_vnet_for_links}-acr"),
+            build_for("dns_link_acr", "default", "dnslink", "acr", "", "", false),
+            None,
+        ));
     }
 
     // 3. Runtime Compute (ACA or AKS)
@@ -1122,6 +1243,18 @@ pub fn resolve_planned_resources(
                 None,
             ));
         }
+        if !is_self_hosted_pg && is_private {
+            rows.push(make_row(
+                "caj_pg_migrate",
+                "aca",
+                "Microsoft.App/jobs",
+                "PostgreSQL VNet migration job",
+                "PostgreSQL VNet 마이그레이션 Job",
+                String::from("caj-fdai-pg-migrate"),
+                build_for("caj_pg_migrate", "container_app", "caj", "mig", "", "", false),
+                None,
+            ));
+        }
     } else {
         let caf_aks = if sub_hash.is_empty() {
             format!("aks-fdai-console-{region_short}")
@@ -1184,7 +1317,7 @@ pub fn resolve_planned_resources(
         } else {
             format!("psql-fdai-console-{region_short}-{sub_hash}")
         };
-        rows.push(make_row(
+        let pg_row = make_row(
             "postgres",
             "database",
             "Microsoft.DBforPostgreSQL/flexibleServers",
@@ -1193,7 +1326,41 @@ pub fn resolve_planned_resources(
             caf_pg,
             build_for("postgres", "default", "postgres", "", "", "", false),
             None,
-        ));
+        );
+        let pg_name = pg_row.name.clone();
+        rows.push(pg_row);
+        if is_private {
+            rows.push(make_row(
+                "pe_postgres",
+                "network",
+                "Microsoft.Network/privateEndpoints",
+                "PostgreSQL Private Endpoint",
+                "PostgreSQL Private Endpoint",
+                format!("pep-{pg_name}-pg"),
+                build_for("pe_postgres", "default", "pe", "pg", "", "", false),
+                None,
+            ));
+            rows.push(make_row(
+                "pe_postgres_psc",
+                "network",
+                "Microsoft.Network/privateEndpoints/privateLinkServiceConnections",
+                "PostgreSQL Private Service Connection",
+                "PostgreSQL Private Service 연결",
+                format!("psc-{pg_name}-pg"),
+                build_for("pe_postgres_psc", "default", "psc", "pg", "", "", false),
+                None,
+            ));
+            rows.push(make_row(
+                "dns_link_postgres",
+                "network",
+                "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+                "PostgreSQL Private DNS VNet Link",
+                "PostgreSQL Private DNS VNet 링크",
+                format!("link-{resolved_vnet_for_links}-pg"),
+                build_for("dns_link_postgres", "default", "dnslink", "pg", "", "", false),
+                None,
+            ));
+        }
     }
 
     // 5. Identities & Entra App
@@ -1360,6 +1527,12 @@ pub fn append_naming_cli_args(
             "pe_file" => "--pe-file-name",
             "pe_file_psc" => "--pe-psc-name",
             "private_dns_link" => "--dns-link-name",
+            "pe_acr" => "--pe-acr-name",
+            "pe_acr_psc" => "--pe-acr-psc-name",
+            "dns_link_acr" => "--dns-link-acr-name",
+            "pe_postgres" => "--pe-pg-name",
+            "pe_postgres_psc" => "--pe-pg-psc-name",
+            "dns_link_postgres" => "--dns-link-pg-name",
             _ => continue,
         };
         argv.push(String::from(flag));

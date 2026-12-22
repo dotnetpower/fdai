@@ -373,6 +373,23 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_commands: None,
         };
     }
+    if lower.contains("privateendpoint")
+        || lower.contains("private-endpoint")
+        || lower.contains("privatedns")
+        || lower.contains("private-dns")
+        || lower.contains("privatelink.")
+        || lower.contains("internal-only")
+    {
+        return FailureClassification {
+            category: String::from("private_networking_error"),
+            retryable: false,
+            remediation: String::from("Private Endpoint or Private DNS provisioning failed. Check Network Contributor / Private DNS Zone permissions, VNet CIDR size, and whether the existing ACA environment or ACR SKU conflicts with Private mode."),
+            remediation_ko: String::from("Private Endpoint 또는 Private DNS 구성에 실패했습니다. Network Contributor / Private DNS Zone 권한, VNet CIDR 크기, 그리고 기존 ACA 환경/ACR SKU가 Private 모드와 충돌하지 않는지 확인하세요."),
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_commands: None,
+        };
+    }
     if lower.contains("stencil-profile") || lower.contains("invalid stencil") {
         return FailureClassification {
             category: String::from("stencil_profile_invalid"),
@@ -473,6 +490,10 @@ pub struct BootstrapExecTarget<'a> {
     pub resource_group: Option<&'a str>,
     pub vnet_name: Option<&'a str>,
     pub vnet_cidr: Option<&'a str>,
+    pub network_access_mode: Option<&'a str>,
+    pub private_dns_mode: Option<&'a str>,
+    pub private_dns_resource_group: Option<&'a str>,
+    pub console_allowed_cidrs: Option<&'a str>,
     pub naming: Option<&'a crate::hub_bootstrap_naming::NamingConvention>,
     pub planned_resources: Option<&'a [crate::hub_bootstrap_naming::PlannedResourceName]>,
     pub release_hub_url: Option<&'a str>,
@@ -501,6 +522,10 @@ pub fn prepare_exec_spec_with_options(
         resource_group: None,
         vnet_name: None,
         vnet_cidr: None,
+        network_access_mode: None,
+        private_dns_mode: None,
+        private_dns_resource_group: None,
+        console_allowed_cidrs: None,
         naming: None,
         planned_resources: None,
         release_hub_url: None,
@@ -548,6 +573,53 @@ pub fn prepare_exec_spec_with_target(
         let valid = crate::hub_bootstrap::validate_vnet_cidr(raw)?;
         argv.push(String::from("--vnet-cidr"));
         argv.push(valid);
+    }
+    let net_mode = match target.network_access_mode {
+        Some(raw) => crate::hub_bootstrap_validation::validate_network_access_mode(raw)?,
+        None => String::from("public"),
+    };
+    crate::hub_bootstrap_validation::validate_vnet_cidr_for_network_mode(
+        target.vnet_cidr,
+        target.runtime_platform,
+        &net_mode,
+    )?;
+    if net_mode != "public" {
+        argv.push(String::from("--network-mode"));
+        argv.push(net_mode.clone());
+        if target.database_placement == "postgres-flex" {
+            argv.push(String::from("--no-allow-azure-services"));
+        }
+        let dns_mode = match target.private_dns_mode {
+            Some(raw) => crate::hub_bootstrap_validation::validate_private_dns_mode(raw)?,
+            None => String::from("auto"),
+        };
+        if dns_mode == "existing" {
+            let raw_dns_rg = target
+                .private_dns_resource_group
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("private_dns_resource_group_required")?;
+            let valid_dns_rg = crate::hub_bootstrap::validate_azure_resource_group(raw_dns_rg)?;
+            if valid_dns_rg.is_empty() {
+                return Err("private_dns_resource_group_required");
+            }
+            argv.push(String::from("--private-dns-mode"));
+            argv.push(String::from("existing"));
+            argv.push(String::from("--private-dns-rg"));
+            argv.push(valid_dns_rg);
+        }
+        if let Some(raw_cidrs) = target
+            .console_allowed_cidrs
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let valid_cidrs =
+                crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
+            if !valid_cidrs.is_empty() {
+                argv.push(String::from("--console-allowed-cidrs"));
+                argv.push(valid_cidrs);
+            }
+        }
     }
     if let (Some(naming), Some(planned)) = (target.naming, target.planned_resources) {
         crate::hub_bootstrap_naming::append_naming_cli_args(&mut argv, naming, planned)?;
