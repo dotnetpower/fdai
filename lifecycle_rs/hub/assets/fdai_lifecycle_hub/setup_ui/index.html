@@ -25,6 +25,7 @@
         <span class="local-label" data-i18n="local">Local setup</span>
       </div>
       <span id="header-arch-tag" class="meta-tag">ACA · Self-hosted PG (ACA)</span>
+      <span id="header-hub-version" class="meta-tag mono-id" hidden></span>
     </div>
     <div class="masthead-controls">
       <div id="operator-pill" class="account-pill" hidden>
@@ -679,6 +680,10 @@
             <section id="recovery-section" aria-labelledby="recovery-heading" hidden>
               <h2 id="recovery-heading" data-i18n="recovery">Inspect before resuming</h2>
               <p data-i18n="recoveryHelp">The job is not verified ready. Inspect the retained state, resolve the reported problem, then explicitly resume. Requests are never automatically replayed.</p>
+              <div id="resume-checkpoint-box" class="resume-checkpoint-box" hidden>
+                <strong id="resume-checkpoint-title"></strong>
+                <p id="resume-checkpoint-detail" class="muted"></p>
+              </div>
               <div class="button-row">
                 <button id="inspect" type="button" class="secondary" disabled data-i18n="inspect">Inspect retained state</button>
                 <button id="resume" type="button" disabled data-i18n="resume">Resume explicitly</button>

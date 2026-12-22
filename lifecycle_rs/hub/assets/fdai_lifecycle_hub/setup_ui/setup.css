@@ -148,6 +148,9 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .handoff-verify-item .handoff-tag { font-size: 11px; color: var(--setup-muted); white-space: nowrap; }
 #recovery-section[data-handoff="true"] { border-color: color-mix(in srgb, var(--setup-accent) 35%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-accent) 4%, var(--setup-surface)); }
 #recovery-section[data-handoff="true"] #reset { opacity: 0.72; font-size: 12px; }
+.resume-checkpoint-box { margin: 8px 0 10px; padding: 9px 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--setup-accent) 32%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-accent) 6%, var(--setup-surface)); display: grid; gap: 3px; font-size: 12.5px; }
+.resume-checkpoint-box strong { color: var(--setup-text); font-weight: 600; }
+.resume-checkpoint-box p { margin: 0; font-size: 12px; color: var(--setup-muted); }
 .button-link.secondary-link { background: var(--setup-surface); color: var(--setup-text); border-color: var(--setup-rule-strong); text-decoration: none; display: inline-flex; align-items: center; justify-content: center; }
 .button-link.secondary-link:hover { background: var(--setup-shade); border-color: var(--setup-accent); text-decoration: none; }
 .meta-tag { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 5px; background: var(--setup-shade); border: 1px solid var(--setup-rule); font-size: 12px; font-weight: 500; color: var(--setup-muted); font-family: var(--setup-font); white-space: nowrap; }

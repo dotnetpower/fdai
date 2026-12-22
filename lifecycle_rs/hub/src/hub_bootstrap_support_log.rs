@@ -999,6 +999,11 @@ pub(super) fn build_bootstrap_support_log(
             "error_code": exec.error_code,
             "started_at": exec.started_at,
             "finished_at": exec.finished_at,
+            "current_stage": exec.current_stage,
+            "failed_stage": exec.failed_stage,
+            "resume_from_stage": exec.resume_from_stage,
+            "completed_stages": exec.completed_stages,
+            "skipped_stages": exec.skipped_stages,
             "console_url": exec.console_url.as_deref().map(|u| masker.mask_line(u)),
             "excerpt_lines": exec_lines_out.len(),
             "raw_lines": exec_total_raw_lines,
@@ -1092,6 +1097,14 @@ pub(super) fn build_bootstrap_support_log(
             exec.started_at,
             exec.finished_at.as_deref().unwrap_or("in_progress")
         ));
+        if exec.failed_stage.is_some() || exec.resume_from_stage.is_some() || !exec.completed_stages.is_empty() {
+            text.push_str(&format!(
+                "stages: completed=[{}] | failed={} | resume_from={}\n",
+                exec.completed_stages.join(","),
+                exec.failed_stage.as_deref().unwrap_or("none"),
+                exec.resume_from_stage.as_deref().unwrap_or("none"),
+            ));
+        }
         if let Some(ref code) = exec.error_code {
             text.push_str(&format!("exec_error_code: {code}\n"));
         }

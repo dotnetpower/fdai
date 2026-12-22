@@ -587,6 +587,29 @@ pub(super) async fn handle_setup_api_abort(
             &json!({"error": "bootstrap_state_unavailable"}),
         );
     };
+    if let Some(ref mut exec) = guard.execution {
+        if exec.status == "running" {
+            let now = format_unix_rfc3339(now_unix_secs());
+            exec.status = String::from("cancelled");
+            exec.finished_at = Some(now.clone());
+            exec.error_code = Some(String::from("operator_aborted"));
+            let failed_st = resolve_failed_stage(
+                &exec.install_target,
+                exec.current_stage.as_deref(),
+                &exec.completed_stages,
+                &exec.skipped_stages,
+                exec.resume_from_stage.as_deref(),
+                &exec.log_tail,
+            );
+            if let Some(ref st_id) = failed_st {
+                if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == *st_id) {
+                    t.status = String::from("blocked");
+                    t.finished_at = Some(now);
+                }
+            }
+            exec.failed_stage = failed_st;
+        }
+    }
     guard.phase = String::from("interrupted");
     guard.deployment_ready = false;
     guard.error_code = Some(String::from("operator_aborted"));
@@ -1091,7 +1114,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
     } else {
         "auto"
     };
-    let telemetry = build_bootstrap_telemetry_with_permissions(
+    let mut telemetry = build_bootstrap_telemetry_with_permissions(
         active_entra.as_ref().map(|e| e.principal.as_str()),
         active_entra.as_ref().map(|e| e.auth_method.as_str()),
         &s.accounts,
@@ -1099,6 +1122,60 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         &s.region,
         s.permissions_probe.as_ref(),
     );
+    if let Some(tel_obj) = telemetry.as_object_mut() {
+        tel_obj.insert(
+            String::from("deploy_stages"),
+            deploy_stages_json(&s.install_target),
+        );
+        let can_resume_in_place = s.retained_plan.is_some()
+            && s.execution.as_ref().is_some_and(|e| {
+                matches!(s.phase.as_str(), "failed" | "blocked" | "interrupted")
+                    || (s.phase == "unverified" && !e.dry_run)
+            });
+        let resume_checkpoint = if can_resume_in_place {
+            let plan = s.retained_plan.as_ref().unwrap();
+            let exec = s.execution.as_ref().unwrap();
+            let target_stages = deploy_stages_for_target(&plan.install_target);
+            let resume_stage = exec.failed_stage.clone().or_else(|| {
+                resolve_failed_stage(
+                    &plan.install_target,
+                    exec.current_stage.as_deref(),
+                    &exec.completed_stages,
+                    &exec.skipped_stages,
+                    exec.resume_from_stage.as_deref(),
+                    &exec.log_tail,
+                )
+            });
+            let stage_meta = resume_stage
+                .as_deref()
+                .and_then(|st| find_deploy_stage(&plan.install_target, st));
+            let mut combined_done = exec.completed_stages.clone();
+            for sk in &exec.skipped_stages {
+                if !combined_done.iter().any(|c| c == sk) {
+                    combined_done.push(sk.clone());
+                }
+            }
+            let completed_before = match resume_stage.as_deref() {
+                Some(st) => stages_before(&plan.install_target, st, &combined_done),
+                None => combined_done,
+            };
+            json!({
+                "can_resume_in_place": true,
+                "install_target": plan.install_target,
+                "resume_from_stage": resume_stage,
+                "resume_from_stage_title": stage_meta.map(|m| m.title),
+                "resume_from_stage_title_ko": stage_meta.map(|m| m.title_ko),
+                "completed_stages": completed_before,
+                "completed_count": completed_before.len(),
+                "total_stages": target_stages.len(),
+                "failed_stage": exec.failed_stage,
+                "live_apply": !exec.dry_run,
+            })
+        } else {
+            Value::Null
+        };
+        tel_obj.insert(String::from("resume_checkpoint"), resume_checkpoint);
+    }
     let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
     let available_releases = collect_sorted_available_releases(s, st);
     let effective_hub_app_name = s.effective_hub_app_name(&s.region, active_sub_id.as_deref());
@@ -1174,6 +1251,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
             "role-finops-cost"
         ]
     });
+    let build = crate::hub_build_info();
     json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
@@ -1187,6 +1265,11 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "entra_session": active_entra,
         "telemetry": telemetry,
         "hub_key_id": st.hub_key_id,
+        "hub_version": build.version,
+        "hub_git_sha": build.git_sha,
+        "hub_built_at": build.built_at,
+        "hub_build_label": build.build_label,
+        "hub_revision": build.revision,
         "dev_channel_enabled": st.dev_channel_enabled,
         "allowed_channels": st.allowed_channels(),
         "available_releases": available_releases,

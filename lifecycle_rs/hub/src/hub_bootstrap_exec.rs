@@ -21,6 +21,10 @@ pub const MAX_EXEC_LOG_TAIL_BYTES: usize = 32 * 1024;
 pub const DEFAULT_EXEC_TIMEOUT_SECS: u64 = 1800;
 const AZ_PROBE_TIMEOUT_SECS: u64 = 5;
 
+#[path = "hub_bootstrap_stages.rs"]
+mod stages;
+pub use stages::*;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BootstrapExecutionRecord {
     pub job_id: String,
@@ -28,6 +32,8 @@ pub struct BootstrapExecutionRecord {
     pub review_id: String,
     pub status: String,
     pub dry_run: bool,
+    #[serde(default)]
+    pub install_target: String,
     pub runtime_platform: String,
     pub database_placement: String,
     pub region: String,
@@ -40,6 +46,18 @@ pub struct BootstrapExecutionRecord {
     pub console_url: Option<String>,
     pub error_code: Option<String>,
     pub log_tail: String,
+    #[serde(default)]
+    pub current_stage: Option<String>,
+    #[serde(default)]
+    pub completed_stages: Vec<String>,
+    #[serde(default)]
+    pub skipped_stages: Vec<String>,
+    #[serde(default)]
+    pub failed_stage: Option<String>,
+    #[serde(default)]
+    pub resume_from_stage: Option<String>,
+    #[serde(default)]
+    pub stage_timings: Vec<BootstrapStageTiming>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1167,77 +1185,7 @@ pub async fn run_exec_spec_with_serial(
     timeout_secs: u64,
     serial: Option<String>,
 ) -> (i32, String, Option<String>) {
-    use tokio::io::AsyncWriteExt as _;
-    let mut cmd = Command::new(&spec.script_path);
-    if serial.is_some() {
-        if spec.dry_run {
-            return (1, "Customer enrollment requires live approval.".into(), Some("enrollment_requires_live".into()));
-        }
-        let Ok(helper) = std::env::current_exe() else {
-            return (1, "Customer enrollment helper unavailable.".into(), Some("enrollment_helper_unavailable".into()));
-        };
-        cmd.env("FDAI_ENROLLMENT_HELPER", helper);
-    }
-    cmd.args(&spec.argv)
-        .stdin(if serial.is_some() { Stdio::piped() } else { Stdio::null() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(err) => {
-            return (
-                127,
-                redact_log_secrets(&format!("failed_to_spawn_executor: {err}")),
-                Some(String::from("executor_spawn_failed")),
-            );
-        }
-    };
-
-    if let Some(serial) = serial.as_deref() {
-        let Some(mut input) = child.stdin.take() else {
-            return (1, "Customer enrollment input unavailable.".into(), Some("enrollment_input_unavailable".into()));
-        };
-        match tokio::time::timeout(Duration::from_secs(2), input.write_all(serial.as_bytes())).await {
-            Ok(Ok(())) => {}
-            _ => return (1, "Could not deliver the private installation serial.".into(), Some("enrollment_input_failed".into())),
-        }
-    }
-    let dur = Duration::from_secs(timeout_secs.clamp(5, 3600));
-    match tokio::time::timeout(dur, child.wait_with_output()).await {
-        Ok(Ok(output)) => {
-            let code = output.status.code().unwrap_or(1);
-            let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-            let err_str = String::from_utf8_lossy(&output.stderr);
-            if !err_str.is_empty() {
-                if !combined.is_empty() && !combined.ends_with('\n') {
-                    combined.push('\n');
-                }
-                combined.push_str(&err_str);
-            }
-            if let Some(serial) = serial.as_deref() {
-                combined = combined.replace(serial, "[redacted]").replace(&serial.to_ascii_lowercase(), "[redacted]");
-            }
-            let sanitized = redact_log_secrets(&combined);
-            let err_code = if code == 0 {
-                None
-            } else {
-                Some(format!("executor_exit_{code}"))
-            };
-            (code, sanitized, err_code)
-        }
-        Ok(Err(err)) => (
-            1,
-            redact_log_secrets(&format!("executor_wait_failed: {err}")),
-            Some(String::from("executor_wait_failed")),
-        ),
-        Err(_) => (
-            124,
-            String::from("Bootstrap execution exceeded bounded wall-clock timeout and was terminated."),
-            Some(String::from("executor_timeout")),
-        ),
-    }
+    run_exec_spec_streaming(spec, timeout_secs, serial, |_| {}).await
 }
 
 #[must_use]
@@ -1537,10 +1485,17 @@ pub fn build_inspect_summary(
     exec: Option<&BootstrapExecutionRecord>,
 ) -> String {
     match exec {
-        Some(e) => format!(
-            "Inspected retained job {} (status={}, dry_run={}, exit={:?}) for {} + {} in {} ({} account(s)).",
-            e.job_id, e.status, e.dry_run, e.exit_code, runtime, db, region, account_count
-        ),
+        Some(e) => {
+            let stage_note = match e.failed_stage.as_deref() {
+                Some(st) => format!(", completed_stages={}, failed_stage={st}", e.completed_stages.len()),
+                None if !e.completed_stages.is_empty() => format!(", completed_stages={}", e.completed_stages.len()),
+                None => String::new(),
+            };
+            format!(
+                "Inspected retained job {} (status={}, dry_run={}, exit={:?}{stage_note}) for {} + {} in {} ({} account(s)).",
+                e.job_id, e.status, e.dry_run, e.exit_code, runtime, db, region, account_count
+            )
+        }
         None => format!(
             "Inspected bootstrap session (phase={phase}, target={runtime} + {db} in {region}, {account_count} account(s)). No retained execution job yet."
         ),

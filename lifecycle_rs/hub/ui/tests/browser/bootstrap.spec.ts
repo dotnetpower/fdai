@@ -1167,3 +1167,122 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
   expect(geometry.overflowX).toBeLessThanOrEqual(1);
 });
 
+test("failed installation surfaces stage checkpoint and resumes in place without returning to Step 2", async ({ page }) => {
+  const deployStages = [
+    { id: "providers_rg", title: "Providers & Resource Group", title_ko: "리소스 공급자 및 리소스 그룹", desc: "Register providers", desc_ko: "공급자 등록" },
+    { id: "acr_images", title: "ACR & Container Images", title_ko: "ACR 및 컨테이너 이미지 준비", desc: "Import images", desc_ko: "이미지 가져오기" },
+    { id: "identities_rbac", title: "Managed Identities & RBAC", title_ko: "관리 ID 및 RBAC 권한 부여", desc: "Assign RBAC", desc_ko: "RBAC 부여" },
+    { id: "database", title: "Database Provisioning", title_ko: "데이터베이스 프로비저닝", desc: "Provision DB", desc_ko: "DB 준비" },
+    { id: "entra_app", title: "Entra ID Authentication", title_ko: "Entra ID 인증 앱 구성", desc: "Configure Entra", desc_ko: "Entra 구성" },
+    { id: "runtime_infra", title: "Network & Runtime Infrastructure", title_ko: "네트워크 및 런타임 인프라", desc: "Provision runtime", desc_ko: "인프라 구성" },
+    { id: "db_migrations", title: "Database Schema Migrations", title_ko: "데이터베이스 마이그레이션", desc: "Run migrations", desc_ko: "마이그레이션" },
+    { id: "workloads_verify", title: "Workloads & Readiness Verification", title_ko: "워크로드 배포 및 정상 동작 검증", desc: "Verify console", desc_ko: "검증" },
+  ];
+  const stageTimings = [
+    { id: "providers_rg", status: "completed", started_at: "2026-12-22T06:00:00Z", finished_at: "2026-12-22T06:00:10Z" },
+    { id: "acr_images", status: "completed", started_at: "2026-12-22T06:00:10Z", finished_at: "2026-12-22T06:00:40Z" },
+    { id: "identities_rbac", status: "failed", started_at: "2026-12-22T06:00:40Z", finished_at: "2026-12-22T06:00:50Z" },
+    { id: "database", status: "pending", started_at: null, finished_at: null },
+    { id: "entra_app", status: "pending", started_at: null, finished_at: null },
+    { id: "runtime_infra", status: "pending", started_at: null, finished_at: null },
+    { id: "db_migrations", status: "pending", started_at: null, finished_at: null },
+    { id: "workloads_verify", status: "pending", started_at: null, finished_at: null },
+  ];
+  const failedState = {
+    ...idle(),
+    phase: "failed",
+    request_id: "req-resume-1",
+    action: "install",
+    error_code: "executor_exit_1",
+    message: "Bootstrap execution failed at stage 'Managed Identities & RBAC'.",
+    telemetry: {
+      operator_user: "admin@example.com",
+      execute_live_enabled: true,
+      region: "koreacentral",
+      runtime_platform: "container-apps",
+      deploy_stages: deployStages,
+      resume_checkpoint: {
+        can_resume_in_place: true,
+        install_target: "console",
+        resume_from_stage: "identities_rbac",
+        resume_from_stage_title: "Managed Identities & RBAC",
+        resume_from_stage_title_ko: "관리 ID 및 RBAC 권한 부여",
+        completed_stages: ["providers_rg", "acr_images"],
+        completed_count: 2,
+        total_stages: 8,
+        failed_stage: "identities_rbac",
+        live_apply: true,
+      },
+    },
+    execution: {
+      job_id: "job-fail-1",
+      request_id: "req-resume-1",
+      review_id: "rev-resume-1",
+      status: "failed",
+      dry_run: false,
+      install_target: "console",
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+      region: "koreacentral",
+      resource_group: "rg-fdai-aca-krc",
+      started_at: "2026-12-22T06:00:00Z",
+      finished_at: "2026-12-22T06:00:50Z",
+      exit_code: 1,
+      command_preview: "deploy-console-azure.sh --runtime aca",
+      console_url: null,
+      error_code: "executor_exit_1",
+      log_tail: "ERROR: failed in identities_rbac",
+      current_stage: "identities_rbac",
+      completed_stages: ["providers_rg", "acr_images"],
+      skipped_stages: [],
+      failed_stage: "identities_rbac",
+      resume_from_stage: null,
+      stage_timings: stageTimings,
+    },
+  };
+
+  const app = await fixture(page, failedState);
+  await app.open();
+
+  // English checkpoint summary and button label
+  await expect(page.locator("#recovery-section")).toBeVisible();
+  await expect(page.locator("#resume-checkpoint-box")).toBeVisible();
+  await expect(page.locator("#resume-checkpoint-title")).toContainText("2/8 stages completed");
+  await expect(page.locator("#resume-checkpoint-detail")).toContainText("Managed Identities & RBAC");
+  await expect(page.locator("#resume")).toHaveText("Resume from 'Managed Identities & RBAC'");
+  await expect(page.locator("#provision-stages li")).toHaveCount(8);
+  await expect(page.locator("#provision-stages li").nth(0)).toHaveClass(/provision-stage--completed/);
+  await expect(page.locator("#provision-stages li").nth(2)).toHaveClass(/provision-stage--failed/);
+
+  // Korean localization
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#resume-checkpoint-title")).toContainText("2/8단계 완료");
+  await expect(page.locator("#resume-checkpoint-detail")).toContainText("관리 ID 및 RBAC 권한 부여");
+  await expect(page.locator("#resume")).toHaveText("'관리 ID 및 RBAC 권한 부여'부터 재개");
+
+  // Simulate in-place resume response keeping phase="working" on Step 3
+  app.set({
+    ...failedState,
+    phase: "working",
+    action: "resume",
+    error_code: null,
+    execution: {
+      ...failedState.execution,
+      job_id: "job-resume-2",
+      status: "running",
+      failed_stage: null,
+      resume_from_stage: "identities_rbac",
+      skipped_stages: ["providers_rg", "acr_images"],
+      stage_timings: stageTimings.map((t, i) =>
+        i < 2 ? { ...t, status: "skipped" } : i === 2 ? { ...t, status: "active" } : t
+      ),
+    },
+  });
+  await page.locator("#resume").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({ action: "resume", payload: {} });
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "3");
+  await expect(page.locator("#provision-stages li").nth(0)).toHaveClass(/provision-stage--skipped/);
+  await expect(page.locator("#provision-stages li").nth(2)).toHaveClass(/provision-stage--active/);
+});
+

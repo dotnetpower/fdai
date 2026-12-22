@@ -29,6 +29,7 @@
 #     [--entra-operator-scope <scope>] \
 #     [--entra-operator-ids <oid1,oid2>] \
 #     [--bind-entra-only] \
+#     [--resume-from <stage>] \
 #     [--yes] [--dry-run]
 
 set -euo pipefail
@@ -58,8 +59,32 @@ ENTRA_CLIENT_ID=""
 ENTRA_OPERATOR_SCOPE=""
 ENTRA_OPERATOR_IDS=""
 BIND_ENTRA_ONLY=0
+RESUME_FROM=""
+RESUME_FROM_INDEX=0
+DEPLOY_STAGE_ORDER=(providers_rg acr_images runtime_infra database workloads_verify verify)
 AUTO_APPROVE=0
 DRY_RUN=0
+
+deploy_stage_index() {
+  local target="$1" i
+  for i in "${!DEPLOY_STAGE_ORDER[@]}"; do
+    if [[ "${DEPLOY_STAGE_ORDER[$i]}" == "$target" ]]; then
+      printf '%s\n' "$i"
+      return 0
+    fi
+  done
+  return 1
+}
+
+should_skip_stage() {
+  local idx
+  idx="$(deploy_stage_index "$1")" || return 1
+  [[ "$RESUME_FROM_INDEX" -gt "$idx" ]]
+}
+
+emit_stage_start() { printf 'FDAI_STAGE_START=%s\n' "$1"; }
+emit_stage_done() { printf 'FDAI_STAGE_DONE=%s\n' "$1"; }
+emit_stage_skipped() { printf 'FDAI_STAGE_SKIPPED=%s\n' "$1"; }
 
 usage() {
   sed -n '2,32p' "${BASH_SOURCE[0]}"
@@ -122,6 +147,7 @@ while [[ $# -gt 0 ]]; do
     --entra-operator-scope) ENTRA_OPERATOR_SCOPE="${2:-}"; shift 2 ;;
     --entra-operator-ids) ENTRA_OPERATOR_IDS="${2:-}"; shift 2 ;;
     --bind-entra-only) BIND_ENTRA_ONLY=1; shift ;;
+    --resume-from) RESUME_FROM="${2:-}"; shift 2 ;;
     --yes) AUTO_APPROVE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -162,6 +188,13 @@ fi
 
 if [[ -n "$ENTRA_CLIENT_ID" && -z "$ENTRA_OPERATOR_SCOPE" ]]; then
   ENTRA_OPERATOR_SCOPE="api://${ENTRA_CLIENT_ID}/Hub.Operator"
+fi
+
+if [[ -n "$RESUME_FROM" ]]; then
+  RESUME_FROM="${RESUME_FROM,,}"
+  if ! RESUME_FROM_INDEX="$(deploy_stage_index "$RESUME_FROM")"; then
+    die "Unsupported --resume-from stage '${RESUME_FROM}'. Allowed: ${DEPLOY_STAGE_ORDER[*]}"
+  fi
 fi
 
 # Resolve subscription context only for live runs (skip slow `az` startup during --dry-run)
@@ -309,6 +342,9 @@ if [[ -n "$ENTRA_TENANT_ID" && -n "$ENTRA_CLIENT_ID" ]]; then
 else
   log_info "  Entra Auth      : deferred (fail-closed standby until Phase 2 handoff; zero Entra permissions required)"
 fi
+if [[ -n "$RESUME_FROM" ]]; then
+  log_info "  Resume From     : ${RESUME_FROM} (skipping prior completed stages when resources exist)"
+fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   print_phase2_handoff "https://${HUB_APP_NAME}.<cae-domain>.${REGION}.azurecontainerapps.io"
@@ -331,54 +367,95 @@ if [[ "$AUTO_APPROVE" -ne 1 ]]; then
   [[ "${REPLY,,}" == "y" || "${REPLY,,}" == "yes" ]] || die "Deployment cancelled by operator."
 fi
 
-log_info "[1/6] Ensuring resource group '${RG}' in '${REGION}'..."
-az group create --name "$RG" --location "$REGION" -o none
+if should_skip_stage providers_rg && az group show --name "$RG" >/dev/null 2>&1; then
+  log_info "[1/6] Skipping resource group '${RG}' (resume checkpoint; already exists)."
+  emit_stage_skipped providers_rg
+else
+  emit_stage_start providers_rg
+  log_info "[1/6] Ensuring resource group '${RG}' in '${REGION}'..."
+  az group create --name "$RG" --location "$REGION" -o none
+  emit_stage_done providers_rg
+fi
 
-log_info "[2/6] Resolving Lifecycle Hub container image..."
 REGISTRY_ARGS=()
 RESOLVED_IMAGE="$HUB_IMAGE"
-if [[ -z "$RESOLVED_IMAGE" ]]; then
-  if [[ -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" ]]; then
-    log_info "Ensuring ACR '${ACR_NAME}' in '${RG}'..."
-    if ! az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
-      az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku Basic --admin-enabled true -o none
-    else
-      az acr update -g "$RG" -n "$ACR_NAME" --admin-enabled true -o none
-    fi
+_HUB_ACR_SKIP_READY=0
+if [[ -z "$RESOLVED_IMAGE" ]] && az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
+  if az acr repository show-tags -n "$ACR_NAME" --repository fdai-lifecycle-hub --query "[?@=='${IMAGE_TAG}'] | [0]" -o tsv 2>/dev/null | grep -qx "${IMAGE_TAG}"; then
+    _HUB_ACR_SKIP_READY=1
+  fi
+fi
+if should_skip_stage acr_images && { [[ -n "$RESOLVED_IMAGE" ]] || [[ "$_HUB_ACR_SKIP_READY" -eq 1 ]]; }; then
+  log_info "[2/6] Skipping Lifecycle Hub image build (resume checkpoint; image already available)."
+  if [[ -z "$RESOLVED_IMAGE" ]]; then
     ACR_LOGIN="$(az acr show -g "$RG" -n "$ACR_NAME" --query loginServer -o tsv)"
-    log_info "Building lifecycle-hub image in ACR '${ACR_NAME}' (target: lifecycle-hub)..."
-    az acr build \
-      -r "$ACR_NAME" \
-      -g "$RG" \
-      -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" \
-      --target lifecycle-hub \
-      -t "fdai-lifecycle-hub:${IMAGE_TAG}" \
-      "$ROOT"
     RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
     ACR_USER="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query username -o tsv)"
     ACR_PASS="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query 'passwords[0].value' -o tsv)"
     REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-username "$ACR_USER" --registry-password "$ACR_PASS")
-  else
-    die "No --hub-image specified and '${ROOT}/deploy_rs/Dockerfile.hubs.rust' was not found. Pass --hub-image <registry/fdai-lifecycle-hub:tag> or run from a cloned fdai repository."
   fi
+  emit_stage_skipped acr_images
+else
+  emit_stage_start acr_images
+  log_info "[2/6] Resolving Lifecycle Hub container image..."
+  if [[ -z "$RESOLVED_IMAGE" ]]; then
+    if [[ -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" ]]; then
+      log_info "Ensuring ACR '${ACR_NAME}' in '${RG}'..."
+      if ! az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
+        az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku Basic --admin-enabled true -o none
+      else
+        az acr update -g "$RG" -n "$ACR_NAME" --admin-enabled true -o none
+      fi
+      ACR_LOGIN="$(az acr show -g "$RG" -n "$ACR_NAME" --query loginServer -o tsv)"
+      if [[ "$_HUB_ACR_SKIP_READY" -eq 1 ]]; then
+        log_info "Reusing existing image ${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG} in ACR '${ACR_NAME}' (idempotent rerun)."
+      else
+        HUB_BUILD_SHA="${FDAI_BUILD_SHA:-$(git -C "$ROOT" rev-parse --short=8 HEAD 2>/dev/null || true)}"
+        HUB_BUILD_TIME="${FDAI_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+        log_info "Building lifecycle-hub image in ACR '${ACR_NAME}' (target: lifecycle-hub, sha: ${HUB_BUILD_SHA:-none})..."
+        az acr build \
+          -r "$ACR_NAME" \
+          -g "$RG" \
+          -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" \
+          --target lifecycle-hub \
+          --build-arg "FDAI_BUILD_SHA=${HUB_BUILD_SHA}" \
+          --build-arg "FDAI_BUILD_TIME=${HUB_BUILD_TIME}" \
+          -t "fdai-lifecycle-hub:${IMAGE_TAG}" \
+          "$ROOT"
+      fi
+      RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
+      ACR_USER="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query username -o tsv)"
+      ACR_PASS="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query 'passwords[0].value' -o tsv)"
+      REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-username "$ACR_USER" --registry-password "$ACR_PASS")
+    else
+      die "No --hub-image specified and '${ROOT}/deploy_rs/Dockerfile.hubs.rust' was not found. Pass --hub-image <registry/fdai-lifecycle-hub:tag> or run from a cloned fdai repository."
+    fi
+  fi
+  emit_stage_done acr_images
 fi
 
-log_info "[3/6] Ensuring Log Analytics workspace '${LAW_NAME}' and Container Apps environment '${ENV_NAME}'..."
-if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
-  az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" -o none
-fi
-LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
-LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
+if should_skip_stage runtime_infra && az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
+  log_info "[3/6] Skipping Log Analytics & ACA Environment '${ENV_NAME}' (resume checkpoint; already exists)."
+  emit_stage_skipped runtime_infra
+else
+  emit_stage_start runtime_infra
+  log_info "[3/6] Ensuring Log Analytics workspace '${LAW_NAME}' and Container Apps environment '${ENV_NAME}'..."
+  if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
+    az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" -o none
+  fi
+  LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
+  LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
 
-if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
-  az containerapp env create \
-    -g "$RG" -n "$ENV_NAME" -l "$REGION" \
-    --logs-workspace-id "$LAW_CUSTOMER_ID" \
-    --logs-workspace-key "$LAW_SHARED_KEY" \
-    -o none
+  if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
+    az containerapp env create \
+      -g "$RG" -n "$ENV_NAME" -l "$REGION" \
+      --logs-workspace-id "$LAW_CUSTOMER_ID" \
+      --logs-workspace-key "$LAW_SHARED_KEY" \
+      -o none
+  fi
+  emit_stage_done runtime_infra
 fi
 
-log_info "[4/6] Provisioning durable state (${DATABASE_MODE})..."
 APP_SECRETS=()
 APP_ENV_VARS=(
   "FDAI_LIFECYCLE_HUB_HOST=0.0.0.0"
@@ -391,101 +468,168 @@ APP_ENV_VARS=(
 MAX_REPLICAS="1"
 MOUNT_AZURE_FILES=0
 
+_HUB_DB_SKIP_READY=0
 if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
-  if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
-    az storage account create \
-      -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
-      --sku Standard_LRS --kind StorageV2 \
-      --min-tls-version TLS1_2 --allow-blob-public-access false \
-      -o none
+  if az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1 && az containerapp env storage show -g "$RG" -n "$ENV_NAME" --storage-name hubstate >/dev/null 2>&1; then
+    _HUB_DB_SKIP_READY=1
   fi
-  SA_KEY="$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query '[0].value' -o tsv)"
-  az storage share-rm create \
-    --resource-group "$RG" \
-    --storage-account "$STORAGE_ACCOUNT" \
-    --name "$STORAGE_SHARE" \
-    --quota 5 \
-    -o none
-  az containerapp env storage set \
-    -g "$RG" -n "$ENV_NAME" \
-    --storage-name hubstate \
-    --azure-file-account-name "$STORAGE_ACCOUNT" \
-    --azure-file-account-key "$SA_KEY" \
-    --azure-file-share-name "$STORAGE_SHARE" \
-    --access-mode ReadWrite \
-    -o none
-  MOUNT_AZURE_FILES=1
 else
-  PG_ADMIN="fdaihubadmin"
-  PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
-  if ! az postgres flexible-server show -g "$RG" -n "$PG_SERVER" >/dev/null 2>&1; then
-    az postgres flexible-server create \
-      -g "$RG" -n "$PG_SERVER" -l "$REGION" \
-      --admin-user "$PG_ADMIN" --admin-password "$PG_PASS" \
-      --version 16 --tier Burstable --sku-name Standard_B1ms \
-      --storage-size 32 --public-access 0.0.0.0 \
-      --yes -o none
+  if az postgres flexible-server show -g "$RG" -n "$PG_SERVER" >/dev/null 2>&1; then
+    _HUB_DB_SKIP_READY=1
   fi
-  az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
-  PG_HOST="${PG_SERVER}.postgres.database.azure.com"
-  HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
-  APP_SECRETS+=("fdai-hub-database-url=${HUB_DB_DSN}")
-  APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_DATABASE_URL=secretref:fdai-hub-database-url")
-  MAX_REPLICAS="2"
+fi
+
+if should_skip_stage database && [[ "$_HUB_DB_SKIP_READY" -eq 1 ]]; then
+  log_info "[4/6] Skipping durable state provisioning (${DATABASE_MODE}; resume checkpoint)."
+  if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
+    MOUNT_AZURE_FILES=1
+  else
+    PG_ADMIN="fdaihubadmin"
+    PG_HOST="${PG_SERVER}.postgres.database.azure.com"
+    EXISTING_HUB_DSN="$(az containerapp secret show -g "$RG" -n "$HUB_APP_NAME" --secret-name fdai-hub-database-url --query value -o tsv 2>/dev/null || true)"
+    if [[ -n "$EXISTING_HUB_DSN" ]]; then
+      HUB_DB_DSN="$EXISTING_HUB_DSN"
+      unset EXISTING_HUB_DSN
+    else
+      PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
+      az postgres flexible-server update -g "$RG" -n "$PG_SERVER" --admin-password "$PG_PASS" -o none
+      HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
+      unset PG_PASS
+    fi
+    APP_SECRETS+=("fdai-hub-database-url=${HUB_DB_DSN}")
+    APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_DATABASE_URL=secretref:fdai-hub-database-url")
+    MAX_REPLICAS="2"
+  fi
+  emit_stage_skipped database
+else
+  emit_stage_start database
+  log_info "[4/6] Provisioning durable state (${DATABASE_MODE})..."
+  if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
+    if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
+      az storage account create \
+        -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
+        --sku Standard_LRS --kind StorageV2 \
+        --min-tls-version TLS1_2 --allow-blob-public-access false \
+        -o none
+    fi
+    SA_KEY="$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query '[0].value' -o tsv)"
+    az storage share-rm create \
+      --resource-group "$RG" \
+      --storage-account "$STORAGE_ACCOUNT" \
+      --name "$STORAGE_SHARE" \
+      --quota 5 \
+      -o none
+    az containerapp env storage set \
+      -g "$RG" -n "$ENV_NAME" \
+      --storage-name hubstate \
+      --azure-file-account-name "$STORAGE_ACCOUNT" \
+      --azure-file-account-key "$SA_KEY" \
+      --azure-file-share-name "$STORAGE_SHARE" \
+      --access-mode ReadWrite \
+      -o none
+    MOUNT_AZURE_FILES=1
+  else
+    PG_ADMIN="fdaihubadmin"
+    PG_HOST="${PG_SERVER}.postgres.database.azure.com"
+    EXISTING_HUB_DSN=""
+    if az postgres flexible-server show -g "$RG" -n "$PG_SERVER" >/dev/null 2>&1; then
+      EXISTING_HUB_DSN="$(az containerapp secret show -g "$RG" -n "$HUB_APP_NAME" --secret-name fdai-hub-database-url --query value -o tsv 2>/dev/null || true)"
+      if [[ -n "$EXISTING_HUB_DSN" ]]; then
+        log_info "Reusing existing PostgreSQL Flexible Server '${PG_SERVER}' and retained Hub DSN secret."
+        HUB_DB_DSN="$EXISTING_HUB_DSN"
+        unset EXISTING_HUB_DSN
+      else
+        PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
+        log_info "Reusing existing PostgreSQL Flexible Server '${PG_SERVER}'; synchronizing admin password for idempotent rerun."
+        az postgres flexible-server update -g "$RG" -n "$PG_SERVER" --admin-password "$PG_PASS" -o none
+        HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
+        unset PG_PASS
+      fi
+    else
+      PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
+      az postgres flexible-server create \
+        -g "$RG" -n "$PG_SERVER" -l "$REGION" \
+        --admin-user "$PG_ADMIN" --admin-password "$PG_PASS" \
+        --version 16 --tier Burstable --sku-name Standard_B1ms \
+        --storage-size 32 --public-access 0.0.0.0 \
+        --yes -o none
+      HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
+      unset PG_PASS
+    fi
+    az postgres flexible-server db create -g "$RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
+    APP_SECRETS+=("fdai-hub-database-url=${HUB_DB_DSN}")
+    APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_DATABASE_URL=secretref:fdai-hub-database-url")
+    MAX_REPLICAS="2"
+  fi
+  emit_stage_done database
 fi
 
 build_entra_env_args APP_ENV_VARS
 
-log_info "[5/6] Deploying Container App '${HUB_APP_NAME}'..."
-CREATE_ARGS=(
-  -g "$RG"
-  -n "$HUB_APP_NAME"
-  --environment "$ENV_NAME"
-  --image "$RESOLVED_IMAGE"
-  --ingress external
-  --target-port 8080
-  --min-replicas 1
-  --max-replicas "$MAX_REPLICAS"
-  --cpu 0.5
-  --memory 1.0Gi
-)
-if [[ ${#REGISTRY_ARGS[@]} -gt 0 ]]; then
-  CREATE_ARGS+=("${REGISTRY_ARGS[@]}")
-fi
-if [[ ${#APP_SECRETS[@]} -gt 0 ]]; then
-  CREATE_ARGS+=(--secrets "${APP_SECRETS[@]}")
-fi
-CREATE_ARGS+=(--env-vars "${APP_ENV_VARS[@]}")
-
-if az containerapp show -g "$RG" -n "$HUB_APP_NAME" >/dev/null 2>&1; then
-  log_info "Updating existing Container App '${HUB_APP_NAME}'..."
-  UPDATE_ARGS=(-g "$RG" -n "$HUB_APP_NAME" --image "$RESOLVED_IMAGE" --min-replicas 1 --max-replicas "$MAX_REPLICAS" --set-env-vars "${APP_ENV_VARS[@]}")
-  az containerapp update "${UPDATE_ARGS[@]}" -o none
+if should_skip_stage workloads_verify && az containerapp show -g "$RG" -n "$HUB_APP_NAME" >/dev/null 2>&1; then
+  log_info "[5/6] Skipping Container App '${HUB_APP_NAME}' deploy (resume checkpoint; already exists)."
+  HUB_FQDN="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query 'properties.configuration.ingress.fqdn' -o tsv)"
+  [[ -n "$HUB_FQDN" ]] || die "Failed to read HTTPS FQDN for '${HUB_APP_NAME}'."
+  HUB_URL="https://${HUB_FQDN}"
+  emit_stage_skipped workloads_verify
 else
-  az containerapp create "${CREATE_ARGS[@]}" -o none
+  emit_stage_start workloads_verify
+  log_info "[5/6] Deploying Container App '${HUB_APP_NAME}'..."
+  CREATE_ARGS=(
+    -g "$RG"
+    -n "$HUB_APP_NAME"
+    --environment "$ENV_NAME"
+    --image "$RESOLVED_IMAGE"
+    --ingress external
+    --target-port 8080
+    --min-replicas 1
+    --max-replicas "$MAX_REPLICAS"
+    --cpu 0.5
+    --memory 1.0Gi
+  )
+  if [[ ${#REGISTRY_ARGS[@]} -gt 0 ]]; then
+    CREATE_ARGS+=("${REGISTRY_ARGS[@]}")
+  fi
+  if [[ ${#APP_SECRETS[@]} -gt 0 ]]; then
+    CREATE_ARGS+=(--secrets "${APP_SECRETS[@]}")
+  fi
+  CREATE_ARGS+=(--env-vars "${APP_ENV_VARS[@]}")
+
+  if az containerapp show -g "$RG" -n "$HUB_APP_NAME" >/dev/null 2>&1; then
+    log_info "Updating existing Container App '${HUB_APP_NAME}'..."
+    if [[ ${#APP_SECRETS[@]} -gt 0 ]]; then
+      az containerapp secret set -g "$RG" -n "$HUB_APP_NAME" --secrets "${APP_SECRETS[@]}" -o none
+    fi
+    UPDATE_ARGS=(-g "$RG" -n "$HUB_APP_NAME" --image "$RESOLVED_IMAGE" --min-replicas 1 --max-replicas "$MAX_REPLICAS" --set-env-vars "${APP_ENV_VARS[@]}")
+    az containerapp update "${UPDATE_ARGS[@]}" -o none
+  else
+    az containerapp create "${CREATE_ARGS[@]}" -o none
+  fi
+
+  if [[ "$MOUNT_AZURE_FILES" -eq 1 ]]; then
+    log_info "Mounting durable Azure Files volume (/state) on '${HUB_APP_NAME}'..."
+    TMP_YAML="$(mktemp)"
+    trap 'rm -f "$TMP_YAML"' EXIT
+    az containerapp show -g "$RG" -n "$HUB_APP_NAME" -o json \
+      | jq '.properties.template.volumes = [{"name":"hubstate","storageType":"AzureFile","storageName":"hubstate"}]
+            | .properties.template.containers[0].volumeMounts = [{"volumeName":"hubstate","mountPath":"/state"}]' \
+      > "$TMP_YAML"
+    az containerapp update -g "$RG" -n "$HUB_APP_NAME" --yaml "$TMP_YAML" -o none
+  fi
+
+  HUB_FQDN="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query 'properties.configuration.ingress.fqdn' -o tsv)"
+  [[ -n "$HUB_FQDN" ]] || die "Failed to read HTTPS FQDN for '${HUB_APP_NAME}'."
+  HUB_URL="https://${HUB_FQDN}"
+
+  log_info "Locking remote origin to ${HUB_URL}..."
+  az containerapp update \
+    -g "$RG" -n "$HUB_APP_NAME" \
+    --set-env-vars "FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN=${HUB_URL}" \
+    -o none
+  emit_stage_done workloads_verify
 fi
 
-if [[ "$MOUNT_AZURE_FILES" -eq 1 ]]; then
-  log_info "Mounting durable Azure Files volume (/state) on '${HUB_APP_NAME}'..."
-  TMP_YAML="$(mktemp)"
-  trap 'rm -f "$TMP_YAML"' EXIT
-  az containerapp show -g "$RG" -n "$HUB_APP_NAME" -o json \
-    | jq '.properties.template.volumes = [{"name":"hubstate","storageType":"AzureFile","storageName":"hubstate"}]
-          | .properties.template.containers[0].volumeMounts = [{"volumeName":"hubstate","mountPath":"/state"}]' \
-    > "$TMP_YAML"
-  az containerapp update -g "$RG" -n "$HUB_APP_NAME" --yaml "$TMP_YAML" -o none
-fi
-
-HUB_FQDN="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query 'properties.configuration.ingress.fqdn' -o tsv)"
-[[ -n "$HUB_FQDN" ]] || die "Failed to read HTTPS FQDN for '${HUB_APP_NAME}'."
-HUB_URL="https://${HUB_FQDN}"
-
-log_info "Locking remote origin to ${HUB_URL}..."
-az containerapp update \
-  -g "$RG" -n "$HUB_APP_NAME" \
-  --set-env-vars "FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN=${HUB_URL}" \
-  -o none
-
+emit_stage_start verify
 log_info "[6/6] Verifying HTTPS readiness at ${HUB_URL}/healthz..."
 READY_OK=0
 for _ in $(seq 1 30); do
@@ -505,4 +649,5 @@ HUB_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query proper
 printf 'FDAI_NETWORK_ACTUALS_JSON={"hub_fqdn":"%s","aca_static_ip":%s}\n' \
   "$HUB_FQDN" \
   "$(if [[ -n "$HUB_STATIC_IP" ]]; then printf '"%s"' "$HUB_STATIC_IP"; else printf 'null'; fi)"
+emit_stage_done verify
 printf 'LIFECYCLE_HUB_READY %s\n' "$HUB_URL"

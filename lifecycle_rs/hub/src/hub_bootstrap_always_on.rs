@@ -260,6 +260,7 @@ pub(super) fn handle_bind_hub_entra(
         review_id: String::from("bind-hub-entra"),
         status: String::from("running"),
         dry_run: spec.dry_run,
+        install_target: String::from("lifecycle-hub"),
         runtime_platform: String::from("container-apps"),
         database_placement: guard.database_placement.clone(),
         region: guard.region.clone(),
@@ -271,6 +272,12 @@ pub(super) fn handle_bind_hub_entra(
         console_url: guard.console_url.clone(),
         error_code: None,
         log_tail: String::new(),
+        current_stage: None,
+        completed_stages: Vec::new(),
+        skipped_stages: Vec::new(),
+        failed_stage: None,
+        resume_from_stage: None,
+        stage_timings: Vec::new(),
     });
     record_bootstrap_audit(&ctx.hub, "bootstrap_hub_entra_bind_started", &job_id);
     let payload_resp = render_status_payload(&guard, &ctx.hub);
