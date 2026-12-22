@@ -1201,6 +1201,14 @@ pub(super) fn build_bootstrap_support_log(
     if let Some(ref url) = guard.console_url {
         masker.register_url_host(url);
     }
+    if let Some(ref p) = guard.permissions_probe {
+        if let Some(ref rg) = p.probed_resource_group {
+            masker.register_identifier("rg", rg, "identifiers");
+        }
+        for rg in &p.writable_resource_groups {
+            masker.register_identifier("rg", rg, "identifiers");
+        }
+    }
     if let Some(ref exec) = guard.execution {
         if let Some(ref rg) = exec.resource_group {
             masker.register_identifier("rg", rg, "identifiers");

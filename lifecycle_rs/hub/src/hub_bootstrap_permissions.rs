@@ -40,6 +40,12 @@ pub struct AzurePermissionsProbe {
     /// Effective target resource group probed when subscription-level write access is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probed_resource_group: Option<String>,
+    /// Existing resource groups in the subscription where the signed-in user holds write permissions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writable_resource_groups: Vec<String>,
+    /// True when the signed-in identity can run `az provider register` at subscription scope.
+    #[serde(default)]
+    pub can_register_providers: bool,
     /// Target matrix key (`runtime|db|network`) used to evaluate required Resource Providers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probed_matrix_key: Option<String>,
@@ -160,6 +166,14 @@ fn permission_entry_allows(entry: &Value, target_action: &str) -> bool {
 /// Returns `(can_provision_resources, can_assign_rbac)`.
 #[must_use]
 pub fn evaluate_arm_permissions_json(json: &Value) -> (bool, bool) {
+    let (can_provision, can_assign_rbac, _) = evaluate_arm_permissions_detailed(json);
+    (can_provision, can_assign_rbac)
+}
+
+/// Evaluates ARM `/providers/Microsoft.Authorization/permissions` JSON payload.
+/// Returns `(can_provision_resources, can_assign_rbac, can_register_providers)`.
+#[must_use]
+pub fn evaluate_arm_permissions_detailed(json: &Value) -> (bool, bool, bool) {
     let entries = json
         .get("value")
         .and_then(Value::as_array)
@@ -172,7 +186,13 @@ pub fn evaluate_arm_permissions_json(json: &Value) -> (bool, bool) {
     let can_assign_rbac = entries
         .iter()
         .any(|entry| permission_entry_allows(entry, "Microsoft.Authorization/roleAssignments/write"));
-    (can_provision, can_assign_rbac)
+    let can_register_providers = entries.iter().any(|entry| {
+        permission_entry_allows(
+            entry,
+            "Microsoft.Resources/subscriptions/providers/register/action",
+        ) || permission_entry_allows(entry, "Microsoft.Resources/providers/register/action")
+    });
+    (can_provision, can_assign_rbac, can_register_providers)
 }
 
 /// Evaluates whether the signed-in Entra user can create app registrations.
@@ -550,15 +570,16 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         return None;
     }
 
-    let (mut subscription_role, rbac_delegation) = match arm_res.as_ref() {
+    let (mut subscription_role, rbac_delegation, can_register_providers) = match arm_res.as_ref() {
         Some(v) => {
-            let (can_prov, can_rbac) = evaluate_arm_permissions_json(v);
+            let (can_prov, can_rbac, can_reg_rp) = evaluate_arm_permissions_detailed(v);
             (
                 if can_prov { "verified" } else { "missing" },
                 if can_rbac { "verified" } else { "handoff_required" },
+                can_reg_rp,
             )
         }
-        None => ("unknown", "unknown"),
+        None => ("unknown", "unknown", false),
     };
 
     let mut permission_scope: Option<String> = if subscription_role == "verified" {
@@ -567,14 +588,16 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         None
     };
     let mut probed_rg_out: Option<String> = None;
+    let mut writable_resource_groups: Vec<String> = Vec::new();
 
     // When subscription-level write permission is absent (RG-scoped Contributor),
-    // probe the configured target resource group directly.
+    // probe the configured target RG first, and also check up to 5 existing accessible RGs
+    // so RG-scoped users see their writable RG immediately instead of a dead-end error.
     if subscription_role != "verified" {
-        if let Some(rg) = target_resource_group
+        let target_rg_clean = target_resource_group
             .map(str::trim)
-            .filter(|s| is_safe_rg_for_arm_url(s))
-        {
+            .filter(|s| is_safe_rg_for_arm_url(s));
+        if let Some(rg) = target_rg_clean {
             let rg_perm_url = format!(
                 "https://management.azure.com/subscriptions/{subscription_id}/resourceGroups/{rg}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
             );
@@ -585,6 +608,39 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
                     subscription_role = "verified";
                     permission_scope = Some(String::from("resource_group"));
                     probed_rg_out = Some(rg.to_string());
+                    writable_resource_groups.push(rg.to_string());
+                }
+            }
+        }
+        if subscription_role != "verified" {
+            let rg_list_args = [
+                "group",
+                "list",
+                "--subscription",
+                subscription_id,
+                "--query",
+                "[].name",
+                "-o",
+                "json",
+            ];
+            if let Some(rg_arr) = run_az_json(&rg_list_args).await.and_then(|v| v.as_array().cloned()) {
+                for cand in rg_arr
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| is_safe_rg_for_arm_url(s))
+                    .filter(|s| target_rg_clean != Some(*s))
+                    .take(5)
+                {
+                    let rg_perm_url = format!(
+                        "https://management.azure.com/subscriptions/{subscription_id}/resourceGroups/{cand}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
+                    );
+                    let rg_args = ["rest", "--method", "get", "--url", &rg_perm_url, "-o", "json"];
+                    if let Some(rg_json) = run_az_json(&rg_args).await {
+                        let (can_prov_rg, _) = evaluate_arm_permissions_json(&rg_json);
+                        if can_prov_rg {
+                            writable_resource_groups.push(cand.to_string());
+                        }
+                    }
                 }
             }
         }
@@ -619,7 +675,7 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
             None => (0, required_rps.len(), Vec::new(), Vec::new(), "unknown"),
         };
 
-    let (split_privilege_mode, detail, detail_ko) = build_permissions_probe_summary_for_scope(
+    let (split_privilege_mode, mut detail, mut detail_ko) = build_permissions_probe_summary_for_scope(
         subscription_role,
         rbac_delegation,
         entra_directory,
@@ -627,6 +683,15 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         permission_scope.as_deref(),
         probed_rg_out.as_deref(),
     );
+    if subscription_role == "missing" && !writable_resource_groups.is_empty() {
+        let joined = writable_resource_groups.join(", ");
+        detail = format!(
+            "RG-scoped Contributor detected on existing resource group(s): {joined}. Select one in Step 2 to proceed without subscription-wide permissions."
+        );
+        detail_ko = format!(
+            "RG 범위 Contributor 권한이 감지되었습니다(배포 가능 RG: {joined}). 2단계에서 해당 기존 리소스 그룹을 선택하면 구독 전체 권한 없이 배포할 수 있습니다."
+        );
+    }
 
     Some(AzurePermissionsProbe {
         checked_at: format_unix_rfc3339(now_unix_secs()),
@@ -634,6 +699,8 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         account_user: account_user.map(str::to_string),
         permission_scope,
         probed_resource_group: probed_rg_out,
+        writable_resource_groups,
+        can_register_providers,
         probed_matrix_key: Some(matrix_key),
         subscription_role: subscription_role.to_string(),
         rbac_delegation: rbac_delegation.to_string(),
@@ -647,6 +714,124 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         detail,
         detail_ko,
     })
+}
+
+/// Attempts to register missing Azure Resource Providers using the active Azure CLI identity.
+/// Returns `(registered_or_started, failed_namespaces, first_error_detail)`.
+pub async fn register_missing_resource_providers(
+    subscription_id: &str,
+    namespaces: &[String],
+) -> (Vec<String>, Vec<String>, Option<String>) {
+    if !is_valid_uuid_like(subscription_id) {
+        return (
+            Vec::new(),
+            namespaces.to_vec(),
+            Some(String::from("Invalid Azure subscription ID")),
+        );
+    }
+    let mut succeeded = Vec::new();
+    let mut failed = Vec::new();
+    let mut first_err: Option<String> = None;
+    for ns in namespaces {
+        let trimmed = ns.trim();
+        let valid_ns = !trimmed.is_empty()
+            && trimmed.len() <= 80
+            && trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+        if !valid_ns {
+            failed.push(ns.clone());
+            continue;
+        }
+        let mut cmd = Command::new("az");
+        cmd.args([
+            "provider",
+            "register",
+            "--namespace",
+            trimmed,
+            "--subscription",
+            subscription_id,
+            "-o",
+            "none",
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+        let outcome = match cmd.spawn() {
+            Ok(child) => tokio::time::timeout(
+                Duration::from_secs(20),
+                child.wait_with_output(),
+            )
+            .await
+            .ok()
+            .and_then(Result::ok),
+            Err(_) => None,
+        };
+        match outcome {
+            Some(out) if out.status.success() => succeeded.push(trimmed.to_string()),
+            Some(out) => {
+                failed.push(trimmed.to_string());
+                if first_err.is_none() {
+                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    if !stderr.is_empty() {
+                        first_err = Some(stderr.chars().take(320).collect());
+                    }
+                }
+            }
+            None => {
+                failed.push(trimmed.to_string());
+                if first_err.is_none() {
+                    first_err = Some(String::from("az provider register timed out or failed to launch"));
+                }
+            }
+        }
+    }
+    (succeeded, failed, first_err)
+}
+
+/// Classifies resource-group creation permission handoffs (`azure_rg_admin`).
+#[must_use]
+pub fn classify_rg_creation_handoff(
+    handoff_tag: &str,
+    _lower_log: &str,
+    error_detail: Option<String>,
+    handoff_cmds: Option<String>,
+) -> Option<crate::hub_bootstrap_exec::FailureClassification> {
+    if handoff_tag == "azure_rg_admin" {
+        return Some(crate::hub_bootstrap_exec::FailureClassification {
+            category: String::from("azure_rg_creation_denied"),
+            retryable: false,
+            is_handoff: true,
+            remediation: String::from("Deployment paused because the target Resource Group does not exist yet and the signed-in account lacks subscription-level Resource Group creation permission. Have an Azure Subscription Contributor/Owner run the commands below once (or select an existing RG where you hold Contributor in Step 2), click Verify Handoff, then click Resume."),
+            remediation_ko: String::from("대상 리소스 그룹이 아직 없으며 로그인된 계정에 구독 수준 리소스 그룹 생성 권한이 없어 배포가 일시 중지되었습니다. Azure 구독 Contributor/Owner 계정으로 아래 명령을 1회 실행(또는 2단계에서 권한이 있는 기존 RG를 선택)한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요."),
+            error_detail,
+            handoff_role: Some(String::from("Azure Subscription Contributor or Owner (subscription scope)")),
+            handoff_role_ko: Some(String::from("Azure 구독 Contributor 또는 Owner (구독 범위)")),
+            handoff_wrong_role_note: Some(String::from("RG-scoped Contributors can deploy inside an existing Resource Group, but cannot create a new Resource Group at subscription scope.")),
+            handoff_wrong_role_note_ko: Some(String::from("RG 범위 Contributor 계정은 이미 존재하는 리소스 그룹 내부 배포만 가능하며, 구독 범위에 새 리소스 그룹을 생성할 수 없습니다.")),
+            handoff_commands: handoff_cmds,
+        });
+    }
+    None
+}
+
+/// Parses target RG name from an `azure_rg_admin` handoff block.
+#[must_use]
+pub fn parse_rg_handoff_target(handoff_commands: &str) -> Option<String> {
+    for raw_line in handoff_commands.lines() {
+        let line = raw_line.trim();
+        if line.starts_with("az group create") {
+            if let Some(name) = extract_quoted_flag(line, "--name")
+                .or_else(|| extract_quoted_flag(line, "-n"))
+            {
+                if is_safe_rg_for_arm_url(&name) {
+                    return Some(name);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn extract_quoted_flag(line: &str, flag: &str) -> Option<String> {
@@ -972,6 +1157,56 @@ pub async fn verify_privileged_handoff(
     handoff_commands: &str,
     subscription_id: Option<&str>,
 ) -> HandoffVerificationResult {
+    if category == "azure_rg_creation_denied" {
+        let rg_name = parse_rg_handoff_target(handoff_commands);
+        let exists = if let Some(ref rg) = rg_name {
+            if let Some(sub) = subscription_id.filter(|s| is_valid_uuid_like(s)) {
+                run_az_json(&["group", "show", "-n", rg, "--subscription", sub, "-o", "json"])
+                    .await
+                    .is_some()
+            } else {
+                run_az_json(&["group", "show", "-n", rg, "-o", "json"])
+                    .await
+                    .is_some()
+            }
+        } else {
+            false
+        };
+        let label = format!("Resource Group: {}", rg_name.as_deref().unwrap_or("target"));
+        let item = HandoffCheckItem {
+            label,
+            required: true,
+            verified: exists,
+            detail: if exists {
+                String::from("Resource Group exists and is reachable")
+            } else {
+                String::from("Resource Group not yet created or not visible to active identity")
+            },
+        };
+        let (summary, summary_ko) = if exists {
+            (
+                String::from("Target Resource Group verified. You can now click Resume."),
+                String::from("대상 리소스 그룹이 확인되었습니다. 이제 '작업 재개'를 누르세요."),
+            )
+        } else {
+            (
+                String::from("Target Resource Group is not yet visible. Have a Subscription Contributor/Owner run the commands above, then verify again."),
+                String::from("대상 리소스 그룹이 아직 확인되지 않았습니다. 구독 Contributor/Owner 계정으로 위 명령을 실행한 뒤 다시 확인하세요."),
+            )
+        };
+        return HandoffVerificationResult {
+            checked_at: format_unix_rfc3339(now_unix_secs()),
+            category: String::from("azure_rg_creation_denied"),
+            verified: exists,
+            required_total: 1,
+            required_verified: usize::from(exists),
+            optional_total: 0,
+            optional_verified: 0,
+            items: vec![item],
+            summary,
+            summary_ko,
+        };
+    }
     if category == "azure_provider_registration_denied" {
         let required_ns = parse_provider_handoff_commands(handoff_commands);
         let reg_res = if let Some(sub) = subscription_id.filter(|s| is_valid_uuid_like(s)) {
@@ -1379,5 +1614,27 @@ az provider register --namespace \"Microsoft.App\" --subscription \"11111111-111
         assert_eq!(diag.category, "azure_provider_registration_denied");
         assert!(diag.is_handoff);
         assert!(!diag.retryable);
+    }
+
+    #[test]
+    fn arm_detailed_permissions_and_rg_creation_handoff_work() {
+        let contrib = json!({"value": [{"actions": ["*"], "notActions": ["Microsoft.Authorization/*/write"]}]});
+        assert_eq!(evaluate_arm_permissions_detailed(&contrib), (true, false, true));
+        let reader = json!({"value": [{"actions": ["*/read"], "notActions": []}]});
+        assert_eq!(evaluate_arm_permissions_detailed(&reader), (false, false, false));
+
+        let rg_log = "\
+ERROR: lacks Microsoft.Resources/subscriptions/resourcegroups/write to create resource group 'rg-app-dev'\n\
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rg_admin) ---\n\
+az account set --subscription \"11111111-1111-1111-1111-111111111111\"\n\
+az group create --name \"rg-app-dev\" --location \"koreacentral\"\n\
+--- FDAI_PRIVILEGED_HANDOFF_END ---";
+        let diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(rg_log);
+        assert_eq!(diag.category, "azure_rg_creation_denied");
+        assert!(diag.is_handoff);
+        assert_eq!(
+            parse_rg_handoff_target(diag.handoff_commands.as_deref().unwrap_or("")).as_deref(),
+            Some("rg-app-dev")
+        );
     }
 }

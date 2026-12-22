@@ -340,19 +340,43 @@ pub(super) async fn handle_setup_api_preflight(
     ];
     if let Some(ref probe) = guard.permissions_probe {
         let is_rg_scoped = probe.permission_scope.as_deref() == Some("resource_group");
-        checks.push(json!({
+        let has_writable_rgs = !probe.writable_resource_groups.is_empty();
+        let active_user = guard
+            .accounts
+            .first()
+            .and_then(|a| a.get("user"))
+            .and_then(Value::as_str)
+            .unwrap_or("<installer-upn>");
+        let sub_placeholder = active_sub_id.as_deref().unwrap_or("<subscription-id>");
+        let rbac_commands: Option<String> = if probe.subscription_role == "missing" && !has_writable_rgs {
+            Some(format!(
+                "# Run as Azure Subscription Owner or User Access Administrator:\n\
+                 az account set --subscription \"{sub_placeholder}\"\n\
+                 az group create --name \"{pf_effective_rg}\" --location \"{region}\"\n\
+                 az role assignment create --assignee \"{active_user}\" --role \"Contributor\" --scope \"/subscriptions/{sub_placeholder}/resourceGroups/{pf_effective_rg}\"",
+                region = guard.region
+            ))
+        } else {
+            None
+        };
+        let mut rbac_check = json!({
             "id": "azure-rbac-delegation",
             "label": "Azure subscription RBAC & UAMI delegation",
             "label_ko": "Azure 구독 RBAC 및 관리 ID 권한 위임",
-            "status": if probe.subscription_role == "missing" {
+            "status": if probe.subscription_role == "missing" && !has_writable_rgs {
                 "fail"
             } else if probe.rbac_delegation == "verified" && !is_rg_scoped {
                 "pass"
             } else {
                 "warn"
             },
-            "detail": if probe.subscription_role == "missing" {
-                String::from("Signed-in account lacks subscription-level Contributor/Owner permissions. If you hold RG-scoped Contributor on an existing resource group, specify that resource group in Step 2 and re-run Preflight.")
+            "detail": if probe.subscription_role == "missing" && has_writable_rgs {
+                format!(
+                    "RG-scoped Contributor detected on existing resource group(s): {}. Apply one below to deploy without subscription-wide permissions.",
+                    probe.writable_resource_groups.join(", ")
+                )
+            } else if probe.subscription_role == "missing" {
+                String::from("Signed-in account lacks Contributor/Owner permissions on this subscription or target RG. Have a Subscription Admin create the RG and grant RG-scoped Contributor using the CLI below, or enter an existing RG where you hold Contributor.")
             } else if is_rg_scoped {
                 format!(
                     "RG-scoped Contributor verified ({}): deployment in this existing resource group is ready; 1-time Subscription Admin handoff expected for UAMI RBAC (and unregistered RPs, if any).",
@@ -363,8 +387,13 @@ pub(super) async fn handle_setup_api_preflight(
             } else {
                 String::from("Contributor split-privilege mode detected: deployment will pause once for Azure Subscription Owner / User Access Administrator to run RBAC commands.")
             },
-            "detail_ko": if probe.subscription_role == "missing" {
-                String::from("로그인된 계정에 구독 수준 리소스 배포 권한(Contributor/Owner)이 없습니다. 특정 리소스 그룹(RG)에만 Contributor 권한이 있는 경우, 2단계에서 기존 대상 리소스 그룹 이름을 입력한 뒤 사전 점검을 다시 실행하세요.")
+            "detail_ko": if probe.subscription_role == "missing" && has_writable_rgs {
+                format!(
+                    "기존 리소스 그룹({})에 대한 RG 범위 Contributor 권한이 감지되었습니다. 아래 버튼을 눌러 해당 RG를 선택하면 구독 전체 권한 없이 배포할 수 있습니다.",
+                    probe.writable_resource_groups.join(", ")
+                )
+            } else if probe.subscription_role == "missing" {
+                String::from("로그인된 계정에 구독 또는 대상 RG 배포 권한(Contributor/Owner)이 없습니다. 아래 명령을 구독 관리자가 실행해 RG 범위 Contributor를 부여하거나, 권한이 있는 기존 RG 이름을 2단계에 입력하세요.")
             } else if is_rg_scoped {
                 format!(
                     "RG 범위 Contributor 권한 확인됨 ({}): 기존 리소스 그룹 배포는 가능하며, UAMI RBAC(및 미등록 RP가 있는 경우)만 구독 관리자 CLI 1회 실행이 필요합니다.",
@@ -375,9 +404,21 @@ pub(super) async fn handle_setup_api_preflight(
             } else {
                 String::from("Contributor 분리 권한(협업 설치) 모드: 배포 중 Azure 구독 Owner 또는 User Access Administrator의 RBAC CLI 1회 실행이 필요합니다.")
             },
-        }));
+        });
+        if probe.subscription_role == "missing" && has_writable_rgs {
+            rbac_check["suggested_rgs"] = json!(probe.writable_resource_groups);
+        }
+        if let Some(cmds) = rbac_commands {
+            rbac_check["action_commands"] = Value::String(cmds);
+        }
+        checks.push(rbac_check);
         let pre_app_configured = guard.console_entra_app_id.as_deref().is_some_and(|s| !s.is_empty());
-        checks.push(json!({
+        let planned_entra_name = pf_planned
+            .iter()
+            .find(|r| r.key == "entra_app")
+            .map(|r| r.name.as_str())
+            .unwrap_or("fdai-app-console");
+        let mut entra_check = json!({
             "id": "entra-app-registration",
             "label": "Microsoft Entra ID Easy Auth app registration",
             "label_ko": "Microsoft Entra ID Easy Auth 앱 등록 권한",
@@ -391,21 +432,30 @@ pub(super) async fn handle_setup_api_preflight(
             } else if probe.entra_directory == "verified" {
                 String::from("Signed-in account can create and configure Microsoft Entra ID app registrations.")
             } else if probe.entra_directory == "handoff_required" {
-                String::from("Tenant restricts regular users from creating Entra apps: enter a pre-provisioned Entra App ID in Step 2 or have an Entra Cloud Application Administrator run the 1-time handoff CLI.")
+                String::from("Tenant restricts regular users from creating Entra apps: copy the pre-provision CLI below for an Entra Cloud Application Administrator and paste the App ID into Step 2.")
             } else {
-                String::from("Entra directory policy could not be read; app creation permission will be verified during deployment (or supply a pre-provisioned Entra App ID in Step 2).")
+                String::from("Entra directory policy could not be read; app creation will be attempted during deployment, or an Entra Admin can pre-provision the App ID below and paste it into Step 2.")
             },
             "detail_ko": if pre_app_configured {
                 format!("사전 등록된 Entra App ID가 설정되었습니다 ({})", guard.console_entra_app_id.as_deref().unwrap_or(""))
             } else if probe.entra_directory == "verified" {
                 String::from("로그인된 계정으로 Microsoft Entra ID 앱 등록 및 구성이 가능합니다.")
             } else if probe.entra_directory == "handoff_required" {
-                String::from("테넌트 정책상 일반 사용자의 Entra 앱 생성이 제한되어 있습니다. 2단계에 기존 Entra App ID를 입력하거나 Entra 관리자의 1회 CLI 실행이 필요합니다.")
+                String::from("테넌트 정책상 일반 사용자의 Entra 앱 생성이 제한되어 있습니다. 아래 명령을 Entra 앱 관리자가 실행한 뒤 출력된 App ID를 2단계에 입력하세요.")
             } else {
-                String::from("Entra 디렉터리 정책을 조회할 수 없어 배포 단계에서 앱 생성 권한을 확인합니다 (2단계에 기존 Entra App ID 사전 입력 가능).")
+                String::from("Entra 디렉터리 정책을 조회할 수 없어 배포 단계에서 앱 생성 권한을 확인합니다. 필요 시 아래 명령으로 Entra 관리자가 사전 생성한 App ID를 2단계에 미리 입력할 수 있습니다.")
             },
-        }));
-        checks.push(json!({
+        });
+        if !pre_app_configured && probe.entra_directory != "verified" {
+            entra_check["action_commands"] = Value::String(format!(
+                "# Optional upfront pre-provision (run as Entra Cloud Application Administrator, then paste App ID in Step 2):\n\
+                 APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --query appId -o tsv)\n\
+                 az ad sp create --id \"$APP_ID\" -o none\n\
+                 echo \"Enter this Entra App ID in Step 2: $APP_ID\""
+            ));
+        }
+        checks.push(entra_check);
+        let mut rp_check = json!({
             "id": "azure-resource-providers",
             "label": "Required Azure Resource Providers",
             "label_ko": "필수 Azure 리소스 공급자(RP) 등록 상태",
@@ -430,7 +480,21 @@ pub(super) async fn handle_setup_api_preflight(
                     probe.missing_providers.join(", ")
                 )
             },
-        }));
+        });
+        if !probe.missing_providers.is_empty() {
+            let mut lines = vec![
+                String::from("# Run as Azure Subscription Contributor or Owner (subscription scope):"),
+                format!("az account set --subscription \"{sub_placeholder}\""),
+            ];
+            for ns in &probe.missing_providers {
+                lines.push(format!(
+                    "az provider register --namespace \"{ns}\" --subscription \"{sub_placeholder}\" --wait"
+                ));
+            }
+            rp_check["action_commands"] = Value::String(lines.join("\n"));
+            rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
+        }
+        checks.push(rp_check);
     }
     let ready_for_plan =
         matrix_ok && rg_ok && vnet_ok && net_mode_ok && naming_ok && hub_url_ok && edition_ok;
@@ -1384,6 +1448,106 @@ pub(super) async fn handle_verify_handoff_action(ctx: &Arc<BootstrapContext>) ->
         &result.summary,
     );
     guard.handoff_verification = Some(result);
+    json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+}
+
+pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>) -> Response {
+    let reg_input = {
+        let Ok(guard) = ctx.session.read() else {
+            return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+        };
+        let (sub_id, _) = guard.active_subscription();
+        let missing = guard
+            .permissions_probe
+            .as_ref()
+            .map(|p| p.missing_providers.clone())
+            .unwrap_or_default();
+        let user = guard
+            .accounts
+            .first()
+            .and_then(|a| a.get("user"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let sel = BootstrapMatrixSelection {
+            runtime_platform: guard.runtime_platform.clone(),
+            database_placement: guard.database_placement.clone(),
+            deployment_mode: guard.deployment_mode.clone(),
+            region: guard.region.clone(),
+        };
+        let planned = resolve_planned_resources_with_network(
+            &sel,
+            sub_id.as_deref(),
+            guard.resource_group.as_deref(),
+            guard.vnet_name.as_deref(),
+            guard.vnet_cidr.as_deref(),
+            &guard.network_access_mode,
+            &guard.naming,
+        );
+        let target_rg = planned
+            .iter()
+            .find(|r| r.key == "resource_group")
+            .map(|r| r.name.clone())
+            .or_else(|| guard.resource_group.clone());
+        (
+            sub_id,
+            missing,
+            user,
+            target_rg,
+            guard.runtime_platform.clone(),
+            guard.database_placement.clone(),
+            guard.network_access_mode.clone(),
+        )
+    };
+    let (Some(sub_id), missing, user, target_rg, rt, db, net) = reg_input else {
+        return json_resp(StatusCode::CONFLICT, &json!({"error": "no_active_subscription"}));
+    };
+    if missing.is_empty() {
+        let Ok(guard) = ctx.session.read() else {
+            return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+        };
+        return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
+    }
+    let (succeeded, failed, first_err) =
+        crate::hub_bootstrap_permissions::register_missing_resource_providers(&sub_id, &missing)
+            .await;
+    let refreshed_probe =
+        crate::hub_bootstrap_permissions::probe_azure_bootstrap_permissions_for_target(
+            &sub_id,
+            user.as_deref(),
+            target_rg.as_deref(),
+            &rt,
+            &db,
+            &net,
+        )
+        .await;
+    let Ok(mut guard) = ctx.session.write() else {
+        return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+    };
+    if let Some(p) = refreshed_probe {
+        guard.permissions_probe = Some(p);
+    }
+    guard.action = Some(String::from("register_providers"));
+    if failed.is_empty() {
+        let msg = format!(
+            "Initiated Azure Resource Provider registration for {} provider(s): {}. Re-check Preflight in ~30s once registration completes.",
+            succeeded.len(),
+            succeeded.join(", ")
+        );
+        guard.message = msg.clone();
+        guard.push_log("info", "providers", &msg);
+    } else {
+        let err_suffix = first_err
+            .as_deref()
+            .map(|e| format!(" ({e})"))
+            .unwrap_or_default();
+        let msg = format!(
+            "Could not register {} Resource Provider(s) ({}){err_suffix}. Have an Azure Subscription Contributor/Owner run the `az provider register` commands in Preflight.",
+            failed.len(),
+            failed.join(", ")
+        );
+        guard.message = msg.clone();
+        guard.push_log("warn", "providers", &msg);
+    }
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
 }
 

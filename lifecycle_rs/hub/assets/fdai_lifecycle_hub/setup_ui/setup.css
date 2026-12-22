@@ -1361,3 +1361,43 @@ button.link-btn.rail-summary-toggle { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .support-log-panel { animation: none; }
 }
+
+/* Actionable Preflight remediation controls */
+.pf-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.setup-wizard-root button.pf-action-btn {
+  min-height: 28px;
+  height: auto;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  border-radius: 6px;
+}
+.pf-cmd-box {
+  margin-top: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--setup-rule);
+  border-radius: 7px;
+  background: var(--setup-shade);
+}
+.pf-cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 11px;
+}
+.pf-cmd-pre {
+  margin: 0;
+  font-family: var(--setup-mono);
+  font-size: 11px;
+  line-height: 1.48;
+  color: var(--setup-text);
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}

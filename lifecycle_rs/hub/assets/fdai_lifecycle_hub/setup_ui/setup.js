@@ -2635,7 +2635,7 @@
         }
         const meter = $("provision-meter");
         if (meter) {
-          const isHandoffMeter = Boolean(status?.last_failure_diagnosis?.is_handoff || ["rbac_role_assignment_denied", "entra_app_permission_denied", "azure_provider_registration_denied"].includes(status?.last_failure_diagnosis?.category));
+          const isHandoffMeter = Boolean(status?.last_failure_diagnosis?.is_handoff || ["rbac_role_assignment_denied", "entra_app_permission_denied", "azure_provider_registration_denied", "azure_rg_creation_denied"].includes(status?.last_failure_diagnosis?.category));
           meter.className = `provision-meter${isHandoffMeter ? " is-handoff" : (["failed", "blocked"].includes(status?.phase) ? " is-failed" : "")}${status?.phase === "ready" && status?.deployment_ready ? " is-done" : ""}`;
           meter.setAttribute("aria-valuenow", String(pct));
         }
@@ -3147,7 +3147,8 @@
         diagInfo.is_handoff === true ||
         diagInfo.category === "rbac_role_assignment_denied" ||
         diagInfo.category === "entra_app_permission_denied" ||
-        diagInfo.category === "azure_provider_registration_denied"
+        diagInfo.category === "azure_provider_registration_denied" ||
+        diagInfo.category === "azure_rg_creation_denied"
       ) && ["blocked", "failed"].includes(phase)
     );
     const phaseKey = phase === "review" ? "reviewPhase" :
@@ -3338,7 +3339,7 @@
     if (diagCard) {
       if (diag && typeof diag === "object" && diag.category) {
         diagCard.hidden = false;
-        const cardHandoff = Boolean(diag.is_handoff || diag.category === "rbac_role_assignment_denied" || diag.category === "entra_app_permission_denied" || diag.category === "azure_provider_registration_denied");
+        const cardHandoff = Boolean(diag.is_handoff || diag.category === "rbac_role_assignment_denied" || diag.category === "entra_app_permission_denied" || diag.category === "azure_provider_registration_denied" || diag.category === "azure_rg_creation_denied");
         diagCard.dataset.handoff = String(cardHandoff);
         if ($("failure-diag-heading")) {
           const headingKey = cardHandoff ? "handoffDiagTitle" : "failureDiagTitle";
@@ -3614,6 +3615,75 @@
             detail.className = "muted";
             detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
             body.append(title, detail);
+            if (Array.isArray(chk.suggested_rgs) && chk.suggested_rgs.length > 0) {
+              const rgRow = document.createElement("div");
+              rgRow.className = "pf-action-row";
+              chk.suggested_rgs.forEach(rgName => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "quiet pf-action-btn";
+                btn.textContent = locale === "ko" ? `기존 RG 적용: ${rgName}` : `Use existing RG: ${rgName}`;
+                btn.addEventListener("click", async () => {
+                  const rgInput = $("resource-group");
+                  if (rgInput) {
+                    rgManuallyEdited = true;
+                    rgResetToAuto = false;
+                    rgInput.value = rgName;
+                    rgInput.dispatchEvent(new Event("input", { bubbles: true }));
+                  }
+                  await action("configure", { resource_group: rgName });
+                  await refreshPreflightAndLogs(true);
+                });
+                rgRow.append(btn);
+              });
+              body.append(rgRow);
+            }
+            if (chk.can_auto_fix && chk.id === "azure-resource-providers") {
+              const fixRow = document.createElement("div");
+              fixRow.className = "pf-action-row";
+              const regBtn = document.createElement("button");
+              regBtn.type = "button";
+              regBtn.className = "secondary pf-action-btn";
+              regBtn.textContent = locale === "ko" ? "미등록 RP 지금 등록" : "Register missing RPs now";
+              regBtn.addEventListener("click", async () => {
+                regBtn.disabled = true;
+                regBtn.textContent = locale === "ko" ? "RP 등록 요청 중..." : "Registering RPs...";
+                try {
+                  await action("register_providers");
+                  await refreshPreflightAndLogs(true);
+                } finally {
+                  regBtn.disabled = false;
+                }
+              });
+              fixRow.append(regBtn);
+              body.append(fixRow);
+            }
+            if (typeof chk.action_commands === "string" && chk.action_commands.trim()) {
+              const cmdWrap = document.createElement("div");
+              cmdWrap.className = "pf-cmd-box";
+              const cmdHead = document.createElement("div");
+              cmdHead.className = "pf-cmd-head";
+              const cmdLbl = document.createElement("span");
+              cmdLbl.className = "muted";
+              cmdLbl.textContent = locale === "ko" ? "권한 관리자용 1회 CLI 명령" : "1-time Admin CLI commands";
+              const copyBtn = document.createElement("button");
+              copyBtn.type = "button";
+              copyBtn.className = "quiet pf-action-btn";
+              copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI";
+              copyBtn.addEventListener("click", async () => {
+                try {
+                  await navigator.clipboard.writeText(chk.action_commands);
+                  copyBtn.textContent = locale === "ko" ? "복사됨 ✓" : "Copied ✓";
+                  setTimeout(() => { copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI"; }, 1800);
+                } catch { /* ignore clipboard errors */ }
+              });
+              const pre = document.createElement("pre");
+              pre.className = "pf-cmd-pre";
+              pre.textContent = chk.action_commands;
+              cmdHead.append(cmdLbl, copyBtn);
+              cmdWrap.append(cmdHead, pre);
+              body.append(cmdWrap);
+            }
             li.append(dot, body);
             return li;
           }));
