@@ -336,19 +336,31 @@ pub(super) async fn handle_setup_api_preflight(
     if let Some(ref probe) = guard.permissions_probe {
         let is_rg_scoped = probe.permission_scope.as_deref() == Some("resource_group");
         let has_writable_rgs = !probe.writable_resource_groups.is_empty();
-        let active_user = guard
-            .accounts
-            .first()
+        let active_acct = guard.accounts.first();
+        let active_is_mi = active_acct.is_some_and(is_managed_identity_account);
+        let active_principal_oid = active_acct
+            .and_then(|a| a.get("principal_oid"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let active_user = active_acct
             .and_then(|a| a.get("user"))
             .and_then(Value::as_str)
             .unwrap_or("<installer-upn>");
         let sub_placeholder = active_sub_id.as_deref().unwrap_or("<subscription-id>");
         let rbac_commands: Option<String> = if probe.subscription_role == "missing" && !has_writable_rgs {
+            let grant_cmd = crate::hub_bootstrap_identity::format_rg_contributor_grant_command(
+                sub_placeholder,
+                pf_effective_rg,
+                active_user,
+                active_is_mi,
+                active_principal_oid,
+            );
             Some(format!(
                 "# Run as Azure Subscription Owner or User Access Administrator:\n\
                  az account set --subscription \"{sub_placeholder}\"\n\
                  az group create --name \"{pf_effective_rg}\" --location \"{region}\"\n\
-                 az role assignment create --assignee \"{active_user}\" --role \"Contributor\" --scope \"/subscriptions/{sub_placeholder}/resourceGroups/{pf_effective_rg}\"",
+                 {grant_cmd}",
                 region = guard.region
             ))
         } else {
@@ -408,13 +420,6 @@ pub(super) async fn handle_setup_api_preflight(
         }
         checks.push(rbac_check);
         let pre_app_configured = guard.console_entra_app_id.as_deref().is_some_and(|s| !s.is_empty());
-        let active_acct = guard.accounts.first();
-        let active_is_mi = active_acct.is_some_and(is_managed_identity_account);
-        let active_principal_oid = active_acct
-            .and_then(|a| a.get("principal_oid"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
         let planned_entra_name = pf_planned
             .iter()
             .find(|r| r.key == "entra_app")
@@ -1453,12 +1458,21 @@ pub(super) async fn handle_verify_handoff_action(ctx: &Arc<BootstrapContext>) ->
             .and_then(Value::as_str)
             .map(str::to_string);
         let (active_sub_id, _) = guard.active_subscription();
-        (category, commands, active_sub_id)
+        let configured_entra_app_id = guard.console_entra_app_id.clone();
+        let active_is_mi = guard.accounts.first().is_some_and(is_managed_identity_account);
+        (category, commands, active_sub_id, configured_entra_app_id, active_is_mi)
     };
-    let (Some(category), Some(commands), active_sub_id) = verify_input else {
+    let (Some(category), Some(commands), active_sub_id, configured_entra_app_id, active_is_mi) = verify_input else {
         return json_resp(StatusCode::CONFLICT, &json!({"error": "no_active_handoff_to_verify"}));
     };
-    let result = verify_privileged_handoff(&category, &commands, active_sub_id.as_deref()).await;
+    let result = verify_privileged_handoff_with_context(
+        &category,
+        &commands,
+        active_sub_id.as_deref(),
+        configured_entra_app_id.as_deref(),
+        active_is_mi,
+    )
+    .await;
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
     };

@@ -362,6 +362,33 @@ if [[ -z "$SUBSCRIPTION_ID" ]]; then
 fi
 az account set --subscription "$SUBSCRIPTION_ID"
 
+resolve_active_principal_oid() {
+  local tok payload oid
+  tok="$(command az account get-access-token --subscription "$SUBSCRIPTION_ID" --resource https://management.azure.com --query accessToken -o tsv 2>/dev/null || true)"
+  if [[ -n "$tok" && "$tok" == *.*.* ]]; then
+    payload="$(printf '%s' "$tok" | cut -d. -f2 | tr '_-' '/+')"
+    case $(( ${#payload} % 4 )) in
+      2) payload="${payload}==" ;;
+      3) payload="${payload}=" ;;
+    esac
+    oid="$(printf '%s' "$payload" | base64 -d 2>/dev/null | jq -r '.oid // empty' 2>/dev/null || true)"
+    if [[ "$oid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+      printf '%s\n' "$oid"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+ACTIVE_AZ_USER="$(az account show --query user.name -o tsv 2>/dev/null || echo 'unknown')"
+ACTIVE_AZ_USER_TYPE="$(az account show --query user.type -o tsv 2>/dev/null || echo 'unknown')"
+DEPLOYER_IS_MANAGED_IDENTITY=0
+if [[ "$ACTIVE_AZ_USER" == "userAssignedIdentity" || "$ACTIVE_AZ_USER" == "systemAssignedIdentity" || "$ACTIVE_AZ_USER_TYPE" == "servicePrincipal" ]]; then
+  DEPLOYER_IS_MANAGED_IDENTITY=1
+fi
+DEPLOYER_PRINCIPAL_OID="$(resolve_active_principal_oid || true)"
+log_info "Active Azure CLI identity: ${ACTIVE_AZ_USER} (type=${ACTIVE_AZ_USER_TYPE}, subscription=${SUBSCRIPTION_ID})"
+
 if [[ "$AUTO_APPROVE" -ne 1 ]]; then
   printf 'Proceed with always-on Lifecycle Hub deployment into %s (%s)? [y/N]: ' "$RG" "$REGION"
   read -r REPLY
@@ -377,11 +404,70 @@ else
     log_info "[1/6] Installing Azure CLI 'containerapp' extension (non-interactive)..."
     az extension add --name containerapp --upgrade --only-show-errors >/dev/null 2>&1 || true
   fi
+  HUB_PROVIDERS=(Microsoft.App Microsoft.OperationalInsights)
+  if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
+    HUB_PROVIDERS+=(Microsoft.Storage)
+  else
+    HUB_PROVIDERS+=(Microsoft.DBforPostgreSQL)
+  fi
+  if [[ -z "$HUB_IMAGE" ]]; then
+    HUB_PROVIDERS+=(Microsoft.ContainerRegistry)
+  fi
+  MISSING_HUB_PROVIDERS=()
+  for p in "${HUB_PROVIDERS[@]}"; do
+    reg_state="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
+    if [[ "$reg_state" != "Registered" ]]; then
+      az provider register -n "$p" --wait >/dev/null 2>&1 || true
+      reg_state="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
+      if [[ "$reg_state" != "Registered" ]]; then
+        MISSING_HUB_PROVIDERS+=("$p")
+      fi
+    fi
+  done
+  if [[ "${#MISSING_HUB_PROVIDERS[@]}" -gt 0 ]]; then
+    echo "ERROR: Required Azure Resource Provider(s) are not registered (${MISSING_HUB_PROVIDERS[*]}). Current identity (${ACTIVE_AZ_USER:-unknown}) lacks subscription provider registration permission (Microsoft.Resources/subscriptions/providers/register/action)." >&2
+    {
+      echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---"
+      echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
+      echo "az account set --subscription \"${SUBSCRIPTION_ID}\""
+      for mp in "${MISSING_HUB_PROVIDERS[@]}"; do
+        echo "az provider register --namespace \"${mp}\" --subscription \"${SUBSCRIPTION_ID}\" --wait"
+      done
+      echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
+    } >&2
+    exit 1
+  fi
   if az group show --name "$RG" >/dev/null 2>&1; then
     log_info "[1/6] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
   else
     log_info "[1/6] Ensuring resource group '${RG}' in '${REGION}'..."
-    az group create --name "$RG" --location "$REGION" -o none
+    set +e
+    RG_CREATE_ERR="$(az group create --name "$RG" --location "$REGION" -o none 2>&1)"
+    RG_CREATE_RC=$?
+    set -e
+    if [[ "$RG_CREATE_RC" -ne 0 ]]; then
+      if echo "$RG_CREATE_ERR" | grep -qiE "AuthorizationFailed|resourcegroups/write"; then
+        echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Resources/subscriptions/resourcegroups/write to create resource group '${RG}': ${RG_CREATE_ERR}" >&2
+        {
+          echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rg_admin) ---"
+          echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
+          echo "az account set --subscription \"${SUBSCRIPTION_ID}\""
+          echo "az group create --name \"${RG}\" --location \"${REGION}\""
+          echo "# Also grant the installer account Contributor on the created RG if it is not already assigned:"
+          if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 && -n "${DEPLOYER_PRINCIPAL_OID:-}" ]]; then
+            echo "az role assignment create --assignee-object-id \"${DEPLOYER_PRINCIPAL_OID}\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}\""
+          elif [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 ]]; then
+            echo "az role assignment create --assignee-object-id \"<MANAGED_IDENTITY_PRINCIPAL_OID>\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}\""
+          else
+            echo "az role assignment create --assignee \"${ACTIVE_AZ_USER:-<installer-upn>}\" --role \"Contributor\" --scope \"/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}\""
+          fi
+          echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
+        } >&2
+      else
+        echo "ERROR: Failed to create resource group '${RG}': ${RG_CREATE_ERR}" >&2
+      fi
+      exit 1
+    fi
   fi
   emit_stage_done providers_rg
 fi

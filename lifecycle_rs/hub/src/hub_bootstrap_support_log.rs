@@ -747,10 +747,21 @@ impl SupportLogMasker {
             ("aks_cluster", "res"),
             ("aks_nodepool", "res"),
             ("postgres", "res"),
+            ("Resource Group", "rg"),
+            ("ACA Environment", "res"),
+            ("Log Analytics", "res"),
+            ("Container App", "res"),
+            ("State Storage", "sa"),
+            ("PostgreSQL Flex", "res"),
         ];
         let mut s = input.to_string();
         let trimmed = s.trim_start();
-        if let Some((lhs, rhs)) = trimmed.split_once(':') {
+        let effective = trimmed
+            .strip_prefix("[deploy-lifecycle-hub]")
+            .or_else(|| trimmed.strip_prefix("[deploy-console-azure]"))
+            .map(str::trim_start)
+            .unwrap_or(trimmed);
+        if let Some((lhs, rhs)) = effective.split_once(':') {
             let key = lhs.trim();
             if let Some((_, prefix)) = MANIFEST_KEYS.iter().find(|(k, _)| *k == key) {
                 let val_trim = rhs.trim_start();
@@ -1840,6 +1851,10 @@ mod tests {
             "entra_app : acme-fdai-app-console-dev",
             "[deploy-console-azure] subscription=11111111-1111-1111-1111-111111111111 rg=acme-fdai-rg acr=acmefdaidevacr",
             "[deploy-console-azure] Imported src.azurecr.io/fdai-console-v1@sha256:abc -> acmefdaidevacr/fdai-console-v1:0.5.4",
+            "[deploy-lifecycle-hub]   Resource Group  : rg-acme-hub-wus3-123456",
+            "[deploy-lifecycle-hub]   ACA Environment : cae-acme-hub-wus3-123456",
+            "[deploy-lifecycle-hub]   Container App   : ca-acme-hub-wus3-123456",
+            "[deploy-lifecycle-hub]   State Storage   : stacmehubwus3123456 (Azure Files share: fdai-hub-state, single replica)",
             "ERROR: lacks roleAssignments/write (acme-fdai-id-console-dev -> Cognitive Services OpenAI User @ /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-shared-ai/providers/Microsoft.CognitiveServices/accounts/oai-shared-01)",
         ];
         let masked_all: Vec<String> = sample_lines.iter().map(|l| masker.mask_line(l)).collect();
@@ -1848,6 +1863,10 @@ mod tests {
             "acme",
             "acmefdaidevacr",
             "acmefdaisanfs",
+            "rg-acme-hub-wus3-123456",
+            "cae-acme-hub-wus3-123456",
+            "ca-acme-hub-wus3-123456",
+            "stacmehubwus3123456",
             "rg-shared-ai",
             "oai-shared-01",
             "10.220.4.0",

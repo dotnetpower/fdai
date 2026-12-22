@@ -62,6 +62,31 @@ pub fn account_identity_key(account: &Value) -> Option<String> {
     }
 }
 
+/// Formats the Subscription Admin `az role assignment create` command to grant
+/// RG-scoped Contributor to either a Managed Identity (ServicePrincipal OID) or human user.
+#[must_use]
+pub fn format_rg_contributor_grant_command(
+    sub: &str,
+    rg: &str,
+    active_user: &str,
+    is_managed_identity: bool,
+    principal_oid: Option<&str>,
+) -> String {
+    if is_managed_identity {
+        let oid = principal_oid
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("<MANAGED_IDENTITY_PRINCIPAL_OID>");
+        format!(
+            "az role assignment create --assignee-object-id \"{oid}\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/{sub}/resourceGroups/{rg}\""
+        )
+    } else {
+        format!(
+            "az role assignment create --assignee \"{active_user}\" --role \"Contributor\" --scope \"/subscriptions/{sub}/resourceGroups/{rg}\""
+        )
+    }
+}
+
 /// Validates an optional User-Assigned Managed Identity identifier:
 /// empty (use VM default MI), UUID (clientId or objectId), or ARM UAMI resource ID.
 pub fn validate_managed_identity_id(raw: &str) -> Result<String, &'static str> {
@@ -362,5 +387,36 @@ mod tests {
         });
         assert_ne!(account_identity_key(&uami_a), account_identity_key(&uami_b));
         assert!(is_managed_identity_account(&uami_a));
+
+        let mi_grant = format_rg_contributor_grant_command(
+            "11111111-2222-3333-4444-555555555555",
+            "rg-acme-dev",
+            "userAssignedIdentity",
+            true,
+            Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"),
+        );
+        assert!(mi_grant.contains("--assignee-object-id \"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\""));
+        assert!(mi_grant.contains("--assignee-principal-type ServicePrincipal"));
+        assert!(!mi_grant.contains("userAssignedIdentity"));
+
+        let mi_grant_no_oid = format_rg_contributor_grant_command(
+            "11111111-2222-3333-4444-555555555555",
+            "rg-acme-dev",
+            "userAssignedIdentity",
+            true,
+            None,
+        );
+        assert!(mi_grant_no_oid.contains("<MANAGED_IDENTITY_PRINCIPAL_OID>"));
+        assert!(mi_grant_no_oid.contains("--assignee-principal-type ServicePrincipal"));
+
+        let user_grant = format_rg_contributor_grant_command(
+            "11111111-2222-3333-4444-555555555555",
+            "rg-acme-dev",
+            "deployer@acme.example",
+            false,
+            None,
+        );
+        assert!(user_grant.contains("--assignee \"deployer@acme.example\""));
+        assert!(!user_grant.contains("ServicePrincipal"));
     }
 }
