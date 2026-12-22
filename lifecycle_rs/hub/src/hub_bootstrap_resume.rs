@@ -47,14 +47,16 @@ pub(super) fn handle_resume_action(
             &json!({"error": "execution_already_running"}),
         );
     }
-    let can_resume_in_place = guard.retained_plan.is_some()
-        && guard.execution.as_ref().is_some_and(|e| {
-            matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted")
-                || (guard.phase == "unverified" && !e.dry_run)
-        });
-    if can_resume_in_place {
-        let mut plan = guard.retained_plan.clone().unwrap();
-        let prev_exec = guard.execution.clone().unwrap();
+    let resumable_pair = match (guard.retained_plan.as_ref(), guard.execution.as_ref()) {
+        (Some(plan), Some(exec))
+            if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted")
+                || (guard.phase == "unverified" && !exec.dry_run) =>
+        {
+            Some((plan.clone(), exec.clone()))
+        }
+        _ => None,
+    };
+    if let Some((mut plan, prev_exec)) = resumable_pair {
         let requested_stage = payload
             .get("resume_from_stage")
             .and_then(Value::as_str)

@@ -1127,14 +1127,13 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
             String::from("deploy_stages"),
             deploy_stages_json(&s.install_target),
         );
-        let can_resume_in_place = s.retained_plan.is_some()
-            && s.execution.as_ref().is_some_and(|e| {
+        let resume_checkpoint = if let (Some(plan), Some(exec)) = (
+            s.retained_plan.as_ref(),
+            s.execution.as_ref().filter(|e| {
                 matches!(s.phase.as_str(), "failed" | "blocked" | "interrupted")
                     || (s.phase == "unverified" && !e.dry_run)
-            });
-        let resume_checkpoint = if can_resume_in_place {
-            let plan = s.retained_plan.as_ref().unwrap();
-            let exec = s.execution.as_ref().unwrap();
+            }),
+        ) {
             let target_stages = deploy_stages_for_target(&plan.install_target);
             let resume_stage = exec.failed_stage.clone().or_else(|| {
                 resolve_failed_stage(
