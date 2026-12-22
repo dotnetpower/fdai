@@ -53,6 +53,14 @@ use part2_existing_row_fingerprint::{existing_row_fingerprint, CompletenessFlags
 pub(crate) mod agent_enrichment;
 mod delta_changes;
 mod part3_topology_links;
+mod scope_proxy;
+mod scope_spec;
+mod tombstone_guard;
+#[allow(unused_imports)]
+pub use scope_spec::{
+    apply_rg_filter_to_arg_kql, apply_rg_filter_to_containers_kql, filter_rows_by_scope_specs,
+    is_valid_rg_name, parse_saved_azure_scope_specs, rg_allowlist_map, AuthorizedScopeSpec,
+};
 #[allow(unused_imports)]
 use part3_topology_links::{discover_enabled_subscriptions, extract_effective_valid_from_iso, extract_observed_unless_inhibitors, extract_resource_topology_links, extract_subnet_topology_links, query_arg_paginated};
 

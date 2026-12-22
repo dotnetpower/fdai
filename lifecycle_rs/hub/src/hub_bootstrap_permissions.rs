@@ -28,6 +28,19 @@ pub const REQUIRED_RESOURCE_PROVIDERS: &[&str] = &[
     "Microsoft.Authorization",
 ];
 
+/// Azure Resource Providers required for FDAI live runtime discovery & posture collectors (C6).
+/// Evaluated separately from deployment blockers so operators get proactive Admin Handoff CLI
+/// before first discovery without blocking initial console installation.
+pub const RUNTIME_DISCOVERY_RESOURCE_PROVIDERS: &[&str] = &[
+    "Microsoft.ResourceGraph",
+    "Microsoft.PolicyInsights",
+    "Microsoft.Security",
+    "Microsoft.CostManagement",
+    "Microsoft.ResourceHealth",
+    "Microsoft.RecoveryServices",
+    "Microsoft.Insights",
+];
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AzurePermissionsProbe {
     pub checked_at: String,
@@ -64,6 +77,18 @@ pub struct AzurePermissionsProbe {
     pub total_providers: usize,
     pub missing_providers: Vec<String>,
     pub rp_register_commands: Vec<String>,
+    /// Runtime discovery Resource Provider readiness (evaluated separately from deploy blockers).
+    #[serde(default)]
+    pub runtime_discovery_registered_providers: usize,
+    #[serde(default)]
+    pub runtime_discovery_total_providers: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_discovery_missing_providers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runtime_discovery_rp_commands: Vec<String>,
+    /// Zero-mutation read-only Azure Policy inspection summary (C9/P7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy_inspection: Option<crate::hub_bootstrap_policy_inspector::ReadOnlyPolicyInspection>,
     pub detail: String,
     pub detail_ko: String,
 }
@@ -656,24 +681,52 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
     let matrix_key = format!(
         "{runtime_platform}|{database_placement}|{network_access_mode}"
     );
-    let (registered_providers, total_providers, missing_providers, rp_register_commands, policy_and_providers) =
-        match provider_res.as_ref().and_then(Value::as_array) {
-            Some(arr) => {
-                let namespaces: Vec<String> = arr
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect();
-                let (reg, tot, miss, cmds) = evaluate_registered_providers_for_list(
-                    &namespaces,
-                    &required_rps,
-                    subscription_id,
-                );
-                let st = if miss.is_empty() { "verified" } else { "missing" };
-                (reg, tot, miss, cmds, st)
-            }
-            None => (0, required_rps.len(), Vec::new(), Vec::new(), "unknown"),
-        };
+    let (
+        registered_providers,
+        total_providers,
+        missing_providers,
+        rp_register_commands,
+        policy_and_providers,
+        runtime_discovery_registered_providers,
+        runtime_discovery_total_providers,
+        runtime_discovery_missing_providers,
+        runtime_discovery_rp_commands,
+    ) = match provider_res.as_ref().and_then(Value::as_array) {
+        Some(arr) => {
+            let namespaces: Vec<String> = arr
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect();
+            let (reg, tot, miss, cmds) =
+                evaluate_registered_providers_for_list(&namespaces, &required_rps, subscription_id);
+            let (rt_reg, rt_tot, rt_miss, rt_cmds) = evaluate_registered_providers_for_list(
+                &namespaces,
+                RUNTIME_DISCOVERY_RESOURCE_PROVIDERS,
+                subscription_id,
+            );
+            let st = if miss.is_empty() { "verified" } else { "missing" };
+            (reg, tot, miss, cmds, st, rt_reg, rt_tot, rt_miss, rt_cmds)
+        }
+        None => (
+            0,
+            required_rps.len(),
+            Vec::new(),
+            Vec::new(),
+            "unknown",
+            0,
+            RUNTIME_DISCOVERY_RESOURCE_PROVIDERS.len(),
+            Vec::new(),
+            Vec::new(),
+        ),
+    };
+    let policy_inspection = Some(
+        crate::hub_bootstrap_policy_inspector::probe_readonly_policy_assignments(
+            subscription_id,
+            probed_rg_out.as_deref(),
+        )
+        .await,
+    );
 
     let (split_privilege_mode, mut detail, mut detail_ko) = build_permissions_probe_summary_for_scope(
         subscription_role,
@@ -711,6 +764,11 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         total_providers,
         missing_providers,
         rp_register_commands,
+        runtime_discovery_registered_providers,
+        runtime_discovery_total_providers,
+        runtime_discovery_missing_providers,
+        runtime_discovery_rp_commands,
+        policy_inspection,
         detail,
         detail_ko,
     })
@@ -1713,6 +1771,17 @@ az ad app owner add --id "$APP_ID" --owner-object-id "06bda9ea-890b-429d-b613-31
         assert!(aca_self.contains(&"Microsoft.App"));
         assert!(aca_self.contains(&"Microsoft.ContainerRegistry"));
         assert!(aca_self.contains(&"Microsoft.Storage"));
+        let (rt_reg, rt_tot, rt_miss, rt_cmds) = evaluate_registered_providers_for_list(
+            &[String::from("Microsoft.ResourceGraph"), String::from("Microsoft.Insights")],
+            RUNTIME_DISCOVERY_RESOURCE_PROVIDERS,
+            "00000000-0000-0000-0000-000000000001",
+        );
+        assert_eq!(rt_tot, 7);
+        assert_eq!(rt_reg, 2);
+        assert_eq!(rt_miss.len(), 5);
+        assert!(rt_miss.iter().any(|p| p == "Microsoft.PolicyInsights"));
+        assert!(rt_miss.iter().any(|p| p == "Microsoft.CostManagement"));
+        assert_eq!(rt_cmds.len(), 5);
         assert!(aca_self.contains(&"Microsoft.Network"));
         assert!(!aca_self.contains(&"Microsoft.ContainerService"));
         assert!(!aca_self.contains(&"Microsoft.DBforPostgreSQL"));

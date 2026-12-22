@@ -396,9 +396,18 @@ impl AzureLogObserverState {
     }
 
     async fn probe_log_analytics(&self, dsn: &str) -> Option<LogAnalyticsOutcome> {
-        let workspaces = discover_approved_log_workspaces(dsn, self.config.workspace_id.as_deref()).await;
+        let discovery = discover_approved_log_workspaces(dsn, self.config.workspace_id.as_deref()).await;
+        let workspaces = discovery.queryable;
+        let skipped_private_only = discovery.skipped_private_only_count;
         if workspaces.is_empty() {
-            return None;
+            return (skipped_private_only > 0).then(|| LogAnalyticsOutcome {
+                workspace_id: String::from("private-only-workspaces"),
+                status: String::from("degraded"),
+                coverage: String::from("private_link_required"),
+                freshness: String::from("unavailable"),
+                duration_ms: 0, total_rows: 0, error_rows: 0, tables: Vec::new(),
+                error: Some(format!("log_analytics_public_query_disabled: {skipped_private_only} workspace(s) require AMPLS/private network mode")),
+            });
         }
         let primary_ws = workspaces[0].clone();
         let started = Instant::now();
@@ -567,11 +576,9 @@ impl AzureLogObserverState {
         tables.sort_by(|a, b| b.1.cmp(&a.1));
 
         if any_succeeded {
-            let (status, coverage) = if any_partial {
-                ("partial", "partial")
-            } else {
-                ("healthy", "ready")
-            };
+            let effective_partial = any_partial || skipped_private_only > 0;
+            let (status, coverage) = if effective_partial { ("partial", "partial") } else { ("healthy", "ready") };
+            let err_msg = if any_partial { first_err } else if skipped_private_only > 0 { Some(format!("log_analytics_public_query_disabled: {skipped_private_only} private-only workspace(s) skipped in public mode")) } else { None };
             Some(LogAnalyticsOutcome {
                 workspace_id: primary_ws,
                 status: String::from(status),
@@ -581,10 +588,11 @@ impl AzureLogObserverState {
                 total_rows,
                 error_rows,
                 tables,
-                error: if any_partial { first_err } else { None },
+                error: err_msg,
             })
         } else {
-            let cov = if isolated_count >= workspaces.len() { "isolated" } else { "unreachable" };
+            let is_priv = first_err.as_deref().is_some_and(crate::azure_log_observer_telemetry::is_private_link_or_network_blocked_error);
+            let cov = if is_priv { "private_link_required" } else if isolated_count >= workspaces.len() { "isolated" } else { "unreachable" };
             Some(LogAnalyticsOutcome {
                 workspace_id: primary_ws,
                 status: String::from("degraded"),
@@ -644,6 +652,9 @@ impl AzureLogObserverState {
             .take(crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_SUBSCRIPTIONS)
             .cloned()
             .collect();
+        let saved_rg_map = Arc::new(
+            crate::azure_log_observer_telemetry::load_saved_scope_rg_map_from_pg(dsn).await,
+        );
         let run_pass = |tok_in: &str| {
             let sem = Arc::new(tokio::sync::Semaphore::new(
                 crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_SUB_CONCURRENCY,
@@ -652,10 +663,12 @@ impl AzureLogObserverState {
                 let sem_c = Arc::clone(&sem);
                 let tok = tok_in.to_string();
                 let since = since_iso.clone();
+                let rg_map_c = Arc::clone(&saved_rg_map);
                 async move {
                     let _permit = sem_c.acquire_owned().await;
                     let rg_scopes = match parse_authorized_rg_scopes_for_subscription(&sub_id) {
-                        Ok(scopes) => scopes,
+                        Ok(Some(scopes)) => Some(scopes),
+                        Ok(None) => rg_map_c.get(&sub_id.to_ascii_lowercase()).cloned(),
                         Err(err) => return (false, Vec::new(), Some(err)),
                     };
                     let mut sub_events = Vec::new();
@@ -829,22 +842,18 @@ impl AzureLogObserverState {
         }
 
         if targets_succeeded > 0 {
-            let coverage = if targets_succeeded == targets_probed {
-                "ready"
-            } else {
-                "partial"
-            };
+            let is_partial = targets_succeeded < targets_probed;
             Some(MetricsOutcome {
                 subscription_id: sub_id.to_string(),
-                status: String::from("healthy"),
-                coverage: String::from(coverage),
+                status: String::from(if is_partial { "partial" } else { "healthy" }),
+                coverage: String::from(if is_partial { "partial" } else { "ready" }),
                 freshness: String::from("fresh"),
                 duration_ms,
                 targets_probed,
                 targets_succeeded,
                 points_collected,
                 samples,
-                error: None,
+                error: if is_partial { first_err } else { None },
             })
         } else {
             Some(MetricsOutcome {
@@ -1190,20 +1199,20 @@ fn parse_authorized_rg_scopes_for_subscription(sub_id: &str) -> Result<Option<Ve
 
 /// Discover approved Log Analytics workspace IDs (`customerId`) inside `AuthorizedScopeEnvelope`,
 /// skipping any workspace suppressed by `evaluate_permission_suppression` with policy/etag/backend checks.
-async fn discover_approved_log_workspaces(dsn: &str, default_ws: Option<&str>) -> Vec<String> {
+async fn discover_approved_log_workspaces(
+    dsn: &str,
+    default_ws: Option<&str>,
+) -> crate::azure_log_observer_telemetry::WorkspaceDiscoveryReport {
     use fdai_domain_core::telemetry_governance::{
         evaluate_permission_suppression, DenialDisposition, PermissionDecisionRecord,
         PermissionSuppressionOutcome, ScopeMembership, TelemetryBackendKind,
     };
+    use crate::azure_log_observer_telemetry::WorkspaceDiscoveryReport;
 
     let gw_cfg = crate::telemetry_gateway::TelemetryGatewayConfig::from_env();
     let mut envelope = gw_cfg.envelope.clone();
-    let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else {
-        return Vec::new();
-    };
-    let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await else {
-        return Vec::new();
-    };
+    let Ok(pg_cfg) = PgConnectionConfig::from_dsn(dsn) else { return WorkspaceDiscoveryReport::default(); };
+    let Ok(mut client) = PgWireClient::checkout_pooled(&pg_cfg).await else { return WorkspaceDiscoveryReport::default(); };
     if let Ok(scope_q) = client
         .simple_query(
             "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
@@ -1285,7 +1294,7 @@ async fn discover_approved_log_workspaces(dsn: &str, default_ws: Option<&str>) -
         Err(err) => {
             if !err.to_string().contains("42P01") && !err.to_string().contains("does not exist") {
                 let _ = client.terminate().await;
-                return Vec::new();
+                return WorkspaceDiscoveryReport::default();
             }
         }
     }
@@ -1325,12 +1334,14 @@ async fn discover_approved_log_workspaces(dsn: &str, default_ws: Option<&str>) -
                   WHERE object_type = 'Resource' \
                     AND LOWER(COALESCE(properties->'properties'->>'providerType', '')) = 'microsoft.operationalinsights/workspaces' \
                   ORDER BY updated_at DESC LIMIT 64";
+    let allow_private = crate::azure_log_observer_telemetry::allows_private_log_workspaces();
+    let mut skipped_private_only_count = 0usize;
     if let Ok(res) = client.simple_query(ws_sql).await {
         for row in &res.rows {
             let cid = row.first().and_then(|v| v.as_deref()).unwrap_or("").trim();
             let pref = row.get(1).and_then(|v| v.as_deref()).unwrap_or("").trim();
             let pub_q = row.get(2).and_then(|v| v.as_deref()).unwrap_or("enabled").trim();
-            if !is_valid_azure_guid_or_slug(cid) || pub_q == "disabled" {
+            if !is_valid_azure_guid_or_slug(cid) {
                 continue;
             }
             if pref.is_empty() || envelope.check_arm_scope(pref) != ScopeMembership::InsideEnvelope {
@@ -1339,13 +1350,17 @@ async fn discover_approved_log_workspaces(dsn: &str, default_ws: Option<&str>) -
             if denied_scopes.contains(&cid.to_ascii_lowercase()) || denied_scopes.contains(pref) {
                 continue;
             }
+            if pub_q == "disabled" && !allow_private {
+                skipped_private_only_count += 1;
+                continue;
+            }
             if seen.insert(cid.to_ascii_lowercase()) && out.len() < MAX_DISCOVERED_LOG_WORKSPACES {
                 out.push(cid.to_string());
             }
         }
     }
     PgWireClient::checkin_pooled(&pg_cfg, client).await;
-    out
+    WorkspaceDiscoveryReport { queryable: out, skipped_private_only_count }
 }
 
 // `parse_log_analytics_summary` lives in `azure_log_observer_telemetry` for SRP compliance.

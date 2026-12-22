@@ -1159,6 +1159,49 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
         "Used by FDAI Console/Core UAMIs for read-only Azure observation and Log Analytics ingestion.",
         "Console/Core 관리 ID의 읽기 전용 Azure 관측 및 Log Analytics 로그 수집에 사용됩니다.",
     ));
+    if vnet_enabled {
+        rules.push(rule_row(
+            "runtime-ampls-private-link",
+            "outbound",
+            "runtime-outbound",
+            &app_source_en,
+            &app_source_ko,
+            "Azure Monitor Private Link Scope (AMPLS) & Custom DNS Forwarders",
+            "Private-only Log Analytics / Monitor query & ingestion via AMPLS Private Endpoints",
+            "Public Network Access 차단 Log Analytics/Monitor 워크스페이스 사설 조회(AMPLS) 및 사내 DNS 조건부 포워더",
+            vec![
+                String::from("privatelink.monitor.azure.com"),
+                String::from("privatelink.oms.opinsights.azure.com"),
+                String::from("privatelink.ods.opinsights.azure.com"),
+                String::from("privatelink.agentsvc.azure-automation.net"),
+            ],
+            "Private Endpoint Subnet / Custom DNS -> 168.63.129.16",
+            "AzureMonitor (PrivateLink)",
+            "TCP 443, UDP/TCP 53",
+            "optional",
+            "deterministic",
+            "Required when customer Log Analytics workspaces enforce publicNetworkAccessForQuery=Disabled. If VNet uses custom DNS servers, add conditional forwarders for privatelink.* zones to 168.63.129.16 (Azure DNS Private Resolver).",
+            "고객 Log Analytics 워크스페이스가 publicNetworkAccessForQuery=Disabled 정책일 때 필수입니다. VNet에 사내 커스텀 DNS가 설정되어 있으면 privatelink.* 영역을 Azure DNS Private Resolver(168.63.129.16)로 조건부 포워딩해야 합니다.",
+        ));
+        rules.push(rule_row(
+            "optional-nat-gateway-fixed-egress",
+            "outbound",
+            "runtime-outbound",
+            &app_source_en,
+            &app_source_ko,
+            "Azure NAT Gateway (Fixed Outbound IP for Conditional Access)",
+            "Deterministic static egress IP when Entra Workload Identity Conditional Access enforces IP allowlists",
+            "Entra Workload Identity 조건부 액세스(IP 제한) 정책 환경에서 고정 Outbound IP 제공",
+            vec![String::from("login.microsoftonline.com"), String::from("management.azure.com")],
+            "Customer NAT Gateway Public IP (/32)",
+            "AzureActiveDirectory, AzureResourceManager",
+            "TCP 443",
+            "optional",
+            "dynamic-at-deploy",
+            "Recommended when tenant enforces IP-based Conditional Access for Managed Identities; ACA dynamic egress IPs may otherwise be blocked.",
+            "테넌트에 관리 ID 대상 IP 기반 조건부 액세스가 설정된 경우 권장합니다(미적용 시 ACA 동적 아웃바운드 IP가 차단될 수 있음).",
+        ));
+    }
     if is_aca {
         rules.push(rule_row(
             "aca-platform-mcr",
@@ -1448,6 +1491,8 @@ mod tests {
 
         let rules = m["rules"].as_array().unwrap();
         assert!(rules.iter().any(|r| r["id"] == "azure-platform-special-ips"));
+        assert!(rules.iter().any(|r| r["id"] == "runtime-ampls-private-link"));
+        assert!(rules.iter().any(|r| r["id"] == "optional-nat-gateway-fixed-egress"));
         assert!(!rules.iter().any(|r| r["id"] == "aks-node-control-plane-tunnel"));
         assert!(!rules.iter().any(|r| r["id"] == "managed-pg-deploy-host"));
     }

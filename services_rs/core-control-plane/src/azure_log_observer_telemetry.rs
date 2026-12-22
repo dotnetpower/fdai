@@ -869,6 +869,89 @@ pub fn extract_safe_arm_next_link(val: &Value, arm_base: &str) -> Option<String>
     }
 }
 
+/// Result of approved Log Analytics workspace discovery, tracking workspaces skipped because
+/// `publicNetworkAccessForQuery` is `Disabled` while running in public-only mode.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct WorkspaceDiscoveryReport {
+    pub queryable: Vec<String>,
+    pub skipped_private_only_count: usize,
+}
+
+/// Pure evaluator deciding whether private-only Log Analytics workspaces (`publicNetworkAccessForQuery=Disabled`)
+/// should still be queried (e.g., inside a private VNet with AMPLS).
+#[must_use]
+pub fn allows_private_log_workspaces_from(
+    allow_private_env: Option<&str>,
+    network_mode_env: Option<&str>,
+) -> bool {
+    if let Some(raw) = allow_private_env {
+        let v = raw.trim().to_ascii_lowercase();
+        if matches!(v.as_str(), "1" | "true" | "yes" | "on") {
+            return true;
+        }
+        if matches!(v.as_str(), "0" | "false" | "no" | "off") {
+            return false;
+        }
+    }
+    if let Some(mode) = network_mode_env {
+        let m = mode.trim().to_ascii_lowercase();
+        if matches!(m.as_str(), "private-backends" | "full-private" | "private") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Reads runtime environment to determine if private-only Log Analytics workspaces are reachable via AMPLS.
+#[must_use]
+pub fn allows_private_log_workspaces() -> bool {
+    let allow_env = std::env::var("FDAI_ALLOW_PRIVATE_LOG_WORKSPACES").ok();
+    let net_env = std::env::var("FDAI_NETWORK_MODE").ok();
+    allows_private_log_workspaces_from(allow_env.as_deref(), net_env.as_deref())
+}
+
+/// Loads per-subscription Resource Group allowlists from `settings:onboarding:azure-scope:v1`
+/// so Activity Log and other observers automatically honor DB-persisted `mode: "resourceGroups"` scopes.
+pub async fn load_saved_scope_rg_map_from_pg(
+    dsn: &str,
+) -> std::collections::BTreeMap<String, Vec<String>> {
+    let Ok(pg_cfg) = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(dsn) else {
+        return std::collections::BTreeMap::new();
+    };
+    let Ok(qr) = fdai_http_runtime::pg_adapter::PgWireClient::query_once(
+        &pg_cfg,
+        "SELECT value::text FROM state_kv WHERE key = 'settings:onboarding:azure-scope:v1' LIMIT 1",
+    )
+    .await
+    else {
+        return std::collections::BTreeMap::new();
+    };
+    let Some(raw) = qr
+        .rows
+        .first()
+        .and_then(|r| r.first())
+        .and_then(|v| v.as_deref())
+    else {
+        return std::collections::BTreeMap::new();
+    };
+    let specs = crate::azure_inventory_observer::parse_saved_azure_scope_specs(raw);
+    crate::azure_inventory_observer::rg_allowlist_map(&specs)
+}
+
+/// Returns true when a Log Analytics query failure indicates Private Link / AMPLS / public-query restriction.
+#[must_use]
+pub fn is_private_link_or_network_blocked_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    lower.contains("publicnetworkaccess")
+        || lower.contains("public network access")
+        || lower.contains("networkaccessdisabled")
+        || lower.contains("network access is disabled")
+        || lower.contains("privatelink")
+        || lower.contains("private link")
+        || lower.contains("ampls")
+        || (lower.contains("403") && (lower.contains("network") || lower.contains("firewall")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1027,5 +1110,22 @@ mod tests {
         assert!(sql.contains("ROW_NUMBER() OVER"));
         assert!(sql.contains("PARTITION BY COALESCE(properties->'properties'->>'subscriptionId', '')"));
         assert!(sql.contains("ORDER BY sub_rank ASC, updated_at DESC"));
+    }
+
+    #[test]
+    fn private_log_workspace_policy_honors_network_mode_and_explicit_override() {
+        assert!(!allows_private_log_workspaces_from(None, None));
+        assert!(!allows_private_log_workspaces_from(None, Some("public")));
+        assert!(allows_private_log_workspaces_from(None, Some("private-backends")));
+        assert!(allows_private_log_workspaces_from(None, Some("full-private")));
+        assert!(allows_private_log_workspaces_from(Some("1"), Some("public")));
+        assert!(!allows_private_log_workspaces_from(Some("0"), Some("full-private")));
+        assert!(is_private_link_or_network_blocked_error(
+            "http 403: PublicNetworkAccess for query is disabled on workspace"
+        ));
+        assert!(is_private_link_or_network_blocked_error(
+            "http 403: PrivateLink required via AMPLS"
+        ));
+        assert!(!is_private_link_or_network_blocked_error("http 429: throttled"));
     }
 }

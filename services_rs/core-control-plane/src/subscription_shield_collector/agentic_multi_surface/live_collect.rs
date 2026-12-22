@@ -469,9 +469,13 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                             4,
                         )
                         .await;
-                        if ok && !rows.is_empty() {
-                            let wrapped = json!({ wrapper_key: rows });
-                            signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                        if ok {
+                            if !rows.is_empty() {
+                                let wrapped = json!({ wrapper_key: rows });
+                                signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                            }
+                        } else {
+                            extra_blind_spots.push(format!("entra_graph_{wrapper_key}:QueryFailed"));
                         }
                     }
                     for (wrapper_key, rel_path) in [
@@ -479,7 +483,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                         ("authorizationPolicy", "/v1.0/policies/authorizationPolicy"),
                     ] {
                         let ep_url = format!("{graph_base}{rel_path}");
-                        if let Ok(val) = crate::subscription_shield_collector::send_arm_json(
+                        match crate::subscription_shield_collector::send_arm_json(
                             Method::GET,
                             &ep_url,
                             &graph_token,
@@ -487,8 +491,18 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                         )
                         .await
                         {
-                            let wrapped = json!({ wrapper_key: val });
-                            signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                            Ok(val) => {
+                                let wrapped = json!({ wrapper_key: val });
+                                signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
+                            }
+                            Err(err) => {
+                                let cls = if err.contains("403") || err.contains("Authorization_RequestDenied") {
+                                    "PermissionDenied"
+                                } else {
+                                    "QueryFailed"
+                                };
+                                extra_blind_spots.push(format!("entra_graph_{wrapper_key}:{cls}"));
+                            }
                         }
                     }
 
@@ -597,7 +611,30 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                                     }
                                     SurfaceObservationStatus::Observed
                                 }
-                                Err(_) => SurfaceObservationStatus::QueryFailed,
+                                Err(err) => {
+                                    let low = err.to_ascii_lowercase();
+                                    let cls = if low.contains("publicnetworkaccess") || low.contains("privatelink") || low.contains("ampls") {
+                                        "PrivateLinkRequired"
+                                    } else if low.contains("403") || low.contains("insufficientaccess") || low.contains("forbidden") {
+                                        "PermissionDenied"
+                                    } else if low.contains("404") || low.contains("workspacenotfound") {
+                                        "WorkspaceNotFound"
+                                    } else {
+                                        "QueryFailed"
+                                    };
+                                    let surface_tag = match slot {
+                                        0 => "l7_waf",
+                                        1 => "entra_la",
+                                        2 => "defender_xdr",
+                                        3 => "dataplane_pii",
+                                        _ => "ddos",
+                                    };
+                                    let spot = format!("log_analytics_{surface_tag}:{cls}");
+                                    if !extra_blind_spots.contains(&spot) {
+                                        extra_blind_spots.push(spot);
+                                    }
+                                    SurfaceObservationStatus::QueryFailed
+                                }
                             };
                             // Do NOT let secondary AI agent telemetry queries mask a failed primary
                             // Entra LA security query (slot 1).
