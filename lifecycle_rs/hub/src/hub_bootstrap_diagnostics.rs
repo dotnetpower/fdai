@@ -589,6 +589,37 @@ pub(super) async fn handle_setup_api_naming_preview(
         _ => guard.network_access_mode.clone(),
     };
     let (active_sub_id, _) = guard.active_subscription();
+    let install_target = payload
+        .get("install_target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&guard.install_target);
+    let private_dns_mode = payload
+        .get("private_dns_mode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&guard.private_dns_mode);
+    let private_dns_rg = payload
+        .get("private_dns_resource_group")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(guard.private_dns_resource_group.as_deref());
+    let console_allowed_cidrs = payload
+        .get("console_allowed_cidrs")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or(guard.console_allowed_cidrs.as_deref());
+    let hub_app_name = payload
+        .get("hub_app_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| guard.effective_hub_app_name(&sel.region, active_sub_id.as_deref()));
     let planned = resolve_planned_resources_with_network(
         &sel,
         active_sub_id.as_deref(),
@@ -597,6 +628,35 @@ pub(super) async fn handle_setup_api_naming_preview(
         explicit_cidr,
         &network_mode,
         &naming,
+    );
+    let effective_rg = planned
+        .iter()
+        .find(|r| r.key == "resource_group")
+        .map(|r| r.name.clone())
+        .unwrap_or_else(|| {
+            guard
+                .effective_resource_group_for(&sel.runtime_platform, &sel.region, active_sub_id.as_deref())
+                .0
+        });
+    let effective_release_hub = resolve_effective_release_hub_url(&guard, &ctx.hub);
+    let network_whitelist = crate::hub_bootstrap_whitelist::build_network_whitelist_manifest(
+        &crate::hub_bootstrap_whitelist::NetworkWhitelistInput {
+            install_target,
+            runtime_platform: &sel.runtime_platform,
+            database_placement: &sel.database_placement,
+            region: &sel.region,
+            resource_group: &effective_rg,
+            network_access_mode: &network_mode,
+            private_dns_mode,
+            private_dns_rg,
+            vnet_name: explicit_vnet,
+            vnet_cidr: explicit_cidr,
+            console_allowed_cidrs,
+            release_hub_url: &effective_release_hub,
+            hub_app_name: Some(&hub_app_name),
+            planned_resources: &planned,
+            actuals: None,
+        },
     );
     let invalid_count = planned.iter().filter(|r| !r.valid).count();
     json_resp(
@@ -607,7 +667,49 @@ pub(super) async fn handle_setup_api_naming_preview(
             "network_access_mode": network_mode,
             "planned_resources": planned_resources_to_json(&planned),
             "fixed_resources": fixed_azure_resources_with_network(&sel, &network_mode),
+            "network_whitelist": network_whitelist,
         }),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_session_network_whitelist(
+    s: &BootstrapSessionState,
+    st: &LifecycleHubState,
+    sel: &BootstrapMatrixSelection,
+    effective_rg: &str,
+    effective_vnet_name: Option<&str>,
+    effective_hub_app_name: &str,
+    planned_resources: &[PlannedResourceName],
+    include_actuals: bool,
+) -> Value {
+    let release_hub_url = resolve_effective_release_hub_url(s, st);
+    let actuals = if include_actuals {
+        s.execution
+            .as_ref()
+            .filter(|e| !e.dry_run && e.status == "succeeded")
+            .and_then(|e| crate::hub_bootstrap_whitelist::extract_network_actuals(&e.log_tail))
+    } else {
+        None
+    };
+    crate::hub_bootstrap_whitelist::build_network_whitelist_manifest(
+        &crate::hub_bootstrap_whitelist::NetworkWhitelistInput {
+            install_target: &s.install_target,
+            runtime_platform: &sel.runtime_platform,
+            database_placement: &sel.database_placement,
+            region: &sel.region,
+            resource_group: effective_rg,
+            network_access_mode: &s.network_access_mode,
+            private_dns_mode: &s.private_dns_mode,
+            private_dns_rg: s.private_dns_resource_group.as_deref(),
+            vnet_name: effective_vnet_name,
+            vnet_cidr: s.vnet_cidr.as_deref(),
+            console_allowed_cidrs: s.console_allowed_cidrs.as_deref(),
+            release_hub_url: &release_hub_url,
+            hub_app_name: Some(effective_hub_app_name),
+            planned_resources,
+            actuals: actuals.as_ref(),
+        },
     )
 }
 

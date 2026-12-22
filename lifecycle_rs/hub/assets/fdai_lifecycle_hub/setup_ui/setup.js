@@ -133,6 +133,7 @@
     dryRunHeading: "Dry-run verification passed", dryRunZeroChanges: "0 Azure changes",
     dryRunSummaryCopy: "The deployment plan and preflight checks passed without creating or modifying any Azure resources.",
     dryRunPlannedLabel: "Planned resources",
+    wlDisclosureTitle: "Network, Private Endpoint & Firewall Whitelist Preview",
     dryRunEnableLiveHint: "To deploy live Azure resources from this Hub, restart the server with live execution enabled:",
     dryRunProceedLive: "Proceed to live Azure deploy →", dryRunViewLogs: "Inspect verification logs", dryRunEditTarget: "Edit deployment target",
     copyCmd: "Copy", copiedCmd: "Copied!",
@@ -399,6 +400,7 @@
     dryRunHeading: "드라이런 검증 완료", dryRunZeroChanges: "Azure 변경 0건",
     dryRunSummaryCopy: "배포 계획과 사전 점검을 통과했으며 실제 Azure 리소스는 생성·변경되지 않았습니다.",
     dryRunPlannedLabel: "예정 Azure 리소스",
+    wlDisclosureTitle: "네트워크 · Private Endpoint · 방화벽 화이트리스트 미리보기",
     dryRunEnableLiveHint: "이 Hub에서 실제 Azure 리소스를 배포하려면 아래 명령으로 서버를 다시 시작하세요:",
     dryRunProceedLive: "실제 Azure 배포로 진행 →", dryRunViewLogs: "검증 로그 확인", dryRunEditTarget: "설치 대상 수정",
     copyCmd: "복사", copiedCmd: "복사됨!",
@@ -1277,6 +1279,7 @@
     const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
     const body = {
+      install_target: getSelectedInstallTarget(),
       runtime_platform: runtimeVal,
       database_placement: dbPlacement,
       region: regionVal,
@@ -1284,6 +1287,10 @@
       vnet_name: explicitVnet || null,
       vnet_cidr: explicitCidr || null,
       network_access_mode: getSelectedNetworkMode(),
+      private_dns_mode: $("private-dns-mode")?.value || "auto",
+      private_dns_resource_group: ($("private-dns-rg")?.value || "").trim() || null,
+      console_allowed_cidrs: ($("console-allowed-cidrs")?.value || "").trim() || null,
+      hub_app_name: ($("hub-app-name")?.value || "").trim() || null,
       naming: cfg,
     };
     const key = JSON.stringify(body);
@@ -1296,15 +1303,553 @@
         const res = await request("naming/preview", body);
         if (destroyed || seq !== serverPreviewSeq) return;
         if (res && Array.isArray(res.planned_resources)) {
-          lastServerPreview = { key, rows: res.planned_resources, fixed: Array.isArray(res.fixed_resources) ? res.fixed_resources : [] };
-          renderNamingTableRows(res.planned_resources, res.fixed_resources || [], runtimeVal, dbPlacement, regionVal, true);
+          lastServerPreview = {
+            key,
+            rows: res.planned_resources,
+            fixed: Array.isArray(res.fixed_resources) ? res.fixed_resources : [],
+            whitelist: res.network_whitelist || null,
+          };
+          renderNamingTableRows(res.planned_resources, res.fixed_resources || [], runtimeVal, dbPlacement, regionVal, true, res.network_whitelist || null);
+          renderNetworkWhitelistCard("step2-whitelist-card", res.network_whitelist || status?.guided_profile?.network_whitelist || null, "step2-wl-summary-pills");
         }
       } catch {
         // Keep client preview silently if server preview rejects partial in-progress input
       }
     }, 180);
   }
-  function renderNamingTableRows(rows, fixedResources, runtimeVal, dbPlacement, regionVal, fromServer) {
+  const whitelistFilterState = Object.create(null);
+  function wlFormatDirection(dir, isKo) {
+    if (dir === "inbound") return isKo ? "Inbound" : "Inbound";
+    if (dir === "internal") return isKo ? "PE/내부" : "Internal";
+    return isKo ? "Outbound" : "Outbound";
+  }
+  function wlFormatLifecycle(life, isKo) {
+    if (life === "deploy-only") return isKo ? "배포 시점만" : "Deploy only";
+    if (life === "optional") return isKo ? "선택" : "Optional";
+    return isKo ? "상시 필수" : "Always-on";
+  }
+  function wlFormatResolution(res, isKo) {
+    if (res === "observed") return isKo ? "실측 확정" : "Observed";
+    if (res === "dynamic-at-deploy") return isKo ? "배포 시 확정" : "At deploy";
+    return isKo ? "사전 확정" : "Pre-known";
+  }
+  function wlCsvEscape(v) {
+    const s = String(v ?? "");
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+  function wlTsvEscape(v) {
+    return String(v ?? "").replace(/[\t\r\n]+/g, " ").trim();
+  }
+  function buildWhitelistRowsForExport(wl, isKo) {
+    const rules = Array.isArray(wl?.rules) ? wl.rules : [];
+    const headers = isKo
+      ? ["방향", "출발지", "목적지 리소스", "용도", "도메인(FQDN)", "IP / CIDR", "Azure Service Tag", "프로토콜 / 포트", "허용 시점", "확정 상태", "비고"]
+      : ["Direction", "Source", "Target Resource", "Purpose", "Domain (FQDN)", "IP / CIDR", "Azure Service Tag", "Protocol / Ports", "Lifecycle", "Resolution", "Notes"];
+    const rows = rules.map(r => [
+      wlFormatDirection(r.direction, isKo),
+      isKo ? (r.source_ko || r.source || "") : (r.source || ""),
+      r.target_resource || "",
+      isKo ? (r.purpose_ko || r.purpose || "") : (r.purpose || ""),
+      Array.isArray(r.fqdns) ? r.fqdns.join(", ") : "",
+      r.ip_or_cidr || "",
+      r.service_tag || "",
+      r.protocol_ports || "",
+      wlFormatLifecycle(r.lifecycle, isKo),
+      wlFormatResolution(r.resolution, isKo),
+      isKo ? (r.notes_ko || r.notes || "") : (r.notes || ""),
+    ]);
+    return { headers, rows };
+  }
+  function buildWhitelistHandoffText(wl, isKo) {
+    const isFinal = wl.stage === "post-deploy";
+    const stageTag = isFinal
+      ? (isKo ? "[최종 확정본 · 실제 Azure 배포 결과]" : "[FINAL CONFIRMED · Live Azure Deployment]")
+      : (isKo ? "[사전 협의용 · 배포 전 계획]" : "[PRE-DEPLOY PLAN · For Firewall Review]");
+    const sp = wl.subnet_plan || {};
+    const pes = Array.isArray(wl.private_endpoints) ? wl.private_endpoints : [];
+    const notes = Array.isArray(wl.dns_notes) ? wl.dns_notes : [];
+    const lines = [
+      `${stageTag} FDAI Azure ${isKo ? "네트워크 · Private Endpoint · 방화벽 화이트리스트" : "Network, Private Endpoint & Firewall Whitelist"}`,
+      "=".repeat(72),
+      `${isKo ? "배포 대상" : "Target"}: ${wl.install_target === "lifecycle-hub" ? "Always-on Lifecycle Hub (ACA)" : `FDAI Console (${wl.runtime_platform} / ${wl.database_placement})`}`,
+      `${isKo ? "리전 / 리소스 그룹" : "Region / RG"}: ${wl.region || "-"} / ${wl.resource_group || "-"}`,
+      `${isKo ? "네트워크 모드" : "Network Mode"}: ${wl.network_access_mode || "public"}${wl.console_allowed_cidrs ? ` (Console CIDRs: ${wl.console_allowed_cidrs})` : ""}`,
+    ];
+    if (sp.vnet_enabled) {
+      lines.push(`VNet: ${sp.vnet_name || "auto"} (${sp.vnet_cidr || "auto /24"})`);
+      for (const sn of (Array.isArray(sp.subnets) ? sp.subnets : [])) {
+        lines.push(`  - Subnet ${sn.name}: ${sn.cidr} (${isKo ? (sn.purpose_ko || sn.purpose) : sn.purpose})`);
+      }
+      if (sp.aks_overlay) {
+        lines.push(`  - AKS Overlay: Service ${sp.aks_overlay.service_cidr} (DNS ${sp.aks_overlay.dns_service_ip}) · Pod ${sp.aks_overlay.pod_cidr}`);
+      }
+    }
+    if (pes.length > 0) {
+      lines.push("", isKo ? "## 1. Private Endpoint & Private DNS 연결 목록" : "## 1. Private Endpoints & Private DNS");
+      for (const pe of pes) {
+        const ips = Array.isArray(pe.assigned_ips) && pe.assigned_ips.length > 0
+          ? pe.assigned_ips.join(", ")
+          : `${pe.subnet_cidr} (${pe.ip_count || 1} IP${(pe.ip_count || 1) > 1 ? "s" : ""})`;
+        const fqdns = Array.isArray(pe.fqdns) ? pe.fqdns.join(", ") : "";
+        lines.push(`- ${pe.pe_name} -> ${pe.target_resource} [${pe.ports}]`);
+        lines.push(`    DNS Zone: ${pe.dns_zone} (RG: ${pe.dns_rg}, Link: ${pe.dns_link_name}) | FQDN: ${fqdns}`);
+        lines.push(`    Subnet/IP: ${pe.subnet_name} / ${ips} | Public Access: ${pe.public_access_disabled ? "Disabled" : "Enabled"}`);
+      }
+    }
+    const { headers, rows } = buildWhitelistRowsForExport(wl, isKo);
+    lines.push("", isKo ? "## 2. 방화벽 화이트리스트 규칙 (Inbound / PE·내부 / Outbound)" : "## 2. Firewall Whitelist Rules");
+    lines.push(`| ${headers.slice(0, 10).join(" | ")} |`);
+    lines.push(`| ${headers.slice(0, 10).map(() => "---").join(" | ")} |`);
+    for (const row of rows) {
+      lines.push(`| ${row.slice(0, 10).map(v => String(v).replace(/\|/g, "/")).join(" | ")} |`);
+    }
+    if (notes.length > 0) {
+      lines.push("", isKo ? "## 3. DNS · 네트워크 참고사항" : "## 3. DNS & Network Notes");
+      for (const n of notes) lines.push(`- ${isKo ? (n.ko || n.en) : (n.en || n.ko)}`);
+    }
+    return lines.join("\n");
+  }
+  function flashButtonLabel(btn, copiedText, originalText) {
+    btn.textContent = copiedText;
+    setTimeout(() => { btn.textContent = originalText; }, 1800);
+  }
+  function copyTextToClipboard(str, btn, copiedText, originalText) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(str).then(() => flashButtonLabel(btn, copiedText, originalText)).catch(() => {});
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = str;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); flashButtonLabel(btn, copiedText, originalText); } catch { /* ignore */ }
+      ta.remove();
+    }
+  }
+  function renderNetworkWhitelistCard(hostId, wl, summaryPillsId) {
+    const host = $(hostId);
+    const isKo = locale === "ko";
+    if (summaryPillsId && $(summaryPillsId)) {
+      const pillWrap = $(summaryPillsId);
+      if (!wl) {
+        pillWrap.replaceChildren();
+      } else {
+        const peCount = Array.isArray(wl.private_endpoints) ? wl.private_endpoints.length : 0;
+        const ruleCount = Array.isArray(wl.rules) ? wl.rules.length : 0;
+        const p1 = document.createElement("span");
+        p1.className = "wl-count-chip";
+        p1.textContent = isKo ? `PE ${peCount}건` : `${peCount} PEs`;
+        const p2 = document.createElement("span");
+        p2.className = "wl-count-chip";
+        p2.textContent = isKo ? `규칙 ${ruleCount}건` : `${ruleCount} rules`;
+        const p3 = document.createElement("span");
+        p3.className = "wl-stage-pill";
+        p3.dataset.stage = wl.stage === "post-deploy" ? "post-deploy" : "pre-deploy";
+        p3.textContent = wl.stage === "post-deploy"
+          ? (isKo ? "최종 확정본" : "Confirmed")
+          : (isKo ? "사전 협의용" : "Pre-deploy");
+        pillWrap.replaceChildren(p1, p2, p3);
+      }
+    }
+    if (!host) return;
+    if (!wl || !Array.isArray(wl.rules)) {
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
+    host.hidden = false;
+    const isFinal = wl.stage === "post-deploy";
+    const pes = Array.isArray(wl.private_endpoints) ? wl.private_endpoints : [];
+    const allRules = wl.rules;
+    const sp = wl.subnet_plan || {};
+    const activeFilter = whitelistFilterState[hostId] || "all";
+
+    const panel = document.createElement("div");
+    panel.className = "wl-panel";
+
+    // 1. Header + 3 one-click export buttons
+    const header = document.createElement("div");
+    header.className = "wl-header";
+    const hMain = document.createElement("div");
+    hMain.className = "wl-header-main";
+    const titleRow = document.createElement("div");
+    titleRow.className = "wl-title-row";
+    const titleEl = document.createElement("strong");
+    titleEl.textContent = isKo
+      ? "네트워크 · Private Endpoint · 방화벽 화이트리스트"
+      : "Network, Private Endpoint & Firewall Whitelist";
+    const stagePill = document.createElement("span");
+    stagePill.className = "wl-stage-pill";
+    stagePill.dataset.stage = isFinal ? "post-deploy" : "pre-deploy";
+    stagePill.textContent = isFinal
+      ? (isKo ? "최종 확정본 · 실측 IP/FQDN" : "Final · Observed IPs/FQDNs")
+      : (isKo ? "사전 협의용 · 배포 전 계획" : "Pre-deploy · Review Plan");
+    titleRow.append(titleEl, stagePill);
+    const subEl = document.createElement("p");
+    subEl.className = "wl-subtitle";
+    const rtTxt = wl.install_target === "lifecycle-hub" ? "Lifecycle Hub (ACA)" : (wl.runtime_platform === "aks" ? "AKS" : "ACA");
+    subEl.textContent = `${rtTxt} · ${wl.database_placement || ""} · ${wl.network_access_mode || "public"} · ${wl.region || ""}`;
+    hMain.append(titleRow, subEl);
+
+    const actions = document.createElement("div");
+    actions.className = "wl-actions";
+    const copyNetLabel = isKo ? "네트워크 담당자용 복사" : "Copy for Network Team";
+    const copyTsvLabel = isKo ? "엑셀 붙여넣기 복사" : "Copy for Excel (TSV)";
+    const dlCsvLabel = isKo ? "CSV 다운로드" : "Download CSV";
+    const copiedTxt = isKo ? "복사됨 ✓" : "Copied ✓";
+
+    const btnCopyNet = document.createElement("button");
+    btnCopyNet.type = "button";
+    btnCopyNet.className = "quiet wl-btn-primary";
+    btnCopyNet.dataset.wlAction = "copy-handoff";
+    btnCopyNet.textContent = copyNetLabel;
+    btnCopyNet.addEventListener("click", () => {
+      copyTextToClipboard(buildWhitelistHandoffText(wl, isKo), btnCopyNet, copiedTxt, copyNetLabel);
+    });
+
+    const btnCopyTsv = document.createElement("button");
+    btnCopyTsv.type = "button";
+    btnCopyTsv.className = "quiet";
+    btnCopyTsv.dataset.wlAction = "copy-tsv";
+    btnCopyTsv.textContent = copyTsvLabel;
+    btnCopyTsv.addEventListener("click", () => {
+      const { headers, rows } = buildWhitelistRowsForExport(wl, isKo);
+      const tsv = [headers.map(wlTsvEscape).join("\t"), ...rows.map(r => r.map(wlTsvEscape).join("\t"))].join("\n");
+      copyTextToClipboard(tsv, btnCopyTsv, copiedTxt, copyTsvLabel);
+    });
+
+    const btnCsv = document.createElement("button");
+    btnCsv.type = "button";
+    btnCsv.className = "quiet";
+    btnCsv.dataset.wlAction = "download-csv";
+    btnCsv.textContent = dlCsvLabel;
+    btnCsv.addEventListener("click", () => {
+      const { headers, rows } = buildWhitelistRowsForExport(wl, isKo);
+      const csv = "\uFEFF" + [headers.map(wlCsvEscape).join(","), ...rows.map(r => r.map(wlCsvEscape).join(","))].join("\r\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const rgSlug = String(wl.resource_group || "fdai").replace(/[^a-zA-Z0-9_-]/g, "-");
+      a.href = url;
+      a.download = `fdai-network-whitelist-${rgSlug}-${isFinal ? "final" : "pre"}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    });
+    actions.append(btnCopyNet, btnCopyTsv, btnCsv);
+    header.append(hMain, actions);
+    panel.appendChild(header);
+
+    // 2. VNet / Subnet / AKS Overlay KPI strip
+    if (sp.vnet_enabled) {
+      const sGrid = document.createElement("div");
+      sGrid.className = "wl-subnet-grid";
+      const addTile = (lbl, cidr, desc, isOverlay) => {
+        const tile = document.createElement("div");
+        tile.className = isOverlay ? "wl-subnet-tile wl-subnet-tile--overlay" : "wl-subnet-tile";
+        const lEl = document.createElement("div");
+        lEl.className = "wl-subnet-label";
+        lEl.textContent = lbl;
+        const cEl = document.createElement("div");
+        cEl.className = "wl-subnet-cidr";
+        cEl.textContent = cidr;
+        const dEl = document.createElement("div");
+        dEl.className = "wl-subnet-desc";
+        dEl.textContent = desc;
+        tile.append(lEl, cEl, dEl);
+        sGrid.appendChild(tile);
+      };
+      addTile("VNet", sp.vnet_cidr || "auto /24", sp.vnet_name || "auto", false);
+      for (const sn of (Array.isArray(sp.subnets) ? sp.subnets : [])) {
+        addTile(sn.name || sn.key, sn.cidr || "-", isKo ? (sn.purpose_ko || sn.purpose || "") : (sn.purpose || ""), false);
+      }
+      if (sp.aks_overlay) {
+        addTile(
+          isKo ? "AKS Overlay 대역 (충돌 점검)" : "AKS Overlay CIDRs (check overlap)",
+          `Svc ${sp.aks_overlay.service_cidr} · Pod ${sp.aks_overlay.pod_cidr}`,
+          `CoreDNS ${sp.aks_overlay.dns_service_ip}:53 · ${sp.aks_overlay.network_dataplane || "cilium"}`,
+          true,
+        );
+      }
+      panel.appendChild(sGrid);
+    }
+
+    // 3. Private Endpoints & Private DNS Table
+    if (pes.length > 0) {
+      const peWrap = document.createElement("div");
+      const peHead = document.createElement("div");
+      peHead.className = "wl-subhead";
+      const peTitle = document.createElement("span");
+      peTitle.className = "wl-subhead-title";
+      peTitle.textContent = isKo ? "Private Endpoint & Private DNS 연결" : "Private Endpoints & Private DNS";
+      const peChip = document.createElement("span");
+      peChip.className = "wl-count-chip";
+      peChip.textContent = isKo ? `${pes.length}개 연결` : `${pes.length} links`;
+      peTitle.appendChild(peChip);
+      peHead.appendChild(peTitle);
+      peWrap.appendChild(peHead);
+
+      const tWrap = document.createElement("div");
+      tWrap.className = "wl-table-wrap";
+      const tbl = document.createElement("table");
+      tbl.className = "wl-table";
+      const thead = document.createElement("thead");
+      const hr = document.createElement("tr");
+      for (const col of (isKo
+        ? ["Private Endpoint · 대상", "서브넷 · 할당 IP", "Private DNS Zone · 해석 도메인", "포트 · 접근 정책"]
+        : ["Private Endpoint · Target", "Subnet · Assigned IP", "Private DNS Zone · FQDNs", "Ports · Public Access"])) {
+        const th = document.createElement("th");
+        th.textContent = col;
+        hr.appendChild(th);
+      }
+      thead.appendChild(hr);
+      const tbody = document.createElement("tbody");
+      for (const pe of pes) {
+        const tr = document.createElement("tr");
+        // Col 1: PE & Target
+        const td1 = document.createElement("td");
+        const s1 = document.createElement("div");
+        s1.className = "wl-cell-stack";
+        const t1 = document.createElement("span");
+        t1.className = "wl-cell-title";
+        t1.textContent = isKo ? (pe.target_type_ko || pe.target_type || pe.target_resource) : (pe.target_type || pe.target_resource);
+        const m1 = document.createElement("span");
+        m1.className = "wl-mono-list";
+        m1.textContent = `${pe.pe_name} → ${pe.target_resource}`;
+        s1.append(t1, m1);
+        td1.appendChild(s1);
+        // Col 2: Subnet & IP
+        const td2 = document.createElement("td");
+        const s2 = document.createElement("div");
+        s2.className = "wl-cell-stack";
+        const snEl = document.createElement("span");
+        snEl.className = "wl-cell-sub";
+        snEl.textContent = `${pe.subnet_name} (${pe.subnet_cidr})`;
+        s2.appendChild(snEl);
+        if (Array.isArray(pe.assigned_ips) && pe.assigned_ips.length > 0) {
+          for (const ip of pe.assigned_ips) {
+            const c = document.createElement("span");
+            c.className = "wl-mono-chip wl-mono-chip--observed";
+            c.textContent = ip;
+            s2.appendChild(c);
+          }
+        } else {
+          const c = document.createElement("span");
+          c.className = "wl-mono-chip";
+          const cnt = pe.ip_count || 1;
+          c.textContent = isKo ? `배포 시 사설 IP ${cnt}개 할당` : `${cnt} private IP${cnt > 1 ? "s" : ""} at deploy`;
+          s2.appendChild(c);
+        }
+        td2.appendChild(s2);
+        // Col 3: DNS Zone & FQDNs
+        const td3 = document.createElement("td");
+        const s3 = document.createElement("div");
+        s3.className = "wl-cell-stack";
+        const zEl = document.createElement("span");
+        zEl.className = "wl-mono-chip";
+        zEl.textContent = pe.dns_zone || "-";
+        s3.appendChild(zEl);
+        const fList = document.createElement("div");
+        fList.className = "wl-mono-list";
+        for (const fq of (Array.isArray(pe.fqdns) ? pe.fqdns : [])) {
+          const fl = document.createElement("span");
+          fl.textContent = fq;
+          fList.appendChild(fl);
+        }
+        const metaDns = document.createElement("span");
+        metaDns.className = "wl-cell-sub";
+        metaDns.textContent = `RG: ${pe.dns_rg || "-"} · Link: ${pe.dns_link_name || "-"}`;
+        s3.append(fList, metaDns);
+        td3.appendChild(s3);
+        // Col 4: Ports & Public policy
+        const td4 = document.createElement("td");
+        const s4 = document.createElement("div");
+        s4.className = "wl-cell-stack";
+        const pChip = document.createElement("span");
+        pChip.className = "wl-mono-chip";
+        pChip.textContent = pe.ports || "-";
+        const pubTag = document.createElement("span");
+        pubTag.className = "wl-life-badge";
+        pubTag.dataset.life = pe.public_access_disabled ? "always-on" : "deploy-only";
+        pubTag.textContent = pe.public_access_disabled
+          ? (isKo ? "Public 차단" : "Public Disabled")
+          : (isKo ? "Public 허용" : "Public Enabled");
+        s4.append(pChip, pubTag);
+        td4.appendChild(s4);
+        tr.append(td1, td2, td3, td4);
+        tbody.appendChild(tr);
+      }
+      tbl.append(thead, tbody);
+      tWrap.appendChild(tbl);
+      peWrap.appendChild(tWrap);
+      panel.appendChild(peWrap);
+    }
+
+    // 4. Firewall Whitelist Rules + Filter pills
+    const rulesWrap = document.createElement("div");
+    const rHead = document.createElement("div");
+    rHead.className = "wl-subhead";
+    const rTitle = document.createElement("span");
+    rTitle.className = "wl-subhead-title";
+    rTitle.textContent = isKo ? "방화벽 화이트리스트 전체 목록" : "Firewall Whitelist Rules";
+    const filterBar = document.createElement("div");
+    filterBar.className = "wl-filter-bar";
+    filterBar.setAttribute("role", "group");
+    filterBar.setAttribute("aria-label", isKo ? "화이트리스트 필터" : "Whitelist filter");
+
+    const filterDefs = [
+      { id: "all", label: isKo ? "전체" : "All", pred: () => true },
+      { id: "inbound", label: isKo ? "운영자 Inbound" : "Inbound", pred: r => r.direction === "inbound" },
+      { id: "internal", label: isKo ? "PE · 내부" : "PE / Internal", pred: r => r.direction === "internal" },
+      { id: "deploy-only", label: isKo ? "배포 시점만" : "Deploy-only", pred: r => r.lifecycle === "deploy-only" },
+      { id: "always-on", label: isKo ? "상시 필수" : "Always-on", pred: r => r.lifecycle === "always-on" },
+      { id: "optional", label: isKo ? "선택" : "Optional", pred: r => r.lifecycle === "optional" },
+    ];
+    for (const fd of filterDefs) {
+      const cnt = allRules.filter(fd.pred).length;
+      if (fd.id !== "all" && cnt === 0) continue;
+      const pill = document.createElement("button");
+      pill.type = "button";
+      pill.className = `wl-filter-pill${activeFilter === fd.id ? " is-active" : ""}`;
+      pill.textContent = `${fd.label} (${cnt})`;
+      pill.addEventListener("click", () => {
+        whitelistFilterState[hostId] = fd.id;
+        renderNetworkWhitelistCard(hostId, wl, summaryPillsId);
+      });
+      filterBar.appendChild(pill);
+    }
+    rHead.append(rTitle, filterBar);
+    rulesWrap.appendChild(rHead);
+
+    const activePred = (filterDefs.find(f => f.id === activeFilter) || filterDefs[0]).pred;
+    const filteredRules = allRules.filter(activePred);
+
+    const rtWrap = document.createElement("div");
+    rtWrap.className = "wl-table-wrap";
+    const rTbl = document.createElement("table");
+    rTbl.className = "wl-table";
+    const rThead = document.createElement("thead");
+    const rHr = document.createElement("tr");
+    for (const col of (isKo
+      ? ["방향 · 시점", "출발지 → 목적지 · 용도", "도메인 (FQDN)", "IP / CIDR · Service Tag", "포트 · 상태"]
+      : ["Direction · Scope", "Source → Target · Purpose", "Domains (FQDN)", "IP / CIDR · Service Tag", "Ports · Status"])) {
+      const th = document.createElement("th");
+      th.textContent = col;
+      rHr.appendChild(th);
+    }
+    rThead.appendChild(rHr);
+    const rTbody = document.createElement("tbody");
+    for (const r of filteredRules) {
+      const tr = document.createElement("tr");
+      // Col 1: direction + lifecycle
+      const td1 = document.createElement("td");
+      const bRow = document.createElement("div");
+      bRow.className = "wl-cell-stack";
+      const dB = document.createElement("span");
+      dB.className = "wl-dir-badge";
+      dB.dataset.dir = r.direction || "outbound";
+      dB.textContent = wlFormatDirection(r.direction, isKo);
+      const lB = document.createElement("span");
+      lB.className = "wl-life-badge";
+      lB.dataset.life = r.lifecycle || "always-on";
+      lB.textContent = wlFormatLifecycle(r.lifecycle, isKo);
+      bRow.append(dB, lB);
+      td1.appendChild(bRow);
+
+      // Col 2: source -> target + purpose + note
+      const td2 = document.createElement("td");
+      const s2 = document.createElement("div");
+      s2.className = "wl-cell-stack";
+      const tgt = document.createElement("span");
+      tgt.className = "wl-cell-title";
+      tgt.textContent = r.target_resource || "-";
+      const src = document.createElement("span");
+      src.className = "wl-cell-sub";
+      src.textContent = `${isKo ? "출발" : "From"}: ${isKo ? (r.source_ko || r.source) : r.source}`;
+      const purp = document.createElement("span");
+      purp.className = "wl-cell-sub";
+      purp.textContent = isKo ? (r.purpose_ko || r.purpose) : r.purpose;
+      s2.append(tgt, src, purp);
+      const noteTxt = isKo ? (r.notes_ko || r.notes) : r.notes;
+      if (noteTxt) {
+        const nt = document.createElement("span");
+        nt.className = "wl-cell-sub";
+        nt.textContent = noteTxt;
+        s2.appendChild(nt);
+      }
+      td2.appendChild(s2);
+
+      // Col 3: FQDNs
+      const td3 = document.createElement("td");
+      const fBox = document.createElement("div");
+      fBox.className = "wl-mono-list";
+      for (const fq of (Array.isArray(r.fqdns) ? r.fqdns : [])) {
+        const spn = document.createElement("span");
+        spn.textContent = fq;
+        fBox.appendChild(spn);
+      }
+      td3.appendChild(fBox);
+
+      // Col 4: IP/CIDR + Service Tag
+      const td4 = document.createElement("td");
+      const s4 = document.createElement("div");
+      s4.className = "wl-cell-stack";
+      if (r.ip_or_cidr) {
+        const ipChip = document.createElement("span");
+        ipChip.className = r.resolution === "observed" ? "wl-mono-chip wl-mono-chip--observed" : "wl-mono-chip";
+        ipChip.textContent = r.ip_or_cidr;
+        s4.appendChild(ipChip);
+      }
+      if (r.service_tag) {
+        const stEl = document.createElement("span");
+        stEl.className = "wl-svc-tag";
+        stEl.textContent = `Tag: ${r.service_tag}`;
+        s4.appendChild(stEl);
+      }
+      td4.appendChild(s4);
+
+      // Col 5: Ports + Resolution
+      const td5 = document.createElement("td");
+      const s5 = document.createElement("div");
+      s5.className = "wl-cell-stack";
+      const pChip = document.createElement("span");
+      pChip.className = "wl-mono-chip";
+      pChip.textContent = r.protocol_ports || "-";
+      const rTag = document.createElement("span");
+      rTag.className = "wl-status-tag";
+      rTag.dataset.res = r.resolution || "deterministic";
+      rTag.textContent = wlFormatResolution(r.resolution, isKo);
+      s5.append(pChip, rTag);
+      td5.appendChild(s5);
+
+      tr.append(td1, td2, td3, td4, td5);
+      rTbody.appendChild(tr);
+    }
+    rTbl.append(rThead, rTbody);
+    rtWrap.appendChild(rTbl);
+    rulesWrap.appendChild(rtWrap);
+    panel.appendChild(rulesWrap);
+
+    // 5. DNS / Operational Notes
+    const notes = Array.isArray(wl.dns_notes) ? wl.dns_notes : [];
+    if (notes.length > 0) {
+      const ul = document.createElement("ul");
+      ul.className = "wl-notes-box";
+      for (const n of notes) {
+        const li = document.createElement("li");
+        li.textContent = isKo ? (n.ko || n.en || "") : (n.en || n.ko || "");
+        ul.appendChild(li);
+      }
+      panel.appendChild(ul);
+    }
+
+    host.replaceChildren(panel);
+  }
+  function renderNamingTableRows(rows, fixedResources, runtimeVal, dbPlacement, regionVal, fromServer, whitelistManifest) {
+    const wl = whitelistManifest || lastServerPreview?.whitelist || status?.guided_profile?.network_whitelist || null;
+    const epMap = (wl && wl.resource_endpoints && typeof wl.resource_endpoints === "object") ? wl.resource_endpoints : {};
     const tbody = $("naming-preview-body");
     if ($("naming-preview-count")) {
       setText("naming-preview-count", locale === "ko" ? `${rows.length}개 리소스` : `${rows.length} resources`);
@@ -1355,6 +1900,21 @@
         meta.appendChild(gTag);
       }
       cell.append(mainLbl, meta);
+      const epInfo = epMap[r.key];
+      if (epInfo && (epInfo.fqdn || epInfo.ports)) {
+        const epRow = document.createElement("span");
+        epRow.className = "naming-endpoint-hint";
+        if (epInfo.via_pe) {
+          const peTag = document.createElement("span");
+          peTag.className = "naming-pe-pill";
+          peTag.textContent = "PE";
+          epRow.appendChild(peTag);
+        }
+        const epTxt = document.createElement("span");
+        epTxt.textContent = [epInfo.ports, epInfo.fqdn].filter(Boolean).join(" · ");
+        epRow.appendChild(epTxt);
+        cell.appendChild(epRow);
+      }
       tdLbl.appendChild(cell);
 
       const tdInp = document.createElement("td");
@@ -1465,6 +2025,7 @@
       ? [{ name: "privatelink.file.core.windows.net", reason: "Azure-reserved Private Link DNS zone (cannot be customized)", reason_ko: "Azure 예약 Private Link DNS 영역 이름 (변경 불가)" }]
       : [];
     renderNamingTableRows(rows, defaultFixed, runtimeVal, dbPlacement, regionVal, false);
+    renderNetworkWhitelistCard("step2-whitelist-card", lastServerPreview?.whitelist || status?.guided_profile?.network_whitelist || null, "step2-wl-summary-pills");
     scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal);
     const errEl = $("naming-error");
     if (errEl) {
@@ -2239,6 +2800,7 @@
         }
       }
     }
+    renderNetworkWhitelistCard("review-whitelist-card", review?.network_whitelist || profile?.network_whitelist || null);
   }
   function updateNavBar(phase, hasAccounts, ready) {
     const prevBtn = $("wizard-prev-btn");
@@ -2455,6 +3017,7 @@
     if ($("console-ready-handoff")) {
       $("console-ready-handoff").hidden = isHubReady;
     }
+    renderNetworkWhitelistCard("ready-whitelist-card", ready ? (status?.guided_profile?.network_whitelist || null) : null);
     const hubHandoff = status?.hub_entra_handoff;
     if ($("hub-entra-handoff-section")) {
       $("hub-entra-handoff-section").hidden = !(ready && isHubReady && hubHandoff);

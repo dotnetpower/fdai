@@ -5,6 +5,7 @@ pub mod issuer_carrier;
 pub mod hub_bootstrap;
 pub mod hub_bootstrap_exec;
 pub mod hub_bootstrap_naming;
+pub mod hub_bootstrap_whitelist;
 pub mod hub_bootstrap_validation;
 pub mod hub_catalog;
 pub mod hub_routes;

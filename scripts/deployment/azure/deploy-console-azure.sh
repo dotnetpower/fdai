@@ -2960,6 +2960,26 @@ AUTH_EOF
   fi
 
   if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
+  _pe_json="{}"
+  for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}"; do
+    _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
+    if [[ -n "$_pn" ]] && _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
+      _pe_json="$(jq -cn --argjson base "$_pe_json" --arg k "$_pk" --argjson v "$_pe_cfg" '$base + {($k): $v}')"
+    fi
+  done
+  _aca_static_ip="${ENV_STATIC_IP:-$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)}"
+  _aca_domain="${ENV_DEFAULT_DOMAIN:-$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)}"
+  _act_json="$(jq -cn \
+    --arg cfqdn "${CUSTOM_DOMAIN:-$CONSOLE_FQDN}" \
+    --arg adom "${_aca_domain:-}" \
+    --arg asip "${_aca_static_ip:-}" \
+    --arg vcidr "${VNET_CIDR:-}" \
+    --arg saca "${VNET_ACA_PREFIX:-}" \
+    --arg spe "${VNET_PE_PREFIX:-}" \
+    --arg stype "${STORAGE_TYPE:-NfsAzureFile}" \
+    --argjson pes "$_pe_json" \
+    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes}')"
+  echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
   exit 0
 fi
@@ -3352,5 +3372,25 @@ else
 fi
 
 if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
+_aks_pe_json="{}"
+for _pe_pair in "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}"; do
+  _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
+  if [[ -n "$_pn" ]] && _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
+    _aks_pe_json="$(jq -cn --argjson base "$_aks_pe_json" --arg k "$_pk" --argjson v "$_pe_cfg" '$base + {($k): $v}')"
+  fi
+done
+_aks_fqdn="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query fqdn -o tsv 2>/dev/null || true)"
+_aks_pfqdn="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query privateFqdn -o tsv 2>/dev/null || true)"
+_aks_lb_ip="$(kubectl -n "$K8S_NAMESPACE" get svc fdai-console-v1 -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
+_aks_act_json="$(jq -cn \
+  --arg fqdn "${_aks_fqdn:-}" \
+  --arg pfqdn "${_aks_pfqdn:-}" \
+  --arg lbip "${_aks_lb_ip:-}" \
+  --arg vcidr "${VNET_CIDR:-}" \
+  --arg saks "${VNET_AKS_PREFIX:-}" \
+  --arg spe "${VNET_AKS_PE_PREFIX:-}" \
+  --argjson pes "$_aks_pe_json" \
+  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes}')"
+echo "FDAI_NETWORK_ACTUALS_JSON=${_aks_act_json}"
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."
