@@ -273,6 +273,17 @@ async fn spawn_hub_with_release_and_source(
                 last_evaluation: None,
                 plan_sequence: 0,
                 console_url: Some(String::from("https://console.example.test")),
+                current_edition: Some(String::from("lite-observe-alert")),
+                desired_edition: None,
+                approved_target_edition: None,
+                allow_trial_watermark_upgrade: false,
+                database_mode: Some(String::from("managed")),
+                entitlement_status: Some(String::from("lite-free")),
+                observed_workloads: vec![
+                    String::from("core-control-plane"),
+                    String::from("operator-service"),
+                    String::from("console-v1"),
+                ],
             },
         );
         hub_state

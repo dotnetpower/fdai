@@ -307,6 +307,136 @@ pub struct PlanReportRecord {
     pub rollback_readback: Option<VerifiedRollbackReadback>,
 }
 
+pub const ALLOWED_STENCIL_ENV_KEYS: &[&str] = &[
+    "FDAI_STENCIL_EDITION",
+    "FDAI_STENCIL_ID",
+    "FDAI_STENCIL_ENABLED_PANELS",
+    "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS",
+];
+
+/// Returns `true` when the canonical edition requires an Ed25519-signed full entitlement
+/// (or explicit trial/watermark acknowledgement) beyond the free watermark-free Lite scope.
+#[must_use]
+pub fn edition_requires_entitlement(edition_id: &str) -> bool {
+    let canonical = fdai_contracts::console_menu_catalog::normalize_edition_id(edition_id)
+        .unwrap_or(edition_id.trim());
+    canonical != fdai_contracts::console_menu_catalog::EDITION_LITE_ID
+}
+
+/// Builds the canonical runtime `FDAI_STENCIL_*` environment map for an approved edition.
+/// Clears `FDAI_STENCIL_ENABLED_PANELS` to `""` so Console v1 resolves the full canonical
+/// edition-track allowlist without intersecting stale narrower Lite/custom panel lists.
+pub fn build_canonical_stencil_env(edition_id: &str) -> Result<BTreeMap<String, String>, HubError> {
+    let canonical = fdai_contracts::console_menu_catalog::normalize_edition_id(edition_id)
+        .ok_or_else(|| HubError::unprocessable("invalid_edition"))?;
+    let mut env = BTreeMap::new();
+    env.insert(String::from("FDAI_STENCIL_EDITION"), String::from(canonical));
+    env.insert(String::from("FDAI_STENCIL_ID"), String::from(canonical));
+    env.insert(String::from("FDAI_STENCIL_ENABLED_PANELS"), String::new());
+    env.insert(String::from("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS"), String::from("1"));
+    Ok(env)
+}
+
+/// Returns the canonical required workloads for an edition, aligned with Release Hub stencil presets.
+#[must_use]
+pub fn required_workloads_for_edition(edition_id: &str) -> Vec<&'static str> {
+    let canon = fdai_contracts::console_menu_catalog::normalize_edition_id(edition_id)
+        .unwrap_or(edition_id.trim());
+    if let Some(tpl) = fdai_contracts::console_menu_catalog::find_edition_template(canon) {
+        let mut out: Vec<&'static str> = vec!["console-v1"];
+        for w in &tpl.workloads {
+            let static_w = match w.as_str() {
+                "core-control-plane" => "core-control-plane",
+                "operator-service" => "operator-service",
+                "isolated-executor" => "isolated-executor",
+                "document-ingestion-api" => "document-ingestion-api",
+                "document-processing-worker" => "document-processing-worker",
+                _ => continue,
+            };
+            if !out.contains(&static_w) {
+                out.push(static_w);
+            }
+        }
+        return out;
+    }
+    match canon {
+        fdai_contracts::console_menu_catalog::EDITION_LITE_ID => {
+            vec!["core-control-plane", "operator-service", "console-v1"]
+        }
+        fdai_contracts::console_menu_catalog::EDITION_STANDARD_ID => vec![
+            "core-control-plane",
+            "operator-service",
+            "console-v1",
+            "isolated-executor",
+        ],
+        fdai_contracts::console_menu_catalog::EDITION_ENTERPRISE_ID => vec![
+            "core-control-plane",
+            "operator-service",
+            "console-v1",
+            "isolated-executor",
+            "document-ingestion-api",
+            "document-processing-worker",
+        ],
+        _ => vec!["core-control-plane", "operator-service", "console-v1"],
+    }
+}
+
+/// Returns the canonical required scheduled jobs for an edition.
+#[must_use]
+pub fn required_jobs_for_edition(edition_id: &str) -> Vec<&'static str> {
+    let canon = fdai_contracts::console_menu_catalog::normalize_edition_id(edition_id)
+        .unwrap_or(edition_id.trim());
+    match canon {
+        fdai_contracts::console_menu_catalog::EDITION_LITE_ID => vec!["inventory", "analyzer"],
+        fdai_contracts::console_menu_catalog::EDITION_STANDARD_ID => {
+            vec!["inventory", "analyzer", "canary"]
+        }
+        fdai_contracts::console_menu_catalog::EDITION_ENTERPRISE_ID => {
+            vec!["inventory", "analyzer", "canary", "cost-collector"]
+        }
+        fdai_contracts::console_menu_catalog::ROLE_FINOPS_COST_ID => {
+            vec!["inventory", "analyzer", "cost-collector"]
+        }
+        _ => vec!["inventory", "analyzer"],
+    }
+}
+
+/// Computes the deterministic panel, workload, and prerequisite diff between two canonical editions.
+#[must_use]
+pub fn compute_edition_diff(from_edition: Option<&str>, to_edition: &str) -> Value {
+    let from_canon = from_edition
+        .and_then(fdai_contracts::console_menu_catalog::normalize_edition_id)
+        .unwrap_or(fdai_contracts::console_menu_catalog::EDITION_LITE_ID);
+    let to_canon = fdai_contracts::console_menu_catalog::normalize_edition_id(to_edition)
+        .unwrap_or(to_edition);
+    let from_panels: BTreeSet<&str> = fdai_contracts::console_menu_catalog::panel_ids_for_edition(from_canon)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let to_panels: BTreeSet<&str> = fdai_contracts::console_menu_catalog::panel_ids_for_edition(to_canon)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let added: Vec<&str> = to_panels.difference(&from_panels).copied().collect();
+    let removed: Vec<&str> = from_panels.difference(&to_panels).copied().collect();
+    let required_workloads = required_workloads_for_edition(to_canon);
+    let required_jobs = required_jobs_for_edition(to_canon);
+    let requires_executor_identity = required_workloads.contains(&"isolated-executor");
+    json!({
+        "from_edition": from_canon,
+        "to_edition": to_canon,
+        "from_panel_count": from_panels.len(),
+        "to_panel_count": to_panels.len(),
+        "added_panels": added,
+        "removed_panels": removed,
+        "requires_entitlement": edition_requires_entitlement(to_canon),
+        "managed_db_recommended": edition_requires_entitlement(to_canon),
+        "required_workloads": required_workloads,
+        "required_jobs": required_jobs,
+        "requires_executor_identity": requires_executor_identity,
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PlanRecord {
     pub plan_id: String,
@@ -322,6 +452,12 @@ pub struct PlanRecord {
     pub target_source_registry: Option<String>,
     #[serde(default)]
     pub target_schema_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_edition: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub target_stencil_env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entitlement_carrier_handoff: Option<Value>,
     pub source_state_digest: String,
     pub configuration_digest: String,
     pub hub_key_id: String,
@@ -367,6 +503,10 @@ pub struct PendingEnrollmentRecord {
     pub configuration_digest: String,
     #[serde(default)]
     pub console_url: Option<String>,
+    #[serde(default)]
+    pub current_edition: Option<String>,
+    #[serde(default)]
+    pub database_mode: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -399,6 +539,20 @@ pub struct InstallationRecord {
     pub plan_sequence: u64,
     #[serde(default)]
     pub console_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_edition: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desired_edition: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approved_target_edition: Option<String>,
+    #[serde(default)]
+    pub allow_trial_watermark_upgrade: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entitlement_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observed_workloads: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1109,6 +1263,19 @@ impl LifecycleHubState {
         }
 
         let Some(target) = chosen else {
+            if let Some(edition_eval) = self.evaluate_edition_upgrade_locked(
+                data,
+                installation_id,
+                &inst,
+                &managed_ids,
+                active_suppression,
+                window_open,
+                now_u,
+                &now_s,
+                &mut checks,
+            ) {
+                return Ok(edition_eval);
+            }
             if active_suppression {
                 Self::supersede_open_plans(data, installation_id, &now_s);
             }
@@ -1127,6 +1294,19 @@ impl LifecycleHubState {
         };
 
         if inst.current_release.as_deref() == Some(target.release_id.as_str()) {
+            if let Some(edition_eval) = self.evaluate_edition_upgrade_locked(
+                data,
+                installation_id,
+                &inst,
+                &managed_ids,
+                active_suppression,
+                window_open,
+                now_u,
+                &now_s,
+                &mut checks,
+            ) {
+                return Ok(edition_eval);
+            }
             Self::supersede_open_plans(data, installation_id, &now_s);
             let eval = EvaluationRecord {
                 outcome: String::from("up-to-date"),
@@ -1141,7 +1321,7 @@ impl LifecycleHubState {
             return Ok(eval);
         }
 
-        if let Some(existing_open) = data.plans.values().find(|p| p.installation_id == installation_id && p.is_open() && p.target_release_id == target.release_id) {
+        if let Some(existing_open) = data.plans.values().find(|p| p.installation_id == installation_id && p.is_open() && p.plan_type == "upgrade" && p.target_release_id == target.release_id) {
             let eval = EvaluationRecord {
                 outcome: String::from("unchanged"),
                 target_release_id: Some(target.release_id),
@@ -1214,6 +1394,9 @@ impl LifecycleHubState {
             target_images,
             target_source_registry,
             target_schema_revision,
+            target_edition: None,
+            target_stencil_env: BTreeMap::new(),
+            entitlement_carrier_handoff: None,
             source_state_digest,
             configuration_digest: inst.configuration_digest,
             hub_key_id: self.hub_key_id.clone(),
@@ -1232,6 +1415,197 @@ impl LifecycleHubState {
         }
         Self::append_audit(data, "plan_issued", installation_id, &plan_id);
         Ok(eval)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_edition_upgrade_locked(
+        &self,
+        data: &mut PersistedLifecycleHubData,
+        installation_id: &str,
+        inst: &InstallationRecord,
+        managed_ids: &[String],
+        active_suppression: bool,
+        window_open: bool,
+        now_u: u64,
+        now_s: &str,
+        checks: &mut Vec<CandidateCheckRecord>,
+    ) -> Option<EvaluationRecord> {
+        let raw_desired = inst.desired_edition.as_deref()?.trim();
+        if raw_desired.is_empty() {
+            return None;
+        }
+        let target_ed = fdai_contracts::console_menu_catalog::normalize_edition_id(raw_desired)
+            .unwrap_or(raw_desired);
+        let current_ed = inst
+            .current_edition
+            .as_deref()
+            .and_then(fdai_contracts::console_menu_catalog::normalize_edition_id)
+            .or(inst.current_edition.as_deref());
+        if current_ed == Some(target_ed) {
+            return None;
+        }
+
+        let mut blocks = Vec::new();
+        if active_suppression {
+            blocks.push(json!({"reason_code": "suppression_active", "details": ["active suppression window"]}));
+        }
+        if !inst.allowed_regions.is_empty() && !inst.allowed_regions.contains(&inst.region) {
+            blocks.push(json!({"reason_code": "region_not_allowed", "details": [inst.region]}));
+        }
+        let approved = inst
+            .approved_target_edition
+            .as_deref()
+            .and_then(fdai_contracts::console_menu_catalog::normalize_edition_id)
+            == Some(target_ed);
+        if !approved {
+            blocks.push(json!({
+                "reason_code": "edition_upgrade_approval_required",
+                "details": [format!("edition transition to {target_ed} requires explicit operator approval")]
+            }));
+        }
+        if !window_open && !approved {
+            blocks.push(json!({
+                "reason_code": "outside_maintenance_window",
+                "details": ["no configured maintenance window is currently open"]
+            }));
+        }
+        let carrier = data.entitlement_handoffs.get(installation_id).cloned();
+        let has_entitlement = carrier.is_some()
+            || inst.entitlement_status.as_deref() == Some("active-full")
+            || inst.allow_trial_watermark_upgrade;
+        if edition_requires_entitlement(target_ed) && !has_entitlement {
+            blocks.push(json!({
+                "reason_code": "entitlement_required_for_enterprise",
+                "details": [format!("edition {target_ed} requires a staged signed entitlement carrier or explicit trial acknowledgement")]
+            }));
+        }
+        let target_stencil_env = match build_canonical_stencil_env(target_ed) {
+            Ok(env) => env,
+            Err(_) => {
+                blocks.push(json!({"reason_code": "invalid_edition", "details": [target_ed]}));
+                BTreeMap::new()
+            }
+        };
+
+        let check_label = format!("edition:{target_ed}");
+        if !blocks.is_empty() {
+            checks.push(CandidateCheckRecord { release_id: check_label, blocks });
+            if active_suppression {
+                Self::supersede_open_plans(data, installation_id, now_s);
+            }
+            let eval = EvaluationRecord {
+                outcome: String::from("waiting"),
+                target_release_id: inst.current_release.clone(),
+                plan_id: None,
+                checks: checks.clone(),
+                evaluated_at: now_s.to_string(),
+            };
+            if let Some(slot) = data.installations.get_mut(installation_id) {
+                slot.last_evaluation = Some(eval.clone());
+            }
+            return Some(eval);
+        }
+        checks.push(CandidateCheckRecord { release_id: check_label, blocks: Vec::new() });
+
+        if let Some(existing_open) = data.plans.values().find(|p| {
+            p.installation_id == installation_id
+                && p.is_open()
+                && p.plan_type == "edition-upgrade"
+                && p.target_edition.as_deref() == Some(target_ed)
+                && p.target_stencil_env == target_stencil_env
+                && p.entitlement_carrier_handoff == carrier
+        }) {
+            let eval = EvaluationRecord {
+                outcome: String::from("unchanged"),
+                target_release_id: Some(existing_open.target_release_id.clone()),
+                plan_id: Some(existing_open.plan_id.clone()),
+                checks: checks.clone(),
+                evaluated_at: now_s.to_string(),
+            };
+            if let Some(slot) = data.installations.get_mut(installation_id) {
+                slot.last_evaluation = Some(eval.clone());
+            }
+            return Some(eval);
+        }
+
+        Self::supersede_open_plans(data, installation_id, now_s);
+        let next_seq = inst.plan_sequence + 1;
+        let plan_id = format!("plan-{installation_id}-{next_seq}");
+        let expires_at = format_unix_rfc3339(now_u.saturating_add(u64::from(inst.plan_duration_minutes.max(15)) * 60));
+        let source_state_digest = sha256_hex(
+            format!(
+                "{installation_id}|{}|{}|{}",
+                inst.reported_at,
+                inst.schema_revision,
+                current_ed.unwrap_or("unknown")
+            )
+            .as_bytes(),
+        );
+        let target_release_id = inst
+            .current_release
+            .clone()
+            .unwrap_or_else(|| String::from("current"));
+        let mut plan_payload = json!({
+            "plan_id": plan_id,
+            "installation_id": installation_id,
+            "sequence": next_seq,
+            "plan_type": "edition-upgrade",
+            "target_release_id": target_release_id,
+            "target_release_digest": "",
+            "target_images": {},
+            "target_schema_revision": inst.schema_revision,
+            "target_edition": target_ed,
+            "target_stencil_env": target_stencil_env,
+            "source_state_digest": source_state_digest,
+            "configuration_digest": inst.configuration_digest,
+            "hub_key_id": self.hub_key_id,
+            "entity_ids": managed_ids,
+            "expires_at": expires_at,
+        });
+        if let (Some(ref handoff), Some(obj)) = (&carrier, plan_payload.as_object_mut()) {
+            obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
+        }
+        let canonical = canonical_json_bytes(&plan_payload);
+        let exact_plan_digest = sha256_hex(&canonical);
+        let sig = self.sign_b64(&canonical);
+        let eval = EvaluationRecord {
+            outcome: String::from("issued"),
+            target_release_id: Some(target_release_id.clone()),
+            plan_id: Some(plan_id.clone()),
+            checks: checks.clone(),
+            evaluated_at: now_s.to_string(),
+        };
+        let plan = PlanRecord {
+            plan_id: plan_id.clone(),
+            installation_id: installation_id.to_string(),
+            sequence: next_seq,
+            plan_type: String::from("edition-upgrade"),
+            target_release_id,
+            target_release_digest: String::new(),
+            target_images: BTreeMap::new(),
+            target_source_registry: None,
+            target_schema_revision: Some(inst.schema_revision),
+            target_edition: Some(target_ed.to_string()),
+            target_stencil_env,
+            entitlement_carrier_handoff: carrier,
+            source_state_digest,
+            configuration_digest: inst.configuration_digest.clone(),
+            hub_key_id: self.hub_key_id.clone(),
+            entity_ids: managed_ids.to_vec(),
+            expires_at,
+            exact_plan_digest,
+            signature: sig,
+            events: vec![PlanEventRecord { kind: String::from("ISSUED"), recorded_at: now_s.to_string() }],
+            evaluations: vec![eval.clone()],
+            reports: Vec::new(),
+        };
+        data.plans.insert(plan_id.clone(), plan);
+        if let Some(slot) = data.installations.get_mut(installation_id) {
+            slot.plan_sequence = next_seq;
+            slot.last_evaluation = Some(eval.clone());
+        }
+        Self::append_audit(data, "edition_upgrade_plan_issued", installation_id, &format!("{plan_id}:{target_ed}"));
+        Some(eval)
     }
 
     fn compute_report_freshness(data: &PersistedLifecycleHubData, inst: &InstallationRecord) -> &'static str {
@@ -1320,8 +1694,14 @@ impl LifecycleHubState {
             "reported_at": inst.reported_at,
             "entity_count": inst.entities.len(),
             "current_release": inst.current_release,
+            "current_edition": inst.current_edition,
+            "desired_edition": inst.desired_edition,
+            "entitlement_status": inst.entitlement_status,
+            "database_mode": inst.database_mode,
             "target_release_id": target_release,
             "open_plan_id": open_plan.map(|p| p.plan_id.as_str()),
+            "open_plan_type": open_plan.map(|p| p.plan_type.as_str()),
+            "open_plan_target_edition": open_plan.and_then(|p| p.target_edition.as_deref()),
             "open_plan_expires_at": open_plan.map(|p| p.expires_at.as_str()),
             "report_freshness": report_freshness,
             "lifecycle_stage": lifecycle_stage,
@@ -1343,8 +1723,19 @@ impl LifecycleHubState {
             json!({
                 "plan_id": p.plan_id,
                 "sequence": p.sequence,
+                "plan_type": p.plan_type,
                 "target_release_id": p.target_release_id,
+                "target_edition": p.target_edition,
                 "expires_at": p.expires_at,
+            })
+        });
+        let staged_handoff = data.entitlement_handoffs.get(&inst.installation_id).map(|h| {
+            json!({
+                "staged": true,
+                "tier": h.get("tier").and_then(Value::as_str),
+                "issued_at": h.get("issued_at").and_then(Value::as_str),
+                "expires_at": h.get("expires_at").and_then(Value::as_str),
+                "hub_key_id": h.get("hub_key_id").and_then(Value::as_str),
             })
         });
         let target_release = open_plan_rec
@@ -1381,6 +1772,13 @@ impl LifecycleHubState {
             "reported_at": inst.reported_at,
             "schema_revision": inst.schema_revision,
             "current_release": inst.current_release,
+            "current_edition": inst.current_edition,
+            "desired_edition": inst.desired_edition,
+            "approved_target_edition": inst.approved_target_edition,
+            "database_mode": inst.database_mode,
+            "entitlement_status": inst.entitlement_status,
+            "observed_workloads": inst.observed_workloads,
+            "entitlement_handoff": staged_handoff,
             "health": inst.health,
             "entities": inst.entities,
             "suppressions": active_supps,

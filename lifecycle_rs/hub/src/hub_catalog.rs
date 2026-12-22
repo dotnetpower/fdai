@@ -858,6 +858,17 @@ pub fn provision_from_release_catalog(
             last_evaluation: None,
             plan_sequence: 0,
             console_url: None,
+            current_edition: None,
+            desired_edition: None,
+            approved_target_edition: None,
+            allow_trial_watermark_upgrade: false,
+            database_mode: None,
+            entitlement_status: None,
+            observed_workloads: vec![
+                String::from("core-control-plane"),
+                String::from("operator-service"),
+                String::from("console-v1"),
+            ],
         });
     }
     let accepted_rel = AcceptedCatalogRelease {

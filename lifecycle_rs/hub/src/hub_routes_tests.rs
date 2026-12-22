@@ -553,3 +553,109 @@ async fn catalog_diff_tracks_recalls_and_schema_widening_and_provision_rejects_b
     srv.abort();
     rh_srv.abort();
 }
+
+#[tokio::test]
+async fn edition_upgrade_readiness_and_approval_flow_enforces_entitlement_and_confirmation() {
+    let st = LifecycleHubState::open_ephemeral("http://127.0.0.1:1");
+    let app = build_lifecycle_hub_router_with_state(st);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind hub");
+    let addr = listener.local_addr().expect("hub addr");
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+
+    let inst_id = "site-lite-hub-test";
+    let (c, _) = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/enrollment"),
+        Some(json!({
+            "installation_key_id": "k-lite",
+            "channel": "RELEASE",
+            "current_edition": "lite-observe-alert",
+            "database_mode": "self-hosted"
+        }).to_string()),
+    ).await;
+    assert_eq!(c, StatusCode::ACCEPTED);
+    let (c, _) = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/enrollment/approve"),
+        Some(json!({"installation_key_id": "k-lite"}).to_string()),
+    ).await;
+    assert_eq!(c, StatusCode::OK);
+
+    // Readiness shows current Lite, self-hosted DB warning, and Enterprise panel expansion diff
+    let (c, body) = send_req(
+        addr.port(),
+        "GET",
+        &format!("/v1/installations/{inst_id}/edition-upgrade"),
+        None,
+    ).await;
+    assert_eq!(c, StatusCode::OK);
+    let ready: Value = serde_json::from_slice(&body).expect("readiness json");
+    assert_eq!(ready["effective_current_edition"], "lite-observe-alert");
+    assert_eq!(ready["managed_db_warning"], true);
+    let ent = ready["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .find(|x| x["to_edition"] == "full-enterprise")
+        .expect("enterprise candidate");
+    assert_eq!(ent["requires_entitlement"], true);
+    assert_eq!(ent["ready_for_direct_upgrade"], false);
+    assert_eq!(ent["requires_executor_identity"], true);
+    assert_eq!(ent["topology_ready"], false);
+    assert!(ent["missing_workloads"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v == "isolated-executor") && a.iter().any(|v| v == "document-ingestion-api")));
+    assert!(ent["to_panel_count"].as_u64().unwrap_or(0) > ent["from_panel_count"].as_u64().unwrap_or(0));
+
+    // Wrong confirmation MUST fail closed
+    let (c, body) = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/edition-upgrade"),
+        Some(json!({
+            "target_edition": "full-enterprise",
+            "confirmation": "wrong-id",
+            "allow_trial_watermark": true
+        }).to_string()),
+    ).await;
+    assert_eq!(c, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(String::from_utf8_lossy(&body).contains("confirmation_mismatch"));
+
+    // Valid confirmation + inline carrier stages entitlement and issues signed edition-upgrade plan
+    let (c, body) = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/edition-upgrade"),
+        Some(json!({
+            "target_edition": "full-enterprise",
+            "confirmation": inst_id,
+            "carrier_b64": B64.encode(b"signed-enterprise-carrier"),
+            "tier": "enterprise",
+            "reason": "upgrade approved"
+        }).to_string()),
+    ).await;
+    assert_eq!(c, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let up: Value = serde_json::from_slice(&body).expect("upgrade json");
+    assert_eq!(up["open_plan"]["plan_type"], "edition-upgrade");
+    assert_eq!(up["open_plan"]["target_edition"], "full-enterprise");
+    assert_eq!(up["open_plan"]["target_stencil_env"]["FDAI_STENCIL_EDITION"], "full-enterprise");
+
+    // GET /plan returns the signed edition-upgrade plan with entitlement_carrier_handoff
+    let (c, plan_body) = send_req(
+        addr.port(),
+        "GET",
+        &format!("/v1/installations/{inst_id}/plan"),
+        None,
+    ).await;
+    assert_eq!(c, StatusCode::OK);
+    let plan: Value = serde_json::from_slice(&plan_body).expect("plan json");
+    assert_eq!(plan["plan_type"], "edition-upgrade");
+    assert_eq!(plan["target_edition"], "full-enterprise");
+    assert!(plan["entitlement_carrier_handoff"]["signature"].is_string());
+
+    srv.abort();
+}
