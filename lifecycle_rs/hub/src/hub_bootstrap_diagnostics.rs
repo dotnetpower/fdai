@@ -1188,6 +1188,15 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "available_releases": available_releases,
         "guided_profile": guided_profile,
         "log_count": s.logs.len(),
+        "log_summary": {
+            "count": s.logs.len(),
+            "has_errors": s.logs.iter().any(|e| e.level == "error")
+                || matches!(s.phase.as_str(), "failed" | "blocked")
+                || s.error_code.is_some(),
+            "has_warnings": s.logs.iter().any(|e| e.level == "warn")
+                || matches!(s.phase.as_str(), "interrupted" | "unverified"),
+            "has_exec_output": s.execution.as_ref().is_some_and(|e| !e.log_tail.trim().is_empty()),
+        },
         "supported_matrix": supported_matrix,
         "review": s.review,
         "last_decision": s.last_decision,

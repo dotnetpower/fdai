@@ -158,7 +158,21 @@
     preflightTitle: "Preflight checklist", preflightRefresh: "Re-check",
     diagnosticsTitle: "Live diagnostics & rollback guard",
     logAll: "All", logWarn: "Warn", logError: "Error",
-    copyDiagnostics: "Copy diagnostic JSON", copiedDiagnostics: "Copied!",
+    copyDiagnostics: "Copy masked JSON", copiedDiagnostics: "Copied!",
+    viewLogs: "View logs",
+    supportLogTitle: "Install diagnostic logs",
+    supportLogMaskDefault: "Auto-masked",
+    supportLogClose: "Close",
+    supportLogFormatAria: "Log format",
+    supportLogFormatText: "Summary (Text)",
+    supportLogFormatJson: "Structured JSON",
+    supportLogRefresh: "Refresh",
+    supportLogCopy: "Copy masked log",
+    supportLogCopied: "Copied!",
+    supportLogCopyFailed: "Copy failed — select text manually",
+    supportLogLoading: "Loading masked install logs...",
+    supportLogUnavailable: "Unable to load diagnostic logs right now. Refresh status and try again.",
+    supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
     rollbackPlanTitle: "Non-destructive rollback checklist", failureDiagTitle: "Failure root-cause diagnosis",
     handoffDiagTitle: "Admin handoff checkpoint (split-privilege)",
@@ -239,7 +253,21 @@
     preflightTitle: "사전 점검(Preflight) 체크리스트", preflightRefresh: "다시 점검",
     diagnosticsTitle: "실시간 진단 로그 및 롤백 가드",
     logAll: "전체", logWarn: "경고", logError: "오류",
-    copyDiagnostics: "진단 JSON 복사", copiedDiagnostics: "복사됨!",
+    copyDiagnostics: "마스킹 JSON 복사", copiedDiagnostics: "복사됨!",
+    viewLogs: "로그 보기",
+    supportLogTitle: "설치 진단 로그",
+    supportLogMaskDefault: "자동 마스킹 적용됨",
+    supportLogClose: "닫기",
+    supportLogFormatAria: "로그 형식",
+    supportLogFormatText: "요약 텍스트 (전달용)",
+    supportLogFormatJson: "구조화 JSON",
+    supportLogRefresh: "새로 고침",
+    supportLogCopy: "마스킹 로그 복사",
+    supportLogCopied: "복사됨!",
+    supportLogCopyFailed: "복사 실패 — 본문을 직접 선택해 복사하세요",
+    supportLogLoading: "마스킹된 설치 로그를 불러오는 중입니다...",
+    supportLogUnavailable: "지금 진단 로그를 불러올 수 없습니다. 상태를 새로 고친 뒤 다시 시도해 주세요.",
+    supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
     rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", failureDiagTitle: "실패 원인 진단 및 복구 가이드",
     handoffDiagTitle: "외부 관리자 권한 위임 체크포인트 (분리 권한)",
@@ -2666,6 +2694,7 @@
     if (noticeKey) notice(noticeKey, noticeDetail);
     if (status) render();
     else renderTelemetryAndArch();
+    if (typeof lastSupportLogPayload !== "undefined" && lastSupportLogPayload) renderSupportLogPreview();
   }
   function safeConsole(value) {
     if (typeof value !== "string") return null;
@@ -3491,12 +3520,118 @@
     }
   }
 
+  let lastSupportLogPayload = null;
+  function copyTextReliable(val) {
+    if (!val) return Promise.resolve(false);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(val).then(() => true).catch(() => copyTextFallback(val));
+    }
+    return Promise.resolve(copyTextFallback(val));
+  }
+  function copyTextFallback(val) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = val;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
   function copyWithFeedback(btnId, val, copiedKey, resetKey) {
-    if (!val || !navigator.clipboard) return;
-    navigator.clipboard.writeText(val).then(() => {
-      if ($(btnId)) $(btnId).textContent = text(copiedKey);
-      setTimeout(() => { if ($(btnId)) $(btnId).textContent = text(resetKey); }, 1800);
-    }).catch(() => {});
+    if (!val) return;
+    copyTextReliable(val).then((ok) => {
+      const btn = $(btnId);
+      if (!btn) return;
+      btn.textContent = text(ok ? copiedKey : "supportLogCopyFailed");
+      setTimeout(() => { if ($(btnId)) $(btnId).textContent = text(resetKey); }, 2000);
+    });
+  }
+  function formatMaskingPill(stats) {
+    if (!stats || typeof stats !== "object") return text("supportLogMaskDefault");
+    const total = Number(stats.total || 0);
+    if (total <= 0) {
+      return locale === "ko" ? "자동 마스킹 적용됨 (민감정보 없음)" : "Auto-masked (no sensitive tokens)";
+    }
+    const parts = [];
+    if (stats.secrets) parts.push(locale === "ko" ? `시크릿 ${stats.secrets}` : `secrets ${stats.secrets}`);
+    const ids = Number(stats.uuids || 0) + Number(stats.identifiers || 0);
+    if (ids) parts.push(locale === "ko" ? `식별자 ${ids}` : `IDs ${ids}`);
+    if (stats.emails) parts.push(locale === "ko" ? `이메일 ${stats.emails}` : `emails ${stats.emails}`);
+    if (stats.ips) parts.push(`IP ${stats.ips}`);
+    if (stats.hosts) parts.push(locale === "ko" ? `호스트 ${stats.hosts}` : `hosts ${stats.hosts}`);
+    const detail = parts.length ? ` (${parts.join(" · ")})` : "";
+    return locale === "ko"
+      ? `자동 마스킹 · ${total}건 치환${detail}`
+      : `Auto-masked · ${total} masked${detail}`;
+  }
+  function activeSupportLogText() {
+    if (!lastSupportLogPayload) return "";
+    const fmt = $("support-log-format")?.value || "text";
+    if (fmt === "json") {
+      return JSON.stringify(lastSupportLogPayload.structured || lastSupportLogPayload, null, 2);
+    }
+    return String(lastSupportLogPayload.text || "");
+  }
+  function renderSupportLogPreview() {
+    const pre = $("support-log-preview");
+    const pill = $("support-log-mask-pill");
+    if (pill) pill.textContent = formatMaskingPill(lastSupportLogPayload?.masking_stats);
+    if (pre) pre.textContent = activeSupportLogText() || text("supportLogUnavailable");
+  }
+  async function loadSupportLog() {
+    const pre = $("support-log-preview");
+    if (pre && !lastSupportLogPayload) pre.textContent = text("supportLogLoading");
+    const lvl = $("support-log-level")?.value || "all";
+    try {
+      lastSupportLogPayload = await request(`support-log?level=${encodeURIComponent(lvl)}`);
+      renderSupportLogPreview();
+    } catch {
+      if (pre) pre.textContent = text("supportLogUnavailable");
+    }
+  }
+  function openSupportLogDrawer() {
+    const drawer = $("support-log-drawer");
+    if (!drawer) return;
+    drawer.hidden = false;
+    loadSupportLog();
+    $("support-log-copy")?.focus({ preventScroll: true });
+  }
+  function closeSupportLogDrawer() {
+    const drawer = $("support-log-drawer");
+    if (drawer) drawer.hidden = true;
+  }
+  if ($("open-support-log")) $("open-support-log").addEventListener("click", openSupportLogDrawer);
+  if ($("support-log-close")) $("support-log-close").addEventListener("click", closeSupportLogDrawer);
+  if ($("support-log-drawer")) {
+    $("support-log-drawer").addEventListener("click", (ev) => {
+      if (ev.target === $("support-log-drawer")) closeSupportLogDrawer();
+    });
+  }
+  if ($("support-log-level")) $("support-log-level").addEventListener("change", () => loadSupportLog());
+  if ($("support-log-format")) $("support-log-format").addEventListener("change", () => renderSupportLogPreview());
+  if ($("support-log-refresh")) $("support-log-refresh").addEventListener("click", () => loadSupportLog());
+  if ($("support-log-copy")) {
+    $("support-log-copy").addEventListener("click", () => {
+      const content = activeSupportLogText();
+      if (content) copyWithFeedback("support-log-copy", content, "supportLogCopied", "supportLogCopy");
+    });
+  }
+  if (!embedded) {
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && $("support-log-drawer") && !$("support-log-drawer").hidden) {
+        ev.preventDefault();
+        closeSupportLogDrawer();
+      }
+    }, listenerOpts);
   }
   if ($("edition-select")) $("edition-select").addEventListener("change", updateEditionHint);
   if ($("stencil-profile-file")) {
@@ -3515,10 +3650,19 @@
   if ($("refresh-preflight")) $("refresh-preflight").addEventListener("click", () => refreshPreflightAndLogs(true));
   if ($("log-level-filter")) $("log-level-filter").addEventListener("change", () => refreshPreflightAndLogs(true));
   if ($("copy-diagnostics")) {
-    $("copy-diagnostics").addEventListener("click", () => copyWithFeedback("copy-diagnostics", JSON.stringify({
-      exported_at: new Date().toISOString(), phase: status?.phase || "unknown",
-      guided_profile: status?.guided_profile || null, preflight: lastPreflight, logs: lastLogs.slice(-100),
-    }, null, 2), "copiedDiagnostics", "copyDiagnostics"));
+    $("copy-diagnostics").addEventListener("click", async () => {
+      try {
+        const lvl = $("log-level-filter")?.value || "all";
+        const bundle = await request(`support-log?level=${encodeURIComponent(lvl)}`);
+        lastSupportLogPayload = bundle;
+        copyWithFeedback("copy-diagnostics", JSON.stringify(bundle.structured || bundle, null, 2), "copiedDiagnostics", "copyDiagnostics");
+      } catch {
+        copyWithFeedback("copy-diagnostics", JSON.stringify({
+          exported_at: new Date().toISOString(), phase: status?.phase || "unknown",
+          logs: lastLogs.slice(-60),
+        }, null, 2), "copiedDiagnostics", "copyDiagnostics");
+      }
+    });
   }
   if ($("show-rollback-plan")) {
     $("show-rollback-plan").addEventListener("click", async () => {
@@ -4234,8 +4378,7 @@
   if ($("dryrun-proceed-live")) $("dryrun-proceed-live").addEventListener("click", () => { pendingLiveIntent = true; submitTargetPlan(); });
   if ($("dryrun-view-logs")) {
     $("dryrun-view-logs").addEventListener("click", () => {
-      if ($("advanced-diag-details")) $("advanced-diag-details").open = true;
-      $("diagnostics-section")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      openSupportLogDrawer();
     });
   }
   if ($("dryrun-edit-target")) $("dryrun-edit-target").addEventListener("click", () => navigateToStep(2));
@@ -4319,6 +4462,9 @@
     },
     refresh() {
       if (!destroyed) { notice(""); loadStatus(true); }
+    },
+    openLogs() {
+      if (!destroyed) openSupportLogDrawer();
     },
   };
   }

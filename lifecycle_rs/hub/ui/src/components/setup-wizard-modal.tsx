@@ -21,12 +21,19 @@ interface MountedSetupWizard {
   setLocale(next: HubLocale): void;
   setTheme(next: "light" | "dark"): void;
   refresh(): void;
+  openLogs(): void;
 }
 
 interface SetupWizardStatusSnapshot {
   phase?: string;
   deployment_ready?: boolean;
   message?: string;
+  log_summary?: {
+    count?: number;
+    has_errors?: boolean;
+    has_warnings?: boolean;
+    has_exec_output?: boolean;
+  } | null;
   execution?: {
     dry_run?: boolean;
     status?: string;
@@ -147,6 +154,7 @@ export function SetupWizardModal({
   const [archTag, setArchTag] = useState("ACA · Self-hosted PG");
   const [wizardPhase, setWizardPhase] = useState<string>("");
   const [dryRunVerified, setDryRunVerified] = useState(false);
+  const [logTone, setLogTone] = useState<"none" | "warn" | "error">("none");
 
   const finishClose = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -195,6 +203,7 @@ export function SetupWizardModal({
     setClosing(false);
     setWizardPhase("");
     setDryRunVerified(false);
+    setLogTone("none");
     mountWizardMarkup(host);
     host.dataset.theme = theme;
     host.lang = launchOptions.lang ?? locale;
@@ -222,6 +231,10 @@ export function SetupWizardModal({
         onStatusChange: (nextStatus: SetupWizardStatusSnapshot) => {
           setWizardPhase(nextStatus?.phase ?? "");
           setDryRunVerified(isDryRunVerifiedStatus(nextStatus));
+          const ls = nextStatus?.log_summary;
+          if (ls?.has_errors) setLogTone("error");
+          else if (ls?.has_warnings) setLogTone("warn");
+          else setLogTone("none");
         },
       });
     }
@@ -245,6 +258,11 @@ export function SetupWizardModal({
       const consumedAt = Number(host.dataset.fdaiEscConsumedAt || "0");
       if (consumedAt > 0 && Date.now() - consumedAt < 120) {
         delete host.dataset.fdaiEscConsumedAt;
+        return true;
+      }
+      const openSupportLog = host.querySelector<HTMLElement>("#support-log-drawer:not([hidden])");
+      if (openSupportLog) {
+        openSupportLog.hidden = true;
         return true;
       }
       const openPerm = host.querySelector<HTMLElement>("#perm-drawer:not([hidden])");
@@ -334,6 +352,20 @@ export function SetupWizardModal({
           </div>
         </div>
         <div class="lc-setup-modal-actions">
+          <button
+            type="button"
+            class="lc-setup-modal-logs"
+            data-log-tone={logTone}
+            onClick={() => wizardRef.current?.openLogs()}
+            title={tr(locale, "View & copy masked install logs", "마스킹된 설치 로그 보기 및 복사")}
+            aria-label={tr(locale, "View & copy masked install logs", "마스킹된 설치 로그 보기 및 복사")}
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 3.5h10M3 7.5h10M3 11.5h6.5" />
+            </svg>
+            <span>{tr(locale, "View logs", "로그 보기")}</span>
+            {logTone !== "none" && <span class="lc-setup-modal-log-dot" aria-hidden="true" />}
+          </button>
           <button
             type="button"
             class="lc-setup-modal-refresh"

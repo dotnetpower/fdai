@@ -1363,6 +1363,16 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "console_entra_app_id": guard.console_entra_app_id,
                     },
                 }));
+                let plan_log = format!(
+                    "Prepared plan ({}: {} + {}, mode={}, region={}, net={}).",
+                    guard.install_target,
+                    sel.runtime_platform,
+                    sel.database_placement,
+                    sel.deployment_mode,
+                    sel.region,
+                    guard.network_access_mode
+                );
+                guard.push_log("info", "plan", &plan_log);
             } else {
                 guard.message = format!(
                     "Updated guided profile: {} + {} ({}) in {}.",
@@ -1388,6 +1398,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 guard.phase = String::from("interrupted");
                 guard.action = Some(String::from("cancel"));
                 guard.message = String::from("Bootstrap execution cancelled by operator.");
+                guard.push_log("warn", "cancel", "Bootstrap execution cancelled by operator.");
                 record_bootstrap_audit(&ctx.hub, "bootstrap_exec_cancelled", "operator_cancelled");
             } else {
                 guard.phase = String::from("idle");
@@ -1404,6 +1415,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 guard.handoff_verification = None;
                 guard.execution = None;
                 guard.message = String::from("Bootstrap setup reset. Select your runtime and database placement to begin.");
+                guard.push_log("info", "reset", "Bootstrap setup session reset by operator.");
             }
             json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
         }
@@ -1622,6 +1634,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     if !approved {
         guard.phase = String::from("idle"); guard.request_id = None; guard.action = None;
         guard.message = String::from("Deployment plan declined. No Azure changes were applied.");
+        guard.push_log("info", "decision", "Deployment plan declined by operator.");
         record_bootstrap_audit(&ctx.hub, "bootstrap_plan_declined", &decision_rev_id);
         return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
     }
@@ -1732,6 +1745,19 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
                 error_code: None,
                 log_tail: String::new(),
             });
+            guard.push_log(
+                "info",
+                "execute",
+                &format!(
+                    "Started {} execution ({}: {} + {}, region={}, job={}).",
+                    if spec.dry_run { "dry-run" } else { "live" },
+                    decision_install_target,
+                    decision_runtime,
+                    decision_db,
+                    decision_region,
+                    job_id
+                ),
+            );
             record_bootstrap_audit(&ctx.hub, "bootstrap_exec_started", &job_id);
             let payload_resp = render_status_payload(&guard, &ctx.hub);
             drop(guard);
@@ -1865,6 +1891,11 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             guard.message = format!(
                 "Approved exact plan ({decision_runtime} + {decision_db} in {decision_region}), but local executor could not start ({code})."
             );
+            guard.push_log(
+                "error",
+                "execute",
+                &format!("Local executor blocked before launch ({code})."),
+            );
             record_bootstrap_audit(&ctx.hub, "bootstrap_exec_blocked", code);
             json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
         }
@@ -1877,6 +1908,8 @@ mod always_on;
 mod diagnostics;
 #[path = "hub_bootstrap_network.rs"]
 mod network;
+#[path = "hub_bootstrap_support_log.rs"]
+mod support_log;
 
 pub fn build_bootstrap_routes_with_defaults(
     hub: Arc<LifecycleHubState>,
@@ -1898,6 +1931,7 @@ pub fn build_bootstrap_routes_with_defaults(
         .route("/setup/api/naming/preview", post(diagnostics::handle_setup_api_naming_preview))
         .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
         .route("/setup/api/logs", get(diagnostics::handle_setup_api_logs))
+        .route("/setup/api/support-log", get(support_log::handle_setup_api_support_log))
         .route("/setup/api/rollback-plan", get(diagnostics::handle_setup_api_rollback_plan))
         .route("/setup/api/abort", post(diagnostics::handle_setup_api_abort))
         .route("/setup/api/actions", post(handle_setup_api_actions))
