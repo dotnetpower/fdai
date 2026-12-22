@@ -155,6 +155,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dist_dir = manifest_dir.join("ui").join("dist");
     println!("cargo:rerun-if-changed={}", dist_dir.display());
     println!("cargo:rerun-if-changed=../../scripts/deployment/azure/deploy-console-azure.sh");
+    println!("cargo:rerun-if-changed=../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh");
+    println!("cargo:rerun-if-changed=../../scripts/deployment/azure/console-installation-licensing.sh");
 
     let mut files = Vec::new();
     if dist_dir.is_dir() {

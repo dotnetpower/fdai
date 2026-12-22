@@ -1551,15 +1551,45 @@ else
   else
     PROVIDERS+=(Microsoft.ContainerService Microsoft.Network)
   fi
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    PROVIDERS+=(Microsoft.Network)
+  fi
   if [[ "$DATABASE_MODE" == "managed" ]]; then
     PROVIDERS+=(Microsoft.DBforPostgreSQL)
   fi
+  # Deduplicate required providers while preserving order.
+  UNIQUE_PROVIDERS=()
   for p in "${PROVIDERS[@]}"; do
+    _seen=0
+    for u in "${UNIQUE_PROVIDERS[@]:-}"; do
+      [[ "$u" == "$p" ]] && _seen=1 && break
+    done
+    [[ "$_seen" -eq 0 ]] && UNIQUE_PROVIDERS+=("$p")
+  done
+  MISSING_PROVIDERS=()
+  for p in "${UNIQUE_PROVIDERS[@]}"; do
     reg_state="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
     if [[ "$reg_state" != "Registered" ]]; then
       az provider register -n "$p" --wait >/dev/null 2>&1 || true
+      reg_state="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
+      if [[ "$reg_state" != "Registered" ]]; then
+        MISSING_PROVIDERS+=("$p")
+      fi
     fi
   done
+  if [[ "${#MISSING_PROVIDERS[@]}" -gt 0 ]]; then
+    echo "ERROR: Required Azure Resource Provider(s) are not registered (${MISSING_PROVIDERS[*]}). Current identity (${ACTIVE_AZ_USER:-unknown}) lacks subscription provider registration permission (Microsoft.Resources/subscriptions/providers/register/action)." >&2
+    {
+      echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---"
+      echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
+      echo "az account set --subscription \"${SUB_ID}\""
+      for mp in "${MISSING_PROVIDERS[@]}"; do
+        echo "az provider register --namespace \"${mp}\" --subscription \"${SUB_ID}\" --wait"
+      done
+      echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
+    } >&2
+    exit 1
+  fi
 
   if az group show -n "$RG" >/dev/null 2>&1; then
     echo "[deploy-console-azure] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
@@ -1984,7 +2014,7 @@ print_azure_rbac_handoff() {
     echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"${ACR_ID}\""
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Reader\" --scope \"/subscriptions/${SUB_ID}\""
-    if [[ -n "${OAI_ID:-}" ]]; then
+    if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 ]]; then
       echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
       echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
     fi
@@ -1994,7 +2024,7 @@ print_azure_rbac_handoff() {
         already_listed=1
       elif [[ "$extra_role" == "Reader" && "$extra_scope" == "/subscriptions/${SUB_ID}" && "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ]]; then
         already_listed=1
-      elif [[ -n "${OAI_ID:-}" && "$extra_role" == "Cognitive Services OpenAI User" && "$extra_scope" == "${OAI_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
+      elif [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 1 && "$extra_role" == "Cognitive Services OpenAI User" && "$extra_scope" == "${OAI_ID}" && ( "$extra_principal" == "${UAMI_CONSOLE_PRINCIPAL}" || "$extra_principal" == "${UAMI_CORE_PRINCIPAL}" ) ]]; then
         already_listed=1
       fi
       if [[ "$already_listed" -eq 0 ]]; then
@@ -2007,6 +2037,11 @@ print_azure_rbac_handoff() {
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Security Reader\" --scope \"/subscriptions/${SUB_ID}\""
     echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
     echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Log Analytics Reader\" --scope \"/subscriptions/${SUB_ID}\""
+    if [[ -n "${OAI_ID:-}" && "${OAI_EXPLICIT:-0}" -eq 0 ]]; then
+      echo "# Optional Azure OpenAI keyless binding (auto-discovered account; grant if you want built-in AI chat bound during install):"
+      echo "az role assignment create --assignee-object-id \"${UAMI_CONSOLE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+      echo "az role assignment create --assignee-object-id \"${UAMI_CORE_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Cognitive Services OpenAI User\" --scope \"${OAI_ID}\""
+    fi
     echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
   } >&2
 }
@@ -2082,13 +2117,17 @@ if [[ "$_UAMI_STAGE_SKIPPED" -eq 0 ]]; then
 fi
 
 # Pre-discover Azure OpenAI / AI Services account (read-only) BEFORE RBAC assignment so a Contributor-only
-# handoff prints ACR, Subscription Reader, and OpenAI User roles together in one single admin handoff.
+# handoff prints ACR, Subscription Reader, and optional OpenAI User roles together in one single admin handoff.
 OAI_RG=""
 OAI_NAME=""
 OAI_ID=""
 OAI_ENDPOINT="${AZURE_OPENAI_ENDPOINT:-}"
 OAI_DEPLOYMENT="${AZURE_OPENAI_DEPLOYMENT_NAME:-}"
 OAI_API_VERSION="${AZURE_OPENAI_API_VERSION:-2024-10-21}"
+OAI_EXPLICIT=0
+if [[ -n "$OAI_ENDPOINT" ]]; then
+  OAI_EXPLICIT=1
+fi
 if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
   OAI_ACCOUNTS_JSON="$(az cognitiveservices account list -o json 2>/dev/null || echo '[]')"
   while IFS=$'\t' read -r cand_rg cand_name cand_id cand_ep; do
@@ -2177,11 +2216,53 @@ if [[ -n "$CORE_SUB_WRITE" ]]; then
 fi
 echo "[deploy-console-azure] Least-privilege RBAC separation verified (${UAMI_CONSOLE}=AcrPull-only, ${UAMI_CORE}=AcrPull+Reader+ReadOnlyObservability)"
 
-# 4b. Assign Cognitive Services OpenAI User to discovered Azure OpenAI / AI Services account (if present)
+# 4b. Assign Cognitive Services OpenAI User to discovered Azure OpenAI / AI Services account (if present).
+# When auto-discovered (OAI_EXPLICIT=0), treat missing roleAssignments/write on a cross-RG/shared OpenAI
+# account as non-blocking: bind keyless OpenAI if the role already exists or can be granted, otherwise skip
+# OpenAI auto-binding with a clear remediation note so split-privilege / RG-scoped installations never deadlock.
+try_optional_openai_role_assignment() {
+  local principal_id="$1"
+  local scope="$2"
+  local label="$3"
+  if az role assignment list \
+    --assignee "$principal_id" \
+    --role "Cognitive Services OpenAI User" \
+    --scope "$scope" \
+    --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+    echo "[deploy-console-azure] RBAC verified: ${label} -> Cognitive Services OpenAI User @ ${scope}"
+    return 0
+  fi
+  local err_out rc
+  set +e
+  err_out="$(az role assignment create \
+    --assignee-object-id "$principal_id" \
+    --assignee-principal-type ServicePrincipal \
+    --role "Cognitive Services OpenAI User" \
+    --scope "$scope" -o none 2>&1)"
+  rc=$?
+  set -e
+  if [[ "$rc" -eq 0 ]] || echo "$err_out" | grep -qi "RoleAssignmentExists"; then
+    echo "[deploy-console-azure] RBAC verified: ${label} -> Cognitive Services OpenAI User @ ${scope}"
+    return 0
+  fi
+  return 1
+}
+
 if [[ -n "$OAI_ID" && -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
-  ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
-  ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CORE"
-  echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
+  if [[ "$OAI_EXPLICIT" -eq 1 ]]; then
+    ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CONSOLE"
+    ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" "$UAMI_CORE"
+    echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
+  else
+    if try_optional_openai_role_assignment "$UAMI_CONSOLE_PRINCIPAL" "$OAI_ID" "$UAMI_CONSOLE" \
+      && try_optional_openai_role_assignment "$UAMI_CORE_PRINCIPAL" "$OAI_ID" "$UAMI_CORE"; then
+      echo "[deploy-console-azure] Selected Azure OpenAI account ${OAI_RG}/${OAI_NAME} (${OAI_ENDPOINT}, deployment=${OAI_DEPLOYMENT})"
+    else
+      echo "[deploy-console-azure] NOTE: skipped optional auto-discovered Azure OpenAI binding for ${OAI_RG}/${OAI_NAME} (lacks roleAssignments/write on ${OAI_ID}; continuing installation without binding OpenAI). To enable keyless OpenAI later, have an Azure RBAC Admin assign 'Cognitive Services OpenAI User' to ${UAMI_CONSOLE} and ${UAMI_CORE} on ${OAI_ID}." >&2
+      OAI_ENDPOINT=""
+      OAI_DEPLOYMENT=""
+    fi
+  fi
 fi
 emit_stage_done identities_rbac
 fi

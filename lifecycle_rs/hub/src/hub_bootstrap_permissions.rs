@@ -34,6 +34,15 @@ pub struct AzurePermissionsProbe {
     pub subscription_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account_user: Option<String>,
+    /// `"subscription"` | `"resource_group"` (when RG-scoped Contributor is detected).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_scope: Option<String>,
+    /// Effective target resource group probed when subscription-level write access is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probed_resource_group: Option<String>,
+    /// Target matrix key (`runtime|db|network`) used to evaluate required Resource Providers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probed_matrix_key: Option<String>,
     /// `"verified"` | `"missing"` | `"unknown"`
     pub subscription_role: String,
     /// `"verified"` | `"handoff_required"` | `"unknown"`
@@ -42,8 +51,8 @@ pub struct AzurePermissionsProbe {
     pub entra_directory: String,
     /// `"verified"` | `"missing"` | `"unknown"`
     pub policy_and_providers: String,
-    /// True when the signed-in identity can provision resources (e.g. Contributor)
-    /// but requires an Azure RBAC Admin or Entra ID Admin handoff for privileged steps.
+    /// True when the signed-in identity can provision resources (e.g. Subscription or RG-scoped Contributor)
+    /// but requires an Azure RBAC Admin, RP Admin, or Entra ID Admin handoff for privileged steps.
     pub split_privilege_mode: bool,
     pub registered_providers: usize,
     pub total_providers: usize,
@@ -199,10 +208,52 @@ pub fn evaluate_entra_app_create_permission(
     "unknown"
 }
 
-/// Evaluates registered provider namespaces against `REQUIRED_RESOURCE_PROVIDERS`.
+/// Returns only the Azure Resource Providers actually required for the selected target matrix.
 #[must_use]
-pub fn evaluate_registered_providers(
+pub fn required_resource_providers_for_matrix(
+    runtime_platform: &str,
+    database_placement: &str,
+    network_access_mode: &str,
+) -> Vec<&'static str> {
+    let mut providers: Vec<&'static str> = vec![
+        "Microsoft.ContainerRegistry",
+        "Microsoft.ManagedIdentity",
+        "Microsoft.OperationalInsights",
+        "Microsoft.Authorization",
+    ];
+    let push_unique = |list: &mut Vec<&'static str>, ns: &'static str| {
+        if !list.contains(&ns) {
+            list.push(ns);
+        }
+    };
+    if runtime_platform.eq_ignore_ascii_case("aks") {
+        push_unique(&mut providers, "Microsoft.ContainerService");
+        push_unique(&mut providers, "Microsoft.Network");
+    } else {
+        push_unique(&mut providers, "Microsoft.App");
+        if database_placement.eq_ignore_ascii_case("postgres-aca")
+            || database_placement.eq_ignore_ascii_case("self-hosted")
+        {
+            push_unique(&mut providers, "Microsoft.Storage");
+            push_unique(&mut providers, "Microsoft.Network");
+        }
+    }
+    if database_placement.eq_ignore_ascii_case("postgres-flex")
+        || database_placement.eq_ignore_ascii_case("managed")
+    {
+        push_unique(&mut providers, "Microsoft.DBforPostgreSQL");
+    }
+    if !network_access_mode.eq_ignore_ascii_case("public") {
+        push_unique(&mut providers, "Microsoft.Network");
+    }
+    providers
+}
+
+/// Evaluates registered provider namespaces against a specific list of required providers.
+#[must_use]
+pub fn evaluate_registered_providers_for_list(
     registered_namespaces: &[String],
+    required_providers: &[&str],
     subscription_id: &str,
 ) -> (usize, usize, Vec<String>, Vec<String>) {
     let reg_set: BTreeSet<String> = registered_namespaces
@@ -211,18 +262,31 @@ pub fn evaluate_registered_providers(
         .filter(|s| !s.is_empty())
         .collect();
     let mut missing = Vec::new();
-    for &req in REQUIRED_RESOURCE_PROVIDERS {
+    for &req in required_providers {
         if !reg_set.contains(&req.to_ascii_lowercase()) {
             missing.push(req.to_string());
         }
     }
-    let total = REQUIRED_RESOURCE_PROVIDERS.len();
+    let total = required_providers.len();
     let registered = total.saturating_sub(missing.len());
     let commands = missing
         .iter()
         .map(|ns| format!("az provider register --namespace {ns} --subscription {subscription_id}"))
         .collect();
     (registered, total, missing, commands)
+}
+
+/// Evaluates registered provider namespaces against `REQUIRED_RESOURCE_PROVIDERS`.
+#[must_use]
+pub fn evaluate_registered_providers(
+    registered_namespaces: &[String],
+    subscription_id: &str,
+) -> (usize, usize, Vec<String>, Vec<String>) {
+    evaluate_registered_providers_for_list(
+        registered_namespaces,
+        REQUIRED_RESOURCE_PROVIDERS,
+        subscription_id,
+    )
 }
 
 #[must_use]
@@ -232,13 +296,36 @@ pub fn build_permissions_probe_summary(
     entra_directory: &str,
     missing_providers: &[String],
 ) -> (bool, String, String) {
+    build_permissions_probe_summary_for_scope(
+        subscription_role,
+        rbac_delegation,
+        entra_directory,
+        missing_providers,
+        None,
+        None,
+    )
+}
+
+#[must_use]
+pub fn build_permissions_probe_summary_for_scope(
+    subscription_role: &str,
+    rbac_delegation: &str,
+    entra_directory: &str,
+    missing_providers: &[String],
+    permission_scope: Option<&str>,
+    probed_resource_group: Option<&str>,
+) -> (bool, String, String) {
+    let is_rg_scoped = permission_scope == Some("resource_group");
     let split_mode = subscription_role == "verified"
-        && (rbac_delegation == "handoff_required" || entra_directory == "handoff_required");
+        && (is_rg_scoped
+            || rbac_delegation == "handoff_required"
+            || entra_directory == "handoff_required"
+            || !missing_providers.is_empty());
     if subscription_role == "missing" {
         return (
             false,
-            String::from("Signed-in account lacks subscription resource provisioning permissions (Contributor or Owner required)."),
-            String::from("로그인된 계정에 구독 리소스 배포 권한(Contributor 또는 Owner)이 없습니다."),
+            String::from("Signed-in account lacks subscription-level provisioning permissions (Contributor or Owner). If you hold RG-scoped Contributor on an existing resource group, enter that resource group in Step 2 and re-run Preflight."),
+            String::from("로그인된 계정에 구독 수준 리소스 배포 권한(Contributor 또는 Owner)이 없습니다. 특정 리소스 그룹(RG)에만 Contributor 권한이 있는 경우, 2단계에 기존 리소스 그룹 이름을 입력한 뒤 사전 점검을 다시 실행하세요."),
         );
     }
     if split_mode {
@@ -252,6 +339,10 @@ pub fn build_permissions_probe_summary(
             needed_en.push("Entra Cloud Application Administrator (for Easy Auth app, or provide an existing Entra App ID)");
             needed_ko.push("Entra Cloud Application Administrator (Easy Auth 앱 등록 또는 기존 Entra App ID 입력)");
         }
+        if !missing_providers.is_empty() && is_rg_scoped {
+            needed_en.push("Azure Subscription Contributor / Owner (to register missing RPs)");
+            needed_ko.push("Azure 구독 Contributor / Owner (미등록 RP 등록)");
+        }
         let rp_note_en = if missing_providers.is_empty() {
             String::new()
         } else {
@@ -262,6 +353,43 @@ pub fn build_permissions_probe_summary(
         } else {
             format!(" · 미등록 RP {}개", missing_providers.len())
         };
+        if is_rg_scoped {
+            let rg_label = probed_resource_group.unwrap_or("target RG");
+            let handoff_en = if needed_en.is_empty() {
+                String::from("privileged subscription steps")
+            } else {
+                needed_en.join(" and ")
+            };
+            let handoff_ko = if needed_ko.is_empty() {
+                String::from("구독 관리자 권한 단계")
+            } else {
+                needed_ko.join(" 및 ")
+            };
+            return (
+                true,
+                format!(
+                    "RG-scoped Contributor verified ({rg_label}): provisioning in this RG is ready; 1-time admin handoff expected for {handoff_en}{rp_note_en}"
+                ),
+                format!(
+                    "RG 범위 Contributor 권한 확인됨 ({rg_label}): 대상 리소스 그룹 배포는 가능하며, 설치 중 {handoff_ko}의 CLI 1회 실행이 필요합니다{rp_note_ko}"
+                ),
+            );
+        }
+        if needed_en.is_empty() {
+            return (
+                false,
+                format!(
+                    "{} required Azure Resource Provider(s) are not yet registered: {}",
+                    missing_providers.len(),
+                    missing_providers.join(", ")
+                ),
+                format!(
+                    "필수 Azure 리소스 공급자(RP) {}개가 아직 등록되지 않았습니다: {}",
+                    missing_providers.len(),
+                    missing_providers.join(", ")
+                ),
+            );
+        }
         return (
             true,
             format!(
@@ -337,10 +465,41 @@ fn is_valid_uuid_like(s: &str) -> bool {
     })
 }
 
+fn is_safe_rg_for_arm_url(rg: &str) -> bool {
+    let trimmed = rg.trim();
+    !trimmed.is_empty()
+        && trimmed.len() <= 90
+        && !trimmed.starts_with('-')
+        && !trimmed.ends_with('.')
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')'))
+}
+
 /// Runs a bounded, read-only live probe against Azure ARM & Microsoft Graph for the active subscription.
 pub async fn probe_azure_bootstrap_permissions(
     subscription_id: &str,
     account_user: Option<&str>,
+) -> Option<AzurePermissionsProbe> {
+    probe_azure_bootstrap_permissions_for_target(
+        subscription_id,
+        account_user,
+        None,
+        "container-apps",
+        "postgres-flex",
+        "private-backends",
+    )
+    .await
+}
+
+/// Target-aware live permission probe supporting RG-scoped Contributor and matrix-specific RP checks.
+pub async fn probe_azure_bootstrap_permissions_for_target(
+    subscription_id: &str,
+    account_user: Option<&str>,
+    target_resource_group: Option<&str>,
+    runtime_platform: &str,
+    database_placement: &str,
+    network_access_mode: &str,
 ) -> Option<AzurePermissionsProbe> {
     if cfg!(test)
         || std::env::var("FDAI_DISABLE_LIVE_AZURE_PROBE").ok().as_deref() == Some("1")
@@ -391,7 +550,7 @@ pub async fn probe_azure_bootstrap_permissions(
         return None;
     }
 
-    let (subscription_role, rbac_delegation) = match arm_res.as_ref() {
+    let (mut subscription_role, rbac_delegation) = match arm_res.as_ref() {
         Some(v) => {
             let (can_prov, can_rbac) = evaluate_arm_permissions_json(v);
             (
@@ -401,8 +560,46 @@ pub async fn probe_azure_bootstrap_permissions(
         }
         None => ("unknown", "unknown"),
     };
+
+    let mut permission_scope: Option<String> = if subscription_role == "verified" {
+        Some(String::from("subscription"))
+    } else {
+        None
+    };
+    let mut probed_rg_out: Option<String> = None;
+
+    // When subscription-level write permission is absent (RG-scoped Contributor),
+    // probe the configured target resource group directly.
+    if subscription_role != "verified" {
+        if let Some(rg) = target_resource_group
+            .map(str::trim)
+            .filter(|s| is_safe_rg_for_arm_url(s))
+        {
+            let rg_perm_url = format!(
+                "https://management.azure.com/subscriptions/{subscription_id}/resourceGroups/{rg}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
+            );
+            let rg_args = ["rest", "--method", "get", "--url", &rg_perm_url, "-o", "json"];
+            if let Some(rg_json) = run_az_json(&rg_args).await {
+                let (can_prov_rg, _) = evaluate_arm_permissions_json(&rg_json);
+                if can_prov_rg {
+                    subscription_role = "verified";
+                    permission_scope = Some(String::from("resource_group"));
+                    probed_rg_out = Some(rg.to_string());
+                }
+            }
+        }
+    }
+
     let entra_directory =
         evaluate_entra_app_create_permission(policy_res.as_ref(), roles_res.as_ref());
+    let required_rps = required_resource_providers_for_matrix(
+        runtime_platform,
+        database_placement,
+        network_access_mode,
+    );
+    let matrix_key = format!(
+        "{runtime_platform}|{database_placement}|{network_access_mode}"
+    );
     let (registered_providers, total_providers, missing_providers, rp_register_commands, policy_and_providers) =
         match provider_res.as_ref().and_then(Value::as_array) {
             Some(arr) => {
@@ -411,24 +608,33 @@ pub async fn probe_azure_bootstrap_permissions(
                     .filter_map(Value::as_str)
                     .map(str::to_string)
                     .collect();
-                let (reg, tot, miss, cmds) = evaluate_registered_providers(&namespaces, subscription_id);
+                let (reg, tot, miss, cmds) = evaluate_registered_providers_for_list(
+                    &namespaces,
+                    &required_rps,
+                    subscription_id,
+                );
                 let st = if miss.is_empty() { "verified" } else { "missing" };
                 (reg, tot, miss, cmds, st)
             }
-            None => (0, REQUIRED_RESOURCE_PROVIDERS.len(), Vec::new(), Vec::new(), "unknown"),
+            None => (0, required_rps.len(), Vec::new(), Vec::new(), "unknown"),
         };
 
-    let (split_privilege_mode, detail, detail_ko) = build_permissions_probe_summary(
+    let (split_privilege_mode, detail, detail_ko) = build_permissions_probe_summary_for_scope(
         subscription_role,
         rbac_delegation,
         entra_directory,
         &missing_providers,
+        permission_scope.as_deref(),
+        probed_rg_out.as_deref(),
     );
 
     Some(AzurePermissionsProbe {
         checked_at: format_unix_rfc3339(now_unix_secs()),
         subscription_id: subscription_id.to_string(),
         account_user: account_user.map(str::to_string),
+        permission_scope,
+        probed_resource_group: probed_rg_out,
+        probed_matrix_key: Some(matrix_key),
         subscription_role: subscription_role.to_string(),
         rbac_delegation: rbac_delegation.to_string(),
         entra_directory: entra_directory.to_string(),
@@ -687,12 +893,118 @@ pub fn evaluate_rbac_handoff_verification(
     }
 }
 
+/// Parses `az provider register --namespace ...` commands from an `azure_provider_admin` handoff block.
+#[must_use]
+pub fn parse_provider_handoff_commands(handoff_commands: &str) -> Vec<String> {
+    let mut namespaces = Vec::new();
+    for raw_line in handoff_commands.lines() {
+        let line = raw_line.trim();
+        if line.starts_with('#') || !line.starts_with("az provider register") {
+            continue;
+        }
+        let ns = extract_quoted_flag(line, "--namespace")
+            .or_else(|| extract_quoted_flag(line, "-n"));
+        if let Some(ns) = ns.filter(|s| !s.is_empty()) {
+            if !namespaces.iter().any(|x: &String| x.eq_ignore_ascii_case(&ns)) {
+                namespaces.push(ns);
+            }
+        }
+    }
+    namespaces
+}
+
+/// Evaluates whether every required Resource Provider namespace from a handoff block is Registered.
+#[must_use]
+pub fn evaluate_provider_handoff_verification(
+    required_namespaces: &[String],
+    registered_namespaces: &[String],
+) -> HandoffVerificationResult {
+    let reg_set: BTreeSet<String> = registered_namespaces
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut items = Vec::new();
+    for ns in required_namespaces {
+        let ok = reg_set.contains(&ns.to_ascii_lowercase());
+        items.push(HandoffCheckItem {
+            label: format!("Resource Provider: {ns}"),
+            required: true,
+            verified: ok,
+            detail: if ok {
+                String::from("Registered")
+            } else {
+                String::from("NotRegistered — awaiting subscription admin registration")
+            },
+        });
+    }
+    let required_total = items.len();
+    let required_verified = items.iter().filter(|i| i.verified).count();
+    let verified = required_total > 0 && required_verified == required_total;
+    let (summary, summary_ko) = if verified {
+        (
+            format!("All {required_verified}/{required_total} required Azure Resource Providers are Registered. You can now click Resume."),
+            format!("필수 Azure 리소스 공급자 {required_verified}/{required_total}개가 모두 등록(Registered)되었습니다. 이제 '작업 재개'를 누르세요."),
+        )
+    } else {
+        (
+            format!("{required_verified}/{required_total} required Azure Resource Providers registered. Have a Subscription Contributor/Owner run the `az provider register` commands above, then verify again."),
+            format!("필수 Azure 리소스 공급자 {required_verified}/{required_total}개만 등록되었습니다. 구독 Contributor/Owner 계정으로 위 `az provider register` 명령을 실행한 뒤 다시 확인하세요."),
+        )
+    };
+    HandoffVerificationResult {
+        checked_at: format_unix_rfc3339(now_unix_secs()),
+        category: String::from("azure_provider_registration_denied"),
+        verified,
+        required_total,
+        required_verified,
+        optional_total: 0,
+        optional_verified: 0,
+        items,
+        summary,
+        summary_ko,
+    }
+}
+
 /// Runs live read-only verification for the active privileged handoff block.
 pub async fn verify_privileged_handoff(
     category: &str,
     handoff_commands: &str,
     subscription_id: Option<&str>,
 ) -> HandoffVerificationResult {
+    if category == "azure_provider_registration_denied" {
+        let required_ns = parse_provider_handoff_commands(handoff_commands);
+        let reg_res = if let Some(sub) = subscription_id.filter(|s| is_valid_uuid_like(s)) {
+            run_az_json(&[
+                "provider",
+                "list",
+                "--subscription",
+                sub,
+                "--query",
+                "[?registrationState=='Registered'].namespace",
+                "-o",
+                "json",
+            ])
+            .await
+        } else {
+            run_az_json(&[
+                "provider",
+                "list",
+                "--query",
+                "[?registrationState=='Registered'].namespace",
+                "-o",
+                "json",
+            ])
+            .await
+        };
+        let registered: Vec<String> = reg_res
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|v| v.as_str().map(str::to_string))
+            .collect();
+        return evaluate_provider_handoff_verification(&required_ns, &registered);
+    }
     if category == "rbac_role_assignment_denied" {
         let parsed = parse_rbac_handoff_commands(handoff_commands);
         let mut by_assignee: BTreeMap<String, Vec<Value>> = BTreeMap::new();
@@ -995,5 +1307,77 @@ az ad app owner add --id "$APP_ID" --owner-object-id "06bda9ea-890b-429d-b613-31
             Some("06bda9ea-890b-429d-b613-31e3de832403")
         );
         assert!(parsed.app_id.is_none());
+    }
+
+    #[test]
+    fn required_providers_for_matrix_excludes_unused_aks_and_managed_pg_providers() {
+        let aca_self =
+            required_resource_providers_for_matrix("container-apps", "postgres-aca", "private-backends");
+        assert!(aca_self.contains(&"Microsoft.App"));
+        assert!(aca_self.contains(&"Microsoft.ContainerRegistry"));
+        assert!(aca_self.contains(&"Microsoft.Storage"));
+        assert!(aca_self.contains(&"Microsoft.Network"));
+        assert!(!aca_self.contains(&"Microsoft.ContainerService"));
+        assert!(!aca_self.contains(&"Microsoft.DBforPostgreSQL"));
+        assert!(!aca_self.contains(&"Microsoft.KeyVault"));
+        assert!(!aca_self.contains(&"Microsoft.CognitiveServices"));
+
+        let aks_flex =
+            required_resource_providers_for_matrix("aks", "postgres-flex", "private-backends");
+        assert!(aks_flex.contains(&"Microsoft.ContainerService"));
+        assert!(aks_flex.contains(&"Microsoft.DBforPostgreSQL"));
+        assert!(!aks_flex.contains(&"Microsoft.App"));
+    }
+
+    #[test]
+    fn rg_scoped_contributor_summary_enables_split_privilege_mode() {
+        let (split, en, ko) = build_permissions_probe_summary_for_scope(
+            "verified",
+            "handoff_required",
+            "unknown",
+            &[String::from("Microsoft.App")],
+            Some("resource_group"),
+            Some("rg-app-dev"),
+        );
+        assert!(split);
+        assert!(en.contains("RG-scoped Contributor verified (rg-app-dev)"));
+        assert!(ko.contains("RG 범위 Contributor 권한 확인됨 (rg-app-dev)"));
+    }
+
+    #[test]
+    fn parse_and_verify_provider_handoff_checks_registered_namespaces() {
+        let cmds = r#"
+# Run as Azure Subscription Contributor or Owner (subscription scope):
+az account set --subscription "11111111-1111-1111-1111-111111111111"
+az provider register --namespace "Microsoft.App" --subscription "11111111-1111-1111-1111-111111111111" --wait
+az provider register --namespace "Microsoft.Storage" --subscription "11111111-1111-1111-1111-111111111111" --wait
+"#;
+        let parsed = parse_provider_handoff_commands(cmds);
+        assert_eq!(parsed, vec!["Microsoft.App", "Microsoft.Storage"]);
+
+        let partial = evaluate_provider_handoff_verification(
+            &parsed,
+            &[String::from("Microsoft.App")],
+        );
+        assert!(!partial.verified);
+        assert_eq!(partial.required_verified, 1);
+        assert_eq!(partial.required_total, 2);
+
+        let full = evaluate_provider_handoff_verification(
+            &parsed,
+            &[String::from("microsoft.app"), String::from("Microsoft.Storage")],
+        );
+        assert!(full.verified);
+        assert_eq!(full.required_verified, 2);
+
+        let log = "\
+ERROR: Required Azure Resource Provider(s) are not registered (Microsoft.App Microsoft.Storage).\n\
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---\n\
+az provider register --namespace \"Microsoft.App\" --subscription \"11111111-1111-1111-1111-111111111111\" --wait\n\
+--- FDAI_PRIVILEGED_HANDOFF_END ---";
+        let diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(log);
+        assert_eq!(diag.category, "azure_provider_registration_denied");
+        assert!(diag.is_handoff);
+        assert!(!diag.retryable);
     }
 }

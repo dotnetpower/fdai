@@ -2635,7 +2635,7 @@
         }
         const meter = $("provision-meter");
         if (meter) {
-          const isHandoffMeter = Boolean(status?.last_failure_diagnosis?.is_handoff || ["rbac_role_assignment_denied", "entra_app_permission_denied"].includes(status?.last_failure_diagnosis?.category));
+          const isHandoffMeter = Boolean(status?.last_failure_diagnosis?.is_handoff || ["rbac_role_assignment_denied", "entra_app_permission_denied", "azure_provider_registration_denied"].includes(status?.last_failure_diagnosis?.category));
           meter.className = `provision-meter${isHandoffMeter ? " is-handoff" : (["failed", "blocked"].includes(status?.phase) ? " is-failed" : "")}${status?.phase === "ready" && status?.deployment_ready ? " is-done" : ""}`;
           meter.setAttribute("aria-valuenow", String(pct));
         }
@@ -3146,7 +3146,8 @@
       diagInfo && typeof diagInfo === "object" && (
         diagInfo.is_handoff === true ||
         diagInfo.category === "rbac_role_assignment_denied" ||
-        diagInfo.category === "entra_app_permission_denied"
+        diagInfo.category === "entra_app_permission_denied" ||
+        diagInfo.category === "azure_provider_registration_denied"
       ) && ["blocked", "failed"].includes(phase)
     );
     const phaseKey = phase === "review" ? "reviewPhase" :
@@ -3337,7 +3338,7 @@
     if (diagCard) {
       if (diag && typeof diag === "object" && diag.category) {
         diagCard.hidden = false;
-        const cardHandoff = Boolean(diag.is_handoff || diag.category === "rbac_role_assignment_denied" || diag.category === "entra_app_permission_denied");
+        const cardHandoff = Boolean(diag.is_handoff || diag.category === "rbac_role_assignment_denied" || diag.category === "entra_app_permission_denied" || diag.category === "azure_provider_registration_denied");
         diagCard.dataset.handoff = String(cardHandoff);
         if ($("failure-diag-heading")) {
           const headingKey = cardHandoff ? "handoffDiagTitle" : "failureDiagTitle";

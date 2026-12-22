@@ -21,7 +21,7 @@ use crate::hub_bootstrap_exec::{
     DEFAULT_EXEC_TIMEOUT_SECS,
 };
 use crate::hub_bootstrap_permissions::{
-    probe_azure_bootstrap_permissions, verify_privileged_handoff, AzurePermissionsProbe,
+    probe_azure_bootstrap_permissions_for_target, verify_privileged_handoff, AzurePermissionsProbe,
     HandoffVerificationResult,
 };
 use crate::hub_state::{
@@ -812,10 +812,62 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 }).await;
                 let refreshed = probe_active_azure_accounts_with_preference(None, tenant_bg.as_deref()).await;
                 if let Some(first) = refreshed.first() { sync_hub_entra_from_account(&ctx_bg.hub, first); }
+                let (target_rg, rt, db, net) = ctx_bg
+                    .session
+                    .read()
+                    .ok()
+                    .map(|s| {
+                        let sub_opt = refreshed
+                            .first()
+                            .and_then(|a| a.get("id"))
+                            .and_then(Value::as_str);
+                        let sel = BootstrapMatrixSelection {
+                            runtime_platform: s.runtime_platform.clone(),
+                            database_placement: s.database_placement.clone(),
+                            deployment_mode: s.deployment_mode.clone(),
+                            region: s.region.clone(),
+                        };
+                        let planned = resolve_planned_resources_with_network(
+                            &sel,
+                            sub_opt,
+                            s.resource_group.as_deref(),
+                            s.vnet_name.as_deref(),
+                            s.vnet_cidr.as_deref(),
+                            &s.network_access_mode,
+                            &s.naming,
+                        );
+                        let rg = planned
+                            .iter()
+                            .find(|r| r.key == "resource_group")
+                            .map(|r| r.name.clone())
+                            .or_else(|| s.resource_group.clone());
+                        (
+                            rg,
+                            s.runtime_platform.clone(),
+                            s.database_placement.clone(),
+                            s.network_access_mode.clone(),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        (
+                            None,
+                            String::from("container-apps"),
+                            String::from("postgres-flex"),
+                            String::from("private-backends"),
+                        )
+                    });
                 let perm_probe = if let Some(first) = refreshed.first() {
                     let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
                     let user = first.get("user").and_then(Value::as_str);
-                    probe_azure_bootstrap_permissions(sub_id, user).await
+                    probe_azure_bootstrap_permissions_for_target(
+                        sub_id,
+                        user,
+                        target_rg.as_deref(),
+                        &rt,
+                        &db,
+                        &net,
+                    )
+                    .await
                 } else {
                     None
                 };
@@ -833,10 +885,62 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             return json_resp(StatusCode::OK, &resp_val);
         }
         if let Some(first) = probed.first() { sync_hub_entra_from_account(&ctx.hub, first); }
+        let (target_rg, rt, db, net) = ctx
+            .session
+            .read()
+            .ok()
+            .map(|s| {
+                let sub_opt = probed
+                    .first()
+                    .and_then(|a| a.get("id"))
+                    .and_then(Value::as_str);
+                let sel = BootstrapMatrixSelection {
+                    runtime_platform: s.runtime_platform.clone(),
+                    database_placement: s.database_placement.clone(),
+                    deployment_mode: s.deployment_mode.clone(),
+                    region: s.region.clone(),
+                };
+                let planned = resolve_planned_resources_with_network(
+                    &sel,
+                    sub_opt,
+                    s.resource_group.as_deref(),
+                    s.vnet_name.as_deref(),
+                    s.vnet_cidr.as_deref(),
+                    &s.network_access_mode,
+                    &s.naming,
+                );
+                let rg = planned
+                    .iter()
+                    .find(|r| r.key == "resource_group")
+                    .map(|r| r.name.clone())
+                    .or_else(|| s.resource_group.clone());
+                (
+                    rg,
+                    s.runtime_platform.clone(),
+                    s.database_placement.clone(),
+                    s.network_access_mode.clone(),
+                )
+            })
+            .unwrap_or_else(|| {
+                (
+                    None,
+                    String::from("container-apps"),
+                    String::from("postgres-flex"),
+                    String::from("private-backends"),
+                )
+            });
         let perm_probe = if let Some(first) = probed.first() {
             let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
             let user = first.get("user").and_then(Value::as_str);
-            probe_azure_bootstrap_permissions(sub_id, user).await
+            probe_azure_bootstrap_permissions_for_target(
+                sub_id,
+                user,
+                target_rg.as_deref(),
+                &rt,
+                &db,
+                &net,
+            )
+            .await
         } else {
             None
         };
