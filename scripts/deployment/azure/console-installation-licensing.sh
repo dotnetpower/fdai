@@ -214,10 +214,11 @@ apply_in_place_edition_upgrade() {
   fi
   if [[ "$RUNTIME" == "aca" ]]; then
     if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && -n "$LICENSING_CREDENTIAL" ]]; then
-      # ARM receives secret values via stdin only, never in CLI arguments or logs.
+      # Merge existing secret values via POST listSecrets in memory pipe (GET omits non-KV values).
       local core_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_core}?api-version=2025-01-01"
+      local core_list_secrets_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_core}/listSecrets?api-version=2025-01-01"
       local existing_secrets
-      existing_secrets="$(az rest --method get --uri "$core_url" --query 'properties.configuration.secrets[].{name:name,keyVaultUrl:keyVaultUrl,identity:identity}' -o json 2>/dev/null || echo '[]')"
+      existing_secrets="$(az rest --method post --uri "$core_list_secrets_url" --query 'value' -o json 2>/dev/null || echo '[]')"
       jq -cn --argjson existing "$existing_secrets" \
         --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
         {properties: {configuration: {secrets: (
@@ -243,6 +244,42 @@ apply_in_place_edition_upgrade() {
       --remove-env-vars FDAI_STENCIL_ENABLED_PANELS -o none 2>/dev/null || true
     az containerapp update -g "$RG" -n "$ca_operator" \
       --set-env-vars "${env_list[@]}" -o none
+
+    # Independent ACA convergence & live /readyz stencil readback verification
+    local app prov latest ready
+    for app in "$ca_console" "$ca_operator"; do
+      local converged=0
+      for _ in $(seq 1 24); do
+        prov="$(az containerapp show -g "$RG" -n "$app" --query properties.provisioningState -o tsv 2>/dev/null || echo '')"
+        latest="$(az containerapp show -g "$RG" -n "$app" --query properties.latestRevisionName -o tsv 2>/dev/null || echo '')"
+        ready="$(az containerapp show -g "$RG" -n "$app" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || echo '')"
+        if [[ "$prov" == "Failed" || "$prov" == "Canceled" ]]; then
+          echo "ERROR: ACA app '${app}' failed convergence (provisioningState=${prov})." >&2
+          return 1
+        fi
+        if [[ "$prov" == "Succeeded" && -n "$ready" && "$ready" == "$latest" ]]; then
+          converged=1
+          break
+        fi
+        sleep 5
+      done
+      if [[ "$converged" -ne 1 ]]; then
+        echo "ERROR: ACA app '${app}' timed out waiting for stencil revision convergence." >&2
+        return 1
+      fi
+    done
+    local console_fqdn ready_json observed_stencil
+    console_fqdn="$(az containerapp show -g "$RG" -n "$ca_console" --query properties.configuration.ingress.fqdn -o tsv 2>/dev/null || true)"
+    if [[ -n "$console_fqdn" && "${VERIFY_LIVE:-1}" -eq 1 ]]; then
+      ready_json="$(curl --proto '=https' --tlsv1.2 -fsS -m 10 "https://${console_fqdn}/readyz" 2>/dev/null || true)"
+      if [[ -n "$ready_json" ]]; then
+        observed_stencil="$(jq -r '.stencil.stencilId // .stencil.stencil_id // .stencil.edition // empty' <<<"$ready_json" 2>/dev/null || true)"
+        if [[ -n "$observed_stencil" && "$observed_stencil" != "${STENCIL_ID_PARSED:-$target_ed}" ]]; then
+          echo "ERROR: Console /readyz reported active stencil '${observed_stencil}', expected '${STENCIL_ID_PARSED:-$target_ed}'." >&2
+          return 1
+        fi
+      fi
+    fi
   else
     az aks get-credentials -g "$RG" -n "${AKS_CLUSTER:-aks-fdai}" --overwrite-existing >/dev/null
     if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && -n "$LICENSING_CREDENTIAL" ]]; then
@@ -259,6 +296,75 @@ apply_in_place_edition_upgrade() {
     kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s
   fi
   echo "[deploy-console-azure] In-place edition upgrade converged to '${target_ed}' (DB and Entra preserved)."
+}
+
+# Optional Lifecycle Agent deployment (`--with-lifecycle-agent`) so Lite and Enterprise
+# installations auto-report edition/topology state and reconcile signed Hub Plans.
+deploy_lifecycle_agent() {
+  [[ "${WITH_LIFECYCLE_AGENT:-0}" -eq 1 ]] || return 0
+  local inst_id="${LIFECYCLE_INSTALLATION_ID:-site-${INSTALLATION_BINDING:0:16}}"
+  local agent_image="${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
+  if [[ "$RUNTIME" == "aca" ]]; then
+    local ca_agent="${CA_AGENT_NAME:-ca-fdai-lifecycle-agent}"
+    local console_url="https://${CONSOLE_FQDN:-}"
+    local agent_env=(
+      "FDAI_AGENT_RUNTIME=aca"
+      "FDAI_AGENT_HUB_URL=${LIFECYCLE_HUB_URL}"
+      "FDAI_AGENT_INSTALLATION_ID=${inst_id}"
+      "FDAI_AGENT_HUB_KEY_ID=${LIFECYCLE_HUB_KEY_ID}"
+      "FDAI_AGENT_HUB_PUBLIC_KEY_B64=${LIFECYCLE_HUB_PUBLIC_KEY_B64}"
+      "FDAI_AGENT_REGISTRY=${ACR_LOGIN}"
+      "FDAI_AGENT_ACA_SUBSCRIPTION_ID=${SUB_ID}"
+      "FDAI_AGENT_ACA_RESOURCE_GROUP=${RG}"
+      "FDAI_AGENT_ACA_CONSOLE_URL=${console_url}"
+      "FDAI_AGENT_ALLOWED_ENTITIES=${inst_id}-core"
+      "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
+    )
+    if az containerapp show -g "$RG" -n "$ca_agent" >/dev/null 2>&1; then
+      az containerapp update -g "$RG" -n "$ca_agent" --image "$agent_image" \
+        --set-env-vars "${agent_env[@]}" -o none
+    else
+      az containerapp create -g "$RG" -n "$ca_agent" --environment "$ENV_NAME" \
+        --image "$agent_image" --user-assigned "$UAMI_CORE_ID" \
+        --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CORE_ID" \
+        --min-replicas 1 --max-replicas 1 --cpu 0.25 --memory 0.5Gi \
+        --env-vars "${agent_env[@]}" -o none
+    fi
+    echo "[deploy-console-azure] Lifecycle Agent '${ca_agent}' configured for Hub '${LIFECYCLE_HUB_URL}' (installation=${inst_id})."
+  else
+    kubectl -n "$K8S_NAMESPACE" apply -f - <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fdai-lifecycle-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: fdai-lifecycle-agent }
+  template:
+    metadata:
+      labels:
+        app: fdai-lifecycle-agent
+        azure.workload.identity/use: "true"
+    spec:
+      serviceAccountName: fdai-core-sa
+      containers:
+        - name: lifecycle-agent
+          image: "${agent_image}"
+          args: ["daemon"]
+          env:
+            - { name: FDAI_AGENT_RUNTIME, value: "k8s" }
+            - { name: FDAI_AGENT_NAMESPACE, value: "${K8S_NAMESPACE}" }
+            - { name: FDAI_AGENT_HUB_URL, value: "${LIFECYCLE_HUB_URL}" }
+            - { name: FDAI_AGENT_INSTALLATION_ID, value: "${inst_id}" }
+            - { name: FDAI_AGENT_HUB_KEY_ID, value: "${LIFECYCLE_HUB_KEY_ID}" }
+            - { name: FDAI_AGENT_HUB_PUBLIC_KEY_B64, value: "${LIFECYCLE_HUB_PUBLIC_KEY_B64}" }
+            - { name: FDAI_AGENT_REGISTRY, value: "${ACR_LOGIN}" }
+            - { name: FDAI_AGENT_ALLOWED_ENTITIES, value: "${inst_id}-core" }
+EOF
+    kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-lifecycle-agent --timeout=180s
+    echo "[deploy-console-azure] Lifecycle Agent deployment/fdai-lifecycle-agent ready (installation=${inst_id})."
+  fi
 }
 
 application_image() {

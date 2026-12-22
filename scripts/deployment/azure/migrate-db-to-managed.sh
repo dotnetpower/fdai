@@ -4,7 +4,8 @@
 #
 # Preserves audit_log hash chains, ontology state, licensing_trial anchors, and
 # licensing_accepted_carrier receipts. Aborts and restores original workloads on any
-# row-count or integrity mismatch. Never exposes passwords or DSNs in CLI argv.
+# failure, row-count mismatch, or audit hash-chain break. Never exposes passwords or
+# DSNs in CLI argv (uses ARM stdin PUT/PATCH and chmod-0600 PGPASSFILE).
 
 set -euo pipefail
 set +x
@@ -23,9 +24,9 @@ AKS_CLUSTER=""
 CA_CORE_NAME="ca-fdai-core"
 CA_OPERATOR_NAME="ca-fdai-operator"
 CA_CONSOLE_NAME="ca-fdai-console-v1"
-CA_POSTGRES_NAME="ca-fdai-postgres"
 PG_USER="fdaiadmin"
 PG_DB="fdai"
+ALLOW_AZURE_SERVICES=1
 DRY_RUN=0
 AUTO_YES=0
 
@@ -40,6 +41,7 @@ Usage: scripts/deployment/azure/migrate-db-to-managed.sh \
   [--target-pg-rg <rg>] \
   [--k8s-namespace <ns>] \
   [--aks-cluster <name>] \
+  [--no-allow-azure-services] \
   [--dry-run] [--yes]
 EOF
 }
@@ -59,7 +61,7 @@ while [[ $# -gt 0 ]]; do
     --ca-core-name) CA_CORE_NAME="$2"; shift 2 ;;
     --ca-operator-name) CA_OPERATOR_NAME="$2"; shift 2 ;;
     --ca-console-name) CA_CONSOLE_NAME="$2"; shift 2 ;;
-    --ca-postgres-name) CA_POSTGRES_NAME="$2"; shift 2 ;;
+    --no-allow-azure-services) ALLOW_AZURE_SERVICES=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     --yes) AUTO_YES=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -73,12 +75,8 @@ case "$RUNTIME" in
   *) echo "ERROR: --runtime must be aca or aks, got '$RUNTIME'" >&2; exit 2 ;;
 esac
 
-if [[ -z "$RG" ]]; then
-  echo "ERROR: --resource-group is required." >&2
-  exit 2
-fi
-if [[ ! "$RG" =~ ^[A-Za-z0-9._()-]{1,90}$ ]]; then
-  echo "ERROR: invalid --resource-group '$RG'." >&2
+if [[ -z "$RG" || ! "$RG" =~ ^[A-Za-z0-9._()-]{1,90}$ ]]; then
+  echo "ERROR: valid --resource-group is required." >&2
   exit 2
 fi
 
@@ -103,7 +101,8 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "  target_pg_rg        : ${TARGET_PG_RG}"
   echo "  target_pg_server    : ${TARGET_PG_SERVER} (${TARGET_PG_TIER}/${TARGET_PG_SKU})"
   echo "  verified_tables     : ${CRITICAL_TABLES[*]}"
-  echo "  steps               : 1.Provision/attach Managed PG (+vector) -> 2.Freeze Core/Operator writes -> 3.pg_dump/pg_restore -> 4.Verify row counts & licensing anchors -> 5.Cut over secrets via stdin ARM/K8s patch -> 6.Unfreeze & verify /healthz"
+  echo "  secret_hygiene      : ARM stdin PUT/PATCH + listSecrets merge + chmod-0600 PGPASSFILE (zero argv secrets)"
+  echo "  steps               : 1.Provision/attach Managed PG (+vector) -> 2.Freeze Core/Operator (with ERR auto-restore trap) -> 3.pg_dump/pg_restore -> 4.Verify row counts + audit hash-chain continuity -> 5.Cut over secrets (listSecrets merge) & restart all 3 apps"
   exit 0
 fi
 
@@ -130,53 +129,94 @@ if [[ -t 0 && "$AUTO_YES" -ne 1 ]]; then
 fi
 
 WORKDIR="$(mktemp -d)"
-trap 'rm -rf "$WORKDIR"' EXIT
+chmod 700 "$WORKDIR"
 DUMP_FILE="$WORKDIR/fdai.dump"
 PW_FILE="$WORKDIR/target.pw"
 DSN_FILE="$WORKDIR/target.dsn"
+DST_PGPASS="$WORKDIR/dst.pgpass"
+WORKLOADS_FROZEN=0
 
-# 1. Provision or attach target Managed PostgreSQL Flexible Server
+restore_replicas() {
+  if [[ "$WORKLOADS_FROZEN" -eq 1 ]]; then
+    echo "[migrate-db-to-managed] Restoring frozen Core/Operator replicas..." >&2
+    if [[ "$RUNTIME" == "aca" ]]; then
+      az containerapp update -g "$RG" -n "$CA_CORE_NAME" --min-replicas 1 --max-replicas 2 -o none 2>/dev/null || true
+      az containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --min-replicas 1 --max-replicas 2 -o none 2>/dev/null || true
+    else
+      kubectl -n "$K8S_NAMESPACE" scale deployment/fdai-core-control-plane deployment/fdai-operator-service --replicas=1 >/dev/null 2>&1 || true
+    fi
+    WORKLOADS_FROZEN=0
+  fi
+}
+
+cleanup_on_exit() {
+  local rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    restore_replicas
+  fi
+  rm -rf "$WORKDIR"
+  exit "$rc"
+}
+trap cleanup_on_exit EXIT
+
+# Require owner-only PG connection files (never passwords in CLI argv)
+if [[ -z "${FDAI_SOURCE_PG_HOST:-}" || -z "${FDAI_SOURCE_PG_USER:-}" || -z "${FDAI_SOURCE_PG_PASSFILE:-}" || ! -r "${FDAI_SOURCE_PG_PASSFILE}" ]]; then
+  echo "ERROR: set FDAI_SOURCE_PG_HOST, FDAI_SOURCE_PG_USER, and owner-only FDAI_SOURCE_PG_PASSFILE (chmod 600 pgpass file) before live cutover." >&2
+  exit 2
+fi
+SRC_PG_PORT="${FDAI_SOURCE_PG_PORT:-5432}"
+SRC_PG_DB="${FDAI_SOURCE_PG_DB:-$PG_DB}"
+SRC_PG_SSLMODE="${FDAI_SOURCE_PG_SSLMODE:-prefer}"
+
+# 1. Provision or attach target Managed PostgreSQL Flexible Server via ARM stdin (zero argv passwords)
+PG_ARM_URL="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${TARGET_PG_RG}/providers/Microsoft.DBforPostgreSQL/flexibleServers/${TARGET_PG_SERVER}?api-version=2024-08-01"
 if ! az postgres flexible-server show -g "$TARGET_PG_RG" -n "$TARGET_PG_SERVER" >/dev/null 2>&1; then
   openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24 > "$PW_FILE"
-  az postgres flexible-server create \
-    -g "$TARGET_PG_RG" -n "$TARGET_PG_SERVER" -l "$REGION" \
-    --tier "$TARGET_PG_TIER" --sku-name "$TARGET_PG_SKU" \
-    --version 16 --storage-size 64 \
-    --admin-user "$PG_USER" --admin-password "$(cat "$PW_FILE")" \
-    --yes -o none
+  chmod 600 "$PW_FILE"
+  jq -cn --arg loc "$REGION" --arg tier "$TARGET_PG_TIER" --arg sku "$TARGET_PG_SKU" \
+    --arg admin "$PG_USER" --rawfile pw "$PW_FILE" '
+    {
+      location: $loc,
+      sku: { name: $sku, tier: $tier },
+      properties: {
+        version: "16",
+        administratorLogin: $admin,
+        administratorLoginPassword: $pw,
+        storage: { storageSizeGB: 64 },
+        backup: { backupRetentionDays: 7, geoRedundantBackup: "Disabled" },
+        highAvailability: { mode: "Disabled" }
+      }
+    }' | az rest --method put --uri "$PG_ARM_URL" --body @/dev/stdin --headers Content-Type=application/json --output none
+  for _ in $(seq 1 48); do
+    pg_state="$(az postgres flexible-server show -g "$TARGET_PG_RG" -n "$TARGET_PG_SERVER" --query state -o tsv 2>/dev/null || echo '')"
+    if [[ "$pg_state" == "Ready" ]]; then break; fi
+    sleep 10
+  done
   az postgres flexible-server db create -g "$TARGET_PG_RG" -s "$TARGET_PG_SERVER" -d "$PG_DB" -o none
   az postgres flexible-server parameter set \
     -g "$TARGET_PG_RG" -s "$TARGET_PG_SERVER" \
     --name azure.extensions --value "VECTOR,PG_TRGM,UUID-OSSP" -o none
+  if [[ "$ALLOW_AZURE_SERVICES" -eq 1 ]]; then
+    az postgres flexible-server firewall-rule create -g "$TARGET_PG_RG" -n "$TARGET_PG_SERVER" \
+      --rule-name AllowAzureServices --start-ip-address 0.0.0.0 --end-ip-address 0.0.0.0 -o none 2>/dev/null || true
+  fi
 else
   if [[ -z "${FDAI_TARGET_PG_PASSWORD_FILE:-}" || ! -r "${FDAI_TARGET_PG_PASSWORD_FILE}" ]]; then
     echo "ERROR: existing Managed PG '${TARGET_PG_SERVER}' requires FDAI_TARGET_PG_PASSWORD_FILE (owner-only readable)." >&2
     exit 2
   fi
   cp "$FDAI_TARGET_PG_PASSWORD_FILE" "$PW_FILE"
+  chmod 600 "$PW_FILE"
 fi
 
 PG_HOST="${TARGET_PG_SERVER}.postgres.database.azure.com"
+printf '%s:5432:%s:%s:%s\n' "$PG_HOST" "$PG_DB" "$PG_USER" "$(tr -d '\r\n' < "$PW_FILE")" > "$DST_PGPASS"
+chmod 600 "$DST_PGPASS"
 printf 'postgresql://%s:%s@%s:5432/%s?sslmode=require' \
-  "$PG_USER" "$(cat "$PW_FILE")" "$PG_HOST" "$PG_DB" > "$DSN_FILE"
+  "$PG_USER" "$(tr -d '\r\n' < "$PW_FILE")" "$PG_HOST" "$PG_DB" > "$DSN_FILE"
+chmod 600 "$DSN_FILE"
 
-if [[ -z "${FDAI_SOURCE_PG_DSN_FILE:-}" || ! -r "${FDAI_SOURCE_PG_DSN_FILE}" ]]; then
-  echo "ERROR: set FDAI_SOURCE_PG_DSN_FILE pointing to an owner-only file with the self-hosted PostgreSQL DSN (e.g. via local port-forward or private tunnel) before live cutover." >&2
-  exit 2
-fi
-SRC_DSN="$(tr -d '\r\n' < "$FDAI_SOURCE_PG_DSN_FILE")"
-DST_DSN="$(cat "$DSN_FILE")"
-
-# 2. Freeze writes on Core and Operator during dump/restore
-restore_replicas() {
-  if [[ "$RUNTIME" == "aca" ]]; then
-    az containerapp update -g "$RG" -n "$CA_CORE_NAME" --min-replicas 1 -o none 2>/dev/null || true
-    az containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --min-replicas 1 -o none 2>/dev/null || true
-  else
-    kubectl -n "$K8S_NAMESPACE" scale deployment/fdai-core-control-plane deployment/fdai-operator-service --replicas=1 >/dev/null 2>&1 || true
-  fi
-}
-
+# 2. Freeze writes on Core and Operator during dump/restore (protected by EXIT restore trap)
 if [[ "$RUNTIME" == "aca" ]]; then
   az containerapp update -g "$RG" -n "$CA_CORE_NAME" --min-replicas 0 --max-replicas 0 -o none
   az containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --min-replicas 0 --max-replicas 0 -o none
@@ -184,28 +224,45 @@ else
   az aks get-credentials -g "$RG" -n "${AKS_CLUSTER:-aks-fdai}" --overwrite-existing >/dev/null
   kubectl -n "$K8S_NAMESPACE" scale deployment/fdai-core-control-plane deployment/fdai-operator-service --replicas=0 >/dev/null
 fi
+WORKLOADS_FROZEN=1
 
-# 3. Dump and restore
-pg_dump --format=custom --no-owner --no-privileges --file="$DUMP_FILE" "$SRC_DSN"
-psql "$DST_DSN" -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
-pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$DST_DSN" "$DUMP_FILE"
+# 3. Dump & restore via PGPASSFILE (zero passwords or DSNs in CLI argv)
+PGPASSFILE="$FDAI_SOURCE_PG_PASSFILE" PGHOST="$FDAI_SOURCE_PG_HOST" PGPORT="$SRC_PG_PORT" \
+  PGUSER="$FDAI_SOURCE_PG_USER" PGDATABASE="$SRC_PG_DB" PGSSLMODE="$SRC_PG_SSLMODE" \
+  pg_dump --format=custom --no-owner --no-privileges --file="$DUMP_FILE"
 
-# 4. Independent row-count and licensing-anchor verification
+PGPASSFILE="$DST_PGPASS" PGHOST="$PG_HOST" PGPORT=5432 PGUSER="$PG_USER" PGDATABASE="$PG_DB" PGSSLMODE=require \
+  psql -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector;" >/dev/null
+
+PGPASSFILE="$DST_PGPASS" PGHOST="$PG_HOST" PGPORT=5432 PGUSER="$PG_USER" PGDATABASE="$PG_DB" PGSSLMODE=require \
+  pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$PG_DB" "$DUMP_FILE"
+
+# 4. Independent row-count, licensing-anchor, and audit hash-chain continuity verification
 for tbl in "${CRITICAL_TABLES[@]}"; do
-  src_cnt="$(psql "$SRC_DSN" -tAq -c "SELECT CASE WHEN to_regclass('public.${tbl}') IS NULL THEN -1 ELSE (SELECT count(*) FROM public.${tbl}) END;")"
-  dst_cnt="$(psql "$DST_DSN" -tAq -c "SELECT CASE WHEN to_regclass('public.${tbl}') IS NULL THEN -1 ELSE (SELECT count(*) FROM public.${tbl}) END;")"
+  src_cnt="$(PGPASSFILE="$FDAI_SOURCE_PG_PASSFILE" PGHOST="$FDAI_SOURCE_PG_HOST" PGPORT="$SRC_PG_PORT" \
+    PGUSER="$FDAI_SOURCE_PG_USER" PGDATABASE="$SRC_PG_DB" PGSSLMODE="$SRC_PG_SSLMODE" \
+    psql -tAq -c "SELECT CASE WHEN to_regclass('public.${tbl}') IS NULL THEN -1 ELSE (SELECT count(*) FROM public.${tbl}) END;")"
+  dst_cnt="$(PGPASSFILE="$DST_PGPASS" PGHOST="$PG_HOST" PGPORT=5432 PGUSER="$PG_USER" PGDATABASE="$PG_DB" PGSSLMODE=require \
+    psql -tAq -c "SELECT CASE WHEN to_regclass('public.${tbl}') IS NULL THEN -1 ELSE (SELECT count(*) FROM public.${tbl}) END;")"
   if [[ "$src_cnt" != "$dst_cnt" ]]; then
-    echo "ERROR: integrity mismatch on table '${tbl}' (source=${src_cnt}, target=${dst_cnt}). Aborting cutover and restoring original workloads." >&2
-    restore_replicas
+    echo "ERROR: integrity mismatch on table '${tbl}' (source=${src_cnt}, target=${dst_cnt}). Aborting cutover." >&2
     exit 1
   fi
 done
 
-# 5. Cut over DSN secrets (never passing DSN in CLI argv)
+chain_breaks="$(PGPASSFILE="$DST_PGPASS" PGHOST="$PG_HOST" PGPORT=5432 PGUSER="$PG_USER" PGDATABASE="$PG_DB" PGSSLMODE=require \
+  psql -tAq -c "SELECT CASE WHEN to_regclass('public.audit_log') IS NULL OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='audit_log' AND column_name='prev_hash') THEN 0 ELSE (SELECT count(*) FROM (SELECT prev_hash, lag(entry_hash) OVER (ORDER BY seq) AS expected_prev FROM public.audit_log) c WHERE c.expected_prev IS NOT NULL AND c.prev_hash IS DISTINCT FROM c.expected_prev) END;")"
+if [[ "${chain_breaks:-0}" != "0" ]]; then
+  echo "ERROR: audit_log hash-chain continuity verification failed (${chain_breaks} broken link(s)). Aborting cutover." >&2
+  exit 1
+fi
+
+# 5. Cut over DSN secrets via POST listSecrets merge (preserves all non-KV secrets) and restart all 3 apps
 if [[ "$RUNTIME" == "aca" ]]; then
   for app in "$CA_CORE_NAME" "$CA_OPERATOR_NAME" "$CA_CONSOLE_NAME"; do
     app_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app}?api-version=2025-01-01"
-    existing_secrets="$(az rest --method get --uri "$app_url" --query 'properties.configuration.secrets[].{name:name,keyVaultUrl:keyVaultUrl,identity:identity}' -o json 2>/dev/null || echo '[]')"
+    list_secrets_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app}/listSecrets?api-version=2025-01-01"
+    existing_secrets="$(az rest --method post --uri "$list_secrets_url" --query 'value' -o json 2>/dev/null || echo '[]')"
     jq -cn --argjson existing "$existing_secrets" --rawfile dsn "$DSN_FILE" '
       {properties: {configuration: {secrets: (
         [$existing[] | select(.name != "fdai-database-url")]
@@ -215,16 +272,23 @@ if [[ "$RUNTIME" == "aca" ]]; then
   done
   az containerapp update -g "$RG" -n "$CA_CORE_NAME" --min-replicas 1 --max-replicas 2 -o none
   az containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --min-replicas 1 --max-replicas 2 -o none
+  # Trigger fresh revision on Console so containers pick up the cut-over fdai-database-url secret
+  console_rev="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
+  if [[ -n "$console_rev" ]]; then
+    az containerapp revision restart -g "$RG" -n "$CA_CONSOLE_NAME" --revision "$console_rev" -o none
+  fi
+  WORKLOADS_FROZEN=0
 else
   kubectl -n "$K8S_NAMESPACE" create secret generic fdai-db-secret \
     --from-file="FDAI_DATABASE_URL=${DSN_FILE}" \
     --from-file="FDAI_STATE_STORE_DSN=${DSN_FILE}" \
     --dry-run=client -o yaml | kubectl -n "$K8S_NAMESPACE" apply --server-side --field-manager fdai-db-migrate -f - >/dev/null
   kubectl -n "$K8S_NAMESPACE" scale deployment/fdai-core-control-plane deployment/fdai-operator-service --replicas=1 >/dev/null
+  WORKLOADS_FROZEN=0
   kubectl -n "$K8S_NAMESPACE" rollout restart deployment/fdai-core-control-plane deployment/fdai-operator-service deployment/fdai-console-v1 >/dev/null
   kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
   kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s
   kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-console-v1 --timeout=240s
 fi
 
-echo "[migrate-db-to-managed] Migration verified and cut over to '${TARGET_PG_SERVER}' (source self-hosted DB left intact for rollback window)."
+echo "[migrate-db-to-managed] Migration verified (tables + audit hash-chain) and cut over to '${TARGET_PG_SERVER}'."

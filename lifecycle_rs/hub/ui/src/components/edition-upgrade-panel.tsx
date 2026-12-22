@@ -1,5 +1,5 @@
 import { useMemo, useState } from "preact/hooks";
-import { hubApi, type EditionUpgradeReadiness } from "../api";
+import { hubApi, type EditionUpgradeCandidate, type EditionUpgradeReadiness } from "../api";
 import { AsyncBoundary } from "./async-boundary";
 import { Badge } from "./badge";
 import { useAsync } from "../hooks/use-async";
@@ -15,10 +15,59 @@ const EDITION_LABELS: Readonly<Record<string, { en: string; ko: string }>> = {
   "role-finops-cost": { en: "Role: FinOps & Cost", ko: "역할: FinOps · 비용" },
 };
 
-function labelForEdition(id: string | null | undefined, locale: "en" | "ko"): string {
+export function labelForEdition(id: string | null | undefined, locale: "en" | "ko"): string {
   if (!id) return tr(locale, "Not reported (assumed Lite)", "미보고 (Lite 기본값)");
   const entry = EDITION_LABELS[id];
   return entry ? tr(locale, entry.en, entry.ko) : id;
+}
+
+export function canSubmitEditionUpgrade(params: {
+  installationId: string;
+  selectedCandidate: EditionUpgradeCandidate | null;
+  data: EditionUpgradeReadiness;
+  carrierB64: string;
+  allowTrialWatermark: boolean;
+  confirmation: string;
+  submitting: boolean;
+}): boolean {
+  const {
+    installationId,
+    selectedCandidate,
+    data,
+    carrierB64,
+    allowTrialWatermark,
+    confirmation,
+    submitting,
+  } = params;
+  if (submitting || selectedCandidate === null || selectedCandidate.is_current) {
+    return false;
+  }
+  const needsEntitlement = selectedCandidate.requires_entitlement;
+  const entitlementSatisfied =
+    !needsEntitlement ||
+    data.entitlement_staged ||
+    data.entitlement_status === "active-full" ||
+    carrierB64.trim().length > 0 ||
+    allowTrialWatermark;
+  return entitlementSatisfied && confirmation.trim() === installationId;
+}
+
+export function buildCliUpgradeCommands(params: {
+  targetEdition: string;
+  runtime: "aca" | "aks";
+  releaseHubUrl: string;
+}): {
+  migrateDbCmd: string;
+  expandTopologyCmd: string;
+  inPlaceCliCmd: string;
+} {
+  const rt = params.runtime === "aks" ? "aks" : "aca";
+  const hubUrl = params.releaseHubUrl.trim() || "https://hub.msfdai.com";
+  return {
+    migrateDbCmd: `# 1. Self-hosted -> Managed PostgreSQL (zero-data-loss + audit hash-chain verification)\nbash scripts/deployment/azure/migrate-db-to-managed.sh \\\n  --resource-group <your-existing-rg> --runtime ${rt} --dry-run`,
+    expandTopologyCmd: `# 2. Expand Enterprise workloads + CronJobs with dedicated uami-fdai-executor\nbash scripts/deployment/azure/expand-enterprise-topology.sh \\\n  --resource-group <your-existing-rg> --edition ${params.targetEdition} --runtime ${rt} --dry-run`,
+    inPlaceCliCmd: `bash scripts/deployment/azure/deploy-console-azure.sh \\\n  --upgrade-edition ${params.targetEdition} \\\n  --attach-upgrade-profile \\\n  --runtime ${rt} \\\n  --resource-group <your-existing-rg> \\\n  --release-hub-url ${hubUrl}`,
+  };
 }
 
 export function EditionUpgradePanel({
@@ -36,10 +85,18 @@ export function EditionUpgradePanel({
   const [targetEdition, setTargetEdition] = useState("full-enterprise");
   const [carrierB64, setCarrierB64] = useState("");
   const [allowTrialWatermark, setAllowTrialWatermark] = useState(false);
+  const [overrideMaintenanceWindow, setOverrideMaintenanceWindow] = useState(false);
   const [reason, setReason] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Carrier rotation state (distinct-approver receipt required by transport-only invariant)
+  const [rotateCarrierB64, setRotateCarrierB64] = useState("");
+  const [rotateApprover, setRotateApprover] = useState("");
+  const [rotateReason, setRotateReason] = useState("");
+  const [rotating, setRotating] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
 
   const selectedCandidate = useMemo(() => {
     if (state.status !== "ready") return null;
@@ -55,6 +112,7 @@ export function EditionUpgradePanel({
         target_edition: targetEdition,
         confirmation: confirmation.trim(),
         allow_trial_watermark: allowTrialWatermark,
+        override_maintenance_window: overrideMaintenanceWindow,
         tier: targetEdition === "lite-observe-alert" ? "lite" : "enterprise",
         ...(reason.trim() ? { reason: reason.trim() } : {}),
         ...(carrierB64.trim() ? { carrier_b64: carrierB64.trim() } : {}),
@@ -82,6 +140,38 @@ export function EditionUpgradePanel({
     }
   }
 
+  async function submitCarrierRotation(e: Event, previousSignature: string) {
+    e.preventDefault();
+    setRotateError(null);
+    setRotating(true);
+    try {
+      await hubApi.stageEntitlementHandoff(installationId, {
+        carrier_b64: rotateCarrierB64.trim(),
+        tier: targetEdition === "lite-observe-alert" ? "lite" : "enterprise",
+        rotation_receipt: {
+          previous_signature: previousSignature,
+          approved_by: rotateApprover.trim(),
+          reason: rotateReason.trim(),
+        },
+      });
+      setRotateCarrierB64("");
+      setRotateApprover("");
+      setRotateReason("");
+      state.reload();
+      onUpgraded(
+        tr(
+          locale,
+          "Entitlement carrier rotated with distinct-approver receipt.",
+          "별도 승인자 영수증으로 Entitlement 캐리어가 교체되었습니다.",
+        ),
+      );
+    } catch (err) {
+      setRotateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRotating(false);
+    }
+  }
+
   return (
     <section aria-label={tr(locale, "Edition and Entitlement", "에디션 및 라이선스")}>
       <h2 class="panel-title">
@@ -98,21 +188,71 @@ export function EditionUpgradePanel({
       <AsyncBoundary state={state}>
         {(data) => {
           const needsEntitlement = selectedCandidate?.requires_entitlement ?? true;
-          const entitlementSatisfied =
-            !needsEntitlement ||
-            data.entitlement_staged ||
-            data.entitlement_status === "active-full" ||
-            carrierB64.trim().length > 0 ||
-            allowTrialWatermark;
-          const canSubmit =
-            !submitting &&
-            selectedCandidate !== null &&
-            !selectedCandidate.is_current &&
-            entitlementSatisfied &&
-            confirmation.trim() === installationId;
+          const canSubmit = canSubmitEditionUpgrade({
+            installationId,
+            selectedCandidate,
+            data,
+            carrierB64,
+            allowTrialWatermark,
+            confirmation,
+            submitting,
+          });
+          const cli = buildCliUpgradeCommands({
+            targetEdition,
+            runtime: data.runtime ?? "aca",
+            releaseHubUrl: data.release_hub_url ?? "https://hub.msfdai.com",
+          });
 
           return (
             <>
+              {data.pending_release_upgrade && (
+                <div class="callout" role="status">
+                  <Badge variant="info">{tr(locale, "Queued after release upgrade", "릴리스 업그레이드 후 순차 실행")}</Badge>{" "}
+                  {tr(
+                    locale,
+                    `Release upgrade to ${data.pending_release_upgrade} is currently open. Edition upgrade will be issued automatically once the release converges.`,
+                    `현재 릴리스 ${data.pending_release_upgrade} 업그레이드가 진행 중입니다. 릴리스 수렴 완료 후 에디션 업그레이드 계획이 자동 발급됩니다.`,
+                  )}
+                </div>
+              )}
+
+              {data.open_plan && data.open_plan.plan_type === "edition-upgrade" && (
+                <div class="callout" role="status">
+                  <strong>
+                    {tr(locale, "Active Edition-Upgrade Plan", "진행 중인 에디션 업그레이드 계획")}:{" "}
+                    <code>{data.open_plan.plan_id}</code>
+                  </strong>{" "}
+                  <Badge variant="info">{data.open_plan.target_edition ?? targetEdition}</Badge>
+                  {data.open_plan.latest_report ? (
+                    <p class="note">
+                      {tr(locale, "Latest Agent report", "최근 Agent 보고")}:{" "}
+                      <Badge
+                        variant={
+                          data.open_plan.latest_report.outcome === "applied"
+                            ? "ok"
+                            : data.open_plan.latest_report.outcome === "failed" ||
+                                data.open_plan.latest_report.outcome === "rolled-back"
+                              ? "fail"
+                              : "info"
+                        }
+                      >
+                        {data.open_plan.latest_report.outcome}
+                      </Badge>{" "}
+                      <code>{data.open_plan.latest_report.reason_code}</code> —{" "}
+                      {data.open_plan.latest_report.summary}
+                    </p>
+                  ) : (
+                    <p class="note">
+                      {tr(
+                        locale,
+                        "Awaiting Lifecycle Agent reconciliation and independent /readyz readback.",
+                        "Lifecycle Agent 실행 및 독립 /readyz readback 대기 중입니다.",
+                      )}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <dl class="catalog-trust">
                 <dt>{tr(locale, "Current edition", "현재 에디션")}</dt>
                 <dd>
@@ -256,6 +396,23 @@ export function EditionUpgradePanel({
                   </>
                 )}
 
+                <label class="field-inline">
+                  <input
+                    type="checkbox"
+                    checked={overrideMaintenanceWindow}
+                    onChange={(e) =>
+                      setOverrideMaintenanceWindow((e.target as HTMLInputElement).checked)
+                    }
+                  />
+                  <span>
+                    {tr(
+                      locale,
+                      "Apply immediately outside configured maintenance windows (override)",
+                      "설정된 유지보수 창(Maintenance Window) 외부에서도 즉시 적용 (우회 승인)",
+                    )}
+                  </span>
+                </label>
+
                 <label class="field">
                   <span>{tr(locale, "Audit reason", "감사 사유")}</span>
                   <input
@@ -297,6 +454,69 @@ export function EditionUpgradePanel({
                 </div>
               </form>
 
+              {data.entitlement_staged && data.entitlement_handoff?.signature && (
+                <details style={{ marginTop: "1rem" }}>
+                  <summary>
+                    {tr(
+                      locale,
+                      "Rotate staged entitlement carrier (distinct-approver receipt required)",
+                      "스테이징된 Entitlement 캐리어 교체 (별도 승인자 영수증 필요)",
+                    )}
+                  </summary>
+                  <form
+                    class="command-form"
+                    style={{ marginTop: "0.75rem" }}
+                    onSubmit={(e) =>
+                      submitCarrierRotation(e, data.entitlement_handoff?.signature ?? "")
+                    }
+                  >
+                    <label class="field">
+                      <span>{tr(locale, "New issuer-signed carrier (Base64)", "신규 발급자 서명 캐리어 (Base64)")}</span>
+                      <textarea
+                        rows={2}
+                        value={rotateCarrierB64}
+                        onInput={(e) => setRotateCarrierB64((e.target as HTMLTextAreaElement).value)}
+                      />
+                    </label>
+                    <label class="field">
+                      <span>{tr(locale, "Distinct approver identity", "별도 승인자 ID")}</span>
+                      <input
+                        type="text"
+                        value={rotateApprover}
+                        placeholder="security-approver@example.com"
+                        onInput={(e) => setRotateApprover((e.target as HTMLInputElement).value)}
+                      />
+                    </label>
+                    <label class="field">
+                      <span>{tr(locale, "Rotation audit reason", "교체 감사 사유")}</span>
+                      <input
+                        type="text"
+                        value={rotateReason}
+                        placeholder={tr(locale, "Annual license renewal", "연간 라이선스 갱신")}
+                        onInput={(e) => setRotateReason((e.target as HTMLInputElement).value)}
+                      />
+                    </label>
+                    {rotateError && <p class="callout fail">{rotateError}</p>}
+                    <div class="actions">
+                      <button
+                        type="submit"
+                        class="btn"
+                        disabled={
+                          rotating ||
+                          !rotateCarrierB64.trim() ||
+                          !rotateApprover.trim() ||
+                          rotateReason.trim().length < 3
+                        }
+                      >
+                        {rotating
+                          ? tr(locale, "Rotating...", "교체 중...")
+                          : tr(locale, "Rotate Entitlement Carrier", "Entitlement 캐리어 교체")}
+                      </button>
+                    </div>
+                  </form>
+                </details>
+              )}
+
               {(data.managed_db_warning || (selectedCandidate?.missing_workloads?.length ?? 0) > 0) && (
                 <details style={{ marginTop: "1rem" }}>
                   <summary>
@@ -306,15 +526,9 @@ export function EditionUpgradePanel({
                       "Track B: Managed PostgreSQL 무손실 이전 및 Enterprise 워크로드 확장 명령",
                     )}
                   </summary>
-                  {data.managed_db_warning && (
-                    <pre class="mono">
-                      {`# 1. Self-hosted -> Managed PostgreSQL (zero-data-loss + licensing verification)\nbash scripts/deployment/azure/migrate-db-to-managed.sh \\\n  --resource-group <your-existing-rg> --runtime aca --dry-run`}
-                    </pre>
-                  )}
+                  {data.managed_db_warning && <pre class="mono">{cli.migrateDbCmd}</pre>}
                   {(selectedCandidate?.missing_workloads?.length ?? 0) > 0 && (
-                    <pre class="mono">
-                      {`# 2. Expand Enterprise workloads with dedicated uami-fdai-executor\nbash scripts/deployment/azure/expand-enterprise-topology.sh \\\n  --resource-group <your-existing-rg> --edition ${targetEdition} --runtime aca --dry-run`}
-                    </pre>
+                    <pre class="mono">{cli.expandTopologyCmd}</pre>
                   )}
                 </details>
               )}
@@ -328,9 +542,7 @@ export function EditionUpgradePanel({
                       "Lifecycle Agent 미설치 Lite 환경용 CLI 인플레이스 업그레이드 명령",
                     )}
                   </summary>
-                  <pre class="mono">
-                    {`bash scripts/deployment/azure/deploy-console-azure.sh \\\n  --upgrade-edition ${targetEdition} \\\n  --attach-upgrade-profile \\\n  --resource-group <your-existing-rg> \\\n  --release-hub-url https://hub.msfdai.com`}
-                  </pre>
+                  <pre class="mono">{cli.inPlaceCliCmd}</pre>
                 </details>
               )}
             </>

@@ -659,3 +659,165 @@ async fn edition_upgrade_readiness_and_approval_flow_enforces_entitlement_and_co
 
     srv.abort();
 }
+
+#[tokio::test]
+async fn edition_upgrade_enforces_maintenance_window_override_and_revokes_approval_on_rollback() {
+    use fdai_http_runtime::ring::rand::SystemRandom;
+    use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+    let st = LifecycleHubState::open_ephemeral("https://releases.example.invalid");
+    let app = build_lifecycle_hub_router_with_state(Arc::clone(&st));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+
+    let rng = SystemRandom::new();
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("keygen");
+    let agent_kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("kp");
+    let agent_pub_b64 = B64.encode(agent_kp.public_key().as_ref());
+
+    let inst_id = "site-window-test";
+    let _ = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/enrollment"),
+        Some(json!({
+            "installation_key_id": "k-win",
+            "installation_public_key_b64": agent_pub_b64,
+            "channel": "RELEASE",
+            "current_edition": "lite-observe-alert",
+            "database_mode": "managed"
+        }).to_string()),
+    ).await;
+    let _ = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/enrollment/approve"),
+        Some(json!({"installation_key_id": "k-win"}).to_string()),
+    ).await;
+
+    // Configure closed future maintenance window and pin agent public key
+    {
+        let mut g = st.data.write().expect("w");
+        let inst = g.installations.get_mut(inst_id).expect("inst");
+        inst.installation_public_key_b64 = Some(agent_pub_b64);
+        inst.windows.push(
+            crate::hub_state::MaintenanceWindow {
+                start: String::from("2099-01-01T02:00:00Z"),
+                duration_minutes: 60,
+                timezone: String::from("UTC"),
+                allows_downtime: false,
+            },
+        );
+    }
+
+    // Without override_maintenance_window, edition upgrade MUST wait outside window
+    let (c, body) = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/edition-upgrade"),
+        Some(json!({
+            "target_edition": "full-enterprise",
+            "confirmation": inst_id,
+            "carrier_b64": B64.encode(b"carrier-win"),
+            "tier": "enterprise",
+            "override_maintenance_window": false
+        }).to_string()),
+    ).await;
+    assert_eq!(c, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let doc: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(doc["evaluation"]["outcome"], "waiting");
+    assert!(doc["open_plan"].is_null());
+
+    // With explicit override_maintenance_window=true, Plan issues immediately
+    let (c, body) = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/edition-upgrade"),
+        Some(json!({
+            "target_edition": "full-enterprise",
+            "confirmation": inst_id,
+            "override_maintenance_window": true
+        }).to_string()),
+    ).await;
+    assert_eq!(c, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    let doc: Value = serde_json::from_slice(&body).expect("json");
+    assert_eq!(doc["evaluation"]["outcome"], "issued");
+    let plan_id = doc["open_plan"]["plan_id"].as_str().expect("plan_id").to_string();
+    let digest = doc["open_plan"]["exact_plan_digest"].as_str().expect("digest").to_string();
+
+    // Report rolled-back with signed stencil_rollback_readback -> accepted AND revokes approved_target_edition
+    let reported_at = String::from("2026-12-22T12:00:00Z");
+    let signed_report = canonical_json_bytes(&json!({
+        "installation_id": inst_id,
+        "plan_id": plan_id,
+        "attempt": 1,
+        "outcome": "rolled-back",
+        "reason_code": "health_check_failed_rolled_back",
+        "exact_plan_digest": digest,
+        "reported_at": reported_at,
+        "observed_edition": "lite-observe-alert",
+    }));
+    let rep_sig = B64.encode(agent_kp.sign(&signed_report).as_ref());
+    let restored_env = json!({"FDAI_STENCIL_EDITION": "lite-observe-alert"});
+    let rb_proof = canonical_json_bytes(&json!({
+        "schema": "fdai.lifecycle.stencil-rollback-readback.v1",
+        "installation_id": inst_id,
+        "plan_id": plan_id,
+        "exact_plan_digest": digest,
+        "attempt": 1,
+        "reported_at": reported_at,
+        "restored_edition": "lite-observe-alert",
+        "restored_stencil_env": restored_env,
+    }));
+    let rb_sig = B64.encode(agent_kp.sign(&rb_proof).as_ref());
+
+    // Tampered observed_edition with same signature MUST be rejected 403
+    let (bad_c, _) = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/plans/{plan_id}/reports"),
+        Some(json!({
+            "attempt": 1,
+            "outcome": "rolled-back",
+            "reason_code": "health_check_failed_rolled_back",
+            "exact_plan_digest": digest,
+            "reported_at": reported_at,
+            "observed_edition": "full-enterprise",
+            "signature": rep_sig,
+        }).to_string()),
+    ).await;
+    assert_eq!(bad_c, StatusCode::FORBIDDEN);
+
+    // Authentic signed rollback report succeeds and revokes approved_target_edition
+    let (ok_c, ok_b) = send_req(
+        addr.port(),
+        "POST",
+        &format!("/v1/installations/{inst_id}/plans/{plan_id}/reports"),
+        Some(json!({
+            "attempt": 1,
+            "outcome": "rolled-back",
+            "reason_code": "health_check_failed_rolled_back",
+            "exact_plan_digest": digest,
+            "reported_at": reported_at,
+            "observed_edition": "lite-observe-alert",
+            "signature": rep_sig,
+            "stencil_rollback_readback": {
+                "restored_edition": "lite-observe-alert",
+                "restored_stencil_env": restored_env,
+                "signature": rb_sig,
+            }
+        }).to_string()),
+    ).await;
+    assert_eq!(ok_c, StatusCode::ACCEPTED, "{}", String::from_utf8_lossy(&ok_b));
+
+    let g = st.data.read().expect("r");
+    let inst = g.installations.get(inst_id).expect("inst");
+    assert_eq!(inst.approved_target_edition, None);
+    assert!(!inst.override_maintenance_window);
+    assert!(g.plans[&plan_id].reports[0].stencil_rollback_readback.is_some());
+
+    srv.abort();
+}

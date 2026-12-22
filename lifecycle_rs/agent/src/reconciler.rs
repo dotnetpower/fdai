@@ -253,16 +253,17 @@ impl AgentReconciler {
     }
 
     async fn post_signed_report(&self, input: SignedReportInput<'_>) -> Result<(), String> {
-        self.post_signed_report_with_rollback(input, None).await
+        self.post_signed_report_with_rollback(input, None, None).await
     }
 
     async fn post_signed_report_with_rollback(
         &self,
         input: SignedReportInput<'_>,
         rollback: Option<(&str, &str)>,
+        stencil_rollback: Option<(&str, &std::collections::BTreeMap<String, String>)>,
     ) -> Result<(), String> {
         let reported_at = format_utc_rfc3339_now();
-        let signed_body = canonical_json_bytes(&json!({
+        let mut signed_obj = json!({
             "installation_id": self.config.installation_id,
             "plan_id": input.plan.plan_id,
             "attempt": input.attempt,
@@ -270,7 +271,11 @@ impl AgentReconciler {
             "reason_code": input.reason_code,
             "exact_plan_digest": input.plan.exact_plan_digest,
             "reported_at": reported_at,
-        }));
+        });
+        if let (Some(ed), Some(obj)) = (input.observed_edition, signed_obj.as_object_mut()) {
+            obj.insert(String::from("observed_edition"), json!(ed));
+        }
+        let signed_body = canonical_json_bytes(&signed_obj);
         let sig = B64.encode(self.keypair.sign(&signed_body).as_ref());
         let mut payload = json!({
             "attempt": input.attempt,
@@ -303,6 +308,23 @@ impl AgentReconciler {
             }));
             payload["rollback_readback"] = json!({
                 "release_id": release_id, "image_digest": image_digest,
+                "signature": B64.encode(self.keypair.sign(&proof).as_ref()),
+            });
+        }
+        if let Some((restored_edition, restored_env)) = stencil_rollback {
+            let proof = canonical_json_bytes(&json!({
+                "schema": "fdai.lifecycle.stencil-rollback-readback.v1",
+                "installation_id": self.config.installation_id,
+                "plan_id": input.plan.plan_id,
+                "exact_plan_digest": input.plan.exact_plan_digest,
+                "attempt": input.attempt,
+                "reported_at": reported_at,
+                "restored_edition": restored_edition,
+                "restored_stencil_env": restored_env,
+            }));
+            payload["stencil_rollback_readback"] = json!({
+                "restored_edition": restored_edition,
+                "restored_stencil_env": restored_env,
                 "signature": B64.encode(self.keypair.sign(&proof).as_ref()),
             });
         }
@@ -345,25 +367,62 @@ impl AgentReconciler {
         health: &str,
         schema_revision: u64,
     ) -> Result<(), String> {
+        self.post_signed_state_full(
+            current_release,
+            current_edition,
+            None,
+            None,
+            &[],
+            health,
+            schema_revision,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn post_signed_state_full(
+        &self,
+        current_release: Option<&str>,
+        current_edition: Option<&str>,
+        database_mode: Option<&str>,
+        entitlement_status: Option<&str>,
+        observed_workloads: &[String],
+        health: &str,
+        schema_revision: u64,
+    ) -> Result<(), String> {
         let reported_at = format_utc_rfc3339_now();
-        let signed_body = canonical_json_bytes(&json!({
+        let mut signed_obj = json!({
             "installation_id": self.config.installation_id,
             "reported_at": reported_at,
             "current_release": current_release,
             "health": health,
             "schema_revision": schema_revision,
-        }));
-        let sig = B64.encode(self.keypair.sign(&signed_body).as_ref());
+        });
         let mut payload = json!({
             "reported_at": reported_at,
             "current_release": current_release,
             "health": health,
             "schema_revision": schema_revision,
-            "signature": sig,
         });
         if let Some(ed) = current_edition {
+            signed_obj["current_edition"] = json!(ed);
             payload["current_edition"] = json!(ed);
         }
+        if let Some(dm) = database_mode {
+            signed_obj["database_mode"] = json!(dm);
+            payload["database_mode"] = json!(dm);
+        }
+        if let Some(es) = entitlement_status {
+            signed_obj["entitlement_status"] = json!(es);
+            payload["entitlement_status"] = json!(es);
+        }
+        if !observed_workloads.is_empty() {
+            signed_obj["observed_workloads"] = json!(observed_workloads);
+            payload["observed_workloads"] = json!(observed_workloads);
+        }
+        let signed_body = canonical_json_bytes(&signed_obj);
+        let sig = B64.encode(self.keypair.sign(&signed_body).as_ref());
+        payload["signature"] = json!(sig);
         let url = format!(
             "{}/v1/installations/{}/state",
             self.config.hub_url, self.config.installation_id
@@ -792,6 +851,13 @@ impl AgentReconciler {
                                         .then_some(digest)
                                 }),
                         );
+                        let restored_edition_name = previous_stencil_env
+                            .get("FDAI_STENCIL_EDITION")
+                            .map(String::as_str)
+                            .or(journal.current_edition.as_deref())
+                            .unwrap_or("lite-observe-alert");
+                        let stencil_rb = is_edition_upgrade
+                            .then_some((restored_edition_name, &previous_stencil_env));
                         self.post_signed_report_with_rollback(SignedReportInput {
                             plan: &plan,
                             attempt: 2,
@@ -801,7 +867,7 @@ impl AgentReconciler {
                             observed_schema_revision: Some(journal.current_schema_revision),
                             observed_health: Some("healthy"),
                             observed_edition: journal.current_edition.as_deref(),
-                        }, console_readback)
+                        }, console_readback, stencil_rb)
                         .await?;
                         Ok(ReconcileOutcome::RolledBack {
                             plan_id: plan.plan_id,
@@ -847,6 +913,40 @@ impl AgentReconciler {
         let interval = Duration::from_secs(self.config.poll_interval_secs.max(1));
         loop {
             cycles += 1;
+            if cycles == 1 || cycles.is_multiple_of(10) {
+                if let Ok(topo) = executor.observe_runtime_topology(&self.config.namespace).await {
+                    let journal = AgentTransitionJournal::load_or_fresh(
+                        &self.config.journal_path,
+                        &self.config.installation_id,
+                        None,
+                        1,
+                    )
+                    .ok();
+                    let rel = journal.as_ref().and_then(|j| j.current_release.as_deref());
+                    let schema = journal.as_ref().map_or(1, |j| j.current_schema_revision);
+                    let ed = topo
+                        .current_edition
+                        .as_deref()
+                        .or_else(|| journal.as_ref().and_then(|j| j.current_edition.as_deref()));
+                    if ed.is_some()
+                        || topo.database_mode.is_some()
+                        || topo.entitlement_status.is_some()
+                        || !topo.observed_workloads.is_empty()
+                    {
+                        let _ = self
+                            .post_signed_state_full(
+                                rel,
+                                ed,
+                                topo.database_mode.as_deref(),
+                                topo.entitlement_status.as_deref(),
+                                &topo.observed_workloads,
+                                "healthy",
+                                schema,
+                            )
+                            .await;
+                    }
+                }
+            }
             match self.reconcile_once(executor).await {
                 Ok(outcome) => {
                     eprintln!("[fdai-agent] cycle={cycles} outcome={outcome:?}");

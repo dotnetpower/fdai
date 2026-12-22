@@ -862,6 +862,8 @@ pub fn provision_from_release_catalog(
             desired_edition: None,
             approved_target_edition: None,
             allow_trial_watermark_upgrade: false,
+            override_maintenance_window: false,
+            desired_stencil_panels: Vec::new(),
             database_mode: None,
             entitlement_status: None,
             observed_workloads: vec![

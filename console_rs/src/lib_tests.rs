@@ -1316,3 +1316,113 @@ async fn console_capabilities_negotiates_accept_language_and_explicit_lang_query
     assert_eq!(ov_json.get("locale").and_then(|v| v.as_str()), Some("en"));
     Ok(())
 }
+
+#[tokio::test]
+async fn lite_to_enterprise_stencil_transition_expands_panels_and_reflects_readyz_and_licensing(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let upstream_url = format!("http://{}", listener.local_addr()?);
+    let fixture = Router::new()
+        .route("/healthz", get(|| async { (StatusCode::OK, Json(json!({"status": "ok"}))) }))
+        .route(
+            "/v1/licensing/notice",
+            get(|headers: HeaderMap| async move {
+                let now = fdai_http_runtime::format_utc_rfc3339_now();
+                let notice = match headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+                    Some("Bearer licensed-enterprise") => "none",
+                    _ => "not-activated",
+                };
+                (
+                    StatusCode::OK,
+                    [(HeaderName::from_static("x-fdai-entitlement"), "none")],
+                    Json(json!({
+                        "notice": notice,
+                        "observed_at": now,
+                        "trial_expires_at": Value::Null,
+                    })),
+                )
+            }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, fixture).await });
+
+    // 1. Lite edition restricts panels and blocks Enterprise routes (e.g. cost governance)
+    let mut lite_state = AppState::from_repo_root(test_state().workspace_root, upstream_url.clone());
+    let lite_policy = stencil::StencilPolicy::from_layers(
+        stencil::StencilLayerInput::default(),
+        stencil::StencilLayerInput {
+            edition: Some("lite-observe-alert"),
+            stencil_id: Some("lite-observe-alert"),
+            enforce: Some("1"),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| format!("lite stencil failed: {e}"))?;
+    let lite_count = lite_policy.enabled_panels.len();
+    lite_state.stencil = Arc::new(lite_policy);
+    let lite_app = build_router(lite_state);
+
+    let lite_ready = lite_app
+        .clone()
+        .oneshot(Request::builder().uri("/readyz").body(Body::empty())?)
+        .await?;
+    assert_eq!(lite_ready.status(), StatusCode::OK);
+    let lite_ready_json: Value =
+        serde_json::from_slice(&lite_ready.into_body().collect().await?.to_bytes())?;
+    assert_eq!(lite_ready_json["stencil"]["stencilId"], "lite-observe-alert");
+    assert_eq!(lite_ready_json["enabled_panels"].as_u64(), Some(lite_count as u64));
+
+    // 2. Full Enterprise expands panels to the complete catalog and reflects licensing notice
+    let mut ent_state = AppState::from_repo_root(test_state().workspace_root, upstream_url);
+    let ent_policy = stencil::StencilPolicy::from_layers(
+        stencil::StencilLayerInput::default(),
+        stencil::StencilLayerInput {
+            edition: Some("full-enterprise"),
+            stencil_id: Some("full-enterprise"),
+            enforce: Some("1"),
+            ..Default::default()
+        },
+    )
+    .map_err(|e| format!("enterprise stencil failed: {e}"))?;
+    let ent_count = ent_policy.enabled_panels.len();
+    assert!(ent_count > lite_count, "enterprise ({ent_count}) must expand panels beyond lite ({lite_count})");
+    ent_state.stencil = Arc::new(ent_policy);
+    let ent_app = build_router(ent_state);
+
+    let ent_ready = ent_app
+        .clone()
+        .oneshot(Request::builder().uri("/readyz").body(Body::empty())?)
+        .await?;
+    assert_eq!(ent_ready.status(), StatusCode::OK);
+    let ent_ready_json: Value =
+        serde_json::from_slice(&ent_ready.into_body().collect().await?.to_bytes())?;
+    assert_eq!(ent_ready_json["stencil"]["stencilId"], "full-enterprise");
+    assert_eq!(ent_ready_json["enabled_panels"].as_u64(), Some(ent_count as u64));
+
+    // Accepted Enterprise carrier -> notice == "none"; unaccepted -> "not-activated"
+    let lic_ok = ent_app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/console/licensing/notice")
+                .header(header::AUTHORIZATION, "Bearer licensed-enterprise")
+                .body(Body::empty())?,
+        )
+        .await?;
+    let lic_ok_json: Value =
+        serde_json::from_slice(&lic_ok.into_body().collect().await?.to_bytes())?;
+    assert_eq!(lic_ok_json["notice"], "none");
+
+    let lic_unact = ent_app
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/console/licensing/notice")
+                .body(Body::empty())?,
+        )
+        .await?;
+    let lic_unact_json: Value =
+        serde_json::from_slice(&lic_unact.into_body().collect().await?.to_bytes())?;
+    assert_eq!(lic_unact_json["notice"], "not-activated");
+
+    server.abort();
+    Ok(())
+}

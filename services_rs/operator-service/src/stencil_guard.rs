@@ -119,7 +119,8 @@ impl OperatorStencilGuard {
     }
 
     /// Maps an Operator API path to its owning Console panel ID when gated by an edition/stencil.
-    /// Returns `None` for always-allowed operational/health/licensing/core endpoints.
+    /// Normalizes `/api/v1/operator/...`, `/api/v1/...`, `/v1/...`, and `/internal/...` prefixes.
+    /// Returns `None` for always-allowed operational/health/licensing/Lite-core endpoints.
     #[must_use]
     pub fn required_panel_for_path(path: &str) -> Option<&'static str> {
         let normalized = path.trim_end_matches('/');
@@ -128,65 +129,89 @@ impl OperatorStencilGuard {
             || normalized == "/readyz"
             || normalized == "/metrics"
             || normalized.starts_with("/v1/licensing")
-            || normalized.starts_with("/v1/audit")
-            || normalized.starts_with("/v1/dashboard")
-            || normalized.starts_with("/v1/incidents")
-            || normalized.starts_with("/v1/alerts")
+            || normalized.starts_with("/api/v1/licensing")
+            || normalized.starts_with("/internal/integrations/slack")
+        {
+            return None;
+        }
+        if normalized.starts_with("/internal/document-ingestion") {
+            return Some("documents");
+        }
+        let is_operator_api = normalized.starts_with("/api/v1/operator/");
+        let sub = normalized
+            .strip_prefix("/api/v1/operator")
+            .or_else(|| normalized.strip_prefix("/api/v1"))
+            .or_else(|| normalized.strip_prefix("/v1"))
+            .unwrap_or(normalized);
+        if sub.starts_with("/audit")
+            || sub.starts_with("/dashboard")
+            || sub.starts_with("/incidents")
+            || sub.starts_with("/alerts")
+            || sub.starts_with("/resources")
+            || sub.starts_with("/settings")
+            || sub.starts_with("/notifications")
+            || sub.starts_with("/licensing")
         {
             return None;
         }
         // Standard SRE / Governed Execution routes
-        if normalized.starts_with("/v1/approvals") || normalized.starts_with("/v1/hil") {
+        if sub.starts_with("/approvals") || sub.starts_with("/hil") {
             return Some("hil-queue");
         }
-        if normalized.starts_with("/v1/changes") || normalized.starts_with("/v1/change-requests") {
+        if sub.starts_with("/changes") || sub.starts_with("/change-requests") {
             return Some("change-requests");
         }
-        if normalized.starts_with("/v1/change-calendar") {
+        if sub.starts_with("/change-calendar") {
             return Some("change-calendar");
         }
-        if normalized.starts_with("/v1/change-policies") {
+        if sub.starts_with("/change-policies") {
             return Some("change-policies");
         }
-        if normalized.starts_with("/v1/rca") {
+        if sub.starts_with("/rca") {
             return Some("rca");
         }
-        if normalized.starts_with("/v1/blast-radius") {
+        if sub.starts_with("/blast-radius") {
             return Some("blast-radius");
         }
-        if normalized.starts_with("/v1/promotion-gates") {
+        if sub.starts_with("/promotion-gates") {
             return Some("promotion-gates");
         }
-        if normalized.starts_with("/v1/workflows") || normalized.starts_with("/v1/workflow-builder") {
+        if sub.starts_with("/workflows") || sub.starts_with("/workflow-builder") {
             return Some("workflow-builder");
         }
-        if normalized.starts_with("/v1/processes") || normalized.starts_with("/v1/remediation") {
+        if sub.starts_with("/processes") || sub.starts_with("/remediation") {
             return Some("processes");
         }
-        // Full Enterprise routes (FinOps, Knowledge/Documents, Code Security, GPU, Labs)
-        if normalized.starts_with("/v1/cost") || normalized.starts_with("/v1/finops") {
-            return Some("cost-governance");
-        }
-        if normalized.starts_with("/v1/llm-cost") {
-            return Some("llm-cost");
-        }
-        if normalized.starts_with("/v1/documents") || normalized.starts_with("/v1/ingestion") {
-            return Some("documents");
-        }
-        if normalized.starts_with("/v1/knowledge") {
-            return Some("knowledge");
-        }
-        if normalized.starts_with("/v1/code-security") {
+        // Full Enterprise / Role-specific routes (Security Shield, FinOps, Knowledge/Documents, GPU, Labs)
+        if sub.starts_with("/security/subscription-shield")
+            || sub.starts_with("/code-security")
+        {
             return Some("code-security");
         }
-        if normalized.starts_with("/v1/vulnerability-risk") {
+        if sub.starts_with("/vulnerability-risk") {
             return Some("vulnerability-risk");
         }
-        if normalized.starts_with("/v1/gpu") {
+        if sub.starts_with("/cost") || sub.starts_with("/finops") {
+            return Some("cost-governance");
+        }
+        if sub.starts_with("/llm-cost") {
+            return Some("llm-cost");
+        }
+        if sub.starts_with("/documents") || sub.starts_with("/ingestion") {
+            return Some("documents");
+        }
+        if sub.starts_with("/knowledge") {
+            return Some("knowledge");
+        }
+        if sub.starts_with("/gpu") {
             return Some("gpu");
         }
-        if normalized.starts_with("/v1/labs") || normalized.starts_with("/v1/chaos") {
+        if sub.starts_with("/labs") || sub.starts_with("/chaos") {
             return Some("labs-overview");
+        }
+        // Fail-closed for any unmapped `/api/v1/operator/*` endpoints under Lite scope.
+        if is_operator_api {
+            return Some("hil-queue");
         }
         None
     }
@@ -241,6 +266,22 @@ mod tests {
         assert_eq!(lite.check_path("/v1/cost/summary"), Err("cost-governance"));
         assert_eq!(lite.check_path("/v1/documents/upload"), Err("documents"));
         assert_eq!(lite.check_path("/v1/approvals/pending"), Err("hil-queue"));
+        assert_eq!(
+            lite.check_path("/api/v1/operator/security/subscription-shield/overview"),
+            Err("code-security")
+        );
+        assert_eq!(
+            lite.check_path("/internal/document-ingestion/channel-attachments/v1/admissions"),
+            Err("documents")
+        );
+        assert_eq!(
+            lite.check_path("/api/v1/operator/unmapped-enterprise-feature"),
+            Err("hil-queue")
+        );
+        assert_eq!(
+            lite.check_path("/internal/integrations/slack/alerts/dispatch"),
+            Ok(())
+        );
     }
 
     #[test]
@@ -250,6 +291,14 @@ mod tests {
         assert_eq!(ent.check_path("/v1/cost/summary"), Ok(()));
         assert_eq!(ent.check_path("/v1/documents/upload"), Ok(()));
         assert_eq!(ent.check_path("/v1/approvals/pending"), Ok(()));
+        assert_eq!(
+            ent.check_path("/api/v1/operator/security/subscription-shield/overview"),
+            Ok(())
+        );
+        assert_eq!(
+            ent.check_path("/internal/document-ingestion/channel-attachments/v1/admissions"),
+            Ok(())
+        );
 
         let unscoped = OperatorStencilGuard::from_env_values(None, None, None);
         assert!(!unscoped.active);

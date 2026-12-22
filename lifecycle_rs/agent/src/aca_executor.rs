@@ -9,7 +9,10 @@
 //! - Automatic reverse-order rollback with independent post-rollback health verification
 
 use crate::azure_auth::{AzureTokenProvider, ARM_RESOURCE_URI};
-use crate::executor::{format_pinned_image_ref, BoxFuture, ObservedWorkloadHealth, WorkloadExecutor};
+use crate::executor::{
+    extract_carrier_b64, format_pinned_image_ref, BoxFuture, ObservedWorkloadHealth,
+    RuntimeTopologySnapshot, WorkloadExecutor,
+};
 use crate::plan_verifier::{
     is_valid_component_slug, is_valid_sha256_digest, validate_stencil_env_map, SignedUpgradePlan,
     ALLOWED_STENCIL_ENV_KEYS,
@@ -281,6 +284,224 @@ impl AcaWorkloadExecutor {
         )
     }
 
+    fn app_list_secrets_arm_url(&self, app_name: &str) -> String {
+        let base = self.config.arm_base_url.trim().trim_end_matches('/');
+        format!(
+            "{base}/subscriptions/{}/resourceGroups/{}/providers/Microsoft.App/containerApps/{}/listSecrets?api-version={}",
+            self.config.subscription_id,
+            self.config.resource_group,
+            app_name,
+            self.config.api_version,
+        )
+    }
+
+    async fn list_app_secrets(&self, app_name: &str) -> Result<Vec<Value>, String> {
+        let url = self.app_list_secrets_arm_url(app_name);
+        let (status, doc) = self.arm_request("POST", &url, None).await?;
+        if status != 200 {
+            let err_msg = doc
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("listSecrets rejected");
+            return Err(format!(
+                "ARM POST listSecrets for '{app_name}' failed (HTTP {status}): {err_msg}"
+            ));
+        }
+        Ok(doc
+            .get("value")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    async fn wait_for_app_convergence(
+        &self,
+        app_name: &str,
+        timeout_secs: u64,
+    ) -> Result<String, String> {
+        let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
+        let poll_interval = Duration::from_millis(self.config.poll_ready_interval_ms.max(10));
+        loop {
+            let live = self.fetch_app(app_name).await?;
+            let prov = live
+                .pointer("/properties/provisioningState")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let latest = live
+                .pointer("/properties/latestRevisionName")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let ready = live
+                .pointer("/properties/latestReadyRevisionName")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if prov == "Failed" || prov == "Canceled" {
+                return Err(format!(
+                    "ACA app '{app_name}' entered terminal provisioningState '{prov}'"
+                ));
+            }
+            if prov == "Succeeded" && !ready.is_empty() && ready == latest {
+                return Ok(ready.to_string());
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "ACA app '{app_name}' timed out waiting for revision convergence (prov='{prov}', latest='{latest}', ready='{ready}')"
+                ));
+            }
+            tokio::time::sleep(poll_interval).await;
+        }
+    }
+
+    async fn patch_app_stencil_env(
+        &self,
+        target: &AcaAppTarget,
+        env_map: &BTreeMap<String, String>,
+        timeout_secs: u64,
+    ) -> Result<String, String> {
+        let current = self.fetch_app(&target.app_name).await?;
+        let mut template = current
+            .pointer("/properties/template")
+            .cloned()
+            .ok_or_else(|| format!("ACA app '{}' missing properties.template", target.app_name))?;
+        let containers = template
+            .get_mut("containers")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| format!("ACA app '{}' missing template.containers", target.app_name))?;
+        let mut updated = false;
+        for c in containers.iter_mut() {
+            if c.get("name").and_then(Value::as_str) == Some(target.container_name.as_str()) {
+                let mut env_arr = c
+                    .get("env")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                env_arr.retain(|item| {
+                    item.get("name")
+                        .and_then(Value::as_str)
+                        .is_none_or(|k| !env_map.contains_key(k))
+                });
+                for (k, v) in env_map {
+                    if !v.is_empty() {
+                        env_arr.push(json!({"name": k, "value": v}));
+                    }
+                }
+                c["env"] = Value::Array(env_arr);
+                updated = true;
+                break;
+            }
+        }
+        if !updated {
+            return Err(format!(
+                "ACA app '{}' does not contain container '{}'",
+                target.app_name, target.container_name
+            ));
+        }
+        let patch_body = serde_json::to_vec(&json!({ "properties": { "template": template } }))
+            .map_err(|e| format!("failed to serialize ACA stencil PATCH body: {e}"))?;
+        let url = self.app_arm_url(&target.app_name);
+        let (status, doc) = self.arm_request("PATCH", &url, Some(patch_body)).await?;
+        if !(200..300).contains(&status) {
+            let err_msg = doc
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("ARM PATCH rejected");
+            return Err(format!(
+                "ARM PATCH stencil env '{}' failed (HTTP {status}): {err_msg}",
+                target.app_name
+            ));
+        }
+        self.wait_for_app_convergence(&target.app_name, timeout_secs)
+            .await
+    }
+
+    async fn stage_entitlement_carrier_on_core(
+        &self,
+        carrier_b64: &str,
+        timeout_secs: u64,
+    ) -> Result<String, String> {
+        let Some(core_target) = self.config.component_apps.get("core-control-plane") else {
+            return Err(String::from(
+                "core-control-plane target missing from ACA executor config for entitlement handoff",
+            ));
+        };
+        let current = self.fetch_app(&core_target.app_name).await?;
+        let existing_secrets = self.list_app_secrets(&core_target.app_name).await?;
+        let mut merged_secrets: Vec<Value> = existing_secrets
+            .into_iter()
+            .filter(|s| {
+                s.get("name").and_then(Value::as_str) != Some("staged-entitlement-carrier")
+            })
+            .collect();
+        merged_secrets.push(json!({
+            "name": "staged-entitlement-carrier",
+            "value": carrier_b64,
+        }));
+
+        let mut template = current
+            .pointer("/properties/template")
+            .cloned()
+            .ok_or_else(|| format!("ACA app '{}' missing properties.template", core_target.app_name))?;
+        let containers = template
+            .get_mut("containers")
+            .and_then(Value::as_array_mut)
+            .ok_or_else(|| format!("ACA app '{}' missing template.containers", core_target.app_name))?;
+        let mut updated = false;
+        for c in containers.iter_mut() {
+            if c.get("name").and_then(Value::as_str) == Some(core_target.container_name.as_str()) {
+                let mut env_arr = c
+                    .get("env")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                env_arr.retain(|item| {
+                    item.get("name").and_then(Value::as_str).is_none_or(|k| {
+                        k != "FDAI_RUNTIME_ENTITLEMENT_CARRIER"
+                            && k != "FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE"
+                    })
+                });
+                env_arr.push(json!({
+                    "name": "FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE",
+                    "value": "carrier",
+                }));
+                env_arr.push(json!({
+                    "name": "FDAI_RUNTIME_ENTITLEMENT_CARRIER",
+                    "secretRef": "staged-entitlement-carrier",
+                }));
+                c["env"] = Value::Array(env_arr);
+                updated = true;
+                break;
+            }
+        }
+        if !updated {
+            return Err(format!(
+                "ACA app '{}' does not contain container '{}'",
+                core_target.app_name, core_target.container_name
+            ));
+        }
+
+        let patch_body = serde_json::to_vec(&json!({
+            "properties": {
+                "configuration": { "secrets": merged_secrets },
+                "template": template,
+            }
+        }))
+        .map_err(|e| format!("failed to serialize ACA Core carrier PATCH body: {e}"))?;
+        let url = self.app_arm_url(&core_target.app_name);
+        let (status, doc) = self.arm_request("PATCH", &url, Some(patch_body)).await?;
+        if !(200..300).contains(&status) {
+            let err_msg = doc
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .unwrap_or("ARM PATCH rejected");
+            return Err(format!(
+                "ARM PATCH Core entitlement carrier '{}' failed (HTTP {status}): {err_msg}",
+                core_target.app_name
+            ));
+        }
+        self.wait_for_app_convergence(&core_target.app_name, timeout_secs)
+            .await
+    }
+
     async fn arm_request(
         &self,
         method: &str,
@@ -457,7 +678,7 @@ fn app_allows_registry(app_doc: &Value, required_host: &str) -> bool {
     })
 }
 
-async fn http_probe_status(url: &str) -> Result<u16, String> {
+async fn http_probe_json(url: &str) -> Result<(u16, Option<Value>), String> {
     let https = HttpsConnectorBuilder::new()
         .with_webpki_roots()
         .https_or_http()
@@ -475,10 +696,16 @@ async fn http_probe_status(url: &str) -> Result<u16, String> {
         .map_err(|_| format!("health probe to {url} timed out"))?
         .map_err(|e| format!("health probe to {url} failed: {e}"))?;
     let status = resp.status().as_u16();
-    let _ = Limited::new(resp.into_body(), MAX_PROBE_BODY_BYTES)
+    let parsed = Limited::new(resp.into_body(), MAX_PROBE_BODY_BYTES)
         .collect()
-        .await;
-    Ok(status)
+        .await
+        .ok()
+        .and_then(|c| serde_json::from_slice::<Value>(&c.to_bytes()).ok());
+    Ok((status, parsed))
+}
+
+async fn http_probe_status(url: &str) -> Result<u16, String> {
+    http_probe_json(url).await.map(|(code, _)| code)
 }
 
 async fn verify_http_health_and_boundary(target: &AcaAppTarget) -> Result<(), String> {
@@ -905,79 +1132,39 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
         &'a self,
         _namespace: &'a str,
         target_stencil_env: &'a BTreeMap<String, String>,
-        _entitlement_carrier_handoff: Option<&'a Value>,
+        entitlement_carrier_handoff: Option<&'a Value>,
         timeout_secs: u64,
     ) -> BoxFuture<'a, Result<String, String>> {
         let env_map = target_stencil_env.clone();
+        let handoff = entitlement_carrier_handoff.cloned();
         Box::pin(async move {
             validate_stencil_env_map(&env_map, None).map_err(|r| r.detail)?;
-            let Some(target) = self.config.component_apps.get("console-v1") else {
+            let mut staged_core_rev: Option<String> = None;
+            if let Some(carrier_b64) = extract_carrier_b64(handoff.as_ref())? {
+                let rev = self
+                    .stage_entitlement_carrier_on_core(&carrier_b64, timeout_secs)
+                    .await?;
+                staged_core_rev = Some(rev);
+            }
+            let Some(console_target) = self.config.component_apps.get("console-v1") else {
                 return Err(String::from("console-v1 target missing from ACA executor config"));
             };
-            let current = self.fetch_app(&target.app_name).await?;
-            let mut template = current
-                .pointer("/properties/template")
-                .cloned()
-                .ok_or_else(|| format!("ACA app '{}' missing properties.template", target.app_name))?;
-            let containers = template
-                .get_mut("containers")
-                .and_then(Value::as_array_mut)
-                .ok_or_else(|| format!("ACA app '{}' missing template.containers", target.app_name))?;
-            let mut updated = false;
-            for c in containers.iter_mut() {
-                if c.get("name").and_then(Value::as_str) == Some(target.container_name.as_str()) {
-                    let mut env_arr = c
-                        .get("env")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default();
-                    env_arr.retain(|item| {
-                        item.get("name")
-                            .and_then(Value::as_str)
-                            .is_none_or(|k| !env_map.contains_key(k))
-                    });
-                    for (k, v) in &env_map {
-                        if !v.is_empty() {
-                            env_arr.push(json!({"name": k, "value": v}));
-                        }
-                    }
-                    c["env"] = Value::Array(env_arr);
-                    updated = true;
-                    break;
-                }
-            }
-            if !updated {
-                return Err(format!(
-                    "ACA app '{}' does not contain container '{}'",
-                    target.app_name, target.container_name
-                ));
-            }
-            let patch_body = serde_json::to_vec(&json!({ "properties": { "template": template } }))
-                .map_err(|e| format!("failed to serialize ACA stencil PATCH body: {e}"))?;
-            let url = self.app_arm_url(&target.app_name);
-            let (status, doc) = self.arm_request("PATCH", &url, Some(patch_body)).await?;
-            if !(200..300).contains(&status) {
-                let err_msg = doc.pointer("/error/message").and_then(Value::as_str).unwrap_or("ARM PATCH rejected");
-                return Err(format!("ARM PATCH stencil env '{}' failed (HTTP {status}): {err_msg}", target.app_name));
-            }
-            let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
-            let poll_interval = Duration::from_millis(self.config.poll_ready_interval_ms.max(10));
-            loop {
-                let live = self.fetch_app(&target.app_name).await?;
-                let prov = live.pointer("/properties/provisioningState").and_then(Value::as_str).unwrap_or("");
-                let latest = live.pointer("/properties/latestRevisionName").and_then(Value::as_str).unwrap_or("");
-                let ready = live.pointer("/properties/latestReadyRevisionName").and_then(Value::as_str).unwrap_or("");
-                if prov == "Failed" || prov == "Canceled" {
-                    return Err(format!("ACA app '{}' entered terminal provisioningState '{prov}'", target.app_name));
-                }
-                if prov == "Succeeded" && !ready.is_empty() && ready == latest {
-                    return Ok(format!("ACA app '{}' converged on revision '{ready}'", target.app_name));
-                }
-                if Instant::now() >= deadline {
-                    return Err(format!("ACA app '{}' timed out waiting for stencil revision convergence", target.app_name));
-                }
-                tokio::time::sleep(poll_interval).await;
-            }
+            let console_rev = self
+                .patch_app_stencil_env(console_target, &env_map, timeout_secs)
+                .await?;
+            let operator_rev = if let Some(op_target) = self.config.component_apps.get("operator-service") {
+                Some(
+                    self.patch_app_stencil_env(op_target, &env_map, timeout_secs)
+                        .await?,
+                )
+            } else {
+                None
+            };
+            Ok(format!(
+                "ACA stencil converged: console={console_rev}, operator={}, core_carrier={}",
+                operator_rev.as_deref().unwrap_or("skipped"),
+                staged_core_rev.as_deref().unwrap_or("unchanged"),
+            ))
         })
     }
 
@@ -994,6 +1181,22 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                 return Err(String::from("console-v1 target missing from ACA executor config"));
             };
             let probe_ok = verify_http_health_and_boundary(target).await.is_ok();
+            let mut runtime_stencil_ok = true;
+            if let Some(ref base) = target.health_url {
+                let root = base.trim().trim_end_matches('/');
+                if let Ok((200, Some(ready_doc))) = http_probe_json(&format!("{root}/readyz")).await {
+                    if let Some(live_id) = ready_doc
+                        .pointer("/stencil/stencilId")
+                        .or_else(|| ready_doc.pointer("/stencil/stencil_id"))
+                        .or_else(|| ready_doc.pointer("/stencil/edition"))
+                        .and_then(Value::as_str)
+                    {
+                        if live_id != target_edition {
+                            runtime_stencil_ok = false;
+                        }
+                    }
+                }
+            }
             let edition_ok = live.get("FDAI_STENCIL_EDITION").map(String::as_str) == Some(target_edition);
             let env_ok = target_stencil_env.iter().all(|(k, v)| {
                 if v.is_empty() {
@@ -1002,14 +1205,56 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                     live.get(k).map(String::as_str) == Some(v.as_str())
                 }
             });
-            let healthy = probe_ok && edition_ok && env_ok;
+            let mut operator_ok = true;
+            if let Some(op_target) = self.config.component_apps.get("operator-service") {
+                if let Ok(op_doc) = self.fetch_app(&op_target.app_name).await {
+                    let mut op_live = BTreeMap::new();
+                    if let Some(containers) = op_doc.pointer("/properties/template/containers").and_then(Value::as_array) {
+                        if let Some(c) = containers.iter().find(|c| c.get("name").and_then(Value::as_str) == Some(op_target.container_name.as_str())) {
+                            if let Some(envs) = c.get("env").and_then(Value::as_array) {
+                                for entry in envs {
+                                    if let (Some(k), Some(v)) = (entry.get("name").and_then(Value::as_str), entry.get("value").and_then(Value::as_str)) {
+                                        if ALLOWED_STENCIL_ENV_KEYS.contains(&k) {
+                                            op_live.insert(k.to_string(), v.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    operator_ok = op_live.get("FDAI_STENCIL_EDITION").map(String::as_str) == Some(target_edition);
+                } else {
+                    operator_ok = false;
+                }
+            }
+            let mut notice_summary = String::from("unprobed");
+            if let Some(core_or_op_url) = self
+                .config
+                .component_apps
+                .get("operator-service")
+                .and_then(|t| t.health_url.as_deref())
+                .or_else(|| {
+                    self.config
+                        .component_apps
+                        .get("core-control-plane")
+                        .and_then(|t| t.health_url.as_deref())
+                })
+            {
+                let root = core_or_op_url.trim().trim_end_matches('/');
+                if let Ok((200, Some(doc))) = http_probe_json(&format!("{root}/v1/licensing/notice")).await {
+                    if let Some(n) = doc.get("notice").and_then(Value::as_str) {
+                        notice_summary = n.to_string();
+                    }
+                }
+            }
+            let healthy = probe_ok && runtime_stencil_ok && edition_ok && env_ok && operator_ok;
             Ok(ObservedWorkloadHealth {
                 healthy,
                 observed_images: BTreeMap::new(),
                 summary: if healthy {
-                    format!("ACA console-v1 independently observed healthy at edition '{target_edition}'")
+                    format!("ACA console-v1 & operator-service independently observed healthy at edition '{target_edition}' (licensing_notice={notice_summary})")
                 } else {
-                    format!("ACA console-v1 stencil verification failed (probe_ok={probe_ok}, edition_ok={edition_ok}, env_ok={env_ok})")
+                    format!("ACA stencil verification failed (probe_ok={probe_ok}, runtime_stencil_ok={runtime_stencil_ok}, edition_ok={edition_ok}, env_ok={env_ok}, operator_ok={operator_ok}, licensing_notice={notice_summary})")
                 },
             })
         })
@@ -1041,6 +1286,46 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                     summary: format!("ACA stencil rollback failed: {e}"),
                 }),
             }
+        })
+    }
+
+    fn observe_runtime_topology<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> BoxFuture<'a, Result<RuntimeTopologySnapshot, String>> {
+        Box::pin(async move {
+            let mut snap = RuntimeTopologySnapshot::default();
+            if let Ok(env_map) = self.snapshot_current_stencil_env(namespace).await {
+                snap.current_edition = env_map.get("FDAI_STENCIL_EDITION").cloned();
+            }
+            for (comp, target) in &self.config.component_apps {
+                if self.fetch_app(&target.app_name).await.is_ok() {
+                    snap.observed_workloads.push(comp.clone());
+                }
+            }
+            if let Some(url) = self
+                .config
+                .component_apps
+                .get("operator-service")
+                .and_then(|t| t.health_url.as_deref())
+                .or_else(|| {
+                    self.config
+                        .component_apps
+                        .get("core-control-plane")
+                        .and_then(|t| t.health_url.as_deref())
+                })
+            {
+                let root = url.trim().trim_end_matches('/');
+                if let Ok((200, Some(doc))) = http_probe_json(&format!("{root}/v1/licensing/notice")).await {
+                    snap.entitlement_status = match doc.get("notice").and_then(Value::as_str) {
+                        Some("none") => Some(String::from("active-full")),
+                        Some("not-activated") => Some(String::from("not-activated")),
+                        Some(other) if other.starts_with("trial") => Some(String::from("trial-active")),
+                        _ => None,
+                    };
+                }
+            }
+            Ok(snap)
         })
     }
 }

@@ -305,6 +305,8 @@ pub struct PlanReportRecord {
     pub authenticated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback_readback: Option<VerifiedRollbackReadback>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stencil_rollback_readback: Option<Value>,
 }
 
 pub const ALLOWED_STENCIL_ENV_KEYS: &[&str] = &[
@@ -547,6 +549,10 @@ pub struct InstallationRecord {
     pub approved_target_edition: Option<String>,
     #[serde(default)]
     pub allow_trial_watermark_upgrade: bool,
+    #[serde(default)]
+    pub override_maintenance_window: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub desired_stencil_panels: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub database_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1455,7 +1461,7 @@ impl LifecycleHubState {
         let approved = inst
             .approved_target_edition
             .as_deref()
-            .and_then(fdai_contracts::console_menu_catalog::normalize_edition_id)
+            .map(|a| fdai_contracts::console_menu_catalog::normalize_edition_id(a).unwrap_or(a))
             == Some(target_ed);
         if !approved {
             blocks.push(json!({
@@ -1463,10 +1469,10 @@ impl LifecycleHubState {
                 "details": [format!("edition transition to {target_ed} requires explicit operator approval")]
             }));
         }
-        if !window_open && !approved {
+        if !window_open && !inst.override_maintenance_window {
             blocks.push(json!({
                 "reason_code": "outside_maintenance_window",
-                "details": ["no configured maintenance window is currently open"]
+                "details": ["no configured maintenance window is currently open (set override_maintenance_window=true to bypass)"]
             }));
         }
         let carrier = data.entitlement_handoffs.get(installation_id).cloned();
@@ -1479,11 +1485,34 @@ impl LifecycleHubState {
                 "details": [format!("edition {target_ed} requires a staged signed entitlement carrier or explicit trial acknowledgement")]
             }));
         }
-        let target_stencil_env = match build_canonical_stencil_env(target_ed) {
-            Ok(env) => env,
-            Err(_) => {
-                blocks.push(json!({"reason_code": "invalid_edition", "details": [target_ed]}));
+        let target_stencil_env = if !inst.desired_stencil_panels.is_empty() {
+            let valid: std::collections::BTreeSet<&str> =
+                fdai_contracts::console_menu_catalog::all_catalog_panel_ids()
+                    .into_iter()
+                    .collect();
+            if inst.desired_stencil_panels.iter().all(|p| valid.contains(p.as_str())) {
+                let mut m = BTreeMap::new();
+                if let Some(canon) = fdai_contracts::console_menu_catalog::normalize_edition_id(target_ed) {
+                    m.insert(String::from("FDAI_STENCIL_EDITION"), String::from(canon));
+                }
+                m.insert(String::from("FDAI_STENCIL_ID"), target_ed.to_string());
+                m.insert(
+                    String::from("FDAI_STENCIL_ENABLED_PANELS"),
+                    inst.desired_stencil_panels.join(","),
+                );
+                m.insert(String::from("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS"), String::from("1"));
+                m
+            } else {
+                blocks.push(json!({"reason_code": "invalid_custom_stencil_panels", "details": [target_ed]}));
                 BTreeMap::new()
+            }
+        } else {
+            match build_canonical_stencil_env(target_ed) {
+                Ok(env) => env,
+                Err(_) => {
+                    blocks.push(json!({"reason_code": "invalid_edition", "details": [target_ed]}));
+                    BTreeMap::new()
+                }
             }
         };
 

@@ -12,6 +12,90 @@ use fdai_http_runtime::format_utc_rfc3339_now;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+pub(crate) fn verify_state_signature(
+    inst_id: &str,
+    reported_at: &str,
+    body: &serde_json::Map<String, Value>,
+    pk: &str,
+    sig: &str,
+) -> bool {
+    let mut signed_obj = json!({
+        "installation_id": inst_id,
+        "reported_at": reported_at,
+        "current_release": body.get("current_release").and_then(Value::as_str),
+        "health": body.get("health").and_then(Value::as_str),
+        "schema_revision": body.get("schema_revision").and_then(Value::as_u64),
+    });
+    for key in ["current_edition", "database_mode", "entitlement_status", "observed_workloads"] {
+        if let Some(val) = body.get(key) {
+            if !val.is_null() {
+                signed_obj[key] = val.clone();
+            }
+        }
+    }
+    LifecycleHubState::verify_ed25519_b64(pk, &canonical_json_bytes(&signed_obj), sig)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_report_signature_and_stencil_rollback(
+    inst_id: &str,
+    plan_id: &str,
+    attempt: u64,
+    outcome: &str,
+    reason_code: &str,
+    exact_digest: Option<&str>,
+    reported_at: &str,
+    body: &serde_json::Map<String, Value>,
+    pk: &str,
+    sig: &str,
+) -> Result<Option<Value>, HubError> {
+    let mut signed_body = json!({
+        "installation_id": inst_id,
+        "plan_id": plan_id,
+        "attempt": attempt,
+        "outcome": outcome,
+        "reason_code": reason_code,
+        "exact_plan_digest": exact_digest,
+        "reported_at": reported_at,
+    });
+    if let Some(ed) = body.get("observed_edition").and_then(Value::as_str) {
+        signed_body["observed_edition"] = json!(ed);
+    }
+    if !LifecycleHubState::verify_ed25519_b64(pk, &canonical_json_bytes(&signed_body), sig) {
+        return Err(HubError::new(403, "invalid_agent_signature"));
+    }
+    if let Some(srb) = body.get("stencil_rollback_readback") {
+        let (Some(restored_ed), Some(restored_env), Some(proof_sig)) = (
+            srb.get("restored_edition").and_then(Value::as_str),
+            srb.get("restored_stencil_env"),
+            srb.get("signature").and_then(Value::as_str),
+        ) else {
+            return Err(HubError::unprocessable("invalid_stencil_rollback_readback"));
+        };
+        if outcome != "rolled-back" || reason_code != "health_check_failed_rolled_back" || exact_digest.is_none() {
+            return Err(HubError::unprocessable("invalid_stencil_rollback_readback"));
+        }
+        let proof = canonical_json_bytes(&json!({
+            "schema": "fdai.lifecycle.stencil-rollback-readback.v1",
+            "installation_id": inst_id,
+            "plan_id": plan_id,
+            "exact_plan_digest": exact_digest,
+            "attempt": attempt,
+            "reported_at": reported_at,
+            "restored_edition": restored_ed,
+            "restored_stencil_env": restored_env,
+        }));
+        if !LifecycleHubState::verify_ed25519_b64(pk, &proof, proof_sig) {
+            return Err(HubError::new(403, "invalid_stencil_rollback_readback_signature"));
+        }
+        return Ok(Some(json!({
+            "restored_edition": restored_ed,
+            "restored_stencil_env": restored_env,
+        })));
+    }
+    Ok(None)
+}
+
 pub(crate) fn apply_reported_edition_and_topology(
     inst: &mut crate::hub_state::InstallationRecord,
     body: &serde_json::Map<String, Value>,
@@ -85,10 +169,13 @@ pub(crate) async fn handle_post_entitlement_handoff(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await {
+    let (headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
+    if let Err(e) = check_mutation_origin(&headers) {
+        return err_resp(&e);
+    }
     let carrier_payload = body.get("carrier_b64").and_then(Value::as_str).unwrap_or("").trim();
     let tier = body.get("tier").and_then(Value::as_str).unwrap_or("enterprise").trim();
     if carrier_payload.is_empty() {
@@ -193,6 +280,15 @@ pub(crate) async fn handle_get_edition_upgrade_readiness(
         .values()
         .find(|p| p.installation_id == inst_id && p.is_open())
         .map(|p| {
+            let latest_report = p.reports.last().map(|r| {
+                json!({
+                    "attempt": r.attempt,
+                    "outcome": r.outcome,
+                    "reason_code": r.reason_code,
+                    "summary": r.summary,
+                    "reported_at": r.reported_at,
+                })
+            });
             json!({
                 "plan_id": p.plan_id,
                 "plan_type": p.plan_type,
@@ -200,8 +296,29 @@ pub(crate) async fn handle_get_edition_upgrade_readiness(
                 "target_release_id": p.target_release_id,
                 "target_edition": p.target_edition,
                 "expires_at": p.expires_at,
+                "status": p.derived_status(),
+                "latest_report": latest_report,
             })
         });
+    let pending_release_upgrade = guard
+        .plans
+        .values()
+        .find(|p| p.installation_id == inst_id && p.is_open() && p.plan_type == "upgrade")
+        .map(|p| p.target_release_id.clone());
+    let release_hub_url = guard
+        .release_connection
+        .configured_endpoint
+        .clone()
+        .filter(|s| !s.is_empty());
+    let runtime = if inst
+        .entities
+        .iter()
+        .any(|e| e.entity_id.contains("aks") || e.entity_id.contains("k8s"))
+    {
+        "aks"
+    } else {
+        "aca"
+    };
     let observed_set: std::collections::BTreeSet<&str> = if inst.observed_workloads.is_empty() {
         ["core-control-plane", "operator-service", "console-v1"]
             .into_iter()
@@ -258,8 +375,13 @@ pub(crate) async fn handle_get_edition_upgrade_readiness(
                 "tier": h.get("tier"),
                 "issued_at": h.get("issued_at"),
                 "expires_at": h.get("expires_at"),
+                "signature": h.get("signature"),
             })),
             "agent_enrolled": inst.installation_public_key_b64.is_some(),
+            "runtime": runtime,
+            "release_hub_url": release_hub_url,
+            "pending_release_upgrade": pending_release_upgrade,
+            "last_evaluation": inst.last_evaluation,
             "open_plan": open_plan,
             "candidates": candidates,
         }),
@@ -295,6 +417,31 @@ pub(crate) async fn handle_post_edition_upgrade(
         .get("allow_trial_watermark")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let override_maintenance_window = body
+        .get("override_maintenance_window")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let custom_panels: Vec<String> = body
+        .get("enabled_panel_ids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    if !custom_panels.is_empty() {
+        let valid: std::collections::BTreeSet<&str> =
+            fdai_contracts::console_menu_catalog::all_catalog_panel_ids()
+                .into_iter()
+                .collect();
+        if !custom_panels.iter().all(|p| valid.contains(p.as_str())) {
+            return err_resp(&HubError::unprocessable("invalid_custom_stencil_panels"));
+        }
+    }
     let reason = body
         .get("reason")
         .and_then(Value::as_str)
@@ -379,6 +526,8 @@ pub(crate) async fn handle_post_edition_upgrade(
         inst.desired_edition = Some(target_ed.to_string());
         inst.approved_target_edition = Some(target_ed.to_string());
         inst.allow_trial_watermark_upgrade = allow_trial_watermark;
+        inst.override_maintenance_window = override_maintenance_window;
+        inst.desired_stencil_panels = custom_panels;
         if has_staged && inst.entitlement_status.as_deref() != Some("active-full") {
             inst.entitlement_status = Some(String::from("carrier-staged"));
         }
@@ -430,10 +579,13 @@ pub(crate) async fn handle_stencil_state_put(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (_, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES).await {
+    let (headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
+    if let Err(e) = check_mutation_origin(&headers) {
+        return err_resp(&e);
+    }
     if body.contains_key("pinned_grant_id")
         || body.contains_key("pinned_grant_revision")
         || body.contains_key("pinned_grant_scope_digest")
@@ -507,10 +659,13 @@ pub(crate) async fn handle_stencil_reconcile_post(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (_, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES).await {
+    let (headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
+    if let Err(e) = check_mutation_origin(&headers) {
+        return err_resp(&e);
+    }
     let mut guard = match st.data.write() {
         Ok(g) => g,
         Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),

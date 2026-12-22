@@ -539,6 +539,8 @@ async fn handle_approve_enrollment(
         desired_edition: None,
         approved_target_edition: None,
         allow_trial_watermark_upgrade: false,
+        override_maintenance_window: false,
+        desired_stencil_panels: Vec::new(),
         database_mode: pending.database_mode,
         observed_workloads: vec![
             String::from("core-control-plane"),
@@ -712,14 +714,7 @@ async fn handle_post_state(
         let Some(pk) = inst.installation_public_key_b64.as_deref() else {
             return err_resp(&HubError::new(403, "installation_public_key_missing"));
         };
-        let signed_body = json!({
-            "installation_id": inst_id,
-            "reported_at": reported_at,
-            "current_release": body.get("current_release").and_then(Value::as_str),
-            "health": body.get("health").and_then(Value::as_str),
-            "schema_revision": body.get("schema_revision").and_then(Value::as_u64),
-        });
-        if !LifecycleHubState::verify_ed25519_b64(pk, &canonical_json_bytes(&signed_body), sig) {
+        if !crate::hub_edition_routes::verify_state_signature(&inst_id, reported_at, &body, pk, sig) {
             return err_resp(&HubError::new(403, "invalid_agent_signature"));
         }
     }
@@ -770,6 +765,7 @@ async fn handle_post_report(
         return err_resp(&HubError::new(403, "agent_signature_required"));
     }
     let mut verified_rollback = None;
+    let mut verified_stencil_rollback = None;
     if let Some(sig) = provided_sig {
         let Some(pk) = guard
             .installations
@@ -778,18 +774,13 @@ async fn handle_post_report(
         else {
             return err_resp(&HubError::new(403, "installation_public_key_missing"));
         };
-        let signed_body = json!({
-            "installation_id": inst_id,
-            "plan_id": plan_id,
-            "attempt": attempt,
-            "outcome": outcome,
-            "reason_code": reason_code,
-            "exact_plan_digest": exact_digest,
-            "reported_at": reported_at,
-        });
-        if !LifecycleHubState::verify_ed25519_b64(pk, &canonical_json_bytes(&signed_body), sig) {
-            return err_resp(&HubError::new(403, "invalid_agent_signature"));
-        }
+        verified_stencil_rollback = match crate::hub_edition_routes::verify_report_signature_and_stencil_rollback(
+            &inst_id, &plan_id, attempt, &outcome, &reason_code, exact_digest.as_deref(),
+            &reported_at, &body, pk, sig,
+        ) {
+            Ok(v) => v,
+            Err(e) => return err_resp(&e),
+        };
         if let Some(rollback) = body.get("rollback_readback") {
             let (Some(release_id), Some(image_digest), Some(proof_signature)) = (
                 rollback.get("release_id").and_then(Value::as_str),
@@ -865,6 +856,7 @@ async fn handle_post_report(
         received_at: now_s.clone(),
         authenticated: provided_sig.is_some(),
         rollback_readback: verified_rollback,
+        stencil_rollback_readback: verified_stencil_rollback,
     });
     if matches!(outcome.as_str(), "succeeded" | "applied") {
         if let Some(inst) = guard.installations.get_mut(&inst_id) {
@@ -902,6 +894,12 @@ async fn handle_post_report(
         LifecycleHubState::supersede_open_plans(&mut guard, &inst_id, &now_s);
     } else if outcome == "failed" || outcome == "rolled-back" {
         if let Some(inst) = guard.installations.get_mut(&inst_id) {
+            if plan_type == "edition-upgrade" {
+                // Revoke approval on failed/rolled-back edition upgrade so it never silently
+                // re-issues after the suppression window without explicit operator re-approval.
+                inst.approved_target_edition = None;
+                inst.override_maintenance_window = false;
+            }
             inst.suppressions.push(SuppressionRecord {
                 scope: String::from("installation"),
                 starts_at: now_s.clone(),
