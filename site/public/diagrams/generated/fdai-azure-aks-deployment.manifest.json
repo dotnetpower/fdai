@@ -1,18 +1,18 @@
 {
   "id": "fdai-azure-aks-deployment",
   "kind": "deployment",
-  "version": 2,
-  "updated": "2026-10-28",
+  "version": 3,
+  "updated": "2026-12-22",
   "locales": {
     "en": {
       "title": "FDAI on Azure Kubernetes Service",
-      "description": "The AKS deployment with a public authenticated console, five independent services, scheduled jobs, and shared Azure dependencies.",
-      "alt": "Operators authenticate with Microsoft Entra ID and use the Console on Azure Static Web Apps. Azure API Management routes browser requests to the Operator Service and Document Ingestion API on AKS. The cluster separates its managed API server, system and user node pools, five service Deployments, and CronJobs. Event Hubs carries schema-validated service events. PostgreSQL and document storage remain outside the cluster. Workload Identity and Key Vault keep service identities and secrets separate. Only the isolated Executor is eligible for approved resource effects. Container Registry supplies digest-pinned images; Azure OpenAI and monitoring are shared dependencies. This is a deployment profile, not live health or private-network evidence."
+      "description": "AKS deployment with Application VNet subnets, API Server VNet Integration, Azure CNI Overlay with Cilium, NAT egress, optional Ops hub VNet peering, five services, CronJobs, and shared Azure dependencies.",
+      "alt": "Operators authenticate with Microsoft Entra ID and use the Console on Azure Static Web Apps. Azure API Management routes browser requests through Azure Load Balancer to the Operator Service and Document Ingestion API on AKS. Inside the Application VNet, the delegated snet-aks-api subnet hosts API Server VNet Integration, while snet-aks runs the system and user node pools with nsg-aks, a NAT Gateway for outbound egress, Azure CNI Overlay with Cilium NetworkPolicy, five service Deployments, and Kubernetes CronJobs. Dedicated snet-pe and delegated snet-postgres subnets provide private endpoints, Private DNS zones, and optional delegated PostgreSQL access. An optional Ops hub VNet with snet-runner and snet-pe peers with the Application VNet and shares Private DNS links. Event Hubs carries schema-validated service events, PostgreSQL Flexible Server and Azure Storage hold governed state and documents, and only the Isolated Executor may hold approved resource-effect roles. Workload Identity, Key Vault CSI, Container Registry, Azure OpenAI and Foundry, and Azure Monitor complete the shared platform. This is a deployment profile, not live health or private-network evidence."
     },
     "ko": {
       "title": "Azure Kubernetes Service의 FDAI",
-      "description": "인증된 공개 콘솔, 독립적인 5개 서비스, 예약 작업 및 공유 Azure 의존 서비스로 구성된 AKS 배포입니다.",
-      "alt": "운영자는 Microsoft Entra ID로 인증하고 Azure Static Web Apps의 콘솔을 사용합니다. Azure API Management는 브라우저 요청을 AKS의 Operator Service와 Document Ingestion API로 전달합니다. 클러스터는 관리형 API 서버, 시스템 및 사용자 노드 풀, 5개 서비스 Deployment와 CronJob을 구분합니다. Event Hubs는 스키마가 검증된 서비스 이벤트를 전달합니다. PostgreSQL과 문서 저장소는 클러스터 밖에 있습니다. Workload Identity와 Key Vault는 서비스별 ID와 비밀을 분리합니다. 격리된 실행기만 승인된 리소스 변경 권한을 보유할 수 있습니다. Container Registry는 다이제스트로 고정된 이미지를 제공하고 Azure OpenAI와 모니터링은 공유 의존 서비스입니다. 이 그림은 배포 프로파일이며 실시간 상태나 사설망 검증 근거가 아닙니다."
+      "description": "애플리케이션 VNet 서브넷, API Server VNet Integration, Azure CNI Overlay 및 Cilium, NAT 아웃바운드, 선택적 Ops 허브 VNet 피어링, 5개 독립 서비스, CronJob 및 공유 Azure 의존 서비스로 구성된 AKS 배포입니다.",
+      "alt": "운영자는 Microsoft Entra ID로 인증하고 Azure Static Web Apps의 콘솔을 사용합니다. Azure API Management는 브라우저 요청을 Azure Load Balancer를 통해 AKS의 Operator Service와 Document Ingestion API로 전달합니다. 애플리케이션 VNet 내부의 위임된 snet-aks-api 서브넷은 API Server VNet Integration을 호스팅하고, snet-aks 서브넷은 nsg-aks, NAT Gateway 아웃바운드, Azure CNI Overlay와 Cilium NetworkPolicy 기반의 시스템 및 사용자 노드 풀, 5개 서비스 Deployment, Kubernetes CronJob을 실행합니다. 전용 snet-pe 서브넷과 위임된 snet-postgres 서브넷은 프라이빗 엔드포인트, Private DNS 영역, 선택적 위임 PostgreSQL 접근을 제공합니다. 선택적 Ops 허브 VNet은 snet-runner와 snet-pe 서브넷을 갖추고 애플리케이션 VNet과 피어링되며 Private DNS 링크를 공유합니다. Event Hubs는 스키마가 검증된 서비스 이벤트를 전달하고, PostgreSQL Flexible Server와 Azure Storage는 통제된 상태와 문서를 보관하며, 격리된 실행기만 승인된 리소스 변경 역할을 보유할 수 있습니다. Workload Identity, Key Vault CSI, Container Registry, Azure OpenAI 및 Foundry, Azure Monitor가 공유 플랫폼을 구성합니다. 이 그림은 배포 프로파일이며 실시간 상태나 사설망 검증 근거가 아닙니다."
     }
   },
   "assets": {
@@ -32,8 +32,8 @@
         "ko": "Microsoft Entra ID"
       },
       "description": {
-        "en": "Human sign-in and App Roles",
-        "ko": "사용자 로그인 및 앱 역할"
+        "en": "Human sign-in, App Roles, and AKS RBAC",
+        "ko": "사용자 로그인, 앱 역할 및 AKS RBAC"
       }
     },
     {
@@ -44,8 +44,8 @@
         "ko": "Azure Static Web Apps"
       },
       "description": {
-        "en": "FDAI Console - no executor identity",
-        "ko": "FDAI 콘솔 - 실행기 ID 없음"
+        "en": "FDAI Console; no executor identity",
+        "ko": "FDAI 콘솔; 실행기 ID 없음"
       }
     },
     {
@@ -56,20 +56,80 @@
         "ko": "Azure API Management"
       },
       "description": {
-        "en": "HTTPS browser gateway and CORS",
-        "ko": "HTTPS 브라우저 게이트웨이 및 CORS"
+        "en": "Consumption HTTPS gateway, JWT validation, and CORS",
+        "ko": "Consumption HTTPS 게이트웨이, JWT 검증 및 CORS"
+      }
+    },
+    {
+      "id": "load-balancer",
+      "kind": "azure-service",
+      "label": {
+        "en": "Azure Load Balancer",
+        "ko": "Azure Load Balancer"
+      },
+      "description": {
+        "en": "Separate LoadBalancer Services for Operator and Ingestion APIs",
+        "ko": "Operator 및 Ingestion API용 별도 LoadBalancer Service"
+      }
+    },
+    {
+      "id": "deploy-runner",
+      "kind": "azure-service",
+      "label": {
+        "en": "Deploy runner VM",
+        "ko": "배포 러너 VM"
+      },
+      "description": {
+        "en": "Private Terraform apply; nsg-runner denies Internet inbound",
+        "ko": "사설 Terraform 실행; nsg-runner가 인터넷 인바운드 차단"
+      }
+    },
+    {
+      "id": "ops-state-pe",
+      "kind": "service",
+      "label": {
+        "en": "State Blob PE",
+        "ko": "상태 Blob PE"
+      },
+      "description": {
+        "en": "Private Terraform state access and shared Private DNS links",
+        "ko": "사설 Terraform 상태 접근 및 공유 Private DNS 링크"
       }
     },
     {
       "id": "cluster-api",
       "kind": "azure-service",
       "label": {
-        "en": "Azure Kubernetes Service",
-        "ko": "Azure Kubernetes Service"
+        "en": "AKS Managed API Server",
+        "ko": "AKS 관리형 API 서버"
       },
       "description": {
-        "en": "VNet Integration; restricted management access",
-        "ko": "VNet 통합 및 제한된 관리 접근"
+        "en": "Delegated Microsoft.ContainerService/managedClusters subnet with API Server VNet Integration",
+        "ko": "API Server VNet Integration이 적용된 Microsoft.ContainerService/managedClusters 위임 서브넷"
+      }
+    },
+    {
+      "id": "api-access",
+      "kind": "azure-service",
+      "label": {
+        "en": "API Access Control",
+        "ko": "API 접근 제어"
+      },
+      "description": {
+        "en": "Authorized IP ranges + Entra RBAC (local accounts disabled) or System Private DNS for private cluster",
+        "ko": "허용 IP 범위 및 Entra RBAC(로컬 계정 비활성) 또는 프라이빗 클러스터용 System Private DNS"
+      }
+    },
+    {
+      "id": "nsg-aks",
+      "kind": "azure-service",
+      "label": {
+        "en": "nsg-aks",
+        "ko": "nsg-aks"
+      },
+      "description": {
+        "en": "Allows APIM to LoadBalancer TCP 80; Cilium NetworkPolicy inside cluster",
+        "ko": "APIM에서 LoadBalancer TCP 80 허용; 클러스터 내부 Cilium 정책"
       }
     },
     {
@@ -80,20 +140,32 @@
         "ko": "시스템 노드 풀"
       },
       "description": {
-        "en": "Kubernetes system components",
-        "ko": "Kubernetes 시스템 구성 요소"
+        "en": "Critical cluster add-ons on Azure Linux",
+        "ko": "Azure Linux 기반 시스템 애드온 전용 풀"
       }
     },
     {
       "id": "user-pool",
       "kind": "service",
       "label": {
-        "en": "User node pool",
-        "ko": "사용자 노드 풀"
+        "en": "User node pool (runtime)",
+        "ko": "사용자 노드 풀 (runtime)"
       },
       "description": {
-        "en": "FDAI Pods; autoscaling bounds",
-        "ko": "FDAI Pod 및 자동 확장 범위"
+        "en": "Autoscaling FDAI Pods on Azure Linux (Pod 10.44.0.0/16, Svc 10.43.0.0/24)",
+        "ko": "자동 확장 FDAI Pod 실행 풀 (Pod 10.44.0.0/16, Svc 10.43.0.0/24)"
+      }
+    },
+    {
+      "id": "nat-gateway",
+      "kind": "azure-service",
+      "label": {
+        "en": "NAT Gateway",
+        "ko": "NAT Gateway"
+      },
+      "description": {
+        "en": "Static Public IP egress attached to snet-aks (userAssignedNATGateway)",
+        "ko": "snet-aks에 연결된 고정 Public IP 아웃바운드 (userAssignedNATGateway)"
       }
     },
     {
@@ -104,8 +176,8 @@
         "ko": "Operator Service"
       },
       "description": {
-        "en": "Entra JWT; queries and governed requests",
-        "ko": "Entra JWT 검증 및 통제된 요청"
+        "en": "Entra JWT; queries, projections, and governed requests",
+        "ko": "Entra JWT 검증; 조회, 투영 및 통제된 요청"
       }
     },
     {
@@ -118,6 +190,18 @@
       "description": {
         "en": "Authenticated document intake",
         "ko": "인증된 문서 수신"
+      }
+    },
+    {
+      "id": "jobs",
+      "kind": "process",
+      "label": {
+        "en": "Kubernetes CronJobs",
+        "ko": "Kubernetes CronJob"
+      },
+      "description": {
+        "en": "Analyzer, inventory, canary, observation, and history jobs",
+        "ko": "분석, 인벤토리, 카나리, 관찰 및 이력 작업"
       }
     },
     {
@@ -140,8 +224,8 @@
         "ko": "Document Processing Worker"
       },
       "description": {
-        "en": "Durable processing; ClamAV sidecar",
-        "ko": "영속 처리 및 ClamAV 사이드카"
+        "en": "Durable processing with ClamAV sidecar",
+        "ko": "ClamAV 사이드카 기반 영속 처리"
       }
     },
     {
@@ -152,20 +236,56 @@
         "ko": "격리된 실행기"
       },
       "description": {
-        "en": "Approval and safeguards before effects",
-        "ko": "승인 및 안전장치 확인 후 변경 실행"
+        "en": "Approval and safeguards before resource effects",
+        "ko": "승인 및 안전장치 확인 후 리소스 변경 실행"
       }
     },
     {
-      "id": "jobs",
-      "kind": "process",
+      "id": "pe-data",
+      "kind": "service",
       "label": {
-        "en": "Kubernetes CronJobs",
-        "ko": "Kubernetes CronJob"
+        "en": "Data and Bus PEs",
+        "ko": "데이터 및 버스 PE"
       },
       "description": {
-        "en": "Analyzer; inventory; canary; observation; history",
-        "ko": "분석; 인벤토리; 카나리; 관찰; 이력"
+        "en": "Event Hubs, ADLS Blob/DFS, and public-mode PostgreSQL PE (opt)",
+        "ko": "Event Hubs, ADLS Blob/DFS 및 공용 모드 PostgreSQL PE (선택)"
+      }
+    },
+    {
+      "id": "pe-platform",
+      "kind": "service",
+      "label": {
+        "en": "Platform PEs",
+        "ko": "플랫폼 PE"
+      },
+      "description": {
+        "en": "Key Vault, ACR Premium, and OpenAI or Foundry PE (opt)",
+        "ko": "Key Vault, ACR Premium 및 OpenAI 또는 Foundry PE (선택)"
+      }
+    },
+    {
+      "id": "private-dns",
+      "kind": "azure-service",
+      "label": {
+        "en": "Private DNS Zones",
+        "ko": "Private DNS 영역"
+      },
+      "description": {
+        "en": "privatelink.* zones linked to App and Ops VNets",
+        "ko": "애플리케이션 및 Ops VNet에 연결된 privatelink.* 영역"
+      }
+    },
+    {
+      "id": "postgres-delegated",
+      "kind": "azure-service",
+      "label": {
+        "en": "Delegated PostgreSQL",
+        "ko": "위임 PostgreSQL"
+      },
+      "description": {
+        "en": "Optional enable_private_postgres=true delegated subnet with private.postgres.* DNS",
+        "ko": "선택적 enable_private_postgres=true 위임 서브넷 및 private.postgres.* DNS"
       }
     },
     {
@@ -176,8 +296,8 @@
         "ko": "Azure Event Hubs"
       },
       "description": {
-        "en": "Typed pub/sub events over Kafka",
-        "ko": "Kafka 기반 타입 지정 이벤트 발행 및 구독"
+        "en": "Primary and operational Kafka :9093 pub/sub namespaces",
+        "ko": "기본 및 운영 Kafka :9093 발행/구독 네임스페이스"
       }
     },
     {
@@ -188,8 +308,8 @@
         "ko": "PostgreSQL Flexible Server"
       },
       "description": {
-        "en": "Service-owned roles; state and audit",
-        "ko": "서비스별 역할; 상태 및 감사"
+        "en": "Service-owned roles; state, append-only audit, and pgvector",
+        "ko": "서비스별 역할; 상태, 추가 전용 감사 및 pgvector"
       }
     },
     {
@@ -200,8 +320,56 @@
         "ko": "Azure Storage"
       },
       "description": {
-        "en": "ADLS documents and case history",
-        "ko": "ADLS 문서 및 사례 이력"
+        "en": "ADLS Gen2 documents and case-history Blob",
+        "ko": "ADLS Gen2 문서 및 사례 이력 Blob"
+      }
+    },
+    {
+      "id": "resource-graph",
+      "kind": "azure-service",
+      "label": {
+        "en": "Azure Resource Graph",
+        "ko": "Azure Resource Graph"
+      },
+      "description": {
+        "en": "Read-only subscription and resource inventory via dedicated MI",
+        "ko": "전용 관리 ID를 통한 읽기 전용 구독 및 리소스 인벤토리 조회"
+      }
+    },
+    {
+      "id": "monitor",
+      "kind": "azure-service",
+      "label": {
+        "en": "Azure Monitor",
+        "ko": "Azure Monitor"
+      },
+      "description": {
+        "en": "Container Insights DCR, App Insights, and Log Analytics",
+        "ko": "Container Insights DCR, App Insights 및 Log Analytics"
+      }
+    },
+    {
+      "id": "targets",
+      "kind": "external",
+      "label": {
+        "en": "Managed Azure resources",
+        "ko": "관리 대상 Azure 리소스"
+      },
+      "description": {
+        "en": "Explicit target scope and independent readback",
+        "ko": "명시적 대상 범위 및 독립적 결과 확인"
+      }
+    },
+    {
+      "id": "channels",
+      "kind": "external",
+      "label": {
+        "en": "Approval and Git channels",
+        "ko": "승인 및 Git 전달 채널"
+      },
+      "description": {
+        "en": "Human approvals and reviewed fix pull requests",
+        "ko": "사람 승인 및 검토된 수정 pull request"
       }
     },
     {
@@ -209,11 +377,11 @@
       "kind": "azure-service",
       "label": {
         "en": "Managed Identities",
-        "ko": "Managed Identities"
+        "ko": "관리 ID"
       },
       "description": {
-        "en": "AKS Workload Identity; separate OIDC-federated ServiceAccounts",
-        "ko": "AKS Workload Identity 및 OIDC로 연결된 별도 ServiceAccount"
+        "en": "AKS Workload Identity with separate OIDC ServiceAccounts",
+        "ko": "별도 OIDC ServiceAccount 기반 AKS Workload Identity"
       }
     },
     {
@@ -225,7 +393,7 @@
       },
       "description": {
         "en": "CSI-mounted service secret references",
-        "ko": "CSI로 탑재하는 서비스 비밀 참조"
+        "ko": "CSI 드라이버로 탑재하는 서비스 비밀 참조"
       }
     },
     {
@@ -244,60 +412,12 @@
       "id": "models",
       "kind": "azure-service",
       "label": {
-        "en": "Azure OpenAI",
-        "ko": "Azure OpenAI"
+        "en": "Azure OpenAI and Foundry",
+        "ko": "Azure OpenAI 및 Foundry"
       },
       "description": {
-        "en": "Configured model capabilities",
-        "ko": "구성된 모델 기능"
-      }
-    },
-    {
-      "id": "targets",
-      "kind": "external",
-      "label": {
-        "en": "Managed Azure resources",
-        "ko": "관리 대상 Azure 리소스"
-      },
-      "description": {
-        "en": "Explicit target scope and independent readback",
-        "ko": "명시적인 대상 범위 및 독립적인 결과 확인"
-      }
-    },
-    {
-      "id": "channels",
-      "kind": "external",
-      "label": {
-        "en": "Approval and Git delivery channels",
-        "ko": "승인 및 Git 전달 채널"
-      },
-      "description": {
-        "en": "Configured human approvals and reviewed changes",
-        "ko": "구성된 사람 승인 및 검토된 변경"
-      }
-    },
-    {
-      "id": "monitor",
-      "kind": "azure-service",
-      "label": {
-        "en": "Azure Monitor",
-        "ko": "Azure Monitor"
-      },
-      "description": {
-        "en": "Application Insights and Log Analytics; collection requires diagnostic configuration",
-        "ko": "Application Insights 및 Log Analytics; 진단 구성이 필요한 데이터 수집"
-      }
-    },
-    {
-      "id": "load-balancer",
-      "kind": "azure-service",
-      "label": {
-        "en": "Azure Load Balancer",
-        "ko": "Azure Load Balancer"
-      },
-      "description": {
-        "en": "Separate Kubernetes LoadBalancer Services for Operator and Ingestion APIs",
-        "ko": "Operator 및 Ingestion API의 별도 Kubernetes LoadBalancer Service"
+        "en": "Optional governed T2 model capabilities",
+        "ko": "선택적인 통제된 T2 모델 기능"
       }
     }
   ],
@@ -331,6 +451,14 @@
       "label": null
     },
     {
+      "id": "ops-vnet-peering",
+      "from": "ops-hub-vnet",
+      "to": "vnet-private-subnets",
+      "kind": "dependency",
+      "label": null,
+      "direction": "bidirectional"
+    },
+    {
       "id": "service-events",
       "from": "core",
       "to": "event-hubs",
@@ -353,20 +481,17 @@
       "label": null
     },
     {
-      "id": "workload-dependencies",
-      "from": "fdai-workloads",
-      "to": "shared-platform",
-      "kind": "approval",
-      "label": {
-        "en": "Identity, secrets, images, and models",
-        "ko": "ID, 비밀, 이미지 및 모델"
-      }
-    },
-    {
       "id": "approved-effects",
       "from": "executor",
       "to": "targets",
       "kind": "mutation",
+      "label": null
+    },
+    {
+      "id": "workload-dependencies",
+      "from": "vnet-private-subnets",
+      "to": "shared-platform",
+      "kind": "approval",
       "label": null
     }
   ]
