@@ -86,6 +86,9 @@ docs/_build/
 .pybuilder/
 target/
 
+# Local Rust compiler repair cache for the standalone code analyzer.
+/tools/fdai-code-analyzer/data/autonomy/verified_error_recipes.json
+
 # Jupyter Notebook
 .ipynb_checkpoints
 
