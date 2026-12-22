@@ -1,0 +1,435 @@
+id: fdai-azure-aca-deployment
+version: 1
+kind: deployment
+formats: [svg]
+updated: 2026-12-22
+locales:
+  en:
+    title: FDAI on Azure Container Apps
+    description: Container Apps deployment with Application VNet subnets, delegated Container Apps infrastructure subnet, Private Endpoints and DNS, optional delegated PostgreSQL, optional Ops hub VNet peering, five services, scheduled jobs, and shared Azure dependencies.
+    alt: Operators authenticate with Microsoft Entra ID and use the Console on Azure Static Web Apps. Browser requests reach the Operator Service and Document Ingestion API through Container Apps external HTTPS ingress with Entra JWT validation and CORS. Inside the Application VNet, the delegated snet-infra subnet hosts the VNet-integrated Container Apps environment running five independent Container Apps and scheduled Container Apps Jobs, with internal-only ingress for Core Control Plane, Document Processing Worker with ClamAV sidecar, and Isolated Executor. Dedicated snet-pe and delegated snet-postgres subnets provide private endpoints, Private DNS zones, and optional delegated PostgreSQL access. An optional Ops hub VNet with snet-runner and snet-pe peers with the Application VNet and shares Private DNS links. Event Hubs carries schema-validated service events, PostgreSQL Flexible Server and Azure Storage hold governed state and documents, and only the Isolated Executor may hold approved resource-effect roles. User-assigned Managed Identities, native Key Vault secret references, Container Registry, Azure OpenAI and Foundry, and Azure Monitor complete the shared platform. This is a deployment profile, not live health or private-network evidence.
+  ko:
+    title: Azure Container Apps의 FDAI
+    description: 애플리케이션 VNet 서브넷, 위임된 Container Apps 인프라 서브넷, 프라이빗 엔드포인트 및 Private DNS, 선택적 위임 PostgreSQL, 선택적 Ops 허브 VNet 피어링, 5개 독립 서비스, 예약 작업 및 공유 Azure 의존 서비스로 구성된 ACA 배포입니다.
+    alt: 운영자는 Microsoft Entra ID로 인증하고 Azure Static Web Apps의 콘솔을 사용합니다. 브라우저 요청은 Entra JWT 검증과 CORS가 적용된 Container Apps 외부 HTTPS 인그레스를 통해 Operator Service와 Document Ingestion API로 전달됩니다. 애플리케이션 VNet 내부의 위임된 snet-infra 서브넷은 VNet에 통합된 Container Apps 환경을 호스팅하며, 5개 독립 Container App과 예약 Container Apps Job을 실행합니다. Core Control Plane, ClamAV 사이드카를 포함한 Document Processing Worker, 격리된 실행기는 외부 인그레스 없이 내부 전용으로 동작합니다. 전용 snet-pe 서브넷과 위임된 snet-postgres 서브넷은 프라이빗 엔드포인트, Private DNS 영역, 선택적 위임 PostgreSQL 접근을 제공합니다. 선택적 Ops 허브 VNet은 snet-runner와 snet-pe 서브넷을 갖추고 애플리케이션 VNet과 피어링되며 Private DNS 링크를 공유합니다. Event Hubs는 스키마가 검증된 서비스 이벤트를 전달하고, PostgreSQL Flexible Server와 Azure Storage는 통제된 상태와 문서를 보관하며, 격리된 실행기만 승인된 리소스 변경 역할을 보유할 수 있습니다. 사용자 할당 관리 ID, 네이티브 Key Vault 비밀 참조, Container Registry, Azure OpenAI 및 Foundry, Azure Monitor가 공유 플랫폼을 구성합니다. 이 그림은 배포 프로파일이며 실시간 상태나 사설망 검증 근거가 아닙니다.
+canvas:
+  width: 1840
+  height: 1180
+  direction: RIGHT
+  rootLayout: column
+  padding: 28
+  profile: azure-reference
+groups:
+  - id: deployment-flow
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 72
+    label: { en: "Access, VNet topology, and Azure services", ko: "접근, VNet 토폴로지 및 Azure 서비스" }
+  - id: left-column
+    parent: deployment-flow
+    kind: layer
+    presentation: panel
+    layout: column
+    gap: 28
+    width: 256
+    label: { en: "Access and Ops hub", ko: "접근 및 운영 허브" }
+  - id: browser-access
+    parent: left-column
+    kind: layer
+    presentation: panel
+    layout: column
+    gap: 28
+    width: 216
+    label: { en: "Authenticated access", ko: "인증된 공개 접근" }
+  - id: ops-hub-vnet
+    parent: left-column
+    kind: network
+    presentation: boundary
+    layout: column
+    gap: 16
+    width: 216
+    label: { en: "Ops hub VNet (peering)", ko: "운영 허브 VNet (피어링)" }
+  - id: snet-runner
+    parent: ops-hub-vnet
+    kind: subnet
+    presentation: band
+    layout: column
+    width: 180
+    label: { en: "snet-runner (/26)", ko: "snet-runner (/26)" }
+  - id: snet-ops-pe
+    parent: ops-hub-vnet
+    kind: subnet
+    presentation: band
+    layout: column
+    width: 180
+    label: { en: "snet-pe (/26)", ko: "snet-pe (/26)" }
+  - id: fdai-vnet
+    parent: deployment-flow
+    kind: network
+    presentation: boundary
+    layout: column
+    gap: 24
+    label: { en: "Application VNet (10.60.0.0/24 compact or /22+; no default outbound)", ko: "애플리케이션 VNet (기본 10.60.0.0/24 또는 /22+; 기본 아웃바운드 비활성)" }
+  - id: snet-infra
+    parent: fdai-vnet
+    kind: subnet
+    presentation: band
+    layout: column
+    gap: 20
+    width: 688
+    label: { en: "snet-infra (/26 Workload Profile or /23; delegated: Microsoft.App/environments)", ko: "snet-infra (/26 워크로드 프로필 또는 /23; 위임: Microsoft.App/environments)" }
+  - id: aca-platform
+    parent: snet-infra
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 56
+    justify: center
+    width: 644
+    label: { en: "Container Apps Environment (Consumption Workload Profile)", ko: "Container Apps 환경 (Consumption 워크로드 프로필)" }
+  - id: fdai-workloads
+    parent: snet-infra
+    kind: cluster
+    presentation: panel
+    layout: row
+    gap: 44
+    justify: center
+    width: 644
+    label: { en: "Container Apps and Jobs (VNet-integrated)", ko: "Container Apps 및 Jobs (VNet 통합)" }
+  - id: api-and-jobs
+    parent: fdai-workloads
+    kind: layer
+    presentation: band
+    layout: column
+    gap: 20
+    width: 240
+    label: { en: "External APIs and jobs", ko: "외부 API 및 예약 작업" }
+  - id: api-services
+    parent: api-and-jobs
+    kind: layer
+    presentation: panel
+    layout: column
+    gap: 24
+    width: 204
+    label: { en: "External HTTPS APIs", ko: "외부 HTTPS API" }
+  - id: event-consumers
+    parent: fdai-workloads
+    kind: layer
+    presentation: band
+    layout: column
+    gap: 24
+    width: 240
+    label: { en: "Internal-only apps", ko: "내부 전용 앱" }
+  - id: vnet-private-subnets
+    parent: fdai-vnet
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 20
+    justify: center
+    width: 688
+    label: { en: "Private data-plane subnets (enable_private_networking=true)", ko: "프라이빗 데이터 플레인 서브넷 (enable_private_networking=true)" }
+  - id: snet-pe
+    parent: vnet-private-subnets
+    kind: subnet
+    presentation: band
+    layout: row
+    gap: 20
+    width: 416
+    label: { en: "snet-pe (/26 or /24; PE policies disabled)", ko: "snet-pe (/26 또는 /24; PE 정책 비활성)" }
+  - id: snet-postgres
+    parent: vnet-private-subnets
+    kind: subnet
+    presentation: band
+    layout: row
+    justify: center
+    width: 212
+    label: { en: "snet-postgres (/27)", ko: "snet-postgres (/27)" }
+  - id: azure-services
+    parent: deployment-flow
+    kind: layer
+    presentation: panel
+    layout: column
+    gap: 14
+    label: { en: "Azure data and operations", ko: "Azure 데이터 및 운영" }
+  - id: platform-observation
+    parent: azure-services
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 24
+    justify: center
+    width: 344
+    label: { en: "Inventory and observation", ko: "인벤토리 및 관찰" }
+  - id: shared-data
+    parent: azure-services
+    kind: layer
+    presentation: panel
+    layout: column
+    gap: 22
+    width: 344
+    label: { en: "Data services", ko: "공유 데이터 서비스" }
+  - id: operations
+    parent: azure-services
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 24
+    justify: center
+    width: 344
+    label: { en: "Governed operations", ko: "통제된 운영" }
+  - id: shared-platform
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 36
+    justify: center
+    width: 720
+    label: { en: "Shared dependencies (User-Assigned MIs, native Key Vault refs, ACR, OpenAI / Foundry)", ko: "공통 의존 서비스 (사용자 할당 MI, 네이티브 Key Vault 참조, ACR, OpenAI / Foundry)" }
+nodes:
+  - id: entra
+    parent: browser-access
+    kind: external
+    icon: entra-id
+    presentation: icon
+    label: { en: "Microsoft Entra ID", ko: "Microsoft Entra ID" }
+    description: { en: "Human sign-in and App Roles", ko: "사용자 로그인 및 앱 역할" }
+  - id: console
+    parent: browser-access
+    kind: azure-service
+    icon: static-web-app
+    presentation: icon
+    label: { en: "Azure Static Web Apps", ko: "Azure Static Web Apps" }
+    description: { en: "FDAI Console; no executor identity", ko: "FDAI 콘솔; 실행기 ID 없음" }
+  - id: deploy-runner
+    parent: snet-runner
+    kind: azure-service
+    icon: virtual-machine
+    presentation: icon
+    label: { en: "Deploy runner VM", ko: "배포 러너 VM" }
+    description: { en: "Private Terraform apply; nsg-runner denies Internet inbound", ko: "사설 Terraform 실행; nsg-runner가 인터넷 인바운드 차단" }
+  - id: ops-state-pe
+    parent: snet-ops-pe
+    kind: service
+    icon: private-endpoint
+    presentation: icon
+    label: { en: "State Blob PE", ko: "상태 Blob PE" }
+    description: { en: "Private Terraform state access and shared Private DNS links", ko: "사설 Terraform 상태 접근 및 공유 Private DNS 링크" }
+  - id: aca-env
+    parent: aca-platform
+    kind: azure-service
+    icon: container-apps
+    presentation: icon
+    label: { en: "Container Apps Environment", ko: "Container Apps 환경" }
+    description: { en: "VNet-integrated Consumption Workload Profile bound to Log Analytics", ko: "Log Analytics에 연동된 VNet 통합 Consumption 워크로드 프로필" }
+  - id: aca-ingress
+    parent: aca-platform
+    kind: azure-service
+    icon: virtual-network
+    presentation: icon
+    label: { en: "VNet Ingress and Egress", ko: "VNet 인그레스 및 아웃바운드" }
+    description: { en: "Managed HTTPS external ingress for APIs; private data-plane routing through snet-pe and snet-postgres", ko: "API용 관리형 HTTPS 외부 인그레스; snet-pe 및 snet-postgres 경유 사설 데이터 플레인" }
+  - id: operator
+    parent: api-services
+    kind: service
+    icon: container-apps
+    presentation: icon
+    label: { en: "Operator Service", ko: "Operator Service" }
+    description: { en: "External HTTPS ingress; Entra JWT, CORS, queries, and governed requests", ko: "외부 HTTPS 인그레스; Entra JWT, CORS, 조회 및 통제된 요청" }
+  - id: ingestion
+    parent: api-services
+    kind: service
+    icon: container-apps
+    presentation: icon
+    label: { en: "Document Ingestion API", ko: "Document Ingestion API" }
+    description: { en: "External HTTPS ingress; authenticated document intake", ko: "외부 HTTPS 인그레스; 인증된 문서 수신" }
+  - id: jobs
+    parent: api-and-jobs
+    kind: process
+    icon: container-apps
+    presentation: icon
+    label: { en: "Container Apps Jobs", ko: "Container Apps Jobs" }
+    description: { en: "Inventory, analyzer, forecast, scheduler, canary, watcher, and DR drill", ko: "인벤토리, 분석, 예측, 스케줄러, 카나리, 감시 및 DR 훈련 작업" }
+  - id: core
+    parent: event-consumers
+    kind: service
+    icon: container-apps
+    presentation: icon
+    label: { en: "Core Control Plane", ko: "Core Control Plane" }
+    description: { en: "15 agents; internal-only; no resource-effect identity", ko: "에이전트 15개; 내부 전용; 리소스 변경 ID 없음" }
+  - id: worker
+    parent: event-consumers
+    kind: service
+    icon: container-apps
+    presentation: icon
+    label: { en: "Document Processing Worker", ko: "Document Processing Worker" }
+    description: { en: "Internal-only durable processing with ClamAV sidecar", ko: "내부 전용 ClamAV 사이드카 기반 영속 처리" }
+  - id: executor
+    parent: event-consumers
+    kind: service
+    icon: container-apps
+    presentation: icon
+    label: { en: "Isolated Executor", ko: "격리된 실행기" }
+    description: { en: "Internal-only; sole holder of approved resource-effect roles", ko: "내부 전용; 승인된 리소스 변경 역할의 유일한 보유자" }
+  - id: pe-data
+    parent: snet-pe
+    kind: service
+    icon: private-endpoint
+    presentation: icon
+    label: { en: "Data and Bus PEs", ko: "데이터 및 버스 PE" }
+    description: { en: "Event Hubs, ADLS Blob/DFS, and public-mode PostgreSQL PE", ko: "Event Hubs, ADLS Blob/DFS 및 공용 모드 PostgreSQL PE" }
+  - id: pe-platform
+    parent: snet-pe
+    kind: service
+    icon: private-endpoint
+    presentation: icon
+    label: { en: "Platform PEs", ko: "플랫폼 PE" }
+    description: { en: "Key Vault, ACR Premium, and OpenAI or Foundry PE (opt)", ko: "Key Vault, ACR Premium 및 OpenAI 또는 Foundry PE (선택)" }
+  - id: private-dns
+    parent: snet-pe
+    kind: azure-service
+    icon: dns-zones
+    presentation: icon
+    label: { en: "Private DNS Zones", ko: "Private DNS 영역" }
+    description: { en: "privatelink.* zones linked to App and Ops VNets", ko: "애플리케이션 및 Ops VNet에 연결된 privatelink.* 영역" }
+  - id: postgres-delegated
+    parent: snet-postgres
+    kind: azure-service
+    icon: postgresql
+    presentation: icon
+    label: { en: "Delegated PostgreSQL", ko: "위임 PostgreSQL" }
+    description: { en: "Optional enable_private_postgres=true delegated subnet with private.postgres.* DNS", ko: "선택적 enable_private_postgres=true 위임 서브넷 및 private.postgres.* DNS" }
+  - id: event-hubs
+    parent: shared-data
+    kind: azure-service
+    icon: event-hubs
+    presentation: icon
+    label: { en: "Azure Event Hubs", ko: "Azure Event Hubs" }
+    description: { en: "Primary and operational Kafka :9093 pub/sub namespaces", ko: "기본 및 운영 Kafka :9093 발행/구독 네임스페이스" }
+  - id: postgres
+    parent: shared-data
+    kind: azure-service
+    icon: postgresql
+    presentation: icon
+    label: { en: "PostgreSQL Flexible Server", ko: "PostgreSQL Flexible Server" }
+    description: { en: "Service-owned roles; state, append-only audit, and pgvector", ko: "서비스별 역할; 상태, 추가 전용 감사 및 pgvector" }
+  - id: storage
+    parent: shared-data
+    kind: azure-service
+    icon: storage-account
+    presentation: icon
+    label: { en: "Azure Storage", ko: "Azure Storage" }
+    description: { en: "ADLS Gen2 documents and case-history Blob", ko: "ADLS Gen2 문서 및 사례 이력 Blob" }
+  - id: resource-graph
+    parent: platform-observation
+    kind: azure-service
+    icon: resource-graph
+    presentation: icon
+    label: { en: "Azure Resource Graph", ko: "Azure Resource Graph" }
+    description: { en: "Read-only subscription and resource inventory via dedicated MI", ko: "전용 관리 ID를 통한 읽기 전용 구독 및 리소스 인벤토리 조회" }
+  - id: monitor
+    parent: platform-observation
+    kind: azure-service
+    icon: monitor
+    presentation: icon
+    label: { en: "Azure Monitor", ko: "Azure Monitor" }
+    description: { en: "Application Insights and Log Analytics", ko: "Application Insights 및 Log Analytics" }
+  - id: targets
+    parent: operations
+    kind: external
+    icon: resource-groups
+    presentation: icon
+    label: { en: "Managed Azure resources", ko: "관리 대상 Azure 리소스" }
+    description: { en: "Explicit target scope and independent readback", ko: "명시적 대상 범위 및 독립적 결과 확인" }
+  - id: channels
+    parent: operations
+    kind: external
+    icon: lucide-git-branch
+    presentation: icon
+    label: { en: "Approval and Git channels", ko: "승인 및 Git 전달 채널" }
+    description: { en: "Human approvals and reviewed fix pull requests", ko: "사람 승인 및 검토된 수정 pull request" }
+  - id: identity
+    parent: shared-platform
+    kind: azure-service
+    icon: managed-identity
+    presentation: icon
+    label: { en: "Managed Identities", ko: "관리 ID" }
+    description: { en: "Separate User-Assigned MIs for services, jobs, and executor", ko: "서비스, 작업 및 실행기별 분리된 사용자 할당 관리 ID" }
+  - id: key-vault
+    parent: shared-platform
+    kind: azure-service
+    icon: key-vault
+    presentation: icon
+    label: { en: "Azure Key Vault", ko: "Azure Key Vault" }
+    description: { en: "Native Container Apps secret references", ko: "Container Apps 네이티브 비밀 참조" }
+  - id: registry
+    parent: shared-platform
+    kind: azure-service
+    icon: container-registry
+    presentation: icon
+    label: { en: "Azure Container Registry", ko: "Azure Container Registry" }
+    description: { en: "Digest-pinned service and sidecar images", ko: "다이제스트로 고정된 서비스 및 사이드카 이미지" }
+  - id: models
+    parent: shared-platform
+    kind: azure-service
+    icon: azure-openai
+    presentation: icon
+    label: { en: "Azure OpenAI and Foundry", ko: "Azure OpenAI 및 Foundry" }
+    description: { en: "Optional governed T2 model capabilities", ko: "선택적인 통제된 T2 모델 기능" }
+edges:
+  - id: sign-in
+    from: entra
+    to: console
+    kind: approval
+    route: orthogonal-trunk
+  - id: api-routes
+    from: console
+    to: api-services
+    kind: request
+    route: orthogonal-horizontal
+  - id: ops-vnet-peering
+    from: ops-hub-vnet
+    to: vnet-private-subnets
+    kind: dependency
+    direction: bidirectional
+    route: orthogonal-horizontal
+  - id: service-events
+    from: core
+    to: event-hubs
+    kind: event
+    direction: bidirectional
+    route: orthogonal-horizontal
+  - id: governed-state
+    from: fdai-workloads
+    to: postgres
+    kind: audit
+    route: orthogonal-horizontal
+  - id: document-data
+    from: worker
+    to: storage
+    kind: request
+    route: orthogonal-horizontal
+  - id: approved-effects
+    from: executor
+    to: targets
+    kind: mutation
+    route: orthogonal-horizontal
+  - id: workload-dependencies
+    from: vnet-private-subnets
+    to: shared-platform
+    kind: approval
+    route: orthogonal
+legend:
+  - kind: request
+    label: { en: "API or data request", ko: "API 또는 데이터 요청" }
+  - kind: event
+    label: { en: "Schema-validated event", ko: "스키마가 검증된 이벤트" }
+  - kind: approval
+    label: { en: "Identity, secrets, images, or models", ko: "ID, 비밀, 이미지 또는 모델" }
+  - kind: mutation
+    label: { en: "Authorized effect", ko: "승인된 변경" }
+  - kind: audit
+    label: { en: "Durable evidence", ko: "영구 근거" }
+  - kind: dependency
+    label: { en: "VNet peering and Private DNS", ko: "VNet 피어링 및 Private DNS" }

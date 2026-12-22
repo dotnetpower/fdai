@@ -32,11 +32,26 @@ test("AKS topology uses resource icons and attaches every route to its current e
   assert.deepEqual(layoutIntegrityErrors({ ...spec, kind: "network" }, layout), []);
   const shapes = new Map([...layout.groups, ...layout.nodes]);
   const access = layout.groups.get("browser-access")!;
-  const cluster = layout.groups.get("aks")!;
+  const vnet = layout.groups.get("fdai-vnet")!;
   const services = layout.groups.get("azure-services")!;
-  assert.ok(access.x + access.width < cluster.x);
-  assert.ok(cluster.x + cluster.width < services.x);
+  const opsHub = layout.groups.get("ops-hub-vnet")!;
+  assert.ok(access.x + access.width < vnet.x);
+  assert.ok(opsHub.x + opsHub.width < vnet.x);
+  assert.ok(vnet.x + vnet.width < services.x);
   assert.ok(layout.width > layout.height);
+  for (const subnetId of [
+    "snet-aks-api",
+    "snet-aks",
+    "snet-pe",
+    "snet-postgres",
+    "snet-runner",
+    "snet-ops-pe",
+  ]) {
+    assert.ok(layout.groups.has(subnetId), `expected subnet group '${subnetId}'`);
+  }
+  assert.equal(icons.get("nsg-aks"), "network-security-group");
+  assert.equal(icons.get("nat-gateway"), "nat");
+  assert.equal(icons.get("private-dns"), "dns-zones");
   for (const id of ["sign-in", "browser-api", "gateway-backends"]) {
     const edge = layout.edges.find(candidate => candidate.id === id);
     assert.ok(edge);
@@ -66,6 +81,63 @@ test("AKS topology uses resource icons and attaches every route to its current e
         - Math.max(Math.min(first.start[axis], first.end[axis]), Math.min(second.start[axis], second.end[axis]));
       assert.ok(overlap <= 0, `${first.id} overlaps ${second.id}`);
     }
+  }
+  for (const edge of layout.edges) {
+    const source = shapes.get(edge.sources[0]!);
+    const target = shapes.get(edge.targets[0]!);
+    assert.ok(source && target);
+    for (const [point, shape] of [
+      [edge.sections?.[0]?.startPoint, source],
+      [edge.sections?.at(-1)?.endPoint, target],
+    ] as const) {
+      assert.ok(point, edge.id);
+      assert.ok(point.x >= shape.x - 1 && point.x <= shape.x + shape.width + 1, edge.id);
+      assert.ok(point.y >= shape.y - 1 && point.y <= shape.y + shape.height + 1, edge.id);
+      assert.ok(Math.min(
+        Math.abs(point.x - shape.x), Math.abs(point.x - shape.x - shape.width),
+        Math.abs(point.y - shape.y), Math.abs(point.y - shape.y - shape.height),
+      ) <= 1, edge.id);
+    }
+  }
+  for (const locale of ["en", "ko"] as const) {
+    const svg = await renderSvg(spec, layout, locale);
+    assert.equal((svg.match(/<image /g) ?? []).length, spec.nodes.length);
+    assert.doesNotMatch(svg, /href="https?:/);
+  }
+});
+
+test("ACA topology shows VNet subnets, Ops hub peering, and clean endpoint routing", async () => {
+  const spec = parseDiagram(await readFile(new URL(
+    "../../../docs/diagrams/fdai-azure-aca-deployment.diagram.yaml",
+    import.meta.url,
+  ), "utf8"));
+  const icons = new Map(spec.nodes.map(node => [node.id, node.icon]));
+  for (const node of ["operator", "ingestion", "core", "worker", "executor", "jobs", "aca-env"]) {
+    assert.equal(icons.get(node), "container-apps");
+  }
+  assert.equal(icons.get("entra"), "entra-id");
+  assert.equal(icons.get("console"), "static-web-app");
+  assert.equal(icons.get("private-dns"), "dns-zones");
+  const layout = await layoutDiagram(spec);
+  assertLayoutIntegrity(spec, layout);
+  assert.deepEqual(layoutIntegrityErrors({ ...spec, kind: "network" }, layout), []);
+  const shapes = new Map([...layout.groups, ...layout.nodes]);
+  const access = layout.groups.get("browser-access")!;
+  const vnet = layout.groups.get("fdai-vnet")!;
+  const services = layout.groups.get("azure-services")!;
+  const opsHub = layout.groups.get("ops-hub-vnet")!;
+  assert.ok(access.x + access.width < vnet.x);
+  assert.ok(opsHub.x + opsHub.width < vnet.x);
+  assert.ok(vnet.x + vnet.width < services.x);
+  assert.ok(layout.width > layout.height);
+  for (const subnetId of [
+    "snet-infra",
+    "snet-pe",
+    "snet-postgres",
+    "snet-runner",
+    "snet-ops-pe",
+  ]) {
+    assert.ok(layout.groups.has(subnetId), `expected subnet group '${subnetId}'`);
   }
   for (const edge of layout.edges) {
     const source = shapes.get(edge.sources[0]!);

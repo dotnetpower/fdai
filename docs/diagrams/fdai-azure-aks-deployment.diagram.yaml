@@ -1,20 +1,20 @@
 id: fdai-azure-aks-deployment
-version: 2
+version: 3
 kind: deployment
 formats: [svg]
-updated: 2026-10-28
+updated: 2026-12-22
 locales:
   en:
     title: FDAI on Azure Kubernetes Service
-    description: The AKS deployment with a public authenticated console, five independent services, scheduled jobs, and shared Azure dependencies.
-    alt: Operators authenticate with Microsoft Entra ID and use the Console on Azure Static Web Apps. Azure API Management routes browser requests to the Operator Service and Document Ingestion API on AKS. The cluster separates its managed API server, system and user node pools, five service Deployments, and CronJobs. Event Hubs carries schema-validated service events. PostgreSQL and document storage remain outside the cluster. Workload Identity and Key Vault keep service identities and secrets separate. Only the isolated Executor is eligible for approved resource effects. Container Registry supplies digest-pinned images; Azure OpenAI and monitoring are shared dependencies. This is a deployment profile, not live health or private-network evidence.
+    description: AKS deployment with Application VNet subnets, API Server VNet Integration, Azure CNI Overlay with Cilium, NAT egress, optional Ops hub VNet peering, five services, CronJobs, and shared Azure dependencies.
+    alt: Operators authenticate with Microsoft Entra ID and use the Console on Azure Static Web Apps. Azure API Management routes browser requests through Azure Load Balancer to the Operator Service and Document Ingestion API on AKS. Inside the Application VNet, the delegated snet-aks-api subnet hosts API Server VNet Integration, while snet-aks runs the system and user node pools with nsg-aks, a NAT Gateway for outbound egress, Azure CNI Overlay with Cilium NetworkPolicy, five service Deployments, and Kubernetes CronJobs. Dedicated snet-pe and delegated snet-postgres subnets provide private endpoints, Private DNS zones, and optional delegated PostgreSQL access. An optional Ops hub VNet with snet-runner and snet-pe peers with the Application VNet and shares Private DNS links. Event Hubs carries schema-validated service events, PostgreSQL Flexible Server and Azure Storage hold governed state and documents, and only the Isolated Executor may hold approved resource-effect roles. Workload Identity, Key Vault CSI, Container Registry, Azure OpenAI and Foundry, and Azure Monitor complete the shared platform. This is a deployment profile, not live health or private-network evidence.
   ko:
     title: Azure Kubernetes Service의 FDAI
-    description: 인증된 공개 콘솔, 독립적인 5개 서비스, 예약 작업 및 공유 Azure 의존 서비스로 구성된 AKS 배포입니다.
-    alt: 운영자는 Microsoft Entra ID로 인증하고 Azure Static Web Apps의 콘솔을 사용합니다. Azure API Management는 브라우저 요청을 AKS의 Operator Service와 Document Ingestion API로 전달합니다. 클러스터는 관리형 API 서버, 시스템 및 사용자 노드 풀, 5개 서비스 Deployment와 CronJob을 구분합니다. Event Hubs는 스키마가 검증된 서비스 이벤트를 전달합니다. PostgreSQL과 문서 저장소는 클러스터 밖에 있습니다. Workload Identity와 Key Vault는 서비스별 ID와 비밀을 분리합니다. 격리된 실행기만 승인된 리소스 변경 권한을 보유할 수 있습니다. Container Registry는 다이제스트로 고정된 이미지를 제공하고 Azure OpenAI와 모니터링은 공유 의존 서비스입니다. 이 그림은 배포 프로파일이며 실시간 상태나 사설망 검증 근거가 아닙니다.
+    description: 애플리케이션 VNet 서브넷, API Server VNet Integration, Azure CNI Overlay 및 Cilium, NAT 아웃바운드, 선택적 Ops 허브 VNet 피어링, 5개 독립 서비스, CronJob 및 공유 Azure 의존 서비스로 구성된 AKS 배포입니다.
+    alt: 운영자는 Microsoft Entra ID로 인증하고 Azure Static Web Apps의 콘솔을 사용합니다. Azure API Management는 브라우저 요청을 Azure Load Balancer를 통해 AKS의 Operator Service와 Document Ingestion API로 전달합니다. 애플리케이션 VNet 내부의 위임된 snet-aks-api 서브넷은 API Server VNet Integration을 호스팅하고, snet-aks 서브넷은 nsg-aks, NAT Gateway 아웃바운드, Azure CNI Overlay와 Cilium NetworkPolicy 기반의 시스템 및 사용자 노드 풀, 5개 서비스 Deployment, Kubernetes CronJob을 실행합니다. 전용 snet-pe 서브넷과 위임된 snet-postgres 서브넷은 프라이빗 엔드포인트, Private DNS 영역, 선택적 위임 PostgreSQL 접근을 제공합니다. 선택적 Ops 허브 VNet은 snet-runner와 snet-pe 서브넷을 갖추고 애플리케이션 VNet과 피어링되며 Private DNS 링크를 공유합니다. Event Hubs는 스키마가 검증된 서비스 이벤트를 전달하고, PostgreSQL Flexible Server와 Azure Storage는 통제된 상태와 문서를 보관하며, 격리된 실행기만 승인된 리소스 변경 역할을 보유할 수 있습니다. Workload Identity, Key Vault CSI, Container Registry, Azure OpenAI 및 Foundry, Azure Monitor가 공유 플랫폼을 구성합니다. 이 그림은 배포 프로파일이며 실시간 상태나 사설망 검증 근거가 아닙니다.
 canvas:
-  width: 1320
-  height: 1000
+  width: 1840
+  height: 1260
   direction: RIGHT
   rootLayout: column
   padding: 28
@@ -24,243 +24,410 @@ groups:
     kind: layer
     presentation: panel
     layout: row
-    gap: 64
-    label: { en: "Access, runtime, and Azure services", ko: "접근, 런타임 및 Azure 서비스" }
-  - id: browser-access
+    gap: 72
+    label: { en: "Access, VNet topology, and Azure services", ko: "접근, VNet 토폴로지 및 Azure 서비스" }
+  - id: left-column
     parent: deployment-flow
     kind: layer
     presentation: panel
     layout: column
-    gap: 48
-    width: 184
-    label: { en: Authenticated public access, ko: 인증된 공개 접근 }
-  - id: aks
-    parent: deployment-flow
-    kind: cluster
+    gap: 28
+    width: 256
+    label: { en: "Access and Ops hub", ko: "접근 및 운영 허브" }
+  - id: browser-access
+    parent: left-column
+    kind: layer
+    presentation: panel
+    layout: column
+    gap: 28
+    width: 216
+    label: { en: "Authenticated access", ko: "인증된 공개 접근" }
+  - id: ops-hub-vnet
+    parent: left-column
+    kind: network
     presentation: boundary
     layout: column
-    label: { en: Azure Kubernetes Service - application VNet, ko: Azure Kubernetes Service - 애플리케이션 VNet }
-  - id: cluster-platform
-    parent: aks
-    kind: layer
+    gap: 16
+    width: 216
+    label: { en: "Ops hub VNet (peering)", ko: "운영 허브 VNet (피어링)" }
+  - id: snet-runner
+    parent: ops-hub-vnet
+    kind: subnet
     presentation: band
-    layout: row
-    label: { en: Cluster platform, ko: 클러스터 기반 }
-  - id: fdai-workloads
-    parent: aks
-    kind: layer
+    layout: column
+    width: 180
+    label: { en: "snet-runner (/26)", ko: "snet-runner (/26)" }
+  - id: snet-ops-pe
+    parent: ops-hub-vnet
+    kind: subnet
+    presentation: band
+    layout: column
+    width: 180
+    label: { en: "snet-pe (/26)", ko: "snet-pe (/26)" }
+  - id: fdai-vnet
+    parent: deployment-flow
+    kind: network
+    presentation: boundary
+    layout: column
+    gap: 24
+    label: { en: "Application VNet (10.60.0.0/24 default; no default outbound)", ko: "애플리케이션 VNet (기본 10.60.0.0/24; 기본 아웃바운드 비활성)" }
+  - id: snet-aks-api
+    parent: fdai-vnet
+    kind: subnet
     presentation: band
     layout: row
     gap: 56
-    label: { en: FDAI namespace, ko: FDAI 네임스페이스 }
+    justify: center
+    width: 688
+    label: { en: "snet-aks-api (/28, delegated: AKS API Server VNet Integration)", ko: "snet-aks-api (/28, 위임: AKS API Server VNet Integration)" }
+  - id: snet-aks
+    parent: fdai-vnet
+    kind: subnet
+    presentation: band
+    layout: column
+    gap: 20
+    width: 688
+    label: { en: "snet-aks (/26 or AKS CIDR; CNI Overlay + Cilium; Pod /16, Svc /24)", ko: "snet-aks (/26 또는 AKS CIDR; CNI Overlay + Cilium; Pod /16, Svc /24)" }
+  - id: cluster-platform
+    parent: snet-aks
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 28
+    justify: center
+    width: 644
+    label: { en: "Cluster nodes, NSG, and NAT egress", ko: "클러스터 노드, NSG 및 NAT 아웃바운드" }
+  - id: fdai-workloads
+    parent: snet-aks
+    kind: cluster
+    presentation: panel
+    layout: row
+    gap: 44
+    justify: center
+    width: 644
+    label: { en: "FDAI namespace (per-workload Cilium NetworkPolicy)", ko: "FDAI 네임스페이스 (워크로드별 Cilium NetworkPolicy)" }
   - id: api-and-jobs
     parent: fdai-workloads
     kind: layer
     presentation: band
     layout: column
-    gap: 24
-    label: { en: APIs and jobs, ko: API 및 작업 }
+    gap: 20
+    width: 240
+    label: { en: "APIs and scheduled jobs", ko: "API 및 예약 작업" }
   - id: api-services
     parent: api-and-jobs
     kind: layer
-    presentation: band
+    presentation: panel
     layout: column
-    gap: 36
-    label: { en: HTTP APIs, ko: 인증된 API }
+    gap: 20
+    width: 204
+    label: { en: "HTTP APIs (LB)", ko: "HTTP API (LB)" }
   - id: event-consumers
     parent: fdai-workloads
     kind: layer
     presentation: band
     layout: column
-    gap: 36
-    label: { en: Consumers, ko: 이벤트 소비자 }
+    gap: 28
+    width: 240
+    label: { en: "Consumers (ClusterIP)", ko: "이벤트 소비자 (ClusterIP)" }
+  - id: vnet-private-subnets
+    parent: fdai-vnet
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 20
+    justify: center
+    width: 688
+    label: { en: "Private data-plane subnets (private-networking / recovery)", ko: "프라이빗 데이터 플레인 서브넷 (사설망 / 정책 복구)" }
+  - id: snet-pe
+    parent: vnet-private-subnets
+    kind: subnet
+    presentation: band
+    layout: row
+    gap: 20
+    width: 416
+    label: { en: "snet-pe (/26 or /24; PE policies disabled)", ko: "snet-pe (/26 또는 /24; PE 정책 비활성)" }
+  - id: snet-postgres
+    parent: vnet-private-subnets
+    kind: subnet
+    presentation: band
+    layout: row
+    justify: center
+    width: 212
+    label: { en: "snet-postgres (/27)", ko: "snet-postgres (/27)" }
   - id: azure-services
     parent: deployment-flow
     kind: layer
     presentation: panel
     layout: column
-    gap: 36
-    label: { en: Azure data and operations, ko: Azure 데이터 및 운영 }
+    gap: 24
+    label: { en: "Azure data and operations", ko: "Azure 데이터 및 운영" }
+  - id: platform-observation
+    parent: azure-services
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 24
+    justify: center
+    width: 344
+    label: { en: "Inventory and observation", ko: "인벤토리 및 관찰" }
   - id: shared-data
     parent: azure-services
     kind: layer
     presentation: panel
     layout: column
-    gap: 36
-    label: { en: Data services, ko: 공유 데이터 서비스 }
-  - id: shared-platform
-    kind: layer
-    presentation: panel
-    layout: row
-    label: { en: Shared workload dependencies, ko: 모든 워크로드의 공통 의존 서비스 }
+    gap: 28
+    width: 344
+    label: { en: "Data services", ko: "공유 데이터 서비스" }
   - id: operations
     parent: azure-services
     kind: layer
     presentation: panel
     layout: row
-    label: { en: Governed operations and observation, ko: 통제된 운영 및 관찰 }
+    gap: 24
+    justify: center
+    width: 344
+    label: { en: "Governed operations", ko: "통제된 운영" }
+  - id: shared-platform
+    kind: layer
+    presentation: panel
+    layout: row
+    gap: 36
+    justify: center
+    width: 720
+    label: { en: "Shared dependencies (Workload Identity, Key Vault CSI, ACR, OpenAI / Foundry)", ko: "공통 의존 서비스 (Workload Identity, Key Vault CSI, ACR, OpenAI / Foundry)" }
 nodes:
   - id: entra
     parent: browser-access
     kind: external
     icon: entra-id
     presentation: icon
-    label: { en: Microsoft Entra ID, ko: Microsoft Entra ID }
-    description: { en: Human sign-in and App Roles, ko: 사용자 로그인 및 앱 역할 }
+    label: { en: "Microsoft Entra ID", ko: "Microsoft Entra ID" }
+    description: { en: "Human sign-in, App Roles, and AKS RBAC", ko: "사용자 로그인, 앱 역할 및 AKS RBAC" }
   - id: console
     parent: browser-access
     kind: azure-service
     icon: static-web-app
     presentation: icon
-    label: { en: Azure Static Web Apps, ko: Azure Static Web Apps }
-    description: { en: FDAI Console - no executor identity, ko: FDAI 콘솔 - 실행기 ID 없음 }
+    label: { en: "Azure Static Web Apps", ko: "Azure Static Web Apps" }
+    description: { en: "FDAI Console; no executor identity", ko: "FDAI 콘솔; 실행기 ID 없음" }
   - id: apim
     parent: browser-access
     kind: azure-service
     icon: api-management-services
     presentation: icon
-    label: { en: Azure API Management, ko: Azure API Management }
-    description: { en: HTTPS browser gateway and CORS, ko: HTTPS 브라우저 게이트웨이 및 CORS }
-  - id: cluster-api
-    parent: cluster-platform
-    kind: azure-service
-    icon: kubernetes-services
-    presentation: icon
-    label: { en: Azure Kubernetes Service, ko: Azure Kubernetes Service }
-    description: { en: VNet Integration; restricted management access, ko: VNet 통합 및 제한된 관리 접근 }
-  - id: system-pool
-    parent: cluster-platform
-    kind: service
-    icon: node
-    presentation: icon
-    label: { en: System node pool, ko: 시스템 노드 풀 }
-    description: { en: Kubernetes system components, ko: Kubernetes 시스템 구성 요소 }
-  - id: user-pool
-    parent: cluster-platform
-    kind: service
-    icon: node
-    presentation: icon
-    label: { en: User node pool, ko: 사용자 노드 풀 }
-    description: { en: FDAI Pods; autoscaling bounds, ko: FDAI Pod 및 자동 확장 범위 }
-  - id: operator
-    parent: api-services
-    kind: service
-    icon: deploy
-    presentation: icon
-    label: { en: Operator Service, ko: Operator Service }
-    description: { en: Entra JWT; queries and governed requests, ko: Entra JWT 검증 및 통제된 요청 }
-  - id: ingestion
-    parent: api-services
-    kind: service
-    icon: deploy
-    presentation: icon
-    label: { en: Document Ingestion API, ko: Document Ingestion API }
-    description: { en: Authenticated document intake, ko: 인증된 문서 수신 }
-  - id: core
-    parent: event-consumers
-    kind: service
-    icon: deploy
-    presentation: icon
-    label: { en: Core Control Plane, ko: Core Control Plane }
-    description: { en: 15 agents; no resource-effect identity, ko: 에이전트 15개; 리소스 변경 ID 없음 }
-  - id: worker
-    parent: event-consumers
-    kind: service
-    icon: deploy
-    presentation: icon
-    label: { en: Document Processing Worker, ko: Document Processing Worker }
-    description: { en: Durable processing; ClamAV sidecar, ko: 영속 처리 및 ClamAV 사이드카 }
-  - id: executor
-    parent: event-consumers
-    kind: service
-    icon: deploy
-    presentation: icon
-    label: { en: Isolated Executor, ko: 격리된 실행기 }
-    description: { en: Approval and safeguards before effects, ko: 승인 및 안전장치 확인 후 변경 실행 }
-  - id: jobs
-    parent: api-and-jobs
-    kind: process
-    icon: cronjob
-    presentation: icon
-    label: { en: Kubernetes CronJobs, ko: Kubernetes CronJob }
-    description: { en: Analyzer; inventory; canary; observation; history, ko: 분석; 인벤토리; 카나리; 관찰; 이력 }
-  - id: event-hubs
-    parent: shared-data
-    kind: azure-service
-    icon: event-hubs
-    presentation: icon
-    label: { en: Azure Event Hubs, ko: Azure Event Hubs }
-    description: { en: Typed pub/sub events over Kafka, ko: Kafka 기반 타입 지정 이벤트 발행 및 구독 }
-  - id: postgres
-    parent: shared-data
-    kind: azure-service
-    icon: postgresql
-    presentation: icon
-    label: { en: PostgreSQL Flexible Server, ko: PostgreSQL Flexible Server }
-    description: { en: Service-owned roles; state and audit, ko: 서비스별 역할; 상태 및 감사 }
-  - id: storage
-    parent: shared-data
-    kind: azure-service
-    icon: storage-account
-    presentation: icon
-    label: { en: Azure Storage, ko: Azure Storage }
-    description: { en: ADLS documents and case history, ko: ADLS 문서 및 사례 이력 }
-  - id: identity
-    parent: shared-platform
-    kind: azure-service
-    icon: managed-identity
-    presentation: icon
-    label: { en: Managed Identities, ko: Managed Identities }
-    description: { en: AKS Workload Identity; separate OIDC-federated ServiceAccounts, ko: AKS Workload Identity 및 OIDC로 연결된 별도 ServiceAccount }
-  - id: key-vault
-    parent: shared-platform
-    kind: azure-service
-    icon: key-vault
-    presentation: icon
-    label: { en: Azure Key Vault, ko: Azure Key Vault }
-    description: { en: CSI-mounted service secret references, ko: CSI로 탑재하는 서비스 비밀 참조 }
-  - id: registry
-    parent: shared-platform
-    kind: azure-service
-    icon: container-registry
-    presentation: icon
-    label: { en: Azure Container Registry, ko: Azure Container Registry }
-    description: { en: Digest-pinned service and sidecar images, ko: 다이제스트로 고정된 서비스 및 사이드카 이미지 }
-  - id: models
-    parent: shared-platform
-    kind: azure-service
-    icon: azure-openai
-    presentation: icon
-    label: { en: Azure OpenAI, ko: Azure OpenAI }
-    description: { en: Configured model capabilities, ko: 구성된 모델 기능 }
-  - id: targets
-    parent: operations
-    kind: external
-    icon: resource-groups
-    presentation: icon
-    label: { en: Managed Azure resources, ko: 관리 대상 Azure 리소스 }
-    description: { en: Explicit target scope and independent readback, ko: 명시적인 대상 범위 및 독립적인 결과 확인 }
-  - id: channels
-    parent: operations
-    kind: external
-    icon: lucide-git-branch
-    presentation: icon
-    label: { en: Approval and Git delivery channels, ko: 승인 및 Git 전달 채널 }
-    description: { en: Configured human approvals and reviewed changes, ko: 구성된 사람 승인 및 검토된 변경 }
-  - id: monitor
-    parent: operations
-    kind: azure-service
-    icon: monitor
-    presentation: icon
-    label: { en: Azure Monitor, ko: Azure Monitor }
-    description: { en: Application Insights and Log Analytics; collection requires diagnostic configuration, ko: Application Insights 및 Log Analytics; 진단 구성이 필요한 데이터 수집 }
+    label: { en: "Azure API Management", ko: "Azure API Management" }
+    description: { en: "Consumption HTTPS gateway, JWT validation, and CORS", ko: "Consumption HTTPS 게이트웨이, JWT 검증 및 CORS" }
   - id: load-balancer
     parent: browser-access
     kind: azure-service
     icon: load-balancer
     presentation: icon
-    label: { en: Azure Load Balancer, ko: Azure Load Balancer }
-    description: { en: Separate Kubernetes LoadBalancer Services for Operator and Ingestion APIs, ko: Operator 및 Ingestion API의 별도 Kubernetes LoadBalancer Service }
+    label: { en: "Azure Load Balancer", ko: "Azure Load Balancer" }
+    description: { en: "Separate LoadBalancer Services for Operator and Ingestion APIs", ko: "Operator 및 Ingestion API용 별도 LoadBalancer Service" }
+  - id: deploy-runner
+    parent: snet-runner
+    kind: azure-service
+    icon: virtual-machine
+    presentation: icon
+    label: { en: "Deploy runner VM", ko: "배포 러너 VM" }
+    description: { en: "Private Terraform apply; nsg-runner denies Internet inbound", ko: "사설 Terraform 실행; nsg-runner가 인터넷 인바운드 차단" }
+  - id: ops-state-pe
+    parent: snet-ops-pe
+    kind: service
+    icon: private-endpoint
+    presentation: icon
+    label: { en: "State Blob PE", ko: "상태 Blob PE" }
+    description: { en: "Private Terraform state access and shared Private DNS links", ko: "사설 Terraform 상태 접근 및 공유 Private DNS 링크" }
+  - id: cluster-api
+    parent: snet-aks-api
+    kind: azure-service
+    icon: kubernetes-services
+    presentation: icon
+    label: { en: "AKS Managed API Server", ko: "AKS 관리형 API 서버" }
+    description: { en: "Delegated Microsoft.ContainerService/managedClusters subnet with API Server VNet Integration", ko: "API Server VNet Integration이 적용된 Microsoft.ContainerService/managedClusters 위임 서브넷" }
+  - id: api-access
+    parent: snet-aks-api
+    kind: azure-service
+    icon: dns-zones
+    presentation: icon
+    label: { en: "API Access Control", ko: "API 접근 제어" }
+    description: { en: "Authorized IP ranges + Entra RBAC (local accounts disabled) or System Private DNS for private cluster", ko: "허용 IP 범위 및 Entra RBAC(로컬 계정 비활성) 또는 프라이빗 클러스터용 System Private DNS" }
+  - id: nsg-aks
+    parent: cluster-platform
+    kind: azure-service
+    icon: network-security-group
+    presentation: icon
+    label: { en: "nsg-aks", ko: "nsg-aks" }
+    description: { en: "Allows APIM to LoadBalancer TCP 80; Cilium NetworkPolicy inside cluster", ko: "APIM에서 LoadBalancer TCP 80 허용; 클러스터 내부 Cilium 정책" }
+  - id: system-pool
+    parent: cluster-platform
+    kind: service
+    icon: node
+    presentation: icon
+    label: { en: "System node pool", ko: "시스템 노드 풀" }
+    description: { en: "Critical cluster add-ons on Azure Linux", ko: "Azure Linux 기반 시스템 애드온 전용 풀" }
+  - id: user-pool
+    parent: cluster-platform
+    kind: service
+    icon: node
+    presentation: icon
+    label: { en: "User node pool (runtime)", ko: "사용자 노드 풀 (runtime)" }
+    description: { en: "Autoscaling FDAI Pods on Azure Linux (Pod 10.44.0.0/16, Svc 10.43.0.0/24)", ko: "자동 확장 FDAI Pod 실행 풀 (Pod 10.44.0.0/16, Svc 10.43.0.0/24)" }
+  - id: nat-gateway
+    parent: cluster-platform
+    kind: azure-service
+    icon: nat
+    presentation: icon
+    label: { en: "NAT Gateway", ko: "NAT Gateway" }
+    description: { en: "Static Public IP egress attached to snet-aks (userAssignedNATGateway)", ko: "snet-aks에 연결된 고정 Public IP 아웃바운드 (userAssignedNATGateway)" }
+  - id: operator
+    parent: api-services
+    kind: service
+    icon: deploy
+    presentation: icon
+    label: { en: "Operator Service", ko: "Operator Service" }
+    description: { en: "Entra JWT; queries, projections, and governed requests", ko: "Entra JWT 검증; 조회, 투영 및 통제된 요청" }
+  - id: ingestion
+    parent: api-services
+    kind: service
+    icon: deploy
+    presentation: icon
+    label: { en: "Document Ingestion API", ko: "Document Ingestion API" }
+    description: { en: "Authenticated document intake", ko: "인증된 문서 수신" }
+  - id: jobs
+    parent: api-and-jobs
+    kind: process
+    icon: cronjob
+    presentation: icon
+    label: { en: "Kubernetes CronJobs", ko: "Kubernetes CronJob" }
+    description: { en: "Analyzer, inventory, canary, observation, and history jobs", ko: "분석, 인벤토리, 카나리, 관찰 및 이력 작업" }
+  - id: core
+    parent: event-consumers
+    kind: service
+    icon: deploy
+    presentation: icon
+    label: { en: "Core Control Plane", ko: "Core Control Plane" }
+    description: { en: "15 agents; no resource-effect identity", ko: "에이전트 15개; 리소스 변경 ID 없음" }
+  - id: worker
+    parent: event-consumers
+    kind: service
+    icon: deploy
+    presentation: icon
+    label: { en: "Document Processing Worker", ko: "Document Processing Worker" }
+    description: { en: "Durable processing with ClamAV sidecar", ko: "ClamAV 사이드카 기반 영속 처리" }
+  - id: executor
+    parent: event-consumers
+    kind: service
+    icon: deploy
+    presentation: icon
+    label: { en: "Isolated Executor", ko: "격리된 실행기" }
+    description: { en: "Approval and safeguards before resource effects", ko: "승인 및 안전장치 확인 후 리소스 변경 실행" }
+  - id: pe-data
+    parent: snet-pe
+    kind: service
+    icon: private-endpoint
+    presentation: icon
+    label: { en: "Data and Bus PEs", ko: "데이터 및 버스 PE" }
+    description: { en: "Event Hubs, ADLS Blob/DFS, and public-mode PostgreSQL PE (opt)", ko: "Event Hubs, ADLS Blob/DFS 및 공용 모드 PostgreSQL PE (선택)" }
+  - id: pe-platform
+    parent: snet-pe
+    kind: service
+    icon: private-endpoint
+    presentation: icon
+    label: { en: "Platform PEs", ko: "플랫폼 PE" }
+    description: { en: "Key Vault, ACR Premium, and OpenAI or Foundry PE (opt)", ko: "Key Vault, ACR Premium 및 OpenAI 또는 Foundry PE (선택)" }
+  - id: private-dns
+    parent: snet-pe
+    kind: azure-service
+    icon: dns-zones
+    presentation: icon
+    label: { en: "Private DNS Zones", ko: "Private DNS 영역" }
+    description: { en: "privatelink.* zones linked to App and Ops VNets", ko: "애플리케이션 및 Ops VNet에 연결된 privatelink.* 영역" }
+  - id: postgres-delegated
+    parent: snet-postgres
+    kind: azure-service
+    icon: postgresql
+    presentation: icon
+    label: { en: "Delegated PostgreSQL", ko: "위임 PostgreSQL" }
+    description: { en: "Optional enable_private_postgres=true delegated subnet with private.postgres.* DNS", ko: "선택적 enable_private_postgres=true 위임 서브넷 및 private.postgres.* DNS" }
+  - id: event-hubs
+    parent: shared-data
+    kind: azure-service
+    icon: event-hubs
+    presentation: icon
+    label: { en: "Azure Event Hubs", ko: "Azure Event Hubs" }
+    description: { en: "Primary and operational Kafka :9093 pub/sub namespaces", ko: "기본 및 운영 Kafka :9093 발행/구독 네임스페이스" }
+  - id: postgres
+    parent: shared-data
+    kind: azure-service
+    icon: postgresql
+    presentation: icon
+    label: { en: "PostgreSQL Flexible Server", ko: "PostgreSQL Flexible Server" }
+    description: { en: "Service-owned roles; state, append-only audit, and pgvector", ko: "서비스별 역할; 상태, 추가 전용 감사 및 pgvector" }
+  - id: storage
+    parent: shared-data
+    kind: azure-service
+    icon: storage-account
+    presentation: icon
+    label: { en: "Azure Storage", ko: "Azure Storage" }
+    description: { en: "ADLS Gen2 documents and case-history Blob", ko: "ADLS Gen2 문서 및 사례 이력 Blob" }
+  - id: resource-graph
+    parent: platform-observation
+    kind: azure-service
+    icon: resource-graph
+    presentation: icon
+    label: { en: "Azure Resource Graph", ko: "Azure Resource Graph" }
+    description: { en: "Read-only subscription and resource inventory via dedicated MI", ko: "전용 관리 ID를 통한 읽기 전용 구독 및 리소스 인벤토리 조회" }
+  - id: monitor
+    parent: platform-observation
+    kind: azure-service
+    icon: monitor
+    presentation: icon
+    label: { en: "Azure Monitor", ko: "Azure Monitor" }
+    description: { en: "Container Insights DCR, App Insights, and Log Analytics", ko: "Container Insights DCR, App Insights 및 Log Analytics" }
+  - id: targets
+    parent: operations
+    kind: external
+    icon: resource-groups
+    presentation: icon
+    label: { en: "Managed Azure resources", ko: "관리 대상 Azure 리소스" }
+    description: { en: "Explicit target scope and independent readback", ko: "명시적 대상 범위 및 독립적 결과 확인" }
+  - id: channels
+    parent: operations
+    kind: external
+    icon: lucide-git-branch
+    presentation: icon
+    label: { en: "Approval and Git channels", ko: "승인 및 Git 전달 채널" }
+    description: { en: "Human approvals and reviewed fix pull requests", ko: "사람 승인 및 검토된 수정 pull request" }
+  - id: identity
+    parent: shared-platform
+    kind: azure-service
+    icon: managed-identity
+    presentation: icon
+    label: { en: "Managed Identities", ko: "관리 ID" }
+    description: { en: "AKS Workload Identity with separate OIDC ServiceAccounts", ko: "별도 OIDC ServiceAccount 기반 AKS Workload Identity" }
+  - id: key-vault
+    parent: shared-platform
+    kind: azure-service
+    icon: key-vault
+    presentation: icon
+    label: { en: "Azure Key Vault", ko: "Azure Key Vault" }
+    description: { en: "CSI-mounted service secret references", ko: "CSI 드라이버로 탑재하는 서비스 비밀 참조" }
+  - id: registry
+    parent: shared-platform
+    kind: azure-service
+    icon: container-registry
+    presentation: icon
+    label: { en: "Azure Container Registry", ko: "Azure Container Registry" }
+    description: { en: "Digest-pinned service and sidecar images", ko: "다이제스트로 고정된 서비스 및 사이드카 이미지" }
+  - id: models
+    parent: shared-platform
+    kind: azure-service
+    icon: azure-openai
+    presentation: icon
+    label: { en: "Azure OpenAI and Foundry", ko: "Azure OpenAI 및 Foundry" }
+    description: { en: "Optional governed T2 model capabilities", ko: "선택적인 통제된 T2 모델 기능" }
 edges:
   - id: sign-in
     from: entra
@@ -282,6 +449,12 @@ edges:
     to: api-services
     kind: request
     route: orthogonal-horizontal
+  - id: ops-vnet-peering
+    from: ops-hub-vnet
+    to: vnet-private-subnets
+    kind: dependency
+    direction: bidirectional
+    route: orthogonal-horizontal
   - id: service-events
     from: core
     to: event-hubs
@@ -298,25 +471,26 @@ edges:
     to: storage
     kind: request
     route: orthogonal-horizontal
-  - id: workload-dependencies
-    from: fdai-workloads
-    to: shared-platform
-    kind: approval
-    label: { en: "Identity, secrets, images, and models", ko: "ID, 비밀, 이미지 및 모델" }
-    route: orthogonal
   - id: approved-effects
     from: executor
     to: targets
     kind: mutation
     route: orthogonal-horizontal
+  - id: workload-dependencies
+    from: vnet-private-subnets
+    to: shared-platform
+    kind: approval
+    route: orthogonal
 legend:
   - kind: request
-    label: { en: API or data request, ko: API 또는 데이터 요청 }
+    label: { en: "API or data request", ko: "API 또는 데이터 요청" }
   - kind: event
-    label: { en: Schema-validated event, ko: 스키마가 검증된 이벤트 }
+    label: { en: "Schema-validated event", ko: "스키마가 검증된 이벤트" }
   - kind: approval
-    label: { en: Identity or approval, ko: ID 또는 승인 }
+    label: { en: "Identity, secrets, images, or models", ko: "ID, 비밀, 이미지 또는 모델" }
   - kind: mutation
-    label: { en: Authorized effect, ko: 승인된 변경 }
+    label: { en: "Authorized effect", ko: "승인된 변경" }
   - kind: audit
-    label: { en: Durable evidence, ko: 영구 근거 }
+    label: { en: "Durable evidence", ko: "영구 근거" }
+  - kind: dependency
+    label: { en: "VNet peering and Private DNS", ko: "VNet 피어링 및 Private DNS" }

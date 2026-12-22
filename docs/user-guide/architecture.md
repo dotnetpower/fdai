@@ -84,73 +84,143 @@ control loop and authority boundaries are the same in both.
 
 ### AKS deployment
 
-This view shows the AKS profile with an authenticated public Console and
-`postgres-flex`. Azure Static Web Apps hosts the browser application outside
-the cluster. Azure API Management (APIM) provides its HTTPS API gateway and
-routes Operator requests and `/ingestion` requests to separate AKS services.
+This view shows the AKS profile with an authenticated public Console,
+`postgres-flex`, and the Application VNet subnet layout. Azure Static Web Apps
+hosts the browser application outside the cluster. Azure API Management (APIM)
+provides the Consumption HTTPS API gateway and routes Operator requests and
+`/ingestion` requests through separate Azure Load Balancer services on AKS.
 
-Read the diagram from left to right: authenticated access, the AKS runtime,
-then Azure data and operational services. Shared workload dependencies sit
-below the main flow. The API boundary excludes scheduled jobs, and the Event
-Hubs connection represents shared service transport, not a Core-only bus.
+Read the diagram from left to right: authenticated public access and the
+optional Ops hub VNet, the Application VNet with its AKS and private data-plane
+subnets, then Azure inventory, data, and operational services. Shared workload
+dependencies sit below the main flow. The API boundary excludes scheduled jobs,
+and the Event Hubs connection represents shared service transport, not a
+Core-only bus.
 
 <fdai-architecture-diagram manifest="../diagrams/generated/fdai-azure-aks-deployment.manifest.json" locale="en" style="display:block">
-  <img src="../diagrams/generated/fdai-azure-aks-deployment.en.svg" alt="Operators authenticate with Microsoft Entra ID and use the Console on Azure Static Web Apps. Azure API Management routes browser requests to the Operator Service and Document Ingestion API on AKS. The cluster separates its managed API server, system and user node pools, five service Deployments, and CronJobs. Event Hubs carries schema-validated service events. PostgreSQL and document storage remain outside the cluster. Workload Identity and Key Vault keep service identities and secrets separate. Only the isolated Executor is eligible for approved resource effects. Container Registry supplies digest-pinned images; Azure OpenAI and monitoring are shared dependencies. This is a deployment profile, not live health or private-network evidence." loading="lazy" style="display:block;width:100%;height:auto" />
+  <img src="../diagrams/generated/fdai-azure-aks-deployment.en.svg" alt="Operators authenticate with Microsoft Entra ID and use the Console on Azure Static Web Apps. Azure API Management routes browser requests through Azure Load Balancer to the Operator Service and Document Ingestion API on AKS. Inside the Application VNet, the delegated snet-aks-api subnet hosts API Server VNet Integration, while snet-aks runs the system and user node pools with nsg-aks, a NAT Gateway for outbound egress, Azure CNI Overlay with Cilium NetworkPolicy, five service Deployments, and Kubernetes CronJobs. Dedicated snet-pe and delegated snet-postgres subnets provide private endpoints, Private DNS zones, and optional delegated PostgreSQL access. An optional Ops hub VNet with snet-runner and snet-pe peers with the Application VNet and shares Private DNS links. Event Hubs carries schema-validated service events, PostgreSQL Flexible Server and Azure Storage hold governed state and documents, and only the Isolated Executor may hold approved resource-effect roles. Workload Identity, Key Vault CSI, Container Registry, Azure OpenAI and Foundry, and Azure Monitor complete the shared platform. This is a deployment profile, not live health or private-network evidence." loading="lazy" style="display:block;width:100%;height:auto" />
 </fdai-architecture-diagram>
 
 - **Service placement**: Five independent Deployments run the Core Control
   Plane, Operator Service, Document Ingestion API, Document Processing Worker,
-  and isolated Executor. The Worker includes a ClamAV sidecar. Scheduled work
+  and Isolated Executor. The Worker includes a ClamAV sidecar. Scheduled work
   runs as CronJobs, not Container Apps Jobs.
 - **API access**: Externally exposed APIs use Kubernetes `LoadBalancer`
-  Services; other services use `ClusterIP`. The API services validate Entra
-  tokens. APIM is the browser gateway, not the Kubernetes management API.
+  Services protected by `nsg-aks` (`AllowBrowserGatewayBackends` allows TCP 80
+  only from `AzureCloud` to the two API LoadBalancer addresses); internal
+  services use `ClusterIP`. The API services validate Entra tokens. APIM is the
+  browser gateway, not the Kubernetes management API.
+- **VNet and subnet topology**: The Application VNet defaults to a compact `/24`
+  layout (`10.60.0.0/24`, customizable `/16`-`/24` or dedicated AKS CIDR) with
+  `default_outbound_access_enabled = false` on every subnet:
+  - `snet-aks-api` (`/28`, delegated to
+    `Microsoft.ContainerService/managedClusters`): API Server VNet Integration;
+    the basic profile restricts public API access by authorized IP ranges and
+    Entra RBAC with local accounts disabled, while `private_cluster_enabled`
+    transitions management access onto a System Private DNS zone.
+  - `snet-aks` (`/26` or dedicated AKS CIDR): System and `runtime` User node
+    pools on Azure Linux using Azure CNI Overlay + Cilium (Data Plane and
+    per-workload `NetworkPolicy`; Pod CIDR `10.44.0.0/16`, Service CIDR
+    `10.43.0.0/24`), with a Standard NAT Gateway and static Public IP
+    (`userAssignedNATGateway`) for outbound egress.
+  - `snet-pe` (`/26` or `/24`, `private_endpoint_network_policies = Disabled`):
+    Private Endpoints and `privatelink.*` Private DNS zones for private
+    networking or focused policy-recovery profiles (Key Vault, ACR Premium,
+    Event Hubs, ADLS Gen2 Blob/DFS, OpenAI/Foundry, and public-mode PostgreSQL
+    PE).
+  - `snet-postgres` (`/27` or `/24`, delegated to
+    `Microsoft.DBforPostgreSQL/flexibleServers`): Optional delegated-subnet
+    PostgreSQL Flexible Server (`enable_private_postgres=true`) with
+    `private.postgres.database.azure.com` Private DNS.
+  - **Ops hub VNet peering (optional)**: When private data-plane access is
+    enabled, the Application VNet peers bidirectionally with the Ops hub VNet
+    (`vnet-fdai-ops`, containing `snet-runner` with `nsg-runner` denying
+    Internet inbound and `snet-pe` for remote Terraform state) and links the
+    same Private DNS zones.
 - **Identity and images**: Namespaced ServiceAccounts federate through AKS
   Workload Identity to separate managed identities. Key Vault supplies
   service-specific secret references through the CSI driver. Container Registry
-  supplies digest-pinned images. Only the isolated Executor is eligible to hold
+  supplies digest-pinned images. Only the Isolated Executor is eligible to hold
   approved resource-effect roles; runtime selection does not enable execution.
-- **Data and events**: Event Hubs carries schema-validated service events;
-  there are no direct agent-to-agent calls. PostgreSQL uses service-owned roles,
-  and Azure Storage holds documents and history. Group-level connections
-  summarize these paths, not shared credentials or unrestricted data access.
-  The common-dependency and operations areas list supporting services without
-  repeating every identity, image, model, approval, and telemetry connection.
-  Azure products use their product icons; Kubernetes Deployments, nodes, and
-  CronJobs use their corresponding Kubernetes icons.
-- **Network scope**: AKS uses an application VNet, a node subnet, and a
-  delegated API-server subnet with API Server VNet Integration. The basic
-  profile restricts public management access by CIDR and Entra RBAC. Private
-  cluster access, service private endpoints, peering, and private DNS depend on
-  the selected networking profile; this picture does not assert they are enabled.
+- **Data, inventory, and observation**: Event Hubs carries schema-validated
+  service events over Kafka `:9093`; there are no direct agent-to-agent calls.
+  PostgreSQL uses service-owned roles, Azure Storage holds ADLS Gen2 documents
+  and case history, Azure Resource Graph supplies read-only inventory, and
+  Azure Monitor collects Container Insights DCR telemetry, Application Insights
+  traces, and Log Analytics logs.
 
 The diagram describes reusable deployment configuration, not a tenant inventory
 or live health report. Model access, approval channels, and diagnostic collection
-need their own configuration and verification. The optional `postgres-aks`
-profile places PostgreSQL inside AKS and is not depicted here. See
+need their own configuration and verification. Optional add-ons such as
+`postgres-aks` (in-cluster PostgreSQL) and `code-security-worker` (with its
+isolated `deny-all` scanner namespace) are configured separately and not drawn
+in the baseline view. See
 [runtime deployment profiles](../roadmap/deployment/runtime-deployment-profiles.md)
 for placement and readiness requirements.
 
 ### Container Apps deployment
 
-Container Apps remains a compatibility profile with the same five services,
-control loop, and authority boundaries. The resource network flow in the next
-section is its deployment view. It shows the five services in a VNet-integrated
-Container Apps environment, the private-endpoint paths to Azure services, and
-the delivery channels.
+Container Apps remains a supported deployment profile for guided Console
+installations and existing environments, keeping the same five independent
+services, control loop, and authority boundaries as AKS.
 
-The view maps the parameterized Terraform deployment, not one tenant's resource
-names. Azure OpenAI and some private endpoints remain optional. Human App Roles
-and the privileged executor managed identity stay separate in every profile.
+Read the diagram from left to right: authenticated access and the optional Ops
+hub VNet, the Application VNet hosting the VNet-integrated Container Apps
+environment and private data-plane subnets, then Azure inventory, data, and
+operational services. Shared workload dependencies sit below the main flow.
+
+<fdai-architecture-diagram manifest="../diagrams/generated/fdai-azure-aca-deployment.manifest.json" locale="en" style="display:block">
+  <img src="../diagrams/generated/fdai-azure-aca-deployment.en.svg" alt="Operators authenticate with Microsoft Entra ID and use the Console on Azure Static Web Apps. Browser requests reach the Operator Service and Document Ingestion API through Container Apps external HTTPS ingress with Entra JWT validation and CORS. Inside the Application VNet, the delegated snet-infra subnet hosts the VNet-integrated Container Apps environment running five independent Container Apps and scheduled Container Apps Jobs, with internal-only ingress for Core Control Plane, Document Processing Worker with ClamAV sidecar, and Isolated Executor. Dedicated snet-pe and delegated snet-postgres subnets provide private endpoints, Private DNS zones, and optional delegated PostgreSQL access. An optional Ops hub VNet with snet-runner and snet-pe peers with the Application VNet and shares Private DNS links. Event Hubs carries schema-validated service events, PostgreSQL Flexible Server and Azure Storage hold governed state and documents, and only the Isolated Executor may hold approved resource-effect roles. User-assigned Managed Identities, native Key Vault secret references, Container Registry, Azure OpenAI and Foundry, and Azure Monitor complete the shared platform. This is a deployment profile, not live health or private-network evidence." loading="lazy" style="display:block;width:100%;height:auto" />
+</fdai-architecture-diagram>
+
+- **Service placement**: Five independent Container Apps run the Core Control
+  Plane, Operator Service, Document Ingestion API, Document Processing Worker
+  (with a ClamAV sidecar), and Isolated Executor inside a Consumption Workload
+  Profile environment. Scheduled work (inventory, analyzer, forecast, scheduler,
+  canary, rule watcher, SLO burn, observation, and DR drill) runs as Container
+  Apps Jobs.
+- **API access**: Operator Service and Document Ingestion API expose native
+  Container Apps external HTTPS ingress with Entra JWT validation and CORS for
+  the Static Web Apps Console. Core Control Plane, Document Processing Worker,
+  and Isolated Executor have no external ingress.
+- **VNet and subnet topology**: When `enable_private_networking=true`, the
+  Application VNet (`10.60.0.0/24` compact layout or `/22+` roomy layout, with
+  `default_outbound_access_enabled = false` on every subnet) segments traffic
+  across three subnets:
+  - `snet-infra` (`/26` for Workload Profile Consumption or `/23` legacy,
+    delegated to `Microsoft.App/environments`): Hosts the VNet-integrated
+    Container Apps environment so all apps and jobs resolve Private Endpoints
+    and delegated PostgreSQL inside the VNet.
+  - `snet-pe` (`/26` or `/24`, `private_endpoint_network_policies = Disabled`):
+    Private Endpoints and `privatelink.*` Private DNS zones for Event Hubs,
+    ACR Premium, Key Vault, Azure OpenAI and Foundry, ADLS Gen2 Blob/DFS, and
+    public-mode PostgreSQL (`enable_private_postgres=false`).
+  - `snet-postgres` (`/27` or `/24`, delegated to
+    `Microsoft.DBforPostgreSQL/flexibleServers`): Optional delegated-subnet
+    PostgreSQL Flexible Server (`enable_private_postgres=true`) with
+    `private.postgres.database.azure.com` Private DNS, replacing the PostgreSQL
+    private endpoint.
+  - **Ops hub VNet peering (optional)**: Mirrors the AKS hub-spoke pattern by
+    peering bidirectionally with `vnet-fdai-ops` (`snet-runner` with
+    `nsg-runner` and `snet-pe` for Terraform state) and linking the shared
+    Private DNS zones so private `terraform apply` runs reach Key Vault and data
+    services without public access.
+- **Identity and secrets**: Each service and job attaches its own User-Assigned
+  Managed Identity and resolves Key Vault secrets through native Container Apps
+  secret references rather than Kubernetes CSI mounts. Human App Roles and the
+  Isolated Executor managed identity stay separate in every profile.
 
 ## Azure resource network flow
 
-This is the Container Apps private-network reference, not the AKS profile above.
+This is the target-state private-network reference for Container Apps, distinct
+from the current-state AKS and Container Apps deployment profiles above.
 
-Use this view to trace current and target-state connections at the Azure resource
-level. It separates the private Application Gateway, Container Apps infrastructure,
-and private endpoint subnets, then maps each private endpoint to its managed service
-backend.
+Use this view to trace current and planned target-state connections at the Azure
+resource level, including planned private Application Gateway with WAF, optional
+Microsoft Foundry, planned Managed Grafana, and approval and Git delivery
+channels. It separates the planned Application Gateway, Container Apps
+infrastructure, and private endpoint subnets, then maps each private endpoint to
+its managed service backend.
 The diagram shows the FDAI Web Console path. The FDAI CLI uses the same
 Operator API but is omitted from this view for clarity.
 
