@@ -1347,6 +1347,12 @@ pub fn probe_workstation_azure_accounts(
     ranked.into_iter().map(|(_, v)| v).collect()
 }
 
+pub use crate::hub_bootstrap_identity::{
+    account_identity_key, extract_jwt_oid_claim, is_managed_identity_account,
+    parse_device_code_prompt, probe_active_principal_oid, run_az_login_interactive,
+    run_az_login_managed_identity, validate_managed_identity_id,
+};
+
 pub async fn probe_active_azure_accounts() -> Vec<Value> {
     probe_active_azure_accounts_with_preference(None, None).await
 }
@@ -1360,7 +1366,7 @@ pub async fn probe_active_azure_accounts_with_preference(
         "account",
         "show",
         "--query",
-        "{id:id,name:name,tenantId:tenantId,state:state,user:user.name}",
+        "{id:id,name:name,tenantId:tenantId,state:state,user:user.name,userType:user.type,assignedIdentityInfo:user.assignedIdentityInfo}",
         "-o",
         "json",
     ])
@@ -1380,13 +1386,27 @@ pub async fn probe_active_azure_accounts_with_preference(
                     let name = val.get("name").and_then(Value::as_str).unwrap_or("");
                     let tid = val.get("tenantId").and_then(Value::as_str).unwrap_or("");
                     let user = val.get("user").and_then(Value::as_str).unwrap_or("");
+                    let user_type = val.get("userType").and_then(Value::as_str).unwrap_or("");
+                    let assigned_info = val
+                        .get("assignedIdentityInfo")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let is_mi = user.eq_ignore_ascii_case("userAssignedIdentity")
+                        || user.eq_ignore_ascii_case("systemAssignedIdentity")
+                        || assigned_info.is_some();
                     if !id.is_empty() {
                         let matches_pref = preferred_tenant
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .is_none_or(|t| tid.eq_ignore_ascii_case(t));
                         if matches_pref {
-                            return vec![json!({
+                            let principal_oid = if is_mi {
+                                probe_active_principal_oid().await
+                            } else {
+                                None
+                            };
+                            let mut acct = json!({
                                 "id": id,
                                 "name": name,
                                 "subscription_id": id,
@@ -1394,8 +1414,17 @@ pub async fn probe_active_azure_accounts_with_preference(
                                 "tenant_id": tid,
                                 "state": val.get("state").and_then(Value::as_str).unwrap_or("Enabled"),
                                 "user": user,
+                                "user_type": user_type,
+                                "is_managed_identity": is_mi,
                                 "observed_at": format_unix_rfc3339(now_unix_secs()),
-                            })];
+                            });
+                            if let Some(info) = assigned_info {
+                                acct["assigned_identity_info"] = Value::String(info.to_string());
+                            }
+                            if let Some(oid) = principal_oid {
+                                acct["principal_oid"] = Value::String(oid);
+                            }
+                            return vec![acct];
                         }
                     }
                 }
@@ -1625,90 +1654,6 @@ pub fn build_rollback_plan_payload_with_target_and_app(
             },
         ],
     })
-}
-
-#[must_use]
-pub fn parse_device_code_prompt(line: &str) -> Option<String> {
-    let url_start = line.find("https://microsoft.com/devicelogin")?;
-    let url = line[url_start..]
-        .split_whitespace()
-        .next()
-        .unwrap_or("https://microsoft.com/devicelogin")
-        .trim_end_matches(|c: char| matches!(c, '.' | ',' | ';' | ')'));
-    let after_code = line.split("enter the code ").nth(1)?;
-    let code = after_code
-        .split_whitespace()
-        .next()
-        .unwrap_or("")
-        .trim_matches(|c: char| !c.is_ascii_alphanumeric());
-    if (6..=16).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric()) {
-        Some(format!("Device code sign-in: open {url} and enter code {code} to authenticate."))
-    } else {
-        None
-    }
-}
-
-pub async fn run_az_login_interactive<F>(
-    tenant_id: Option<&str>,
-    use_device_code: bool,
-    mut on_device_code: F,
-) -> Result<String, String>
-where
-    F: FnMut(String) + Send,
-{
-    use tokio::io::{AsyncBufReadExt as _, BufReader};
-    let mut cmd = Command::new("az");
-    cmd.arg("login");
-    if use_device_code {
-        cmd.arg("--use-device-code");
-    }
-    if let Some(t) = tenant_id.map(str::trim).filter(|s| !s.is_empty()) {
-        if t.len() <= 128
-            && t != "."
-            && t != ".."
-            && t.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        {
-            cmd.args(["--tenant", t]);
-        }
-    }
-    cmd.args(["-o", "none"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed_to_start_az_login: {e}"))?;
-    let mut err_lines = Vec::new();
-    let stderr_opt = child.stderr.take();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
-    if let Some(stderr) = stderr_opt {
-        let mut reader = BufReader::new(stderr).lines();
-        loop {
-            match tokio::time::timeout_at(deadline, reader.next_line()).await {
-                Ok(Ok(Some(line))) => {
-                    if let Some(prompt) = parse_device_code_prompt(&line) {
-                        on_device_code(prompt);
-                    }
-                    if err_lines.len() < 16 {
-                        err_lines.push(redact_log_secrets(&line));
-                    }
-                }
-                Ok(Ok(None)) => break,
-                Ok(Err(_)) | Err(_) => break,
-            }
-        }
-    }
-    match tokio::time::timeout_at(deadline, child.wait()).await {
-        Ok(Ok(st)) if st.success() => Ok(String::from("az_login_succeeded")),
-        Ok(Ok(_)) => {
-            let first = err_lines.into_iter().find(|l| !l.trim().is_empty()).unwrap_or_else(|| String::from("az_login_failed"));
-            Err(first)
-        }
-        Ok(Err(e)) => Err(format!("az_login_wait_failed: {e}")),
-        Err(_) => Err(String::from("az_login_timed_out")),
-    }
 }
 
 #[cfg(test)]

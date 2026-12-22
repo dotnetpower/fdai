@@ -18,12 +18,7 @@ pub(super) async fn handle_setup_api_preflight(
         };
         sync_accounts_with_hub_entra(&mut guard, &ctx.hub);
         let (sub_id, _) = guard.active_subscription();
-        let user = guard
-            .accounts
-            .first()
-            .and_then(|a| a.get("user"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let user = guard.accounts.first().and_then(account_identity_key);
         let sel_probe = BootstrapMatrixSelection {
             runtime_platform: guard.runtime_platform.clone(),
             database_placement: guard.database_placement.clone(),
@@ -413,6 +408,13 @@ pub(super) async fn handle_setup_api_preflight(
         }
         checks.push(rbac_check);
         let pre_app_configured = guard.console_entra_app_id.as_deref().is_some_and(|s| !s.is_empty());
+        let active_acct = guard.accounts.first();
+        let active_is_mi = active_acct.is_some_and(is_managed_identity_account);
+        let active_principal_oid = active_acct
+            .and_then(|a| a.get("principal_oid"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let planned_entra_name = pf_planned
             .iter()
             .find(|r| r.key == "entra_app")
@@ -431,6 +433,8 @@ pub(super) async fn handle_setup_api_preflight(
                 format!("Pre-provisioned Entra App ID configured ({})", guard.console_entra_app_id.as_deref().unwrap_or(""))
             } else if probe.entra_directory == "verified" {
                 String::from("Signed-in account can create and configure Microsoft Entra ID app registrations.")
+            } else if active_is_mi {
+                String::from("VM Managed Identity typically lacks Microsoft Graph app permissions. Have an Entra Admin pre-create the Entra App ID below (paste into Step 2) and provide its client secret via FDAI_ENTRA_CLIENT_SECRET_FILE or grant Graph Application.ReadWrite.OwnedBy.")
             } else if probe.entra_directory == "handoff_required" {
                 String::from("Tenant restricts regular users from creating Entra apps: copy the pre-provision CLI below for an Entra Cloud Application Administrator and paste the App ID into Step 2.")
             } else {
@@ -440,6 +444,8 @@ pub(super) async fn handle_setup_api_preflight(
                 format!("사전 등록된 Entra App ID가 설정되었습니다 ({})", guard.console_entra_app_id.as_deref().unwrap_or(""))
             } else if probe.entra_directory == "verified" {
                 String::from("로그인된 계정으로 Microsoft Entra ID 앱 등록 및 구성이 가능합니다.")
+            } else if active_is_mi {
+                String::from("VM Managed Identity는 기본적으로 Microsoft Graph 앱 등록 권한이 없습니다. 아래 명령으로 Entra 관리자가 앱을 사전 생성(2단계에 App ID 입력)하고 클라이언트 시크릿 파일(FDAI_ENTRA_CLIENT_SECRET_FILE)을 전달하거나, Managed Identity에 Graph Application.ReadWrite.OwnedBy 권한을 부여하세요.")
             } else if probe.entra_directory == "handoff_required" {
                 String::from("테넌트 정책상 일반 사용자의 Entra 앱 생성이 제한되어 있습니다. 아래 명령을 Entra 앱 관리자가 실행한 뒤 출력된 App ID를 2단계에 입력하세요.")
             } else {
@@ -447,14 +453,28 @@ pub(super) async fn handle_setup_api_preflight(
             },
         });
         if !pre_app_configured && probe.entra_directory != "verified" {
-            entra_check["action_commands"] = Value::String(format!(
-                "# Optional upfront pre-provision (run as Entra Cloud Application Administrator, then paste App ID in Step 2):\n\
-                 APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)\n\
-                 OWNER_OID=$(az ad user show --id \"{active_user}\" --query id -o tsv 2>/dev/null || true)\n\
-                 [ -n \"$OWNER_OID\" ] && az ad app owner add --id \"$APP_ID\" --owner-object-id \"$OWNER_OID\" 2>/dev/null || true\n\
-                 az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
-                 echo \"Enter this Entra App ID in Step 2: $APP_ID\""
-            ));
+            let cli_text = if active_is_mi {
+                let oid_expr = active_principal_oid.unwrap_or("<MANAGED_IDENTITY_OBJECT_ID>");
+                format!(
+                    "# Pre-provision for VM Managed Identity (run as Entra Cloud Application Administrator):\n\
+                     APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)\n\
+                     az ad app owner add --id \"$APP_ID\" --owner-object-id \"{oid_expr}\" 2>/dev/null || true\n\
+                     az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
+                     # If the VM Managed Identity has no Microsoft Graph write permission, also create a secret file for the VM:\n\
+                     # az ad app credential reset --id \"$APP_ID\" --display-name \"aca-easy-auth\" --years 1 --query password -o tsv > ~/.fdai/entra-secret && chmod 600 ~/.fdai/entra-secret\n\
+                     echo \"Enter this Entra App ID in Step 2: $APP_ID\""
+                )
+            } else {
+                format!(
+                    "# Optional upfront pre-provision (run as Entra Cloud Application Administrator, then paste App ID in Step 2):\n\
+                     APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)\n\
+                     OWNER_OID=$(az ad user show --id \"{active_user}\" --query id -o tsv 2>/dev/null || true)\n\
+                     [ -n \"$OWNER_OID\" ] && az ad app owner add --id \"$APP_ID\" --owner-object-id \"$OWNER_OID\" 2>/dev/null || true\n\
+                     az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
+                     echo \"Enter this Entra App ID in Step 2: $APP_ID\""
+                )
+            };
+            entra_check["action_commands"] = Value::String(cli_text);
         }
         checks.push(entra_check);
         let mut rp_check = json!({
@@ -1453,6 +1473,130 @@ pub(super) async fn handle_verify_handoff_action(ctx: &Arc<BootstrapContext>) ->
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
 }
 
+pub(super) async fn handle_managed_identity_login_action(
+    ctx: &Arc<BootstrapContext>,
+    mi_id: Option<String>,
+    req_tenant: Option<String>,
+) -> Response {
+    let mi_res = run_az_login_managed_identity(mi_id.as_deref()).await;
+    let refreshed = if mi_res.is_ok() {
+        probe_active_azure_accounts_with_preference(None, req_tenant.as_deref()).await
+    } else {
+        Vec::new()
+    };
+    if let Some(first) = refreshed.first() {
+        sync_hub_entra_from_account(&ctx.hub, first);
+    }
+    let (target_rg, rt, db, net) = ctx
+        .session
+        .read()
+        .ok()
+        .map(|s| {
+            let sub_opt = refreshed
+                .first()
+                .and_then(|a| a.get("id"))
+                .and_then(Value::as_str);
+            let sel = BootstrapMatrixSelection {
+                runtime_platform: s.runtime_platform.clone(),
+                database_placement: s.database_placement.clone(),
+                deployment_mode: s.deployment_mode.clone(),
+                region: s.region.clone(),
+            };
+            let planned = resolve_planned_resources_with_network(
+                &sel,
+                sub_opt,
+                s.resource_group.as_deref(),
+                s.vnet_name.as_deref(),
+                s.vnet_cidr.as_deref(),
+                &s.network_access_mode,
+                &s.naming,
+            );
+            let rg = planned
+                .iter()
+                .find(|r| r.key == "resource_group")
+                .map(|r| r.name.clone())
+                .or_else(|| s.resource_group.clone());
+            (
+                rg,
+                s.runtime_platform.clone(),
+                s.database_placement.clone(),
+                s.network_access_mode.clone(),
+            )
+        })
+        .unwrap_or_else(|| {
+            (
+                None,
+                String::from("container-apps"),
+                String::from("postgres-flex"),
+                String::from("private-backends"),
+            )
+        });
+    let perm_probe = if let Some(first) = refreshed.first() {
+        let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
+        let user_key = account_identity_key(first);
+        probe_azure_bootstrap_permissions_for_target(
+            sub_id,
+            user_key.as_deref(),
+            target_rg.as_deref(),
+            &rt,
+            &db,
+            &net,
+        )
+        .await
+    } else {
+        None
+    };
+    let Ok(mut guard) = ctx.session.write() else {
+        return json_resp(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &json!({"error": "bootstrap_state_unavailable"}),
+        );
+    };
+    guard.action = Some(String::from("login"));
+    guard.phase = String::from("idle");
+    match mi_res {
+        Ok(_) if !refreshed.is_empty() => {
+            guard.accounts = refreshed;
+            guard.synced_from_entra = false;
+            guard.permissions_probe = perm_probe;
+            guard.error_code = None;
+            guard.message = String::from(
+                "Signed in with VM Managed Identity. Review the active subscription and choose AKS or ACA.",
+            );
+            guard.push_log(
+                "info",
+                "login",
+                "Azure CLI Managed Identity sign-in succeeded and subscription refreshed.",
+            );
+        }
+        Ok(_) => {
+            guard.accounts = Vec::new();
+            guard.permissions_probe = None;
+            guard.error_code = Some(String::from("azure_login_no_subscriptions"));
+            guard.message = String::from(
+                "Managed Identity sign-in succeeded, but no enabled Azure subscription is assigned to this identity. Grant at least Contributor on the target RG or subscription.",
+            );
+            guard.push_log(
+                "warn",
+                "login",
+                "Azure Managed Identity sign-in returned 0 subscriptions.",
+            );
+        }
+        Err(err) => {
+            let hint = if mi_id.is_none() && err.to_ascii_lowercase().contains("multiple") {
+                " Multiple Managed Identities are attached to this VM — enter the User-Assigned Managed Identity Client ID or Resource ID under Sign-in options."
+            } else {
+                ""
+            };
+            let err_msg = format!("Azure Managed Identity sign-in failed ({err}).{hint}");
+            guard.error_code = Some(String::from("azure_login_failed"));
+            guard.message = err_msg.clone();
+            guard.push_log("error", "login", &err_msg);
+        }
+    }
+    json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+}
+
 pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>) -> Response {
     let reg_input = {
         let Ok(guard) = ctx.session.read() else {
@@ -1464,12 +1608,7 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
             .as_ref()
             .map(|p| p.missing_providers.clone())
             .unwrap_or_default();
-        let user = guard
-            .accounts
-            .first()
-            .and_then(|a| a.get("user"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
+        let user = guard.accounts.first().and_then(account_identity_key);
         let sel = BootstrapMatrixSelection {
             runtime_platform: guard.runtime_platform.clone(),
             database_placement: guard.database_placement.clone(),

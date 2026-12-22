@@ -27,6 +27,10 @@
     tenant: "Azure tenant ID or domain (optional)",
     tenantHelp: "Leave blank to use your active Azure CLI tenant, or enter a tenant ID or domain before signing in.",
     deviceCode: "Use device code sign-in (for SSH or headless terminals without a local browser)",
+    managedIdentity: "Sign in with VM Managed Identity (when interactive az login is blocked by policy)",
+    managedIdentityId: "User-Assigned Managed Identity Client ID or Resource ID (optional)",
+    managedIdentityIdHelp: "Leave blank for a single VM Managed Identity, or enter the User-Assigned Managed Identity Client ID (UUID) / ARM Resource ID.",
+    invalidManagedIdentityId: "Enter a valid Managed Identity Client ID (UUID) or ARM Resource ID (/subscriptions/.../userAssignedIdentities/...).",
     invalidTenant: "Enter a valid Azure tenant ID or domain.",
     orderedLifecycle: "ORDERED LIFECYCLE", stagesTitle: "Setup stages",
     login: "Sign in to Azure", accounts: "Refresh active subscription", configure: "Choose deployment target",
@@ -291,6 +295,10 @@
     signInOptions: "로그인 옵션", tenant: "Azure 테넌트 ID 또는 도메인 (선택 사항)",
     tenantHelp: "비워 두면 현재 활성화된 Azure CLI 테넌트를 사용하며, 다른 테넌트로 로그인하려면 테넌트 ID 또는 도메인을 입력하세요.",
     deviceCode: "브라우저 없는 터미널/SSH 환경: 디바이스 코드로 로그인 (https://microsoft.com/devicelogin)",
+    managedIdentity: "VM Managed Identity로 로그인 (정책으로 대화형 az login이 차단된 VM 환경)",
+    managedIdentityId: "User-Assigned Managed Identity Client ID 또는 Resource ID (선택)",
+    managedIdentityIdHelp: "VM에 단일 Managed Identity만 있으면 비워 두세요. User-Assigned Managed Identity가 여러 개라면 Client ID(UUID) 또는 ARM Resource ID를 입력하세요.",
+    invalidManagedIdentityId: "유효한 Managed Identity Client ID(UUID) 또는 ARM Resource ID(/subscriptions/.../userAssignedIdentities/...)를 입력하세요.",
     invalidTenant: "유효한 Azure 테넌트 ID 또는 도메인을 입력하세요.",
     orderedLifecycle: "순서가 지정된 수명 주기", stagesTitle: "구성 단계",
     login: "Azure 로그인", accounts: "현재 구독 새로 고침", configure: "배포 대상 선택",
@@ -2837,7 +2845,11 @@
       $("account-connected-banner").hidden = !hasAccounts;
       if (hasAccounts && $("account-connected-detail")) {
         const subName = activeAccount.name || activeAccount.id || "";
-        $("account-connected-detail").textContent = activeUser ? `${activeUser} · ${subName}` : subName;
+        const miInfo = typeof activeAccount.assigned_identity_info === "string" && activeAccount.assigned_identity_info.trim()
+          ? activeAccount.assigned_identity_info.trim()
+          : "";
+        const displayUser = activeUser && miInfo ? `${activeUser} (${miInfo})` : activeUser;
+        $("account-connected-detail").textContent = displayUser ? `${displayUser} · ${subName}` : subName;
       }
     }
     if ($("account-help")) {
@@ -2846,8 +2858,11 @@
     $("login").classList.toggle("secondary", hasAccounts);
     $("login").textContent = text(hasAccounts ? "switchAccount" : "login");
     $("login").disabled = !fresh && !(available && recovery);
-    $("tenant").disabled = $("login").disabled;
+    $("tenant").disabled = $("login").disabled || Boolean($("managed-identity")?.checked);
     if ($("device-code")) $("device-code").disabled = $("login").disabled;
+    if ($("managed-identity")) $("managed-identity").disabled = $("login").disabled;
+    if ($("managed-identity-id")) $("managed-identity-id").disabled = $("login").disabled || !Boolean($("managed-identity")?.checked);
+    if ($("managed-identity-id-field")) $("managed-identity-id-field").hidden = !Boolean($("managed-identity")?.checked);
     $("accounts").disabled = !fresh;
     $("configuration-fields").disabled = !fresh || !hasAccounts;
     if ($("install")) {
@@ -3478,7 +3493,7 @@
     if (typeof path === "string" && path.startsWith("preflight")) return 45000;
     if (path === "actions") {
       const act = body && typeof body.action === "string" ? body.action : "";
-      if (["refresh", "sign_in", "register_providers", "verify_handoff"].includes(act)) return 60000;
+      if (["refresh", "accounts", "login", "sign_in", "register_providers", "verify_handoff"].includes(act)) return 60000;
       return 30000;
     }
     return 15000;
@@ -3556,7 +3571,7 @@
         statusSec.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     }
-    const isReadOnlyRefresh = path === "actions" && body?.action === "refresh";
+    const isReadOnlyRefresh = path === "actions" && (body?.action === "refresh" || body?.action === "accounts");
     let timedOutReadOnly = false;
     try { await request(path, body); }
     catch (error) {
@@ -4630,10 +4645,35 @@
   }
   if ($("dryrun-edit-target")) $("dryrun-edit-target").addEventListener("click", () => navigateToStep(2));
   if ($("copy-live-cmd")) $("copy-live-cmd").addEventListener("click", () => copyWithFeedback("copy-live-cmd", $("dryrun-live-cmd")?.textContent?.trim(), "copiedCmd", "copyCmd"));
+  if ($("managed-identity")) {
+    $("managed-identity").addEventListener("change", () => {
+      if ($("managed-identity").checked && $("device-code")) $("device-code").checked = false;
+      controls();
+    });
+  }
+  if ($("device-code")) {
+    $("device-code").addEventListener("change", () => {
+      if ($("device-code").checked && $("managed-identity")) $("managed-identity").checked = false;
+      controls();
+    });
+  }
   $("login").addEventListener("click", () => {
     const tenant = $("tenant").value.trim();
     const useDeviceCode = Boolean($("device-code")?.checked);
+    const useManagedIdentity = Boolean($("managed-identity")?.checked);
+    const managedIdentityId = ($("managed-identity-id")?.value || "").trim();
     const payload = {};
+    if (useManagedIdentity) {
+      payload.use_managed_identity = true;
+      if (managedIdentityId) {
+        const isUuid = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(managedIdentityId);
+        const isArm = /^\/subscriptions\/[^/\s]+\/resourceGroups\/[^/\s]+\/providers\/Microsoft\.ManagedIdentity\/userAssignedIdentities\/[^/\s]+$/i.test(managedIdentityId);
+        if (!isUuid && !isArm) return notice("invalidManagedIdentityId");
+        payload.managed_identity_id = managedIdentityId;
+      }
+      action("login", payload);
+      return;
+    }
     if (tenant) {
       if (!/^[A-Za-z0-9._-]{1,128}$/.test(tenant) || tenant === "." || tenant === "..") return notice("invalidTenant");
       payload.tenant_id = tenant;
