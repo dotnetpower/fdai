@@ -306,15 +306,17 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .rg-mode-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--setup-active); color: var(--setup-accent); border: 1px solid color-mix(in srgb, var(--setup-accent) 25%, transparent); white-space: nowrap; }
 .rg-mode-badge[data-mode="custom"] { background: var(--setup-shade); color: var(--setup-text); border-color: var(--setup-rule-strong); }
 .setup-wizard-root button.rg-reset-btn { margin-left: auto; font-size: 12px; min-height: 24px; padding: 2px 6px; }
-.rg-field input[aria-invalid="true"] { border-color: var(--setup-danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--setup-danger) 18%, transparent); }
+.field input[aria-invalid="true"],
+.field select[aria-invalid="true"] { border-color: var(--setup-danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--setup-danger) 18%, transparent); }
 .field-error { color: var(--setup-danger); font-size: 12px; font-weight: 600; }
 .review-target-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; margin: 12px 0; background: var(--setup-rule); border: 1px solid var(--setup-rule); border-radius: 8px; overflow: hidden; }
 .review-target-grid > div { min-width: 0; padding: 10px 14px; background: var(--setup-surface); }
 .review-target-grid > .rt-sub,
-.review-target-grid > #review-tenant-row,
-.review-target-grid > .rt-rg,
-.review-target-grid > .rt-vnet { grid-column: span 3; }
+.review-target-grid > #review-tenant-row { grid-column: span 3; }
 .review-target-grid:has(> #review-tenant-row[hidden]) > .rt-sub { grid-column: 1 / -1; }
+.review-target-grid > .rt-rg,
+.review-target-grid > .rt-vnet,
+.review-target-grid > .rt-net,
 .review-target-grid > .rt-region,
 .review-target-grid > .rt-runtime,
 .review-target-grid > .rt-edition { grid-column: span 2; }
@@ -716,9 +718,10 @@ button.link-btn.rail-summary-toggle { display: none; }
   .review-target-grid > #review-tenant-row,
   .review-target-grid > .rt-rg,
   .review-target-grid > .rt-vnet,
+  .review-target-grid > .rt-net,
   .review-target-grid > .rt-region,
-  .review-target-grid > .rt-runtime { grid-column: span 1; }
-  .review-target-grid > .rt-edition,
+  .review-target-grid > .rt-runtime,
+  .review-target-grid > .rt-edition { grid-column: span 1; }
   .review-target-grid > .rt-resources { grid-column: 1 / -1; }
 }
 @media (max-width: 720px) {
