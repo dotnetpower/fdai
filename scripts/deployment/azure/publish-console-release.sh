@@ -239,7 +239,10 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       fi
       if [[ "$TRIVY_SCAN" -eq 1 ]]; then
         echo "[publish-console-release] Running Trivy vulnerability scan on ${full_tag}..."
+        # Fail closed on any fixable MEDIUM/HIGH/CRITICAL vulnerability or secret while ignoring
+        # upstream OS will_not_fix/fix_deferred entries in Debian bookworm-slim (console-runtime-base).
         trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL \
+          --ignore-unfixed \
           --ignorefile "$ROOT/.trivyignore.yaml" \
           "$full_tag"
       fi
