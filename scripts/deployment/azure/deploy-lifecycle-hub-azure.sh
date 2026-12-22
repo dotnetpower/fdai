@@ -164,8 +164,8 @@ if [[ -n "$ENTRA_CLIENT_ID" && -z "$ENTRA_OPERATOR_SCOPE" ]]; then
   ENTRA_OPERATOR_SCOPE="api://${ENTRA_CLIENT_ID}/Hub.Operator"
 fi
 
-# Resolve subscription context when az is logged in (tolerate offline --dry-run)
-if [[ -z "$SUBSCRIPTION_ID" ]]; then
+# Resolve subscription context only for live runs (skip slow `az` startup during --dry-run)
+if [[ -z "$SUBSCRIPTION_ID" && "$DRY_RUN" -ne 1 ]]; then
   if command -v az >/dev/null 2>&1; then
     SUBSCRIPTION_ID="$(az account show --query id -o tsv 2>/dev/null || true)"
   fi

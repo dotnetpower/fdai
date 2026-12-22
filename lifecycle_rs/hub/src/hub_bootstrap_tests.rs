@@ -1216,7 +1216,7 @@ fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_c
     let phase1 = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
         region: "koreacentral",
         database_placement: "postgres-aca",
-        subscription_id: Some("635f8861-9d50-4b05-b1f9-1ae35cf98389"),
+        subscription_id: Some("00000000-0000-0000-0000-000000000001"),
         resource_group: Some("rg-fdai-hub-krc-test"),
         hub_app_name: Some("ca-fdai-hub-krc-test"),
         hub_image: None,
@@ -1395,7 +1395,7 @@ async fn setup_api_supports_always_on_lifecycle_hub_plan_and_phase2_entra_handof
     assert_eq!(dec_json["execution"]["dry_run"], true);
 
     let mut finished = dec_json;
-    for _ in 0..40 {
+    for _ in 0..150 {
         if finished["execution"]["status"] != "running" {
             break;
         }
@@ -1452,7 +1452,7 @@ async fn setup_api_supports_always_on_lifecycle_hub_plan_and_phase2_entra_handof
     .await;
     assert_eq!(bind_code, StatusCode::OK);
     let mut bind_done = bind_json;
-    for _ in 0..40 {
+    for _ in 0..150 {
         if bind_done["execution"]["status"] != "running" {
             break;
         }
