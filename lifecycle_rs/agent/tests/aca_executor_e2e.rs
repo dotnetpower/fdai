@@ -30,6 +30,8 @@ struct MockAppState {
     rev_num: u64,
     provisioning_state: String,
     registries: Vec<String>,
+    env: Vec<Value>,
+    secrets: Vec<Value>,
 }
 
 #[derive(Clone, Default)]
@@ -103,13 +105,28 @@ async fn mock_get_app(
                     "containers": [
                         {
                             "name": app_name,
-                            "image": app.image
+                            "image": app.image,
+                            "env": app.env
                         }
                     ]
                 }
             }
         })),
     )
+}
+
+async fn mock_list_secrets(
+    State(st): State<MockArmState>,
+    Path((_sub, _rg, app_name)): Path<(String, String, String)>,
+) -> (StatusCode, Json<Value>) {
+    let guard = st.apps.lock().unwrap();
+    let Some(app) = guard.get(&app_name) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": { "message": "app not found" } })),
+        );
+    };
+    (StatusCode::OK, Json(json!({ "value": app.secrets })))
 }
 
 async fn mock_patch_app(
@@ -120,8 +137,15 @@ async fn mock_patch_app(
     let new_img = body
         .pointer("/properties/template/containers/0/image")
         .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+        .map(String::from);
+    let new_env = body
+        .pointer("/properties/template/containers/0/env")
+        .and_then(Value::as_array)
+        .cloned();
+    let new_secrets = body
+        .pointer("/properties/configuration/secrets")
+        .and_then(Value::as_array)
+        .cloned();
     {
         let mut guard = st.apps.lock().unwrap();
         let Some(app) = guard.get_mut(&app_name) else {
@@ -130,14 +154,25 @@ async fn mock_patch_app(
                 Json(json!({ "error": { "message": "app not found" } })),
             );
         };
-        app.image = new_img.clone();
+        if let Some(ref img) = new_img {
+            app.image = img.clone();
+        }
+        if let Some(envs) = new_env {
+            app.env = envs;
+        }
+        if let Some(secs) = new_secrets {
+            app.secrets = secs;
+        }
         app.rev_num += 1;
     }
-    if app_name == "ca-fdai-console-v1" && new_img.ends_with(":0.5.3") {
+    if app_name == "ca-fdai-console-v1" && new_img.as_deref().is_some_and(|i| i.ends_with(":0.5.3")) {
         st.console_fail_open_auth.store(false, Ordering::SeqCst);
         st.console_healthy.store(true, Ordering::SeqCst);
     }
-    st.patch_order.lock().unwrap().push((app_name.clone(), new_img));
+    st.patch_order
+        .lock()
+        .unwrap()
+        .push((app_name.clone(), new_img.unwrap_or_default()));
     mock_get_app(State(st), Path((String::new(), String::new(), app_name))).await
 }
 
@@ -146,6 +181,10 @@ async fn spawn_mock_arm_and_console(state: MockArmState) -> (String, String) {
         .route(
             "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.App/containerApps/{app}",
             get(mock_get_app).patch(mock_patch_app),
+        )
+        .route(
+            "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.App/containerApps/{app}/listSecrets",
+            post(mock_list_secrets),
         )
         .route(
             "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.ContainerRegistry/registries/{acr}/importImage",
@@ -277,6 +316,8 @@ async fn spawn_hub_with_release_and_source(
                 desired_edition: None,
                 approved_target_edition: None,
                 allow_trial_watermark_upgrade: false,
+                override_maintenance_window: false,
+                desired_stencil_panels: Vec::new(),
                 database_mode: Some(String::from("managed")),
                 entitlement_status: Some(String::from("lite-free")),
                 observed_workloads: vec![
@@ -331,6 +372,15 @@ fn initial_mock_apps() -> MockArmState {
                 rev_num: 1,
                 provisioning_state: String::from("Succeeded"),
                 registries: vec![TEST_REGISTRY.to_string()],
+                env: vec![
+                    json!({"name": "FDAI_STENCIL_EDITION", "value": "lite-observe-alert"}),
+                    json!({"name": "FDAI_STENCIL_ID", "value": "lite-observe-alert"}),
+                    json!({"name": "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS", "value": "1"}),
+                ],
+                secrets: vec![
+                    json!({"name": "fdai-database-url", "value": "postgres://existing-secret"}),
+                    json!({"name": "operator-control-token", "value": "existing-token"}),
+                ],
             },
         );
     }
@@ -413,6 +463,84 @@ async fn aca_upgrade_full_lifecycle_succeeds_in_dependency_order_and_verifies_ea
     let inst = data.installations.get("inst-aca-1").unwrap();
     assert_eq!(inst.current_release.as_deref(), Some("0.5.4"));
     assert_eq!(inst.health.as_deref(), Some("healthy"));
+}
+
+#[tokio::test]
+async fn aca_edition_upgrade_stages_carrier_preserving_secrets_updates_console_and_operator_and_rolls_back() {
+    use fdai_agent::executor::WorkloadExecutor as _;
+
+    let mock_arm = initial_mock_apps();
+    let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
+
+    let mut aca_cfg = AcaTargetConfig::default_console_stack(
+        TEST_SUB.to_string(),
+        TEST_RG.to_string(),
+        Some(console_url),
+    );
+    aca_cfg.arm_base_url = arm_url;
+    aca_cfg.poll_ready_interval_ms = 10;
+    let executor =
+        AcaWorkloadExecutor::new(aca_cfg, Arc::new(StaticTokenProvider::new("mock-arm-token")))
+            .unwrap();
+
+    let prev = executor.snapshot_current_stencil_env("fdai").await.unwrap();
+    assert_eq!(prev.get("FDAI_STENCIL_EDITION").map(String::as_str), Some("lite-observe-alert"));
+
+    let target_env = BTreeMap::from([
+        (String::from("FDAI_STENCIL_EDITION"), String::from("full-enterprise")),
+        (String::from("FDAI_STENCIL_ID"), String::from("full-enterprise")),
+        (String::from("FDAI_STENCIL_ENFORCE_INACTIVE_MENUS"), String::from("1")),
+    ]);
+    let handoff = json!({ "carrier_b64": B64.encode(b"opaque-enterprise-carrier") });
+    let msg = executor
+        .apply_stencil_env("fdai", &target_env, Some(&handoff), 15)
+        .await
+        .unwrap();
+    assert!(msg.contains("console="));
+    assert!(msg.contains("operator="));
+    assert!(msg.contains("core_carrier="));
+
+    // Verify existing Core secrets were preserved alongside staged-entitlement-carrier
+    {
+        let apps = mock_arm.apps.lock().unwrap();
+        let core_secrets = &apps["ca-fdai-core"].secrets;
+        assert!(core_secrets.iter().any(|s| s["name"] == "fdai-database-url" && s["value"] == "postgres://existing-secret"));
+        assert!(core_secrets.iter().any(|s| s["name"] == "operator-control-token" && s["value"] == "existing-token"));
+        assert!(core_secrets.iter().any(|s| s["name"] == "staged-entitlement-carrier"));
+        // Verify BOTH console-v1 and operator-service converged to full-enterprise
+        for app_name in ["ca-fdai-console-v1", "ca-fdai-operator"] {
+            assert!(
+                apps[app_name]
+                    .env
+                    .iter()
+                    .any(|e| e["name"] == "FDAI_STENCIL_EDITION" && e["value"] == "full-enterprise"),
+                "{app_name} missing full-enterprise stencil env"
+            );
+        }
+    }
+
+    let obs = executor
+        .observe_stencil_env("fdai", "full-enterprise", &target_env, 15)
+        .await
+        .unwrap();
+    assert!(obs.healthy, "expected healthy ACA stencil observation: {}", obs.summary);
+
+    // Rollback restores Lite on both console-v1 & operator-service while preserving Core's entitlement secret
+    let rb = executor.rollback_stencil_env("fdai", &prev, 15).await.unwrap();
+    assert!(rb.healthy, "expected healthy rollback: {}", rb.summary);
+    {
+        let apps = mock_arm.apps.lock().unwrap();
+        assert!(apps["ca-fdai-core"].secrets.iter().any(|s| s["name"] == "staged-entitlement-carrier"));
+        for app_name in ["ca-fdai-console-v1", "ca-fdai-operator"] {
+            assert!(
+                apps[app_name]
+                    .env
+                    .iter()
+                    .any(|e| e["name"] == "FDAI_STENCIL_EDITION" && e["value"] == "lite-observe-alert"),
+                "{app_name} not rolled back to lite-observe-alert"
+            );
+        }
+    }
 }
 
 #[tokio::test]

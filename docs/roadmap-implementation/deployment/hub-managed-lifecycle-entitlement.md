@@ -52,3 +52,19 @@ This ledger separates the delivery decision, bounded source implementation and i
 - [x] Verify installer private-input preparation, original Trial retention across recovery, and synthetic issuer acceptance through the authenticated Console projection.
 - [x] Observe Trial watermark removal in Chromium after verified activation, and verify that the native Executor still rejects requests that lack approval or violate the allowlist.
 - [ ] Qualify automatic private input mounting and issuer-delivered activation in an approved connected Azure deployment with a genuinely issued installation grant.
+
+## In-Place Lite-to-Enterprise Edition Upgrade & Track B Hardening
+
+- **Hub API & Signed Plans**:
+  - `GET /v1/installations/{id}/edition-upgrade` computes edition menu/workload/executor-identity diffs, checks self-hosted DB advisories, exposes pending release upgrades, and surfaces live `edition-upgrade` Plan progress.
+  - `POST /v1/installations/{id}/edition-upgrade` (alias `approve-edition-upgrade`) enforces CSRF origin checks, exact installation-ID confirmation, fail-closed entitlement staging (or explicit watermark acknowledgement), and maintenance windows (requiring explicit `override_maintenance_window: true` to bypass).
+  - `POST /v1/installations/{id}/entitlement-handoff` preserves the transport-only invariant (never mints licenses, refuses silent overwrite without a distinct-approver `rotation_receipt`).
+  - Failed or rolled-back `edition-upgrade` reports verify signed `stencil_rollback_readback` proofs and automatically revoke `approved_target_edition` so failed transitions never silently re-issue.
+- **Core Control Plane & Lifecycle Agent**:
+  - Core's `LicenseNoticeRuntime` cryptographically decrypts and verifies Hub/Agent-staged opaque carriers (`FDAI_RUNTIME_ENTITLEMENT_CARRIER` / `FDAI_STAGED_ENTITLEMENT_CARRIER_FILE`) using the installation's X25519 recipient key and packaged Ed25519 issuer public key before retaining them in `licensing_accepted_carrier`, never overwriting an already-retained carrier.
+  - Both `AcaWorkloadExecutor` (via `POST .../listSecrets` merge) and `KubectlExecutor` (via stdin Secret apply) stage opaque carriers on `core-control-plane` without exposing secrets in CLI argv, update both `console-v1` and `operator-service` `FDAI_STENCIL_*` env vars, independently verify `/readyz` active stencil and `/v1/licensing/notice`, and send periodic signed topology heartbeats.
+- **Azure Deployment, DB Migration, & Track B Expansion**:
+  - `deploy-console-azure.sh` injects `STENCIL_ENV_ARGS` into both `console-v1` and `operator-service`, supports `--upgrade-edition` + `--attach-upgrade-profile` (using `POST .../listSecrets` merge + convergence & `/readyz` readback), and supports `--with-lifecycle-agent` with fail-closed Hub key pinning.
+  - `migrate-db-to-managed.sh` performs zero-data-loss self-hosted → Managed PostgreSQL Flexible Server migration using ARM stdin PUT/PATCH, `chmod 600` `PGPASSFILE`, automatic `EXIT` replica-restore trap, row-count + `audit_log` hash-chain continuity verification, and full 3-app secret cutover/restart.
+  - `expand-enterprise-topology.sh` idempotently deploys `isolated-executor` (dedicated `uami-fdai-executor`, zero silent mutation RBAC), `document-ingestion-api`, `document-processing-worker` (+ ClamAV sidecar), `canary` & `cost-collector` CronJobs, shared DB/control-token secrets, and internal URL back-wiring across both ACA and AKS.
+

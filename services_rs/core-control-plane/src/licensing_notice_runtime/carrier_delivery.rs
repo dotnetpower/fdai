@@ -29,11 +29,38 @@ struct DeliveryScope {
     lifecycle_installation_id: String,
 }
 
-pub(super) struct CarrierDelivery {
+struct ConnectedDelivery {
     origin: String,
     scope: DeliveryScope,
     credential: HeaderValue,
+}
+
+pub(super) struct CarrierDelivery {
+    connected: Option<ConnectedDelivery>,
     private_key: [u8; 32],
+}
+
+pub(super) fn staged_carrier_input() -> Result<Option<String>, &'static str> {
+    let Some(raw) = deployment_input(
+        "FDAI_STAGED_ENTITLEMENT_CARRIER_FILE",
+        "FDAI_RUNTIME_ENTITLEMENT_CARRIER",
+        MAX_CARRIER as u64,
+        false,
+    )?
+    else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if !trimmed
+        .bytes()
+        .all(|byte| byte.is_ascii_graphic() && byte != b'\\')
+    {
+        return Err("The staged entitlement carrier must use compact ASCII encoding.");
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 pub(super) fn flat_file(path: &Path, max: u64, private: bool) -> Result<String, &'static str> {
@@ -111,56 +138,72 @@ fn registry_id(id: &str) -> bool {
 
 impl CarrierDelivery {
     pub(super) fn from_env() -> Result<Self, &'static str> {
-        let origin = std::env::var("FDAI_CUSTOMER_RELEASE_HUB_ORIGIN")
-            .map_err(|_| "The independently approved customer Release Hub origin is required.")?;
-        let origin = origin.trim_end_matches('/').to_owned();
-        let uri: Uri = origin
-            .parse()
-            .map_err(|_| "Invalid customer Release Hub origin.")?;
-        if uri.scheme_str() != Some("https")
-            || uri.path() != "/"
-            || uri.query().is_some()
-            || uri
-                .authority()
-                .is_none_or(|authority| authority.as_str().contains('@'))
-        {
-            return Err("Entitlement delivery requires an independently approved HTTPS origin.");
-        }
-        let config = deployment_input(
-            "FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE",
-            "FDAI_CUSTOMER_INSTALLATION_SCOPE_JSON",
-            2048,
-            true,
-        )?
-        .ok_or("The approved customer installation scope isn't configured.")?;
-        let scope: DeliveryScope = serde_json::from_str(&config)
-            .map_err(|_| "Invalid approved installation and Azure target scope.")?;
-        if scope
-            .installation_id
-            .as_deref()
-            .is_some_and(|id| !registry_id(id))
-            || scope.lifecycle_installation_id.is_empty()
-            || scope.tenant_id.is_empty()
-            || scope.subscription_id.is_empty()
-        {
-            return Err(
-                "The approved scope must include both installation identities and Azure target.",
-            );
-        }
-        let credential = deployment_input(
-            "FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE",
-            "FDAI_RUNTIME_INSTALLATION_CREDENTIAL",
-            128,
-            true,
-        )?
-        .ok_or("The private installation credential isn't configured.")?;
-        let credential = credential.trim();
-        if !super::is_hex_binding(credential) {
-            return Err("Invalid private installation credential.");
-        }
-        let mut credential = HeaderValue::from_str(&format!("Bearer {credential}"))
-            .map_err(|_| "Invalid private installation credential.")?;
-        credential.set_sensitive(true);
+        let origin_raw = std::env::var("FDAI_CUSTOMER_RELEASE_HUB_ORIGIN")
+            .ok()
+            .map(|v| v.trim().trim_end_matches('/').to_owned())
+            .filter(|v| !v.is_empty());
+        let has_staged = std::env::var_os("FDAI_STAGED_ENTITLEMENT_CARRIER_FILE").is_some()
+            || std::env::var_os("FDAI_RUNTIME_ENTITLEMENT_CARRIER").is_some();
+
+        let connected = if let Some(origin) = origin_raw {
+            let uri: Uri = origin
+                .parse()
+                .map_err(|_| "Invalid customer Release Hub origin.")?;
+            if uri.scheme_str() != Some("https")
+                || uri.path() != "/"
+                || uri.query().is_some()
+                || uri
+                    .authority()
+                    .is_none_or(|authority| authority.as_str().contains('@'))
+            {
+                return Err("Entitlement delivery requires an independently approved HTTPS origin.");
+            }
+            let config = deployment_input(
+                "FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE",
+                "FDAI_CUSTOMER_INSTALLATION_SCOPE_JSON",
+                2048,
+                true,
+            )?
+            .ok_or("The approved customer installation scope isn't configured.")?;
+            let scope: DeliveryScope = serde_json::from_str(&config)
+                .map_err(|_| "Invalid approved installation and Azure target scope.")?;
+            if scope
+                .installation_id
+                .as_deref()
+                .is_some_and(|id| !registry_id(id))
+                || scope.lifecycle_installation_id.is_empty()
+                || scope.tenant_id.is_empty()
+                || scope.subscription_id.is_empty()
+            {
+                return Err(
+                    "The approved scope must include both installation identities and Azure target.",
+                );
+            }
+            let credential = deployment_input(
+                "FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE",
+                "FDAI_RUNTIME_INSTALLATION_CREDENTIAL",
+                128,
+                true,
+            )?
+            .ok_or("The private installation credential isn't configured.")?;
+            let credential = credential.trim();
+            if !super::is_hex_binding(credential) {
+                return Err("Invalid private installation credential.");
+            }
+            let mut credential = HeaderValue::from_str(&format!("Bearer {credential}"))
+                .map_err(|_| "Invalid private installation credential.")?;
+            credential.set_sensitive(true);
+            Some(ConnectedDelivery {
+                origin,
+                scope,
+                credential,
+            })
+        } else if has_staged {
+            None
+        } else {
+            return Err("The independently approved customer Release Hub origin is required.");
+        };
+
         let private = deployment_input(
             "FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE",
             "FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY",
@@ -171,11 +214,17 @@ impl CarrierDelivery {
         let private_key = parse_private_key(&private)
             .ok_or("The entitlement recipient key must be X25519 PKCS#8 PEM.")?;
         Ok(Self {
-            origin,
-            scope,
-            credential,
+            connected,
             private_key,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn from_private_key_for_test(private_key: [u8; 32]) -> Self {
+        Self {
+            connected: None,
+            private_key,
+        }
     }
 
     pub(super) async fn receive(
@@ -183,10 +232,13 @@ impl CarrierDelivery {
         installation: &str,
         deployment: &str,
     ) -> Result<Option<String>, &'static str> {
+        let Some(conn) = &self.connected else {
+            return Ok(None);
+        };
         let public_key = codec::entitlement_recipient_public_key(&self.private_key);
         let expected = codec::entitlement_recipient(&public_key, installation, deployment)
             .map_err(|_| "Invalid entitlement recipient binding.")?;
-        let installation_id = match self.scope.installation_id.as_deref() {
+        let installation_id = match conn.scope.installation_id.as_deref() {
             Some(id) => id.to_owned(),
             None => {
                 let receipt = self.call(Method::GET, INSTALLATION_PATH, None).await?;
@@ -195,9 +247,9 @@ impl CarrierDelivery {
                     Some(binding) if binding.is_object() => binding,
                     _ => return Err("Invalid installed scope receipt from Release Hub."),
                 };
-                if binding.get("tenant_id").and_then(Value::as_str) != Some(&self.scope.tenant_id)
+                if binding.get("tenant_id").and_then(Value::as_str) != Some(&conn.scope.tenant_id)
                     || binding.get("subscription_id").and_then(Value::as_str)
-                        != Some(&self.scope.subscription_id)
+                        != Some(&conn.scope.subscription_id)
                 {
                     return Err(
                         "The enrolled installation does not match the approved Azure target.",
@@ -217,8 +269,8 @@ impl CarrierDelivery {
                 RECIPIENT_PATH,
                 Some(json!({
                     "installation_id": installation_id,
-                    "tenant_id": self.scope.tenant_id,
-                    "subscription_id": self.scope.subscription_id,
+                    "tenant_id": conn.scope.tenant_id,
+                    "subscription_id": conn.scope.subscription_id,
                     "installation_binding": installation,
                     "deployment_binding": deployment,
                     "public_key": URL_SAFE_NO_PAD.encode(public_key),
@@ -267,6 +319,9 @@ impl CarrierDelivery {
     }
 
     pub(super) async fn reserve(&self, carrier: &str) -> Result<(), &'static str> {
+        if self.connected.is_none() {
+            return Ok(());
+        }
         let digest: String = fdai_http_runtime::ring::digest::digest(
             &fdai_http_runtime::ring::digest::SHA256,
             carrier.as_bytes(),
@@ -294,6 +349,10 @@ impl CarrierDelivery {
         path: &str,
         body: Option<Value>,
     ) -> Result<Value, &'static str> {
+        let conn = self
+            .connected
+            .as_ref()
+            .ok_or("Connected Release Hub origin is not configured for staged-only carrier mode.")?;
         let connector = HttpsConnectorBuilder::new()
             .with_webpki_roots()
             .https_only()
@@ -302,8 +361,8 @@ impl CarrierDelivery {
         let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(connector);
         let mut request = Request::builder()
             .method(method)
-            .uri(format!("{}{path}", self.origin))
-            .header("authorization", self.credential.clone())
+            .uri(format!("{}{path}", conn.origin))
+            .header("authorization", conn.credential.clone())
             .header("accept", "application/json");
         let body = if let Some(value) = body {
             request = request.header("content-type", "application/json");

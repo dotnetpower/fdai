@@ -128,6 +128,11 @@ ENROLLMENT_TENANT=""
 ACTIVATE_EXISTING=0
 UPGRADE_EDITION_IN_PLACE=0
 ATTACH_UPGRADE_PROFILE=0
+WITH_LIFECYCLE_AGENT=0
+LIFECYCLE_HUB_URL=""
+LIFECYCLE_INSTALLATION_ID=""
+LIFECYCLE_HUB_KEY_ID=""
+LIFECYCLE_HUB_PUBLIC_KEY_B64=""
 VERIFIED_INSTALL_RELEASE=""
 REGISTERED_INSTALLATION=""
 
@@ -487,6 +492,11 @@ while [[ $# -gt 0 ]]; do
     --edition) EDITION="$2"; shift 2 ;;
     --upgrade-edition) EDITION="$2"; UPGRADE_EDITION_IN_PLACE=1; shift 2 ;;
     --attach-upgrade-profile) ATTACH_UPGRADE_PROFILE=1; shift ;;
+    --with-lifecycle-agent) WITH_LIFECYCLE_AGENT=1; shift ;;
+    --lifecycle-hub-url) LIFECYCLE_HUB_URL="$2"; shift 2 ;;
+    --lifecycle-installation-id) LIFECYCLE_INSTALLATION_ID="$2"; shift 2 ;;
+    --lifecycle-hub-key-id) LIFECYCLE_HUB_KEY_ID="$2"; shift 2 ;;
+    --lifecycle-hub-public-key-b64) LIFECYCLE_HUB_PUBLIC_KEY_B64="$2"; shift 2 ;;
     --default-lang) DEFAULT_LANG="$2"; shift 2 ;;
     --stencil-profile) STENCIL_PROFILE="$2"; shift 2 ;;
     --release-hub-url) RELEASE_HUB_URL="$2"; shift 2 ;;
@@ -1202,6 +1212,12 @@ if [[ ( "$UPGRADE_EDITION_IN_PLACE" -eq 1 || "$ATTACH_UPGRADE_PROFILE" -eq 1 ) &
   echo "ERROR: --upgrade-edition and --attach-upgrade-profile require the existing --resource-group." >&2
   exit 2
 fi
+if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
+  if [[ -z "$LIFECYCLE_HUB_URL" || -z "$LIFECYCLE_HUB_KEY_ID" || -z "$LIFECYCLE_HUB_PUBLIC_KEY_B64" ]]; then
+    echo "ERROR: --with-lifecycle-agent requires --lifecycle-hub-url, --lifecycle-hub-key-id, and --lifecycle-hub-public-key-b64 (fail-closed key pinning)." >&2
+    exit 2
+  fi
+fi
 if [[ -n "${ENROLLMENT_TENANT:-}" ]] && {
   [[ "$DRY_RUN" -eq 1 || -z "$SUBSCRIPTION_ID" || -z "$RELEASE_HUB_URL" ||
      "$BUILD_FROM_SOURCE" -eq 1 || "$PUBLISH_RELEASE_HUB" -eq 1 || -n "$SOURCE_ACR" || "$VERIFY_LIVE" -ne 1 ||
@@ -1337,6 +1353,7 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   [[ -n "$RELEASE_CHANNEL" ]] && echo "  release_channel  : ${RELEASE_CHANNEL}"
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
+  [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]] && echo "  lifecycle_agent  : enabled (hub=${LIFECYCLE_HUB_URL}, key_id=${LIFECYCLE_HUB_KEY_ID})"
   if [[ "$RUNTIME" == "aca" ]]; then
     local_console_ingress=$([[ "$NETWORK_MODE" == "full-private" ]] && echo "internal-only:5290 + Private DNS + Easy Auth v2" || echo "external:5290 + Easy Auth v2")
     echo "  compute_topology : ACA Environment (${ENV_NAME}) + ${CA_CORE_NAME} (internal:8014) + ${CA_OPERATOR_NAME} (internal:8010) + ${CA_CONSOLE_NAME} (${local_console_ingress})"
@@ -2779,6 +2796,7 @@ MIG_PRIV_DOCKER_EOF
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      "${STENCIL_ENV_ARGS[@]}" \
       "${LLM_ENV_ARGS[@]}" \
     -o none
 
@@ -2977,6 +2995,7 @@ AUTH_EOF
     fi
   fi
 
+  deploy_lifecycle_agent
   if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
   exit 0
@@ -3338,6 +3357,7 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   FDAI_CORE_URL="http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
+  "${STENCIL_ENV_ARGS[@]}" \
   "${K8S_LLM_ENVS[@]}" >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
@@ -3369,6 +3389,7 @@ else
   patch_entra_app "[]"
 fi
 
+deploy_lifecycle_agent
 if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."

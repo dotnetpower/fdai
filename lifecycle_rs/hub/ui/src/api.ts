@@ -158,9 +158,25 @@ export interface EditionUpgradeReadiness {
     tier?: string | null;
     issued_at?: string | null;
     expires_at?: string | null;
+    signature?: string | null;
   } | null;
   agent_enrolled: boolean;
-  open_plan: OpenPlanRef | null;
+  runtime?: "aca" | "aks";
+  release_hub_url?: string | null;
+  pending_release_upgrade?: string | null;
+  last_evaluation?: Evaluation | null;
+  open_plan:
+    | (OpenPlanRef & {
+        status?: string;
+        latest_report?: {
+          attempt: number;
+          outcome: string;
+          reason_code: string;
+          summary: string;
+          reported_at: string;
+        } | null;
+      })
+    | null;
   candidates: readonly EditionUpgradeCandidate[];
 }
 
@@ -169,8 +185,15 @@ export interface EditionUpgradeRequest {
   confirmation: string;
   reason?: string;
   allow_trial_watermark?: boolean;
+  override_maintenance_window?: boolean;
   carrier_b64?: string;
   tier?: string;
+}
+
+export interface EntitlementRotationReceipt {
+  previous_signature: string;
+  approved_by: string;
+  reason: string;
 }
 
 export interface EditionUpgradeResponse {
@@ -738,7 +761,12 @@ export const hubApi = {
     ),
   stageEntitlementHandoff: (
     installationId: string,
-    body: { carrier_b64: string; tier?: string; expires_at?: string },
+    body: {
+      carrier_b64: string;
+      tier?: string;
+      expires_at?: string;
+      rotation_receipt?: EntitlementRotationReceipt;
+    },
   ) =>
     request<Record<string, unknown>>(
       `/v1/installations/${encodeURIComponent(installationId)}/entitlement-handoff`,

@@ -22,6 +22,35 @@ pub struct ObservedWorkloadHealth {
     pub summary: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RuntimeTopologySnapshot {
+    pub current_edition: Option<String>,
+    pub database_mode: Option<String>,
+    pub entitlement_status: Option<String>,
+    pub observed_workloads: Vec<String>,
+}
+
+pub(crate) fn extract_carrier_b64(handoff: Option<&Value>) -> Result<Option<String>, String> {
+    let Some(doc) = handoff else {
+        return Ok(None);
+    };
+    let Some(raw) = doc.get("carrier_b64").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > 16_384
+        || !trimmed
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && b != b'\\')
+    {
+        return Err(String::from("entitlement carrier_b64 must be bounded compact ASCII"));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
 pub trait WorkloadExecutor: Send + Sync {
     fn snapshot_current_images<'a>(
         &'a self,
@@ -105,8 +134,8 @@ pub trait WorkloadExecutor: Send + Sync {
         Box::pin(async { Err(String::from("stencil_env_observe_unsupported")) })
     }
 
-    /// Rolls back `console-v1` `FDAI_STENCIL_*` environment variables while preserving any
-    /// already-accepted entitlement grant.
+    /// Rolls back `console-v1` and `operator-service` `FDAI_STENCIL_*` environment variables while
+    /// preserving any already-accepted entitlement grant.
     fn rollback_stencil_env<'a>(
         &'a self,
         _namespace: &'a str,
@@ -114,6 +143,15 @@ pub trait WorkloadExecutor: Send + Sync {
         _timeout_secs: u64,
     ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
         Box::pin(async { Err(String::from("stencil_env_rollback_unsupported")) })
+    }
+
+    /// Observes the live runtime topology (current edition, DB mode, entitlement status, workloads)
+    /// for periodic signed state heartbeats to Lifecycle Hub.
+    fn observe_runtime_topology<'a>(
+        &'a self,
+        _namespace: &'a str,
+    ) -> BoxFuture<'a, Result<RuntimeTopologySnapshot, String>> {
+        Box::pin(async { Ok(RuntimeTopologySnapshot::default()) })
     }
 }
 
@@ -186,6 +224,45 @@ impl KubectlExecutor {
             .await
             .map_err(|_| format!("kubectl timed out after {}s", timeout_secs.max(5)))?
             .map_err(|e| format!("failed to spawn kubectl: {e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if !output.status.success() {
+            return Err(format!("kubectl failed ({}): {stderr}", output.status));
+        }
+        Ok(stdout)
+    }
+
+    async fn run_kubectl_with_stdin(
+        &self,
+        args: &[String],
+        stdin_bytes: &[u8],
+        timeout_secs: u64,
+    ) -> Result<String, String> {
+        use tokio::io::AsyncWriteExt as _;
+        let mut cmd = Command::new(&self.kubectl_bin);
+        if let Some(ref kc) = self.kubeconfig {
+            cmd.arg("--kubeconfig").arg(kc);
+        }
+        cmd.args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("failed to spawn kubectl: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(stdin_bytes)
+                .await
+                .map_err(|e| format!("failed to write kubectl stdin: {e}"))?;
+        }
+        let output = tokio::time::timeout(
+            Duration::from_secs(timeout_secs.max(5)),
+            child.wait_with_output(),
+        )
+        .await
+        .map_err(|_| format!("kubectl timed out after {}s", timeout_secs.max(5)))?
+        .map_err(|e| format!("failed to wait on kubectl: {e}"))?;
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         if !output.status.success() {
@@ -496,7 +573,7 @@ impl WorkloadExecutor for KubectlExecutor {
         &'a self,
         namespace: &'a str,
         target_stencil_env: &'a BTreeMap<String, String>,
-        _entitlement_carrier_handoff: Option<&'a Value>,
+        entitlement_carrier_handoff: Option<&'a Value>,
         timeout_secs: u64,
     ) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move {
@@ -504,32 +581,90 @@ impl WorkloadExecutor for KubectlExecutor {
                 return Err(format!("invalid namespace '{namespace}'"));
             }
             validate_stencil_env_map(target_stencil_env, None).map_err(|r| r.detail)?;
-            let (deploy, _) = component_k8s_names("console-v1");
-            let mut args = vec![
-                String::from("-n"),
-                namespace.to_string(),
-                String::from("set"),
-                String::from("env"),
-                format!("deployment/{deploy}"),
-            ];
-            for (k, v) in target_stencil_env {
-                if v.is_empty() {
-                    args.push(format!("{k}-"));
-                } else {
-                    args.push(format!("{k}={v}"));
-                }
+
+            // Stage opaque issuer-signed entitlement carrier onto Core Control Plane via stdin
+            // Secret (never exposing carrier values in CLI argv) before expanding Console/Operator.
+            let mut staged_core = false;
+            if let Some(carrier_b64) = extract_carrier_b64(entitlement_carrier_handoff)? {
+                let secret_doc = serde_json::json!({
+                    "apiVersion": "v1",
+                    "kind": "Secret",
+                    "metadata": {
+                        "name": "fdai-staged-entitlement",
+                        "namespace": namespace,
+                    },
+                    "type": "Opaque",
+                    "stringData": {
+                        "FDAI_RUNTIME_ENTITLEMENT_CARRIER": carrier_b64,
+                    },
+                });
+                let secret_bytes = serde_json::to_vec(&secret_doc)
+                    .map_err(|e| format!("failed to encode staged entitlement secret: {e}"))?;
+                let apply_args = vec![
+                    String::from("-n"),
+                    namespace.to_string(),
+                    String::from("apply"),
+                    String::from("-f"),
+                    String::from("-"),
+                ];
+                let _ = self
+                    .run_kubectl_with_stdin(&apply_args, &secret_bytes, timeout_secs.min(60))
+                    .await?;
+                let (core_deploy, _) = component_k8s_names("core-control-plane");
+                let core_env_args = vec![
+                    String::from("-n"),
+                    namespace.to_string(),
+                    String::from("set"),
+                    String::from("env"),
+                    format!("deployment/{core_deploy}"),
+                    String::from("--from=secret/fdai-staged-entitlement"),
+                    String::from("FDAI_ACCEPTED_INSTALLATION_ENTITLEMENT_SOURCE=carrier"),
+                ];
+                let _ = self.run_kubectl(&core_env_args, timeout_secs.min(60)).await?;
+                let core_rollout = vec![
+                    String::from("-n"),
+                    namespace.to_string(),
+                    String::from("rollout"),
+                    String::from("status"),
+                    format!("deployment/{core_deploy}"),
+                    format!("--timeout={}s", timeout_secs.max(10)),
+                ];
+                let _ = self.run_kubectl(&core_rollout, timeout_secs.max(15)).await?;
+                staged_core = true;
             }
-            let _ = self.run_kubectl(&args, timeout_secs.min(60)).await?;
-            let rollout_args = vec![
-                String::from("-n"),
-                namespace.to_string(),
-                String::from("rollout"),
-                String::from("status"),
-                format!("deployment/{deploy}"),
-                format!("--timeout={}s", timeout_secs.max(10)),
-            ];
-            let _ = self.run_kubectl(&rollout_args, timeout_secs.max(15)).await?;
-            Ok(format!("applied {} stencil env key(s) on deployment/{deploy}", target_stencil_env.len()))
+
+            // Apply stencil env atomically to both console-v1 and operator-service.
+            for component in ["console-v1", "operator-service"] {
+                let (deploy, _) = component_k8s_names(component);
+                let mut args = vec![
+                    String::from("-n"),
+                    namespace.to_string(),
+                    String::from("set"),
+                    String::from("env"),
+                    format!("deployment/{deploy}"),
+                ];
+                for (k, v) in target_stencil_env {
+                    if v.is_empty() {
+                        args.push(format!("{k}-"));
+                    } else {
+                        args.push(format!("{k}={v}"));
+                    }
+                }
+                let _ = self.run_kubectl(&args, timeout_secs.min(60)).await?;
+                let rollout_args = vec![
+                    String::from("-n"),
+                    namespace.to_string(),
+                    String::from("rollout"),
+                    String::from("status"),
+                    format!("deployment/{deploy}"),
+                    format!("--timeout={}s", timeout_secs.max(10)),
+                ];
+                let _ = self.run_kubectl(&rollout_args, timeout_secs.max(15)).await?;
+            }
+            Ok(format!(
+                "applied {} stencil env key(s) on console-v1 & operator-service (core_carrier_staged={staged_core})",
+                target_stencil_env.len()
+            ))
         })
     }
 
@@ -541,23 +676,75 @@ impl WorkloadExecutor for KubectlExecutor {
         _timeout_secs: u64,
     ) -> BoxFuture<'a, Result<ObservedWorkloadHealth, String>> {
         Box::pin(async move {
-            let live = self.snapshot_current_stencil_env(namespace).await?;
-            let edition_ok = live.get("FDAI_STENCIL_EDITION").map(String::as_str) == Some(target_edition);
-            let env_ok = target_stencil_env.iter().all(|(k, v)| {
-                if v.is_empty() {
-                    live.get(k).is_none_or(String::is_empty)
-                } else {
-                    live.get(k).map(String::as_str) == Some(v.as_str())
+            if !is_valid_k8s_namespace(namespace) {
+                return Err(format!("invalid namespace '{namespace}'"));
+            }
+            let mut issues = Vec::new();
+            for component in ["console-v1", "operator-service"] {
+                let (deploy, container) = component_k8s_names(component);
+                let get_args = vec![
+                    String::from("-n"),
+                    namespace.to_string(),
+                    String::from("get"),
+                    format!("deployment/{deploy}"),
+                    String::from("-o"),
+                    String::from("json"),
+                ];
+                let raw = self.run_kubectl(&get_args, 20).await?;
+                let doc: Value = serde_json::from_str(&raw)
+                    .map_err(|e| format!("failed to parse deployment/{deploy} json: {e}"))?;
+                let gen = doc.pointer("/metadata/generation").and_then(Value::as_u64);
+                let obs_gen = doc.pointer("/status/observedGeneration").and_then(Value::as_u64);
+                let replicas = doc.pointer("/spec/replicas").and_then(Value::as_u64).unwrap_or(0);
+                let avail = doc.pointer("/status/availableReplicas").and_then(Value::as_u64).unwrap_or(0);
+                let updated = doc.pointer("/status/updatedReplicas").and_then(Value::as_u64).unwrap_or(0);
+                let ready_ok = gen.is_some() && gen == obs_gen && replicas > 0 && avail == replicas && updated == replicas;
+                if !ready_ok {
+                    issues.push(format!("{deploy}: deployment not converged (avail={avail}/{replicas})"));
                 }
-            });
-            let healthy = edition_ok && env_ok;
+                let mut live = BTreeMap::new();
+                if let Some(containers) = doc.pointer("/spec/template/spec/containers").and_then(Value::as_array) {
+                    if let Some(c) = containers
+                        .iter()
+                        .find(|c| c.get("name").and_then(Value::as_str) == Some(container.as_str()))
+                        .or_else(|| containers.first())
+                    {
+                        if let Some(envs) = c.get("env").and_then(Value::as_array) {
+                            for entry in envs {
+                                if let (Some(k), Some(v)) = (
+                                    entry.get("name").and_then(Value::as_str),
+                                    entry.get("value").and_then(Value::as_str),
+                                ) {
+                                    if ALLOWED_STENCIL_ENV_KEYS.contains(&k) {
+                                        live.insert(k.to_string(), v.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if live.get("FDAI_STENCIL_EDITION").map(String::as_str) != Some(target_edition) {
+                    issues.push(format!("{deploy}: FDAI_STENCIL_EDITION mismatch"));
+                }
+                let env_ok = target_stencil_env.iter().all(|(k, v)| {
+                    if v.is_empty() {
+                        live.get(k).is_none_or(String::is_empty)
+                    } else {
+                        live.get(k).map(String::as_str) == Some(v.as_str())
+                    }
+                });
+                if !env_ok {
+                    issues.push(format!("{deploy}: target stencil env mismatch"));
+                }
+            }
+            let healthy = issues.is_empty();
             Ok(ObservedWorkloadHealth {
                 healthy,
                 observed_images: BTreeMap::new(),
                 summary: if healthy {
-                    format!("deployment/fdai-console-v1 independently observed at edition '{target_edition}'")
+                    format!("deployments fdai-console-v1 & fdai-operator-service converged at edition '{target_edition}'")
                 } else {
-                    format!("deployment/fdai-console-v1 stencil env mismatch for edition '{target_edition}'")
+                    issues.join("; ")
                 },
             })
         })
@@ -573,35 +760,93 @@ impl WorkloadExecutor for KubectlExecutor {
             if !is_valid_k8s_namespace(namespace) {
                 return Err(format!("invalid namespace '{namespace}'"));
             }
-            let (deploy, _) = component_k8s_names("console-v1");
-            let mut args = vec![
-                String::from("-n"),
-                namespace.to_string(),
-                String::from("set"),
-                String::from("env"),
-                format!("deployment/{deploy}"),
-            ];
-            for key in ALLOWED_STENCIL_ENV_KEYS {
-                match previous_stencil_env.get(*key) {
-                    Some(v) if !v.is_empty() => args.push(format!("{key}={v}")),
-                    _ => args.push(format!("{key}-")),
+            for component in ["console-v1", "operator-service"] {
+                let (deploy, _) = component_k8s_names(component);
+                let mut args = vec![
+                    String::from("-n"),
+                    namespace.to_string(),
+                    String::from("set"),
+                    String::from("env"),
+                    format!("deployment/{deploy}"),
+                ];
+                for key in ALLOWED_STENCIL_ENV_KEYS {
+                    match previous_stencil_env.get(*key) {
+                        Some(v) if !v.is_empty() => args.push(format!("{key}={v}")),
+                        _ => args.push(format!("{key}-")),
+                    }
                 }
+                let _ = self.run_kubectl(&args, timeout_secs.min(60)).await?;
+                let rollout_args = vec![
+                    String::from("-n"),
+                    namespace.to_string(),
+                    String::from("rollout"),
+                    String::from("status"),
+                    format!("deployment/{deploy}"),
+                    format!("--timeout={}s", timeout_secs.max(10)),
+                ];
+                let _ = self.run_kubectl(&rollout_args, timeout_secs.max(15)).await?;
             }
-            let _ = self.run_kubectl(&args, timeout_secs.min(60)).await?;
-            let rollout_args = vec![
-                String::from("-n"),
-                namespace.to_string(),
-                String::from("rollout"),
-                String::from("status"),
-                format!("deployment/{deploy}"),
-                format!("--timeout={}s", timeout_secs.max(10)),
-            ];
-            let _ = self.run_kubectl(&rollout_args, timeout_secs.max(15)).await?;
             Ok(ObservedWorkloadHealth {
                 healthy: true,
                 observed_images: BTreeMap::new(),
-                summary: format!("rolled back stencil env on deployment/{deploy}"),
+                summary: String::from("rolled back stencil env on fdai-console-v1 & fdai-operator-service"),
             })
+        })
+    }
+
+    fn observe_runtime_topology<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> BoxFuture<'a, Result<RuntimeTopologySnapshot, String>> {
+        Box::pin(async move {
+            if !is_valid_k8s_namespace(namespace) {
+                return Err(format!("invalid namespace '{namespace}'"));
+            }
+            let args = vec![
+                String::from("-n"),
+                namespace.to_string(),
+                String::from("get"),
+                String::from("deployments"),
+                String::from("-o"),
+                String::from("json"),
+            ];
+            let raw = self.run_kubectl(&args, 20).await?;
+            let doc: Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("failed to parse deployments list json: {e}"))?;
+            let mut snap = RuntimeTopologySnapshot::default();
+            let mut has_self_hosted_pg = false;
+            if let Some(items) = doc.get("items").and_then(Value::as_array) {
+                for item in items {
+                    let name = item.pointer("/metadata/name").and_then(Value::as_str).unwrap_or("");
+                    match name {
+                        "fdai-core-control-plane" => snap.observed_workloads.push(String::from("core-control-plane")),
+                        "fdai-operator-service" => snap.observed_workloads.push(String::from("operator-service")),
+                        "fdai-console-v1" => {
+                            snap.observed_workloads.push(String::from("console-v1"));
+                            if let Some(envs) = item.pointer("/spec/template/spec/containers/0/env").and_then(Value::as_array) {
+                                for e in envs {
+                                    if e.get("name").and_then(Value::as_str) == Some("FDAI_STENCIL_EDITION") {
+                                        if let Some(v) = e.get("value").and_then(Value::as_str) {
+                                            snap.current_edition = Some(v.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        "fdai-isolated-executor" => snap.observed_workloads.push(String::from("isolated-executor")),
+                        "fdai-document-ingestion-api" => snap.observed_workloads.push(String::from("document-ingestion-api")),
+                        "fdai-document-processing-worker" => snap.observed_workloads.push(String::from("document-processing-worker")),
+                        "fdai-postgres" | "postgres" => has_self_hosted_pg = true,
+                        _ => {}
+                    }
+                }
+            }
+            snap.database_mode = Some(if has_self_hosted_pg {
+                String::from("self-hosted")
+            } else {
+                String::from("managed")
+            });
+            Ok(snap)
         })
     }
 }

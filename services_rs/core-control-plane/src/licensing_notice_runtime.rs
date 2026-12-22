@@ -26,6 +26,7 @@ struct LicenseNoticeRuntime {
     use_accepted_store: bool,
     mounted_grant: Option<String>,
     delivery: Option<carrier_delivery::CarrierDelivery>,
+    staged_carrier: Option<String>,
     commissioning: Option<TrialCommissioningReceipt>,
     trial_eligible: bool,
     issuer_workstation_root: Option<PathBuf>,
@@ -476,6 +477,11 @@ impl LicenseNoticeRuntime {
         if (use_accepted_store || delivery.is_some()) && mounted_grant.is_some() {
             return Err("The native notice source cannot combine environment license input with persisted licensing state.");
         }
+        let staged_carrier = if delivery.is_some() {
+            carrier_delivery::staged_carrier_input()?
+        } else {
+            None
+        };
         let trial_eligible = match std::env::var("FDAI_INSTALLATION_TRIAL_ELIGIBLE").as_deref() {
             Ok("1") | Err(std::env::VarError::NotPresent) => true,
             Ok("0") => false,
@@ -488,6 +494,7 @@ impl LicenseNoticeRuntime {
             use_accepted_store,
             mounted_grant,
             delivery,
+            staged_carrier,
             commissioning,
             trial_eligible,
             issuer_workstation_root: checkout_root,
@@ -524,6 +531,41 @@ impl LicenseNoticeRuntime {
                 body: carrier,
                 retained: true,
             }));
+        }
+        if let Some(ref staged) = self.staged_carrier {
+            let staged_check = async {
+                let token = delivery.open(staged, &self.installation, &self.deployment)?;
+                let clock = PgWireClient::query_once(
+                    &self.database,
+                    "SELECT to_char(statement_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
+                )
+                .await
+                .map_err(|_| "Could not read the verified delivery clock.")?;
+                let now = clock
+                    .rows
+                    .first()
+                    .and_then(|row| row.first())
+                    .and_then(Option::as_deref)
+                    .ok_or("Could not read the verified delivery clock.")?;
+                if !issuer_key.is_some_and(|key| {
+                    verifies_full_grant(&token, &self.installation, &self.deployment, now, key)
+                }) {
+                    return Err(
+                        "The Hub-staged carrier didn't contain an exact issuer-verified grant.",
+                    );
+                }
+                Ok::<_, &'static str>(PreparedCarrier {
+                    body: staged.clone(),
+                    retained: false,
+                })
+            }
+            .await;
+            match staged_check {
+                Ok(prepared) => return Ok(Some(prepared)),
+                Err(message) => {
+                    eprintln!("licensing staged carrier rejected: {message}");
+                }
+            }
         }
         match tokio::time::timeout(
             Duration::from_secs(8),
@@ -782,7 +824,6 @@ pub fn spawn_from_env() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
 
     #[test]
     fn signed_full_grant_changes_notice_only_for_the_exact_installation() -> Result<(), String> {
@@ -937,6 +978,81 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    #[test]
+    fn staged_opaque_carrier_decrypts_and_verifies_only_for_exact_recipient_and_issuer()
+    -> Result<(), String> {
+        use fdai_http_runtime::installation_entitlement_transport as codec;
+
+        let issuer = Ed25519KeyPair::from_seed_unchecked(&[31_u8; 32]).map_err(|e| e.to_string())?;
+        let wrong_issuer =
+            Ed25519KeyPair::from_seed_unchecked(&[32_u8; 32]).map_err(|e| e.to_string())?;
+        let installation = "d".repeat(64);
+        let deployment = "e".repeat(64);
+        let now = "2026-12-22T12:00:00.000000Z";
+        let document = serde_json::to_vec(&FullGrant {
+            installation_binding: installation.clone(),
+            deployment_binding: deployment.clone(),
+            schema_version: SCHEMA.into(),
+            entitlement_id: "staged-enterprise-grant".into(),
+            distribution_id: DISTRIBUTION.into(),
+            issued_at: "2026-12-22T11:00:00Z".into(),
+        })
+        .map_err(|e| e.to_string())?;
+        let sig = issuer.sign(&document);
+        let token = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(document),
+            URL_SAFE_NO_PAD.encode(sig.as_ref())
+        );
+
+        let recipient_private = [41_u8; 32];
+        let recipient_pub = codec::entitlement_recipient_public_key(&recipient_private);
+        let recipient = codec::entitlement_recipient(&recipient_pub, &installation, &deployment)
+            .map_err(|e| e.to_string())?;
+        let sealed = codec::seal_entitlement_token(token.as_bytes(), &recipient, &recipient_pub)
+            .map_err(|e| e.to_string())?;
+        let carrier_ascii = String::from_utf8(sealed).map_err(|e| e.to_string())?;
+
+        // Matching recipient + matching issuer unlocks "none" (watermark-free Enterprise).
+        let delivery = carrier_delivery::CarrierDelivery::from_private_key_for_test(recipient_private);
+        let opened = delivery
+            .open(&carrier_ascii, &installation, &deployment)
+            .map_err(|e| e.to_string())?;
+        assert!(verifies_full_grant(
+            &opened,
+            &installation,
+            &deployment,
+            now,
+            issuer.public_key().as_ref()
+        ));
+        let obs = Observation {
+            trial: "missing".into(),
+            now_utc: now.into(),
+            grant: Some(opened.clone()),
+            trial_expires_at: None,
+        };
+        assert_eq!(
+            notice(&obs, &installation, &deployment, Some(issuer.public_key().as_ref())),
+            "none"
+        );
+        // Wrong issuer public key -> fail-closed not-activated.
+        assert_eq!(
+            notice(
+                &obs,
+                &installation,
+                &deployment,
+                Some(wrong_issuer.public_key().as_ref())
+            ),
+            "not-activated"
+        );
+        // Wrong recipient private key -> fails decryption.
+        let wrong_delivery = carrier_delivery::CarrierDelivery::from_private_key_for_test([42_u8; 32]);
+        assert!(wrong_delivery
+            .open(&carrier_ascii, &installation, &deployment)
+            .is_err());
         Ok(())
     }
 }
