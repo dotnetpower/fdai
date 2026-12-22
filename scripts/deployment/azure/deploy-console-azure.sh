@@ -2653,7 +2653,22 @@ if [[ -z "$APP_ID" ]]; then
     SIGNED_IN_OID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
     OWNER_TARGET="${SIGNED_IN_OID:-${DEPLOYER_PRINCIPAL_OID:-${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}}}"
     echo "ERROR: Entra ID app registration failed (${ENTRA_APP_NAME}): ${APP_CREATE_OUT}" >&2
-    cat >&2 <<ENTRA_HANDOFF_EOF
+    if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 ]]; then
+      cat >&2 <<ENTRA_HANDOFF_MI_EOF
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
+# Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin):
+# VM Managed Identities typically lack Microsoft Graph permissions, so paste the printed ENTRA_APP_ID into /setup Step 2 (Pre-existing Entra App ID) and place the client secret on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE before clicking Resume:
+az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
+APP_ID=\$(az ad app list --display-name "${ENTRA_APP_NAME}" --query "[0].appId" -o tsv)
+if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi
+az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
+az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
+az ad app credential reset --id "\$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
+echo "ENTRA_APP_ID=\$APP_ID"
+--- FDAI_PRIVILEGED_HANDOFF_END ---
+ENTRA_HANDOFF_MI_EOF
+    else
+      cat >&2 <<ENTRA_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
 az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
@@ -2664,6 +2679,7 @@ az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
 echo "ENTRA_APP_ID=\$APP_ID"
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_HANDOFF_EOF
+    fi
     exit 1
   fi
   APP_ID="$APP_CREATE_OUT"
@@ -2786,13 +2802,18 @@ ENTRA_PREAUTH_HANDOFF_EOF
     sp_rc=$?
     set -e
     if [[ "$sp_rc" -ne 0 ]]; then
+      local approle_principal="${DEPLOYER_OID}"
+      if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 && "$EXPLICIT_DEPLOYER_OID" -eq 0 ]]; then
+        approle_principal="<HUMAN_OPERATOR_OBJECT_ID>"
+      fi
       echo "ERROR: Entra ID Service Principal creation failed (appId=${APP_ID}): ${sp_id}" >&2
       cat >&2 <<ENTRA_SP_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Administrator or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
 az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
 SP_ID=\$(az ad sp show --id "${APP_ID}" --query id -o tsv 2>/dev/null || az ad sp create --id "${APP_ID}" --query id -o tsv)
-az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${DEPLOYER_OID}","resourceId":"'"\${SP_ID}"'","appRoleId":"${ROLE_OWNER}"}'
+# Assign a human operator (User object ID) to the FDAI Owner appRole:
+az rest --method POST --uri "https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo" --headers "Content-Type=application/json" --body '{"principalId":"${approle_principal}","resourceId":"'"\${SP_ID}"'","appRoleId":"${ROLE_OWNER}"}'
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_SP_HANDOFF_EOF
       exit 1
@@ -3741,6 +3762,9 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, nodepool=${AKS_NODEPOOL_NAME}, node_rg=${AKS_NODE_RG}, vm=${AKS_VM_SIZE}, vnet=${AKS_VNET_NAME} ${VNET_CIDR}, aks_subnet=${AKS_SUBNET_CIDR}, network=${NETWORK_MODE}, svc=${AKS_SERVICE_CIDR}, pod=${AKS_POD_CIDR})..."
   # Azure CNI Overlay + Cilium keeps pod IPs out of the VNet so a /24 VNet fits
   # and stays compatible with AKS NetworkPolicy (Azure NPM rejects overlay mode).
+  # Create AKS without `--attach-acr` so RG-scoped Contributor / UAMI identities
+  # lacking Microsoft.Authorization/roleAssignments/write do not fail cluster creation;
+  # AcrPull for kubeletidentity is reconciled via ensure_role_assignment_with_readback below.
   az aks create -g "$RG" -n "$AKS_CLUSTER" -l "$REGION" \
     --node-resource-group "$AKS_NODE_RG" \
     --nodepool-name "$AKS_NODEPOOL_NAME" \
@@ -3756,10 +3780,14 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     --node-vm-size "$AKS_VM_SIZE" \
     --enable-oidc-issuer \
     --enable-workload-identity \
-    --attach-acr "$ACR_ID" \
     "${AKS_PRIVATE_ARGS[@]}" \
     --generate-ssh-keys \
     -o none
+fi
+
+AKS_KUBELET_OID="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query 'identityProfile.kubeletidentity.objectId' -o tsv 2>/dev/null || true)"
+if [[ -n "$AKS_KUBELET_OID" ]]; then
+  ensure_role_assignment_with_readback "$AKS_KUBELET_OID" "AcrPull" "$ACR_ID" "aks-kubelet"
 fi
 
 if [[ -n "$LICENSING_PROFILE_DIR" ]]; then

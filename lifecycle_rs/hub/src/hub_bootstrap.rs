@@ -23,8 +23,8 @@ use crate::hub_bootstrap_exec::{
     DEFAULT_EXEC_TIMEOUT_SECS,
 };
 use crate::hub_bootstrap_permissions::{
-    probe_azure_bootstrap_permissions_for_target, verify_privileged_handoff, AzurePermissionsProbe,
-    HandoffVerificationResult,
+    probe_azure_bootstrap_permissions_for_target, verify_privileged_handoff_with_context,
+    AzurePermissionsProbe, HandoffVerificationResult,
 };
 use crate::hub_state::{
     format_unix_rfc3339, now_unix_secs, sha256_hex, LifecycleHubState, DEFAULT_RELEASE_HUB_ENDPOINT,

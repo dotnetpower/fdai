@@ -1151,16 +1151,95 @@ pub fn evaluate_provider_handoff_verification(
     }
 }
 
+/// Evaluates RG creation + write-permission verification for `azure_rg_creation_denied`.
+#[must_use]
+pub fn evaluate_rg_handoff_verification(
+    rg_name: Option<&str>,
+    exists: bool,
+    can_write_resources: Option<bool>,
+) -> HandoffVerificationResult {
+    let label = format!("Resource Group: {}", rg_name.unwrap_or("target"));
+    let write_verified = can_write_resources.unwrap_or(exists);
+    let mut items = vec![HandoffCheckItem {
+        label,
+        required: true,
+        verified: exists,
+        detail: if exists {
+            String::from("Resource Group exists and is reachable")
+        } else {
+            String::from("Resource Group not yet created or not visible to active identity")
+        },
+    }];
+    if exists {
+        if let Some(can_write) = can_write_resources {
+            items.push(HandoffCheckItem {
+                label: String::from("Resource Group Contributor Permission"),
+                required: true,
+                verified: can_write,
+                detail: if can_write {
+                    String::from("Active identity can deploy resources in this Resource Group")
+                } else {
+                    String::from("Resource Group exists, but active identity still lacks Contributor write permission on it")
+                },
+            });
+        }
+    }
+    let verified = exists && write_verified;
+    let required_total = items.len();
+    let required_verified = items.iter().filter(|i| i.verified).count();
+    let (summary, summary_ko) = if verified {
+        (
+            String::from("Target Resource Group and Contributor access verified. You can now click Resume."),
+            String::from("대상 리소스 그룹 및 Contributor 권한이 확인되었습니다. 이제 '작업 재개'를 누르세요."),
+        )
+    } else if exists {
+        (
+            String::from("Target Resource Group exists, but the active identity still lacks Contributor permission on it. Run the role assignment command above, then verify again."),
+            String::from("대상 리소스 그룹은 생성되었으나 현재 계정에 Contributor 권한이 아직 없습니다. 위 역할 할당 명령을 실행한 뒤 다시 확인하세요."),
+        )
+    } else {
+        (
+            String::from("Target Resource Group is not yet visible. Have a Subscription Contributor/Owner run the commands above, then verify again."),
+            String::from("대상 리소스 그룹이 아직 확인되지 않았습니다. 구독 Contributor/Owner 계정으로 위 명령을 실행한 뒤 다시 확인하세요."),
+        )
+    };
+    HandoffVerificationResult {
+        checked_at: format_unix_rfc3339(now_unix_secs()),
+        category: String::from("azure_rg_creation_denied"),
+        verified,
+        required_total,
+        required_verified,
+        optional_total: 0,
+        optional_verified: 0,
+        items,
+        summary,
+        summary_ko,
+    }
+}
+
 /// Runs live read-only verification for the active privileged handoff block.
 pub async fn verify_privileged_handoff(
     category: &str,
     handoff_commands: &str,
     subscription_id: Option<&str>,
 ) -> HandoffVerificationResult {
+    verify_privileged_handoff_with_context(category, handoff_commands, subscription_id, None, false)
+        .await
+}
+
+/// Context-aware live read-only verification supporting RG Contributor readback and zero-Graph Managed Identities.
+pub async fn verify_privileged_handoff_with_context(
+    category: &str,
+    handoff_commands: &str,
+    subscription_id: Option<&str>,
+    configured_entra_app_id: Option<&str>,
+    is_managed_identity: bool,
+) -> HandoffVerificationResult {
     if category == "azure_rg_creation_denied" {
         let rg_name = parse_rg_handoff_target(handoff_commands);
+        let valid_sub = subscription_id.filter(|s| is_valid_uuid_like(s));
         let exists = if let Some(ref rg) = rg_name {
-            if let Some(sub) = subscription_id.filter(|s| is_valid_uuid_like(s)) {
+            if let Some(sub) = valid_sub {
                 run_az_json(&["group", "show", "-n", rg, "--subscription", sub, "-o", "json"])
                     .await
                     .is_some()
@@ -1172,40 +1251,21 @@ pub async fn verify_privileged_handoff(
         } else {
             false
         };
-        let label = format!("Resource Group: {}", rg_name.as_deref().unwrap_or("target"));
-        let item = HandoffCheckItem {
-            label,
-            required: true,
-            verified: exists,
-            detail: if exists {
-                String::from("Resource Group exists and is reachable")
+        let can_write_resources = if exists {
+            if let (Some(rg), Some(sub)) = (rg_name.as_deref(), valid_sub) {
+                let perms_url = format!(
+                    "https://management.azure.com/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
+                );
+                run_az_json(&["rest", "--method", "get", "--url", &perms_url, "-o", "json"])
+                    .await
+                    .map(|json| evaluate_arm_permissions_detailed(&json).0)
             } else {
-                String::from("Resource Group not yet created or not visible to active identity")
-            },
-        };
-        let (summary, summary_ko) = if exists {
-            (
-                String::from("Target Resource Group verified. You can now click Resume."),
-                String::from("대상 리소스 그룹이 확인되었습니다. 이제 '작업 재개'를 누르세요."),
-            )
+                None
+            }
         } else {
-            (
-                String::from("Target Resource Group is not yet visible. Have a Subscription Contributor/Owner run the commands above, then verify again."),
-                String::from("대상 리소스 그룹이 아직 확인되지 않았습니다. 구독 Contributor/Owner 계정으로 위 명령을 실행한 뒤 다시 확인하세요."),
-            )
+            None
         };
-        return HandoffVerificationResult {
-            checked_at: format_unix_rfc3339(now_unix_secs()),
-            category: String::from("azure_rg_creation_denied"),
-            verified: exists,
-            required_total: 1,
-            required_verified: usize::from(exists),
-            optional_total: 0,
-            optional_verified: 0,
-            items: vec![item],
-            summary,
-            summary_ko,
-        };
+        return evaluate_rg_handoff_verification(rg_name.as_deref(), exists, can_write_resources);
     }
     if category == "azure_provider_registration_denied" {
         let required_ns = parse_provider_handoff_commands(handoff_commands);
@@ -1338,7 +1398,12 @@ pub async fn verify_privileged_handoff(
     // Entra ID handoff verification
     let target = parse_entra_handoff_target(handoff_commands);
     let mut items = Vec::new();
-    let mut resolved_app_id = target.app_id.clone();
+    let mut resolved_app_id = target.app_id.clone().or_else(|| {
+        configured_entra_app_id
+            .map(str::trim)
+            .filter(|s| is_valid_uuid_like(s))
+            .map(str::to_string)
+    });
 
     if resolved_app_id.is_none() {
         if let Some(ref name) = target.display_name {
@@ -1362,6 +1427,51 @@ pub async fn verify_privileged_handoff(
     } else {
         false
     };
+    if !app_exists && is_managed_identity {
+        let has_configured_app = resolved_app_id.is_some();
+        let detail = if let Some(ref app_id) = resolved_app_id {
+            format!(
+                "Managed Identity lacks Microsoft Graph read scope to verify appId={app_id} remotely; pre-configured ENTRA_APP_ID is set — click Resume after Entra Admin finishes."
+            )
+        } else {
+            String::from("Managed Identity cannot query Microsoft Graph. After Entra Admin creates the app, paste the resulting ENTRA_APP_ID into Step 2 (Pre-existing Entra App ID) and click Resume.")
+        };
+        let (summary, summary_ko) = if has_configured_app {
+            (
+                String::from("Pre-existing Entra App ID is configured under Managed Identity (Microsoft Graph read unavailable). You can click Resume once Entra Admin finishes."),
+                String::from("Managed Identity는 Microsoft Graph 조회 권한이 없으나 사전 생성된 Entra App ID가 설정되어 있습니다. Entra 관리자 작업 완료 후 '작업 재개'를 누르세요."),
+            )
+        } else {
+            (
+                String::from("Managed Identity cannot query Microsoft Graph to auto-discover the Entra App. Enter the Entra Admin's ENTRA_APP_ID in Step 2, then verify or click Resume."),
+                String::from("Managed Identity는 Microsoft Graph 조회 권한이 없어 Entra 앱을 자동 탐색할 수 없습니다. 2단계에 Entra 관리자가 발급한 ENTRA_APP_ID를 입력한 뒤 다시 확인하거나 '작업 재개'를 누르세요."),
+            )
+        };
+        return HandoffVerificationResult {
+            checked_at: format_unix_rfc3339(now_unix_secs()),
+            category: category.to_string(),
+            verified: has_configured_app,
+            required_total: 1,
+            required_verified: usize::from(has_configured_app),
+            optional_total: 0,
+            optional_verified: 0,
+            items: vec![HandoffCheckItem {
+                label: format!(
+                    "Entra App Registration ({})",
+                    target
+                        .display_name
+                        .as_deref()
+                        .or(resolved_app_id.as_deref())
+                        .unwrap_or("app")
+                ),
+                required: true,
+                verified: has_configured_app,
+                detail,
+            }],
+            summary,
+            summary_ko,
+        };
+    }
     items.push(HandoffCheckItem {
         label: format!(
             "Entra App Registration ({})",
@@ -1688,5 +1798,42 @@ az group create --name \"rg-app-dev\" --location \"koreacentral\"\n\
             parse_rg_handoff_target(diag.handoff_commands.as_deref().unwrap_or("")).as_deref(),
             Some("rg-app-dev")
         );
+
+        let missing_rg = evaluate_rg_handoff_verification(Some("rg-app-dev"), false, None);
+        assert!(!missing_rg.verified);
+        let no_write = evaluate_rg_handoff_verification(Some("rg-app-dev"), true, Some(false));
+        assert!(!no_write.verified);
+        assert_eq!(no_write.required_total, 2);
+        assert_eq!(no_write.required_verified, 1);
+        let ready_rg = evaluate_rg_handoff_verification(Some("rg-app-dev"), true, Some(true));
+        assert!(ready_rg.verified);
+        assert_eq!(ready_rg.required_total, 2);
+        assert_eq!(ready_rg.required_verified, 2);
+    }
+
+    #[tokio::test]
+    async fn zero_graph_managed_identity_entra_handoff_verifies_when_app_id_configured() {
+        let snippet = "az ad app create --display-name \"fdai-app-acme-dev\"";
+        let unconfigured = verify_privileged_handoff_with_context(
+            "entra_app_registration_denied",
+            snippet,
+            None,
+            None,
+            true,
+        )
+        .await;
+        assert!(!unconfigured.verified);
+        assert!(unconfigured.summary.contains("ENTRA_APP_ID"));
+
+        let configured = verify_privileged_handoff_with_context(
+            "entra_app_registration_denied",
+            snippet,
+            None,
+            Some("11111111-2222-3333-4444-555555555555"),
+            true,
+        )
+        .await;
+        assert!(configured.verified);
+        assert_eq!(configured.required_verified, 1);
     }
 }
