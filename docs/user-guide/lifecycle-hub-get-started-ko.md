@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 64cd6f87667559bc9beb7da35ed5ba002d5a1de7
-translation_revised: 2026-12-21
+translation_source_sha: 2e3417e0b46df1f4189ff3711099b272db43585e
+translation_revised: 2026-12-22
 ---
 
 # Lifecycle Hub 시작하기
@@ -17,7 +17,7 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 | 환경 | `fdai-hub` 실행 위치 | 접속 및 Azure 로그인 방식 | 적합한 환경 |
 |------|----------------------|--------------------------|-------------|
 | **1. 로컬 PC / WSL2** | 운영자 워크스테이션 (`127.0.0.1:8021`) | 로컬 브라우저 (`http://127.0.0.1:8021/setup`) + 대화형 `az login` | 운영자 PC에서 Azure API에 직접 접근할 수 있는 빠른 초기 설치 및 PoC |
-| **2. Azure Linux VM (Jumpbox / 프라이빗 VNet)** | 고객 VNet 내부 Linux VM (`127.0.0.1:8021`) | SSH 포트 포워딩 (`ssh -L 8021:127.0.0.1:8021`) 또는 Azure Bastion 터널 + `az login --use-device-code` (또는 VM Managed Identity) | 사내 PC 직접 접근이 제한된 보안 환경, Private VNet / Private Endpoint 접근, VM 공인 포트 개방 0건 |
+| **2. Azure Linux VM (Jumpbox / 프라이빗 VNet)** | 고객 VNet 내부 Linux VM (`127.0.0.1:8021`) | SSH 포트 포워딩 (`ssh -L 127.0.0.1:8021:127.0.0.1:8021`) 또는 Azure Bastion 터널 + `az login --use-device-code` (또는 VM Managed Identity) | 사내 PC 직접 접근이 제한된 보안 환경, Private VNet / Private Endpoint 접근, VM 공인 포트 개방 0건 |
 | **3. Azure 상시 서비스** | Azure Container Apps / AKS (`infra/lifecycle-hub`) 또는 전용 Linux VM (`systemd` + HTTPS 프록시) | 사내 HTTPS 도메인 기반 Entra ID 인증 (`operator_auth`) | 여러 설치본의 지속적인 채널 업그레이드, 롤백, 드리프트 거버넌스 |
 
 ## 사전 요구 사항
@@ -104,7 +104,71 @@ FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral FDAI_BOOTSTRAP_LANG=
 
 Linux VM에서는 `fdai-hub`를 반드시 **루프백(`127.0.0.1:8021`)에만 바인딩**하세요. 공인 IP나 NSG 인바운드 규칙으로 `8021` 포트를 외부에 열지 마세요. `/setup` API는 기본적으로 루프백 Origin과 CSRF 보안 경계를 강제합니다.
 
-### 1. Linux VM에서 Azure 로그인 및 `fdai-hub` 실행
+### 선택: 새 Azure Linux VM 생성 및 SSH 접속
+
+아직 사용할 Linux 점프박스 VM이 없다면 Ubuntu 24.04 VM을 새로 생성하고 SSH(`22`번 포트) 인바운드를 현재 본인 공인 IP로만 제한할 수 있습니다:
+
+```bash
+RG="rg-fdai-vm-test"
+LOCATION="koreacentral"        # 다른 리전 예시: westus3, eastus2, japaneast
+VM_NAME="vm-fdai-jumpbox"
+ADMIN_USER="azureuser"
+VM_SIZE="Standard_B2s"         # 리전에서 SkuNotAvailable 발생 시 Standard_D2ds_v7 또는 Standard_D2s_v3 사용
+
+# 1. 리소스 그룹 생성
+az group create --name "$RG" --location "$LOCATION" -o none
+
+# 2. Ubuntu 24.04 LTS Linux VM 생성 (필요 시 SSH 키 자동 생성)
+VM_IP=$(az vm create \
+  --resource-group "$RG" \
+  --name "$VM_NAME" \
+  --location "$LOCATION" \
+  --image Ubuntu2404 \
+  --size "$VM_SIZE" \
+  --admin-username "$ADMIN_USER" \
+  --generate-ssh-keys \
+  --public-ip-sku Standard \
+  --query publicIpAddress -o tsv)
+
+# 3. SSH(22) 인바운드를 현재 내 공인 IP로만 제한
+MY_IP=$(curl -s https://ifconfig.me)
+az network nsg rule update \
+  --resource-group "$RG" \
+  --nsg-name "${VM_NAME}NSG" \
+  --name default-allow-ssh \
+  --source-address-prefixes "${MY_IP}/32" \
+  -o none
+
+echo "VM_IP=$VM_IP"
+```
+
+하나의 SSH 세션으로 VM 터미널에 접속하면서 로컬 브라우저용 `8021` 포트 포워딩을 동시에 열 수 있습니다:
+
+```bash
+# 터미널 접속 + IPv4 루프백 8021 포트 포워딩 동시 실행:
+ssh -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
+
+# 터미널만 단독 접속할 때:
+# ssh "${ADMIN_USER}@${VM_IP}"
+```
+
+> **참고:** 점프박스 VM 리전과 FDAI 배포 대상 리전이 반드시 같을 필요는 없습니다(예: VM은 `westus3`나 `eastus2`에 두고 FDAI는 `koreacentral`에 배포 가능). 테스트가 끝나면 `az group delete --name "$RG" --yes --no-wait` 명령으로 임시 VM 리소스 그룹을 정리할 수 있습니다.
+
+### 1. Linux VM에 `fdai-hub` 설치 또는 저장소 클론
+
+새 Linux VM이라면 먼저 [선택: 클린 Linux VM에 사전 도구 설치](#선택-클린-linux-vm에-사전-도구-설치)의 기본 도구(`az`, `jq`, `openssl`, `git` - 경로 B 사용 시 Rust stable과 `make` 포함)를 설치한 뒤, 경로 A 또는 경로 B 중 하나를 실행합니다:
+
+```bash
+# 경로 A - Release Hub 원라인 단일 바이너리 설치 (Rust 불필요):
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+
+# 경로 B - 저장소 클론 (최신 main; 사전 요구 사항의 Rust stable + make 필요):
+# git clone https://github.com/dotnetpower/fdai.git
+# cd fdai
+```
+
+### 2. Linux VM에서 Azure 로그인 및 `fdai-hub` 실행
 
 ```bash
 # Azure Linux VM에서 브라우저 없이 디바이스 코드로 로그인
@@ -112,17 +176,20 @@ az login --use-device-code
 # (또는 VM에 대상 구독 권한이 있는 Managed Identity가 연결된 경우:)
 # az login --identity
 
-# 루프백 전용으로 Lifecycle Hub 실행 (경로 A 바이너리 또는 경로 B 저장소):
+# 경로 A (설치된 단일 바이너리, 루프백 전용):
 FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --lang ko --region koreacentral
-# 저장소 클론 기준 실행 시:
+
+# 경로 B (클론한 fdai 디렉터리 내부에서 실행, 루프백 전용):
 # FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral FDAI_BOOTSTRAP_LANG=ko make lifecycle-hub-up
 ```
 
-### 2. 운영자 PC에서 `8021` 포트 터널 연결
+### 3. 운영자 PC에서 `8021` 포트 터널 연결
+
+위에서 이미 `ssh -L 127.0.0.1:8021:127.0.0.1:8021`로 접속했다면 별도 터널을 열 필요 없이 바로 `http://127.0.0.1:8021/setup`에 접속하면 됩니다. 그렇지 않다면 운영자 PC에서 아래 중 하나를 실행하세요:
 
 ```bash
-# 직접 SSH 포트 포워딩:
-ssh -N -L 8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
+# 직접 SSH 포트 포워딩 (127.0.0.1 명시로 WSL2/Linux의 IPv6([::1]) 단독 바인딩 방지):
+ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
 
 # 또는 Azure Bastion 터널 (VM 공인 IP 불필요):
 az network bastion tunnel \

@@ -14,7 +14,7 @@ FDAI Lifecycle Hub (`fdai-hub`) is the Pure-Rust installer and fleet lifecycle m
 | Environment | Where `fdai-hub` runs | Access & Azure sign-in | Best fit |
 |-------------|-----------------------|------------------------|----------|
 | **1. Local PC / WSL2** | Operator workstation (`127.0.0.1:8021`) | Local browser (`http://127.0.0.1:8021/setup`) + interactive `az login` | Fastest initial setup and PoC when your workstation can reach Azure APIs |
-| **2. Azure Linux VM (Jumpbox / Private VNet)** | Linux VM inside customer VNet (`127.0.0.1:8021`) | SSH port forwarding (`ssh -L 8021:127.0.0.1:8021`) or Azure Bastion tunnel + `az login --use-device-code` (or VM Managed Identity) | Restricted corporate networks, Private VNet / Private Endpoint access, zero public ports on VM |
+| **2. Azure Linux VM (Jumpbox / Private VNet)** | Linux VM inside customer VNet (`127.0.0.1:8021`) | SSH port forwarding (`ssh -L 127.0.0.1:8021:127.0.0.1:8021`) or Azure Bastion tunnel + `az login --use-device-code` (or VM Managed Identity) | Restricted corporate networks, Private VNet / Private Endpoint access, zero public ports on VM |
 | **3. Always-on Azure Hub** | Azure Container Apps / AKS (`infra/lifecycle-hub`) or dedicated Linux VM (`systemd` + HTTPS proxy) | Entra ID authentication (`operator_auth`) over corporate HTTPS domain | Ongoing multi-installation channel upgrades, rollbacks, and drift governance |
 
 ## Prerequisites
@@ -101,7 +101,71 @@ Open **`http://127.0.0.1:8021`** (Deploy Center) or **`http://127.0.0.1:8021/set
 
 Keep `fdai-hub` bound strictly to loopback (`127.0.0.1:8021`) on the VM. Do **not** expose port `8021` on a public IP or NSG rule. The `/setup` API enforces loopback Origin and CSRF boundaries by default.
 
-### 1. Prepare and start `fdai-hub` on the Linux VM
+### Optional: create a new Azure Linux VM and connect over SSH
+
+If you do not already have a Linux jumpbox VM, you can provision an Ubuntu 24.04 VM and restrict SSH (port `22`) to your current public IP:
+
+```bash
+RG="rg-fdai-vm-test"
+LOCATION="koreacentral"        # Other region examples: westus3, eastus2, japaneast
+VM_NAME="vm-fdai-jumpbox"
+ADMIN_USER="azureuser"
+VM_SIZE="Standard_B2s"         # If SkuNotAvailable occurs in a region, try Standard_D2ds_v7 or Standard_D2s_v3
+
+# 1. Create the resource group
+az group create --name "$RG" --location "$LOCATION" -o none
+
+# 2. Create an Ubuntu 24.04 LTS Linux VM (generates SSH keys if needed)
+VM_IP=$(az vm create \
+  --resource-group "$RG" \
+  --name "$VM_NAME" \
+  --location "$LOCATION" \
+  --image Ubuntu2404 \
+  --size "$VM_SIZE" \
+  --admin-username "$ADMIN_USER" \
+  --generate-ssh-keys \
+  --public-ip-sku Standard \
+  --query publicIpAddress -o tsv)
+
+# 3. Restrict SSH (22) inbound access to your current public IP only
+MY_IP=$(curl -s https://ifconfig.me)
+az network nsg rule update \
+  --resource-group "$RG" \
+  --nsg-name "${VM_NAME}NSG" \
+  --name default-allow-ssh \
+  --source-address-prefixes "${MY_IP}/32" \
+  -o none
+
+echo "VM_IP=$VM_IP"
+```
+
+Connect to the VM terminal while forwarding port `8021` for the local browser in one session:
+
+```bash
+# Terminal session + IPv4 loopback 8021 port forwarding together:
+ssh -L 127.0.0.1:8021:127.0.0.1:8021 "${ADMIN_USER}@${VM_IP}"
+
+# Or terminal session only:
+# ssh "${ADMIN_USER}@${VM_IP}"
+```
+
+> **Tip:** The jumpbox VM does not have to be in the same region as your FDAI target deployment (for example, you can run the VM in `westus3` or `eastus2` while deploying FDAI to `koreacentral`). When you finish testing, delete the temporary VM resource group with `az group delete --name "$RG" --yes --no-wait`.
+
+### 1. Install `fdai-hub` or clone the repository on the Linux VM
+
+On a fresh Linux VM, install the base tools (`az`, `jq`, `openssl`, `git`) - plus Rust stable and `make` if using Path B - from [Optional: install prerequisites on a clean Linux VM](#optional-install-prerequisites-on-a-clean-linux-vm) first, then pick either Path A or Path B:
+
+```bash
+# Path A - Release Hub single binary install (no Rust toolchain needed):
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
+
+# Path B - Clone the repository (latest main; requires Rust stable + make):
+# git clone https://github.com/dotnetpower/fdai.git
+# cd fdai
+```
+
+### 2. Sign in to Azure and start `fdai-hub` on the Linux VM
 
 ```bash
 # On the Azure Linux VM: authenticate without a local browser
@@ -109,17 +173,20 @@ az login --use-device-code
 # (Or if the VM has a Managed Identity with target subscription permissions:)
 # az login --identity
 
-# Start Lifecycle Hub bound to loopback only (Path A binary or Path B repo):
+# Path A (installed single binary, loopback only):
 FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --region koreacentral
-# Or from a cloned repo:
+
+# Path B (inside the cloned fdai directory, loopback only):
 # FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral make lifecycle-hub-up
 ```
 
-### 2. Tunnel port `8021` from your operator PC
+### 3. Tunnel port `8021` from your operator PC
+
+If you already connected using `ssh -L 127.0.0.1:8021:127.0.0.1:8021` above, skip opening a second tunnel and go straight to `http://127.0.0.1:8021/setup`. Otherwise, run one of the following on your operator PC:
 
 ```bash
-# Direct SSH port forwarding:
-ssh -N -L 8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
+# Direct SSH port forwarding (explicit 127.0.0.1 avoids IPv6-only [::1] binding on WSL2/Linux):
+ssh -N -L 127.0.0.1:8021:127.0.0.1:8021 <vm-user>@<vm-host-or-ip>
 
 # Or via Azure Bastion (zero public IP on the VM):
 az network bastion tunnel \
