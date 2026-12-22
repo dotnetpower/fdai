@@ -33,6 +33,12 @@ COPY scripts/deployment/azure/deploy-console-azure.sh ./scripts/deployment/azure
 COPY scripts/deployment/azure/deploy-lifecycle-hub-azure.sh ./scripts/deployment/azure/deploy-lifecycle-hub-azure.sh
 COPY scripts/deployment/azure/console-installation-licensing.sh ./scripts/deployment/azure/console-installation-licensing.sh
 COPY --from=ui-builder /work/lifecycle_rs/hub/ui/dist ./lifecycle_rs/hub/ui/dist
+ARG FDAI_HUB_BUILD_VERSION=""
+ARG FDAI_BUILD_SHA=""
+ARG FDAI_BUILD_TIME=""
+ENV FDAI_HUB_BUILD_VERSION=${FDAI_HUB_BUILD_VERSION} \
+    FDAI_BUILD_SHA=${FDAI_BUILD_SHA} \
+    FDAI_BUILD_TIME=${FDAI_BUILD_TIME}
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
     --mount=type=cache,id=fdai-hubs-target,target=/src/target \

@@ -16,6 +16,49 @@ pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
 pub use fdai_ports::TransactionalOutboxPort;
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubBuildInfo {
+    pub version: &'static str,
+    pub git_sha: Option<&'static str>,
+    pub built_at: &'static str,
+    pub revision: Option<String>,
+    pub build_label: String,
+}
+
+#[must_use]
+pub fn format_hub_build_label(version: &str, git_sha: Option<&str>, built_at: &str) -> String {
+    if let Some(sha) = git_sha.filter(|s| !s.is_empty()) {
+        return format!("v{version} ({sha})");
+    }
+    if built_at.len() >= 16 {
+        let compact = built_at
+            .get(..16)
+            .map(|s| format!("{}Z", s.replace('T', " ")))
+            .unwrap_or_else(|| built_at.to_string());
+        return format!("v{version} ({compact})");
+    }
+    format!("v{version}")
+}
+
+#[must_use]
+pub fn hub_build_info() -> HubBuildInfo {
+    let version = option_env!("FDAI_HUB_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    let git_sha = option_env!("FDAI_HUB_GIT_SHA").filter(|s| !s.is_empty());
+    let built_at = option_env!("FDAI_HUB_BUILD_TIME").unwrap_or("");
+    let revision = std::env::var("CONTAINER_APP_REVISION")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+    let build_label = format_hub_build_label(version, git_sha, built_at);
+    HubBuildInfo {
+        version,
+        git_sha,
+        built_at,
+        revision,
+        build_label,
+    }
+}
+
 #[must_use]
 pub fn build_service_descriptor() -> fdai_contracts::ServiceDescriptor {
     fdai_contracts::ServiceDescriptor {
@@ -62,5 +105,21 @@ mod tests {
         let leases = Arc::new(AtomicUsize::new(0));
         { let _g = sse_guard::SseLeaseDropGuard::acquire(Arc::clone(&leases)); assert_eq!(leases.load(Ordering::SeqCst), 1); }
         assert_eq!(leases.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn hub_build_label_formats_sha_or_timestamp_cleanly() {
+        assert_eq!(
+            format_hub_build_label("0.1.0", Some("1e38e20f"), "2026-12-22T07:10:00Z"),
+            "v0.1.0 (1e38e20f)"
+        );
+        assert_eq!(
+            format_hub_build_label("0.1.0", None, "2026-12-22T07:10:00Z"),
+            "v0.1.0 (2026-12-22 07:10Z)"
+        );
+        assert_eq!(format_hub_build_label("0.1.0", None, ""), "v0.1.0");
+        let info = hub_build_info();
+        assert!(!info.version.is_empty());
+        assert!(info.build_label.starts_with('v'));
     }
 }
