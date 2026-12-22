@@ -750,19 +750,8 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
     let available_releases = diagnostics::collect_sorted_available_releases(s, st);
     let effective_hub_app_name = s.effective_hub_app_name(&s.region, active_sub_id.as_deref());
     let hub_entra_handoff = if s.install_target == "lifecycle-hub" {
-        Some(build_hub_entra_handoff_payload(
-            s.console_url.as_deref(),
-            &effective_rg,
-            &effective_hub_app_name,
-            s.hub_entra_tenant_id.as_deref(),
-            s.hub_entra_client_id.as_deref(),
-            s.hub_entra_operator_scope.as_deref(),
-            s.hub_entra_operator_ids.as_deref(),
-            s.hub_entra_bound,
-        ))
-    } else {
-        None
-    };
+        Some(build_hub_entra_handoff_payload(s.console_url.as_deref(), &effective_rg, &effective_hub_app_name, s.hub_entra_tenant_id.as_deref(), s.hub_entra_client_id.as_deref(), s.hub_entra_operator_scope.as_deref(), s.hub_entra_operator_ids.as_deref(), s.hub_entra_bound))
+    } else { None };
     let guided_profile = json!({
         "install_target": s.install_target,
         "hub_app_name": effective_hub_app_name,
@@ -790,6 +779,7 @@ fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> V
         "naming": s.naming,
         "planned_resources": planned_resources_to_json(&planned_resources),
         "fixed_resources": fixed_azure_resources_with_network(&sel_for_plan, &s.network_access_mode),
+        "network_whitelist": diagnostics::build_session_network_whitelist(s, st, &sel_for_plan, &effective_rg, Some(&effective_vnet_name), &effective_hub_app_name, &planned_resources, true),
         "runtime_platform": s.runtime_platform,
         "database_placement": s.database_placement,
         "deployment_mode": s.deployment_mode,
@@ -1449,6 +1439,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "naming": guard.naming,
                     "planned_resources": planned_resources_to_json(&planned_resources),
                     "fixed_resources": fixed_azure_resources_with_network(&sel, &guard.network_access_mode),
+                    "network_whitelist": diagnostics::build_session_network_whitelist(&guard, &ctx.hub, &sel, &effective_rg, effective_vnet_name.as_deref(), &effective_hub_app_name, &planned_resources, false),
                     "target": {
                         "install_target": guard.install_target,
                         "hub_app_name": effective_hub_app_name,

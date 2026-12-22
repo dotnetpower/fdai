@@ -501,4 +501,8 @@ if [[ -z "$ENTRA_TENANT_ID" || -z "$ENTRA_CLIENT_ID" ]]; then
   print_phase2_handoff "$HUB_URL"
 fi
 
+HUB_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
+printf 'FDAI_NETWORK_ACTUALS_JSON={"hub_fqdn":"%s","aca_static_ip":%s}\n' \
+  "$HUB_FQDN" \
+  "$(if [[ -n "$HUB_STATIC_IP" ]]; then printf '"%s"' "$HUB_STATIC_IP"; else printf 'null'; fi)"
 printf 'LIFECYCLE_HUB_READY %s\n' "$HUB_URL"
