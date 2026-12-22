@@ -225,7 +225,7 @@
     showConfigForm: "Show settings", hideConfigForm: "Hide settings", backToDeploy: "← Deploy & Connect",
     nextStepNote: "Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.",
     nextEnrollAgent: "Connect AKS Agent (/deploy)", nextInstallations: "View Installations",
-    guidedSummaryToggle: "View fixed target defaults & limits", detailedStagesToggle: "View all 15 detailed stages",
+    guidedSummaryToggle: "View fixed target defaults & limits", detailedStagesToggle: "View all detailed stages",
     advancedDiagToggle: "Preflight checks, live logs & scope details",
     setupStepsAria: "Setup steps", reviewTargetBlueprintAria: "Deployment target blueprint", phaseOverviewAria: "4-phase setup overview",
     toolchainAria: "Local CLI toolchain", logLevelFilterAria: "Log level filter", wizardNavAria: "Wizard step navigation", modalSafeCloseNote: "Closing this window never cancels an active Azure deployment.",
@@ -496,7 +496,7 @@
     showConfigForm: "설정 상세 보기", hideConfigForm: "설정 상세 접기", backToDeploy: "← 설치 · 연결",
     nextStepNote: "선택 다음 단계: AKS 설치본을 Lifecycle Hub에 등록하면 서명된 채널 업그레이드를 중앙에서 관리할 수 있습니다.",
     nextEnrollAgent: "AKS 에이전트 연결 (/deploy)", nextInstallations: "설치 현황 보기",
-    guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기", detailedStagesToggle: "15개 세부 인프라 단계 모두 보기",
+    guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기", detailedStagesToggle: "모든 세부 단계 보기",
     advancedDiagToggle: "사전 점검 · 실시간 로그 · 상세 안내",
     setupStepsAria: "설치 단계", reviewTargetBlueprintAria: "배포 대상 요약", phaseOverviewAria: "4단계 설치 개요",
     toolchainAria: "로컬 CLI 도구", logLevelFilterAria: "로그 수준 필터", wizardNavAria: "설치 마법사 단계 이동", modalSafeCloseNote: "창을 닫아도 진행 중인 Azure 배포는 유지됩니다.",
@@ -1335,7 +1335,10 @@
       const effZone = category === "subnet" ? zone : (cfg.zone_code || "");
       return composeDelimited([ctx.prefix, ctx.org, ctx.system, ctx.type, ctx.role, ctx.env, ctx.workload, ctx.mgmt, effZone, ctx.postfix], delim);
     };
-    const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : "";
+    const srvCustomRg = !rgResetToAuto && status?.guided_profile?.resource_group_mode === "custom"
+      ? String(status?.guided_profile?.resource_group || "").trim()
+      : "";
+    const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : srvCustomRg;
     const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
     const netMode = getSelectedNetworkMode();
@@ -1444,7 +1447,10 @@
   function scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal) {
     if (!connected || destroyed) return;
     const cfg = readNamingConfigFromUi();
-    const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : "";
+    const srvCustomRg = !rgResetToAuto && status?.guided_profile?.resource_group_mode === "custom"
+      ? String(status?.guided_profile?.resource_group || "").trim()
+      : "";
+    const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : srvCustomRg;
     const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
     const body = {
@@ -2175,16 +2181,20 @@
     const rows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
     const rgRow = rows.find(r => r.key === "resource_group");
     if (rgRow && $("resource-group")) {
-      $("resource-group").placeholder = rgRow.name;
+      const autoDefault = computeDefaultResourceGroup(runtimeVal, regionVal);
+      const isCustomRg = rgRow.source === "override" || (rgRow.name && rgRow.name !== autoDefault);
+      $("resource-group").placeholder = autoDefault;
       if (!rgManuallyEdited && !rgInputFocused && document.activeElement !== $("resource-group")) {
         $("resource-group").value = rgRow.name;
         if ($("guided-rg")) setText("guided-rg", rgRow.name);
         if ($("rail-rg-val")) setText("rail-rg-val", rgRow.name);
         if ($("rg-mode-badge")) {
-          $("rg-mode-badge").dataset.mode = "auto";
-          $("rg-mode-badge").textContent = text("rgModeAuto");
+          const modeKey = isCustomRg ? "rgModeCustom" : "rgModeAuto";
+          $("rg-mode-badge").dataset.mode = isCustomRg ? "custom" : "auto";
+          $("rg-mode-badge").dataset.i18n = modeKey;
+          $("rg-mode-badge").textContent = text(modeKey);
         }
-        if ($("rg-reset-btn")) $("rg-reset-btn").hidden = true;
+        if ($("rg-reset-btn")) $("rg-reset-btn").hidden = !isCustomRg;
       }
     }
     const vnetRow = rows.find(r => r.key === "vnet");
@@ -2675,6 +2685,12 @@
     setText("stages-summary", locale === "ko"
       ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.queuedCount}단계 남음`
       : `${prog.completedCount} of ${total} stages completed · ${prog.queuedCount} remaining`);
+    const detailToggle = $("detailed-stages-toggle");
+    if (detailToggle && total > 0) {
+      detailToggle.textContent = locale === "ko"
+        ? `${total}개 세부 단계 모두 보기`
+        : `View all ${total} detailed stages`;
+    }
     const phaseOverview = $("phase-overview");
     if (phaseOverview) {
       const groups = total === 6
@@ -3458,8 +3474,20 @@
       .every(key => typeof review[key] === "string") && Array.isArray(review.details) &&
       review.details.every(detail => typeof detail === "string") && Boolean(value.request_id));
   }
-  async function request(path, body) {
-    const options = { credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) };
+  function resolveRequestTimeoutMs(path, body) {
+    if (typeof path === "string" && path.startsWith("preflight")) return 45000;
+    if (path === "actions") {
+      const act = body && typeof body.action === "string" ? body.action : "";
+      if (["refresh", "sign_in", "register_providers", "verify_handoff"].includes(act)) return 60000;
+      return 30000;
+    }
+    return 15000;
+  }
+  async function request(path, body, timeoutMs) {
+    const effectiveTimeout = typeof timeoutMs === "number" && timeoutMs > 0
+      ? timeoutMs
+      : resolveRequestTimeoutMs(path, body);
+    const options = { credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(effectiveTimeout) };
     if (body !== undefined) {
       options.method = "POST";
       options.body = JSON.stringify(body);
@@ -3528,12 +3556,26 @@
         statusSec.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     }
+    const isReadOnlyRefresh = path === "actions" && body?.action === "refresh";
+    let timedOutReadOnly = false;
     try { await request(path, body); }
     catch (error) {
       pendingBackTarget = null;
-      notice("uncertain", error instanceof TypeError || error.name === "TimeoutError" ? text("uncertain") : error.message);
+      const isTimeout = error instanceof TypeError || error.name === "TimeoutError";
+      if (isReadOnlyRefresh && isTimeout) {
+        timedOutReadOnly = true;
+      } else {
+        notice("uncertain", isTimeout ? text("uncertain") : error.message);
+      }
     }
-    finally { pending = false; await loadStatus(false); controls(); }
+    finally {
+      pending = false;
+      await loadStatus(false);
+      if (timedOutReadOnly && !connected) {
+        notice("network", text("network"));
+      }
+      controls();
+    }
   }
   const action = (name, payload = {}) => mutate("actions", { action: name, payload });
   let loadedStencilProfileJson = null;
