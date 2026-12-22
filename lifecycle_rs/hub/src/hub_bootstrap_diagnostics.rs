@@ -24,6 +24,35 @@ pub(super) async fn handle_setup_api_preflight(
             .and_then(|a| a.get("user"))
             .and_then(Value::as_str)
             .map(str::to_string);
+        let sel_probe = BootstrapMatrixSelection {
+            runtime_platform: guard.runtime_platform.clone(),
+            database_placement: guard.database_placement.clone(),
+            deployment_mode: guard.deployment_mode.clone(),
+            region: guard.region.clone(),
+        };
+        let planned_probe = resolve_planned_resources_with_network(
+            &sel_probe,
+            sub_id.as_deref(),
+            guard.resource_group.as_deref(),
+            guard.vnet_name.as_deref(),
+            guard.vnet_cidr.as_deref(),
+            &guard.network_access_mode,
+            &guard.naming,
+        );
+        let (eff_rg_base, _, _) = guard.effective_resource_group_for(
+            &guard.runtime_platform,
+            &guard.region,
+            sub_id.as_deref(),
+        );
+        let target_rg = planned_probe
+            .iter()
+            .find(|r| r.key == "resource_group")
+            .map(|r| r.name.clone())
+            .unwrap_or(eff_rg_base);
+        let matrix_key = format!(
+            "{}|{}|{}",
+            guard.runtime_platform, guard.database_placement, guard.network_access_mode
+        );
         let needs_probe = sub_id.as_deref().is_some_and(|sid| {
             guard.permissions_probe.as_ref().is_none_or(|p| {
                 let user_changed = match (p.account_user.as_deref(), user.as_deref()) {
@@ -31,21 +60,40 @@ pub(super) async fn handle_setup_api_preflight(
                     (None, None) => false,
                     _ => true,
                 };
-                p.subscription_id != sid || user_changed
+                let matrix_changed = p.probed_matrix_key.as_deref() != Some(matrix_key.as_str());
+                let rg_changed = p.permission_scope.as_deref() != Some("subscription")
+                    && p.probed_resource_group.as_deref() != Some(target_rg.as_str());
+                p.subscription_id != sid || user_changed || matrix_changed || rg_changed
             })
         });
         if needs_probe {
-            sub_id.map(|sid| (sid, user))
+            sub_id.map(|sid| {
+                (
+                    sid,
+                    user,
+                    target_rg,
+                    guard.runtime_platform.clone(),
+                    guard.database_placement.clone(),
+                    guard.network_access_mode.clone(),
+                )
+            })
         } else {
             None
         }
     };
-    if let Some((sid, user)) = probe_target {
-        if let Some(probed) = crate::hub_bootstrap_permissions::probe_azure_bootstrap_permissions(
-            &sid,
-            user.as_deref(),
-        )
-        .await
+    if let Some((sid, user, target_rg, runtime_platform, database_placement, network_access_mode)) =
+        probe_target
+    {
+        if let Some(probed) =
+            crate::hub_bootstrap_permissions::probe_azure_bootstrap_permissions_for_target(
+                &sid,
+                user.as_deref(),
+                Some(target_rg.as_str()),
+                &runtime_platform,
+                &database_placement,
+                &network_access_mode,
+            )
+            .await
         {
             if let Ok(mut guard) = ctx.session.write() {
                 guard.permissions_probe = Some(probed);
@@ -291,26 +339,37 @@ pub(super) async fn handle_setup_api_preflight(
         }),
     ];
     if let Some(ref probe) = guard.permissions_probe {
+        let is_rg_scoped = probe.permission_scope.as_deref() == Some("resource_group");
         checks.push(json!({
             "id": "azure-rbac-delegation",
             "label": "Azure subscription RBAC & UAMI delegation",
             "label_ko": "Azure 구독 RBAC 및 관리 ID 권한 위임",
             "status": if probe.subscription_role == "missing" {
                 "fail"
-            } else if probe.rbac_delegation == "verified" {
+            } else if probe.rbac_delegation == "verified" && !is_rg_scoped {
                 "pass"
             } else {
                 "warn"
             },
             "detail": if probe.subscription_role == "missing" {
-                String::from("Signed-in account lacks Contributor/Owner resource provisioning permissions on this subscription.")
+                String::from("Signed-in account lacks subscription-level Contributor/Owner permissions. If you hold RG-scoped Contributor on an existing resource group, specify that resource group in Step 2 and re-run Preflight.")
+            } else if is_rg_scoped {
+                format!(
+                    "RG-scoped Contributor verified ({}): deployment in this existing resource group is ready; 1-time Subscription Admin handoff expected for UAMI RBAC (and unregistered RPs, if any).",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
             } else if probe.rbac_delegation == "verified" {
                 String::from("Signed-in account holds both resource provisioning and roleAssignments/write permissions.")
             } else {
                 String::from("Contributor split-privilege mode detected: deployment will pause once for Azure Subscription Owner / User Access Administrator to run RBAC commands.")
             },
             "detail_ko": if probe.subscription_role == "missing" {
-                String::from("로그인된 계정에 구독 리소스 배포 권한(Contributor/Owner)이 없습니다.")
+                String::from("로그인된 계정에 구독 수준 리소스 배포 권한(Contributor/Owner)이 없습니다. 특정 리소스 그룹(RG)에만 Contributor 권한이 있는 경우, 2단계에서 기존 대상 리소스 그룹 이름을 입력한 뒤 사전 점검을 다시 실행하세요.")
+            } else if is_rg_scoped {
+                format!(
+                    "RG 범위 Contributor 권한 확인됨 ({}): 기존 리소스 그룹 배포는 가능하며, UAMI RBAC(및 미등록 RP가 있는 경우)만 구독 관리자 CLI 1회 실행이 필요합니다.",
+                    probe.probed_resource_group.as_deref().unwrap_or(pf_effective_rg)
+                )
             } else if probe.rbac_delegation == "verified" {
                 String::from("로그인된 계정에 리소스 배포와 RBAC 역할 할당(roleAssignments/write) 권한이 모두 확인되었습니다.")
             } else {

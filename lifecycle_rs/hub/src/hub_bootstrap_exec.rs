@@ -121,7 +121,11 @@ const EMBEDDED_DEPLOY_SCRIPT: &str =
 const EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh");
 
-fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
+fn materialize_embedded_script(
+    filename: &str,
+    content: &str,
+    extra_files: &[(&str, &str)],
+) -> Result<PathBuf, &'static str> {
     let dir = std::env::temp_dir().join(format!("fdai-hub-bootstrap-{}", std::process::id()));
     fs::create_dir_all(&dir).map_err(|_| "deploy_script_materialize_failed")?;
     #[cfg(unix)]
@@ -129,80 +133,99 @@ fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
         use std::os::unix::fs::PermissionsExt as _;
         let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
     }
-    let script_path = dir.join("deploy-console-azure.sh");
-    fs::write(&script_path, EMBEDDED_DEPLOY_SCRIPT)
-        .map_err(|_| "deploy_script_materialize_failed")?;
-    fs::write(
-        dir.join("console-installation-licensing.sh"),
-        include_str!("../../../scripts/deployment/azure/console-installation-licensing.sh"),
-    ).map_err(|_| "deploy_script_materialize_failed")?;
+    let script_path = dir.join(filename);
+    fs::write(&script_path, content).map_err(|_| "deploy_script_materialize_failed")?;
+    for (extra_name, extra_content) in extra_files {
+        fs::write(dir.join(extra_name), extra_content)
+            .map_err(|_| "deploy_script_materialize_failed")?;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
     }
     validate_script_file(&script_path)
+}
+
+fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
+    materialize_embedded_script(
+        "deploy-console-azure.sh",
+        EMBEDDED_DEPLOY_SCRIPT,
+        &[(
+            "console-installation-licensing.sh",
+            include_str!("../../../scripts/deployment/azure/console-installation-licensing.sh"),
+        )],
+    )
 }
 
 fn materialize_embedded_lifecycle_hub_deploy_script() -> Result<PathBuf, &'static str> {
-    let dir = std::env::temp_dir().join(format!("fdai-hub-bootstrap-{}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|_| "deploy_script_materialize_failed")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    materialize_embedded_script(
+        "deploy-lifecycle-hub-azure.sh",
+        EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
+        &[],
+    )
+}
+
+fn local_script_matches_embedded(path: &Path, embedded: &str) -> bool {
+    fs::read_to_string(path)
+        .map(|content| content == embedded)
+        .unwrap_or(false)
+}
+
+fn use_local_scripts_override() -> bool {
+    std::env::var("FDAI_BOOTSTRAP_USE_LOCAL_SCRIPTS")
+        .ok()
+        .as_deref()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
+}
+
+fn resolve_script_with_embedded_fallback(
+    explicit_env_var: &str,
+    candidates: &[&str],
+    embedded: &str,
+    materialize: fn() -> Result<PathBuf, &'static str>,
+) -> Result<PathBuf, &'static str> {
+    if let Ok(explicit) = std::env::var(explicit_env_var) {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return validate_script_file(&PathBuf::from(trimmed));
+        }
     }
-    let script_path = dir.join("deploy-lifecycle-hub-azure.sh");
-    fs::write(&script_path, EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT)
-        .map_err(|_| "deploy_script_materialize_failed")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
+    let allow_drifted_local = use_local_scripts_override();
+    for c in candidates {
+        if let Ok(valid) = validate_script_file(&PathBuf::from(c)) {
+            if allow_drifted_local || local_script_matches_embedded(&valid, embedded) {
+                return Ok(valid);
+            }
+        }
     }
-    validate_script_file(&script_path)
+    materialize()
 }
 
 pub fn resolve_lifecycle_hub_deploy_script_path() -> Result<PathBuf, &'static str> {
-    if let Ok(explicit) = std::env::var("FDAI_BOOTSTRAP_LIFECYCLE_HUB_DEPLOY_SCRIPT") {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
-            return validate_script_file(&p);
-        }
-    }
-    let candidates = [
-        PathBuf::from("scripts/deployment/azure/deploy-lifecycle-hub-azure.sh"),
-        PathBuf::from("../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh"),
-        PathBuf::from("../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh"),
-    ];
-    for c in &candidates {
-        if let Ok(valid) = validate_script_file(c) {
-            return Ok(valid);
-        }
-    }
-    materialize_embedded_lifecycle_hub_deploy_script()
+    resolve_script_with_embedded_fallback(
+        "FDAI_BOOTSTRAP_LIFECYCLE_HUB_DEPLOY_SCRIPT",
+        &[
+            "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh",
+            "../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh",
+            "../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh",
+        ],
+        EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
+        materialize_embedded_lifecycle_hub_deploy_script,
+    )
 }
 
 pub fn resolve_deploy_script_path() -> Result<PathBuf, &'static str> {
-    if let Ok(explicit) = std::env::var("FDAI_BOOTSTRAP_DEPLOY_SCRIPT") {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            let p = PathBuf::from(trimmed);
-            return validate_script_file(&p);
-        }
-    }
-    let candidates = [
-        PathBuf::from("scripts/deployment/azure/deploy-console-azure.sh"),
-        PathBuf::from("../scripts/deployment/azure/deploy-console-azure.sh"),
-        PathBuf::from("../../scripts/deployment/azure/deploy-console-azure.sh"),
-    ];
-    for c in &candidates {
-        if let Ok(valid) = validate_script_file(c) {
-            return Ok(valid);
-        }
-    }
-    materialize_embedded_deploy_script()
+    resolve_script_with_embedded_fallback(
+        "FDAI_BOOTSTRAP_DEPLOY_SCRIPT",
+        &[
+            "scripts/deployment/azure/deploy-console-azure.sh",
+            "../scripts/deployment/azure/deploy-console-azure.sh",
+            "../../scripts/deployment/azure/deploy-console-azure.sh",
+        ],
+        EMBEDDED_DEPLOY_SCRIPT,
+        materialize_embedded_deploy_script,
+    )
 }
 
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
@@ -495,6 +518,24 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             error_detail,
             None,
         );
+    }
+    if handoff_tag == "azure_provider_admin"
+        || lower.contains("missingsubscriptionregistration")
+        || lower.contains("microsoft.resources/subscriptions/providers/register/action")
+    {
+        return FailureClassification {
+            category: String::from("azure_provider_registration_denied"),
+            retryable: false,
+            is_handoff: true,
+            remediation: String::from("Deployment paused at the Azure Resource Provider registration checkpoint. Have an Azure Subscription Contributor or Owner run the `az provider register` commands below once, click Verify Handoff, then click Resume."),
+            remediation_ko: String::from("배포가 Azure 리소스 공급자(RP) 등록 체크포인트에서 일시 중지되었습니다. Azure 구독 Contributor 또는 Owner 권한 계정으로 아래 `az provider register` 명령을 1회 실행한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요."),
+            error_detail,
+            handoff_role: Some(String::from("Azure Subscription Contributor or Owner (subscription scope)")),
+            handoff_role_ko: Some(String::from("Azure 구독 Contributor 또는 Owner (구독 범위)")),
+            handoff_wrong_role_note: Some(String::from("Resource-group-scoped Contributors cannot register subscription-level Azure Resource Providers. Run these commands with a subscription-scoped Contributor or Owner account.")),
+            handoff_wrong_role_note_ko: Some(String::from("리소스 그룹(RG) 범위 Contributor 계정으로는 구독 리소스 공급자(RP)를 등록할 수 없습니다. 반드시 구독 범위 Contributor 또는 Owner 계정으로 실행하세요.")),
+            handoff_commands: handoff_cmds,
+        };
     }
     if handoff_tag == "azure_rbac_admin"
         || lower.contains("microsoft.authorization/roleassignments/write")
@@ -1412,6 +1453,8 @@ pub fn build_bootstrap_telemetry_with_permissions(
             "checked_at": p.checked_at,
             "account_connected": operator_user.is_some(),
             "subscription_role": p.subscription_role,
+            "permission_scope": p.permission_scope,
+            "probed_resource_group": p.probed_resource_group,
             "rbac_delegation": p.rbac_delegation,
             "entra_directory": p.entra_directory,
             "policy_and_providers": p.policy_and_providers,
@@ -1930,5 +1973,15 @@ mod tests {
             Some("Device code sign-in: open https://microsoft.com/devicelogin and enter code AB12CD34 to authenticate.")
         );
         srv.abort();
+    }
+
+    #[test]
+    fn drifted_local_script_does_not_match_embedded() {
+        let dir = std::env::temp_dir().join(format!("fdai-drift-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let stale = dir.join("deploy-console-azure.sh");
+        fs::write(&stale, "#!/usr/bin/env bash\necho stale-old-script\n").unwrap();
+        assert!(!local_script_matches_embedded(&stale, EMBEDDED_DEPLOY_SCRIPT));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

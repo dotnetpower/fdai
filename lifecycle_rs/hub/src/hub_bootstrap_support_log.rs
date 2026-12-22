@@ -111,6 +111,7 @@ struct RegisteredIdentifier {
 pub(crate) struct SupportLogMasker {
     salt: String,
     registered: Vec<RegisteredIdentifier>,
+    prefix_tokens: Vec<String>,
     pub(crate) stats: MaskingStats,
 }
 
@@ -119,7 +120,22 @@ impl SupportLogMasker {
         Self {
             salt: session_salt.to_string(),
             registered: Vec::new(),
+            prefix_tokens: Vec::new(),
             stats: MaskingStats::default(),
+        }
+    }
+
+    pub(crate) fn register_customer_prefix(&mut self, raw: &str) {
+        let lower = raw.trim().to_ascii_lowercase();
+        if lower.len() < 3
+            || GENERIC_NON_IDENTIFIER_WORDS.contains(&lower.as_str())
+            || matches!(lower.as_str(), "fdai" | "azure" | "prod" | "dev" | "test" | "stage")
+        {
+            return;
+        }
+        if !self.prefix_tokens.iter().any(|p| p == &lower) {
+            self.prefix_tokens.push(lower);
+            self.prefix_tokens.sort_by_key(|p| std::cmp::Reverse(p.len()));
         }
     }
 
@@ -261,6 +277,15 @@ impl SupportLogMasker {
                 }
             }
         }
+
+        // 2b. Generic Azure ARM resource paths (/resourceGroups/<rg>, /providers/<ns>/<type>/<name>).
+        s = self.mask_arm_resource_paths(&s);
+
+        // 2c. Customer-prefixed resource tokens (including concatenated ACR/Storage names).
+        s = self.mask_prefixed_resource_tokens(&s);
+
+        // 2d. Pre-creation resource manifest lines and inline resource key=value pairs.
+        s = self.mask_manifest_and_kv_resource_names(&s);
 
         // 3. Workstation home directories (/home/<user>/, /Users/<user>/, C:\Users\<user>\).
         s = self.mask_home_paths(&s);
@@ -532,6 +557,257 @@ impl SupportLogMasker {
             i += ch.len_utf8();
         }
         out
+    }
+
+    fn mask_arm_resource_paths(&mut self, input: &str) -> String {
+        let mut s = input.to_string();
+        // Mask `/resourceGroups/<rg-name>` segments (including cross-RG resources like shared OpenAI RGs).
+        let rg_marker = "/resourcegroups/";
+        let mut cursor = 0usize;
+        while cursor < s.len() {
+            let lower = s.to_ascii_lowercase();
+            if lower.len() != s.len() {
+                break;
+            }
+            let Some(rel) = lower[cursor..].find(rg_marker) else {
+                break;
+            };
+            let val_start = cursor + rel + rg_marker.len();
+            let rest = &s[val_start..];
+            let val_len = rest
+                .find(|c: char| {
+                    matches!(c, '/' | '"' | '\'' | ')' | ',' | ';' | ' ' | '\t' | '\n' | '\r' | ':' | ']')
+                })
+                .unwrap_or(rest.len());
+            let seg = &rest[..val_len];
+            if !seg.is_empty() && !seg.contains('#') && !seg.starts_with('[') {
+                let repl = self.pseudonym("rg", seg);
+                s = format!("{}{}{}", &s[..val_start], repl, &rest[val_len..]);
+                self.stats.identifiers += 1;
+                cursor = val_start + repl.len();
+            } else {
+                cursor = val_start + val_len;
+            }
+        }
+
+        // Mask `/providers/<Namespace>/<ResourceType>/<ResourceName>` segments (preserving provider & type).
+        let prov_marker = "/providers/";
+        cursor = 0usize;
+        while cursor < s.len() {
+            let lower = s.to_ascii_lowercase();
+            if lower.len() != s.len() {
+                break;
+            }
+            let Some(rel) = lower[cursor..].find(prov_marker) else {
+                break;
+            };
+            let after_prov = cursor + rel + prov_marker.len();
+            let rest = &s[after_prov..];
+            let mut slash_iter = rest.match_indices('/');
+            let Some((ns_end, _)) = slash_iter.next() else {
+                break;
+            };
+            let Some((type_end, _)) = slash_iter.next() else {
+                cursor = after_prov + ns_end + 1;
+                continue;
+            };
+            let rtype = &rest[ns_end + 1..type_end];
+            let name_start = after_prov + type_end + 1;
+            let name_rest = &s[name_start..];
+            let name_len = name_rest
+                .find(|c: char| {
+                    matches!(c, '/' | '"' | '\'' | ')' | ',' | ';' | ' ' | '\t' | '\n' | '\r' | ':' | ']')
+                })
+                .unwrap_or(name_rest.len());
+            let rname = &name_rest[..name_len];
+            let skip_type = rtype.eq_ignore_ascii_case("roleassignments")
+                || rtype.eq_ignore_ascii_case("roledefinitions")
+                || rtype.eq_ignore_ascii_case("operations")
+                || rtype.eq_ignore_ascii_case("permissions");
+            if !skip_type
+                && !rname.is_empty()
+                && !rname.contains('#')
+                && !rname.starts_with('[')
+                && !is_uuid_at(rname.as_bytes(), 0)
+            {
+                let prefix = if rtype.eq_ignore_ascii_case("registries") {
+                    "acr"
+                } else if rtype.eq_ignore_ascii_case("userassignedidentities") {
+                    "uami"
+                } else if rtype.eq_ignore_ascii_case("storageaccounts") {
+                    "sa"
+                } else if rtype.eq_ignore_ascii_case("virtualnetworks") {
+                    "vnet"
+                } else {
+                    "res"
+                };
+                let repl = self.pseudonym(prefix, rname);
+                s = format!("{}{}{}", &s[..name_start], repl, &name_rest[name_len..]);
+                self.stats.identifiers += 1;
+                cursor = name_start + repl.len();
+            } else {
+                cursor = name_start + name_len;
+            }
+        }
+        s
+    }
+
+    fn mask_prefixed_resource_tokens(&mut self, input: &str) -> String {
+        if self.prefix_tokens.is_empty() {
+            return input.to_string();
+        }
+        let prefixes = self.prefix_tokens.clone();
+        let bytes = input.as_bytes();
+        let mut out = String::with_capacity(input.len());
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_alphanumeric() {
+                let start = i;
+                while i < bytes.len()
+                    && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b'#'))
+                {
+                    i += 1;
+                }
+                let tok = &input[start..i];
+                if !tok.contains('#') {
+                    let low = tok.to_ascii_lowercase();
+                    let matches_prefix = prefixes.iter().any(|p| {
+                        low.len() > p.len()
+                            && low.starts_with(p)
+                            && (low[p.len()..].starts_with('-')
+                                || low[p.len()..].starts_with('_')
+                                || low[p.len()..].starts_with("fdai"))
+                    });
+                    if matches_prefix {
+                        out.push_str(&self.pseudonym("res", tok));
+                        self.stats.identifiers += 1;
+                        continue;
+                    }
+                }
+                out.push_str(tok);
+            } else {
+                let ch = input[i..].chars().next().unwrap_or(' ');
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+        out
+    }
+
+    fn mask_manifest_and_kv_resource_names(&mut self, input: &str) -> String {
+        const MANIFEST_KEYS: &[(&str, &str)] = &[
+            ("resource_group", "rg"),
+            ("aks_node_rg", "rg"),
+            ("acr", "acr"),
+            ("vnet", "vnet"),
+            ("storage_account", "sa"),
+            ("storage_share", "res"),
+            ("uami_console", "uami"),
+            ("uami_core", "uami"),
+            ("entra_app", "app-name"),
+            ("subnet_aca", "res"),
+            ("subnet_pe", "res"),
+            ("subnet_aks", "res"),
+            ("pe_acr", "res"),
+            ("pe_acr_psc", "res"),
+            ("dns_link_acr", "res"),
+            ("log_analytics", "res"),
+            ("aca_env", "res"),
+            ("ca_console", "res"),
+            ("ca_operator", "res"),
+            ("ca_core", "res"),
+            ("ca_postgres", "res"),
+            ("caj_pg_migrate", "res"),
+            ("pe_file", "res"),
+            ("pe_file_psc", "res"),
+            ("private_dns_link", "res"),
+            ("pe_postgres", "res"),
+            ("pe_postgres_psc", "res"),
+            ("dns_link_postgres", "res"),
+            ("aks_cluster", "res"),
+            ("aks_nodepool", "res"),
+            ("postgres", "res"),
+        ];
+        let mut s = input.to_string();
+        let trimmed = s.trim_start();
+        if let Some((lhs, rhs)) = trimmed.split_once(':') {
+            let key = lhs.trim();
+            if let Some((_, prefix)) = MANIFEST_KEYS.iter().find(|(k, _)| *k == key) {
+                let val_trim = rhs.trim_start();
+                let tok_len = val_trim
+                    .find(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | ';'))
+                    .unwrap_or(val_trim.len());
+                let tok = &val_trim[..tok_len];
+                if !tok.is_empty()
+                    && !tok.contains('#')
+                    && !GENERIC_NON_IDENTIFIER_WORDS.contains(&tok.to_ascii_lowercase().as_str())
+                {
+                    let offset = s.len() - val_trim.len();
+                    let repl = self.pseudonym(prefix, tok);
+                    s = format!("{}{}{}", &s[..offset], repl, &val_trim[tok_len..]);
+                    self.stats.identifiers += 1;
+                }
+            }
+        }
+        // Mask inline `key=value` tokens such as `acr=...`, `sa=...`, `share=...`, `rg=...`, `resource_group=...`.
+        const KV_KEYS: &[(&str, &str)] = &[
+            ("resource_group=", "rg"),
+            ("rg=", "rg"),
+            ("acr=", "acr"),
+            ("sa=", "sa"),
+            ("share=", "res"),
+            ("vnet=", "vnet"),
+        ];
+        for &(kv, prefix) in KV_KEYS {
+            let mut cursor = 0usize;
+            while cursor < s.len() {
+                let Some(rel) = s[cursor..].find(kv) else {
+                    break;
+                };
+                let key_pos = cursor + rel;
+                let prev_ok = key_pos == 0
+                    || !s.as_bytes()[key_pos - 1].is_ascii_alphanumeric()
+                        && s.as_bytes()[key_pos - 1] != b'_';
+                let val_start = key_pos + kv.len();
+                let rest = &s[val_start..];
+                let val_len = rest
+                    .find(|c: char| {
+                        c.is_whitespace() || matches!(c, ',' | ')' | ';' | '"' | '\'' | '/')
+                    })
+                    .unwrap_or(rest.len());
+                let val = &rest[..val_len];
+                if prev_ok
+                    && !val.is_empty()
+                    && !val.contains('#')
+                    && !GENERIC_NON_IDENTIFIER_WORDS.contains(&val.to_ascii_lowercase().as_str())
+                {
+                    let repl = self.pseudonym(prefix, val);
+                    s = format!("{}{}{}", &s[..val_start], repl, &rest[val_len..]);
+                    self.stats.identifiers += 1;
+                    cursor = val_start + repl.len();
+                } else {
+                    cursor = val_start + val_len;
+                }
+            }
+        }
+        // Mask destination ACR name in `-> <acr>/fdai-...` image import lines.
+        if let Some(arrow_pos) = s.find("-> ") {
+            let acr_start = arrow_pos + 3;
+            let rest = &s[acr_start..];
+            if let Some(slash_pos) = rest.find("/fdai-") {
+                let acr_name = &rest[..slash_pos];
+                if !acr_name.is_empty()
+                    && !acr_name.contains('#')
+                    && !acr_name.contains(' ')
+                    && !acr_name.contains('.')
+                {
+                    let repl = self.pseudonym("acr", acr_name);
+                    s = format!("{}{}{}", &s[..acr_start], repl, &rest[slash_pos..]);
+                    self.stats.identifiers += 1;
+                }
+            }
+        }
+        s
     }
 }
 
@@ -852,9 +1128,42 @@ pub(super) fn build_bootstrap_support_log(
     if let Some(ref cid) = guard.hub_entra_client_id {
         masker.register_identifier("app", cid, "uuids");
     }
-    let (eff_rg, rg_mode, _) =
+    let (mut eff_rg, mut rg_mode, _) =
         guard.effective_resource_group_for(&guard.runtime_platform, &guard.region, sub_id.as_deref());
+    let sel_log = BootstrapMatrixSelection {
+        runtime_platform: guard.runtime_platform.clone(),
+        database_placement: guard.database_placement.clone(),
+        deployment_mode: guard.deployment_mode.clone(),
+        region: guard.region.clone(),
+    };
+    let planned_log = resolve_planned_resources_with_network(
+        &sel_log,
+        sub_id.as_deref(),
+        guard.resource_group.as_deref(),
+        guard.vnet_name.as_deref(),
+        guard.vnet_cidr.as_deref(),
+        &guard.network_access_mode,
+        &guard.naming,
+    );
+    if guard.naming.is_custom_active() {
+        if let Some(rg_row) = planned_log.iter().find(|r| r.key == "resource_group") {
+            eff_rg = rg_row.name.clone();
+            rg_mode = "custom";
+        }
+    }
     masker.register_identifier("rg", &eff_rg, "identifiers");
+    for row in &planned_log {
+        let prefix = match row.key.as_str() {
+            "resource_group" | "aks_node_rg" => "rg",
+            "acr" => "acr",
+            "vnet" => "vnet",
+            "storage_account" => "sa",
+            "uami_console" | "uami_core" => "uami",
+            "entra_app" => "app-name",
+            _ => "res",
+        };
+        masker.register_identifier(prefix, &row.name, "identifiers");
+    }
     if let Some(ref rg) = guard.resource_group {
         masker.register_identifier("rg", rg, "identifiers");
     }
@@ -869,6 +1178,25 @@ pub(super) fn build_bootstrap_support_log(
     }
     if !guard.naming.prefix.trim().is_empty() {
         masker.register_identifier("prefix", &guard.naming.prefix, "identifiers");
+        masker.register_customer_prefix(&guard.naming.prefix);
+    }
+    if !guard.naming.org_code.trim().is_empty() {
+        masker.register_identifier("org", &guard.naming.org_code, "identifiers");
+        masker.register_customer_prefix(&guard.naming.org_code);
+    }
+    if !guard.naming.system_short.trim().is_empty() {
+        masker.register_identifier("sys", &guard.naming.system_short, "identifiers");
+    }
+    if !guard.naming.postfix.trim().is_empty() {
+        masker.register_identifier("postfix", &guard.naming.postfix, "identifiers");
+    }
+    for (k, v) in &guard.naming.overrides {
+        let prefix = if k == "resource_group" || k == "aks_node_rg" {
+            "rg"
+        } else {
+            "res"
+        };
+        masker.register_identifier(prefix, v, "identifiers");
     }
     if let Some(ref url) = guard.console_url {
         masker.register_url_host(url);
@@ -924,8 +1252,13 @@ pub(super) fn build_bootstrap_support_log(
 
     // Permissions summary.
     let perm_line = if let Some(ref p) = guard.permissions_probe {
+        let scope_suffix = match p.permission_scope.as_deref() {
+            Some("resource_group") => " scope=rg",
+            Some("subscription") => " scope=sub",
+            _ => "",
+        };
         format!(
-            "probed=true sub_role={} rbac={} entra={} policy_providers={} ({}/{}) split_priv={}",
+            "probed=true sub_role={}{scope_suffix} rbac={} entra={} policy_providers={} ({}/{}) split_priv={}",
             p.subscription_role,
             p.rbac_delegation,
             p.entra_directory,
@@ -1426,5 +1759,49 @@ mod tests {
         assert_eq!(err_json["entry_count"], 0);
 
         srv.abort();
+    }
+
+    #[test]
+    fn support_log_masker_redacts_cross_rg_arm_paths_manifest_and_concatenated_prefixes() {
+        let mut masker = SupportLogMasker::new("unit-test-salt");
+        masker.register_customer_prefix("acme");
+        masker.register_identifier("rg", "acme-fdai-rg", "identifiers");
+
+        let sample_lines = [
+            "acr : acmefdaidevacr",
+            "vnet : acme-fdai-vnet (10.220.4.0/24)",
+            "storage_account : acmefdaisanfs",
+            "uami_console : acme-fdai-id-console-dev",
+            "entra_app : acme-fdai-app-console-dev",
+            "[deploy-console-azure] subscription=11111111-1111-1111-1111-111111111111 rg=acme-fdai-rg acr=acmefdaidevacr",
+            "[deploy-console-azure] Imported src.azurecr.io/fdai-console-v1@sha256:abc -> acmefdaidevacr/fdai-console-v1:0.5.4",
+            "ERROR: lacks roleAssignments/write (acme-fdai-id-console-dev -> Cognitive Services OpenAI User @ /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/rg-shared-ai/providers/Microsoft.CognitiveServices/accounts/oai-shared-01)",
+        ];
+        let masked_all: Vec<String> = sample_lines.iter().map(|l| masker.mask_line(l)).collect();
+        let joined = masked_all.join("\n");
+        for forbidden in [
+            "acme",
+            "acmefdaidevacr",
+            "acmefdaisanfs",
+            "rg-shared-ai",
+            "oai-shared-01",
+            "10.220.4.0",
+        ] {
+            assert!(
+                !joined.to_ascii_lowercase().contains(forbidden),
+                "leaked '{forbidden}' in masked output:\n{joined}"
+            );
+        }
+        assert!(joined.contains("/providers/Microsoft.CognitiveServices/accounts/res#"), "{joined}");
+        assert!(joined.contains("/resourceGroups/rg#"), "{joined}");
+        assert!(joined.contains("-> res#"), "{joined}");
+
+        // Also verify masking works even without customer prefix registration (manifest + kv + import target).
+        let mut bare_masker = SupportLogMasker::new("unit-test-salt-2");
+        let bare_acr = bare_masker.mask_line(
+            "[deploy-console-azure] Imported src.azurecr.io/fdai-console-v1@sha256:abc -> customregistry01/fdai-console-v1:0.5.4",
+        );
+        assert!(!bare_acr.contains("customregistry01"), "{bare_acr}");
+        assert!(bare_acr.contains("-> acr#"), "{bare_acr}");
     }
 }
