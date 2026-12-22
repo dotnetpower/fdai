@@ -519,6 +519,11 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
+    if let Some(rg_diag) = crate::hub_bootstrap_permissions::classify_rg_creation_handoff(
+        handoff_tag, &lower, error_detail.clone(), handoff_cmds.clone(),
+    ) {
+        return rg_diag;
+    }
     if handoff_tag == "azure_provider_admin"
         || lower.contains("missingsubscriptionregistration")
         || lower.contains("microsoft.resources/subscriptions/providers/register/action")
@@ -1455,6 +1460,8 @@ pub fn build_bootstrap_telemetry_with_permissions(
             "subscription_role": p.subscription_role,
             "permission_scope": p.permission_scope,
             "probed_resource_group": p.probed_resource_group,
+            "writable_resource_groups": p.writable_resource_groups,
+            "can_register_providers": p.can_register_providers,
             "rbac_delegation": p.rbac_delegation,
             "entra_directory": p.entra_directory,
             "policy_and_providers": p.policy_and_providers,

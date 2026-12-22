@@ -1594,7 +1594,27 @@ else
   if az group show -n "$RG" >/dev/null 2>&1; then
     echo "[deploy-console-azure] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
   else
-    az group create -n "$RG" -l "$REGION" -o none
+    set +e
+    RG_CREATE_ERR="$(az group create -n "$RG" -l "$REGION" -o none 2>&1)"
+    RG_CREATE_RC=$?
+    set -e
+    if [[ "$RG_CREATE_RC" -ne 0 ]]; then
+      if echo "$RG_CREATE_ERR" | grep -qiE "AuthorizationFailed|resourcegroups/write"; then
+        echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Resources/subscriptions/resourcegroups/write to create resource group '${RG}': ${RG_CREATE_ERR}" >&2
+        {
+          echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rg_admin) ---"
+          echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
+          echo "az account set --subscription \"${SUB_ID}\""
+          echo "az group create --name \"${RG}\" --location \"${REGION}\""
+          echo "# Also grant the installer account Contributor on the created RG if it is not already assigned:"
+          echo "az role assignment create --assignee \"${ACTIVE_AZ_USER:-<installer-upn>}\" --role \"Contributor\" --scope \"/subscriptions/${SUB_ID}/resourceGroups/${RG}\""
+          echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
+        } >&2
+      else
+        echo "ERROR: Failed to create resource group '${RG}': ${RG_CREATE_ERR}" >&2
+      fi
+      exit 1
+    fi
   fi
   emit_stage_done providers_rg
 fi

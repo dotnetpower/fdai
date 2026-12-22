@@ -955,6 +955,9 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
     if action == "verify_handoff" {
         return diagnostics::handle_verify_handoff_action(&ctx).await;
     }
+    if action == "register_providers" {
+        return diagnostics::handle_register_providers_action(&ctx).await;
+    }
     if action == "resume" {
         let skip_live_az_probe = {
             #[cfg(test)]
@@ -1319,6 +1322,17 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 guard.edition
             );
             guard.push_log("info", action, &log_msg);
+            let cfg_matrix_key = format!(
+                "{}|{}|{}",
+                sel.runtime_platform, sel.database_placement, guard.network_access_mode
+            );
+            if guard.permissions_probe.as_ref().is_some_and(|p| {
+                p.probed_matrix_key.as_deref() != Some(cfg_matrix_key.as_str())
+                    || (p.permission_scope.as_deref() != Some("subscription")
+                        && p.probed_resource_group.as_deref() != Some(effective_rg.as_str()))
+            }) {
+                guard.permissions_probe = None;
+            }
 
             if action == "install" {
                 let created_unix = now_unix_secs();
