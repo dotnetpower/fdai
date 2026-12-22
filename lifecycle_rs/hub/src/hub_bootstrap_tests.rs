@@ -496,6 +496,7 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
         private_dns_mode: None,
         private_dns_resource_group: None,
         console_allowed_cidrs: None,
+        console_entra_app_id: None,
         naming: None,
         planned_resources: None,
         release_hub_url: Some("https://hub.msfdai.com"),
@@ -783,6 +784,7 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
         private_dns_mode: None,
         private_dns_resource_group: None,
         console_allowed_cidrs: None,
+        console_entra_app_id: None,
         naming: Some(&naming),
         planned_resources: Some(&planned),
         release_hub_url: Some("https://hub.msfdai.com"),
@@ -946,6 +948,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         private_dns_mode: None,
         private_dns_resource_group: None,
         console_allowed_cidrs: None,
+        console_entra_app_id: None,
         naming: Some(&naming_aca),
         planned_resources: Some(&planned_aks),
         release_hub_url: Some("https://hub.msfdai.com"),
@@ -1562,6 +1565,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         private_dns_mode: Some("existing"),
         private_dns_resource_group: None,
         console_allowed_cidrs: None,
+        console_entra_app_id: None,
         naming: None,
         planned_resources: None,
         release_hub_url: Some("https://hub.msfdai.com"),
@@ -1587,6 +1591,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         private_dns_mode: Some("existing"),
         private_dns_resource_group: Some("rg-hub-dns"),
         console_allowed_cidrs: Some("203.0.113.0/24"),
+        console_entra_app_id: None,
         naming: None,
         planned_resources: None,
         release_hub_url: Some("https://hub.msfdai.com"),
@@ -1776,6 +1781,194 @@ async fn setup_api_flows_private_endpoint_mode_through_plan_digest_and_dry_run()
         .as_str()
         .unwrap()
         .contains("internal-only:5290"));
+
+    srv.abort();
+}
+
+#[tokio::test]
+async fn split_privilege_console_entra_app_id_and_handoff_classification_and_verify() {
+    use crate::hub_bootstrap_exec::{
+        classify_bootstrap_failure, prepare_exec_spec_with_target, BootstrapExecTarget,
+    };
+
+    // 1. Handoff failure classifications must mark is_handoff=true and include wrong-role guidance.
+    let rbac_diag = classify_bootstrap_failure(
+        "ERROR: Current Azure identity lacks Microsoft.Authorization/roleAssignments/write\n\
+         --- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---\n\
+         az role assignment create --assignee-object-id \"3885feb9-291d-4679-ba03-7f3d396f5eff\" --assignee-principal-type ServicePrincipal --role \"AcrPull\" --scope \"/subscriptions/s/acr\"\n\
+         --- FDAI_PRIVILEGED_HANDOFF_END ---",
+    );
+    assert_eq!(rbac_diag.category, "rbac_role_assignment_denied");
+    assert!(rbac_diag.is_handoff);
+    assert!(rbac_diag
+        .handoff_wrong_role_note_ko
+        .as_deref()
+        .unwrap_or("")
+        .contains("Entra ID"));
+
+    let entra_diag = classify_bootstrap_failure(
+        "ERROR: Entra ID app registration failed: Authorization_RequestDenied\n\
+         --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---\n\
+         APP_ID=$(az ad app create --display-name \"fdai-console-aca-1234\" --query appId -o tsv)\n\
+         --- FDAI_PRIVILEGED_HANDOFF_END ---",
+    );
+    assert_eq!(entra_diag.category, "entra_app_permission_denied");
+    assert!(entra_diag.is_handoff);
+    assert!(entra_diag.handoff_wrong_role_note.is_some());
+
+    let non_handoff = classify_bootstrap_failure("HTTP 429 Too Many Requests");
+    assert!(!non_handoff.is_handoff);
+
+    // 2. prepare_exec_spec_with_target validates and forwards --entra-app-id and passes --dry-run.
+    let bad_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: "container-apps",
+        database_placement: "postgres-aca",
+        region: "koreacentral",
+        subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+        resource_group: Some("rg-fdai-split"),
+        vnet_name: None,
+        vnet_cidr: None,
+        network_access_mode: None,
+        private_dns_mode: None,
+        private_dns_resource_group: None,
+        console_allowed_cidrs: None,
+        console_entra_app_id: Some("not-a-uuid"),
+        naming: None,
+        planned_resources: None,
+        release_hub_url: Some("https://hub.msfdai.com"),
+        release_version: None,
+        release_channel: None,
+        edition: Some("lite-observe-alert"),
+        default_lang: Some("ko"),
+        stencil_profile_path: None,
+        live_apply_requested: false,
+    });
+    assert_eq!(bad_spec.err(), Some("invalid_console_entra_app_id"));
+
+    let valid_app_id = "11111111-2222-3333-4444-555555555555";
+    let good_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
+        runtime_platform: "container-apps",
+        database_placement: "postgres-aca",
+        region: "koreacentral",
+        subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+        resource_group: Some("rg-fdai-split"),
+        vnet_name: None,
+        vnet_cidr: None,
+        network_access_mode: None,
+        private_dns_mode: None,
+        private_dns_resource_group: None,
+        console_allowed_cidrs: None,
+        console_entra_app_id: Some(valid_app_id),
+        naming: None,
+        planned_resources: None,
+        release_hub_url: Some("https://hub.msfdai.com"),
+        release_version: None,
+        release_channel: None,
+        edition: Some("lite-observe-alert"),
+        default_lang: Some("ko"),
+        stencil_profile_path: None,
+        live_apply_requested: false,
+    })
+    .expect("valid console_entra_app_id spec should build");
+    assert!(good_spec
+        .argv
+        .windows(2)
+        .any(|w| w == ["--entra-app-id", valid_app_id]));
+    let out = std::process::Command::new(&good_spec.script_path)
+        .args(&good_spec.argv)
+        .output()
+        .expect("deploy-console-azure.sh --entra-app-id dry-run");
+    assert!(
+        out.status.success(),
+        "--entra-app-id dry-run failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // 3. Setup API validates console_entra_app_id and enforces 409 on verify_handoff when idle.
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_lifecycle_hub_router_with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    let (_, st_json) = send("GET", "/setup/api/status", vec![], None).await;
+    let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
+
+    let (vh_code, vh_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(json!({ "action": "verify_handoff", "payload": {} }).to_string()),
+    )
+    .await;
+    assert_eq!(vh_code, StatusCode::CONFLICT);
+    assert_eq!(vh_json["error"], "no_active_handoff_to_verify");
+
+    let (bad_code, bad_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "configure",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-aca",
+                    "region": "koreacentral",
+                    "console_entra_app_id": "invalid-guid"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(bad_code, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_json["error"], "invalid_console_entra_app_id");
+
+    let (ok_code, ok_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "install",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-aca",
+                    "region": "koreacentral",
+                    "console_entra_app_id": valid_app_id
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(ok_code, StatusCode::OK);
+    assert_eq!(ok_json["guided_profile"]["console_entra_app_id"], valid_app_id);
+    assert_eq!(ok_json["review"]["target"]["console_entra_app_id"], valid_app_id);
 
     srv.abort();
 }

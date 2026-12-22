@@ -215,12 +215,18 @@ pub fn prepare_exec_spec(
 pub struct FailureClassification {
     pub category: String,
     pub retryable: bool,
+    #[serde(default)]
+    pub is_handoff: bool,
     pub remediation: String,
     pub remediation_ko: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff_role: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff_role_ko: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_wrong_role_note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_wrong_role_note_ko: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff_commands: Option<String>,
 }
@@ -269,10 +275,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("executor_timeout"),
             retryable: true,
+            is_handoff: false,
             remediation: String::from("Deployment exceeded bounded timeout. Inspect retained Azure resource group state and resume safely."),
             remediation_ko: String::from("배포 제한 시간을 초과했습니다. 보존된 Azure 리소스 그룹 상태를 확인한 뒤 안전하게 재개하세요."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: None,
         };
     }
@@ -280,10 +289,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("quota_or_sku_unavailable"),
             retryable: true,
+            is_handoff: false,
             remediation: String::from("Target Azure region lacks VM or PostgreSQL SKU quota. Switch to --database self-hosted or another region."),
             remediation_ko: String::from("선택한 Azure 리전의 VM 또는 PostgreSQL SKU 쿼터가 부족합니다. --database self-hosted 또는 다른 리전을 선택하세요."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: None,
         };
     }
@@ -294,10 +306,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("rbac_role_assignment_denied"),
             retryable: false,
-            remediation: String::from("Current Azure account (for example Contributor) lacks Microsoft.Authorization/roleAssignments/write. Have an Owner or User Access Administrator run the commands below, then click Resume."),
-            remediation_ko: String::from("현재 Azure 계정(예: 순수 Contributor)에 RBAC 역할 할당(Microsoft.Authorization/roleAssignments/write) 권한이 없습니다. Owner 또는 User Access Administrator 권한 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요."),
+            is_handoff: true,
+            remediation: String::from("Contributor deployment paused at the Azure RBAC checkpoint (Microsoft.Authorization/roleAssignments/write). Have an Azure Subscription Owner or User Access Administrator run the commands below once, click Verify Handoff, then click Resume."),
+            remediation_ko: String::from("Contributor 분리 권한 배포가 Azure RBAC 역할 할당(Microsoft.Authorization/roleAssignments/write) 체크포인트에서 일시 중지되었습니다. Azure 구독 Owner 또는 User Access Administrator 권한 계정으로 아래 명령을 1회 실행한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요."),
             handoff_role: Some(String::from("Azure Subscription Owner or User Access Administrator")),
             handoff_role_ko: Some(String::from("Azure 구독 Owner 또는 User Access Administrator")),
+            handoff_wrong_role_note: Some(String::from("Do NOT run these commands with an Entra ID-only admin account (such as Cloud Application Administrator) or a Contributor account. Azure subscription RBAC write permission is required.")),
+            handoff_wrong_role_note_ko: Some(String::from("Entra ID 전용 관리자(예: Cloud Application Administrator)나 Contributor 계정으로는 실행할 수 없습니다. 반드시 Azure 구독의 Owner 또는 User Access Administrator 계정으로 실행하세요.")),
             handoff_commands: handoff_cmds,
         };
     }
@@ -308,10 +323,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("entra_app_permission_denied"),
             retryable: false,
-            remediation: String::from("Current account lacks Microsoft Entra permission to create or configure the app registration. Have an Entra administrator run the commands below, then click Resume."),
-            remediation_ko: String::from("현재 계정에 Microsoft Entra 앱 등록 생성 또는 구성 권한이 없습니다. Entra 담당자 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요."),
+            is_handoff: true,
+            remediation: String::from("Deployment paused at the Microsoft Entra ID app registration checkpoint. Have an Entra Application Administrator or Cloud Application Administrator run the commands below once (or enter a pre-provisioned Entra App ID in Step 2), click Verify Handoff, then click Resume."),
+            remediation_ko: String::from("배포가 Microsoft Entra ID 앱 등록 체크포인트에서 일시 중지되었습니다. Entra 앱 관리자(Cloud Application Administrator 등) 계정으로 아래 명령을 1회 실행하거나 2단계에 기존 Entra App ID를 입력한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요."),
             handoff_role: Some(String::from("Entra Application Developer or Cloud Application Administrator")),
             handoff_role_ko: Some(String::from("Entra Application Developer 또는 Cloud Application Administrator")),
+            handoff_wrong_role_note: Some(String::from("This checkpoint requires Microsoft Entra ID directory permission (not Azure subscription Contributor/Owner alone).")),
+            handoff_wrong_role_note_ko: Some(String::from("이 체크포인트는 Azure 구독 권한이 아니라 Microsoft Entra ID 디렉터리 앱 관리 권한이 필요합니다.")),
             handoff_commands: handoff_cmds,
         };
     }
@@ -319,10 +337,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("rbac_denied"),
             retryable: false,
+            is_handoff: false,
             remediation: String::from("Signed-in Azure identity lacks Owner/Contributor or Entra App Registration permissions on the target subscription."),
             remediation_ko: String::from("로그인된 Azure 계정에 대상 구독의 Owner/Contributor 또는 Entra 앱 등록 권한이 부족합니다."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: handoff_cmds,
         };
     }
@@ -344,10 +365,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("acr_pull_rbac_propagation"),
             retryable: true,
+            is_handoff: false,
             remediation: String::from("ACR Pull RBAC assignment may still be propagating. Wait 30-60 seconds and retry deployment."),
             remediation_ko: String::from("ACR Pull RBAC 권한 전파가 진행 중일 수 있습니다. 30~60초 후 다시 시도하세요."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: None,
         };
     }
@@ -355,10 +379,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("azure_auth_expired"),
             retryable: true,
+            is_handoff: false,
             remediation: String::from("Azure CLI authentication expired. Re-authenticate with `az login` and refresh subscriptions."),
             remediation_ko: String::from("Azure CLI 인증 세션이 만료되었습니다. `az login`으로 다시 로그인한 뒤 구독을 새로고침하세요."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: None,
         };
     }
@@ -366,10 +393,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("database_migration_or_auth"),
             retryable: false,
+            is_handoff: false,
             remediation: String::from("PostgreSQL connection or migration failed. Verify firewall rules and existing credentials without deleting persistent storage."),
             remediation_ko: String::from("PostgreSQL 접속 또는 마이그레이션에 실패했습니다. 영구 스토리지를 삭제하지 말고 방화벽과 기존 자격증명을 점검하세요."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: None,
         };
     }
@@ -383,10 +413,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("private_networking_error"),
             retryable: false,
+            is_handoff: false,
             remediation: String::from("Private Endpoint or Private DNS provisioning failed. Check Network Contributor / Private DNS Zone permissions, VNet CIDR size, and whether the existing ACA environment or ACR SKU conflicts with Private mode."),
             remediation_ko: String::from("Private Endpoint 또는 Private DNS 구성에 실패했습니다. Network Contributor / Private DNS Zone 권한, VNet CIDR 크기, 그리고 기존 ACA 환경/ACR SKU가 Private 모드와 충돌하지 않는지 확인하세요."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: None,
         };
     }
@@ -394,10 +427,13 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("stencil_profile_invalid"),
             retryable: false,
+            is_handoff: false,
             remediation: String::from("Stencil profile JSON failed schema validation. Validate it with `fdai-console-v1 --validate-stencil` first."),
             remediation_ko: String::from("Stencil 프로필 JSON 검증에 실패했습니다. `fdai-console-v1 --validate-stencil`로 먼저 확인하세요."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: None,
         };
     }
@@ -405,20 +441,26 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return FailureClassification {
             category: String::from("transient_network_or_throttling"),
             retryable: true,
+            is_handoff: false,
             remediation: String::from("Transient Azure API throttling or network error occurred. Safe to retry."),
             remediation_ko: String::from("일시적인 Azure API 스로틀링 또는 네트워크 오류가 발생했습니다. 안전하게 재시도할 수 있습니다."),
             handoff_role: None,
             handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
             handoff_commands: None,
         };
     }
     FailureClassification {
         category: String::from("deployment_error"),
         retryable: false,
+        is_handoff: false,
         remediation: String::from("Inspect the redacted execution log tail and rollback checklist before retrying."),
         remediation_ko: String::from("마스킹된 실행 로그와 롤백 체크리스트를 점검한 뒤 재시도하세요."),
         handoff_role: None,
         handoff_role_ko: None,
+        handoff_wrong_role_note: None,
+        handoff_wrong_role_note_ko: None,
         handoff_commands: handoff_cmds,
     }
 }
@@ -494,6 +536,7 @@ pub struct BootstrapExecTarget<'a> {
     pub private_dns_mode: Option<&'a str>,
     pub private_dns_resource_group: Option<&'a str>,
     pub console_allowed_cidrs: Option<&'a str>,
+    pub console_entra_app_id: Option<&'a str>,
     pub naming: Option<&'a crate::hub_bootstrap_naming::NamingConvention>,
     pub planned_resources: Option<&'a [crate::hub_bootstrap_naming::PlannedResourceName]>,
     pub release_hub_url: Option<&'a str>,
@@ -526,6 +569,7 @@ pub fn prepare_exec_spec_with_options(
         private_dns_mode: None,
         private_dns_resource_group: None,
         console_allowed_cidrs: None,
+        console_entra_app_id: None,
         naming: None,
         planned_resources: None,
         release_hub_url: None,
@@ -619,6 +663,20 @@ pub fn prepare_exec_spec_with_target(
                 argv.push(String::from("--console-allowed-cidrs"));
                 argv.push(valid_cidrs);
             }
+        }
+    }
+    if let Some(raw_app_id) = target
+        .console_entra_app_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let valid_app_id = crate::hub_bootstrap_validation::validate_optional_uuid(
+            raw_app_id,
+            "invalid_console_entra_app_id",
+        )?;
+        if !valid_app_id.is_empty() {
+            argv.push(String::from("--entra-app-id"));
+            argv.push(valid_app_id);
         }
     }
     if let (Some(naming), Some(planned)) = (target.naming, target.planned_resources) {
@@ -1209,6 +1267,25 @@ pub fn build_bootstrap_telemetry(
     runtime_platform: &str,
     region: &str,
 ) -> Value {
+    build_bootstrap_telemetry_with_permissions(
+        entra_principal,
+        entra_auth_method,
+        accounts,
+        runtime_platform,
+        region,
+        None,
+    )
+}
+
+#[must_use]
+pub fn build_bootstrap_telemetry_with_permissions(
+    entra_principal: Option<&str>,
+    entra_auth_method: Option<&str>,
+    accounts: &[Value],
+    runtime_platform: &str,
+    region: &str,
+    probe: Option<&crate::hub_bootstrap_permissions::AzurePermissionsProbe>,
+) -> Value {
     let account = accounts.first();
     let account_user = account
         .and_then(|a| a.get("user"))
@@ -1223,20 +1300,51 @@ pub fn build_bootstrap_telemetry(
         .and_then(|a| a.get("state"))
         .and_then(Value::as_str)
         .is_some_and(|s| s.eq_ignore_ascii_case("enabled"));
+    let permissions = if let Some(p) = probe {
+        let all_verified = p.subscription_role == "verified"
+            && p.rbac_delegation == "verified"
+            && p.entra_directory == "verified"
+            && p.policy_and_providers == "verified";
+        json!({
+            "verified": all_verified,
+            "probed": true,
+            "checked_at": p.checked_at,
+            "account_connected": operator_user.is_some(),
+            "subscription_role": p.subscription_role,
+            "rbac_delegation": p.rbac_delegation,
+            "entra_directory": p.entra_directory,
+            "policy_and_providers": p.policy_and_providers,
+            "split_privilege_mode": p.split_privilege_mode,
+            "registered_providers": p.registered_providers,
+            "total_providers": p.total_providers,
+            "missing_providers": p.missing_providers,
+            "rp_register_commands": p.rp_register_commands,
+            "detail": p.detail,
+            "detail_ko": p.detail_ko,
+        })
+    } else {
+        json!({
+            "verified": false,
+            "probed": false,
+            "account_connected": operator_user.is_some(),
+            "subscription_role": if sub_enabled { "verified" } else { "required" },
+            "rbac_delegation": "required",
+            "entra_directory": if operator_user.is_some() { "unknown" } else { "required" },
+            "policy_and_providers": "required",
+            "split_privilege_mode": false,
+            "registered_providers": 0,
+            "total_providers": crate::hub_bootstrap_permissions::REQUIRED_RESOURCE_PROVIDERS.len(),
+            "missing_providers": [],
+            "rp_register_commands": [],
+        })
+    };
     json!({
         "operator_user": operator_user,
         "auth_method": entra_auth_method,
         "runtime_platform": runtime_platform,
         "region": region,
         "execute_live_enabled": is_live_bootstrap_execute_enabled(),
-        "permissions": {
-            "verified": false,
-            "account_connected": operator_user.is_some(),
-            "subscription_role": if sub_enabled { "verified" } else { "required" },
-            "rbac_delegation": "required",
-            "entra_directory": if operator_user.is_some() { "verified" } else { "required" },
-            "policy_and_providers": "required",
-        }
+        "permissions": permissions,
     })
 }
 

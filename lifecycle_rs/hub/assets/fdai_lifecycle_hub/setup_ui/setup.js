@@ -161,6 +161,14 @@
     copyDiagnostics: "Copy diagnostic JSON", copiedDiagnostics: "Copied!",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
     rollbackPlanTitle: "Non-destructive rollback checklist", failureDiagTitle: "Failure root-cause diagnosis",
+    handoffDiagTitle: "Admin handoff checkpoint (split-privilege)",
+    handoffPhase: "Waiting for admin handoff",
+    verifyHandoff: "Verify handoff", verifyingHandoff: "Verifying...",
+    recoveryHandoffTitle: "Complete admin handoff, then resume",
+    recoveryHandoffHelp: "Deployment paused cleanly at a split-privilege checkpoint. Have the required administrator run the CLI commands below, click 'Verify handoff', and then click 'Resume'.",
+    consoleEntraAppIdLabel: "Pre-provisioned Entra App ID (optional · for split-privilege customers)",
+    consoleEntraAppIdHelp: "Leave empty to create/reuse the Entra Easy Auth app automatically. If your Entra administrator pre-created an app and added you as owner, paste its Application (client) ID here to avoid an Entra handoff pause.",
+    invalidConsoleEntraAppId: "Enter a valid UUID for the pre-provisioned Entra Application (client) ID.",
     failureHandoffTitle: "Run with privileged account, then click Resume", copyFailureHandoff: "Copy privileged CLI commands",
     abortPrompt: "Type ABORT to safely interrupt the bootstrap session:",
     abortConfirmBtn: "Confirm abort", abortCancelBtn: "Cancel",
@@ -172,18 +180,19 @@
     railRuntime: "Runtime", railSubscription: "Subscription", railRegion: "Region", railArtifacts: "Artifacts",
     notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Signed images", unavailable: "Unavailable",
     permRequired: "Required Azure permissions", permConnected: "Azure account connected", permVerified: "✓ Account & required permissions verified",
-    permSummaryDefault: "Subscription Owner/Contributor, UAMI RBAC delegation, Entra ID apps/groups, and 18 Azure resource providers are checked automatically before deployment.",
+    permSplitBadge: "Split-privilege mode (handoff supported)",
+    permSummaryDefault: "Subscription provisioning (Contributor/Owner), UAMI RBAC delegation (1-time handoff if Contributor), Entra Easy Auth app, and required Azure Resource Providers are checked before deployment.",
     showPermDetails: "Permission details", hidePermDetails: "Hide details",
     showRailSummary: "Show summary details", hideRailSummary: "Hide summary details",
     permSubTitle: "Subscription provisioning",
-    permSubDesc: "Create ops/app resource groups, VNet, Bastion, AKS/ACA, PostgreSQL, and Key Vault (Owner or Contributor)",
+    permSubDesc: "Create resource group, VNet, ACR, ACA/AKS, PostgreSQL, Storage, and Managed Identities (Owner or Contributor)",
     permUamiTitle: "Managed Identity RBAC delegation",
-    permUamiDesc: "Assign Reader, AcrPull, and Key Vault Secrets User roles to workload identities (Owner or User Access Admin)",
-    permEntraTitle: "Entra ID apps & RBAC groups",
-    permEntraDesc: "Configure fdai-api, fdai-console-spa, and 5 role groups (aw-owners, aw-approvers, aw-contributors, aw-readers, aw-break-glass)",
-    permRpTitle: "Azure Policy & 18 Resource Providers",
-    permRpDesc: "No blocking Deny assignments; Microsoft.ContainerService, Microsoft.App, Microsoft.DBforPostgreSQL, Microsoft.KeyVault registered",
-    permStateReady: "Checked on preflight", permStateVerified: "✓ Verified",
+    permUamiDesc: "Assign AcrPull, Reader, Cognitive Services OpenAI User, and optional read-only observability roles (Owner or User Access Admin; 1-time CLI handoff supported for Contributor)",
+    permEntraTitle: "Microsoft Entra ID Easy Auth app",
+    permEntraDesc: "Create or reuse the Console Entra App Registration with Owner/Approver/Contributor/Reader App Roles (Entra handoff or pre-provisioned App ID supported)",
+    permRpTitle: "Azure Policy & Resource Providers",
+    permRpDesc: "No blocking Deny assignments; core providers registered (Microsoft.App, Microsoft.ContainerRegistry, Microsoft.ContainerService, Microsoft.DBforPostgreSQL, Microsoft.ManagedIdentity, Microsoft.Network, etc.)",
+    permStateReady: "Checked on preflight", permStateVerified: "✓ Verified", permStateHandoff: "1-time admin handoff", permStateMissing: "Missing permission",
     runtimePlatformLabel: "Deployment runtime platform", runtimePlatformAria: "Deployment runtime platform",
     readOnlyTargetAria: "Read-only deployment target",
     runtimeAksTitle: "AKS (Azure Kubernetes Service)", recommendedTag: "Recommended",
@@ -233,6 +242,14 @@
     copyDiagnostics: "진단 JSON 복사", copiedDiagnostics: "복사됨!",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
     rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", failureDiagTitle: "실패 원인 진단 및 복구 가이드",
+    handoffDiagTitle: "외부 관리자 권한 위임 체크포인트 (분리 권한)",
+    handoffPhase: "관리자 작업 대기",
+    verifyHandoff: "권한 반영 확인", verifyingHandoff: "확인 중...",
+    recoveryHandoffTitle: "관리자 작업 완료 후 재개",
+    recoveryHandoffHelp: "분리 권한 설치가 정상 체크포인트에서 일시 중지되었습니다. 해당 권한 관리자가 아래 CLI를 실행한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요.",
+    consoleEntraAppIdLabel: "사전 등록된 Entra App ID (선택 · 권한 분리 고객사용)",
+    consoleEntraAppIdHelp: "비워 두면 Entra Easy Auth 앱을 자동으로 생성/재사용합니다. 고객사 Entra 관리자가 미리 앱을 등록하고 소유자로 지정해 준 경우 Application (client) ID를 입력하면 Entra 핸드오프 없이 진행됩니다.",
+    invalidConsoleEntraAppId: "유효한 UUID 형식의 Entra Application (client) ID를 입력하세요.",
     failureHandoffTitle: "권한이 있는 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
     abortPrompt: "진행 중인 부트스트랩을 안전하게 중단하려면 정확히 ABORT 를 입력하세요:",
     abortConfirmBtn: "중단 확인", abortCancelBtn: "취소",
@@ -419,18 +436,19 @@
     railRuntime: "배포 런타임", railSubscription: "구독", railRegion: "대상 리전", railArtifacts: "아티팩트",
     notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "서명 이미지", unavailable: "사용할 수 없음",
     permRequired: "필요한 Azure 권한 안내", permConnected: "Azure 계정 연결됨", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
-    permSummaryDefault: "구독 Owner/Contributor · UAMI RBAC 위임 · Entra ID 앱/그룹 · 18개 리소스 공급자는 배포 직전 사전 점검에서 자동 확인됩니다.",
+    permSplitBadge: "분리 권한(협업 설치) 모드",
+    permSummaryDefault: "구독 리소스 배포(Contributor/Owner) · UAMI RBAC 위임(Contributor 시 1회 핸드오프) · Entra Easy Auth 앱 · 필수 리소스 공급자를 배포 전 사전 점검에서 확인합니다.",
     showPermDetails: "권한 상세 보기", hidePermDetails: "상세 접기",
     showRailSummary: "요약 상세 보기", hideRailSummary: "요약 상세 접기",
     permSubTitle: "구독 리소스 프로비저닝 권한",
-    permSubDesc: "운영/앱 리소스 그룹, VNet, Bastion, AKS/ACA, PostgreSQL, Key Vault 생성 (Owner 또는 Contributor)",
+    permSubDesc: "리소스 그룹, VNet, ACR, ACA/AKS, PostgreSQL, 스토리지, 관리 ID 생성 (Owner 또는 Contributor)",
     permUamiTitle: "Managed Identity RBAC 위임 권한",
-    permUamiDesc: "워크로드 UAMI에 Reader, AcrPull, Key Vault Secrets User 등 최소 권한 할당 (Owner 또는 User Access Admin)",
-    permEntraTitle: "Entra ID 앱 및 5개 RBAC 그룹",
-    permEntraDesc: "fdai-api, fdai-console-spa 등록 및 aw-owners·approvers·contributors·readers·break-glass 구성",
-    permRpTitle: "Azure Policy 및 18개 리소스 공급자",
-    permRpDesc: "차단 Deny 정책 없음 · Microsoft.ContainerService, Microsoft.App, Microsoft.DBforPostgreSQL, Microsoft.KeyVault 등록",
-    permStateReady: "사전 점검 예정", permStateVerified: "✓ 검증 완료",
+    permUamiDesc: "워크로드 UAMI에 AcrPull, Reader, Cognitive Services OpenAI User 및 선택 관측 읽기 권한 할당 (Owner 또는 User Access Admin · Contributor는 1회 CLI 핸드오프 지원)",
+    permEntraTitle: "Microsoft Entra ID Easy Auth 앱",
+    permEntraDesc: "Console Entra 앱 등록 및 Owner·Approver·Contributor·Reader App Role 구성 (Entra 핸드오프 또는 사전 등록 App ID 입력 지원)",
+    permRpTitle: "Azure Policy 및 필수 리소스 공급자",
+    permRpDesc: "차단 Deny 정책 없음 · Microsoft.App, Microsoft.ContainerRegistry, Microsoft.ContainerService, Microsoft.DBforPostgreSQL, Microsoft.ManagedIdentity, Microsoft.Network 등 필수 공급자 등록",
+    permStateReady: "사전 점검 예정", permStateVerified: "✓ 검증 완료", permStateHandoff: "관리자 1회 핸드오프", permStateMissing: "권한/등록 필요",
     runtimePlatformLabel: "배포 런타임 아키텍처 (ACA vs AKS)", runtimePlatformAria: "배포 런타임 플랫폼",
     readOnlyTargetAria: "읽기 전용 배포 대상",
     runtimeAksTitle: "AKS (Azure Kubernetes Service)", recommendedTag: "권장 · 기본값",
@@ -2107,6 +2125,7 @@
     if ($("card-target-hub")) $("card-target-hub").classList.toggle("is-selected", isHub);
     if ($("console-runtime-field")) $("console-runtime-field").hidden = isHub;
     if ($("console-edition-field")) $("console-edition-field").hidden = isHub;
+    if ($("console-entra-app-id-field")) $("console-entra-app-id-field").hidden = isHub;
     if ($("vnet-name-field")) $("vnet-name-field").hidden = isHub;
     if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = isHub;
     if ($("network-access-field")) $("network-access-field").hidden = isHub;
@@ -2388,12 +2407,25 @@
     }
     syncExecutionModeUi();
     const perms = tel?.permissions || null;
-    const permissionState = (id, verified, label = text("permStateVerified")) => {
+    const permissionState = (id, state, customLabel = null) => {
       const node = $(id);
       if (!node) return;
-      node.dataset.verified = String(verified);
-      setText(id, verified ? label : text("permStateReady"));
+      const isVerified = state === "verified" || state === true;
+      node.dataset.verified = String(isVerified);
+      node.dataset.state = typeof state === "string" ? state : (isVerified ? "verified" : "ready");
+      if (customLabel) {
+        setText(id, customLabel);
+      } else if (isVerified) {
+        setText(id, text("permStateVerified"));
+      } else if (state === "handoff_required" || state === "handoff") {
+        setText(id, text("permStateHandoff"));
+      } else if (state === "missing") {
+        setText(id, text("permStateMissing"));
+      } else {
+        setText(id, text("permStateReady"));
+      }
     };
+    const isSplitMode = Boolean(perms && perms.split_privilege_mode);
     const allPermissionsVerified = Boolean(
       perms && (
         perms.verified ||
@@ -2410,46 +2442,61 @@
     if ($("perm-strip")) {
       $("perm-strip").dataset.connected = String(accountConnected);
       $("perm-strip").dataset.verified = String(allPermissionsVerified);
+      $("perm-strip").dataset.split = String(isSplitMode);
     }
     if ($("perm-heading")) {
       $("perm-heading").dataset.verified = String(allPermissionsVerified);
       const headingKey = allPermissionsVerified
         ? "permVerified"
-        : (accountConnected ? "permConnected" : "permRequired");
+        : (isSplitMode ? "permSplitBadge" : (accountConnected ? "permConnected" : "permRequired"));
       $("perm-heading").dataset.i18n = headingKey;
       setText("perm-heading", text(headingKey));
     }
+    const preEntraAppConfigured = Boolean(status?.guided_profile?.console_entra_app_id);
     permissionState(
       "perm-sub-state",
-      Boolean(perms && (perms.verified || perms.subscription_role === "verified")),
+      perms?.verified ? "verified" : (perms?.subscription_role || "ready"),
     );
     permissionState(
       "perm-uami-state",
-      Boolean(perms && (perms.verified || perms.rbac_delegation === "verified")),
+      perms?.verified ? "verified" : (perms?.rbac_delegation === "handoff_required" ? "handoff" : (perms?.rbac_delegation || "ready")),
     );
     permissionState(
       "perm-entra-state",
-      Boolean(perms && (perms.verified || perms.entra_directory === "verified")),
+      preEntraAppConfigured
+        ? "verified"
+        : (perms?.verified ? "verified" : (perms?.entra_directory === "handoff_required" ? "handoff" : (perms?.entra_directory || "ready"))),
+      preEntraAppConfigured ? (locale === "ko" ? "✓ 사전 App ID 지정됨" : "✓ Pre-provisioned App ID") : null,
     );
+    const totalRp = perms?.total_providers || 12;
+    const regRp = perms?.registered_providers || 0;
     permissionState(
       "perm-rp-state",
-      Boolean(perms && (perms.verified || perms.policy_and_providers === "verified")),
-      locale === "ko"
-        ? `✓ ${perms?.registered_providers || 18}/18 등록됨`
-        : `✓ ${perms?.registered_providers || 18}/18 RP`,
+      perms?.verified ? "verified" : (perms?.policy_and_providers || "ready"),
+      perms?.probed
+        ? (perms.policy_and_providers === "verified"
+            ? (locale === "ko" ? `✓ ${regRp}/${totalRp} 등록됨` : `✓ ${regRp}/${totalRp} RP`)
+            : (locale === "ko" ? `${regRp}/${totalRp} 등록 (미등록 ${totalRp - regRp}개)` : `${regRp}/${totalRp} RP (${totalRp - regRp} missing)`))
+        : null,
     );
     if ($("perm-summary-text")) {
       if (allPermissionsVerified && connectedUser) {
         setText("perm-summary-text", locale === "ko"
-          ? `${connectedUser} · 구독 RBAC · UAMI 위임 · Entra ID 앱/그룹 · ${perms?.registered_providers || 18}개 RP 확인 완료`
-          : `${connectedUser} · Subscription RBAC · UAMI delegation · Entra ID apps/groups · ${perms?.registered_providers || 18} RPs verified`);
+          ? `${connectedUser} · 구독 RBAC · UAMI 위임 · Entra ID 앱 · ${regRp}/${totalRp} RP 확인 완료`
+          : `${connectedUser} · Subscription RBAC · UAMI delegation · Entra ID app · ${regRp}/${totalRp} RPs verified`);
+      } else if (perms?.probed && connectedUser) {
+        const probeDetail = (locale === "ko" && perms.detail_ko) ? perms.detail_ko : (perms.detail || "");
+        setText("perm-summary-text", probeDetail ? `${connectedUser} · ${probeDetail}` : connectedUser);
       } else if (connectedUser) {
         setText("perm-summary-text", locale === "ko"
-          ? `${connectedUser} 계정으로 연결됨 · 필요한 권한(RBAC · 18개 RP)은 배포 전 사전 점검에서 자동 확인됩니다`
-          : `Signed in as ${connectedUser} · Required RBAC and 18 RPs are verified automatically during preflight`);
+          ? `${connectedUser} 계정으로 연결됨 · 필요한 권한(RBAC · 필수 RP)은 배포 전 사전 점검에서 자동 확인됩니다`
+          : `Signed in as ${connectedUser} · Required RBAC and Resource Providers are verified automatically during preflight`);
       } else {
         setText("perm-summary-text", text("permSummaryDefault"));
       }
+    }
+    if ($("console-entra-app-id") && status?.guided_profile?.console_entra_app_id && !$("console-entra-app-id").value) {
+      $("console-entra-app-id").value = status.guided_profile.console_entra_app_id;
     }
   }
   let stageRenderKey = "";
@@ -2489,7 +2536,8 @@
         }
         const meter = $("provision-meter");
         if (meter) {
-          meter.className = `provision-meter${["failed", "blocked"].includes(status?.phase) ? " is-failed" : ""}${status?.phase === "ready" && status?.deployment_ready ? " is-done" : ""}`;
+          const isHandoffMeter = Boolean(status?.last_failure_diagnosis?.is_handoff || ["rbac_role_assignment_denied", "entra_app_permission_denied"].includes(status?.last_failure_diagnosis?.category));
+          meter.className = `provision-meter${isHandoffMeter ? " is-handoff" : (["failed", "blocked"].includes(status?.phase) ? " is-failed" : "")}${status?.phase === "ready" && status?.deployment_ready ? " is-done" : ""}`;
           meter.setAttribute("aria-valuenow", String(pct));
         }
         const fill = $("stage-progress-fill");
@@ -2979,11 +3027,20 @@
     $("skeleton").hidden = phase !== "working";
     $("status-live").setAttribute("aria-busy", String(phase === "working"));
     const isDryRunResult = isDryRunSuccess(status);
+    const diagInfo = status?.last_failure_diagnosis;
+    const isHandoffPause = Boolean(
+      diagInfo && typeof diagInfo === "object" && (
+        diagInfo.is_handoff === true ||
+        diagInfo.category === "rbac_role_assignment_denied" ||
+        diagInfo.category === "entra_app_permission_denied"
+      ) && ["blocked", "failed"].includes(phase)
+    );
     const phaseKey = phase === "review" ? "reviewPhase" :
       isDryRunResult ? "dryRunVerified" :
+      isHandoffPause ? "handoffPhase" :
       phase === "ready" && !status.deployment_ready ? "unverified" : phase;
     setText("phase", text(connected ? phaseKey : "disconnected"));
-    $("phase").dataset.phase = connected ? (isDryRunResult ? "ready" : phase) : "disconnected";
+    $("phase").dataset.phase = connected ? (isDryRunResult ? "ready" : (isHandoffPause ? "review" : phase)) : "disconnected";
     setText("message", localizeMessage(status.message) || text(phase === "review" ? "reviewPhase" : phase));
     $("request-meta").hidden = !status.request_id && !status.error_code;
     $("request-id").textContent = status.request_id || "-";
@@ -3117,14 +3174,45 @@
     updateEditionHint();
     const diagCard = $("failure-diagnosis-card");
     const diag = status?.last_failure_diagnosis;
+    const recoverySec = $("recovery-section");
+    if (recoverySec) {
+      recoverySec.dataset.handoff = String(isHandoffPause);
+      const recHeading = $("recovery-heading");
+      if (recHeading) {
+        const hk = isHandoffPause ? "recoveryHandoffTitle" : "recovery";
+        recHeading.dataset.i18n = hk;
+        recHeading.textContent = text(hk);
+      }
+      const recHelp = recoverySec.querySelector("p");
+      if (recHelp) {
+        const pk = isHandoffPause ? "recoveryHandoffHelp" : "recoveryHelp";
+        recHelp.dataset.i18n = pk;
+        recHelp.textContent = text(pk);
+      }
+    }
     if (diagCard) {
       if (diag && typeof diag === "object" && diag.category) {
         diagCard.hidden = false;
+        const cardHandoff = Boolean(diag.is_handoff || diag.category === "rbac_role_assignment_denied" || diag.category === "entra_app_permission_denied");
+        diagCard.dataset.handoff = String(cardHandoff);
+        if ($("failure-diag-heading")) {
+          const headingKey = cardHandoff ? "handoffDiagTitle" : "failureDiagTitle";
+          $("failure-diag-heading").dataset.i18n = headingKey;
+          $("failure-diag-heading").textContent = text(headingKey);
+        }
         if ($("failure-diag-badge")) {
           $("failure-diag-badge").textContent = `${diag.category}${diag.retryable ? (locale === "ko" ? " · 재시도 가능" : " · retryable") : ""}`;
         }
         if ($("failure-diag-text")) {
           $("failure-diag-text").textContent = (locale === "ko" && diag.remediation_ko) ? diag.remediation_ko : (diag.remediation || "");
+        }
+        const wrongRoleEl = $("failure-wrong-role-note");
+        if (wrongRoleEl) {
+          const noteTxt = (locale === "ko" && diag.handoff_wrong_role_note_ko)
+            ? diag.handoff_wrong_role_note_ko
+            : (diag.handoff_wrong_role_note || "");
+          wrongRoleEl.hidden = !noteTxt;
+          wrongRoleEl.textContent = noteTxt;
         }
         const handoffBox = $("failure-handoff-box");
         const handoffCmds = typeof diag.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
@@ -3140,6 +3228,43 @@
             if ($("failure-handoff-code")) {
               $("failure-handoff-code").textContent = handoffCmds;
             }
+          }
+        }
+        const verifyBtn = $("verify-handoff-btn");
+        if (verifyBtn) {
+          verifyBtn.hidden = !cardHandoff || !handoffCmds;
+          verifyBtn.disabled = pending;
+          verifyBtn.textContent = pending && status?.action === "verify_handoff" ? text("verifyingHandoff") : text("verifyHandoff");
+        }
+        const hvPanel = $("handoff-verify-panel");
+        const hv = status?.handoff_verification;
+        if (hvPanel) {
+          if (hv && typeof hv === "object" && Array.isArray(hv.items)) {
+            hvPanel.hidden = false;
+            hvPanel.dataset.verified = String(Boolean(hv.verified));
+            if ($("handoff-verify-summary")) {
+              $("handoff-verify-summary").textContent = (locale === "ko" && hv.summary_ko) ? hv.summary_ko : (hv.summary || "");
+            }
+            const listEl = $("handoff-verify-list");
+            if (listEl) {
+              listEl.replaceChildren();
+              for (const item of hv.items) {
+                const li = document.createElement("li");
+                li.className = "handoff-verify-item";
+                li.dataset.verified = String(Boolean(item.verified));
+                const left = document.createElement("span");
+                left.textContent = `${item.verified ? "✓" : "○"} ${item.label || ""}`;
+                const right = document.createElement("span");
+                right.className = "handoff-tag";
+                right.textContent = item.required
+                  ? (locale === "ko" ? "필수" : "required")
+                  : (locale === "ko" ? "선택" : "optional");
+                li.append(left, right);
+                listEl.append(li);
+              }
+            }
+          } else {
+            hvPanel.hidden = true;
           }
         }
       } else {
@@ -3918,6 +4043,17 @@
       }
     }
     if (privateNetErr) privateNetErr.hidden = true;
+    const consoleEntraAppId = ($("console-entra-app-id")?.value || "").trim();
+    const consoleEntraErr = $("console-entra-app-id-error");
+    if (consoleEntraAppId && !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(consoleEntraAppId)) {
+      if (consoleEntraErr) {
+        consoleEntraErr.textContent = text("invalidConsoleEntraAppId");
+        consoleEntraErr.hidden = false;
+      }
+      $("console-entra-app-id")?.focus();
+      return;
+    }
+    if (consoleEntraErr) consoleEntraErr.hidden = true;
     const relChoice = getSelectedReleaseInfo();
     const payload = {
       runtime_platform: runtimePlatform,
@@ -3930,6 +4066,7 @@
       private_dns_mode: privateDnsMode,
       private_dns_resource_group: privateDnsMode === "existing" ? privateDnsRg : "",
       console_allowed_cidrs: networkAccessMode === "private-backends" ? consoleAllowedCidrs : "",
+      console_entra_app_id: consoleEntraAppId || "",
     };
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
@@ -3965,6 +4102,9 @@
       controls();
     }, listenerOpts);
   });
+  if ($("verify-handoff-btn")) {
+    $("verify-handoff-btn").addEventListener("click", () => action("verify_handoff"), listenerOpts);
+  }
   if ($("copy-failure-handoff")) {
     $("copy-failure-handoff").addEventListener("click", () => {
       const val = status?.last_failure_diagnosis?.handoff_commands || "";

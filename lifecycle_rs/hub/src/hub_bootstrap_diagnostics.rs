@@ -12,6 +12,42 @@ pub(super) async fn handle_setup_api_preflight(
     {
         return json_resp(status, &json!({"error": code}));
     }
+    let probe_target = {
+        let Ok(mut guard) = ctx.session.write() else {
+            return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+        };
+        sync_accounts_with_hub_entra(&mut guard, &ctx.hub);
+        let (sub_id, _) = guard.active_subscription();
+        let user = guard
+            .accounts
+            .first()
+            .and_then(|a| a.get("user"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let needs_probe = sub_id.as_deref().is_some_and(|sid| {
+            guard
+                .permissions_probe
+                .as_ref()
+                .is_none_or(|p| p.subscription_id != sid)
+        });
+        if needs_probe {
+            sub_id.map(|sid| (sid, user))
+        } else {
+            None
+        }
+    };
+    if let Some((sid, user)) = probe_target {
+        if let Some(probed) = crate::hub_bootstrap_permissions::probe_azure_bootstrap_permissions(
+            &sid,
+            user.as_deref(),
+        )
+        .await
+        {
+            if let Ok(mut guard) = ctx.session.write() {
+                guard.permissions_probe = Some(probed);
+            }
+        }
+    }
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
     };
@@ -100,7 +136,7 @@ pub(super) async fn handle_setup_api_preflight(
     let rg_is_custom = rg_mode == "custom" || guard.naming.is_custom_active();
     let vnet_cidr_en = guard.vnet_cidr.as_deref().unwrap_or("auto-select free /24");
     let vnet_cidr_ko = guard.vnet_cidr.as_deref().unwrap_or("빈 /24 자동 선택");
-    let checks = vec![
+    let mut checks = vec![
         json!({
             "id": "azure-subscription",
             "label": "Active Azure CLI subscription",
@@ -250,6 +286,89 @@ pub(super) async fn handle_setup_api_preflight(
             "detail_ko": "128비트 논스, 15분 검토 만료 시간, 상수 시간 확인 검증",
         }),
     ];
+    if let Some(ref probe) = guard.permissions_probe {
+        checks.push(json!({
+            "id": "azure-rbac-delegation",
+            "label": "Azure subscription RBAC & UAMI delegation",
+            "label_ko": "Azure 구독 RBAC 및 관리 ID 권한 위임",
+            "status": if probe.subscription_role == "missing" {
+                "fail"
+            } else if probe.rbac_delegation == "verified" {
+                "pass"
+            } else {
+                "warn"
+            },
+            "detail": if probe.subscription_role == "missing" {
+                String::from("Signed-in account lacks Contributor/Owner resource provisioning permissions on this subscription.")
+            } else if probe.rbac_delegation == "verified" {
+                String::from("Signed-in account holds both resource provisioning and roleAssignments/write permissions.")
+            } else {
+                String::from("Contributor split-privilege mode detected: deployment will pause once for Azure Subscription Owner / User Access Administrator to run RBAC commands.")
+            },
+            "detail_ko": if probe.subscription_role == "missing" {
+                String::from("로그인된 계정에 구독 리소스 배포 권한(Contributor/Owner)이 없습니다.")
+            } else if probe.rbac_delegation == "verified" {
+                String::from("로그인된 계정에 리소스 배포와 RBAC 역할 할당(roleAssignments/write) 권한이 모두 확인되었습니다.")
+            } else {
+                String::from("Contributor 분리 권한(협업 설치) 모드: 배포 중 Azure 구독 Owner 또는 User Access Administrator의 RBAC CLI 1회 실행이 필요합니다.")
+            },
+        }));
+        let pre_app_configured = guard.console_entra_app_id.as_deref().is_some_and(|s| !s.is_empty());
+        checks.push(json!({
+            "id": "entra-app-registration",
+            "label": "Microsoft Entra ID Easy Auth app registration",
+            "label_ko": "Microsoft Entra ID Easy Auth 앱 등록 권한",
+            "status": if pre_app_configured || probe.entra_directory == "verified" {
+                "pass"
+            } else {
+                "warn"
+            },
+            "detail": if pre_app_configured {
+                format!("Pre-provisioned Entra App ID configured ({})", guard.console_entra_app_id.as_deref().unwrap_or(""))
+            } else if probe.entra_directory == "verified" {
+                String::from("Signed-in account can create and configure Microsoft Entra ID app registrations.")
+            } else if probe.entra_directory == "handoff_required" {
+                String::from("Tenant restricts regular users from creating Entra apps: enter a pre-provisioned Entra App ID in Step 2 or have an Entra Cloud Application Administrator run the 1-time handoff CLI.")
+            } else {
+                String::from("Entra directory policy could not be read; app creation permission will be verified during deployment (or supply a pre-provisioned Entra App ID in Step 2).")
+            },
+            "detail_ko": if pre_app_configured {
+                format!("사전 등록된 Entra App ID가 설정되었습니다 ({})", guard.console_entra_app_id.as_deref().unwrap_or(""))
+            } else if probe.entra_directory == "verified" {
+                String::from("로그인된 계정으로 Microsoft Entra ID 앱 등록 및 구성이 가능합니다.")
+            } else if probe.entra_directory == "handoff_required" {
+                String::from("테넌트 정책상 일반 사용자의 Entra 앱 생성이 제한되어 있습니다. 2단계에 기존 Entra App ID를 입력하거나 Entra 관리자의 1회 CLI 실행이 필요합니다.")
+            } else {
+                String::from("Entra 디렉터리 정책을 조회할 수 없어 배포 단계에서 앱 생성 권한을 확인합니다 (2단계에 기존 Entra App ID 사전 입력 가능).")
+            },
+        }));
+        checks.push(json!({
+            "id": "azure-resource-providers",
+            "label": "Required Azure Resource Providers",
+            "label_ko": "필수 Azure 리소스 공급자(RP) 등록 상태",
+            "status": if probe.policy_and_providers == "verified" { "pass" } else { "warn" },
+            "detail": if probe.missing_providers.is_empty() {
+                format!("{}/{} core Azure Resource Providers registered", probe.registered_providers, probe.total_providers)
+            } else {
+                format!(
+                    "{}/{} registered · missing: {}",
+                    probe.registered_providers,
+                    probe.total_providers,
+                    probe.missing_providers.join(", ")
+                )
+            },
+            "detail_ko": if probe.missing_providers.is_empty() {
+                format!("필수 Azure 리소스 공급자 {}/{}개 등록 완료", probe.registered_providers, probe.total_providers)
+            } else {
+                format!(
+                    "{}/{}개 등록됨 · 미등록: {}",
+                    probe.registered_providers,
+                    probe.total_providers,
+                    probe.missing_providers.join(", ")
+                )
+            },
+        }));
+    }
     let ready_for_plan =
         matrix_ok && rg_ok && vnet_ok && net_mode_ok && naming_ok && hub_url_ok && edition_ok;
     json_resp(
@@ -258,6 +377,7 @@ pub(super) async fn handle_setup_api_preflight(
             "schema_version": "fdai.bootstrap-preflight.v1",
             "checked_at": format_unix_rfc3339(now_unix_secs()),
             "ready_for_plan": ready_for_plan,
+            "permissions_probe": guard.permissions_probe,
             "toolchain": toolchain,
             "toolchain_meta": toolchain_meta,
             "checks": checks,
@@ -906,4 +1026,209 @@ pub(super) async fn handle_setup_api_releases(
             "available_releases": available,
         }),
     )
+}
+
+pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &LifecycleHubState) -> Value {
+    let active_entra = st.entra_session.read().ok().and_then(|g| g.clone());
+    let (active_sub_id, _active_sub_name) = s.active_subscription();
+    let (effective_rg, rg_mode, default_rg) = s.effective_resource_group_for(
+        &s.runtime_platform,
+        &s.region,
+        active_sub_id.as_deref(),
+    );
+    let sel_for_plan = BootstrapMatrixSelection {
+        runtime_platform: s.runtime_platform.clone(),
+        database_placement: s.database_placement.clone(),
+        deployment_mode: s.deployment_mode.clone(),
+        region: s.region.clone(),
+    };
+    let planned_resources = resolve_planned_resources_with_network(
+        &sel_for_plan,
+        active_sub_id.as_deref(),
+        s.resource_group.as_deref(),
+        s.vnet_name.as_deref(),
+        s.vnet_cidr.as_deref(),
+        &s.network_access_mode,
+        &s.naming,
+    );
+    let effective_rg = if s.naming.is_custom_active() {
+        planned_resources
+            .iter()
+            .find(|r| r.key == "resource_group")
+            .map(|r| r.name.clone())
+            .unwrap_or(effective_rg)
+    } else {
+        effective_rg
+    };
+    let rg_mode = if rg_mode == "custom" || (s.naming.is_custom_active() && effective_rg != default_rg) {
+        "custom"
+    } else {
+        "auto"
+    };
+    let default_vnet_name = planned_resources
+        .iter()
+        .find(|r| r.key == "vnet")
+        .map(|r| r.name.clone())
+        .unwrap_or_else(|| {
+            let rt_slug = if s.runtime_platform == "container-apps" { "aca" } else { "aks" };
+            format!("vnet-fdai-{rt_slug}-{}", crate::hub_bootstrap_naming::region_short_token(&s.region))
+        });
+    let effective_vnet_name = s
+        .vnet_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| default_vnet_name.clone());
+    let vnet_name_mode = if s.vnet_name.as_deref().is_some_and(|v| !v.trim().is_empty())
+        || s.naming.is_custom_active()
+    {
+        "custom"
+    } else {
+        "auto"
+    };
+    let telemetry = build_bootstrap_telemetry_with_permissions(
+        active_entra.as_ref().map(|e| e.principal.as_str()),
+        active_entra.as_ref().map(|e| e.auth_method.as_str()),
+        &s.accounts,
+        &s.runtime_platform,
+        &s.region,
+        s.permissions_probe.as_ref(),
+    );
+    let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
+    let available_releases = collect_sorted_available_releases(s, st);
+    let effective_hub_app_name = s.effective_hub_app_name(&s.region, active_sub_id.as_deref());
+    let hub_entra_handoff = if s.install_target == "lifecycle-hub" {
+        Some(build_hub_entra_handoff_payload(s.console_url.as_deref(), &effective_rg, &effective_hub_app_name, s.hub_entra_tenant_id.as_deref(), s.hub_entra_client_id.as_deref(), s.hub_entra_operator_scope.as_deref(), s.hub_entra_operator_ids.as_deref(), s.hub_entra_bound))
+    } else { None };
+    let guided_profile = json!({
+        "install_target": s.install_target,
+        "hub_app_name": effective_hub_app_name,
+        "hub_image": s.hub_image,
+        "hub_entra": {
+            "tenant_id": s.hub_entra_tenant_id,
+            "client_id": s.hub_entra_client_id,
+            "operator_scope": s.hub_entra_operator_scope,
+            "operator_ids": s.hub_entra_operator_ids,
+            "bound": s.hub_entra_bound
+        },
+        "region": s.region,
+        "resource_group": effective_rg,
+        "default_resource_group": default_rg,
+        "resource_group_mode": rg_mode,
+        "vnet_name": s.vnet_name,
+        "default_vnet_name": default_vnet_name,
+        "effective_vnet_name": effective_vnet_name,
+        "vnet_name_mode": vnet_name_mode,
+        "vnet_cidr": s.vnet_cidr,
+        "network_access_mode": s.network_access_mode,
+        "private_dns_mode": s.private_dns_mode,
+        "private_dns_resource_group": s.private_dns_resource_group,
+        "console_allowed_cidrs": s.console_allowed_cidrs,
+        "console_entra_app_id": s.console_entra_app_id,
+        "naming": s.naming,
+        "planned_resources": planned_resources_to_json(&planned_resources),
+        "fixed_resources": fixed_azure_resources_with_network(&sel_for_plan, &s.network_access_mode),
+        "network_whitelist": build_session_network_whitelist(s, st, &sel_for_plan, &effective_rg, Some(&effective_vnet_name), &effective_hub_app_name, &planned_resources, true),
+        "runtime_platform": s.runtime_platform,
+        "database_placement": s.database_placement,
+        "deployment_mode": s.deployment_mode,
+        "monthly_cost_ceiling": s.monthly_cost_ceiling,
+        "artifact_source": "hub",
+        "release_hub_url": effective_release_hub_url,
+        "release_version": s.release_version,
+        "release_channel": s.release_channel,
+        "edition": s.edition,
+        "default_lang": s.default_lang,
+        "edition_watermark_free": s.edition == "lite-observe-alert"
+            || s.stencil_profile_summary
+                .as_ref()
+                .and_then(|v| v.get("watermark_free"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        "stencil_profile_loaded": s.stencil_profile_json.is_some(),
+        "stencil_profile_summary": s.stencil_profile_summary,
+        "approval_mode": "continuous",
+        "trust_configured": true,
+        "same_region_colocation": true
+    });
+    let supported_matrix = json!({
+        "install_targets": ["console", "lifecycle-hub"],
+        "runtimes": ["container-apps", "aks"],
+        "databases": {
+            "container-apps": ["postgres-aca", "postgres-flex"],
+            "aks": ["postgres-flex", "postgres-aks"]
+        },
+        "deployment_modes": ["production", "test"],
+        "editions": [
+            "lite-observe-alert",
+            "standard-sre",
+            "full-enterprise",
+            "role-sre-agent",
+            "role-change-management",
+            "role-security-watch",
+            "role-finops-cost"
+        ]
+    });
+    json!({
+        "phase": s.phase,
+        "csrf_token": s.csrf_token,
+        "request_id": s.request_id,
+        "action": s.action,
+        "error_code": s.error_code,
+        "console_url": s.console_url,
+        "message": s.message,
+        "deployment_ready": s.deployment_ready,
+        "accounts": s.accounts,
+        "entra_session": active_entra,
+        "telemetry": telemetry,
+        "hub_key_id": st.hub_key_id,
+        "dev_channel_enabled": st.dev_channel_enabled,
+        "allowed_channels": st.allowed_channels(),
+        "available_releases": available_releases,
+        "guided_profile": guided_profile,
+        "log_count": s.logs.len(),
+        "supported_matrix": supported_matrix,
+        "review": s.review,
+        "last_decision": s.last_decision,
+        "last_failure_diagnosis": s.last_failure_diagnosis,
+        "handoff_verification": s.handoff_verification,
+        "hub_entra_handoff": hub_entra_handoff,
+        "execution": s.execution
+    })
+}
+
+pub(super) async fn handle_verify_handoff_action(ctx: &Arc<BootstrapContext>) -> Response {
+    let verify_input = {
+        let Ok(guard) = ctx.session.read() else {
+            return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+        };
+        let diag = guard.last_failure_diagnosis.as_ref();
+        let category = diag
+            .and_then(|d| d.get("category"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let commands = diag
+            .and_then(|d| d.get("handoff_commands"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let (active_sub_id, _) = guard.active_subscription();
+        (category, commands, active_sub_id)
+    };
+    let (Some(category), Some(commands), active_sub_id) = verify_input else {
+        return json_resp(StatusCode::CONFLICT, &json!({"error": "no_active_handoff_to_verify"}));
+    };
+    let result = verify_privileged_handoff(&category, &commands, active_sub_id.as_deref()).await;
+    let Ok(mut guard) = ctx.session.write() else {
+        return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+    };
+    guard.action = Some(String::from("verify_handoff"));
+    guard.message = result.summary.clone();
+    guard.push_log(
+        if result.verified { "info" } else { "warn" },
+        "verify_handoff",
+        &result.summary,
+    );
+    guard.handoff_verification = Some(result);
+    json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
 }

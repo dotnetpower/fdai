@@ -8,7 +8,7 @@
 //! - Strict boolean `approved` + `request_id` + `review_id` + constant-time `digest` & `confirmation` verification.
 
 use crate::hub_bootstrap_exec::{
-    build_bootstrap_telemetry, build_inspect_summary,
+    build_bootstrap_telemetry_with_permissions, build_inspect_summary,
     build_rollback_plan_payload_with_target_and_app, classify_bootstrap_failure,
     extract_verified_console_url, prepare_exec_spec_with_target, prepare_lifecycle_hub_exec_spec,
     probe_active_azure_accounts_with_preference, probe_local_toolchain,
@@ -16,6 +16,10 @@ use crate::hub_bootstrap_exec::{
     run_exec_spec_with_serial,
     sync_hub_entra_from_account, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
     BootstrapExecutionRecord, LifecycleHubExecTarget, DEFAULT_EXEC_TIMEOUT_SECS,
+};
+use crate::hub_bootstrap_permissions::{
+    probe_azure_bootstrap_permissions, verify_privileged_handoff, AzurePermissionsProbe,
+    HandoffVerificationResult,
 };
 use crate::hub_state::{
     format_unix_rfc3339, now_unix_secs, sha256_hex, LifecycleHubState, DEFAULT_RELEASE_HUB_ENDPOINT,
@@ -366,6 +370,7 @@ struct BootstrapSessionState {
     private_dns_mode: String,
     private_dns_resource_group: Option<String>,
     console_allowed_cidrs: Option<String>,
+    console_entra_app_id: Option<String>,
     naming: NamingConvention,
     monthly_cost_ceiling: u64,
     release_hub_url: String,
@@ -385,6 +390,8 @@ struct BootstrapSessionState {
     review_expires_at_unix: Option<u64>,
     last_decision: Option<Value>,
     last_failure_diagnosis: Option<Value>,
+    permissions_probe: Option<AzurePermissionsProbe>,
+    handoff_verification: Option<HandoffVerificationResult>,
     execution: Option<BootstrapExecutionRecord>,
 }
 
@@ -507,6 +514,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         private_dns_mode: defaults.private_dns_mode,
         private_dns_resource_group: defaults.private_dns_resource_group,
         console_allowed_cidrs: defaults.console_allowed_cidrs,
+        console_entra_app_id: None,
         naming: NamingConvention::default(),
         monthly_cost_ceiling: 1500,
         release_hub_url: defaults.release_hub_url,
@@ -532,6 +540,8 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         review_expires_at_unix: None,
         last_decision: None,
         last_failure_diagnosis: None,
+        permissions_probe: None,
+        handoff_verification: None,
         execution: None,
     }
 }
@@ -687,164 +697,7 @@ fn resolve_effective_release_hub_url(s: &BootstrapSessionState, st: &LifecycleHu
 }
 
 fn render_status_payload(s: &BootstrapSessionState, st: &LifecycleHubState) -> Value {
-    let active_entra = st.entra_session.read().ok().and_then(|g| g.clone());
-    let (active_sub_id, _active_sub_name) = s.active_subscription();
-    let (effective_rg, rg_mode, default_rg) = s.effective_resource_group_for(
-        &s.runtime_platform,
-        &s.region,
-        active_sub_id.as_deref(),
-    );
-    let sel_for_plan = BootstrapMatrixSelection {
-        runtime_platform: s.runtime_platform.clone(),
-        database_placement: s.database_placement.clone(),
-        deployment_mode: s.deployment_mode.clone(),
-        region: s.region.clone(),
-    };
-    let planned_resources = resolve_planned_resources_with_network(
-        &sel_for_plan,
-        active_sub_id.as_deref(),
-        s.resource_group.as_deref(),
-        s.vnet_name.as_deref(),
-        s.vnet_cidr.as_deref(),
-        &s.network_access_mode,
-        &s.naming,
-    );
-    let effective_rg = if s.naming.is_custom_active() {
-        planned_resources
-            .iter()
-            .find(|r| r.key == "resource_group")
-            .map(|r| r.name.clone())
-            .unwrap_or(effective_rg)
-    } else {
-        effective_rg
-    };
-    let rg_mode = if rg_mode == "custom" || (s.naming.is_custom_active() && effective_rg != default_rg) {
-        "custom"
-    } else {
-        "auto"
-    };
-    let default_vnet_name = planned_resources
-        .iter()
-        .find(|r| r.key == "vnet")
-        .map(|r| r.name.clone())
-        .unwrap_or_else(|| {
-            let rt_slug = if s.runtime_platform == "container-apps" { "aca" } else { "aks" };
-            format!("vnet-fdai-{rt_slug}-{}", crate::hub_bootstrap_naming::region_short_token(&s.region))
-        });
-    let effective_vnet_name = s
-        .vnet_name
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| default_vnet_name.clone());
-    let vnet_name_mode = if s.vnet_name.as_deref().is_some_and(|v| !v.trim().is_empty())
-        || s.naming.is_custom_active()
-    {
-        "custom"
-    } else {
-        "auto"
-    };
-    let telemetry = build_bootstrap_telemetry(active_entra.as_ref().map(|e| e.principal.as_str()), active_entra.as_ref().map(|e| e.auth_method.as_str()), &s.accounts, &s.runtime_platform, &s.region);
-    let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
-    let available_releases = diagnostics::collect_sorted_available_releases(s, st);
-    let effective_hub_app_name = s.effective_hub_app_name(&s.region, active_sub_id.as_deref());
-    let hub_entra_handoff = if s.install_target == "lifecycle-hub" {
-        Some(build_hub_entra_handoff_payload(s.console_url.as_deref(), &effective_rg, &effective_hub_app_name, s.hub_entra_tenant_id.as_deref(), s.hub_entra_client_id.as_deref(), s.hub_entra_operator_scope.as_deref(), s.hub_entra_operator_ids.as_deref(), s.hub_entra_bound))
-    } else { None };
-    let guided_profile = json!({
-        "install_target": s.install_target,
-        "hub_app_name": effective_hub_app_name,
-        "hub_image": s.hub_image,
-        "hub_entra": {
-            "tenant_id": s.hub_entra_tenant_id,
-            "client_id": s.hub_entra_client_id,
-            "operator_scope": s.hub_entra_operator_scope,
-            "operator_ids": s.hub_entra_operator_ids,
-            "bound": s.hub_entra_bound
-        },
-        "region": s.region,
-        "resource_group": effective_rg,
-        "default_resource_group": default_rg,
-        "resource_group_mode": rg_mode,
-        "vnet_name": s.vnet_name,
-        "default_vnet_name": default_vnet_name,
-        "effective_vnet_name": effective_vnet_name,
-        "vnet_name_mode": vnet_name_mode,
-        "vnet_cidr": s.vnet_cidr,
-        "network_access_mode": s.network_access_mode,
-        "private_dns_mode": s.private_dns_mode,
-        "private_dns_resource_group": s.private_dns_resource_group,
-        "console_allowed_cidrs": s.console_allowed_cidrs,
-        "naming": s.naming,
-        "planned_resources": planned_resources_to_json(&planned_resources),
-        "fixed_resources": fixed_azure_resources_with_network(&sel_for_plan, &s.network_access_mode),
-        "network_whitelist": diagnostics::build_session_network_whitelist(s, st, &sel_for_plan, &effective_rg, Some(&effective_vnet_name), &effective_hub_app_name, &planned_resources, true),
-        "runtime_platform": s.runtime_platform,
-        "database_placement": s.database_placement,
-        "deployment_mode": s.deployment_mode,
-        "monthly_cost_ceiling": s.monthly_cost_ceiling,
-        "artifact_source": "hub",
-        "release_hub_url": effective_release_hub_url,
-        "release_version": s.release_version,
-        "release_channel": s.release_channel,
-        "edition": s.edition,
-        "default_lang": s.default_lang,
-        "edition_watermark_free": s.edition == "lite-observe-alert"
-            || s.stencil_profile_summary
-                .as_ref()
-                .and_then(|v| v.get("watermark_free"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-        "stencil_profile_loaded": s.stencil_profile_json.is_some(),
-        "stencil_profile_summary": s.stencil_profile_summary,
-        "approval_mode": "continuous",
-        "trust_configured": true,
-        "same_region_colocation": true
-    });
-    let supported_matrix = json!({
-        "install_targets": ["console", "lifecycle-hub"],
-        "runtimes": ["container-apps", "aks"],
-        "databases": {
-            "container-apps": ["postgres-aca", "postgres-flex"],
-            "aks": ["postgres-flex", "postgres-aks"]
-        },
-        "deployment_modes": ["production", "test"],
-        "editions": [
-            "lite-observe-alert",
-            "standard-sre",
-            "full-enterprise",
-            "role-sre-agent",
-            "role-change-management",
-            "role-security-watch",
-            "role-finops-cost"
-        ]
-    });
-    json!({
-        "phase": s.phase,
-        "csrf_token": s.csrf_token,
-        "request_id": s.request_id,
-        "action": s.action,
-        "error_code": s.error_code,
-        "console_url": s.console_url,
-        "message": s.message,
-        "deployment_ready": s.deployment_ready,
-        "accounts": s.accounts,
-        "entra_session": active_entra,
-        "telemetry": telemetry,
-        "hub_key_id": st.hub_key_id,
-        "dev_channel_enabled": st.dev_channel_enabled,
-        "allowed_channels": st.allowed_channels(),
-        "available_releases": available_releases,
-        "guided_profile": guided_profile,
-        "log_count": s.logs.len(),
-        "supported_matrix": supported_matrix,
-        "review": s.review,
-        "last_decision": s.last_decision,
-        "last_failure_diagnosis": s.last_failure_diagnosis,
-        "hub_entra_handoff": hub_entra_handoff,
-        "execution": s.execution
-    })
+    diagnostics::render_status_payload_impl(s, st)
 }
 
 async fn handle_setup_index() -> Response {
@@ -952,8 +805,15 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 }).await;
                 let refreshed = probe_active_azure_accounts_with_preference(None, tenant_bg.as_deref()).await;
                 if let Some(first) = refreshed.first() { sync_hub_entra_from_account(&ctx_bg.hub, first); }
+                let perm_probe = if let Some(first) = refreshed.first() {
+                    let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
+                    let user = first.get("user").and_then(Value::as_str);
+                    probe_azure_bootstrap_permissions(sub_id, user).await
+                } else {
+                    None
+                };
                 if let Ok(mut s) = ctx_bg.session.write() {
-                    s.accounts = refreshed; s.phase = String::from("idle");
+                    s.accounts = refreshed; s.permissions_probe = perm_probe; s.phase = String::from("idle");
                     match res {
                         Ok(_) if !s.accounts.is_empty() => { s.error_code = None; s.message = String::from("Signed in. Review the active subscription and choose AKS or ACA."); s.push_log("info", "login", "Azure CLI sign-in succeeded and subscription refreshed."); }
                         Ok(_) => { s.message = String::from("Signed in, but no enabled Azure subscription was returned. Refresh after selecting a subscription."); s.push_log("warn", "login", "Azure sign-in completed with 0 subscriptions."); }
@@ -966,12 +826,23 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             return json_resp(StatusCode::OK, &resp_val);
         }
         if let Some(first) = probed.first() { sync_hub_entra_from_account(&ctx.hub, first); }
+        let perm_probe = if let Some(first) = probed.first() {
+            let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
+            let user = first.get("user").and_then(Value::as_str);
+            probe_azure_bootstrap_permissions(sub_id, user).await
+        } else {
+            None
+        };
         let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
-        guard.action = Some(action.to_string()); guard.accounts = probed; guard.error_code = None;
+        guard.action = Some(action.to_string()); guard.accounts = probed; guard.permissions_probe = perm_probe; guard.error_code = None;
         guard.message = if guard.accounts.is_empty() { String::from("No active Azure CLI subscription detected locally. Run `az login` and refresh.") }
             else if action == "login" { guard.push_log("info", "login", "Synced active Azure subscription with Lifecycle Hub session."); String::from("Signed in. Review the active subscription and choose AKS or ACA.") }
             else { guard.push_log("info", "accounts", "Refreshed active read-only Azure CLI subscription."); String::from("Active Azure subscription refreshed.") };
         return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
+    }
+
+    if action == "verify_handoff" {
+        return diagnostics::handle_verify_handoff_action(&ctx).await;
     }
 
     let Ok(mut guard) = ctx.session.write() else {
@@ -1193,6 +1064,22 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             if let Err(code) = always_on::apply_hub_target_fields(&mut guard, &payload) {
                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
             }
+            if let Some(raw_app) = payload.get("console_entra_app_id") {
+                if raw_app.is_null() {
+                    guard.console_entra_app_id = None;
+                } else if let Some(s) = raw_app.as_str() {
+                    match crate::hub_bootstrap_validation::validate_optional_uuid(s, "invalid_console_entra_app_id") {
+                        Ok(valid) => {
+                            guard.console_entra_app_id = if valid.is_empty() { None } else { Some(valid) };
+                        }
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
+                } else {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_console_entra_app_id"}));
+                }
+            }
             guard.install_target = install_target.clone();
             guard.runtime_platform = sel.runtime_platform.clone();
             guard.database_placement = sel.database_placement.clone();
@@ -1391,7 +1278,12 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     guard.private_dns_mode,
                     guard.private_dns_resource_group.as_deref().unwrap_or(""),
                     guard.console_allowed_cidrs.as_deref().unwrap_or(""),
-                    format!("{}|{}", guard.naming.digest_fragment(), planned_digest_part)
+                    format!(
+                        "{}|{}|{}",
+                        guard.naming.digest_fragment(),
+                        planned_digest_part,
+                        guard.console_entra_app_id.as_deref().unwrap_or("")
+                    )
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
                 let req_id = format!("req-{}", &sha256_hex(digest.as_bytes())[..12]);
@@ -1468,6 +1360,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "private_dns_mode": guard.private_dns_mode,
                         "private_dns_resource_group": guard.private_dns_resource_group,
                         "console_allowed_cidrs": guard.console_allowed_cidrs,
+                        "console_entra_app_id": guard.console_entra_app_id,
                     },
                 }));
             } else {
@@ -1507,6 +1400,8 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 guard.review_id = None;
                 guard.review_nonce = None;
                 guard.review_expires_at_unix = None;
+                guard.last_failure_diagnosis = None;
+                guard.handoff_verification = None;
                 guard.execution = None;
                 guard.message = String::from("Bootstrap setup reset. Select your runtime and database placement to begin.");
             }
@@ -1520,6 +1415,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         "resume" => {
             guard.action = Some(String::from("resume")); guard.phase = String::from("idle"); guard.request_id = None; guard.error_code = None;
             guard.review = None; guard.review_id = None; guard.review_nonce = None; guard.review_expires_at_unix = None;
+            guard.handoff_verification = None;
             guard.message = String::from("Retained setup session resumed. Review the active target and choose Deploy to generate a fresh plan.");
             guard.push_log("info", "resume", "Operator resumed bootstrap session for fresh plan review.");
             json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
@@ -1688,6 +1584,14 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| guard.release_channel.clone());
+    let decision_console_entra_app_id = review
+        .get("target")
+        .and_then(|t| t.get("console_entra_app_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| guard.console_entra_app_id.clone());
 
     guard.last_decision = Some(json!({
         "approved": approved,
@@ -1745,6 +1649,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         }
     };
     guard.last_failure_diagnosis = None;
+    guard.handoff_verification = None;
     record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
     let exec_spec_res = if decision_install_target == "lifecycle-hub" {
         prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
@@ -1775,6 +1680,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
             private_dns_mode: Some(&decision_net.private_dns_mode),
             private_dns_resource_group: decision_net.private_dns_resource_group.as_deref(),
             console_allowed_cidrs: decision_net.console_allowed_cidrs.as_deref(),
+            console_entra_app_id: decision_console_entra_app_id.as_deref(),
             naming: Some(&decision_naming),
             planned_resources: Some(&decision_planned),
             release_hub_url: Some(&decision_release_hub_url),
@@ -1899,26 +1805,45 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
                             }
                             record_bootstrap_audit(&ctx_bg.hub, "bootstrap_exec_succeeded", &job_id_bg);
                         } else {
-                            s.phase = String::from("failed");
+                            let is_handoff_pause = failure_diag.as_ref().is_some_and(|d| d.is_handoff);
+                            s.phase = String::from(if is_handoff_pause { "blocked" } else { "failed" });
                             s.deployment_ready = false;
-                            s.error_code = err_code;
+                            s.error_code = if is_handoff_pause {
+                                failure_diag.as_ref().map(|d| d.category.clone()).or(err_code)
+                            } else {
+                                err_code
+                            };
                             if let Some(ref diag) = failure_diag {
                                 s.last_failure_diagnosis = serde_json::to_value(diag).ok();
                                 let diag_log = format!(
-                                    "Failure classified as {} (retryable={}): {}",
-                                    diag.category, diag.retryable, diag.remediation
+                                    "{} classified as {} (retryable={}): {}",
+                                    if is_handoff_pause { "Admin handoff checkpoint" } else { "Failure" },
+                                    diag.category,
+                                    diag.retryable,
+                                    diag.remediation
                                 );
-                                s.push_log("error", "execute", &diag_log);
-                                s.message = format!(
-                                    "Bootstrap execution failed (exit_code={code}, category={}): {}",
-                                    diag.category, diag.remediation
-                                );
+                                s.push_log(if is_handoff_pause { "warn" } else { "error" }, "execute", &diag_log);
+                                s.message = if is_handoff_pause {
+                                    format!(
+                                        "Admin handoff required ({}): {}",
+                                        diag.category, diag.remediation
+                                    )
+                                } else {
+                                    format!(
+                                        "Bootstrap execution failed (exit_code={code}, category={}): {}",
+                                        diag.category, diag.remediation
+                                    )
+                                };
                             } else {
                                 s.message = format!(
                                     "Bootstrap execution failed (exit_code={code}). Inspect execution log tail before resuming."
                                 );
                             }
-                            record_bootstrap_audit(&ctx_bg.hub, "bootstrap_exec_failed", &job_id_bg);
+                            record_bootstrap_audit(
+                                &ctx_bg.hub,
+                                if is_handoff_pause { "bootstrap_handoff_required" } else { "bootstrap_exec_failed" },
+                                &job_id_bg,
+                            );
                         }
                     }
                 }
