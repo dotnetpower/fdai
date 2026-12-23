@@ -307,8 +307,15 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
         "self-hosted ACA Postgres must declare a generous Startup probe so NFS initdb is not interrupted"
     );
     assert!(
-        script.contains("MIG_ENSURE_DB_CMD") && script.contains("CREATE DATABASE"),
-        "ACA migration job must idempotently ensure target PGDATABASE exists before running migrations"
+        script.contains("MIG_ENSURE_DB_CMD")
+            && script.contains("DB_EXISTS=")
+            && script.contains(r#"CREATE DATABASE :"dbname";"#)
+            && !script.contains(r#"-tAc "SELECT 1 FROM pg_database WHERE datname = :"#),
+        "ACA migration job must pipe psql variable queries via stdin (psql -c does not interpolate :var) and fail fast on psql errors"
+    );
+    assert!(
+        script.contains("dump_aca_migration_job_logs"),
+        "ACA migration job failures must query Log Analytics console/system logs for support diagnostics"
     );
     assert!(
         !script.contains(r#"--args "-c""#),
