@@ -315,6 +315,11 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
         "az containerapp job create rejects leading-dash -c args; use ARM REST PUT JSON for migration job"
     );
     assert!(
+        script.contains("LLM_ENV_ARGS=()")
+            && !script.contains(r#"LLM_ENV_ARGS=("AZURE_CLIENT_ID="#),
+        "ACA LLM_ENV_ARGS must not duplicate AZURE_CLIENT_ID already set per container app"
+    );
+    assert!(
         script.contains("pick_free_subnet_26_in_vnet")
             && script.contains("existing_env_subnet_id"),
         "ACA runtime_infra must reuse existing ACA/PE subnets or pick non-overlapping /26 prefixes"

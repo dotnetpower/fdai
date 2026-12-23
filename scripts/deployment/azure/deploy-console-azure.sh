@@ -3389,7 +3389,7 @@ ENTRA_APPROLE_FALLBACK_EOF
 # PATH A: Azure Container Apps (ACA) same-region deployment
 # ==============================================================================
 if [[ "$RUNTIME" == "aca" ]]; then
-  LLM_ENV_ARGS=("AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}")
+  LLM_ENV_ARGS=()
   CORE_LLM_ENV_ARGS=()
   if [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
     echo "[deploy-console-azure] Keyless Azure OpenAI bound: endpoint=${OAI_ENDPOINT} deployment=${OAI_DEPLOYMENT}"
