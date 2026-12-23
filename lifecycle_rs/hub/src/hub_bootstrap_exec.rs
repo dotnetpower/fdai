@@ -1712,6 +1712,7 @@ pub fn build_rollback_plan_payload_with_target_and_app(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hub_state::{ActiveEntraSession, LifecycleHubState};
 
     #[test]
     fn argv_builder_enforces_2x2_matrix_without_shell() {
