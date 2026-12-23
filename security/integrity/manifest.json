@@ -4909,14 +4909,14 @@
     "services_rs/operator-service/src/subscription_shield_projection_tests.rs": "ed3f7cc40f27ef5434ddf6312472e3461318559cb2c0399e4a064b42d45e7eee",
     "tools_rs/fdai-xtask/Cargo.toml": "bd9f5508562face6a43a5e75f4733abdae968c26d397620d91e8984e853d4144",
     "tools_rs/fdai-xtask/src/issue_ops.rs": "76ad4ccd27e53d99c12c1820d18b0cb71f204025eaf50ee1aeb1b5363d14884b",
-    "tools_rs/fdai-xtask/src/lib.rs": "bb30d1417b25b3061a4e12126295d10e3b7d7f35913183f67e8dd3f1c1afa9ca",
+    "tools_rs/fdai-xtask/src/lib.rs": "a5e1acb16bef2939179ef52b59cb8bf8432867c2bc0a87ce1620e8063d90c176",
     "tools_rs/fdai-xtask/src/main.rs": "712002876bf822ba2540594c056be85eee85d108f0807a508e00a6e6311c203c",
     "tools_rs/fdai-xtask/src/ops.rs": "e5fbb14139d1675ff267f77dbc56b7debfe89cf9f4887d5642c689668c0058a8",
     "tools_rs/fdai-xtask/src/pr_delivery.rs": "0ebd0a0f0686ecb0fe3107f56110d65cb6914bd39cf5711e986f8ff9e630c382",
-    "tools_rs/fdai-xtask/src/repo_ops.rs": "747f3b0bcd3eacaf94fec0de4e992452ffabc5126505fbb4864761357a20ecf2",
-    "tools_rs/fdai-xtask/tests/integration.rs": "6179b46b507b9ddab9373b5289ae9f0f951a02d9d201cc49adebae4718f42360"
+    "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
+    "tools_rs/fdai-xtask/tests/integration.rs": "0a9ced50a10e0ab0be908e634893c99a1e4246bef53118c401f5f28bec6c1bd8"
   },
-  "generated_at": "2026-12-22T11:39:55Z",
+  "generated_at": "2026-12-23T08:30:47Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

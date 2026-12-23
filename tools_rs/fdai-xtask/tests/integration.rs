@@ -256,6 +256,112 @@ fn pre_tool_dispatch_filters_safe_vs_policy_commands() {
 }
 
 #[test]
+fn pre_tool_dispatch_enforces_exit_criteria_on_gh_issue_create() {
+    let missing_exit = json!({
+        "tool_name": "run_in_terminal",
+        "tool_input": {
+            "command": r###"gh issue create --title "fix(hub): broken flag" --body "## Problem\nFlag rejected.\n\n## Fix\nUse REST PUT.""###
+        }
+    });
+    let res = evaluate_pre_tool_dispatch(&missing_exit);
+    assert_eq!(
+        res["hookSpecificOutput"]["permissionDecision"],
+        json!("deny")
+    );
+
+    let missing_checkbox = json!({
+        "tool_name": "run_in_terminal",
+        "tool_input": {
+            "command": r###"gh issue create --title "fix(hub): broken flag" --body "## Exit criteria\nNo checkbox item here.""###
+        }
+    });
+    assert_eq!(
+        evaluate_pre_tool_dispatch(&missing_checkbox)["hookSpecificOutput"]["permissionDecision"],
+        json!("deny")
+    );
+
+    let valid_inline = json!({
+        "tool_name": "run_in_terminal",
+        "tool_input": {
+            "command": r###"gh issue create --title "fix(hub): broken flag" --body "## Problem\nFlag rejected.\n\n## Exit criteria\n- [ ] Regression test passes.""###
+        }
+    });
+    assert!(evaluate_pre_tool_dispatch(&valid_inline)
+        .get("hookSpecificOutput")
+        .is_none());
+
+    let valid_heredoc = json!({
+        "tool_name": "run_in_terminal",
+        "tool_input": {
+            "command": "gh issue create --title \"fix(hub): broken flag\" --body-file - <<'EOF'\n## Problem\nFlag rejected.\n\n### Exit criteria:\n* [ ] Regression test passes.\nEOF"
+        }
+    });
+    assert!(evaluate_pre_tool_dispatch(&valid_heredoc)
+        .get("hookSpecificOutput")
+        .is_none());
+
+    let missing_heredoc = json!({
+        "tool_name": "run_in_terminal",
+        "tool_input": {
+            "command": "gh issue create --title \"fix(hub): broken flag\" --body-file - <<'EOF'\n## Problem\nFlag rejected.\nEOF"
+        }
+    });
+    assert_eq!(
+        evaluate_pre_tool_dispatch(&missing_heredoc)["hookSpecificOutput"]["permissionDecision"],
+        json!("deny")
+    );
+
+    let external_file = json!({
+        "tool_name": "run_in_terminal",
+        "tool_input": {
+            "command": "gh issue create --title \"fix(hub): broken flag\" --body-file /tmp/issue-body.md"
+        }
+    });
+    assert!(evaluate_pre_tool_dispatch(&external_file)
+        .get("hookSpecificOutput")
+        .is_none());
+
+    let commit_mention = json!({
+        "tool_name": "run_in_terminal",
+        "tool_input": {
+            "command": "git commit -m \"guard gh issue create --body without exit criteria\""
+        }
+    });
+    assert!(evaluate_pre_tool_dispatch(&commit_mention)
+        .get("hookSpecificOutput")
+        .is_none());
+}
+
+#[test]
+fn issue_lifecycle_workflow_enforces_contract_without_false_failures() -> Result<(), String> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let workflow = fs::read_to_string(root.join(".github/workflows/issue-lifecycle.yml"))
+        .map_err(|e| format!("read issue-lifecycle.yml: {e}"))?;
+
+    for required in [
+        "types: [opened, edited, labeled, unlabeled, reopened, closed]",
+        "issues: write",
+        "const label = \"needs-exit-criteria\";",
+        "const marker = \"<!-- fdai-exit-criteria-contract -->\";",
+        "action === \"closed\" && current.data.state_reason === \"not_planned\"",
+        "core.warning(\"Issue exit criteria are missing or not checkable; applied needs-exit-criteria.\")",
+        "core.notice(\"Residual work remains; the issue was reopened.\")",
+        "await removeLabel(\"completed\");",
+    ] {
+        assert!(
+            workflow.contains(required),
+            "issue-lifecycle.yml missing required contract token: {required}"
+        );
+    }
+
+    assert!(
+        !workflow.contains("core.setFailed("),
+        "issue-lifecycle.yml must not turn successful contract enforcement into a failed workflow run"
+    );
+    Ok(())
+}
+
+#[test]
 fn safeguard_contract_validates_workspace_file() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let res = run_validate_cross_path_safeguard_evidence(&root, None);
