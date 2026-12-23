@@ -218,6 +218,9 @@ pub struct LifecycleCommandRecord {
     pub engage_kill_switch: bool,
     pub bypass_scopes: Vec<String>,
     pub override_count: u64,
+    /// SHA-256 of the canonical request body (idempotent `command_id` replay detection).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_digest: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -288,6 +291,9 @@ pub struct CatalogTrustState {
     pub approved_sha256: Option<String>,
     #[serde(default)]
     pub approval_reason: Option<String>,
+    /// Anti-rollback floors ratcheted only from verified TUF metadata (W2-9).
+    #[serde(default)]
+    pub tuf_floors: crate::hub_catalog_tuf::TufFloors,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

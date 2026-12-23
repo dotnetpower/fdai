@@ -198,7 +198,7 @@ async fn main() {
             desc.service_id,
             auth_mode,
             health.len(),
-            router.total_method_bindings()
+            fdai_hub::hub_route_policy::hub_route_method_bindings()
         );
         return;
     }

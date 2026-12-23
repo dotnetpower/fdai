@@ -536,6 +536,11 @@ fn classify_lifecycle_agent_route<'a>(method: &Method, path: &'a str) -> Option<
         (&Method::GET | &Method::HEAD, ["v1", "installations", inst_id, "plan"]) => {
             Some(Some(*inst_id))
         }
+        // Agent pull channel for active lifecycle commands (suppression / authority lowering /
+        // break-glass / kill switch) signed by the Hub key.
+        (&Method::GET | &Method::HEAD, ["v1", "installations", inst_id, "commands", "active"]) => {
+            Some(Some(*inst_id))
+        }
         (
             &Method::POST,
             ["v1", "installations", inst_id, "state" | "enrollment" | "enrollment-request"],
@@ -585,8 +590,12 @@ fn scope_claim_matches(scopes: &BTreeSet<String>, required_scope: &str) -> bool 
     let req_tail = req_trim.rsplit('/').next().unwrap_or(req_trim);
     scopes.iter().any(|sc| {
         let s = sc.trim();
-        let s_tail = s.rsplit('/').next().unwrap_or(s);
-        s.eq_ignore_ascii_case(req_trim) || s_tail.eq_ignore_ascii_case(req_tail)
+        // Exact (case-insensitive) match always wins. Otherwise only a *short-form* token scope
+        // (Entra `scp` values carry no resource prefix, e.g. `Hub.Access`) may match the tail of
+        // a fully-qualified required scope. A token scope qualified with a different resource
+        // (`api://other-app/Hub.Access`) never matches on its last path segment alone.
+        s.eq_ignore_ascii_case(req_trim)
+            || (!s.is_empty() && !s.contains('/') && s.eq_ignore_ascii_case(req_tail))
     })
 }
 
@@ -693,6 +702,9 @@ pub(crate) fn authorize_hub_principal(
     if !(operator_id_matched || scope_matched || rbac_matched) {
         return Err((StatusCode::FORBIDDEN, String::from("operator_authorization_required")));
     }
+    // Authentication only establishes *that* the human may call the Hub. A scope-only match
+    // (delegated `scp` without app role / mapped group / operator_ids) is capped at Contributor
+    // by the service's route-level RBAC table; Approver requires an explicit role grant.
     Ok(id)
 }
 
@@ -1425,6 +1437,19 @@ mod tests {
         assert!(scope_claim_matches(&scopes, "api://app-1/Hub.Access"));
         assert!(scope_claim_matches(&scopes, "hub.access"));
         assert!(!scope_claim_matches(&scopes, "Other.Scope"));
+        let foreign: BTreeSet<String> =
+            [String::from("api://other-app/Hub.Access")].into_iter().collect();
+        assert!(!scope_claim_matches(&foreign, "api://app-1/Hub.Access"));
+        assert!(!scope_claim_matches(&foreign, "Hub.Access"));
+        assert!(scope_claim_matches(&foreign, "API://other-app/hub.access"));
+        assert_eq!(
+            classify_lifecycle_agent_route(&Method::GET, "/v1/installations/console1/commands/active"),
+            Some(Some("console1"))
+        );
+        assert_eq!(
+            classify_lifecycle_agent_route(&Method::POST, "/v1/installations/console1/commands"),
+            None
+        );
         Ok(())
     }
 

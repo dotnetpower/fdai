@@ -34,7 +34,7 @@ impl Drop for ResolvedUpdateScript {
     }
 }
 
-fn materialize_embedded_update_script() -> Result<ResolvedUpdateScript, &'static str> {
+fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScript, &'static str> {
     let dir = crate::hub_security_helpers::create_secure_temp_dir("fdai-hub-update")
         .map_err(|_| "update_script_materialize_failed")?;
     let script_path = dir.join("update-console-azure.sh");
@@ -50,7 +50,7 @@ fn materialize_embedded_update_script() -> Result<ResolvedUpdateScript, &'static
         let mut file = opts
             .open(&script_path)
             .map_err(|_| "update_script_materialize_failed")?;
-        file.write_all(EMBEDDED_UPDATE_SCRIPT.as_bytes())
+        file.write_all(content)
             .map_err(|_| "update_script_materialize_failed")?;
         file.sync_all()
             .map_err(|_| "update_script_materialize_failed")?;
@@ -68,6 +68,10 @@ fn materialize_embedded_update_script() -> Result<ResolvedUpdateScript, &'static
     }
 }
 
+fn materialize_embedded_update_script() -> Result<ResolvedUpdateScript, &'static str> {
+    materialize_update_script_bytes(EMBEDDED_UPDATE_SCRIPT.as_bytes())
+}
+
 fn use_local_scripts_override() -> bool {
     std::env::var("FDAI_BOOTSTRAP_USE_LOCAL_SCRIPTS")
         .ok()
@@ -75,34 +79,93 @@ fn use_local_scripts_override() -> bool {
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
 }
 
+const MAX_UPDATE_SCRIPT_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Open a candidate script exactly once (no symlinks) and read its bytes from that handle, so
+/// the content that is verified is the content that is executed (no check-then-exec TOCTOU).
+fn read_script_once(path: &Path) -> Result<Vec<u8>, &'static str> {
+    use std::io::Read as _;
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.custom_flags(libc_o_nofollow());
+    }
+    let file = opts.open(path).map_err(|_| "update_script_not_found")?;
+    let meta = file.metadata().map_err(|_| "update_script_not_found")?;
+    if !meta.is_file() {
+        return Err("update_script_must_be_regular_file");
+    }
+    if meta.len() > MAX_UPDATE_SCRIPT_BYTES {
+        return Err("update_script_too_large");
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+    file.take(MAX_UPDATE_SCRIPT_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(|_| "update_script_not_found")?;
+    Ok(buf)
+}
+
+#[cfg(unix)]
+const fn libc_o_nofollow() -> i32 {
+    // O_NOFOLLOW: Linux 0o400000, macOS/BSD 0x0100.
+    if cfg!(target_os = "linux") || cfg!(target_os = "android") {
+        0o400_000
+    } else {
+        0x0100
+    }
+}
+
+fn is_remote_hub_mode() -> bool {
+    fdai_http_runtime::HubRemotePolicy::from_env("hub").is_remote_mode()
+}
+
+/// Validate an explicit `FDAI_BOOTSTRAP_UPDATE_SCRIPT` override against the
+/// `FDAI_BOOTSTRAP_UPDATE_SCRIPT_SHA256` pin. Without a pin the override is refused in remote
+/// mode; locally it is accepted only when it is byte-identical to the embedded script.
+fn verify_override_content(content: &[u8], pin: Option<&str>, remote: bool) -> Result<(), &'static str> {
+    let actual = crate::hub_state::sha256_hex(content);
+    match pin.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let p = p.strip_prefix("sha256:").unwrap_or(p);
+            if p.eq_ignore_ascii_case(&actual) {
+                Ok(())
+            } else {
+                Err("update_script_sha256_mismatch")
+            }
+        }
+        None if remote => Err("update_script_override_requires_sha256_pin"),
+        None if content == EMBEDDED_UPDATE_SCRIPT.as_bytes() || use_local_scripts_override() => Ok(()),
+        None => Err("update_script_override_requires_sha256_pin"),
+    }
+}
+
 pub fn resolve_update_script() -> Result<ResolvedUpdateScript, &'static str> {
     if let Ok(explicit) = std::env::var("FDAI_BOOTSTRAP_UPDATE_SCRIPT") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
-            return Ok(ResolvedUpdateScript {
-                path: validate_script_file(Path::new(trimmed))?,
-                cleanup_dir: None,
-            });
+            let content = read_script_once(Path::new(trimmed))?;
+            let pin = std::env::var("FDAI_BOOTSTRAP_UPDATE_SCRIPT_SHA256").ok();
+            verify_override_content(&content, pin.as_deref(), is_remote_hub_mode())?;
+            return materialize_update_script_bytes(&content);
         }
     }
-    let allow_drifted_local = use_local_scripts_override();
-    for candidate in [
-        "scripts/deployment/azure/update-console-azure.sh",
-        "../scripts/deployment/azure/update-console-azure.sh",
-        "../../scripts/deployment/azure/update-console-azure.sh",
-    ] {
-        if let Ok(valid) = validate_script_file(Path::new(candidate)) {
-            let matches_embedded = fs::read_to_string(&valid)
-                .map(|content| content == EMBEDDED_UPDATE_SCRIPT)
-                .unwrap_or(false);
-            if allow_drifted_local || matches_embedded {
-                return Ok(ResolvedUpdateScript {
-                    path: valid,
-                    cleanup_dir: None,
-                });
+    let allow_drifted_local = use_local_scripts_override() && !is_remote_hub_mode();
+    if allow_drifted_local {
+        for candidate in [
+            "scripts/deployment/azure/update-console-azure.sh",
+            "../scripts/deployment/azure/update-console-azure.sh",
+            "../../scripts/deployment/azure/update-console-azure.sh",
+        ] {
+            if let Ok(content) = read_script_once(Path::new(candidate)) {
+                // Execute a private copy of exactly the bytes that were read.
+                return materialize_update_script_bytes(&content);
             }
         }
     }
+    // A cwd checkout identical to the embedded script is byte-equivalent to it, so always run
+    // the embedded copy from a private 0700 directory instead of a cwd-relative path.
     materialize_embedded_update_script()
 }
 
@@ -113,4 +176,44 @@ pub fn resolve_update_script_path() -> Result<PathBuf, &'static str> {
         return Err("use_resolve_update_script_raii_guard");
     }
     Ok(resolved.path.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn override_requires_matching_sha256_pin_or_embedded_identity() {
+        let embedded = EMBEDDED_UPDATE_SCRIPT.as_bytes();
+        let sha = crate::hub_state::sha256_hex(b"echo tampered");
+        assert!(verify_override_content(b"echo tampered", Some(&sha), true).is_ok());
+        assert!(verify_override_content(b"echo tampered", Some(&format!("sha256:{sha}")), false).is_ok());
+        assert_eq!(
+            verify_override_content(b"echo tampered", Some(&"0".repeat(64)), false),
+            Err("update_script_sha256_mismatch")
+        );
+        assert_eq!(
+            verify_override_content(embedded, None, true),
+            Err("update_script_override_requires_sha256_pin")
+        );
+        assert!(verify_override_content(embedded, None, false).is_ok());
+    }
+
+    #[test]
+    fn resolved_script_is_a_private_copy_and_symlinks_are_refused() {
+        let dir = crate::hub_security_helpers::create_secure_temp_dir("fdai-hub-update-test").expect("tmp");
+        let real = dir.join("real.sh");
+        fs::write(&real, b"echo hi").expect("write");
+        assert_eq!(read_script_once(&real).as_deref().ok(), Some(&b"echo hi"[..]));
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.sh");
+            std::os::unix::fs::symlink(&real, &link).expect("symlink");
+            assert!(read_script_once(&link).is_err());
+        }
+        let resolved = materialize_update_script_bytes(b"echo hi").expect("materialize");
+        assert!(!resolved.path().starts_with(&dir));
+        assert_eq!(fs::read(resolved.path()).ok().as_deref(), Some(&b"echo hi"[..]));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
