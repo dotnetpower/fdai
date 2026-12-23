@@ -156,12 +156,34 @@ case "$*" in
       if [[ "${args[$i]}" == "-n" ]]; then app="${args[$((i+1))]}"; fi
     done
     img="$(cat "$STATE_DIR/img_${app}" 2>/dev/null || echo "")"
-    jq -cn --arg img "$img" '{
+    show_count_file="$STATE_DIR/show_count_${app}"
+    show_count=$(( $(cat "$show_count_file" 2>/dev/null || echo 0) + 1 ))
+    printf '%s' "$show_count" > "$show_count_file"
+    ready_rev="rev-002"
+    if [[ "${MOCK_ACA_ASYNC_LAG_CALLS:-0}" -gt 0 && "$show_count" -le "${MOCK_ACA_ASYNC_LAG_CALLS:-0}" ]]; then
+      ready_rev="rev-001"
+    fi
+    jq -cn --arg img "$img" --arg ready "$ready_rev" '{
       provisioningState: "Succeeded",
       latestRevisionName: "rev-002",
-      latestReadyRevisionName: "rev-002",
+      latestReadyRevisionName: $ready,
       template: { containers: [{ image: $img }] }
     }'
+    ;;
+  "containerapp revision show "*)
+    if [[ "${MOCK_ACA_REV_FAILED:-0}" == "1" ]]; then
+      jq -cn '{
+        provisioningState: "Failed",
+        runningState: "Failed",
+        provisioningError: "ImagePullBackOff: unauthorized"
+      }'
+    else
+      jq -cn '{
+        provisioningState: "Provisioning",
+        runningState: "Activating",
+        provisioningError: null
+      }'
+    fi
     ;;
   "containerapp update "*)
     app="" img=""
@@ -504,4 +526,35 @@ cache_to_calls="$(grep -c ' --cache-to type=registry,ref=ghcr.io/dotnetpower/fda
 [[ "$cache_from_calls" -eq 3 ]] || { echo "FAIL: expected 3 registry --cache-from calls, got $cache_from_calls" >&2; exit 1; }
 [[ "$cache_to_calls" -eq 1 ]] || { echo "FAIL: expected exactly 1 registry --cache-to export, got $cache_to_calls" >&2; exit 1; }
 
-echo "[test] PASS: all 18 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 19: ACA async revision readiness lag waits and succeeds without spurious rollback ---
+echo "[test] 19. ACA readback polls while latestReadyRevisionName catches up to latestRevisionName"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0" 0
+rm -f "$STATE_DIR"/show_count_*
+: > "$MOCK_LOG"
+lag_out="$(
+  MOCK_ACA_ASYNC_LAG_CALLS=2 FDAI_ACA_READBACK_INTERVAL_SECS=0 FDAI_ACA_READBACK_MAX_ATTEMPTS=5 \
+    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --skip-migrations --yes
+)"
+grep -q "Waiting for ACA revision readiness on core-control-plane" <<<"$lag_out"
+grep -q "Verified core-control-plane (ca-custom-core)" <<<"$lag_out"
+! grep -q "ROLLBACK" <<<"$lag_out"
+
+# --- Test 20: ACA revision terminal failure fast-fails with diagnostic detail and rolls back ---
+echo "[test] 20. ACA readback fast-fails on revision provisioning/running failure and rolls back"
+rm -f "$STATE_DIR"/show_count_*
+: > "$MOCK_LOG"
+set +e
+fail_out="$(
+  MOCK_ACA_ASYNC_LAG_CALLS=5 MOCK_ACA_REV_FAILED=1 FDAI_ACA_READBACK_INTERVAL_SECS=0 FDAI_ACA_READBACK_MAX_ATTEMPTS=5 \
+    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --skip-migrations --yes 2>&1
+)"
+fail_rc=$?
+set -e
+[[ "$fail_rc" -ne 0 ]] || { echo "FAIL: expected non-zero exit when ACA revision fails" >&2; exit 1; }
+grep -q "ImagePullBackOff: unauthorized" <<<"$fail_out"
+grep -q "ROLLBACK: core-control-plane (ca-custom-core) -> custacr123.azurecr.io/fdai-core-control-plane:1.2.0" <<<"$fail_out"
+
+echo "[test] PASS: all 20 synthetic update-console-azure and publish-console-release checks passed."
