@@ -117,8 +117,26 @@ COPY security/integrity/upstream-signing-key.pub ./security/integrity/upstream-s
 # BuildKit mode=max cache exports do not re-upload gigabytes of ephemeral build
 # state (external crate artifacts remain cached in the parent `deps` stage).
 ARG FDAI_BUILD_BIN_ARGS="-p fdai-operator-service --bin fdai-operator-service -p fdai-document-ingestion-api --bin fdai-document-ingestion-api -p fdai-document-processing-worker --bin fdai-document-processing-worker -p fdai-isolated-executor --bin fdai-isolated-executor -p fdai-core-control-plane --bin fdai-core-control-plane -p fdai-system-knowledge-service --bin fdai-system-knowledge-service -p fdai-console-v1 --bin fdai-console-v1"
-RUN set -eu; \
-    cargo build --release --locked --target x86_64-unknown-linux-musl ${FDAI_BUILD_BIN_ARGS}; \
+# FDAI_TARGET_CACHE=1 builds into a persistent BuildKit cache mount so persistent (keep-state)
+# builders reuse unchanged workspace crates across runs. An empty cache is seeded once from the
+# `deps` layer, so ephemeral builders still start from precompiled external crates. Cargo
+# fingerprints keep reuse correct across profile/feature changes. Uplifted fdai-* binaries from
+# earlier runs are dropped first so only this build's --bin set is copied (cargo re-links fresh
+# units from deps/ without recompiling). Default 0 = previous behavior.
+ARG FDAI_TARGET_CACHE=0
+RUN --mount=type=cache,id=fdai-distroless-target,target=/cargo-target,sharing=locked \
+    set -eu; \
+    target_dir=/src/target; \
+    if [ "${FDAI_TARGET_CACHE}" = "1" ]; then \
+      target_dir=/cargo-target; \
+      if [ ! -d "$target_dir/x86_64-unknown-linux-musl/release/deps" ]; then \
+        echo "Seeding Cargo target cache from deps layer"; \
+        cp -a /src/target/. "$target_dir/"; \
+      fi; \
+      rm -f "$target_dir"/x86_64-unknown-linux-musl/release/fdai-*; \
+    fi; \
+    CARGO_TARGET_DIR="$target_dir" \
+      cargo build --release --locked --target x86_64-unknown-linux-musl ${FDAI_BUILD_BIN_ARGS}; \
     install -d /out /out-tmp; \
     chmod 1777 /out-tmp; \
     copied=0; \
@@ -130,7 +148,7 @@ RUN set -eu; \
       fdai-core-control-plane \
       fdai-system-knowledge-service \
       fdai-console-v1; do \
-      src="/src/target/x86_64-unknown-linux-musl/release/${name}"; \
+      src="${target_dir}/x86_64-unknown-linux-musl/release/${name}"; \
       if [ -f "$src" ]; then \
         cp "$src" "/out/${name}"; \
         copied=$((copied + 1)); \
