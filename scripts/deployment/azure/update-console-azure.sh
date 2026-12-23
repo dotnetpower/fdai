@@ -20,6 +20,8 @@
 #     [--channel <RELEASE|RELEASE_CANDIDATE|DEV|all>] \
 #     [--version <semver>] \
 #     [--hub-public-key <path-or-base64>] \
+#     [--allow-unsigned] \
+#     [--allow-dev] \
 #     [--only <console-v1|operator-service|core-control-plane[,...]>] \
 #     [--acr-name <target-acr>] \
 #     [--direct-pull] \
@@ -46,6 +48,8 @@ HUB_URL="${FDAI_RELEASE_HUB_URL:-https://hub.msfdai.com}"
 CHANNEL="${FDAI_RELEASE_CHANNEL:-RELEASE}"
 TARGET_VERSION=""
 HUB_PUBLIC_KEY="${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}"
+ALLOW_UNSIGNED="${FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG:-0}"
+ALLOW_DEV="${FDAI_ALLOW_DEV_UPDATE:-0}"
 ONLY_RAW=""
 ACR_NAME_OVERRIDE=""
 DIRECT_PULL=0
@@ -66,42 +70,59 @@ RESTORE_ACR_PRIVATE_ON_EXIT=0
 RESTORE_ACR_RG=""
 RESTORE_ACR_NAME=""
 ROLLBACK_NEEDED=0
+_CLEANUP_DONE=0
 
 cleanup() {
-  local rc=$?
+  local rc="${1:-$?}"
+  if [[ "$_CLEANUP_DONE" -eq 1 ]]; then
+    exit "$rc"
+  fi
+  _CLEANUP_DONE=1
   if [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" && -n "${RESTORE_ACR_RG:-}" && -n "${RESTORE_ACR_NAME:-}" ]]; then
     echo "[update-console-azure] Restoring private network access on ACR '${RESTORE_ACR_NAME}'..." >&2
     az acr update -g "$RESTORE_ACR_RG" -n "$RESTORE_ACR_NAME" \
       --public-network-enabled false --allow-trusted-services true -o none >/dev/null 2>&1 || true
+    RESTORE_ACR_PRIVATE_ON_EXIT=0
   fi
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
   done
   exit "$rc"
 }
-trap cleanup EXIT
+trap 'cleanup $?' EXIT
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
 
 usage() {
-  sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+require_opt_arg() {
+  if [[ "$2" -lt 2 ]]; then
+    echo "ERROR: option '$1' requires a value." >&2
+    exit 2
+  fi
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --resource-group|-g) RG="$2"; shift 2 ;;
-    --subscription|-s) SUBSCRIPTION_ID="$2"; shift 2 ;;
-    --runtime|-r) RUNTIME="${2,,}"; shift 2 ;;
-    --hub-url|--release-hub-url) HUB_URL="${2%/}"; shift 2 ;;
-    --channel) CHANNEL="$2"; shift 2 ;;
-    --version|--release-version) TARGET_VERSION="$2"; shift 2 ;;
-    --hub-public-key) HUB_PUBLIC_KEY="$2"; shift 2 ;;
-    --only|--component) ONLY_RAW="$2"; shift 2 ;;
-    --acr-name) ACR_NAME_OVERRIDE="$2"; shift 2 ;;
+    --resource-group|-g) require_opt_arg "$1" "$#"; RG="$2"; shift 2 ;;
+    --subscription|-s) require_opt_arg "$1" "$#"; SUBSCRIPTION_ID="$2"; shift 2 ;;
+    --runtime|-r) require_opt_arg "$1" "$#"; RUNTIME="${2,,}"; shift 2 ;;
+    --hub-url|--release-hub-url) require_opt_arg "$1" "$#"; HUB_URL="${2%/}"; shift 2 ;;
+    --channel) require_opt_arg "$1" "$#"; CHANNEL="$2"; shift 2 ;;
+    --version|--release-version) require_opt_arg "$1" "$#"; TARGET_VERSION="$2"; shift 2 ;;
+    --hub-public-key) require_opt_arg "$1" "$#"; HUB_PUBLIC_KEY="$2"; shift 2 ;;
+    --allow-unsigned) ALLOW_UNSIGNED=1; shift ;;
+    --allow-dev) ALLOW_DEV=1; shift ;;
+    --only|--component) require_opt_arg "$1" "$#"; ONLY_RAW="$2"; shift 2 ;;
+    --acr-name) require_opt_arg "$1" "$#"; ACR_NAME_OVERRIDE="$2"; shift 2 ;;
     --direct-pull) DIRECT_PULL=1; shift ;;
-    --ca-console-name) CA_CONSOLE_OVERRIDE="$2"; shift 2 ;;
-    --ca-operator-name) CA_OPERATOR_OVERRIDE="$2"; shift 2 ;;
-    --ca-core-name) CA_CORE_OVERRIDE="$2"; shift 2 ;;
-    --aks-cluster) AKS_CLUSTER_OVERRIDE="$2"; shift 2 ;;
-    --k8s-namespace) K8S_NAMESPACE="$2"; shift 2 ;;
+    --ca-console-name) require_opt_arg "$1" "$#"; CA_CONSOLE_OVERRIDE="$2"; shift 2 ;;
+    --ca-operator-name) require_opt_arg "$1" "$#"; CA_OPERATOR_OVERRIDE="$2"; shift 2 ;;
+    --ca-core-name) require_opt_arg "$1" "$#"; CA_CORE_OVERRIDE="$2"; shift 2 ;;
+    --aks-cluster) require_opt_arg "$1" "$#"; AKS_CLUSTER_OVERRIDE="$2"; shift 2 ;;
+    --k8s-namespace) require_opt_arg "$1" "$#"; K8S_NAMESPACE="$2"; shift 2 ;;
     --skip-migrations) SKIP_MIGRATIONS=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --allow-rollback) ALLOW_ROLLBACK=1; shift ;;
@@ -136,6 +157,25 @@ if [[ -n "$TARGET_VERSION" && ! "$TARGET_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-
   echo "ERROR: --version must be canonical SemVer (got '${TARGET_VERSION}')" >&2
   exit 2
 fi
+
+if [[ -n "$ACR_NAME_OVERRIDE" && ! "$ACR_NAME_OVERRIDE" =~ ^[a-z0-9]{5,50}$ ]]; then
+  echo "ERROR: --acr-name must be 5..50 lowercase alphanumeric characters (got '${ACR_NAME_OVERRIDE}')" >&2
+  exit 2
+fi
+
+case "${CHANNEL^^}" in
+  RELEASE|RELEASE_CANDIDATE|ALL) ;;
+  DEV)
+    if [[ "${ALLOW_DEV:-0}" != "1" ]]; then
+      echo "ERROR: --channel DEV is blocked by default for customer updates; pass --allow-dev (or set FDAI_ALLOW_DEV_UPDATE=1) to opt in." >&2
+      exit 2
+    fi
+    ;;
+  *)
+    echo "ERROR: --channel must be RELEASE, RELEASE_CANDIDATE, DEV, or all (got '${CHANNEL}')" >&2
+    exit 2
+    ;;
+esac
 
 # Resolve ordered component list (always applied in safe order: core -> operator -> console)
 ALL_COMPONENTS=("core-control-plane" "operator-service" "console-v1")
@@ -267,11 +307,35 @@ resolve_public_key_b64() {
 # Step 1: Azure context & existing installation discovery (read-only)
 # ---------------------------------------------------------------------------
 if [[ -n "$SUBSCRIPTION_ID" ]]; then
-  az account set --subscription "$SUBSCRIPTION_ID"
+  SUB_ID="$(command az account show --subscription "$SUBSCRIPTION_ID" --query id -o tsv 2>/dev/null || true)"
+else
+  SUB_ID="$(command az account show --query id -o tsv 2>/dev/null || true)"
 fi
-SUB_ID="$(az account show --query id -o tsv)"
 if [[ -z "$SUB_ID" ]]; then
-  echo "ERROR: not logged in to Azure CLI. Run 'az login' first." >&2
+  echo "ERROR: not logged in to Azure CLI or subscription unavailable. Run 'az login' first." >&2
+  exit 1
+fi
+# Scope all ARM reads/writes to SUB_ID without mutating global Azure CLI default subscription.
+az() {
+  case "${1:-}" in
+    ad|rest|extension|account|login|logout|version|config|configure|cloud)
+      command az "$@"
+      return $?
+      ;;
+  esac
+  local _arg
+  for _arg in "$@"; do
+    case "$_arg" in
+      --subscription|--subscription=*)
+        command az "$@"
+        return $?
+        ;;
+    esac
+  done
+  command az "$@" --subscription "$SUB_ID"
+}
+if ! command az account get-access-token --subscription "$SUB_ID" -o none >/dev/null 2>&1; then
+  echo "ERROR: Azure CLI access token is expired or unavailable for subscription '${SUB_ID}'. Run 'az login' and retry." >&2
   exit 1
 fi
 if ! az group exists -n "$RG" -o tsv 2>/dev/null | grep -qi '^true$'; then
@@ -289,10 +353,12 @@ declare -A CURRENT_VERSIONS=()
 declare -A PREV_REVISIONS=()
 LIFECYCLE_AGENT_DETECTED=0
 ACA_ENV_ID=""
+ACA_ENV_INTERNAL="false"
 ACA_REGION=""
 ACA_UAMI_MIGRATE=""
 CONSOLE_FQDN=""
 CONSOLE_INGRESS_EXTERNAL="true"
+CONSOLE_INGRESS_IP_RESTRICTED=0
 TARGET_ACR_NAME=""
 TARGET_ACR_RG=""
 TARGET_ACR_LOGIN=""
@@ -307,6 +373,13 @@ discover_aca() {
 
   ACA_REGION="$(jq -r '.[0].location // empty' <<<"$apps_json")"
   ACA_ENV_ID="$(jq -r '.[0].properties.environmentId // empty' <<<"$apps_json")"
+  if [[ -n "$ACA_ENV_ID" ]]; then
+    local env_int
+    env_int="$(az containerapp env show --ids "$ACA_ENV_ID" --query properties.vnetConfiguration.internal -o tsv 2>/dev/null || echo false)"
+    if [[ "${env_int,,}" == "true" ]]; then
+      ACA_ENV_INTERNAL="true"
+    fi
+  fi
 
   local agent_found
   agent_found="$(jq -r '[.[] | select((.name | test("lifecycle-agent"; "i")) or any(.properties.template.containers[]?; (.image // "") | test("fdai-lifecycle-agent"; "i")))] | length' <<<"$apps_json")"
@@ -345,6 +418,11 @@ discover_aca() {
       if [[ "$comp" == "console-v1" ]]; then
         CONSOLE_FQDN="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | .properties.configuration.ingress.fqdn // empty' <<<"$apps_json")"
         CONSOLE_INGRESS_EXTERNAL="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | if .properties.configuration.ingress.external == false then "false" else "true" end' <<<"$apps_json")"
+        local _ip_rule_cnt
+        _ip_rule_cnt="$(jq -r --arg n "$matched_name" '.[] | select(.name == $n) | (.properties.configuration.ingress.ipSecurityRestrictions // []) | length' <<<"$apps_json" 2>/dev/null || echo 0)"
+        if [[ "${_ip_rule_cnt:-0}" -gt 0 ]]; then
+          CONSOLE_INGRESS_IP_RESTRICTED=1
+        fi
         ACA_UAMI_MIGRATE="$(jq -r --arg n "$matched_name" '
           .[] | select(.name == $n)
           | ([.properties.configuration.registries[]? | select((.identity // "") != "" and .identity != "system") | .identity][0])
@@ -438,13 +516,20 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
 done
 
 # Discover target ACR in subscription (unless --direct-pull)
+_ALL_ACRS_JSON=""
+if [[ "$DIRECT_PULL" -eq 0 ]]; then
+  _ALL_ACRS_JSON="$(az acr list -o json 2>/dev/null || echo '[]')"
+  if ! jq -e 'type == "array"' <<<"$_ALL_ACRS_JSON" >/dev/null 2>&1; then
+    _ALL_ACRS_JSON="[]"
+  fi
+fi
 if [[ -n "$ACR_NAME_OVERRIDE" ]]; then
   TARGET_ACR_NAME="$ACR_NAME_OVERRIDE"
 elif [[ "$DIRECT_PULL" -eq 0 ]]; then
   # 1. Prefer ACR matching the currently running container image registry
   if [[ "$DETECTED_CURRENT_REGISTRY" == *.azurecr.io ]]; then
     cand_acr="${DETECTED_CURRENT_REGISTRY%.azurecr.io}"
-    cand_rg="$(az acr list --query "[?name=='${cand_acr}'].resourceGroup | [0]" -o tsv 2>/dev/null || true)"
+    cand_rg="$(jq -r --arg name "$cand_acr" '[.[] | select(.name == $name)][0].resourceGroup // empty' <<<"$_ALL_ACRS_JSON" 2>/dev/null || true)"
     if [[ -n "$cand_rg" ]]; then
       TARGET_ACR_NAME="$cand_acr"
       TARGET_ACR_RG="$cand_rg"
@@ -459,7 +544,8 @@ fi
 
 if [[ -n "$TARGET_ACR_NAME" && "$DIRECT_PULL" -eq 0 ]]; then
   if [[ -z "$TARGET_ACR_RG" ]]; then
-    TARGET_ACR_RG="$(az acr list --query "[?name=='${TARGET_ACR_NAME}'].resourceGroup | [0]" -o tsv 2>/dev/null || echo "$RG")"
+    TARGET_ACR_RG="$(jq -r --arg name "$TARGET_ACR_NAME" '[.[] | select(.name == $name)][0].resourceGroup // empty' <<<"$_ALL_ACRS_JSON" 2>/dev/null || true)"
+    TARGET_ACR_RG="${TARGET_ACR_RG:-$RG}"
   fi
   _acr_info="$(az acr show -g "$TARGET_ACR_RG" -n "$TARGET_ACR_NAME" -o json 2>/dev/null || true)"
   TARGET_ACR_LOGIN="$(jq -r '.loginServer // empty' <<<"$_acr_info")"
@@ -483,7 +569,7 @@ PUBKEY_B64="$(resolve_public_key_b64 "$HUB_PUBLIC_KEY")"
 HELPER_BIN="${FDAI_ENROLLMENT_HELPER:-fdai-hub}"
 
 if [[ -n "$PUBKEY_B64" ]] && command -v "$HELPER_BIN" >/dev/null 2>&1; then
-  # Future/opt-in cryptographically verified Ed25519 path
+  # Cryptographically verified Ed25519 path
   echo "[update-console-azure] Public key configured; verifying signed catalog via '${HELPER_BIN}'..."
   VERIFIED_JSON="$(FDAI_CUSTOMER_RELEASE_HUB_ORIGIN="$HUB_URL" \
     FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64="$PUBKEY_B64" \
@@ -500,7 +586,15 @@ if [[ -n "$PUBKEY_B64" ]] && command -v "$HELPER_BIN" >/dev/null 2>&1; then
   done
   SIGNATURE_VERIFIED=1
 else
-  # Default keyless path (validates expiry, non-recalled status, channel membership, SemVer max, and digest format)
+  if [[ "${ALLOW_UNSIGNED:-0}" != "1" ]]; then
+    if [[ -n "$PUBKEY_B64" ]]; then
+      echo "ERROR: --hub-public-key was provided, but '${HELPER_BIN}' is not installed on PATH to verify Ed25519 signatures (refusing unsigned catalog fallback; install '${HELPER_BIN}' or pass --allow-unsigned)." >&2
+    else
+      echo "ERROR: Release Hub Ed25519 public key is required (--hub-public-key or FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64) to verify catalog signatures (fail-closed). Pass --allow-unsigned or set FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1 to opt in to unverified catalog mode." >&2
+    fi
+    exit 2
+  fi
+  echo "[update-console-azure] WARNING: proceeding in unsigned catalog mode (--allow-unsigned / FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1)." >&2
   EXPORT_TMP="$(mktemp /tmp/.fdai-update-export-XXXXXX.json)"
   TEMP_FILES+=("$EXPORT_TMP")
   if ! curl --proto '=https' --tlsv1.2 --http1.1 -fsSL \
@@ -511,12 +605,14 @@ else
   fi
 
   EXPORT_EXPIRES="$(jq -r '.expires_at // empty' "$EXPORT_TMP" 2>/dev/null || true)"
-  if [[ -n "$EXPORT_EXPIRES" ]]; then
-    NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    if [[ "$EXPORT_EXPIRES" < "$NOW_UTC" || "$EXPORT_EXPIRES" == "$NOW_UTC" ]]; then
-      echo "ERROR: Release Hub catalog export has expired (expires_at=${EXPORT_EXPIRES}, now=${NOW_UTC})." >&2
-      exit 1
-    fi
+  if [[ -z "$EXPORT_EXPIRES" || ! "$EXPORT_EXPIRES" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$ ]]; then
+    echo "ERROR: Release Hub catalog export is missing a valid UTC RFC3339 expires_at timestamp (got '${EXPORT_EXPIRES:-<empty>}')." >&2
+    exit 1
+  fi
+  NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if [[ "$EXPORT_EXPIRES" < "$NOW_UTC" || "$EXPORT_EXPIRES" == "$NOW_UTC" ]]; then
+    echo "ERROR: Release Hub catalog export has expired (expires_at=${EXPORT_EXPIRES}, now=${NOW_UTC})." >&2
+    exit 1
   fi
 
   SEMVER_SORT='sort_by((.id // "") | ltrimstr("v") | ltrimstr("V") | split("-")[0] | split(".") | map(tonumber? // 0))'
@@ -525,8 +621,30 @@ else
       [.releases[]? | select(.id == $ver and (.recalled_at // null) == null and (.published_at // null) != null)] | last // empty
     ' "$EXPORT_TMP")"
   elif [[ "${CHANNEL,,}" == "all" ]]; then
-    SELECTED_ROW="$(jq -c "
-      [.releases[]? | select((.recalled_at // null) == null and (.published_at // null) != null and ((.id // \"\") | test(\"^[0-9]+\\\\.[0-9]+\\\\.[0-9]+\")))]
+    SELECTED_ROW="$(jq -c --argjson allow_dev "$([[ "${ALLOW_DEV:-0}" == "1" ]] && echo true || echo false)" "
+      (.channels.DEV // []) as \$dev_members
+      | (.channels.RELEASE // []) as \$rel_members
+      | (.channels.RELEASE_CANDIDATE // []) as \$rc_members
+      | [.releases[]?
+          | .id as \$rid
+          | select(
+              (.recalled_at // null) == null
+              and (.published_at // null) != null
+              and ((\$rid // \"\") | test(\"^[0-9]+\\\\.[0-9]+\\\\.[0-9]+\"))
+              and (
+                \$allow_dev
+                or (
+                  ((.channels // []) | map(select(. != \"DEV\")) | length) > 0
+                  or ((\$rel_members | index(\$rid)) != null)
+                  or ((\$rc_members | index(\$rid)) != null)
+                  or (
+                    ((.channels // []) | length) == 0
+                    and ((\$dev_members | index(\$rid)) == null)
+                  )
+                )
+              )
+            )
+        ]
       | ${SEMVER_SORT} | last // empty
     " "$EXPORT_TMP")"
   else
@@ -575,7 +693,7 @@ else
   fi
   SOURCE_REGISTRY="${SOURCE_REGISTRY#https://}"
   SOURCE_REGISTRY="${SOURCE_REGISTRY#http://}"
-  SOURCE_REGISTRY="${SOURCE_REGISTRY%%/*}"
+  SOURCE_REGISTRY="${SOURCE_REGISTRY%/}"
 
   for comp in core-control-plane operator-service console-v1 pg-migrator; do
     legacy=""
@@ -599,10 +717,17 @@ else
   done
 fi
 
-if [[ -z "$SOURCE_REGISTRY" ]]; then
-  echo "ERROR: could not determine source OCI registry for release '${RESOLVED_VERSION}'." >&2
+if [[ -z "$SOURCE_REGISTRY" || ! "$SOURCE_REGISTRY" =~ ^[a-zA-Z0-9.-]+(:[0-9]+)?$ ]]; then
+  echo "ERROR: invalid or missing source OCI registry '${SOURCE_REGISTRY:-<empty>}' for release '${RESOLVED_VERSION}'." >&2
   exit 1
 fi
+
+for comp in core-control-plane operator-service console-v1 pg-migrator; do
+  if [[ -n "${TARGET_REPOS[$comp]:-}" && ! "${TARGET_REPOS[$comp]}" =~ ^[a-z0-9][a-z0-9._/-]{0,127}$ ]]; then
+    echo "ERROR: invalid OCI repository name '${TARGET_REPOS[$comp]}' for component '${comp}' in release '${RESOLVED_VERSION}'." >&2
+    exit 1
+  fi
+done
 
 for comp in "${SELECTED_COMPONENTS[@]}"; do
   if [[ -z "${TARGET_DIGESTS[$comp]:-}" ]]; then
@@ -647,7 +772,7 @@ echo "  Components       : ${SELECTED_COMPONENTS[*]}"
 if [[ -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
   echo "  DB Migrator      : ${TARGET_REPOS[pg-migrator]}@${TARGET_DIGESTS[pg-migrator]}"
 else
-  echo "  DB Migrator      : tag lookup (${TARGET_VERSION:-$RESOLVED_VERSION}) / skip if unavailable"
+  echo "  DB Migrator      : none pinned (fail-closed unless --skip-migrations or --allow-unsigned)"
 fi
 echo "--------------------------------------------------------------------------"
 
@@ -664,8 +789,8 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
 
   # Compare digest if currently digest-pinned, or resolve current tag digest in target ACR
   if [[ -z "$cur_dg" && -n "$cur_ver" && -n "$TARGET_ACR_NAME" && "$USE_DIRECT_PULL" -eq 0 ]]; then
-    cur_dg="$(az acr manifest list-metadata -r "$TARGET_ACR_NAME" -n "$repo" \
-      --query "[?tags != null && contains(tags, '${cur_ver}')].digest | [0]" -o tsv </dev/null 2>/dev/null || true)"
+    cur_dg="$(az acr manifest list-metadata -r "$TARGET_ACR_NAME" -n "$repo" -o json </dev/null 2>/dev/null \
+      | jq -r --arg tag "$cur_ver" 'if type == "array" then ([.[] | select((.tags // []) | index($tag) != null)][0].digest // empty) else empty end' 2>/dev/null || true)"
   fi
   # Reverse-resolve SemVer from catalog when workload is already digest-pinned (no tag) so downgrade guard stays active
   if [[ -z "$cur_ver" && -n "$cur_dg" && -n "${EXPORT_TMP:-}" && -f "${EXPORT_TMP:-}" ]]; then
@@ -807,15 +932,11 @@ if [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
         echo "ERROR: failed to import signed DB migrator ${SOURCE_REGISTRY}/${mig_repo}@${mig_dg}." >&2
         exit 1
       fi
+    elif [[ "${ALLOW_UNSIGNED:-0}" == "1" ]]; then
+      echo "[update-console-azure] WARNING: release '${RESOLVED_VERSION}' has no digest-pinned pg-migrator; skipping automated migration (mutable tag fallback disabled)." >&2
     else
-      # Backwards-compatible fallback for older releases that published fdai-pg-migrator by version tag
-      if az acr import -n "$TARGET_ACR_NAME" \
-        --source "${SOURCE_REGISTRY}/fdai-pg-migrator:${RESOLVED_VERSION}" \
-        -t "fdai-pg-migrator:${RESOLVED_VERSION}" \
-        --force -o none 2>/dev/null; then
-        MIGRATOR_IMAGE_REF="${TARGET_ACR_LOGIN}/fdai-pg-migrator:${RESOLVED_VERSION}"
-        echo "[update-console-azure] Imported DB migrator ${MIGRATOR_IMAGE_REF}."
-      fi
+      echo "ERROR: release '${RESOLVED_VERSION}' is missing a digest-pinned pg-migrator image (refusing mutable tag fallback; pass --skip-migrations or --allow-unsigned)." >&2
+      exit 1
     fi
   fi
 
@@ -827,8 +948,13 @@ if [[ "$USE_DIRECT_PULL" -eq 0 ]]; then
   fi
 else
   # Direct anonymous pull mode
-  if [[ "$SKIP_MIGRATIONS" -eq 0 && -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
-    MIGRATOR_IMAGE_REF="${SOURCE_REGISTRY}/${TARGET_REPOS[pg-migrator]}@${TARGET_DIGESTS[pg-migrator]}"
+  if [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
+    if [[ -n "${TARGET_DIGESTS[pg-migrator]:-}" ]]; then
+      MIGRATOR_IMAGE_REF="${SOURCE_REGISTRY}/${TARGET_REPOS[pg-migrator]}@${TARGET_DIGESTS[pg-migrator]}"
+    elif [[ "${ALLOW_UNSIGNED:-0}" != "1" ]]; then
+      echo "ERROR: release '${RESOLVED_VERSION}' is missing a digest-pinned pg-migrator image (refusing mutable tag fallback; pass --skip-migrations or --allow-unsigned)." >&2
+      exit 1
+    fi
   fi
 fi
 
@@ -841,12 +967,16 @@ run_aca_migration_job() {
   local db_url
   db_url="$(az containerapp secret show -g "$RG" -n "$ref_app" --secret-name fdai-database-url --query value -o tsv 2>/dev/null || true)"
   if [[ -z "$db_url" ]]; then
-    echo "WARNING: could not read 'fdai-database-url' secret from '${ref_app}'; skipping ACA migrator job (use --skip-migrations to silence)." >&2
-    return 0
+    echo "ERROR: could not read 'fdai-database-url' secret from '${ref_app}'; aborting before workload rollout (pass --skip-migrations only if schema is already compatible)." >&2
+    exit 1
   fi
   local job_name="caj-fdai-update-migrate"
   echo "[update-console-azure] Running ACA DB migration job '${job_name}' (${mig_img})..."
   az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
+  for _ in $(seq 1 15); do
+    az containerapp job show -g "$RG" -n "$job_name" --query id -o tsv </dev/null >/dev/null 2>&1 || break
+    sleep 3
+  done
 
   local job_json
   job_json="$(mktemp /tmp/.fdai-update-migjob-XXXXXX.json)"
@@ -859,7 +989,7 @@ run_aca_migration_job() {
     id_cfg="$(jq -cn --arg i "$ACA_UAMI_MIGRATE" '{type:"UserAssigned", userAssignedIdentities:{($i):{}}}')"
   fi
 
-  local mig_cmd='set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; psql "$FDAI_DATABASE_URL" -v ON_ERROR_STOP=0 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"; echo "$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*$"'
+  local mig_cmd='set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; psql "$FDAI_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"; echo "$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*$"'
 
   jq -n \
     --arg loc "${ACA_REGION:-koreacentral}" \
@@ -900,9 +1030,21 @@ run_aca_migration_job() {
     --headers "Content-Type=application/json" --body "@${job_json}" -o none
   rm -f "$job_json"
 
+  local job_prov="InProgress"
+  for _ in $(seq 1 20); do
+    job_prov="$(az containerapp job show -g "$RG" -n "$job_name" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+    [[ "$job_prov" == "Succeeded" || "$job_prov" == "Failed" || "$job_prov" == "Canceled" ]] && break
+    sleep 3
+  done
+  if [[ "$job_prov" != "Succeeded" ]]; then
+    echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${job_prov}). Aborting before workload rollout." >&2
+    az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 || true
+    exit 1
+  fi
+
   local exec_name status="Running"
   exec_name="$(az containerapp job start -g "$RG" -n "$job_name" --query name -o tsv)"
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 125); do
     status="$(az containerapp job execution show -g "$RG" -n "$job_name" --job-execution-name "$exec_name" --query properties.status -o tsv 2>/dev/null || echo Running)"
     [[ "$status" == "Succeeded" || "$status" == "Failed" ]] && break
     sleep 5
@@ -927,10 +1069,15 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: fdai-update-migrate
+  labels:
+    app: fdai-pg-migrator
 spec:
   backoffLimit: 0
   ttlSecondsAfterFinished: 300
   template:
+    metadata:
+      labels:
+        app: fdai-pg-migrator
     spec:
       restartPolicy: Never
       securityContext:
@@ -945,7 +1092,7 @@ spec:
           command:
             - /bin/sh
             - -c
-            - 'set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; psql "\$FDAI_DATABASE_URL" -v ON_ERROR_STOP=0 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="\$(psql "\$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=\${TABLE_COUNT}"; echo "\$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*\$"'
+            - 'set -eu; if [ -x /usr/local/bin/fdai-run-migrations.sh ]; then exec /usr/local/bin/fdai-run-migrations.sh; fi; psql "\$FDAI_DATABASE_URL" -v ON_ERROR_STOP=1 -q -f /tmp/fdai-migrations.sql; TABLE_COUNT="\$(psql "\$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = '\''public'\'';")"; echo "[fdai-pg-migrator] public_tables=\${TABLE_COUNT}"; echo "\$TABLE_COUNT" | grep -Eq "^[1-9][0-9]*\$"'
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -1039,8 +1186,8 @@ verify_component_readback() {
       ready_rev="$(jq -r '.latestReadyRevisionName // ""' <<<"$obs" 2>/dev/null || true)"
       img_ok="$(jq -r --arg img "$expected_img" 'if any(.template.containers[]?; .image == $img) then "yes" else "no" end' <<<"$obs" 2>/dev/null || echo "no")"
 
-      if [[ "$prov" == "Failed" ]]; then
-        echo "ERROR: ACA app '${app}' entered provisioningState=Failed during rollout (latest=${latest_rev:-none}, ready=${ready_rev:-none})." >&2
+      if [[ "$prov" == "Failed" || "$prov" == "Canceled" ]]; then
+        echo "ERROR: ACA app '${app}' entered provisioningState=${prov} during rollout (latest=${latest_rev:-none}, ready=${ready_rev:-none})." >&2
         return 1
       fi
 
@@ -1083,14 +1230,8 @@ verify_console_live_health() {
   [[ "${COMP_SELECTED[console-v1]:-0}" == "1" ]] || return 0
   [[ "$RUNTIME" == "aca" && -n "$CONSOLE_FQDN" ]] || return 0
 
-  if [[ "${CONSOLE_INGRESS_EXTERNAL,,}" == "false" ]]; then
-    local priv_h
-    priv_h="$(curl --proto '=https' --tlsv1.2 -sS -m 5 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
-    if [[ "$priv_h" == "200" ]]; then
-      echo "[update-console-azure] Full-private ACA console verified via VNet HTTPS (/healthz=200)."
-    else
-      echo "[update-console-azure] Full-private ACA (internal-only ingress) ARM readiness verified; direct HTTPS from this workstation returned ${priv_h} as expected."
-    fi
+  if [[ "${CONSOLE_INGRESS_EXTERNAL,,}" == "false" || "${ACA_ENV_INTERNAL,,}" == "true" ]]; then
+    echo "[update-console-azure] Full-private ACA (internal environment/ingress) ARM readiness verified; skipping external HTTPS probe."
     return 0
   fi
 
@@ -1103,8 +1244,8 @@ verify_console_live_health() {
       echo "[update-console-azure] Console live health verified (/healthz=200, /readyz=200)."
       return 0
     fi
-    if [[ "$qh" == "403" ]]; then
-      echo "[update-console-azure] Console ingress returned 403 (IP-restricted private-backends ingress); accepting ARM readback."
+    if [[ "$qh" == "403" && "${CONSOLE_INGRESS_IP_RESTRICTED:-0}" -eq 1 ]]; then
+      echo "[update-console-azure] Console ingress returned 403 (IP-restricted ingress rules configured); accepting ARM readback."
       return 0
     fi
     sleep 5
@@ -1117,6 +1258,8 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
   app="${APP_NAMES[$comp]}"
   tgt_img="${TARGET_IMAGES[$comp]}"
   echo "[update-console-azure] Rolling out ${comp} (${app}) -> ${tgt_img}..."
+  # Record component BEFORE mutation so a failed/partial update is also rolled back.
+  UPDATED_COMPONENTS+=("$comp")
   if [[ "$RUNTIME" == "aca" ]]; then
     c_args=()
     [[ -n "${APP_CONTAINER_NAMES[$comp]:-}" ]] && c_args=(--container-name "${APP_CONTAINER_NAMES[$comp]}")
@@ -1133,7 +1276,6 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
       exit 1
     fi
   fi
-  UPDATED_COMPONENTS+=("$comp")
 
   if ! verify_component_readback "$comp"; then
     echo "ERROR: independent readback verification failed for ${comp} (${app})." >&2

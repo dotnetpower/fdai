@@ -248,7 +248,7 @@ pub fn format_handoff_rg_tags_fragment(
         let missing: Vec<String> = req_tags
             .iter()
             .filter(|k| !merged.keys().any(|ek| ek.eq_ignore_ascii_case(k)))
-            .map(|k| format!("\"{k}=<value>\""))
+            .map(|k| format!("\"{}=<value>\"", escape_double_quoted(k)))
             .collect();
         if !missing.is_empty() {
             frag.push(' ');
@@ -490,12 +490,30 @@ fn collect_constraints_from_json(
                 });
 
             if let Some(key) = expr_key {
-                let passed = match map.get("result") {
+                let result_true = match map.get("result") {
                     Some(Value::Bool(true)) => true,
                     Some(Value::String(s)) => s.trim().eq_ignore_ascii_case("true"),
                     _ => false,
                 };
-                if passed {
+                let op = map
+                    .get("operator")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let target_is_false = map.get("targetValue").is_some_and(|tv| {
+                    tv.as_bool() == Some(false)
+                        || tv
+                            .as_str()
+                            .is_some_and(|s| s.trim().eq_ignore_ascii_case("false"))
+                });
+                let is_violated = if result_true {
+                    matches!(op.as_str(), "notin" | "notequals" | "notlike")
+                        || (op == "exists" && target_is_false)
+                } else {
+                    true
+                };
+                if !is_violated {
                     passed_keys.insert(key.to_ascii_lowercase());
                 } else {
                     let norm = key.to_ascii_lowercase();
@@ -505,17 +523,12 @@ fn collect_constraints_from_json(
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .map(str::to_string);
-                    let op = map
-                        .get("operator")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                        .to_ascii_lowercase();
                     let mut allowed: Vec<String> = Vec::new();
                     if let Some(tv) = map.get("targetValue") {
                         match tv {
                             Value::Array(arr)
-                                if op.is_empty() || op == "in" || op == "equals" =>
+                                if op.is_empty()
+                                    || matches!(op.as_str(), "in" | "notin" | "equals" | "notequals") =>
                             {
                                 for item in arr {
                                     if let Some(s) = item
@@ -529,7 +542,10 @@ fn collect_constraints_from_json(
                                     }
                                 }
                             }
-                            Value::String(s) if op == "equals" => {
+                            Value::String(s)
+                                if matches!(op.as_str(), "equals" | "notequals")
+                                    || (op == "notlike" && !s.contains('*') && !s.contains('?')) =>
+                            {
                                 let clean = s.trim();
                                 if is_valid_tag_value(clean)
                                     && !clean.eq_ignore_ascii_case("true")
@@ -755,9 +771,16 @@ pub fn classify_policy_denial(
 ) -> FailureClassification {
     let denial_text = error_detail.as_deref().unwrap_or(log_text);
     let denial_lower = denial_text.to_ascii_lowercase();
-    let lower = log_text.to_ascii_lowercase();
-    let tag_constraints = extract_policy_tag_constraints(log_text);
-    let missing_tags = extract_tag_keys_from_text(log_text);
+    let mut tag_constraints = extract_policy_tag_constraints(denial_text);
+    if tag_constraints.is_empty() {
+        tag_constraints = extract_policy_tag_constraints(log_text);
+    }
+    let mut missing_tags = extract_tag_keys_from_text(denial_text);
+    for c in &tag_constraints {
+        if !missing_tags.iter().any(|k| k.eq_ignore_ascii_case(&c.key)) && missing_tags.len() < 16 {
+            missing_tags.push(c.key.clone());
+        }
+    }
     let mut allowed_tag_values: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut constraint_by_key: BTreeMap<String, &PolicyTagConstraint> = BTreeMap::new();
     for c in &tag_constraints {
@@ -774,6 +797,9 @@ pub fn classify_policy_denial(
         || denial_lower.contains("missing tag")
         || denial_lower.contains("tag on resource")
         || denial_lower.contains("tagname");
+    if mentions_tag && missing_tags.is_empty() {
+        missing_tags = extract_tag_keys_from_text(log_text);
+    }
 
     if mentions_tag {
         let (remediation, remediation_ko) = if missing_tags.is_empty() {
@@ -871,9 +897,8 @@ pub fn classify_policy_denial(
         };
     }
 
-    if lower.contains("supportshttpstrafficonly")
-        || lower.contains("secure transfer")
-        || (lower.contains("https") && lower.contains("storage"))
+    if denial_lower.contains("supportshttpstrafficonly")
+        || denial_lower.contains("secure transfer")
     {
         return FailureClassification {
             category: String::from("azure_policy_denied"),
@@ -886,10 +911,10 @@ pub fn classify_policy_denial(
         };
     }
 
-    if lower.contains("publicnetworkaccess")
-        || lower.contains("public network access")
-        || lower.contains("public-access")
-        || lower.contains("private endpoint")
+    if denial_lower.contains("publicnetworkaccess")
+        || denial_lower.contains("public network access")
+        || denial_lower.contains("public-access")
+        || denial_lower.contains("private endpoint")
     {
         return FailureClassification {
             category: String::from("azure_policy_denied"),
@@ -903,12 +928,12 @@ pub fn classify_policy_denial(
         };
     }
 
-    if lower.contains("allowsharedkeyaccess")
-        || lower.contains("shared key")
-        || lower.contains("disablelocalauth")
-        || lower.contains("disablelocalaccounts")
-        || lower.contains("local authentication")
-        || lower.contains("local accounts")
+    if denial_lower.contains("allowsharedkeyaccess")
+        || denial_lower.contains("shared key")
+        || denial_lower.contains("disablelocalauth")
+        || denial_lower.contains("disablelocalaccounts")
+        || denial_lower.contains("local authentication")
+        || denial_lower.contains("local accounts")
     {
         return FailureClassification {
             category: String::from("azure_policy_denied"),
@@ -921,9 +946,9 @@ pub fn classify_policy_denial(
         };
     }
 
-    if lower.contains("networksecuritygroup")
-        || lower.contains("network security group")
-        || (lower.contains("subnet") && lower.contains("nsg"))
+    if denial_lower.contains("networksecuritygroup")
+        || denial_lower.contains("network security group")
+        || (denial_lower.contains("subnet") && denial_lower.contains("nsg"))
     {
         return FailureClassification {
             category: String::from("azure_policy_denied"),
@@ -936,11 +961,14 @@ pub fn classify_policy_denial(
         };
     }
 
-    if lower.contains("allowed locations")
-        || lower.contains("disallowedlocation")
-        || lower.contains("allowedlocations")
+    if denial_lower.contains("allowed locations")
+        || denial_lower.contains("disallowedlocation")
+        || denial_lower.contains("allowedlocations")
     {
-        let allowed_locations = extract_allowed_locations_from_policy_text(log_text);
+        let mut allowed_locations = extract_allowed_locations_from_policy_text(denial_text);
+        if allowed_locations.is_empty() {
+            allowed_locations = extract_allowed_locations_from_policy_text(log_text);
+        }
         let (remediation, remediation_ko) = if allowed_locations.is_empty() {
             (
                 String::from("Azure Policy restricts deployment to specific Azure regions. Choose an allowed region below and continue."),
@@ -989,19 +1017,44 @@ fn extract_allowed_locations_from_policy_text(text: &str) -> Vec<String> {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .trim();
-                    let passed = map.get("result").is_some_and(|v| {
+                    let result_true = map.get("result").is_some_and(|v| {
                         v.as_bool() == Some(true)
                             || v.as_str().is_some_and(|r| r.eq_ignore_ascii_case("true"))
                     });
-                    if !passed && expr.eq_ignore_ascii_case("location") {
-                        if let Some(arr) = map.get("targetValue").and_then(Value::as_array) {
-                            for item in arr {
-                                if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
-                                    let norm = s.to_ascii_lowercase();
-                                    if seen.insert(norm.clone()) && locs.len() < 32 {
-                                        locs.push(norm);
+                    let op = map
+                        .get("operator")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_ascii_lowercase();
+                    let violated = if result_true {
+                        matches!(op.as_str(), "notin" | "notequals" | "notlike")
+                    } else {
+                        true
+                    };
+                    if violated && expr.eq_ignore_ascii_case("location") {
+                        if let Some(tv) = map.get("targetValue") {
+                            match tv {
+                                Value::Array(arr) => {
+                                    for item in arr {
+                                        if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                                            let norm = s.to_ascii_lowercase();
+                                            if seen.insert(norm.clone()) && locs.len() < 32 {
+                                                locs.push(norm);
+                                            }
+                                        }
                                     }
                                 }
+                                Value::String(s) if matches!(op.as_str(), "equals" | "notequals") => {
+                                    let clean = s.trim();
+                                    if !clean.is_empty() {
+                                        let norm = clean.to_ascii_lowercase();
+                                        if seen.insert(norm.clone()) && locs.len() < 32 {
+                                            locs.push(norm);
+                                        }
+                                    }
+                                }
+                                _ => {}
                             }
                         }
                     }

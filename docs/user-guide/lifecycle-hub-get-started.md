@@ -40,7 +40,25 @@ Deploying through `/setup` touches three separate permission domains. One accoun
 
 ### Required Azure Resource Providers (pre-registration)
 
-FDAI live discovery and posture collection require seven Azure Resource Providers to be registered on the target subscription. When the signed-in account lacks subscription-level registration permission (for example, a resource-group-scoped `Contributor`), have a subscription `Contributor` or `Owner` pre-register them before setup:
+Azure deployments and live FDAI observation rely on two groups of Azure Resource Providers on the target subscription. When the signed-in account lacks subscription-level registration permission (for example, a resource-group-scoped `Contributor`), have a subscription `Contributor` or `Owner` pre-register them before setup:
+
+**1. Core deployment Resource Providers (11 providers)** — required to provision FDAI Console / Always-on Lifecycle Hub infrastructure:
+
+| Resource Provider | Used for |
+|-------------------|----------|
+| `Microsoft.App` | Azure Container Apps environments and apps |
+| `Microsoft.ContainerRegistry` | Private Azure Container Registry (ACR) |
+| `Microsoft.ContainerService` | Azure Kubernetes Service (AKS) clusters |
+| `Microsoft.DBforPostgreSQL` | Managed PostgreSQL Flexible Server |
+| `Microsoft.ManagedIdentity` | Workload User-Assigned Managed Identities (UAMIs) |
+| `Microsoft.Network` | Virtual Networks, subnets, Private Endpoints, Private DNS |
+| `Microsoft.OperationalInsights` | Log Analytics workspace for container logs |
+| `Microsoft.Storage` | Azure Storage accounts and Azure Files durable state |
+| `Microsoft.KeyVault` | Azure Key Vault secrets and managed keys |
+| `Microsoft.CognitiveServices` | Azure OpenAI / AI service integration |
+| `Microsoft.Authorization` | Azure RBAC role assignments and policy inspection |
+
+**2. Runtime discovery & posture Resource Providers (7 providers)** — required for FDAI live inventory, security, cost, and compliance observation:
 
 | Resource Provider | Used for |
 |-------------------|----------|
@@ -52,13 +70,27 @@ FDAI live discovery and posture collection require seven Azure Resource Provider
 | `Microsoft.RecoveryServices` | Recovery Services backup and vault posture |
 | `Microsoft.Insights` | Activity Log, metrics, diagnostic settings, and alerts |
 
-Register all seven providers and check their registration state with Azure CLI:
+Register both sets of providers and check their registration state with Azure CLI:
 
 ```bash
 # Optional: select the target subscription first
 # az account set --subscription "<SUBSCRIPTION_ID>"
 
-PROVIDERS=(
+DEPLOYMENT_PROVIDERS=(
+  Microsoft.App
+  Microsoft.ContainerRegistry
+  Microsoft.ContainerService
+  Microsoft.DBforPostgreSQL
+  Microsoft.ManagedIdentity
+  Microsoft.Network
+  Microsoft.OperationalInsights
+  Microsoft.Storage
+  Microsoft.KeyVault
+  Microsoft.CognitiveServices
+  Microsoft.Authorization
+)
+
+DISCOVERY_PROVIDERS=(
   Microsoft.ResourceGraph
   Microsoft.PolicyInsights
   Microsoft.Security
@@ -68,13 +100,13 @@ PROVIDERS=(
   Microsoft.Insights
 )
 
-for rp in "${PROVIDERS[@]}"; do
+for rp in "${DEPLOYMENT_PROVIDERS[@]}" "${DISCOVERY_PROVIDERS[@]}"; do
   az provider register --namespace "$rp"
 done
 
 # Check registration status (may take 1-2 minutes until all show Registered)
-for rp in "${PROVIDERS[@]}"; do
-  printf '%-30s %s\n' "$rp" "$(az provider show --namespace "$rp" --query registrationState -o tsv)"
+for rp in "${DEPLOYMENT_PROVIDERS[@]}" "${DISCOVERY_PROVIDERS[@]}"; do
+  printf '%-32s %s\n' "$rp" "$(az provider show --namespace "$rp" --query registrationState -o tsv)"
 done
 ```
 
@@ -226,10 +258,10 @@ az login --use-device-code
 # az login --identity
 
 # Path A (installed single binary, loopback only):
-FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --region koreacentral
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --host 127.0.0.1 --port 8021 --lang en --region koreacentral
 
 # Path B (inside the cloned fdai directory, loopback only):
-# FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral make lifecycle-hub-up
+# FDAI_BOOTSTRAP_EXECUTE=1 FDAI_BOOTSTRAP_REGION=koreacentral FDAI_BOOTSTRAP_LANG=en make lifecycle-hub-up
 ```
 
 ### 3. Tunnel port `8021` from your operator PC
@@ -259,7 +291,7 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
   1. **Phase 1 (Azure Contributor, zero Entra permissions needed):** Leave Entra fields blank to deploy the Container App safely in fail-closed remote standby and obtain its exact HTTPS URL.
   2. **Phase 2 (Entra Operator Auth handoff):** In Step 4, copy the generated **SPA Redirect URI** or **Entra Admin CLI** snippet for your Entra administrator, then enter the returned Tenant ID and App Client ID and click **Bind Entra Operator Auth** (or run `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only`).
 - **Enterprise Terraform IaC deployment:** Use the Terraform root in [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md) when organizational standards require reviewed Terraform state, custom domains, or signed TUF catalog adoption policies.
-- **Dedicated customer Linux VM (`systemd`):** Run `fdai-hub` under `systemd` bound to `127.0.0.1:8021` behind an internal HTTPS reverse proxy (Nginx or Caddy) with Entra ID authentication configured via `FDAI_ENTRA_TENANT_ID` and `FDAI_HUB_REMOTE_ORIGIN`.
+- **Dedicated customer Linux VM (`systemd`):** Run `fdai-hub` under `systemd` bound to `127.0.0.1:8021` behind an internal HTTPS reverse proxy (Nginx or Caddy) with remote Entra ID operator authentication configured via `FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN` (or `FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN`), `FDAI_HUB_SPA_CLIENT_ID` (or `FDAI_API_AUDIENCE`), `FDAI_HUB_OPERATOR_SCOPE`, and `FDAI_HUB_OPERATOR_IDS`.
 
 ## Walkthrough: 4-step Setup Wizard (`/setup`)
 
@@ -318,7 +350,7 @@ same flags. When you later want strict Ed25519 catalog signature verification, p
 | Variable or flag | Default | Purpose |
 |------------------|---------|---------|
 | `FDAI_BOOTSTRAP_EXECUTE=1` | unset (dry-run only) | Enables the **Deploy to Azure now** live execution option in Step 3. |
-| `--region` / `FDAI_BOOTSTRAP_REGION` | `westus3` | Default Azure region (for example `koreacentral`, `eastus2`). |
+| `--region` / `FDAI_BOOTSTRAP_REGION` | `koreacentral` | Default Azure region (for example `koreacentral`, `eastus2`). |
 | `--lang` / `FDAI_BOOTSTRAP_LANG` | `en` | Initial UI language (`en` or `ko`). |
 | `--runtime` / `FDAI_BOOTSTRAP_RUNTIME` | `aca` | Initial compute runtime (`aca` or `aks`). |
 | `--release-hub` / `FDAI_RELEASE_HUB_URL` | `https://hub.msfdai.com` | Signed Release Hub origin URL. |

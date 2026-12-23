@@ -140,8 +140,12 @@ echo "AZ: $*" >> "$MOCK_LOG"
 
 case "$*" in
   "account set "*) exit 0 ;;
-  "account show --query id -o tsv") echo "11111111-2222-3333-4444-555555555555" ;;
+  "account get-access-token "*) exit 0 ;;
+  "account show"*) echo "11111111-2222-3333-4444-555555555555" ;;
   "group exists "*) echo "true" ;;
+  "containerapp env show --ids "*)
+    echo "${MOCK_ACA_ENV_INTERNAL:-false}"
+    ;;
   "containerapp list "*)
     if [[ "${MOCK_MODE:-aca}" == "aks" ]]; then
       echo "[]"
@@ -197,14 +201,32 @@ case "$*" in
     fi
     printf '%s' "$img" > "$STATE_DIR/img_${app}"
     ;;
-  "containerapp secret show "*) echo "postgresql://user:pass@pg:5432/fdai" ;;
-  "containerapp job delete "*) exit 0 ;;
+  "containerapp secret show "*)
+    if [[ "${MOCK_EMPTY_DB_SECRET:-0}" == "1" ]]; then
+      echo ""
+    else
+      echo "postgresql://user:pass@pg:5432/fdai"
+    fi
+    ;;
+  "containerapp job delete "*)
+    rm -f "$STATE_DIR/job_exists"
+    exit 0
+    ;;
+  "containerapp job show "*)
+    if [[ -f "$STATE_DIR/job_exists" ]]; then
+      if [[ "$*" == *"provisioningState"* ]]; then
+        echo "Succeeded"
+      else
+        echo "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-fdai-mock/providers/Microsoft.App/jobs/caj-fdai-update-migrate"
+      fi
+      exit 0
+    fi
+    exit 1
+    ;;
   "containerapp job start "*) echo "exec-001" ;;
   "containerapp job execution show "*) echo "Succeeded" ;;
   "rest --method PUT "*)
-    for ((i=0; i<$#; i++)); do
-      :
-    done
+    touch "$STATE_DIR/job_exists"
     # Capture body file if present for UAMI/job inspection
     args=("$@")
     for ((i=0; i<${#args[@]}; i++)); do
@@ -215,6 +237,7 @@ case "$*" in
     done
     exit 0
     ;;
+  "acr list -o json"*) echo '[{"name":"custacr123","resourceGroup":"rg-fdai-mock"}]' ;;
   "acr list --query [?name=="*) echo "rg-fdai-mock" ;;
   "acr list -g "*) echo "custacr123" ;;
   "acr repository list "*)
@@ -235,7 +258,13 @@ case "$*" in
     fi
     exit 0
     ;;
-  "acr import "*) exit 0 ;;
+  "acr import "*)
+    if [[ "${MOCK_SLEEP_ON_IMPORT:-0}" == "1" ]]; then
+      sleep 5
+    fi
+    exit 0
+    ;;
+  "acr manifest list-metadata "*"-o json"*) echo "[]" ;;
   "acr manifest list-metadata "*) echo "${MOCK_PUBLISH_DIGEST:-}" ;;
   "aks list "*)
     if [[ "${MOCK_MODE:-aca}" == "aks" ]]; then echo "aks-fdai-mock"; else echo ""; fi
@@ -337,6 +366,17 @@ export MOCK_CATALOG_FILE="$TMPDIR_TEST/catalog.json"
 export MOCK_ACA_LIST="$TMPDIR_TEST/aca-list.json"
 export MOCK_LOG="$TMPDIR_TEST/mock.log"
 export DG_OLD
+
+# --- Test 2b: Unsigned catalog fails closed by default unless --allow-unsigned / env is set ---
+echo "[test] 2b. Unsigned catalog fails closed by default without --hub-public-key or --allow-unsigned"
+write_catalog "2099-01-01T00:00:00Z" "$MOCK_CATALOG_FILE"
+write_aca_list "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "custacr123.azurecr.io/fdai-operator-service:1.2.0" "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>/dev/null; then
+  echo "FAIL: unsigned catalog must fail closed unless --allow-unsigned or FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1 is set" >&2
+  exit 1
+fi
+# Enable explicit unsigned opt-in for synthetic keyless tests below (verified separately)
+export FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1
 
 # --- Test 3: Expired catalog rejected ---
 echo "[test] 3. Expired catalog rejected fail-closed"
@@ -502,6 +542,8 @@ grep -q "allowPrivilegeEscalation: false" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "RuntimeDefault" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "fdai-run-migrations.sh" "$STATE_DIR/last_k8s_apply.yaml"
 grep -q "public_tables=" "$STATE_DIR/last_k8s_apply.yaml"
+grep -q "app: fdai-pg-migrator" "$STATE_DIR/last_k8s_apply.yaml"
+grep -q "ON_ERROR_STOP=1" "$STATE_DIR/last_k8s_apply.yaml"
 
 # --- Test 18: publish-console-release.sh --buildx-cache-ref uses registry cache and exports once ---
 echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x and exports cache once"
@@ -557,4 +599,64 @@ set -e
 grep -q "ImagePullBackOff: unauthorized" <<<"$fail_out"
 grep -q "ROLLBACK: core-control-plane (ca-custom-core) -> custacr123.azurecr.io/fdai-core-control-plane:1.2.0" <<<"$fail_out"
 
-echo "[test] PASS: all 20 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 21: --channel DEV blocked without --allow-dev; --channel all excludes DEV-only ---
+echo "[test] 21. --channel DEV blocked without --allow-dev and --channel all excludes DEV-only releases"
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --channel DEV --dry-run 2>/dev/null; then
+  echo "FAIL: --channel DEV must be blocked without --allow-dev" >&2
+  exit 1
+fi
+jq '.releases += [{id:"9.9.9", published_at:"2026-12-01T00:00:00Z", recalled_at:null, channels:["DEV"], manifest:.releases[1].manifest}] | .channels.DEV = ["9.9.9"]' "$MOCK_CATALOG_FILE" > "${MOCK_CATALOG_FILE}.dev"
+mv "${MOCK_CATALOG_FILE}.dev" "$MOCK_CATALOG_FILE"
+all_no_dev="$(bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --channel all --dry-run)"
+grep -q "Target Release   : 1.10.0" <<<"$all_no_dev"
+all_with_dev="$(bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --channel all --allow-dev --dry-run)"
+grep -q "Target Release   : 9.9.9" <<<"$all_with_dev"
+
+# --- Test 22: Missing/invalid expires_at and invalid SOURCE_REGISTRY fail closed ---
+echo "[test] 22. Missing expires_at and malicious SOURCE_REGISTRY fail closed"
+jq 'del(.expires_at)' "$MOCK_CATALOG_FILE" > "${MOCK_CATALOG_FILE}.noexp"
+if MOCK_CATALOG_FILE="${MOCK_CATALOG_FILE}.noexp" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>/dev/null; then
+  echo "FAIL: missing expires_at must fail closed" >&2
+  exit 1
+fi
+write_catalog "2099-01-01T00:00:00Z" "$MOCK_CATALOG_FILE"
+jq '.releases[1].manifest |= (fromjson | .distributions.oci.registry = "evil.io/x;rm -rf /" | tojson)' "$MOCK_CATALOG_FILE" > "${MOCK_CATALOG_FILE}.badreg"
+if MOCK_CATALOG_FILE="${MOCK_CATALOG_FILE}.badreg" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>/dev/null; then
+  echo "FAIL: invalid SOURCE_REGISTRY must fail closed" >&2
+  exit 1
+fi
+
+# --- Test 23: Full-private ACA detected via env.vnetConfiguration.internal==true even when ingress.external==true ---
+echo "[test] 23. Full-private ACA detected via environment internal=true (no external curl rollback)"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0" 0 true
+: > "$MOCK_LOG"
+MOCK_ACA_ENV_INTERNAL="true" MOCK_HEALTH_CODE="000" \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --skip-migrations --yes >/dev/null
+grep -q "containerapp env show --ids /env/1" "$MOCK_LOG"
+! grep -q "fdai-console-v1:1.2.0" "$MOCK_LOG"
+
+# --- Test 24: Missing fdai-database-url secret fails closed in run_aca_migration_job ---
+echo "[test] 24. Unreadable fdai-database-url secret fails closed before rollout"
+if MOCK_EMPTY_DB_SECRET="1" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --yes 2>/dev/null; then
+  echo "FAIL: unreadable fdai-database-url secret must fail closed" >&2
+  exit 1
+fi
+
+# --- Test 25: SIGTERM during private ACR import restores ACR public-network-enabled false ---
+echo "[test] 25. SIGTERM trap restores Private ACR publicNetworkAccess=Disabled"
+: > "$MOCK_LOG"
+MOCK_ACR_PUBLIC="Disabled" MOCK_SLEEP_ON_IMPORT="1" \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --skip-migrations --yes >/dev/null 2>&1 &
+upd_pid=$!
+for _ in $(seq 1 30); do
+  grep -q "public-network-enabled true" "$MOCK_LOG" 2>/dev/null && break
+  sleep 0.2
+done
+kill -TERM "$upd_pid" 2>/dev/null || true
+wait "$upd_pid" 2>/dev/null || true
+grep -q "public-network-enabled false" "$MOCK_LOG"
+
+echo "[test] PASS: all 25 synthetic update-console-azure and publish-console-release checks passed."

@@ -88,8 +88,16 @@ pub fn normalize_release_hub_endpoint(raw: &str) -> Result<String, HubError> {
         if !is_loopback {
             return Err(HubError::unprocessable("release_hub_endpoint_invalid"));
         }
-    } else if port_opt.is_some_and(|p| p != 443) {
-        return Err(HubError::unprocessable("release_hub_endpoint_invalid"));
+    } else {
+        if port_opt.is_some_and(|p| p != 443) {
+            return Err(HubError::unprocessable("release_hub_endpoint_invalid"));
+        }
+        if !std::env::var("FDAI_ALLOW_PRIVATE_RELEASE_HUB_HTTPS")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        {
+            crate::hub_security_helpers::validate_https_host_not_private_literal(&host_lower)?;
+        }
     }
     let canon_host = if host_lower.contains(':') { format!("[{host_lower}]") } else { host_lower };
     let default_port = if scheme == "http" { 80 } else { 443 };
@@ -127,11 +135,16 @@ fn http_etag_cache() -> &'static RwLock<BTreeMap<String, CachedHttpGetEntry>> {
 }
 
 pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16, HeaderMap, Vec<u8>), HubError> {
+    crate::hub_security_helpers::validate_outbound_url_ssrf(url).await?;
     let client = shared_release_hub_client();
-    let bearer = std::env::var("FDAI_RELEASE_HUB_BEARER_TOKEN")
-        .ok()
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty() && !t.bytes().any(|b| b < 32 || b == 127));
+    let bearer = if crate::hub_security_helpers::should_attach_release_hub_bearer(url) {
+        std::env::var("FDAI_RELEASE_HUB_BEARER_TOKEN")
+            .ok()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty() && !t.bytes().any(|b| b < 32 || b == 127))
+    } else {
+        None
+    };
     let cache_key = match bearer.as_deref() {
         Some(tok) => format!("{url}|{}", sha256_hex(tok.as_bytes())),
         None => url.to_string(),
@@ -621,6 +634,28 @@ pub fn extract_manifest_source_registry(manifest_val: &Value) -> Option<String> 
     }
 }
 
+pub fn export_releases_have_valid_digests(export_doc: &Value) -> bool {
+    let Some(arr) = export_doc.get("releases").and_then(Value::as_array) else {
+        return true;
+    };
+    for item in arr {
+        let manifest_val = parse_release_manifest_json(item);
+        let (images, _) = extract_manifest_images(&manifest_val);
+        for img in &images {
+            let dg = img
+                .get("image_digest")
+                .or_else(|| img.get("digest"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if !is_valid_sha256_digest(dg) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 pub fn parse_export_releases(export_doc: &Value) -> Vec<AcceptedCatalogRelease> {
     let mut out = Vec::new();
     let Some(arr) = export_doc.get("releases").and_then(Value::as_array) else { return out; };
@@ -638,7 +673,17 @@ pub fn parse_export_releases(export_doc: &Value) -> Vec<AcceptedCatalogRelease> 
         let schema_target = manifest_val.get("schema_target").and_then(Value::as_u64);
         let schema_range = manifest_val.get("schema_range").cloned();
         let source_registry = extract_manifest_source_registry(&manifest_val);
-        let (images, _) = extract_manifest_images(&manifest_val);
+        let (raw_images, _) = extract_manifest_images(&manifest_val);
+        let images: Vec<Value> = raw_images
+            .into_iter()
+            .filter(|img| {
+                img.get("image_digest")
+                    .or_else(|| img.get("digest"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .is_some_and(is_valid_sha256_digest)
+            })
+            .collect();
         out.push(AcceptedCatalogRelease {
             release_id: id.to_string(),
             digest,
@@ -759,8 +804,11 @@ pub fn adopt_export_into_state(
     let doc: Value = serde_json::from_slice(raw_bytes).map_err(|_| HubError::unprocessable("invalid_catalog_export"))?;
     let rev = doc.get("revision").and_then(Value::as_u64).ok_or_else(|| HubError::unprocessable("invalid_catalog_export"))?;
     let expires_at = doc.get("expires_at").and_then(Value::as_str).unwrap_or("").to_string();
-    let now_check = format_utc_rfc3339_now();
-    if expires_at.is_empty() || expires_at.as_str() <= now_check.as_str() {
+    let now_u = crate::hub_state::now_unix_secs();
+    let Some(exp_u) = crate::hub_state::parse_rfc3339_to_unix(&expires_at) else {
+        return Err(HubError::conflict("catalog_expired"));
+    };
+    if exp_u <= now_u {
         return Err(HubError::conflict("catalog_expired"));
     }
     let export_sha = sha256_hex(raw_bytes);
@@ -776,21 +824,18 @@ pub fn adopt_export_into_state(
         if !LifecycleHubState::verify_ed25519_b64(pinned_pk, raw_bytes, sig_b64) {
             return Err(HubError::conflict("catalog_signature_invalid"));
         }
-    } else if st.remote_policy.is_remote_mode() {
+    } else {
         let pin_matches = data
             .catalog_trust
             .approved_sha256
             .as_deref()
-            .is_some_and(|p| p == export_sha.as_str());
+            .is_some_and(|p| p.eq_ignore_ascii_case(export_sha.as_str()));
         if !pin_matches {
             return Err(HubError::conflict("catalog_trust_not_configured"));
         }
-    } else if !sig_b64.trim().is_empty() {
-        if let Some(doc_pk) = doc.get("public_key_b64").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
-            if !LifecycleHubState::verify_ed25519_b64(doc_pk, raw_bytes, sig_b64) {
-                return Err(HubError::conflict("catalog_signature_invalid"));
-            }
-        }
+    }
+    if !export_releases_have_valid_digests(&doc) {
+        return Err(HubError::unprocessable("invalid_image_digest"));
     }
     if let Some(ref cur) = data.accepted_catalog {
         if rev < cur.revision {
@@ -1010,7 +1055,10 @@ pub async fn fetch_and_verify_tuf_metadata(
     endpoint: &str,
     pinned_pk: Option<&str>,
     trust: &crate::hub_state::CatalogTrustState,
+    expected_export_sha256: &str,
+    expected_export_revision: u64,
 ) -> Option<Value> {
+    let pk = pinned_pk.map(str::trim).filter(|s| !s.is_empty())?;
     let (status, _, bytes) = fetch_http_get_bounded(&format!("{endpoint}/v1/catalog/metadata"), MAX_CATALOG_BYTES).await.ok()?;
     if status != 200 { return None; }
     let doc: Value = serde_json::from_slice(&bytes).ok()?;
@@ -1018,7 +1066,6 @@ pub async fn fetch_and_verify_tuf_metadata(
     let snap_signed = doc.get("snapshot").and_then(|r| r.get("signed"))?;
     let ts_signed = doc.get("timestamp").and_then(|r| r.get("signed"))?;
     let tgt_signed = doc.get("targets").and_then(|r| r.get("signed"))?;
-    let pk = pinned_pk.or_else(|| root_signed.get("public_key_b64").and_then(Value::as_str))?;
 
     let check_role = |role_name: &str| -> bool {
         let Some(role) = doc.get(role_name) else { return false; };
@@ -1028,6 +1075,7 @@ pub async fn fetch_and_verify_tuf_metadata(
     };
     let sigs_ok = check_role("root") && check_role("targets") && check_role("snapshot") && check_role("timestamp");
     let root_ver = root_signed.get("version").and_then(Value::as_u64).unwrap_or(0);
+    let tgt_ver = tgt_signed.get("version").and_then(Value::as_u64).unwrap_or(0);
     let snap_ver = snap_signed.get("version").and_then(Value::as_u64).unwrap_or(0);
     let ts_ver = ts_signed.get("version").and_then(Value::as_u64).unwrap_or(0);
     let max_recall = tgt_signed.get("max_recall_sequence").and_then(Value::as_u64).unwrap_or(0);
@@ -1035,23 +1083,50 @@ pub async fn fetch_and_verify_tuf_metadata(
         && snap_ver >= trust.snapshot_version
         && ts_ver >= trust.timestamp_version
         && max_recall >= trust.max_recall_sequence;
-    let now_s = format_utc_rfc3339_now();
-    let root_exp = root_signed.get("expires_at").and_then(Value::as_str).unwrap_or("");
-    let snap_exp = snap_signed.get("expires_at").and_then(Value::as_str).unwrap_or("");
-    let ts_exp = ts_signed.get("expires_at").and_then(Value::as_str).unwrap_or("");
-    let expired = root_exp.is_empty()
-        || snap_exp.is_empty()
-        || ts_exp.is_empty()
-        || root_exp <= now_s.as_str()
-        || snap_exp <= now_s.as_str()
-        || ts_exp <= now_s.as_str();
-    let verified = sigs_ok && floor_ok && !expired;
+    let now_u = crate::hub_state::now_unix_secs();
+    let is_fresh = |signed: &Value| -> bool {
+        signed
+            .get("expires_at")
+            .and_then(Value::as_str)
+            .and_then(crate::hub_state::parse_rfc3339_to_unix)
+            .is_some_and(|exp_u| exp_u > now_u)
+    };
+    let expired = !(is_fresh(root_signed)
+        && is_fresh(tgt_signed)
+        && is_fresh(snap_signed)
+        && is_fresh(ts_signed));
+
+    let expected_snap_sha = sha256_hex(&crate::hub_state::canonical_json_bytes(snap_signed));
+    let expected_tgt_sha = sha256_hex(&crate::hub_state::canonical_json_bytes(tgt_signed));
+    let ts_to_snap_ok = ts_signed.get("snapshot_version").and_then(Value::as_u64) == Some(snap_ver)
+        && ts_signed
+            .get("snapshot_sha256")
+            .and_then(Value::as_str)
+            .is_some_and(|h| h.eq_ignore_ascii_case(&expected_snap_sha));
+    let snap_to_tgt_ok = snap_signed.get("targets_version").and_then(Value::as_u64) == Some(tgt_ver)
+        && snap_signed
+            .get("targets_sha256")
+            .and_then(Value::as_str)
+            .is_some_and(|h| h.eq_ignore_ascii_case(&expected_tgt_sha));
+    let chain_ok = ts_to_snap_ok && snap_to_tgt_ok;
+
+    let export_binding_ok = tgt_signed
+        .get("export_sha256")
+        .and_then(Value::as_str)
+        .is_some_and(|h| h.eq_ignore_ascii_case(expected_export_sha256))
+        && tgt_ver == expected_export_revision.max(1);
+
+    let verified = sigs_ok && floor_ok && !expired && chain_ok && export_binding_ok;
     let reason = if !sigs_ok {
         "tuf_signature_invalid"
     } else if expired {
         "tuf_metadata_expired"
     } else if !floor_ok {
         "tuf_rollback_detected"
+    } else if !chain_ok {
+        "tuf_chain_hash_mismatch"
+    } else if !export_binding_ok {
+        "tuf_export_binding_mismatch"
     } else {
         "verified"
     };
@@ -1060,6 +1135,7 @@ pub async fn fetch_and_verify_tuf_metadata(
         "verified": verified,
         "reason": reason,
         "root": {"version": root_ver, "expires_at": root_signed.get("expires_at")},
+        "targets": {"version": tgt_ver, "expires_at": tgt_signed.get("expires_at")},
         "snapshot": {"version": snap_ver, "expires_at": snap_signed.get("expires_at")},
         "timestamp": {"version": ts_ver, "expires_at": ts_signed.get("expires_at")},
         "expired": expired,
@@ -1122,12 +1198,62 @@ pub fn apply_catalog_trust_approval(
         }
         guard.catalog_trust.approved_revision = rev;
         guard.catalog_trust.approved_sha256 = Some(sha_pin.clone());
-        guard.catalog_trust.approval_reason = Some(reason);
+        guard.catalog_trust.approval_reason = Some(reason.clone());
     }
     if is_key_mode {
+        use fdai_http_runtime::base64::engine::general_purpose::STANDARD as B64;
+        use fdai_http_runtime::base64::Engine as _;
+        let Ok(pk_bytes) = B64.decode(&pub_b64) else {
+            return Err(HubError::unprocessable("trust_key_invalid"));
+        };
+        if pk_bytes.len() != 32 {
+            return Err(HubError::unprocessable("trust_key_invalid"));
+        }
+        let expected_kid = sha256_hex(&pk_bytes)[..16].to_string();
+        let valid_key_id_chars = !key_id.is_empty()
+            && key_id.len() <= 64
+            && key_id.as_bytes()[0].is_ascii_alphanumeric()
+            && key_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        if !valid_key_id_chars {
+            return Err(HubError::unprocessable("trust_key_invalid"));
+        }
+        if !is_pin_mode && !key_id.eq_ignore_ascii_case(&expected_kid) {
+            return Err(HubError::unprocessable("trust_key_id_mismatch"));
+        }
+        let looks_like_hex_fp =
+            key_id.len() == 16 && key_id.bytes().all(|b| b.is_ascii_hexdigit());
+        if looks_like_hex_fp && !key_id.eq_ignore_ascii_case(&expected_kid) {
+            return Err(HubError::unprocessable("trust_key_id_mismatch"));
+        }
+        let key_confirm_ok = is_pin_mode
+            || confirmation == format!("approve-key {key_id}")
+            || confirmation == format!("approve {key_id}")
+            || confirmation == format!("approve-key {expected_kid}");
+        if reason.len() < 3 || !key_confirm_ok {
+            return Err(HubError::unprocessable("trust_key_confirmation_invalid"));
+        }
+        if let Some(ref existing_pk) = guard.catalog_trust.trusted_public_key_b64 {
+            if existing_pk != &pub_b64 {
+                let replace = body
+                    .get("replace_existing")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let prev_ok = body
+                    .get("previous_key_id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .is_some_and(|pkid| guard.catalog_trust.trusted_key_id.as_deref() == Some(pkid));
+                if !(replace && prev_ok) {
+                    return Err(HubError::conflict("trust_key_already_pinned"));
+                }
+            }
+        }
         guard.catalog_trust.trusted_key_id = Some(key_id.clone());
         guard.catalog_trust.trusted_public_key_b64 = Some(pub_b64);
         guard.catalog_trust.root_version = guard.catalog_trust.root_version.max(1);
+        guard.catalog_trust.approval_reason = Some(reason);
     }
     guard.catalog_trust.approved_by = Some(actor.to_string());
     guard.catalog_trust.approved_at = Some(format_utc_rfc3339_now());

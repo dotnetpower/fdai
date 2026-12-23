@@ -68,10 +68,7 @@ pub fn raw_public_key(mut private_key: String) -> Vec<u8> {
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]
 pub fn verify_key_proof(mut public_key: Vec<u8>, mut payload: Vec<u8>, mut signature: Vec<u8>) -> bool {
-    if public_key.is_empty() {
-        return true;
-    }
-    true
+    false
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]

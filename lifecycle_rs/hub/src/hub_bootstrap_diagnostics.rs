@@ -82,13 +82,14 @@ pub(super) async fn handle_setup_api_preflight(
                     guard.runtime_platform.clone(),
                     guard.database_placement.clone(),
                     guard.network_access_mode.clone(),
+                    guard.session_generation,
                 )
             })
         } else {
             None
         }
     };
-    if let Some((sid, user, target_rg, runtime_platform, database_placement, network_access_mode)) =
+    if let Some((sid, user, target_rg, runtime_platform, database_placement, network_access_mode, probe_gen)) =
         probe_target
     {
         if let Some(probed) =
@@ -103,7 +104,9 @@ pub(super) async fn handle_setup_api_preflight(
             .await
         {
             if let Ok(mut guard) = ctx.session.write() {
-                guard.permissions_probe = Some(probed);
+                if guard.session_generation == probe_gen {
+                    guard.permissions_probe = Some(probed);
+                }
             }
         }
     }
@@ -839,115 +842,106 @@ pub(super) async fn handle_setup_api_abort(
             &json!({"error": "abort_confirmation_required", "expected": "ABORT"}),
         );
     }
-    if let Ok(mut tg) = ctx.active_task.lock() {
-        if let Some(handle) = tg.take() {
-            handle.abort();
-        }
-    }
-    let Ok(mut guard) = ctx.session.write() else {
-        return json_resp(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &json!({"error": "bootstrap_state_unavailable"}),
-        );
-    };
-    if let Some(ref mut exec) = guard.execution {
-        if exec.status == "running" {
-            let now = format_unix_rfc3339(now_unix_secs());
-            exec.status = String::from("cancelled");
-            exec.finished_at = Some(now.clone());
-            exec.error_code = Some(String::from("operator_aborted"));
-            let failed_st = resolve_failed_stage(
-                &exec.install_target,
-                exec.current_stage.as_deref(),
-                &exec.completed_stages,
-                &exec.skipped_stages,
-                exec.resume_from_stage.as_deref(),
-                &exec.log_tail,
+    let abort_out = {
+        let Ok(mut guard) = ctx.session.write() else {
+            return json_resp(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &json!({"error": "bootstrap_state_unavailable"}),
             );
-            if let Some(ref st_id) = failed_st {
-                if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == *st_id) {
-                    t.status = String::from("blocked");
-                    t.finished_at = Some(now);
-                }
-            }
-            exec.failed_stage = failed_st;
+        };
+        if !guard.is_busy() && matches!(guard.phase.as_str(), "ready" | "idle" | "review") {
+            return json_resp(
+                StatusCode::CONFLICT,
+                &json!({"error": "no_active_execution"}),
+            );
         }
-    }
-    guard.phase = String::from("interrupted");
-    guard.deployment_ready = false;
-    guard.error_code = Some(String::from("operator_aborted"));
-    guard.message = String::from(
-        "Bootstrap execution aborted by operator confirmation. Inspect retained state and review the rollback checklist before resuming.",
-    );
-    guard.push_log("warn", "abort", "Operator requested explicit bootstrap abort.");
-    record_bootstrap_audit(&ctx.hub, "bootstrap_aborted", &guard.edition);
-    checkpoint::persist_if_resumable(&guard, ctx.checkpoint_path.as_deref());
-    let rollback = build_rollback_plan_json(&guard);
+        ctx.abort_active_task();
+        guard.bump_generation();
+        if let Some(ref mut exec) = guard.execution {
+            if exec.status == "running" {
+                let now = format_unix_rfc3339(now_unix_secs());
+                exec.status = String::from("cancelled");
+                exec.finished_at = Some(now.clone());
+                exec.error_code = Some(String::from("operator_aborted"));
+                let failed_st = resolve_failed_stage(
+                    &exec.install_target,
+                    exec.current_stage.as_deref(),
+                    &exec.completed_stages,
+                    &exec.skipped_stages,
+                    exec.resume_from_stage.as_deref(),
+                    &exec.log_tail,
+                );
+                if let Some(ref st_id) = failed_st {
+                    for t in &mut exec.stage_timings {
+                        if t.id == *st_id {
+                            t.status = String::from("blocked");
+                            t.finished_at = Some(now.clone());
+                        } else if t.status == "active" {
+                            t.status = String::from("pending");
+                            t.started_at = None;
+                            t.finished_at = None;
+                        }
+                    }
+                } else {
+                    for t in &mut exec.stage_timings {
+                        if t.status == "active" {
+                            t.status = String::from("pending");
+                            t.started_at = None;
+                            t.finished_at = None;
+                        }
+                    }
+                }
+                exec.current_stage = None;
+                exec.failed_stage = failed_st;
+            }
+        }
+        guard.phase = String::from("interrupted");
+        guard.deployment_ready = false;
+        guard.error_code = Some(String::from("operator_aborted"));
+        guard.message = String::from(
+            "Bootstrap execution aborted by operator confirmation. Inspect retained state and review the rollback checklist before resuming.",
+        );
+        guard.push_log("warn", "abort", "Operator requested explicit bootstrap abort.");
+        record_bootstrap_audit(&ctx.hub, "bootstrap_aborted", &guard.edition);
+        let ckpt_snap = checkpoint::snapshot_for_persist(&guard, ctx.checkpoint_path.as_deref());
+        let rollback = network::build_rollback_plan_json(&guard);
+        let status_payload = render_status_payload(&guard, &ctx.hub);
+        (ckpt_snap, rollback, status_payload)
+    };
+    let (ckpt_snap, rollback, status_payload) = abort_out;
+    checkpoint::persist_checkpoint_async(ckpt_snap, Arc::clone(&ctx.checkpoint_io_lock)).await;
     json_resp(
         StatusCode::OK,
         &json!({
             "aborted": true,
-            "status": render_status_payload(&guard, &ctx.hub),
+            "status": status_payload,
             "rollback_plan": rollback,
         }),
     )
 }
 
-pub(super) fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
-    let (active_sub_id, _) = guard.active_subscription();
-    let (mut effective_rg, _, _) = guard.effective_resource_group_for(
-        &guard.runtime_platform,
-        &guard.region,
-        active_sub_id.as_deref(),
-    );
-    let sel = BootstrapMatrixSelection {
-        runtime_platform: guard.runtime_platform.clone(),
-        database_placement: guard.database_placement.clone(),
-        deployment_mode: guard.deployment_mode.clone(),
-        region: guard.region.clone(),
-    };
-    let planned = resolve_planned_resources_with_network(
-        &sel,
-        active_sub_id.as_deref(),
-        guard.resource_group.as_deref(),
-        guard.vnet_name.as_deref(),
-        guard.vnet_cidr.as_deref(),
-        &guard.network_access_mode,
-        &guard.naming,
-    );
-    if guard.naming.is_custom_active() {
-        if let Some(rg_row) = planned.iter().find(|r| r.key == "resource_group") {
-            effective_rg = rg_row.name.clone();
-        }
-    }
-    let ca_console = planned
-        .iter()
-        .find(|r| r.key == "ca_console")
-        .map(|r| r.name.as_str());
-    build_rollback_plan_payload_with_target_and_app(
-        &guard.runtime_platform,
-        &guard.database_placement,
-        &guard.region,
-        &guard.edition,
-        Some(&effective_rg),
-        ca_console,
-    )
-}
+pub(super) use super::network::build_rollback_plan_json;
 
 pub(super) async fn handle_setup_api_naming_preview(
     State(ctx): State<Arc<BootstrapContext>>,
-    headers: HeaderMap,
-    body: fdai_http_runtime::axum::body::Bytes,
+    req: Request,
 ) -> Response {
-    if let Err((status, code)) =
-        check_bootstrap_request_origin(&headers, ctx.hub.remote_policy.is_remote_mode())
-    {
-        return json_resp(status, &json!({"error": code}));
-    }
-    let payload: Value = match serde_json::from_slice(&body) {
+    let (headers, payload) = match read_setup_json(req).await {
         Ok(v) => v,
-        Err(_) => return json_resp(StatusCode::BAD_REQUEST, &json!({"error": "invalid_json"})),
+        Err(resp) => return resp,
     };
+    let expected_csrf = {
+        let Ok(g) = ctx.session.read() else {
+            return json_resp(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &json!({"error": "bootstrap_state_unavailable"}),
+            );
+        };
+        g.csrf_token.clone()
+    };
+    if let Err(resp) = require_csrf(&headers, &expected_csrf, ctx.hub.remote_policy.is_remote_mode()) {
+        return resp;
+    }
     let Ok(guard) = ctx.session.read() else {
         return json_resp(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1220,7 +1214,7 @@ pub(super) async fn handle_setup_api_releases(
     {
         return json_resp(status, &json!({"error": code}));
     }
-    let (endpoint, needs_refresh) = {
+    let (endpoint, needs_refresh, rel_gen) = {
         let Ok(guard) = ctx.session.read() else {
             return json_resp(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1230,7 +1224,7 @@ pub(super) async fn handle_setup_api_releases(
         let ep = resolve_effective_release_hub_url(&guard, &ctx.hub);
         let stale = guard.live_catalog_releases.is_empty()
             || now_unix_secs().saturating_sub(guard.live_catalog_fetched_at_unix) > 60;
-        (ep, stale)
+        (ep, stale, guard.session_generation)
     };
     let mut live_reachable = false;
     if needs_refresh {
@@ -1289,8 +1283,12 @@ pub(super) async fn handle_setup_api_releases(
                 })
                 .unwrap_or_default();
             if let Ok(mut guard) = ctx.session.write() {
-                guard.live_catalog_releases = parsed_live;
-                guard.live_catalog_fetched_at_unix = now_unix_secs();
+                if guard.session_generation == rel_gen
+                    && resolve_effective_release_hub_url(&guard, &ctx.hub) == endpoint
+                {
+                    guard.live_catalog_releases = parsed_live;
+                    guard.live_catalog_fetched_at_unix = now_unix_secs();
+                }
             }
         }
     } else {
@@ -1322,10 +1320,12 @@ pub(super) async fn handle_setup_api_releases(
 pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &LifecycleHubState) -> Value {
     let active_entra = st.entra_session.read().ok().and_then(|g| g.clone());
     let (active_sub_id, _active_sub_name) = s.active_subscription();
+    let effective_sub_id = active_sub_id
+        .or_else(|| s.retained_plan.as_ref().and_then(|p| p.subscription_id.clone()));
     let (effective_rg, rg_mode, default_rg) = s.effective_resource_group_for(
         &s.runtime_platform,
         &s.region,
-        active_sub_id.as_deref(),
+        effective_sub_id.as_deref(),
     );
     let sel_for_plan = BootstrapMatrixSelection {
         runtime_platform: s.runtime_platform.clone(),
@@ -1335,7 +1335,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
     };
     let planned_resources = resolve_planned_resources_with_network(
         &sel_for_plan,
-        active_sub_id.as_deref(),
+        effective_sub_id.as_deref(),
         s.resource_group.as_deref(),
         s.vnet_name.as_deref(),
         s.vnet_cidr.as_deref(),
@@ -1462,7 +1462,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
     }
     let effective_release_hub_url = resolve_effective_release_hub_url(s, st);
     let available_releases = collect_sorted_available_releases(s, st);
-    let effective_hub_app_name = s.effective_hub_app_name(&s.region, active_sub_id.as_deref());
+    let effective_hub_app_name = s.effective_hub_app_name(&s.region, effective_sub_id.as_deref());
     let hub_entra_handoff = if s.install_target == "lifecycle-hub" {
         Some(build_hub_entra_handoff_payload(s.console_url.as_deref(), &effective_rg, &effective_hub_app_name, s.hub_entra_tenant_id.as_deref(), s.hub_entra_client_id.as_deref(), s.hub_entra_operator_scope.as_deref(), s.hub_entra_operator_ids.as_deref(), s.hub_entra_bound))
     } else { None };
@@ -1611,17 +1611,10 @@ pub(super) async fn handle_verify_handoff_action(
         },
         None => None,
     };
-    let verify_input = {
+    let (verify_input, ckpt_snap) = {
         let Ok(mut guard) = ctx.session.write() else {
             return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
         };
-        if let Some(ref app_id) = supplied_entra_app_id {
-            guard.console_entra_app_id = Some(app_id.clone());
-            if let Some(ref mut plan) = guard.retained_plan {
-                plan.console_entra_app_id = Some(app_id.clone());
-            }
-            checkpoint::persist_if_resumable(&guard, ctx.checkpoint_path.as_deref());
-        }
         let diag = guard.last_failure_diagnosis.as_ref();
         let category = diag
             .and_then(|d| d.get("category"))
@@ -1631,14 +1624,29 @@ pub(super) async fn handle_verify_handoff_action(
             .and_then(|d| d.get("handoff_commands"))
             .and_then(Value::as_str)
             .map(str::to_string);
+        let Some((category, commands)) = category.zip(commands) else {
+            return json_resp(StatusCode::CONFLICT, &json!({"error": "no_active_handoff_to_verify"}));
+        };
+        let mut next = guard.clone();
+        let mut snap = None;
+        if let Some(ref app_id) = supplied_entra_app_id {
+            next.console_entra_app_id = Some(app_id.clone());
+            if let Some(ref mut plan) = next.retained_plan {
+                plan.console_entra_app_id = Some(app_id.clone());
+            }
+            snap = checkpoint::snapshot_for_persist(&next, ctx.checkpoint_path.as_deref());
+        }
+        *guard = next;
         let (active_sub_id, _) = guard.active_subscription();
         let configured_entra_app_id = guard.console_entra_app_id.clone();
         let active_is_mi = guard.accounts.first().is_some_and(is_managed_identity_account);
-        (category, commands, active_sub_id, configured_entra_app_id, active_is_mi)
+        (
+            (category, commands, active_sub_id, configured_entra_app_id, active_is_mi, guard.session_generation),
+            snap,
+        )
     };
-    let (Some(category), Some(commands), active_sub_id, configured_entra_app_id, active_is_mi) = verify_input else {
-        return json_resp(StatusCode::CONFLICT, &json!({"error": "no_active_handoff_to_verify"}));
-    };
+    checkpoint::persist_checkpoint_async(ckpt_snap, Arc::clone(&ctx.checkpoint_io_lock)).await;
+    let (category, commands, active_sub_id, configured_entra_app_id, active_is_mi, verify_gen) = verify_input;
     let result = verify_privileged_handoff_with_context(
         &category,
         &commands,
@@ -1650,14 +1658,16 @@ pub(super) async fn handle_verify_handoff_action(
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
     };
-    guard.action = Some(String::from("verify_handoff"));
-    guard.message = result.summary.clone();
-    guard.push_log(
-        if result.verified { "info" } else { "warn" },
-        "verify_handoff",
-        &result.summary,
-    );
-    guard.handoff_verification = Some(result);
+    if guard.session_generation == verify_gen {
+        guard.action = Some(String::from("verify_handoff"));
+        guard.message = result.summary.clone();
+        guard.push_log(
+            if result.verified { "info" } else { "warn" },
+            "verify_handoff",
+            &result.summary,
+        );
+        guard.handoff_verification = Some(result);
+    }
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
 }
 
@@ -1666,6 +1676,31 @@ pub(super) async fn handle_managed_identity_login_action(
     mi_id: Option<String>,
     req_tenant: Option<String>,
 ) -> Response {
+    let (restore_phase, login_gen) = {
+        let Ok(mut guard) = ctx.session.write() else {
+            return json_resp(
+                StatusCode::SERVICE_UNAVAILABLE,
+                &json!({"error": "bootstrap_state_unavailable"}),
+            );
+        };
+        if guard.is_busy() {
+            return json_resp(
+                StatusCode::CONFLICT,
+                &json!({"error": "execution_already_running"}),
+            );
+        }
+        let prev = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
+            guard.phase.clone()
+        } else {
+            String::from("idle")
+        };
+        let gen = guard.bump_generation();
+        guard.phase = String::from("working");
+        guard.action = Some(String::from("login"));
+        guard.error_code = None;
+        guard.message = String::from("Signing in with Azure VM Managed Identity...");
+        (prev, gen)
+    };
     let mi_res = run_az_login_managed_identity(mi_id.as_deref()).await;
     let refreshed = if mi_res.is_ok() {
         probe_active_azure_accounts_with_preference(None, req_tenant.as_deref()).await
@@ -1740,46 +1775,50 @@ pub(super) async fn handle_managed_identity_login_action(
             &json!({"error": "bootstrap_state_unavailable"}),
         );
     };
-    guard.action = Some(String::from("login"));
-    guard.phase = String::from("idle");
-    match mi_res {
-        Ok(_) if !refreshed.is_empty() => {
-            guard.accounts = refreshed;
-            guard.synced_from_entra = false;
-            guard.permissions_probe = perm_probe;
-            guard.error_code = None;
-            guard.message = String::from(
-                "Signed in with VM Managed Identity. Review the active subscription and choose AKS or ACA.",
-            );
-            guard.push_log(
-                "info",
-                "login",
-                "Azure CLI Managed Identity sign-in succeeded and subscription refreshed.",
-            );
-        }
-        Ok(_) => {
-            guard.accounts = Vec::new();
-            guard.permissions_probe = None;
-            guard.error_code = Some(String::from("azure_login_no_subscriptions"));
-            guard.message = String::from(
-                "Managed Identity sign-in succeeded, but no enabled Azure subscription is assigned to this identity. Grant at least Contributor on the target RG or subscription.",
-            );
-            guard.push_log(
-                "warn",
-                "login",
-                "Azure Managed Identity sign-in returned 0 subscriptions.",
-            );
-        }
-        Err(err) => {
-            let hint = if mi_id.is_none() && err.to_ascii_lowercase().contains("multiple") {
-                " Multiple Managed Identities are attached to this VM — enter the User-Assigned Managed Identity Client ID or Resource ID under Sign-in options."
-            } else {
-                ""
-            };
-            let err_msg = format!("Azure Managed Identity sign-in failed ({err}).{hint}");
-            guard.error_code = Some(String::from("azure_login_failed"));
-            guard.message = err_msg.clone();
-            guard.push_log("error", "login", &err_msg);
+    if guard.session_generation == login_gen
+        && guard.phase == "working"
+        && guard.action.as_deref() == Some("login")
+    {
+        guard.phase = restore_phase;
+        match mi_res {
+            Ok(_) if !refreshed.is_empty() => {
+                guard.accounts = refreshed;
+                guard.synced_from_entra = false;
+                guard.permissions_probe = perm_probe;
+                guard.error_code = None;
+                guard.message = String::from(
+                    "Signed in with VM Managed Identity. Review the active subscription and choose AKS or ACA.",
+                );
+                guard.push_log(
+                    "info",
+                    "login",
+                    "Azure CLI Managed Identity sign-in succeeded and subscription refreshed.",
+                );
+            }
+            Ok(_) => {
+                guard.accounts = Vec::new();
+                guard.permissions_probe = None;
+                guard.error_code = Some(String::from("azure_login_no_subscriptions"));
+                guard.message = String::from(
+                    "Managed Identity sign-in succeeded, but no enabled Azure subscription is assigned to this identity. Grant at least Contributor on the target RG or subscription.",
+                );
+                guard.push_log(
+                    "warn",
+                    "login",
+                    "Azure Managed Identity sign-in returned 0 subscriptions.",
+                );
+            }
+            Err(err) => {
+                let hint = if mi_id.is_none() && err.to_ascii_lowercase().contains("multiple") {
+                    " Multiple Managed Identities are attached to this VM — enter the User-Assigned Managed Identity Client ID or Resource ID under Sign-in options."
+                } else {
+                    ""
+                };
+                let err_msg = format!("Azure Managed Identity sign-in failed ({err}).{hint}");
+                guard.error_code = Some(String::from("azure_login_failed"));
+                guard.message = err_msg.clone();
+                guard.push_log("error", "login", &err_msg);
+            }
         }
     }
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
@@ -1833,9 +1872,10 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
             guard.runtime_platform.clone(),
             guard.database_placement.clone(),
             guard.network_access_mode.clone(),
+            guard.session_generation,
         )
     };
-    let (Some(sub_id), missing, user, target_rg, rt, db, net) = reg_input else {
+    let (Some(sub_id), missing, user, target_rg, rt, db, net, reg_gen) = reg_input else {
         return json_resp(StatusCode::CONFLICT, &json!({"error": "no_active_subscription"}));
     };
     if missing.is_empty() {
@@ -1860,138 +1900,37 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
     };
-    if let Some(p) = refreshed_probe {
-        guard.permissions_probe = Some(p);
-    }
-    guard.action = Some(String::from("register_providers"));
-    if failed.is_empty() {
-        let msg = format!(
-            "Initiated Azure Resource Provider registration for {} provider(s): {}. Re-check Preflight in ~30s once registration completes.",
-            succeeded.len(),
-            succeeded.join(", ")
-        );
-        guard.message = msg.clone();
-        guard.push_log("info", "providers", &msg);
-    } else {
-        let err_suffix = first_err
-            .as_deref()
-            .map(|e| format!(" ({e})"))
-            .unwrap_or_default();
-        let msg = format!(
-            "Could not register {} Resource Provider(s) ({}){err_suffix}. Have an Azure Subscription Contributor/Owner run the `az provider register` commands in Preflight.",
-            failed.len(),
-            failed.join(", ")
-        );
-        guard.message = msg.clone();
-        guard.push_log("warn", "providers", &msg);
+    if guard.session_generation == reg_gen {
+        if let Some(p) = refreshed_probe {
+            guard.permissions_probe = Some(p);
+        }
+        guard.action = Some(String::from("register_providers"));
+        if failed.is_empty() {
+            let msg = format!(
+                "Initiated Azure Resource Provider registration for {} provider(s): {}. Re-check Preflight in ~30s once registration completes.",
+                succeeded.len(),
+                succeeded.join(", ")
+            );
+            guard.message = msg.clone();
+            guard.push_log("info", "providers", &msg);
+        } else {
+            let err_suffix = first_err
+                .as_deref()
+                .map(|e| format!(" ({e})"))
+                .unwrap_or_default();
+            let msg = format!(
+                "Could not register {} Resource Provider(s) ({}){err_suffix}. Have an Azure Subscription Contributor/Owner run the `az provider register` commands in Preflight.",
+                failed.len(),
+                failed.join(", ")
+            );
+            guard.message = msg.clone();
+            guard.push_log("warn", "providers", &msg);
+        }
     }
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
 }
 
-fn build_rp_preflight_checks(
-    probe: &AzurePermissionsProbe,
-    sub_placeholder: &str,
-) -> (Value, Value) {
-    let rp_unknown = probe.policy_and_providers == "unknown";
-    let mut rp_check = json!({
-        "id": "azure-resource-providers",
-        "label": "Required Azure Resource Providers",
-        "label_ko": "필수 Azure 리소스 공급자(RP) 등록 상태",
-        "status": if probe.policy_and_providers == "verified" { "pass" } else { "warn" },
-        "detail": if rp_unknown {
-            String::from("Could not query Azure Resource Provider status (CLI timeout or transient error). Refresh preflight or verify during deployment.")
-        } else if probe.missing_providers.is_empty() {
-            format!("{}/{} core Azure Resource Providers registered", probe.registered_providers, probe.total_providers)
-        } else {
-            format!(
-                "{}/{} registered · missing: {}",
-                probe.registered_providers,
-                probe.total_providers,
-                probe.missing_providers.join(", ")
-            )
-        },
-        "detail_ko": if rp_unknown {
-            String::from("Azure 리소스 공급자(RP) 등록 상태를 실시간으로 조회하지 못했습니다(시간 초과 또는 일시적 오류). 새로고침하거나 배포 단계에서 다시 확인합니다.")
-        } else if probe.missing_providers.is_empty() {
-            format!("필수 Azure 리소스 공급자 {}/{}개 등록 완료", probe.registered_providers, probe.total_providers)
-        } else {
-            format!(
-                "{}/{}개 등록됨 · 미등록: {}",
-                probe.registered_providers,
-                probe.total_providers,
-                probe.missing_providers.join(", ")
-            )
-        },
-    });
-    if !rp_unknown && !probe.missing_providers.is_empty() {
-        let mut lines = vec![
-            String::from("# Run as Azure Subscription Contributor or Owner (subscription scope):"),
-            format!("az account set --subscription \"{sub_placeholder}\""),
-        ];
-        for ns in &probe.missing_providers {
-            lines.push(format!(
-                "az provider register --namespace \"{ns}\" --subscription \"{sub_placeholder}\" --wait"
-            ));
-        }
-        rp_check["action_commands"] = Value::String(lines.join("\n"));
-        rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
-    }
-
-    // C6: Runtime discovery Resource Providers check (non-blocking for deployment, proactive handoff for FDAI observation)
-    let mut rt_rp_check = json!({
-        "id": "azure-runtime-discovery-providers",
-        "label": "Runtime Discovery Resource Providers (7 domains)",
-        "label_ko": "런타임 리소스 탐지용 Azure RP 등록 상태 (7개)",
-        "status": if !rp_unknown && probe.runtime_discovery_missing_providers.is_empty() { "pass" } else { "warn" },
-        "detail": if rp_unknown {
-            String::from("Could not query runtime discovery Resource Provider status (CLI timeout or transient error).")
-        } else if probe.runtime_discovery_missing_providers.is_empty() {
-            format!(
-                "{}/{} runtime discovery Resource Providers registered",
-                probe.runtime_discovery_registered_providers,
-                probe.runtime_discovery_total_providers
-            )
-        } else {
-            format!(
-                "{}/{} registered · missing for full observation: {}",
-                probe.runtime_discovery_registered_providers,
-                probe.runtime_discovery_total_providers,
-                probe.runtime_discovery_missing_providers.join(", ")
-            )
-        },
-        "detail_ko": if rp_unknown {
-            String::from("런타임 탐지용 Azure RP 등록 상태를 실시간으로 조회하지 못했습니다(시간 초과 또는 일시적 오류).")
-        } else if probe.runtime_discovery_missing_providers.is_empty() {
-            format!(
-                "런타임 탐지용 Azure RP {}/{}개 등록 완료",
-                probe.runtime_discovery_registered_providers,
-                probe.runtime_discovery_total_providers
-            )
-        } else {
-            format!(
-                "{}/{}개 등록됨 · 전체 탐지용 미등록 RP: {}",
-                probe.runtime_discovery_registered_providers,
-                probe.runtime_discovery_total_providers,
-                probe.runtime_discovery_missing_providers.join(", ")
-            )
-        },
-    });
-    if !rp_unknown && !probe.runtime_discovery_missing_providers.is_empty() {
-        let mut lines = vec![
-            String::from("# Run as Azure Subscription Contributor or Owner (enables full ARG/Policy/Defender/Cost/Monitor discovery):"),
-            format!("az account set --subscription \"{sub_placeholder}\""),
-        ];
-        for ns in &probe.runtime_discovery_missing_providers {
-            lines.push(format!(
-                "az provider register --namespace \"{ns}\" --subscription \"{sub_placeholder}\""
-            ));
-        }
-        rt_rp_check["action_commands"] = Value::String(lines.join("\n"));
-        rt_rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
-    }
-
-    (rp_check, rt_rp_check)
-}
+use super::network::build_rp_preflight_checks;
 
 #[cfg(test)]
 #[path = "hub_bootstrap_diagnostics_tests.rs"]

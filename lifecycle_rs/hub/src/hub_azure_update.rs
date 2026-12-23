@@ -475,6 +475,7 @@ pub fn build_update_console_argv(
     req: &AzureDirectUpdateRequest,
     hub_url: &str,
     dev_channel_enabled: bool,
+    trusted_public_key_b64: Option<&str>,
 ) -> Result<(Vec<String>, Vec<String>, String, String), HubError> {
     let rg = validate_azure_resource_group(req.resource_group.trim())
         .map_err(HubError::unprocessable)?;
@@ -512,6 +513,23 @@ pub fn build_update_console_argv(
         }
         None => None,
     };
+
+    let resolved_public_key = trusted_public_key_b64
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            std::env::var("FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    let allow_unsigned = std::env::var("FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG")
+        .ok()
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    if resolved_public_key.is_none() && !allow_unsigned {
+        return Err(HubError::conflict("catalog_trust_not_configured"));
+    }
 
     let all_components = [
         "core-control-plane",
@@ -563,6 +581,13 @@ pub fn build_update_console_argv(
         channel.clone(),
         String::from("--yes"),
     ];
+    if let Some(pk) = resolved_public_key {
+        argv.push(String::from("--hub-public-key"));
+        argv.push(pk);
+    }
+    if dev_channel_enabled {
+        argv.push(String::from("--allow-dev"));
+    }
     if let Some(sub) = sub_id {
         argv.push(String::from("--subscription"));
         argv.push(sub);
@@ -885,6 +910,93 @@ pub async fn handle_list_azure_installations(State(st): State<Arc<LifecycleHubSt
     )
 }
 
+async fn read_azure_mutation_json_allow_empty(
+    req: Request,
+    max_bytes: usize,
+    policy: &fdai_http_runtime::HubRemotePolicy,
+) -> Result<Value, HubError> {
+    let headers = req.headers().clone();
+    crate::hub_routes::check_mutation_origin(&headers, policy)?;
+    let ct = headers
+        .get(fdai_http_runtime::axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if ct != "application/json" {
+        return Err(HubError::new(415, "unsupported_media_type"));
+    }
+    let ce = headers
+        .get(fdai_http_runtime::axum::http::header::CONTENT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("identity")
+        .trim()
+        .to_ascii_lowercase();
+    if ce != "identity" {
+        return Err(HubError::new(415, "unsupported_content_encoding"));
+    }
+    let body_bytes = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        to_bytes(req.into_body(), max_bytes.saturating_add(1)),
+    )
+    .await
+    .map_err(|_| HubError::new(408, "request_timeout"))?
+    .map_err(|_| HubError::new(413, "payload_too_large"))?;
+    if body_bytes.len() > max_bytes {
+        return Err(HubError::new(413, "payload_too_large"));
+    }
+    if body_bytes.is_empty() {
+        Ok(json!({}))
+    } else {
+        parse_strict_json_object(&body_bytes).map(Value::Object)
+    }
+}
+
+#[cfg(unix)]
+async fn send_signal_to_process_group(pid: u32, sig_name: &str) {
+    if let Ok(pgid) = i32::try_from(pid) {
+        if pgid > 0 {
+            let neg_pgid = format!("-{pgid}");
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                Command::new("kill")
+                    .args(["-s", sig_name, "--", &neg_pgid])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status(),
+            )
+            .await;
+        }
+    }
+}
+
+async fn terminate_update_child_gracefully(child: &mut tokio::process::Child) -> i32 {
+    #[cfg(unix)]
+    {
+        if let Some(pid) = child.id() {
+            send_signal_to_process_group(pid, "TERM").await;
+            if let Ok(Ok(status)) = tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                child.wait(),
+            )
+            .await
+            {
+                return status.code().unwrap_or(1);
+            }
+            send_signal_to_process_group(pid, "KILL").await;
+        }
+    }
+    let _ = child.kill().await;
+    match tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await {
+        Ok(Ok(status)) => status.code().unwrap_or(1),
+        _ => 1,
+    }
+}
+
 pub async fn handle_discover_azure_installations(
     State(st): State<Arc<LifecycleHubState>>,
     req: Request,
@@ -892,17 +1004,9 @@ pub async fn handle_discover_azure_installations(
     if st.remote_policy.is_remote_mode() {
         return err_resp(&HubError::new(403, "remote_azure_discovery_disabled"));
     }
-    let body_bytes = match to_bytes(req.into_body(), MAX_UPDATE_REQ_BYTES).await {
-        Ok(b) => b,
-        Err(_) => return err_resp(&HubError::new(413, "payload_too_large")),
-    };
-    let body: Value = if body_bytes.is_empty() {
-        json!({})
-    } else {
-        match parse_strict_json_object(&body_bytes) {
-            Ok(v) => Value::Object(v),
-            Err(e) => return err_resp(&e),
-        }
+    let body = match read_azure_mutation_json_allow_empty(req, MAX_UPDATE_REQ_BYTES, &st.remote_policy).await {
+        Ok(v) => v,
+        Err(e) => return err_resp(&e),
     };
     let rg_filter = match body
         .get("resource_group")
@@ -1040,17 +1144,22 @@ pub async fn handle_start_azure_update(
     if st.remote_policy.is_remote_mode() {
         return err_resp(&HubError::new(403, "remote_direct_update_disabled"));
     }
-    let body_bytes = match to_bytes(req.into_body(), MAX_UPDATE_REQ_BYTES).await {
-        Ok(b) => b,
-        Err(_) => return err_resp(&HubError::new(413, "payload_too_large")),
+    let (_, body_map) = match crate::hub_routes::read_json_limited(req, MAX_UPDATE_REQ_BYTES, &st.remote_policy).await {
+        Ok(v) => v,
+        Err(e) => return err_resp(&e),
     };
-    let parsed_req: AzureDirectUpdateRequest = match serde_json::from_slice(&body_bytes) {
+    let parsed_req: AzureDirectUpdateRequest = match serde_json::from_value(Value::Object(body_map)) {
         Ok(v) => v,
         Err(_) => return err_resp(&HubError::unprocessable("invalid_update_request")),
     };
     let hub_url = resolve_https_release_hub_url(&st);
+    let trusted_pk = st
+        .data
+        .read()
+        .ok()
+        .and_then(|g| g.catalog_trust.trusted_public_key_b64.clone());
     let (argv, selected_components, runtime, channel) =
-        match build_update_console_argv(&parsed_req, &hub_url, st.dev_channel_enabled) {
+        match build_update_console_argv(&parsed_req, &hub_url, st.dev_channel_enabled, trusted_pk.as_deref()) {
             Ok(v) => v,
             Err(e) => return err_resp(&e),
         };
@@ -1066,11 +1175,6 @@ pub async fn handle_start_azure_update(
             }),
         );
     }
-
-    let resolved_script = match resolve_update_script() {
-        Ok(s) => s,
-        Err(code) => return err_resp(&HubError::unavailable(code)),
-    };
 
     let job_id = format!("azupd-{}", now_unix_secs());
     let started_at = format_utc_rfc3339_now();
@@ -1123,6 +1227,8 @@ pub async fn handle_start_azure_update(
     };
 
     let (abort_tx, mut abort_rx) = oneshot::channel::<()>();
+    // Reserve the running job slot BEFORE materializing the update script so concurrent
+    // requests fail closed with 409 without ever touching an active job's temp directory.
     {
         let Ok(mut rt) = st.azure_update_runtime.write() else {
             return err_resp(&HubError::unavailable("storage_unavailable"));
@@ -1137,6 +1243,19 @@ pub async fn handle_start_azure_update(
         rt.current_job = Some(initial_job.clone());
         rt.abort_tx = Some(abort_tx);
     }
+
+    let resolved_script = match resolve_update_script() {
+        Ok(s) => s,
+        Err(code) => {
+            if let Ok(mut rt) = st.azure_update_runtime.write() {
+                if rt.current_job.as_ref().is_some_and(|j| j.job_id == job_id) {
+                    rt.current_job = None;
+                    rt.abort_tx = None;
+                }
+            }
+            return err_resp(&HubError::unavailable(code));
+        }
+    };
 
     let st_bg = Arc::clone(&st);
     let job_id_bg = job_id.clone();
@@ -1155,6 +1274,10 @@ pub async fn handle_start_azure_update(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        {
+            cmd.process_group(0);
+        }
         if std::env::var_os("FDAI_ENROLLMENT_HELPER").is_none() {
             if let Ok(exe) = std::env::current_exe() {
                 cmd.env("FDAI_ENROLLMENT_HELPER", exe);
@@ -1228,20 +1351,23 @@ pub async fn handle_start_azure_update(
                 }
                 _ = &mut abort_rx, if !aborted => {
                     aborted = true;
-                    let _ = child.kill().await;
                     break;
                 }
                 _ = &mut deadline => {
                     timed_out = true;
-                    let _ = child.kill().await;
                     break;
                 }
             }
         }
 
-        let exit_code = match child.wait().await {
-            Ok(status) => status.code().unwrap_or(1),
-            Err(_) => 1,
+        let exit_code = if aborted || timed_out {
+            terminate_update_child_gracefully(&mut child).await
+        } else {
+            match tokio::time::timeout(std::time::Duration::from_secs(30), child.wait()).await {
+                Ok(Ok(status)) => status.code().unwrap_or(1),
+                Ok(Err(_)) => 1,
+                Err(_) => terminate_update_child_gracefully(&mut child).await,
+            }
         };
         drop(script_holder);
 
@@ -1390,7 +1516,16 @@ pub async fn handle_get_azure_update_status(State(st): State<Arc<LifecycleHubSta
     )
 }
 
-pub async fn handle_abort_azure_update(State(st): State<Arc<LifecycleHubState>>) -> Response {
+pub async fn handle_abort_azure_update(
+    State(st): State<Arc<LifecycleHubState>>,
+    req: Request,
+) -> Response {
+    if st.remote_policy.is_remote_mode() {
+        return err_resp(&HubError::new(403, "remote_direct_update_disabled"));
+    }
+    if let Err(e) = read_azure_mutation_json_allow_empty(req, MAX_UPDATE_REQ_BYTES, &st.remote_policy).await {
+        return err_resp(&e);
+    }
     let tx = st
         .azure_update_runtime
         .write()
@@ -1485,8 +1620,9 @@ mod tests {
             allow_rollback: false,
             override_lifecycle_agent: false,
         };
+        let test_pk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
         let (argv, comps, runtime, channel) =
-            build_update_console_argv(&req, "https://hub.msfdai.com", false)
+            build_update_console_argv(&req, "https://hub.msfdai.com", false, Some(test_pk))
                 .map_err(|e| e.code)?;
         assert_eq!(runtime, "aca");
         assert_eq!(channel, "RELEASE");
@@ -1495,18 +1631,32 @@ mod tests {
         assert!(argv.contains(&String::from("--skip-migrations")));
         assert!(argv.contains(&String::from("core-control-plane,console-v1")));
         assert!(argv.contains(&String::from("0.5.6")));
+        assert!(argv.contains(&String::from("--hub-public-key")));
+        assert!(argv.contains(&String::from(test_pk)));
+        assert!(!argv.contains(&String::from("--allow-dev")));
+
+        // Dev mode passes --allow-dev; missing trust fails closed when unsigned override is absent.
+        let (dev_argv, _, _, _) =
+            build_update_console_argv(&req, "https://hub.msfdai.com", true, Some(test_pk))
+                .map_err(|e| e.code)?;
+        assert!(dev_argv.contains(&String::from("--allow-dev")));
+        if std::env::var("FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64").is_err()
+            && std::env::var("FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG").is_err()
+        {
+            assert!(build_update_console_argv(&req, "https://hub.msfdai.com", false, None).is_err());
+        }
 
         let bad_rg = AzureDirectUpdateRequest {
             resource_group: String::from("--bad-flag"),
             ..req.clone()
         };
-        assert!(build_update_console_argv(&bad_rg, "https://hub.msfdai.com", false).is_err());
+        assert!(build_update_console_argv(&bad_rg, "https://hub.msfdai.com", false, Some(test_pk)).is_err());
 
         let dev_blocked = AzureDirectUpdateRequest {
             channel: Some(String::from("DEV")),
             ..req
         };
-        assert!(build_update_console_argv(&dev_blocked, "https://hub.msfdai.com", false).is_err());
+        assert!(build_update_console_argv(&dev_blocked, "https://hub.msfdai.com", false, Some(test_pk)).is_err());
         Ok(())
     }
 

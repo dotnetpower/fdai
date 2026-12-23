@@ -128,6 +128,12 @@ pub struct VerifiedHubPrincipal {
     pub username: Option<String>,
     pub authorized_party: Option<String>,
     pub app_roles: BTreeSet<String>,
+    #[serde(default)]
+    pub scopes: BTreeSet<String>,
+    #[serde(default)]
+    pub groups: BTreeSet<String>,
+    #[serde(default)]
+    pub rbac_roles: BTreeSet<OperatorRole>,
     pub authenticated_via_credential: bool,
 }
 
@@ -286,12 +292,22 @@ impl OperatorAuthenticator {
         }
 
         if let Some(bearer) = non_empty(env_map, "FDAI_E2E_BEARER") {
+            if runtime_env != "dev" {
+                return Err(String::from(
+                    "FDAI_E2E_BEARER requires RUNTIME_ENV=dev",
+                ));
+            }
             return Ok(Self::new(AuthMode::StaticTestBearer {
                 expected_token: bearer,
             }));
         }
 
         if dev_mode {
+            if runtime_env != "dev" {
+                return Err(String::from(
+                    "FDAI_OPERATOR_API_DEV_MODE requires RUNTIME_ENV=dev",
+                ));
+            }
             return Ok(Self::new(AuthMode::DevMode));
         }
 
@@ -522,6 +538,9 @@ impl OperatorAuthenticator {
                         .iter()
                         .map(|r| r.as_str().to_string())
                         .collect(),
+                    scopes: BTreeSet::new(),
+                    groups: id.principal.groups,
+                    rbac_roles: id.principal.roles,
                     authenticated_via_credential: id.authenticated_via_credential,
                 })
             }
@@ -811,7 +830,7 @@ pub fn verify_hub_jwt_with_keys(
     })?;
 
     validate_time_iss_aud(&claims, cfg, now_epoch)?;
-    build_verified_hub_principal_from_claims(&claims, allowed_workload_roles)
+    build_verified_hub_principal_from_claims(&claims, allowed_workload_roles, &cfg.group_ids)
 }
 
 fn parse_raw_roles_claim(raw: Option<&Value>) -> BTreeSet<String> {
@@ -843,6 +862,7 @@ fn parse_raw_roles_claim(raw: Option<&Value>) -> BTreeSet<String> {
 fn build_verified_hub_principal_from_claims(
     claims: &Value,
     allowed_workload_roles: &[&str],
+    group_ids: &BTreeMap<OperatorRole, String>,
 ) -> Result<VerifiedHubPrincipal, AuthError> {
     let oid = claims
         .get("oid")
@@ -863,6 +883,7 @@ fn build_verified_hub_principal_from_claims(
 
     let groups = parse_groups_claim(claims.get("groups"))?;
     let app_roles = parse_raw_roles_claim(claims.get("roles"));
+    let scopes = parse_raw_roles_claim(claims.get("scp"));
     let azp = parse_authorized_party(claims)?;
     let kind = classify_hub_principal_kind(claims, oid, &app_roles, azp.as_deref())?;
 
@@ -886,8 +907,18 @@ fn build_verified_hub_principal_from_claims(
             username: None,
             authorized_party: azp,
             app_roles,
+            scopes: BTreeSet::new(),
+            groups: BTreeSet::new(),
+            rbac_roles: BTreeSet::new(),
             authenticated_via_credential: true,
         });
+    }
+
+    let mut rbac_roles = parse_roles_claim(claims.get("roles"));
+    for (role, gid) in group_ids {
+        if groups.contains(gid) {
+            rbac_roles.insert(*role);
+        }
     }
 
     let username = ["email", "preferred_username", "upn"].iter().find_map(|k| {
@@ -905,6 +936,9 @@ fn build_verified_hub_principal_from_claims(
         username,
         authorized_party: azp,
         app_roles,
+        scopes,
+        groups,
+        rbac_roles,
         authenticated_via_credential: true,
     })
 }
@@ -1830,7 +1864,8 @@ mod tests {
             "appid": "00000000-0000-4000-8000-000000000002",
             "roles": ["Agent.Access"]
         });
-        let p = build_verified_hub_principal_from_claims(&mi_claims, &["Agent.Access"])
+        let empty_groups = BTreeMap::new();
+        let p = build_verified_hub_principal_from_claims(&mi_claims, &["Agent.Access"], &empty_groups)
             .expect("strict Entra Managed Identity app-only claims should authenticate as Workload");
         assert_eq!(p.principal_kind, OperatorPrincipalKind::Workload);
         assert_eq!(p.subject_id, "00000000-0000-4000-8000-000000000001");
@@ -1843,7 +1878,7 @@ mod tests {
             "appid": "client-1",
             "roles": ["Agent.Access"]
         });
-        assert!(build_verified_hub_principal_from_claims(&mismatched_sub, &["Agent.Access"]).is_err());
+        assert!(build_verified_hub_principal_from_claims(&mismatched_sub, &["Agent.Access"], &empty_groups).is_err());
 
         // Reject when user identity claim (upn) is present without idtyp
         let user_claim = serde_json::json!({
@@ -1853,7 +1888,7 @@ mod tests {
             "upn": "user@contoso.com",
             "roles": ["Agent.Access"]
         });
-        assert!(build_verified_hub_principal_from_claims(&user_claim, &["Agent.Access"]).is_err());
+        assert!(build_verified_hub_principal_from_claims(&user_claim, &["Agent.Access"], &empty_groups).is_err());
 
         // Reject when appid/azp is missing
         let missing_azp = serde_json::json!({
@@ -1861,6 +1896,42 @@ mod tests {
             "sub": "oid-1",
             "roles": ["Agent.Access"]
         });
-        assert!(build_verified_hub_principal_from_claims(&missing_azp, &["Agent.Access"]).is_err());
+        assert!(build_verified_hub_principal_from_claims(&missing_azp, &["Agent.Access"], &empty_groups).is_err());
+    }
+
+    #[test]
+    fn dev_mode_and_e2e_bearer_require_runtime_env_dev_and_hub_claims_extract_scp_roles_groups() {
+        let mut e2e_no_dev = BTreeMap::new();
+        e2e_no_dev.insert(String::from("FDAI_E2E_BEARER"), String::from("secret-tok"));
+        assert!(OperatorAuthenticator::from_env_map(&e2e_no_dev, None).is_err());
+        e2e_no_dev.insert(String::from("RUNTIME_ENV"), String::from("dev"));
+        assert!(OperatorAuthenticator::from_env_map(&e2e_no_dev, None).is_ok());
+
+        let mut dev_no_env = BTreeMap::new();
+        dev_no_env.insert(String::from("FDAI_OPERATOR_API_DEV_MODE"), String::from("1"));
+        assert!(OperatorAuthenticator::from_env_map(&dev_no_env, None).is_err());
+        dev_no_env.insert(String::from("RUNTIME_ENV"), String::from("prod"));
+        assert!(OperatorAuthenticator::from_env_map(&dev_no_env, None).is_err());
+        dev_no_env.insert(String::from("RUNTIME_ENV"), String::from("dev"));
+        assert!(OperatorAuthenticator::from_env_map(&dev_no_env, None).is_ok());
+
+        let mut group_map = BTreeMap::new();
+        group_map.insert(OperatorRole::Approver, String::from("grp-approvers"));
+        let human = serde_json::json!({
+            "oid": "u-hub-1",
+            "idtyp": "user",
+            "scp": "Hub.Access openid",
+            "roles": ["Reader"],
+            "groups": ["grp-approvers"],
+            "preferred_username": "op@contoso.com"
+        });
+        let parsed = build_verified_hub_principal_from_claims(&human, &["Agent.Access"], &group_map);
+        assert!(parsed.is_ok());
+        if let Ok(hp) = parsed {
+            assert!(hp.scopes.contains("Hub.Access"));
+            assert!(hp.groups.contains("grp-approvers"));
+            assert!(hp.rbac_roles.contains(&OperatorRole::Reader));
+            assert!(hp.rbac_roles.contains(&OperatorRole::Approver));
+        }
     }
 }

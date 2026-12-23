@@ -93,4 +93,40 @@ describe("access token renewal", () => {
     await expect(authorize()).rejects.toThrow("network");
     expect(client.acquireTokenRedirect).not.toHaveBeenCalled();
   });
+
+  test("requestEntraLogout throws without clobbering session when server rejects", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ profile: "local-development" })));
+    vi.stubGlobal("fetch", fetchMock);
+    const { initializeAuth, requestEntraLogin, requestEntraLogout, getEntraSession } = await import("./auth");
+    expect(await initializeAuth({} as HTMLElement)).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        available: true,
+        authenticated: true,
+        mode: "local",
+        session: { principal: "operator@example.com", role: "operator", expires_at: "2027-01-01T00:00:00Z" },
+      }), { status: 200 }),
+    );
+    await requestEntraLogin({ mode: "workstation" });
+    expect(getEntraSession()?.authenticated).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: "csrf_mismatch" }), { status: 403 }),
+    );
+    await expect(requestEntraLogout()).rejects.toThrow("csrf_mismatch");
+    expect(getEntraSession()?.authenticated).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        available: true,
+        authenticated: false,
+        mode: "local",
+        session: null,
+      }), { status: 200 }),
+    );
+    const signedOut = await requestEntraLogout();
+    expect(signedOut.authenticated).toBe(false);
+    expect(getEntraSession()?.authenticated).toBe(false);
+  });
 });

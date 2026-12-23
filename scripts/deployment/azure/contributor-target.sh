@@ -2,6 +2,9 @@
 #
 # Resolve the local contributor deployment target from explicit automation
 # inputs or the active Azure CLI account. This file is sourced by azd-up.sh.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+fi
 
 target_log() { printf 'azd-up: %s\n' "$*" >&2; }
 

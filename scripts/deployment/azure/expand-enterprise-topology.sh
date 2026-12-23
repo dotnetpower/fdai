@@ -20,14 +20,16 @@ SUBSCRIPTION_ID=""
 REGION=""
 ACR_LOGIN=""
 IMAGE_TAG="${FDAI_RELEASE_VERSION:-latest}"
-ENV_NAME="cae-fdai-console"
+ENV_NAME=""
 AKS_CLUSTER=""
 K8S_NAMESPACE="fdai"
-CA_CORE_NAME="ca-fdai-core"
-CA_OPERATOR_NAME="ca-fdai-operator"
+CA_CORE_NAME=""
+CA_OPERATOR_NAME=""
 UAMI_EXECUTOR_NAME="uami-fdai-executor"
 UAMI_INGESTION_NAME="uami-fdai-ingestion"
-CLAMAV_IMAGE="clamav/clamav:stable"
+CLAMAV_IMAGE="${FDAI_CLAMAV_IMAGE:-}"
+CLAMAV_IMAGE_EXPLICIT=0
+[[ -n "$CLAMAV_IMAGE" ]] && CLAMAV_IMAGE_EXPLICIT=1
 APPROVE_EXECUTOR_RBAC=0
 EXECUTOR_SCOPE=""
 EXECUTOR_ROLE="Reader"
@@ -42,6 +44,7 @@ Usage: scripts/deployment/azure/expand-enterprise-topology.sh \
   [--subscription <subscription-id>] \
   [--acr-login <acr.azurecr.io>] \
   [--image-tag <tag>] \
+  [--clamav-image <acr/repo@sha256:...>] \
   [--env-name <aca-env>] \
   [--aks-cluster <name> --k8s-namespace <ns>] \
   [--approve-executor-rbac --executor-scope <arm-scope> --executor-role <role>] \
@@ -58,6 +61,7 @@ while [[ $# -gt 0 ]]; do
     --region|-l) REGION="$2"; shift 2 ;;
     --acr-login) ACR_LOGIN="$2"; shift 2 ;;
     --image-tag) IMAGE_TAG="$2"; shift 2 ;;
+    --clamav-image) CLAMAV_IMAGE="$2"; CLAMAV_IMAGE_EXPLICIT=1; shift 2 ;;
     --env-name) ENV_NAME="$2"; shift 2 ;;
     --aks-cluster) AKS_CLUSTER="$2"; shift 2 ;;
     --k8s-namespace) K8S_NAMESPACE="$2"; shift 2 ;;
@@ -127,9 +131,26 @@ for bin in az jq; do
 done
 
 if [[ -n "$SUBSCRIPTION_ID" ]]; then
-  az() { command az "$@" --subscription "$SUBSCRIPTION_ID"; }
+  az() {
+    case "${1:-}" in
+      ad|rest|extension|account|login|logout|version|config|configure|cloud)
+        command az "$@"
+        return $?
+        ;;
+    esac
+    local _arg
+    for _arg in "$@"; do
+      case "$_arg" in
+        --subscription|--subscription=*)
+          command az "$@"
+          return $?
+          ;;
+      esac
+    done
+    command az "$@" --subscription "$SUBSCRIPTION_ID"
+  }
 fi
-SUB_ID="$(az account show --query id -o tsv)"
+SUB_ID="$(az account show ${SUBSCRIPTION_ID:+--subscription "$SUBSCRIPTION_ID"} --query id -o tsv)"
 if [[ "$(az group exists --name "$RG" -o tsv)" != "true" ]]; then
   echo "ERROR: resource group '$RG' does not exist." >&2
   exit 2
@@ -142,7 +163,50 @@ if [[ -z "$ACR_LOGIN" ]]; then
   echo "ERROR: could not discover ACR in '${RG}'; pass --acr-login." >&2
   exit 2
 fi
-ACR_ID="$(az acr list -g "$RG" --query "[?loginServer=='${ACR_LOGIN}'] | [0].id" -o tsv)"
+ACR_INFO_JSON="$(az acr list -g "$RG" -o json | jq -c --arg login "$ACR_LOGIN" '[.[] | select(.loginServer == $login)][0] // {}')"
+ACR_ID="$(jq -r '.id // empty' <<<"$ACR_INFO_JSON")"
+ACR_NAME="$(jq -r '.name // empty' <<<"$ACR_INFO_JSON")"
+ACR_PUBLIC_ACCESS="$(jq -r '.publicNetworkAccess // "Enabled"' <<<"$ACR_INFO_JSON")"
+
+# Auto-discover existing ACA / AKS resource names when not explicitly passed
+ENV_DEFAULT_DOMAIN=""
+if [[ "$RUNTIME" == "aca" ]]; then
+  if [[ -z "$ENV_NAME" ]]; then
+    ENV_NAME="$(az containerapp env list -g "$RG" --query '[0].name' -o tsv 2>/dev/null || true)"
+    ENV_NAME="${ENV_NAME:-cae-fdai-console}"
+  fi
+  ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
+  APPS_JSON="$(az containerapp list -g "$RG" -o json 2>/dev/null || echo '[]')"
+  if [[ -z "$CA_CORE_NAME" ]]; then
+    CA_CORE_NAME="$(jq -r '([.[] | select(any(.properties.template.containers[]?; (.image // "") | test("fdai-core-control-plane|core-control-plane"; "i")))] | .[0].name) // ([.[] | select(.name | test("core"; "i"))] | .[0].name) // "ca-fdai-core"' <<<"$APPS_JSON")"
+  fi
+  if [[ -z "$CA_OPERATOR_NAME" ]]; then
+    CA_OPERATOR_NAME="$(jq -r '([.[] | select(any(.properties.template.containers[]?; (.image // "") | test("fdai-operator-service|operator-service"; "i")))] | .[0].name) // ([.[] | select(.name | test("operator|ops"; "i"))] | .[0].name) // "ca-fdai-operator-api"' <<<"$APPS_JSON")"
+  fi
+else
+  if [[ -z "$AKS_CLUSTER" ]]; then
+    AKS_CLUSTER="$(az aks list -g "$RG" --query '[0].name' -o tsv 2>/dev/null || true)"
+    AKS_CLUSTER="${AKS_CLUSTER:-aks-fdai}"
+  fi
+fi
+
+# Resolve ClamAV sidecar image cleanly (prefer customer ACR mirror; fail closed in private ACR mode on external Docker Hub)
+if [[ "$EDITION" == "full-enterprise" ]]; then
+  if [[ "$CLAMAV_IMAGE_EXPLICIT" -eq 0 ]]; then
+    if [[ -n "$ACR_NAME" ]] && az acr repository show-tags -n "$ACR_NAME" --repository fdai-clamav -o tsv </dev/null 2>/dev/null | grep -qx "stable"; then
+      CLAMAV_IMAGE="${ACR_LOGIN}/fdai-clamav:stable"
+    elif [[ "${ACR_PUBLIC_ACCESS,,}" == "disabled" ]]; then
+      echo "ERROR: private ACR '${ACR_LOGIN}' detected and no mirrored 'fdai-clamav:stable' image was found. Mirror a digest-pinned ClamAV image into '${ACR_LOGIN}' and pass --clamav-image <acr/repo@sha256:...> (refusing unpinned Docker Hub pull in private mode)." >&2
+      exit 2
+    else
+      echo "ERROR: --clamav-image (or FDAI_CLAMAV_IMAGE) with an ACR mirror or digest-pinned image reference (e.g. ${ACR_LOGIN}/fdai-clamav@sha256:...) is required for full-enterprise expansion (refusing unpinned Docker Hub 'clamav/clamav:stable')." >&2
+      exit 2
+    fi
+  elif [[ "${ACR_PUBLIC_ACCESS,,}" == "disabled" && "$CLAMAV_IMAGE" != "${ACR_LOGIN}/"* ]]; then
+    echo "ERROR: private ACR mode requires --clamav-image to reside inside '${ACR_LOGIN}/...' (got '${CLAMAV_IMAGE}')." >&2
+    exit 2
+  fi
+fi
 
 # 1. Provision dedicated UAMI for isolated-executor (strictly separated from uami-core / uami-console)
 az identity create -g "$RG" -n "$UAMI_EXECUTOR_NAME" -l "$REGION" -o none
@@ -174,13 +238,38 @@ if [[ "$EDITION" == "full-enterprise" ]]; then
   fi
 fi
 
+# Helper: resolve internal HTTPS ACA URL using environment default domain
+aca_internal_https_url() {
+  local app="$1"
+  if [[ -n "${ENV_DEFAULT_DOMAIN:-}" ]]; then
+    printf 'https://%s.internal.%s' "$app" "$ENV_DEFAULT_DOMAIN"
+  else
+    printf 'https://%s' "$app"
+  fi
+}
+
+# Helper: read Core shared secrets fail-closed (never silently fall back to empty array)
+read_core_shared_secrets() {
+  local core_list_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME}/listSecrets?api-version=2025-01-01"
+  local raw filtered
+  if ! raw="$(az rest --method post --uri "$core_list_url" --query 'value' -o json 2>/dev/null)" || ! jq -e 'type == "array"' <<<"$raw" >/dev/null 2>&1; then
+    echo "ERROR: could not read secrets from '${CA_CORE_NAME}' via listSecrets (refusing to deploy workload without DB/control-token secrets)." >&2
+    return 1
+  fi
+  filtered="$(jq -c '[.[] | select(.name == "fdai-database-url" or .name == "operator-control-token")]' <<<"$raw")"
+  if [[ "$(jq 'length' <<<"$filtered")" -lt 2 ]]; then
+    echo "ERROR: '${CA_CORE_NAME}' is missing required 'fdai-database-url' or 'operator-control-token' secret." >&2
+    return 1
+  fi
+  printf '%s' "$filtered"
+}
+
 # Helper: idempotent ACA internal workload upsert with shared DB & control-token secrets via ARM stdin
 upsert_aca_internal_app() {
   local app_name="$1" image="$2" port="$3" uami_id="$4" cpu="$5" mem="$6" env_json="$7" sidecar_json="${8:-[]}"
   local env_id secrets_json app_url
   env_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
-  local core_list_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME}/listSecrets?api-version=2025-01-01"
-  secrets_json="$(az rest --method post --uri "$core_list_url" --query 'value' -o json | jq -c '[.[] | select(.name == "fdai-database-url" or .name == "operator-control-token")]')"
+  secrets_json="$(read_core_shared_secrets)" || return 1
   app_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}?api-version=2025-01-01"
   jq -cn \
     --arg loc "$REGION" --arg uami "$uami_id" --arg envId "$env_id" \
@@ -194,7 +283,7 @@ upsert_aca_internal_app() {
         environmentId: $envId,
         configuration: {
           activeRevisionsMode: "Single",
-          ingress: { external: false, targetPort: $port, allowInsecure: true },
+          ingress: { external: false, targetPort: $port, allowInsecure: false },
           registries: [{ server: $reg, identity: $uami }],
           secrets: $secrets
         },
@@ -213,15 +302,15 @@ upsert_aca_internal_app() {
 
 upsert_aca_cron_job() {
   local job_name="$1" image="$2" cron="$3" uami_id="$4" cmd_arg="$5"
-  local env_id secrets_json job_url
+  local env_id secrets_json job_url core_url
   env_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
-  local core_list_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME}/listSecrets?api-version=2025-01-01"
-  secrets_json="$(az rest --method post --uri "$core_list_url" --query 'value' -o json | jq -c '[.[] | select(.name == "fdai-database-url" or .name == "operator-control-token")]')"
+  secrets_json="$(read_core_shared_secrets)" || return 1
+  core_url="$(aca_internal_https_url "$CA_CORE_NAME")"
   job_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2025-01-01"
   jq -cn \
     --arg loc "$REGION" --arg uami "$uami_id" --arg envId "$env_id" \
     --arg reg "$ACR_LOGIN" --arg name "$job_name" --arg img "$image" \
-    --arg cron "$cron" --arg arg "$cmd_arg" --arg core "http://${CA_CORE_NAME}" \
+    --arg cron "$cron" --arg arg "$cmd_arg" --arg core "$core_url" \
     --argjson secrets "$secrets_json" '
     {
       location: $loc,
@@ -256,7 +345,10 @@ upsert_aca_cron_job() {
 
 # 2. Deploy incremental workloads + CronJobs + internal wiring
 if [[ "$RUNTIME" == "aca" ]]; then
-  EXEC_ENV="$(jq -cn --arg client "$UAMI_EXEC_CLIENT" --arg core "http://${CA_CORE_NAME}" --arg op "http://${CA_OPERATOR_NAME}" '[
+  CORE_HTTPS_URL="$(aca_internal_https_url "$CA_CORE_NAME")"
+  OP_HTTPS_URL="$(aca_internal_https_url "$CA_OPERATOR_NAME")"
+  EXEC_HTTPS_URL="$(aca_internal_https_url "ca-fdai-executor")"
+  EXEC_ENV="$(jq -cn --arg client "$UAMI_EXEC_CLIENT" --arg core "$CORE_HTTPS_URL" --arg op "$OP_HTTPS_URL" '[
     {name:"HOST", value:"0.0.0.0"},
     {name:"FDAI_ISOLATED_EXECUTOR_PORT", value:"8013"},
     {name:"AZURE_CLIENT_ID", value:$client},
@@ -269,9 +361,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
   upsert_aca_internal_app "ca-fdai-executor" "${ACR_LOGIN}/fdai-isolated-executor:${IMAGE_TAG}" 8013 "$UAMI_EXEC_ID" 0.5 "1.0Gi" "$EXEC_ENV"
   upsert_aca_cron_job "caj-fdai-canary" "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "*/15 * * * *" "$UAMI_EXEC_ID" "canary"
 
-  WIRE_ENVS=("FDAI_EXECUTOR_URL=http://ca-fdai-executor")
+  WIRE_ENVS=("FDAI_EXECUTOR_URL=${EXEC_HTTPS_URL}")
   if [[ "$EDITION" == "full-enterprise" ]]; then
-    ING_ENV="$(jq -cn --arg client "$UAMI_ING_CLIENT" --arg core "http://${CA_CORE_NAME}" --arg op "http://${CA_OPERATOR_NAME}" '[
+    ING_HTTPS_URL="$(aca_internal_https_url "ca-fdai-ingestion")"
+    ING_ENV="$(jq -cn --arg client "$UAMI_ING_CLIENT" --arg core "$CORE_HTTPS_URL" --arg op "$OP_HTTPS_URL" '[
       {name:"HOST", value:"0.0.0.0"},
       {name:"FDAI_DOCUMENT_INGESTION_API_PORT", value:"8011"},
       {name:"AZURE_CLIENT_ID", value:$client},
@@ -281,7 +374,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       {name:"FDAI_STATE_STORE_DSN", secretRef:"fdai-database-url"},
       {name:"FDAI_OPERATOR_CONTROL_TOKEN", secretRef:"operator-control-token"}
     ]')"
-    WORKER_ENV="$(jq -cn --arg client "$UAMI_ING_CLIENT" --arg core "http://${CA_CORE_NAME}" '[
+    WORKER_ENV="$(jq -cn --arg client "$UAMI_ING_CLIENT" --arg core "$CORE_HTTPS_URL" '[
       {name:"HOST", value:"0.0.0.0"},
       {name:"FDAI_DOCUMENT_PROCESSING_WORKER_PORT", value:"8012"},
       {name:"AZURE_CLIENT_ID", value:$client},
@@ -296,7 +389,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     upsert_aca_internal_app "ca-fdai-ingestion" "${ACR_LOGIN}/fdai-document-ingestion-api:${IMAGE_TAG}" 8011 "$UAMI_ING_ID" 0.5 "1.0Gi" "$ING_ENV"
     upsert_aca_internal_app "ca-fdai-doc-worker" "${ACR_LOGIN}/fdai-document-processing-worker:${IMAGE_TAG}" 8012 "$UAMI_ING_ID" 0.5 "1.5Gi" "$WORKER_ENV" "$CLAMAV_SIDECAR"
     upsert_aca_cron_job "caj-fdai-cost-collector" "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}" "0 * * * *" "$UAMI_ING_ID" "cost-collector"
-    WIRE_ENVS+=("FDAI_DOCUMENT_INGESTION_URL=http://ca-fdai-ingestion")
+    WIRE_ENVS+=("FDAI_DOCUMENT_INGESTION_URL=${ING_HTTPS_URL}")
   fi
   az containerapp update -g "$RG" -n "$CA_CORE_NAME" --set-env-vars "${WIRE_ENVS[@]}" -o none
   az containerapp update -g "$RG" -n "$CA_OPERATOR_NAME" --set-env-vars "${WIRE_ENVS[@]}" -o none
@@ -331,10 +424,23 @@ spec:
         azure.workload.identity/use: "true"
     spec:
       serviceAccountName: fdai-executor-sa
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: isolated-executor
           image: "${ACR_LOGIN}/fdai-isolated-executor:${IMAGE_TAG}"
           ports: [{ containerPort: 8013 }]
+          resources:
+            requests: { cpu: "200m", memory: "256Mi" }
+            limits: { cpu: "1000m", memory: "1Gi" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
           envFrom:
             - secretRef: { name: fdai-db-secret }
             - secretRef: { name: fdai-control-token-secret }
@@ -344,6 +450,9 @@ spec:
             - { name: AZURE_CLIENT_ID, value: "${UAMI_EXEC_CLIENT}" }
             - { name: FDAI_CORE_URL, value: "http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" }
             - { name: FDAI_OPERATOR_URL, value: "http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" }
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -352,6 +461,52 @@ metadata:
 spec:
   selector: { app: fdai-isolated-executor }
   ports: [{ port: 8013, targetPort: 8013 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fdai-executor-ingress
+spec:
+  podSelector:
+    matchLabels: { app: fdai-isolated-executor }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: fdai-core-control-plane } }
+        - podSelector: { matchLabels: { app: fdai-operator-service } }
+        - podSelector: { matchLabels: { app: fdai-console-v1 } }
+      ports: [{ protocol: TCP, port: 8013 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fdai-core-ingress-enterprise
+spec:
+  podSelector:
+    matchLabels: { app: fdai-core-control-plane }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: fdai-isolated-executor } }
+        - podSelector: { matchLabels: { app: fdai-document-ingestion-api } }
+        - podSelector: { matchLabels: { app: fdai-document-processing-worker } }
+        - podSelector: { matchLabels: { app: fdai-canary } }
+        - podSelector: { matchLabels: { app: fdai-cost-collector } }
+      ports: [{ protocol: TCP, port: 8014 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fdai-operator-ingress-enterprise
+spec:
+  podSelector:
+    matchLabels: { app: fdai-operator-service }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: fdai-isolated-executor } }
+        - podSelector: { matchLabels: { app: fdai-document-ingestion-api } }
+      ports: [{ protocol: TCP, port: 8010 }]
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -363,17 +518,37 @@ spec:
     spec:
       template:
         metadata:
-          labels: { azure.workload.identity/use: "true" }
+          labels:
+            app: fdai-canary
+            azure.workload.identity/use: "true"
         spec:
           serviceAccountName: fdai-executor-sa
           restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: canary
               image: "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
               args: ["canary"]
+              resources:
+                requests: { cpu: "100m", memory: "128Mi" }
+                limits: { cpu: "500m", memory: "512Mi" }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }
               envFrom:
                 - secretRef: { name: fdai-db-secret }
                 - secretRef: { name: fdai-control-token-secret }
+              env:
+                - { name: FDAI_CORE_URL, value: "http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" }
+          volumes:
+            - name: tmp
+              emptyDir: {}
 EOF
   kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-isolated-executor --timeout=240s
 
@@ -406,10 +581,23 @@ spec:
         azure.workload.identity/use: "true"
     spec:
       serviceAccountName: fdai-ingestion-sa
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: document-ingestion-api
           image: "${ACR_LOGIN}/fdai-document-ingestion-api:${IMAGE_TAG}"
           ports: [{ containerPort: 8011 }]
+          resources:
+            requests: { cpu: "200m", memory: "256Mi" }
+            limits: { cpu: "1000m", memory: "1Gi" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
           envFrom:
             - secretRef: { name: fdai-db-secret }
             - secretRef: { name: fdai-control-token-secret }
@@ -418,6 +606,9 @@ spec:
             - { name: FDAI_DOCUMENT_INGESTION_API_PORT, value: "8011" }
             - { name: AZURE_CLIENT_ID, value: "${UAMI_ING_CLIENT}" }
             - { name: FDAI_CORE_URL, value: "http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" }
+      volumes:
+        - name: tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -426,6 +617,21 @@ metadata:
 spec:
   selector: { app: fdai-document-ingestion-api }
   ports: [{ port: 8011, targetPort: 8011 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fdai-ingestion-ingress
+spec:
+  podSelector:
+    matchLabels: { app: fdai-document-ingestion-api }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: fdai-core-control-plane } }
+        - podSelector: { matchLabels: { app: fdai-operator-service } }
+        - podSelector: { matchLabels: { app: fdai-console-v1 } }
+      ports: [{ protocol: TCP, port: 8011 }]
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -442,10 +648,23 @@ spec:
         azure.workload.identity/use: "true"
     spec:
       serviceAccountName: fdai-ingestion-sa
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: document-processing-worker
           image: "${ACR_LOGIN}/fdai-document-processing-worker:${IMAGE_TAG}"
           ports: [{ containerPort: 8012 }]
+          resources:
+            requests: { cpu: "200m", memory: "256Mi" }
+            limits: { cpu: "1000m", memory: "1Gi" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
           envFrom:
             - secretRef: { name: fdai-db-secret }
             - secretRef: { name: fdai-control-token-secret }
@@ -458,6 +677,19 @@ spec:
         - name: clamav
           image: "${CLAMAV_IMAGE}"
           ports: [{ containerPort: 3310 }]
+          resources:
+            requests: { cpu: "250m", memory: "1Gi" }
+            limits: { cpu: "1000m", memory: "2Gi" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: clamav-tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: clamav-tmp
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service
@@ -477,17 +709,37 @@ spec:
     spec:
       template:
         metadata:
-          labels: { azure.workload.identity/use: "true" }
+          labels:
+            app: fdai-cost-collector
+            azure.workload.identity/use: "true"
         spec:
           serviceAccountName: fdai-ingestion-sa
           restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            seccompProfile:
+              type: RuntimeDefault
           containers:
             - name: cost-collector
               image: "${ACR_LOGIN}/fdai-core-control-plane:${IMAGE_TAG}"
               args: ["cost-collector"]
+              resources:
+                requests: { cpu: "100m", memory: "128Mi" }
+                limits: { cpu: "500m", memory: "512Mi" }
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: { drop: ["ALL"] }
+              volumeMounts:
+                - { name: tmp, mountPath: /tmp }
               envFrom:
                 - secretRef: { name: fdai-db-secret }
                 - secretRef: { name: fdai-control-token-secret }
+              env:
+                - { name: FDAI_CORE_URL, value: "http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" }
+          volumes:
+            - name: tmp
+              emptyDir: {}
 EOF
     kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-document-ingestion-api --timeout=240s
     kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-document-processing-worker --timeout=240s

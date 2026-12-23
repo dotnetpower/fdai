@@ -103,8 +103,9 @@ export function EditionUpgradePanel({
     return state.data.candidates.find((c) => c.to_edition === targetEdition) ?? null;
   }, [state, targetEdition]);
 
-  async function submitUpgrade(e: Event) {
+  async function submitUpgrade(e: Event, canSubmit: boolean) {
     e.preventDefault();
+    if (!canSubmit || submitting) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -140,14 +141,22 @@ export function EditionUpgradePanel({
     }
   }
 
-  async function submitCarrierRotation(e: Event, previousSignature: string) {
+  async function submitCarrierRotation(e: Event, previousSignature: string, carrierTier: string) {
     e.preventDefault();
+    if (
+      rotating ||
+      !rotateCarrierB64.trim() ||
+      !rotateApprover.trim() ||
+      rotateReason.trim().length < 3
+    ) {
+      return;
+    }
     setRotateError(null);
     setRotating(true);
     try {
       await hubApi.stageEntitlementHandoff(installationId, {
         carrier_b64: rotateCarrierB64.trim(),
-        tier: targetEdition === "lite-observe-alert" ? "lite" : "enterprise",
+        tier: carrierTier,
         rotation_receipt: {
           previous_signature: previousSignature,
           approved_by: rotateApprover.trim(),
@@ -295,7 +304,7 @@ export function EditionUpgradePanel({
                 </dd>
               </dl>
 
-              <form onSubmit={submitUpgrade} class="command-form">
+              <form onSubmit={(e) => void submitUpgrade(e, canSubmit)} class="command-form">
                 <label class="field">
                   <span>{tr(locale, "Target edition", "목표 에디션")}</span>
                   <select
@@ -467,7 +476,11 @@ export function EditionUpgradePanel({
                     class="command-form"
                     style={{ marginTop: "0.75rem" }}
                     onSubmit={(e) =>
-                      submitCarrierRotation(e, data.entitlement_handoff?.signature ?? "")
+                      void submitCarrierRotation(
+                        e,
+                        data.entitlement_handoff?.signature ?? "",
+                        data.entitlement_handoff?.tier ?? "enterprise",
+                      )
                     }
                   >
                     <label class="field">

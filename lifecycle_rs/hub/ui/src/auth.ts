@@ -136,7 +136,15 @@ export async function requestEntraLogout(): Promise<EntraSessionStatus> {
     cache: "no-store",
     signal: AbortSignal.timeout(5_000),
   });
-  const next = (await response.json()) as EntraSessionStatus;
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    const message =
+      typeof body.error === "string" && body.error.trim()
+        ? body.error
+        : `Entra ID sign-out failed (${response.status}).`;
+    throw new Error(message);
+  }
+  const next = body as unknown as EntraSessionStatus;
   setEntraSession(next);
   return next;
 }

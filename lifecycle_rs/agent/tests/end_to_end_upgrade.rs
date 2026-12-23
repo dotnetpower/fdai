@@ -657,7 +657,6 @@ async fn lite_to_enterprise_edition_upgrade_end_to_end_with_entitlement_carrier(
 
     // Enroll as Lite installation on same release (no newer release needed)
     let enroll_payload = json!({
-        "installation_key_id": "lite-k1",
         "public_key_b64": reconciler.installation_public_key_b64(),
         "channel": "RELEASE_CANDIDATE",
         "version_range": "*",
@@ -674,7 +673,7 @@ async fn lite_to_enterprise_edition_upgrade_end_to_end_with_entitlement_carrier(
             "health": "healthy"
         }]
     });
-    let (st, _, _) = http_call(
+    let (st, _, enroll_body) = http_call(
         hub_port,
         "POST",
         &format!("/v1/installations/{inst_id}/enrollment"),
@@ -682,11 +681,17 @@ async fn lite_to_enterprise_edition_upgrade_end_to_end_with_entitlement_carrier(
     )
     .await?;
     assert_eq!(st, 202);
+    let enroll_doc: Value =
+        serde_json::from_slice(&enroll_body).map_err(|e| e.to_string())?;
+    let lite_kid = enroll_doc["installation_key_id"]
+        .as_str()
+        .ok_or_else(|| String::from("missing server-derived installation_key_id"))?
+        .to_string();
     let (st, _, _) = http_call(
         hub_port,
         "POST",
         &format!("/v1/installations/{inst_id}/enrollment/approve"),
-        Some(json!({"installation_key_id": "lite-k1"}).to_string()),
+        Some(json!({"installation_key_id": lite_kid}).to_string()),
     )
     .await?;
     assert_eq!(st, 200);
@@ -821,13 +826,12 @@ async fn edition_upgrade_health_failure_rolls_back_stencil_while_preserving_enti
         max_cycles: Some(1),
     })?;
 
-    let (st, _, _) = http_call(
+    let (st, _, enroll_rb_body) = http_call(
         hub_port,
         "POST",
         &format!("/v1/installations/{inst_id}/enrollment"),
         Some(
             json!({
-                "installation_key_id": "rb-k1",
                 "public_key_b64": reconciler.installation_public_key_b64(),
                 "channel": "RELEASE_CANDIDATE",
                 "current_edition": "lite-observe-alert",
@@ -845,11 +849,17 @@ async fn edition_upgrade_health_failure_rolls_back_stencil_while_preserving_enti
     )
     .await?;
     assert_eq!(st, 202);
+    let enroll_rb_doc: Value =
+        serde_json::from_slice(&enroll_rb_body).map_err(|e| e.to_string())?;
+    let rb_kid = enroll_rb_doc["installation_key_id"]
+        .as_str()
+        .ok_or_else(|| String::from("missing server-derived rb installation_key_id"))?
+        .to_string();
     let (st, _, _) = http_call(
         hub_port,
         "POST",
         &format!("/v1/installations/{inst_id}/enrollment/approve"),
-        Some(json!({"installation_key_id": "rb-k1"}).to_string()),
+        Some(json!({"installation_key_id": rb_kid}).to_string()),
     )
     .await?;
     assert_eq!(st, 200);

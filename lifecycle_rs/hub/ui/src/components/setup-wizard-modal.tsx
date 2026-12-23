@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import setupIndexHtml from "../../../assets/fdai_lifecycle_hub/setup_ui/index.html?raw";
 import "../../../assets/fdai_lifecycle_hub/setup_ui/setup.css";
 import "../../../assets/fdai_lifecycle_hub/setup_ui/setup.js";
+import { authenticatedFetch, isRemoteMsalSession } from "../auth";
 import { tr, useHubLocale, type HubLocale } from "../locale";
 import { navigate } from "../router";
 import "./setup-wizard-modal.css";
@@ -45,6 +46,7 @@ type SetupWizardMounter = (options: {
   embedded: boolean;
   search: string;
   locale: HubLocale;
+  fetchImpl?: (path: string, init?: RequestInit) => Promise<Response>;
   onNavigate?: (href: string) => void;
   onArchChange?: (archLabel: string) => void;
   onStatusChange?: (status: SetupWizardStatusSnapshot) => void;
@@ -57,6 +59,7 @@ declare global {
 }
 
 export const OPEN_SETUP_WIZARD_EVENT = "fdai:open-setup-wizard";
+export const SETUP_WIZARD_CLOSED_EVENT = "fdai:setup-wizard-closed";
 
 export function buildSetupWizardSearch(opts?: SetupWizardLaunchOptions): string {
   if (!opts) return "";
@@ -138,11 +141,13 @@ export function SetupWizardModal({
   open,
   launchOptions,
   theme,
+  remoteMode = false,
   onClose,
 }: {
   open: boolean;
   launchOptions: SetupWizardLaunchOptions;
   theme: "light" | "dark";
+  remoteMode?: boolean;
   onClose: () => void;
 }) {
   const [locale] = useHubLocale();
@@ -221,6 +226,7 @@ export function SetupWizardModal({
         embedded: true,
         search: buildSetupWizardSearch({ ...launchOptions, lang: launchOptions.lang ?? locale }),
         locale: launchOptions.lang ?? locale,
+        fetchImpl: authenticatedFetch,
         onNavigate: (href: string) => {
           finishClose();
           navigate(href);
@@ -386,20 +392,22 @@ export function SetupWizardModal({
             </svg>
             <span>{tr(locale, "Refresh", "새로 고침")}</span>
           </button>
-          <a
-            href={standaloneHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            class="lc-setup-modal-popout"
-            title={tr(locale, "Open full-page wizard in a new tab", "별도 탭으로 전체 화면 열기")}
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M9.5 2.5h4v4" />
-              <path d="M13.5 2.5 7 9" />
-              <path d="M12 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1H7" />
-            </svg>
-            <span>{tr(locale, "Full page", "새 탭으로 열기")}</span>
-          </a>
+          {!remoteMode && !isRemoteMsalSession() && (
+            <a
+              href={standaloneHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="lc-setup-modal-popout"
+              title={tr(locale, "Open full-page wizard in a new tab", "별도 탭으로 전체 화면 열기")}
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M9.5 2.5h4v4" />
+                <path d="M13.5 2.5 7 9" />
+                <path d="M12 9v3.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1H7" />
+              </svg>
+              <span>{tr(locale, "Full page", "새 탭으로 열기")}</span>
+            </a>
+          )}
           <button
             type="button"
             class="lc-setup-modal-close"

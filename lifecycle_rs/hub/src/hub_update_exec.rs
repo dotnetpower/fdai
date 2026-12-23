@@ -35,26 +35,37 @@ impl Drop for ResolvedUpdateScript {
 }
 
 fn materialize_embedded_update_script() -> Result<ResolvedUpdateScript, &'static str> {
-    let dir = std::env::temp_dir().join(format!("fdai-hub-update-{}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|_| "update_script_materialize_failed")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-    }
-    let script_path = dir.join("update-console-azure.sh");
-    fs::write(&script_path, EMBEDDED_UPDATE_SCRIPT)
+    let dir = crate::hub_security_helpers::create_secure_temp_dir("fdai-hub-update")
         .map_err(|_| "update_script_materialize_failed")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
+    let script_path = dir.join("update-console-azure.sh");
+    let write_res = (|| -> Result<PathBuf, &'static str> {
+        use std::io::Write as _;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o700);
+        }
+        let mut file = opts
+            .open(&script_path)
+            .map_err(|_| "update_script_materialize_failed")?;
+        file.write_all(EMBEDDED_UPDATE_SCRIPT.as_bytes())
+            .map_err(|_| "update_script_materialize_failed")?;
+        file.sync_all()
+            .map_err(|_| "update_script_materialize_failed")?;
+        validate_script_file(&script_path)
+    })();
+    match write_res {
+        Ok(canonical) => Ok(ResolvedUpdateScript {
+            path: canonical,
+            cleanup_dir: Some(dir),
+        }),
+        Err(err) => {
+            let _ = fs::remove_dir_all(&dir);
+            Err(err)
+        }
     }
-    let canonical = validate_script_file(&script_path)?;
-    Ok(ResolvedUpdateScript {
-        path: canonical,
-        cleanup_dir: Some(dir),
-    })
 }
 
 fn use_local_scripts_override() -> bool {
@@ -95,9 +106,11 @@ pub fn resolve_update_script() -> Result<ResolvedUpdateScript, &'static str> {
     materialize_embedded_update_script()
 }
 
+#[deprecated(note = "Use resolve_update_script() so the temporary directory is cleaned up on Drop")]
 pub fn resolve_update_script_path() -> Result<PathBuf, &'static str> {
     let resolved = resolve_update_script()?;
-    let path = resolved.path.clone();
-    std::mem::forget(resolved);
-    Ok(path)
+    if resolved.cleanup_dir.is_some() {
+        return Err("use_resolve_update_script_raii_guard");
+    }
+    Ok(resolved.path.clone())
 }

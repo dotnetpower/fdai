@@ -11,7 +11,11 @@ import { Link } from "../components/link";
 import { useEntraSession } from "../components/nav";
 import { OnboardingLaunchpad } from "../components/onboarding-launchpad";
 import { ProductContextGuide } from "../components/product-context-guide";
-import { buildSetupWizardHref, openSetupWizardModal } from "../components/setup-wizard-modal";
+import {
+  buildSetupWizardHref,
+  openSetupWizardModal,
+  SETUP_WIZARD_CLOSED_EVENT,
+} from "../components/setup-wizard-modal";
 import {
   computeFleetCounts,
   computeVersionDistribution,
@@ -162,6 +166,15 @@ export function InstallationsPage({
     setAuxEpoch((epoch) => epoch + 1);
   }
 
+  useEffect(() => {
+    const onWizardClosed = () => {
+      installations.reload();
+      setAuxEpoch((epoch) => epoch + 1);
+    };
+    window.addEventListener(SETUP_WIZARD_CLOSED_EVENT, onWizardClosed);
+    return () => window.removeEventListener(SETUP_WIZARD_CLOSED_EVENT, onWizardClosed);
+  }, [installations.reload]);
+
   async function handleDiscoverAzure() {
     if (azureDiscovering) return;
     setAzureDiscovering(true);
@@ -305,7 +318,7 @@ export function InstallationsPage({
           </p>
         </div>
         <div class="acts">
-          {!setupStatus?.remote_mode && (
+          {setupStatus !== null && !setupStatus.remote_mode && (
             <button
               type="button"
               class="btn"
@@ -393,7 +406,7 @@ export function InstallationsPage({
               </p>
             </div>
             <div class="acts">
-              {!setupStatus?.remote_mode && (
+              {setupStatus !== null && !setupStatus.remote_mode && (
                 <button
                   type="button"
                   class="btn"
@@ -578,7 +591,7 @@ export function InstallationsPage({
             </p>
           </div>
           <div class="acts">
-            {!setupStatus?.remote_mode ? (
+            {setupStatus?.bootstrap_setup_available === true ? (
               <a
                 href={buildSetupWizardHref({ lang: locale })}
                 class="btn primary"

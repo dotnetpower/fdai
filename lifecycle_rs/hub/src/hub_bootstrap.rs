@@ -18,7 +18,7 @@ use crate::hub_bootstrap_exec::{
     probe_workstation_azure_accounts, resolve_failed_stage, run_az_login_interactive,
     run_az_login_managed_identity, run_exec_spec_streaming, run_exec_spec_with_serial,
     stages_before, sync_hub_entra_from_account, validate_managed_identity_id,
-    validate_resume_stage, write_ephemeral_stencil_profile_file, BootstrapExecTarget,
+    validate_resume_stage, write_ephemeral_stencil_profile_guard, BootstrapExecTarget,
     BootstrapExecutionRecord, LifecycleHubExecTarget, StageProgressEvent,
     DEFAULT_EXEC_TIMEOUT_SECS,
 };
@@ -47,6 +47,7 @@ const SETUP_CSS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/setu
 const SETUP_JS: &str = include_str!("../assets/fdai_lifecycle_hub/setup_ui/setup.js");
 const MAX_SETUP_BODY_BYTES: usize = 32 * 1024;
 const MAX_STENCIL_UPLOAD_BYTES: usize = 256 * 1024;
+const MAX_STENCIL_ACTION_BODY_BYTES: usize = 300 * 1024;
 const MAX_LOG_RING_ENTRIES: usize = 500;
 const REVIEW_TTL_SECS: u64 = 900;
 
@@ -62,38 +63,11 @@ pub fn redact_bootstrap_log_line(raw: &str) -> String {
         }
         s.truncate(end);
     }
-    let lower = s.to_ascii_lowercase();
-    if lower.contains("begin private key") || lower.contains("begin rsa private key") || lower.contains("begin ec private key") {
-        return String::from("[REDACTED_PRIVATE_KEY_MATERIAL]");
-    }
-    // Redact all Bearer tokens on the line.
-    let mut scan = 0usize;
-    while let Some(rel) = s[scan..].to_ascii_lowercase().find("bearer ") {
-        let pos = scan + rel + 7;
-        let rest = &s[pos..];
-        if rest.starts_with("[REDACTED]") {
-            scan = pos + "[REDACTED]".len();
-            continue;
-        }
-        let tok_end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';')).unwrap_or(rest.len());
-        s = format!("{}[REDACTED]{}", &s[..pos], &rest[tok_end..]);
-        scan = pos + "[REDACTED]".len();
-    }
-    for key in ["sig=", "password=", "client_secret=", "secret=", "token=", "apikey=", "api_key=", "sas=", "accountkey=", "sharedaccesskey="] {
-        let mut kscan = 0usize;
-        while let Some(rel) = s[kscan..].to_ascii_lowercase().find(key) {
-            let val_start = kscan + rel + key.len();
-            let rest = &s[val_start..];
-            if rest.starts_with("[REDACTED]") {
-                kscan = val_start + "[REDACTED]".len();
-                continue;
-            }
-            let val_end = rest.find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ',' | ';' | ')')).unwrap_or(rest.len());
-            s = format!("{}[REDACTED]{}", &s[..val_start], &rest[val_end..]);
-            kscan = val_start + "[REDACTED]".len();
-        }
-    }
-    s
+    crate::hub_bootstrap_exec::redact_multiline_secrets(
+        &s,
+        "[REDACTED]",
+        "[REDACTED_PRIVATE_KEY_MATERIAL]",
+    )
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -259,27 +233,7 @@ impl BootstrapDefaults {
 }
 
 pub fn validate_release_hub_url(raw: &str) -> Result<String, &'static str> {
-    let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() || trimmed.len() > 256 {
-        return Err("invalid_release_hub_url");
-    }
-    let valid_chars = trimmed
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'-' | b'_' | b'[' | b']'));
-    if !valid_chars || trimmed.contains("..") {
-        return Err("invalid_release_hub_url");
-    }
-    if trimmed.starts_with("https://") {
-        return Ok(trimmed.to_string());
-    }
-    if let Some(rest) = trimmed.strip_prefix("http://") {
-        let host = rest.split('/').next().unwrap_or("");
-        if is_loopback_host(host) {
-            return Ok(trimmed.to_string());
-        }
-        return Err("non_loopback_release_hub_must_use_https");
-    }
-    Err("invalid_release_hub_url")
+    network::validate_release_hub_url_strict(raw)
 }
 
 fn build_response(
@@ -422,9 +376,19 @@ struct BootstrapSessionState {
     retained_plan: Option<resume::RetainedExecutionPlan>,
     execution: Option<BootstrapExecutionRecord>,
     restored_checkpoint: Option<checkpoint::RestoredCheckpointMeta>,
+    session_generation: u64,
 }
 
 impl BootstrapSessionState {
+    fn is_busy(&self) -> bool {
+        self.phase == "working"
+            || self.execution.as_ref().is_some_and(|e| e.status == "running")
+    }
+
+    fn bump_generation(&mut self) -> u64 {
+        self.session_generation = self.session_generation.wrapping_add(1);
+        self.session_generation
+    }
     fn active_subscription(&self) -> (Option<String>, Option<String>) {
         let sub_id = self
             .accounts
@@ -498,16 +462,52 @@ impl BootstrapSessionState {
 struct BootstrapContext {
     hub: Arc<LifecycleHubState>,
     session: RwLock<BootstrapSessionState>,
-    active_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    active_task_seq: std::sync::atomic::AtomicU64,
+    active_task: std::sync::Mutex<Option<(u64, tokio::task::JoinHandle<()>)>>,
     checkpoint_path: Option<std::path::PathBuf>,
+    checkpoint_io_lock: Arc<std::sync::Mutex<()>>,
     #[cfg(test)]
     test_script_override: Option<(std::path::PathBuf, bool)>,
+}
+
+impl BootstrapContext {
+    fn next_task_id(&self) -> u64 {
+        self.active_task_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .wrapping_add(1)
+    }
+
+    fn set_active_task(&self, task_id: u64, handle: tokio::task::JoinHandle<()>) {
+        if let Ok(mut tg) = self.active_task.lock() {
+            if let Some((_, prev)) = tg.replace((task_id, handle)) {
+                prev.abort();
+            }
+        }
+    }
+
+    fn clear_active_task_if_matches(&self, task_id: u64) {
+        if let Ok(mut tg) = self.active_task.lock() {
+            if tg.as_ref().is_some_and(|(id, _)| *id == task_id) {
+                *tg = None;
+            }
+        }
+    }
+
+    fn abort_active_task(&self) {
+        if let Ok(mut tg) = self.active_task.lock() {
+            if let Some((_, prev)) = tg.take() {
+                prev.abort();
+            }
+        }
+    }
 }
 
 fn generate_hex_random(num_bytes: usize) -> String {
     let mut bytes = vec![0u8; num_bytes];
     let rng = SystemRandom::new();
-    let _ = rng.fill(&mut bytes);
+    if let Err(err) = rng.fill(&mut bytes) {
+        panic!("system CSPRNG unavailable for bootstrap token generation: {err:?}");
+    }
     let mut out = String::with_capacity(num_bytes * 2);
     for b in bytes {
         let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{b:02x}"));
@@ -579,6 +579,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         retained_plan: None,
         execution: None,
         restored_checkpoint: None,
+        session_generation: 1,
     }
 }
 
@@ -671,7 +672,10 @@ fn require_csrf(headers: &HeaderMap, expected: &str, is_remote_mode: bool) -> Re
     Ok(())
 }
 
-async fn read_setup_json(req: Request) -> Result<(HeaderMap, Map<String, Value>), Response> {
+async fn read_setup_json_with_limit(
+    req: Request,
+    max_bytes: usize,
+) -> Result<(HeaderMap, Map<String, Value>, usize), Response> {
     let headers = req.headers().clone();
     let ct = headers
         .get(header::CONTENT_TYPE)
@@ -688,10 +692,10 @@ async fn read_setup_json(req: Request) -> Result<(HeaderMap, Map<String, Value>)
             &json!({"error": "content_type_must_be_application_json"}),
         ));
     }
-    let bytes = to_bytes(req.into_body(), MAX_SETUP_BODY_BYTES.saturating_add(1))
+    let bytes = to_bytes(req.into_body(), max_bytes.saturating_add(1))
         .await
         .map_err(|_| json_resp(StatusCode::PAYLOAD_TOO_LARGE, &json!({"error": "body_too_large"})))?;
-    if bytes.len() > MAX_SETUP_BODY_BYTES {
+    if bytes.len() > max_bytes {
         return Err(json_resp(StatusCode::PAYLOAD_TOO_LARGE, &json!({"error": "body_too_large"})));
     }
     let parsed: Value = serde_json::from_slice(&bytes)
@@ -699,7 +703,12 @@ async fn read_setup_json(req: Request) -> Result<(HeaderMap, Map<String, Value>)
     let Some(obj) = parsed.as_object() else {
         return Err(json_resp(StatusCode::BAD_REQUEST, &json!({"error": "json_object_required"})));
     };
-    Ok((headers, obj.clone()))
+    Ok((headers, obj.clone(), bytes.len()))
+}
+
+async fn read_setup_json(req: Request) -> Result<(HeaderMap, Map<String, Value>), Response> {
+    let (headers, obj, _) = read_setup_json_with_limit(req, MAX_SETUP_BODY_BYTES).await?;
+    Ok((headers, obj))
 }
 
 fn sync_accounts_with_hub_entra(s: &mut BootstrapSessionState, hub: &LifecycleHubState) {
@@ -767,10 +776,11 @@ async fn handle_setup_api_status(State(ctx): State<Arc<BootstrapContext>>, heade
 }
 
 async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req: Request) -> Response {
-    let (headers, body) = match read_setup_json(req).await {
-        Ok(v) => v,
-        Err(resp) => return resp,
-    };
+    let (headers, body, raw_len) =
+        match read_setup_json_with_limit(req, MAX_STENCIL_ACTION_BODY_BYTES).await {
+            Ok(v) => v,
+            Err(resp) => return resp,
+        };
     let expected_csrf = {
         let Ok(g) = ctx.session.read() else {
             return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
@@ -787,6 +797,19 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    if raw_len > MAX_SETUP_BODY_BYTES {
+        let is_stencil_action = matches!(action, "configure" | "install")
+            && payload
+                .get("stencil_profile_json")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty());
+        if !is_stencil_action {
+            return json_resp(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                &json!({"error": "body_too_large"}),
+            );
+        }
+    }
 
     if action == "accounts" || action == "login" {
         let req_tenant = payload.get("tenant_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
@@ -805,17 +828,12 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         } else {
             None
         };
-        let (already_signed_in, exec_running) = ctx
+        let (already_signed_in, busy) = ctx
             .session
             .read()
-            .map(|g| {
-                (
-                    !g.accounts.is_empty(),
-                    g.execution.as_ref().is_some_and(|e| e.status == "running"),
-                )
-            })
+            .map(|g| (!g.accounts.is_empty(), g.is_busy()))
             .unwrap_or((false, false));
-        if action == "login" && exec_running {
+        if action == "login" && busy {
             return json_resp(
                 StatusCode::CONFLICT,
                 &json!({"error": "execution_already_running"}),
@@ -835,12 +853,16 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
         };
         if action == "login" && (force_interactive || probed.is_empty()) {
             let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
-            if guard.execution.as_ref().is_some_and(|e| e.status == "running") {
+            if guard.is_busy() {
                 return json_resp(StatusCode::CONFLICT, &json!({"error": "execution_already_running"}));
             }
-            if let Ok(mut tg) = ctx.active_task.lock() {
-                if let Some(prev) = tg.take() { prev.abort(); }
-            }
+            let restore_phase = if matches!(guard.phase.as_str(), "failed" | "blocked" | "interrupted") {
+                guard.phase.clone()
+            } else {
+                String::from("idle")
+            };
+            let task_id = ctx.next_task_id();
+            let login_gen = guard.bump_generation();
             guard.phase = String::from("working");
             guard.action = Some(String::from("login"));
             guard.error_code = None;
@@ -848,13 +870,17 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             guard.message = start_msg.clone();
             guard.push_log("info", "login", &start_msg);
             let resp_val = render_status_payload(&guard, &ctx.hub);
-            drop(guard);
             let ctx_bg = Arc::clone(&ctx);
             let tenant_bg = req_tenant.clone();
             let handle = tokio::spawn(async move {
                 let ctx_dc = Arc::clone(&ctx_bg);
                 let res = run_az_login_interactive(tenant_bg.as_deref(), use_dc, move |dc_msg| {
-                    if let Ok(mut s) = ctx_dc.session.write() { s.message = dc_msg.clone(); s.push_log("info", "login", &dc_msg); }
+                    if let Ok(mut s) = ctx_dc.session.write() {
+                        if s.session_generation == login_gen && s.phase == "working" {
+                            s.message = dc_msg.clone();
+                            s.push_log("info", "login", &dc_msg);
+                        }
+                    }
                 }).await;
                 let refreshed = probe_active_azure_accounts_with_preference(None, tenant_bg.as_deref()).await;
                 if let Some(first) = refreshed.first() { sync_hub_entra_from_account(&ctx_bg.hub, first); }
@@ -918,16 +944,22 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     None
                 };
                 if let Ok(mut s) = ctx_bg.session.write() {
-                    s.accounts = refreshed; s.synced_from_entra = false; s.permissions_probe = perm_probe; s.phase = String::from("idle");
-                    match res {
-                        Ok(_) if !s.accounts.is_empty() => { s.error_code = None; s.message = String::from("Signed in. Review the active subscription and choose AKS or ACA."); s.push_log("info", "login", "Azure CLI sign-in succeeded and subscription refreshed."); }
-                        Ok(_) => { s.message = String::from("Signed in, but no enabled Azure subscription was returned. Refresh after selecting a subscription."); s.push_log("warn", "login", "Azure sign-in completed with 0 subscriptions."); }
-                        Err(err) => { let err_msg = format!("Azure sign-in did not complete ({err}). Run `az login` in a local terminal and refresh."); s.error_code = Some(String::from("azure_login_failed")); s.message = err_msg.clone(); s.push_log("error", "login", &err_msg); }
+                    if s.session_generation == login_gen && s.phase == "working" && s.action.as_deref() == Some("login") {
+                        s.accounts = refreshed;
+                        s.synced_from_entra = false;
+                        s.permissions_probe = perm_probe;
+                        s.phase = restore_phase;
+                        match res {
+                            Ok(_) if !s.accounts.is_empty() => { s.error_code = None; s.message = String::from("Signed in. Review the active subscription and choose AKS or ACA."); s.push_log("info", "login", "Azure CLI sign-in succeeded and subscription refreshed."); }
+                            Ok(_) => { s.message = String::from("Signed in, but no enabled Azure subscription was returned. Refresh after selecting a subscription."); s.push_log("warn", "login", "Azure sign-in completed with 0 subscriptions."); }
+                            Err(err) => { let err_msg = format!("Azure sign-in did not complete ({err}). Run `az login` in a local terminal and refresh."); s.error_code = Some(String::from("azure_login_failed")); s.message = err_msg.clone(); s.push_log("error", "login", &err_msg); }
+                        }
                     }
                 }
-                if let Ok(mut tg) = ctx_bg.active_task.lock() { *tg = None; }
+                ctx_bg.clear_active_task_if_matches(task_id);
             });
-            if let Ok(mut tg) = ctx.active_task.lock() { *tg = Some(handle); }
+            ctx.set_active_task(task_id, handle);
+            drop(guard);
             return json_resp(StatusCode::OK, &resp_val);
         }
         if let Some(first) = probed.first() { sync_hub_entra_from_account(&ctx.hub, first); }
@@ -991,10 +1023,21 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             None
         };
         let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
-        guard.action = Some(action.to_string()); guard.accounts = probed; guard.synced_from_entra = false; guard.permissions_probe = perm_probe; guard.error_code = None;
-        guard.message = if guard.accounts.is_empty() { String::from("No active Azure CLI subscription detected locally. Run `az login` and refresh.") }
-            else if action == "login" { guard.push_log("info", "login", "Synced active Azure subscription with Lifecycle Hub session."); String::from("Signed in. Review the active subscription and choose AKS or ACA.") }
-            else { guard.push_log("info", "accounts", "Refreshed active read-only Azure CLI subscription."); String::from("Active Azure subscription refreshed.") };
+        if action == "login" && guard.is_busy() {
+            return json_resp(StatusCode::CONFLICT, &json!({"error": "execution_already_running"}));
+        }
+        guard.accounts = probed;
+        guard.synced_from_entra = false;
+        guard.permissions_probe = perm_probe;
+        if action == "login" || guard.phase == "idle" {
+            guard.action = Some(action.to_string());
+            guard.error_code = None;
+            guard.message = if guard.accounts.is_empty() { String::from("No active Azure CLI subscription detected locally. Run `az login` and refresh.") }
+                else if action == "login" { guard.push_log("info", "login", "Synced active Azure subscription with Lifecycle Hub session."); String::from("Signed in. Review the active subscription and choose AKS or ACA.") }
+                else { guard.push_log("info", "accounts", "Refreshed active read-only Azure CLI subscription."); String::from("Active Azure subscription refreshed.") };
+        } else {
+            guard.push_log("info", "accounts", "Refreshed active read-only Azure CLI subscription.");
+        }
         return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
     }
 
@@ -1022,18 +1065,33 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             Vec::new()
         };
         if let Some(first) = live_accounts.first() { sync_hub_entra_from_account(&ctx.hub, first); }
-        let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
-        if !live_accounts.is_empty() {
-            let prev_user = guard.accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).map(str::to_string);
-            let new_user = live_accounts.first().and_then(|a| a.get("user")).and_then(Value::as_str).map(str::to_string);
-            if prev_user.as_deref().map(str::to_ascii_lowercase) != new_user.as_deref().map(str::to_ascii_lowercase) {
-                guard.permissions_probe = None;
-                if let Some(ref nu) = new_user { guard.push_log("info", "resume", &format!("Synced active Azure CLI identity on resume: {nu}.")); }
+        let (resp, ckpt_op) = {
+            let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
+            if !live_accounts.is_empty() {
+                let prev_id = guard.accounts.first().and_then(account_identity_key);
+                let new_id = live_accounts.first().and_then(account_identity_key);
+                if prev_id.as_deref().map(str::to_ascii_lowercase) != new_id.as_deref().map(str::to_ascii_lowercase) {
+                    guard.permissions_probe = None;
+                    if let Some(ref nu) = new_id { guard.push_log("info", "resume", &format!("Synced active Azure CLI identity on resume: {nu}.")); }
+                }
+                guard.accounts = live_accounts;
+                guard.synced_from_entra = false;
             }
-            guard.accounts = live_accounts;
-            guard.synced_from_entra = false;
-        }
-        return resume::handle_resume_action(&ctx, guard, &payload);
+            resume::handle_resume_action(&ctx, guard, &payload)
+        };
+        ckpt_op.execute(&ctx).await;
+        return resp;
+    }
+
+    if matches!(action, "reset" | "cancel") {
+        let (resp, ckpt_op) = {
+            let Ok(guard) = ctx.session.write() else {
+                return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+            };
+            resume::handle_reset_or_cancel_action(&ctx, guard, action)
+        };
+        ckpt_op.execute(&ctx).await;
+        return resp;
     }
 
     let Ok(mut guard) = ctx.session.write() else {
@@ -1042,28 +1100,25 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
 
     match action {
         "configure" | "install" => {
-            let exec_running = guard
-                .execution
-                .as_ref()
-                .is_some_and(|e| e.status == "running");
-            if exec_running {
+            if guard.is_busy() {
                 return json_resp(
                     StatusCode::CONFLICT,
                     &json!({"error": "execution_already_running"}),
                 );
             }
+            let mut next = guard.clone();
             if action == "install" {
-                let has_active_review = guard.review.is_some()
-                    && guard.review_expires_at_unix.is_some_and(|exp| now_unix_secs() <= exp);
+                let has_active_review = next.review.is_some()
+                    && next.review_expires_at_unix.is_some_and(|exp| now_unix_secs() <= exp);
                 if has_active_review {
                     return json_resp(StatusCode::CONFLICT, &json!({"error": "review_already_pending"}));
                 }
-                guard.last_failure_diagnosis = None;
+                next.last_failure_diagnosis = None;
             } else {
-                guard.review = None;
-                guard.review_id = None;
-                guard.review_nonce = None;
-                guard.review_expires_at_unix = None;
+                next.review = None;
+                next.review_id = None;
+                next.review_nonce = None;
+                next.review_expires_at_unix = None;
             }
             let install_target = match payload.get("install_target").and_then(Value::as_str) {
                 Some(raw_target) => match validate_install_target(raw_target) {
@@ -1072,7 +1127,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
                     }
                 },
-                None => guard.install_target.clone(),
+                None => next.install_target.clone(),
             };
             let runtime = if install_target == "lifecycle-hub" {
                 "container-apps"
@@ -1080,12 +1135,12 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 payload
                     .get("runtime_platform")
                     .and_then(Value::as_str)
-                    .unwrap_or(&guard.runtime_platform)
+                    .unwrap_or(&next.runtime_platform)
             };
-            let default_db = if runtime.eq_ignore_ascii_case(&guard.runtime_platform)
-                && !guard.database_placement.trim().is_empty()
+            let default_db = if runtime.eq_ignore_ascii_case(&next.runtime_platform)
+                && !next.database_placement.trim().is_empty()
             {
-                guard.database_placement.as_str()
+                next.database_placement.as_str()
             } else if runtime.eq_ignore_ascii_case("aca")
                 || runtime.eq_ignore_ascii_case("container-apps")
             {
@@ -1100,11 +1155,11 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             let mode = payload
                 .get("deployment_mode")
                 .and_then(Value::as_str)
-                .unwrap_or(&guard.deployment_mode);
+                .unwrap_or(&next.deployment_mode);
             let region = payload
                 .get("region")
                 .and_then(Value::as_str)
-                .unwrap_or(&guard.region);
+                .unwrap_or(&next.region);
             let sel = match validate_bootstrap_matrix(runtime, db, mode, region) {
                 Ok(v) => v,
                 Err(code) => {
@@ -1113,35 +1168,23 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             };
             if let Some(raw_ed) = payload.get("edition").and_then(Value::as_str) {
                 match validate_bootstrap_edition(raw_ed) {
-                    Ok(valid_ed) => {
-                        guard.edition = valid_ed;
-                    }
-                    Err(code) => {
-                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                    }
+                    Ok(valid_ed) => { next.edition = valid_ed; }
+                    Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                 }
             }
             if let Some(raw_lang) = payload.get("default_lang").and_then(Value::as_str) {
                 match validate_bootstrap_lang(raw_lang) {
-                    Ok(valid_lang) => {
-                        guard.default_lang = valid_lang;
-                    }
-                    Err(code) => {
-                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                    }
+                    Ok(valid_lang) => { next.default_lang = valid_lang; }
+                    Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                 }
             }
             if let Some(rv_val) = payload.get("release_version") {
                 if rv_val.is_null() {
-                    guard.release_version = None;
+                    next.release_version = None;
                 } else if let Some(raw_rv) = rv_val.as_str() {
                     match validate_release_version(raw_rv) {
-                        Ok(valid_rv) => {
-                            guard.release_version = if valid_rv.is_empty() { None } else { Some(valid_rv) };
-                        }
-                        Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                        }
+                        Ok(valid_rv) => { next.release_version = if valid_rv.is_empty() { None } else { Some(valid_rv) }; }
+                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 } else {
                     return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_release_version"}));
@@ -1149,18 +1192,16 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             }
             if let Some(rc_val) = payload.get("release_channel") {
                 if rc_val.is_null() {
-                    guard.release_channel = None;
+                    next.release_channel = None;
                 } else if let Some(raw_rc) = rc_val.as_str() {
                     match validate_release_channel(raw_rc) {
                         Ok(valid_rc) => {
                             if valid_rc == "DEV" && !ctx.hub.dev_channel_enabled {
                                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "dev_channel_not_enabled"}));
                             }
-                            guard.release_channel = if valid_rc.is_empty() { None } else { Some(valid_rc) };
+                            next.release_channel = if valid_rc.is_empty() { None } else { Some(valid_rc) };
                         }
-                        Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                        }
+                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 } else {
                     return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_release_channel"}));
@@ -1168,62 +1209,46 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             }
             if let Some(sp_val) = payload.get("stencil_profile_json") {
                 if sp_val.is_null() {
-                    guard.stencil_profile_json = None;
-                    guard.stencil_profile_summary = None;
+                    next.stencil_profile_json = None;
+                    next.stencil_profile_summary = None;
                 } else if let Some(sp_raw) = sp_val.as_str() {
                     if sp_raw.trim().is_empty() {
-                        guard.stencil_profile_json = None;
-                        guard.stencil_profile_summary = None;
+                        next.stencil_profile_json = None;
+                        next.stencil_profile_summary = None;
                     } else if sp_raw.len() > MAX_STENCIL_UPLOAD_BYTES {
-                        return json_resp(
-                            StatusCode::UNPROCESSABLE_ENTITY,
-                            &json!({"error": "stencil_profile_too_large"}),
-                        );
+                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "stencil_profile_too_large"}));
                     } else {
                         match fdai_contracts::console_menu_catalog::parse_stencil_profile_json(sp_raw) {
                             Ok(parsed) => {
                                 let summary = fdai_contracts::console_menu_catalog::compute_profile_validation_summary(&parsed);
-                                guard.edition = parsed.stencil_id.clone();
-                                guard.stencil_profile_json = Some(sp_raw.to_string());
-                                guard.stencil_profile_summary = serde_json::to_value(&summary).ok();
+                                next.edition = parsed.stencil_id.clone();
+                                next.stencil_profile_json = Some(sp_raw.to_string());
+                                next.stencil_profile_summary = serde_json::to_value(&summary).ok();
                             }
                             Err(_) => {
-                                return json_resp(
-                                    StatusCode::UNPROCESSABLE_ENTITY,
-                                    &json!({"error": "invalid_stencil_profile_json"}),
-                                );
+                                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_stencil_profile_json"}));
                             }
                         }
                     }
                 } else {
-                    return json_resp(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &json!({"error": "invalid_stencil_profile_json"}),
-                    );
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_stencil_profile_json"}));
                 }
             }
             if let Some(raw_rg_val) = payload.get("resource_group") {
                 if raw_rg_val.is_null() {
-                    guard.resource_group = None;
+                    next.resource_group = None;
                 } else if let Some(raw_rg) = raw_rg_val.as_str() {
                     match validate_azure_resource_group(raw_rg) {
-                        Ok(valid_rg) => {
-                            guard.resource_group = if valid_rg.is_empty() { None } else { Some(valid_rg) };
-                        }
-                        Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                        }
+                        Ok(valid_rg) => { next.resource_group = if valid_rg.is_empty() { None } else { Some(valid_rg) }; }
+                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 } else {
-                    return json_resp(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &json!({"error": "invalid_resource_group"}),
-                    );
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_resource_group"}));
                 }
             }
             if let Some(raw_tags_val) = payload.get("resource_tags") {
                 match crate::hub_bootstrap_tags::parse_resource_tags_value(raw_tags_val) {
-                    Ok(valid_tags) => { guard.resource_tags = valid_tags; }
+                    Ok(valid_tags) => { next.resource_tags = valid_tags; }
                     Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                 }
             }
@@ -1239,47 +1264,35 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     match parsed {
                         Ok(val) => {
                             let val = if val.is_empty() { None } else { Some(val) };
-                            if slot_is_name { guard.vnet_name = val } else { guard.vnet_cidr = val }
+                            if slot_is_name { next.vnet_name = val } else { next.vnet_cidr = val }
                         }
-                        Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                        }
+                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 }
             }
-            if let Err(code) =
-                network::apply_network_target_fields(&mut guard, &payload, &sel.runtime_platform)
-            {
+            if let Err(code) = network::apply_network_target_fields(&mut next, &payload, &sel.runtime_platform) {
                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
             }
             if let Some(raw_naming) = payload.get("naming") {
                 if raw_naming.is_null() {
-                    guard.naming = NamingConvention::default();
+                    next.naming = NamingConvention::default();
                 } else {
                     match parse_and_validate_naming_convention(raw_naming) {
-                        Ok(valid_naming) => {
-                            guard.naming = valid_naming;
-                        }
-                        Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                        }
+                        Ok(valid_naming) => { next.naming = valid_naming; }
+                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 }
             }
-            if let Err(code) = always_on::apply_hub_target_fields(&mut guard, &payload) {
+            if let Err(code) = always_on::apply_hub_target_fields(&mut next, &payload) {
                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
             }
             if let Some(raw_app) = payload.get("console_entra_app_id") {
                 if raw_app.is_null() {
-                    guard.console_entra_app_id = None;
+                    next.console_entra_app_id = None;
                 } else if let Some(s) = raw_app.as_str() {
                     match crate::hub_bootstrap_validation::validate_optional_uuid(s, "invalid_console_entra_app_id") {
-                        Ok(valid) => {
-                            guard.console_entra_app_id = if valid.is_empty() { None } else { Some(valid) };
-                        }
-                        Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                        }
+                        Ok(valid) => { next.console_entra_app_id = if valid.is_empty() { None } else { Some(valid) }; }
+                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 } else {
                     return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_console_entra_app_id"}));
@@ -1287,45 +1300,33 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             }
             if let Some(raw_owner) = payload.get("console_owner_id") {
                 if raw_owner.is_null() {
-                    guard.console_owner_id = None;
+                    next.console_owner_id = None;
                 } else if let Some(s) = raw_owner.as_str() {
                     match crate::hub_bootstrap_validation::validate_optional_console_owner(s) {
-                        Ok(valid) => {
-                            guard.console_owner_id = if valid.is_empty() { None } else { Some(valid) };
-                        }
-                        Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
-                        }
+                        Ok(valid) => { next.console_owner_id = if valid.is_empty() { None } else { Some(valid) }; }
+                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 } else {
                     return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_console_owner"}));
                 }
             }
-            guard.install_target = install_target.clone();
-            guard.runtime_platform = sel.runtime_platform.clone();
-            guard.database_placement = sel.database_placement.clone();
-            guard.deployment_mode = sel.deployment_mode.clone();
-            guard.region = sel.region.clone();
-            guard.action = Some(action.to_string());
-            let (active_sub_id, active_sub_name) = guard.active_subscription();
+            next.install_target = install_target.clone();
+            next.runtime_platform = sel.runtime_platform.clone();
+            next.database_placement = sel.database_placement.clone();
+            next.deployment_mode = sel.deployment_mode.clone();
+            next.region = sel.region.clone();
+            next.action = Some(action.to_string());
+            let (active_sub_id, active_sub_name) = next.active_subscription();
             let requested_sub_id = match payload.get("subscription_id") {
                 Some(val) if val.is_null() => None,
                 Some(val) => {
                     let Some(raw_sub) = val.as_str() else {
-                        return json_resp(
-                            StatusCode::UNPROCESSABLE_ENTITY,
-                            &json!({"error": "invalid_subscription_id"}),
-                        );
+                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_subscription_id"}));
                     };
                     match validate_azure_subscription_id(raw_sub) {
                         Ok(valid) if !valid.is_empty() => Some(valid),
                         Ok(_) => None,
-                        Err(code) => {
-                            return json_resp(
-                                StatusCode::UNPROCESSABLE_ENTITY,
-                                &json!({"error": code}),
-                            );
-                        }
+                        Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
                     }
                 }
                 None => None,
@@ -1334,21 +1335,17 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             let effective_sub_name = effective_sub_id
                 .as_deref()
                 .and_then(|sid| {
-                    guard.accounts.iter().find_map(|a| {
+                    next.accounts.iter().find_map(|a| {
                         let id = a.get("id").and_then(Value::as_str).map(str::trim)?;
                         if id == sid {
-                            a.get("name")
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .map(str::to_string)
+                            a.get("name").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
                         } else {
                             None
                         }
                     })
                 })
                 .or(active_sub_name);
-            let (mut effective_rg, mut rg_mode, default_rg) = guard.effective_resource_group_for(
+            let (mut effective_rg, mut rg_mode, default_rg) = next.effective_resource_group_for(
                 &sel.runtime_platform,
                 &sel.region,
                 effective_sub_id.as_deref(),
@@ -1356,11 +1353,11 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             let planned_resources = resolve_planned_resources_with_network(
                 &sel,
                 effective_sub_id.as_deref(),
-                guard.resource_group.as_deref(),
-                guard.vnet_name.as_deref(),
-                guard.vnet_cidr.as_deref(),
-                &guard.network_access_mode,
-                &guard.naming,
+                next.resource_group.as_deref(),
+                next.vnet_name.as_deref(),
+                next.vnet_cidr.as_deref(),
+                &next.network_access_mode,
+                &next.naming,
             );
             if let Some(bad) = planned_resources.iter().find(|r| !r.valid) {
                 return json_resp(
@@ -1372,20 +1369,32 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }),
                 );
             }
-            if guard.naming.is_custom_active() {
+            if next.naming.is_custom_active() {
                 if let Some(rg_row) = planned_resources.iter().find(|r| r.key == "resource_group") {
                     effective_rg = rg_row.name.clone();
                     rg_mode = "custom";
                 }
             }
-            let effective_vnet_name = if guard.naming.is_custom_active() {
+            let effective_vnet_name = if next.naming.is_custom_active() {
                 planned_resources
                     .iter()
                     .find(|r| r.key == "vnet")
                     .map(|r| r.name.clone())
-                    .or_else(|| guard.vnet_name.clone())
+                    .or_else(|| next.vnet_name.clone())
             } else {
-                guard.vnet_name.clone()
+                next.vnet_name.clone()
+            };
+            let is_hub_target = next.install_target == "lifecycle-hub";
+            let tag_layer = if is_hub_target { "ops-bootstrap" } else { "control-plane" };
+            let base_tags = crate::hub_bootstrap_tags::fdai_base_tags(&sel.deployment_mode, &sel.region, tag_layer);
+            let effective_tags = match crate::hub_bootstrap_tags::merge_fdai_base_tags(
+                &base_tags,
+                (!next.resource_tags.is_empty()).then_some(&next.resource_tags),
+            ) {
+                Ok(t) => t,
+                Err(code) => {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                }
             };
             let log_msg = format!(
                 "Configured target runtime={} db={} region={} resource_group={} vnet={} cidr={} edition={}",
@@ -1393,30 +1402,26 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 sel.database_placement,
                 sel.region,
                 effective_rg,
-                guard.vnet_name.as_deref().unwrap_or("auto"),
-                guard.vnet_cidr.as_deref().unwrap_or("auto/24"),
-                guard.edition
+                next.vnet_name.as_deref().unwrap_or("auto"),
+                next.vnet_cidr.as_deref().unwrap_or("auto/24"),
+                next.edition
             );
-            guard.push_log("info", action, &log_msg);
-            let cfg_matrix_key = format!(
-                "{}|{}|{}",
-                sel.runtime_platform, sel.database_placement, guard.network_access_mode
-            );
-            if guard.permissions_probe.as_ref().is_some_and(|p| {
+            next.push_log("info", action, &log_msg);
+            let cfg_matrix_key = format!("{}|{}|{}", sel.runtime_platform, sel.database_placement, next.network_access_mode);
+            if next.permissions_probe.as_ref().is_some_and(|p| {
                 p.probed_matrix_key.as_deref() != Some(cfg_matrix_key.as_str())
                     || (p.permission_scope.as_deref() != Some("subscription")
                         && p.probed_resource_group.as_deref() != Some(effective_rg.as_str()))
             }) {
-                guard.permissions_probe = None;
+                next.permissions_probe = None;
             }
+            next.bump_generation();
 
             if action == "install" {
                 let created_unix = now_unix_secs();
                 let nonce = generate_hex_random(16);
-                let effective_release_hub_url = resolve_effective_release_hub_url(&guard, &ctx.hub);
-                let effective_hub_app_name =
-                    guard.effective_hub_app_name(&sel.region, effective_sub_id.as_deref());
-                let is_hub_target = guard.install_target == "lifecycle-hub";
+                let effective_release_hub_url = resolve_effective_release_hub_url(&next, &ctx.hub);
+                let effective_hub_app_name = next.effective_hub_app_name(&sel.region, effective_sub_id.as_deref());
                 let mut details = if is_hub_target {
                     build_lifecycle_hub_plan_details(
                         &sel.region,
@@ -1426,9 +1431,9 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         &effective_hub_app_name,
                         effective_sub_name.as_deref(),
                         &effective_release_hub_url,
-                        guard.hub_image.as_deref(),
-                        guard.hub_entra_tenant_id.as_deref(),
-                        guard.hub_entra_client_id.as_deref(),
+                        next.hub_image.as_deref(),
+                        next.hub_entra_tenant_id.as_deref(),
+                        next.hub_entra_client_id.as_deref(),
                     )
                 } else {
                     let mut d = build_bootstrap_plan_details_with_network_profile(
@@ -1438,60 +1443,35 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         effective_sub_name.as_deref(),
                         &effective_release_hub_url,
                         effective_vnet_name.as_deref(),
-                        guard.vnet_cidr.as_deref(),
-                        &guard.network_access_mode,
-                        &guard.private_dns_mode,
-                        guard.private_dns_resource_group.as_deref(),
-                        guard.console_allowed_cidrs.as_deref(),
+                        next.vnet_cidr.as_deref(),
+                        &next.network_access_mode,
+                        &next.private_dns_mode,
+                        next.private_dns_resource_group.as_deref(),
+                        next.console_allowed_cidrs.as_deref(),
                     );
-                    let cli_naming_suffix = format_equivalent_cli_naming_suffix(&guard.naming);
+                    let cli_naming_suffix = format_equivalent_cli_naming_suffix(&next.naming);
                     if let Some(last) = d.last_mut() {
                         if last.starts_with("Equivalent CLI:") {
-                            if let Some(ref rv) = guard.release_version {
-                                last.push_str(&format!(" --release-version {rv}"));
-                            }
-                            if let Some(ref rc) = guard.release_channel {
-                                last.push_str(&format!(" --channel {rc}"));
-                            }
-                            if !cli_naming_suffix.is_empty() {
-                                last.push_str(&cli_naming_suffix);
-                            }
+                            if let Some(ref rv) = next.release_version { last.push_str(&format!(" --release-version {rv}")); }
+                            if let Some(ref rc) = next.release_channel { last.push_str(&format!(" --channel {rc}")); }
+                            if !cli_naming_suffix.is_empty() { last.push_str(&cli_naming_suffix); }
                         }
                     }
-                    if let Some(ref rv) = guard.release_version {
-                        let ch_label = guard
-                            .release_channel
-                            .as_deref()
-                            .map(|c| format!(" [{c}]"))
-                            .unwrap_or_default();
+                    if let Some(ref rv) = next.release_version {
+                        let ch_label = next.release_channel.as_deref().map(|c| format!(" [{c}]")).unwrap_or_default();
                         let insert_at = d.len().saturating_sub(1);
                         d.insert(insert_at, format!("Release version: v{rv}{ch_label}"));
                     }
                     d
                 };
-                let tag_layer = if is_hub_target { "ops-bootstrap" } else { "control-plane" };
-                let base_tags = crate::hub_bootstrap_tags::fdai_base_tags(
-                    &sel.deployment_mode,
-                    &sel.region,
-                    tag_layer,
-                );
-                let effective_tags = crate::hub_bootstrap_tags::merge_fdai_base_tags(
-                    &base_tags,
-                    (!guard.resource_tags.is_empty()).then_some(&guard.resource_tags),
-                )
-                .unwrap_or(base_tags);
                 {
                     let tags_text = crate::hub_bootstrap_tags::format_resource_tags_input(&effective_tags);
                     let tags_cli = crate::hub_bootstrap_tags::format_equivalent_cli_tags_suffix(&effective_tags);
                     if let Some(last) = details.last_mut() {
                         if last.starts_with("Equivalent CLI:") {
-                            if is_hub_target {
-                                last.push_str(&format!(" --mode {}", sel.deployment_mode));
-                                if guard.network_access_mode != "public" {
-                                    last.push_str(&format!(" --network-mode {}", guard.network_access_mode));
-                                }
-                            } else {
-                                last.push_str(&format!(" --mode {}", sel.deployment_mode));
+                            last.push_str(&format!(" --mode {}", sel.deployment_mode));
+                            if is_hub_target && next.network_access_mode != "public" {
+                                last.push_str(&format!(" --network-mode {}", next.network_access_mode));
                             }
                             last.push_str(&tags_cli);
                         }
@@ -1499,21 +1479,17 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     let insert_at = details.len().saturating_sub(1);
                     details.insert(insert_at, format!("Azure resource tags: {tags_text}"));
                 }
-                let stencil_hash = guard
-                    .stencil_profile_json
-                    .as_deref()
-                    .map(|s| sha256_hex(s.as_bytes()))
-                    .unwrap_or_else(|| String::from("none"));
+                let stencil_hash = next.stencil_profile_json.as_deref().map(|s| sha256_hex(s.as_bytes())).unwrap_or_else(|| String::from("none"));
                 let effective_tenant_id = effective_sub_id.as_deref().and_then(|id| {
-                    guard.accounts.iter()
+                    next.accounts.iter()
                         .find(|account| account.get("subscription_id").and_then(Value::as_str) == Some(id))
                         .and_then(|account| account.get("tenant_id").and_then(Value::as_str))
                         .map(str::to_owned)
                 });
                 let planned_digest_part = planned_resources_digest_input(&planned_resources);
                 let digest_input = format!(
-                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
-                    guard.install_target,
+                    "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    next.install_target,
                     sel.runtime_platform,
                     sel.database_placement,
                     sel.deployment_mode,
@@ -1522,28 +1498,31 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     effective_tenant_id.as_deref().unwrap_or(""),
                     effective_rg,
                     effective_hub_app_name,
-                    guard.hub_image.as_deref().unwrap_or(""),
-                    guard.hub_entra_tenant_id.as_deref().unwrap_or(""),
-                    guard.hub_entra_client_id.as_deref().unwrap_or(""),
+                    next.hub_image.as_deref().unwrap_or(""),
+                    next.hub_entra_tenant_id.as_deref().unwrap_or(""),
+                    next.hub_entra_client_id.as_deref().unwrap_or(""),
+                    next.hub_entra_operator_scope.as_deref().unwrap_or(""),
+                    next.hub_entra_operator_ids.as_deref().unwrap_or(""),
                     effective_release_hub_url,
-                    guard.release_version.as_deref().unwrap_or(""),
-                    guard.release_channel.as_deref().unwrap_or(""),
-                    guard.edition,
-                    guard.default_lang,
+                    next.release_version.as_deref().unwrap_or(""),
+                    next.release_channel.as_deref().unwrap_or(""),
+                    next.edition,
+                    next.default_lang,
                     stencil_hash,
                     created_unix,
                     nonce,
                     effective_vnet_name.as_deref().unwrap_or(""),
-                    guard.vnet_cidr.as_deref().unwrap_or(""),
-                    guard.network_access_mode,
-                    guard.private_dns_mode,
-                    guard.private_dns_resource_group.as_deref().unwrap_or(""),
-                    guard.console_allowed_cidrs.as_deref().unwrap_or(""),
+                    next.vnet_cidr.as_deref().unwrap_or(""),
+                    next.network_access_mode,
+                    next.private_dns_mode,
+                    next.private_dns_resource_group.as_deref().unwrap_or(""),
+                    next.console_allowed_cidrs.as_deref().unwrap_or(""),
+                    next.console_owner_id.as_deref().unwrap_or(""),
                     format!(
                         "{}|{}|{}|{}",
-                        guard.naming.digest_fragment(),
+                        next.naming.digest_fragment(),
                         planned_digest_part,
-                        guard.console_entra_app_id.as_deref().unwrap_or(""),
+                        next.console_entra_app_id.as_deref().unwrap_or(""),
                         crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags)
                     )
                 );
@@ -1556,46 +1535,36 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     format!("DEPLOY {} {}", sel.runtime_platform, sel.database_placement)
                 };
                 let review_title = if is_hub_target {
-                    let storage_label = if sel.database_placement == "postgres-flex" {
-                        "PostgreSQL Flexible Server"
-                    } else {
-                        "Azure Files durable state"
-                    };
+                    let storage_label = if sel.database_placement == "postgres-flex" { "PostgreSQL Flexible Server" } else { "Azure Files durable state" };
                     format!("Deploy Always-on Lifecycle Hub (ACA / {storage_label})")
                 } else {
                     format!("Deploy FDAI Console ({} / {})", sel.runtime_platform, sel.database_placement)
                 };
                 let expires_unix = created_unix.saturating_add(REVIEW_TTL_SECS);
                 let expires_rfc3339 = format_unix_rfc3339(expires_unix);
-                guard.request_id = Some(req_id.clone());
-                guard.review_id = Some(rev_id.clone());
-                guard.review_nonce = Some(nonce);
-                guard.phase = String::from("review");
-                guard.message = if is_hub_target {
-                    format!(
-                        "Review the exact always-on Lifecycle Hub plan (ACA in {} / {}) before approval.",
-                        sel.region, effective_rg
-                    )
+                next.request_id = Some(req_id);
+                next.review_id = Some(rev_id.clone());
+                next.review_nonce = Some(nonce);
+                next.phase = String::from("review");
+                next.message = if is_hub_target {
+                    format!("Review the exact always-on Lifecycle Hub plan (ACA in {} / {}) before approval.", sel.region, effective_rg)
                 } else {
-                    format!(
-                        "Review the exact same-region deployment plan ({} + {} in {} / {}) before approval.",
-                        sel.runtime_platform, sel.database_placement, sel.region, effective_rg
-                    )
+                    format!("Review the exact same-region deployment plan ({} + {} in {} / {}) before approval.", sel.runtime_platform, sel.database_placement, sel.region, effective_rg)
                 };
-                guard.review_expires_at_unix = Some(expires_unix);
+                next.review_expires_at_unix = Some(expires_unix);
                 let review_target = json!({
-                    "install_target": guard.install_target,
+                    "install_target": next.install_target,
                     "hub_app_name": effective_hub_app_name,
-                    "hub_image": guard.hub_image,
-                    "hub_entra_tenant_id": guard.hub_entra_tenant_id,
-                    "hub_entra_client_id": guard.hub_entra_client_id,
-                    "hub_entra_operator_scope": guard.hub_entra_operator_scope,
-                    "hub_entra_operator_ids": guard.hub_entra_operator_ids,
+                    "hub_image": next.hub_image,
+                    "hub_entra_tenant_id": next.hub_entra_tenant_id,
+                    "hub_entra_client_id": next.hub_entra_client_id,
+                    "hub_entra_operator_scope": next.hub_entra_operator_scope,
+                    "hub_entra_operator_ids": next.hub_entra_operator_ids,
                     "subscription_id": effective_sub_id,
                     "tenant_id": effective_tenant_id,
                     "subscription_name": effective_sub_name,
                     "resource_group": effective_rg,
-                    "resource_tags": guard.resource_tags,
+                    "resource_tags": next.resource_tags,
                     "effective_resource_tags": effective_tags,
                     "default_resource_group": default_rg,
                     "resource_group_mode": rg_mode,
@@ -1603,51 +1572,47 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "runtime_platform": sel.runtime_platform,
                     "database_placement": sel.database_placement,
                     "deployment_mode": sel.deployment_mode,
-                    "edition": guard.edition,
+                    "edition": next.edition,
+                    "default_lang": next.default_lang,
                     "release_hub_url": effective_release_hub_url,
-                    "release_version": guard.release_version,
-                    "release_channel": guard.release_channel,
+                    "release_version": next.release_version,
+                    "release_channel": next.release_channel,
                     "vnet_name": effective_vnet_name,
-                    "vnet_cidr": guard.vnet_cidr,
-                    "network_access_mode": guard.network_access_mode,
-                    "private_dns_mode": guard.private_dns_mode,
-                    "private_dns_resource_group": guard.private_dns_resource_group,
-                    "console_allowed_cidrs": guard.console_allowed_cidrs,
-                    "console_entra_app_id": guard.console_entra_app_id,
-                    "console_owner_id": guard.console_owner_id,
+                    "vnet_cidr": next.vnet_cidr,
+                    "network_access_mode": next.network_access_mode,
+                    "private_dns_mode": next.private_dns_mode,
+                    "private_dns_resource_group": next.private_dns_resource_group,
+                    "console_allowed_cidrs": next.console_allowed_cidrs,
+                    "console_entra_app_id": next.console_entra_app_id,
+                    "console_owner_id": next.console_owner_id,
                 });
-                guard.review = Some(json!({
+                next.review = Some(json!({
                     "id": rev_id,
                     "digest": digest,
                     "title": review_title,
                     "confirmation_required": confirm_phrase,
                     "expires_at": expires_rfc3339,
                     "details": details,
-                    "naming": guard.naming,
+                    "naming": next.naming,
                     "planned_resources": planned_resources_to_json(&planned_resources),
-                    "fixed_resources": fixed_azure_resources_with_network(&sel, &guard.network_access_mode),
-                    "network_whitelist": diagnostics::build_session_network_whitelist(&guard, &ctx.hub, &sel, &effective_rg, effective_vnet_name.as_deref(), &effective_hub_app_name, &planned_resources, false),
+                    "fixed_resources": fixed_azure_resources_with_network(&sel, &next.network_access_mode),
+                    "network_whitelist": diagnostics::build_session_network_whitelist(&next, &ctx.hub, &sel, &effective_rg, effective_vnet_name.as_deref(), &effective_hub_app_name, &planned_resources, false),
                     "target": review_target,
                 }));
                 let plan_log = format!(
                     "Prepared plan ({}: {} + {}, mode={}, region={}, net={}).",
-                    guard.install_target,
-                    sel.runtime_platform,
-                    sel.database_placement,
-                    sel.deployment_mode,
-                    sel.region,
-                    guard.network_access_mode
+                    next.install_target, sel.runtime_platform, sel.database_placement, sel.deployment_mode, sel.region, next.network_access_mode
                 );
-                guard.push_log("info", "plan", &plan_log);
+                next.push_log("info", "plan", &plan_log);
             } else {
-                guard.message = format!(
+                next.message = format!(
                     "Updated guided profile: {} + {} ({}) in {}.",
                     sel.runtime_platform, sel.database_placement, sel.deployment_mode, sel.region
                 );
             }
+            *guard = next;
             json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
         }
-        "reset" | "cancel" => resume::handle_reset_or_cancel_action(&ctx, guard, action),
         "inspect" => {
             let summary = build_inspect_summary(&guard.phase, &guard.runtime_platform, &guard.database_placement, &guard.region, guard.accounts.len(), guard.execution.as_ref());
             guard.action = Some(String::from("inspect")); guard.message = summary.clone(); guard.push_log("info", "inspect", &summary);
@@ -1685,238 +1650,176 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         .and_then(Value::as_bool)
         .unwrap_or(false);
 
-    let Ok(mut guard) = ctx.session.write() else {
-        return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
-    };
-    if approved
-        && guard
-            .execution
-            .as_ref()
-            .is_some_and(|e| e.status == "running")
-    {
-        return json_resp(
-            StatusCode::CONFLICT,
-            &json!({"error": "execution_already_running"}),
-        );
-    }
-    let Some(review) = guard.review.clone() else {
-        return json_resp(StatusCode::CONFLICT, &json!({"error": "no_pending_review"}));
-    };
-    if let Some(exp) = guard.review_expires_at_unix {
-        if now_unix_secs() > exp {
-            guard.review = None; guard.review_id = None; guard.review_nonce = None; guard.review_expires_at_unix = None;
-            guard.request_id = None; guard.action = None; guard.phase = String::from("idle");
-            return json_resp(StatusCode::CONFLICT, &json!({"error": "review_expired"}));
+    let (resp, ckpt_op) = {
+        let Ok(mut guard) = ctx.session.write() else {
+            return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
+        };
+        if guard.is_busy() {
+            return json_resp(
+                StatusCode::CONFLICT,
+                &json!({"error": "execution_already_running"}),
+            );
         }
-    }
-    let expected_req_id = guard.request_id.as_deref().unwrap_or("");
-    if !supplied_req_id.is_empty() && !constant_time_eq_str(supplied_req_id, expected_req_id) {
-        return json_resp(StatusCode::CONFLICT, &json!({"error": "request_id_mismatch"}));
-    }
-    let expected_rev_id = guard.review_id.as_deref().unwrap_or("");
-    if !supplied_rev_id.is_empty() && !constant_time_eq_str(supplied_rev_id, expected_rev_id) {
-        return json_resp(StatusCode::CONFLICT, &json!({"error": "review_id_mismatch"}));
-    }
-    let expected_digest = review.get("digest").and_then(Value::as_str).unwrap_or("");
-    let expected_conf = review
-        .get("confirmation_required")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if !constant_time_eq_str(supplied_digest, expected_digest) {
-        return json_resp(StatusCode::CONFLICT, &json!({"error": "review_digest_mismatch"}));
-    }
-    if approved && !expected_conf.is_empty() && !constant_time_eq_str(supplied_conf, expected_conf) {
-        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "confirmation_phrase_mismatch"}));
-    }
-    let enrollment = match body.get("installation_serial") {
-        None => None,
-        Some(Value::String(serial)) if approved && live_apply_requested && is_live_bootstrap_execute_enabled() => {
-            let Ok(serial) = crate::customer_enrollment::normalize_private_serial(serial) else {
-                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_installation_serial"}));
-            };
-            let Some(tenant) = review.pointer("/target/tenant_id").and_then(Value::as_str)
-                .filter(|tenant| !tenant.is_empty()) else {
-                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_tenant_missing"}));
-            };
-            if review.pointer("/target/subscription_id").and_then(Value::as_str).is_none_or(str::is_empty) {
-                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_subscription_missing"}));
+        let Some(review) = guard.review.clone() else {
+            return json_resp(StatusCode::CONFLICT, &json!({"error": "no_pending_review"}));
+        };
+        if let Some(exp) = guard.review_expires_at_unix {
+            if now_unix_secs() > exp {
+                guard.review = None; guard.review_id = None; guard.review_nonce = None; guard.review_expires_at_unix = None;
+                guard.request_id = None; guard.action = None; guard.phase = String::from("idle");
+                return json_resp(StatusCode::CONFLICT, &json!({"error": "review_expired"}));
             }
-            Some((serial, tenant.to_owned()))
         }
-        Some(_) => return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_requires_live_approval"})),
-    };
+        let expected_req_id = guard.request_id.as_deref().unwrap_or("");
+        if !supplied_req_id.is_empty() && !constant_time_eq_str(supplied_req_id, expected_req_id) {
+            return json_resp(StatusCode::CONFLICT, &json!({"error": "request_id_mismatch"}));
+        }
+        let expected_rev_id = guard.review_id.as_deref().unwrap_or("");
+        if !supplied_rev_id.is_empty() && !constant_time_eq_str(supplied_rev_id, expected_rev_id) {
+            return json_resp(StatusCode::CONFLICT, &json!({"error": "review_id_mismatch"}));
+        }
+        let expected_digest = review.get("digest").and_then(Value::as_str).unwrap_or("");
+        let expected_conf = review
+            .get("confirmation_required")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !constant_time_eq_str(supplied_digest, expected_digest) {
+            return json_resp(StatusCode::CONFLICT, &json!({"error": "review_digest_mismatch"}));
+        }
+        if approved && !expected_conf.is_empty() && !constant_time_eq_str(supplied_conf, expected_conf) {
+            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "confirmation_phrase_mismatch"}));
+        }
+        let enrollment = match body.get("installation_serial") {
+            None => None,
+            Some(Value::String(serial)) if approved && live_apply_requested && is_live_bootstrap_execute_enabled() => {
+                let Ok(serial) = crate::customer_enrollment::normalize_private_serial(serial) else {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_installation_serial"}));
+                };
+                let Some(tenant) = review.pointer("/target/tenant_id").and_then(Value::as_str)
+                    .filter(|tenant| !tenant.is_empty()) else {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_tenant_missing"}));
+                };
+                if review.pointer("/target/subscription_id").and_then(Value::as_str).is_none_or(str::is_empty) {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_subscription_missing"}));
+                }
+                Some((serial, tenant.to_owned()))
+            }
+            Some(_) => return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "customer_enrollment_requires_live_approval"})),
+        };
 
-    let decision_req_id = expected_req_id.to_string();
-    let decision_rev_id = expected_rev_id.to_string();
-    let decision_digest = expected_digest.to_string();
-    let rev_str = |k: &str| review.get("target").and_then(|t| t.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let decision_runtime = rev_str("runtime_platform").unwrap_or_else(|| guard.runtime_platform.clone());
-    let decision_db = rev_str("database_placement").unwrap_or_else(|| guard.database_placement.clone());
-    let decision_region = rev_str("region").unwrap_or_else(|| guard.region.clone());
-    let (active_sub_id, _) = guard.active_subscription();
-    let decision_sub_id = review
-        .get("target")
-        .and_then(|t| t.get("subscription_id"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or(active_sub_id);
-    let decision_rg = review
-        .get("target")
-        .and_then(|t| t.get("resource_group"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            guard
-                .effective_resource_group_for(&decision_runtime, &decision_region, decision_sub_id.as_deref())
-                .0
+        let decision_req_id = expected_req_id.to_string();
+        let decision_rev_id = expected_rev_id.to_string();
+        let decision_digest = expected_digest.to_string();
+        let rev_str = |k: &str| review.get("target").and_then(|t| t.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        let decision_runtime = rev_str("runtime_platform").unwrap_or_else(|| guard.runtime_platform.clone());
+        let decision_db = rev_str("database_placement").unwrap_or_else(|| guard.database_placement.clone());
+        let decision_region = rev_str("region").unwrap_or_else(|| guard.region.clone());
+        let (active_sub_id, _) = guard.active_subscription();
+        let decision_sub_id = rev_str("subscription_id").or(active_sub_id);
+        let decision_rg = rev_str("resource_group").unwrap_or_else(|| {
+            guard.effective_resource_group_for(&decision_runtime, &decision_region, decision_sub_id.as_deref()).0
         });
-    let decision_vnet_name = review
-        .get("target")
-        .and_then(|t| t.get("vnet_name"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let decision_vnet_cidr = review
-        .get("target")
-        .and_then(|t| t.get("vnet_cidr"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let decision_net = network::extract_decision_network_fields(&review, &guard);
-    let decision_naming: NamingConvention = review
-        .get("naming")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_else(|| guard.naming.clone());
-    let decision_planned: Vec<PlannedResourceName> = review
-        .get("planned_resources")
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_default();
-    let decision_release_hub_url = review
-        .get("target")
-        .and_then(|t| t.get("release_hub_url"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| resolve_effective_release_hub_url(&guard, &ctx.hub));
+        let decision_vnet_name = review.pointer("/target/vnet_name").and_then(Value::as_str).map(str::to_string);
+        let decision_vnet_cidr = review.pointer("/target/vnet_cidr").and_then(Value::as_str).map(str::to_string);
+        let decision_net = network::extract_decision_network_fields(&review, &guard);
+        let decision_naming: NamingConvention = review.get("naming").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_else(|| guard.naming.clone());
+        let decision_planned: Vec<PlannedResourceName> = review.get("planned_resources").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
+        let decision_release_hub_url = rev_str("release_hub_url").unwrap_or_else(|| resolve_effective_release_hub_url(&guard, &ctx.hub));
+        let decision_release_version = rev_str("release_version").or_else(|| guard.release_version.clone());
+        let decision_release_channel = rev_str("release_channel").or_else(|| guard.release_channel.clone());
+        let decision_console_entra_app_id = rev_str("console_entra_app_id").or_else(|| guard.console_entra_app_id.clone());
+        let decision_console_owner_id = rev_str("console_owner_id").or_else(|| guard.console_owner_id.clone());
+        let decision_resource_tags: std::collections::BTreeMap<String, String> = review
+            .pointer("/target/resource_tags")
+            .and_then(|v| crate::hub_bootstrap_tags::parse_resource_tags_value(v).ok())
+            .unwrap_or_else(|| guard.resource_tags.clone());
 
-    let decision_release_version = review
-        .get("target")
-        .and_then(|t| t.get("release_version"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| guard.release_version.clone());
-    let decision_release_channel = review
-        .get("target")
-        .and_then(|t| t.get("release_channel"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| guard.release_channel.clone());
-    let decision_console_entra_app_id = review
-        .get("target")
-        .and_then(|t| t.get("console_entra_app_id"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| guard.console_entra_app_id.clone());
-    let decision_console_owner_id = review
-        .get("target")
-        .and_then(|t| t.get("console_owner_id"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .or_else(|| guard.console_owner_id.clone());
+        guard.last_decision = Some(json!({
+            "approved": approved,
+            "request_id": decision_req_id,
+            "review_id": decision_rev_id,
+            "digest": decision_digest,
+            "runtime_platform": decision_runtime,
+            "database_placement": decision_db,
+            "region": decision_region,
+            "subscription_id": decision_sub_id,
+            "resource_group": decision_rg,
+            "resource_tags": decision_resource_tags,
+            "vnet_name": decision_vnet_name,
+            "vnet_cidr": decision_vnet_cidr,
+            "network_access_mode": decision_net.network_access_mode,
+            "private_dns_mode": decision_net.private_dns_mode,
+            "private_dns_resource_group": decision_net.private_dns_resource_group,
+            "console_allowed_cidrs": decision_net.console_allowed_cidrs,
+            "release_hub_url": decision_release_hub_url,
+            "release_version": decision_release_version,
+            "release_channel": decision_release_channel,
+        }));
+        guard.review = None;
+        guard.review_id = None;
+        guard.review_nonce = None;
+        guard.review_expires_at_unix = None;
+        guard.error_code = None;
 
-    let decision_resource_tags: std::collections::BTreeMap<String, String> = review
-        .get("target")
-        .and_then(|t| t.get("resource_tags"))
-        .and_then(|v| crate::hub_bootstrap_tags::parse_resource_tags_value(v).ok())
-        .unwrap_or_else(|| guard.resource_tags.clone());
+        if !approved {
+            guard.phase = String::from("idle"); guard.request_id = None; guard.action = None;
+            guard.message = String::from("Deployment plan declined. No Azure changes were applied.");
+            guard.push_log("info", "decision", "Deployment plan declined by operator.");
+            record_bootstrap_audit(&ctx.hub, "bootstrap_plan_declined", &decision_rev_id);
+            return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
+        }
 
-    guard.last_decision = Some(json!({
-        "approved": approved,
-        "request_id": decision_req_id,
-        "review_id": decision_rev_id,
-        "digest": decision_digest,
-        "runtime_platform": decision_runtime,
-        "database_placement": decision_db,
-        "region": decision_region,
-        "subscription_id": decision_sub_id,
-        "resource_group": decision_rg,
-        "resource_tags": decision_resource_tags,
-        "vnet_name": decision_vnet_name,
-        "vnet_cidr": decision_vnet_cidr,
-        "network_access_mode": decision_net.network_access_mode,
-        "private_dns_mode": decision_net.private_dns_mode,
-        "private_dns_resource_group": decision_net.private_dns_resource_group,
-        "console_allowed_cidrs": decision_net.console_allowed_cidrs,
-        "release_hub_url": decision_release_hub_url,
-        "release_version": decision_release_version,
-        "release_channel": decision_release_channel,
-    }));
-    guard.review = None;
-    guard.review_id = None;
-    guard.review_nonce = None;
-    guard.review_expires_at_unix = None;
-    guard.error_code = None;
-
-    if !approved {
-        guard.phase = String::from("idle"); guard.request_id = None; guard.action = None;
-        guard.message = String::from("Deployment plan declined. No Azure changes were applied.");
-        guard.push_log("info", "decision", "Deployment plan declined by operator.");
-        record_bootstrap_audit(&ctx.hub, "bootstrap_plan_declined", &decision_rev_id);
-        return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
-    }
-
-    let decision_deployment_mode = rev_str("deployment_mode").unwrap_or_else(|| guard.deployment_mode.clone());
-    let decision_edition = rev_str("edition").unwrap_or_else(|| guard.edition.clone());
-    let decision_lang = rev_str("default_lang").unwrap_or_else(|| guard.default_lang.clone());
-    let hub_fields = always_on::extract_decision_hub_fields(&review, &guard);
-    let plan = resume::RetainedExecutionPlan {
-        request_id: decision_req_id.clone(),
-        review_id: decision_rev_id.clone(),
-        install_target: hub_fields.install_target,
-        runtime_platform: decision_runtime,
-        database_placement: decision_db,
-        deployment_mode: decision_deployment_mode,
-        region: decision_region,
-        subscription_id: decision_sub_id,
-        resource_group: decision_rg,
-        resource_tags: decision_resource_tags,
-        vnet_name: decision_vnet_name,
-        vnet_cidr: decision_vnet_cidr,
-        network_access_mode: decision_net.network_access_mode,
-        private_dns_mode: decision_net.private_dns_mode,
-        private_dns_resource_group: decision_net.private_dns_resource_group,
-        console_allowed_cidrs: decision_net.console_allowed_cidrs,
-        console_entra_app_id: decision_console_entra_app_id,
-        console_owner_id: decision_console_owner_id,
-        naming: decision_naming,
-        planned_resources: decision_planned,
-        release_hub_url: decision_release_hub_url,
-        release_version: decision_release_version,
-        release_channel: decision_release_channel,
-        edition: decision_edition,
-        default_lang: decision_lang,
-        hub_app_name: hub_fields.hub_app_name,
-        hub_image: hub_fields.hub_image,
-        hub_entra_tenant_id: hub_fields.entra_tid,
-        hub_entra_client_id: hub_fields.entra_cid,
-        hub_entra_operator_scope: hub_fields.entra_scope,
-        hub_entra_operator_ids: hub_fields.entra_oids,
-        hub_entra_inline: hub_fields.entra_inline,
-        live_apply_requested,
+        let decision_deployment_mode = rev_str("deployment_mode").unwrap_or_else(|| guard.deployment_mode.clone());
+        let decision_edition = rev_str("edition").unwrap_or_else(|| guard.edition.clone());
+        let decision_lang = rev_str("default_lang").unwrap_or_else(|| guard.default_lang.clone());
+        let decision_rg_is_custom = review
+            .pointer("/target/resource_group_mode")
+            .and_then(Value::as_str)
+            .is_some_and(|m| m == "custom")
+            || guard.resource_group.as_deref().is_some_and(|s| !s.trim().is_empty());
+        let hub_fields = always_on::extract_decision_hub_fields(&review, &guard);
+        let plan = resume::RetainedExecutionPlan {
+            request_id: decision_req_id.clone(),
+            review_id: decision_rev_id.clone(),
+            install_target: hub_fields.install_target,
+            runtime_platform: decision_runtime,
+            database_placement: decision_db,
+            deployment_mode: decision_deployment_mode,
+            region: decision_region,
+            subscription_id: decision_sub_id,
+            resource_group: decision_rg,
+            resource_group_is_custom: decision_rg_is_custom,
+            resource_tags: decision_resource_tags,
+            vnet_name: decision_vnet_name,
+            vnet_cidr: decision_vnet_cidr,
+            network_access_mode: decision_net.network_access_mode,
+            private_dns_mode: decision_net.private_dns_mode,
+            private_dns_resource_group: decision_net.private_dns_resource_group,
+            console_allowed_cidrs: decision_net.console_allowed_cidrs,
+            console_entra_app_id: decision_console_entra_app_id,
+            console_owner_id: decision_console_owner_id,
+            naming: decision_naming,
+            planned_resources: decision_planned,
+            release_hub_url: decision_release_hub_url,
+            release_version: decision_release_version,
+            release_channel: decision_release_channel,
+            edition: decision_edition,
+            default_lang: decision_lang,
+            stencil_profile_json: guard.stencil_profile_json.clone(),
+            hub_app_name: hub_fields.hub_app_name,
+            hub_image: hub_fields.hub_image,
+            hub_entra_tenant_id: hub_fields.entra_tid,
+            hub_entra_client_id: hub_fields.entra_cid,
+            hub_entra_operator_scope: hub_fields.entra_scope,
+            hub_entra_operator_ids: hub_fields.entra_oids,
+            hub_entra_inline: hub_fields.entra_inline,
+            live_apply_requested,
+        };
+        record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
+        resume::launch_retained_execution(&ctx, guard, plan, "install", None, Vec::new(), enrollment)
     };
-    record_bootstrap_audit(&ctx.hub, "bootstrap_plan_approved", &decision_rev_id);
-    resume::launch_retained_execution(&ctx, guard, plan, "install", None, Vec::new(), enrollment)
+    ckpt_op.execute(&ctx).await;
+    resp
 }
 
 #[path = "hub_bootstrap_always_on.rs"]
@@ -1965,8 +1868,10 @@ fn build_bootstrap_routes_inner(
     let ctx = Arc::new(BootstrapContext {
         hub,
         session: RwLock::new(initial_session),
+        active_task_seq: std::sync::atomic::AtomicU64::new(0),
         active_task: std::sync::Mutex::new(None),
         checkpoint_path,
+        checkpoint_io_lock: Arc::new(std::sync::Mutex::new(())),
         #[cfg(test)]
         test_script_override,
     });

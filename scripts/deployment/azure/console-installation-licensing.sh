@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Shared by the direct Console installer and Lifecycle Hub's approved bootstrap.
 
+fdai_stat_mode_uid() {
+  local path="$1"
+  stat -c '%a:%u' "$path" 2>/dev/null || stat -f '%Lp:%u' "$path" 2>/dev/null
+}
+
 prepare_installation_licensing() {
   CORE_LICENSING_ENV=()
   LICENSING_PROFILE_DIR=""
@@ -25,8 +30,8 @@ prepare_installation_licensing() {
     return 1
   fi
   mkdir -m 700 -p "$profile_root" "$LICENSING_PROFILE_DIR" || return 1
-  if [[ "$(stat -c '%a:%u' "$profile_root")" != "700:$(id -u)" ||
-        "$(stat -c '%a:%u' "$LICENSING_PROFILE_DIR")" != "700:$(id -u)" ]]; then
+  if [[ "$(fdai_stat_mode_uid "$profile_root")" != "700:$(id -u)" ||
+        "$(fdai_stat_mode_uid "$LICENSING_PROFILE_DIR")" != "700:$(id -u)" ]]; then
     echo "ERROR: the installation profile directory must be private and owner-controlled." >&2
     return 1
   fi
@@ -49,7 +54,7 @@ prepare_installation_licensing() {
   fi
   if [[ -e "$receipt" && "$trial_eligible" -eq 1 ]]; then
     local original
-    if [[ -L "$receipt" || "$(stat -c '%a:%u' "$receipt")" != "600:$(id -u)" ]]; then
+    if [[ -L "$receipt" || "$(fdai_stat_mode_uid "$receipt")" != "600:$(id -u)" ]]; then
       echo "ERROR: the original Trial receipt must be owner-only." >&2
       return 1
     fi
@@ -100,7 +105,7 @@ prepare_installation_licensing() {
   fi
   local secret
   for secret in "$LICENSING_CREDENTIAL" "$LICENSING_RECIPIENT_KEY"; do
-    if [[ ! -s "$secret" || -L "$secret" || "$(stat -c '%a:%u' "$secret")" != "600:$(id -u)" ]]; then
+    if [[ ! -s "$secret" || -L "$secret" || "$(fdai_stat_mode_uid "$secret")" != "600:$(id -u)" ]]; then
       echo "ERROR: installation credentials must be nonempty and owner-only." >&2
       return 1
     fi
@@ -247,14 +252,22 @@ apply_in_place_edition_upgrade() {
           "FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY=secretref:entitlement-recipient" -o none
     fi
     local ca_operator="${CA_OPERATOR_NAME:-ca-fdai-operator-api}"
+    local -a remove_panel_args=()
+    if [[ -z "${STENCIL_PROFILE:-}" ]]; then
+      remove_panel_args=(--remove-env-vars FDAI_STENCIL_ENABLED_PANELS)
+    fi
     az containerapp update -g "$RG" -n "$ca_console" \
-      --remove-env-vars FDAI_STENCIL_ENABLED_PANELS --set-env-vars "${env_list[@]}" -o none
+      "${remove_panel_args[@]}" --set-env-vars "${env_list[@]}" -o none
     az containerapp update -g "$RG" -n "$ca_operator" \
-      --remove-env-vars FDAI_STENCIL_ENABLED_PANELS --set-env-vars "${env_list[@]}" -o none
+      "${remove_panel_args[@]}" --set-env-vars "${env_list[@]}" -o none
 
     # Independent ACA convergence & live /readyz stencil readback verification
+    local -a converge_apps=("$ca_console" "$ca_operator")
+    if [[ "${ATTACH_UPGRADE_PROFILE:-0}" -eq 1 && -n "${LICENSING_CREDENTIAL:-}" ]]; then
+      converge_apps=("$ca_core" "${converge_apps[@]}")
+    fi
     local app prov latest ready
-    for app in "$ca_console" "$ca_operator"; do
+    for app in "${converge_apps[@]}"; do
       local converged=0
       for _ in $(seq 1 24); do
         prov="$(az containerapp show -g "$RG" -n "$app" --query properties.provisioningState -o tsv 2>/dev/null || echo '')"
@@ -295,10 +308,14 @@ apply_in_place_edition_upgrade() {
         --from=secret/fdai-native-licensing "${CORE_LICENSING_ENV[@]}" >/dev/null
       kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
     fi
+    local -a k8s_remove_panel_args=()
+    if [[ -z "${STENCIL_PROFILE:-}" ]]; then
+      k8s_remove_panel_args=("FDAI_STENCIL_ENABLED_PANELS-")
+    fi
     kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
-      FDAI_STENCIL_ENABLED_PANELS- "${env_list[@]}" >/dev/null
+      "${k8s_remove_panel_args[@]}" "${env_list[@]}" >/dev/null
     kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
-      FDAI_STENCIL_ENABLED_PANELS- "${env_list[@]}" >/dev/null
+      "${k8s_remove_panel_args[@]}" "${env_list[@]}" >/dev/null
     kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-console-v1 --timeout=240s
     kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s
   fi
@@ -386,6 +403,47 @@ metadata:
     fdai.io/managed: "true"
   annotations:
     azure.workload.identity/client-id: "${agent_uami_client_id}"
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: fdai-lifecycle-agent-role
+  labels:
+    app.kubernetes.io/name: fdai-lifecycle-agent
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: lifecycle-agent
+    fdai.io/managed: "true"
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: fdai-lifecycle-agent-rb
+  labels:
+    app.kubernetes.io/name: fdai-lifecycle-agent
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: lifecycle-agent
+    fdai.io/managed: "true"
+subjects:
+  - kind: ServiceAccount
+    name: ${agent_sa}
+    namespace: ${K8S_NAMESPACE}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: fdai-lifecycle-agent-role
 ---
 apiVersion: apps/v1
 kind: Deployment

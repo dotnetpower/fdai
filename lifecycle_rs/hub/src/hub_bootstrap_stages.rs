@@ -3,9 +3,14 @@
 use super::{redact_log_secrets, ExecCommandSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::process::Stdio;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::process::Command;
+
+const MAX_STREAM_LINE_BYTES: usize = 16 * 1024;
+const MAX_COMBINED_LOG_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DeployStageMeta {
@@ -307,6 +312,196 @@ pub fn resolve_failed_stage(
     None
 }
 
+#[cfg(unix)]
+fn send_signal_to_pgid(pgid: u32, sig_name: &str) {
+    let self_pid = std::process::id();
+    if pgid == 0 || pgid == self_pid {
+        return;
+    }
+    let Ok(pgid_i32) = i32::try_from(pgid) else {
+        return;
+    };
+    if pgid_i32 <= 0 {
+        return;
+    }
+    let target = format!("-{pgid_i32}");
+    let sig = sig_name.trim_start_matches('-');
+    let _ = std::process::Command::new("kill")
+        .args(["-s", sig, "--", &target])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+struct ProcessGroupGuard {
+    #[cfg(unix)]
+    pgid: Option<u32>,
+    stdout_task: Option<tokio::task::JoinHandle<()>>,
+    stderr_task: Option<tokio::task::JoinHandle<()>>,
+    disarmed: bool,
+}
+
+impl ProcessGroupGuard {
+    fn new(pid: Option<u32>) -> Self {
+        #[cfg(not(unix))]
+        let _ = pid;
+        Self {
+            #[cfg(unix)]
+            pgid: pid,
+            stdout_task: None,
+            stderr_task: None,
+            disarmed: false,
+        }
+    }
+
+    fn abort_readers(&mut self) {
+        if let Some(t) = self.stdout_task.take() {
+            t.abort();
+        }
+        if let Some(t) = self.stderr_task.take() {
+            t.abort();
+        }
+    }
+
+    #[cfg(unix)]
+    fn signal_group(&self, signal: &str) {
+        if let Some(pgid) = self.pgid {
+            send_signal_to_pgid(pgid, signal);
+        }
+    }
+
+    fn kill_group_now(&mut self) {
+        self.abort_readers();
+        #[cfg(unix)]
+        if let Some(pgid) = self.pgid {
+            send_signal_to_pgid(pgid, "-TERM");
+            send_signal_to_pgid(pgid, "-KILL");
+        }
+        self.disarmed = true;
+    }
+
+    fn disarm(&mut self) {
+        self.disarmed = true;
+    }
+}
+
+impl Drop for ProcessGroupGuard {
+    fn drop(&mut self) {
+        if !self.disarmed {
+            self.kill_group_now();
+        }
+    }
+}
+
+struct BoundedTailBuffer {
+    lines: VecDeque<String>,
+    total_bytes: usize,
+    max_bytes: usize,
+}
+
+impl BoundedTailBuffer {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            lines: VecDeque::new(),
+            total_bytes: 0,
+            max_bytes,
+        }
+    }
+
+    fn push_line(&mut self, mut line: String) {
+        if line.len() > self.max_bytes {
+            let mut start = line.len() - self.max_bytes;
+            while start < line.len() && !line.is_char_boundary(start) {
+                start += 1;
+            }
+            line = line[start..].to_string();
+        }
+        self.total_bytes = self.total_bytes.saturating_add(line.len());
+        self.lines.push_back(line);
+        while self.total_bytes > self.max_bytes {
+            if let Some(front) = self.lines.pop_front() {
+                self.total_bytes = self.total_bytes.saturating_sub(front.len());
+            } else {
+                self.total_bytes = 0;
+                break;
+            }
+        }
+    }
+
+    fn snapshot(&self) -> String {
+        let mut out = String::with_capacity(self.total_bytes);
+        for line in &self.lines {
+            out.push_str(line);
+        }
+        out
+    }
+}
+
+async fn read_bounded_stream<R, F>(
+    mut reader: R,
+    buf: Arc<Mutex<BoundedTailBuffer>>,
+    on_stage: Arc<F>,
+) where
+    R: tokio::io::AsyncRead + Unpin,
+    F: Fn(StageProgressEvent) + Send + Sync + 'static,
+{
+    use tokio::io::AsyncReadExt as _;
+
+    let mut chunk = [0u8; 4096];
+    let mut line_bytes: Vec<u8> = Vec::with_capacity(512);
+    let mut line_truncated = false;
+    let mut skip_next_lf = false;
+
+    let flush_line = |bytes: &mut Vec<u8>, truncated: &mut bool| {
+        if bytes.is_empty() && !*truncated {
+            return;
+        }
+        let mut text = String::from_utf8_lossy(bytes).into_owned();
+        if *truncated {
+            text.push_str("...[line truncated]");
+        }
+        text.push('\n');
+        if let Some(ev) = parse_stage_marker(&text) {
+            on_stage(ev);
+        }
+        if let Ok(mut guard) = buf.lock() {
+            guard.push_line(text);
+        }
+        bytes.clear();
+        *truncated = false;
+    };
+
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => {
+                flush_line(&mut line_bytes, &mut line_truncated);
+                break;
+            }
+            Ok(n) => {
+                for &b in &chunk[..n] {
+                    if skip_next_lf {
+                        skip_next_lf = false;
+                        if b == b'\n' {
+                            continue;
+                        }
+                    }
+                    if b == b'\n' || b == b'\r' {
+                        if b == b'\r' {
+                            skip_next_lf = true;
+                        }
+                        flush_line(&mut line_bytes, &mut line_truncated);
+                    } else if line_bytes.len() < MAX_STREAM_LINE_BYTES {
+                        line_bytes.push(b);
+                    } else {
+                        line_truncated = true;
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub async fn run_exec_spec_streaming<F>(
     spec: &ExecCommandSpec,
     timeout_secs: u64,
@@ -316,8 +511,7 @@ pub async fn run_exec_spec_streaming<F>(
 where
     F: Fn(StageProgressEvent) + Send + Sync + 'static,
 {
-    use std::sync::{Arc, Mutex};
-    use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+    use tokio::io::AsyncWriteExt as _;
 
     let mut cmd = Command::new(&spec.script_path);
     cmd.env("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "yes_without_prompt");
@@ -348,6 +542,8 @@ where
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
 
     let mut child = {
         let mut attempt = 0u8;
@@ -368,6 +564,8 @@ where
             }
         }
     };
+
+    let mut pg_guard = ProcessGroupGuard::new(child.id());
 
     if let Some(serial_val) = serial.as_deref() {
         let Some(mut input) = child.stdin.take() else {
@@ -392,67 +590,43 @@ where
         drop(input);
     }
 
-    let combined = Arc::new(Mutex::new(String::new()));
+    let combined = Arc::new(Mutex::new(BoundedTailBuffer::new(MAX_COMBINED_LOG_BYTES)));
     let on_stage = Arc::new(on_stage);
 
-    let stdout_task = child.stdout.take().map(|out| {
+    pg_guard.stdout_task = child.stdout.take().map(|out| {
         let buf = Arc::clone(&combined);
         let cb = Arc::clone(&on_stage);
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(out);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if let Some(ev) = parse_stage_marker(&line) {
-                            cb(ev);
-                        }
-                        if let Ok(mut guard) = buf.lock() {
-                            guard.push_str(&line);
-                        }
-                    }
-                }
-            }
-        })
+        tokio::spawn(read_bounded_stream(out, buf, cb))
     });
 
-    let stderr_task = child.stderr.take().map(|err_io| {
+    pg_guard.stderr_task = child.stderr.take().map(|err_io| {
         let buf = Arc::clone(&combined);
         let cb = Arc::clone(&on_stage);
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(err_io);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if let Some(ev) = parse_stage_marker(&line) {
-                            cb(ev);
-                        }
-                        if let Ok(mut guard) = buf.lock() {
-                            guard.push_str(&line);
-                        }
-                    }
-                }
-            }
-        })
+        tokio::spawn(read_bounded_stream(err_io, buf, cb))
     });
 
     let dur = Duration::from_secs(timeout_secs.clamp(5, 3600));
     let wait_res = tokio::time::timeout(dur, child.wait()).await;
     match wait_res {
         Ok(Ok(status)) => {
-            if let Some(t) = stdout_task {
-                let _ = t.await;
+            let mut readers_timed_out = false;
+            if let Some(t) = pg_guard.stdout_task.take() {
+                if tokio::time::timeout(Duration::from_secs(2), t).await.is_err() {
+                    readers_timed_out = true;
+                }
             }
-            if let Some(t) = stderr_task {
-                let _ = t.await;
+            if let Some(t) = pg_guard.stderr_task.take() {
+                if tokio::time::timeout(Duration::from_secs(2), t).await.is_err() {
+                    readers_timed_out = true;
+                }
+            }
+            if readers_timed_out {
+                pg_guard.kill_group_now();
+            } else {
+                pg_guard.disarm();
             }
             let code = status.code().unwrap_or(1);
-            let mut raw = combined.lock().map(|g| g.clone()).unwrap_or_default();
+            let mut raw = combined.lock().map(|g| g.snapshot()).unwrap_or_default();
             if let Some(serial_val) = serial.as_deref() {
                 raw = raw
                     .replace(serial_val, "[redacted]")
@@ -467,12 +641,7 @@ where
             (code, sanitized, err_code)
         }
         Ok(Err(err)) => {
-            if let Some(t) = stdout_task {
-                t.abort();
-            }
-            if let Some(t) = stderr_task {
-                t.abort();
-            }
+            pg_guard.kill_group_now();
             (
                 1,
                 redact_log_secrets(&format!("executor_wait_failed: {err}")),
@@ -480,14 +649,16 @@ where
             )
         }
         Err(_) => {
+            #[cfg(unix)]
+            pg_guard.signal_group("-TERM");
+            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+            #[cfg(unix)]
+            pg_guard.signal_group("-KILL");
             let _ = child.start_kill();
-            if let Some(t) = stdout_task {
-                t.abort();
-            }
-            if let Some(t) = stderr_task {
-                t.abort();
-            }
-            let mut partial = combined.lock().map(|g| g.clone()).unwrap_or_default();
+            let _ = tokio::time::timeout(Duration::from_millis(500), child.wait()).await;
+            pg_guard.abort_readers();
+            pg_guard.disarm();
+            let mut partial = combined.lock().map(|g| g.snapshot()).unwrap_or_default();
             if let Some(serial_val) = serial.as_deref() {
                 partial = partial
                     .replace(serial_val, "[redacted]")
@@ -722,19 +893,24 @@ pub(crate) fn has_http_429_throttling(lower: &str) -> bool {
 }
 
 pub(crate) fn is_sensitive_log_key(key_lower: &str) -> bool {
-    let k = key_lower.trim_matches(|c: char| matches!(c, '"' | '\'' | '{' | '[' | ',' | ';' | '('));
+    let k = key_lower.trim_matches(|c: char| matches!(c, '"' | '\'' | '{' | '[' | ',' | ';' | '(' | '-'));
     k.contains("password")
         || k.contains("passphrase")
         || k == "pwd"
         || k.contains("secret")
         || k.contains("token")
         || k.contains("accountkey")
+        || k.contains("account_key")
+        || k.contains("account-key")
         || k.contains("sharedaccesskey")
         || k.contains("connectionstring")
+        || k.contains("connection_string")
+        || k.contains("connection-string")
         || k.contains("apikey")
         || k.contains("api_key")
         || k.contains("api-key")
         || k.contains("private_key")
+        || k.contains("private-key")
         || k == "sas"
         || k == "sig"
         || k.ends_with("_dsn")
@@ -745,71 +921,517 @@ pub(crate) fn is_sensitive_log_key(key_lower: &str) -> bool {
             && !k.contains("authorizationerror"))
 }
 
-/// Redacts embedded connection-string/query/JSON secrets inside a single whitespace token.
-pub(crate) fn redact_embedded_token_secrets(tok: &str) -> String {
-    let lower = tok.to_ascii_lowercase();
-    // Handle quoted or prefixed postgres(ql):// URLs (e.g. FDAI_DB_DSN=postgresql://u:p@h/db)
-    for scheme in ["postgresql://", "postgres://"] {
-        if let Some(pos) = lower.find(scheme) {
-            return format!("{}{scheme}[REDACTED]", &tok[..pos]);
+pub(crate) fn is_pem_private_key_begin(lower: &str) -> bool {
+    (lower.contains("begin ") && lower.contains("private key"))
+        || lower.contains("begin pgp private key block")
+}
+
+pub(crate) fn is_pem_private_key_end(lower: &str) -> bool {
+    (lower.contains("end ") && lower.contains("private key"))
+        || lower.contains("end pgp private key block")
+}
+
+pub(crate) fn is_storage_key_context_line(lower: &str) -> bool {
+    lower.contains("\"keyname\"")
+        || lower.contains("storage account keys")
+        || (lower.contains("\"permissions\"")
+            && (lower.contains("\"key1\"") || lower.contains("\"key2\"") || lower.contains("\"full\"")))
+}
+
+fn looks_like_base64_storage_key(val: &str) -> bool {
+    val.len() >= 60
+        && val
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_'))
+        && (val.ends_with("==") || val.contains('+') || val.contains('/'))
+}
+
+fn consume_secret_value(rest: &str, stop_chars: &[char]) -> (usize, usize, Option<char>) {
+    let bytes = rest.as_bytes();
+    let mut lead = 0usize;
+    while lead < bytes.len() && matches!(bytes[lead], b' ' | b'\t') {
+        lead += 1;
+    }
+    if lead < bytes.len() && matches!(bytes[lead], b'"' | b'\'') {
+        let quote = bytes[lead] as char;
+        let inner_start = lead + 1;
+        let mut i = inner_start;
+        let mut escaped = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == quote as u8 {
+                return (inner_start, i, Some(quote));
+            }
+            i += 1;
+        }
+        return (inner_start, bytes.len(), Some(quote));
+    }
+    let mut end = lead;
+    for (rel, ch) in rest[lead..].char_indices() {
+        if ch.is_whitespace() || stop_chars.contains(&ch) {
+            end = lead + rel;
+            return (lead, end, None);
+        }
+        end = lead + rel + ch.len_utf8();
+    }
+    (lead, end, None)
+}
+
+fn redact_bearer_values(input: &str) -> String {
+    let mut s = input.to_string();
+    let mut scan = 0usize;
+    while scan < s.len() {
+        let lower = s.to_ascii_lowercase();
+        if lower.len() != s.len() {
+            break;
+        }
+        let Some(rel) = lower[scan..].find("bearer") else {
+            break;
+        };
+        let pos = scan + rel;
+        let prev_ok = pos == 0 || !s.as_bytes()[pos - 1].is_ascii_alphanumeric();
+        let after = pos + 6;
+        if !prev_ok || after >= s.len() || !matches!(s.as_bytes()[after], b' ' | b'\t') {
+            scan = after.min(s.len());
+            continue;
+        }
+        let rest = &s[after..];
+        let (vstart, vend, _quote) = consume_secret_value(rest, &['"', '\'', ',', ';', ')', '}', ']']);
+        let val = &rest[vstart..vend];
+        if val.is_empty() || val == "[REDACTED]" {
+            scan = after + vend;
+            continue;
+        }
+        s = format!("{}[REDACTED]{}", &s[..after + vstart], &rest[vend..]);
+        scan = after + vstart + "[REDACTED]".len();
+    }
+    s
+}
+
+fn redact_cli_secret_flags(input: &str) -> String {
+    const FLAGS: &[&str] = &[
+        "--admin-password",
+        "--password",
+        "--client-secret",
+        "--account-key",
+        "--secret",
+        "--token",
+        "--sas-token",
+        "--access-token",
+        "--api-key",
+        "--connection-string",
+        "--passphrase",
+        "--private-key",
+        "-p",
+    ];
+    let mut s = input.to_string();
+    for flag in FLAGS {
+        let mut scan = 0usize;
+        while scan < s.len() {
+            let lower = s.to_ascii_lowercase();
+            if lower.len() != s.len() {
+                break;
+            }
+            let Some(rel) = lower[scan..].find(flag) else {
+                break;
+            };
+            let pos = scan + rel;
+            let after = pos + flag.len();
+            let prev_ok = pos == 0 || s.as_bytes()[pos - 1].is_ascii_whitespace();
+            let next_ok = after < s.len() && matches!(s.as_bytes()[after], b' ' | b'\t');
+            if !prev_ok || !next_ok {
+                scan = after.min(s.len());
+                continue;
+            }
+            let rest = &s[after..];
+            let (vstart, vend, quote) = consume_secret_value(rest, &[';', ',', ')', '}', ']']);
+            let val = &rest[vstart..vend];
+            if val.is_empty()
+                || val == "[REDACTED]"
+                || (quote.is_none() && val.starts_with('-'))
+            {
+                scan = after + vend;
+                continue;
+            }
+            s = format!("{}[REDACTED]{}", &s[..after + vstart], &rest[vend..]);
+            scan = after + vstart + "[REDACTED]".len();
         }
     }
-    // Handle quoted or prefixed SAS URLs containing ?...sig=
-    if lower.contains("sig=") && (lower.contains("http://") || lower.contains("https://")) {
-        if let Some(q_idx) = tok.find('?') {
-            let suffix = if tok.ends_with('"') { "\"" } else if tok.ends_with('\'') { "'" } else { "" };
-            return format!("{}?[REDACTED]{suffix}", &tok[..q_idx]);
+    s
+}
+
+fn redact_url_userinfo(input: &str) -> String {
+    let mut s = input.to_string();
+    let mut scan = 0usize;
+    while scan < s.len() {
+        let Some(rel) = s[scan..].find("://") else {
+            break;
+        };
+        let sep_pos = scan + rel;
+        let mut scheme_start = sep_pos;
+        while scheme_start > 0 {
+            let b = s.as_bytes()[scheme_start - 1];
+            if b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-') {
+                scheme_start -= 1;
+            } else {
+                break;
+            }
         }
-        return String::from("[REDACTED]");
+        let authority_start = sep_pos + 3;
+        if scheme_start == sep_pos || !s.as_bytes()[scheme_start].is_ascii_alphabetic() {
+            scan = authority_start;
+            continue;
+        }
+        let tail = &s[authority_start..];
+        let auth_end = tail
+            .find(|c: char| {
+                c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | ')' | ',' | ';')
+            })
+            .unwrap_or(tail.len());
+        let authority = &tail[..auth_end];
+        if let Some(at_idx) = authority.rfind('@') {
+            let creds = &authority[..at_idx];
+            if !creds.is_empty() && !creds.contains("[REDACTED]") {
+                s = format!(
+                    "{}[REDACTED]@{}",
+                    &s[..authority_start],
+                    &s[authority_start + at_idx + 1..]
+                );
+                scan = authority_start + "[REDACTED]@".len();
+                continue;
+            }
+        }
+        scan = authority_start + auth_end;
     }
-    // Handle semicolon-delimited connection strings (e.g. DefaultEndpointsProtocol=https;AccountName=...;AccountKey=...)
-    if tok.contains(';') && tok.contains('=') {
-        let mut changed = false;
-        let parts: Vec<String> = tok
-            .split(';')
-            .map(|seg| {
-                if let Some(eq) = seg.find('=') {
-                    let key_low = seg[..eq].to_ascii_lowercase();
-                    if is_sensitive_log_key(&key_low) {
-                        changed = true;
-                        return format!("{}[REDACTED]", &seg[..=eq]);
+    s
+}
+
+fn redact_json_secret_fields(input: &str, storage_key_ctx: bool) -> String {
+    let lower_all = input.to_ascii_lowercase();
+    let line_has_storage_ctx = storage_key_ctx || is_storage_key_context_line(&lower_all);
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'"' {
+            let key_quote_start = i;
+            let mut j = i + 1;
+            let mut esc = false;
+            while j < bytes.len() {
+                if esc {
+                    esc = false;
+                } else if bytes[j] == b'\\' {
+                    esc = true;
+                } else if bytes[j] == b'"' {
+                    break;
+                }
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'"' {
+                let key = &input[i + 1..j];
+                let mut k = j + 1;
+                while k < bytes.len() && matches!(bytes[k], b' ' | b'\t') {
+                    k += 1;
+                }
+                if k < bytes.len() && bytes[k] == b':' {
+                    let key_low = key.to_ascii_lowercase();
+                    let sensitive = is_sensitive_log_key(&key_low);
+                    let maybe_storage_val = key_low == "value";
+                    if sensitive || maybe_storage_val {
+                        let mut v = k + 1;
+                        while v < bytes.len() && matches!(bytes[v], b' ' | b'\t') {
+                            v += 1;
+                        }
+                        if v < bytes.len() && bytes[v] == b'"' {
+                            let val_start = v + 1;
+                            let mut ve = val_start;
+                            let mut vesc = false;
+                            while ve < bytes.len() {
+                                if vesc {
+                                    vesc = false;
+                                } else if bytes[ve] == b'\\' {
+                                    vesc = true;
+                                } else if bytes[ve] == b'"' {
+                                    break;
+                                }
+                                ve += 1;
+                            }
+                            let val_str = &input[val_start..ve.min(bytes.len())];
+                            let should_redact = sensitive
+                                || (maybe_storage_val
+                                    && (line_has_storage_ctx
+                                        || looks_like_base64_storage_key(val_str)));
+                            if should_redact && val_str != "[REDACTED]" && !val_str.is_empty() {
+                                out.push_str(&input[key_quote_start..val_start]);
+                                out.push_str("[REDACTED]");
+                                if ve < bytes.len() {
+                                    out.push('"');
+                                    i = ve + 1;
+                                } else {
+                                    i = bytes.len();
+                                }
+                                continue;
+                            }
+                        } else if sensitive
+                            && v < bytes.len()
+                            && !matches!(bytes[v], b'{' | b'[' | b',' | b'}' | b']')
+                        {
+                            let mut ve = v;
+                            while ve < bytes.len()
+                                && !bytes[ve].is_ascii_whitespace()
+                                && !matches!(bytes[ve], b',' | b'}' | b']' | b';')
+                            {
+                                ve += 1;
+                            }
+                            let val_str = &input[v..ve];
+                            if !val_str.is_empty() && val_str != "null" && val_str != "[REDACTED]" {
+                                out.push_str(&input[key_quote_start..v]);
+                                out.push_str("\"[REDACTED]\"");
+                                i = ve;
+                                continue;
+                            }
+                        }
                     }
                 }
-                seg.to_string()
-            })
-            .collect();
-        if changed {
-            return parts.join(";");
+                out.push_str(&input[key_quote_start..=j]);
+                i = j + 1;
+                continue;
+            }
         }
+        let ch = input[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
     }
-    // Handle compact JSON objects with multiple "key":"val" pairs (e.g. {"type":"bearer","accessToken":"SECRET"})
-    if tok.contains(':') && tok.contains(',') && tok.contains('"') {
-        let mut changed = false;
-        let parts: Vec<String> = tok
-            .split(',')
-            .map(|seg| {
-                if let Some(col) = seg.find(':') {
-                    let key_low = seg[..col].to_ascii_lowercase();
-                    if is_sensitive_log_key(&key_low) {
-                        changed = true;
-                        let trailing = if seg.ends_with('}') { "}" } else { "" };
-                        return format!("{}\"[REDACTED]\"{trailing}", &seg[..=col]);
-                    }
-                }
-                seg.to_string()
-            })
-            .collect();
-        if changed {
-            return parts.join(",");
+    out
+}
+
+fn is_sensitive_query_key(key_lower: &str) -> bool {
+    matches!(
+        key_lower,
+        "sig"
+            | "token"
+            | "api_key"
+            | "apikey"
+            | "key"
+            | "secret"
+            | "password"
+            | "sas"
+            | "access_token"
+            | "client_secret"
+            | "refresh_token"
+            | "id_token"
+    ) || is_sensitive_log_key(key_lower)
+}
+
+fn redact_query_and_kv_secrets(input: &str) -> String {
+    let mut s = input.to_string();
+    let mut scan = 0usize;
+    while scan < s.len() {
+        let Some(rel) = s[scan..].find('=') else {
+            break;
+        };
+        let eq_pos = scan + rel;
+        let mut key_start = eq_pos;
+        while key_start > 0 {
+            let b = s.as_bytes()[key_start - 1];
+            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-') {
+                key_start -= 1;
+            } else {
+                break;
+            }
         }
-    }
-    if let Some(eq_idx) = tok.find('=') {
-        let key_lower = tok[..eq_idx].to_ascii_lowercase();
-        if is_sensitive_log_key(&key_lower) {
-            return format!("{}[REDACTED]", &tok[..=eq_idx]);
+        let key_low = s[key_start..eq_pos].to_ascii_lowercase();
+        let is_query_delim =
+            key_start > 0 && matches!(s.as_bytes()[key_start - 1], b'?' | b'&');
+        let sensitive = if is_query_delim {
+            is_sensitive_query_key(&key_low)
+        } else {
+            is_sensitive_log_key(&key_low)
+        };
+        if !sensitive || key_low.is_empty() {
+            scan = eq_pos + 1;
+            continue;
         }
+        let val_pos = eq_pos + 1;
+        let rest = &s[val_pos..];
+        let trimmed_lead = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        if rest[trimmed_lead..].starts_with("[REDACTED]") {
+            scan = val_pos + trimmed_lead + "[REDACTED]".len();
+            continue;
+        }
+        let (vstart, vend, _quote) =
+            consume_secret_value(rest, &['&', ';', ',', ')', '}', ']', '"', '\'']);
+        let val = &rest[vstart..vend];
+        if val.is_empty() || val == "[REDACTED]" {
+            scan = val_pos + vend;
+            continue;
+        }
+        s = format!("{}[REDACTED]{}", &s[..val_pos + vstart], &rest[vend..]);
+        scan = val_pos + vstart + "[REDACTED]".len();
     }
-    tok.to_string()
+    s
+}
+
+fn redact_colon_header_secrets(input: &str) -> String {
+    let mut s = input.to_string();
+    let mut scan = 0usize;
+    while scan < s.len() {
+        let Some(rel) = s[scan..].find(':') else {
+            break;
+        };
+        let col_pos = scan + rel;
+        // Skip URL schemes like http:// or https://
+        if s[col_pos..].starts_with("://") {
+            scan = col_pos + 3;
+            continue;
+        }
+        // Skip already-handled JSON `"key":`
+        if col_pos > 0 && s.as_bytes()[col_pos - 1] == b'"' {
+            scan = col_pos + 1;
+            continue;
+        }
+        let mut key_start = col_pos;
+        while key_start > 0 {
+            let b = s.as_bytes()[key_start - 1];
+            if b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-') {
+                key_start -= 1;
+            } else {
+                break;
+            }
+        }
+        let key_low = s[key_start..col_pos].to_ascii_lowercase();
+        if key_low.is_empty() || !is_sensitive_log_key(&key_low) {
+            scan = col_pos + 1;
+            continue;
+        }
+        let val_pos = col_pos + 1;
+        let rest = &s[val_pos..];
+        let trimmed_lead = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+        if rest[trimmed_lead..].starts_with("[REDACTED]") {
+            scan = val_pos + trimmed_lead + "[REDACTED]".len();
+            continue;
+        }
+        let (vstart, vend, _quote) =
+            consume_secret_value(rest, &[';', ',', ')', '}', ']', '"', '\'']);
+        let val = &rest[vstart..vend];
+        if val.is_empty() || val == "[REDACTED]" {
+            scan = val_pos + vend;
+            continue;
+        }
+        let val_low = val.to_ascii_lowercase();
+        if matches!(val_low.as_str(), "bearer" | "basic" | "token") {
+            let after_scheme = &rest[vend..];
+            let scheme_lead =
+                after_scheme.len() - after_scheme.trim_start_matches([' ', '\t']).len();
+            if after_scheme[scheme_lead..].starts_with("[REDACTED]") {
+                scan = val_pos + vend + scheme_lead + "[REDACTED]".len();
+                continue;
+            }
+            let (tstart, tend, _) =
+                consume_secret_value(after_scheme, &[';', ',', ')', '}', ']', '"', '\'']);
+            let tok = &after_scheme[tstart..tend];
+            if !tok.is_empty() && tok != "[REDACTED]" {
+                let abs_start = val_pos + vend + tstart;
+                let abs_end = val_pos + vend + tend;
+                s = format!("{}[REDACTED]{}", &s[..abs_start], &s[abs_end..]);
+                scan = abs_start + "[REDACTED]".len();
+                continue;
+            }
+            scan = val_pos + vend + tend;
+            continue;
+        }
+        s = format!("{}[REDACTED]{}", &s[..val_pos + vstart], &rest[vend..]);
+        scan = val_pos + vstart + "[REDACTED]".len();
+    }
+    s
+}
+
+fn redact_raw_jwts(input: &str, marker: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"eyJ")
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+        {
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b'.'))
+            {
+                i += 1;
+            }
+            let candidate = &input[start..i];
+            let parts: Vec<&str> = candidate.split('.').collect();
+            if parts.len() == 3
+                && parts[0].len() >= 10
+                && parts[1].len() >= 10
+                && parts[2].len() >= 8
+            {
+                out.push_str(marker);
+                continue;
+            }
+            out.push_str(candidate);
+            continue;
+        }
+        let ch = input[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+pub(crate) fn redact_line_comprehensive(
+    line: &str,
+    jwt_marker: &str,
+    pem_marker: &str,
+    storage_key_ctx: bool,
+) -> String {
+    let lower = line.to_ascii_lowercase();
+    if is_pem_private_key_begin(&lower) {
+        return pem_marker.to_string();
+    }
+    let s = redact_bearer_values(line);
+    let s = redact_cli_secret_flags(&s);
+    let s = redact_url_userinfo(&s);
+    let s = redact_json_secret_fields(&s, storage_key_ctx);
+    let s = redact_query_and_kv_secrets(&s);
+    let s = redact_colon_header_secrets(&s);
+    redact_raw_jwts(&s, jwt_marker)
+}
+
+pub(crate) fn redact_multiline_secrets(raw: &str, jwt_marker: &str, pem_marker: &str) -> String {
+    let mut out_lines = Vec::new();
+    let mut in_pem_block = false;
+    let mut storage_ctx_countdown: u8 = 0;
+    for line in raw.lines() {
+        let lower = line.to_ascii_lowercase();
+        if in_pem_block {
+            if is_pem_private_key_end(&lower) {
+                in_pem_block = false;
+            }
+            out_lines.push(pem_marker.to_string());
+            continue;
+        }
+        if is_pem_private_key_begin(&lower) {
+            if !is_pem_private_key_end(&lower) {
+                in_pem_block = true;
+            }
+            out_lines.push(pem_marker.to_string());
+            continue;
+        }
+        if is_storage_key_context_line(&lower) {
+            storage_ctx_countdown = 6;
+        }
+        let sanitized =
+            redact_line_comprehensive(line, jwt_marker, pem_marker, storage_ctx_countdown > 0);
+        storage_ctx_countdown = storage_ctx_countdown.saturating_sub(1);
+        out_lines.push(sanitized);
+    }
+    out_lines.join("\n")
 }
 
 pub(crate) fn is_primary_error_line(lower: &str) -> bool {

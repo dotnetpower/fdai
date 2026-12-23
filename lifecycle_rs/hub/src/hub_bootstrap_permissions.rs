@@ -846,7 +846,7 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         return None;
     }
 
-    let (mut subscription_role, rbac_delegation, can_register_providers) = match arm_res.as_ref() {
+    let (mut subscription_role, mut rbac_delegation, can_register_providers) = match arm_res.as_ref() {
         Some(v) => {
             let (can_prov, can_rbac, can_reg_rp) = evaluate_arm_permissions_detailed(v);
             (
@@ -879,12 +879,15 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
             );
             let rg_args = ["rest", "--method", "get", "--url", &rg_perm_url, "-o", "json"];
             if let Some(rg_json) = run_az_json(&rg_args).await {
-                let (can_prov_rg, _) = evaluate_arm_permissions_json(&rg_json);
+                let (can_prov_rg, can_rbac_rg) = evaluate_arm_permissions_json(&rg_json);
                 if can_prov_rg {
                     subscription_role = "verified";
                     permission_scope = Some(String::from("resource_group"));
                     probed_rg_out = Some(rg.to_string());
                     writable_resource_groups.push(rg.to_string());
+                }
+                if can_rbac_rg {
+                    rbac_delegation = "verified";
                 }
             }
         }
@@ -1056,7 +1059,7 @@ pub async fn register_missing_resource_providers(
     let mut succeeded = Vec::new();
     let mut failed = Vec::new();
     let mut first_err: Option<String> = None;
-    for ns in namespaces {
+    for ns in namespaces.iter().take(24) {
         let trimmed = ns.trim();
         let valid_ns = !trimmed.is_empty()
             && trimmed.len() <= 80
@@ -1097,7 +1100,9 @@ pub async fn register_missing_resource_providers(
             Some(out) => {
                 failed.push(trimmed.to_string());
                 if first_err.is_none() {
-                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    let stderr = crate::hub_bootstrap_exec::redact_log_secrets(
+                        String::from_utf8_lossy(&out.stderr).trim(),
+                    );
                     if !stderr.is_empty() {
                         first_err = Some(stderr.chars().take(320).collect());
                     }
@@ -1162,8 +1167,29 @@ pub fn parse_rg_handoff_target(handoff_commands: &str) -> Option<String> {
 }
 
 fn extract_quoted_flag(line: &str, flag: &str) -> Option<String> {
-    let idx = line.find(flag)?;
-    let rest = line[idx + flag.len()..].trim_start();
+    let bytes = line.as_bytes();
+    let mut scan = 0usize;
+    let after_flag = loop {
+        let rel = line[scan..].find(flag)?;
+        let idx = scan + rel;
+        let end = idx + flag.len();
+        let prev_ok = idx == 0 || bytes[idx - 1].is_ascii_whitespace();
+        let next_ok = end == bytes.len()
+            || bytes[end].is_ascii_whitespace()
+            || bytes[end] == b'=';
+        if prev_ok && next_ok {
+            break &line[end..];
+        }
+        scan = end;
+        if scan >= line.len() {
+            return None;
+        }
+    };
+    let rest = if let Some(eq_rest) = after_flag.strip_prefix('=') {
+        eq_rest.trim_start()
+    } else {
+        after_flag.trim_start()
+    };
     if let Some(after_q) = rest.strip_prefix('"') {
         let end = after_q.find('"')?;
         Some(after_q[..end].to_string())
@@ -1192,7 +1218,9 @@ pub fn parse_rbac_handoff_commands(handoff_commands: &str) -> Vec<ParsedRbacAssi
         if !line.starts_with("az role assignment create") {
             continue;
         }
-        let Some(assignee) = extract_quoted_flag(line, "--assignee-object-id") else {
+        let Some(assignee) = extract_quoted_flag(line, "--assignee-object-id")
+            .filter(|s| is_valid_uuid_like(s))
+        else {
             continue;
         };
         let Some(role) = extract_quoted_flag(line, "--role") else {
@@ -1258,12 +1286,8 @@ fn short_scope_label(scope: &str) -> String {
     trimmed.to_string()
 }
 
-fn short_id(id: &str) -> &str {
-    if id.len() > 8 {
-        &id[..8]
-    } else {
-        id
-    }
+fn short_id(id: &str) -> String {
+    id.chars().take(8).collect()
 }
 
 /// Parses target identifiers from an `entra_app_admin` handoff block.
@@ -1641,6 +1665,7 @@ pub async fn verify_privileged_handoff_with_context(
         let mut by_assignee: BTreeMap<String, Vec<Value>> = BTreeMap::new();
         let unique_assignees: BTreeSet<String> = parsed
             .iter()
+            .filter(|p| is_valid_uuid_like(&p.assignee_object_id))
             .map(|p| p.assignee_object_id.clone())
             .collect();
         for assignee in unique_assignees {
@@ -1715,6 +1740,47 @@ pub async fn verify_privileged_handoff_with_context(
             by_assignee.insert(assignee, list);
         }
         return evaluate_rbac_handoff_verification(&parsed, &by_assignee);
+    }
+
+    if matches!(
+        category,
+        "azure_private_dns_handoff_required" | "azure_network_handoff_required"
+    ) {
+        return HandoffVerificationResult {
+            checked_at: format_unix_rfc3339(now_unix_secs()),
+            category: category.to_string(),
+            verified: false,
+            required_total: 1,
+            required_verified: 0,
+            optional_total: 0,
+            optional_verified: 0,
+            items: vec![HandoffCheckItem {
+                label: String::from("Azure Private DNS / Network Handoff"),
+                required: true,
+                verified: false,
+                detail: String::from("Automatic readback for custom Private DNS / Network handoff is not supported; confirm with your Network Admin and click Resume."),
+            }],
+            summary: String::from("Confirm Private DNS / Network Admin commands have completed, then click Resume to re-verify during deployment."),
+            summary_ko: String::from("네트워크 관리자가 Private DNS / VNet 핸드오프 명령을 완료했는지 확인한 뒤 '작업 재개'를 눌러 배포 단계에서 검증하세요."),
+        };
+    }
+
+    if !matches!(
+        category,
+        "entra_app_permission_denied" | "entra_app_registration_denied"
+    ) {
+        return HandoffVerificationResult {
+            checked_at: format_unix_rfc3339(now_unix_secs()),
+            category: category.to_string(),
+            verified: false,
+            required_total: 0,
+            required_verified: 0,
+            optional_total: 0,
+            optional_verified: 0,
+            items: Vec::new(),
+            summary: format!("Unsupported handoff verification category '{category}'."),
+            summary_ko: format!("지원하지 않는 핸드오프 검증 카테고리입니다 ('{category}')."),
+        };
     }
 
     // Entra ID handoff verification
@@ -1814,13 +1880,13 @@ pub async fn verify_privileged_handoff_with_context(
 
     if let Some(ref app_id) = resolved_app_id {
         let sp_json = run_az_json(&["ad", "sp", "show", "--id", app_id, "-o", "json"]).await;
+        let sp_ok = sp_json.is_some();
         let sp_id = sp_json
             .as_ref()
             .and_then(|v| v.get("id"))
             .and_then(Value::as_str)
             .map(str::to_string)
             .or_else(|| target.sp_id.clone());
-        let sp_ok = sp_id.is_some();
         items.push(HandoffCheckItem {
             label: String::from("Entra Service Principal"),
             required: true,

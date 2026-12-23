@@ -26,7 +26,13 @@ pub(crate) fn verify_state_signature(
         "health": body.get("health").and_then(Value::as_str),
         "schema_revision": body.get("schema_revision").and_then(Value::as_u64),
     });
-    for key in ["current_edition", "database_mode", "entitlement_status", "observed_workloads"] {
+    for key in [
+        "current_edition",
+        "database_mode",
+        "entitlement_status",
+        "observed_workloads",
+        "entities",
+    ] {
         if let Some(val) = body.get(key) {
             if !val.is_null() {
                 signed_obj[key] = val.clone();
@@ -58,8 +64,17 @@ pub(crate) fn verify_report_signature_and_stencil_rollback(
         "exact_plan_digest": exact_digest,
         "reported_at": reported_at,
     });
-    if let Some(ed) = body.get("observed_edition").and_then(Value::as_str) {
-        signed_body["observed_edition"] = json!(ed);
+    for key in [
+        "observed_edition",
+        "observed_entitlement_status",
+        "observed_schema_revision",
+        "observed_health",
+    ] {
+        if let Some(val) = body.get(key) {
+            if !val.is_null() {
+                signed_body[key] = val.clone();
+            }
+        }
     }
     if !LifecycleHubState::verify_ed25519_b64(pk, &canonical_json_bytes(&signed_body), sig) {
         return Err(HubError::new(403, "invalid_agent_signature"));
@@ -169,11 +184,15 @@ pub(crate) async fn handle_post_entitlement_handoff(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await {
+    let req_principal = req
+        .extensions()
+        .get::<fdai_http_runtime::VerifiedHubPrincipal>()
+        .cloned();
+    let (headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    if let Err(e) = check_mutation_origin(&headers) {
+    if let Err(e) = check_mutation_origin(&headers, &st.remote_policy) {
         return err_resp(&e);
     }
     let carrier_payload = body.get("carrier_b64").and_then(Value::as_str).unwrap_or("").trim();
@@ -181,17 +200,25 @@ pub(crate) async fn handle_post_entitlement_handoff(
     if carrier_payload.is_empty() {
         return err_resp(&HubError::unprocessable("entitlement_carrier_required"));
     }
-    let actor = st.current_actor();
+    if let Err(e) = crate::hub_security_helpers::validate_carrier_b64(carrier_payload) {
+        return err_resp(&e);
+    }
+    let actor = crate::hub_security_helpers::resolve_request_actor(&st, req_principal.as_ref());
     let now_s = format_utc_rfc3339_now();
-    let expires_at = body
-        .get("expires_at")
-        .and_then(Value::as_str)
-        .map(String::from)
-        .unwrap_or_else(|| {
-            crate::hub_state::format_unix_rfc3339(
-                crate::hub_state::now_unix_secs().saturating_add(30 * 86_400),
-            )
-        });
+    let expires_at = match body.get("expires_at").and_then(Value::as_str) {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if crate::hub_state::parse_rfc3339_to_unix(trimmed)
+                .is_none_or(|u| u <= crate::hub_state::now_unix_secs())
+            {
+                return err_resp(&HubError::unprocessable("entitlement_expiry_invalid"));
+            }
+            trimmed.to_string()
+        }
+        None => crate::hub_state::format_unix_rfc3339(
+            crate::hub_state::now_unix_secs().saturating_add(30 * 86_400),
+        ),
+    };
     let unsigned = json!({
         "installation_id": inst_id,
         "tier": tier,
@@ -208,53 +235,117 @@ pub(crate) async fn handle_post_entitlement_handoff(
         "issued_at": now_s,
         "expires_at": expires_at,
         "hub_key_id": st.hub_key_id,
+        "staged_by": actor,
         "signature": sig,
     });
-    let mut guard = match st.data.write() {
-        Ok(g) => g,
-        Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
-    };
-    if !guard.installations.contains_key(&inst_id) {
-        return err_resp(&HubError::not_found("unknown_installation"));
-    }
-    // Enforce transport-only entitlement invariant: never silently replace an existing carrier
-    // without an explicit distinct-approver rotation receipt (exact idempotent re-post returns 200).
-    if let Some(existing) = guard.entitlement_handoffs.get(&inst_id).cloned() {
-        let same_carrier = existing.get("carrier_b64").and_then(Value::as_str) == Some(carrier_payload)
-            && existing.get("tier").and_then(Value::as_str) == Some(tier);
-        if same_carrier {
-            return json_resp(StatusCode::OK, &existing);
-        }
-        let receipt = body.get("rotation_receipt").and_then(Value::as_object);
-        let prev_sig_ok = receipt
-            .and_then(|r| r.get("previous_signature").and_then(Value::as_str))
-            .is_some_and(|ps| existing.get("signature").and_then(Value::as_str) == Some(ps));
-        let approver_ok = receipt
-            .and_then(|r| r.get("approved_by").and_then(Value::as_str))
+    // If rotating in remote mode via a second operator bearer token, verify the distinct human principal
+    // BEFORE acquiring the write lock.
+    let mut verified_second_approver: Option<String> = None;
+    if st.remote_policy.is_remote_mode() {
+        if let Some(tok) = body
+            .get("rotation_receipt")
+            .and_then(|r| r.get("approver_token"))
+            .and_then(Value::as_str)
             .map(str::trim)
-            .is_some_and(|ab| !ab.is_empty() && ab != actor);
-        let reason_ok = receipt
-            .and_then(|r| r.get("reason").and_then(Value::as_str))
-            .map(str::trim)
-            .is_some_and(|rs| rs.len() >= 3);
-        if !(prev_sig_ok && approver_ok && reason_ok) {
-            return err_resp(&HubError::conflict("entitlement_rotation_receipt_required"));
+            .filter(|s| !s.is_empty())
+        {
+            let auth_hdr = if tok.starts_with("Bearer ") {
+                tok.to_string()
+            } else {
+                format!("Bearer {tok}")
+            };
+            let mut approver_headers = fdai_http_runtime::axum::http::HeaderMap::new();
+            if let Ok(hv) = fdai_http_runtime::axum::http::HeaderValue::from_str(&auth_hdr) {
+                approver_headers.insert(fdai_http_runtime::axum::http::header::AUTHORIZATION, hv);
+            }
+            if let Ok(Some(second)) = fdai_http_runtime::hub_security::enforce_hub_remote_auth_principal(
+                &st.authenticator,
+                &st.remote_policy,
+                &approver_headers,
+                &fdai_http_runtime::axum::http::Method::POST,
+                &format!("/v1/installations/{inst_id}/entitlement-handoff"),
+                false,
+            )
+            .await
+            {
+                let same_sub = req_principal
+                    .as_ref()
+                    .is_some_and(|p| p.subject_id.eq_ignore_ascii_case(&second.subject_id));
+                let second_actor =
+                    crate::hub_security_helpers::resolve_request_actor(&st, Some(&second));
+                if !same_sub
+                    && second.principal_kind == fdai_http_runtime::OperatorPrincipalKind::Human
+                    && !second_actor.eq_ignore_ascii_case(&actor)
+                {
+                    verified_second_approver = Some(second_actor);
+                }
+            }
         }
-        LifecycleHubState::append_audit(&mut guard, "entitlement_handoff_rotated", &inst_id, tier);
-    } else {
-        LifecycleHubState::append_audit(&mut guard, "entitlement_handoff_staged", &inst_id, tier);
     }
-    guard.entitlement_handoffs.insert(inst_id.clone(), signed.clone());
-    if let Some(inst) = guard.installations.get_mut(&inst_id) {
-        if inst.entitlement_status.as_deref() != Some("active-full") {
-            inst.entitlement_status = Some(String::from("carrier-staged"));
+
+    let result = st.mutate_and_persist(|draft| {
+        if !draft.installations.contains_key(&inst_id) {
+            return Err(HubError::not_found("unknown_installation"));
         }
+        if let Some(existing) = draft.entitlement_handoffs.get(&inst_id).cloned() {
+            let same_carrier = existing.get("carrier_b64").and_then(Value::as_str) == Some(carrier_payload)
+                && existing.get("tier").and_then(Value::as_str) == Some(tier);
+            if same_carrier {
+                return Ok((StatusCode::OK, existing));
+            }
+            let receipt = body.get("rotation_receipt").and_then(Value::as_object);
+            let prev_sig_ok = receipt
+                .and_then(|r| r.get("previous_signature").and_then(Value::as_str))
+                .is_some_and(|ps| existing.get("signature").and_then(Value::as_str) == Some(ps));
+            let reason_ok = receipt
+                .and_then(|r| r.get("reason").and_then(Value::as_str))
+                .map(str::trim)
+                .is_some_and(|rs| rs.len() >= 3);
+            let approver_ok = if st.remote_policy.is_remote_mode() {
+                let server_conf_ok = receipt
+                    .and_then(|r| r.get("confirmation_plan_id").and_then(Value::as_str))
+                    .is_some_and(|pid| {
+                        draft.confirmations.iter().any(|c| {
+                            c.installation_id == inst_id
+                                && c.plan_id == pid
+                                && c.status == "confirmed"
+                                && c.decided_by
+                                    .as_deref()
+                                    .is_some_and(|d| !d.is_empty() && !d.eq_ignore_ascii_case(&actor))
+                        })
+                    });
+                verified_second_approver.is_some() || server_conf_ok
+            } else {
+                let staged_by = existing.get("staged_by").and_then(Value::as_str);
+                receipt
+                    .and_then(|r| r.get("approved_by").and_then(Value::as_str))
+                    .map(str::trim)
+                    .is_some_and(|ab| {
+                        !ab.is_empty()
+                            && ab != actor
+                            && staged_by.is_none_or(|sb| !sb.eq_ignore_ascii_case(ab))
+                    })
+            };
+            if !(prev_sig_ok && approver_ok && reason_ok) {
+                return Err(HubError::conflict("entitlement_rotation_receipt_required"));
+            }
+            LifecycleHubState::append_audit(draft, "entitlement_handoff_rotated", &inst_id, tier);
+        } else {
+            LifecycleHubState::append_audit(draft, "entitlement_handoff_staged", &inst_id, tier);
+        }
+        draft.entitlement_handoffs.insert(inst_id.clone(), signed.clone());
+        if let Some(inst) = draft.installations.get_mut(&inst_id) {
+            if inst.entitlement_status.as_deref() != Some("active-full") {
+                inst.entitlement_status = Some(String::from("carrier-staged"));
+            }
+        }
+        let _ = st.evaluate_and_plan_locked(draft, &inst_id);
+        Ok((StatusCode::CREATED, signed.clone()))
+    });
+    match result {
+        Ok((code, payload)) => json_resp(code, &payload),
+        Err(e) => err_resp(&e),
     }
-    let _ = st.evaluate_and_plan_locked(&mut guard, &inst_id);
-    if let Err(e) = st.persist(&guard) {
-        return err_resp(&e);
-    }
-    json_resp(StatusCode::CREATED, &signed)
 }
 
 pub(crate) async fn handle_get_edition_upgrade_readiness(
@@ -393,13 +484,18 @@ pub(crate) async fn handle_post_edition_upgrade(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES).await {
+    let req_principal = req
+        .extensions()
+        .get::<fdai_http_runtime::VerifiedHubPrincipal>()
+        .cloned();
+    let (headers, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    if let Err(e) = check_mutation_origin(&headers) {
+    if let Err(e) = check_mutation_origin(&headers, &st.remote_policy) {
         return err_resp(&e);
     }
+    let actor = crate::hub_security_helpers::resolve_request_actor(&st, req_principal.as_ref());
     let raw_target = body
         .get("target_edition")
         .or_else(|| body.get("edition"))
@@ -449,129 +545,137 @@ pub(crate) async fn handle_post_edition_upgrade(
         .filter(|s| !s.is_empty())
         .unwrap_or("operator_approved_edition_upgrade");
 
-    let mut guard = match st.data.write() {
-        Ok(g) => g,
-        Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
-    };
-    if !guard.installations.contains_key(&inst_id) {
-        return err_resp(&HubError::not_found("unknown_installation"));
-    }
-
-    if let Some(carrier_b64) = body
+    let inline_carrier = body
         .get("carrier_b64")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let tier = body.get("tier").and_then(Value::as_str).unwrap_or("enterprise").trim();
-        let existing_same = guard.entitlement_handoffs.get(&inst_id).is_some_and(|e| {
-            e.get("carrier_b64").and_then(Value::as_str) == Some(carrier_b64)
-                && e.get("tier").and_then(Value::as_str) == Some(tier)
-        });
-        if guard.entitlement_handoffs.contains_key(&inst_id) && !existing_same {
-            return err_resp(&HubError::conflict("entitlement_rotation_receipt_required"));
+        .filter(|s| !s.is_empty());
+    if let Some(carrier_b64) = inline_carrier {
+        if let Err(e) = crate::hub_security_helpers::validate_carrier_b64(carrier_b64) {
+            return err_resp(&e);
         }
-        if !existing_same {
-            let now_s = format_utc_rfc3339_now();
-            let expires_at = body
-                .get("expires_at")
-                .and_then(Value::as_str)
-                .map(String::from)
-                .unwrap_or_else(|| {
+    }
+    let validated_expires_at = match body.get("expires_at").and_then(Value::as_str) {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if crate::hub_state::parse_rfc3339_to_unix(trimmed)
+                .is_none_or(|u| u <= crate::hub_state::now_unix_secs())
+            {
+                return err_resp(&HubError::unprocessable("entitlement_expiry_invalid"));
+            }
+            Some(trimmed.to_string())
+        }
+        None => None,
+    };
+
+    let res = st.mutate_and_persist(|draft| {
+        if !draft.installations.contains_key(&inst_id) {
+            return Err(HubError::not_found("unknown_installation"));
+        }
+
+        if let Some(carrier_b64) = inline_carrier {
+            let tier = body.get("tier").and_then(Value::as_str).unwrap_or("enterprise").trim();
+            let existing_same = draft.entitlement_handoffs.get(&inst_id).is_some_and(|e| {
+                e.get("carrier_b64").and_then(Value::as_str) == Some(carrier_b64)
+                    && e.get("tier").and_then(Value::as_str) == Some(tier)
+            });
+            if draft.entitlement_handoffs.contains_key(&inst_id) && !existing_same {
+                return Err(HubError::conflict("entitlement_rotation_receipt_required"));
+            }
+            if !existing_same {
+                let now_s = format_utc_rfc3339_now();
+                let expires_at = validated_expires_at.clone().unwrap_or_else(|| {
                     crate::hub_state::format_unix_rfc3339(
                         crate::hub_state::now_unix_secs().saturating_add(30 * 86_400),
                     )
                 });
-            let unsigned = json!({
-                "installation_id": inst_id,
-                "tier": tier,
-                "carrier_b64": carrier_b64,
-                "issued_at": now_s,
-                "expires_at": expires_at,
-                "hub_key_id": st.hub_key_id,
-            });
-            let sig = st.sign_b64(&canonical_json_bytes(&unsigned));
-            let signed = json!({
-                "installation_id": inst_id,
-                "tier": tier,
-                "carrier_b64": carrier_b64,
-                "issued_at": now_s,
-                "expires_at": expires_at,
-                "hub_key_id": st.hub_key_id,
-                "signature": sig,
-            });
-            guard.entitlement_handoffs.insert(inst_id.clone(), signed);
-            LifecycleHubState::append_audit(&mut guard, "entitlement_handoff_staged", &inst_id, tier);
+                let unsigned = json!({
+                    "installation_id": inst_id,
+                    "tier": tier,
+                    "carrier_b64": carrier_b64,
+                    "issued_at": now_s,
+                    "expires_at": expires_at,
+                    "hub_key_id": st.hub_key_id,
+                });
+                let sig = st.sign_b64(&canonical_json_bytes(&unsigned));
+                let signed = json!({
+                    "installation_id": inst_id,
+                    "tier": tier,
+                    "carrier_b64": carrier_b64,
+                    "issued_at": now_s,
+                    "expires_at": expires_at,
+                    "hub_key_id": st.hub_key_id,
+                    "staged_by": actor,
+                    "signature": sig,
+                });
+                draft.entitlement_handoffs.insert(inst_id.clone(), signed);
+                LifecycleHubState::append_audit(draft, "entitlement_handoff_staged", &inst_id, tier);
+            }
         }
-    }
 
-    let has_staged = guard.entitlement_handoffs.contains_key(&inst_id);
-    let current_ed = {
-        let Some(inst) = guard.installations.get(&inst_id) else {
-            return err_resp(&HubError::not_found("unknown_installation"));
+        let has_staged = draft.entitlement_handoffs.contains_key(&inst_id);
+        let current_ed = {
+            let Some(inst) = draft.installations.get(&inst_id) else {
+                return Err(HubError::not_found("unknown_installation"));
+            };
+            if inst.current_edition.as_deref() == Some(target_ed) {
+                return Err(HubError::conflict("edition_already_active"));
+            }
+            let has_entitlement = has_staged
+                || inst.entitlement_status.as_deref() == Some("active-full")
+                || allow_trial_watermark;
+            if edition_requires_entitlement(target_ed) && !has_entitlement {
+                return Err(HubError::unprocessable("entitlement_required_for_enterprise"));
+            }
+            inst.current_edition.clone()
         };
-        if inst.current_edition.as_deref() == Some(target_ed) {
-            return err_resp(&HubError::conflict("edition_already_active"));
-        }
-        let has_entitlement = has_staged
-            || inst.entitlement_status.as_deref() == Some("active-full")
-            || allow_trial_watermark;
-        if edition_requires_entitlement(target_ed) && !has_entitlement {
-            return err_resp(&HubError::unprocessable("entitlement_required_for_enterprise"));
-        }
-        inst.current_edition.clone()
-    };
 
-    if let Some(inst) = guard.installations.get_mut(&inst_id) {
-        inst.desired_edition = Some(target_ed.to_string());
-        inst.approved_target_edition = Some(target_ed.to_string());
-        inst.allow_trial_watermark_upgrade = allow_trial_watermark;
-        inst.override_maintenance_window = override_maintenance_window;
-        inst.desired_stencil_panels = custom_panels;
-        if has_staged && inst.entitlement_status.as_deref() != Some("active-full") {
-            inst.entitlement_status = Some(String::from("carrier-staged"));
+        if let Some(inst) = draft.installations.get_mut(&inst_id) {
+            inst.desired_edition = Some(target_ed.to_string());
+            inst.approved_target_edition = Some(target_ed.to_string());
+            inst.allow_trial_watermark_upgrade = allow_trial_watermark;
+            inst.override_maintenance_window = override_maintenance_window;
+            inst.desired_stencil_panels = custom_panels.clone();
+            if has_staged && inst.entitlement_status.as_deref() != Some("active-full") {
+                inst.entitlement_status = Some(String::from("carrier-staged"));
+            }
         }
-    }
-    LifecycleHubState::append_audit(
-        &mut guard,
-        "edition_upgrade_approved",
-        &inst_id,
-        &format!("{}->{}:{}", current_ed.as_deref().unwrap_or("unknown"), target_ed, reason),
-    );
-    let eval = match st.evaluate_and_plan_locked(&mut guard, &inst_id) {
-        Ok(e) => e,
-        Err(e) => return err_resp(&e),
-    };
-    let open_plan = guard
-        .plans
-        .values()
-        .find(|p| p.installation_id == inst_id && p.is_open())
-        .map(|p| {
-            json!({
-                "plan_id": p.plan_id,
-                "plan_type": p.plan_type,
-                "sequence": p.sequence,
-                "target_edition": p.target_edition,
-                "target_stencil_env": p.target_stencil_env,
-                "expires_at": p.expires_at,
-                "exact_plan_digest": p.exact_plan_digest,
-            })
-        });
-    if let Err(e) = st.persist(&guard) {
-        return err_resp(&e);
-    }
-    let diff = compute_edition_diff(current_ed.as_deref(), target_ed);
-    json_resp(
-        StatusCode::OK,
-        &json!({
+        LifecycleHubState::append_audit(
+            draft,
+            "edition_upgrade_approved",
+            &inst_id,
+            &format!("{}->{}:{}", current_ed.as_deref().unwrap_or("unknown"), target_ed, reason),
+        );
+        let eval = st.evaluate_and_plan_locked(draft, &inst_id)?;
+        let open_plan = draft
+            .plans
+            .values()
+            .find(|p| p.installation_id == inst_id && p.is_open())
+            .map(|p| {
+                json!({
+                    "plan_id": p.plan_id,
+                    "plan_type": p.plan_type,
+                    "sequence": p.sequence,
+                    "target_edition": p.target_edition,
+                    "target_stencil_env": p.target_stencil_env,
+                    "expires_at": p.expires_at,
+                    "exact_plan_digest": p.exact_plan_digest,
+                })
+            });
+        let diff = compute_edition_diff(current_ed.as_deref(), target_ed);
+        Ok(json!({
             "installation_id": inst_id,
             "current_edition": current_ed,
             "desired_edition": target_ed,
             "diff": diff,
             "evaluation": eval,
             "open_plan": open_plan,
-        }),
-    )
+        }))
+    });
+    match res {
+        Ok(payload) => json_resp(StatusCode::OK, &payload),
+        Err(e) => err_resp(&e),
+    }
 }
 
 pub(crate) async fn handle_stencil_state_put(
@@ -579,11 +683,11 @@ pub(crate) async fn handle_stencil_state_put(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES).await {
+    let (headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    if let Err(e) = check_mutation_origin(&headers) {
+    if let Err(e) = check_mutation_origin(&headers, &st.remote_policy) {
         return err_resp(&e);
     }
     if body.contains_key("pinned_grant_id")
@@ -592,21 +696,20 @@ pub(crate) async fn handle_stencil_state_put(
     {
         return err_resp(&HubError::unprocessable("server_pinned_grant_fields_forbidden"));
     }
-    let mut guard = match st.data.write() {
-        Ok(g) => g,
-        Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
-    };
     let rec = json!({
         "installation_id": inst_id,
         "state": Value::Object(body),
         "updated_at": format_utc_rfc3339_now(),
     });
-    guard.stencil_states.insert(inst_id.clone(), rec.clone());
-    LifecycleHubState::append_audit(&mut guard, "stencil_state_saved", &inst_id, "put");
-    if let Err(e) = st.persist(&guard) {
-        return err_resp(&e);
+    let res = st.mutate_and_persist(|draft| {
+        draft.stencil_states.insert(inst_id.clone(), rec.clone());
+        LifecycleHubState::append_audit(draft, "stencil_state_saved", &inst_id, "put");
+        Ok(())
+    });
+    match res {
+        Ok(()) => json_resp(StatusCode::OK, &rec),
+        Err(e) => err_resp(&e),
     }
-    json_resp(StatusCode::OK, &rec)
 }
 
 pub(crate) async fn handle_stencil_readiness_get(
@@ -659,51 +762,53 @@ pub(crate) async fn handle_stencil_reconcile_post(
     AxPath(inst_id): AxPath<String>,
     req: Request,
 ) -> Response {
-    let (headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES).await {
+    let (headers, body) = match read_json_limited(req, MAX_ENROLLMENT_BYTES, &st.remote_policy).await {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
-    if let Err(e) = check_mutation_origin(&headers) {
+    if let Err(e) = check_mutation_origin(&headers, &st.remote_policy) {
         return err_resp(&e);
     }
-    let mut guard = match st.data.write() {
-        Ok(g) => g,
-        Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")),
-    };
-    if !guard.stencil_states.contains_key(&inst_id) && !guard.installations.contains_key(&inst_id) {
-        return err_resp(&HubError::not_found("stencil_state_not_found"));
-    }
-    let selected_stencil = body
-        .get("selected_stencil_id")
-        .or_else(|| body.get("target_edition"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            guard
-                .stencil_states
-                .get(&inst_id)
-                .and_then(|v| v.pointer("/state/selected_stencil_id").and_then(Value::as_str))
-        })
-        .map(String::from);
-    if let (Some(raw_sel), Some(inst)) = (selected_stencil.as_deref(), guard.installations.get_mut(&inst_id)) {
-        if let Some(canon) = fdai_contracts::console_menu_catalog::normalize_edition_id(raw_sel) {
-            inst.desired_edition = Some(canon.to_string());
+    let input_digest = sha256_hex(&canonical_json_bytes(&Value::Object(body.clone())));
+    let res = st.mutate_and_persist(|draft| {
+        if !draft.stencil_states.contains_key(&inst_id) && !draft.installations.contains_key(&inst_id) {
+            return Err(HubError::not_found("stencil_state_not_found"));
         }
-    }
-    let evaluation = if guard.installations.contains_key(&inst_id) {
-        st.evaluate_and_plan_locked(&mut guard, &inst_id).ok()
-    } else {
-        None
-    };
-    let rec = json!({
-        "installation_id": inst_id,
-        "reconciled": true,
-        "input_digest": sha256_hex(&canonical_json_bytes(&Value::Object(body))),
-        "reconciled_at": format_utc_rfc3339_now(),
-        "evaluation": evaluation,
+        let selected_stencil = body
+            .get("selected_stencil_id")
+            .or_else(|| body.get("target_edition"))
+            .and_then(Value::as_str)
+            .or_else(|| {
+                draft
+                    .stencil_states
+                    .get(&inst_id)
+                    .and_then(|v| v.pointer("/state/selected_stencil_id").and_then(Value::as_str))
+            })
+            .map(String::from);
+        if let (Some(raw_sel), Some(inst)) =
+            (selected_stencil.as_deref(), draft.installations.get_mut(&inst_id))
+        {
+            if let Some(canon) = fdai_contracts::console_menu_catalog::normalize_edition_id(raw_sel) {
+                inst.desired_edition = Some(canon.to_string());
+            }
+        }
+        let evaluation = if draft.installations.contains_key(&inst_id) {
+            st.evaluate_and_plan_locked(draft, &inst_id).ok()
+        } else {
+            None
+        };
+        let rec = json!({
+            "installation_id": inst_id,
+            "reconciled": true,
+            "input_digest": input_digest,
+            "reconciled_at": format_utc_rfc3339_now(),
+            "evaluation": evaluation,
+        });
+        LifecycleHubState::append_audit(draft, "stencil_reconciled", &inst_id, "reconcile");
+        Ok(rec)
     });
-    LifecycleHubState::append_audit(&mut guard, "stencil_reconciled", &inst_id, "reconcile");
-    if let Err(e) = st.persist(&guard) {
-        return err_resp(&e);
+    match res {
+        Ok(rec) => json_resp(StatusCode::OK, &rec),
+        Err(e) => err_resp(&e),
     }
-    json_resp(StatusCode::OK, &rec)
 }

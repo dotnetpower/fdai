@@ -65,13 +65,12 @@ pub fn failed(mut reason: String, mut known: std::collections::BTreeMap<String, 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 #[must_use]
 pub fn assess_roles(mut bundle: String, mut trust: String, mut floors: IntegrityFloors, mut now: String) -> IntegrityAssessment {
-    let known: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::from([(String::from("root"), String::new()), (String::from("snapshot"), String::new()), (String::from("timestamp"), String::new())]);
     if (floors.root_version) != 0 {
         if (payload_digest(String::new())) != ((floors.root_digest.clone()).unwrap_or_default()) {
             return failed(String::from("catalog_root_equivocation"), std::collections::BTreeMap::new());
         }
     }
-    IntegrityAssessment { verified: true, previous_root_version: floors.root_version, ..Default::default() }
+    failed(String::from("runtime_binding_required"), std::collections::BTreeMap::new())
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]

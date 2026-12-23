@@ -540,18 +540,18 @@ export function InstallationPage({ installationId }: { installationId: string })
 
             {installation.reports.length > 0 && (
               <section aria-label={tr(locale, "Reports", "보고")}>
-                <h2 class="panel-title">Reports</h2>
+                <h2 class="panel-title">{tr(locale, "Reports", "보고")}</h2>
                 <ol class="timeline">
                   {installation.reports.map((report) => (
                     <li
                       key={`${report.plan_id}-${report.attempt}`}
                       class={reportSeverityClass(reportSeverity(report.outcome))}
                     >
-                      <div class="when">{formatTimestamp(report.received_at)}</div>
+                      <div class="when">{formatTimestamp(report.received_at, undefined, locale)}</div>
                       <Link href={planPath(installationId, report.plan_id)}>
                         {report.plan_id}
                       </Link>{" "}
-                      attempt {report.attempt}: {report.outcome} ({report.reason_code})
+                      {tr(locale, `attempt ${report.attempt}`, `시도 ${report.attempt}`)}: {report.outcome} ({report.reason_code})
                     </li>
                   ))}
                 </ol>

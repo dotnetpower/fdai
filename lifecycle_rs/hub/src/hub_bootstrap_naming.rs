@@ -97,7 +97,7 @@ pub const KNOWN_TEMPLATE_TOKENS: &[&str] = &[
     "postfix",
 ];
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NamingConvention {
     #[serde(default = "default_naming_mode")]
     pub mode: String,
@@ -129,6 +129,27 @@ pub struct NamingConvention {
     pub overrides: BTreeMap<String, String>,
 }
 
+impl Default for NamingConvention {
+    fn default() -> Self {
+        Self {
+            mode: default_naming_mode(),
+            org_code: String::new(),
+            system_code: String::new(),
+            system_short: String::new(),
+            env_code: String::new(),
+            workload_code: String::new(),
+            mgmt_code: String::new(),
+            zone_code: String::new(),
+            prefix: String::new(),
+            postfix: String::new(),
+            delimiter: default_delimiter(),
+            templates: BTreeMap::new(),
+            type_codes: BTreeMap::new(),
+            overrides: BTreeMap::new(),
+        }
+    }
+}
+
 fn default_naming_mode() -> String {
     String::from("caf")
 }
@@ -142,6 +163,7 @@ impl NamingConvention {
     pub fn is_custom_active(&self) -> bool {
         self.mode == "custom"
             || !self.org_code.is_empty()
+            || !self.system_code.is_empty()
             || !self.system_short.is_empty()
             || !self.env_code.is_empty()
             || !self.prefix.is_empty()
@@ -149,6 +171,7 @@ impl NamingConvention {
             || !self.workload_code.is_empty()
             || !self.mgmt_code.is_empty()
             || !self.zone_code.is_empty()
+            || self.delimiter != "-"
             || !self.templates.is_empty()
             || !self.type_codes.is_empty()
             || !self.overrides.is_empty()
@@ -158,6 +181,7 @@ impl NamingConvention {
     pub fn has_pattern_inputs(&self) -> bool {
         self.mode == "custom"
             || !self.org_code.is_empty()
+            || !self.system_code.is_empty()
             || !self.system_short.is_empty()
             || !self.env_code.is_empty()
             || !self.prefix.is_empty()
@@ -165,6 +189,7 @@ impl NamingConvention {
             || !self.workload_code.is_empty()
             || !self.mgmt_code.is_empty()
             || !self.zone_code.is_empty()
+            || self.delimiter != "-"
             || !self.templates.is_empty()
             || !self.type_codes.is_empty()
     }
@@ -1557,6 +1582,7 @@ pub fn append_naming_cli_args(
         if !row.valid {
             return Err("invalid_azure_resource_name");
         }
+        let validated_name = validate_arm_name_for_key(&row.key, &row.name)?;
         let flag = match row.key.as_str() {
             // resource_group and vnet are forwarded separately by BootstrapExecTarget
             "resource_group" | "vnet" => continue,
@@ -1595,7 +1621,7 @@ pub fn append_naming_cli_args(
             _ => continue,
         };
         argv.push(String::from(flag));
-        argv.push(row.name.clone());
+        argv.push(validated_name);
     }
     Ok(())
 }
@@ -1626,7 +1652,7 @@ pub fn append_lifecycle_hub_network_and_naming_args(
     )?;
     if net_mode != "public" {
         argv.push(String::from("--network-mode"));
-        argv.push(net_mode);
+        argv.push(net_mode.clone());
         if target.database_placement.eq_ignore_ascii_case("postgres-flex")
             || target.database_placement.eq_ignore_ascii_case("managed")
         {
@@ -1651,12 +1677,14 @@ pub fn append_lifecycle_hub_network_and_naming_args(
             argv.push(String::from("--private-dns-rg"));
             argv.push(valid_dns_rg);
         }
-        if let Some(raw_cidrs) = target.allowed_cidrs.map(str::trim).filter(|s| !s.is_empty()) {
-            let valid_cidrs =
-                crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
-            if !valid_cidrs.is_empty() {
-                argv.push(String::from("--allowed-cidrs"));
-                argv.push(valid_cidrs);
+        if net_mode != "full-private" {
+            if let Some(raw_cidrs) = target.allowed_cidrs.map(str::trim).filter(|s| !s.is_empty()) {
+                let valid_cidrs =
+                    crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
+                if !valid_cidrs.is_empty() {
+                    argv.push(String::from("--allowed-cidrs"));
+                    argv.push(valid_cidrs);
+                }
             }
         }
     }
@@ -1667,6 +1695,7 @@ pub fn append_lifecycle_hub_network_and_naming_args(
                 if !row.valid {
                     return Err("invalid_azure_resource_name");
                 }
+                let validated_name = validate_arm_name_for_key(&row.key, &row.name)?;
                 let flag = match row.key.as_str() {
                     "acr" => "--acr-name",
                     "storage_account" => "--storage-account",
@@ -1679,7 +1708,7 @@ pub fn append_lifecycle_hub_network_and_naming_args(
                     _ => continue,
                 };
                 argv.push(String::from(flag));
-                argv.push(row.name.clone());
+                argv.push(validated_name);
             }
         }
     }
@@ -1691,18 +1720,22 @@ pub fn append_lifecycle_hub_bind_entra_network_args(
     argv: &mut Vec<String>,
     target: &crate::hub_bootstrap_exec::LifecycleHubExecTarget<'_>,
 ) -> Result<(), &'static str> {
+    let mut is_full_private = false;
     if let Some(raw_net) = target.network_access_mode.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_net = crate::hub_bootstrap_validation::validate_network_access_mode(raw_net)?;
+        is_full_private = valid_net == "full-private";
         if valid_net != "public" {
             argv.push(String::from("--network-mode"));
             argv.push(valid_net);
         }
     }
-    if let Some(raw_cidrs) = target.allowed_cidrs.map(str::trim).filter(|s| !s.is_empty()) {
-        let valid_cidrs = crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
-        if !valid_cidrs.is_empty() {
-            argv.push(String::from("--allowed-cidrs"));
-            argv.push(valid_cidrs);
+    if !is_full_private {
+        if let Some(raw_cidrs) = target.allowed_cidrs.map(str::trim).filter(|s| !s.is_empty()) {
+            let valid_cidrs = crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
+            if !valid_cidrs.is_empty() {
+                argv.push(String::from("--allowed-cidrs"));
+                argv.push(valid_cidrs);
+            }
         }
     }
     Ok(())

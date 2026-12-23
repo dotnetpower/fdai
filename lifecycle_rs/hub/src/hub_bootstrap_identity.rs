@@ -156,14 +156,37 @@ pub fn validate_managed_identity_id(raw: &str) -> Result<String, &'static str> {
     if is_uuid {
         return Ok(trimmed.to_string());
     }
-    let lower = trimmed.to_ascii_lowercase();
-    let is_uami_arm_id = lower.starts_with("/subscriptions/")
-        && lower.contains("/resourcegroups/")
-        && lower.contains("/providers/microsoft.managedidentity/userassignedidentities/")
-        && !trimmed.contains("..")
-        && trimmed
+    let parts: Vec<&str> = trimmed.split('/').collect();
+    let is_uuid_str = |s: &str| {
+        s.len() == 36
+            && s.as_bytes()[8] == b'-'
+            && s.as_bytes()[13] == b'-'
+            && s.as_bytes()[18] == b'-'
+            && s.as_bytes()[23] == b'-'
+            && s.bytes()
+                .enumerate()
+                .all(|(i, b)| matches!(i, 8 | 13 | 18 | 23) || b.is_ascii_hexdigit())
+    };
+    let is_uami_arm_id = parts.len() == 9
+        && parts[0].is_empty()
+        && parts[1].eq_ignore_ascii_case("subscriptions")
+        && is_uuid_str(parts[2])
+        && parts[3].eq_ignore_ascii_case("resourcegroups")
+        && !parts[4].is_empty()
+        && parts[4].len() <= 90
+        && !parts[4].contains("..")
+        && !parts[4].ends_with('.')
+        && parts[4]
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.'));
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')'))
+        && parts[5].eq_ignore_ascii_case("providers")
+        && parts[6].eq_ignore_ascii_case("microsoft.managedidentity")
+        && parts[7].eq_ignore_ascii_case("userassignedidentities")
+        && (3..=128).contains(&parts[8].len())
+        && parts[8].as_bytes()[0].is_ascii_alphanumeric()
+        && parts[8]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
     if is_uami_arm_id {
         return Ok(trimmed.to_string());
     }
@@ -347,6 +370,7 @@ where
     }
     if let Some(t) = tenant_id.map(str::trim).filter(|s| !s.is_empty()) {
         if t.len() <= 128
+            && !t.starts_with('-')
             && t != "."
             && t != ".."
             && t.bytes()

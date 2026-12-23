@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Apply one reviewed public-development Terraform plan with durable attempt records.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+fi
 
 recover_contributor_plan_attempt() {
   local root="$1" plan="$2" state="$3" pending="$2.pending.json"
