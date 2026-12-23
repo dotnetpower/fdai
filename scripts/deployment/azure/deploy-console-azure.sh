@@ -4677,7 +4677,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
     fi
 
-    PG_STARTUP_WRAPPER='(for _ in $(seq 1 60); do if pg_isready -h 127.0.0.1 -p 5432 -q 2>/dev/null; then esc_u="$(printf "%s" "$POSTGRES_USER" | sed "s/\"/\"\"/g")"; esc_p="$(printf "%s" "$POSTGRES_PASSWORD" | sed "s/'\''/'\'''\''/g")"; printf "SET log_statement = '\''none'\''; ALTER ROLE \"%s\" WITH PASSWORD '\''%s'\'';\n" "$esc_u" "$esc_p" | psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>&1 || true; break; fi; sleep 2; done) & exec docker-entrypoint.sh postgres -c log_connections=on -c "log_line_prefix=%m [%p] %q%u@%d/%a/%h "'
+    PG_STARTUP_WRAPPER='(for _ in $(seq 1 60); do if pg_isready -h 127.0.0.1 -p 5432 -q 2>/dev/null; then esc_u="$(printf "%s" "$POSTGRES_USER" | sed "s/\"/\"\"/g")"; esc_p="$(printf "%s" "$POSTGRES_PASSWORD" | sed "s/'\''/'\'''\''/g")"; if printf "SET log_statement = '\''none'\''; ALTER ROLE \"%s\" WITH PASSWORD '\''%s'\'';\n" "$esc_u" "$esc_p" | psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>&1; then break; fi; fi; sleep 2; done) & exec docker-entrypoint.sh postgres -c log_connections=on -c "log_line_prefix=%m [%p] %q%u@%d/%a/%h "'
     PG_PUT_JSON="$(mktemp /tmp/.fdai-aca-pg-put-XXXXXX.json)"
     TEMP_FILES+=("$PG_PUT_JSON")
     jq -n \
@@ -4763,6 +4763,12 @@ if [[ "$RUNTIME" == "aca" ]]; then
         fi
         if [[ "$PG_PROV" == "Failed" ]]; then
           break
+        fi
+        if [[ -n "$PG_LATEST" ]]; then
+          PG_REV_RUN="$(az containerapp revision show -g "$RG" -n "$CA_POSTGRES_NAME" --revision "$PG_LATEST" --query properties.runningState -o tsv 2>/dev/null || true)"
+          if [[ "$PG_REV_RUN" == "Failed" ]]; then
+            break
+          fi
         fi
         sleep 4
       done
