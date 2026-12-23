@@ -1007,13 +1007,32 @@ output "mandatory_35_monitoring" {
   value = var.enable_mandatory_35_monitoring && var.enable_monitoring ? {
     security_critical_action_group_id = module.monitoring[0].security_critical_action_group_id
     fdai_webhook_only_configured      = module.monitoring[0].fdai_webhook_only_configured
-    activity_log_alert_count          = length(module.mandatory_activity_log_alerts[0].alert_ids)
-    scheduled_query_rule_count        = length(module.mandatory_scheduled_queries[0].scheduled_query_ids)
+    activity_log_alert_count          = module.mandatory_activity_log_alerts[0].alert_rule_count
+    scheduled_query_rule_count        = length(module.mandatory_scheduled_queries[0].scheduled_query_rule_ids)
     cost_containment_runbook_id       = try(module.cost_spike_containment_runbook[0].containment_runbook_id, "")
     defender_enabled_plans            = try(module.mandatory_defender_for_cloud[0].enabled_standard_plans, [])
     defender_pending_cost_review      = try(module.mandatory_defender_for_cloud[0].pending_cost_review_mandatory_plans, ["AppServices", "AI"])
     policy_enforcement_mode           = var.enable_mandatory_azure_policy_baseline ? var.mandatory_policy_enforcement_mode : "disabled"
   } : null
+}
+
+output "mandatory_monitoring_core_service_config" {
+  description = "Ready-to-wire mandatory_monitoring input object for the standalone infra/services/core-control-plane service stack (P4-04)."
+  value = {
+    enabled                 = var.enable_mandatory_35_monitoring
+    scheduler_enabled       = var.enable_mandatory_35_monitoring && var.mandatory_scheduler_enabled
+    kudu_probe_enabled      = false
+    webhook_token_secret_id = var.mandatory_webhook_token_secret_id
+    policy_json = var.enable_mandatory_35_monitoring ? jsonencode({
+      cicd_principals             = var.mandatory_cicd_caller_allowlist
+      approved_ai_subscriptions   = [data.azurerm_client_config.current.subscription_id]
+      approved_ai_regions         = var.mandatory_allowed_ai_regions
+      allowed_egress_destinations = var.mandatory_allowed_egress_domains
+      allowed_egress_cidrs        = var.mandatory_allowed_egress_cidrs
+      break_glass_accounts        = var.mandatory_break_glass_upns
+      allowed_kv_service_callers  = var.mandatory_allowed_kv_caller_oids
+    }) : ""
+  }
 }
 
 output "mandatory_35_monitoring_readiness_warnings" {
@@ -1022,7 +1041,7 @@ output "mandatory_35_monitoring_readiness_warnings" {
     !var.enable_mandatory_35_monitoring ? "BLOCKER [all-35]: enable_mandatory_35_monitoring=false (mandatory monitoring IaC baseline is not provisioned)." : "",
     var.enable_mandatory_35_monitoring && !var.enable_monitoring ? "BLOCKER [all-35]: enable_monitoring=false prevents Action Groups, Activity Log alerts, Scheduled Queries, and EX-06 Runbook from provisioning." : "",
     var.enable_mandatory_35_monitoring && nonsensitive(var.alert_webhook_url == "") ? "WARNING [al-01..20]: alert_webhook_url is empty; contextual High alerts fall back to primary Action Group instead of dedicated FDAI webhook-only filter." : "",
-    var.enable_mandatory_35_monitoring && nonsensitive(var.alert_webhook_url != "") && var.mandatory_webhook_token_secret_id == "" && var.mandatory_webhook_aad_object_id == "" ? "WARNING [al-01..21/ex-03]: Neither mandatory_webhook_token_secret_id (?code= shared secret) nor mandatory_webhook_aad_object_id (Azure Monitor aad_auth) is configured; ensure webhook URL/auth matches Control Plane FDAI_MANDATORY_WEBHOOK_TOKEN or Entra JWT config." : "",
+    var.enable_mandatory_35_monitoring && nonsensitive(var.alert_webhook_url != "") && var.mandatory_webhook_token_secret_id == "" && var.mandatory_webhook_aad_object_id == "" ? "WARNING [al-01..21/ex-03]: Neither mandatory_webhook_token_secret_id (?code= shared secret) nor mandatory_webhook_aad_object_id (Azure Monitor aad_auth) is configured; wire mandatory_monitoring_core_service_config into infra/services/core-control-plane or configure Entra JWT auth." : "",
     var.enable_mandatory_35_monitoring && nonsensitive(var.teams_webhook_url == "") ? "WARNING [ex-05]: teams_webhook_url is empty; Teams real-time notification channel is inactive." : "",
     var.enable_mandatory_35_monitoring && nonsensitive(length(var.security_sms_receivers) == 0) ? "WARNING [ex-05]: security_sms_receivers is empty; High-priority SMS paging is inactive." : "",
     var.enable_mandatory_35_monitoring && length(var.mandatory_cicd_caller_allowlist) == 0 ? "WARNING [al-01/pq-02/pq-03/ex-03]: mandatory_cicd_caller_allowlist is empty; routine CI/CD deployments may trigger false positives." : "",
@@ -1032,13 +1051,14 @@ output "mandatory_35_monitoring_readiness_warnings" {
     var.enable_mandatory_35_monitoring && var.enable_mandatory_defender_baseline && !var.enable_defender_ai_plan ? "WARNING [ex-11]: enable_defender_ai_plan=false (pending consumption cost review); Defender for AI Services native alerts are inactive." : "",
     var.enable_mandatory_35_monitoring && var.enable_mandatory_defender_baseline && !var.enable_defender_alert_export ? "WARNING [ex-11]: enable_defender_alert_export=false; Defender SecurityAlert Continuous Export to Log Analytics is inactive." : "",
     var.enable_mandatory_35_monitoring && !var.enable_mandatory_cost_runbook_rbac ? "WARNING [ex-06]: enable_mandatory_cost_runbook_rbac=false; EX-06 containment runbook stays in DryRun/unprivileged mode until Custom RBAC is enabled." : "",
-    var.enable_mandatory_35_monitoring && var.enable_mandatory_cost_containment_runbook && !var.enable_private_networking ? "WARNING [ex-06]: EX-06 Automation Account enforces public_network_access_enabled=false while enable_private_networking=false; attach a Private Endpoint (Webhook/DSCAndHybridWorker) or Hybrid Worker before live runbook invocation." : "",
+    var.enable_mandatory_35_monitoring && var.enable_mandatory_cost_containment_runbook && !var.enable_private_networking ? "WARNING [ex-06]: EX-06 Automation Account enforces public_network_access_enabled=false while enable_private_networking=false; attach a Private Endpoint (Webhook/DSCAndHybridWorker + privatelink.azure-automation.net DNS) or Hybrid Worker before live runbook invocation." : "",
     var.enable_mandatory_35_monitoring && var.enable_mandatory_cost_containment_runbook && !local.openai_enabled && length(var.mandatory_monitored_aoai_resource_ids) == 0 && length(var.mandatory_monitored_app_service_plan_ids) == 0 ? "WARNING [ex-06]: No AOAI accounts or App Service Plans are wired to EX-06 short-term usage metric alerts (only Log Analytics daily ingestion spike is active)." : "",
     var.enable_mandatory_35_monitoring && !var.enable_mandatory_subscription_budget ? "INFO [ex-06]: enable_mandatory_subscription_budget=false; subscription budget alerts (80%/100%) are not provisioned (usage metrics still active if targets supplied)." : "",
     var.enable_mandatory_35_monitoring && !var.enable_mandatory_azure_policy_baseline ? "WARNING [al-08/al-10/al-18/pq-01/ex-09/ex-10]: enable_mandatory_azure_policy_baseline=false; DINE diagnostic policies and preventive guardrails are not assigned." : "",
-    var.enable_mandatory_35_monitoring && var.enable_mandatory_azure_policy_baseline && var.mandatory_policy_enforcement_mode == "Audit" ? "INFO [al-08/al-10/al-18/ex-04]: mandatory_policy_enforcement_mode='Audit' records drift only; switch to 'Deny' after soak for preventive blocking." : "",
-    "EXTERNAL_PREREQ [ex-01/ex-02/ex-07/ex-08]: Tenant-level Entra ID Diagnostic Settings (SigninLogs, AuditLogs, NonInteractive, SP/MI logs) and Entra ID P2 (AADUserRiskEvents) cannot be deployed at subscription scope and must be verified manually.",
-    "EXTERNAL_PREREQ [pq-01/pq-03/ex-09/ex-10]: After terraform apply, run Azure Policy Remediation Tasks for all 5 fdai-mon-baseline DINE policies (Activity Log, App Service, App Service Slots, Key Vault, AOAI) to attach diagnostics to pre-existing resources.",
+    var.enable_mandatory_35_monitoring && var.enable_mandatory_azure_policy_baseline && var.mandatory_policy_enforcement_mode == "Audit" ? "INFO [al-08/al-10/al-18/ex-04]: mandatory_policy_enforcement_mode='Audit' records drift only; switch to 'Deny' after soak (note: Deny on GuardWebAppVnetRouteAll blocks non-VNet-integrated sites)." : "",
+    "EXTERNAL_PREREQ [al-12/ex-01/ex-02/ex-07/ex-08]: Tenant-level Entra ID Diagnostic Settings (SigninLogs, AuditLogs incl. root ElevateAccess, NonInteractive, SP/MI logs) and Entra ID P2 (AADUserRiskEvents) cannot be deployed at subscription scope and must be verified manually.",
+    "EXTERNAL_PREREQ [pq-01/pq-03/ex-09/ex-10]: After terraform apply, run Azure Policy Remediation Tasks for all 6 fdai-mon-baseline DINE policies (Activity Log, App Service, App Service Slots, Function Apps, Key Vault, AOAI) to attach diagnostics to pre-existing resources.",
+    "EXTERNAL_PREREQ [pq-01/ex-03/ex-08/ex-09/ex-10]: Azure Monitor Scheduled Query Rules v2 enforce a P2D (48h) max lookback; full 14-day baselines and >48h stopped-app tracking require FDAI Control Plane PostgreSQL observer (/evaluate + mandatory_monitoring_core_service_config wired into infra/services/core-control-plane) or Microsoft Sentinel (P14D).",
     "EXTERNAL_PREREQ [ex-04]: Ensure Azure Firewall diagnostics and/or VNet Flow Logs (Traffic Analytics -> NTANetAnalytics) are enabled in the Log Analytics workspace.",
   ])
 }

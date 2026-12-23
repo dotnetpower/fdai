@@ -75,6 +75,7 @@ pub struct MandatoryMonitoringRuntimeContext {
     pub policy_source: String,
     pub policy_load_error: Option<String>,
     pub webhook_auth_configured: bool,
+    pub webhook_entra_auth_available: bool,
     pub live_observer_connected: bool,
     pub log_observer_error: Option<String>,
     pub observed_tables: Vec<TelemetryTableHealth>,
@@ -128,6 +129,19 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             summary_ko: s("PQ-03 (3) 선택 항목(신규 .py/.ps1/.sh, i<5자리>, 비인가 WebJobs, 실행 중 프로세스, Stopped trace)은 정책상 기본 비활성화(Opt-in) 상태입니다."),
             remediation_en: s("Set FDAI_MANDATORY_KUDU_PROBE_ENABLED=true (or enable_kudu_artifact_probe=true) and ensure Entra Bearer SCM access without Private Endpoint blockage."),
             remediation_ko: s("필요 시 FDAI_MANDATORY_KUDU_PROBE_ENABLED=true로 활성화하고, SCM Entra Bearer 권한 및 Private Endpoint 접근 경로를 확인하세요."),
+        });
+    } else if policy.approved_webjobs.is_empty() {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("empty_approved_webjobs"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("allowlist_config"),
+            policy_key: s("approved_webjobs"),
+            auto_detectable: true,
+            affected_controls: vec_s(&["fdai.mon.pq-03"]),
+            summary_en: s("enable_kudu_artifact_probe=true but approved_webjobs is empty; every observed WebJob will alert as unauthorized."),
+            summary_ko: s("Kudu 프로브가 활성화되었으나 approved_webjobs 목록이 비어 있어 모든 WebJob이 비인가 경보로 탐지됩니다."),
+            remediation_en: s("Populate approved_webjobs in policy JSON with authorized WebJob names."),
+            remediation_ko: s("정책 JSON의 approved_webjobs에 승인된 WebJob 이름을 등록하세요."),
         });
     }
 
@@ -343,13 +357,14 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
             policy_key: s("entra_tenant_diagnostics"),
             auto_detectable: false,
             affected_controls: vec_s(&[
+                "fdai.mon.al-12",
                 "fdai.mon.ex-01",
                 "fdai.mon.ex-02",
                 "fdai.mon.ex-07",
                 "fdai.mon.ex-08",
             ]),
-            summary_en: s("Entra ID logs (SigninLogs, AuditLogs, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs) are tenant-scoped and cannot be enabled via subscription Azure Policy."),
-            summary_ko: s("Entra ID 로그(SigninLogs, AuditLogs, SP/MI 로그인 로그)는 테넌트 수준 설정이므로 구독 Azure Policy로 자동 배포되지 않습니다. 미연동 시 EX-01/02/07/08이 탐지되지 않습니다."),
+            summary_en: s("Entra ID logs (SigninLogs, AuditLogs including tenant-root elevateAccess, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs) are tenant-scoped and cannot be enabled via subscription Azure Policy."),
+            summary_ko: s("Entra ID 로그(SigninLogs, 테넌트 루트 elevateAccess가 기록되는 AuditLogs, SP/MI 로그인 로그)는 테넌트 수준 설정이므로 구독 Azure Policy로 자동 배포되지 않습니다. 미연동 시 AL-12 및 EX-01/02/07/08이 탐지되지 않습니다."),
             remediation_en: s("Configure Entra ID -> Monitoring -> Diagnostic settings at the Tenant level to stream all Sign-In and Audit log categories to Log Analytics."),
             remediation_ko: s("Entra ID 테넌트 진단 설정에서 SigninLogs, NonInteractive, ServicePrincipal, ManagedIdentity, AuditLogs를 중앙 Log Analytics로 전송하도록 구성하세요."),
         },
@@ -377,10 +392,28 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
                 "fdai.mon.ex-09",
                 "fdai.mon.ex-10",
             ]),
-            summary_en: s("Azure Policy DeployIfNotExists (DINE) only auto-configures diagnostic settings on newly created resources; pre-existing App Services, Deployment Slots, Key Vaults, and AOAI accounts require a one-time Policy Remediation Task."),
-            summary_ko: s("Azure Policy DINE 정책은 신규 리소스에만 자동 적용되며, 기존 App Service·배포 슬롯·Key Vault·AOAI 리소스는 정책 Remediation Task를 1회 실행해야 진단 로그가 수집됩니다."),
-            remediation_en: s("Run Azure Policy Remediation Tasks for all 5 fdai-mon-baseline DINE policies (DineActivityLogExport, DineAppServiceDiagnostics, DineAppServiceSlotDiagnostics, DineKeyVaultDiagnostics, DineAoaiDiagnostics) after terraform apply."),
-            remediation_ko: s("terraform apply 후 fdai-mon-baseline 이니셔티브의 5개 DINE 정책(Activity Log, App Service, App Service Slot, Key Vault, AOAI)에 대해 기존 리소스 Remediation Task를 실행하세요."),
+            summary_en: s("Azure Policy DeployIfNotExists (DINE) only auto-configures diagnostic settings on newly created resources; pre-existing App Services, Deployment Slots, Function Apps, Key Vaults, and AOAI accounts require a one-time Policy Remediation Task."),
+            summary_ko: s("Azure Policy DINE 정책은 신규 리소스에만 자동 적용되며, 기존 App Service·배포 슬롯·Function App·Key Vault·AOAI 리소스는 정책 Remediation Task를 1회 실행해야 진단 로그가 수집됩니다."),
+            remediation_en: s("Run Azure Policy Remediation Tasks for all 6 fdai-mon-baseline DINE policies (DineActivityLogExport, DineAppServiceDiagnostics, DineAppServiceSlotDiagnostics, DineFunctionAppDiagnostics, DineKeyVaultDiagnostics, DineAoaiDiagnostics) after terraform apply."),
+            remediation_ko: s("terraform apply 후 fdai-mon-baseline 이니셔티브의 6개 DINE 정책(Activity Log, App Service, App Service Slot, Function App, Key Vault, AOAI)에 대해 기존 리소스 Remediation Task를 실행하세요."),
+        },
+        PolicyReadinessAdvisory {
+            code: s("prereq_azure_monitor_log_alert_p2d_limit"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("external_azure_prerequisite"),
+            policy_key: s("azure_monitor_query_time_range_p2d"),
+            auto_detectable: false,
+            affected_controls: vec_s(&[
+                "fdai.mon.pq-01",
+                "fdai.mon.ex-03",
+                "fdai.mon.ex-08",
+                "fdai.mon.ex-09",
+                "fdai.mon.ex-10",
+            ]),
+            summary_en: s("Azure Monitor Scheduled Query Rules v2 enforce a hard P2D (48h) query_time_range_override limit; native Azure Monitor KQL alerts run on a 48h baseline, while full 14-day baselines and >48h stopped-app state require FDAI PostgreSQL observer (/evaluate) or Microsoft Sentinel (P14D)."),
+            summary_ko: s("Azure Monitor Scheduled Query Rules v2는 플랫폼 상한이 P2D(48시간)이므로 네이티브 KQL 알람은 48시간 기준선으로 동작하며, 완전한 14일 기준선 및 48시간 초과 정지 앱 추적은 FDAI PostgreSQL 옵저버(/evaluate) 또는 Microsoft Sentinel(P14D) 연동이 필요합니다."),
+            remediation_en: s("Wire mandatory_monitoring_core_service_config into infra/services/core-control-plane with PostgreSQL persistence and feed ARG/metric baselines, or mirror 14d rules in Microsoft Sentinel."),
+            remediation_ko: s("infra/services/core-control-plane에 mandatory_monitoring_core_service_config와 PostgreSQL을 연결해 14일 기준선·ARG 스냅샷을 유지하거나 Microsoft Sentinel(P14D)을 병행하세요."),
         },
         PolicyReadinessAdvisory {
             code: s("prereq_network_egress_telemetry"),
@@ -435,6 +468,14 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
 
 fn control_external_prereqs(control_id: &str) -> (Vec<String>, Vec<String>) {
     match control_id {
+        "fdai.mon.al-12" => (
+            vec_s(&[
+                "Tenant-root Microsoft.Authorization/elevateAccess/action is logged in Entra Directory AuditLogs (not subscription Activity Log); ensure Tenant AuditLogs -> Log Analytics is enabled for al-12-elevate-access-audit",
+            ]),
+            vec_s(&[
+                "전역 관리자 권한 상승(elevateAccess)은 구독 Activity Log가 아닌 Entra 테넌트 AuditLogs에 기록되므로 AuditLogs -> Log Analytics 연동 필요",
+            ]),
+        ),
         "fdai.mon.pq-01" => (
             vec_s(&[
                 "App Service Diagnostic Settings (AppServiceHTTPLogs + AllMetrics) remediated for existing apps",
@@ -556,7 +597,7 @@ fn silent_table_affected_controls(table_name: &str) -> Vec<&'static str> {
         "appserviceauditlogs" => vec!["fdai.mon.pq-03"],
         "signinlogs" | "aadnoninteractiveusersigninlogs" => vec!["fdai.mon.ex-01", "fdai.mon.ex-02"],
         "aaduserriskevents" => vec!["fdai.mon.ex-01"],
-        "auditlogs" => vec!["fdai.mon.ex-02", "fdai.mon.ex-07"],
+        "auditlogs" => vec!["fdai.mon.al-12", "fdai.mon.ex-02", "fdai.mon.ex-07"],
         "aadserviceprincipalsigninlogs" | "aadmanagedidentitysigninlogs" => vec!["fdai.mon.ex-08"],
         "azurediagnostics" => vec!["fdai.mon.ex-09", "fdai.mon.ex-10"],
         "azfwapplicationrule" | "azfwdnsquery" | "ntanetanalytics" => vec!["fdai.mon.ex-04"],
@@ -678,31 +719,60 @@ pub fn evaluate_mandatory_monitoring_readiness(
     }
 
     if !ctx.webhook_auth_configured {
-        advisories.push(PolicyReadinessAdvisory {
-            code: s("webhook_auth_not_configured"),
-            severity: ReadinessAdvisorySeverity::Warning,
-            category: s("durability_security"),
-            policy_key: s("FDAI_MANDATORY_WEBHOOK_TOKEN"),
-            auto_detectable: true,
-            affected_controls: vec_s(&[
-                "fdai.mon.al-01",
-                "fdai.mon.al-02",
-                "fdai.mon.al-03",
-                "fdai.mon.al-04",
-                "fdai.mon.al-05",
-                "fdai.mon.al-06",
-                "fdai.mon.al-08",
-                "fdai.mon.al-10",
-                "fdai.mon.al-14",
-                "fdai.mon.al-19",
-                "fdai.mon.al-20",
-                "fdai.mon.ex-05",
-            ]),
-            summary_en: s("Dedicated FDAI_MANDATORY_WEBHOOK_TOKEN is not set; Azure Monitor Action Group webhooks cannot send custom headers and must either pass ?code= with FDAI_MANDATORY_WEBHOOK_TOKEN or use Entra aad_auth Bearer JWT."),
-            summary_ko: s("전용 웹훅 인증 토큰(FDAI_MANDATORY_WEBHOOK_TOKEN)이 미설정 상태입니다. Azure Monitor Action Group 웹훅은 커스텀 헤더를 지원하지 않으므로 ?code= 공유 토큰 또는 Entra aad_auth Bearer JWT 인증을 구성해야 합니다."),
-            remediation_en: s("Set FDAI_MANDATORY_WEBHOOK_TOKEN (with ?code=<secret> on the HTTPS Action Group webhook URI) or configure mandatory_webhook_aad_object_id (Entra aad_auth)."),
-            remediation_ko: s("FDAI_MANDATORY_WEBHOOK_TOKEN(?code=<시크릿> HTTPS URI 연동) 또는 mandatory_webhook_aad_object_id(Entra aad_auth)를 구성하세요."),
-        });
+        let webhook_affected = vec_s(&[
+            "fdai.mon.al-01",
+            "fdai.mon.al-02",
+            "fdai.mon.al-03",
+            "fdai.mon.al-04",
+            "fdai.mon.al-05",
+            "fdai.mon.al-06",
+            "fdai.mon.al-08",
+            "fdai.mon.al-10",
+            "fdai.mon.al-14",
+            "fdai.mon.al-19",
+            "fdai.mon.al-20",
+            "fdai.mon.ex-05",
+        ]);
+        if ctx.live_observer_connected && !ctx.webhook_entra_auth_available {
+            advisories.push(PolicyReadinessAdvisory {
+                code: s("webhook_auth_not_configured"),
+                severity: ReadinessAdvisorySeverity::Blocker,
+                category: s("durability_security"),
+                policy_key: s("FDAI_MANDATORY_WEBHOOK_TOKEN"),
+                auto_detectable: true,
+                affected_controls: webhook_affected,
+                summary_en: s("Neither FDAI_MANDATORY_WEBHOOK_TOKEN nor Entra OperatorAuthenticator JWT is configured; Azure Monitor webhook POSTs will fail with HTTP 503 auth_unavailable."),
+                summary_ko: s("FDAI_MANDATORY_WEBHOOK_TOKEN과 Entra JWT 인증(OperatorAuthenticator)이 모두 미설정 상태입니다. Azure Monitor 웹훅 요청이 HTTP 503으로 모두 거부됩니다."),
+                remediation_en: s("Set FDAI_MANDATORY_WEBHOOK_TOKEN (via Key Vault secret in infra/services/core-control-plane + ?code=<secret> on HTTPS Action Group URI) or configure Entra JWT OperatorAuthenticator + mandatory_webhook_aad_object_id."),
+                remediation_ko: s("infra/services/core-control-plane에 FDAI_MANDATORY_WEBHOOK_TOKEN(?code=<시크릿> HTTPS URI) 또는 Entra JWT 인증 + mandatory_webhook_aad_object_id를 구성하세요."),
+            });
+        } else if ctx.webhook_entra_auth_available {
+            advisories.push(PolicyReadinessAdvisory {
+                code: s("webhook_entra_aad_auth_only"),
+                severity: ReadinessAdvisorySeverity::Info,
+                category: s("durability_security"),
+                policy_key: s("mandatory_webhook_aad_object_id"),
+                auto_detectable: true,
+                affected_controls: webhook_affected,
+                summary_en: s("FDAI_MANDATORY_WEBHOOK_TOKEN is unset and webhook ingress relies on Entra aad_auth Bearer JWT; verify mandatory_webhook_aad_object_id is configured on Action Groups."),
+                summary_ko: s("공유 웹훅 토큰 대신 Entra aad_auth Bearer JWT 인증으로 동작 중입니다. Action Group에 mandatory_webhook_aad_object_id가 설정되어 있는지 확인하세요."),
+                remediation_en: s("Verify mandatory_webhook_aad_object_id, mandatory_webhook_aad_identifier_uri, and mandatory_webhook_aad_tenant_id on Azure Monitor Action Groups."),
+                remediation_ko: s("Azure Monitor Action Group의 aad_auth 설정(object_id, identifier_uri, tenant_id)을 확인하세요."),
+            });
+        } else {
+            advisories.push(PolicyReadinessAdvisory {
+                code: s("webhook_auth_not_configured"),
+                severity: ReadinessAdvisorySeverity::Warning,
+                category: s("durability_security"),
+                policy_key: s("FDAI_MANDATORY_WEBHOOK_TOKEN"),
+                auto_detectable: true,
+                affected_controls: webhook_affected,
+                summary_en: s("Dedicated FDAI_MANDATORY_WEBHOOK_TOKEN is not set; Azure Monitor Action Group webhooks cannot send custom headers and must either pass ?code= with FDAI_MANDATORY_WEBHOOK_TOKEN or use Entra aad_auth Bearer JWT."),
+                summary_ko: s("전용 웹훅 인증 토큰(FDAI_MANDATORY_WEBHOOK_TOKEN)이 미설정 상태입니다. Azure Monitor Action Group 웹훅은 커스텀 헤더를 지원하지 않으므로 ?code= 공유 토큰 또는 Entra aad_auth Bearer JWT 인증을 구성해야 합니다."),
+                remediation_en: s("Set FDAI_MANDATORY_WEBHOOK_TOKEN (with ?code=<secret> on the HTTPS Action Group webhook URI) or configure mandatory_webhook_aad_object_id (Entra aad_auth)."),
+                remediation_ko: s("FDAI_MANDATORY_WEBHOOK_TOKEN(?code=<시크릿> HTTPS URI 연동) 또는 mandatory_webhook_aad_object_id(Entra aad_auth)를 구성하세요."),
+            });
+        }
     }
 
     if let Some(err) = ctx.log_observer_error.as_deref().filter(|e| !e.trim().is_empty()) {
@@ -796,12 +866,20 @@ pub fn evaluate_mandatory_monitoring_readiness(
             .iter()
             .any(|a| a.category == "external_azure_prerequisite");
 
+        let policy_load_failed = ctx
+            .policy_load_error
+            .as_deref()
+            .is_some_and(|e| !e.trim().is_empty());
+
         let operational_state = if !ctx.observer_enabled {
             disabled_by_policy_count += 1;
             ControlOperationalState::DisabledByPolicy
         } else if silent_controls.contains(cid) {
             degraded_silence_count += 1;
             ControlOperationalState::DegradedTelemetrySilence
+        } else if policy_load_failed {
+            needs_configuration_count += 1;
+            ControlOperationalState::NeedsPolicyConfiguration
         } else if eval_status == MandatoryEvaluationStatus::Unobserved {
             if has_config_gap {
                 needs_configuration_count += 1;

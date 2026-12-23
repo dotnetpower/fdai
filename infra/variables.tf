@@ -2455,9 +2455,9 @@ variable "mandatory_monthly_budget_amount" {
 }
 
 variable "mandatory_budget_start_date" {
-  description = "First day of the active billing month (YYYY-MM-01T00:00:00Z) for the EX-06 subscription budget."
+  description = "Optional first day of the active billing month (YYYY-MM-01T00:00:00Z) for the EX-06 subscription budget; leave empty to default to the active deployment month."
   type        = string
-  default     = "2026-01-01T00:00:00Z"
+  default     = ""
 }
 
 variable "mandatory_budget_contact_emails" {

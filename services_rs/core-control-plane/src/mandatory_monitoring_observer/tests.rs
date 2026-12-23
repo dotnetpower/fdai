@@ -575,6 +575,75 @@ async fn audit_bug01_bug02_bug07_webhook_auth_rolling_correlation_diag_logs_and_
     assert_eq!(sq_resolved.dispatch_action, "suppressed");
     assert_eq!(sq_resolved.reason, "azure_monitor_alert_resolved");
 
+    // 9. P4-08 / P4-09: `aoai-gen-surge`, `al-12-elevate-access-audit`, and unmapped Log/Metric
+    //    alerts must route to real control IDs and increment `operational_alerts_emitted` (never
+    //    silently dropped via `fdai.mon.ex-05`).
+    let emitted_before = state.lane_metrics.read().await.operational_alerts_emitted;
+    let gen_surge_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "cost-fdai-prod-aoai-gen-surge-core_llm",
+                "monitoringService": "Platform",
+                "severity": "Sev1",
+                "monitorCondition": "Fired",
+                "firedDateTime": "2026-01-15T02:50:00Z",
+                "alertTargetIDs": ["/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-1"]
+            },
+            "alertContext": {}
+        }
+    });
+    let gen_res = state
+        .ingest_azure_alert_webhook_at(&gen_surge_payload, base_ts + 120_000)
+        .await;
+    assert_eq!(gen_res.violated_control_ids, vec!["fdai.mon.ex-06"]);
+    assert_eq!(gen_res.dispatch_action, "dispatch_teams_sms");
+
+    let al12_audit_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "sq-fdai-prod-al-12-elevate-access-audit",
+                "monitoringService": "Log Alerts V2",
+                "severity": "Sev1",
+                "monitorCondition": "Fired",
+                "firedDateTime": "2026-01-15T02:55:00Z"
+            },
+            "alertContext": {}
+        }
+    });
+    let al12_res = state
+        .ingest_azure_alert_webhook_at(&al12_audit_payload, base_ts + 180_000)
+        .await;
+    assert_eq!(al12_res.violated_control_ids, vec!["fdai.mon.al-12"]);
+    assert_eq!(al12_res.dispatch_action, "dispatch_teams_sms");
+
+    let unmapped_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "custom-org-alert-rule-xyz",
+                "monitoringService": "Log Alerts V2",
+                "severity": "Sev2",
+                "monitorCondition": "Fired",
+                "firedDateTime": "2026-01-15T03:00:00Z"
+            },
+            "alertContext": {}
+        }
+    });
+    let unmapped_res = state
+        .ingest_azure_alert_webhook_at(&unmapped_payload, base_ts + 240_000)
+        .await;
+    assert_eq!(
+        unmapped_res.violated_control_ids,
+        vec!["fdai.mon.unmapped_azure_alert"]
+    );
+    assert_eq!(
+        state.lane_metrics.read().await.operational_alerts_emitted,
+        emitted_before + 3,
+        "aoai-gen-surge, al-12-elevate-access-audit, and unmapped alerts must never be silently dropped"
+    );
+
     let sched_state = MandatoryMonitoringObserverState::new(MandatoryMonitoringObserverConfig {
         enabled: true,
         scheduler_enabled: true,

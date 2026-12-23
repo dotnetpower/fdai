@@ -8,11 +8,15 @@
 #   with an opt-in least-privilege Custom RBAC Role (explicitly forbidding `*/delete`) and defaults to `DryRun = $true`.
 
 locals {
+  effective_budget_start_date = trimspace(var.budget_start_date) != "" ? trimspace(var.budget_start_date) : formatdate("YYYY-MM-01T00:00:00Z", plantimestamp())
+  create_automation_dns_zone  = var.private_endpoint_subnet_id != "" && var.vnet_id != ""
+
   governed_containment_runbook_script = <<-PS1
     <#
       .SYNOPSIS
-      FDAI EX-06 Governed Short-Term High-Cost Containment Runbook.
-      Defaults to DryRun=$true and requires FDAI RiskGate two-phase audit and idempotency tokens.
+      FDAI EX-06 Governed Short-Term High-Cost Containment Runbook (PowerShell 7.2).
+      Defaults to DryRun=$true, uses only built-in Az.Accounts Invoke-AzRestMethod (zero external Az module
+      dependencies), and requires FDAI RiskGate two-phase audit and idempotency tokens (P4-06).
     #>
     param(
       [Parameter(Mandatory=$true)][string]$ProposalId,
@@ -22,7 +26,7 @@ locals {
       [Parameter(Mandatory=$true)][string]$TwoPhaseAuditToken,
       [Parameter(Mandatory=$true)][string]$AuthorizationRef,
       [string]$DeploymentName = "",
-      [int]$MinSafeCapacity = 0,
+      [int]$MinSafeCapacity = 1,
       [int]$MaxBlastRadius = 5,
       [bool]$DryRun = $true
     )
@@ -34,63 +38,78 @@ locals {
     if ([string]::IsNullOrWhiteSpace($IdempotencyKey) -or [string]::IsNullOrWhiteSpace($TwoPhaseAuditToken)) {
       throw "Missing required FDAI idempotency or two-phase audit token."
     }
-    if ($Action -eq "scale_aoai_deployment_to_zero" -and [string]::IsNullOrWhiteSpace($DeploymentName)) {
-      throw "Explicit DeploymentName parameter is required for scale_aoai_deployment_to_zero."
-    }
-    if ($MinSafeCapacity -lt 0) {
-      throw "MinSafeCapacity must be >= 0."
+    if ($Action -eq "scale_aoai_deployment_to_zero") {
+      if ([string]::IsNullOrWhiteSpace($DeploymentName)) {
+        throw "Explicit DeploymentName parameter is required for scale_aoai_deployment_to_zero."
+      }
+      if ($MinSafeCapacity -lt 1) {
+        throw "Azure Cognitive Services ARM requires deployment SKU capacity >= 1 (received $MinSafeCapacity). Use disable_aoai_public_access for full network cut-off."
+      }
     }
 
     Connect-AzAccount -Identity | Out-Null
 
+    function Assert-ArmSuccess {
+      param($Response, [string]$Context)
+      if ($null -eq $Response -or $Response.StatusCode -lt 200 -or $Response.StatusCode -ge 300) {
+        throw "ARM request failed ($Context): status=$($Response.StatusCode) body=$($Response.Content)"
+      }
+    }
+
     $results = @()
     foreach ($rid in $TargetResourceIds) {
+      $cleanRid = $rid.Trim().TrimEnd("/")
+      if (-not $cleanRid.StartsWith("/subscriptions/", [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Invalid ARM resource ID: $cleanRid"
+      }
       if ($DryRun) {
         $results += [pscustomobject]@{
-          proposalId     = $ProposalId
-          action         = $Action
-          resourceId     = $rid
-          deploymentName = $DeploymentName
-          dryRun         = $true
-          status         = "dry_run_validated"
+          proposalId      = $ProposalId
+          action          = $Action
+          resourceId      = $cleanRid
+          deploymentName  = $DeploymentName
+          minSafeCapacity = $MinSafeCapacity
+          dryRun          = $true
+          status          = "dry_run_validated"
         }
         continue
       }
 
       switch ($Action) {
         "stop_app_service" {
-          $res = Get-AzResource -ResourceId $rid
-          if ($rid -match '/sites/([^/]+)/slots/([^/]+)$') {
-            Stop-AzWebAppSlot -ResourceGroupName $res.ResourceGroupName -Name $Matches[1] -Slot $Matches[2] | Out-Null
-          } else {
-            Stop-AzWebApp -ResourceGroupName $res.ResourceGroupName -Name $res.Name | Out-Null
-          }
+          $resp = Invoke-AzRestMethod -Path "$cleanRid/stop?api-version=2023-12-01" -Method POST
+          Assert-ArmSuccess -Response $resp -Context "stop_app_service:$cleanRid"
         }
         "disable_aoai_public_access" {
-          $res = Get-AzResource -ResourceId $rid
-          Update-AzCognitiveServicesAccount -ResourceGroupName $res.ResourceGroupName -Name $res.Name -PublicNetworkAccess Disabled | Out-Null
+          $payload = '{"properties":{"publicNetworkAccess":"Disabled"}}'
+          $resp = Invoke-AzRestMethod -Path "$($cleanRid)?api-version=2024-10-01" -Method PATCH -Payload $payload
+          Assert-ArmSuccess -Response $resp -Context "disable_aoai_public_access:$cleanRid"
         }
         "scale_aoai_deployment_to_zero" {
-          $res = Get-AzResource -ResourceId $rid
-          $dep = Get-AzCognitiveServicesAccountDeployment -ResourceGroupName $res.ResourceGroupName -AccountName $res.Name -Name $DeploymentName
-          $sku = New-Object -TypeName Microsoft.Azure.Management.CognitiveServices.Models.Sku -Property @{
-            Name     = $dep.Sku.Name
-            Capacity = $MinSafeCapacity
-          }
-          New-AzCognitiveServicesAccountDeployment `
-            -ResourceGroupName $res.ResourceGroupName `
-            -AccountName $res.Name `
-            -Name $DeploymentName `
-            -Properties $dep.Properties `
-            -Sku $sku | Out-Null
+          $depPath = "$cleanRid/deployments/$($DeploymentName)?api-version=2024-10-01"
+          $getResp = Invoke-AzRestMethod -Path $depPath -Method GET
+          Assert-ArmSuccess -Response $getResp -Context "get_aoai_deployment:$depPath"
+          $depObj = $getResp.Content | ConvertFrom-Json -Depth 10
+          $putBody = @{
+            sku = @{
+              name     = $depObj.sku.name
+              capacity = $MinSafeCapacity
+            }
+            properties = @{
+              model = $depObj.properties.model
+            }
+          } | ConvertTo-Json -Depth 10 -Compress
+          $putResp = Invoke-AzRestMethod -Path $depPath -Method PUT -Payload $putBody
+          Assert-ArmSuccess -Response $putResp -Context "scale_aoai_deployment:$depPath"
         }
       }
 
       $results += [pscustomobject]@{
         proposalId       = $ProposalId
         action           = $Action
-        resourceId       = $rid
+        resourceId       = $cleanRid
         deploymentName   = $DeploymentName
+        minSafeCapacity  = $MinSafeCapacity
         dryRun           = $false
         authorizationRef = $AuthorizationRef
         idempotencyKey   = $IdempotencyKey
@@ -172,9 +191,42 @@ resource "azurerm_role_assignment" "cost_containment_executor" {
   principal_type     = "ServicePrincipal"
 }
 
-# P2-4 / P3-05: Dedicated Private Endpoints for closed-network Automation Account execution.
-# Azure Automation allows only 1 subresource groupId per Private Endpoint, so Webhook and
-# DSCAndHybridWorker MUST be provisioned as separate Private Endpoints.
+# P2-4 / P3-05 / P4-06: Dedicated Private Endpoints + Private DNS Zone (`privatelink.azure-automation.net`)
+# for closed-network Automation Account execution. Azure Automation allows only 1 subresource groupId per
+# Private Endpoint, so Webhook and DSCAndHybridWorker MUST be provisioned as separate Private Endpoints.
+resource "azurerm_private_dns_zone" "automation" {
+  count               = local.create_automation_dns_zone ? 1 : 0
+  name                = "privatelink.azure-automation.net"
+  resource_group_name = var.resource_group_name
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+
+  lifecycle {
+    ignore_changes = [tags]
+  }
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "automation" {
+  count                 = local.create_automation_dns_zone ? 1 : 0
+  name                  = "${var.name_prefix}-aa-dns-link"
+  resource_group_name   = var.resource_group_name
+  private_dns_zone_name = azurerm_private_dns_zone.automation[0].name
+  virtual_network_id    = var.vnet_id
+  registration_enabled  = false
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+
+  lifecycle {
+    ignore_changes = [tags]
+  }
+}
+
 resource "azurerm_private_endpoint" "automation_webhook" {
   count               = var.private_endpoint_subnet_id != "" ? 1 : 0
   name                = "${var.name_prefix}-aa-wh-pe"
@@ -187,6 +239,14 @@ resource "azurerm_private_endpoint" "automation_webhook" {
     private_connection_resource_id = azurerm_automation_account.cost_guard.id
     subresource_names              = ["Webhook"]
     is_manual_connection           = false
+  }
+
+  dynamic "private_dns_zone_group" {
+    for_each = local.create_automation_dns_zone ? [1] : []
+    content {
+      name                 = "automation-dns-group"
+      private_dns_zone_ids = [azurerm_private_dns_zone.automation[0].id]
+    }
   }
 
   tags = merge(var.tags, {
@@ -207,6 +267,14 @@ resource "azurerm_private_endpoint" "automation_hybrid_worker" {
     private_connection_resource_id = azurerm_automation_account.cost_guard.id
     subresource_names              = ["DSCAndHybridWorker"]
     is_manual_connection           = false
+  }
+
+  dynamic "private_dns_zone_group" {
+    for_each = local.create_automation_dns_zone ? [1] : []
+    content {
+      name                 = "automation-hw-dns-group"
+      private_dns_zone_ids = [azurerm_private_dns_zone.automation[0].id]
+    }
   }
 
   tags = merge(var.tags, {
@@ -364,7 +432,11 @@ resource "azurerm_consumption_budget_subscription" "monthly_guard" {
   time_grain      = "Monthly"
 
   time_period {
-    start_date = var.budget_start_date
+    start_date = local.effective_budget_start_date
+  }
+
+  lifecycle {
+    ignore_changes = [time_period[0].start_date]
   }
 
   notification {

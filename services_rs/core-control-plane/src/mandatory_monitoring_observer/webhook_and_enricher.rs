@@ -302,7 +302,7 @@ fn map_alert_rule_to_mandatory_control_id(alert_rule: &str) -> Option<&'static s
     if lower.is_empty() {
         return None;
     }
-    const PATTERNS: [(&str, &str); 15] = [
+    const PATTERNS: [(&str, &str); 38] = [
         ("pq-01", "fdai.mon.pq-01"),
         ("pq-02", "fdai.mon.pq-02"),
         ("pq-03", "fdai.mon.pq-03"),
@@ -316,8 +316,31 @@ fn map_alert_rule_to_mandatory_control_id(alert_rule: &str) -> Option<&'static s
         ("ex-09", "fdai.mon.ex-09"),
         ("ex-10", "fdai.mon.ex-10"),
         ("ex-11", "fdai.mon.ex-11"),
+        ("al-01", "fdai.mon.al-01"),
+        ("al-02", "fdai.mon.al-02"),
+        ("al-03", "fdai.mon.al-03"),
+        ("al-04", "fdai.mon.al-04"),
+        ("al-05", "fdai.mon.al-05"),
+        ("al-06", "fdai.mon.al-06"),
+        ("al-07", "fdai.mon.al-07"),
+        ("al-08", "fdai.mon.al-08"),
+        ("al-09", "fdai.mon.al-09"),
+        ("al-10", "fdai.mon.al-10"),
+        ("al-11", "fdai.mon.al-11"),
+        ("al-12", "fdai.mon.al-12"),
+        ("al-13", "fdai.mon.al-13"),
+        ("al-14", "fdai.mon.al-14"),
+        ("al-15", "fdai.mon.al-15"),
+        ("al-16", "fdai.mon.al-16"),
+        ("al-17", "fdai.mon.al-17"),
+        ("al-18", "fdai.mon.al-18"),
+        ("al-19", "fdai.mon.al-19"),
+        ("al-20", "fdai.mon.al-20"),
+        ("al-21", "fdai.mon.al-21"),
         ("al-recon", "fdai.mon.al-14"),
+        ("aoai-gen-surge", "fdai.mon.ex-06"),
         ("aoai-surge", "fdai.mon.ex-06"),
+        ("elevate-access", "fdai.mon.al-12"),
     ];
     for (needle, cid) in PATTERNS {
         if lower.contains(needle) {
@@ -366,7 +389,9 @@ fn evaluate_non_activity_log_alert(
         });
     }
 
-    let cid = control_id.unwrap_or("fdai.mon.ex-05");
+    // Never fall back to `fdai.mon.ex-05`, which is reserved for synthetic High Activity Log
+    // routing summaries and skipped by `emit_findings_to_operational_dispatcher` (P4-09).
+    let cid = control_id.unwrap_or("fdai.mon.unmapped_azure_alert");
     let sev_raw = str_at(essentials, "/severity").to_ascii_lowercase();
     let is_high = matches!(sev_raw.as_str(), "sev0" | "sev1");
     let priority = if is_high {

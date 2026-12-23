@@ -37,9 +37,9 @@ variable "monthly_budget_amount" {
 }
 
 variable "budget_start_date" {
-  description = "First day of the month (YYYY-MM-01T00:00:00Z) for the consumption budget time period."
+  description = "Optional first day of the month (YYYY-MM-01T00:00:00Z) for the consumption budget; leave empty to default to the active deployment month."
   type        = string
-  default     = "2026-01-01T00:00:00Z"
+  default     = ""
 }
 
 variable "budget_contact_emails" {
@@ -97,7 +97,13 @@ variable "enable_least_privilege_rbac" {
 }
 
 variable "private_endpoint_subnet_id" {
-  description = "Optional subnet ID to attach a Private Endpoint (Webhook/DSCAndHybridWorker) to the Automation Account when public_network_access_enabled = false."
+  description = "Optional subnet ID to attach Private Endpoints (Webhook / DSCAndHybridWorker) to the Automation Account when public_network_access_enabled = false."
+  type        = string
+  default     = ""
+}
+
+variable "vnet_id" {
+  description = "Optional VNet ARM ID linked to privatelink.azure-automation.net Private DNS Zone when private_endpoint_subnet_id is set."
   type        = string
   default     = ""
 }

@@ -397,7 +397,9 @@ impl MandatoryMonitoringObserverState {
         let mut pg_client = self.persistence.checkout_client().await;
         let mut emitted = 0_u64;
         for f in findings {
-            if f.status != MandatoryEvaluationStatus::Violated || f.control_id == "fdai.mon.ex-05" {
+            if f.status != MandatoryEvaluationStatus::Violated
+                || (f.control_id == "fdai.mon.ex-05" && f.actor == "fdai-alert-router")
+            {
                 continue;
             }
             let severity = match f.priority {
@@ -595,6 +597,7 @@ impl MandatoryMonitoringObserverState {
             policy_source: self.config.policy_source.clone(),
             policy_load_error: self.config.policy_load_error.clone(),
             webhook_auth_configured: self.config.webhook_auth_configured(),
+            webhook_entra_auth_available: OperatorAuthenticator::from_env().is_ok(),
             live_observer_connected: true,
             log_observer_error: self.last_log_observer_error.read().await.clone(),
             observed_tables: self.last_table_health.read().await.clone(),

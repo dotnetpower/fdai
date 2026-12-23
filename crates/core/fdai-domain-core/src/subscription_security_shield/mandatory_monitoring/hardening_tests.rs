@@ -133,7 +133,29 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
     assert!(tf_sq.contains("activityStartedApps"), "PQ-01a must subtract re-started apps from static ARG stopped list");
     assert!(tf_sq.contains("FwSpan >= 16777215"), "PQ-02 must enforce exact /8 IPv4 firewall span math");
     assert!(tf_sq.contains("identity_claim_appid_g"), "EX-09 must coalesce fallback Key Vault caller identities");
-    assert!(tf_sq.contains("skip_query_validation   = true"), "Scheduled Query Rules v2 must set skip_query_validation=true for fresh workspaces (P3-06)");
+    assert!(
+        tf_sq
+            .lines()
+            .any(|l| l.contains("skip_query_validation") && l.contains("= true")),
+        "Scheduled Query Rules v2 must set skip_query_validation=true for fresh workspaces (P3-06)"
+    );
+    assert!(
+        tf_sq.contains("query_time_range_override = \"P2D\""),
+        "Baseline Scheduled Query Rules must set query_time_range_override=P2D so Azure Monitor does not clip lookbacks to PT15M (P4-02)"
+    );
+    assert!(
+        tf_sq.contains("tostring(column_ifexists(\"identity_claim_oid_g\", \"\"))")
+            && !tf_sq.contains("tolower(identity_claim_oid_g)"),
+        "AzureDiagnostics guid columns must be safely coerced with tostring(column_ifexists(...)) to prevent SEM0026/SEM0100 (P4-01)"
+    );
+    assert!(
+        tf_sq.contains("al-12-elevate-access-audit"),
+        "AL-12 tenant-root elevateAccess must be covered by Entra AuditLogs Scheduled Query Rule (P4-08)"
+    );
+    assert!(
+        tf_sq.contains("contains \"/natgateways/\""),
+        "EX-04 NAT Gateway ByteCount metric must filter to /natgateways/ resources (P4-07)"
+    );
     assert!(tf_sq.contains("let appAge = AzureMetrics"), "PQ-01b must compute appAge so mature night-idle apps fire ZeroFloor (P3-09)");
 
     let tf_pol = std::fs::read_to_string(
@@ -153,12 +175,47 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
         "DINE App Service diagnostics must cover deployment slots"
     );
     assert!(
+        tf_pol.contains("dine_function_app_diagnostics")
+            && tf_pol.contains("notContains = \"functionapp\""),
+        "DINE App Service policies must exclude functionapp and provide dedicated Function App diagnostics (P4-05)"
+    );
+    assert!(
         tf_pol.contains("Microsoft.Web/sites/slots/siteConfig.vnetRouteAllEnabled"),
         "VNet route-all policy must cover deployment slots"
     );
     assert!(
         !tf_pol.contains("workspaceId  = { value = \"[parameters('workspaceId')]\" }"),
         "DINE policy deployment parameters must reference [parameters('logAnalyticsWorkspaceId')], never undefined workspaceId (P3-01)"
+    );
+
+    let tf_rb = std::fs::read_to_string(
+        root.join("infra/modules/observability/cost-spike-containment-runbook/main.tf"),
+    )
+    .expect("read cost-spike-containment-runbook/main.tf");
+    assert!(
+        tf_rb.contains("Invoke-AzRestMethod")
+            && tf_rb.contains("[int]$MinSafeCapacity = 1")
+            && tf_rb.contains("privatelink.azure-automation.net"),
+        "EX-06 runbook must use Invoke-AzRestMethod, enforce MinSafeCapacity>=1, and wire Automation Private DNS Zone (P4-06)"
+    );
+
+    let tf_ccp = std::fs::read_to_string(
+        root.join("infra/services/core-control-plane/modules/core-control-plane/main.tf"),
+    )
+    .expect("read core-control-plane service module main.tf");
+    assert!(
+        tf_ccp.contains("FDAI_MANDATORY_WEBHOOK_TOKEN")
+            && tf_ccp.contains("FDAI_MANDATORY_POLICY_JSON"),
+        "Standalone HTTP core-control-plane service must wire FDAI_MANDATORY_* and Key Vault webhook secret (P4-04)"
+    );
+
+    let tf_root_out = std::fs::read_to_string(root.join("infra/outputs.tf"))
+        .expect("read infra/outputs.tf");
+    assert!(
+        tf_root_out.contains("alert_rule_count")
+            && tf_root_out.contains("scheduled_query_rule_ids")
+            && tf_root_out.contains("mandatory_monitoring_core_service_config"),
+        "Root infra/outputs.tf must reference valid module outputs and expose mandatory_monitoring_core_service_config (P4-04/P4-11)"
     );
 
     let tf_def = std::fs::read_to_string(
@@ -852,13 +909,17 @@ fn audit_bug04_bug05_bug06_bug08_and_policy_readiness_never_false_green() {
     assert_eq!(rep.control_statuses.get("fdai.mon.al-10"), Some(&MandatoryEvaluationStatus::Compliant));
     assert_eq!(rep.control_statuses.get("fdai.mon.pq-01"), Some(&MandatoryEvaluationStatus::Abstained));
 
-    // 6. P3-07/P3-12: Log observer query error surfaces explicitly and DINE advisory lists all 5 policies.
+    // 6. P3-07/P3-12/P4-02/P4-05/P4-08/P4-10: Log observer query error, 6 DINE policies (incl. Function Apps),
+    //    P2D Azure Monitor limit advisory, AL-12 tenant AuditLogs prereq, live 503 webhook Blocker,
+    //    Entra-only Info distinction, policy_load_error control elevation, and Kudu empty_approved_webjobs.
     let readiness_log_err = evaluate_mandatory_monitoring_readiness(
         &default_policy,
         &MandatoryMonitoringRuntimeContext {
             observer_enabled: true,
             scheduler_enabled: true,
             live_observer_connected: true,
+            webhook_auth_configured: false,
+            webhook_entra_auth_available: false,
             log_observer_error: Some(String::from("403_missing_log_analytics_reader")),
             ..MandatoryMonitoringRuntimeContext::default()
         },
@@ -876,7 +937,74 @@ fn audit_bug04_bug05_bug06_bug08_and_policy_readiness_never_false_green() {
         .find(|a| a.code == "prereq_dine_existing_resource_remediation")
         .expect("DINE remediation advisory");
     assert!(
-        dine_adv.remediation_en.contains("DineAppServiceSlotDiagnostics"),
-        "DINE remediation advisory must include all 5 policies including App Service Slots"
+        dine_adv.remediation_en.contains("DineAppServiceSlotDiagnostics")
+            && dine_adv.remediation_en.contains("DineFunctionAppDiagnostics"),
+        "DINE remediation advisory must include all 6 policies including App Service Slots and Function Apps"
+    );
+    assert!(
+        readiness_log_err
+            .advisories
+            .iter()
+            .any(|a| a.code == "prereq_azure_monitor_log_alert_p2d_limit"),
+        "Azure Monitor Log Alerts v2 P2D (48h) ceiling must be explicitly surfaced to operators"
+    );
+    let al12_entry = readiness_log_err
+        .controls
+        .iter()
+        .find(|c| c.control_id == "fdai.mon.al-12")
+        .expect("fdai.mon.al-12 entry");
+    assert!(
+        al12_entry
+            .external_prerequisites_en
+            .iter()
+            .any(|p| p.contains("AuditLogs")),
+        "AL-12 must surface tenant-root Entra AuditLogs prerequisite"
+    );
+    let wh_blocker = readiness_log_err
+        .advisories
+        .iter()
+        .find(|a| a.code == "webhook_auth_not_configured")
+        .expect("missing both shared token and Entra auth on live observer must emit advisory");
+    assert_eq!(
+        wh_blocker.severity,
+        ReadinessAdvisorySeverity::Blocker,
+        "missing both shared token and Entra JWT auth causes HTTP 503 and must be a Blocker"
+    );
+
+    let readiness_entra_only = evaluate_mandatory_monitoring_readiness(
+        &MandatoryMonitoringPolicy {
+            enable_kudu_artifact_probe: true,
+            ..MandatoryMonitoringPolicy::default()
+        },
+        &MandatoryMonitoringRuntimeContext {
+            observer_enabled: true,
+            scheduler_enabled: true,
+            live_observer_connected: true,
+            webhook_auth_configured: false,
+            webhook_entra_auth_available: true,
+            policy_load_error: Some(String::from("invalid_json_at_line_1")),
+            ..MandatoryMonitoringRuntimeContext::default()
+        },
+    );
+    assert!(
+        readiness_entra_only
+            .advisories
+            .iter()
+            .any(|a| a.code == "webhook_entra_aad_auth_only"
+                && a.severity == ReadinessAdvisorySeverity::Info),
+        "Entra aad_auth without shared token should emit Info webhook_entra_aad_auth_only"
+    );
+    assert!(
+        readiness_entra_only
+            .advisories
+            .iter()
+            .any(|a| a.code == "empty_approved_webjobs"),
+        "enabled Kudu probe with empty approved_webjobs must surface advisory"
+    );
+    assert_eq!(readiness_entra_only.overall_status, "policy_load_failed");
+    assert_eq!(
+        readiness_entra_only.needs_configuration_count,
+        MANDATORY_CONTROL_COUNT,
+        "policy_load_error must elevate all 35 controls to NeedsPolicyConfiguration"
     );
 }

@@ -36,6 +36,7 @@ module "core_control_plane" {
   development_authority_profile_json       = var.development_authority_profile_json
   development_authority_executor_principal = var.development_authority_executor_principal
   operating_intent_source                  = var.operating_intent_source
+  mandatory_monitoring                     = var.mandatory_monitoring
   scaling                                  = var.scaling
   tags                                     = var.tags
 }
