@@ -45,7 +45,7 @@ Optional inputs:
 | `controller_base_url` | Empty; runtime uses `https://CONTAINER_APP_HOSTNAME`. An explicit value is an HTTPS origin. |
 | `vm_image_id` | Empty; Docker workers are explicitly unavailable. Accepts only an exact Azure Compute Gallery version; managed images and `latest` are unsupported. |
 | `vm_subnet_id`, `ssh_public_key` | Empty while Docker is unavailable. Enabling Docker requires an existing unpeered CI subnet and a public SSH key. |
-| `vm_size` | `Standard_D4ds_v4`; the four-vCPU alternatives are `Standard_D4s_v5`, `Standard_D4as_v5`, and `Standard_D4ads_v5`. Check quota and capacity before enabling up to 16 VM workers. |
+| `vm_size` | `Standard_D8ads_v5` (8 vCPU AMD, 32 GiB RAM, 300 GiB local NVMe); supported NVMe alternatives are `Standard_D8ds_v5`, `Standard_D16ads_v5`, and `Standard_D16ds_v5`. Check quota and capacity before enabling concurrent VM workers. |
 | `replica_timeout_seconds` | Fixed `86400`; a 24-hour platform ceiling, not a drain timer. The runtime rotates old idle workers only after a replacement is ready; CI jobs remain bounded to six hours. |
 | `controller_apply` | `false`; dispatch stays disabled until independently approved activation. |
 | `additional_tags` | Empty map; fixed ownership tags take precedence. |
@@ -74,7 +74,7 @@ ssh_public_key, cpu_budgets
 
 `resource_group` is the worker group. `jobs` maps `control` (1 vCPU / 2 GiB) and `general` (4 vCPU / 8 GiB) to their exact Manual Job
 names. `name_prefix` is `<name>-worker`. `cpu_budgets` is
-`{"container_cpu":66,"vm_cpu":16}`. The image includes `config/ci-runner-pools.json`; no external
+`{"container_cpu":66,"vm_cpu":32}`. The image includes `config/ci-runner-pools.json`; no external
 policy mount is configured.
 
 The controller receives `GITHUB_REPOSITORY`, `CONFIG_JSON`, `GITHUB_RUNNER_CREDENTIAL`,

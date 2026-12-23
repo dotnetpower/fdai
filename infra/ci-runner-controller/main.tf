@@ -40,7 +40,7 @@ locals {
     location          = var.location
     worker_image      = var.worker_image
     name_prefix       = local.name_prefix
-    cpu_budgets       = { container_cpu = 66, vm_cpu = 16 }
+    cpu_budgets       = { container_cpu = 66, vm_cpu = 32 }
   }
 }
 

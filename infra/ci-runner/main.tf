@@ -118,6 +118,9 @@ resource "azurerm_linux_virtual_machine" "ci" {
   resource_group_name             = azurerm_resource_group.ci.name
   location                        = var.location
   size                            = var.vm_size
+  priority                        = var.use_spot ? "Spot" : "Regular"
+  eviction_policy                 = var.use_spot ? "Deallocate" : null
+  max_bid_price                   = var.use_spot ? -1 : null
   admin_username                  = "ciadmin"
   disable_password_authentication = true
   network_interface_ids           = [azurerm_network_interface.ci.id]

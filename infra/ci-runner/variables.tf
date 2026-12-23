@@ -21,8 +21,19 @@ variable "ssh_public_key" {
 }
 
 variable "vm_size" {
-  type    = string
-  default = "Standard_D16ds_v4"
+  type        = string
+  default     = "Standard_D16ads_v5"
+  description = "NVMe-backed VM SKU with local temporary SSD (/mnt). Use Standard_D8ads_v5 for 1-2 listeners or Standard_D16ads_v5 for up to 5 listeners."
+  validation {
+    condition     = can(regex("^Standard_D(8|16|32)a?ds_v[456]$", var.vm_size))
+    error_message = "vm_size must be an NVMe-backed D-series SKU (8, 16, or 32 vCPU, v4-v6) so /mnt local temporary SSD is present."
+  }
+}
+
+variable "use_spot" {
+  type        = bool
+  default     = false
+  description = "Opt-in Azure Spot VM priority with Deallocate eviction policy for lower-cost ephemeral/retryable CI workloads."
 }
 
 variable "address_space" {
