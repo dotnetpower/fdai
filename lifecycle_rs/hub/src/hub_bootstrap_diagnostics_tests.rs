@@ -217,6 +217,58 @@ fn classify_bootstrap_failure_prefers_cli_argument_error_over_private_networking
             .unwrap_or("")
             .contains("Shorthand Syntax Error")
     );
+
+    let immutable_err = classify_bootstrap_failure(
+        "FDAI_STAGE_START=runtime_infra\n\
+         ERROR: FDAI_IMMUTABLE_DRIFT: ACA Environment 'cae-fdai-prod' — is public (internal=false) and cannot be converted to --network-mode full-private in place",
+    );
+    assert_eq!(immutable_err.category, "immutable_resource_drift");
+    assert!(!immutable_err.retryable);
+    assert!(
+        immutable_err
+            .error_detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("FDAI_IMMUTABLE_DRIFT")
+    );
+    assert!(immutable_err.remediation.contains("Automatic deletion is blocked"));
+    assert!(immutable_err.remediation_ko.contains("자동 삭제하지 않았으므로"));
+}
+
+#[test]
+fn embedded_deploy_scripts_implement_state_driven_reconcile_and_repair() {
+    for (name, script) in [
+        ("deploy-console-azure.sh", crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT),
+        (
+            "deploy-lifecycle-hub-azure.sh",
+            crate::hub_bootstrap_exec::EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
+        ),
+    ] {
+        assert!(
+            script.contains("emit_stage_repaired()"),
+            "{name} must emit FDAI_STAGE_REPAIRED markers on drift repair"
+        );
+        assert!(
+            script.contains("can_auto_skip_stage()"),
+            "{name} must support state-verified auto-skip even without --resume-from"
+        );
+        assert!(
+            script.contains("verify_private_endpoint_and_dns()"),
+            "{name} must verify PE provisioningState, target, and DNS zone group before skipping"
+        );
+        assert!(
+            script.contains("fail_immutable_drift()"),
+            "{name} must fail-closed on immutable stateful resource conflicts"
+        );
+        assert!(
+            script.contains("cleanup_failed_containerapp()"),
+            "{name} must auto-heal stateless Container Apps stuck in Failed provisioningState"
+        );
+        assert!(
+            script.contains("--force-reconcile)"),
+            "{name} must accept --force-reconcile flag"
+        );
+    }
 }
 
 #[test]

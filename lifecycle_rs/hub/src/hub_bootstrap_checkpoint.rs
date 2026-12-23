@@ -723,6 +723,7 @@ exit 0
             current_stage: Some(String::from("runtime_infra")),
             completed_stages: vec![String::from("providers_rg"), String::from("acr_images")],
             skipped_stages: Vec::new(),
+            repaired_stages: Vec::new(),
             failed_stage: None,
             resume_from_stage: None,
             stage_timings: init_stage_timings(

@@ -182,6 +182,7 @@ pub enum StageProgressEvent {
     Started(String),
     Completed(String),
     Skipped(String),
+    Repaired(String),
 }
 
 #[must_use]
@@ -201,6 +202,11 @@ pub fn parse_stage_marker(line: &str) -> Option<StageProgressEvent> {
         let id = rest.trim();
         if !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
             return Some(StageProgressEvent::Skipped(id.to_string()));
+        }
+    } else if let Some(rest) = trimmed.strip_prefix("FDAI_STAGE_REPAIRED=") {
+        let id = rest.trim();
+        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+            return Some(StageProgressEvent::Repaired(id.to_string()));
         }
     }
     None
@@ -268,7 +274,9 @@ pub fn resolve_failed_stage(
     for line in log_tail.lines() {
         match parse_stage_marker(line) {
             Some(StageProgressEvent::Started(id)) => last_started = Some(id),
-            Some(StageProgressEvent::Completed(id)) | Some(StageProgressEvent::Skipped(id)) => {
+            Some(StageProgressEvent::Completed(id))
+            | Some(StageProgressEvent::Skipped(id))
+            | Some(StageProgressEvent::Repaired(id)) => {
                 done_set.insert(id);
             }
             None => {}

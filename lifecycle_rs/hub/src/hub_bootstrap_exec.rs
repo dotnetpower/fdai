@@ -53,6 +53,8 @@ pub struct BootstrapExecutionRecord {
     #[serde(default)]
     pub skipped_stages: Vec<String>,
     #[serde(default)]
+    pub repaired_stages: Vec<String>,
+    #[serde(default)]
     pub failed_stage: Option<String>,
     #[serde(default)]
     pub resume_from_stage: Option<String>,
@@ -597,6 +599,21 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             false,
             "PostgreSQL connection or migration failed. Verify firewall rules and existing credentials without deleting persistent storage.",
             "PostgreSQL 접속 또는 마이그레이션에 실패했습니다. 영구 스토리지를 삭제하지 말고 방화벽과 기존 자격증명을 점검하세요.",
+            error_detail,
+            None,
+        );
+    }
+    if lower.contains("fdai_immutable_drift")
+        || lower.contains("cannot be converted to --network-mode")
+        || lower.contains("cannot be attached to a vnet in place")
+        || lower.contains("cannot change kind in place")
+        || lower.contains("cannot move region in place")
+    {
+        return simple_failure(
+            "immutable_resource_drift",
+            false,
+            "An existing stateful or immutable Azure resource conflicts with the requested installation configuration (see error detail below). Automatic deletion is blocked to protect data — choose a new resource group/name or remove the conflicting resource manually before resuming.",
+            "기존 Azure 리소스의 불변 속성(리전, 네트워크 모드, Storage 종류 또는 Failed 상태)이 현재 설치 설정과 충돌합니다(아래 오류 원문 참고). 데이터 보호를 위해 자동 삭제하지 않았으므로, 새 리소스 그룹/이름을 선택하거나 충돌 리소스를 수동 정리한 뒤 재개하세요.",
             error_detail,
             None,
         );

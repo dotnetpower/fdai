@@ -285,6 +285,7 @@ pub(super) fn handle_bind_hub_entra(
         current_stage: None,
         completed_stages: Vec::new(),
         skipped_stages: Vec::new(),
+        repaired_stages: Vec::new(),
         failed_stage: None,
         resume_from_stage: None,
         stage_timings: Vec::new(),

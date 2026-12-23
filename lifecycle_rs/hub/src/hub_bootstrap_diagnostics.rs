@@ -1388,6 +1388,11 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
                     combined_done.push(sk.clone());
                 }
             }
+            for rp in &exec.repaired_stages {
+                if !combined_done.iter().any(|c| c == rp) {
+                    combined_done.push(rp.clone());
+                }
+            }
             let completed_before = match resume_stage.as_deref() {
                 Some(st) => stages_before(&plan.install_target, st, &combined_done),
                 None => combined_done,
