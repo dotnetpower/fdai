@@ -295,6 +295,14 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
         "ensure_private_endpoint_and_dns must recreate stale Private Endpoints whose target changed"
     );
     assert!(
+        !script.contains("if ! az network private-endpoint dns-zone-group show"),
+        "dns-zone-group show returns empty JSON with rc=0 when missing; must check via dns-zone-group list"
+    );
+    assert!(
+        script.contains("az network private-endpoint dns-zone-group list"),
+        "ensure_private_endpoint_and_dns must check existing DNS zone group via list"
+    );
+    assert!(
         script.contains("pick_free_subnet_26_in_vnet")
             && script.contains("existing_env_subnet_id"),
         "ACA runtime_infra must reuse existing ACA/PE subnets or pick non-overlapping /26 prefixes"
