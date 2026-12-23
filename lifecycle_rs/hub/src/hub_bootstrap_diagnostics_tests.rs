@@ -303,6 +303,14 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
         "ensure_private_endpoint_and_dns must check existing DNS zone group via list"
     );
     assert!(
+        script.contains("type: \"Startup\"") && script.contains("failureThreshold: 30"),
+        "self-hosted ACA Postgres must declare a generous Startup probe so NFS initdb is not interrupted"
+    );
+    assert!(
+        script.contains("MIG_ENSURE_DB_CMD") && script.contains("CREATE DATABASE"),
+        "ACA migration job must idempotently ensure target PGDATABASE exists before running migrations"
+    );
+    assert!(
         script.contains("pick_free_subnet_26_in_vnet")
             && script.contains("existing_env_subnet_id"),
         "ACA runtime_infra must reuse existing ACA/PE subnets or pick non-overlapping /26 prefixes"

@@ -3744,6 +3744,14 @@ if [[ "$RUNTIME" == "aca" ]]; then
                 { name: "POSTGRES_DB", value: $pgDb },
                 { name: "PGDATA", value: "/var/lib/postgresql/data/pgdata" }
               ],
+              probes: [{
+                type: "Startup",
+                tcpSocket: { port: 5432 },
+                initialDelaySeconds: 10,
+                periodSeconds: 5,
+                timeoutSeconds: 3,
+                failureThreshold: 30
+              }],
               volumeMounts: (
                 if $mounted == "1" then [{ volumeName: "pgdata-vol", mountPath: "/var/lib/postgresql/data" }] else [] end
               )
@@ -3817,6 +3825,7 @@ MIG_DOCKER_EOF
     fi
 
     echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
+    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; if ! psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v dbname="$PGDATABASE" -tAc "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\''" | grep -qx 1; then psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -c "CREATE DATABASE \"${PGDATABASE}\";"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     az containerapp job create -g "$RG" -n "$CAJ_MIGRATE_NAME" \
       --environment "$ENV_NAME" \
@@ -3827,6 +3836,8 @@ MIG_DOCKER_EOF
       --parallelism 1 \
       --cpu 0.5 --memory 1.0Gi \
       --image "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" \
+      --command "/bin/sh" \
+      --args "-c" "$MIG_ENSURE_DB_CMD" \
       --mi-user-assigned "$UAMI_CONSOLE_ID" \
       --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
       --secrets "pg-password=${PG_PW}" \
@@ -3893,15 +3904,18 @@ MIG_PRIV_DOCKER_EOF
     lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
     echo "[deploy-console-azure] Running VNet-internal ACA migration job (${CAJ_MIGRATE_NAME}) against private PostgreSQL (${PG_HOST}:5432)..."
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; if ! psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v dbname="$PGDATABASE" -tAc "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\''" | grep -qx 1; then psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -c "CREATE DATABASE \"${PGDATABASE}\";"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     az containerapp job create -g "$RG" -n "$CAJ_MIGRATE_NAME" \
       --environment "$ENV_NAME" \
       --trigger-type Manual \
       --replica-timeout 300 \
-      --replica-retry-limit 1 \
+      --replica-retry-limit 2 \
       --replica-completion-count 1 \
       --parallelism 1 \
       --cpu 0.5 --memory 1.0Gi \
       --image "${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}" \
+      --command "/bin/sh" \
+      --args "-c" "$MIG_ENSURE_DB_CMD" \
       --mi-user-assigned "$UAMI_CONSOLE_ID" \
       --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
       --secrets "pg-password=${PRIVATE_PG_PW}" \
