@@ -692,14 +692,14 @@ pub fn extract_registered_provider_namespaces(
         .get("nextLink")
         .and_then(Value::as_str)
         .map(str::trim)
-        .filter(|s| s.starts_with("https://management.azure.com/"))
+        .filter(|s| s.starts_with("https://management.") && !s.contains(char::is_whitespace))
         .map(str::to_string);
     Some((namespaces, next_link))
 }
 
 async fn fetch_registered_provider_namespaces(subscription_id: &str) -> Option<Vec<String>> {
     let initial_url = format!(
-        "https://management.azure.com/subscriptions/{subscription_id}/providers?$select=namespace,registrationState&api-version=2021-04-01"
+        "/subscriptions/{subscription_id}/providers?$select=namespace,registrationState&api-version=2021-04-01"
     );
     match run_az_json_outcome(
         &["rest", "--method", "get", "--url", &initial_url, "-o", "json"],
@@ -743,7 +743,7 @@ async fn fetch_registered_provider_namespaces(subscription_id: &str) -> Option<V
         AzJsonOutcome::Failed => {}
     }
 
-    // Fallback for non-public/sovereign clouds where management.azure.com differs from active cloud.
+    // Fallback when the relative ARM listing is unavailable (older CLI / restricted rest access).
     let fallback_args = [
         "provider",
         "list",
@@ -814,27 +814,15 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         return None;
     }
     let perm_url = format!(
-        "https://management.azure.com/subscriptions/{subscription_id}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
+        "/subscriptions/{subscription_id}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
     );
+    let endpoints = crate::hub_bootstrap_cloud::active_cloud_endpoints().await;
+    let graph_policy_url = endpoints.graph_url("v1.0/policies/authorizationPolicy");
+    let graph_roles_url =
+        endpoints.graph_url("v1.0/me/memberOf/microsoft.graph.directoryRole?$select=displayName");
     let arm_args = ["rest", "--method", "get", "--url", &perm_url, "-o", "json"];
-    let policy_args = [
-        "rest",
-        "--method",
-        "get",
-        "--url",
-        "https://graph.microsoft.com/v1.0/policies/authorizationPolicy",
-        "-o",
-        "json",
-    ];
-    let roles_args = [
-        "rest",
-        "--method",
-        "get",
-        "--url",
-        "https://graph.microsoft.com/v1.0/me/memberOf/microsoft.graph.directoryRole?$select=displayName",
-        "-o",
-        "json",
-    ];
+    let policy_args = ["rest", "--method", "get", "--url", &graph_policy_url, "-o", "json"];
+    let roles_args = ["rest", "--method", "get", "--url", &graph_roles_url, "-o", "json"];
     let (arm_res, provider_res, policy_res, roles_res) = tokio::join!(
         run_az_json(&arm_args),
         fetch_registered_provider_namespaces(subscription_id),
@@ -875,7 +863,7 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
             .filter(|s| is_safe_rg_for_arm_url(s));
         if let Some(rg) = target_rg_clean {
             let rg_perm_url = format!(
-                "https://management.azure.com/subscriptions/{subscription_id}/resourceGroups/{rg}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
+                "/subscriptions/{subscription_id}/resourceGroups/{rg}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
             );
             let rg_args = ["rest", "--method", "get", "--url", &rg_perm_url, "-o", "json"];
             if let Some(rg_json) = run_az_json(&rg_args).await {
@@ -911,7 +899,7 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
                     .take(5)
                 {
                     let rg_perm_url = format!(
-                        "https://management.azure.com/subscriptions/{subscription_id}/resourceGroups/{cand}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
+                        "/subscriptions/{subscription_id}/resourceGroups/{cand}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
                     );
                     let rg_args = ["rest", "--method", "get", "--url", &rg_perm_url, "-o", "json"];
                     if let Some(rg_json) = run_az_json(&rg_args).await {
@@ -1605,7 +1593,7 @@ pub async fn verify_privileged_handoff_with_context(
         let can_write_resources = if exists {
             if let (Some(rg), Some(sub)) = (rg_name.as_deref(), valid_sub) {
                 let perms_url = format!(
-                    "https://management.azure.com/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
+                    "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
                 );
                 run_az_json(&["rest", "--method", "get", "--url", &perms_url, "-o", "json"])
                     .await
@@ -1924,7 +1912,9 @@ pub async fn verify_privileged_handoff_with_context(
         if let (Some(ref sid), Some(ref pid), Some(ref rid)) =
             (&sp_id, &target.app_role_principal_id, &target.app_role_id)
         {
-            let uri = format!("https://graph.microsoft.com/v1.0/servicePrincipals/{sid}/appRoleAssignedTo");
+            let uri = crate::hub_bootstrap_cloud::active_cloud_endpoints()
+                .await
+                .graph_url(&format!("v1.0/servicePrincipals/{sid}/appRoleAssignedTo"));
             let assigned = run_az_json(&["rest", "--method", "get", "--uri", &uri, "-o", "json"]).await;
             let role_ok = assigned
                 .and_then(|v| v.get("value").and_then(Value::as_array).cloned())

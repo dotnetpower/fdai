@@ -204,14 +204,24 @@ pub(super) fn snapshot_for_persist(
     Some((ckpt, path.to_path_buf()))
 }
 
+fn warn_checkpoint_write(path: &Path, what: &str, err: &dyn std::fmt::Display) {
+    eprintln!(
+        "WARN: bootstrap checkpoint '{}' {what} failed ({err}); restart resume may use stale state.",
+        path.display()
+    );
+}
+
 fn write_checkpoint_atomic(ckpt: &PersistedBootstrapCheckpoint, path: &Path) {
     use std::io::Write as _;
-    let Ok(bytes) = serde_json::to_vec_pretty(ckpt) else {
-        return;
+    let bytes = match serde_json::to_vec_pretty(ckpt) {
+        Ok(b) => b,
+        Err(err) => return warn_checkpoint_write(path, "serialize", &err),
     };
     if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && std::fs::create_dir_all(parent).is_err() {
-            return;
+        if !parent.as_os_str().is_empty() {
+            if let Err(err) = std::fs::create_dir_all(parent) {
+                return warn_checkpoint_write(path, "create_dir", &err);
+            }
         }
     }
     for _ in 0..8 {
@@ -233,18 +243,19 @@ fn write_checkpoint_atomic(ckpt: &PersistedBootstrapCheckpoint, path: &Path) {
         }
         match opts.open(&tmp_path) {
             Ok(mut file) => {
-                if file.write_all(&bytes).is_err() || file.sync_all().is_err() {
+                if let Err(err) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
                     let _ = std::fs::remove_file(&tmp_path);
-                    return;
+                    return warn_checkpoint_write(path, "write", &err);
                 }
                 drop(file);
-                if std::fs::rename(&tmp_path, path).is_err() {
+                if let Err(err) = std::fs::rename(&tmp_path, path) {
                     let _ = std::fs::remove_file(&tmp_path);
+                    warn_checkpoint_write(path, "rename", &err);
                 }
                 return;
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return,
+            Err(err) => return warn_checkpoint_write(path, "open", &err),
         }
     }
 }
@@ -327,6 +338,33 @@ pub(super) async fn clear_persisted_async(
     .await;
 }
 
+const MAX_CORRUPT_QUARANTINE_FILES: usize = 5;
+
+/// Keeps only the newest `keep` `<checkpoint>.json.corrupt.<unix>` quarantine files.
+pub(super) fn prune_corrupt_quarantine(path: &Path, keep: usize) {
+    let (Some(dir), Some(stem)) = (path.parent(), path.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
+    let base = stem.strip_suffix(".json").unwrap_or(stem);
+    let prefix = format!("{base}.json.corrupt.");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut found: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let ts = name.strip_prefix(&prefix)?.parse::<u64>().ok()?;
+            Some((ts, e.path()))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, old) in found.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(old);
+    }
+}
+
 pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: Option<&Path>) {
     let Some(path) = path else {
         return;
@@ -350,6 +388,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
                 "WARN: Bootstrap checkpoint '{}' was corrupt ({err}); quarantined.",
                 path.display()
             );
+            prune_corrupt_quarantine(path, MAX_CORRUPT_QUARANTINE_FILES);
             return;
         }
     };
@@ -363,8 +402,36 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
     }
 
     let now_str = format_unix_rfc3339(now_unix_secs());
-    let interrupted_mid_run = ckpt.phase == "working" || ckpt.execution.status == "running";
-    if interrupted_mid_run {
+    let interrupted_mid_run = ckpt.phase == "working"
+        || matches!(ckpt.execution.status.as_str(), "running" | "still_running");
+    let foreign_lease = lease::foreign_live_lease(path);
+    let orphan_alive = interrupted_mid_run
+        && ckpt
+            .execution
+            .child_process
+            .as_ref()
+            .is_some_and(|c| c.hub_pid != std::process::id() && crate::hub_bootstrap_exec::persisted_child_still_running(c));
+    if interrupted_mid_run && (foreign_lease.is_some() || orphan_alive) {
+        ckpt.phase = String::from("interrupted");
+        ckpt.execution.status = String::from("still_running");
+        let code = if foreign_lease.is_some() {
+            "bootstrap_checkpoint_locked"
+        } else {
+            "deployment_process_still_running"
+        };
+        ckpt.execution.error_code = Some(code.to_string());
+        ckpt.error_code = Some(code.to_string());
+        ckpt.message = match foreign_lease.as_ref() {
+            Some(h) => format!(
+                "Another Lifecycle Hub process (pid {} on {}) still owns this deployment checkpoint. Use that Hub, or stop it before resuming here.",
+                h.hub_pid, h.host
+            ),
+            None => format!(
+                "The deploy script started before this Lifecycle Hub restart is still running (process group {}). Wait for it to finish or stop it (kill_orphan) before resuming.",
+                ckpt.execution.child_process.as_ref().map(|c| c.pgid).unwrap_or(0)
+            ),
+        };
+    } else if interrupted_mid_run {
         ckpt.phase = String::from("interrupted");
         ckpt.execution.status = String::from("interrupted");
         ckpt.execution.finished_at = Some(now_str.clone());
@@ -377,23 +444,24 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
             ckpt.execution.resume_from_stage.as_deref(),
             &ckpt.execution.log_tail,
         );
-        if let Some(ref st_id) = failed_st {
-            if let Some(t) = ckpt
-                .execution
-                .stage_timings
-                .iter_mut()
-                .find(|t| t.id == *st_id)
-            {
-                t.status = String::from("blocked");
-                t.finished_at = Some(now_str);
-            }
-        }
+        stop::reset_stage_timings_after_stop(
+            &mut ckpt.execution.stage_timings,
+            failed_st.as_deref(),
+            "blocked",
+            &now_str,
+        );
+        ckpt.execution.current_stage = None;
         ckpt.execution.failed_stage = failed_st;
         ckpt.error_code = Some(String::from("hub_restarted_during_execution"));
         ckpt.message = String::from(
             "Lifecycle Hub restarted while deployment was in progress. Resume from the retained stage checkpoint below.",
         );
     }
+
+    if ckpt.execution.status != "still_running" {
+        stop::reset_stage_timings_after_stop(&mut ckpt.execution.stage_timings, None, "blocked", &now_str);
+    }
+    let persist_after_hydrate = interrupted_mid_run && foreign_lease.is_none();
 
     let mut plan = ckpt.retained_plan.clone();
     let restored_stencil = ckpt
@@ -521,7 +589,7 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
         saved_hub_build_label: saved_label,
     });
 
-    if interrupted_mid_run {
+    if persist_after_hydrate {
         persist_if_resumable(s, Some(path));
     }
 }
@@ -863,6 +931,9 @@ exit 0
                 "console",
                 &[String::from("providers_rg"), String::from("acr_images")],
             ),
+            job_kind: String::new(),
+            child_process: None,
+            notes: Vec::new(),
         };
         let ckpt = PersistedBootstrapCheckpoint {
             schema_version: CHECKPOINT_SCHEMA_VERSION,

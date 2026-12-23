@@ -497,6 +497,9 @@ fn skipped_stage_records_start_time_and_activates_next_pending_stage() {
         failed_stage: None,
         resume_from_stage: None,
         stage_timings: timings,
+        job_kind: String::new(),
+        child_process: None,
+        notes: Vec::new(),
     });
 
     super::apply_stage_progress_event(
@@ -606,6 +609,10 @@ async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_an
             recommendations: Vec::new(),
             recommendations_ko: Vec::new(),
             error: None,
+            truncated: false,
+            total_assignments_listed: 0,
+            exempted_assignments: 0,
+            effects_resolved_from_definitions: 0,
         };
         s.permissions_probe = Some(crate::hub_bootstrap_permissions::AzurePermissionsProbe {
             checked_at: String::from("2026-12-23T00:00:00Z"),
@@ -881,6 +888,9 @@ fn audit_regression_utf8_redaction_cidr_classification_stage_and_scripts() {
         failed_stage: None,
         resume_from_stage: Some(String::from("db_migrations")),
         stage_timings: timings,
+        job_kind: String::new(),
+        child_process: None,
+        notes: Vec::new(),
     });
     apply_stage_progress_event(&mut sess, "job-stage-test", StageProgressEvent::Skipped(String::from("providers_rg")));
     let exec = sess.execution.as_ref().unwrap();
