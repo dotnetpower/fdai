@@ -12,18 +12,158 @@ write_files:
     content: |
       ${indent(6, toolchain_provisioner)}
 
+  - path: /etc/docker/daemon.json
+    owner: root:root
+    permissions: "0644"
+    content: |
+      {
+        "data-root": "/mnt/docker",
+        "storage-driver": "overlay2",
+        "log-driver": "json-file",
+        "log-opts": {
+          "max-size": "50m",
+          "max-file": "3"
+        },
+        "max-concurrent-downloads": 10,
+        "max-concurrent-uploads": 10,
+        "features": {
+          "buildkit": true
+        }
+      }
+
+  - path: /usr/local/sbin/fdai-ci-docker-storage
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      for _ in $(seq 1 30); do
+        if [[ "$(findmnt -rn -o TARGET --target /mnt 2>/dev/null || true)" == "/mnt" ]]; then
+          install -d -m 0711 /mnt/docker
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "CI scratch disk is not mounted at /mnt after 60s; refusing root-disk fallback" >&2
+      exit 1
+
   - path: /usr/local/sbin/fdai-ci-storage
     owner: root:root
     permissions: "0755"
     content: |
       #!/usr/bin/env bash
       set -euo pipefail
-      if [[ "$(findmnt -rn -o TARGET --target /mnt)" != "/mnt" ]]; then
-        echo "CI scratch disk is not mounted at /mnt; refusing root-disk fallback" >&2
-        exit 1
+      for _ in $(seq 1 30); do
+        if [[ "$(findmnt -rn -o TARGET --target /mnt 2>/dev/null || true)" == "/mnt" ]]; then
+          install -d -o fdairunner -g fdairunner \
+            /mnt/fdai-ci \
+            /mnt/fdai-ci/work \
+            /mnt/fdai-ci/cache \
+            /mnt/fdai-ci/cache/trivy \
+            /mnt/fdai-ci/cache/xdg \
+            /mnt/fdai-ci/cache/buildx \
+            /mnt/fdai-ci/toolcache
+          exit 0
+        fi
+        sleep 2
+      done
+      echo "CI scratch disk is not mounted at /mnt after 60s; refusing root-disk fallback" >&2
+      exit 1
+
+  - path: /usr/local/sbin/fdai-ci-cleanup
+    owner: root:root
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      MOUNT_POINT="/mnt"
+      if [[ "$(findmnt -rn -o TARGET --target "$MOUNT_POINT" 2>/dev/null || true)" != "$MOUNT_POINT" ]]; then
+        exit 0
       fi
-      install -d -o fdairunner -g fdairunner \
-        /mnt/fdai-ci /mnt/fdai-ci/work /mnt/fdai-ci/cache /mnt/fdai-ci/toolcache
+      usage_pct="$(df --output=pcent "$MOUNT_POINT" | tail -n 1 | tr -dc '0-9')"
+      [ -n "$usage_pct" ] || usage_pct=0
+      if pgrep -x Runner.Worker >/dev/null 2>&1 && (( usage_pct < 85 )); then
+        exit 0
+      fi
+      docker container prune -f --filter "until=1h" >/dev/null 2>&1 || true
+      if (( usage_pct >= 80 )); then
+        docker image prune -af >/dev/null 2>&1 || true
+        keep_storage="60GB"
+      else
+        docker image prune -af --filter "until=24h" >/dev/null 2>&1 || true
+        keep_storage="120GB"
+      fi
+      docker builder prune -f --keep-storage "$keep_storage" >/dev/null 2>&1 || true
+      if (( usage_pct >= 90 )); then
+        docker volume prune -f >/dev/null 2>&1 || true
+      else
+        for vol in $(docker volume ls -qf dangling=true 2>/dev/null || true); do
+          case "$vol" in
+            buildx_buildkit_fdai-ci-buildx*) continue ;;
+          esac
+          docker volume rm "$vol" >/dev/null 2>&1 || true
+        done
+      fi
+      find /tmp -mindepth 1 -maxdepth 1 -mtime +1 ! -name '.X*' ! -name 'systemd-private-*' -exec rm -rf {} + 2>/dev/null || true
+
+  - path: /etc/systemd/system/docker.service.d/10-fdai-mnt.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      After=mnt.mount cloud-init.service
+      RequiresMountsFor=/mnt
+
+      [Service]
+      ExecStartPre=/usr/local/sbin/fdai-ci-docker-storage
+      Restart=on-failure
+      RestartSec=5
+
+  - path: /etc/systemd/system/fdai-ci-cleanup.service
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=FDAI CI Docker and scratch SSD hygiene
+      After=docker.service mnt.mount
+      Requires=docker.service
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/fdai-ci-cleanup
+      Nice=19
+      IOSchedulingClass=idle
+
+  - path: /etc/systemd/system/fdai-ci-cleanup.timer
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Hourly FDAI CI Docker and scratch SSD hygiene
+
+      [Timer]
+      OnCalendar=hourly
+      RandomizedDelaySec=10m
+      Persistent=true
+
+      [Install]
+      WantedBy=timers.target
+
+  - path: /etc/sysctl.d/99-fdai-ci.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      fs.inotify.max_user_watches = 524288
+      fs.inotify.max_user_instances = 1024
+      vm.max_map_count = 262144
+
+  - path: /etc/systemd/journald.conf.d/10-fdai-ci.conf
+    owner: root:root
+    permissions: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse=500M
+      RuntimeMaxUse=200M
 
   - path: /opt/fdai-ci/bootstrap.sh
     owner: root:root
@@ -45,7 +185,12 @@ write_files:
       echo "${runner_sha256}  $archive" | sha256sum --check --status
       tar -xzf "$archive" -C /opt/actions-runner
       chown -R fdairunner:fdairunner /opt/actions-runner
+      sysctl --system >/dev/null || true
+      systemctl daemon-reload
+      systemctl restart systemd-journald || true
       systemctl enable --now docker
+      systemctl restart docker
+      systemctl enable --now fdai-ci-cleanup.timer
       touch /var/lib/fdai-ci-bootstrap-ready
 
 runcmd:
