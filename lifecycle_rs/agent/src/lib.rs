@@ -6,6 +6,7 @@ pub mod executor;
 pub mod fs_atomic;
 pub mod journal;
 pub mod k8s_api;
+pub mod lifecycle_commands;
 pub mod key_store;
 pub mod plan_verifier;
 pub mod reconcile_cli;

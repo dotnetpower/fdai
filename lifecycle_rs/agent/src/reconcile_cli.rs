@@ -57,7 +57,8 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
              [--hub-public-keys <kid=b64,...>] [--clock-skew-secs <n>] \\\n    \
              [--poll-interval-secs <n>] [--rollout-timeout-secs <n>] [--max-cycles <n>] [--dry-run]\n\n\
              Env: FDAI_AGENT_KUBECTL_BIN (kubectl fallback), FDAI_AGENT_KEY_PKCS8_B64, FDAI_AGENT_ALLOW_REKEY,\n  \
-             FDAI_AGENT_HUB_PUBLIC_KEYS, FDAI_AGENT_CLOCK_SKEW_SECS, FDAI_AGENT_HEARTBEAT_FILE, FDAI_AGENT_HEALTH_ADDR\n",
+             FDAI_AGENT_HUB_PUBLIC_KEYS, FDAI_AGENT_CLOCK_SKEW_SECS, FDAI_AGENT_HEARTBEAT_FILE, FDAI_AGENT_HEALTH_ADDR,\n  \
+             FDAI_AGENT_COMMAND_PULL (0 disables Hub lifecycle command pull)\n",
             if daemon_mode { "daemon" } else { "reconcile" },
             env!("CARGO_PKG_VERSION"),
             if daemon_mode { "daemon" } else { "reconcile" },
@@ -203,6 +204,7 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
         ))
         .unwrap_or(DEFAULT_MAX_TERMINAL_TRANSITIONS),
         max_backoff_secs: env_u64("FDAI_AGENT_MAX_BACKOFF_SECS", DEFAULT_MAX_BACKOFF_SECS),
+        command_pull_enabled: crate::lifecycle_commands::command_pull_enabled_from_env(),
     };
 
     let reconciler = match AgentReconciler::new(cfg) {

@@ -9,6 +9,7 @@ use crate::journal::{
     DEFAULT_MAX_TERMINAL_TRANSITIONS,
 };
 use crate::key_store::{load_installation_keypair, KeySourceOptions};
+use crate::lifecycle_commands::{verify_active_commands, CommandEnforcement, VerifiedCommandSet};
 use crate::plan_verifier::{
     canonical_json_bytes, is_valid_k8s_namespace, is_valid_sha256_digest, verify_signed_plan,
     LocalEffectBoundary, SignedUpgradePlan, DEFAULT_CLOCK_SKEW_SECS,
@@ -25,6 +26,7 @@ use fdai_http_runtime::ServiceHttpConnector;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -58,6 +60,9 @@ pub struct ReconcilerConfig {
     pub heartbeat_file: Option<PathBuf>,
     pub max_terminal_transitions: usize,
     pub max_backoff_secs: u64,
+    /// Pull Hub lifecycle commands (suppression / authority lowering / break-glass / kill
+    /// switch) every cycle. On by default; `FDAI_AGENT_COMMAND_PULL=0` disables (CLI).
+    pub command_pull_enabled: bool,
 }
 
 impl Default for ReconcilerConfig {
@@ -81,6 +86,7 @@ impl Default for ReconcilerConfig {
             heartbeat_file: None,
             max_terminal_transitions: DEFAULT_MAX_TERMINAL_TRANSITIONS,
             max_backoff_secs: DEFAULT_MAX_BACKOFF_SECS,
+            command_pull_enabled: true,
         }
     }
 }
@@ -112,6 +118,20 @@ pub enum ReconcileOutcome {
         plan_id: String,
         reason_code: String,
     },
+    /// A verified Hub lifecycle command (kill switch / suppression window) blocks new plan
+    /// applications; `reason_code` is `suppressed_by_command:<command_id>`.
+    Suppressed {
+        plan_id: String,
+        reason_code: String,
+    },
+}
+
+/// Result of one `commands/active` pull.
+#[derive(Debug)]
+enum CommandFetch {
+    Verified(VerifiedCommandSet),
+    /// Older Hub without the command channel (HTTP 404).
+    Unsupported,
 }
 
 pub struct AgentReconciler {
@@ -122,6 +142,8 @@ pub struct AgentReconciler {
     /// Pooled Hub HTTP client shared by every request of this reconciler.
     http: HubHttpClient,
     liveness: Arc<AgentLiveness>,
+    /// Logged once when an older Hub answers 404 on the command channel.
+    command_unsupported_logged: AtomicBool,
 }
 
 fn now_unix_secs() -> u64 {
@@ -301,6 +323,7 @@ impl AgentReconciler {
             hub_api_resource: None,
             http: build_hub_http_client(),
             liveness: AgentLiveness::new(stale),
+            command_unsupported_logged: AtomicBool::new(false),
         })
     }
 
@@ -367,6 +390,68 @@ impl AgentReconciler {
         let plan: SignedUpgradePlan = serde_json::from_slice(&bytes)
             .map_err(|e| format!("failed to decode signed upgrade plan: {e}"))?;
         Ok(Some(plan))
+    }
+
+    async fn fetch_active_commands(&self, previous: Option<&VerifiedCommandSet>, boundary: &LocalEffectBoundary) -> Result<CommandFetch, String> {
+        let url = format!("{}/v1/installations/{}/commands/active", self.config.hub_url, self.config.installation_id);
+        let bearer = self.resolve_hub_bearer().await?;
+        let (status, bytes) = http_request(&self.http, "GET", &url, None, &[], bearer.as_deref()).await?;
+        if status == 404 {
+            return Ok(CommandFetch::Unsupported);
+        }
+        if status != 200 {
+            return Err(format!("GET {url} returned HTTP {status}"));
+        }
+        verify_active_commands(&bytes, boundary, previous, now_unix_secs(), format_utc_rfc3339_now()).map(CommandFetch::Verified)
+    }
+
+    /// Pulls and verifies Hub lifecycle commands, persisting the last verified set (fail-safe:
+    /// any failure keeps the previous set, whose commands stay in force until their own expiry),
+    /// and returns the enforcement in force now.
+    async fn refresh_lifecycle_commands(&self, journal: &mut AgentTransitionJournal) -> Result<CommandEnforcement, String> {
+        if !self.config.command_pull_enabled {
+            return Ok(CommandEnforcement::default());
+        }
+        let before = (journal.lifecycle_commands.clone(), journal.command_enforcement.clone());
+        let boundary = self.boundary(journal);
+        match self.fetch_active_commands(journal.lifecycle_commands.as_ref(), &boundary).await {
+            Ok(CommandFetch::Verified(set)) => {
+                // Only rewrite the journal when the verified content changed (avoids an fsync
+                // every cycle); an unchanged bundle carries no new enforcement.
+                let unchanged = journal
+                    .lifecycle_commands
+                    .as_ref()
+                    .is_some_and(|prev| prev.hub_key_id == set.hub_key_id && prev.commands == set.commands);
+                if !unchanged {
+                    journal.lifecycle_commands = Some(set);
+                }
+            }
+            Ok(CommandFetch::Unsupported) => {
+                if !self.command_unsupported_logged.swap(true, Ordering::Relaxed) {
+                    eprintln!("[fdai-agent] Hub does not expose lifecycle commands (HTTP 404); command pull unsupported");
+                }
+            }
+            Err(err) => {
+                eprintln!("[fdai-agent] lifecycle command pull failed; keeping last verified set: {err}");
+            }
+        }
+        let now = now_unix_secs();
+        let skew = boundary.clock_skew_secs.min(crate::plan_verifier::MAX_CLOCK_SKEW_SECS);
+        if let Some(set) = journal.lifecycle_commands.as_mut() {
+            set.commands.retain(|c| c.is_in_force(now, skew));
+        }
+        let enforcement = CommandEnforcement::from_set(journal.lifecycle_commands.as_ref(), now, skew);
+        if before.1.as_ref().and_then(|e| e.block_reason.as_ref()) != enforcement.block_reason.as_ref() {
+            match enforcement.block_reason {
+                Some(ref why) => eprintln!("[fdai-agent] new plan applications blocked: {why}"),
+                None => eprintln!("[fdai-agent] lifecycle command block lifted"),
+            }
+        }
+        journal.command_enforcement = (enforcement != CommandEnforcement::default()).then(|| enforcement.clone());
+        if (journal.lifecycle_commands.clone(), journal.command_enforcement.clone()) != before {
+            self.persist(journal)?;
+        }
+        Ok(enforcement)
     }
 
     /// Signs a plan report exactly once; the persisted bytes are what every retry re-sends.
@@ -699,6 +784,7 @@ impl AgentReconciler {
     ) -> Result<ReconcileOutcome, String> {
         let mut journal = self.load_journal()?;
         self.flush_outbox(&mut journal).await?;
+        let enforcement = self.refresh_lifecycle_commands(&mut journal).await?;
         let offered = self.fetch_open_plan().await?;
 
         // Crash recovery for a transition the Hub no longer offers (expired/superseded): restore
@@ -782,6 +868,12 @@ impl AgentReconciler {
             }
             let observe_only = rec.phase == TransitionPhase::Observing;
             return self.apply_and_observe(&plan, &mut journal, executor, &ctx, observe_only).await;
+        }
+
+        // Kill switch / suppression window: never *start* a new application. In-flight
+        // transitions above still finish or roll back per the existing crash-safe logic.
+        if let Some(reason_code) = enforcement.block_reason {
+            return Ok(ReconcileOutcome::Suppressed { plan_id: plan.plan_id, reason_code });
         }
 
         let is_edition_upgrade = plan.plan_type == "edition-upgrade";

@@ -916,3 +916,69 @@ async fn edition_upgrade_health_failure_rolls_back_stencil_while_preserving_enti
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
 }
+
+/// Real Lifecycle Hub issues a kill-switch command; the agent verifies the Hub-signed
+/// `commands/active` bundle and refuses to start the offered plan until the command is gone.
+#[tokio::test]
+async fn real_hub_kill_switch_command_blocks_agent_plan_application() -> Result<(), String> {
+    let work = temp_dir("kill-switch")?;
+    let key_path = work.join("inst.pkcs8");
+    let journal_path = work.join("journal.json");
+    let inst = "inst-e2e-kill";
+    let (rh_port, rh_srv, _) = setup_release_hub_with_v060().await?;
+    let (hub_port, hub_srv, hub_kid, hub_pk) = setup_hub_and_enroll(rh_port, inst, &key_path).await?;
+
+    let (cc, _, cb) = http_call(
+        hub_port,
+        "POST",
+        &format!("/v1/installations/{inst}/commands"),
+        Some(
+            json!({
+                "kind": "authority-lowering", "confirmation": inst, "command_id": "cmd-e2e-kill",
+                "target_mode": "shadow", "target_autonomy": "hil", "engage_kill_switch": true,
+                "reason": "incident freeze",
+            })
+            .to_string(),
+        ),
+    )
+    .await?;
+    assert_eq!(cc, 201, "{}", String::from_utf8_lossy(&cb));
+
+    let initial_images = BTreeMap::from([
+        (String::from("console-v1"), format!("acr.azurecr.io/fdai-console-v1@sha256:{}", "a".repeat(64))),
+        (String::from("core-control-plane"), format!("acr.azurecr.io/fdai-core-control-plane@sha256:{}", "b".repeat(64))),
+        (String::from("operator-service"), format!("acr.azurecr.io/fdai-operator-service@sha256:{}", "c".repeat(64))),
+    ]);
+    let executor = InMemoryWorkloadExecutor::new(initial_images.clone(), FaultMode::None);
+    let reconciler = AgentReconciler::new(ReconcilerConfig {
+        hub_url: format!("http://127.0.0.1:{hub_port}"),
+        installation_id: String::from(inst),
+        registry_prefix: String::from("acr.azurecr.io"),
+        pinned_hub_key_id: hub_kid,
+        pinned_hub_public_key_b64: hub_pk,
+        allowed_entities: BTreeSet::from([format!("{inst}-core")]),
+        journal_path: journal_path.clone(),
+        key_file: key_path,
+        poll_interval_secs: 1,
+        rollout_timeout_secs: 30,
+        max_cycles: Some(1),
+        ..ReconcilerConfig::default()
+    })?;
+
+    let outcome = reconciler.reconcile_once(&executor).await?;
+    assert!(
+        matches!(outcome, ReconcileOutcome::Suppressed { ref reason_code, .. } if reason_code == "suppressed_by_command:cmd-e2e-kill"),
+        "expected Suppressed by the Hub kill switch, got {outcome:?}"
+    );
+    assert_eq!(executor.live_images(), initial_images, "no workload mutation under kill switch");
+    let journal = fdai_agent::journal::AgentTransitionJournal::load_or_fresh(&journal_path, inst, None, 1)?;
+    let enforcement = journal.command_enforcement.ok_or("enforcement recorded in journal")?;
+    assert_eq!(enforcement.active_command_ids, vec!["cmd-e2e-kill"]);
+    assert_eq!(enforcement.target_mode.as_deref(), Some("shadow"));
+    assert_eq!(enforcement.target_autonomy.as_deref(), Some("hil"));
+
+    hub_srv.abort();
+    rh_srv.abort();
+    let _ = fs::remove_dir_all(&work);
+    Ok(())
+}

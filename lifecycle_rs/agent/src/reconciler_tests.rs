@@ -33,6 +33,8 @@ struct MockHub {
     report_status: u16,
     reports: Vec<Value>,
     states: Vec<Value>,
+    /// `commands/active` response (status, body); `None` => 404 like an older Hub.
+    commands: Option<(u16, String)>,
 }
 
 async fn hub_handler(State(hub): State<Arc<Mutex<MockHub>>>, req: Request) -> Response {
@@ -55,6 +57,12 @@ async fn hub_handler(State(hub): State<Arc<Mutex<MockHub>>>, req: Request) -> Re
             h.reports.push(body);
         }
         return StatusCode::from_u16(status).unwrap_or(StatusCode::OK).into_response();
+    }
+    if method == "GET" && path.ends_with("/commands/active") {
+        return match h.commands.clone() {
+            Some((code, body)) => (StatusCode::from_u16(code).unwrap_or(StatusCode::OK), body).into_response(),
+            None => StatusCode::NOT_FOUND.into_response(),
+        };
     }
     if method == "POST" && path.ends_with("/state") {
         h.states.push(body);
@@ -334,5 +342,159 @@ async fn health_is_derived_from_observing_current_images() -> Result<(), String>
     fx.reconciler.post_topology_heartbeat(&ok).await;
     // InMemory topology is empty => no heartbeat is posted (nothing observed).
     assert!(fx.hub.lock().map_err(|_| "lock")?.states.is_empty());
+    Ok(())
+}
+
+fn rfc3339(unix: u64) -> String {
+    fdai_hub::hub_state_util::format_unix_rfc3339(unix)
+}
+
+fn command(id: &str, kind: &str, start: u64, end: u64, kill: bool) -> Value {
+    json!({
+        "command_id": id, "kind": kind, "scope": "installation", "reason": "incident", "actor": "op",
+        "starts_at": rfc3339(start), "expires_at": rfc3339(end), "target_action_type": null,
+        "target_mode": if kind == "authority-lowering" { json!("shadow") } else { Value::Null },
+        "target_autonomy": if kind == "authority-lowering" { json!("hil") } else { Value::Null },
+        "engage_kill_switch": kill,
+        "bypass_scopes": if kind == "break-glass" { json!(["maintenance-window"]) } else { json!([]) },
+        "reconciles_to_git_on_expiry": true,
+    })
+}
+
+/// Builds a `commands/active` body exactly like the Hub (domain-separated canonical signature).
+fn signed_commands(hub_kp: &Ed25519KeyPair, commands: Vec<Value>, generated_at: u64) -> String {
+    let mut payload = json!({
+        "schema": "fdai.lifecycle.active-commands.v1", "delivery": "agent-pull", "installation_id": INST,
+        "generated_at": rfc3339(generated_at), "hub_key_id": "hub-k1", "commands": commands,
+    });
+    let mut msg = crate::lifecycle_commands::LIFECYCLE_COMMANDS_SIGNING_DOMAIN.as_bytes().to_vec();
+    msg.extend_from_slice(&fdai_contracts::digest::canonical_json_bytes(&payload));
+    payload["signature"] = json!(B64.encode(hub_kp.sign(&msg).as_ref()));
+    payload.to_string()
+}
+
+fn set_commands(fx: &Fixture, resp: Option<(u16, String)>) {
+    if let Ok(mut h) = fx.hub.lock() {
+        h.commands = resp;
+    }
+}
+
+#[tokio::test]
+async fn verified_kill_switch_blocks_new_apply_and_survives_bad_or_failed_pulls() -> Result<(), String> {
+    let hub_kp = hub_keypair()?;
+    let plan = signed_plan(&hub_kp, 'b');
+    let fx = fixture("cmd-kill", Some(&plan), &hub_kp).await?;
+    let exec = InMemoryWorkloadExecutor::new(original_images(), FaultMode::None);
+    let now = now_unix_secs();
+    let kill = command("cmd-kill-1", "authority-lowering", now - 60, now + 3600, true);
+    set_commands(&fx, Some((200, signed_commands(&hub_kp, vec![kill], now))));
+    let suppressed = ReconcileOutcome::Suppressed {
+        plan_id: plan.plan_id.clone(),
+        reason_code: String::from("suppressed_by_command:cmd-kill-1"),
+    };
+    assert_eq!(fx.reconciler.reconcile_once(&exec).await?, suppressed);
+    assert!(exec.history().is_empty(), "no snapshot/dry-run/apply under kill switch: {:?}", exec.history());
+    let j = AgentTransitionJournal::load_or_fresh(&fx.journal_path, INST, None, 1)?;
+    let enf = j.command_enforcement.clone().ok_or("enforcement recorded")?;
+    assert_eq!(enf.active_command_ids, vec!["cmd-kill-1"]);
+    assert_eq!(enf.target_mode.as_deref(), Some("shadow"));
+    assert_eq!(enf.target_autonomy.as_deref(), Some("hil"));
+    assert!(fx.hub.lock().map_err(|_| "lock")?.reports.is_empty(), "suppression sends no plan report");
+
+    // Tampered signature (empty set) is ignored: the last verified kill switch stays in force.
+    let mut forged: Value = serde_json::from_str(&signed_commands(&hub_kp, vec![], now + 1)).map_err(|e| e.to_string())?;
+    forged["signature"] = json!(B64.encode([7_u8; 64]));
+    set_commands(&fx, Some((200, forged.to_string())));
+    assert_eq!(fx.reconciler.reconcile_once(&exec).await?, suppressed);
+    // Signed by an untrusted key, a transport error, and a 404 are all "keep last known".
+    let rogue = hub_keypair()?;
+    set_commands(&fx, Some((200, signed_commands(&rogue, vec![], now + 1))));
+    assert_eq!(fx.reconciler.reconcile_once(&exec).await?, suppressed);
+    set_commands(&fx, Some((503, String::from("down"))));
+    assert_eq!(fx.reconciler.reconcile_once(&exec).await?, suppressed);
+    set_commands(&fx, None);
+    assert_eq!(fx.reconciler.reconcile_once(&exec).await?, suppressed);
+    // A replayed older (validly signed) empty bundle cannot clear the kill switch.
+    set_commands(&fx, Some((200, signed_commands(&hub_kp, vec![], now - 30))));
+    assert_eq!(fx.reconciler.reconcile_once(&exec).await?, suppressed);
+    assert!(exec.history().is_empty());
+
+    // A newer verified bundle without the command lifts the block and the plan applies.
+    set_commands(&fx, Some((200, signed_commands(&hub_kp, vec![], now + 2))));
+    let outcome = fx.reconciler.reconcile_once(&exec).await?;
+    assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "{outcome:?}");
+    let j = AgentTransitionJournal::load_or_fresh(&fx.journal_path, INST, None, 1)?;
+    assert!(j.command_enforcement.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn suppression_window_blocks_but_lowering_and_break_glass_are_recorded_only() -> Result<(), String> {
+    let hub_kp = hub_keypair()?;
+    let plan = signed_plan(&hub_kp, 'b');
+    let fx = fixture("cmd-supp", Some(&plan), &hub_kp).await?;
+    let exec = InMemoryWorkloadExecutor::new(original_images(), FaultMode::None);
+    let now = now_unix_secs();
+    let supp = command("cmd-supp-1", "suppression-window", now - 60, now + 600, false);
+    set_commands(&fx, Some((200, signed_commands(&hub_kp, vec![supp], now))));
+    let outcome = fx.reconciler.reconcile_once(&exec).await?;
+    assert!(
+        matches!(outcome, ReconcileOutcome::Suppressed { ref reason_code, .. } if reason_code == "suppressed_by_command:cmd-supp-1"),
+        "{outcome:?}"
+    );
+
+    let lower = command("cmd-low-1", "authority-lowering", now - 60, now + 600, false);
+    let bg = command("cmd-bg-1", "break-glass", now - 60, now + 600, false);
+    set_commands(&fx, Some((200, signed_commands(&hub_kp, vec![lower, bg], now + 1))));
+    let outcome = fx.reconciler.reconcile_once(&exec).await?;
+    assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "{outcome:?}");
+    let j = AgentTransitionJournal::load_or_fresh(&fx.journal_path, INST, None, 1)?;
+    let enf = j.command_enforcement.ok_or("enforcement recorded")?;
+    assert_eq!(enf.active_command_ids, vec!["cmd-bg-1", "cmd-low-1"]);
+    assert_eq!(enf.block_reason, None);
+    assert_eq!(enf.target_autonomy.as_deref(), Some("hil"));
+    assert_eq!(enf.break_glass_bypass_scopes, vec!["maintenance-window"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn persisted_command_expiry_is_respected_when_hub_is_unreachable_or_old() -> Result<(), String> {
+    let hub_kp = hub_keypair()?;
+    let plan = signed_plan(&hub_kp, 'b');
+    let fx = fixture("cmd-expiry", Some(&plan), &hub_kp).await?;
+    let exec = InMemoryWorkloadExecutor::new(original_images(), FaultMode::None);
+    let now = now_unix_secs();
+    let mut j = AgentTransitionJournal::fresh(INST, None, 1);
+    let stale_kill: crate::lifecycle_commands::ActiveLifecycleCommand =
+        serde_json::from_value(command("cmd-old", "suppression-window", now - 7200, now - 3600, true))
+            .map_err(|e| e.to_string())?;
+    j.lifecycle_commands = Some(VerifiedCommandSet {
+        hub_key_id: String::from("hub-k1"),
+        generated_at: rfc3339(now - 7200),
+        verified_at: rfc3339(now - 7200),
+        commands: vec![stale_kill],
+    });
+    j.save_atomic(&fx.journal_path)?;
+    // Older Hub (404): the expired command no longer blocks; the plan applies.
+    let outcome = fx.reconciler.reconcile_once(&exec).await?;
+    assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "{outcome:?}");
+    let j = AgentTransitionJournal::load_or_fresh(&fx.journal_path, INST, None, 1)?;
+    assert!(j.lifecycle_commands.as_ref().is_some_and(|s| s.commands.is_empty()), "expired command pruned");
+    assert!(fx.reconciler.command_unsupported_logged.load(Ordering::Relaxed));
+    Ok(())
+}
+
+#[tokio::test]
+async fn command_pull_can_be_disabled() -> Result<(), String> {
+    let hub_kp = hub_keypair()?;
+    let plan = signed_plan(&hub_kp, 'b');
+    let mut fx = fixture("cmd-off", Some(&plan), &hub_kp).await?;
+    fx.reconciler.config.command_pull_enabled = false;
+    let now = now_unix_secs();
+    let kill = command("cmd-kill-2", "authority-lowering", now - 60, now + 600, true);
+    set_commands(&fx, Some((200, signed_commands(&hub_kp, vec![kill], now))));
+    let exec = InMemoryWorkloadExecutor::new(original_images(), FaultMode::None);
+    let outcome = fx.reconciler.reconcile_once(&exec).await?;
+    assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "{outcome:?}");
     Ok(())
 }

@@ -2,6 +2,7 @@
 //! including the signed report outbox (re-sent idempotently until Hub acknowledges).
 
 use crate::fs_atomic::write_private_atomic;
+use crate::lifecycle_commands::{CommandEnforcement, VerifiedCommandSet};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -92,6 +93,13 @@ pub struct AgentTransitionJournal {
     pub transitions: BTreeMap<String, TransitionRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pending_reports: Vec<PendingReport>,
+    /// Last Hub-signed lifecycle command bundle that verified; kept (fail-safe) across fetch or
+    /// verification failures, each command staying in force until its own expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifecycle_commands: Option<VerifiedCommandSet>,
+    /// Enforcement derived at the last reconcile cycle (local visibility for operators).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_enforcement: Option<CommandEnforcement>,
 }
 
 impl AgentTransitionJournal {
@@ -106,6 +114,8 @@ impl AgentTransitionJournal {
             current_schema_revision: schema_revision,
             transitions: BTreeMap::new(),
             pending_reports: Vec::new(),
+            lifecycle_commands: None,
+            command_enforcement: None,
         }
     }
 
