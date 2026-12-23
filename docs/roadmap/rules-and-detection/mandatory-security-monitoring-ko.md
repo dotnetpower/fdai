@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 81570b9bbb2022ee1e7236aa57a4e275b2d67a62
+translation_source_sha: 865730fd1e61f0eb472646d9e2e50273e0e18dbb
 translation_revised: 2026-12-23
 ---
 # 필수 35개 보안 관제 기준
@@ -155,10 +155,38 @@ flowchart LR
   및 `/8` CIDR 검사, 2-hop `target_principal_id` RBAC 상관, OIDC Federated Identity Credential,
   24시간 텔레메트리 침묵 `abstained` 워치독.
 - **과탐(노이즈) 방지:** 모든 Scheduled Query Rule의 상태 기반 `auto_mitigation_enabled = true`,
-  문맥 필터 상 이벤트의 Webhook 사전 필터링, `dedup_window_ms`(기본 10분) 내 동일
+  문맥 필터 상 이벤트의 전용 웹훅 필터 Action Group(`fdai_webhook_only`) 사전 필터링, 비종결 ARM
+  상태(`Started`/`Accepted`) 중복 집계 제거, `dedup_window_ms`(기본 10분) 내 동일
   `(control_id, status, target_resource, actor)` 결정론적 병합 및 중복 건수 기록.
 
 예시: `AOAI GeneratedTokens > 250k/15m -> EX-06 메트릭 알람 -> FDAI RiskGate(A3-E + DeploymentName + 7대 안전장치 + 실행 주체 분리 검증) -> DryRun=false Automation Runbook -> 독립 사후 검증 및 2단계 감사`.
+
+## 정책 의존 비동작 가시화 및 운영 준비도(Readiness)
+
+텔레메트리가 관측되지 않은 통제는 거짓 정상(`Compliant`)으로 표시되지 않고 `unobserved`로 기록됩니다.
+Control Plane(`/api/v1/mandatory-monitoring/readiness`, `/api/v1/mandatory-monitoring/health`)과
+Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`)는 `false_healthy_blocked = true`와
+함께 35개 통제별 `operational_state`(`active`, `active_with_caveats`, `warming_up`,
+`needs_configuration`, `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) 및
+한영 `policy_advisories`를 노출합니다. 루트 Terraform 출력 `mandatory_35_monitoring_readiness_warnings`는
+`terraform plan`/`apply` 시점에 미설정 항목을 즉시 경고합니다.
+
+| 정책 / 환경 조건 | 영향 통제 | 미충족 시 동작 영향 | 사용자 인지 및 조치 방법 |
+|---|---|---|---|
+| `FDAI_MANDATORY_MONITORING_ENABLED=false` 또는 `FDAI_MANDATORY_SCHEDULER_ENABLED=false` | 전체 35개 / 주기 레인 | 옵저버 또는 3-Lane 스케줄러 비활성화(수동 `/evaluate` 또는 웹훅만 동작) | `/readiness` 및 `/health`에 `disabled_by_policy` 또는 `background_scheduler_disabled_by_policy` 표시 |
+| `FDAI_MANDATORY_POLICY_PATH` 읽기/파싱 실패 | 전체 35개 | 빈 기본 정책으로 폴백 | `/readiness` 및 `/health`에 `policy_load_failed` 블로커와 원인 오류 표시 |
+| `enable_kudu_artifact_probe=false`(Opt-in 기본값) 또는 Private SCM | `pq-03` (3) | 신규 `.py`/`.ps1`/`.sh`, `^i[0-9a-z]{5}\b`, WebJobs, 실행 프로세스, Stopped trace 미점검 | `kudu_artifact_probe_disabled_by_policy` 경고 상시 표시(Entra Bearer SCM 경로 필요) |
+| `Microsoft.Web/sites/config/list/action` RBAC 미부여 | `pq-03` (2) | 주간 `WEBSITE_RUN_FROM_PACKAGE != 1` 점검이 ARM `appsettings/list` 조회 불가 | `pq-03` 외부 선행 조건에 표시(최소 권한 부여 및 `allowed_observer_principals` 등록) |
+| 허용 목록 비어 있음(`cicd_principals`, `allowed_key_callers`, `allowed_rbac_callers`, `approved_ai_*`, `allowed_egress_*`) | `al-01..21`, `pq-02`, `pq-03`, `ex-03`, `ex-04` | 정상 CI/CD 또는 운영자 작업에서 오탐 발생 | `/readiness`가 `needs_configuration`으로 표시, Terraform 출력이 누락 변수 경고 |
+| 14일 기준선 비어 있음(`known_ips_by_actor`, `known_kv_callers`, `known_aoai_ips`/`callers`) 또는 `< 14일` 워밍업 | `al-04`, `al-19`, `pq-01`, `ex-03`, `ex-08`, `ex-09`, `ex-10` | Rust 엔진의 새 IP/새 호출자 탐지 비활성, 심야 3배 규칙 보류(절대 하한선만 동작) | `baseline_warmup` 권고 및 `warming_up` 상태로 표시 |
+| Entra ID P2 라이선스 또는 테넌트 수준 Entra 진단 설정 미연동 | `ex-01`, `ex-02`, `ex-07`, `ex-08` | `AADUserRiskEvents`, `SigninLogs`, `AuditLogs`, SP/MI 로그인 테이블 공백(구독 Policy 배포 불가) | 24시간 침묵 시 `degraded_telemetry_silence` 표시, `/readiness` 및 Terraform 출력에 테넌트 선행 조건 경고 |
+| Entra 조건부 액세스(CA) MFA 정책 미적용 | `ex-02` | MFA 없는 로그인은 탐지되나 사전 차단은 미동작 | `ex-02` 외부 선행 조건에 명시 |
+| 기존 리소스 Azure Policy DINE Remediation Task 미실행 | `pq-01`, `pq-03`, `ex-09`, `ex-10` | DINE은 신규 리소스에만 자동 적용되므로 기존 리소스 로그 누락 | DINE MI에 `Monitoring Contributor` + `Log Analytics Contributor` 자동 부여 후 기존 리소스 Remediation 1회 실행 |
+| Azure Firewall 진단 로그 / VNet Flow Logs(`NTANetAnalytics`) 미활성 | `ex-04` | 아웃바운드 통신 테이블 공백(`AZFW*`, 레거시 `AzureDiagnostics`, `NTANetAnalytics`) | 24시간 침묵 워치독 및 `prereq_network_egress_telemetry` 경고 표시 |
+| Defender 비용 Opt-in 플랜(`AppServices`, `AI`) 또는 Continuous Export 비활성 | `ex-11`, `al-17` | Defender 기본 탐지 및 `SecurityAlert` KQL 알람(`ex-11-defender-high-medium-alerts`) 미동작 | Terraform `mandatory_35_monitoring_readiness_warnings` 및 `/readiness`에 표시 |
+| `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, 또는 비용 데이터 지연 | `ex-06` | RiskGate 승인 및 최소 권한 RBAC 활성화 전까지 DryRun만 수행, 비용 데이터는 수 시간 지연 | Terraform 출력 및 `/readiness`에 표시, 즉각 탐지는 5분 사용량 메트릭 활용 |
+| `mandatory_policy_enforcement_mode = "Audit"`(`"Deny"` 미전환) | `al-08`, `al-10`, `al-18`, `ex-04` | Azure Policy가 위반 기록만 남기고 리소스 생성을 차단하지 않음 | Terraform 출력에 표시, 안정화 후 `"Deny"` 전환 |
+| `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 또는 웹훅 인증 토큰 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, 웹훅은 `OperatorAuthenticator` 또는 `FDAI_MANDATORY_WEBHOOK_TOKEN` 필요 | `/health`, `/status`, `/readiness`에 표시 |
 
 ## 다중 구독 일괄 배포 패턴
 

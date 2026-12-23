@@ -204,6 +204,27 @@ resource "azurerm_monitor_action_group" "security_critical" {
   })
 }
 
+# BUG-10 fix: Dedicated webhook-only Action Group so contextual High Activity Log alerts
+# pass through FDAI `/api/v1/mandatory-monitoring/webhook/azure-alert` filtering BEFORE paging
+# Teams/Email/SMS (prevents benign CI/CD noise from bypassing contextual allowlists).
+resource "azurerm_monitor_action_group" "fdai_webhook_only" {
+  count               = var.alert_webhook_url != "" ? 1 : 0
+  name                = "${var.action_group_name}-fdai-wh"
+  resource_group_name = var.resource_group_name
+  short_name          = substr("${var.action_group_short_name}wh", 0, 12)
+
+  webhook_receiver {
+    name                    = "fdai-mandatory-filter-webhook"
+    service_uri             = var.alert_webhook_url
+    use_common_alert_schema = true
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_channel              = "fdai_webhook_filter"
+  })
+}
+
 resource "azurerm_monitor_metric_alert" "this" {
   for_each = local.alerts
 

@@ -1,11 +1,17 @@
-//! PostgreSQL Durability Bridge for Mandatory 35-Control Observer Snapshots & Baselines (Wave 4 / P3).
+//! PostgreSQL Durability Bridge for Mandatory 35-Control Observer Snapshots & Baselines (Wave 4 / P3 + Audit BUG-03).
 //!
-//! Persists generation-to-generation `ArgSecuritySnapshot` state and 14-day off-hours baseline
-//! metadata so rolling restarts or container reschedules never lose `pq-02` diff history or
+//! Persists and hydrates generation-to-generation `ArgSecuritySnapshot` state and 14-day off-hours
+//! baseline metadata so rolling restarts or container reschedules never lose `pq-02` diff history or
 //! long-stopped App Service sets (`pq-01a` / `al-05`).
-//! Gracefully falls back to in-memory storage when PostgreSQL is not configured.
+//! Resolves canonical FDAI DSN variables (`FDAI_MANDATORY_OBSERVER_PG_DSN` -> `FDAI_STATE_STORE_DSN`
+//! -> `FDAI_DATABASE_URL` -> `DATABASE_URL`) and gracefully falls back to in-memory storage when
+//! PostgreSQL is not configured.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json;
@@ -90,25 +96,89 @@ pub fn build_upsert_baseline_sql(
 #[derive(Clone, Debug, Default)]
 pub struct MandatoryObserverPersistence {
     pg_config: Option<PgConnectionConfig>,
+    schema_initialized: Arc<AtomicBool>,
 }
 
 impl MandatoryObserverPersistence {
     #[must_use]
     pub fn from_env() -> Self {
-        let dsn = std::env::var("FDAI_MANDATORY_OBSERVER_PG_DSN")
-            .ok()
-            .or_else(|| std::env::var("DATABASE_URL").ok());
+        let dsn = [
+            "FDAI_MANDATORY_OBSERVER_PG_DSN",
+            "FDAI_STATE_STORE_DSN",
+            "FDAI_DATABASE_URL",
+            "DATABASE_URL",
+        ]
+        .iter()
+        .find_map(|key| {
+            std::env::var(key)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        });
         let pg_config = dsn
             .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
             .and_then(|url| PgConnectionConfig::from_dsn(url).ok());
-        Self { pg_config }
+        Self {
+            pg_config,
+            schema_initialized: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     #[must_use]
     pub fn is_pg_configured(&self) -> bool {
         self.pg_config.is_some()
+    }
+
+    /// Checks out a pooled PostgreSQL client when configured (used by alert dispatcher & persistence).
+    pub async fn checkout_client(&self) -> Option<PgWireClient> {
+        let cfg = self.pg_config.as_ref()?;
+        PgWireClient::checkout_pooled(cfg).await.ok()
+    }
+
+    async fn ensure_schema(&self, client: &mut PgWireClient) -> Result<(), String> {
+        if self.schema_initialized.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        client
+            .simple_query(MANDATORY_OBSERVER_DDL_SQL)
+            .await
+            .map_err(|e| format!("pg_ddl_failed: {e}"))?;
+        self.schema_initialized.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Hydrates all previously persisted subscription ARG snapshots from PostgreSQL on startup.
+    pub async fn load_arg_snapshots(&self) -> Result<BTreeMap<String, ArgSecuritySnapshot>, String> {
+        let Some(cfg) = &self.pg_config else {
+            return Ok(BTreeMap::new());
+        };
+        let mut client = PgWireClient::checkout_pooled(cfg)
+            .await
+            .map_err(|e| format!("pg_connect_failed: {e}"))?;
+        self.ensure_schema(&mut client).await?;
+        let res = client
+            .simple_query(
+                "SELECT subscription_id, snapshot_json::text FROM mandatory_monitoring_arg_snapshots;",
+            )
+            .await
+            .map_err(|e| format!("pg_load_snapshots_failed: {e}"))?;
+
+        let mut loaded = BTreeMap::new();
+        for row in res.rows {
+            let sub = row
+                .first()
+                .and_then(|v| v.as_deref())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            let raw = row.get(1).and_then(|v| v.as_deref()).unwrap_or("");
+            if sub.is_empty() || raw.is_empty() {
+                continue;
+            }
+            if let Ok(snap) = serde_json::from_str::<ArgSecuritySnapshot>(raw) {
+                loaded.insert(sub, snap);
+            }
+        }
+        Ok(loaded)
     }
 
     /// Best-effort durable upsert of the latest ARG snapshot into PostgreSQL when configured.
@@ -125,14 +195,44 @@ impl MandatoryObserverPersistence {
         let mut client = PgWireClient::checkout_pooled(cfg)
             .await
             .map_err(|e| format!("pg_connect_failed: {e}"))?;
-        client
-            .simple_query(MANDATORY_OBSERVER_DDL_SQL)
-            .await
-            .map_err(|e| format!("pg_ddl_failed: {e}"))?;
+        self.ensure_schema(&mut client).await?;
         client
             .simple_query(&sql)
             .await
             .map_err(|e| format!("pg_upsert_failed: {e}"))?;
+        Ok(true)
+    }
+
+    /// Best-effort durable upsert of a 14-day KST same-hour 15m baseline bucket into PostgreSQL.
+    pub async fn persist_baseline(
+        &self,
+        resource_id: &str,
+        metric_name: &str,
+        kst_hour: u8,
+        sample_days: u16,
+        avg_15m: f64,
+        updated_at_ms: i64,
+    ) -> Result<bool, String> {
+        let Some(cfg) = &self.pg_config else {
+            return Ok(false);
+        };
+        let sql = build_upsert_baseline_sql(
+            resource_id,
+            metric_name,
+            kst_hour,
+            sample_days,
+            avg_15m,
+            updated_at_ms,
+        )
+        .map_err(str::to_string)?;
+        let mut client = PgWireClient::checkout_pooled(cfg)
+            .await
+            .map_err(|e| format!("pg_connect_failed: {e}"))?;
+        self.ensure_schema(&mut client).await?;
+        client
+            .simple_query(&sql)
+            .await
+            .map_err(|e| format!("pg_baseline_upsert_failed: {e}"))?;
         Ok(true)
     }
 }

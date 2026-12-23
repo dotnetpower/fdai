@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 pub mod activity_log_rules;
 pub mod cost_containment_runbook;
 pub mod periodic_and_extended_rules;
+pub mod readiness;
 #[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
@@ -43,6 +44,12 @@ pub use periodic_and_extended_rules::{
     DefenderPlanPosture, EgressFlowSample, EntraCaPolicyAuditEvent, EntraRiskEventSample,
     EntraSpAuditEvent, InfraDriftDelta, KeyVaultAccessSample, KuduArtifactProbeSnapshot,
     SpSignInSample, TelemetryTableHealth,
+};
+pub use readiness::{
+    collect_policy_advisories, evaluate_mandatory_monitoring_readiness,
+    external_azure_policy_advisories, ControlOperationalState, ControlReadinessEntry,
+    MandatoryMonitoringReadinessReport, MandatoryMonitoringRuntimeContext,
+    PolicyReadinessAdvisory, ReadinessAdvisorySeverity,
 };
 
 pub const MANDATORY_CONTROL_COUNT: usize = 35;
@@ -90,6 +97,7 @@ pub enum MandatoryEvaluationStatus {
     Compliant,
     Violated,
     Abstained,
+    Unobserved,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,12 +319,16 @@ pub struct MandatoryMonitoringReport {
     pub violated_count: usize,
     pub abstained_count: usize,
     #[serde(default)]
+    pub unobserved_count: usize,
+    #[serde(default)]
     pub suppressed_duplicate_count: usize,
     pub high_priority_teams_sms_count: usize,
     pub medium_priority_teams_count: usize,
     pub weekly_drift_noncompliant_apps: Vec<String>,
     pub findings: Vec<MandatoryControlFinding>,
     pub control_statuses: BTreeMap<String, MandatoryEvaluationStatus>,
+    #[serde(default)]
+    pub policy_advisories: Vec<PolicyReadinessAdvisory>,
 }
 
 /// Evaluates all 35 mandatory controls deterministically with zero I/O.
@@ -381,16 +393,26 @@ pub fn evaluate_mandatory_monitoring(
     let mut control_statuses: BTreeMap<String, MandatoryEvaluationStatus> =
         mandatory_35_control_ids()
             .into_iter()
-            .map(|id| (String::from(id), MandatoryEvaluationStatus::Compliant))
+            .map(|id| {
+                let initial = if is_control_input_observed(id, input) {
+                    MandatoryEvaluationStatus::Compliant
+                } else {
+                    MandatoryEvaluationStatus::Unobserved
+                };
+                (String::from(id), initial)
+            })
             .collect();
 
     for f in &findings {
         let entry = control_statuses
             .entry(f.control_id.clone())
-            .or_insert(MandatoryEvaluationStatus::Compliant);
+            .or_insert(MandatoryEvaluationStatus::Unobserved);
         match (*entry, f.status) {
             (_, MandatoryEvaluationStatus::Violated) => *entry = MandatoryEvaluationStatus::Violated,
-            (MandatoryEvaluationStatus::Compliant, MandatoryEvaluationStatus::Abstained) => {
+            (
+                MandatoryEvaluationStatus::Compliant | MandatoryEvaluationStatus::Unobserved,
+                MandatoryEvaluationStatus::Abstained,
+            ) => {
                 *entry = MandatoryEvaluationStatus::Abstained;
             }
             _ => {}
@@ -404,6 +426,10 @@ pub fn evaluate_mandatory_monitoring(
     let abstained_count = findings
         .iter()
         .filter(|f| f.status == MandatoryEvaluationStatus::Abstained)
+        .count();
+    let unobserved_count = control_statuses
+        .values()
+        .filter(|&&s| s == MandatoryEvaluationStatus::Unobserved)
         .count();
     let high_priority_teams_sms_count = findings
         .iter()
@@ -420,17 +446,53 @@ pub fn evaluate_mandatory_monitoring(
         })
         .count();
 
+    let policy_advisories = collect_policy_advisories(policy);
+
     MandatoryMonitoringReport {
         evaluated_at_ms: input.now_ms,
         total_controls_registered: MANDATORY_CONTROL_COUNT,
         violated_count,
         abstained_count,
+        unobserved_count,
         suppressed_duplicate_count,
         high_priority_teams_sms_count,
         medium_priority_teams_count,
         weekly_drift_noncompliant_apps: weekly_drift_apps.into_iter().collect(),
         findings,
         control_statuses,
+        policy_advisories,
+    }
+}
+
+/// Returns `true` when telemetry relevant to `control_id` was actually supplied in `input`.
+/// Prevents zero-input controls from silently appearing `Compliant` (false green).
+fn is_control_input_observed(control_id: &str, input: &MandatoryMonitoringInput) -> bool {
+    if control_id.starts_with("fdai.mon.al-")
+        || control_id == "fdai.mon.ex-03"
+        || control_id == "fdai.mon.ex-05"
+    {
+        return !input.arm_events.is_empty();
+    }
+    match control_id {
+        "fdai.mon.pq-01" => !input.app_traffic_samples.is_empty(),
+        "fdai.mon.pq-02" => !input.infra_drift_deltas.is_empty(),
+        "fdai.mon.pq-03" => {
+            !input.app_deployments.is_empty()
+                || !input.weekly_app_config_samples.is_empty()
+                || !input.kudu_artifact_snapshots.is_empty()
+        }
+        "fdai.mon.ex-01" => !input.entra_signins.is_empty() || !input.entra_risk_events.is_empty(),
+        "fdai.mon.ex-02" => {
+            !input.entra_signins.is_empty() || !input.entra_ca_policy_events.is_empty()
+        }
+        "fdai.mon.ex-04" => !input.egress_flow_samples.is_empty(),
+        "fdai.mon.ex-06" => !input.cost_usage_spikes.is_empty(),
+        "fdai.mon.ex-07" => !input.sp_audit_events.is_empty(),
+        "fdai.mon.ex-08" => !input.sp_signin_samples.is_empty(),
+        "fdai.mon.ex-09" => !input.kv_access_samples.is_empty(),
+        "fdai.mon.ex-10" => !input.aoai_usage_samples.is_empty(),
+        "fdai.mon.ex-11" => !input.defender_postures.is_empty(),
+        _ => false,
     }
 }
 

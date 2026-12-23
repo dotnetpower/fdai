@@ -216,10 +216,32 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
         .pointer("/properties/allowSharedKeyAccess")
         .or_else(|| props.pointer("/allowSharedKeyAccess"))
         .and_then(Value::as_bool);
-    let is_enabled_after = req_body_val
+    let mut is_enabled_after = req_body_val
         .pointer("/properties/enabled")
         .or_else(|| props.pointer("/enabled"))
         .and_then(Value::as_bool);
+
+    // BUG-07: `diagnosticSettings/write` carries per-category `properties.logs[].enabled` rather
+    // than a top-level `properties.enabled` flag. Derive effective enabled status so benign CI/CD
+    // reconciles keep `is_enabled_after = Some(true)` while disabling all log categories triggers AL-14.
+    if is_enabled_after.is_none()
+        && operation
+            .to_ascii_lowercase()
+            .contains("microsoft.insights/diagnosticsettings/write")
+    {
+        if let Some(logs) = req_body_val
+            .pointer("/properties/logs")
+            .and_then(Value::as_array)
+        {
+            let any_enabled = logs.iter().any(|entry| {
+                entry
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            });
+            is_enabled_after = Some(any_enabled);
+        }
+    }
 
     let sub_status = str_at(ctx, "/subStatus").to_ascii_lowercase();
     let is_new_resource = sub_status == "created"
@@ -270,6 +292,21 @@ pub fn evaluate_azure_alert_webhook(
     cached_arg_by_sub: &BTreeMap<String, ArgSecuritySnapshot>,
     now_ms: i64,
 ) -> WebhookAlertDispatchResult {
+    evaluate_azure_alert_webhook_with_history(payload, policy, cached_arg_by_sub, &[], now_ms).0
+}
+
+/// Evaluates an incoming webhook payload WITH rolling prior ARM event history (BUG-02) so
+/// 10-minute repetition (`al-03`/`al-04`/`al-19`/`al-recon`) and 60-minute 1-hop/2-hop
+/// RBAC->`listKeys` correlation (`ex-03`) work across real-time Azure Monitor webhooks without
+/// re-dispatching stale historical events.
+#[must_use]
+pub fn evaluate_azure_alert_webhook_with_history(
+    payload: &Value,
+    policy: &MandatoryMonitoringPolicy,
+    cached_arg_by_sub: &BTreeMap<String, ArgSecuritySnapshot>,
+    prior_arm_events: &[MandatoryArmEvent],
+    now_ms: i64,
+) -> (WebhookAlertDispatchResult, Option<MandatoryArmEvent>) {
     let schema_id = payload
         .get("schemaId")
         .and_then(Value::as_str)
@@ -279,15 +316,18 @@ pub fn evaluate_azure_alert_webhook(
     let schema_valid = schema_id.eq_ignore_ascii_case("azureMonitorCommonAlertSchema");
 
     let Some(mut arm_ev) = parse_azure_common_alert_schema(payload, now_ms) else {
-        return WebhookAlertDispatchResult {
-            schema_valid,
-            alert_rule,
-            dispatch_action: String::from("suppressed"),
-            enriched_stopped_state: false,
-            violated_control_ids: Vec::new(),
-            findings: Vec::new(),
-            reason: String::from("no_activity_log_operation_in_alert_context"),
-        };
+        return (
+            WebhookAlertDispatchResult {
+                schema_valid,
+                alert_rule,
+                dispatch_action: String::from("suppressed"),
+                enriched_stopped_state: false,
+                violated_control_ids: Vec::new(),
+                findings: Vec::new(),
+                reason: String::from("no_activity_log_operation_in_alert_context"),
+            },
+            None,
+        );
     };
 
     // Enrich `site_state_before` for `al-05` from cached ARG snapshot when omitted in ARM Activity Log.
@@ -303,52 +343,82 @@ pub fn evaluate_azure_alert_webhook(
         }
     }
 
+    let current_ts = arm_ev.timestamp_ms;
+    let current_actor_lc = arm_ev.caller.trim().to_ascii_lowercase();
+    let current_res_lc = arm_ev.resource_id.trim().to_ascii_lowercase();
+    let mut all_events = Vec::with_capacity(prior_arm_events.len() + 1);
+    all_events.extend_from_slice(prior_arm_events);
+    all_events.push(arm_ev.clone());
+
     let input = MandatoryMonitoringInput {
-        now_ms,
-        arm_events: vec![arm_ev],
+        now_ms: now_ms.max(current_ts),
+        arm_events: all_events,
         ..MandatoryMonitoringInput::default()
     };
     let report = evaluate_mandatory_monitoring(&input, policy);
 
-    let violated: Vec<MandatoryControlFinding> = report
+    // Filter to findings triggered by the incoming event (matching timestamp + actor/resource),
+    // preventing historical seed events in the rolling ring from being re-dispatched.
+    let mut violated: Vec<MandatoryControlFinding> = report
         .findings
         .into_iter()
-        .filter(|f| f.status == MandatoryEvaluationStatus::Violated)
+        .filter(|f| {
+            f.status == MandatoryEvaluationStatus::Violated
+                && f.control_id != "fdai.mon.ex-05"
+                && f.event_time_ms == current_ts
+                && f.actor.trim().to_ascii_lowercase() == current_actor_lc
+                && (current_res_lc.is_empty()
+                    || f.target_resource.trim().to_ascii_lowercase() == current_res_lc)
+        })
         .collect();
 
     if violated.is_empty() {
-        return WebhookAlertDispatchResult {
+        return (
+            WebhookAlertDispatchResult {
+                schema_valid,
+                alert_rule,
+                dispatch_action: String::from("suppressed"),
+                enriched_stopped_state,
+                violated_control_ids: Vec::new(),
+                findings: Vec::new(),
+                reason: String::from("allowlisted_or_non_violating_context"),
+            },
+            Some(arm_ev),
+        );
+    }
+
+    // Re-attach ex-05 summary marker if any High-priority Activity Log control fired on this event.
+    let has_high_al = violated.iter().any(|f| {
+        f.control_id.starts_with("fdai.mon.al-")
+            && f.channel == MandatoryNotificationChannel::TeamsSms
+    });
+    let needs_sms = has_high_al
+        || violated
+            .iter()
+            .any(|f| f.channel == MandatoryNotificationChannel::TeamsSms);
+    let mut id_set: BTreeSet<String> = violated.iter().map(|f| f.control_id.clone()).collect();
+    if has_high_al {
+        id_set.insert(String::from("fdai.mon.ex-05"));
+    }
+    let ids: Vec<String> = id_set.into_iter().collect();
+
+    // Ensure deterministic order
+    violated.sort_by(|a, b| a.control_id.cmp(&b.control_id));
+
+    (
+        WebhookAlertDispatchResult {
             schema_valid,
             alert_rule,
-            dispatch_action: String::from("suppressed"),
+            dispatch_action: if needs_sms {
+                String::from("dispatch_teams_sms")
+            } else {
+                String::from("dispatch_teams_only")
+            },
             enriched_stopped_state,
-            violated_control_ids: Vec::new(),
-            findings: Vec::new(),
-            reason: String::from("allowlisted_or_non_violating_context"),
-        };
-    }
-
-    let needs_sms = violated
-        .iter()
-        .any(|f| f.channel == MandatoryNotificationChannel::TeamsSms);
-    let ids: Vec<String> = violated
-        .iter()
-        .map(|f| f.control_id.clone())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-
-    WebhookAlertDispatchResult {
-        schema_valid,
-        alert_rule,
-        dispatch_action: if needs_sms {
-            String::from("dispatch_teams_sms")
-        } else {
-            String::from("dispatch_teams_only")
+            violated_control_ids: ids,
+            findings: violated,
+            reason: String::from("mandatory_control_violated"),
         },
-        enriched_stopped_state,
-        violated_control_ids: ids,
-        findings: violated,
-        reason: String::from("mandatory_control_violated"),
-    }
+        Some(arm_ev),
+    )
 }

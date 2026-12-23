@@ -161,6 +161,47 @@ pub fn router() -> Router<AppState> {
             }),
         )
         .route(
+            "/api/v1/operations/mandatory-monitoring-readiness",
+            get(|State(state): State<AppState>, headers: HeaderMap| async move {
+                use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
+                    evaluate_mandatory_monitoring_readiness, MandatoryMonitoringPolicy,
+                    MandatoryMonitoringRuntimeContext,
+                };
+                let auth = auth_header_str(&headers);
+                let up = state
+                    .upstream
+                    .get_json("/api/v1/mandatory-monitoring/readiness", auth)
+                    .await;
+                if let Some(live_payload) = up
+                    .payload
+                    .filter(|v| v.get("total_controls_registered").is_some())
+                {
+                    return json_no_store_response(StatusCode::OK, live_payload);
+                }
+                let fallback = evaluate_mandatory_monitoring_readiness(
+                    &MandatoryMonitoringPolicy::default(),
+                    &MandatoryMonitoringRuntimeContext {
+                        observer_enabled: true,
+                        scheduler_enabled: false,
+                        live_observer_connected: false,
+                        policy_source: String::from("offline_console_catalog"),
+                        ..MandatoryMonitoringRuntimeContext::default()
+                    },
+                );
+                json_no_store_response(
+                    StatusCode::OK,
+                    serde_json::to_value(fallback).unwrap_or_else(|_| {
+                        serde_json::json!({
+                            "overall_status": "offline_catalog_only",
+                            "false_healthy_blocked": true,
+                            "live_observer_connected": false,
+                            "total_controls_registered": 35
+                        })
+                    }),
+                )
+            }),
+        )
+        .route(
             "/api/v1/operations/observability-closed-loop",
             get(|State(state): State<AppState>| async move {
                 json_no_store_response(

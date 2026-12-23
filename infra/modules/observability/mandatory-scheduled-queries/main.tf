@@ -100,7 +100,7 @@ locals {
 
     "pq-02-config-network-slot-drift" = {
       display_name         = "FDAI PQ-02: Slot/Subnet Delegation/BasicAuth/NSG-DB FW/PublicIP Drift"
-      description          = "Periodic check for restore-* slots, Microsoft.Web/serverFarms subnet delegation, Basic Auth true (sites & slots), inbound NSG/SQL/PG/MySQL internet open rules, and new Public IPs."
+      description          = "Periodic check for restore-* slots, Microsoft.Web/serverFarms subnet delegation (including parent VNet inline writes), Basic Auth true (sites & slots), inbound NSG/SQL/PG/MySQL internet open rules, and new Public IPs."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
@@ -111,12 +111,19 @@ locals {
         | where TimeGenerated > ago(15m)
         | where ActivityStatusValue =~ "Success"
         | extend Props = tostring(Properties), ResLower = tolower(_ResourceId), CallerLower = tolower(Caller)
+        | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
+        | extend BasicAuthAllow = tobool(ReqBody.properties.allow)
+        | extend NsgDir = tolower(tostring(ReqBody.properties.direction))
+        | extend NsgAccess = tolower(tostring(ReqBody.properties.access))
+        | extend NsgSrc = tolower(tostring(ReqBody.properties.sourceAddressPrefix))
+        | extend NsgSrcList = tolower(tostring(ReqBody.properties.sourceAddressPrefixes))
+        | extend FwStart = tostring(ReqBody.properties.startIpAddress), FwEnd = tostring(ReqBody.properties.endIpAddress)
         | where (
             (OperationNameValue =~ "Microsoft.Web/sites/slots/write" and (ResLower contains "/slots/restore-" or CallerLower !in (ciCallers)))
-            or (OperationNameValue =~ "Microsoft.Network/virtualNetworks/subnets/write" and Props contains "Microsoft.Web/serverFarms")
-            or (OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write") and not(Props contains "\"allow\":false"))
-            or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and not(Props contains "\"direction\":\"Outbound\"") and Props has_any ("\"*\"", "\"Any\"", "\"Internet\"", "0.0.0.0/0"))
-            or (OperationNameValue in~ ("Microsoft.Sql/servers/firewallRules/write", "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write", "Microsoft.DBforMySQL/flexibleServers/firewallRules/write") and (Props contains "0.0.0.0" or Props contains "255.255.255."))
+            or (OperationNameValue in~ ("Microsoft.Network/virtualNetworks/subnets/write", "Microsoft.Network/virtualNetworks/write") and Props contains "Microsoft.Web/serverFarms")
+            or (OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write") and (BasicAuthAllow == true or (isnull(BasicAuthAllow) and not(Props contains "allow" and Props contains "false"))))
+            or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and NsgDir != "outbound" and (NsgAccess == "" or NsgAccess == "allow") and (NsgSrc in ("*", "any", "internet", "0.0.0.0/0", "::/0") or NsgSrcList has_any ("*", "any", "internet", "0.0.0.0/0", "::/0") or (isempty(NsgSrc) and isempty(NsgSrcList) and Props has_any ("Internet", "0.0.0.0/0", "::/0"))))
+            or (OperationNameValue in~ ("Microsoft.Sql/servers/firewallRules/write", "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write", "Microsoft.DBforMySQL/flexibleServers/firewallRules/write") and (FwStart == "0.0.0.0" or FwEnd startswith "255.255.255." or (isempty(FwStart) and (Props contains "0.0.0.0" or Props contains "255.255.255."))))
             or (OperationNameValue =~ "Microsoft.Network/publicIPAddresses/write" and (ActivitySubstatusValue =~ "Created" or CallerLower !in (ciCallers)))
           )
         | extend EffectivePriority = iff(CallerLower !in (ciCallers), "High", "Medium")
@@ -346,9 +353,22 @@ locals {
           | where EventCount >= 10
         ),
         (
+          AzureDiagnostics
+          | where TimeGenerated > ago(15m)
+          | where Category in~ ("AzureFirewallApplicationRule", "AzureFirewallDnsProxy")
+          | where msg_s has "Allow" or Category =~ "AzureFirewallDnsProxy"
+          | extend FqdnLower = tolower(coalesce(extract(@"to\s+([a-zA-Z0-9\.\-]+):", 1, msg_s), extract(@"Request:\s+([a-zA-Z0-9\.\-]+)\.", 1, msg_s)))
+          | where isnotempty(FqdnLower)
+          | mv-apply d = allowedDomains to typeof(string) on (
+              summarize Matched = countif(FqdnLower == d or FqdnLower endswith strcat(".", d))
+            )
+          | where Matched == 0
+          | summarize EventCount = count(), TotalBytes = tolong(0) by Source = "AzureFirewallLegacyDiag", Dest = FqdnLower, SourceIp = ""
+        ),
+        (
           NTANetAnalytics
           | where TimeGenerated > ago(15m)
-          | where FlowDirection =~ "O" and FlowType =~ "ExternalPublic"
+          | where FlowDirection =~ "O" and FlowType in~ ("ExternalPublic", "MaliciousFlow")
           | mv-expand RawEntry = split(DestPublicIps_s, " ") to typeof(string)
           | extend DestIp = tostring(split(trim(" ", RawEntry), "|")[0])
           | where isnotempty(DestIp) and isnotempty(parse_ipv4(DestIp))
@@ -465,14 +485,30 @@ locals {
         | where ResourceProvider =~ "MICROSOFT.COGNITIVESERVICES"
         | extend CallerOid = tolower(identity_claim_oid_g)
         | summarize
-            Err401 = countif(tostring(ResultSignature) == "401"),
-            Err429 = countif(tostring(ResultSignature) == "429"),
+            Err401 = countif(tostring(ResultSignature) == "401" or tostring(ResultType) == "401"),
+            Err429 = countif(tostring(ResultSignature) == "429" or tostring(ResultType) == "429"),
             TotalReq = count()
           by _ResourceId, CallerIPAddress, CallerOid
         | join kind=leftouter baseline on _ResourceId
         | where (Err401 + Err429) >= ${var.aoai_error_burst_threshold}
             or (CallerIPAddress !in ("", "0.0.0.0", "::") and array_length(KnownIPs) > 0 and not(set_has_element(KnownIPs, CallerIPAddress)))
             or (isnotempty(CallerOid) and array_length(KnownOids) > 0 and not(set_has_element(KnownOids, CallerOid)))
+      KQL
+    }
+
+    "ex-11-defender-high-medium-alerts" = {
+      display_name         = "FDAI EX-11: Microsoft Defender for Cloud High/Medium Security Alerts"
+      description          = "Routes High and Medium Microsoft Defender for Cloud SecurityAlert records (exported via Continuous Export) to real-time Teams + SMS channels (BUG-11)."
+      severity             = 1
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT15M"
+      action_group_id      = var.critical_action_group_id
+      query                = <<-KQL
+        SecurityAlert
+        | where TimeGenerated > ago(15m)
+        | where AlertSeverity in~ ("High", "Medium")
+        | where Status !in~ ("Dismissed", "Resolved")
+        | summarize AlertCount = count(), LatestTime = max(TimeGenerated) by AlertName, AlertSeverity, ProviderName, CompromisedEntity
       KQL
     }
   }

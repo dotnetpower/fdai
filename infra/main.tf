@@ -3515,7 +3515,7 @@ module "mandatory_activity_log_alerts" {
   subscription_id                = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
   critical_action_group_id       = module.monitoring[0].security_critical_action_group_id
   medium_action_group_id         = module.monitoring[0].action_group_id
-  fdai_webhook_action_group_id   = module.monitoring[0].action_group_id
+  fdai_webhook_action_group_id   = module.monitoring[0].fdai_webhook_action_group_id
   direct_sms_for_contextual_high = var.mandatory_direct_sms_for_contextual_high
   tags                           = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
 }
@@ -3553,6 +3553,10 @@ module "cost_spike_containment_runbook" {
   subscription_id                = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
   risk_gate_action_group_id      = module.monitoring[0].action_group_id
   enable_least_privilege_rbac    = var.enable_mandatory_cost_runbook_rbac
+  enable_subscription_budget     = var.enable_mandatory_subscription_budget
+  monthly_budget_amount          = var.mandatory_monthly_budget_amount
+  budget_start_date              = var.mandatory_budget_start_date
+  budget_contact_emails          = var.mandatory_budget_contact_emails
   log_analytics_workspace_id     = module.log_analytics.workspace_id
   monitored_app_service_plan_ids = var.mandatory_monitored_app_service_plan_ids
   monitored_aoai_resource_ids = merge(
@@ -3583,6 +3587,7 @@ module "mandatory_azure_policy" {
 
   subscription_id                        = "/subscriptions/${data.azurerm_client_config.current.subscription_id}"
   location                               = var.region
+  allowed_locations                      = var.mandatory_allowed_ai_regions
   enable_mandatory_monitoring_initiative = true
   mandatory_policy_enforcement_mode      = var.mandatory_policy_enforcement_mode
   activity_log_workspace_id              = module.log_analytics.workspace_id

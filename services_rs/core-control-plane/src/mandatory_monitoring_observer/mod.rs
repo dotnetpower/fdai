@@ -1,37 +1,49 @@
 //! Periodic Mandatory 35-Control Security Observer (`Heimdall` / `Huginn`, strictly read-only).
 //!
-//! Coordinates three deterministic read-only evaluation lanes + real-time Azure Monitor webhook ingress:
+//! Coordinates three deterministic read-only evaluation lanes + authenticated Azure Monitor webhook
+//! ingress + Policy-Dependent Readiness reporting (`false_healthy_blocked = true`):
 //! - Fast Security Lane (default 5m): ARG snapshot diffing + Activity Log caller join (`pq-02`, `al-*`)
 //! - Baseline & Anomaly Lane (default 15m): App Service/Slot 14d KST off-hours 3x & Entra/KV/AOAI/Egress (`pq-01`, `ex-*`)
 //! - Weekly Drift & Opt-in Kudu Lane (default 7d / Opt-in 1h): Read-Only ARM `WEBSITE_RUN_FROM_PACKAGE!=1` /
 //!   SCM Basic Auth inventory & metadata-only Kudu Read-Only probe (`pq-03`).
-//! - Real-Time Webhook Ingress (`/api/v1/mandatory-monitoring/webhook/azure-alert`): Common Alert Schema
-//!   parser + ARG stopped-state enricher + Teams/SMS vs suppression verdict.
+//! - Authenticated Webhook Ingress (`/api/v1/mandatory-monitoring/webhook/azure-alert`): Common Alert Schema
+//!   parser + rolling 65m ARM correlation buffer + ARG stopped-state enricher + `operational_alert_dispatcher`
+//!   forwarding so alerts persist to `state_kv` and surface in Console/Teams/SMS.
+//! - Operational Readiness Endpoint (`/api/v1/mandatory-monitoring/readiness`): surfaces all 35 controls'
+//!   policy-dependent non-operating states, missing allowlists/baselines, 24h silence, and Azure prerequisites.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::operational_alert_dispatcher::{
+    dispatch_operational_alert, AlertSeverity, OperationalAlertEvent,
+};
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
-    evaluate_mandatory_monitoring, mandatory_35_control_ids, AoaiUsageWindowSample,
-    AppDeploymentEvent, AppServiceConfigDriftSample, AppServiceTrafficSample, CostUsageSpikeSample,
-    DefenderPlanPosture, EgressFlowSample, EntraCaPolicyAuditEvent, EntraRiskEventSample,
-    EntraSpAuditEvent, InfraDriftDelta, KeyVaultAccessSample, KuduArtifactProbeSnapshot,
-    MandatoryArmEvent, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
-    MandatoryMonitoringReport, SpSignInSample, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
+    evaluate_mandatory_monitoring, evaluate_mandatory_monitoring_readiness, mandatory_35_control_ids,
+    AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
+    AppServiceTrafficSample, CostUsageSpikeSample, DefenderPlanPosture, EgressFlowSample,
+    EntraCaPolicyAuditEvent, EntraRiskEventSample, EntraSpAuditEvent, InfraDriftDelta,
+    KeyVaultAccessSample, KuduArtifactProbeSnapshot, MandatoryArmEvent, MandatoryControlFinding,
+    MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
+    MandatoryMonitoringReadinessReport, MandatoryMonitoringReport,
+    MandatoryMonitoringRuntimeContext, MandatoryPriority, SpSignInSample, TelemetryTableHealth,
+    MANDATORY_CONTROL_COUNT,
 };
 use fdai_http_runtime::axum::{
-    extract::State,
-    http::StatusCode,
+    extract::{DefaultBodyLimit, State},
+    http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
     Json, Router,
 };
+use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{json, Value};
+use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole};
 use tokio::sync::RwLock;
 
 pub mod arg_and_kudu;
@@ -53,12 +65,16 @@ pub use persistence::{
     MANDATORY_OBSERVER_DDL_SQL,
 };
 pub use webhook_and_enricher::{
-    evaluate_azure_alert_webhook, parse_azure_common_alert_schema, WebhookAlertDispatchResult,
+    evaluate_azure_alert_webhook, evaluate_azure_alert_webhook_with_history,
+    parse_azure_common_alert_schema, WebhookAlertDispatchResult,
 };
 
 pub const DEFAULT_FAST_SECURITY_LANE_SECS: u64 = 300;
 pub const DEFAULT_BASELINE_ANOMALY_LANE_SECS: u64 = 900;
 pub const DEFAULT_WEEKLY_DRIFT_LANE_SECS: u64 = 7 * 24 * 3_600;
+const MAX_REQUEST_BODY_BYTES: usize = 2 * 1024 * 1024;
+const ROLLING_ARM_EVENT_TTL_MS: i64 = 65 * 60 * 1_000;
+const MAX_ROLLING_ARM_EVENTS: usize = 4_096;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MandatoryMonitoringObserverConfig {
@@ -69,6 +85,17 @@ pub struct MandatoryMonitoringObserverConfig {
     pub baseline_lane_interval_secs: u64,
     pub weekly_drift_interval_secs: u64,
     pub policy: MandatoryMonitoringPolicy,
+    #[serde(default = "default_policy_source")]
+    pub policy_source: String,
+    #[serde(default)]
+    pub policy_load_error: Option<String>,
+    /// Dedicated webhook shared secret (`FDAI_MANDATORY_WEBHOOK_TOKEN`); never serialized.
+    #[serde(skip)]
+    pub webhook_secret_token: Option<String>,
+}
+
+fn default_policy_source() -> String {
+    String::from("default")
 }
 
 impl MandatoryMonitoringObserverConfig {
@@ -91,14 +118,28 @@ impl MandatoryMonitoringObserverConfig {
         .clamp(3_600, 30 * 24 * 3_600);
 
         let mut policy = MandatoryMonitoringPolicy::default();
+        let mut policy_source = String::from("default");
+        let mut policy_load_error = None;
+
         if let Ok(path) = std::env::var("FDAI_MANDATORY_POLICY_PATH") {
             let trimmed = path.trim();
             if !trimmed.is_empty() {
-                if let Ok(raw) = std::fs::read_to_string(trimmed) {
-                    if let Ok(parsed) =
-                        fdai_http_runtime::serde_json::from_str::<MandatoryMonitoringPolicy>(&raw)
-                    {
-                        policy = parsed;
+                policy_source = trimmed.to_string();
+                match std::fs::read_to_string(trimmed) {
+                    Ok(raw) => {
+                        match fdai_http_runtime::serde_json::from_str::<MandatoryMonitoringPolicy>(
+                            &raw,
+                        ) {
+                            Ok(parsed) => {
+                                policy = parsed;
+                            }
+                            Err(err) => {
+                                policy_load_error = Some(format!("policy_json_parse_error: {err}"));
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        policy_load_error = Some(format!("policy_file_read_error: {err}"));
                     }
                 }
             }
@@ -109,6 +150,11 @@ impl MandatoryMonitoringObserverConfig {
                 env_bool("FDAI_MANDATORY_KUDU_PROBE_ENABLED", false);
         }
 
+        let webhook_secret_token = std::env::var("FDAI_MANDATORY_WEBHOOK_TOKEN")
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+
         Self {
             enabled,
             scheduler_enabled,
@@ -116,7 +162,15 @@ impl MandatoryMonitoringObserverConfig {
             baseline_lane_interval_secs,
             weekly_drift_interval_secs,
             policy,
+            policy_source,
+            policy_load_error,
+            webhook_secret_token,
         }
+    }
+
+    #[must_use]
+    pub fn webhook_auth_configured(&self) -> bool {
+        self.webhook_secret_token.is_some()
     }
 }
 
@@ -175,14 +229,22 @@ pub struct ObserverLaneMetrics {
     pub webhook_alerts_received: u64,
     pub webhook_alerts_dispatched: u64,
     pub webhook_alerts_suppressed: u64,
+    #[serde(default)]
+    pub operational_alerts_emitted: u64,
+    #[serde(default)]
+    pub rolling_arm_events_buffered: usize,
+    #[serde(default)]
+    pub pg_hydrated_subscriptions: usize,
 }
 
 #[derive(Clone)]
 pub struct MandatoryMonitoringObserverState {
     config: Arc<MandatoryMonitoringObserverConfig>,
     previous_arg_by_sub: Arc<RwLock<BTreeMap<String, ArgSecuritySnapshot>>>,
+    rolling_arm_events: Arc<RwLock<VecDeque<MandatoryArmEvent>>>,
     last_report: Arc<RwLock<Option<MandatoryMonitoringReport>>>,
     last_table_health: Arc<RwLock<Vec<TelemetryTableHealth>>>,
+    last_persistence_error: Arc<RwLock<Option<String>>>,
     lane_metrics: Arc<RwLock<ObserverLaneMetrics>>,
     persistence: Arc<MandatoryObserverPersistence>,
 }
@@ -209,16 +271,48 @@ impl MandatoryMonitoringObserverState {
         Self {
             config: Arc::new(config),
             previous_arg_by_sub: Arc::new(RwLock::new(BTreeMap::new())),
+            rolling_arm_events: Arc::new(RwLock::new(VecDeque::new())),
             last_report: Arc::new(RwLock::new(None)),
             last_table_health: Arc::new(RwLock::new(Vec::new())),
+            last_persistence_error: Arc::new(RwLock::new(None)),
             lane_metrics: Arc::new(RwLock::new(ObserverLaneMetrics::default())),
             persistence: Arc::new(persistence),
         }
     }
 
-    /// Spawns the 3-Lane read-only background heartbeat & observation scheduler when
-    /// `enabled && scheduler_enabled` (strictly `execution_authority = false`).
+    /// Hydrates previously persisted ARG snapshots from PostgreSQL so restarts preserve
+    /// `pq-02` diff history and `al-05` stopped-app enrichment (BUG-03).
+    pub async fn hydrate_from_persistence(&self) {
+        if !self.persistence.is_pg_configured() {
+            return;
+        }
+        match self.persistence.load_arg_snapshots().await {
+            Ok(loaded) => {
+                let count = loaded.len();
+                if count > 0 {
+                    let mut guard = self.previous_arg_by_sub.write().await;
+                    for (sub, snap) in loaded {
+                        guard.entry(sub).or_insert(snap);
+                    }
+                }
+                *self.last_persistence_error.write().await = None;
+                self.lane_metrics.write().await.pg_hydrated_subscriptions = count;
+            }
+            Err(err) => {
+                *self.last_persistence_error.write().await = Some(err);
+            }
+        }
+    }
+
+    /// Spawns startup PG hydration + 3-Lane read-only background heartbeat & observation scheduler
+    /// when `enabled && scheduler_enabled` (strictly `execution_authority = false`).
     pub fn spawn_background_lanes_if_enabled(&self) {
+        if self.persistence.is_pg_configured() {
+            let hydrate_state = self.clone();
+            tokio::spawn(async move {
+                hydrate_state.hydrate_from_persistence().await;
+            });
+        }
         if !self.config.enabled || !self.config.scheduler_enabled {
             return;
         }
@@ -262,7 +356,76 @@ impl MandatoryMonitoringObserverState {
         });
     }
 
-    /// Evaluates submitted telemetry + optional ARG generation diff against all 35 controls.
+    async fn emit_findings_to_operational_dispatcher(&self, findings: &[MandatoryControlFinding]) {
+        let mut pg_client = self.persistence.checkout_client().await;
+        let mut emitted = 0_u64;
+        for f in findings {
+            if f.status != MandatoryEvaluationStatus::Violated || f.control_id == "fdai.mon.ex-05" {
+                continue;
+            }
+            let severity = match f.priority {
+                MandatoryPriority::High => AlertSeverity::Critical,
+                MandatoryPriority::Medium => AlertSeverity::High,
+            };
+            let digest_input = format!(
+                "{}|{}|{}|{}|{}",
+                f.control_id,
+                f.target_resource,
+                f.actor,
+                f.event_time_ms,
+                f.evidence.join(",")
+            );
+            let hash = digest(&SHA256, digest_input.as_bytes());
+            let mut hex = String::with_capacity(64);
+            for b in hash.as_ref() {
+                use std::fmt::Write as _;
+                let _ = write!(&mut hex, "{b:02x}");
+            }
+            let event = OperationalAlertEvent {
+                source: String::from("mandatory_monitoring_observer"),
+                alert_kind: f.control_id.clone(),
+                severity,
+                subscription_id: f.subscription_id.clone(),
+                resource_id: f.target_resource.clone(),
+                title: f.title_en.clone(),
+                summary: format!("{} [{}]", f.title_ko, f.evidence.join("; ")),
+                recommended_guard: f.governance_proposal_hint.clone(),
+                evidence_digest: format!("sha256:{hex}"),
+                observed_at: format_utc_rfc3339_now(),
+            };
+            let _ = dispatch_operational_alert(pg_client.as_mut(), event).await;
+            emitted = emitted.saturating_add(1);
+        }
+        if emitted > 0 {
+            let mut m = self.lane_metrics.write().await;
+            m.operational_alerts_emitted = m.operational_alerts_emitted.saturating_add(emitted);
+        }
+    }
+
+    async fn push_rolling_arm_events(&self, events: &[MandatoryArmEvent], now_ms: i64) {
+        if events.is_empty() {
+            return;
+        }
+        let cutoff = now_ms.saturating_sub(ROLLING_ARM_EVENT_TTL_MS);
+        let mut ring = self.rolling_arm_events.write().await;
+        for ev in events {
+            ring.push_back(ev.clone());
+        }
+        while let Some(front) = ring.front() {
+            if front.timestamp_ms < cutoff || ring.len() > MAX_ROLLING_ARM_EVENTS {
+                ring.pop_front();
+            } else {
+                break;
+            }
+        }
+        let len = ring.len();
+        drop(ring);
+        self.lane_metrics.write().await.rolling_arm_events_buffered = len;
+    }
+
+    /// Evaluates submitted telemetry + optional ARG generation diff against all 35 controls,
+    /// persists durable snapshots/baselines when configured, and forwards violations to
+    /// `operational_alert_dispatcher`.
     pub async fn evaluate_cycle(
         &self,
         req: MandatoryEvaluationRequest,
@@ -284,12 +447,21 @@ impl MandatoryMonitoringObserverState {
             }
             guard.insert(sub_key, curr_snap.clone());
             drop(guard);
-            // Best-effort durable PostgreSQL write when configured (non-fatal on offline dev).
-            let _ = self.persistence.persist_arg_snapshot(&curr_snap, now_ms).await;
+            match self.persistence.persist_arg_snapshot(&curr_snap, now_ms).await {
+                Ok(_) => {
+                    *self.last_persistence_error.write().await = None;
+                }
+                Err(err) => {
+                    *self.last_persistence_error.write().await = Some(err);
+                }
+            }
         }
 
         if !req.telemetry_table_health.is_empty() {
             *self.last_table_health.write().await = req.telemetry_table_health.clone();
+        }
+        if !req.arm_events.is_empty() {
+            self.push_rolling_arm_events(&req.arm_events, now_ms).await;
         }
 
         let input = MandatoryMonitoringInput {
@@ -314,16 +486,57 @@ impl MandatoryMonitoringObserverState {
         };
 
         let report = evaluate_mandatory_monitoring(&input, &self.config.policy);
+        self.emit_findings_to_operational_dispatcher(&report.findings)
+            .await;
         *self.last_report.write().await = Some(report.clone());
         report
     }
 
-    /// Processes an incoming Azure Monitor Common Alert Schema webhook payload (P0-4).
+    /// Processes an incoming Azure Monitor Common Alert Schema webhook payload with rolling 65m
+    /// ARM history (BUG-02) and forwards verified violations to `operational_alert_dispatcher` (BUG-01).
     pub async fn ingest_azure_alert_webhook(&self, payload: &Value) -> WebhookAlertDispatchResult {
-        let now_ms = current_unix_ms();
+        self.ingest_azure_alert_webhook_at(payload, current_unix_ms())
+            .await
+    }
+
+    /// Deterministic clock-injectable variant of `ingest_azure_alert_webhook` (used by tests & replay).
+    pub async fn ingest_azure_alert_webhook_at(
+        &self,
+        payload: &Value,
+        now_ms: i64,
+    ) -> WebhookAlertDispatchResult {
+        let cutoff = now_ms.saturating_sub(ROLLING_ARM_EVENT_TTL_MS);
+
+        let prior_events: Vec<MandatoryArmEvent> = {
+            let mut ring = self.rolling_arm_events.write().await;
+            while let Some(front) = ring.front() {
+                if front.timestamp_ms < cutoff {
+                    ring.pop_front();
+                } else {
+                    break;
+                }
+            }
+            ring.iter().cloned().collect()
+        };
+
         let arg_cache = self.previous_arg_by_sub.read().await;
-        let result = evaluate_azure_alert_webhook(payload, &self.config.policy, &arg_cache, now_ms);
+        let (result, parsed_ev) = evaluate_azure_alert_webhook_with_history(
+            payload,
+            &self.config.policy,
+            &arg_cache,
+            &prior_events,
+            now_ms,
+        );
         drop(arg_cache);
+
+        if let Some(ev) = parsed_ev {
+            self.push_rolling_arm_events(&[ev], now_ms).await;
+        }
+
+        if result.dispatch_action != "suppressed" {
+            self.emit_findings_to_operational_dispatcher(&result.findings)
+                .await;
+        }
 
         let mut m = self.lane_metrics.write().await;
         m.webhook_alerts_received = m.webhook_alerts_received.saturating_add(1);
@@ -334,29 +547,150 @@ impl MandatoryMonitoringObserverState {
         }
         result
     }
+
+    /// Computes the deterministic 35-control Policy-Dependent Readiness Report (`false_healthy_blocked = true`).
+    pub async fn build_readiness_report(&self) -> MandatoryMonitoringReadinessReport {
+        let ctx = MandatoryMonitoringRuntimeContext {
+            observer_enabled: self.config.enabled,
+            scheduler_enabled: self.config.scheduler_enabled,
+            pg_persistence_configured: self.persistence.is_pg_configured(),
+            pg_persistence_error: self.last_persistence_error.read().await.clone(),
+            policy_source: self.config.policy_source.clone(),
+            policy_load_error: self.config.policy_load_error.clone(),
+            webhook_auth_configured: self.config.webhook_auth_configured(),
+            live_observer_connected: true,
+            observed_tables: self.last_table_health.read().await.clone(),
+            last_report: self.last_report.read().await.clone(),
+        };
+        evaluate_mandatory_monitoring_readiness(&self.config.policy, &ctx)
+    }
 }
 
 pub fn build_mandatory_monitoring_routes(state: MandatoryMonitoringObserverState) -> Router {
     Router::new()
         .route("/api/v1/mandatory-monitoring/status", get(handle_status))
         .route("/api/v1/mandatory-monitoring/health", get(handle_health))
-        .route("/api/v1/mandatory-monitoring/evaluate", post(handle_evaluate))
+        .route(
+            "/api/v1/mandatory-monitoring/readiness",
+            get(handle_readiness),
+        )
+        .route(
+            "/api/v1/mandatory-monitoring/evaluate",
+            post(handle_evaluate).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES)),
+        )
         .route(
             "/api/v1/mandatory-monitoring/webhook/azure-alert",
-            post(handle_azure_alert_webhook),
+            post(handle_azure_alert_webhook).layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES)),
         )
         .with_state(state)
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() != bb.len() {
+        return false;
+    }
+    let mut diff = 0_u8;
+    for (x, y) in ab.iter().zip(bb.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+async fn require_operator_write_auth(
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),
+        )
+    })?;
+    let hdr = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok());
+    auth.require_any(
+        hdr,
+        &[
+            OperatorRole::Contributor,
+            OperatorRole::Approver,
+            OperatorRole::Owner,
+        ],
+    )
+    .await
+    .map(|_| ())
+    .map_err(|err| {
+        let code = match err {
+            AuthError::Unauthenticated(_) => StatusCode::UNAUTHORIZED,
+            AuthError::Forbidden(_) => StatusCode::FORBIDDEN,
+        };
+        (
+            code,
+            Json(json!({"status": "denied", "execution_authority": false, "error": err.message()})),
+        )
+    })
+}
+
+async fn require_webhook_auth(
+    headers: &HeaderMap,
+    configured_secret: Option<&str>,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    if let Some(expected) = configured_secret.map(str::trim).filter(|s| !s.is_empty()) {
+        let header_tok = headers
+            .get("x-fdai-webhook-token")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .or_else(|| {
+                headers
+                    .get(header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+                    .map(str::trim)
+            });
+        if header_tok.is_some_and(|provided| constant_time_eq(provided, expected)) {
+            return Ok(());
+        }
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({
+                "status": "unauthorized",
+                "execution_authority": false,
+                "error": "invalid_or_missing_mandatory_webhook_token"
+            })),
+        ));
+    }
+    require_operator_write_auth(headers).await
 }
 
 async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) -> impl IntoResponse {
     let last_report = state.last_report.read().await.clone();
     let lane_metrics = state.lane_metrics.read().await.clone();
+    let last_pg_err = state.last_persistence_error.read().await.clone();
+    let readiness = state.build_readiness_report().await;
     (
         StatusCode::OK,
         Json(json!({
             "enabled": state.config.enabled,
             "scheduler_enabled": state.config.scheduler_enabled,
             "pg_persistence_configured": state.persistence.is_pg_configured(),
+            "last_persistence_error": last_pg_err,
+            "policy_source": state.config.policy_source,
+            "policy_load_error": state.config.policy_load_error,
+            "webhook_auth_configured": state.config.webhook_auth_configured(),
+            "false_healthy_blocked": true,
+            "overall_readiness_status": readiness.overall_status,
+            "readiness_summary": {
+                "active": readiness.active_count,
+                "active_with_caveats": readiness.active_with_caveats_count,
+                "warming_up": readiness.warming_up_count,
+                "needs_configuration": readiness.needs_configuration_count,
+                "degraded_silence": readiness.degraded_silence_count,
+                "disabled_by_policy": readiness.disabled_by_policy_count,
+                "unobserved": readiness.unobserved_count,
+                "blockers": readiness.blocker_count,
+                "warnings": readiness.warning_count,
+            },
             "execution_authority": false,
             "total_controls_registered": MANDATORY_CONTROL_COUNT,
             "control_ids": mandatory_35_control_ids(),
@@ -380,32 +714,58 @@ async fn handle_health(State(state): State<MandatoryMonitoringObserverState>) ->
         .map(|t| t.table_name.clone())
         .collect();
     let lane_metrics = state.lane_metrics.read().await.clone();
+    let last_pg_err = state.last_persistence_error.read().await.clone();
+    let readiness = state.build_readiness_report().await;
     (
         StatusCode::OK,
         Json(json!({
-            "status": if silent_tables.is_empty() { "healthy" } else { "degraded_telemetry_silence" },
+            "status": readiness.overall_status,
+            "false_healthy_blocked": true,
             "silent_tables_24h": silent_tables,
             "observed_tables": table_health,
             "pg_persistence_configured": state.persistence.is_pg_configured(),
+            "last_persistence_error": last_pg_err,
+            "policy_load_error": state.config.policy_load_error,
+            "webhook_auth_configured": state.config.webhook_auth_configured(),
+            "blocker_count": readiness.blocker_count,
+            "warning_count": readiness.warning_count,
+            "advisory_count": readiness.advisories.len(),
             "lane_metrics": lane_metrics,
         })),
     )
 }
 
+async fn handle_readiness(
+    State(state): State<MandatoryMonitoringObserverState>,
+) -> impl IntoResponse {
+    let readiness = state.build_readiness_report().await;
+    (StatusCode::OK, Json(readiness))
+}
+
 async fn handle_evaluate(
     State(state): State<MandatoryMonitoringObserverState>,
+    headers: HeaderMap,
     Json(req): Json<MandatoryEvaluationRequest>,
 ) -> impl IntoResponse {
+    if let Err(err_resp) = require_operator_write_auth(&headers).await {
+        return err_resp.into_response();
+    }
     let report = state.evaluate_cycle(req).await;
-    (StatusCode::OK, Json(report))
+    (StatusCode::OK, Json(report)).into_response()
 }
 
 async fn handle_azure_alert_webhook(
     State(state): State<MandatoryMonitoringObserverState>,
+    headers: HeaderMap,
     Json(payload): Json<Value>,
 ) -> impl IntoResponse {
+    if let Err(err_resp) =
+        require_webhook_auth(&headers, state.config.webhook_secret_token.as_deref()).await
+    {
+        return err_resp.into_response();
+    }
     let result = state.ingest_azure_alert_webhook(&payload).await;
-    (StatusCode::OK, Json(result))
+    (StatusCode::OK, Json(result)).into_response()
 }
 
 fn current_unix_ms() -> i64 {

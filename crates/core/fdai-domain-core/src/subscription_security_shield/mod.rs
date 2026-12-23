@@ -120,17 +120,21 @@ pub use threat_signature_engine::{
 };
 pub mod mandatory_monitoring;
 pub use mandatory_monitoring::{
-    evaluate_cost_containment_gate, evaluate_mandatory_monitoring, is_kst_business_hours,
-    is_kst_off_hours, is_suspicious_i5_filename, kst_hour_of_day, mandatory_35_control_ids,
-    AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
-    AppServiceTrafficSample, CostContainmentActionKind, CostContainmentAuthorization,
+    collect_policy_advisories, evaluate_cost_containment_gate, evaluate_mandatory_monitoring,
+    evaluate_mandatory_monitoring_readiness, external_azure_policy_advisories,
+    is_kst_business_hours, is_kst_off_hours, is_suspicious_i5_filename, kst_hour_of_day,
+    mandatory_35_control_ids, AoaiUsageWindowSample, AppDeploymentEvent,
+    AppServiceConfigDriftSample, AppServiceTrafficSample, ControlOperationalState,
+    ControlReadinessEntry, CostContainmentActionKind, CostContainmentAuthorization,
     CostContainmentGateDecision, CostContainmentProposal, CostContainmentSevenSafeguards,
     CostUsageSpikeSample, DefenderPlanPosture, EgressFlowSample, EntraSpAuditEvent,
     GovernedRunbookDispatchPayload, InfraDriftDelta, KeyVaultAccessSample,
     KuduArtifactProbeSnapshot, MandatoryArmEvent, MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
-    MandatoryMonitoringReport, MandatoryNotificationChannel, MandatoryPriority, SpSignInSample,
-    MANDATORY_CONTROL_COUNT, MAX_COST_CONTAINMENT_BLAST_RADIUS,
+    MandatoryMonitoringReadinessReport, MandatoryMonitoringReport,
+    MandatoryMonitoringRuntimeContext, MandatoryNotificationChannel, MandatoryPriority,
+    PolicyReadinessAdvisory, ReadinessAdvisorySeverity, SpSignInSample, MANDATORY_CONTROL_COUNT,
+    MAX_COST_CONTAINMENT_BLAST_RADIUS,
 };
 
 pub const ROUTE_ATTACK_PATH_ALERT: &str = "subscription_security_attack_path_alert";
