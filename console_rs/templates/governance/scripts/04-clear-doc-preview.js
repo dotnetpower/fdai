@@ -446,7 +446,13 @@
       const prev = sel.value;
       clearEl(sel);
       sel.appendChild(mkEl("option", { value: "all" }, `구독: 전체 실측 스코프 (${unique.length})`));
-      unique.forEach((s) => sel.appendChild(mkEl("option", { value: s }, `구독: ${s}`)));
+      unique.forEach((s) => {
+        const shortLbl = window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function"
+          ? window.fdaiV1Humanize.shortSubscription(s)
+          : s;
+        const optLbl = /^구독\b/.test(shortLbl) ? shortLbl : `구독: ${shortLbl}`;
+        sel.appendChild(mkEl("option", { value: s, title: s }, optLbl));
+      });
       sel.value = unique.includes(prev) ? prev : "all";
     }
 

@@ -627,7 +627,9 @@
         frag.appendChild(domEl("option", { value: "", text: emptyLabel || "수집된 항목 없음" }));
       } else {
         items.forEach((it) => {
-          frag.appendChild(domEl("option", { value: it.value, text: it.label }));
+          const attrs = { value: it.value, text: it.label };
+          if (it.title) attrs.title = it.title;
+          frag.appendChild(domEl("option", attrs));
         });
       }
       selectEl.replaceChildren(frag);

@@ -520,7 +520,7 @@
           [tUi("공격 유형", "Category"), ev.cat.toUpperCase()],
           [tUi("출발지", "Origin"), originText],
           [tUi("대상 클라우드 · 리전", "Target CSP · Region"), (ev.hubProvider ? ("[" + ev.hubProvider + "] ") : "") + ev.hubName + " (" + ev.hubCode + ")"],
-          [tUi("대상 구독 · 리소스", "Scope · Resource"), ev.subscription + " · " + ev.resource],
+          [tUi("대상 구독 · 리소스", "Scope · Resource"), ((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " · " + ev.resource],
           [tUi("담당 에이전트 · 조치", "Agent · Tier"), ev.agent + " · " + tUi(ev.actionKo, ev.actionEn)]
         ],
         ev.synthetic
@@ -537,7 +537,7 @@
             [tUi("규칙 · 탐지 유형", "Rule / Vector"), ev.vector],
             [tUi("MITRE 분류", "MITRE"), mitreLabel],
             [tUi("위치 조회 엔진", "GeoIP Engine"), ev.geoPrecision ? tUi("오프라인 내장 (" + ev.geoPrecision + ")", "Offline Pure-Rust (" + ev.geoPrecision + ")") : tUi("내부 상태 점검 (외부 IP 없음)", "None (Internal Posture)")],
-            [tUi("대상 범위", "Target Scope"), ev.subscription + " / " + ev.resource]
+            [tUi("대상 범위", "Target Scope"), ((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " / " + ev.resource]
           ],
           href: "/operations/vulnerability-risk",
           hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
@@ -633,8 +633,11 @@
         ? tUi("보안 노출 " + activeExpCount + "건", "Exposures " + activeExpCount)
         : tUi("활성 궤적 " + activeArcCount, "Active arcs " + activeArcCount);
       setText("[data-tm-active-pill]", pillLabel);
-      setText("[data-tm-proj-badge]", (st.projMode === "flat" ? "2D Flat" : "3D Globe") + " · " + st.zoom.toFixed(1) + "x");
-      setText("[data-tm-clock]", formatUtcTime(new Date()) + " UTC");
+      setText("[data-tm-proj-badge]", (st.projMode === "flat" ? tUi("2D 평면", "2D Flat") : tUi("3D 지구본", "3D Globe")) + " · " + st.zoom.toFixed(1) + "x");
+      var clockText = (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.localClock === "function" && (!document.documentElement.lang || document.documentElement.lang.toLowerCase().indexOf("en") !== 0))
+        ? (window.fdaiV1Humanize.localClock(new Date()) + " KST")
+        : (formatUtcTime(new Date()) + " UTC");
+      setText("[data-tm-clock]", clockText);
       setText("[data-tm-fps]", st.engine + " · " + st.fps + " FPS · " + st.evPerSec.toFixed(1) + " ev/s");
 
       var enabledCats = Object.keys(st.filters).filter(function (k) { return st.filters[k]; }).length;
@@ -840,7 +843,7 @@
                 "<td><span class=\"cs-badge tone-" + ev.tone + "\"><span class=\"cs-dot\"></span>" + escHtml(ev.cat.toUpperCase()) + "</span></td>" +
                 "<td><strong>" + escHtml(ev.vector) + "</strong><span class=\"tm-feed-sub\">" + escHtml(ev.mitre) + "</span></td>" +
                 "<td class=\"ops-mono\">" + escHtml(srcLabel) + "</td>" +
-                "<td><strong>" + escHtml(ev.resource) + "</strong><span class=\"tm-feed-sub\">" + escHtml(ev.subscription + " · " + ev.hubName) + "</span></td>" +
+                "<td><strong>" + escHtml(ev.resource) + "</strong><span class=\"tm-feed-sub\" title=\"" + escHtml(ev.subscription || "") + "\">" + escHtml(((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " · " + ev.hubName) + "</span></td>" +
                 "<td>" + escHtml(ev.agent) + "</td>" +
                 "<td><span class=\"cs-badge tone-" + tierTone + "\"><span class=\"cs-dot\"></span>" + escHtml(tUi(ev.actionKo, ev.actionEn)) + "</span></td>" +
                 "</tr>";
