@@ -210,7 +210,12 @@ pub(super) async fn api_operations_incident_intervention(
             .target_status
             .as_deref()
             .map(str::trim)
-            .filter(|s| matches!(*s, "investigating" | "responding" | "verifying" | "resolved"));
+            .filter(|s| {
+                matches!(
+                    *s,
+                    "investigating" | "review" | "responding" | "verifying" | "resolved"
+                )
+            });
         let owner = req
             .owner
             .as_deref()

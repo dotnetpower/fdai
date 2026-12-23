@@ -1453,6 +1453,23 @@ pub(super) async fn merge_saved_azure_scope_into_effective(db: &DbHandle, mut ef
     eff
 }
 
+pub(crate) fn collect_scope_subscriptions_from_effective(
+    effective_scope: &Value,
+    register: &mut impl FnMut(&str),
+) {
+    for ptr in ["/monitoring/entries", "/observe/entries", "/action/entries"] {
+        if let Some(entries) = effective_scope.pointer(ptr).and_then(Value::as_array) {
+            for entry in entries {
+                for field in ["subscription", "subscription_id", "address"] {
+                    if let Some(s) = entry.get(field).and_then(Value::as_str) {
+                        register(s);
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub async fn fetch_incidents_filtered(
     db: &DbHandle,
     limit: Option<usize>,
@@ -1552,16 +1569,7 @@ pub async fn fetch_incidents_filtered_scoped(
             register_sub(&cell_str(row, 0));
         }
     }
-    if let Some(entries) = effective_scope
-        .pointer("/observe/entries")
-        .and_then(Value::as_array)
-    {
-        for entry in entries {
-            if let Some(s) = entry.get("subscription").and_then(Value::as_str) {
-                register_sub(s);
-            }
-        }
-    }
+    collect_scope_subscriptions_from_effective(&effective_scope, &mut register_sub);
 
     let mut interventions_by_corr: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     if let Ok(int_rows) = local_int_res {
