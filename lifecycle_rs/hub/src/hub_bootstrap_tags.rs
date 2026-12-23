@@ -8,6 +8,15 @@ const MAX_AZURE_TAGS: usize = 50;
 const MAX_TAG_KEY_LEN: usize = 128;
 const MAX_TAG_VALUE_LEN: usize = 256;
 
+/// Default generic Azure resource tags pre-populated for new Lifecycle Hub bootstrap sessions.
+#[must_use]
+pub fn default_resource_tags() -> BTreeMap<String, String> {
+    let mut tags = BTreeMap::new();
+    tags.insert(String::from("env"), String::from("prod"));
+    tags.insert(String::from("service"), String::from("fdai"));
+    tags
+}
+
 fn is_valid_tag_key(key: &str) -> bool {
     if key.is_empty() || key.len() > MAX_TAG_KEY_LEN || key.starts_with('-') {
         return false;
@@ -492,6 +501,9 @@ mod tests {
         assert_eq!(st, StatusCode::OK);
         let initial: Value = serde_json::from_slice(&bytes).expect("parse status json");
         let csrf = initial["csrf_token"].as_str().expect("csrf token").to_string();
+        assert_eq!(initial["guided_profile"]["resource_tags"]["env"], "prod");
+        assert_eq!(initial["guided_profile"]["resource_tags"]["service"], "fdai");
+        assert_eq!(initial["guided_profile"]["resource_tags_text"], "env=prod, service=fdai");
 
         // Malformed tags fail closed with 422.
         let (bad_st, bad_bytes) = send(
@@ -546,6 +558,39 @@ mod tests {
         let details = ok_json["review"]["details"].as_array().expect("review details");
         assert!(details.iter().any(|d| d.as_str().is_some_and(|s| s.contains("env=prod, service=fdai"))));
         assert!(details.iter().any(|d| d.as_str().is_some_and(|s| s.contains("--tag \"env=prod\""))));
+
+        // Explicitly passing empty resource_tags clears the pre-filled defaults.
+        let (rst_st, _) = send(
+            "POST",
+            "/setup/api/actions",
+            Some(&csrf),
+            Some(json!({ "action": "reset" }).to_string()),
+        )
+        .await;
+        assert_eq!(rst_st, StatusCode::OK);
+        let (clr_st, clr_bytes) = send(
+            "POST",
+            "/setup/api/actions",
+            Some(&csrf),
+            Some(
+                json!({
+                    "action": "install",
+                    "payload": {
+                        "runtime_platform": "container-apps",
+                        "database_placement": "postgres-aca",
+                        "region": "koreacentral",
+                        "resource_group": "rg-app-prod",
+                        "resource_tags": ""
+                    }
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(clr_st, StatusCode::OK);
+        let clr_json: Value = serde_json::from_slice(&clr_bytes).expect("parse cleared json");
+        assert_eq!(clr_json["guided_profile"]["resource_tags_text"], "");
+        assert_eq!(clr_json["guided_profile"]["resource_tags"], json!({}));
         srv.abort();
     }
 }

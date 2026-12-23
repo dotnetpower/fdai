@@ -971,6 +971,7 @@
       states,
     };
   }
+  const DEFAULT_RESOURCE_TAGS = "env=prod, service=fdai";
   let rgManuallyEdited = false;
   let tagsManuallyEdited = false;
   let recoveryTagsManuallyEdited = false;
@@ -2697,10 +2698,11 @@
     }
     const tagsInput = $("resource-tags");
     if (tagsInput && !tagsManuallyEdited && document.activeElement !== tagsInput) {
-      const srvTags = typeof status?.guided_profile?.resource_tags_text === "string"
+      const hasSrvField = typeof status?.guided_profile?.resource_tags_text === "string";
+      const srvTags = hasSrvField
         ? status.guided_profile.resource_tags_text
         : formatTagsMap(status?.guided_profile?.resource_tags);
-      if (srvTags) tagsInput.value = srvTags;
+      tagsInput.value = hasSrvField ? srvTags : (srvTags || DEFAULT_RESOURCE_TAGS);
     }
   }
   let stageRenderKey = "";

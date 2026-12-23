@@ -218,10 +218,10 @@ impl BootstrapDefaults {
             .ok()
             .and_then(|s| validate_release_channel(&s).ok())
             .filter(|s| !s.is_empty());
-        let resource_tags = std::env::var("FDAI_AZURE_TAGS")
-            .ok()
-            .and_then(|s| crate::hub_bootstrap_tags::parse_resource_tags_str(&s).ok())
-            .unwrap_or_default();
+        let resource_tags = match std::env::var("FDAI_AZURE_TAGS") {
+            Ok(raw) => crate::hub_bootstrap_tags::parse_resource_tags_str(&raw).unwrap_or_default(),
+            Err(_) => crate::hub_bootstrap_tags::default_resource_tags(),
+        };
         Self {
             runtime_platform,
             database_placement,
