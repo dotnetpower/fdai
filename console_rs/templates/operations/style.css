@@ -1046,15 +1046,15 @@
       max-width: none;
     }
     .ops-inc-btn-primary {
-      background: var(--cs-ink) !important;
-      border-color: var(--cs-ink) !important;
-      color: var(--cs-card) !important;
+      background: var(--cs-text, #0f172a) !important;
+      border-color: var(--cs-text, #0f172a) !important;
+      color: var(--cs-card, #ffffff) !important;
       font-weight: 600 !important;
-      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
     }
     .ops-inc-btn-primary:hover {
-      background: color-mix(in srgb, var(--cs-ink) 88%, var(--cs-card)) !important;
-      border-color: color-mix(in srgb, var(--cs-ink) 88%, var(--cs-card)) !important;
+      background: color-mix(in srgb, var(--cs-text, #0f172a) 86%, var(--cs-card, #ffffff)) !important;
+      border-color: color-mix(in srgb, var(--cs-text, #0f172a) 86%, var(--cs-card, #ffffff)) !important;
     }
     .ops-inc-btn-primary:focus-visible {
       outline: 2px solid var(--cs-focus-ring);
@@ -1606,6 +1606,7 @@
     }
     .ops-inc-step {
       display: grid;
+      align-content: start;
       gap: 3px;
       min-width: 0;
       padding: 7px 10px;
