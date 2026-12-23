@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import type { AsyncState } from "../hooks/use-async";
 import { tr, useHubLocale } from "../locale";
+import { describeHubError } from "../hub-errors";
 import { classifyHubError } from "../readiness-status";
 import { installationsPath } from "../router";
 import { Link } from "./link";
@@ -42,7 +43,7 @@ export function AsyncBoundary<T>({
     return (
       <div class="banner fail" role="alert">
         <strong>{classified.title}</strong>
-        <span>{state.error.message} - {classified.guidance}</span>
+        <span>{describeHubError(state.error, locale)} - {classified.guidance}</span>
         <div class="acts acts-gap-sm">
           <button class="btn" type="button" onClick={state.reload}>
             {tr(locale, "Try again", "다시 시도")}
@@ -54,5 +55,24 @@ export function AsyncBoundary<T>({
       </div>
     );
   }
-  return <div class="async-ready">{children(state.data)}</div>;
+  return (
+    <div class="async-ready">
+      {state.staleError && (
+        <div class="banner warn" role="status">
+          <span>
+            {tr(
+              locale,
+              "Showing the last loaded data; the latest refresh failed: ",
+              "마지막으로 불러온 데이터를 표시 중입니다. 최근 새로 고침 실패: ",
+            )}
+            {describeHubError(state.staleError, locale)}
+          </span>
+          <button class="btn" type="button" onClick={state.reload}>
+            {tr(locale, "Try again", "다시 시도")}
+          </button>
+        </div>
+      )}
+      {children(state.data)}
+    </div>
+  );
 }

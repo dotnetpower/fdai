@@ -1,5 +1,7 @@
 import { useState } from "preact/hooks";
-import { hubApi, HubApiError, type DestructiveConfirmationItem } from "../api";
+import { hubApi, type DestructiveConfirmationItem } from "../api";
+import { decisionRequirement } from "../command-confirmation";
+import { describeHubError } from "../hub-errors";
 import { AsyncBoundary } from "../components/async-boundary";
 import { EmptyState } from "../components/empty-state";
 import { Link } from "../components/link";
@@ -24,8 +26,8 @@ export function ConfirmationsPage() {
 
   async function submitDecision(item: DestructiveConfirmationItem, event: SubmitEvent) {
     event.preventDefault();
-    const expectedPhrase = `${decision} ${item.installation_id} ${item.plan_id} ${item.exact_plan_digest}`;
-    if (busy || confirmationText !== expectedPhrase) return;
+    const expectedPhrase = decisionRequirement(decision, item).typed;
+    if (busy || confirmationText.trim() !== expectedPhrase) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -35,7 +37,8 @@ export function ConfirmationsPage() {
         expected_plan_digest: item.exact_plan_digest,
         confirmed_addresses: item.affected_addresses,
         reason: reason.trim(),
-        confirmation: confirmationText,
+        // The Hub binds the decision to the exact Plan id and digest.
+        confirmation: item.plan_id,
       });
       setNotice(
         tr(
@@ -48,17 +51,11 @@ export function ConfirmationsPage() {
       confirmations.reload();
     } catch (failure) {
       setError(
-        failure instanceof HubApiError
-          ? tr(
-              locale,
-              `Confirmation rejected (${failure.reasonCode}). A changed or superseded Plan invalidates the confirmation.`,
-              `확인 결정이 거부되었습니다 (${failure.reasonCode}). 계획이 변경되거나 대체되면 확인이 무효화됩니다.`,
-            )
-          : tr(
-              locale,
-              "Could not verify the confirmation decision. Refresh before retrying.",
-              "확인 결정을 검증할 수 없습니다. 새로 고침한 뒤 다시 시도하세요.",
-            ),
+        tr(
+          locale,
+          `Confirmation not recorded: ${describeHubError(failure, locale)} A changed or superseded Plan invalidates the confirmation; refresh before retrying.`,
+          `확인 결정이 기록되지 않았습니다: ${describeHubError(failure, locale)} 계획이 변경되거나 대체되면 확인이 무효화됩니다. 새로 고침한 뒤 다시 시도하세요.`,
+        ),
       );
       confirmations.reload();
     } finally {
@@ -137,7 +134,8 @@ export function ConfirmationsPage() {
           }
           const activeItem =
             items.find((candidate) => itemKey(candidate) === selectedKey) ?? items[0]!;
-          const expectedPhrase = `${decision} ${activeItem.installation_id} ${activeItem.plan_id} ${activeItem.exact_plan_digest}`;
+          const requirement = decisionRequirement(decision, activeItem);
+          const expectedPhrase = requirement.typed;
           return (
             <div class="stack">
               {items.map((item) => {
@@ -312,19 +310,27 @@ export function ConfirmationsPage() {
                     />
                   </label>
                   <p class="note wrap-anywhere confirmation-phrase">
-                    {tr(locale, "Expected confirmation:", "필수 확인 문구:")}{" "}
+                    {decision === "confirm"
+                      ? tr(
+                          locale,
+                          `Type the installation ID to confirm this ${activeItem.change_kind} for plan digest ${activeItem.exact_plan_digest}:`,
+                          `계획 다이제스트 ${activeItem.exact_plan_digest}에 대한 이 ${activeItem.change_kind} 작업을 확인하려면 설치 ID를 입력하세요:`,
+                        )
+                      : tr(locale, "Expected confirmation:", "필수 확인 문구:")}{" "}
                     <code class="mono">{expectedPhrase}</code>
                   </p>
-                  <div class="acts">
-                    <button
-                      type="button"
-                      class="btn"
-                      disabled={busy || confirmationText === expectedPhrase}
-                      onClick={() => setConfirmationText(expectedPhrase)}
-                    >
-                      {tr(locale, "Fill reviewed confirmation", "검토된 확인 문구 자동 입력")}
-                    </button>
-                  </div>
+                  {requirement.allowFill && (
+                    <div class="acts">
+                      <button
+                        type="button"
+                        class="btn"
+                        disabled={busy || confirmationText === expectedPhrase}
+                        onClick={() => setConfirmationText(expectedPhrase)}
+                      >
+                        {tr(locale, "Fill reviewed confirmation", "검토된 확인 문구 자동 입력")}
+                      </button>
+                    </div>
+                  )}
                   <label>
                     {tr(locale, "Exact confirmation", "정확한 확인 문구")}
                     <input
@@ -340,7 +346,7 @@ export function ConfirmationsPage() {
                     <button
                       type="submit"
                       class={`btn ${decision === "confirm" ? "danger" : "primary"}`}
-                      disabled={busy || confirmationText !== expectedPhrase}
+                      disabled={busy || confirmationText.trim() !== expectedPhrase}
                     >
                       {busy
                         ? tr(locale, "Recording decision...", "결정 기록 중...")

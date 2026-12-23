@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { formatTimestamp } from "./format";
 
@@ -16,6 +17,81 @@ const DEPLOY_TSX = readFileSync(resolve(import.meta.dirname, "routes/deploy.tsx"
 const INSTALLATIONS_TSX = readFileSync(resolve(import.meta.dirname, "routes/installations.tsx"), "utf8");
 const MODAL_TSX = readFileSync(resolve(import.meta.dirname, "components/setup-wizard-modal.tsx"), "utf8");
 
+interface SetupHelpers {
+  wlCsvEscape(value: unknown): string;
+  wlTsvEscape(value: unknown): string;
+  renderLogStream(stream: FakeStream, previousText: string, nextText: string, emptyText: string): string;
+}
+
+interface FakeStream {
+  textContent: string;
+  appended: string[];
+  ownerDocument: { createTextNode(text: string): { text: string } };
+  appendChild(node: { text: string }): void;
+}
+
+/** Evaluate the real setup.js bundle (no DOM) and return its pure helpers. */
+function loadSetupHelpers(): SetupHelpers {
+  const sandbox: { window: { __fdaiMountSetupWizard?: { helpers: SetupHelpers } } } = { window: {} };
+  runInNewContext(SETUP_JS, sandbox);
+  const helpers = sandbox.window.__fdaiMountSetupWizard?.helpers;
+  if (!helpers) throw new Error("setup.js did not register its helpers");
+  return helpers;
+}
+
+function fakeStream(): FakeStream {
+  const stream: FakeStream = {
+    textContent: "",
+    appended: [],
+    ownerDocument: { createTextNode: (text: string) => ({ text }) },
+    appendChild(node) {
+      stream.appended.push(node.text);
+      stream.textContent += node.text;
+    },
+  };
+  return stream;
+}
+
+describe("Setup wizard behaviour (real setup.js helpers)", () => {
+  const helpers = loadSetupHelpers();
+
+  it("neutralizes spreadsheet formula injection in CSV and TSV exports", () => {
+    expect(helpers.wlCsvEscape("=HYPERLINK(\"x\")")).toBe("\"'=HYPERLINK(\"\"x\"\")\"");
+    expect(helpers.wlCsvEscape("+1")).toBe("'+1");
+    expect(helpers.wlCsvEscape("-cmd")).toBe("'-cmd");
+    expect(helpers.wlCsvEscape("@sum")).toBe("'@sum");
+    expect(helpers.wlCsvEscape("10.0.0.0/16")).toBe("10.0.0.0/16");
+    expect(helpers.wlCsvEscape("a,b")).toBe("\"a,b\"");
+    expect(helpers.wlTsvEscape("=1+1\tx")).toBe("'=1+1 x");
+    expect(helpers.wlTsvEscape("443/tcp")).toBe("443/tcp");
+  });
+
+  it("appends only new log lines so the live region announces additions", () => {
+    const stream = fakeStream();
+    let rendered = helpers.renderLogStream(stream, "", "", "(none)");
+    expect(stream.textContent).toBe("(none)");
+    rendered = helpers.renderLogStream(stream, rendered, "line 1", "(none)");
+    expect(stream.textContent).toBe("line 1");
+    rendered = helpers.renderLogStream(stream, rendered, "line 1\nline 2", "(none)");
+    expect(stream.appended).toEqual(["\nline 2"]);
+    expect(stream.textContent).toBe("line 1\nline 2");
+    // Unchanged text causes no DOM write.
+    helpers.renderLogStream(stream, rendered, "line 1\nline 2", "(none)");
+    expect(stream.appended).toHaveLength(1);
+    // A rotated window replaces the content once.
+    rendered = helpers.renderLogStream(stream, rendered, "line 2\nline 3", "(none)");
+    expect(stream.textContent).toBe("line 2\nline 3");
+    expect(stream.appended).toHaveLength(1);
+  });
+
+  it("reads page visibility from document.hidden with an injectable override", () => {
+    expect(SETUP_JS).not.toContain('hasOwnProperty.call(document, "hidden")');
+    expect(SETUP_JS).toContain('typeof options.isHidden === "function"');
+  });
+});
+
+// Source-shape guards for wiring that cannot run without a browser DOM; the corresponding
+// behaviour is covered end to end by tests/browser/bootstrap*.spec.ts.
 describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
   it("validates and submits VNet and private-network fields for Always-on Lifecycle Hub (P0-14)", () => {
     expect(SETUP_JS).not.toContain("const vnetOk = isHub ||");

@@ -205,24 +205,24 @@ newer than the current one, include every managed Entity, and name only known En
 
 | Path | Purpose |
 |------|---------|
-| `src/fdai_lifecycle_hub/domain.py` | Installation aggregate, reported state, and planning outcomes |
-| `src/fdai_lifecycle_hub/entity.py` | Entities, ownership evidence, and settings |
-| `src/fdai_lifecycle_hub/enrollment.py` | Enrollment requests, key proof, and enrollment status |
-| `src/fdai_lifecycle_hub/catalog.py` | Release catalog and its development directory loader |
-| `src/fdai_lifecycle_hub/planning.py` | `plan_next`: chooses the target Release and signs the Plan |
-| `src/fdai_lifecycle_hub/signing.py` | Ed25519 development Hub keys |
-| `src/fdai_lifecycle_hub/models.py` | SQLAlchemy ORM models for the Hub data model |
-| `src/fdai_lifecycle_hub/store.py` | Repository: one transaction per public method |
-| `src/fdai_lifecycle_hub/rows.py` | Row lookups, locks, and small row writes the transactions share |
-| `src/fdai_lifecycle_hub/mapping.py` | Mapping between ORM rows and domain records |
-| `src/fdai_lifecycle_hub/reports.py` | Report outcomes, their reason codes, and failure holds |
-| `src/fdai_lifecycle_hub/errors.py` | Requests the Hub refuses |
-| `src/fdai_lifecycle_hub/audit.py` | Hash-chained audit records and chain verification |
-| `src/fdai_lifecycle_hub/schemas.py` | JSON boundary: request bodies, operator input files, and the UI's read-only view records |
-| `src/fdai_lifecycle_hub/api.py` | The agent HTTP API, the operator UI's read-only and approval routes, and serving the built UI |
-| `src/fdai_lifecycle_hub/cli.py` | `fdai-lifecycle-hub` command line |
-| `tests/` | Hub-owned tests; the PostgreSQL variants run only when `FDAI_DATABASE_URL` names a loopback database |
-| `ui/` | The operator UI: a Preact and Vite single-page app. See [Operator UI](#operator-ui) |
+| `lifecycle_rs/hub/src/migrated/domain.rs` | Installation aggregate, reported state, and planning outcomes |
+| `lifecycle_rs/hub/src/migrated/entity.rs` | Entities, ownership evidence, and settings |
+| `lifecycle_rs/hub/src/migrated/enrollment.rs` | Enrollment requests, key proof, and enrollment status |
+| `lifecycle_rs/hub/src/migrated/catalog.rs` | Release catalog and its development directory loader |
+| `lifecycle_rs/hub/src/migrated/planning.rs` | `plan_next`: chooses the target Release and signs the Plan |
+| `lifecycle_rs/hub/src/migrated/signing.rs` | Ed25519 development Hub keys |
+| `lifecycle_rs/hub/src/migrated/models.rs` | Persistence models for the Hub data model |
+| `lifecycle_rs/hub/src/migrated/store.rs` | Repository: one transaction per public method |
+| `lifecycle_rs/hub/src/migrated/rows.rs` | Row lookups, locks, and small row writes the transactions share |
+| `lifecycle_rs/hub/src/migrated/mapping.rs` | Mapping between ORM rows and domain records |
+| `lifecycle_rs/hub/src/migrated/reports.rs` | Report outcomes, their reason codes, and failure holds |
+| `lifecycle_rs/hub/src/migrated/errors.rs` | Requests the Hub refuses |
+| `lifecycle_rs/hub/src/migrated/audit.rs` | Hash-chained audit records and chain verification |
+| `lifecycle_rs/hub/src/migrated/schemas.rs` | JSON boundary: request bodies, operator input files, and the UI's read-only view records |
+| `lifecycle_rs/hub/src/migrated/api.rs` | The agent HTTP API, the operator UI's read-only and approval routes, and serving the built UI |
+| `lifecycle_rs/hub/src/migrated/cli.rs` | Hub command-line verbs (the binary entrypoint is `lifecycle_rs/hub/src/main.rs`, `fdai-hub`) |
+| `lifecycle_rs/hub/src/*_tests.rs` | Hub-owned Rust tests (`cargo test -p fdai-hub`) |
+| `lifecycle_rs/hub/ui/` | The operator UI: a Preact and Vite single-page app. See [Operator UI](#operator-ui) |
 
 ## Agent API
 
@@ -351,8 +351,7 @@ curl -s -o /dev/null -w "%{http_code}\n" localhost:8090/v1/installations/example
 
 `recompute` prints `"up-to-date"`, and the API answers `204`. Execution reports come from the
 lifecycle agent (#1951), and `show` lists every report on the installation's Plans with its reason
-code. [`test_lifecycle_loop.py`](../../_archive/python/lifecycle/tests/test_lifecycle_loop.py) runs the agent against this API
-end to end.
+code. The former Python `test_lifecycle_loop.py` end-to-end suite was retired in the Pure-Rust cutover.
 
 The database URL comes only from `FDAI_LIFECYCLE_HUB_DATABASE_URL`, so credentials stay out of
 process arguments. For PostgreSQL, use the loopback database from `infra/local/docker-compose.yml`.

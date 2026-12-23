@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { hubApi, type HubSetupStatus } from "./api";
+import { HUB_AUTH_REQUIRED_EVENT, hubApi, type HubSetupStatus } from "./api";
 import { isRemoteMsalSession, requestEntraLogout, signOutEntraMsal } from "./auth";
 import { Link } from "./components/link";
 import {
@@ -16,6 +16,7 @@ import {
 } from "./components/setup-wizard-modal";
 import { WorkspaceBar } from "./components/workspace-bar";
 import { tr, useHubLocale } from "./locale";
+import { persistTheme, resolveInitialTheme, type HubTheme } from "./theme";
 import {
   CATALOG_SUBNAV,
   DEPLOY_SUBNAV,
@@ -65,15 +66,15 @@ function Screen({ route, setupStatus }: { route: Route; setupStatus: HubSetupSta
     case "installations":
       return <InstallationsPage initialSetupStatus={setupStatus} />;
     case "installation":
-      return <InstallationPage installationId={route.installationId} />;
+      return <InstallationPage key={route.installationId} installationId={route.installationId} />;
     case "plan":
-      return <PlanPage installationId={route.installationId} planId={route.planId} />;
+      return <PlanPage key={`${route.installationId}/${route.planId}`} installationId={route.installationId} planId={route.planId} />;
     case "deploy":
       return <DeployPage />;
     case "enrollments":
       return <EnrollmentsPage selectedId={null} />;
     case "enrollment":
-      return <EnrollmentsPage selectedId={route.installationId} />;
+      return <EnrollmentsPage key={route.installationId} selectedId={route.installationId} />;
     case "not-found":
       return (
         <section class="not-found" aria-labelledby="hub-not-found-title">
@@ -151,15 +152,8 @@ export function App() {
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
   const [setupWizardLaunch, setSetupWizardLaunch] = useState<SetupWizardLaunchOptions>({});
   const [authBusy, setAuthBusy] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    try {
-      const saved = localStorage.getItem("fdai-hub-theme");
-      if (saved === "dark" || saved === "light") return saved;
-    } catch {
-      // Ignore storage errors
-    }
-    return "light";
-  });
+  const [authRequired, setAuthRequired] = useState<401 | 403 | null>(null);
+  const [theme, setTheme] = useState<HubTheme>(() => resolveInitialTheme());
 
   const themeInitialized = useRef(false);
 
@@ -180,11 +174,7 @@ export function App() {
     } else {
       themeInitialized.current = true;
     }
-    try {
-      localStorage.setItem("fdai-hub-theme", theme);
-    } catch {
-      // Ignore storage errors
-    }
+    persistTheme(theme);
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       delete root.dataset.themeSwitching;
@@ -202,6 +192,20 @@ export function App() {
       active = false;
     };
   }, [route.kind]);
+
+  // Central 401/403 handling: any rejected API call raises one re-authentication prompt.
+  useEffect(() => {
+    const onAuthRequired = (event: Event) => {
+      const status = (event as CustomEvent<{ status?: number }>).detail?.status;
+      setAuthRequired((current) => (status === 401 ? 401 : current === 401 ? 401 : 403));
+    };
+    window.addEventListener(HUB_AUTH_REQUIRED_EVENT, onAuthRequired);
+    return () => window.removeEventListener(HUB_AUTH_REQUIRED_EVENT, onAuthRequired);
+  }, []);
+
+  useEffect(() => {
+    setAuthRequired(null);
+  }, [route]);
 
   useEffect(() => {
     const open = () => setEntraDialogOpen(true);
@@ -265,6 +269,43 @@ export function App() {
           onSignOut={() => void handleSignOut()}
         />
         <div class="lc-page-canvas">
+          {authRequired && (
+            <div class={`banner ${authRequired === 401 ? "fail" : "warn"}`} role="alert">
+              <span>
+                {authRequired === 401
+                  ? tr(
+                      locale,
+                      "Your operator session expired. Sign in again, then retry; uncertain writes are never replayed automatically.",
+                      "운영자 세션이 만료되었습니다. 다시 로그인한 뒤 재시도하세요. 결과가 불확실한 쓰기 작업은 자동으로 재실행되지 않습니다.",
+                    )
+                  : tr(
+                      locale,
+                      "The Hub denied this operator identity or network source for the last action.",
+                      "Hub가 마지막 작업에 대해 현재 운영자 신원 또는 네트워크 출발지를 거부했습니다.",
+                    )}
+              </span>
+              <div class="acts acts-gap-sm">
+                {authRequired === 401 && (
+                  <button
+                    type="button"
+                    class="btn primary"
+                    onClick={() => {
+                      if (isRemoteMsalSession()) {
+                        window.location.reload();
+                        return;
+                      }
+                      setEntraDialogOpen(true);
+                    }}
+                  >
+                    {tr(locale, "Sign in again", "다시 로그인")}
+                  </button>
+                )}
+                <button type="button" class="btn" onClick={() => setAuthRequired(null)}>
+                  {tr(locale, "Dismiss", "닫기")}
+                </button>
+              </div>
+            </div>
+          )}
           <SectionSubNav route={route} pendingCount={setupStatus?.pending_count ?? 0} />
           <Screen route={route} setupStatus={setupStatus} />
         </div>
