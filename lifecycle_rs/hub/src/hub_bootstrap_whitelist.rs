@@ -246,8 +246,8 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
     let is_hub_target = input.install_target == "lifecycle-hub";
     let is_aca = is_hub_target || input.runtime_platform == "container-apps";
     let is_self_pg = input.database_placement != "postgres-flex";
-    let is_private_backends = !is_hub_target && input.network_access_mode == "private-backends";
-    let is_full_private = !is_hub_target && input.network_access_mode == "full-private";
+    let is_private_backends = input.network_access_mode == "private-backends";
+    let is_full_private = input.network_access_mode == "full-private";
     let is_private = is_private_backends || is_full_private;
     let stage = if input.actuals.is_some() {
         "post-deploy"
@@ -273,8 +273,8 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
     let acr_name = find_planned(input.planned_resources, "acr").unwrap_or("crfdaiconsole");
     let sa_name = find_planned(input.planned_resources, "storage_account").unwrap_or("stfdaipg");
     let pg_name = find_planned(input.planned_resources, "postgres").unwrap_or("psql-fdai-console");
-    let ca_console = find_planned(input.planned_resources, "ca_console").unwrap_or("ca-fdai-console");
-    let ca_operator = find_planned(input.planned_resources, "ca_operator").unwrap_or("ca-fdai-operator");
+    let ca_console = find_planned(input.planned_resources, "ca_console").unwrap_or("ca-fdai-console-v1");
+    let ca_operator = find_planned(input.planned_resources, "ca_operator").unwrap_or("ca-fdai-operator-api");
     let ca_core = find_planned(input.planned_resources, "ca_core").unwrap_or("ca-fdai-core");
     let ca_postgres = find_planned(input.planned_resources, "ca_postgres").unwrap_or("ca-fdai-postgres");
     let aks_cluster = find_planned(input.planned_resources, "aks_cluster").unwrap_or("aks-fdai-console");
@@ -289,7 +289,7 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
     let mut dns_notes: Vec<Value> = Vec::new();
 
     if is_hub_target {
-        // Always-on Lifecycle Hub (ACA) — currently Public ACA without VNet/PE binding.
+        // Always-on Lifecycle Hub (ACA) — supports public, private-backends, and full-private.
         let hub_fqdn = input
             .actuals
             .and_then(|a| a.hub_fqdn.clone())
@@ -302,63 +302,154 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
         let hub_ip = input
             .actuals
             .and_then(|a| a.aca_static_ip.as_deref())
-            .unwrap_or("Azure Managed ACA Ingress IP");
+            .unwrap_or(if is_full_private {
+                "ACA Internal VNet ILB Static IP"
+            } else {
+                "Azure Managed ACA Ingress IP"
+            });
+        let hub_inbound_src_tag = if is_full_private {
+            "VirtualNetwork / Corporate VPN / Bastion"
+        } else if let Some(cidrs) = input.console_allowed_cidrs.filter(|s| !s.trim().is_empty()) {
+            cidrs
+        } else {
+            "Internet / Corporate IP"
+        };
         rules.push(rule_row(
             "hub-inbound-https",
             "inbound",
             "operator",
-            "Operator browser / corporate network",
-            "운영자 브라우저 / 사내망",
+            if is_full_private {
+                "Corporate VNet / VPN / Bastion operator browser"
+            } else {
+                "Operator browser / corporate network"
+            },
+            if is_full_private {
+                "사내 VNet / VPN / Bastion 운영자 브라우저"
+            } else {
+                "운영자 브라우저 / 사내망"
+            },
             hub_app,
             "Lifecycle Hub HTTPS UI & API",
             "상시 Lifecycle Hub HTTPS 접속",
             vec![hub_fqdn.clone()],
             hub_ip,
-            "Internet / Corporate IP",
+            hub_inbound_src_tag,
             "TCP 443 -> 8080",
             "always-on",
             hub_res,
-            "Deploy starts fail-closed until Entra Operator Auth is bound in Phase 2.",
-            "2단계 Entra 운영자 인증 연결 전까지 안전 잠금(fail-closed) 대기 상태입니다.",
+            if is_full_private {
+                "Full Private ACA ILB: reachable only inside VNet / peered VPN; Private DNS Zone for ACA defaultDomain required."
+            } else {
+                "Deploy starts fail-closed until Entra Operator Auth is bound in Phase 2."
+            },
+            if is_full_private {
+                "Full Private ACA 내부 부하분산기(ILB): VNet/VPN 내부에서만 접근 가능하며 ACA 기본 도메인 Private DNS Zone이 필요합니다."
+            } else {
+                "2단계 Entra 운영자 인증 연결 전까지 안전 잠금(fail-closed) 대기 상태입니다."
+            },
         ));
         if is_self_pg {
             rules.push(rule_row(
                 "hub-storage-files",
-                "outbound",
-                "runtime-outbound",
+                if is_private { "internal" } else { "outbound" },
+                if is_private { "runtime-internal" } else { "runtime-outbound" },
                 hub_app,
                 "상시 Lifecycle Hub (ACA)",
                 "Azure Files (/state)",
                 "Durable Hub state volume mount",
                 "상시 Hub 상태 파일 스토리지 마운트 (/state)",
                 vec![String::from("<storage-account>.file.core.windows.net")],
-                "Azure Storage region range",
-                "Storage",
+                if is_private { &subnets.pe_subnet_cidr } else { "Azure Storage region range" },
+                if is_private { "Private Endpoint (VirtualNetwork)" } else { "Storage" },
                 "TCP 445 (SMB)",
                 "always-on",
                 "dynamic-at-deploy",
-                "Always-on Lifecycle Hub currently uses Public ACA + Azure Files (no PE yet).",
-                "상시 Lifecycle Hub는 현재 Public ACA + Azure Files 구성입니다(PE 미연동).",
+                if is_private {
+                    "Bound via Storage File Private Endpoint (privatelink.file.core.windows.net); public network access disabled."
+                } else {
+                    "Public ACA + Azure Files mount (switch to private-backends/full-private to bind Storage Private Endpoint)."
+                },
+                if is_private {
+                    "Storage File Private Endpoint(privatelink.file.core.windows.net)로 연동되며 공용 네트워크 접근이 차단됩니다."
+                } else {
+                    "Public ACA + Azure Files 구성입니다(Private Endpoint 연동 시 private-backends 또는 full-private 선택)."
+                },
             ));
+            if is_private {
+                private_endpoints.push(json!({
+                    "key": "pe_file",
+                    "target_service": "Azure Files (Hub /state)",
+                    "group_id": "file",
+                    "dns_zone": "privatelink.file.core.windows.net",
+                    "subnet": subnet_pe,
+                    "subnet_cidr": subnets.pe_subnet_cidr,
+                    "dns_rg": dns_rg,
+                }));
+            }
         } else {
             rules.push(rule_row(
                 "hub-managed-pg",
-                "outbound",
-                "runtime-outbound",
+                if is_private { "internal" } else { "outbound" },
+                if is_private { "runtime-internal" } else { "runtime-outbound" },
                 hub_app,
                 "상시 Lifecycle Hub (ACA)",
                 "Managed PostgreSQL Flexible Server",
                 "Hub PostgreSQL state store",
                 "상시 Hub 관리형 PostgreSQL 연결",
                 vec![String::from("<pg-server>.postgres.database.azure.com")],
-                "Azure PostgreSQL region range",
-                "Sql / AzureCloud",
+                if is_private { &subnets.pe_subnet_cidr } else { "Azure PostgreSQL region range" },
+                if is_private { "Private Endpoint (VirtualNetwork)" } else { "Sql / AzureCloud" },
                 "TCP 5432 (TLS)",
                 "always-on",
                 "dynamic-at-deploy",
-                "TLS (sslmode=require) enforced.",
-                "TLS(sslmode=require) 연결이 강제됩니다.",
+                if is_private {
+                    "Bound via PostgreSQL Private Endpoint (privatelink.postgres.database.azure.com) with TLS (sslmode=require) and public-access=None."
+                } else {
+                    "TLS (sslmode=require) enforced."
+                },
+                if is_private {
+                    "PostgreSQL Private Endpoint(privatelink.postgres.database.azure.com) 및 TLS(sslmode=require)로 연결되며 공용 접근이 차단됩니다."
+                } else {
+                    "TLS(sslmode=require) 연결이 강제됩니다."
+                },
             ));
+            if is_private {
+                private_endpoints.push(json!({
+                    "key": "pe_postgres",
+                    "target_service": "Managed PostgreSQL Flexible Server (Hub)",
+                    "group_id": "postgresqlServer",
+                    "dns_zone": "privatelink.postgres.database.azure.com",
+                    "subnet": subnet_pe,
+                    "subnet_cidr": subnets.pe_subnet_cidr,
+                    "dns_rg": dns_rg,
+                }));
+            }
+        }
+        if is_private {
+            private_endpoints.push(json!({
+                "key": "pe_acr",
+                "target_service": "Azure Container Registry (Hub, when building from source)",
+                "group_id": "registry",
+                "dns_zone": "privatelink.azurecr.io",
+                "subnet": subnet_pe,
+                "subnet_cidr": subnets.pe_subnet_cidr,
+                "dns_rg": dns_rg,
+            }));
+            dns_notes.push(json!({
+                "en": format!("Private DNS Zones (privatelink.file.core.windows.net / privatelink.postgres.database.azure.com / privatelink.azurecr.io) are linked to Hub VNet '{vnet_name}' (DNS RG: {dns_rg})."),
+                "ko": format!("Private DNS Zone(privatelink.file.core.windows.net / privatelink.postgres.database.azure.com / privatelink.azurecr.io)이 상시 Hub VNet '{vnet_name}'에 연결됩니다(DNS RG: {dns_rg})."),
+            }));
+            if is_full_private {
+                dns_notes.push(json!({
+                    "en": format!("Full Private Hub creates/updates the ACA environment defaultDomain Private DNS Zone (* and @ -> ACA ILB static IP) in DNS RG '{dns_rg}'."),
+                    "ko": format!("Full Private 상시 Hub는 ACA 기본 도메인 Private DNS Zone(* 및 @ -> ACA ILB 사설 IP)을 DNS RG '{dns_rg}'에 등록합니다."),
+                }));
+            }
+        } else {
+            dns_notes.push(json!({
+                "en": "Always-on Lifecycle Hub is configured in Public ACA mode (switch to private-backends or full-private for VNet + Private Endpoints).",
+                "ko": "상시 Lifecycle Hub가 Public ACA 모드로 설정되었습니다(VNet/Private Endpoint 구성 시 private-backends 또는 full-private 선택).",
+            }));
         }
         rules.push(rule_row(
             "hub-release-hub",
@@ -406,8 +497,8 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
             "Deploy host (fdai-hub / Jumpbox)",
             "배포 호스트 (fdai-hub / Jumpbox)",
             "Azure ARM & Release Hub",
-            "Provision ACA, ACR, Storage/PG and verify /healthz",
-            "ACA·ACR·스토리지/PG 프로비저닝 및 헬스 검증",
+            "Provision ACA, ACR, Storage/PG, Private Endpoints and verify readiness",
+            "ACA·ACR·스토리지/PG·Private Endpoint 프로비저닝 및 준비 상태 검증",
             vec![
                 String::from("management.azure.com"),
                 String::from("login.microsoftonline.com"),
@@ -422,6 +513,27 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
             "초기 배포 및 2단계 Entra 바인딩 시점에만 필요합니다.",
         ));
 
+        let hub_subnet_plan = if is_private {
+            json!({
+                "vnet_enabled": true,
+                "vnet_name": vnet_name,
+                "vnet_cidr": subnets.vnet_cidr_display,
+                "subnets": [
+                    { "key": "subnet_aca", "name": subnet_aca, "cidr": subnets.aca_subnet_cidr, "purpose": "ACA Infrastructure" },
+                    { "key": "subnet_pe", "name": subnet_pe, "cidr": subnets.pe_subnet_cidr, "purpose": "Private Endpoints" },
+                ],
+                "aks_overlay": null,
+            })
+        } else {
+            json!({
+                "vnet_enabled": false,
+                "vnet_name": null,
+                "vnet_cidr": null,
+                "subnets": [],
+                "aks_overlay": null,
+            })
+        };
+
         return json!({
             "schema_version": "fdai.network-whitelist.v1",
             "stage": stage,
@@ -430,25 +542,14 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
             "database_placement": input.database_placement,
             "region": input.region,
             "resource_group": input.resource_group,
-            "network_access_mode": "public",
-            "private_dns_mode": "none",
-            "private_dns_rg": null,
-            "subnet_plan": {
-                "vnet_enabled": false,
-                "vnet_name": null,
-                "vnet_cidr": null,
-                "subnets": [],
-                "aks_overlay": null,
-            },
+            "network_access_mode": input.network_access_mode,
+            "private_dns_mode": if is_private { input.private_dns_mode } else { "none" },
+            "private_dns_rg": if is_private { Some(dns_rg) } else { None::<&str> },
+            "subnet_plan": hub_subnet_plan,
             "private_endpoints": private_endpoints,
             "rules": rules,
             "resource_endpoints": resource_endpoints,
-            "dns_notes": [
-                {
-                    "en": "Always-on Lifecycle Hub currently deploys as a Public ACA app without VNet/Private Endpoints.",
-                    "ko": "상시 Lifecycle Hub는 현재 VNet/Private Endpoint가 없는 Public ACA 모드로 배포됩니다."
-                }
-            ],
+            "dns_notes": dns_notes,
         });
     }
 
@@ -874,27 +975,27 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
             &format!("{ca_console} / {ca_operator}"),
             &format!("{ca_console} / {ca_operator}"),
             &format!("{ca_operator}, {ca_core}"),
-            "Internal ACA Envoy service-to-service HTTP calls",
-            "ACA 내부 서비스 간 통신 (Envoy 내부 프록시 경유)",
+            "Internal ACA Envoy service-to-service HTTPS calls",
+            "ACA 내부 서비스 간 HTTPS 통신 (Envoy 내부 TLS 경유)",
             vec![
-                format!("http://{ca_operator} (target :8010)"),
-                format!("http://{ca_core} (target :8014)"),
+                format!("https://{ca_operator}.internal.<aca-default-domain> (target :8010)"),
+                format!("https://{ca_core}.internal.<aca-default-domain> (target :8014)"),
             ],
             &subnets.aca_subnet_cidr,
             "VirtualNetwork",
-            "TCP 80 -> 8010, TCP 80 -> 8014",
+            "TCP 443 -> 8010, TCP 443 -> 8014 (TLS)",
             "always-on",
             "deterministic",
-            "Internal-only ACA ingress; never exposed publicly.",
-            "ACA 내부 전용 Ingress이며 외부로 노출되지 않습니다.",
+            "Internal-only ACA HTTPS ingress; never exposed publicly.",
+            "ACA 내부 전용 HTTPS Ingress이며 외부로 노출되지 않습니다.",
         ));
         resource_endpoints.insert(
             String::from("ca_operator"),
-            json!({ "fqdn": format!("http://{ca_operator} (internal)"), "ports": "TCP 80 -> 8010", "via_pe": false }),
+            json!({ "fqdn": format!("https://{ca_operator}.internal.<aca-default-domain>"), "ports": "TCP 443 -> 8010", "via_pe": false }),
         );
         resource_endpoints.insert(
             String::from("ca_core"),
-            json!({ "fqdn": format!("http://{ca_core} (internal)"), "ports": "TCP 80 -> 8014", "via_pe": false }),
+            json!({ "fqdn": format!("https://{ca_core}.internal.<aca-default-domain>"), "ports": "TCP 443 -> 8014", "via_pe": false }),
         );
 
         if is_self_pg {
@@ -1317,6 +1418,45 @@ pub fn build_network_whitelist_manifest(input: &NetworkWhitelistInput<'_>) -> Va
         "Leave blocked unless Azure OpenAI / Foundry T2 endpoints are configured.",
         "Azure OpenAI / Foundry를 연동하지 않는다면 차단 상태를 유지하세요.",
     ));
+    rules.push(rule_row(
+        "runtime-app-insights-ingestion",
+        "outbound",
+        "runtime-outbound",
+        &app_source_en,
+        &app_source_ko,
+        "Azure Monitor Application Insights",
+        "Optional application telemetry & request traces ingestion",
+        "선택 Application Insights 원격 분석 및 트레이스 수집",
+        vec![
+            String::from("*.in.applicationinsights.azure.com"),
+            String::from("*.livediagnostics.monitor.azure.com"),
+        ],
+        "Azure Monitor / AMPLS Private Endpoint",
+        "AzureMonitor",
+        "TCP 443",
+        "optional",
+        "deterministic",
+        "Routes privately when Azure Monitor Private Link Scope (AMPLS) is linked to this VNet.",
+        "VNet에 Azure Monitor Private Link Scope(AMPLS)가 연결되어 있으면 사설 경로로 전송됩니다.",
+    ));
+    rules.push(rule_row(
+        "optional-lifecycle-agent-hub",
+        "outbound",
+        "runtime-outbound",
+        &app_source_en,
+        &app_source_ko,
+        "FDAI Lifecycle Hub (Optional --with-lifecycle-agent)",
+        "Signed release plan polling & edition readback from spoke Lifecycle Agent",
+        "Spoke Lifecycle Agent의 서명 릴리스 플랜 조회 및 설치 상태 보고",
+        vec![release_hub_host.clone()],
+        "Lifecycle Hub HTTPS (or Private ILB)",
+        "VirtualNetwork / Internet",
+        "TCP 443",
+        "optional",
+        "dynamic-at-deploy",
+        "Only needed when --with-lifecycle-agent is enabled on this spoke.",
+        "--with-lifecycle-agent 옵션을 활성화한 Spoke 배포에서만 필요합니다.",
+    ));
 
     // Fill resource_endpoints hints for remaining resources
     if vnet_enabled {
@@ -1543,5 +1683,17 @@ READY"#;
         let s = serde_json::to_string(&m).unwrap();
         assert!(!s.contains("password"));
         assert!(!s.contains("secret"));
+
+        let m_priv = make_manifest("lifecycle-hub", "container-apps", "postgres-flex", "full-private", None, None);
+        assert_eq!(m_priv["network_access_mode"], "full-private");
+        assert_eq!(m_priv["subnet_plan"]["vnet_enabled"], true);
+        let pe_keys: Vec<&str> = m_priv["private_endpoints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["key"].as_str())
+            .collect();
+        assert!(pe_keys.contains(&"pe_postgres"));
+        assert!(pe_keys.contains(&"pe_acr"));
     }
 }

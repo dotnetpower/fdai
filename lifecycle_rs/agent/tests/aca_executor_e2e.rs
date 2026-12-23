@@ -362,7 +362,7 @@ fn initial_mock_apps() -> MockArmState {
     let mut apps = BTreeMap::new();
     for (app, img) in [
         ("ca-fdai-core", format!("{TEST_REGISTRY}/fdai-core-control-plane:0.5.3")),
-        ("ca-fdai-operator", format!("{TEST_REGISTRY}/fdai-operator-service:0.5.3")),
+        ("ca-fdai-operator-api", format!("{TEST_REGISTRY}/fdai-operator-service:0.5.3")),
         ("ca-fdai-console-v1", format!("{TEST_REGISTRY}/fdai-console-v1:0.5.3")),
     ] {
         apps.insert(
@@ -457,7 +457,7 @@ async fn aca_upgrade_full_lifecycle_succeeds_in_dependency_order_and_verifies_ea
         .iter()
         .map(|(app, _)| app.clone())
         .collect();
-    assert_eq!(order, vec!["ca-fdai-core", "ca-fdai-operator", "ca-fdai-console-v1"]);
+    assert_eq!(order, vec!["ca-fdai-core", "ca-fdai-operator-api", "ca-fdai-console-v1"]);
 
     let data = hub_state.data.read().unwrap();
     let inst = data.installations.get("inst-aca-1").unwrap();
@@ -508,7 +508,7 @@ async fn aca_edition_upgrade_stages_carrier_preserving_secrets_updates_console_a
         assert!(core_secrets.iter().any(|s| s["name"] == "operator-control-token" && s["value"] == "existing-token"));
         assert!(core_secrets.iter().any(|s| s["name"] == "staged-entitlement-carrier"));
         // Verify BOTH console-v1 and operator-service converged to full-enterprise
-        for app_name in ["ca-fdai-console-v1", "ca-fdai-operator"] {
+        for app_name in ["ca-fdai-console-v1", "ca-fdai-operator-api"] {
             assert!(
                 apps[app_name]
                     .env
@@ -531,7 +531,7 @@ async fn aca_edition_upgrade_stages_carrier_preserving_secrets_updates_console_a
     {
         let apps = mock_arm.apps.lock().unwrap();
         assert!(apps["ca-fdai-core"].secrets.iter().any(|s| s["name"] == "staged-entitlement-carrier"));
-        for app_name in ["ca-fdai-console-v1", "ca-fdai-operator"] {
+        for app_name in ["ca-fdai-console-v1", "ca-fdai-operator-api"] {
             assert!(
                 apps[app_name]
                     .env

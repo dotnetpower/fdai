@@ -2339,9 +2339,9 @@
     if ($("console-runtime-field")) $("console-runtime-field").hidden = isHub;
     if ($("console-edition-field")) $("console-edition-field").hidden = isHub;
     if ($("console-entra-app-id-field")) $("console-entra-app-id-field").hidden = isHub;
-    if ($("vnet-name-field")) $("vnet-name-field").hidden = isHub;
-    if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = isHub;
-    if ($("network-access-field")) $("network-access-field").hidden = isHub;
+    if ($("vnet-name-field")) $("vnet-name-field").hidden = false;
+    if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = false;
+    if ($("network-access-field")) $("network-access-field").hidden = false;
     if ($("org-prefix-card")) $("org-prefix-card").hidden = isHub;
     if ($("hub-entra-config-card")) $("hub-entra-config-card").hidden = !isHub;
     if (isHub) {

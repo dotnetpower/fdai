@@ -222,6 +222,106 @@ pub fn evaluate_arm_permissions_detailed(json: &Value) -> (bool, bool, bool) {
     (can_provision, can_assign_rbac, can_register_providers)
 }
 
+/// Evaluates whether the caller has Private Endpoint, Subnet join, and Private DNS link write actions.
+/// Returns `(can_write_pe, can_join_subnet, can_link_private_dns)`.
+#[must_use]
+pub fn evaluate_private_network_permissions_json(json: &Value) -> (bool, bool, bool) {
+    let entries = json
+        .get("value")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let can_write_pe = entries
+        .iter()
+        .any(|entry| permission_entry_allows(entry, "Microsoft.Network/privateEndpoints/write"));
+    let can_join_subnet = entries.iter().any(|entry| {
+        permission_entry_allows(entry, "Microsoft.Network/virtualNetworks/subnets/join/action")
+    });
+    let can_link_private_dns = entries.iter().any(|entry| {
+        permission_entry_allows(
+            entry,
+            "Microsoft.Network/privateDnsZones/virtualNetworkLinks/write",
+        )
+    });
+    (can_write_pe, can_join_subnet, can_link_private_dns)
+}
+
+/// Extracts the last privileged handoff block (`--- FDAI_PRIVILEGED_HANDOFF_BEGIN (<tag>) ---`).
+#[must_use]
+pub fn extract_privileged_handoff_block(log_text: &str) -> Option<(String, String)> {
+    const BEGIN_PREFIX: &str = "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (";
+    const END_MARKER: &str = "--- FDAI_PRIVILEGED_HANDOFF_END ---";
+    let mut active_tag: Option<String> = None;
+    let mut active_lines: Vec<&str> = Vec::new();
+    let mut last_found: Option<(String, String)> = None;
+    for line in log_text.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix(BEGIN_PREFIX) {
+            if let Some(tag) = rest.strip_suffix(") ---") {
+                active_tag = Some(tag.trim().to_ascii_lowercase());
+                active_lines.clear();
+                continue;
+            }
+        }
+        if trimmed == END_MARKER || trimmed.starts_with("--- FDAI_PRIVILEGED_HANDOFF_END (") {
+            if let Some(tag) = active_tag.take() {
+                let body = active_lines.join("\n").trim().to_string();
+                if !body.is_empty() {
+                    last_found = Some((tag, body));
+                }
+            }
+            active_lines.clear();
+            continue;
+        }
+        if active_tag.is_some() {
+            active_lines.push(line);
+        }
+    }
+    last_found
+}
+
+/// Classifies Private DNS / Private Network admin handoff blocks emitted by deploy scripts.
+#[must_use]
+pub fn classify_private_network_handoff(
+    handoff_tag: &str,
+    error_detail: Option<String>,
+    handoff_cmds: Option<String>,
+) -> Option<crate::hub_bootstrap_exec::FailureClassification> {
+    if handoff_tag == "azure_dns_admin" {
+        return Some(crate::hub_bootstrap_exec::FailureClassification {
+            category: String::from("azure_private_dns_handoff_required"),
+            retryable: false,
+            is_handoff: true,
+            remediation: String::from("Deployment paused at the Private DNS Zone checkpoint. Have a Private DNS Zone Contributor on the central DNS resource group run the `az network private-dns` commands below once, then click Resume."),
+            remediation_ko: String::from("배포가 Private DNS Zone 구성 체크포인트에서 일시 중지되었습니다. 중앙 Private DNS 리소스 그룹의 Private DNS Zone Contributor 권한 계정으로 아래 `az network private-dns` 명령을 1회 실행한 뒤 '작업 재개'를 누르세요."),
+            error_detail,
+            handoff_role: Some(String::from("Private DNS Zone Contributor (central DNS RG)")),
+            handoff_role_ko: Some(String::from("Private DNS Zone Contributor (중앙 DNS RG)")),
+            handoff_wrong_role_note: Some(String::from("Spoke RG Contributors typically cannot create zones or VNet links in a centrally managed Private DNS resource group.")),
+            handoff_wrong_role_note_ko: Some(String::from("Spoke RG Contributor 계정으로는 중앙 관리 Private DNS RG에 영역/VNet 링크를 생성할 수 없는 경우가 많습니다.")),
+            handoff_commands: handoff_cmds,
+            missing_tags: Vec::new(),
+        });
+    }
+    if handoff_tag == "azure_network_admin" {
+        return Some(crate::hub_bootstrap_exec::FailureClassification {
+            category: String::from("azure_network_handoff_required"),
+            retryable: false,
+            is_handoff: true,
+            remediation: String::from("Deployment paused at the VNet / Private Endpoint networking checkpoint. Have a Network Contributor run the commands below once, then click Resume."),
+            remediation_ko: String::from("배포가 VNet / Private Endpoint 네트워크 체크포인트에서 일시 중지되었습니다. Network Contributor 권한 계정으로 아래 명령을 1회 실행한 뒤 '작업 재개'를 누르세요."),
+            error_detail,
+            handoff_role: Some(String::from("Azure Network Contributor")),
+            handoff_role_ko: Some(String::from("Azure Network Contributor")),
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
+            handoff_commands: handoff_cmds,
+            missing_tags: Vec::new(),
+        });
+    }
+    None
+}
+
 /// Evaluates whether the signed-in Entra user can create app registrations.
 /// Returns `"verified"`, `"handoff_required"`, or `"unknown"`.
 #[must_use]

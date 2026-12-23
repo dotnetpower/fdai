@@ -276,38 +276,6 @@ pub struct FailureClassification {
     pub missing_tags: Vec<String>,
 }
 
-fn extract_privileged_handoff_block(log_text: &str) -> Option<(String, String)> {
-    const BEGIN_PREFIX: &str = "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (";
-    const END_MARKER: &str = "--- FDAI_PRIVILEGED_HANDOFF_END ---";
-    let mut active_tag: Option<String> = None;
-    let mut active_lines: Vec<&str> = Vec::new();
-    let mut last_found: Option<(String, String)> = None;
-    for line in log_text.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix(BEGIN_PREFIX) {
-            if let Some(tag) = rest.strip_suffix(") ---") {
-                active_tag = Some(tag.trim().to_ascii_lowercase());
-                active_lines.clear();
-                continue;
-            }
-        }
-        if trimmed == END_MARKER {
-            if let Some(tag) = active_tag.take() {
-                let body = active_lines.join("\n").trim().to_string();
-                if !body.is_empty() {
-                    last_found = Some((tag, body));
-                }
-            }
-            active_lines.clear();
-            continue;
-        }
-        if active_tag.is_some() {
-            active_lines.push(line);
-        }
-    }
-    last_found
-}
-
 const MAX_ERROR_DETAIL_BYTES: usize = 800;
 
 fn strip_ansi_escapes(raw: &str) -> String {
@@ -402,7 +370,7 @@ fn extract_error_detail(log_text: &str) -> Option<String> {
             in_handoff = true;
             continue;
         }
-        if trimmed == END_MARKER {
+        if trimmed == END_MARKER || trimmed.starts_with("--- FDAI_PRIVILEGED_HANDOFF_END (") {
             in_handoff = false;
             continue;
         }
@@ -484,7 +452,7 @@ fn simple_failure(
 #[must_use]
 pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     let lower = log_text.to_ascii_lowercase();
-    let handoff = extract_privileged_handoff_block(log_text);
+    let handoff = crate::hub_bootstrap_permissions::extract_privileged_handoff_block(log_text);
     let handoff_tag = handoff.as_ref().map(|(t, _)| t.as_str()).unwrap_or("");
     let handoff_cmds = handoff.as_ref().map(|(_, c)| c.clone());
     let error_detail = extract_error_detail(log_text);
@@ -645,6 +613,11 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             error_detail,
             None,
         );
+    }
+    if let Some(net_diag) = crate::hub_bootstrap_permissions::classify_private_network_handoff(
+        handoff_tag, error_detail.clone(), handoff_cmds.clone(),
+    ) {
+        return net_diag;
     }
     if lower.contains("privateendpoint")
         || lower.contains("private-endpoint")
@@ -1073,6 +1046,8 @@ pub fn prepare_lifecycle_hub_exec_spec(
         )?;
         crate::hub_bootstrap_tags::append_deploy_script_tag_args(&mut argv, &effective_tags)?;
         crate::hub_bootstrap_naming::append_lifecycle_hub_network_and_naming_args(&mut argv, target)?;
+    } else {
+        crate::hub_bootstrap_naming::append_lifecycle_hub_bind_entra_network_args(&mut argv, target)?;
     }
     if let Some(raw_app) = target.hub_app_name.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_app = crate::hub_bootstrap_validation::validate_optional_hub_app_name(raw_app)?;

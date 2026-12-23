@@ -315,7 +315,18 @@ deploy_lifecycle_agent() {
   local agent_sa="fdai-lifecycle-agent-sa"
   if [[ "$RUNTIME" == "aca" ]]; then
     local ca_agent="${CA_AGENT_NAME:-ca-fdai-lifecycle-agent}"
+    local ca_console="${CA_CONSOLE_NAME:-ca-fdai-console-v1}"
+    local ca_operator="${CA_OPERATOR_NAME:-ca-fdai-operator-api}"
+    local ca_core="${CA_CORE_NAME:-ca-fdai-core}"
     local console_url="https://${CONSOLE_FQDN:-}"
+    if [[ "${NETWORK_MODE:-public}" != "public" || -n "${CONSOLE_ALLOWED_CIDRS:-}" ]]; then
+      if [[ -n "${ENV_DEFAULT_DOMAIN:-}" ]]; then
+        console_url="https://${ca_console}.internal.${ENV_DEFAULT_DOMAIN}"
+      else
+        console_url="http://${ca_console}"
+      fi
+    fi
+    local agent_aca_apps="console-v1=${ca_console},operator-service=${ca_operator},core-control-plane=${ca_core}"
     local agent_env=(
       "FDAI_EXECUTION_VENUE=deployed"
       "FDAI_AGENT_RUNTIME=aca"
@@ -327,6 +338,7 @@ deploy_lifecycle_agent() {
       "FDAI_AGENT_ACA_SUBSCRIPTION_ID=${SUB_ID}"
       "FDAI_AGENT_ACA_RESOURCE_GROUP=${RG}"
       "FDAI_AGENT_ACA_CONSOLE_URL=${console_url}"
+      "FDAI_AGENT_ACA_APPS=${agent_aca_apps}"
       "FDAI_AGENT_ALLOWED_ENTITIES=${inst_id}-core"
       "AZURE_CLIENT_ID=${agent_uami_client_id}"
     )
@@ -453,7 +465,7 @@ report_install_readback() {
     image="$(application_image "$component")" || return 1
     case "$RUNTIME/$component" in
       aca/console-v1) name="${CA_CONSOLE_NAME:-ca-fdai-console-v1}" ;;
-      aca/operator-service) name="${CA_OPERATOR_NAME:-ca-fdai-operator}" ;;
+      aca/operator-service) name="${CA_OPERATOR_NAME:-ca-fdai-operator-api}" ;;
       aca/core-control-plane) name="${CA_CORE_NAME:-ca-fdai-core}" ;;
       aks/*) name="fdai-$component" ;;
     esac

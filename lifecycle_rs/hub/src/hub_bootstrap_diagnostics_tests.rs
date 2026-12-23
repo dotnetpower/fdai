@@ -381,3 +381,49 @@ fn embedded_deploy_script_wave2_pe_acr_dns_cidr_and_aks_parity() {
         "valid canonical CIDRs must normalize cleanly"
     );
 }
+
+#[test]
+fn wave3_lifecycle_hub_pe_script_dns_handoff_and_private_permissions() {
+    let hub_script = crate::hub_bootstrap_exec::EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT;
+    assert!(
+        hub_script.contains("ensure_private_endpoint_and_dns")
+            && hub_script.contains("privatelink.file.core.windows.net")
+            && hub_script.contains("privatelink.postgres.database.azure.com")
+            && hub_script.contains("privatelink.azurecr.io"),
+        "deploy-lifecycle-hub-azure.sh must provision Storage File, PostgreSQL, and ACR Private Endpoints"
+    );
+    assert!(
+        !hub_script.contains(r#"[[ "$NETWORK_MODE" == "full-private" ]] && HUB_INGRESS="internal""#),
+        "full-private ACA Hub inside --internal-only env must keep --ingress external for VNet ILB reachability"
+    );
+    assert!(
+        hub_script.contains("verify_hub_readiness")
+            && hub_script.contains("set_hub_vnet_subnets")
+            && hub_script.contains("validate_hub_allowed_cidrs"),
+        "deploy-lifecycle-hub-azure.sh must use ARM readiness verify, pure-Bash subnet splitting, and CIDR validation"
+    );
+
+    let dns_log = "ERROR: failed to create ACA internal Private DNS Zone\n\
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---\n\
+az network private-dns zone create -g rg-dns -n example.internal\n\
+--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---\n";
+    let diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(dns_log);
+    assert_eq!(diag.category, "azure_private_dns_handoff_required");
+    assert!(diag.is_handoff);
+    assert!(diag.handoff_commands.as_deref().unwrap_or("").contains("private-dns zone create"));
+
+    let net_contrib = serde_json::json!({
+        "value": [{ "actions": ["Microsoft.Network/*"], "notActions": [] }]
+    });
+    assert_eq!(
+        crate::hub_bootstrap_permissions::evaluate_private_network_permissions_json(&net_contrib),
+        (true, true, true)
+    );
+    let reader = serde_json::json!({
+        "value": [{ "actions": ["*/read"], "notActions": [] }]
+    });
+    assert_eq!(
+        crate::hub_bootstrap_permissions::evaluate_private_network_permissions_json(&reader),
+        (false, false, false)
+    );
+}
