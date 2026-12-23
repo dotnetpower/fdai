@@ -262,6 +262,7 @@ pub fn find_chromium_binary() -> Option<PathBuf> {
     }
 
     for sys in [
+        "/opt/chrome-headless-shell/chrome-headless-shell",
         "/usr/bin/chromium",
         "/usr/bin/chromium-browser",
         "/usr/bin/google-chrome",

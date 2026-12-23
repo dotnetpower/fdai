@@ -53,6 +53,35 @@ pub(crate) fn build_response(
         .unwrap_or_else(|_| Response::new(Body::empty()))
 }
 
+pub(crate) fn build_negotiated_response(
+    status: StatusCode,
+    content_type: &'static str,
+    raw: Vec<u8>,
+    precompressed_gzip: Option<Vec<u8>>,
+    req_headers: &HeaderMap,
+    extra: &[(&'static str, String)],
+    head_only: bool,
+) -> Response {
+    let mut hdrs: Vec<(&'static str, String)> = extra.to_vec();
+    if !hdrs.iter().any(|(k, _)| k.eq_ignore_ascii_case("vary")) {
+        hdrs.push(("vary", String::from("Accept-Encoding")));
+    }
+    if status == StatusCode::OK && fdai_http_runtime::accepts_gzip(req_headers) {
+        let gz = precompressed_gzip.or_else(|| {
+            if raw.len() >= 512 {
+                fdai_http_runtime::gzip_bytes(&raw)
+            } else {
+                None
+            }
+        });
+        if let Some(compressed) = gz {
+            hdrs.push(("content-encoding", String::from("gzip")));
+            return build_response(status, content_type, compressed, &hdrs, head_only);
+        }
+    }
+    build_response(status, content_type, raw, &hdrs, head_only)
+}
+
 pub(crate) fn json_resp(status: StatusCode, val: &Value, extra: &[(&'static str, String)], head_only: bool) -> Response {
     let bytes = serde_json::to_vec(val).unwrap_or_else(|_| b"{}".to_vec());
     build_response(status, "application/json", bytes, extra, head_only)
@@ -224,6 +253,7 @@ async fn handle_public_key(
     State(st): State<Arc<ReleaseHubState>>,
     fdai_http_runtime::axum::extract::Query(query): fdai_http_runtime::axum::extract::Query<PublicKeyQuery>,
     method: Method,
+    headers: HeaderMap,
 ) -> Response {
     let (serial_binding, serial_error) =
         match crate::key_serial::publish(&st, query.serial.as_deref()).await {
@@ -231,20 +261,36 @@ async fn handle_public_key(
             Err(error) if query.serial.is_some() => return err_resp(&error),
             Err(error) => (None, Some(error.message)),
         };
-    json_resp(
-        StatusCode::OK,
-        &json!({
-            "key_id": st.key_id,
-            "algorithm": "Ed25519",
-            "public_key_b64": st.public_key_b64,
-            "public_key_pem": st.public_key_pem,
-            "root_version": 1,
-            "serial_binding": serial_binding,
-            "serial_error": serial_error,
-        }),
-        &[],
-        method == Method::HEAD,
-    )
+    let payload = json!({
+        "key_id": st.key_id,
+        "algorithm": "Ed25519",
+        "public_key_b64": st.public_key_b64,
+        "public_key_pem": st.public_key_pem,
+        "root_version": 1,
+        "serial_binding": serial_binding,
+        "serial_error": serial_error,
+    });
+    if query.serial.is_none() && serial_error.is_none() {
+        let bytes = serde_json::to_vec(&payload).unwrap_or_else(|_| b"{}".to_vec());
+        let etag = format!("\"{}\"", sha256_hex(&bytes));
+        let hdrs = [
+            ("etag", etag.clone()),
+            ("cache-control", String::from("public, max-age=300, stale-while-revalidate=600")),
+        ];
+        if etag_matches(&headers, &etag) {
+            return build_response(StatusCode::NOT_MODIFIED, "application/json", Vec::new(), &hdrs, true);
+        }
+        return build_negotiated_response(
+            StatusCode::OK,
+            "application/json",
+            bytes,
+            None,
+            &headers,
+            &hdrs,
+            method == Method::HEAD,
+        );
+    }
+    json_resp(StatusCode::OK, &payload, &[], method == Method::HEAD)
 }
 
 async fn handle_metrics(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) -> Response {
@@ -388,11 +434,20 @@ async fn handle_catalog(State(st): State<Arc<ReleaseHubState>>, method: Method, 
             let cache_hdrs = [
                 ("etag", etag.clone()),
                 ("cache-control", String::from(PRIVATE_CATALOG_CACHE_CONTROL)),
+                ("vary", String::from("Accept-Encoding")),
             ];
             if etag_matches(&headers, &etag) {
                 return build_response(StatusCode::NOT_MODIFIED, "application/json", Vec::new(), &cache_hdrs, true);
             }
-            build_response(StatusCode::OK, "application/json", bytes, &cache_hdrs, method == Method::HEAD)
+            build_negotiated_response(
+                StatusCode::OK,
+                "application/json",
+                bytes,
+                None,
+                &headers,
+                &cache_hdrs,
+                method == Method::HEAD,
+            )
         }
         Err(e) => err_resp(&e),
     }
@@ -403,7 +458,7 @@ async fn handle_export(State(st): State<Arc<ReleaseHubState>>, method: Method, h
         Ok(g) => g,
         Err(_) => return err_resp(&CatalogError::unavailable("Local storage is unavailable.")),
     };
-    let (raw, digest_hex, sig) = match st.build_signed_export_locked(&guard) {
+    let (raw, raw_gzip, digest_hex, sig) = match st.build_signed_export_with_gzip_locked(&guard) {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
@@ -416,14 +471,17 @@ async fn handle_export(State(st): State<Arc<ReleaseHubState>>, method: Method, h
             &[
                 ("etag", etag),
                 ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
+                ("vary", String::from("Accept-Encoding")),
             ],
             true,
         );
     }
-    build_response(
+    build_negotiated_response(
         StatusCode::OK,
         "application/json",
         raw,
+        raw_gzip,
+        &headers,
         &[
             ("etag", etag),
             ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
@@ -439,7 +497,7 @@ async fn handle_metadata(State(st): State<Arc<ReleaseHubState>>, method: Method,
         Ok(g) => g,
         Err(_) => return err_resp(&CatalogError::unavailable("Local storage is unavailable.")),
     };
-    let (raw, digest_hex) = match st.build_signed_metadata_locked(&guard) {
+    let (raw, raw_gzip, digest_hex) = match st.build_signed_metadata_with_gzip_locked(&guard) {
         Ok(v) => v,
         Err(e) => return err_resp(&e),
     };
@@ -452,14 +510,17 @@ async fn handle_metadata(State(st): State<Arc<ReleaseHubState>>, method: Method,
             &[
                 ("etag", etag),
                 ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
+                ("vary", String::from("Accept-Encoding")),
             ],
             true,
         );
     }
-    build_response(
+    build_negotiated_response(
         StatusCode::OK,
         "application/json",
         raw,
+        raw_gzip,
+        &headers,
         &[
             ("etag", etag),
             ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
@@ -1599,6 +1660,46 @@ mod tests {
         );
         let (export_hits, _) = st.catalog_cache_hit_counts();
         assert!(export_hits >= 1);
+
+        // Gzip negotiation serves pre-compressed cached bytes matching exact raw payload
+        let (gz_code, gz_hdrs, gz_body) = send_req(
+            addr.port(),
+            "GET",
+            "/v1/catalog/export",
+            None,
+            Some(("accept-encoding", "gzip, deflate")),
+        )
+        .await;
+        assert_eq!(gz_code, StatusCode::OK);
+        assert_eq!(
+            gz_hdrs.get("content-encoding").and_then(|v| v.to_str().ok()),
+            Some("gzip")
+        );
+        assert_eq!(
+            gz_hdrs.get("vary").and_then(|v| v.to_str().ok()),
+            Some("Accept-Encoding")
+        );
+        let decoded = fdai_http_runtime::gunzip_bytes_bounded(&gz_body, 1024 * 1024);
+        assert_eq!(decoded.ok().as_deref(), Some(export_body_1.as_slice()));
+
+        // Public key endpoint without serial query is cacheable with ETag + 304
+        let (pk_code, pk_hdrs, _) = send_req(addr.port(), "GET", "/v1/catalog/public-key", None, None).await;
+        assert_eq!(pk_code, StatusCode::OK);
+        assert!(pk_hdrs
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.contains("max-age=300")));
+        if let Some(pk_etag) = pk_hdrs.get("etag").and_then(|v| v.to_str().ok()).map(str::to_string) {
+            let (pk_304, _, _) = send_req(
+                addr.port(),
+                "GET",
+                "/v1/catalog/public-key",
+                None,
+                Some(("if-none-match", &pk_etag)),
+            )
+            .await;
+            assert_eq!(pk_304, StatusCode::NOT_MODIFIED);
+        }
 
         // Metadata endpoint caches in memory and returns 304 on matching ETag
         let (meta_code, meta_hdrs, _) = send_req(addr.port(), "GET", "/v1/catalog/metadata", None, None).await;

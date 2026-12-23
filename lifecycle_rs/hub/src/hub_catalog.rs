@@ -9,12 +9,12 @@ use fdai_http_runtime::format_utc_rfc3339_now;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::body::Bytes;
 use fdai_http_runtime::hyper::{HeaderMap, Request as HyperRequest};
-use fdai_http_runtime::hyper_rustls::HttpsConnectorBuilder;
 use fdai_http_runtime::hyper_util::client::legacy::Client;
-use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+use fdai_http_runtime::ServiceHttpConnector;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
 fn channel_order_rank(channel: &str) -> (usize, &str) {
@@ -100,23 +100,57 @@ pub fn normalize_release_hub_endpoint(raw: &str) -> Result<String, HubError> {
     Ok(norm)
 }
 
+#[derive(Clone)]
+struct CachedHttpGetEntry {
+    etag: String,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+const MAX_HTTP_ETAG_CACHE_ENTRIES: usize = 64;
+
+static SHARED_RELEASE_HUB_CLIENT: OnceLock<Client<ServiceHttpConnector, Full<Bytes>>> = OnceLock::new();
+static HTTP_ETAG_CACHE: OnceLock<RwLock<BTreeMap<String, CachedHttpGetEntry>>> = OnceLock::new();
+
+fn shared_release_hub_client() -> &'static Client<ServiceHttpConnector, Full<Bytes>> {
+    SHARED_RELEASE_HUB_CLIENT.get_or_init(|| {
+        fdai_http_runtime::build_service_http_client::<Full<Bytes>>(
+            Duration::from_secs(5),
+            8,
+            Duration::from_secs(90),
+        )
+    })
+}
+
+fn http_etag_cache() -> &'static RwLock<BTreeMap<String, CachedHttpGetEntry>> {
+    HTTP_ETAG_CACHE.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
 pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16, HeaderMap, Vec<u8>), HubError> {
-    let https = HttpsConnectorBuilder::new()
-        .with_webpki_roots()
-        .https_or_http()
-        .enable_http1()
-        .build();
-    let client = Client::builder(TokioExecutor::new()).build::<_, Full<Bytes>>(https);
+    let client = shared_release_hub_client();
+    let bearer = std::env::var("FDAI_RELEASE_HUB_BEARER_TOKEN")
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty() && !t.bytes().any(|b| b < 32 || b == 127));
+    let cache_key = match bearer.as_deref() {
+        Some(tok) => format!("{url}|{}", sha256_hex(tok.as_bytes())),
+        None => url.to_string(),
+    };
+    let cached_entry = http_etag_cache()
+        .read()
+        .ok()
+        .and_then(|g| g.get(&cache_key).cloned());
     let mut builder = HyperRequest::builder()
         .method("GET")
         .uri(url)
         .header("accept", "application/json")
+        .header("accept-encoding", "gzip")
         .header("user-agent", "fdai-lifecycle-hub/1.0");
-    if let Ok(tok) = std::env::var("FDAI_RELEASE_HUB_BEARER_TOKEN") {
-        let trimmed = tok.trim();
-        if !trimmed.is_empty() && !trimmed.bytes().any(|b| b < 32 || b == 127) {
-            builder = builder.header("authorization", format!("Bearer {trimmed}"));
-        }
+    if let Some(ref entry) = cached_entry {
+        builder = builder.header("if-none-match", &entry.etag);
+    }
+    if let Some(ref trimmed) = bearer {
+        builder = builder.header("authorization", format!("Bearer {trimmed}"));
     }
     let req = builder
         .body(Full::new(Bytes::new()))
@@ -134,16 +168,66 @@ pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16,
         .map_err(|_| HubError::unavailable("release_hub_timeout"))?
         .map_err(|_| HubError::unavailable("release_hub_unreachable"))?;
     let status = resp.status().as_u16();
+    if status == 304 {
+        if let Some(entry) = cached_entry {
+            if entry.body.len() <= max_bytes {
+                let mut merged = entry.headers;
+                for (k, v) in resp.headers() {
+                    if !matches!(k.as_str(), "content-length" | "content-encoding") {
+                        merged.insert(k.clone(), v.clone());
+                    }
+                }
+                return Ok((200, merged, entry.body));
+            }
+        }
+    }
     if (300..400).contains(&status) && status != 304 {
         return Err(HubError::unavailable("release_hub_redirect_blocked"));
     }
-    let headers = resp.headers().clone();
+    let mut headers = resp.headers().clone();
+    let is_gzip = headers
+        .get("content-encoding")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|p| p.trim().eq_ignore_ascii_case("gzip")));
     let limited = Limited::new(resp.into_body(), max_bytes);
     let collected = tokio::time::timeout(Duration::from_secs(5), limited.collect())
         .await
         .map_err(|_| HubError::unavailable("release_hub_timeout"))?
         .map_err(|_| HubError::unavailable("release_hub_response_too_large"))?;
-    let bytes = collected.to_bytes().to_vec();
+    let raw_bytes = collected.to_bytes().to_vec();
+    let bytes = if is_gzip {
+        headers.remove("content-encoding");
+        headers.remove("content-length");
+        fdai_http_runtime::gunzip_bytes_bounded(&raw_bytes, max_bytes)
+            .map_err(|_| HubError::unavailable("release_hub_response_too_large"))?
+    } else {
+        raw_bytes
+    };
+    if status == 200 && bytes.len() <= MAX_CATALOG_BYTES {
+        if let Some(etag) = headers
+            .get("etag")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 256)
+            .map(str::to_string)
+        {
+            if let Ok(mut guard) = http_etag_cache().write() {
+                if guard.len() >= MAX_HTTP_ETAG_CACHE_ENTRIES && !guard.contains_key(&cache_key) {
+                    if let Some(first_key) = guard.keys().next().cloned() {
+                        guard.remove(&first_key);
+                    }
+                }
+                guard.insert(
+                    cache_key,
+                    CachedHttpGetEntry {
+                        etag,
+                        headers: headers.clone(),
+                        body: bytes.clone(),
+                    },
+                );
+            }
+        }
+    }
     Ok((status, headers, bytes))
 }
 
@@ -1349,5 +1433,93 @@ mod tests {
         ));
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn fetch_http_get_bounded_decodes_gzip_and_revalidates_etag_with_304() {
+        use fdai_http_runtime::axum::http::{HeaderMap as AxHeaders, StatusCode};
+        use fdai_http_runtime::axum::response::Response;
+        use fdai_http_runtime::axum::routing::get;
+        use fdai_http_runtime::axum::Router;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
+            return;
+        };
+        let Ok(addr) = listener.local_addr() else {
+            return;
+        };
+        let payload = br#"{"schema_version":"fdai.release-catalog-export.v1","revision":7,"releases":["a","b","c","d","e","f","g"]}"#.to_vec();
+        let expected = payload.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_srv = Arc::clone(&calls);
+
+        let app = Router::new().route(
+            "/v1/catalog/export",
+            get(move |hdrs: AxHeaders| {
+                let payload = payload.clone();
+                let calls_srv = Arc::clone(&calls_srv);
+                async move {
+                    calls_srv.fetch_add(1, Ordering::Relaxed);
+                    let etag = "\"test-etag-rev7\"";
+                    if hdrs.get("if-none-match").and_then(|v| v.to_str().ok()) == Some(etag) {
+                        return Response::builder()
+                            .status(StatusCode::NOT_MODIFIED)
+                            .header("etag", etag)
+                            .body(fdai_http_runtime::axum::body::Body::empty())
+                            .unwrap_or_else(|_| Response::new(fdai_http_runtime::axum::body::Body::empty()));
+                    }
+                    let wants_gz = fdai_http_runtime::accepts_gzip(&hdrs);
+                    let gz = if wants_gz {
+                        fdai_http_runtime::gzip_bytes(&payload)
+                    } else {
+                        None
+                    };
+                    let mut b = Response::builder()
+                        .status(StatusCode::OK)
+                        .header("content-type", "application/json")
+                        .header("etag", etag)
+                        .header("x-fdai-export-signature", "sig-rev7");
+                    let body = if let Some(compressed) = gz {
+                        b = b.header("content-encoding", "gzip");
+                        compressed
+                    } else {
+                        payload
+                    };
+                    b.body(fdai_http_runtime::axum::body::Body::from(body))
+                        .unwrap_or_else(|_| Response::new(fdai_http_runtime::axum::body::Body::empty()))
+                }
+            }),
+        );
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+
+        let url = format!("http://127.0.0.1:{}/v1/catalog/export", addr.port());
+        let first = fetch_http_get_bounded(&url, 64 * 1024).await;
+        assert!(first.is_ok(), "first fetch failed: {first:?}");
+        if let Ok((st1, hdr1, body1)) = first {
+            assert_eq!(st1, 200);
+            assert_eq!(body1, expected);
+            assert_eq!(
+                hdr1.get("x-fdai-export-signature").and_then(|v| v.to_str().ok()),
+                Some("sig-rev7")
+            );
+            assert!(hdr1.get("content-encoding").is_none());
+        }
+
+        let second = fetch_http_get_bounded(&url, 64 * 1024).await;
+        assert!(second.is_ok(), "second fetch failed: {second:?}");
+        if let Ok((st2, hdr2, body2)) = second {
+            assert_eq!(st2, 200);
+            assert_eq!(body2, expected);
+            assert_eq!(
+                hdr2.get("x-fdai-export-signature").and_then(|v| v.to_str().ok()),
+                Some("sig-rev7")
+            );
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        srv.abort();
     }
 }

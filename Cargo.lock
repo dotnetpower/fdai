@@ -1044,6 +1044,7 @@ dependencies = [
  "fdai-domain-core",
  "fdai-pdf-extract",
  "fdai-table-vision",
+ "flate2",
  "futures-util",
  "http-body-util",
  "hyper",

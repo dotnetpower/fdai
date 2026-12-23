@@ -444,6 +444,9 @@ impl PersistedReleaseHubData {
     }
 }
 
+pub type SignedExportPayload = (Vec<u8>, Option<Vec<u8>>, String, String);
+pub type SignedMetadataPayload = (Vec<u8>, Option<Vec<u8>>, String);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CatalogCacheKey {
     revision: u64,
@@ -457,6 +460,7 @@ struct CatalogCacheKey {
 struct CachedSignedExport {
     key: CatalogCacheKey,
     raw: Vec<u8>,
+    raw_gzip: Option<Vec<u8>>,
     digest_hex: String,
     signature: String,
 }
@@ -465,6 +469,7 @@ struct CachedSignedExport {
 struct CachedSignedMetadata {
     key: CatalogCacheKey,
     raw: Vec<u8>,
+    raw_gzip: Option<Vec<u8>>,
     digest_hex: String,
 }
 
@@ -1077,6 +1082,14 @@ impl ReleaseHubState {
         &self,
         data: &PersistedReleaseHubData,
     ) -> Result<(Vec<u8>, String, String), CatalogError> {
+        let (raw, _gz, digest_hex, sig) = self.build_signed_export_with_gzip_locked(data)?;
+        Ok((raw, digest_hex, sig))
+    }
+
+    pub fn build_signed_export_with_gzip_locked(
+        &self,
+        data: &PersistedReleaseHubData,
+    ) -> Result<SignedExportPayload, CatalogError> {
         let cache_key = self.catalog_cache_key(data);
         if let Ok(cache) = self.catalog_cache.read() {
             if let Some(ref cached) = cache.export {
@@ -1086,6 +1099,7 @@ impl ReleaseHubState {
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     return Ok((
                         cached.raw.clone(),
+                        cached.raw_gzip.clone(),
                         cached.digest_hex.clone(),
                         cached.signature.clone(),
                     ));
@@ -1133,17 +1147,19 @@ impl ReleaseHubState {
             "recalls": data.capability_recalls,
         });
         let raw = canonical_json_bytes(&export_doc);
+        let raw_gzip = fdai_http_runtime::gzip_bytes(&raw);
         let digest_hex = sha256_hex(&raw);
         let sig = self.sign_bytes_b64(&raw);
         if let Ok(mut cache) = self.catalog_cache.write() {
             cache.export = Some(CachedSignedExport {
                 key: cache_key,
                 raw: raw.clone(),
+                raw_gzip: raw_gzip.clone(),
                 digest_hex: digest_hex.clone(),
                 signature: sig.clone(),
             });
         }
-        Ok((raw, digest_hex, sig))
+        Ok((raw, raw_gzip, digest_hex, sig))
     }
 
     pub fn build_catalog_snapshot_locked(&self, data: &PersistedReleaseHubData) -> Result<Value, CatalogError> {
@@ -1215,6 +1231,14 @@ impl ReleaseHubState {
     }
 
     pub fn build_signed_metadata_locked(&self, data: &PersistedReleaseHubData) -> Result<(Vec<u8>, String), CatalogError> {
+        let (raw, _gz, etag_digest) = self.build_signed_metadata_with_gzip_locked(data)?;
+        Ok((raw, etag_digest))
+    }
+
+    pub fn build_signed_metadata_with_gzip_locked(
+        &self,
+        data: &PersistedReleaseHubData,
+    ) -> Result<SignedMetadataPayload, CatalogError> {
         let cache_key = self.catalog_cache_key(data);
         if let Ok(cache) = self.catalog_cache.read() {
             if let Some(ref cached) = cache.metadata {
@@ -1222,7 +1246,11 @@ impl ReleaseHubState {
                     cache
                         .metadata_hits
                         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    return Ok((cached.raw.clone(), cached.digest_hex.clone()));
+                    return Ok((
+                        cached.raw.clone(),
+                        cached.raw_gzip.clone(),
+                        cached.digest_hex.clone(),
+                    ));
                 }
             }
         }
@@ -1271,15 +1299,17 @@ impl ReleaseHubState {
             "timestamp": { "signed": timestamp_body, "signature": self.sign_bytes_b64(&canonical_json_bytes(&timestamp_body)) },
         });
         let raw = canonical_json_bytes(&bundle);
+        let raw_gzip = fdai_http_runtime::gzip_bytes(&raw);
         let etag_digest = sha256_hex(&raw);
         if let Ok(mut cache) = self.catalog_cache.write() {
             cache.metadata = Some(CachedSignedMetadata {
                 key: cache_key,
                 raw: raw.clone(),
+                raw_gzip: raw_gzip.clone(),
                 digest_hex: etag_digest.clone(),
             });
         }
-        Ok((raw, etag_digest))
+        Ok((raw, raw_gzip, etag_digest))
     }
 
     pub fn registry_authority(&self) -> String {
