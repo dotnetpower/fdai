@@ -1469,7 +1469,16 @@
     const s = String(raw || "").trim();
     if (!s) return "미측정";
     const key = s.toLowerCase();
-    return MODE_STATE_KO[key] || s;
+    if (MODE_STATE_KO[key]) return MODE_STATE_KO[key];
+    const extraState = {
+      available: "정상 가용",
+      degraded: "성능 저하",
+      unavailable: "사용 불가",
+      healthy: "정상",
+      unhealthy: "비정상",
+      unknown: "미확인",
+    };
+    return extraState[key] || s;
   }
 
   const MONTHS_EN_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

@@ -598,7 +598,7 @@
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
-              text: "Sample 모드로 체험",
+              text: "샘플 체험",
               attrs: { "data-no-float-open": "true", "data-action-surface": "none" },
               on: { click: switchToSampleMode },
             }),

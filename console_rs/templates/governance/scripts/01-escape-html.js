@@ -845,9 +845,13 @@
       const s = String(raw || "").trim();
       if (!s) return "자동화 조치";
       return hCleanParens(
-        s.replace(/override\s+ceiling/gi, "예외 상한선 조정")
-          .replace(/grant[-_\s]exemption/gi, "거버넌스 예외 승인")
-          .replace(/revoke[-_\s]exemption/gi, "거버넌스 예외 회수")
+        s.replace(/override[-_\s]+promote[-_\s]+action[-_\s]+type/gi, "승격 조치 유형 강제 조정")
+          .replace(/promote[-_\s]+action[-_\s]+type/gi, "조치 유형 승격")
+          .replace(/demote[-_\s]+action[-_\s]+type/gi, "조치 유형 강등")
+          .replace(/override[-_\s]+ceiling/gi, "예외 상한선 조정")
+          .replace(/grant[-_\s]+exemption/gi, "거버넌스 예외 승인")
+          .replace(/revoke[-_\s]+exemption/gi, "거버넌스 예외 회수")
+          .replace(/emergency[-_\s]+freeze/gi, "긴급 동결")
       );
     }
 

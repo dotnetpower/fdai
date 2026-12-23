@@ -351,7 +351,7 @@
             desc: "현재 백엔드 응답을 확인할 수 없습니다. (" + rTxt + ")",
             actions: [
               { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("reports"); } },
-              { label: "Sample 체험 보기", onClick: switchToSamplePreview }
+              { label: "샘플 체험", onClick: switchToSamplePreview }
             ]
           })
         );
@@ -419,7 +419,7 @@
           });
         }
         if (isRepLiveZero) {
-          repEmptyActs.push({ label: "Sample 체험 보기", onClick: switchToSamplePreview });
+          repEmptyActs.push({ label: "샘플 체험", onClick: switchToSamplePreview });
         }
         listEl.replaceChildren(
           makeEmptyStateCard({

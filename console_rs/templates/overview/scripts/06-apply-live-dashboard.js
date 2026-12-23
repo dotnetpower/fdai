@@ -752,13 +752,28 @@
               );
             }
             if (sumEl) {
+              const humanizeBlindSpot = (code) => {
+                const k = String(code || "").trim().toLowerCase();
+                if (k === "inventory_only_awaiting_log_analytics_delta") {
+                  return tx("인벤토리 기준 관측 중 (로그 분석 델타 수집 대기)", "Inventory only (awaiting Log Analytics delta)");
+                }
+                if (k === "no_log_analytics_workspace") {
+                  return tx("Log Analytics 작업 영역 미연결", "Log Analytics workspace not connected");
+                }
+                if (k === "telemetry_stale") {
+                  return tx("텔레메트리 수집 지연", "Telemetry freshness delayed");
+                }
+                return String(code || "").replace(/_/g, " ");
+              };
+              const blindLabels = blindSpots.slice(0, 3).map(humanizeBlindSpot);
               const blindText = blindSpots.length > 0
-                ? tx(`미관측 구간 ${blindSpots.length}건: ${blindSpots.slice(0, 3).join(", ")}`, `${blindSpots.length} blind spot(s): ${blindSpots.slice(0, 3).join(", ")}`)
-                : tx("미관측 블라인드스팟 없음", "No blind spots reported");
+                ? tx(`미관측 구간 ${blindSpots.length}건: ${blindLabels.join(", ")}`, `${blindSpots.length} blind spot(s): ${blindLabels.join(", ")}`)
+                : tx("미관측 구간 없음", "No blind spots reported");
               sumEl.textContent = tx(
                 `L3 프라이버시 제외 ${l3Cnt}건 · ${blindText}`,
                 `L3 privacy excluded: ${l3Cnt} · ${blindText}`,
               );
+              if (blindSpots.length > 0) sumEl.title = blindSpots.join(", ");
             }
             if (modeDot) modeDot.style.background = blindSpots.length > 0 ? "var(--sig-human)" : "var(--sig-live)";
             if (modeText) modeText.textContent = modeLabel;
@@ -1215,8 +1230,10 @@
               const btn = createEl("button", "insp-action-item");
               btn.type = "button";
               btn.setAttribute("data-action-surface", "sidebar");
-              btn.style.display = "grid";
-              btn.style.gap = "4px";
+              btn.style.display = "flex";
+              btn.style.alignItems = "center";
+              btn.style.justifyContent = "space-between";
+              btn.style.gap = "8px";
               btn.style.textAlign = "left";
               btn.style.padding = "9px 10px";
               setDrawerAttrs(btn, {
@@ -1232,6 +1249,12 @@
                 hrefLabel: r.domain === "sec" ? "코드 보안 상세 열기 →" : "운영 규칙 상세 열기 →",
               });
 
+              const bodyWrap = createEl("span");
+              bodyWrap.style.display = "grid";
+              bodyWrap.style.gap = "4px";
+              bodyWrap.style.minWidth = "0";
+              bodyWrap.style.flex = "1 1 auto";
+
               const topRow = createEl("span");
               topRow.style.display = "flex";
               topRow.style.alignItems = "center";
@@ -1244,7 +1267,8 @@
               const sub = createEl("span", "", `점검 ${fmtNum(r.evaluated)}건 · 준수 ${fmtNum(r.compliant)}건 · 보류 ${fmtNum(r.abstained)}건`);
               sub.style.fontSize = "12px";
               sub.style.color = "var(--cs-text-soft)";
-              btn.append(topRow, sub);
+              bodyWrap.append(topRow, sub);
+              btn.appendChild(bodyWrap);
               frag.appendChild(btn);
             });
           }

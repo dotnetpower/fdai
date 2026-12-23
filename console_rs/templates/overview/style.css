@@ -160,6 +160,35 @@
     .ov-fact-link strong {
       font-variant-numeric: tabular-nums;
     }
+    .ov-fact-link .cs-badge {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    /* Standalone filter toggle pills (not inside .seg-group) need clear button affordance */
+    #ovCtrlUnmetChip,
+    #ovCostAnomalyChip {
+      border: 1px solid var(--cs-hairline-strong, var(--cs-hairline));
+      background: var(--cs-surface, var(--cs-card));
+      color: var(--cs-text);
+      border-radius: var(--cs-radius-sm, 3px);
+      height: 32px;
+      padding: 0 11px;
+      font-size: 12.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      box-shadow: var(--cs-ctl-shadow);
+    }
+    #ovCtrlUnmetChip:hover,
+    #ovCostAnomalyChip:hover {
+      background: var(--cs-hover-tint, var(--cs-shade));
+      border-color: var(--cs-text-soft);
+    }
+    #ovCtrlUnmetChip[aria-pressed="true"],
+    #ovCostAnomalyChip[aria-pressed="true"] {
+      background: var(--cs-text);
+      color: var(--cs-card);
+      border-color: var(--cs-text);
+    }
     .ov-dist-block {
       display: grid;
       gap: 6px;

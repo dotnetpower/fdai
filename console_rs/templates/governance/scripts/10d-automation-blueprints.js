@@ -128,7 +128,13 @@
 
     function govBpScheduleLabel(rawExpr, rawClass, isEn) {
       const expr = String(rawExpr || "").trim();
-      if (expr) return expr;
+      if (expr) {
+        if (!isEn && window.fdaiV1Humanize && typeof window.fdaiV1Humanize.cron === "function") {
+          const koCron = window.fdaiV1Humanize.cron(expr);
+          if (koCron && koCron !== expr) return `${koCron} (${expr})`;
+        }
+        return expr;
+      }
       const cls = String(rawClass || "").trim();
       if (cls) return isEn ? cls : (typeof hMode === "function" ? hMode(cls) : cls);
       return isEn ? "On-demand" : "수동 요청 시";

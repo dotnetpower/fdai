@@ -52,16 +52,11 @@
         return;
       }
       const frag = document.createDocumentFragment();
-      const nowH = new Date().getHours();
-      const axisTicks = [-12, -9, -6, -3, 0].map((dh) => {
-        const h = ((nowH + dh) % 24 + 24) % 24;
-        return dh === 0 ? `현재 (${String(h).padStart(2, "0")}:00 KST)` : `${String(h).padStart(2, "0")}:00`;
-      });
       frag.appendChild(
         domEl(
           "div",
           { className: "ops-sched-axis" },
-          ...axisTicks.map((t) => domEl("span", { text: t })),
+          domEl("span", { className: "ops-sched-axis-title", text: "작업별 최근 실행 이력 (최신순 · KST · 칩 클릭 시 상세 표시)" }),
           domEl(
             "span",
             { className: "ops-sched-legend" },

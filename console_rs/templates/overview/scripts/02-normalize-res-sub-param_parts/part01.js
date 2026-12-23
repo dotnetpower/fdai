@@ -967,8 +967,10 @@
               const btn = createEl("button", "insp-action-item");
               btn.type = "button";
               btn.setAttribute("data-action-surface", "sidebar");
-              btn.style.display = "grid";
-              btn.style.gap = "4px";
+              btn.style.display = "flex";
+              btn.style.alignItems = "center";
+              btn.style.justifyContent = "space-between";
+              btn.style.gap = "8px";
               btn.style.textAlign = "left";
               btn.style.padding = "9px 10px";
               setDrawerAttrs(btn, {
@@ -979,6 +981,11 @@
                 href: safeRouteHref(r.href),
                 hrefLabel: "관련 화면으로 이동 →",
               });
+              const bodyWrap = createEl("span");
+              bodyWrap.style.display = "grid";
+              bodyWrap.style.gap = "4px";
+              bodyWrap.style.minWidth = "0";
+              bodyWrap.style.flex = "1 1 auto";
               const head = document.createElement("span");
               head.style.display = "flex";
               head.style.alignItems = "center";
@@ -995,7 +1002,8 @@
               const sub = createEl("span", "", `${r.resource} · ${auth.label} · ${r.ch}`);
               sub.style.fontSize = "12px";
               sub.style.color = "var(--cs-text-soft)";
-              btn.append(head, sub);
+              bodyWrap.append(head, sub);
+              btn.appendChild(bodyWrap);
               topFrag.appendChild(btn);
             });
           }

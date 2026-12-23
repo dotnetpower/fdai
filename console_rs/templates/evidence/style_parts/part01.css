@@ -797,10 +797,32 @@
       overflow-x: hidden;
       gap: 12px;
     }
+    .ev-leg-sym,
+    .ev-lc-sym {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      line-height: 1;
+      font-weight: 700;
+      flex: 0 0 auto;
+    }
     .ev-lifecycle-bar {
-      padding: 10px 16px;
+      padding: 8px 12px;
+      gap: 4px;
       border-top: 1px solid var(--cs-hairline-soft);
       background: var(--cs-bg);
+    }
+    .ev-lifecycle-bar .cs-step {
+      padding: 4px 8px;
+      gap: 4px;
+      font-size: 12px;
+      white-space: nowrap;
+      flex: 0 0 auto;
+    }
+    .ev-lifecycle-bar .cs-step-sep {
+      padding: 0 1px;
+      flex: 0 0 auto;
     }
     .ev-lifecycle-bar .cs-step.is-current {
       border-color: var(--cs-text-soft);

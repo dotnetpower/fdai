@@ -1202,7 +1202,7 @@
         } else {
           hydratedPanels.delete(panelId);
           const codeTxt = res && res.status ? `HTTP ${res.status}` : "네트워크 단절";
-          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하거나 Sample 모드로 체험하세요.`);
+          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하거나 샘플 체험으로 확인하세요.`);
           updateLiveMeasurementBar("error", url, `운영 API 응답 불가 (${codeTxt}): 안전 차단 미측정 경계 유지.`, "sec", "", panelId);
         }
       } catch (err) {

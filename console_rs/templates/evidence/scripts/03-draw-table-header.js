@@ -1263,8 +1263,8 @@
           }));
         }
         legItems.appendChild(mk("span", { className: "ev-wf-legend-item" }, [
-          mk("span", { className: "cs-dot", style: { background: s.color } }),
-          s.sym + " " + s.label + " " + pct + "%"
+          mk("span", { className: "ev-leg-sym", "aria-hidden": "true", style: { color: s.color }, text: s.sym }),
+          s.label + " " + pct + "%"
         ]));
       });
       track.replaceChildren(frag);
@@ -1355,7 +1355,7 @@
                 desc: "현재 백엔드 또는 데이터베이스 응답을 확인할 수 없어 값을 0으로 대체하지 않고 미측정 상태로 유지합니다. (" + reasonTxt + ")",
                 actions: [
                   { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("audit"); } },
-                  { label: "Sample 체험 보기", onClick: switchToSamplePreview }
+                  { label: "샘플 체험", onClick: switchToSamplePreview }
                 ]
               })
             ])
@@ -1406,7 +1406,7 @@
         }
         if (isLiveZero) {
           emptyActs.push({ label: "다시 시도", onClick: function () { fetchLiveAudit({ append: false }); } });
-          emptyActs.push({ label: "Sample 체험 보기", onClick: switchToSamplePreview });
+          emptyActs.push({ label: "샘플 체험", onClick: switchToSamplePreview });
         }
         tbody.replaceChildren(
           mk("tr", null, [

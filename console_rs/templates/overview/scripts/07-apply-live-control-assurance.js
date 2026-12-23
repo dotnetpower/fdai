@@ -167,7 +167,7 @@
         if (factItems[2]) {
           const bdgSpan = factItems[2].querySelector(".cs-badge");
           const unattrCnt = typeof sig.unattributed_count === "number" ? sig.unattributed_count : null;
-          if (bdgSpan) bdgSpan.textContent = unattrCnt !== null ? `${unattrCnt.toLocaleString()}건` : "미측정";
+          if (bdgSpan) bdgSpan.textContent = unattrCnt !== null ? `${unattrCnt.toLocaleString()}건 →` : "미측정";
           setDrawerAttrs(factItems[2], {
             title: unattrCnt !== null ? `미귀속 상태 변경 ${unattrCnt.toLocaleString()}건` : "미귀속 상태 변경 (미측정)",
             badge: unattrCnt !== null ? `${unattrCnt.toLocaleString()}건` : "미측정",
