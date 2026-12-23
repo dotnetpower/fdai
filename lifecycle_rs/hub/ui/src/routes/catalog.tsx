@@ -1,6 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
 import { request } from "../api";
+import { Link } from "../components/link";
 import { tr, useHubLocale } from "../locale";
+import { deployPath } from "../router";
 import { LocalChannelsPanel } from "./local-channels";
 import { hasCatalogTrustSource, ReleaseConnectionPanel } from "./release-connection";
 
@@ -77,9 +79,19 @@ export function CatalogPage() {
         "이 화면에서는 레지스트리 아티팩트나 설치 실행을 검증하지 않습니다.",
       )}</p>
     </div>}
-    {trustAvailable === false && <p class="note">{tr(locale,
-      "Trusted catalog import requires an independently configured remote catalog profile. The connection preview does not grant import authority.",
-      "신뢰 검증 후 카탈로그를 가져오려면 원격 카탈로그 프로필을 별도로 구성해야 합니다. 연결 조회 결과는 가져오기 권한을 부여하지 않습니다.")}</p>}
+    {trustAvailable === false && <div class="callout">
+      <p class="note">{tr(locale,
+        "Trusted catalog import requires an independently configured remote catalog profile. The connection preview does not grant import authority.",
+        "신뢰 검증 후 카탈로그를 가져오려면 원격 카탈로그 프로필을 별도로 구성해야 합니다. 연결 조회 결과는 가져오기 권한을 부여하지 않습니다.")}</p>
+      <p class="note">{tr(locale,
+        "Updating an existing local Azure ACA/AKS deployment? You do not need a remote trust profile here — go directly to Azure Direct Update.",
+        "이미 설치된 Azure ACA/AKS 환경을 업데이트하려는 경우 이 화면의 원격 신뢰 설정 없이 바로 Azure 직접 업데이트를 사용할 수 있습니다.")}</p>
+      <div class="acts stack-xs">
+        <Link href={deployPath({ mode: "upgrade" })} class="btn primary">
+          {tr(locale, "Open Azure Direct Update →", "Azure 직접 업데이트 열기 →")}
+        </Link>
+      </div>
+    </div>}
     {error && <p class="banner fail" role="alert">{error}</p>}
     {trustAvailable === true && !trust && !error && <section class="skeleton" role="status" aria-busy="true" aria-label={tr(locale, "Loading catalog trust", "카탈로그 신뢰 설정 불러오는 중")} />}
     {trust && <>

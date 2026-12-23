@@ -55,6 +55,7 @@ export function deployPath(params?: {
   release?: string | undefined;
   channel?: string | undefined;
   installation?: string | undefined;
+  rg?: string | undefined;
 }): string {
   if (!params) return "/deploy";
   const qs = new URLSearchParams();
@@ -62,6 +63,7 @@ export function deployPath(params?: {
   if (params.release) qs.set("release", params.release);
   if (params.channel) qs.set("channel", params.channel);
   if (params.installation) qs.set("installation", params.installation);
+  if (params.rg) qs.set("rg", params.rg);
   const encoded = qs.toString();
   return encoded ? `/deploy?${encoded}` : "/deploy";
 }

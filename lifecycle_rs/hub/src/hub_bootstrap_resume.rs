@@ -919,6 +919,9 @@ pub(super) fn launch_retained_execution(
             let decision_network_access_mode = plan.network_access_mode.clone();
             let decision_rg = plan.resource_group.clone();
             let decision_sub_id = plan.subscription_id.clone();
+            let decision_edition = plan.edition.clone();
+            let decision_release_version = plan.release_version.clone();
+            let decision_release_channel = plan.release_channel.clone();
             let decision_resource_tags = plan.resource_tags.clone();
             let decision_hub_entra_inline = plan.hub_entra_inline;
             let cached_policy_opt = policy_inspection_opt.clone();
@@ -1172,6 +1175,18 @@ pub(super) fn launch_retained_execution(
                                 } else {
                                     s.message = format!(
                                         "Deployment verified ready ({decision_runtime} + {decision_db} in {decision_region})."
+                                    );
+                                    crate::hub_azure_update::record_bootstrap_completion(
+                                        &ctx_bg.hub,
+                                        &decision_rg,
+                                        decision_sub_id.as_deref().unwrap_or(""),
+                                        &decision_region,
+                                        &decision_runtime,
+                                        &decision_db,
+                                        &decision_edition,
+                                        decision_release_version.as_deref(),
+                                        decision_release_channel.as_deref(),
+                                        s.console_url.as_deref(),
                                     );
                                 }
                             } else {

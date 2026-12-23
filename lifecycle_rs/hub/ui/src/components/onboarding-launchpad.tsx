@@ -240,43 +240,39 @@ export function OnboardingLaunchpad({
         <article class="lc-action-card">
           <div class="lc-action-head">
             <span class="badge">
-              {tr(locale, "Path 02 · Existing AKS Cluster", "경로 02 · 이미 설치된 환경 연결")}
+              {tr(locale, "Path 02 · Existing Azure Install", "경로 02 · 이미 설치된 FDAI 업데이트 · 연결")}
             </span>
           </div>
-          <h2>{tr(locale, "Connect an existing FDAI installation", "기존 FDAI 설치 환경 연결하기")}</h2>
+          <h2>{tr(locale, "Update or connect an existing FDAI installation", "이미 설치된 FDAI 업데이트 · 연결하기")}</h2>
           <p class="lc-action-desc">
             {tr(
               locale,
-              "Enroll an already running AKS cluster so its Lifecycle Agent reports real version/health and receives signed channel upgrade Plans.",
-              "이미 운영 중인 AKS 클러스터에 Lifecycle Agent를 등록해 실제 버전·상태 보고와 채널별 서명 업그레이드 계획을 연결합니다.",
+              "Already deployed FDAI on ACA or AKS? Update your resource group directly with signed Release Hub images, or enroll an AKS Lifecycle Agent for central fleet plans.",
+              "이미 Azure(ACA 또는 AKS)에 설치된 FDAI가 있다면 에이전트 등록 없이 리소스 그룹을 바로 업데이트할 수 있습니다. AKS 중앙 자동 업그레이드가 필요하면 에이전트를 연결하세요.",
             )}
           </p>
           <ol class="lc-step-list">
             <li>
               {tr(
                 locale,
-                "Generate the Agent enrollment command with your installation ID and channel.",
-                "설치 ID와 구독 채널을 입력해 에이전트 등록 명령을 생성합니다.",
+                "ACA / AKS direct update: Scan your Azure subscription or enter the existing RG, preview the Dry-Run plan, and apply safely.",
+                "ACA · AKS 직접 업데이트: 구독 검색 또는 리소스 그룹 입력 후 사전 점검(Dry-Run)으로 변경 버전을 확인하고 바로 적용합니다.",
               )}
             </li>
             <li>
               {tr(
                 locale,
-                "Run fdai-agent enroll in your cluster or repo checkout and verify its Ed25519 key.",
-                "클러스터 또는 저장소에서 fdai-agent enroll을 실행하고 공개키 ID를 대조합니다.",
-              )}
-            </li>
-            <li>
-              {tr(
-                locale,
-                "Approve enrollment to begin live state reporting and safe upgrades.",
-                "등록을 승인하면 실시간 상태 보고와 안전 업그레이드가 시작됩니다.",
+                "Optional AKS agent: Generate the fdai-agent enroll command and verify its Ed25519 key for continuous fleet sync.",
+                "(선택) AKS 에이전트 연결: 중앙 자동 관리가 필요하면 fdai-agent enroll 명령을 실행하고 공개키를 승인합니다.",
               )}
             </li>
           </ol>
           <div class="lc-action-cta">
-            <Link href={deployPath({ mode: "enroll" })} class="btn primary">
-              {tr(locale, "Generate Agent CLI", "에이전트 등록 명령 생성")}
+            <Link href={deployPath({ mode: "upgrade" })} class="btn primary">
+              {tr(locale, "Update Existing Azure Install", "기존 Azure 설치 업데이트")}
+            </Link>
+            <Link href={deployPath({ mode: "enroll" })} class="btn">
+              {tr(locale, "Connect AKS Agent", "AKS 에이전트 연결")}
             </Link>
             <Link href={enrollmentsPath()} class="btn">
               {tr(locale, "Review enrollments", "등록 승인 화면")}

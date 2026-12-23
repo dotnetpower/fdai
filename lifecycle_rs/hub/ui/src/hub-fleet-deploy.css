@@ -739,6 +739,223 @@
   font-size: 0.86rem;
 }
 
+/* Azure Direct Installations & Update Panel */
+.lc-direct-section {
+  border: 1px solid var(--cs-hairline);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  background: var(--cs-card);
+  display: grid;
+  gap: 12px;
+}
+
+.lc-direct-update {
+  display: grid;
+  gap: 14px;
+}
+
+.lc-direct-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lc-azure-cards {
+  display: grid;
+  gap: 10px;
+}
+
+.lc-azure-card {
+  border: 1px solid var(--cs-hairline);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--cs-shade);
+  display: grid;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.lc-azure-card:hover {
+  border-color: var(--cs-accent, #0f766e);
+}
+
+.lc-azure-card.is-selected {
+  border-color: var(--cs-accent, #0f766e);
+  box-shadow: 0 0 0 1px var(--cs-accent, #0f766e);
+  background: var(--cs-card);
+}
+
+.lc-azure-card-top,
+.lc-azure-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.lc-azure-card-title,
+.lc-azure-card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.lc-component-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+}
+
+.lc-comp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--cs-hairline);
+  background: var(--cs-card);
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.lc-comp-chip.is-checked {
+  border-color: var(--cs-accent, #0f766e);
+  font-weight: 600;
+}
+
+.lc-direct-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.lc-update-job-card {
+  border: 1px solid var(--cs-hairline);
+  border-radius: 12px;
+  padding: 14px 16px;
+  background: var(--cs-shade);
+  display: grid;
+  gap: 12px;
+}
+
+.lc-update-job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.lc-update-stages {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 6px;
+}
+
+.lc-update-stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--cs-hairline);
+  background: var(--cs-card);
+  font-size: 0.78rem;
+}
+
+.lc-update-stage.is-done {
+  border-color: var(--lc-ok, #15803d);
+  color: var(--lc-ok, #15803d);
+}
+
+.lc-update-stage.is-active {
+  border-color: var(--cs-accent, #0f766e);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--cs-accent, #0f766e);
+}
+
+.lc-update-stage.is-failed {
+  border-color: var(--lc-fail-text, #dc2626);
+  color: var(--lc-fail-text, #dc2626);
+}
+
+.lc-update-stage.is-pending {
+  opacity: 0.65;
+}
+
+.lc-update-stage-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--cs-shade);
+  font-size: 0.72rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.lc-live-pulse {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--cs-accent, #0f766e);
+  animation: lc-pulse 1.4s ease-in-out infinite;
+  display: inline-block;
+}
+
+@keyframes lc-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+
+.lc-update-log {
+  max-height: 280px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-top: 8px;
+}
+
+.lc-image-diff {
+  font-size: 0.78rem;
+  word-break: break-all;
+}
+
+.lc-mode-switch {
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--cs-hairline);
+  background: var(--cs-shade);
+  margin-bottom: 14px;
+}
+
+.lc-mode-switch .btn {
+  border: 0;
+  background: transparent;
+}
+
+.lc-mode-switch .btn.is-active {
+  background: var(--cs-card);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  font-weight: 600;
+}
+
 .stack-sm {
   margin-top: 10px;
 }
