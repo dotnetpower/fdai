@@ -367,10 +367,14 @@ fn evaluate_non_activity_log_alert(
 ) -> Option<WebhookAlertDispatchResult> {
     let essentials = payload.pointer("/data/essentials")?;
     let svc = str_at(essentials, "/monitoringService").to_ascii_lowercase();
+    let is_security_or_defender = svc.contains("security") || svc.contains("defender");
+    let is_cost_or_budget = svc.contains("cost") || svc.contains("budget");
     let is_query_or_metric = svc.contains("log alerts")
         || svc.contains("log analytics")
         || svc.contains("platform")
-        || svc.contains("metric");
+        || svc.contains("metric")
+        || is_security_or_defender
+        || is_cost_or_budget;
     let control_id = map_alert_rule_to_mandatory_control_id(&alert_rule);
     if !is_query_or_metric && control_id.is_none() {
         return None;
@@ -391,9 +395,17 @@ fn evaluate_non_activity_log_alert(
 
     // Never fall back to `fdai.mon.ex-05`, which is reserved for synthetic High Activity Log
     // routing summaries and skipped by `emit_findings_to_operational_dispatcher` (P4-09).
-    let cid = control_id.unwrap_or("fdai.mon.unmapped_azure_alert");
+    let cid = control_id.unwrap_or_else(|| {
+        if is_security_or_defender {
+            "fdai.mon.ex-11"
+        } else if is_cost_or_budget {
+            "fdai.mon.ex-06"
+        } else {
+            "fdai.mon.unmapped_azure_alert"
+        }
+    });
     let sev_raw = str_at(essentials, "/severity").to_ascii_lowercase();
-    let is_high = matches!(sev_raw.as_str(), "sev0" | "sev1");
+    let is_high = matches!(sev_raw.as_str(), "sev0" | "sev1" | "high" | "critical");
     let priority = if is_high {
         MandatoryPriority::High
     } else {
@@ -481,6 +493,24 @@ pub fn evaluate_azure_alert_webhook_with_history(
     let alert_rule = str_at(payload, "/data/essentials/alertRule").to_string();
     let schema_valid = schema_id.eq_ignore_ascii_case("azureMonitorCommonAlertSchema");
 
+    // Short-circuit `Resolved` alerts before Activity Log or non-Activity-Log parsing so resolved
+    // notifications never trigger spurious re-alerts or pollute `rolling_arm_events` (P5-06).
+    let condition = str_at(payload, "/data/essentials/monitorCondition");
+    if condition.eq_ignore_ascii_case("Resolved") {
+        return (
+            WebhookAlertDispatchResult {
+                schema_valid,
+                alert_rule,
+                dispatch_action: String::from("suppressed"),
+                enriched_stopped_state: false,
+                violated_control_ids: Vec::new(),
+                findings: Vec::new(),
+                reason: String::from("azure_monitor_alert_resolved"),
+            },
+            None,
+        );
+    }
+
     let Some(mut arm_ev) = parse_azure_common_alert_schema(payload, now_ms) else {
         if let Some(forwarded) =
             evaluate_non_activity_log_alert(payload, schema_valid, alert_rule.clone(), now_ms)
@@ -505,9 +535,17 @@ pub fn evaluate_azure_alert_webhook_with_history(
     let mut enriched_stopped_state = false;
     if arm_ev.site_state_before.trim().is_empty() {
         let sub_key = arm_ev.subscription_id.trim().to_ascii_lowercase();
-        let res_lc = arm_ev.resource_id.trim().to_ascii_lowercase();
+        let res_lc = arm_ev
+            .resource_id
+            .trim()
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
         if let Some(snap) = cached_arg_by_sub.get(&sub_key) {
-            if snap.stopped_app_ids.iter().any(|s| s.eq_ignore_ascii_case(&res_lc)) {
+            if snap
+                .stopped_app_ids
+                .iter()
+                .any(|s| s.trim().trim_end_matches('/').eq_ignore_ascii_case(&res_lc))
+            {
                 arm_ev.site_state_before = String::from("Stopped");
                 enriched_stopped_state = true;
             }
@@ -516,7 +554,11 @@ pub fn evaluate_azure_alert_webhook_with_history(
 
     let current_ts = arm_ev.timestamp_ms;
     let current_actor_lc = arm_ev.caller.trim().to_ascii_lowercase();
-    let current_res_lc = arm_ev.resource_id.trim().to_ascii_lowercase();
+    let current_res_lc = arm_ev
+        .resource_id
+        .trim()
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
     let mut all_events = Vec::with_capacity(prior_arm_events.len() + 1);
     all_events.extend_from_slice(prior_arm_events);
     all_events.push(arm_ev.clone());
@@ -539,7 +581,11 @@ pub fn evaluate_azure_alert_webhook_with_history(
                 && f.event_time_ms == current_ts
                 && f.actor.trim().to_ascii_lowercase() == current_actor_lc
                 && (current_res_lc.is_empty()
-                    || f.target_resource.trim().to_ascii_lowercase() == current_res_lc)
+                    || f.target_resource
+                        .trim()
+                        .trim_end_matches('/')
+                        .to_ascii_lowercase()
+                        == current_res_lc)
         })
         .collect();
 

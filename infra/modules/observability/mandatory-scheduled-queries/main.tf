@@ -7,6 +7,7 @@ locals {
   known_stopped_apps_list  = length(var.known_stopped_app_resource_ids) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for r in var.known_stopped_app_resource_ids : lower(r)])})"
   egress_allow_list        = "dynamic(${jsonencode([for d in var.allowed_egress_domains : lower(d)])})"
   egress_cidr_allow_list   = "dynamic(${jsonencode(var.allowed_egress_cidrs)})"
+  azure_internal_cidr_list = "dynamic(${jsonencode(var.azure_internal_ip_cidrs)})"
   break_glass_dynamic_list = length(var.break_glass_upns) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for u in var.break_glass_upns : lower(u)])})"
 
   scheduled_queries = {
@@ -313,7 +314,7 @@ locals {
           | where TimeGenerated > ago(15m)
           | where Result =~ "success"
           | where OperationName has_any ("Update conditional access policy", "Delete conditional access policy")
-          | project TimeGenerated, Actor = tostring(InitiatedBy.user.userPrincipalName), IPAddress = tostring(InitiatedBy.user.ipAddress), Target = tostring(TargetResources[0].displayName), AlertKind = OperationName
+          | project TimeGenerated, Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName), "unknown"), IPAddress = coalesce(tostring(InitiatedBy.user.ipAddress), tostring(InitiatedBy.app.ipAddress), ""), Target = tostring(TargetResources[0].displayName), AlertKind = OperationName
         )
       KQL
     }
@@ -351,7 +352,8 @@ locals {
         | join kind=leftouter recentRbacPrincipals on $left.CallerLower == $right.PrincipalKey
         | join kind=leftouter (recentRbacPrincipals | project OidKey = PrincipalKey, RbacTimeOid = RbacTime) on $left.AnyOid == $right.OidKey
         | join kind=leftouter baselineIps on CallerLower
-        | mv-apply ip = ObservedIPs to typeof(string) on (
+        | extend SafeObservedIPs = iff(array_length(ObservedIPs) == 0, dynamic([""]), ObservedIPs)
+        | mv-apply ip = SafeObservedIPs to typeof(string) on (
             summarize NewIpCount = countif(isnotempty(ip) and array_length(KnownIPs) > 0 and not(set_has_element(KnownIPs, ip)))
           )
         | where isnotempty(RbacTime) or isnotempty(RbacTimeOid) or (CallerLower !in (ciCallers) and (KeyCalls10m >= 3 or NewIpCount >= 1))
@@ -367,6 +369,7 @@ locals {
       action_group_id      = var.medium_action_group_id
       query                = <<-KQL
         let allowedDomains = ${local.egress_allow_list};
+        let safeAllowedDomains = iff(array_length(allowedDomains) == 0, dynamic([""]), allowedDomains);
         let allowedCidrs = ${local.egress_cidr_allow_list};
         union isfuzzy=true
         (
@@ -375,8 +378,8 @@ locals {
           | where Action =~ "Allow"
           | extend FqdnLower = tolower(Fqdn)
           | where isnotempty(FqdnLower)
-          | mv-apply d = allowedDomains to typeof(string) on (
-              summarize Matched = countif(FqdnLower == d or FqdnLower endswith strcat(".", d))
+          | mv-apply d = safeAllowedDomains to typeof(string) on (
+              summarize Matched = countif(isnotempty(d) and (FqdnLower == d or FqdnLower endswith strcat(".", d)))
             )
           | where Matched == 0
           | summarize EventCount = count(), TotalBytes = tolong(0) by Source = "AzureFirewall", Dest = FqdnLower, SourceIp
@@ -386,8 +389,8 @@ locals {
           | where TimeGenerated > ago(15m)
           | extend FqdnLower = tolower(trim_end(".", QueryName))
           | where isnotempty(FqdnLower)
-          | mv-apply d = allowedDomains to typeof(string) on (
-              summarize Matched = countif(FqdnLower == d or FqdnLower endswith strcat(".", d))
+          | mv-apply d = safeAllowedDomains to typeof(string) on (
+              summarize Matched = countif(isnotempty(d) and (FqdnLower == d or FqdnLower endswith strcat(".", d)))
             )
           | where Matched == 0
           | summarize EventCount = count(), TotalBytes = tolong(0) by Source = "AzureFirewallDNS", Dest = FqdnLower, SourceIp
@@ -401,8 +404,8 @@ locals {
           | where MsgText has "Allow" or Category =~ "AzureFirewallDnsProxy"
           | extend FqdnLower = tolower(coalesce(extract(@"to\s+([a-zA-Z0-9\.\-]+):", 1, MsgText), extract(@"Request:\s+([a-zA-Z0-9\.\-]+)\.", 1, MsgText)))
           | where isnotempty(FqdnLower)
-          | mv-apply d = allowedDomains to typeof(string) on (
-              summarize Matched = countif(FqdnLower == d or FqdnLower endswith strcat(".", d))
+          | mv-apply d = safeAllowedDomains to typeof(string) on (
+              summarize Matched = countif(isnotempty(d) and (FqdnLower == d or FqdnLower endswith strcat(".", d)))
             )
           | where Matched == 0
           | summarize EventCount = count(), TotalBytes = tolong(0) by Source = "AzureFirewallLegacyDiag", Dest = FqdnLower, SourceIp = ""
@@ -463,7 +466,7 @@ locals {
       query_time_range_override = "P2D"
       action_group_id           = var.medium_action_group_id
       query                     = <<-KQL
-        let allowedCidrs = ${local.egress_cidr_allow_list};
+        let internalCidrs = ${local.azure_internal_cidr_list};
         let allSpLogs = union isfuzzy=true
           (AADServicePrincipalSignInLogs | extend IsMI = false),
           (AADManagedIdentitySignInLogs | extend IsMI = true);
@@ -476,7 +479,7 @@ locals {
         | where ResultType == "0" and isnotempty(IPAddress)
         | join kind=leftouter baseline on ServicePrincipalId
         | extend IpLower = tolower(IPAddress)
-        | extend IsExternalWarmupIp = (isnotempty(parse_ipv4(IPAddress)) and not(ipv4_is_in_any_range(IPAddress, allowedCidrs)))
+        | extend IsExternalWarmupIp = (isnotempty(parse_ipv4(IPAddress)) and not(ipv4_is_in_any_range(IPAddress, internalCidrs)))
             or (isempty(parse_ipv4(IPAddress)) and IpLower != "::1" and not(IpLower startswith "fc") and not(IpLower startswith "fd") and not(IpLower startswith "fe80:"))
         | where (coalesce(BaselineHits, 0) >= 1 and not(set_has_element(KnownIPs, IPAddress)))
             or (coalesce(BaselineHits, 0) == 0 and not(IsMI) and IsExternalWarmupIp)

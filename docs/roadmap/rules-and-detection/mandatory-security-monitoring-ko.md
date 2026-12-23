@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: c8580e8c261b1f9665da961d20e5f8a0b37ae7d2
+translation_source_sha: 33588b733501e0544176220ea689314f2ebe0d80
 translation_revised: 2026-12-24
 ---
 # 필수 35개 보안 관제 기준
@@ -134,16 +134,19 @@ flowchart LR
   `ignore_changes` 적용)을 FDAI RiskGate 평가기
   ([`cost_containment_runbook.rs`](../../../crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/cost_containment_runbook.rs))와
   연동합니다. PowerShell 7.2 런북은 기본 내장 `Az.Accounts`의 `Invoke-AzRestMethod`만 사용하여 외부 모듈
-  의존성 없이 동작하며, `scale_aoai_deployment_to_zero`에서 `MinSafeCapacity >= 1`(Azure ARM `Capacity = 0` 거부
-  준수)을 검증하고 삭제 금지 최소 권한 Custom RBAC(`not_actions = ["*/delete"]`)과 분리된 Webhook/
-  `DSCAndHybridWorker` Private Endpoint 및 `privatelink.azure-automation.net` Private DNS를 지원합니다.
+  의존성 없이 동작하며, `scale_aoai_deployment_to_zero`에서 기존 AOAI 배포 속성(`raiPolicyName`,
+  `versionUpgradeOption`, `dynamicThrottlingEnabled`)을 보존한 채 `MinSafeCapacity >= 1`(Azure ARM
+  `Capacity = 0` 거부 준수)로 축소하고, `stop_app_service`, `disable_non_essential_workload`,
+  `disable_aoai_public_access`, `scale_aoai_deployment_to_zero` 4개 액션과 삭제 금지 최소 권한 Custom RBAC
+  (`not_actions = ["*/delete"]`), 분리된 Webhook/`DSCAndHybridWorker` Private Endpoint 및
+  `privatelink.azure-automation.net` Private DNS를 지원합니다.
   알람이 파괴적 변경을 직접 실행하지 않으며 사람 승인 또는 A3-E 권한, 승인자/실행 주체 분리,
   7대 안전장치를 모두 충족할 때만 런북을 실행합니다.
 - **Defender for Cloud 플랜 (`ex-11`):**
   [`infra/modules/security/defender-for-cloud/main.tf`](../../../infra/modules/security/defender-for-cloud/main.tf)에서
-  `Arm`, `StorageAccounts`, `KeyVaults`와 비용 확인 토글(`enable_defender_appservices_plan`,
-  `enable_defender_ai_plan`), High/Medium 경보 Continuous Export(`azurerm_security_center_automation`)를
-  관리합니다.
+  `Arm`(`PerSubscription`), `StorageAccounts`(`DefenderForStorageV2`), `KeyVaults`와 비용 확인 토글
+  (`enable_defender_appservices_plan`, `enable_defender_ai_plan`), High/Medium 경보 Continuous Export
+  (`azurerm_security_center_automation`)를 관리합니다.
 
 ## 오탐(FP), 미탐(FN), 과탐(노이즈) 방지 통제
 
@@ -171,17 +174,26 @@ Control Plane(`/api/v1/mandatory-monitoring/readiness`, `/api/v1/mandatory-monit
 Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`, 운영 콘솔 `detection-readiness`
 패널에 직접 표시)는 `false_healthy_blocked = true`와 함께 35개 통제별 `operational_state`
 (`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
-`degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) 및 한영 `policy_advisories`를
-노출합니다. PostgreSQL 연동 시 옵저버가 `azure_log_observer`의 실시간 활성 테이블 건수 및 조회 오류(`state_kv`
-`observation-campaign:source:logs`, 30분 스냅샷을 24시간 침묵으로 오판하지 않음)를 자동 동기화하며, 스케줄러 활성화 후 주기 번들이 아직
-도착하지 않은 경우 `collector_feed_unobserved` 경고를 명시합니다. 루트 Terraform 출력
-`mandatory_35_monitoring_readiness_warnings`는 `terraform plan`/`apply` 시점에 미설정 항목을
-즉시 경고하고, `mandatory_monitoring_core_service_config` 출력이 독립 HTTP `core-control-plane`
+`degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`), `overall_status`(`Blocker` 권고가
+존재할 때 거짓 정상을 차단하는 `blocked_by_configuration` 포함), 한영 `policy_advisories` 및 35개 전 통제의
+한영 Azure 선행 조건을 노출합니다. PostgreSQL 연동 시(잘못된 DSN은 `pg_persistence_error` / `degraded_persistence`로
+명시) 옵저버가 `azure_log_observer`의 실시간 활성 테이블 건수 및 조회 오류(`state_kv`
+`observation-campaign:source:logs`, 30분 스냅샷을 24시간 침묵으로 오판하지 않음)를 자동 동기화하며, 스케줄러
+활성화 후 주기 번들이 아직 도착하지 않은 경우 `collector_feed_unobserved` 경고를 명시합니다. 주기 ARG 쿼리는
+하위 `basicPublishingCredentialsPolicies` 리소스(`ARG_BASIC_AUTH_POLICIES_KQL`)를 직접 조회해 SCM/FTP
+Basic Auth 상태를 정확히 반영하며, `/evaluate`는 주기 간 롤링 ARM 이력을 상관 분석하고 `al-05` Stopped 상태를
+보강하며, 웹훅은 `Resolved` 알람을 최상단에서 차단하고 Defender(`Security` -> `ex-11`) 및 예산
+(`Cost Management` -> `ex-06`) 알람을 누락 없이 라우팅합니다. 루트 Terraform 출력
+`mandatory_35_monitoring_readiness_warnings`는 `terraform plan`/`apply` 시점에 미설정 항목을 즉시 경고하고,
+`mandatory_monitoring_core_service_config` 출력이 모든 정책 허용 목록을 포함해 독립 HTTP `core-control-plane`
 서비스 스택(`infra/services/core-control-plane`, Key Vault 기반 `FDAI_MANDATORY_WEBHOOK_TOKEN` 포함)과
 연결됩니다. Azure Policy DINE은 App Service 배포 슬롯(`DineAppServiceSlotDiagnostics`)과 Function App
-전용 정책(`DineFunctionAppDiagnostics`, 미지원 WebApp 카테고리 `BadRequest` 방지)을 포함한 6개 대상을
-모두 포괄합니다. Scheduled Query Rules v2는 `skip_query_validation = true`, 희소 `AzureDiagnostics`
-`guid`/문자열 컬럼의 `tostring(column_ifexists(...))` 안전 변환, 기준선 쿼리의 `query_time_range_override = "P2D"`
+전용 정책(`DineFunctionAppDiagnostics`, 미지원 WebApp 카테고리 `BadRequest` 방지)을 포함한 6개 대상을 모두
+포괄하며, 모든 DINE `existenceCondition`이 최소 1개 이상의 활성 로그 카테고리
+(`Microsoft.Insights/diagnosticSettings/logs[*].enabled == true`)를 검증하여 메트릭 전용 진단 설정의
+우회를 차단합니다. Scheduled Query Rules v2는 `skip_query_validation = true`, 빈 배열 `mv-apply` 행 소실
+방지(`ex-03`, `ex-04`), 희소 `AzureDiagnostics` `guid`/문자열 컬럼의 `tostring(column_ifexists(...))` 안전
+변환, `ex-08` 전용 `azure_internal_ip_cidrs` 분리, 기준선 쿼리의 `query_time_range_override = "P2D"`
 (Azure Monitor 48시간 상한) 정렬, 그리고 테넌트 루트 권한 상승용 `al-12-elevate-access-audit`(`AuditLogs`)
 이중 탐지를 적용합니다. Defender Continuous Export는 `High` OR `Medium` 분리 `rule_set`을 사용하며,
 Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_auth`로 인증합니다.
@@ -201,7 +213,8 @@ Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_
 | Defender 비용 Opt-in 플랜(`AppServices`, `AI`) 또는 Continuous Export 비활성 | `ex-11`, `al-17` | Defender 기본 탐지 및 `SecurityAlert` KQL 알람(`ex-11-defender-high-medium-alerts`) 미동작 | Terraform `mandatory_35_monitoring_readiness_warnings` 및 `/readiness`에 표시 |
 | `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, 폐쇄망 Automation PE/DNS, 또는 비용 데이터 지연 | `ex-06` | RiskGate 승인, 최소 권한 RBAC, 분리된 Webhook/`DSCAndHybridWorker` PE(`privatelink.azure-automation.net`) 또는 Hybrid Worker 구성 전까지 DryRun만 수행, 비용 데이터는 수 시간 지연 | Terraform 출력 및 `/readiness`에 표시, 즉각 탐지는 5분 사용량 메트릭 활용 |
 | `mandatory_policy_enforcement_mode = "Audit"`(`"Deny"` 미전환) | `al-08`, `al-10`, `al-18`, `ex-04` | Azure Policy가 위반 기록만 남기고 리소스 생성을 차단하지 않음(`GuardWebAppVnetRouteAll`의 `"Deny"` 전환 시 VNet 미통합 사이트 생성도 차단됨) | Terraform 출력에 표시, 안정화 후 `"Deny"` 전환 |
-| `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 또는 양쪽 웹훅 인증 경로 모두 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, `FDAI_MANDATORY_WEBHOOK_TOKEN`과 Entra `OperatorAuthenticator` JWT가 모두 미설정이면 웹훅이 HTTP `503`으로 거부됨 | 라이브 옵저버의 웹훅 인증 부재는 `/readiness` 및 Console UI에서 `Blocker`로 승격 표시, `mandatory_monitoring_core_service_config`를 `infra/services/core-control-plane`에 배선 |
+| `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 미설정·잘못된 DSN 또는 양쪽 웹훅 인증 경로 모두 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, 잘못된 PG DSN 시 영속성 저하, `FDAI_MANDATORY_WEBHOOK_TOKEN`과 Entra `OperatorAuthenticator` JWT가 모두 미설정이면 웹훅이 HTTP `503`으로 거부됨 | 라이브 옵저버의 웹훅 인증 부재는 `/readiness` 및 Console UI에서 `Blocker`(`overall_status = blocked_by_configuration`)로 승격 표시, `mandatory_monitoring_core_service_config`를 `infra/services/core-control-plane`에 배선 |
+| Azure 구독당 Activity Log Alert 하드 한도(최대 100개) | `al-01..21` | 기본 배포가 56개를 사용하므로 기존 Activity Log Alert가 45개 이상인 구독에서는 `terraform apply` 시 `QuotaExceeded` 오류 발생(증설 불가) | `/readiness`의 `prereq_activity_log_100_rule_quota` 및 Terraform `mandatory_35_monitoring_readiness_warnings`에 표시; 적용 전 기존 규칙 수 `< 45` 확인 |
 
 ## 다중 구독 일괄 배포 패턴
 

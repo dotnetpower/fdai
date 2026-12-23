@@ -14,13 +14,14 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::operational_alert_dispatcher::{
     dispatch_operational_alert, AlertSeverity, OperationalAlertEvent,
 };
+use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     evaluate_mandatory_monitoring, evaluate_mandatory_monitoring_readiness, mandatory_35_control_ids,
@@ -30,8 +31,8 @@ use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     KeyVaultAccessSample, KuduArtifactProbeSnapshot, MandatoryArmEvent, MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
     MandatoryMonitoringReadinessReport, MandatoryMonitoringReport,
-    MandatoryMonitoringRuntimeContext, MandatoryPriority, SpSignInSample, TelemetryTableHealth,
-    MANDATORY_CONTROL_COUNT,
+    MandatoryMonitoringRuntimeContext, MandatoryNotificationChannel, MandatoryPriority,
+    SpSignInSample, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
 };
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, RawQuery, State},
@@ -54,11 +55,13 @@ pub mod webhook_and_enricher;
 
 pub use arg_and_kudu::{
     build_arm_appsettings_list_url, diff_arg_snapshots_to_infra_deltas,
-    extract_run_from_package_flag_from_arm_appsettings, extract_weekly_app_config_drift,
-    merge_weekly_app_config_drift, parse_kudu_readonly_probe_metadata,
+    extract_basic_auth_map_from_arg_rows, extract_run_from_package_flag_from_arm_appsettings,
+    extract_weekly_app_config_drift, merge_weekly_app_config_drift,
+    merge_weekly_app_config_drift_with_basic_auth, parse_kudu_readonly_probe_metadata,
     validate_kudu_readonly_probe_target, ArgSecuritySnapshot, KuduProbePaths,
-    ResourceCallerAttribution, ARG_NSG_AND_SQL_FW_KQL, ARG_PAAS_PUBLIC_ACCESS_KQL,
-    ARG_PUBLIC_IPS_KQL, ARG_SUBNET_DELEGATIONS_KQL, ARG_WEB_SITES_AND_SLOTS_KQL,
+    ResourceCallerAttribution, ARG_BASIC_AUTH_POLICIES_KQL, ARG_NSG_AND_SQL_FW_KQL,
+    ARG_PAAS_PUBLIC_ACCESS_KQL, ARG_PUBLIC_IPS_KQL, ARG_SUBNET_DELEGATIONS_KQL,
+    ARG_WEB_SITES_AND_SLOTS_KQL,
 };
 pub use persistence::{
     build_upsert_arg_snapshot_sql, build_upsert_baseline_sql,
@@ -283,6 +286,7 @@ impl MandatoryMonitoringObserverState {
         config: MandatoryMonitoringObserverConfig,
         persistence: MandatoryObserverPersistence,
     ) -> Self {
+        let initial_pg_err = persistence.dsn_config_error().map(String::from);
         Self {
             config: Arc::new(config),
             previous_arg_by_sub: Arc::new(RwLock::new(BTreeMap::new())),
@@ -290,7 +294,7 @@ impl MandatoryMonitoringObserverState {
             last_report: Arc::new(RwLock::new(None)),
             last_table_health: Arc::new(RwLock::new(Vec::new())),
             last_log_observer_error: Arc::new(RwLock::new(None)),
-            last_persistence_error: Arc::new(RwLock::new(None)),
+            last_persistence_error: Arc::new(RwLock::new(initial_pg_err)),
             lane_metrics: Arc::new(RwLock::new(ObserverLaneMetrics::default())),
             persistence: Arc::new(persistence),
         }
@@ -463,14 +467,56 @@ impl MandatoryMonitoringObserverState {
     }
 
     /// Evaluates submitted telemetry + optional ARG generation diff against all 35 controls,
-    /// persists durable snapshots/baselines when configured, and forwards violations to
-    /// `operational_alert_dispatcher`.
+    /// enriches `al-05` Stopped-app state from cached ARG snapshots, merges non-expired rolling
+    /// ARM history for cross-cycle correlation (`al-03`/`al-04`/`al-19`/`ex-03`) without
+    /// re-emitting historical findings, falls back to cached `azure_log_observer` table health
+    /// when omitted, persists durable snapshots when configured, and forwards violations to
+    /// `operational_alert_dispatcher` (P5-05).
     pub async fn evaluate_cycle(
         &self,
         req: MandatoryEvaluationRequest,
     ) -> MandatoryMonitoringReport {
         let now_ms = req.now_ms.unwrap_or_else(current_unix_ms);
         let mut infra_deltas = req.infra_drift_deltas;
+        let mut current_arm_events = req.arm_events;
+
+        // Enrich `site_state_before = "Stopped"` for `al-05` BEFORE overwriting `previous_arg_by_sub`
+        // with a newer post-start snapshot, falling back to the incoming `req.arg_snapshot` if no
+        // prior snapshot exists yet (P5-05).
+        if !current_arm_events.is_empty() {
+            let arg_guard = self.previous_arg_by_sub.read().await;
+            for ev in &mut current_arm_events {
+                if !ev.site_state_before.trim().is_empty() {
+                    continue;
+                }
+                let sub_key = ev.subscription_id.trim().to_ascii_lowercase();
+                let res_lc = ev
+                    .resource_id
+                    .trim()
+                    .trim_end_matches('/')
+                    .to_ascii_lowercase();
+                if res_lc.is_empty() {
+                    continue;
+                }
+                let is_stopped_prior = arg_guard.get(&sub_key).is_some_and(|snap| {
+                    snap.stopped_app_ids
+                        .iter()
+                        .any(|s| s.trim().trim_end_matches('/').eq_ignore_ascii_case(&res_lc))
+                });
+                let is_stopped_incoming = req
+                    .arg_snapshot
+                    .as_ref()
+                    .filter(|s| s.subscription_id.trim().eq_ignore_ascii_case(&sub_key))
+                    .is_some_and(|snap| {
+                        snap.stopped_app_ids
+                            .iter()
+                            .any(|s| s.trim().trim_end_matches('/').eq_ignore_ascii_case(&res_lc))
+                    });
+                if is_stopped_prior || is_stopped_incoming {
+                    ev.site_state_before = String::from("Stopped");
+                }
+            }
+        }
 
         if let Some(curr_snap) = req.arg_snapshot {
             let sub_key = curr_snap.subscription_id.trim().to_ascii_lowercase();
@@ -487,25 +533,72 @@ impl MandatoryMonitoringObserverState {
             guard.insert(sub_key, curr_snap.clone());
             drop(guard);
             match self.persistence.persist_arg_snapshot(&curr_snap, now_ms).await {
-                Ok(_) => {
+                Ok(true) => {
                     *self.last_persistence_error.write().await = None;
                 }
+                Ok(false) => {}
                 Err(err) => {
                     *self.last_persistence_error.write().await = Some(err);
                 }
             }
         }
 
-        if !req.telemetry_table_health.is_empty() {
+        let effective_table_health = if !req.telemetry_table_health.is_empty() {
             *self.last_table_health.write().await = req.telemetry_table_health.clone();
-        }
-        if !req.arm_events.is_empty() {
-            self.push_rolling_arm_events(&req.arm_events, now_ms).await;
+            req.telemetry_table_health
+        } else {
+            self.last_table_health.read().await.clone()
+        };
+
+        // Snapshot non-expired rolling ARM history before pushing current batch so cross-cycle
+        // 10m repetition and 60m RBAC->listKeys (`ex-03`) correlation work across `/evaluate` calls.
+        let cutoff = now_ms.saturating_sub(ROLLING_ARM_EVENT_TTL_MS);
+        let prior_arm_events: Vec<MandatoryArmEvent> = if current_arm_events.is_empty() {
+            Vec::new()
+        } else {
+            let mut ring = self.rolling_arm_events.write().await;
+            while let Some(front) = ring.front() {
+                if front.timestamp_ms < cutoff {
+                    ring.pop_front();
+                } else {
+                    break;
+                }
+            }
+            ring.iter().cloned().collect()
+        };
+
+        let current_arm_keys: std::collections::BTreeSet<(i64, String, String)> = current_arm_events
+            .iter()
+            .map(|ev| {
+                (
+                    ev.timestamp_ms,
+                    ev.caller.trim().to_ascii_lowercase(),
+                    ev.resource_id
+                        .trim()
+                        .trim_end_matches('/')
+                        .to_ascii_lowercase(),
+                )
+            })
+            .collect();
+
+        let has_prior_arm = !prior_arm_events.is_empty() && !current_arm_events.is_empty();
+        let eval_arm_events = if has_prior_arm {
+            let mut combined = Vec::with_capacity(prior_arm_events.len() + current_arm_events.len());
+            combined.extend(prior_arm_events);
+            combined.extend(current_arm_events.iter().cloned());
+            combined
+        } else {
+            current_arm_events.clone()
+        };
+
+        if !current_arm_events.is_empty() {
+            self.push_rolling_arm_events(&current_arm_events, now_ms)
+                .await;
         }
 
         let input = MandatoryMonitoringInput {
             now_ms,
-            arm_events: req.arm_events,
+            arm_events: eval_arm_events,
             app_traffic_samples: req.app_traffic_samples,
             infra_drift_deltas: infra_deltas,
             app_deployments: req.app_deployments,
@@ -521,10 +614,13 @@ impl MandatoryMonitoringObserverState {
             egress_flow_samples: req.egress_flow_samples,
             cost_usage_spikes: req.cost_usage_spikes,
             defender_postures: req.defender_postures,
-            telemetry_table_health: req.telemetry_table_health,
+            telemetry_table_health: effective_table_health,
         };
 
-        let report = evaluate_mandatory_monitoring(&input, &self.config.policy);
+        let mut report = evaluate_mandatory_monitoring(&input, &self.config.policy);
+        if has_prior_arm {
+            filter_report_to_current_arm_batch(&mut report, &current_arm_keys);
+        }
         self.emit_findings_to_operational_dispatcher(&report.findings)
             .await;
         *self.last_report.write().await = Some(report.clone());
@@ -871,6 +967,124 @@ async fn handle_azure_alert_webhook(
     }
     let result = state.ingest_azure_alert_webhook(&payload).await;
     (StatusCode::OK, Json(result)).into_response()
+}
+
+fn filter_report_to_current_arm_batch(
+    report: &mut MandatoryMonitoringReport,
+    current_arm_keys: &BTreeSet<(i64, String, String)>,
+) {
+    report.findings.retain(|f| {
+        if f.control_id == "fdai.mon.ex-05" && f.actor == "fdai-alert-router" {
+            return false;
+        }
+        let is_arm_finding = (f.control_id.starts_with("fdai.mon.al-")
+            || f.control_id == "fdai.mon.ex-03")
+            && f.actor != "telemetry-silence-watchdog";
+        if !is_arm_finding {
+            return true;
+        }
+        let actor_lc = f.actor.trim().to_ascii_lowercase();
+        let res_lc = f
+            .target_resource
+            .trim()
+            .trim_end_matches('/')
+            .to_ascii_lowercase();
+        current_arm_keys.iter().any(|(ts, a, r)| {
+            *ts == f.event_time_ms && a == &actor_lc && (r.is_empty() || r == &res_lc)
+        })
+    });
+
+    let high_al_hits: BTreeSet<String> = report
+        .findings
+        .iter()
+        .filter(|f| {
+            f.status == MandatoryEvaluationStatus::Violated
+                && f.control_id.starts_with("fdai.mon.al-")
+                && f.priority == MandatoryPriority::High
+        })
+        .map(|f| f.control_id.clone())
+        .collect();
+    if !high_al_hits.is_empty() {
+        report.findings.push(MandatoryControlFinding {
+            control_id: String::from("fdai.mon.ex-05"),
+            priority: MandatoryPriority::High,
+            severity: AttackPathSeverity::Critical,
+            channel: MandatoryNotificationChannel::TeamsSms,
+            direct_azure_alert_sms: true,
+            status: MandatoryEvaluationStatus::Violated,
+            actor: String::from("fdai-alert-router"),
+            source_ip: String::new(),
+            target_resource: String::from("action-group/security-critical-teams-sms"),
+            subscription_id: String::new(),
+            event_time_ms: report.evaluated_at_ms,
+            title_en: format!(
+                "Real-time Teams+SMS dispatch triggered for {} High-priority Activity Log control(s)",
+                high_al_hits.len()
+            ),
+            title_ko: format!(
+                "표 1 고위험(상) 이벤트 {}건에 대해 Teams·SMS 실시간 알림 라우팅이 발동되었습니다.",
+                high_al_hits.len()
+            ),
+            evidence: high_al_hits.into_iter().collect(),
+            governance_proposal_hint: None,
+        });
+    }
+
+    for (cid, status) in &mut report.control_statuses {
+        if cid.starts_with("fdai.mon.al-") || cid == "fdai.mon.ex-03" || cid == "fdai.mon.ex-05" {
+            *status = MandatoryEvaluationStatus::Compliant;
+        }
+    }
+    for f in &report.findings {
+        let entry = report
+            .control_statuses
+            .entry(f.control_id.clone())
+            .or_insert(MandatoryEvaluationStatus::Unobserved);
+        match (*entry, f.status) {
+            (_, MandatoryEvaluationStatus::Violated) => {
+                *entry = MandatoryEvaluationStatus::Violated;
+            }
+            (
+                MandatoryEvaluationStatus::Compliant | MandatoryEvaluationStatus::Unobserved,
+                MandatoryEvaluationStatus::Abstained,
+            ) => {
+                *entry = MandatoryEvaluationStatus::Abstained;
+            }
+            _ => {}
+        }
+    }
+
+    report.violated_count = report
+        .findings
+        .iter()
+        .filter(|f| f.status == MandatoryEvaluationStatus::Violated)
+        .count();
+    report.abstained_count = report
+        .findings
+        .iter()
+        .filter(|f| f.status == MandatoryEvaluationStatus::Abstained)
+        .count();
+    report.unobserved_count = report
+        .control_statuses
+        .values()
+        .filter(|&&s| s == MandatoryEvaluationStatus::Unobserved)
+        .count();
+    report.high_priority_teams_sms_count = report
+        .findings
+        .iter()
+        .filter(|f| {
+            f.status == MandatoryEvaluationStatus::Violated
+                && f.channel == MandatoryNotificationChannel::TeamsSms
+        })
+        .count();
+    report.medium_priority_teams_count = report
+        .findings
+        .iter()
+        .filter(|f| {
+            f.status == MandatoryEvaluationStatus::Violated
+                && f.channel == MandatoryNotificationChannel::TeamsOnly
+        })
+        .count();
 }
 
 fn current_unix_ms() -> i64 {

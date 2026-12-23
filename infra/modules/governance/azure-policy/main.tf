@@ -411,6 +411,16 @@ resource "azurerm_policy_definition" "dine_subscription_activity_log_to_la" {
             {
               field  = "Microsoft.Insights/diagnosticSettings/workspaceId"
               equals = "[parameters('logAnalyticsWorkspaceId')]"
+            },
+            {
+              count = {
+                field = "Microsoft.Insights/diagnosticSettings/logs[*]"
+                where = {
+                  field  = "Microsoft.Insights/diagnosticSettings/logs[*].enabled"
+                  equals = true
+                }
+              }
+              greater = 0
             }
           ]
         }
@@ -494,6 +504,16 @@ resource "azurerm_policy_definition" "dine_app_service_diagnostics" {
             {
               field  = "Microsoft.Insights/diagnosticSettings/workspaceId"
               equals = "[parameters('logAnalyticsWorkspaceId')]"
+            },
+            {
+              count = {
+                field = "Microsoft.Insights/diagnosticSettings/logs[*]"
+                where = {
+                  field  = "Microsoft.Insights/diagnosticSettings/logs[*].enabled"
+                  equals = true
+                }
+              }
+              greater = 0
             }
           ]
         }
@@ -577,6 +597,16 @@ resource "azurerm_policy_definition" "dine_app_service_slot_diagnostics" {
             {
               field  = "Microsoft.Insights/diagnosticSettings/workspaceId"
               equals = "[parameters('logAnalyticsWorkspaceId')]"
+            },
+            {
+              count = {
+                field = "Microsoft.Insights/diagnosticSettings/logs[*]"
+                where = {
+                  field  = "Microsoft.Insights/diagnosticSettings/logs[*].enabled"
+                  equals = true
+                }
+              }
+              greater = 0
             }
           ]
         }
@@ -656,6 +686,16 @@ resource "azurerm_policy_definition" "dine_function_app_diagnostics" {
             {
               field  = "Microsoft.Insights/diagnosticSettings/workspaceId"
               equals = "[parameters('logAnalyticsWorkspaceId')]"
+            },
+            {
+              count = {
+                field = "Microsoft.Insights/diagnosticSettings/logs[*]"
+                where = {
+                  field  = "Microsoft.Insights/diagnosticSettings/logs[*].enabled"
+                  equals = true
+                }
+              }
+              greater = 0
             }
           ]
         }
@@ -726,6 +766,16 @@ resource "azurerm_policy_definition" "dine_key_vault_diagnostics" {
             {
               field  = "Microsoft.Insights/diagnosticSettings/workspaceId"
               equals = "[parameters('logAnalyticsWorkspaceId')]"
+            },
+            {
+              count = {
+                field = "Microsoft.Insights/diagnosticSettings/logs[*]"
+                where = {
+                  field  = "Microsoft.Insights/diagnosticSettings/logs[*].enabled"
+                  equals = true
+                }
+              }
+              greater = 0
             }
           ]
         }
@@ -795,6 +845,16 @@ resource "azurerm_policy_definition" "dine_aoai_diagnostics" {
             {
               field  = "Microsoft.Insights/diagnosticSettings/workspaceId"
               equals = "[parameters('logAnalyticsWorkspaceId')]"
+            },
+            {
+              count = {
+                field = "Microsoft.Insights/diagnosticSettings/logs[*]"
+                where = {
+                  field  = "Microsoft.Insights/diagnosticSettings/logs[*].enabled"
+                  equals = true
+                }
+              }
+              greater = 0
             }
           ]
         }
