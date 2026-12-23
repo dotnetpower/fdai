@@ -318,26 +318,52 @@ pub fn strip_invisible_for_matching(raw: &str) -> String {
 pub(super) fn is_private_or_metadata_host(host: &str) -> bool {
     let h = host.trim().trim_end_matches('.').to_ascii_lowercase();
     let bare = h.trim_start_matches('[').trim_end_matches(']');
-    bare.is_empty()
+    // Always block IMDS, Azure Wireserver, loopback, and unspecified addresses unconditionally.
+    if bare.is_empty()
         || bare == "localhost"
         || bare.ends_with(".localhost")
-        || bare.ends_with(".local")
-        || bare.ends_with(".internal")
         || bare == "::1"
         || bare.starts_with("fe80:")
+        || bare.starts_with("127.")
+        || bare.starts_with("169.254.")
+        || bare.starts_with("168.63.129.")
+        || bare.starts_with("0.")
+    {
+        return true;
+    }
+    let is_private = bare.ends_with(".local")
+        || bare.ends_with(".internal")
+        || bare.ends_with(".corp")
+        || bare.ends_with(".intranet")
         || bare.starts_with("fc")
         || bare.starts_with("fd")
-        || bare.starts_with("127.")
         || bare.starts_with("10.")
-        || bare.starts_with("169.254.")
         || bare.starts_with("192.168.")
-        || bare.starts_with("0.")
         || (bare.starts_with("172.")
             && bare
                 .split('.')
                 .nth(1)
                 .and_then(|oct| oct.parse::<u8>().ok())
-                .is_some_and(|v| (16..=31).contains(&v)))
+                .is_some_and(|v| (16..=31).contains(&v)));
+    if is_private {
+        let allowed_domain = std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
+            .ok()
+            .is_some_and(|raw| {
+                raw.split(',').any(|entry| {
+                    let pat = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+                    if pat.is_empty() {
+                        return false;
+                    }
+                    if let Some(sfx) = pat.strip_prefix('.') {
+                        bare == sfx || bare.ends_with(&format!(".{sfx}"))
+                    } else {
+                        bare == pat || bare.ends_with(&format!(".{pat}"))
+                    }
+                })
+            });
+        return !allowed_domain;
+    }
+    false
 }
 
 #[must_use]

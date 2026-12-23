@@ -426,4 +426,10 @@ az network private-dns zone create -g rg-dns -n example.internal\n\
         crate::hub_bootstrap_permissions::evaluate_private_network_permissions_json(&reader),
         (false, false, false)
     );
+    let console_script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    assert!(
+        console_script.contains("privatelink.openai.azure.com")
+            && console_script.contains("OAI_PUB_ACCESS"),
+        "deploy-console-azure.sh must detect publicNetworkAccess=Disabled Azure OpenAI accounts in private mode"
+    );
 }

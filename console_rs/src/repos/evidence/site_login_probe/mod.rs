@@ -275,6 +275,32 @@ pub fn find_chromium_binary() -> Option<PathBuf> {
     None
 }
 
+fn is_rfc1918_172_host(host: &str) -> bool {
+    host.starts_with("172.")
+        && host
+            .split('.')
+            .nth(1)
+            .and_then(|oct| oct.parse::<u8>().ok())
+            .is_some_and(|v| (16..=31).contains(&v))
+}
+
+fn is_host_in_private_domain_allowlist(host: &str) -> bool {
+    let Ok(raw) = std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS") else {
+        return false;
+    };
+    raw.split(',').any(|entry| {
+        let pat = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+        if pat.is_empty() {
+            return false;
+        }
+        if let Some(suffix) = pat.strip_prefix('.') {
+            host == suffix || host.ends_with(&format!(".{suffix}"))
+        } else {
+            host == pat || host.ends_with(&format!(".{pat}"))
+        }
+    })
+}
+
 pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
     let trimmed = url.trim();
     if trimmed.is_empty() || trimmed.len() > 512 {
@@ -294,21 +320,34 @@ pub fn is_allowed_probe_url(url: &str, self_base_url: &str) -> bool {
         .split(':')
         .next()
         .unwrap_or_default()
+        .trim_end_matches('.')
         .to_ascii_lowercase();
+    // Always block cloud metadata (IMDS), Azure Wireserver, loopback, and unspecified addresses.
     if host.is_empty()
         || host == "localhost"
+        || host.ends_with(".localhost")
         || host.starts_with("127.")
-        || host.starts_with("10.")
         || host.starts_with("169.254.")
         || host.starts_with("168.63.129.")
-        || host.starts_with("192.168.")
         || host == "0.0.0.0"
         || host == "::1"
+        || host == "[::1]"
+    {
+        return false;
+    }
+    let is_private_target = host.starts_with("10.")
+        || is_rfc1918_172_host(&host)
+        || host.starts_with("192.168.")
         || host.ends_with(".internal")
         || host.contains(".internal.")
         || host.ends_with(".local")
-    {
-        return false;
+        || host.ends_with(".corp")
+        || host.ends_with(".intranet");
+    if is_private_target {
+        let allow_private_probes = std::env::var("FDAI_ALLOW_PRIVATE_SITE_PROBES")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        return allow_private_probes || is_host_in_private_domain_allowlist(&host);
     }
     true
 }
@@ -1223,6 +1262,8 @@ mod tests {
         assert!(!is_allowed_probe_url("http://127.0.0.1:5290/api/v1/evidence/audit", base));
         assert!(!is_allowed_probe_url("http://169.254.169.254/metadata/instance", base));
         assert!(!is_allowed_probe_url("https://169.254.169.254/metadata/instance", base));
+        assert!(!is_allowed_probe_url("https://172.16.0.10/login", base));
+        assert!(!is_allowed_probe_url("https://172.31.255.1/login", base));
         assert!(!is_allowed_probe_url("https://localhost/login", base));
         assert!(!is_allowed_probe_url(
             "https://ca-fdai-core.internal.salmonmeadow.koreacentral.azurecontainerapps.io",

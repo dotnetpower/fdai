@@ -44,8 +44,14 @@ fn pg_idle_pool() -> &'static TokioMutex<HashMap<String, Vec<PooledPgConn>>> {
 
 fn pg_pool_key(cfg: &PgConnectionConfig) -> String {
     format!(
-        "{}:{}:{}:{}:{:?}",
-        cfg.host, cfg.port, cfg.user, cfg.database, cfg.ssl_mode
+        "{}:{}:{}:{}:{:?}:{}:{}",
+        cfg.host,
+        cfg.port,
+        cfg.user,
+        cfg.database,
+        cfg.ssl_mode,
+        cfg.ssl_root_cert.as_deref().unwrap_or(""),
+        cfg.options.as_deref().unwrap_or("")
     )
 }
 
@@ -54,6 +60,14 @@ pub enum PgSslMode {
     Disable,
     Prefer,
     Require,
+    VerifyCa,
+    VerifyFull,
+}
+
+impl PgSslMode {
+    fn requires_tls(&self) -> bool {
+        matches!(self, Self::Require | Self::VerifyCa | Self::VerifyFull)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -64,6 +78,8 @@ pub struct PgConnectionConfig {
     pub password: String,
     pub database: String,
     pub ssl_mode: PgSslMode,
+    pub ssl_root_cert: Option<String>,
+    pub options: Option<String>,
 }
 
 impl std::fmt::Debug for PgConnectionConfig {
@@ -75,6 +91,8 @@ impl std::fmt::Debug for PgConnectionConfig {
             .field("password", &"[REDACTED]")
             .field("database", &self.database)
             .field("ssl_mode", &self.ssl_mode)
+            .field("ssl_root_cert", &self.ssl_root_cert)
+            .field("options", &self.options)
             .finish()
     }
 }
@@ -162,13 +180,37 @@ impl PgConnectionConfig {
             return Err(String::from("postgres DSN host must not be empty"));
         }
         let mut ssl_mode = PgSslMode::Prefer;
+        let mut ssl_root_cert: Option<String> = None;
+        let mut options: Option<String> = None;
         for kv in query_part.split('&') {
             if let Some(v) = kv.strip_prefix("sslmode=") {
-                ssl_mode = match v {
+                ssl_mode = match v.trim().to_ascii_lowercase().as_str() {
                     "disable" => PgSslMode::Disable,
-                    "require" | "verify-ca" | "verify-full" => PgSslMode::Require,
+                    "require" => PgSslMode::Require,
+                    "verify-ca" => PgSslMode::VerifyCa,
+                    "verify-full" => PgSslMode::VerifyFull,
                     _ => PgSslMode::Prefer,
                 };
+            } else if let Some(v) = kv.strip_prefix("sslrootcert=") {
+                let decoded = decode_percent_component(v).trim().to_string();
+                if !decoded.is_empty() {
+                    ssl_root_cert = Some(decoded);
+                }
+            } else if let Some(v) = kv.strip_prefix("options=") {
+                let decoded = decode_percent_component(&v.replace('+', " "))
+                    .trim()
+                    .to_string();
+                if !decoded.is_empty() {
+                    options = Some(decoded);
+                }
+            }
+        }
+        if ssl_root_cert.is_none() {
+            if let Ok(env_cert) = std::env::var("FDAI_PG_SSLROOTCERT") {
+                let trimmed = env_cert.trim().to_string();
+                if !trimmed.is_empty() {
+                    ssl_root_cert = Some(trimmed);
+                }
             }
         }
         Ok(Self {
@@ -178,6 +220,8 @@ impl PgConnectionConfig {
             password: decode_percent_component(password_raw),
             database: decode_percent_component(db),
             ssl_mode,
+            ssl_root_cert,
+            options,
         })
     }
 }
@@ -236,26 +280,97 @@ pub struct PgWireClient {
     tx_status: u8,
 }
 
-fn build_tls_connector() -> &'static TlsConnector {
-    static CONNECTOR: OnceLock<TlsConnector> = OnceLock::new();
-    CONNECTOR.get_or_init(|| {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let cfg = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        TlsConnector::from(Arc::new(cfg))
-    })
+fn parse_pem_certificates_from_bytes(
+    pem: &[u8],
+) -> Result<Vec<rustls::pki_types::CertificateDer<'static>>, String> {
+    let text = std::str::from_utf8(pem)
+        .map_err(|_| String::from("FDAI_PG_SSLROOTCERT / sslrootcert file is not valid UTF-8 PEM"))?;
+    let mut certs = Vec::new();
+    let mut in_cert = false;
+    let mut b64_buf = String::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed == "-----BEGIN CERTIFICATE-----" {
+            in_cert = true;
+            b64_buf.clear();
+            continue;
+        }
+        if trimmed == "-----END CERTIFICATE-----" && in_cert {
+            in_cert = false;
+            let der = base64::engine::general_purpose::STANDARD
+                .decode(&b64_buf)
+                .map_err(|e| format!("invalid base64 in PEM root certificate: {e}"))?;
+            certs.push(rustls::pki_types::CertificateDer::from(der));
+            b64_buf.clear();
+            continue;
+        }
+        if in_cert {
+            b64_buf.push_str(trimmed);
+        }
+    }
+    if certs.is_empty() {
+        return Err(String::from(
+            "no PEM CERTIFICATE blocks found in postgres sslrootcert",
+        ));
+    }
+    Ok(certs)
 }
 
-fn encode_startup_message(user: &str, database: &str) -> Vec<u8> {
+fn build_tls_connector_for(ssl_root_cert: Option<&str>) -> Result<TlsConnector, String> {
+    let Some(cert_path) = ssl_root_cert.map(str::trim).filter(|s| !s.is_empty()) else {
+        static DEFAULT_CONNECTOR: OnceLock<TlsConnector> = OnceLock::new();
+        return Ok(DEFAULT_CONNECTOR
+            .get_or_init(|| {
+                let mut roots = rustls::RootCertStore::empty();
+                roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                let cfg = rustls::ClientConfig::builder()
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
+                TlsConnector::from(Arc::new(cfg))
+            })
+            .clone());
+    };
+    let pem_bytes = std::fs::read(cert_path)
+        .map_err(|e| format!("failed to read postgres sslrootcert '{cert_path}': {e}"))?;
+    let custom_certs = parse_pem_certificates_from_bytes(&pem_bytes)?;
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let (added, _) = roots.add_parsable_certificates(custom_certs);
+    if added == 0 {
+        return Err(format!(
+            "failed to parse any valid X.509 CA certificate from '{cert_path}'"
+        ));
+    }
+    let cfg = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(TlsConnector::from(Arc::new(cfg)))
+}
+
+fn merge_startup_options(extra_options: Option<&str>) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let extra = extra_options.map(str::trim).unwrap_or("");
+    if !extra.contains("statement_timeout") {
+        parts.push(String::from("-c statement_timeout=8000"));
+    }
+    if !extra.contains("lock_timeout") {
+        parts.push(String::from("-c lock_timeout=3000"));
+    }
+    if !extra.is_empty() {
+        parts.push(extra.to_string());
+    }
+    parts.join(" ")
+}
+
+fn encode_startup_message(user: &str, database: &str, extra_options: Option<&str>) -> Vec<u8> {
+    let merged_options = merge_startup_options(extra_options);
     let mut body = Vec::new();
     body.extend_from_slice(&196_608_i32.to_be_bytes());
     for (k, v) in [
         ("user", user),
         ("database", database),
         ("application_name", "fdai-rust"),
-        ("options", "-c statement_timeout=8000 -c lock_timeout=3000"),
+        ("options", merged_options.as_str()),
     ] {
         body.extend_from_slice(k.as_bytes());
         body.push(0);
@@ -384,15 +499,16 @@ impl PgWireClient {
             if reply[0] == b'S' {
                 let server_name = ServerName::try_from(cfg.host.clone())
                     .map_err(|_| String::from("invalid postgres TLS SNI host"))?;
+                let connector = build_tls_connector_for(cfg.ssl_root_cert.as_deref())?;
                 let tls = tokio::time::timeout(
                     PG_IO_TIMEOUT,
-                    build_tls_connector().connect(server_name, tcp),
+                    connector.connect(server_name, tcp),
                 )
                 .await
                 .map_err(|_| String::from("postgres TLS handshake timeout"))?
                 .map_err(|e| format!("postgres TLS handshake failed: {e}"))?;
                 PgStream::tls(tls)
-            } else if cfg.ssl_mode == PgSslMode::Require {
+            } else if cfg.ssl_mode.requires_tls() {
                 return Err(String::from("postgres server refused required SSL/TLS"));
             } else {
                 PgStream::plain(tcp)
@@ -401,7 +517,11 @@ impl PgWireClient {
             PgStream::plain(tcp)
         };
         stream
-            .write_all(&encode_startup_message(&cfg.user, &cfg.database))
+            .write_all(&encode_startup_message(
+                &cfg.user,
+                &cfg.database,
+                cfg.options.as_deref(),
+            ))
             .await?;
         let mut client = Self {
             stream,
@@ -972,9 +1092,35 @@ mod startup_timeout_tests {
 
     #[test]
     fn startup_message_includes_statement_and_lock_timeouts() {
-        let msg = String::from_utf8_lossy(&encode_startup_message("fdai", "fdai")).into_owned();
+        let msg = String::from_utf8_lossy(&encode_startup_message("fdai", "fdai", None)).into_owned();
         assert!(msg.contains("statement_timeout=8000"));
         assert!(msg.contains("lock_timeout=3000"));
+
+        let merged = String::from_utf8_lossy(&encode_startup_message(
+            "fdai",
+            "fdai",
+            Some("-c search_path=tenant_a,public"),
+        ))
+        .into_owned();
+        assert!(merged.contains("statement_timeout=8000"));
+        assert!(merged.contains("search_path=tenant_a,public"));
+    }
+
+    #[test]
+    fn dsn_parses_verify_modes_sslrootcert_and_options() -> Result<(), String> {
+        let cfg = PgConnectionConfig::from_dsn(
+            "postgresql://u:p@pg.privatelink.postgres.database.azure.com:5432/fdai?sslmode=verify-full&sslrootcert=%2Fetc%2Fssl%2Fcorp-ca.pem&options=-c%20search_path%3Dfdai",
+        )?;
+        assert_eq!(cfg.ssl_mode, PgSslMode::VerifyFull);
+        assert_eq!(cfg.ssl_root_cert.as_deref(), Some("/etc/ssl/corp-ca.pem"));
+        assert_eq!(cfg.options.as_deref(), Some("-c search_path=fdai"));
+
+        let cfg_ca = PgConnectionConfig::from_dsn(
+            "postgres://u:p@10.0.1.5:5432/fdai?sslmode=verify-ca",
+        )?;
+        assert_eq!(cfg_ca.ssl_mode, PgSslMode::VerifyCa);
+        assert!(cfg_ca.ssl_mode.requires_tls());
+        Ok(())
     }
 
     #[tokio::test]

@@ -788,16 +788,34 @@ pub(super) fn is_safe_webhook_url(raw: &str) -> bool {
     }
 
     let lower = lower_pre;
-    !(lower == "localhost"
-        || lower.ends_with(".localhost")
-        || lower.ends_with(".local")
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return false;
+    }
+    let is_private_suffix = lower.ends_with(".local")
         || lower.ends_with(".internal")
         || lower.ends_with(".home.arpa")
         || lower.ends_with(".svc")
         || lower.ends_with(".lan")
         || lower.ends_with(".corp")
-        || lower.ends_with(".intranet")
-        || !lower.contains('.'))
+        || lower.ends_with(".intranet");
+    if is_private_suffix {
+        return std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
+            .ok()
+            .is_some_and(|raw| {
+                raw.split(',').any(|entry| {
+                    let pat = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+                    if pat.is_empty() {
+                        return false;
+                    }
+                    if let Some(sfx) = pat.strip_prefix('.') {
+                        lower == sfx || lower.ends_with(&format!(".{sfx}"))
+                    } else {
+                        lower == pat || lower.ends_with(&format!(".{pat}"))
+                    }
+                })
+            });
+    }
+    lower.contains('.')
 }
 
 pub(super) fn validate_policy_object(val: &Value) -> Result<(), &'static str> {
