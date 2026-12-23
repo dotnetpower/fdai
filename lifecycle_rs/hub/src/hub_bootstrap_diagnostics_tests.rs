@@ -914,8 +914,13 @@ fn embedded_deploy_script_hardens_self_hosted_postgres_readiness_delete_and_pass
     assert!(
         script.contains("PG_STARTUP_WRAPPER=")
             && script.contains("pg_isready -h 127.0.0.1 -p 5432 -q")
+            && script.contains("if printf \"SET log_statement =")
             && script.contains("exec docker-entrypoint.sh postgres"),
-        "self-hosted Postgres must reconcile POSTGRES_PASSWORD against existing PGDATA after TCP startup while keeping docker-entrypoint.sh as PID 1"
+        "self-hosted Postgres must reconcile POSTGRES_PASSWORD against existing PGDATA with retry after TCP startup while keeping docker-entrypoint.sh as PID 1"
+    );
+    assert!(
+        script.contains("PG_REV_RUN=") && script.contains("if [[ \"$PG_REV_RUN\" == \"Failed\" ]]; then"),
+        "self-hosted Postgres readiness poll must fail fast when latest revision enters Failed runningState"
     );
     assert!(
         script.contains("pg_isready -t 5 -h \"$PGHOST\"")
