@@ -3578,6 +3578,7 @@ module "cost_spike_containment_runbook" {
     var.mandatory_monitored_aoai_resource_ids,
   )
   private_endpoint_subnet_id = var.enable_private_networking ? module.network[0].pe_subnet_id : ""
+  vnet_id                    = var.enable_private_networking ? module.network[0].vnet_id : ""
   tags                       = merge(local.tags, { "fdai:component" = "mandatory-35-monitoring" })
 }
 

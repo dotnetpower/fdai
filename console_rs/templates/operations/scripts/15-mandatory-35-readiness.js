@@ -154,19 +154,78 @@
         tbody.replaceChildren(frag);
       }
 
+      function overallStatusMeta(st) {
+        switch (String(st || "unobserved")) {
+          case "healthy_with_prerequisites_verified":
+            return ["live", tr("준비 완료(선행조건 확인 필요)", "Verified (Check Prereqs)")];
+          case "disabled_by_policy":
+            return ["crit", tr("정책 비활성화", "Disabled by Policy")];
+          case "policy_load_failed":
+            return ["crit", tr("정책 로드 실패", "Policy Load Failed")];
+          case "degraded_telemetry_silence":
+            return ["crit", tr("24h 수집 침묵", "Telemetry Silence")];
+          case "degraded_persistence":
+            return ["sre", tr("영속 저장소 저하", "Persistence Degraded")];
+          case "needs_configuration":
+            return ["sre", tr("정책·허용목록 설정 필요", "Needs Configuration")];
+          case "warming_up_or_partial":
+            return ["sre", tr("워밍업·부분 관측", "Warming Up / Partial")];
+          case "offline_catalog_only":
+            return ["neutral", tr("오프라인 카탈로그", "Offline Catalog Only")];
+          default:
+            return ["neutral", tr("미관측", "Unobserved")];
+        }
+      }
+
+      function renderSummaryBadges() {
+        const badges = document.getElementById("mandatory35SummaryBadges");
+        if (!badges || !m35Cache) return;
+        const data = m35Cache;
+        const live = Boolean(data.live_observer_connected);
+        const [stTone, stLabel] = overallStatusMeta(data.overall_status);
+        badges.replaceChildren(
+          mkBadge(stTone, stLabel, true),
+          mkBadge(live ? "live" : "neutral", live ? tr("실시간 옵저버 연결", "Live Observer") : tr("오프라인 카탈로그", "Offline Catalog"), true),
+          mkBadge("neutral", `${tr("전체", "Total")} ${data.total_controls_registered ?? 35}`, false),
+          mkBadge((data.blocker_count ?? 0) > 0 ? "crit" : "live", `${tr("차단", "Blockers")} ${data.blocker_count ?? 0}`, true),
+          mkBadge((data.warning_count ?? 0) > 0 ? "sre" : "live", `${tr("주의", "Warnings")} ${data.warning_count ?? 0}`, true),
+          mkBadge("sre", `${tr("설정필요", "Needs Config")} ${data.needs_configuration_count ?? 0}`, false),
+          mkBadge("neutral", `${tr("미관측", "Unobserved")} ${data.unobserved_count ?? 0}`, false)
+        );
+      }
+
       function wireFilters() {
         const wrap = document.getElementById("mandatory35Filters");
-        if (!wrap || wrap.dataset.bound === "1") return;
-        wrap.dataset.bound = "1";
-        wrap.addEventListener("click", (ev) => {
-          const btn = ev.target && ev.target.closest ? ev.target.closest("[data-m35-filter]") : null;
-          if (!btn) return;
-          m35Filter = String(btn.getAttribute("data-m35-filter") || "all");
-          wrap.querySelectorAll("[data-m35-filter]").forEach((el) => {
-            el.classList.toggle("is-active", el === btn);
+        if (wrap && wrap.dataset.bound !== "1") {
+          wrap.dataset.bound = "1";
+          wrap.addEventListener("click", (ev) => {
+            const btn = ev.target && ev.target.closest ? ev.target.closest("[data-m35-filter]") : null;
+            if (!btn) return;
+            m35Filter = String(btn.getAttribute("data-m35-filter") || "all");
+            wrap.querySelectorAll("[data-m35-filter]").forEach((el) => {
+              el.classList.toggle("is-active", el === btn);
+            });
+            renderControls();
           });
-          renderControls();
-        });
+        }
+        const refreshBtn = document.getElementById("mandatory35RefreshBtn");
+        if (refreshBtn && refreshBtn.dataset.bound !== "1") {
+          refreshBtn.dataset.bound = "1";
+          refreshBtn.addEventListener("click", () => {
+            hydrateMandatory35Readiness();
+          });
+        }
+      }
+
+      function rerenderAll() {
+        const refreshBtn = document.getElementById("mandatory35RefreshBtn");
+        if (refreshBtn) {
+          refreshBtn.textContent = tr("새로고침", "Refresh");
+        }
+        if (!m35Cache) return;
+        renderSummaryBadges();
+        renderAdvisories();
+        renderControls();
       }
 
       async function hydrateMandatory35Readiness() {
@@ -179,21 +238,32 @@
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
           m35Cache = data;
-          const live = Boolean(data.live_observer_connected);
-          badges.replaceChildren(
-            mkBadge(live ? "live" : "neutral", live ? tr("실시간 옵저버 연결", "Live Observer") : tr("오프라인 카탈로그", "Offline Catalog"), true),
-            mkBadge("neutral", `${tr("전체", "Total")} ${data.total_controls_registered ?? 35}`, false),
-            mkBadge((data.blocker_count ?? 0) > 0 ? "crit" : "live", `${tr("차단", "Blockers")} ${data.blocker_count ?? 0}`, true),
-            mkBadge((data.warning_count ?? 0) > 0 ? "sre" : "live", `${tr("주의", "Warnings")} ${data.warning_count ?? 0}`, true),
-            mkBadge("sre", `${tr("설정필요", "Needs Config")} ${data.needs_configuration_count ?? 0}`, false),
-            mkBadge("neutral", `${tr("미관측", "Unobserved")} ${data.unobserved_count ?? 0}`, false)
-          );
-          renderAdvisories();
-          renderControls();
+          rerenderAll();
         } catch (_err) {
-          badges.replaceChildren(mkBadge("neutral", tr("필수 35개 준비도 조회 불가", "Readiness Unavailable"), true));
+          badges.replaceChildren(mkBadge("crit", tr("필수 35개 준비도 조회 불가", "Readiness Unavailable"), true));
+          tbody.replaceChildren(
+            domEl(
+              "tr",
+              null,
+              domEl("td", {
+                colSpan: 5,
+                className: "ops-muted",
+                text: tr(
+                  "필수 35개 보안 관제 준비도 API 조회에 실패했습니다. 네트워크 또는 Control Plane 상태를 확인한 뒤 새로고침하세요.",
+                  "Failed to load Mandatory 35-Control Readiness API. Verify Control Plane connectivity and refresh."
+                ),
+              })
+            )
+          );
         }
       }
+
+      window.addEventListener("fdai:locale-change", rerenderAll);
+      window.addEventListener("fdai:panelchange", (ev) => {
+        if (!ev || !ev.detail || ev.detail.panelId === "detection-readiness") {
+          hydrateMandatory35Readiness();
+        }
+      });
 
       hydrateMandatory35Readiness();
     })();

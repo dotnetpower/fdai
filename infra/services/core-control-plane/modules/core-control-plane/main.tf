@@ -7,6 +7,9 @@ locals {
     local.stewardship_gitops_enabled && var.stewardship_gitops.auth_mode == "static_token"
   )
   license_enabled = trimspace(var.license.token_secret_id) != ""
+  mandatory_monitoring_webhook_secret_enabled = (
+    var.mandatory_monitoring.enabled && trimspace(var.mandatory_monitoring.webhook_token_secret_id) != ""
+  )
   # The key only makes handle encryption possible; the conversation.result_handles.enabled
   # runtime setting alone decides whether follow-up questions use it.
   result_handles_enabled = trimspace(var.result_handles.key_secret_id) != ""
@@ -77,6 +80,10 @@ module "container_app" {
     name                = "capability-license-token"
     identity            = var.identity.resource_id
     key_vault_secret_id = var.license.token_secret_id
+    }] : [], local.mandatory_monitoring_webhook_secret_enabled ? [{
+    name                = "mandatory-monitoring-webhook-token"
+    identity            = var.identity.resource_id
+    key_vault_secret_id = var.mandatory_monitoring.webhook_token_secret_id
   }] : [])
   environment = concat([
     { name = "FDAI_STATE_STORE_DSN", secret_name = "database-dsn" },
@@ -220,6 +227,15 @@ module "container_app" {
     ], (!var.operating_intent_source.enabled
     || var.operating_intent_source.revalidate_seconds == 0) ? [] : [
     { name = "FDAI_OPERATING_INTENT_SOURCE_REVALIDATE_SECONDS", value = tostring(var.operating_intent_source.revalidate_seconds) },
+    ], !var.mandatory_monitoring.enabled ? [] : [
+    { name = "FDAI_MANDATORY_MONITORING_ENABLED", value = "true" },
+    { name = "FDAI_MANDATORY_SCHEDULER_ENABLED", value = var.mandatory_monitoring.scheduler_enabled ? "true" : "false" },
+    { name = "FDAI_MANDATORY_KUDU_PROBE_ENABLED", value = var.mandatory_monitoring.kudu_probe_enabled ? "true" : "false" },
+    ], (!var.mandatory_monitoring.enabled
+    || trimspace(var.mandatory_monitoring.policy_json) == "") ? [] : [
+    { name = "FDAI_MANDATORY_POLICY_JSON", value = var.mandatory_monitoring.policy_json },
+    ], !local.mandatory_monitoring_webhook_secret_enabled ? [] : [
+    { name = "FDAI_MANDATORY_WEBHOOK_TOKEN", secret_name = "mandatory-monitoring-webhook-token" },
   ])
   health            = var.health
   scaling           = var.scaling

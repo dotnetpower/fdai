@@ -393,3 +393,15 @@ variable "operating_intent_source" {
     error_message = "operating_intent_source.generation MUST be an integer of 1 or more."
   }
 }
+
+variable "mandatory_monitoring" {
+  description = "Optional FDAI Mandatory 35-Control Security Monitoring runtime binding for the HTTP core-control-plane service (P4-04)."
+  type = object({
+    enabled                 = optional(bool, false)
+    scheduler_enabled       = optional(bool, true)
+    kudu_probe_enabled      = optional(bool, false)
+    policy_json             = optional(string, "")
+    webhook_token_secret_id = optional(string, "")
+  })
+  default = {}
+}
