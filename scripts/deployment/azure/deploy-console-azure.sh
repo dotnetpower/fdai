@@ -2211,11 +2211,24 @@ ensure_private_endpoint_and_dns() {
       --private-connection-resource-id "$target_id" \
       --group-id "$group_id" --connection-name "$psc_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
-  local zone_id
+  local zone_id existing_dzg_id dzg_created=0
   zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
-  if ! az network private-endpoint dns-zone-group show -g "$RG" --endpoint-name "$pe_name" -n default >/dev/null 2>&1; then
+  existing_dzg_id="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" --query "[?name=='default'].id | [0]" -o tsv 2>/dev/null || true)"
+  if [[ -z "$existing_dzg_id" ]]; then
     az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
       -n default --private-dns-zone "$zone_id" --zone-name "$group_id" -o none
+    dzg_created=1
+  fi
+  if [[ "$dzg_created" -eq 1 ]]; then
+    for _ in $(seq 1 10); do
+      local rec_cnt
+      rec_cnt="$(az network private-dns record-set a list -g "$dns_rg" -z "$zone_name" --query 'length(@)' -o tsv 2>/dev/null || echo 0)"
+      if [[ "${rec_cnt:-0}" =~ ^[1-9][0-9]*$ ]]; then
+        sleep 10
+        break
+      fi
+      sleep 3
+    done
   fi
   for _ in $(seq 1 10); do
     local pe_state
