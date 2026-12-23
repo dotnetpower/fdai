@@ -140,7 +140,7 @@ impl BootstrapDefaults {
         let region = std::env::var("FDAI_BOOTSTRAP_REGION")
             .ok()
             .filter(|s| is_valid_azure_region(s))
-            .unwrap_or_else(|| String::from("westus3"));
+            .unwrap_or_else(|| String::from("koreacentral"));
         let runtime_platform = match std::env::var("FDAI_BOOTSTRAP_RUNTIME")
             .unwrap_or_default()
             .trim()

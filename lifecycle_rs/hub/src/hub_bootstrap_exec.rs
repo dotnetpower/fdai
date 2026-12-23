@@ -454,6 +454,12 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
+    if lower.contains("requestdisallowedbypolicy")
+        || lower.contains("disallowedbypolicy")
+        || lower.contains("policyviolation")
+    {
+        return crate::hub_bootstrap_tags::classify_policy_denial(log_text, error_detail);
+    }
     let error_lower = error_detail.as_deref().unwrap_or("").to_ascii_lowercase();
     let has_quota_error = lower.contains("skunotavailable")
         || lower.contains("quotaexceeded")
@@ -465,16 +471,11 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         || lower.contains("failed to provision postgresql flexible server")
         || (error_lower.contains("quota")
             && !error_lower.contains("--law-daily-quota-gb")
-            && !error_lower.contains("--quota "));
+            && !error_lower.contains("--quota ")
+            && !error_lower.contains("quota=1gb"));
     if has_quota_error {
         let (rem_en, rem_ko) = stages::quota_remediation_messages(&lower);
         return simple_failure("quota_or_sku_unavailable", true, rem_en, rem_ko, error_detail, None);
-    }
-    if lower.contains("requestdisallowedbypolicy")
-        || lower.contains("disallowedbypolicy")
-        || lower.contains("policyviolation")
-    {
-        return crate::hub_bootstrap_tags::classify_policy_denial(log_text, error_detail);
     }
     if let Some(rg_diag) = crate::hub_bootstrap_permissions::classify_rg_creation_handoff(
         handoff_tag, &lower, error_detail.clone(), handoff_cmds.clone(),
@@ -586,6 +587,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_pending_delete_failure(&lower) {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
+    }
     if lower.contains("password authentication failed") || lower.contains("postgresql migration failed") {
         return simple_failure(
             "database_migration_or_auth",
@@ -595,6 +599,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             error_detail,
             None,
         );
+    }
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_db_readiness_or_migration_failure(&lower) {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
     }
     if lower.contains("fdai_immutable_drift")
         || lower.contains("cannot be converted to --network-mode")

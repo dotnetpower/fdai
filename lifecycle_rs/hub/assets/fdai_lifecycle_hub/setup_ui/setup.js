@@ -754,7 +754,7 @@
     const selVal = ($("region")?.value || "").trim().toLowerCase();
     if (regionManuallyEdited && selVal) return selVal;
     if (qRegion) return qRegion;
-    return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || selVal || "westus3";
+    return status?.review?.target?.region || status?.telemetry?.region || status?.guided_profile?.region || selVal || "koreacentral";
   };
   const updateThemeToggleUi = () => {
     const btn = $("theme-toggle");
@@ -1558,7 +1558,7 @@
       uksouth: "uks", ukwest: "ukw", westcentralus: "wcus", westeurope: "weu",
       westindia: "win", westus: "wus", westus2: "wus2", westus3: "wus3",
     };
-    const r = String(region || "westus3").trim().toLowerCase();
+    const r = String(region || "koreacentral").trim().toLowerCase();
     return map[r] || "";
   }
   function composeDelimited(parts, delim) {
@@ -2608,7 +2608,7 @@
       return `rg-fdai-hub-${regShort}`;
     }
     const rtSlug = runtimeVal === "container-apps" ? "aca" : "aks";
-    const regSlug = String(regionVal || "westus3").trim().toLowerCase() || "westus3";
+    const regSlug = String(regionVal || "koreacentral").trim().toLowerCase() || "koreacentral";
     const srvDefault = status?.guided_profile?.default_resource_group;
     if (typeof srvDefault === "string" && srvDefault.trim()) {
       const m = srvDefault.match(/^rg-fdai-(aca|aks)-([a-z0-9]+)(-[a-f0-9]{6})?$/);
@@ -3435,7 +3435,7 @@
     const account = status?.accounts?.[0] || null;
     const runtimeVal = target.runtime_platform || profile.runtime_platform || "container-apps";
     const dbVal = target.database_placement || profile.database_placement || (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-flex");
-    const regionVal = target.region || profile.region || "westus3";
+    const regionVal = target.region || profile.region || "koreacentral";
     const editionVal = target.edition || profile.edition || "lite-observe-alert";
     const effRg = getEffectiveResourceGroup(runtimeVal, regionVal);
     const rgName = target.resource_group || profile.resource_group || effRg.value;
@@ -3731,7 +3731,7 @@
         const acc = status.accounts?.[0];
         const rt = exec.runtime_platform || status?.guided_profile?.runtime_platform || "container-apps";
         const db = exec.database_placement || status?.guided_profile?.database_placement || "postgres-aca";
-        const reg = exec.region || status?.guided_profile?.region || status?.telemetry?.region || "westus3";
+        const reg = exec.region || status?.guided_profile?.region || status?.telemetry?.region || "koreacentral";
         const rg = exec.resource_group || status?.last_decision?.resource_group || status?.guided_profile?.resource_group || computeDefaultResourceGroup(rt, reg);
         const vnetName = status?.last_decision?.vnet_name ?? status?.guided_profile?.effective_vnet_name ?? status?.guided_profile?.vnet_name;
         const vnetCidr = status?.last_decision?.vnet_cidr ?? status?.guided_profile?.vnet_cidr;

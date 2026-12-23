@@ -49,7 +49,7 @@ impl Default for RetainedExecutionPlan {
             runtime_platform: String::from("container-apps"),
             database_placement: String::from("postgres-aca"),
             deployment_mode: String::from("production"),
-            region: String::from("westus3"),
+            region: String::from("koreacentral"),
             subscription_id: None,
             resource_group: String::new(),
             resource_tags: std::collections::BTreeMap::new(),
@@ -326,6 +326,9 @@ fn apply_stage_progress_event(
     let total = stages.len();
     match event {
         StageProgressEvent::Started(st_id) => {
+            exec.completed_stages.retain(|c| c != &st_id);
+            exec.skipped_stages.retain(|c| c != &st_id);
+            exec.repaired_stages.retain(|c| c != &st_id);
             exec.current_stage = Some(st_id.clone());
             if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == st_id) {
                 t.status = String::from("active");

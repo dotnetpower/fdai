@@ -265,7 +265,7 @@ pub fn resolve_failed_stage(
         completed_stages.iter().any(|s| s == id) || skipped_stages.iter().any(|s| s == id)
     };
     if let Some(cur) = current_stage {
-        if find_deploy_stage(install_target, cur).is_some() && !is_done(cur) {
+        if find_deploy_stage(install_target, cur).is_some() {
             return Some(cur.to_string());
         }
     }
@@ -273,7 +273,10 @@ pub fn resolve_failed_stage(
     let mut done_set = std::collections::HashSet::new();
     for line in log_tail.lines() {
         match parse_stage_marker(line) {
-            Some(StageProgressEvent::Started(id)) => last_started = Some(id),
+            Some(StageProgressEvent::Started(id)) => {
+                done_set.remove(&id);
+                last_started = Some(id);
+            }
             Some(StageProgressEvent::Completed(id))
             | Some(StageProgressEvent::Skipped(id))
             | Some(StageProgressEvent::Repaired(id)) => {
@@ -283,7 +286,7 @@ pub fn resolve_failed_stage(
         }
     }
     if let Some(st) = last_started {
-        if find_deploy_stage(install_target, &st).is_some() && !done_set.contains(&st) && !is_done(&st) {
+        if find_deploy_stage(install_target, &st).is_some() && !done_set.contains(&st) {
             return Some(st);
         }
     }
@@ -511,13 +514,20 @@ pub(crate) fn strip_az_spinner_prefix(mut line: &str) -> &str {
     loop {
         let trimmed = line.trim_start();
         let bytes = trimmed.as_bytes();
-        if bytes.len() >= 9 && matches!(bytes[0], b'/' | b'|' | b'\\' | b'-') {
+        if bytes.len() >= 10 && matches!(bytes[0], b'/' | b'|' | b'\\' | b'-') {
             let after_spin = trimmed[1..].trim_start();
-            if let Some(rest) = after_spin.strip_prefix("Running") {
-                let rest = rest.trim_start_matches(['.', ' ', '\t']);
-                if rest.len() < trimmed.len() {
-                    line = rest;
-                    continue;
+            let after_word = after_spin
+                .strip_prefix("Running")
+                .or_else(|| after_spin.strip_prefix("Starting"))
+                .or_else(|| after_spin.strip_prefix("Finished"));
+            if let Some(after_word) = after_word {
+                let after_ws = after_word.trim_start();
+                if after_ws.starts_with("..") {
+                    let rest = after_ws.trim_start_matches(['.', ' ', '\t']);
+                    if rest.len() < trimmed.len() {
+                        line = rest;
+                        continue;
+                    }
                 }
             }
         }
@@ -637,6 +647,41 @@ pub(crate) fn classify_aca_managed_env_network_failure(
             "aca_managed_environment_network_error",
             "Azure Container Apps Managed Environment failed during Microsoft.Network provisioning (see error detail below). Check regional Public IP/VNet quotas, Azure Policy rules on the managed MC_* resource group, and subnet/NSG/UDR settings, or select another Azure region in Step 2.",
             "Azure Container Apps Managed Environment 생성 중 Microsoft.Network 리소스 구성에 실패했습니다(아래 오류 원문 참고). 해당 리전의 공용 IP·VNet 쿼터, MC_* 관리 리소스 그룹에 적용된 Azure Policy, 서브넷·NSG·UDR 설정을 확인하거나 2단계에서 다른 Azure 리전을 선택하세요.",
+        ))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn classify_pending_delete_failure(
+    lower: &str,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    if lower.contains("pending delete operation")
+        || (lower.contains("failedidentityoperation") && lower.contains("already exists"))
+    {
+        Some((
+            "transient_resource_pending_delete",
+            "An Azure resource deletion is still finalizing on the Managed Identity plane (Conflict: pending delete operation). Wait 30-60 seconds and resume safely.",
+            "이전 Azure 리소스 삭제가 관리 ID 컨트롤 플레인에서 아직 마무리 중입니다(Conflict: pending delete operation). 30~60초 후 안전하게 작업을 재개하세요.",
+        ))
+    } else {
+        None
+    }
+}
+
+pub(crate) fn classify_db_readiness_or_migration_failure(
+    lower: &str,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    if lower.contains("aca postgresql migration job did not succeed")
+        || lower.contains("private managed postgresql vnet migration job did not succeed")
+        || (lower.contains("self-hosted postgresql container app")
+            && (lower.contains("did not reach a ready revision") || lower.contains("failed provisioning")))
+        || lower.contains("did not respond to pg_isready")
+    {
+        Some((
+            "database_readiness_or_migration",
+            "PostgreSQL did not become ready or the ACA migration job failed (see the Container App revision status and logs above). Verify PostgreSQL readiness, volume mount, and network reachability, then resume safely.",
+            "PostgreSQL이 준비 상태에 도달하지 못했거나 ACA 마이그레이션 작업이 실패했습니다(위 Container App 리비전 상태 및 로그 참고). PostgreSQL 기동 상태, 스토리지 마운트, 네트워크 연결을 확인한 뒤 안전하게 작업을 재개하세요.",
         ))
     } else {
         None
