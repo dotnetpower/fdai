@@ -650,6 +650,7 @@ fn keyless_manual_incident_requests_get_distinct_incident_and_audit_identities()
 }
 
 mod incident_delivery;
+mod incident_lite_and_layout;
 
 #[tokio::test]
 async fn operations_create_incident_validates_and_proxies() -> Result<(), String> {

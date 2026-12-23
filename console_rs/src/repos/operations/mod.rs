@@ -10,7 +10,8 @@ mod hil_queue;
 mod security_scoring;
 #[allow(unused_imports)]
 pub(crate) use part1_parse_json_cell::{
-    infer_azure_gpu_model, is_synthetic_gpu_observation, is_vm_power_state_stopped,
+    collect_scope_subscriptions_from_effective, infer_azure_gpu_model,
+    is_synthetic_gpu_observation, is_vm_power_state_stopped,
 };
 #[allow(unused_imports)]
 pub(crate) use security_scoring::{

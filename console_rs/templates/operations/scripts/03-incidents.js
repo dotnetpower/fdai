@@ -371,12 +371,30 @@
       return { related, caution };
     }
 
+    function isLiteOpsMode() {
+      return typeof window._fdaiIsLiteOpsMode === "function" && window._fdaiIsLiteOpsMode();
+    }
+
+    function resolveFallbackSubUuid() {
+      const sel = document.getElementById("opsSubSelect");
+      if (sel && sel.options) {
+        const uuids = Array.from(sel.options)
+          .map((o) => String(o.value || "").trim())
+          .filter((v) => isAzureSubUuid(v));
+        if (uuids.length === 1) return uuids[0];
+      }
+      return "";
+    }
+
     function buildIncidentRemediationPlan(cur) {
       const ruleLow = String(cur.ruleId || "").toLowerCase();
       const rawTitleLow = String(cur.rawTitle || "").toLowerCase();
       const raw = `${rawTitleLow} ${ruleLow} ${String(cur.title || "").toLowerCase()}`;
       const rawSubCandidate = String(cur.rawSub || cur.sub || "").trim();
-      const subId = isAzureSubUuid(rawSubCandidate) ? rawSubCandidate : "<subscription-id>";
+      const fallbackSubUuid = !isAzureSubUuid(rawSubCandidate) ? resolveFallbackSubUuid() : "";
+      const subId = isAzureSubUuid(rawSubCandidate)
+        ? rawSubCandidate
+        : (fallbackSubUuid || "<subscription-id>");
       const rawResStr = String(cur.rawResource || cur.resource || "");
       const resLeaf = leafResourceName(rawResStr.replace(/^resource:/i, "") || "target-resource");
       const rgMatch = rawResStr.match(/\/resource-?groups?\/([^/]+)/i);
@@ -1563,6 +1581,7 @@ fi`,
     }
 
     function syncIncidentCounts() {
+      const liteOps = isLiteOpsMode();
       const scoped = INCIDENTS.filter((it) => matchesSub(it.sub));
       const counts = {
         all: scoped.length,
@@ -1571,17 +1590,24 @@ fi`,
         sre: scoped.filter((it) => it.tone !== "live" && it.tone !== "human").length,
         live: scoped.filter((it) => it.tone === "live").length,
       };
+      const reviewCnt = scoped.filter((it) => it.tone !== "live" && it.tone !== "human" && it.status === "조치 검토").length;
+      const sreLabel = liteOps
+        ? `조치 검토 ${counts.sre}`
+        : (reviewCnt > 0 ? `검토·대응 ${counts.sre}` : `대응 ${counts.sre}`);
       const labels = {
         all: `전체 ${counts.all}`,
         unresolved: `미해결 ${counts.unresolved}`,
         human: `승인 ${counts.human}`,
-        sre: `대응 ${counts.sre}`,
+        sre: sreLabel,
         live: `해결 ${counts.live}`,
       };
       document.querySelectorAll("[data-inc-filter]").forEach((btn) => {
         const k = btn.getAttribute("data-inc-filter") || "all";
+        if (k === "human") btn.hidden = liteOps;
         if (labels[k]) btn.textContent = labels[k];
       });
+      const bulkHilBtn = document.getElementById("incBulkHilBtn");
+      if (bulkHilBtn) bulkHilBtn.hidden = liteOps;
       const openCnt = counts.human + counts.sre;
       if (!isLiveDataMode() || hydratedPanels.has("incidents")) {
         setHubBadge("hubBadgeIncidents", String(openCnt), `진행 중 ${openCnt}건`);
@@ -1871,15 +1897,20 @@ fi`,
       const incAuditQuickUrl = buildSafeAuditHref(cur.lastSeq ? `audit-${cur.lastSeq}` : (cur.correlationId || cur.id), cur.rawResource || cur.id);
       const incInterveneOpen = Boolean(window._opsIncInterveneOpen);
 
+      const liteOps = isLiteOpsMode();
       const isResolved = cur.tone === "live" || cur.status === "해결됨";
       const hypUnconfirmed = !cur.hypothesis || /대기|미확정|추정|가능성|1차|진행 중|분석 중|조사 중|추적|초기 관측|in progress|pending|investigating/i.test(String(cur.hypothesis));
       const cleanSummarySentence = String(cur.summary || cleanTitle).trim().replace(/\.$/, "");
       const blufLine = isResolved
         ? `${cleanTitle} 건이 정상화되어 종결되었습니다. 사후 효과 검증과 기준선 유지 확인을 마쳤습니다.`
-        : `${cleanSummarySentence}. ${cur.linkedHil ? `자동 복구 전 담당자 승인(${cur.linkedHil})이 필요합니다.` : "정확한 원인을 확인한 뒤 필요 시 개입 메모 또는 승인 요청을 진행하세요."}`;
+        : (liteOps
+          ? `${cleanSummarySentence}. 아래 권장 조치안(Dry-Run · az CLI · Terraform)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요.`
+          : `${cleanSummarySentence}. ${cur.linkedHil ? `자동 복구 전 담당자 승인(${cur.linkedHil})이 필요합니다.` : (cur.isRuleConfirmed ? "규칙 기반 위반 원인과 권장 조치안(Dry-Run · az CLI · Terraform)이 준비되었습니다. 검토 후 승인 요청을 상정하거나 직접 조치하세요." : "정확한 원인을 확인한 뒤 필요 시 개입 메모 또는 승인 요청을 진행하세요.")}`);
       const blufActionLabel = isResolved
         ? "종결 완료 · 사후 검토"
-        : (cur.linkedHil ? `승인 결정 필요 · ${cur.linkedHil}` : "원인 확인 · 개입 검토");
+        : (liteOps
+          ? "조치 가이드 준비됨 · CLI/Terraform"
+          : (cur.linkedHil ? `승인 결정 필요 · ${cur.linkedHil}` : (cur.isRuleConfirmed ? "조치안 준비됨 · 검토 및 승인" : "원인 확인 · 개입 검토")));
       const incBriefText = isResolved
         ? [
             `[사후 검토 보고 · ${cur.id}] ${cleanTitle}`,
@@ -2014,6 +2045,27 @@ fi`,
       const incPlan = buildIncidentRemediationPlan(cur);
       const incTriageOpen = Boolean(window._opsIncTriageOpen);
 
+      const curStatusVal = isResolved
+        ? "resolved"
+        : (cur.status === "효과 확인 중"
+          ? "verifying"
+          : (cur.status === "대응 진행 중"
+            ? "responding"
+            : (cur.status === "조치 검토" ? "review" : "investigating")));
+      const incTriageStatusSelEl = domEl(
+        "select",
+        { className: "cs-select", id: "incTriageStatusSel", attrs: { "aria-label": "장애 상태 선택" } },
+        ...[
+          ["review", "조치 검토"],
+          ["investigating", "조사 중"],
+          ["responding", "대응 진행 중"],
+          ["verifying", "효과 확인 중"],
+          ["resolved", "해결 종결"],
+        ].map(([val, text]) =>
+          domEl("option", { value: val, attrs: val === curStatusVal ? { selected: "selected" } : undefined, text })
+        )
+      );
+
       const incTriageSection = domEl(
         "section",
         { className: "ops-inc-triage-bar", id: "incTriageBar", attrs: { "aria-label": "장애 상태·담당자·예외 및 에스컬레이션 관리" } },
@@ -2027,14 +2079,7 @@ fi`,
             domEl(
               "div",
               { className: "ops-inc-triage-row" },
-              domEl(
-                "select",
-                { className: "cs-select", id: "incTriageStatusSel", attrs: { "aria-label": "장애 상태 선택" } },
-                domEl("option", { value: "investigating", text: "조사 중" }),
-                domEl("option", { value: "responding", text: "대응 진행 중" }),
-                domEl("option", { value: "verifying", text: "효과 확인 중" }),
-                domEl("option", { value: "resolved", text: "해결 종결" })
-              ),
+              incTriageStatusSelEl,
               domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incApplyStatusBtn", attrs: { "data-no-float-open": "true" }, text: "상태 적용" })
             )
           ),
@@ -2300,7 +2345,7 @@ fi`,
                 domEl(
                   "div",
                   { className: "cs-brief-head" },
-                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "기준선 유지 및 후속 조치" : "권장 조치안 · Dry-Run 및 승인 상정" })),
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "기준선 유지 및 후속 조치" : (liteOps ? "권장 조치안 · Dry-Run 및 실행 가이드 (CLI · Terraform)" : "권장 조치안 · Dry-Run 및 승인 상정") })),
                   domEl("span", { className: "cs-brief-tag", text: incPlan.riskClass })
                 ),
                 domEl(
@@ -2367,14 +2412,23 @@ fi`,
                   domEl(
                     "div",
                     { className: "ops-inc-action-foot" },
-                    cur.linkedHil
-                      ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${cur.linkedHil})` })
-                      : domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청(HIL) 생성" }),
-                    domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" }),
+                    liteOps
+                      ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" })
+                      : (cur.linkedHil
+                        ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-jump-hil": cur.linkedHil, "data-no-float-open": "true", "data-action-surface": "navigate" }, text: `연결된 승인 요청 열기 (${cur.linkedHil})` })
+                        : domEl("button", { type: "button", className: "cs-btn cs-btn-sm cs-btn-accent", id: "incCreateHilBtn", attrs: { "data-no-float-open": "true", "data-action-risk": "write" }, text: "승인 요청(HIL) 생성" })),
+                    liteOps
+                      ? domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCardReprobeBtn", attrs: { "data-no-float-open": "true" }, text: "상태 재검증" })
+                      : domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCopyPlanCodeBtn", attrs: { "data-no-float-open": "true", "data-action-surface": "copy" }, text: incActionTab === "terraform" ? "Terraform 복사" : "az CLI 복사" }),
                     domEl("button", { type: "button", className: "cs-btn cs-btn-sm", id: "incCardEscalateBtn", attrs: { "data-no-float-open": "true" }, text: "Slack/Teams 공유" })
                   )
                 ),
-                domEl("p", { className: "cs-editorial-note", text: "권한 경계: 이 화면은 직접 클라우드 리소스를 변경하지 않습니다. 승인 요청(HIL) 상정 후 담당자 승인을 거쳐 격리 실행기에서만 수행됩니다." })
+                domEl("p", {
+                  className: "cs-editorial-note",
+                  text: liteOps
+                    ? "Lite 모드 안내: 관찰 및 조치 가이드 전용 환경입니다. 제공된 az CLI·Terraform으로 직접 조치한 뒤 '상태 재검증' 또는 다음 자동 수집 주기에 해소가 반영됩니다."
+                    : "권한 경계: 이 화면은 직접 클라우드 리소스를 변경하지 않습니다. 승인 요청(HIL) 상정 후 담당자 승인을 거쳐 격리 실행기에서만 수행됩니다.",
+                })
               )
             ),
             domEl(
@@ -2522,6 +2576,7 @@ fi`,
         }
       };
       document.getElementById("incReprobeBtn")?.addEventListener("click", (e) => runIncidentObservation("reprobe", e.currentTarget));
+      document.getElementById("incCardReprobeBtn")?.addEventListener("click", (e) => runIncidentObservation("reprobe", e.currentTarget));
       document.getElementById("incReanalyzeBtn")?.addEventListener("click", (e) => runIncidentObservation("reanalyze", e.currentTarget));
 
       const submitGovernedTriage = async (payload, btn, successMsg, onLocalApply) => {
@@ -2562,7 +2617,7 @@ fi`,
       document.getElementById("incApplyStatusBtn")?.addEventListener("click", async (e) => {
         const btn = e.currentTarget;
         const stVal = document.getElementById("incTriageStatusSel")?.value || "responding";
-        const stTextMap = { investigating: "조사 중", responding: "대응 진행 중", verifying: "효과 확인 중", resolved: "해결됨" };
+        const stTextMap = { review: "조치 검토", investigating: "조사 중", responding: "대응 진행 중", verifying: "효과 확인 중", resolved: "해결됨" };
         const reason = `운영자가 장애 상태를 '${stTextMap[stVal] || stVal}'(으)로 전환했습니다.`;
         if (!await confirmOpsAction({
           button: btn, target: `${cur.id} · ${cur.title}`,
@@ -2577,7 +2632,39 @@ fi`,
             cur.status = stTextMap[stVal] || cur.status;
             cur.tone = stVal === "resolved" ? "live" : (cur.tone === "live" ? "sre" : cur.tone);
             const leadWho = hActor((cur.agents && cur.agents[0]) || "Heimdall");
-            if (stVal === "resolved") {
+            if (liteOps) {
+              if (stVal === "resolved") {
+                cur.phases = [
+                  { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadWho },
+                  { n: "2. 조치 가이드", st: "done", badge: "확인 완료", tone: "live", who: "운영자 · CLI/Terraform" },
+                  { n: "3. 해소 재검증", st: "done", badge: "검증됨", tone: "live", who: "상태 재검증 · 자동 수집" },
+                ];
+              } else if (stVal === "verifying") {
+                cur.phases = [
+                  { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadWho },
+                  { n: "2. 조치 가이드", st: "done", badge: "적용 완료", tone: "live", who: "운영자 · CLI/Terraform" },
+                  { n: "3. 해소 재검증", st: "current", badge: "효과 확인 중", tone: "sre", who: "상태 재검증 · 자동 수집" },
+                ];
+              } else if (stVal === "responding") {
+                cur.phases = [
+                  { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadWho },
+                  { n: "2. 조치 가이드", st: "current", badge: "대응 진행 중", tone: "sre", who: "운영자 · CLI/Terraform" },
+                  { n: "3. 해소 재검증", st: "wait", badge: "예정", tone: "neutral", who: "상태 재검증 · 자동 수집" },
+                ];
+              } else if (stVal === "review") {
+                cur.phases = [
+                  { n: "1. 탐지·관측", st: "done", badge: "규칙 확인", tone: "live", who: leadWho },
+                  { n: "2. 조치 가이드", st: "current", badge: "조치 검토", tone: "sre", who: "CLI · Terraform 준비됨" },
+                  { n: "3. 해소 재검증", st: "wait", badge: "대기", tone: "neutral", who: "상태 재검증 · 자동 수집" },
+                ];
+              } else {
+                cur.phases = [
+                  { n: "1. 탐지·관측", st: "current", badge: "조사 중", tone: "sre", who: leadWho },
+                  { n: "2. 조치 가이드", st: "wait", badge: "준비 시", tone: "neutral", who: "운영자 · CLI/Terraform" },
+                  { n: "3. 해소 재검증", st: "wait", badge: "예정", tone: "neutral", who: "상태 재검증 · 자동 수집" },
+                ];
+              }
+            } else if (stVal === "resolved") {
               cur.phases = [
                 { n: "1. 조사", st: "done", badge: "완료", tone: "live", who: leadWho },
                 { n: "2. 승인", st: "done", badge: "해당 완료", tone: "live", who: hActor("Var") },
@@ -2596,6 +2683,13 @@ fi`,
                 { n: "1. 조사", st: "done", badge: "수집됨", tone: "live", who: leadWho },
                 { n: "2. 승인", st: "done", badge: "확인됨", tone: "live", who: hActor("Var") },
                 { n: "3. 대응", st: "current", badge: "조치 중", tone: "sre", who: hActor("Thor") },
+                { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
+              ];
+            } else if (stVal === "review") {
+              cur.phases = [
+                { n: "1. 조사", st: "done", badge: "규칙 확인", tone: "live", who: leadWho },
+                { n: "2. 조치·승인", st: "current", badge: "조치 검토", tone: "sre", who: `권장안 준비 · ${hActor("Var")}` },
+                { n: "3. 대응", st: "wait", badge: "대기", tone: "neutral", who: hActor("Thor") },
                 { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
               ];
             } else {

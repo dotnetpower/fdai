@@ -811,7 +811,8 @@
     .ops-gauge-head strong { font-variant-numeric: tabular-nums; }
 
     /* 3-Pane Inbox Enhancements (Incidents & HIL Queue) */
-    .ops-wb-list-status { font-size: 12px; color: var(--cs-text-soft); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .ops-wb-list-status { font-size: 12px; color: var(--cs-text-soft); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 8px; }
+    .ops-wb-list-status #incListCount { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ops-wb-empty {
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius-sm);
@@ -984,17 +985,15 @@
     }
     .ops-inc-status-row {
       display: flex !important;
-      flex-wrap: nowrap !important;
-      gap: 3px !important;
-      overflow-x: auto;
-      scrollbar-width: none;
+      flex-wrap: wrap !important;
+      gap: 4px !important;
+      overflow-x: visible;
     }
-    .ops-inc-status-row::-webkit-scrollbar { display: none; }
     .ops-inc-status-row .wb-chip {
-      padding: 2px 5px !important;
+      padding: 3px 7px !important;
       font-size: 12px !important;
       white-space: nowrap;
-      flex-shrink: 0;
+      flex: 0 0 auto;
     }
     .panel-view[data-panel-id="incidents"] .cs-inbox-filter-toggle,
     .panel-view[data-panel-id="incidents"] [data-ops-filter-bar] {
@@ -1071,13 +1070,41 @@
       flex-direction: column;
       align-items: flex-end;
       gap: 6px;
-      flex-shrink: 0;
+      flex: 0 1 auto;
+      max-width: 100%;
     }
     .ops-inc-bluf-subbtns {
       display: flex;
       flex-wrap: wrap;
       justify-content: flex-end;
       gap: 4px;
+      max-width: 100%;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .cs-bluf-main {
+      flex: 1 1 280px;
+      min-width: 0;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .cs-wb-actions {
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      max-width: 100%;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .cs-wb-title,
+    .wb-3pane[data-ops-wb="incidents"] .cs-wb-meta {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: keep-all;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .cs-brief-section {
+      min-width: 0;
+      max-width: 100%;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .cs-fact-row dd,
+    .wb-3pane[data-ops-wb="incidents"] .cs-editorial-row dd {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      word-break: keep-all;
     }
     .ops-inc-triage-bar {
       padding: 12px 14px;
@@ -1122,6 +1149,9 @@
       padding: 14px 16px;
       display: grid;
       gap: 12px;
+      min-width: 0;
+      max-width: 100%;
+      overflow: hidden;
     }
     .ops-inc-action-head {
       display: flex;
@@ -1129,6 +1159,16 @@
       align-items: flex-start;
       justify-content: space-between;
       gap: 10px;
+      min-width: 0;
+    }
+    .ops-inc-action-head > div:first-child {
+      flex: 1 1 240px;
+      min-width: 0;
+    }
+    .ops-inc-action-head .seg-group {
+      flex: 0 0 auto;
+      max-width: 100%;
+      flex-wrap: wrap;
     }
     .ops-inc-action-title {
       display: block;
@@ -1136,27 +1176,43 @@
       font-weight: 700;
       color: var(--cs-text);
       line-height: 1.4;
+      overflow-wrap: anywhere;
+      word-break: keep-all;
     }
     .ops-inc-action-meta {
       margin: 4px 0 0;
       font-size: 12px;
       color: var(--cs-text-soft);
-      line-height: 1.45;
+      line-height: 1.5;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     .ops-inc-diff-box {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
       gap: 8px;
       padding: 10px 12px;
       border: 1px solid var(--cs-hairline-soft);
       border-radius: var(--cs-radius-sm);
       background: var(--cs-card);
+      min-width: 0;
+      max-width: 100%;
     }
     .ops-inc-diff-col {
       display: grid;
       gap: 4px;
       min-width: 0;
+      max-width: 100%;
       align-content: start;
+    }
+    .ops-inc-diff-col .diff-line-del,
+    .ops-inc-diff-col .diff-line-add {
+      min-width: 0;
+      max-width: 100%;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+      line-height: 1.45;
     }
     .ops-inc-diff-lbl {
       font-size: 12px;
@@ -1216,6 +1272,8 @@
       border-radius: var(--cs-radius-sm);
       background: var(--cs-card);
       overflow: hidden;
+      min-width: 0;
+      max-width: 100%;
     }
     .ops-inc-code-head {
       display: flex;
@@ -1257,11 +1315,15 @@
     }
     .ops-inc-sg-chip {
       font-size: 12px;
+      line-height: 1.4;
       color: var(--cs-text-soft);
-      padding: 3px 8px;
+      padding: 4px 9px;
       border: 1px solid var(--cs-hairline-soft);
-      border-radius: 999px;
+      border-radius: 8px;
       background: var(--cs-card);
+      max-width: 100%;
+      overflow-wrap: anywhere;
+      word-break: keep-all;
     }
     .ops-inc-action-foot {
       display: flex;
@@ -1329,17 +1391,14 @@
     }
     .ops-inc-sev-row {
       display: flex;
-      flex-wrap: nowrap;
-      gap: 3px;
-      overflow-x: auto;
-      scrollbar-width: none;
+      flex-wrap: wrap;
+      gap: 4px;
     }
-    .ops-inc-sev-row::-webkit-scrollbar { display: none; }
     .ops-inc-sev-row .wb-chip {
-      padding: 2px 6px;
+      padding: 2px 7px;
       font-size: 12px;
       white-space: nowrap;
-      flex-shrink: 0;
+      flex: 0 0 auto;
     }
     .ops-inc-impact-pill {
       display: inline-flex;
@@ -1379,6 +1438,8 @@
     }
     .ops-inc-shell {
       width: 100%;
+      min-width: 0;
+      max-width: 100%;
       display: grid;
       gap: 12px;
     }
@@ -1449,7 +1510,7 @@
     }
     .wb-3pane[data-ops-wb="incidents"] .wb-center-body,
     .wb-3pane[data-ops-wb="hil-queue"] .wb-center-body {
-      padding: 18px 24px 28px;
+      padding: 18px 24px 64px;
     }
     /* 1. Flat top metadata bar (hairline dividers only, no boxed cards) */
     .ops-inc-meta-strip {
@@ -1490,8 +1551,10 @@
       padding: 0 0 10px;
       border-bottom: 1px solid var(--cs-hairline-soft);
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
       gap: 8px;
+      min-width: 0;
+      max-width: 100%;
     }
     .ops-inc-step {
       display: grid;
