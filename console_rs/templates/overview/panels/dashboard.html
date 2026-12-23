@@ -201,7 +201,7 @@
       <button type="button" class="signal-chip" data-action-surface="sidebar" data-drawer-title="prod-aks-02 CPU 포화 예측 (+5m)" data-drawer-meta="SRE 예측 4건 중 최우선" data-drawer-facts="대상|prod-aks-02;산출 방식|EWMA 최근 추세 가중 + 14일 주기;선행 시간|+5분" data-drawer-body="노드 풀 CPU 85% 초과 예상: 사전 자동 확장 기준을 검토할 수 있습니다." data-drawer-href="/overview/resources" data-drawer-href-label="리소스 현황에서 확인 →"><span class="cs-dot" style="background:var(--sig-sre)"></span>prod-aks-02 CPU 예측 (+5m)</button>
       <button type="button" class="signal-chip" data-action-surface="sidebar" data-drawer-title="kv-prod-kr 방화벽 예외 만료 외 7건" data-drawer-meta="잠재 보안 취약점 8건" data-drawer-facts="치명|1건;높음|7건;정책 위반|0건" data-drawer-body="권한 과다 부여 및 만료 예정 인증서 8건을 사전에 격리 분석했습니다." data-drawer-href="/operations/code-security" data-drawer-href-label="보안 취약점 목록 보기 →"><span class="cs-dot" style="background:var(--sig-sec)"></span>kv-prod-kr 예외 만료 (보안 8건)</button>
     </div>
-    <div class="decision-ticker" role="status" aria-live="polite">
+    <div class="decision-ticker" aria-live="off">
       <img class="ov-agent-ico" src="/agent-icons/heimdall.svg" alt="" aria-hidden="true" loading="lazy" decoding="async">
       <span class="ov-num-cell">19:41:12</span>
       <span class="cs-badge tone-live"><span class="cs-dot"></span>자동 처리</span>

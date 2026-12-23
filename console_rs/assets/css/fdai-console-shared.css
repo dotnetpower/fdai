@@ -4034,8 +4034,9 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
 .panel-view[data-panel-id="dashboard"] .kpi-foot {
   padding-top: 5px;
   font-size: 12px;
-  flex-wrap: nowrap;
-  gap: 8px;
+  /* Wrap the two footer facts onto separate lines instead of ellipsizing counts away. */
+  flex-wrap: wrap;
+  gap: 2px 8px;
 }
 .panel-view[data-panel-id="dashboard"] .kpi-foot > span {
   white-space: nowrap;

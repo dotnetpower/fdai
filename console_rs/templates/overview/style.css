@@ -472,6 +472,8 @@
       font-size: 12px;
       line-height: 1;
       padding: 3px 7px;
+      min-width: 28px;
+      min-height: 28px;
       cursor: pointer;
     }
     .ov-gl-zoom-btn:hover,
@@ -606,11 +608,26 @@
       font-weight: 700;
     }
     .ov-kind-rg { color: #0284c7; }
-    .ov-kind-compute { color: #10b981; }
+    /* Legend glyphs are graphical objects: keep >= 3:1 against the card (WCAG 1.4.11). */
+    .ov-kind-compute { color: #059669; }
     .ov-kind-network { color: #0d9488; }
     .ov-kind-identity { color: #4f46e5; }
     .ov-kind-delete { color: #dc5a47; }
-    .ov-kind-pulse { color: #77a8a2; font-size: 12px; }
+    .ov-kind-pulse { color: #4d8780; font-size: 12px; }
+    .panel-view[data-panel-id="dashboard"] .ov-row-ref {
+      /* Keep the identifier whole; the label ellipsizes first. */
+      flex: none;
+      color: var(--cs-text-soft);
+      font-size: 12px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .panel-view[data-panel-id="dashboard"] .ov-rel-age:not(:empty) {
+      display: block;
+      color: var(--cs-text-soft);
+      font-size: 11.5px;
+    }
     [data-theme="dark"] .ov-kind-rg { color: #38bdf8; }
     [data-theme="dark"] .ov-kind-compute { color: #34d399; }
     [data-theme="dark"] .ov-kind-network { color: #2dd4bf; }

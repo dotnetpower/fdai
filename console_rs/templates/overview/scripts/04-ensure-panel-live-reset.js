@@ -778,7 +778,9 @@
           const h = st.height;
           const xLeft = PAD_LEFT;
           const xRight = w - PAD_RIGHT;
-          const xDiv = Math.round(xLeft + (xRight - xLeft) * 0.79);
+          // Narrow the +5m forecast lane while no forecast model is connected.
+          const divFrac = st.forecastPts && st.forecastPts.length ? 0.79 : 0.86;
+          const xDiv = Math.round(xLeft + (xRight - xLeft) * divFrac);
           const yTop = PAD_TOP;
           const yBot = h - PAD_BOTTOM;
           const bandStep = (yBot - yTop) / 4;
@@ -1093,6 +1095,16 @@
           const enabledSeries = activeSeriesSet();
           const out = [];
           const plotW = Math.max(1, g.xDiv - g.xLeft);
+          // Long windows (24h/7d/30d) pack thousands of markers into the same width; shrink
+          // markers and stagger offsets with on-screen density so clusters stay readable.
+          let inView = 0;
+          for (let idx = 0; idx < st.points.length; idx += 1) {
+            const pt = st.points[idx];
+            if (!enabledSeries.has(pt.sKey)) continue;
+            const ratio = (pt.epochMs - st.viewStartMs) / spanMs;
+            if (ratio >= 0 && ratio <= 1) inView += 1;
+          }
+          const densityScale = Math.max(0.45, Math.min(1, Math.sqrt((plotW / 6) / Math.max(1, inView))));
 
           for (let idx = 0; idx < st.points.length; idx += 1) {
             const pt = st.points[idx];
@@ -1100,11 +1112,11 @@
             const ratio = (pt.epochMs - st.viewStartMs) / spanMs;
             if (ratio < -0.04 || ratio > 1.04) continue;
             const vis = resolvePointVisual(pt, pal);
-            const cx = g.xLeft + ratio * plotW + (pt.offX || 0);
-            const r = vis.r;
+            const cx = g.xLeft + ratio * plotW + (pt.offX || 0) * densityScale;
+            const r = vis.r * densityScale;
             const padMargin = r * 2.5;
             if (cx < g.xLeft - padMargin || cx > g.xDiv + padMargin) continue;
-            const cy = Math.max(g.yTop + 10, Math.min(g.yBot - 8, g.bandY[pt.band] + (pt.offY || 0)));
+            const cy = Math.max(g.yTop + 10, Math.min(g.yBot - 8, g.bandY[pt.band] + (pt.offY || 0) * densityScale));
             const leftFade = Math.max(0, Math.min(1, (cx - (g.xLeft - 4)) / 24));
             const rightFade = Math.max(0, Math.min(1, ((g.xDiv + 8) - cx) / 14));
             const alpha = leftFade * rightFade;
