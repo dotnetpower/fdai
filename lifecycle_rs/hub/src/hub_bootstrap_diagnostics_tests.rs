@@ -389,8 +389,20 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
     );
     assert!(
         script.contains("Waiting for Microsoft Graph scope replication before preAuthorizedApplications PATCH")
-            && script.contains("az acr repository list -n \"$ACR_NAME\" -o none"),
-        "deploy-console-azure.sh must retry Graph preAuthorizedApplications PATCH on scope replication lag and poll private ACR data-plane readiness after unlocking"
+            && script.contains("az acr repository list -n \"$ACR_NAME\" -o none </dev/null"),
+        "deploy-console-azure.sh must retry Graph preAuthorizedApplications PATCH on scope replication lag and probe/poll private ACR data-plane readiness with stdin closed"
+    );
+    assert!(
+        script.contains("ACR_DATA_PLANE_UNREACHABLE=1")
+            && script.contains("strict private-only ARM import mode")
+            && script.contains("--public-network-enabled false --allow-trusted-services true"),
+        "deploy-console-azure.sh must only attempt temporary ACR public access when unreachable and fall back cleanly to private-only ARM import when Azure Policy blocks publicNetworkAccess"
+    );
+    assert!(
+        script.contains("validate_entra_client_secret")
+            && script.contains("AADSTS7000215")
+            && script.contains("concurrent requests"),
+        "deploy-console-azure.sh must validate Entra Easy Auth client secrets against OAuth2 before deployment and retry credential reset on transient Graph concurrency"
     );
 }
 

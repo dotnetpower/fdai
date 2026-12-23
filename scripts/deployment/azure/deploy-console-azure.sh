@@ -457,10 +457,12 @@ has_migrations_verified_tag() {
   [[ "$actual" == "$expected" ]]
 }
 
+ACR_DATA_PLANE_UNREACHABLE=0
 acr_has_tag() {
+  [[ "${ACR_DATA_PLANE_UNREACHABLE:-0}" == "1" ]] && return 1
   local repo="$1" tag="$2"
   az acr repository show-tags -n "$ACR_NAME" --repository "$repo" \
-    --query "[?@=='${tag}'] | [0]" -o tsv 2>/dev/null | grep -qx "$tag"
+    --query "[?@=='${tag}'] | [0]" -o tsv </dev/null 2>/dev/null | grep -qx "$tag"
 }
 ACTIVATE_EXISTING=0
 UPGRADE_EDITION_IN_PLACE=0
@@ -500,22 +502,59 @@ trap cleanup_resources EXIT
 
 temporarily_allow_acr_public_for_ops() {
   [[ -n "${ACR_RG:-}" && -n "${ACR_NAME:-}" ]] || return 0
+  # Probe ACR data-plane first (with stdin closed so 403 never prompts for Username:).
+  # If already reachable (public ACR or VNet/Private DNS path), never toggle publicNetworkAccess
+  # so strict Azure Policy denying publicNetworkAccess=Enabled is never violated.
+  if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
+    ACR_DATA_PLANE_UNREACHABLE=0
+    return 0
+  fi
   local cur_pub
-  cur_pub="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
+  cur_pub="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv </dev/null 2>/dev/null || echo Enabled)"
   if [[ "${cur_pub,,}" == "disabled" ]]; then
-    echo "[deploy-console-azure] Temporarily enabling public network access on private ACR '${ACR_NAME}' for image tag verification/import (will re-lock automatically)..."
-    az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled true -o none
+    echo "[deploy-console-azure] Private ACR '${ACR_NAME}' data-plane is not directly reachable; attempting temporary public access for tag checks (will re-lock automatically)..."
+    local _pub_err="" _pub_rc=0
+    set +e
+    _pub_err="$(az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled true -o none </dev/null 2>&1)"
+    _pub_rc=$?
+    set -e
+    if [[ "$_pub_rc" -ne 0 ]]; then
+      ACR_DATA_PLANE_UNREACHABLE=1
+      echo "[deploy-console-azure] NOTE: Temporary public access on private ACR '${ACR_NAME}' was blocked (likely Azure Policy or RBAC: ${_pub_err%%$'\n'*}); continuing in strict private-only ARM import mode (az acr import runs server-side without public access)." >&2
+      return 0
+    fi
     RESTORE_ACR_PRIVATE_ON_EXIT=1
     RESTORE_ACR_RG="$ACR_RG"
     RESTORE_ACR_NAME="$ACR_NAME"
     local _acr_wait
     for _acr_wait in $(seq 1 12); do
-      if az acr repository list -n "$ACR_NAME" -o none >/dev/null 2>&1; then
-        break
+      if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
+        ACR_DATA_PLANE_UNREACHABLE=0
+        return 0
       fi
       sleep 3
     done
+    ACR_DATA_PLANE_UNREACHABLE=1
   fi
+}
+
+validate_entra_client_secret() {
+  local app_id="$1" tenant_id="$2" secret_val="$3"
+  [[ -n "$app_id" && -n "$tenant_id" && -n "$secret_val" ]] || return 1
+  local resp=""
+  resp="$(curl --proto '=https' --tlsv1.2 -sS -m 15 -X POST \
+    "https://login.microsoftonline.com/${tenant_id}/oauth2/v2.0/token" \
+    --data-urlencode "grant_type=client_credentials" \
+    --data-urlencode "client_id=${app_id}" \
+    --data-urlencode "client_secret=${secret_val}" \
+    --data-urlencode "scope=api://${app_id}/.default" 2>/dev/null || true)"
+  if [[ -z "$resp" ]]; then
+    return 0
+  fi
+  if [[ "$resp" == *"AADSTS7000215"* || "$resp" == *"AADSTS7000222"* || "$resp" == *"\"invalid_client\""* ]]; then
+    return 1
+  fi
+  return 0
 }
 
 restore_acr_private_if_temporarily_opened() {
@@ -2403,7 +2442,12 @@ if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
   fi
   if [[ -z "$ACR_RG" ]]; then
     az_tag_args_for_component "acr"
-    az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+    if [[ "$NETWORK_MODE" != "public" && "${BUILD_FROM_SOURCE:-0}" -eq 0 ]]; then
+      az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false \
+        --public-network-enabled false --allow-trusted-services true "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+    else
+      az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+    fi
     ACR_RG="$RG"
   else
     if [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then
@@ -4959,21 +5003,51 @@ MIG_PRIV_DOCKER_EOF
 
   patch_entra_app "$REDIRECTS_JSON"
 
+  ENTRA_SECRET=""
+  ENTRA_SECRET_FILE_WAS_STALE=0
   if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -r "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
-    ENTRA_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
-    az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
-  elif [[ -n "${EXISTING_ENTRA_AUTH_SECRET:-}" ]]; then
-    echo "[deploy-console-azure] Preserving existing ACA secret 'microsoft-provider-authentication-secret' on ${CA_CONSOLE_NAME} (idempotent rerun without Entra Graph secret reset)."
-    az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${EXISTING_ENTRA_AUTH_SECRET}" -o none
-  else
-    set +e
-    ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>&1)"
-    ENTRA_SECRET_RC=$?
-    set -e
-    if [[ "$ENTRA_SECRET_RC" -ne 0 ]]; then
+    CANDIDATE_SECRET="$(tr -d '\r\n' < "${FDAI_ENTRA_CLIENT_SECRET_FILE}")"
+    if validate_entra_client_secret "$APP_ID" "$TENANT_ID" "$CANDIDATE_SECRET"; then
+      ENTRA_SECRET="$CANDIDATE_SECRET"
+    else
+      ENTRA_SECRET_FILE_WAS_STALE=1
+      echo "[deploy-console-azure] WARN: Secret in FDAI_ENTRA_CLIENT_SECRET_FILE failed Entra OAuth2 validation for appId=${APP_ID} (stale/mismatched secret); attempting refresh or handoff." >&2
+    fi
+    unset CANDIDATE_SECRET
+  fi
+  if [[ -z "$ENTRA_SECRET" && -n "${EXISTING_ENTRA_AUTH_SECRET:-}" ]]; then
+    if validate_entra_client_secret "$APP_ID" "$TENANT_ID" "$EXISTING_ENTRA_AUTH_SECRET"; then
+      echo "[deploy-console-azure] Preserving existing validated ACA secret 'microsoft-provider-authentication-secret' on ${CA_CONSOLE_NAME} (idempotent rerun without Entra Graph secret reset)."
+      ENTRA_SECRET="$EXISTING_ENTRA_AUTH_SECRET"
+    else
+      echo "[deploy-console-azure] WARN: Existing ACA secret 'microsoft-provider-authentication-secret' on ${CA_CONSOLE_NAME} failed Entra OAuth2 validation for appId=${APP_ID}; rotating credential." >&2
+    fi
+  fi
+  if [[ -z "$ENTRA_SECRET" ]]; then
+    ENTRA_SECRET_RC=1
+    for _cred_attempt in 1 2 3 4 5; do
+      set +e
+      ENTRA_SECRET="$(az ad app credential reset --id "$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv 2>&1)"
+      ENTRA_SECRET_RC=$?
+      set -e
+      if [[ "$ENTRA_SECRET_RC" -eq 0 && -n "$ENTRA_SECRET" ]]; then
+        break
+      fi
+      if [[ "$ENTRA_SECRET" == *"concurrent requests"* || "$ENTRA_SECRET" == *"TooManyRequests"* || "$ENTRA_SECRET" == *"throttl"* ]]; then
+        echo "[deploy-console-azure] Waiting for transient Microsoft Graph concurrency before retrying credential reset (attempt ${_cred_attempt}/5)..." >&2
+        sleep 4
+        continue
+      fi
+      break
+    done
+    if [[ "$ENTRA_SECRET_RC" -ne 0 || -z "$ENTRA_SECRET" ]]; then
       SIGNED_IN_OID="$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)"
       OWNER_TARGET="${SIGNED_IN_OID:-${DEPLOYER_PRINCIPAL_OID:-${DEPLOYER_OID:-<CONTRIBUTOR_USER_OBJECT_ID>}}}"
-      echo "ERROR: Entra ID app credential reset failed (${APP_ID}): ${ENTRA_SECRET}" >&2
+      if [[ "$ENTRA_SECRET_FILE_WAS_STALE" -eq 1 ]]; then
+        echo "ERROR: FDAI_ENTRA_CLIENT_SECRET_FILE contains a stale/mismatched secret for Entra app ${APP_ID} (AADSTS7000215) and automatic credential reset failed: ${ENTRA_SECRET}" >&2
+      else
+        echo "ERROR: Entra ID app credential reset failed (${APP_ID}): ${ENTRA_SECRET}" >&2
+      fi
       if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 ]]; then
         cat >&2 <<ENTRA_OWNER_HANDOFF_MI_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
@@ -4995,8 +5069,15 @@ ENTRA_OWNER_HANDOFF_EOF
       fi
       exit 1
     fi
-    az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
+    if [[ -n "${FDAI_ENTRA_CLIENT_SECRET_FILE:-}" && -w "${FDAI_ENTRA_CLIENT_SECRET_FILE}" ]]; then
+      (umask 077 && printf '%s\n' "$ENTRA_SECRET" > "${FDAI_ENTRA_CLIENT_SECRET_FILE}") 2>/dev/null || true
+    fi
+    for _sec_wait in 1 2 3 4 5 6; do
+      validate_entra_client_secret "$APP_ID" "$TENANT_ID" "$ENTRA_SECRET" && break
+      sleep 3
+    done
   fi
+  az containerapp secret set -g "$RG" -n "$CA_CONSOLE_NAME" --secrets "microsoft-provider-authentication-secret=${ENTRA_SECRET}" -o none
   unset ENTRA_SECRET EXISTING_ENTRA_AUTH_SECRET ASSERT_KEY OPERATOR_CONTROL_TOKEN FDAI_DB_DSN
 
   AUTH_CFG="$(mktemp /tmp/.fdai-auth-XXXXXX.json)"
