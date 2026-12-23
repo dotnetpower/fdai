@@ -6,12 +6,18 @@ use super::*;
 pub(super) async fn handle_setup_api_preflight(
     State(ctx): State<Arc<BootstrapContext>>,
     headers: HeaderMap,
+    fdai_http_runtime::axum::extract::Query(q): fdai_http_runtime::axum::extract::Query<
+        std::collections::BTreeMap<String, String>,
+    >,
 ) -> Response {
     if let Err((status, code)) =
         check_bootstrap_request_origin(&headers, ctx.hub.remote_policy.is_remote_mode())
     {
         return json_resp(status, &json!({"error": code}));
     }
+    let force_refresh = q
+        .get("refresh")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let probe_target = {
         let Ok(mut guard) = ctx.session.write() else {
             return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
@@ -58,7 +64,13 @@ pub(super) async fn handle_setup_api_preflight(
                 let matrix_changed = p.probed_matrix_key.as_deref() != Some(matrix_key.as_str());
                 let rg_changed = p.permission_scope.as_deref() != Some("subscription")
                     && p.probed_resource_group.as_deref() != Some(target_rg.as_str());
-                p.subscription_id != sid || user_changed || matrix_changed || rg_changed
+                let rp_probe_unknown = p.policy_and_providers == "unknown";
+                force_refresh
+                    || p.subscription_id != sid
+                    || user_changed
+                    || matrix_changed
+                    || rg_changed
+                    || rp_probe_unknown
             })
         });
         if needs_probe {
@@ -519,95 +531,8 @@ pub(super) async fn handle_setup_api_preflight(
             entra_check["action_commands"] = Value::String(cli_text);
         }
         checks.push(entra_check);
-        let mut rp_check = json!({
-            "id": "azure-resource-providers",
-            "label": "Required Azure Resource Providers",
-            "label_ko": "필수 Azure 리소스 공급자(RP) 등록 상태",
-            "status": if probe.policy_and_providers == "verified" { "pass" } else { "warn" },
-            "detail": if probe.missing_providers.is_empty() {
-                format!("{}/{} core Azure Resource Providers registered", probe.registered_providers, probe.total_providers)
-            } else {
-                format!(
-                    "{}/{} registered · missing: {}",
-                    probe.registered_providers,
-                    probe.total_providers,
-                    probe.missing_providers.join(", ")
-                )
-            },
-            "detail_ko": if probe.missing_providers.is_empty() {
-                format!("필수 Azure 리소스 공급자 {}/{}개 등록 완료", probe.registered_providers, probe.total_providers)
-            } else {
-                format!(
-                    "{}/{}개 등록됨 · 미등록: {}",
-                    probe.registered_providers,
-                    probe.total_providers,
-                    probe.missing_providers.join(", ")
-                )
-            },
-        });
-        if !probe.missing_providers.is_empty() {
-            let mut lines = vec![
-                String::from("# Run as Azure Subscription Contributor or Owner (subscription scope):"),
-                format!("az account set --subscription \"{sub_placeholder}\""),
-            ];
-            for ns in &probe.missing_providers {
-                lines.push(format!(
-                    "az provider register --namespace \"{ns}\" --subscription \"{sub_placeholder}\" --wait"
-                ));
-            }
-            rp_check["action_commands"] = Value::String(lines.join("\n"));
-            rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
-        }
+        let (rp_check, rt_rp_check) = build_rp_preflight_checks(probe, sub_placeholder);
         checks.push(rp_check);
-
-        // C6: Runtime discovery Resource Providers check (non-blocking for deployment, proactive handoff for FDAI observation)
-        let mut rt_rp_check = json!({
-            "id": "azure-runtime-discovery-providers",
-            "label": "Runtime Discovery Resource Providers (7 domains)",
-            "label_ko": "런타임 리소스 탐지용 Azure RP 등록 상태 (7개)",
-            "status": if probe.runtime_discovery_missing_providers.is_empty() { "pass" } else { "warn" },
-            "detail": if probe.runtime_discovery_missing_providers.is_empty() {
-                format!(
-                    "{}/{} runtime discovery Resource Providers registered",
-                    probe.runtime_discovery_registered_providers,
-                    probe.runtime_discovery_total_providers
-                )
-            } else {
-                format!(
-                    "{}/{} registered · missing for full observation: {}",
-                    probe.runtime_discovery_registered_providers,
-                    probe.runtime_discovery_total_providers,
-                    probe.runtime_discovery_missing_providers.join(", ")
-                )
-            },
-            "detail_ko": if probe.runtime_discovery_missing_providers.is_empty() {
-                format!(
-                    "런타임 탐지용 Azure RP {}/{}개 등록 완료",
-                    probe.runtime_discovery_registered_providers,
-                    probe.runtime_discovery_total_providers
-                )
-            } else {
-                format!(
-                    "{}/{}개 등록됨 · 전체 탐지용 미등록 RP: {}",
-                    probe.runtime_discovery_registered_providers,
-                    probe.runtime_discovery_total_providers,
-                    probe.runtime_discovery_missing_providers.join(", ")
-                )
-            },
-        });
-        if !probe.runtime_discovery_missing_providers.is_empty() {
-            let mut lines = vec![
-                String::from("# Run as Azure Subscription Contributor or Owner (enables full ARG/Policy/Defender/Cost/Monitor discovery):"),
-                format!("az account set --subscription \"{sub_placeholder}\""),
-            ];
-            for ns in &probe.runtime_discovery_missing_providers {
-                lines.push(format!(
-                    "az provider register --namespace \"{ns}\" --subscription \"{sub_placeholder}\""
-                ));
-            }
-            rt_rp_check["action_commands"] = Value::String(lines.join("\n"));
-            rt_rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
-        }
         checks.push(rt_rp_check);
 
         // C9/P7: Zero-mutation read-only Azure Policy inspection summary
@@ -1862,117 +1787,111 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
 }
 
-#[cfg(test)]
-mod account_sync_tests {
-    use super::*;
-    use crate::hub_bootstrap_exec::build_bootstrap_telemetry_with_permissions;
-    use crate::hub_state::ActiveEntraSession;
-
-    #[test]
-    fn sync_hub_entra_updates_workstation_session_on_account_switch_and_preserves_msal() {
-        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-        let admin_acct = json!({
-            "id": "sub-1",
-            "name": "Prod Sub",
-            "tenant_id": "11111111-1111-1111-1111-111111111111",
-            "user": "admin@example.com",
-            "state": "Enabled",
-        });
-        let contrib_acct = json!({
-            "id": "sub-1",
-            "name": "Prod Sub",
-            "tenant_id": "11111111-1111-1111-1111-111111111111",
-            "user": "contrib@example.com",
-            "state": "Enabled",
-        });
-
-        sync_hub_entra_from_account(&hub, &admin_acct);
-        assert_eq!(
-            hub.entra_session.read().unwrap().as_ref().unwrap().principal,
-            "admin@example.com"
-        );
-
-        // Switching workstation Azure CLI account updates entra-workstation session
-        sync_hub_entra_from_account(&hub, &contrib_acct);
-        assert_eq!(
-            hub.entra_session.read().unwrap().as_ref().unwrap().principal,
-            "contrib@example.com"
-        );
-
-        // Explicit browser MSAL session is preserved, while telemetry still shows active CLI user
-        if let Ok(mut g) = hub.entra_session.write() {
-            *g = Some(ActiveEntraSession {
-                principal: String::from("msal-admin@example.com"),
-                display_name: String::from("MSAL Admin"),
-                tenant_id: String::from("11111111-1111-1111-1111-111111111111"),
-                auth_method: String::from("entra-msal-pkce"),
-                signed_in_at: String::from("2026-12-22T00:00:00Z"),
-            });
+fn build_rp_preflight_checks(
+    probe: &AzurePermissionsProbe,
+    sub_placeholder: &str,
+) -> (Value, Value) {
+    let rp_unknown = probe.policy_and_providers == "unknown";
+    let mut rp_check = json!({
+        "id": "azure-resource-providers",
+        "label": "Required Azure Resource Providers",
+        "label_ko": "필수 Azure 리소스 공급자(RP) 등록 상태",
+        "status": if probe.policy_and_providers == "verified" { "pass" } else { "warn" },
+        "detail": if rp_unknown {
+            String::from("Could not query Azure Resource Provider status (CLI timeout or transient error). Refresh preflight or verify during deployment.")
+        } else if probe.missing_providers.is_empty() {
+            format!("{}/{} core Azure Resource Providers registered", probe.registered_providers, probe.total_providers)
+        } else {
+            format!(
+                "{}/{} registered · missing: {}",
+                probe.registered_providers,
+                probe.total_providers,
+                probe.missing_providers.join(", ")
+            )
+        },
+        "detail_ko": if rp_unknown {
+            String::from("Azure 리소스 공급자(RP) 등록 상태를 실시간으로 조회하지 못했습니다(시간 초과 또는 일시적 오류). 새로고침하거나 배포 단계에서 다시 확인합니다.")
+        } else if probe.missing_providers.is_empty() {
+            format!("필수 Azure 리소스 공급자 {}/{}개 등록 완료", probe.registered_providers, probe.total_providers)
+        } else {
+            format!(
+                "{}/{}개 등록됨 · 미등록: {}",
+                probe.registered_providers,
+                probe.total_providers,
+                probe.missing_providers.join(", ")
+            )
+        },
+    });
+    if !rp_unknown && !probe.missing_providers.is_empty() {
+        let mut lines = vec![
+            String::from("# Run as Azure Subscription Contributor or Owner (subscription scope):"),
+            format!("az account set --subscription \"{sub_placeholder}\""),
+        ];
+        for ns in &probe.missing_providers {
+            lines.push(format!(
+                "az provider register --namespace \"{ns}\" --subscription \"{sub_placeholder}\" --wait"
+            ));
         }
-        sync_hub_entra_from_account(&hub, &contrib_acct);
-        assert_eq!(
-            hub.entra_session.read().unwrap().as_ref().unwrap().principal,
-            "msal-admin@example.com"
-        );
-
-        let tel = build_bootstrap_telemetry_with_permissions(
-            Some("msal-admin@example.com"),
-            Some("entra-msal-pkce"),
-            &[contrib_acct],
-            "container-apps",
-            "koreacentral",
-            None,
-        );
-        assert_eq!(tel["operator_user"], "contrib@example.com");
-
-        let tel_fallback = build_bootstrap_telemetry_with_permissions(
-            Some("msal-admin@example.com"),
-            Some("entra-msal-pkce"),
-            &[],
-            "container-apps",
-            "koreacentral",
-            None,
-        );
-        assert_eq!(tel_fallback["operator_user"], "msal-admin@example.com");
+        rp_check["action_commands"] = Value::String(lines.join("\n"));
+        rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
     }
 
-    #[test]
-    fn sync_accounts_preserves_explicit_cli_account_and_surfaces_identity_in_rbac_error() {
-        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-        if let Ok(mut g) = hub.entra_session.write() {
-            *g = Some(ActiveEntraSession {
-                principal: String::from("admin@example.com"),
-                display_name: String::from("Admin"),
-                tenant_id: String::from("11111111-1111-1111-1111-111111111111"),
-                auth_method: String::from("entra-msal-pkce"),
-                signed_in_at: String::from("2026-12-22T00:00:00Z"),
-            });
+    // C6: Runtime discovery Resource Providers check (non-blocking for deployment, proactive handoff for FDAI observation)
+    let mut rt_rp_check = json!({
+        "id": "azure-runtime-discovery-providers",
+        "label": "Runtime Discovery Resource Providers (7 domains)",
+        "label_ko": "런타임 리소스 탐지용 Azure RP 등록 상태 (7개)",
+        "status": if !rp_unknown && probe.runtime_discovery_missing_providers.is_empty() { "pass" } else { "warn" },
+        "detail": if rp_unknown {
+            String::from("Could not query runtime discovery Resource Provider status (CLI timeout or transient error).")
+        } else if probe.runtime_discovery_missing_providers.is_empty() {
+            format!(
+                "{}/{} runtime discovery Resource Providers registered",
+                probe.runtime_discovery_registered_providers,
+                probe.runtime_discovery_total_providers
+            )
+        } else {
+            format!(
+                "{}/{} registered · missing for full observation: {}",
+                probe.runtime_discovery_registered_providers,
+                probe.runtime_discovery_total_providers,
+                probe.runtime_discovery_missing_providers.join(", ")
+            )
+        },
+        "detail_ko": if rp_unknown {
+            String::from("런타임 탐지용 Azure RP 등록 상태를 실시간으로 조회하지 못했습니다(시간 초과 또는 일시적 오류).")
+        } else if probe.runtime_discovery_missing_providers.is_empty() {
+            format!(
+                "런타임 탐지용 Azure RP {}/{}개 등록 완료",
+                probe.runtime_discovery_registered_providers,
+                probe.runtime_discovery_total_providers
+            )
+        } else {
+            format!(
+                "{}/{}개 등록됨 · 전체 탐지용 미등록 RP: {}",
+                probe.runtime_discovery_registered_providers,
+                probe.runtime_discovery_total_providers,
+                probe.runtime_discovery_missing_providers.join(", ")
+            )
+        },
+    });
+    if !rp_unknown && !probe.runtime_discovery_missing_providers.is_empty() {
+        let mut lines = vec![
+            String::from("# Run as Azure Subscription Contributor or Owner (enables full ARG/Policy/Defender/Cost/Monitor discovery):"),
+            format!("az account set --subscription \"{sub_placeholder}\""),
+        ];
+        for ns in &probe.runtime_discovery_missing_providers {
+            lines.push(format!(
+                "az provider register --namespace \"{ns}\" --subscription \"{sub_placeholder}\""
+            ));
         }
-        let mut session = new_bootstrap_session(BootstrapDefaults::from_env());
-        session.accounts = vec![json!({
-            "id": "sub-1",
-            "name": "Prod Sub",
-            "tenant_id": "11111111-1111-1111-1111-111111111111",
-            "user": "contrib@example.com",
-            "state": "Enabled",
-        })];
-        session.synced_from_entra = false;
-
-        sync_accounts_with_hub_entra(&mut session, &hub);
-        assert_eq!(session.accounts.len(), 1);
-        assert_eq!(session.accounts[0]["user"], "contrib@example.com");
-        assert!(!session.synced_from_entra);
-
-        let diag = classify_bootstrap_failure(
-            "[deploy-console-azure] Active Azure CLI identity: contrib@example.com (type=user, subscription=sub-1)\n\
-             ERROR: Current Azure identity (contrib@example.com) lacks Microsoft.Authorization/roleAssignments/write (uami-console -> Cognitive Services OpenAI User @ /subscriptions/sub-1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai-1): AuthorizationFailed\n\
-             --- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---\n\
-             az role assignment create --assignee-object-id \"111\" --role \"Cognitive Services OpenAI User\" --scope \"/subscriptions/sub-1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai-1\"\n\
-             --- FDAI_PRIVILEGED_HANDOFF_END ---",
-        );
-        assert_eq!(diag.category, "rbac_role_assignment_denied");
-        let detail = diag.error_detail.as_deref().unwrap_or("");
-        assert!(detail.contains("contrib@example.com"));
-        assert!(detail.contains("Cognitive Services OpenAI User"));
+        rt_rp_check["action_commands"] = Value::String(lines.join("\n"));
+        rt_rp_check["can_auto_fix"] = Value::Bool(probe.can_register_providers);
     }
+
+    (rp_check, rt_rp_check)
 }
+
+#[cfg(test)]
+#[path = "hub_bootstrap_diagnostics_tests.rs"]
+mod account_sync_tests;

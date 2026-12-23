@@ -2668,13 +2668,16 @@
     );
     const totalRp = perms?.total_providers || 12;
     const regRp = perms?.registered_providers || 0;
+    const rpUnknown = perms?.policy_and_providers === "unknown";
     permissionState(
       "perm-rp-state",
       perms?.verified ? "verified" : (perms?.policy_and_providers || "ready"),
       perms?.probed
         ? (perms.policy_and_providers === "verified"
             ? (locale === "ko" ? `✓ ${regRp}/${totalRp} 등록됨` : `✓ ${regRp}/${totalRp} RP`)
-            : (locale === "ko" ? `${regRp}/${totalRp} 등록 (미등록 ${totalRp - regRp}개)` : `${regRp}/${totalRp} RP (${totalRp - regRp} missing)`))
+            : rpUnknown
+              ? (locale === "ko" ? "조회 지연 (재확인 필요)" : "Unverified (retry)")
+              : (locale === "ko" ? `${regRp}/${totalRp} 등록 (미등록 ${totalRp - regRp}개)` : `${regRp}/${totalRp} RP (${totalRp - regRp} missing)`))
         : null,
     );
     if ($("perm-summary-text")) {
@@ -3711,7 +3714,7 @@
     if (!force && queryKey === lastPfLogQueryKey) return;
     lastPfLogQueryKey = queryKey;
     try {
-      const pf = await request("preflight");
+      const pf = await request(force ? "preflight?refresh=1" : "preflight");
       lastPreflight = pf;
       const pfKey = JSON.stringify([locale, pf.toolchain, pf.toolchain_meta || null, pf.checks]);
       if (pfKey !== lastPfRenderKey) {
