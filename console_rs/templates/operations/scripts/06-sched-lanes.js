@@ -52,16 +52,11 @@
         return;
       }
       const frag = document.createDocumentFragment();
-      const nowH = new Date().getHours();
-      const axisTicks = [-12, -9, -6, -3, 0].map((dh) => {
-        const h = ((nowH + dh) % 24 + 24) % 24;
-        return dh === 0 ? `현재 (${String(h).padStart(2, "0")}:00 KST)` : `${String(h).padStart(2, "0")}:00`;
-      });
       frag.appendChild(
         domEl(
           "div",
           { className: "ops-sched-axis" },
-          ...axisTicks.map((t) => domEl("span", { text: t })),
+          domEl("span", { className: "ops-sched-axis-title", text: "작업별 최근 실행 이력 (최신순 · KST · 칩 클릭 시 상세 표시)" }),
           domEl(
             "span",
             { className: "ops-sched-legend" },
@@ -1147,11 +1142,18 @@
       const uniqueSubs = Array.from(new Set(subs));
       if (uniqueSubs.length) liveKnownSubs = uniqueSubs;
       const effectiveSubs = uniqueSubs.length ? uniqueSubs : liveKnownSubs;
+      const fmtSubOpt = (s, withPrefix) => {
+        const shortLbl = window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function"
+          ? window.fdaiV1Humanize.shortSubscription(s)
+          : s;
+        const label = withPrefix ? (/^구독\b/.test(shortLbl) ? shortLbl : `구독: ${shortLbl}`) : shortLbl;
+        return { value: s, label, title: s };
+      };
       const incSel = document.getElementById("incNewSub");
       if (incSel) {
         setSelectOptions(
           incSel,
-          effectiveSubs.map((s) => ({ value: s, label: s })),
+          effectiveSubs.map((s) => fmtSubOpt(s, false)),
           "연결된 구독 없음 (미등록)"
         );
       }
@@ -1159,7 +1161,7 @@
       if (opsSel) {
         const prev = opsSel.value || "all";
         const opts = effectiveSubs.length
-          ? [{ value: "all", label: `구독: 전체 연결 구독 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => ({ value: s, label: `구독: ${s}` }))]
+          ? [{ value: "all", label: `구독: 전체 연결 구독 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => fmtSubOpt(s, true))]
           : [{ value: "all", label: "구독: 연결된 구독 없음 (미등록)" }];
         setSelectOptions(opsSel, opts);
         if (opts.some((o) => o.value === prev)) opsSel.value = prev;
@@ -1512,11 +1514,18 @@
       setHubBadge("hubBadgeIncidents", "-", "장애 대응 실측 조회 중");
       setHubBadge("hubBadgeSecurity", "-", "취약점 · 노출 위험 실측 조회 중");
       setHubBadge("hubBadgeHilQueue", "-", "승인 요청 실측 조회 중");
+      const fmtSubShort = (s, withPrefix) => {
+        const shortLbl = window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function"
+          ? window.fdaiV1Humanize.shortSubscription(s)
+          : s;
+        const label = withPrefix ? (/^구독\b/.test(shortLbl) ? shortLbl : `구독: ${shortLbl}`) : shortLbl;
+        return { value: s, label, title: s };
+      };
       const opsSel = document.getElementById("opsSubFilter");
       if (opsSel) {
         const opts = liveKnownSubs.length
-          ? [{ value: "all", label: `구독: 전체 연결 구독 (${liveKnownSubs.length})` }, ...liveKnownSubs.map((s) => ({ value: s, label: `구독: ${s}` }))]
-          : [{ value: "all", label: "구독: Live 구독 조회 중" }];
+          ? [{ value: "all", label: `구독: 전체 연결 구독 (${liveKnownSubs.length})` }, ...liveKnownSubs.map((s) => fmtSubShort(s, true))]
+          : [{ value: "all", label: "구독: 연결 구독 확인 중" }];
         setSelectOptions(opsSel, opts);
         opsSel.value = "all";
       }
@@ -1524,7 +1533,7 @@
       if (incSel) {
         setSelectOptions(
           incSel,
-          liveKnownSubs.map((s) => ({ value: s, label: s })),
+          liveKnownSubs.map((s) => fmtSubShort(s, false)),
           "연결된 구독 없음 (미등록)"
         );
       }

@@ -399,6 +399,7 @@
     "상태 재검증": "Re-verify status",
     "해결 여부 재검증": "Re-verify resolution",
     "원인 재분석": "Re-run RCA",
+    "상태 · 예외": "Status · Exempt",
     "상태 · 예외 ▾": "Status · Exempt ▾",
     "상태 전환": "Status transition",
     "상태 적용": "Apply status",

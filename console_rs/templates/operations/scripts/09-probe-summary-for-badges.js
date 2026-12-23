@@ -1178,13 +1178,31 @@
             return res.data;
           } else {
             hydratedPanels.delete(panelId);
-            clearPanelForLive(panelId, "운영 제어 서비스 및 DB 미연결: 미측정 (0 대체 금지)");
-            updateLiveMeasurementBar("not-measured", url, "DB 미연결 · 미측정 경계 유지", "neutral", src, panelId, "운영 제어 서비스 및 DB가 미연결 상태이며 미측정 항목을 0으로 대체하지 않습니다.");
+            const nmReason = String(res.data.reason || "").trim().toLowerCase();
+            const isChangeTableMissing = nmReason.includes("table_unavailable");
+            const isDbUnconfigured = !nmReason || nmReason === "database_unconfigured" || nmReason === "postgres_unreachable";
+            const clearMsg = isChangeTableMissing
+              ? "변경 관리 원장 미초기화: 미측정 경계 유지 (0 대체 금지)"
+              : (isDbUnconfigured
+                ? "운영 제어 서비스 및 DB 미연결: 미측정 (0 대체 금지)"
+                : "실측 운영 데이터 미수집: 미측정 경계 유지 (0 대체 금지)");
+            const barTitle = isChangeTableMissing
+              ? "변경 원장 미초기화 · 미측정 경계 유지"
+              : (isDbUnconfigured
+                ? "DB 미연결 · 미측정 경계 유지"
+                : "미수집 · 미측정 경계 유지");
+            const barTip = isChangeTableMissing
+              ? "변경 관리 원장 테이블이 아직 초기화되지 않아 미측정 경계를 유지합니다 (0 대체 금지)."
+              : (isDbUnconfigured
+                ? "운영 제어 서비스 및 DB가 미연결 상태이며 미측정 항목을 0으로 대체하지 않습니다."
+                : "아직 수집된 실측 데이터가 없으며 미측정 항목을 0으로 대체하지 않습니다.");
+            clearPanelForLive(panelId, clearMsg);
+            updateLiveMeasurementBar("not-measured", url, barTitle, "neutral", src, panelId, barTip);
           }
         } else {
           hydratedPanels.delete(panelId);
           const codeTxt = res && res.status ? `HTTP ${res.status}` : "네트워크 단절";
-          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하거나 Sample 모드로 체험하세요.`);
+          clearPanelForLive(panelId, `운영 API 응답 오류 (${codeTxt}): 다시 시도하거나 샘플 체험으로 확인하세요.`);
           updateLiveMeasurementBar("error", url, `운영 API 응답 불가 (${codeTxt}): 안전 차단 미측정 경계 유지.`, "sec", "", panelId);
         }
       } catch (err) {

@@ -10,11 +10,18 @@
         ransomware_backup_cleanroom_dr: ["랜섬웨어 백업 · 클린룸 DR 검증", "Ransomware Backup & Cleanroom DR"],
         malicious_oauth_app_consent_abuse: ["악성 OAuth 앱 동의 남용 회수", "Malicious OAuth App Consent Abuse"],
         helpdesk_mfa_ca_posture_drift: ["헬프데스크 MFA · 조건부 액세스 드리프트", "Helpdesk MFA & CA Posture Drift"],
+        mfa_ca_policy_bypass_drift: ["MFA · 조건부 액세스 정책 우회 드리프트", "MFA & Conditional Access Policy Bypass Drift"],
+        helpdesk_social_engineering_reset: ["헬프데스크 사회공학 계정 초기화 남용", "Helpdesk Social-Engineering Reset Abuse"],
         edr_tamper_byovd_hardening: ["EDR 변조 · BYOVD 무결성 강화", "EDR Tamper & BYOVD Hardening"],
+        edr_tamper_byovd_defense_evasion: ["EDR 변조 · BYOVD 방어 회피 차단", "EDR Tamper & BYOVD Defense Evasion"],
         updater_supply_chain_drift: ["업데이터 · 소프트웨어 공급망 드리프트", "Updater & Supply-Chain Drift"],
+        supply_chain_updater_egress_tamper: ["공급망 업데이터 송신 변조 탐지", "Supply-Chain Updater Egress Tamper"],
         data_exfiltration_dlp_governance: ["데이터 반출 · DLP 거버넌스 통제", "Data Exfiltration & DLP Governance"],
+        cloud_data_exfiltration_dlp_gap: ["클라우드 데이터 반출 · DLP 공백 감시", "Cloud Data Exfiltration & DLP Gap"],
         edge_appliance_integrity_containment: ["엣지 어플라이언스 무결성 · 클라우드 봉쇄", "Edge Appliance Integrity & Containment"],
+        onprem_edge_persistence_bootkit_boundary: ["온프레미스 엣지 지속성 · 부트킷 경계 봉쇄", "On-Prem Edge Persistence & Bootkit Boundary"],
         customer_ai_mlbom_runtime_guardrails: ["AI ML-BOM · MCP 런타임 가드레일", "AI ML-BOM & Runtime Guardrails"],
+        ai_mcp_agent_governance_mlbom: ["AI · MCP 에이전트 거버넌스 및 ML-BOM 통제", "AI/MCP Agent Governance & ML-BOM"],
         living_rule_evolution_threat_intel: ["동적 규칙 진화 · 위협 인텔리전스", "Living Rule Evolution & Threat Intel"],
       };
 
@@ -32,13 +39,51 @@
         return slug ? slug.replace(/_/g, " ") : String(entry.trend_id || "-");
       }
 
+      function humanizeAutonomy(raw) {
+        const k = String(raw || "autonomy.a3_h").toLowerCase();
+        if (k === "autonomy.a3_e") return tr("A3-E (예외 승인)", "A3-E (Exception Approval)");
+        if (k === "autonomy.a3_h") return tr("A3-H (사전 승인)", "A3-H (Pre-Approval)");
+        if (k === "autonomy.a2") return tr("A2 (권고·제안)", "A2 (Advisory)");
+        if (k === "autonomy.a1") return tr("A1 (관측 전용)", "A1 (Observe Only)");
+        return String(raw || "-");
+      }
+
+      function humanizeExecPath(raw) {
+        const k = String(raw || "direct_api").toLowerCase();
+        if (k === "direct_api") return tr("직접 API", "Direct API");
+        if (k === "tool_call") return tr("도구 호출", "Tool Call");
+        if (k === "workflow") return tr("워크플로", "Workflow");
+        return String(raw || "-");
+      }
+
+      function humanizeEvidenceSource(raw) {
+        const src = String(raw || "unobserved").trim();
+        const low = src.toLowerCase();
+        if (low === "unobserved") return tr("미관측", "Unobserved");
+        if (low.startsWith("pg_ontology_coverage:")) {
+          const tail = src.slice("pg_ontology_coverage:".length).toLowerCase();
+          const tailMap = {
+            sensor_heartbeats: tr("센서 하트비트", "Sensor Heartbeats"),
+            "nsg+egress_telemetry": tr("NSG·송신 텔레메트리", "NSG & Egress Telemetry"),
+            ai_agent_telemetry_delta: tr("AI 에이전트 텔레메트리", "AI Agent Telemetry"),
+          };
+          const tailLbl = tailMap[tail] || tail.replace(/[+_]+/g, " ");
+          return tr(`온톨로지 커버리지 (${tailLbl})`, `Ontology Coverage (${tailLbl})`);
+        }
+        if (low === "pg_ontology_coverage") return tr("온톨로지 커버리지 실측", "Ontology Coverage (Live)");
+        if (low === "unobserved_empty_fleet") return tr("관측 구독 미등록", "Empty Fleet (Unobserved)");
+        if (low === "ai_agent_telemetry_delta") return tr("AI 에이전트 텔레메트리 델타", "AI Agent Telemetry Delta");
+        return src.replace(/_/g, " ");
+      }
+
       function formatFreshness(entry) {
         const src = String(entry.evidence_source || "unobserved");
+        const srcLbl = humanizeEvidenceSource(src);
         const lag = Number(entry.freshness_lag_secs);
         if (src === "unobserved" || !Number.isFinite(lag) || lag >= 1_000_000_000) {
-          return `${src} · ${tr("신선도 미관측", "freshness unobserved")}`;
+          return `${srcLbl} · ${tr("신선도 미관측", "freshness unobserved")}`;
         }
-        return `${src} · ${lag}s`;
+        return `${srcLbl} · ${lag}s`;
       }
 
       function renderThreatCoverageRows() {
@@ -98,10 +143,10 @@
             domEl("td", { className: "ops-mono", text: entry.trend_id || "-" }),
             domEl("td", { text: humanizeTrend(spec, entry) }),
             domEl("td", { text: layerLabel }),
-            domEl("td", { className: "ops-mono", text: `${autonomy} · ${execPath}` }),
+            domEl("td", { text: `${humanizeAutonomy(autonomy)} · ${humanizeExecPath(execPath)}`, attrs: { title: `${autonomy} · ${execPath}` } }),
             domEl("td", { className: "ops-muted", text: `${agents} (${effectNote})` }),
             domEl("td", null, mkBadge(tone, label, true)),
-            domEl("td", { className: "ops-muted", text: formatFreshness(entry) })
+            domEl("td", { className: "ops-muted", text: formatFreshness(entry), attrs: { title: String(entry.evidence_source || "unobserved") } })
           );
           frag.appendChild(trEl);
         });
@@ -136,7 +181,8 @@
           const sum = data.summary || {};
           const fleet = data.fleet_summary || {};
           const subsCount = Number(fleet.subscriptions_monitored ?? 0);
-          const modeLabel = String(fleet.telemetry_mode || "unobserved_empty_fleet");
+          const modeRaw = String(fleet.telemetry_mode || "unobserved_empty_fleet");
+          const modeLabel = humanizeEvidenceSource(modeRaw);
           badges.replaceChildren(
             mkBadge(subsCount > 0 ? "live" : "neutral", `${tr("관측 구독", "Fleet Subs")} ${subsCount}`, true),
             mkBadge("live", `${tr("실측 검증", "Verified")} ${sum.verified_count ?? 0}`, true),

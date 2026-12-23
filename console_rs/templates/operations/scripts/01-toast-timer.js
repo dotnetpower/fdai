@@ -598,7 +598,7 @@
             domEl("button", {
               type: "button",
               className: "cs-btn cs-btn-sm",
-              text: "Sample 모드로 체험",
+              text: "샘플 체험",
               attrs: { "data-no-float-open": "true", "data-action-surface": "none" },
               on: { click: switchToSampleMode },
             }),
@@ -627,7 +627,9 @@
         frag.appendChild(domEl("option", { value: "", text: emptyLabel || "수집된 항목 없음" }));
       } else {
         items.forEach((it) => {
-          frag.appendChild(domEl("option", { value: it.value, text: it.label }));
+          const attrs = { value: it.value, text: it.label };
+          if (it.title) attrs.title = it.title;
+          frag.appendChild(domEl("option", attrs));
         });
       }
       selectEl.replaceChildren(frag);

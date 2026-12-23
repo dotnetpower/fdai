@@ -197,7 +197,7 @@
     .ag-svg-stage {
       width: 100%;
       height: auto;
-      max-height: 490px;
+      max-height: min(430px, calc(100dvh - 330px));
       aspect-ratio: 1080 / 480;
       display: block;
       shape-rendering: geometricPrecision;
@@ -1180,7 +1180,8 @@
     .ag-handover-grid > aside.surface-card {
       overflow-x: hidden;
       overflow-y: auto;
-      max-height: calc(100vh - 96px);
+      max-height: calc(100dvh - 112px);
+      padding-bottom: 56px;
       overscroll-behavior: contain;
     }
     @media (max-width: 1024px) {
@@ -1515,14 +1516,14 @@
       height: 100%;
       overflow-y: auto;
       overscroll-behavior: contain;
-      padding-bottom: 56px;
+      padding-bottom: 96px;
     }
     .main-canvas[data-layout-tier="fullbleed"] #actPaneLiveLog:not([hidden]),
     .main-canvas[data-layout-tier="fullbleed"] #actPaneHeatmap:not([hidden]) {
       flex: 1 1 auto;
       min-height: 0;
       overflow-y: auto;
-      padding-bottom: 56px;
+      padding-bottom: 96px;
     }
     /* Batch Rule / Collection Summary Matrix (replaces 40-bar spaghetti for single-agent batch scans) */
     .ag-batch-matrix {
@@ -2325,6 +2326,16 @@
       overflow: hidden;
       box-shadow: var(--cs-shadow);
       min-height: 540px;
+    }
+    .ag-catalog-wb > .facet-rail {
+      max-height: calc(100dvh - 205px);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding-bottom: 56px;
+    }
+    .ag-catalog-wb > .facet-rail .tree-node-btn {
+      padding-top: 5px;
+      padding-bottom: 5px;
     }
     .ag-catalog-list-col {
       padding: 14px;

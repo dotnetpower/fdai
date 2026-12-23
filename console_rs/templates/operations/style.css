@@ -146,11 +146,11 @@
     }
     #csTable, #vrTable { table-layout: fixed; width: 100%; }
     #vrTable { min-width: 720px; }
-    #csTable th:nth-child(1), #csTable td:nth-child(1) { width: 72px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #csTable th:nth-child(1), #csTable td:nth-child(1) { width: 94px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #csTable th:nth-child(2), #csTable td:nth-child(2) { overflow-wrap: anywhere; word-break: break-word; }
     #csTable th:nth-child(3), #csTable td:nth-child(3) { width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #csTable th:nth-child(4), #csTable td:nth-child(4) { width: 108px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #csTable th:nth-child(5), #csTable td:nth-child(5) { width: 104px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+    #csTable th:nth-child(5), #csTable td:nth-child(5) { width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
     #vrTable th:nth-child(1), #vrTable td:nth-child(1) { width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #vrTable th:nth-child(2), #vrTable td:nth-child(2) { word-break: keep-all; overflow-wrap: break-word; }
     #vrTable th:nth-child(3), #vrTable td:nth-child(3) { width: 116px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -164,7 +164,7 @@
     #blTable th:nth-child(2), #blTable td:nth-child(2) { width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #blTable th:nth-child(3), #blTable td:nth-child(3) { width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #blTable th:nth-child(4), #blTable td:nth-child(4) { width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #blTable th:nth-child(5), #blTable td:nth-child(5) { width: 104px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+    #blTable th:nth-child(5), #blTable td:nth-child(5) { width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
     #detMatrixTable th:last-child, #detMatrixTable td:last-child { width: 122px; white-space: nowrap; }
     .ops-inline-flex { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
     .ops-inline-flex > img, .ops-inline-flex > .cs-badge, .ops-inline-flex > .cs-dot { flex-shrink: 0; }
@@ -1022,10 +1022,43 @@
       color: var(--cs-text);
       font-weight: 600;
     }
+    .wb-3pane[data-ops-wb="incidents"] .cs-workbench-header.wb-center-head {
+      display: grid !important;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 8px;
+      width: 100%;
+      padding: 14px 24px 10px;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .cs-wb-head-row,
+    .wb-3pane[data-ops-wb="incidents"] .cs-wb-linkbar {
+      width: 100%;
+      min-width: 0;
+    }
+    .wb-3pane[data-ops-wb="incidents"] .cs-bluf-summary {
+      padding: 12px 16px;
+      gap: 12px 20px;
+      align-items: center;
+    }
     .wb-3pane[data-ops-wb="incidents"] .cs-bluf-text {
-      font-size: 14px;
-      line-height: 1.6;
+      font-size: 13.5px;
+      line-height: 1.55;
       font-weight: 500;
+      max-width: none;
+    }
+    .ops-inc-btn-primary {
+      background: var(--cs-text, #0f172a) !important;
+      border-color: var(--cs-text, #0f172a) !important;
+      color: var(--cs-card, #ffffff) !important;
+      font-weight: 600 !important;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+    }
+    .ops-inc-btn-primary:hover {
+      background: color-mix(in srgb, var(--cs-text, #0f172a) 86%, var(--cs-card, #ffffff)) !important;
+      border-color: color-mix(in srgb, var(--cs-text, #0f172a) 86%, var(--cs-card, #ffffff)) !important;
+    }
+    .ops-inc-btn-primary:focus-visible {
+      outline: 2px solid var(--cs-focus-ring);
+      outline-offset: 2px;
     }
     .ops-inc-bulk-all-lbl {
       display: inline-flex;
@@ -1107,22 +1140,37 @@
       word-break: keep-all;
     }
     .ops-inc-triage-bar {
-      padding: 12px 14px;
+      padding: 10px 14px;
       border: 1px solid var(--cs-hairline);
       border-radius: var(--cs-radius);
       background: var(--cs-bg);
     }
     .ops-inc-triage-bar[hidden] { display: none !important; }
     .ops-inc-triage-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-      gap: 10px 14px;
-      align-items: end;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 16px;
+      align-items: flex-end;
     }
     .ops-inc-triage-group {
       display: grid;
-      gap: 5px;
+      gap: 4px;
       min-width: 0;
+    }
+    .ops-inc-triage-group.is-compact {
+      flex: 0 1 auto;
+    }
+    .ops-inc-triage-group.is-compact .cs-select {
+      width: 126px;
+      flex: 0 0 auto;
+    }
+    .ops-inc-triage-group.is-grow {
+      flex: 1 1 200px;
+      max-width: 280px;
+    }
+    .ops-inc-triage-group.is-share {
+      flex: 0 0 auto;
+      margin-left: auto;
     }
     .ops-inc-triage-lbl {
       font-size: 12px;
@@ -1441,7 +1489,7 @@
       min-width: 0;
       max-width: 100%;
       display: grid;
-      gap: 12px;
+      gap: 10px;
     }
     /* Quick cross-domain & inspector strip directly under incident header */
     .ops-inc-quickbar {
@@ -1510,7 +1558,7 @@
     }
     .wb-3pane[data-ops-wb="incidents"] .wb-center-body,
     .wb-3pane[data-ops-wb="hil-queue"] .wb-center-body {
-      padding: 18px 24px 64px;
+      padding: 14px 24px 64px;
     }
     /* 1. Flat top metadata bar (hairline dividers only, no boxed cards) */
     .ops-inc-meta-strip {
@@ -1544,11 +1592,11 @@
       font-size: 12px;
       color: var(--cs-text-soft);
     }
-    /* 2. Slim inline lifecycle stepper with clear current-stage emphasis (zero colored rails) */
+    /* 2. Slim inline lifecycle stepper with clear done/current/upcoming progression */
     .ops-inc-stepper {
       list-style: none;
       margin: 0;
-      padding: 0 0 10px;
+      padding: 0 0 8px;
       border-bottom: 1px solid var(--cs-hairline-soft);
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
@@ -1558,32 +1606,64 @@
     }
     .ops-inc-step {
       display: grid;
-      gap: 2px;
+      align-content: start;
+      gap: 3px;
       min-width: 0;
-      padding: 6px 8px;
+      padding: 7px 10px;
       border-radius: var(--cs-radius-sm);
       border: 1px solid transparent;
     }
     .ops-inc-step.is-current {
-      background: var(--cs-bg);
-      border-color: var(--cs-hairline);
+      background: var(--cs-card);
+      border-color: var(--cs-hairline-strong, var(--cs-hairline));
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
     }
     .ops-inc-step-top {
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
       font-size: 12px;
       color: var(--cs-text-soft);
+    }
+    .ops-inc-step.is-done .ops-inc-step-top {
+      color: var(--cs-text);
+      font-weight: 600;
     }
     .ops-inc-step.is-current .ops-inc-step-top {
       color: var(--cs-text);
       font-weight: 700;
     }
+    .ops-inc-step-name {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     .ops-inc-step-sym {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
       font-family: var(--cs-font-mono);
       font-size: 12px;
       font-weight: 700;
       flex: 0 0 auto;
+    }
+    .ops-inc-step-sym.is-done {
+      background: color-mix(in srgb, var(--sig-live) 14%, var(--cs-card));
+      color: var(--sig-live);
+      border: 1px solid color-mix(in srgb, var(--sig-live) 35%, transparent);
+    }
+    .ops-inc-step-sym.is-current {
+      background: color-mix(in srgb, var(--sig-sre) 16%, var(--cs-card));
+      color: var(--sig-sre);
+      border: 1px solid color-mix(in srgb, var(--sig-sre) 45%, transparent);
+    }
+    .ops-inc-step-sym.is-wait {
+      background: var(--cs-shade);
+      color: var(--cs-text-soft);
+      border: 1px solid var(--cs-hairline);
     }
     .ops-inc-step-dot {
       width: 8px;
@@ -1601,12 +1681,16 @@
     .ops-inc-step-dot.tone-sec { background: var(--sig-sec); }
     .ops-inc-step-line {
       flex: 1 1 auto;
-      height: 1px;
-      background: var(--cs-hairline-soft);
+      height: 2px;
+      border-radius: 999px;
+      background: var(--cs-hairline);
+    }
+    .ops-inc-step.is-done .ops-inc-step-line {
+      background: color-mix(in srgb, var(--sig-live) 45%, var(--cs-hairline));
     }
     .ops-inc-step:last-child .ops-inc-step-line { display: none; }
     .ops-inc-step-meta {
-      padding-left: 14px;
+      padding-left: 25px;
       font-size: 12px;
       color: var(--cs-text-soft);
       display: flex;
@@ -1618,27 +1702,47 @@
       font-weight: 600;
       color: var(--cs-text);
     }
-    /* 3. Single-column stack inside 3-pane center column to prevent timeline clipping; 2-col on >=1720px ultrawide */
+    .ops-inc-step-who {
+      color: var(--cs-text-soft);
+    }
+    /* 3. Responsive 2-column grid: stacks 01..03 -> 04 -> Timeline on <1480px; sticky 04 Remediation on right >=1480px */
     .ops-inc-grid-2 {
       display: grid;
       grid-template-columns: minmax(0, 1fr);
-      gap: 18px;
+      gap: 16px;
       align-items: start;
+    }
+    .ops-inc-remediation-col {
+      display: grid;
+      gap: 12px;
+      min-width: 0;
+      max-width: 100%;
     }
     .ops-inc-grid-2 > .ops-tl-col {
       padding-left: 0;
       border-left: 0;
-      padding-top: 16px;
+      padding-top: 14px;
       border-top: 1px solid var(--cs-hairline-soft);
     }
-    @media (min-width: 1720px) {
+    @media (min-width: 1480px) {
       .ops-inc-grid-2 {
-        grid-template-columns: minmax(0, 1.32fr) minmax(320px, 0.85fr);
-        gap: 24px;
+        grid-template-columns: minmax(0, 1.04fr) minmax(420px, 1fr);
+        gap: 18px 24px;
+      }
+      .ops-inc-evidence-col {
+        grid-column: 1;
+        grid-row: 1;
       }
       .ops-inc-grid-2 > .ops-tl-col {
-        padding-top: 0;
-        border-top: 0;
+        grid-column: 1;
+        grid-row: 2;
+      }
+      .ops-inc-remediation-col {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+        position: sticky;
+        top: 12px;
+        align-self: start;
         padding-left: 22px;
         border-left: 1px solid var(--cs-hairline-soft);
       }

@@ -651,12 +651,12 @@
       if (acts.length === 0 && isEvidenceLiveMode() && livePanelStatus.trace === "not-measured") {
         acts = [
           { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("trace", traceState.id || undefined); } },
-          { label: "Sample 체험 보기", onClick: switchToSamplePreview }
+          { label: "샘플 체험", onClick: switchToSamplePreview }
         ];
       } else if (acts.length === 0 && isEvidenceLiveMode() && livePanelStatus.trace !== "loading") {
         acts = [
           { label: "최근 목록으로 복귀", accent: true, onClick: function () { var rb = document.getElementById("evTraceLookupReset"); if (rb && !rb.hidden) rb.click(); else hydrateEvidencePanel("trace"); } },
-          { label: "Sample 체험 보기", onClick: switchToSamplePreview }
+          { label: "샘플 체험", onClick: switchToSamplePreview }
         ];
       }
       var emptyCard = makeEmptyStateCard({
@@ -920,8 +920,8 @@
             }
           }
         }, [
-          mk("span", { className: "cs-dot", style: { background: dotColor } }),
-          mk("strong", { text: stepSym + " " + lc.step }),
+          mk("span", { className: "ev-lc-sym", "aria-hidden": "true", style: { color: dotColor }, text: stepSym }),
+          mk("strong", { text: lc.step }),
           mk("span", { className: "cell-muted", text: lc.state })
         ]));
         if (idx < (tr.lifecycle || []).length - 1) {
@@ -1529,9 +1529,9 @@
       var rcaActs = [];
       if (isEvidenceLiveMode() && livePanelStatus.rca === "not-measured") {
         rcaActs.push({ label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("rca"); } });
-        rcaActs.push({ label: "Sample 체험 보기", onClick: switchToSamplePreview });
+        rcaActs.push({ label: "샘플 체험", onClick: switchToSamplePreview });
       } else if (isEvidenceLiveMode() && livePanelStatus.rca !== "loading") {
-        rcaActs.push({ label: "Sample 체험 보기", onClick: switchToSamplePreview });
+        rcaActs.push({ label: "샘플 체험", onClick: switchToSamplePreview });
       }
       document.getElementById("evRcaSvgWrap").replaceChildren(
         makeEmptyStateCard({

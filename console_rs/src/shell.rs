@@ -259,7 +259,7 @@ fn build_deferred_scripts_for_domain(domain: &str) -> String {
             "<script defer src=\"/assets/fdai-subscription-shield-inline.js?v={sh_v}\"></script>\n"
         ));
     }
-    if matches!(domain, "labs" | "components") {
+    if matches!(domain, "labs" | "components" | "components_v2") {
         let tm_v = crate::assets::asset_version_token("fdai-threat-map-webgl.js");
         out.push_str(&format!(
             "<script defer src=\"/assets/fdai-threat-map-webgl.js?v={tm_v}\"></script>\n"

@@ -732,7 +732,13 @@
       });
       const copy = el("div", "sl-onb-copy");
       copy.appendChild(el("strong", "", it.title));
-      if (it.detail) copy.appendChild(el("span", "wb-item-sub", it.detail));
+      if (it.detail) {
+        const rawDetail = String(it.detail);
+        const shortDetail = rawDetail.replace(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-([0-9a-f]{12})/gi, (_, p1, p5) => `${p1}…${p5.slice(-4)}`);
+        const detailEl = el("span", "wb-item-sub", shortDetail);
+        if (shortDetail !== rawDetail) detailEl.setAttribute("data-ut-tip", rawDetail);
+        copy.appendChild(detailEl);
+      }
       left.appendChild(toggleBtn);
       left.appendChild(copy);
       row.appendChild(left);

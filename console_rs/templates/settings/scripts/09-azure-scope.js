@@ -499,13 +499,19 @@
     return chips;
   }
 
+  function shortSubId(subId) {
+    const raw = String(subId || "").trim();
+    const m = raw.match(/^([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-([0-9a-f]{12})$/i);
+    return m ? `${m[1]}…${m[2].slice(-4)}` : raw;
+  }
+
   function scopeItem(scope, className, index) {
     const item = el("li", { class: className, "data-az-sub": scope.subscriptionId });
     item.style.setProperty("--az-i", String(Math.min(index, 8)));
     const subMissing = state.subs.status === "ready" && !subscriptionOf(scope.subscriptionId);
     const title = el("div", {}, [
       el("span", { class: "az-scope-name", text: nameOf(scope.subscriptionId) + (subMissing ? " (" + t("찾을 수 없음", "Not found") + ")" : "") }),
-      el("span", { class: "az-scope-id", text: scope.subscriptionId }),
+      el("span", { class: "az-scope-id", title: scope.subscriptionId, "data-ut-title": t("전체 구독 ID", "Full subscription ID"), "data-ut-tip": scope.subscriptionId, text: shortSubId(scope.subscriptionId) }),
     ]);
     const modeText =
       scope.mode === MODE_ALL
@@ -671,7 +677,7 @@
     const locked = !sub.selectable && !selected;
     const input = el("input", { type: "checkbox", checked: selected, disabled: locked, "data-az-sub-check": sub.subscriptionId });
     input.checked = selected;
-    const title = el("span", {}, [el("span", { class: "az-scope-name", text: sub.displayName }), el("span", { class: "az-scope-id", text: sub.subscriptionId })]);
+    const title = el("span", {}, [el("span", { class: "az-scope-name", text: sub.displayName }), el("span", { class: "az-scope-id", title: sub.subscriptionId, "data-ut-title": t("전체 구독 ID", "Full subscription ID"), "data-ut-tip": sub.subscriptionId, text: shortSubId(sub.subscriptionId) })]);
     if (sub.orphan) {
       title.appendChild(el("span", { class: "az-scope-reason", text: t("찾을 수 없음: 현재 조회되는 구독 목록에 없습니다.", "Not found in the current subscription list.") }));
     } else if (!sub.selectable) {
@@ -795,7 +801,7 @@
       });
       const card = el("section", { class: "az-scope-sub-card", "data-az-sub": subId, "aria-label": nameOf(subId) }, [
         el("div", { class: "az-scope-sub-card-head" }, [
-          el("div", {}, [el("span", { class: "az-scope-name", text: nameOf(subId) }), el("span", { class: "az-scope-id", text: subId })]),
+          el("div", {}, [el("span", { class: "az-scope-name", text: nameOf(subId) }), el("span", { class: "az-scope-id", title: subId, "data-ut-title": t("전체 구독 ID", "Full subscription ID"), "data-ut-tip": subId, text: shortSubId(subId) })]),
           el("span", { class: "az-scope-count", text: countText(entry) }),
         ]),
         toggle,

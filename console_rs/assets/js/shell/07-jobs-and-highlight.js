@@ -271,7 +271,7 @@
       if (footEl) {
         footEl.textContent = "";
         const link = mkEl("a", "cs-btn cs-btn-sm", "운영 · 배포 관리에서 보기 →");
-        link.href = "/operations/provision";
+        link.href = "/settings/provision";
         footEl.appendChild(link);
       }
     }

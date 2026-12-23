@@ -1595,25 +1595,33 @@
           const tone = ready ? "live" : "sre";
           const gaps = Array.isArray(row.gaps) ? row.gaps : [];
           const gapsKo = gaps.map((g) => hGap(g));
+          let rowWinDays = winDays;
+          for (const g of gaps) {
+            const gm = String(g || "").match(/min_shadow_days=([0-9.]+)/i);
+            if (gm && Number(gm[1]) > 0) {
+              rowWinDays = Math.round(Number(gm[1]));
+              break;
+            }
+          }
           const samplesRaw = row.sample_count;
           const daysRaw = row.shadow_days_elapsed;
           const samples = (typeof samplesRaw === "number" && Number.isFinite(samplesRaw)) ? samplesRaw : null;
           const daysNum = (typeof daysRaw === "number" && Number.isFinite(daysRaw)) ? daysRaw : null;
           const days = daysNum == null ? "미측정" : (daysNum === 0 ? "0" : daysNum.toFixed(1));
-          const pctProg = daysNum == null ? 0 : Math.min(100, Math.round((daysNum / Math.max(1, winDays)) * 100));
+          const pctProg = daysNum == null ? 0 : Math.min(100, Math.round((daysNum / Math.max(1, rowWinDays)) * 100));
           const accRaw = row.accuracy;
           const acc = (typeof accRaw === "number" && Number.isFinite(accRaw)) ? Math.round(accRaw * 100) : null;
           const esc = (typeof row.policy_escapes === "number" && Number.isFinite(row.policy_escapes)) ? row.policy_escapes : null;
           const isUnmeasuredRow = (daysNum == null && samples == null) || (daysNum === 0 && (samples == null || samples === 0));
           const progLabel = (daysNum == null && samples == null)
-            ? `관찰 미측정 · 최소 ${winDays}일`
+            ? `관찰 미측정 · 최소 ${rowWinDays}일`
             : ((daysNum === 0 && (!samples || samples === 0))
-              ? `관찰 시작 전 · 최소 ${winDays}일`
-              : `관찰 ${days}/${winDays}일 · 검토 ${samples == null ? "미측정" : `${samples}건`}`);
+              ? `관찰 시작 전 · 최소 ${rowWinDays}일`
+              : `관찰 ${days}/${rowWinDays}일 · 검토 ${samples == null ? "미측정" : `${samples}건`}`);
           const accLabel = (samples == null || samples === 0 || acc == null) ? "동의율 미측정" : `동의율 ${acc}%`;
           const escLabel = esc == null ? "미측정" : `${esc}건 · ${esc === 0 ? "통과" : "차단"}`;
           const remSamples = samples == null ? null : Math.max(0, 20 - samples);
-          const remDays = daysNum == null ? null : Math.max(0, Number((winDays - daysNum).toFixed(1)));
+          const remDays = daysNum == null ? null : Math.max(0, Number((rowWinDays - daysNum).toFixed(1)));
           PROMOS[pid] = {
             name: `${pidKo} · 4대 증거 체크리스트`,
             badge: badgeText,
@@ -1621,7 +1629,7 @@
             checks: [
               ["1. 정책 위반 0건 (불변 규칙)", escLabel, esc == null ? "neutral" : (esc === 0 ? "live" : "sec")],
               ["2. 운영자 동의율 · 리뷰 표본", `${accLabel} (${samples == null ? "미측정" : `${samples}/20건${remSamples > 0 ? ` · ${remSamples}건 부족` : ""}`})`, (samples || 0) >= 20 ? "live" : "sre"],
-              ["3. 관찰 전용 기간", daysNum == null ? `미측정 / 최소 ${winDays}일` : `${days}/${winDays}일${remDays > 0 ? ` · ${remDays}일 남음` : ""}`, (daysNum || 0) >= winDays ? "live" : "sre"],
+              ["3. 관찰 전용 기간", daysNum == null ? `미측정 / 최소 ${rowWinDays}일` : `${days}/${rowWinDays}일${remDays > 0 ? ` · ${remDays}일 남음` : ""}`, (daysNum || 0) >= rowWinDays ? "live" : "sre"],
               ["4. 차단 사유", gapsKo.length ? gapsKo.slice(0, 2).join(", ") : "없음 · 승격 가능", gapsKo.length ? "sre" : "live"]
             ],
             recallNote: ready

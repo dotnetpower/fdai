@@ -75,11 +75,51 @@
       }
     }
 
+    function formatCaptureTimeKst(rawUtc) {
+      if (!rawUtc) return "-";
+      try {
+        var d = new Date(String(rawUtc));
+        if (Number.isNaN(d.getTime())) return String(rawUtc);
+        return d.toLocaleString("ko-KR", {
+          timeZone: "Asia/Seoul",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false
+        }) + " KST";
+      } catch (_e) {
+        return String(rawUtc);
+      }
+    }
+
+    function humanizeCaptureFailure(rawState) {
+      var st = String(rawState || "unavailable").trim();
+      var low = st.toLowerCase();
+      if (low.indexOf("chromium_capture_timeout") !== -1) {
+        return tSite("브라우저 캡처 시간 초과 (응답 지연)", "Browser capture timed out");
+      }
+      if (low.indexOf("chromium_not_found") !== -1 || low.indexOf("browser_unavailable") !== -1) {
+        return tSite("캡처 브라우저 엔진 미설치", "Capture browser unavailable");
+      }
+      if (low.indexOf("capture_failed") === 0) {
+        return tSite("화면 캡처 실패 (재스캔 필요)", "Screenshot capture failed");
+      }
+      if (low === "unavailable" || low === "not_captured") {
+        return tSite("미수집", "Not captured");
+      }
+      return st;
+    }
+
     if (hint && data && data.captured_at_utc) {
+      var kstTs = formatCaptureTimeKst(data.captured_at_utc);
       hint.textContent = tSite(
-        "최근 캡처 시각(UTC): " + data.captured_at_utc + " · 브라우저 엔진: " + (data.chromium_binary_label || "-") + " · 보안 보고서 PDF/Excel 생성 시 이 캡처 이미지와 판정 결과가 자동 포함됩니다.",
-        "Last captured (UTC): " + data.captured_at_utc + " · Engine: " + (data.chromium_binary_label || "-") + " · Captured screenshots and verdicts are automatically embedded in Security PDF/Excel exports."
+        "최근 캡처 시각: " + kstTs + " · 브라우저 엔진: " + (data.chromium_binary_label || "-") + " · 보안 보고서 PDF/Excel 생성 시 이 캡처 이미지와 판정 결과가 자동 포함됩니다.",
+        "Last captured: " + kstTs + " · Engine: " + (data.chromium_binary_label || "-") + " · Captured screenshots and verdicts are automatically embedded in Security PDF/Excel exports."
       );
+      hint.title = "UTC: " + data.captured_at_utc;
     }
 
     if (items.length === 0) {
@@ -155,8 +195,12 @@
         imgLink.appendChild(img);
         shotWrap.appendChild(imgLink);
       } else {
-        shotWrap.appendChild(el("span", { "class": "ops-muted", style: "font-size:12px;padding:12px;text-align:center" },
-          tSite("스크린샷 미캡처 (" + (item.capture_state || "unavailable") + ")", "No screenshot (" + (item.capture_state || "unavailable") + ")")
+        shotWrap.appendChild(el("span", {
+          "class": "ops-muted",
+          style: "font-size:12px;padding:12px;text-align:center",
+          title: String(item.capture_state || "unavailable")
+        },
+          tSite("스크린샷 미캡처 · " + humanizeCaptureFailure(item.capture_state), "No screenshot · " + humanizeCaptureFailure(item.capture_state))
         ));
       }
       card.appendChild(shotWrap);

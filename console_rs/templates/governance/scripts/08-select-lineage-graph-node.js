@@ -684,7 +684,14 @@
         if (subSel) {
           const uniq = [...new Set(scopeList)];
           clearEl(subSel);
-          uniq.forEach((s) => subSel.appendChild(mkEl("option", { value: s }, s)));
+          uniq.forEach((s) => {
+            const label = window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function"
+              ? window.fdaiV1Humanize.shortSubscription(s)
+              : s;
+            subSel.appendChild(mkEl("option", { value: s, title: s }, label));
+          });
+          subSel.setAttribute("data-ut-title", "전체 구독 ID");
+          subSel.setAttribute("data-ut-tip", uniq.join(", "));
         }
       } else if (subSel) {
         clearEl(subSel);

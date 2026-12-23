@@ -30,7 +30,7 @@ async fn page_components_v2(State(state): State<AppState>) -> Response {
     let tpl = crate::template_loader::domain_html("components_v2");
     let html = crate::shell::finalize_v1_html_with_stencil(
         &tpl,
-        "components",
+        "components_v2",
         "components-v2",
         &state.operator_url,
         json!({ "catalog": true, "catalogVersion": 2 }),

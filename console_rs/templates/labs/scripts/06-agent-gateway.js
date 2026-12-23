@@ -1000,7 +1000,7 @@
           if (prmView) prmView.hidden = true;
           agRenderMcpToolsRows(active.items, false);
         } else if (active.kind === "resources") {
-          if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "MCP Resources");
+          if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "MCP 리소스");
           setTxt("agCatStageStat", `${active.items.length}종 URI`);
           if (bulkBtn) bulkBtn.hidden = true;
           if (toolsView) toolsView.hidden = true;
@@ -1008,7 +1008,7 @@
           if (prmView) prmView.hidden = true;
           agRenderMcpResourcesRows(active.items);
         } else {
-          if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "MCP Prompts");
+          if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "MCP 프롬프트");
           setTxt("agCatStageStat", `${active.items.length}종 템플릿`);
           if (bulkBtn) bulkBtn.hidden = true;
           if (toolsView) toolsView.hidden = true;

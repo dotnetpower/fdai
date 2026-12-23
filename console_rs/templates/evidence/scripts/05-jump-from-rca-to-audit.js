@@ -503,7 +503,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm",
             "data-action-surface": "none",
-            text: "Sample 체험 보기",
+            text: "샘플 체험",
             onClick: switchToSamplePreview
           }));
         } else if (isLiveZero) {
@@ -511,7 +511,7 @@
             type: "button",
             className: "cs-btn cs-btn-sm",
             "data-action-surface": "none",
-            text: "Sample 체험 보기",
+            text: "샘플 체험",
             onClick: switchToSamplePreview
           }));
         }
@@ -1075,7 +1075,7 @@
             desc: "현재 실시간 원천에 연결되지 않아 값을 0으로 대체하지 않습니다. (" + rTxt + ")",
             actions: [
               { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("conversation-search"); } },
-              { label: "Sample 체험 보기", onClick: switchToSamplePreview }
+              { label: "샘플 체험", onClick: switchToSamplePreview }
             ]
           })
         );
@@ -1137,7 +1137,7 @@
           });
         }
         if (isConvLiveZero) {
-          convActs.push({ label: "Sample 체험 보기", onClick: switchToSamplePreview });
+          convActs.push({ label: "샘플 체험", onClick: switchToSamplePreview });
         }
         document.getElementById("evConvMainTurns").replaceChildren(
           makeEmptyStateCard({

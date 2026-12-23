@@ -7,16 +7,31 @@
   --cs-bg: #f4f5f7;
   --cs-canvas-grad: linear-gradient(180deg, #f8f9fb 0%, #f4f5f7 100%);
   --cs-card: #ffffff;
+  --cs-card-subtle: #f8f9fb;
+  --cs-surface: #ffffff;
+  --cs-surface-2: #f1f3f5;
   --cs-shade: #f1f3f5;
   --cs-hairline: #e3e6eb;
   --cs-hairline-soft: #eceef2;
+  --cs-hairline-strong: #cdd3dc;
+  --cs-border-strong: #cdd3dc;
   --cs-edge: rgba(17, 24, 39, 0.085);
   --cs-hover-tint: rgba(17, 24, 39, 0.032);
   --cs-spec: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --cs-card-lift: var(--cs-spec), 0 1px 1px rgba(16, 24, 40, 0.03), 0 2px 4px -1px rgba(16, 24, 40, 0.04), 0 10px 22px -14px rgba(16, 24, 40, 0.11);
   --cs-ctl-shadow: 0 1px 1px rgba(16, 24, 40, 0.04);
   --cs-text: #111827;
+  --cs-ink: #111827;
   --cs-text-soft: #4b5563;
+  --cs-text-muted: #5d6878;
+  --cs-muted: #5d6878;
+  --cs-accent: #0f766e;
+  --cs-accent-soft: rgba(15, 118, 110, 0.11);
+  --cs-radius-md: 6px;
+  --cs-mono: var(--cs-font-mono);
+  --cs-shadow-md: 0 4px 14px rgba(17, 24, 39, 0.08);
+  --cs-type-compact-size: 12px;
+  --cs-type-compact-line-height: 1.45;
   --cs-code-inline-bg: color-mix(in srgb, var(--cs-text) 4.8%, var(--cs-card));
   --cs-code-inline-bg-on-shade: color-mix(in srgb, var(--cs-card) 72%, var(--cs-shade));
   --cs-code-inline-border: color-mix(in srgb, var(--cs-text) 12%, transparent);
@@ -62,16 +77,31 @@
   --cs-bg: #0c1015;
   --cs-canvas-grad: linear-gradient(180deg, #131922 0%, #0d1218 52%, #0b0f14 100%);
   --cs-card: #171d26;
+  --cs-card-subtle: #131922;
+  --cs-surface: #171d26;
+  --cs-surface-2: #1f2732;
   --cs-shade: #1f2732;
   --cs-hairline: #283240;
   --cs-hairline-soft: #202935;
+  --cs-hairline-strong: #394658;
+  --cs-border-strong: #394658;
   --cs-edge: rgba(255, 255, 255, 0.075);
   --cs-hover-tint: rgba(255, 255, 255, 0.042);
   --cs-spec: inset 0 1px 0 rgba(255, 255, 255, 0.065);
   --cs-card-lift: var(--cs-spec), 0 1px 2px rgba(0, 0, 0, 0.32), 0 4px 10px -2px rgba(0, 0, 0, 0.26), 0 14px 28px -16px rgba(0, 0, 0, 0.48);
   --cs-ctl-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
   --cs-text: #f1f3f5;
+  --cs-ink: #f1f3f5;
   --cs-text-soft: #a1aab6;
+  --cs-text-muted: #98a2b3;
+  --cs-muted: #98a2b3;
+  --cs-accent: #2dd4bf;
+  --cs-accent-soft: rgba(45, 212, 191, 0.16);
+  --cs-radius-md: 6px;
+  --cs-mono: var(--cs-font-mono);
+  --cs-shadow-md: 0 6px 20px rgba(0, 0, 0, 0.42);
+  --cs-type-compact-size: 12px;
+  --cs-type-compact-line-height: 1.45;
   --cs-code-inline-bg: color-mix(in srgb, #ffffff 6.5%, var(--cs-card));
   --cs-code-inline-bg-on-shade: color-mix(in srgb, #ffffff 9.5%, var(--cs-card));
   --cs-code-inline-border: color-mix(in srgb, #ffffff 13%, transparent);
@@ -466,7 +496,7 @@ a { color: inherit; text-decoration: none; }
 
 /* Body padding for scrolling fluid / fullwide / readable screens */
 .main-canvas:not([data-layout-tier="fullbleed"]) .panel-view:not([hidden]) {
-  padding: 16px 20px 56px;
+  padding: 16px 20px 84px;
   width: 100%;
   max-width: var(--wrap-fluid);
   margin: 0 auto;
@@ -1125,6 +1155,11 @@ span.cs-mini-tag[role="button"] {
   background-position: right 12px center;
   background-repeat: no-repeat;
   background-size: 12px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  line-height: 34px;
   cursor: pointer;
 }
 .cs-select::-ms-expand {
@@ -1145,7 +1180,7 @@ span.cs-mini-tag[role="button"] {
   .ag-unified-bar > .search-wrap,
   .gov-toolbar > .search-wrap,
   .ops-filter-bar > .search-wrap,
-  .ev-filter-bar > .search-wrap { min-width: 225px; flex: 0 1 250px; }
+  .ev-filter-bar > .search-wrap { min-width: 156px; flex: 1 1 180px; max-width: 240px; }
   .toolbar-inline > .search-wrap > .search-input,
   .ov-res-filters > .search-wrap > .search-input,
   .ag-filter-row > .search-wrap > .search-input,
@@ -16125,8 +16160,8 @@ mark.fdai-hl {
   border-radius: 999px;
   background: var(--cs-card);
   color: var(--cs-text);
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 12px;
+  line-height: 16px;
   text-align: center;
   font-variant-numeric: tabular-nums;
   pointer-events: none;
@@ -17142,7 +17177,7 @@ tbody tr {
   }
   .topbar .seg-btn {
     padding: 0 6px !important;
-    font-size: 11px !important;
+    font-size: 12px !important;
     min-height: 24px !important;
     height: 24px !important;
     line-height: 22px !important;
@@ -17155,7 +17190,7 @@ tbody tr {
   .topbar .top-pill,
   .topbar .chat-header-trigger {
     padding: 0 6px !important;
-    font-size: 11px !important;
+    font-size: 12px !important;
     height: 28px !important;
     flex-shrink: 0 !important;
   }

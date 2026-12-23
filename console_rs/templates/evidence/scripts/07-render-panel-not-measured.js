@@ -1078,9 +1078,35 @@
         }
         var sevKo = c.severity_label_ko || hzSeverity(c.projected_severity || "medium");
         var actorKo = hzActor(c.actor || "Heimdall");
-        var titleKo = (c.title_ko && !looksLikeMachineKey(c.title_ko))
+        function humanizeRcaTitle(raw) {
+          var s = String(raw || "").trim();
+          if (!s) return "";
+          var polM = s.match(/^Azure Policy NonCompliant:\s*([0-9a-f-]{8,36})(?:\s*\((\d+)\s+resources?\))?/i);
+          if (polM) {
+            var polId = polM[1].toLowerCase();
+            var resCnt = polM[2] ? (" · 대상 " + polM[2] + "건") : "";
+            var KNOWN_POL = {
+              "404c3081-a854-4457-ae30-26a93ef643f9": "스토리지 계정 HTTPS 전용 전송 필수",
+              "b2982f36-99f2-4db5-8eff-283140c09693": "스토리지 공용 네트워크 액세스 차단",
+              "0a914e76-4921-4c19-b460-a2d36003525a": "구독 보안 담당자 연락처 구성",
+              "c3d20c29-b36d-48fe-808b-99a87530ad99": "Key Vault 진단 로그 활성화",
+              "1f314764-cb73-4fc9-b863-8eca98ac36e9": "Key Vault 퍼지 보호 활성화",
+              "0b60c0b2-2dc2-4e1c-b5c9-abbed971de53": "Key Vault 일시 삭제 활성화",
+              "4f4f78cc-4539-4d4a-b2d1-25b21912c714": "가상 머신 취약점 평가 활성화",
+              "fc4d8e41-e223-45ea-9bf5-eada37891d87": "Azure Policy 보안 기준선 미준수",
+              "ca88aadc-3a41-4259-b6d4-4be6b3a7f5e1": "Azure Policy 리소스 규정 미준수"
+            };
+            var knownName = KNOWN_POL[polId];
+            return knownName
+              ? ("Azure Policy 미준수 · " + knownName + resCnt)
+              : ("Azure Policy 규정 미준수 (정책 " + polId.slice(0, 8) + "…" + resCnt + ")");
+          }
+          return s;
+        }
+        var rawTitle = (c.title_ko && !looksLikeMachineKey(c.title_ko))
           ? c.title_ko
           : ((c.title && !looksLikeMachineKey(c.title)) ? c.title : (key + " 운영 이상 원인 분석"));
+        var titleKo = humanizeRcaTitle(rawTitle);
         var summaryKo = (c.summary_ko && !looksLikeMachineKey(c.summary_ko))
           ? c.summary_ko
           : (c.summary || titleKo || "운영 이상이 감지되었습니다.");
@@ -1140,8 +1166,26 @@
               })
             );
 
+        var humanizeHypText = function (rawText) {
+          var s = String(rawText || "");
+          if (!s) return s;
+          s = s.replace(/\(([a-z_]+)\s*(?:→|->)\s*([a-z_]+)\)/gi, function (_, a, b) {
+            return "(" + hzMode(a) + " → " + hzMode(b) + ")";
+          });
+          s = s.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g, function (iso) {
+            return hzTimestamp(iso);
+          });
+          return s;
+        };
         var competingHyps = Array.isArray(c.competing_hypotheses) && c.competing_hypotheses.length > 0
-          ? c.competing_hypotheses
+          ? c.competing_hypotheses.map(function (h) {
+              if (!h || typeof h !== "object") return h;
+              return Object.assign({}, h, {
+                title: humanizeHypText(h.title),
+                supporting: humanizeHypText(h.supporting),
+                missingOrRefuting: humanizeHypText(h.missingOrRefuting)
+              });
+            })
           : [
               {
                 verdict: isGrounded ? "adopted" : "abstained",

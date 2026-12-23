@@ -2111,10 +2111,96 @@
     hydrateLiveDashboardForSpecimen();
   }
 
+  let liveHmWired = false;
+  let liveHmMode = "week";
+  function renderLiveHmMatrixSpecimen() {
+    const liveHmEl = document.getElementById("catLiveHmMatrix");
+    if (!liveHmEl) return;
+    const liveHmInfo = document.getElementById("catLiveHmCellInfo");
+    const liveHmSum = document.getElementById("catLiveHmSummary");
+    const LIVE_DAYS = ["11/23 월", "11/24 화", "11/25 수", "11/26 목", "11/27 금", "11/28 토", "오늘"];
+    const LIVE_COL_LABELS = [
+      { col: 0, text: "16:30" },
+      { col: 4, text: "19:30" },
+      { col: 8, text: "22:30" },
+      { col: 12, text: "01:30" },
+      { col: 16, text: "04:30" },
+      { col: 20, text: "현재 16:00", now: true },
+    ];
+    liveHmEl.replaceChildren();
+    const frag = document.createDocumentFragment();
+    const rows = liveHmMode === "week" ? LIVE_DAYS : ["오늘 (5분)"];
+    let seed = liveHmMode === "week" ? 41 : 89;
+
+    const corner = el("span", "cat-live-hm-row-lbl", "");
+    frag.appendChild(corner);
+    LIVE_COL_LABELS.forEach((lbl) => {
+      const sp = el("span", `cat-live-hm-col-lbl${lbl.now ? " is-now" : ""}`, lbl.text);
+      sp.style.gridColumn = "span 4";
+      frag.appendChild(sp);
+    });
+
+    rows.forEach((dayLbl, rIdx) => {
+      const rl = el("span", `cat-live-hm-row-lbl${rIdx === rows.length - 1 ? " is-today" : ""}`, dayLbl);
+      frag.appendChild(rl);
+      for (let cIdx = 0; cIdx < 24; cIdx++) {
+        seed = (seed * 1664525 + 1013904223) % 4294967296;
+        const isPeak = cIdx >= 6 && cIdx <= 19;
+        const raw = (seed % 100) / 100;
+        let lv = isPeak
+          ? (raw < 0.12 ? 1 : raw < 0.35 ? 2 : raw < 0.72 ? 3 : 4)
+          : (raw < 0.45 ? 0 : raw < 0.75 ? 1 : 2);
+        const isLastNow = rIdx === rows.length - 1 && cIdx === 23;
+        if (isLastNow) lv = 0;
+        const cell = document.createElement("button");
+        cell.type = "button";
+        cell.className = `cat-hm-cell${isLastNow ? " is-now-cell" : ""}`;
+        cell.setAttribute("data-lv", String(lv));
+        const hourStr = `${String((16 + cIdx) % 24).padStart(2, "0")}:00`;
+        cell.setAttribute("aria-label", `${dayLbl} ${hourStr} 밀도 단계 ${lv}`);
+        cell.addEventListener("click", () => {
+          liveHmEl.querySelectorAll(".cat-hm-cell.is-selected").forEach((x) => x.classList.remove("is-selected"));
+          cell.classList.add("is-selected");
+          const total = lv === 0 ? 0 : lv * 14 + 4;
+          const autoC = Math.max(0, total - lv);
+          const hilC = lv >= 3 ? 2 : (lv >= 1 ? 1 : 0);
+          const denyC = lv === 4 ? 1 : 0;
+          if (liveHmInfo) {
+            liveHmInfo.textContent = `${dayLbl} ${hourStr} (KST) · 총 ${total}건 (관측/자동 ${autoC} · 승인 ${hilC} · 차단 ${denyC})`;
+          }
+        });
+        frag.appendChild(cell);
+      }
+    });
+    liveHmEl.appendChild(frag);
+    if (liveHmSum) {
+      liveHmSum.textContent = liveHmMode === "week"
+        ? "최근 7일 · 1시간 단위 (표본)"
+        : "오늘 · 5분 단위 (표본)";
+    }
+    if (!liveHmWired) {
+      liveHmWired = true;
+      document.querySelectorAll("[data-cat-live-hm]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          liveHmMode = btn.getAttribute("data-cat-live-hm") || "week";
+          document.querySelectorAll("[data-cat-live-hm]").forEach((b) => {
+            const on = b === btn;
+            b.classList.toggle("is-active", on);
+            b.setAttribute("aria-pressed", String(on));
+          });
+          renderLiveHmMatrixSpecimen();
+        });
+      });
+    }
+  }
+
   window.fdaiInitLabsComponentPanel = function (pid) {
     if (pid === "components-drawer") {
       wireDrawerSpecimenControls();
       updateMeasuredWidth();
+    }
+    if (pid === "components-visuals") {
+      renderLiveHmMatrixSpecimen();
     }
     const activeSec = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
     if (activeSec && window.fdaiTip && typeof window.fdaiTip.enhance === "function") {
@@ -2127,6 +2213,7 @@
 
   function initAllComponentCatalogPages() {
     wireDrawerSpecimenControls();
+    renderLiveHmMatrixSpecimen();
     if (window.fdaiCodeHighlight && typeof window.fdaiCodeHighlight.enhanceAll === "function") {
       document.querySelectorAll('.panel-view[data-panel-id^="components-"]').forEach((sec) => {
         window.fdaiCodeHighlight.enhanceAll(sec);

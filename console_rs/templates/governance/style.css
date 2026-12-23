@@ -1480,7 +1480,8 @@
       .panel-view[data-panel-id="documents"] .gov-doc-3pane[data-float-grid="2col"]:not([data-left-rail-collapsed="true"]) > .gov-rail {
         position: sticky;
         top: 8px;
-        max-height: calc(100dvh - 160px) !important;
+        max-height: calc(100dvh - 140px) !important;
+        padding-bottom: 72px;
         overflow-y: auto !important;
       }
     }
@@ -1489,7 +1490,8 @@
       .panel-view[data-panel-id="documents"] .gov-doc-3pane > .gov-rail {
         position: sticky;
         top: 8px;
-        max-height: calc(100dvh - 160px) !important;
+        max-height: calc(100dvh - 140px) !important;
+        padding-bottom: 72px;
         overflow-y: auto !important;
       }
     }

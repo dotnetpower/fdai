@@ -54,7 +54,7 @@
       const yMax = Math.ceil(maxVal / 10) * 10;
       const svg = svgEl("svg", {
         class: "ops-responsive-svg",
-        viewBox: "0 0 640 180",
+        viewBox: "0 0 640 198",
         preserveAspectRatio: "xMidYMid meet",
         role: "img",
         "aria-label": "규칙별 실측 알림 전달 및 에피소드 현황 차트",
@@ -164,8 +164,31 @@
           rect.addEventListener("blur", () => window.fdaiTip?.hide?.());
           svg.appendChild(rect);
         });
-        const shortLbl = ruleLabelKo.length > 20 ? ruleLabelKo.slice(0, 18) + "…" : ruleLabelKo;
-        const lblNode = svgEl("text", { x: Math.round(cx), y: 162, "text-anchor": "middle", fill: "var(--cs-text-soft)", "font-size": 12 }, shortLbl);
+        const splitSvgLines = (txt, maxLine) => {
+          const s = String(txt || "").trim();
+          if (s.length <= maxLine) return [s];
+          const words = s.split(/\s+/);
+          const lines = [];
+          let cur = "";
+          words.forEach((w) => {
+            if (!cur) {
+              cur = w;
+            } else if ((cur + " " + w).length <= maxLine) {
+              cur += " " + w;
+            } else {
+              lines.push(cur);
+              cur = w;
+            }
+          });
+          if (cur) lines.push(cur);
+          if (lines.length <= 2) return lines;
+          return [lines[0], lines.slice(1).join(" ").slice(0, maxLine - 1) + "…"];
+        };
+        const lblLines = splitSvgLines(ruleLabelKo, count <= 3 ? 16 : 12);
+        const lblNode = svgEl("text", { x: Math.round(cx), y: lblLines.length > 1 ? 154 : 162, "text-anchor": "middle", fill: "var(--cs-text-soft)", "font-size": 12 });
+        lblLines.forEach((lineTxt, li) => {
+          lblNode.appendChild(svgEl("tspan", { x: Math.round(cx), dy: li === 0 ? 0 : 15 }, lineTxt));
+        });
         lblNode.appendChild(svgEl("title", {}, ruleLabelKo));
         svg.appendChild(lblNode);
       });
@@ -338,13 +361,31 @@
                   },
                 })
               : domEl("span", { style: "color:var(--cs-text-soft);font-size:12px", text: al.acknowledged_by ? `처리: ${al.acknowledged_by}` : stLabel });
+            const humanizeAlertCategory = (rawCat) => {
+              const k = String(rawCat || "").trim().toLowerCase();
+              const map = {
+                resource_health_unavailable: "리소스 상태 불가",
+                cloud_security_posture_drift: "보안 태세 이탈",
+                metric_stress_critical: "지표 임계 초과(긴급)",
+                activity_threat_hit: "활동 로그 위협 탐지",
+                service_health_outage: "Azure 서비스 상태 장애",
+                "service health outage": "Azure 서비스 상태 장애",
+                config_drift: "구성 기준선 이탈",
+                availability_degraded: "가용성 저하",
+                cost_anomaly: "비용 이상 급증",
+                policy_noncompliant: "정책 미준수",
+              };
+              return map[k] || (rawCat ? hRes(rawCat) : "-");
+            };
+            const catKo = humanizeAlertCategory(al.category);
+            const srcKo = al.source ? hRes(al.source) : "";
             lfrag.appendChild(
               domEl(
                 "tr",
                 { attrs: { "data-alert-id": aid } },
                 domEl("td", null, domEl("span", { className: `cs-badge tone-${sevTone}` }, domEl("span", { className: "cs-dot" }), document.createTextNode(hSev(sev)))),
                 domEl("td", { className: "cell-strong", text: String(al.title || al.observation || aid).slice(0, 120) }),
-                domEl("td", { text: `${al.category || "-"} · ${al.source || "-"}` }),
+                domEl("td", { text: srcKo ? `${catKo} · ${srcKo}` : catKo, attrs: { title: `${al.category || "-"} · ${al.source || "-"}` } }),
                 domEl("td", null, domEl("span", { className: `cs-badge tone-${stTone}` }, domEl("span", { className: "cs-dot" }), document.createTextNode(stLabel))),
                 domEl("td", null, actionCell)
               )
@@ -404,6 +445,30 @@
           : "리소스 그룹 알림 평가 주기 점검";
       };
 
+      const findMatchingPlanForRule = (ruleRef) => {
+        const refLow = String(ruleRef || "").toLowerCase();
+        const exact = plans.find((p) => {
+          const pl = p?.payload?.plan;
+          if (!pl) return false;
+          const candidates = [pl.target_rule_ref, pl.rule_ref, pl.rule_id, pl.treatment?.rule_ref]
+            .map((v) => String(v || "").toLowerCase())
+            .filter(Boolean);
+          return candidates.some((c) => c === refLow || c.replace(/^rule:/, "") === refLow.replace(/^rule:/, ""));
+        });
+        if (exact) return exact.payload.plan;
+        // Guard against applying an unrelated rule's metric plan (e.g. container.restart onto postgres-storage)
+        const metricCompat = plans.find((p) => {
+          const pl = p?.payload?.plan;
+          const m = String(pl?.treatment?.evaluation?.metric_ref || "").toLowerCase();
+          if (!m) return false;
+          if ((m.includes("container") || m.includes("restart")) && (refLow.includes("restart") || refLow.includes("container") || refLow.includes("aks"))) return true;
+          if ((m.includes("storage") || m.includes("postgres") || m.includes("disk")) && (refLow.includes("storage") || refLow.includes("postgres") || refLow.includes("disk"))) return true;
+          if (m.includes("cpu") && refLow.includes("cpu")) return true;
+          if (m.includes("memory") && refLow.includes("memory")) return true;
+          return false;
+        });
+        return metricCompat ? metricCompat.payload.plan : null;
+      };
       const rows = [];
       reports.slice(0, 3).forEach((rep) => {
         const findings = rep?.payload?.assessment?.findings;
@@ -412,7 +477,14 @@
             const delivTxt = typeof f.observed_deliveries === "number"
               ? `전달 ${f.observed_deliveries}건 / 에피소드 ${f.source_episodes ?? "-"}`
               : hMode(rep?.payload?.assessment?.coverage || "measured");
-            const winMin = planEval && planEval.window_seconds ? `${Math.round(planEval.window_seconds / 60)}분 창` : "15분 창";
+            const matchedPlan = findMatchingPlanForRule(f.rule_ref);
+            const matchedEval = matchedPlan?.treatment?.evaluation || null;
+            const matchedThreshold = matchedEval && matchedEval.threshold != null ? String(matchedEval.threshold) : "";
+            const matchedAxis = matchedPlan?.treatment?.kind || "evaluation";
+            const winMin = matchedEval && matchedEval.window_seconds ? `${Math.round(matchedEval.window_seconds / 60)}분 창` : "15분 창";
+            const fallbackRec = /storage|postgres|disk/i.test(String(f.rule_ref || ""))
+              ? "스토리지 임계치 · 평가 창 검토"
+              : hRes(f.guidance || "임계치 · 평가 창 검토");
             rows.push({
               kind: "core",
               rule: f.rule_ref || "rule:unknown",
@@ -421,8 +493,8 @@
               rawObservation: "",
               rawResourceRef: rep?.payload?.assessment?.scope_ref || "",
               count: delivTxt,
-              rec: planEval ? `${hMetric(planEval.metric_ref)} > ${planThreshold || "-"} (${winMin})` : hRes(f.guidance || "임계치 검토"),
-              pick: `${f.rule_ref || "rule:unknown"}|${planAxis}|${planThreshold}`,
+              rec: matchedEval ? `${hMetric(matchedEval.metric_ref)} > ${matchedThreshold || "-"} (${winMin})` : fallbackRec,
+              pick: `${f.rule_ref || "rule:unknown"}|${matchedAxis}|${matchedThreshold}`,
             });
           });
         }

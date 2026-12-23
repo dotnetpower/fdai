@@ -873,7 +873,7 @@
       if (data.service_health_status?.state === "not-measured") {
         pillarRings.push(buildRingItem({
           href: "",
-          shortLbl: "Health",
+          shortLbl: "상태",
           fullTitle: "Azure Service Health",
           scorePct: null,
           measured: false,
@@ -1074,10 +1074,10 @@
               <option value="P3Y" ${st.riTerm === "P3Y" ? "selected" : ""}>RI/SP: 3년 (P3Y)</option>
               <option value="P1Y" ${st.riTerm === "P1Y" ? "selected" : ""}>RI/SP: 1년 (P1Y)</option>
             </select>
-            <select class="cs-select" id="advCostLbSel" aria-label="Lookback 기간" style="height:28px;font-size:12px;">
-              <option value="30" ${st.riLookback === 30 ? "selected" : ""}>Lookback: 30일</option>
-              <option value="7" ${st.riLookback === 7 ? "selected" : ""}>Lookback: 7일</option>
-              <option value="60" ${st.riLookback === 60 ? "selected" : ""}>Lookback: 60일</option>
+            <select class="cs-select" id="advCostLbSel" aria-label="분석 기간" style="height:28px;font-size:12px;">
+              <option value="30" ${st.riLookback === 30 ? "selected" : ""}>분석 기간: 30일</option>
+              <option value="7" ${st.riLookback === 7 ? "selected" : ""}>분석 기간: 7일</option>
+              <option value="60" ${st.riLookback === 60 ? "selected" : ""}>분석 기간: 60일</option>
             </select>
           ` : ""}
         </span>
@@ -1093,7 +1093,7 @@
                   <td>${impactPill(r.impact)}</td>
                   <td><strong>${r.active_count}</strong> / ${r.total_evaluated}</td>
                   <td><strong style="color:var(--sig-live-text);">${fmtUsd(r.total_yearly_savings_usd)}/년</strong></td>
-                  <td><span class="adv-pill">${esc(r.pricing_basis || "Retail")}</span> ${r.total_yearly_carbon_kg_co2e > 0 ? `<span class="adv-carbon-pill">${r.total_yearly_carbon_kg_co2e} kgCO2e</span>` : ""}</td>
+                  <td><span class="adv-pill" title="${esc(r.pricing_basis || "Retail")}">${esc(r.pricing_basis === "Contractual" ? "계약 단가" : (r.pricing_basis === "Retail" || !r.pricing_basis ? "표준 단가" : r.pricing_basis))}</span> ${r.total_yearly_carbon_kg_co2e > 0 ? `<span class="adv-carbon-pill">${r.total_yearly_carbon_kg_co2e} kgCO2e</span>` : ""}</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -1790,9 +1790,9 @@
       <div class="adv-inline-body">
         <form id="advSetCfgForm" class="adv-form-inline">
           <label class="adv-field-inline">VM 저CPU P95 임계치<select id="advSetLowCpu"><option value="5" ${c.low_cpu_threshold_p95 === 5 ? "selected" : ""}>5%</option><option value="10" ${c.low_cpu_threshold_p95 === 10 ? "selected" : ""}>10%</option><option value="15" ${c.low_cpu_threshold_p95 === 15 ? "selected" : ""}>15%</option><option value="20" ${c.low_cpu_threshold_p95 === 20 ? "selected" : ""}>20%</option></select></label>
-          <label class="adv-field-inline">Lookback 기간<select id="advSetLb"><option value="7" ${c.lookback_days === 7 ? "selected" : ""}>7일</option><option value="14" ${c.lookback_days === 14 ? "selected" : ""}>14일</option><option value="30" ${c.lookback_days === 30 ? "selected" : ""}>30일</option><option value="60" ${c.lookback_days === 60 ? "selected" : ""}>60일</option></select></label>
+          <label class="adv-field-inline">분석 기간<select id="advSetLb"><option value="7" ${c.lookback_days === 7 ? "selected" : ""}>7일</option><option value="14" ${c.lookback_days === 14 ? "selected" : ""}>14일</option><option value="30" ${c.lookback_days === 30 ? "selected" : ""}>30일</option><option value="60" ${c.lookback_days === 60 ? "selected" : ""}>60일</option></select></label>
           <label class="adv-field-inline">기본 RI 약정<select id="advSetRi"><option value="P3Y" ${c.ri_term === "P3Y" ? "selected" : ""}>3년 (P3Y)</option><option value="P1Y" ${c.ri_term === "P1Y" ? "selected" : ""}>1년 (P1Y)</option></select></label>
-          <label class="adv-field-inline">환경 프로파일<select id="advSetProf"><option value="balanced" ${c.environment_profile === "balanced" ? "selected" : ""}>Balanced</option><option value="prod_strict" ${c.environment_profile === "prod_strict" ? "selected" : ""}>Prod Strict</option><option value="dev_cost_first" ${c.environment_profile === "dev_cost_first" ? "selected" : ""}>Dev Cost-First</option></select></label>
+          <label class="adv-field-inline">환경 프로파일<select id="advSetProf"><option value="balanced" ${c.environment_profile === "balanced" ? "selected" : ""}>균형 (Balanced)</option><option value="prod_strict" ${c.environment_profile === "prod_strict" ? "selected" : ""}>운영 엄격 (Prod Strict)</option><option value="dev_cost_first" ${c.environment_profile === "dev_cost_first" ? "selected" : ""}>개발 비용 우선 (Dev Cost-First)</option></select></label>
           <div class="adv-inline-bar">
             <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">적용</button>
             <button type="button" class="cs-btn cs-btn-sm" id="advDiscardConfigBtn">변경 취소</button>
