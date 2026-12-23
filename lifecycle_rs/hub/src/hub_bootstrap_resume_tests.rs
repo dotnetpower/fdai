@@ -1,3 +1,4 @@
+use super::{apply_stage_progress_event, init_stage_timings, new_bootstrap_session, BootstrapExecutionRecord};
 use crate::hub_bootstrap::{build_bootstrap_routes_with_test_executor, BootstrapDefaults};
 use crate::hub_bootstrap_exec::{
     parse_stage_marker, resolve_failed_stage, stages_before, validate_resume_stage,
@@ -11,7 +12,9 @@ use fdai_http_runtime::hyper::Request as HyperRequest;
 use fdai_http_runtime::hyper_util::client::legacy::Client;
 use fdai_http_runtime::hyper_util::rt::TokioExecutor;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -776,4 +779,147 @@ async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_an
 
     srv.abort();
     let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn audit_regression_utf8_redaction_cidr_classification_stage_and_scripts() {
+    // 1. UTF-8 multi-byte safety in redact_bootstrap_log_line (no panic when byte 2048 splits Korean char)
+    let korean_long = format!("{} bearer tok1 token=abc secret=xyz", "가".repeat(700));
+    let redacted_line = crate::hub_bootstrap::redact_bootstrap_log_line(&korean_long);
+    assert!(redacted_line.len() <= 2048);
+
+    // 2. Secret redaction catches AccountKey, embedded FDAI_DB_DSN, compact JSON tokens, quoted SAS
+    let secret_log = concat!(
+        "DefaultEndpointsProtocol=https;AccountName=sttest;AccountKey=SUPERSECRETKEY==;EndpointSuffix=core.windows.net\n",
+        "FDAI_DB_DSN=postgresql://fdai:DbPass123@pg.internal:5432/fdai\n",
+        "{\"type\":\"bearer\",\"accessToken\":\"EYJ_COMPACT_SECRET\"}\n",
+        "\"https://st.blob.core.windows.net/c/f?sv=2022&sig=MY_SAS_SIG\""
+    );
+    let cleaned = crate::hub_bootstrap_exec::redact_log_secrets(secret_log);
+    assert!(!cleaned.contains("SUPERSECRETKEY"), "AccountKey leaked: {cleaned}");
+    assert!(!cleaned.contains("DbPass123"), "DB DSN password leaked: {cleaned}");
+    assert!(!cleaned.contains("EYJ_COMPACT_SECRET"), "Compact JSON token leaked: {cleaned}");
+    assert!(!cleaned.contains("MY_SAS_SIG"), "Quoted SAS sig leaked: {cleaned}");
+
+    // 3. Private/RFC1918 CIDRs rejected for external Console HTTPS allowlist
+    for private_cidr in ["10.0.0.0/24", "172.16.0.1/32", "192.168.1.0/24", "127.0.0.1/32", "100.64.0.1/32"] {
+        assert_eq!(
+            crate::hub_bootstrap_validation::validate_optional_cidr_list(private_cidr),
+            Err("invalid_console_allowed_cidrs_private_ip"),
+            "private CIDR {private_cidr} must be rejected"
+        );
+    }
+    assert_eq!(
+        crate::hub_bootstrap_validation::validate_optional_cidr_list("203.0.113.10/32"),
+        Ok(String::from("203.0.113.10/32"))
+    );
+
+    // 4. Failure classification & multi-line JSON error detail compaction
+    let rbac_envoy = crate::hub_bootstrap_exec::classify_bootstrap_failure(
+        "HTTP 403 Forbidden\nRBAC: access denied",
+    );
+    assert_eq!(rbac_envoy.category, "console_ingress_ip_restricted");
+    assert!(rbac_envoy.retryable);
+
+    let dns_fail = crate::hub_bootstrap_exec::classify_bootstrap_failure(
+        "ERROR: (InvalidParameterValueInContainerTemplate) failed to resolve registry 'acr.azurecr.io': lookup acr.azurecr.io on 10.0.0.1:53: no such host",
+    );
+    assert_eq!(dns_fail.category, "transient_dns_propagation");
+    assert!(dns_fail.retryable);
+
+    let mig_multiline = "FDAI_STAGE_START=db_migrations\nERROR: ACA PostgreSQL migration job did not succeed (execution=job-1, status=Failed): {\n  \"status\": \"Failed\",\n  \"detailedStatus\": { \"reason\": \"OOMKilled\" }\n}";
+    let mig_diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(mig_multiline);
+    assert_eq!(mig_diag.category, "database_readiness_or_migration");
+    let det = mig_diag.error_detail.as_deref().unwrap_or("");
+    assert!(det.contains("OOMKilled"), "multi-line JSON detail must not truncate at '{{': {det}");
+
+    // Bare "14:29:00" or UUID containing "429" must NOT trigger 429 throttling
+    let non_429 = crate::hub_bootstrap_exec::classify_bootstrap_failure(
+        "[14:29:00] job=00004290-1111-2222-3333-444444444444\nERROR: unexpected crash",
+    );
+    assert_ne!(non_429.category, "transient_network_or_throttling");
+
+    // 5. Stage progress regression: skipping providers_rg while db_migrations is active must NOT jump to workloads_verify
+    let mut sess = new_bootstrap_session(BootstrapDefaults::from_env());
+    let prior = vec![
+        String::from("providers_rg"),
+        String::from("acr_images"),
+        String::from("identities_rbac"),
+        String::from("database"),
+        String::from("entra_app"),
+        String::from("runtime_infra"),
+    ];
+    let mut timings = init_stage_timings("console", &prior);
+    if let Some(t) = timings.iter_mut().find(|t| t.id == "db_migrations") {
+        t.status = String::from("active");
+        t.started_at = Some(String::from("2026-12-23T00:00:00Z"));
+    }
+    sess.execution = Some(BootstrapExecutionRecord {
+        job_id: String::from("job-stage-test"),
+        request_id: String::from("req-1"),
+        review_id: String::from("rev-1"),
+        status: String::from("running"),
+        dry_run: false,
+        install_target: String::from("console"),
+        runtime_platform: String::from("container-apps"),
+        database_placement: String::from("postgres-aca"),
+        region: String::from("koreacentral"),
+        resource_group: Some(String::from("rg-test")),
+        started_at: String::from("2026-12-23T00:00:00Z"),
+        finished_at: None,
+        exit_code: None,
+        command_preview: String::from("deploy"),
+        console_url: None,
+        error_code: None,
+        log_tail: String::new(),
+        current_stage: Some(String::from("db_migrations")),
+        completed_stages: prior,
+        skipped_stages: Vec::new(),
+        repaired_stages: Vec::new(),
+        failed_stage: None,
+        resume_from_stage: Some(String::from("db_migrations")),
+        stage_timings: timings,
+    });
+    apply_stage_progress_event(&mut sess, "job-stage-test", StageProgressEvent::Skipped(String::from("providers_rg")));
+    let exec = sess.execution.as_ref().unwrap();
+    assert_eq!(exec.current_stage.as_deref(), Some("db_migrations"));
+    let active_count = exec.stage_timings.iter().filter(|t| t.status == "active").count();
+    assert_eq!(active_count, 1);
+    assert_eq!(exec.stage_timings.iter().find(|t| t.id == "workloads_verify").unwrap().status, "pending");
+
+    // 6. Audit-only Azure Policy assignment must NOT block dry-run evaluate_plan_against_policy
+    let audit_pol = crate::hub_bootstrap_policy_inspector::inspect_policy_assignments_from_json(
+        &serde_json::json!([{
+            "name": "asb-audit-pna",
+            "displayName": "Audit public network access on storage accounts",
+            "enforcementMode": "Default",
+            "parameters": { "effect": { "value": "Audit" } },
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+        }]),
+    );
+    assert!(!audit_pol.public_network_access_restricted);
+    assert!(
+        crate::hub_bootstrap_policy_inspector::evaluate_plan_against_policy(
+            "koreacentral",
+            "production",
+            "console",
+            "public",
+            &BTreeMap::new(),
+            &audit_pol,
+        )
+        .is_none()
+    );
+
+    // 7. Shell script hardening invariants
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let deploy_sh = std::fs::read_to_string(repo_root.join("scripts/deployment/azure/deploy-console-azure.sh")).unwrap();
+    assert!(deploy_sh.contains("Cleared ${_removed_stale_cidrs} stale Console HTTPS ingress IP restriction rule(s)"));
+    assert!(deploy_sh.contains("root_redirect=302->entra"));
+    assert!(deploy_sh.contains("--append --display-name"));
+    let lic_sh = std::fs::read_to_string(repo_root.join("scripts/deployment/azure/console-installation-licensing.sh")).unwrap();
+    assert!(lic_sh.contains("refusing to overwrite secrets with an empty array"));
+    assert!(lic_sh.contains("console_url=\"http://${ca_console}\""));
+    let hub_sh = std::fs::read_to_string(repo_root.join("scripts/deployment/azure/deploy-lifecycle-hub-azure.sh")).unwrap();
+    assert!(hub_sh.contains("if [[ \"$h_code\" == \"403\" && \"$effective_mode\" == \"private-backends\" && -n \"$ALLOWED_CIDRS\" ]]"));
+    assert!(hub_sh.contains("Cleared ${_h_removed} stale Lifecycle Hub HTTPS ingress IP restriction rule(s)"));
 }

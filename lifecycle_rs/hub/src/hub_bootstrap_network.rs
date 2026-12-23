@@ -74,6 +74,9 @@ pub(super) fn apply_network_target_fields(
             return Err("invalid_console_allowed_cidrs");
         };
     }
+    if guard.network_access_mode != "private-backends" {
+        guard.console_allowed_cidrs = None;
+    }
     validate_vnet_cidr_for_network_mode(
         guard.vnet_cidr.as_deref(),
         runtime_platform,
@@ -102,21 +105,35 @@ pub(super) fn extract_decision_network_fields(
     review: &Value,
     guard: &BootstrapSessionState,
 ) -> DecisionNetworkFields {
+    let target = review.get("target");
     let field = |k: &str| {
-        review
-            .get("target")
+        target
             .and_then(|t| t.get(k))
             .and_then(Value::as_str)
             .map(str::to_string)
     };
+    let nullable_field = |k: &str, fallback: &Option<String>| -> Option<String> {
+        match target.and_then(|t| t.get(k)) {
+            Some(Value::Null) => None,
+            Some(Value::String(s)) if !s.trim().is_empty() => Some(s.clone()),
+            Some(Value::String(_)) => None,
+            _ => fallback.clone(),
+        }
+    };
+    let network_access_mode =
+        field("network_access_mode").unwrap_or_else(|| guard.network_access_mode.clone());
     DecisionNetworkFields {
-        network_access_mode: field("network_access_mode")
-            .unwrap_or_else(|| guard.network_access_mode.clone()),
         private_dns_mode: field("private_dns_mode")
             .unwrap_or_else(|| guard.private_dns_mode.clone()),
-        private_dns_resource_group: field("private_dns_resource_group")
-            .or_else(|| guard.private_dns_resource_group.clone()),
-        console_allowed_cidrs: field("console_allowed_cidrs")
-            .or_else(|| guard.console_allowed_cidrs.clone()),
+        private_dns_resource_group: nullable_field(
+            "private_dns_resource_group",
+            &guard.private_dns_resource_group,
+        ),
+        console_allowed_cidrs: if network_access_mode == "private-backends" {
+            nullable_field("console_allowed_cidrs", &guard.console_allowed_cidrs)
+        } else {
+            None
+        },
+        network_access_mode,
     }
 }

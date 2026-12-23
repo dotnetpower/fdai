@@ -105,11 +105,18 @@ pub(super) fn handle_reset_or_cancel_action(
                     &exec.log_tail,
                 );
                 if let Some(ref st_id) = failed_st {
-                    if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == *st_id) {
-                        t.status = String::from("blocked");
-                        t.finished_at = exec.finished_at.clone();
+                    for t in &mut exec.stage_timings {
+                        if t.id == *st_id {
+                            t.status = String::from("blocked");
+                            t.finished_at = exec.finished_at.clone();
+                        } else if t.status == "active" {
+                            t.status = String::from("pending");
+                            t.started_at = None;
+                            t.finished_at = None;
+                        }
                     }
                 }
+                exec.current_stage = None;
                 exec.failed_stage = failed_st;
             }
         }
@@ -135,6 +142,7 @@ pub(super) fn handle_reset_or_cancel_action(
         guard.retained_plan = None;
         guard.execution = None;
         guard.restored_checkpoint = None;
+        guard.console_allowed_cidrs = None;
         guard.message = String::from(
             "Bootstrap setup reset. Select your runtime and database placement to begin.",
         );
@@ -192,49 +200,75 @@ pub(super) fn handle_resume_action(
                 )
             })
         };
-        if let Some(raw_entra_id) = payload
-            .get("console_entra_app_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            match validate_optional_uuid(raw_entra_id, "invalid_console_entra_app_id") {
-                Ok(valid) if !valid.is_empty() => {
-                    guard.console_entra_app_id = Some(valid.clone());
-                    plan.console_entra_app_id = Some(valid);
-                }
-                Ok(_) => {}
-                Err(code) => {
-                    return json_resp(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &json!({"error": code}),
-                    );
+        if let Some(raw_entra_val) = payload.get("console_entra_app_id") {
+            if raw_entra_val.is_null() {
+                guard.console_entra_app_id = None;
+                plan.console_entra_app_id = None;
+            } else if let Some(raw_entra_id) = raw_entra_val.as_str().map(str::trim) {
+                if raw_entra_id.is_empty() {
+                    guard.console_entra_app_id = None;
+                    plan.console_entra_app_id = None;
+                } else {
+                    match validate_optional_uuid(raw_entra_id, "invalid_console_entra_app_id") {
+                        Ok(valid) if !valid.is_empty() => {
+                            guard.console_entra_app_id = Some(valid.clone());
+                            plan.console_entra_app_id = Some(valid);
+                        }
+                        Ok(_) => {}
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
                 }
             }
         } else if plan.console_entra_app_id.is_none() && guard.console_entra_app_id.is_some() {
             plan.console_entra_app_id = guard.console_entra_app_id.clone();
         }
-        if let Some(raw_owner) = payload
-            .get("console_owner_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            match crate::hub_bootstrap_validation::validate_optional_console_owner(raw_owner) {
-                Ok(valid) if !valid.is_empty() => {
-                    guard.console_owner_id = Some(valid.clone());
-                    plan.console_owner_id = Some(valid);
-                }
-                Ok(_) => {}
-                Err(code) => {
-                    return json_resp(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &json!({"error": code}),
-                    );
+        if let Some(raw_owner_val) = payload.get("console_owner_id") {
+            if raw_owner_val.is_null() {
+                guard.console_owner_id = None;
+                plan.console_owner_id = None;
+            } else if let Some(raw_owner) = raw_owner_val.as_str().map(str::trim) {
+                if raw_owner.is_empty() {
+                    guard.console_owner_id = None;
+                    plan.console_owner_id = None;
+                } else {
+                    match crate::hub_bootstrap_validation::validate_optional_console_owner(raw_owner) {
+                        Ok(valid) if !valid.is_empty() => {
+                            guard.console_owner_id = Some(valid.clone());
+                            plan.console_owner_id = Some(valid);
+                        }
+                        Ok(_) => {}
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
                 }
             }
         } else if plan.console_owner_id.is_none() && guard.console_owner_id.is_some() {
             plan.console_owner_id = guard.console_owner_id.clone();
+        }
+        if let Some(raw_cidrs_val) = payload.get("console_allowed_cidrs") {
+            if raw_cidrs_val.is_null() {
+                guard.console_allowed_cidrs = None;
+                plan.console_allowed_cidrs = None;
+            } else if let Some(raw_cidrs) = raw_cidrs_val.as_str().map(str::trim) {
+                match crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs) {
+                    Ok(valid) => {
+                        let opt = if valid.is_empty() { None } else { Some(valid) };
+                        guard.console_allowed_cidrs = opt.clone();
+                        plan.console_allowed_cidrs = opt;
+                    }
+                    Err(code) => {
+                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                    }
+                }
+            } else {
+                return json_resp(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    &json!({"error": "invalid_console_allowed_cidrs"}),
+                );
+            }
         }
         if let Some(raw_tags_val) = payload.get("resource_tags") {
             match crate::hub_bootstrap_tags::parse_resource_tags_value(raw_tags_val) {
@@ -278,6 +312,9 @@ pub(super) fn handle_resume_action(
         let mut adjusted_fields: Vec<&'static str> = Vec::new();
         if payload.get("resource_tags").is_some() {
             adjusted_fields.push("resource_tags");
+        }
+        if payload.get("console_allowed_cidrs").is_some() {
+            adjusted_fields.push("console_allowed_cidrs");
         }
         if let Some(raw_region) = payload
             .get("region")
@@ -343,8 +380,31 @@ pub(super) fn handle_resume_action(
                                 &json!({"error": "network_mode_immutable_after_infra"}),
                             );
                         }
+                        if let Err(code) = validate_vnet_cidr_for_network_mode(
+                            plan.vnet_cidr.as_deref(),
+                            &plan.runtime_platform,
+                            &valid_net,
+                        ) {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                        if valid_net != "public"
+                            && plan.private_dns_mode == "existing"
+                            && plan
+                                .private_dns_resource_group
+                                .as_deref()
+                                .is_none_or(|s| s.trim().is_empty())
+                        {
+                            return json_resp(
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                &json!({"error": "private_dns_resource_group_required"}),
+                            );
+                        }
                         guard.network_access_mode = valid_net.clone();
-                        plan.network_access_mode = valid_net;
+                        plan.network_access_mode = valid_net.clone();
+                        if valid_net != "private-backends" {
+                            guard.console_allowed_cidrs = None;
+                            plan.console_allowed_cidrs = None;
+                        }
                         plan_recompute_needed = true;
                         adjusted_fields.push("network_access_mode");
                     }
@@ -373,7 +433,17 @@ pub(super) fn handle_resume_action(
                     &plan.network_access_mode,
                     &plan.naming,
                 );
+                if plan.naming.is_custom_active() {
+                    if let Some(rg_row) = plan
+                        .planned_resources
+                        .iter()
+                        .find(|r| r.key == "resource_group")
+                    {
+                        plan.resource_group = rg_row.name.clone();
+                    }
+                }
             }
+            guard.permissions_probe = None;
         }
 
         let stage_desc = if prev_exec.dry_run {
@@ -443,6 +513,24 @@ fn advance_to_next_pending_stage(
         .position(|st| st.id == after_stage_id)
         .map(|i| i + 1)
         .unwrap_or(0);
+    // If an already-active stage sits ahead of `after_stage_id` (e.g., `resume_from_stage`
+    // while earlier stages emit `FDAI_STAGE_SKIPPED`), keep that active stage focused rather
+    // than jumping past it to a later `pending` stage.
+    if let Some(active_ahead) = stages[start_search..].iter().find(|st| {
+        exec.stage_timings
+            .iter()
+            .find(|t| t.id == st.id)
+            .is_some_and(|t| t.status == "active")
+    }) {
+        exec.current_stage = Some(active_ahead.id.to_string());
+        let idx = stages
+            .iter()
+            .position(|st| st.id == active_ahead.id)
+            .map(|i| i + 1)
+            .unwrap_or(1);
+        s.message = format!("[{idx}/{total}] {} ({job_id})", active_ahead.title);
+        return;
+    }
     let next_meta = stages[start_search..].iter().find(|st| {
         exec.stage_timings
             .iter()
@@ -453,12 +541,18 @@ fn advance_to_next_pending_stage(
     if let Some(next_st) = next_meta {
         let next_id = next_st.id.to_string();
         exec.current_stage = Some(next_id.clone());
-        if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == next_id) {
-            t.status = String::from("active");
-            if t.started_at.is_none() {
-                t.started_at = Some(now.to_string());
+        for t in &mut exec.stage_timings {
+            if t.id == next_id {
+                t.status = String::from("active");
+                if t.started_at.is_none() {
+                    t.started_at = Some(now.to_string());
+                }
+                t.finished_at = None;
+            } else if t.status == "active" {
+                t.status = String::from("pending");
+                t.started_at = None;
+                t.finished_at = None;
             }
-            t.finished_at = None;
         }
         let idx = stages
             .iter()
@@ -977,8 +1071,9 @@ pub(super) fn launch_retained_execution(
                         }
                     }
                 }
-                let effective_code = if dry_run_policy_conflict.is_some() { 1 } else { code };
-                let effective_err_code = if dry_run_policy_conflict.is_some() {
+                let had_dryrun_policy_conflict = dry_run_policy_conflict.is_some();
+                let effective_code = if had_dryrun_policy_conflict { 1 } else { code };
+                let effective_err_code = if had_dryrun_policy_conflict {
                     Some(String::from("dry_run_policy_conflict"))
                 } else {
                     err_code
@@ -997,7 +1092,7 @@ pub(super) fn launch_retained_execution(
                         .as_ref()
                         .is_some_and(|e| e.job_id == job_id_bg && e.status == "running");
                     if is_same_job {
-                        let is_dryrun_policy_pause = spec.dry_run && effective_code != 0;
+                        let is_dryrun_policy_pause = spec.dry_run && had_dryrun_policy_conflict;
                         let is_handoff_pause = failure_diag.as_ref().is_some_and(|d| d.is_handoff);
                         if let Some(ref mut exec) = s.execution {
                             exec.finished_at = Some(finished_at.clone());

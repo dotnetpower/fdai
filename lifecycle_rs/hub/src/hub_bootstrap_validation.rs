@@ -132,6 +132,21 @@ pub fn validate_optional_cidr_list(raw: &str) -> Result<String, &'static str> {
         if (u32::from(ip) & host_mask) != 0 {
             return Err("invalid_console_allowed_cidrs");
         }
+        // Console HTTPS ingress is external in private-backends mode and only sees public
+        // client IPs. Reject non-routable private/loopback/link-local/CGNAT CIDRs so operators
+        // cannot accidentally lock themselves out with a VNet CIDR or Jumpbox private IP.
+        let oct = ip.octets();
+        let is_non_public = oct[0] == 0
+            || oct[0] == 10
+            || oct[0] == 127
+            || (oct[0] == 100 && (64..=127).contains(&oct[1]))
+            || (oct[0] == 169 && oct[1] == 254)
+            || (oct[0] == 172 && (16..=31).contains(&oct[1]))
+            || (oct[0] == 192 && oct[1] == 168)
+            || oct[0] >= 224;
+        if is_non_public {
+            return Err("invalid_console_allowed_cidrs_private_ip");
+        }
         let canonical = format!("{ip}/{len}");
         if !normalized.contains(&canonical) {
             normalized.push(canonical);

@@ -268,8 +268,28 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
    - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
-3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes), then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
+3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes) — if Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions) are detected, adjust them inline and re-run dry-run without resetting. Then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
 4. **Step 4 - Ready:** Copy or open the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
+
+> **Important (`Private Backends` & Jumpbox VM):** In Step 2, leave **Console HTTPS allowlist CIDRs** empty unless strict IP allowlisting is required (Console is already protected by Microsoft Entra ID Easy Auth). If you enter CIDRs, supply your **operator browser / corporate NAT public IP** (e.g. `203.0.113.10/32`) — never enter the Azure Jumpbox VM IP or a private VNet CIDR (`10.x`, `172.16-31.x`, `192.168.x`), or browsers outside that allowlist will see HTTP 403 `RBAC: access denied`.
+
+## Troubleshooting
+
+### Console shows `RBAC: access denied` (HTTP 403) right after install
+
+In Azure Container Apps, `RBAC: access denied` is returned by the **Envoy ingress IP filter** (`ipSecurityRestrictions`), **not** by Entra ID or Azure RBAC. This occurs when `Console HTTPS allowlist CIDRs` was configured with an IP (such as a Jumpbox VM IP) that differs from your browser's public egress IP:
+
+```bash
+# 1. Inspect current IP access restrictions on the Console Container App
+az containerapp ingress access-restriction list -g <resource-group> -n <console-app-name> -o table
+
+# 2. Option A (Recommended when Entra ID Easy Auth is sufficient): remove the IP restriction
+az containerapp ingress access-restriction remove -g <resource-group> -n <console-app-name> --rule-name allow-cidr-1
+
+# 3. Option B (Keep IP allowlisting): add your browser/office public IP (check https://ifconfig.me from your browser)
+az containerapp ingress access-restriction set -g <resource-group> -n <console-app-name> \
+  --rule-name allow-office --ip-address "<browser-public-ip>/32" --action Allow
+```
 
 ## Updating an already-deployed Console from `hub.msfdai.com`
 

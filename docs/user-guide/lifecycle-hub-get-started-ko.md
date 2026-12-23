@@ -271,8 +271,28 @@ az network bastion tunnel \
    - 배포할 대상(**FDAI 관리 콘솔** 또는 **상시 Lifecycle Hub (ACA)**)을 선택합니다.
    - 런타임(**ACA** 또는 **AKS**)과 동일 리전 저장소(**자체 호스팅 PostgreSQL 16** / **Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 선택합니다.
    - 콘솔 배포 시 **조직(Prefix) · 리소스 명명 규칙** 카드에서 **기본 CAF**, **조직 표준**, 또는 **커스텀 템플릿**을 선택해 생성 전 리소스 이름을 검증합니다. 상시 Lifecycle Hub 배포 시에는 필요에 따라 **상시 Hub 세부 설정**을 열어 Container App 이름, 이미지, 또는 인라인 Entra 운영자 인증을 지정할 수 있습니다.
-3. **3단계 - 계획 검토 및 실행:** 계획 다이제스트에 잠긴 정확한 리소스 이름 목록을 검토합니다. 먼저 **드라이런 검증**으로 Azure 변경 없이 점검한 뒤, `FDAI_BOOTSTRAP_EXECUTE=1` 모드에서 **실제 Azure에 배포**를 실행합니다.
+3. **3단계 - 계획 검토 및 실행:** 계획 다이제스트에 잠긴 정확한 리소스 이름 목록을 검토합니다. 먼저 **드라이런 검증**으로 Azure 변경 없이 점검합니다(Azure Policy 필수 태그·허용 값·허용 리전·Public Network Access 충돌이 감지되면 초기화 없이 인라인으로 수정 후 재검증 가능). 이후 `FDAI_BOOTSTRAP_EXECUTE=1` 모드에서 **실제 Azure에 배포**를 실행합니다.
 4. **4단계 - 설치 완료:** 검증된 HTTPS 주소(FDAI Console 또는 상시 Lifecycle Hub)를 복사하거나 바로 엽니다. 인라인 Entra 인증 없이 배포한 상시 Lifecycle Hub라면 이 화면에서 바로 **2단계: Entra 운영자 인증 핸드오프**를 마무리할 수 있습니다.
+
+> **주의 (`Private Backends` 및 Jumpbox VM 사용 시):** 2단계의 **콘솔 HTTPS 허용 IP CIDR**은 엄격한 IP 제한이 꼭 필요한 경우가 아니면 **비워 두는 것을 권장**합니다(콘솔은 이미 Microsoft Entra ID Easy Auth로 보호됩니다). 입력할 경우 반드시 **접속할 브라우저/사내 공인 출구 IP**를 입력해야 하며, Azure Jumpbox VM의 공인/사설 IP나 VNet CIDR(`10.x`, `172.16-31.x`, `192.168.x`)을 입력하면 일반 브라우저 접속 시 HTTP 403 `RBAC: access denied` 오류가 발생합니다.
+
+## 문제 해결 (Troubleshooting)
+
+### 설치 완료 후 콘솔 접속 시 `RBAC: access denied` (HTTP 403)가 표시되는 경우
+
+Azure Container Apps에서 `RBAC: access denied`는 Entra ID나 Azure RBAC 권한 오류가 아니라 **Envoy 인그레스 IP 허용 목록 필터**(`ipSecurityRestrictions`)가 클라이언트 IP를 차단할 때 반환하는 메시지입니다. 주로 `콘솔 HTTPS 허용 IP CIDR`에 Jumpbox VM IP 등 브라우저 공인 출구 IP와 다른 `/32` 주소가 설정된 경우 발생합니다:
+
+```bash
+# 1. 현재 콘솔 Container App의 인그레스 IP 제한 규칙 확인
+az containerapp ingress access-restriction list -g <resource-group> -n <console-app-name> -o table
+
+# 2. 방법 A (권장: Entra ID 로그인 보호만으로 충분한 경우 IP 제한 제거)
+az containerapp ingress access-restriction remove -g <resource-group> -n <console-app-name> --rule-name allow-cidr-1
+
+# 3. 방법 B (IP 제한 유지 시: 접속할 PC 브라우저에서 https://ifconfig.me 확인 후 공인 IP/CIDR 추가)
+az containerapp ingress access-restriction set -g <resource-group> -n <console-app-name> \
+  --rule-name allow-office --ip-address "<browser-public-ip>/32" --action Allow
+```
 
 ## 배포 완료 후 `hub.msfdai.com` 최신 버전으로 콘솔 업데이트
 

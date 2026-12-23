@@ -56,28 +56,41 @@ const REVIEW_TTL_SECS: u64 = 900;
 pub fn redact_bootstrap_log_line(raw: &str) -> String {
     let mut s = raw.replace('\r', "");
     if s.len() > 2048 {
-        s.truncate(2048);
+        let mut end = 2048;
+        while end > 0 && !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
     }
     let lower = s.to_ascii_lowercase();
     if lower.contains("begin private key") || lower.contains("begin rsa private key") || lower.contains("begin ec private key") {
         return String::from("[REDACTED_PRIVATE_KEY_MATERIAL]");
     }
-    // Redact Bearer tokens
-    if let Some(pos) = lower.find("bearer ") {
-        let prefix = &s[..pos + 7];
-        let rest = &s[pos + 7..];
+    // Redact all Bearer tokens on the line.
+    let mut scan = 0usize;
+    while let Some(rel) = s[scan..].to_ascii_lowercase().find("bearer ") {
+        let pos = scan + rel + 7;
+        let rest = &s[pos..];
+        if rest.starts_with("[REDACTED]") {
+            scan = pos + "[REDACTED]".len();
+            continue;
+        }
         let tok_end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';')).unwrap_or(rest.len());
-        s = format!("{prefix}[REDACTED]{}", &rest[tok_end..]);
+        s = format!("{}[REDACTED]{}", &s[..pos], &rest[tok_end..]);
+        scan = pos + "[REDACTED]".len();
     }
-    for key in ["sig=", "password=", "client_secret=", "secret=", "token=", "apikey=", "api_key=", "sas="] {
-        let low = s.to_ascii_lowercase();
-        if let Some(idx) = low.find(key) {
-            let val_start = idx + key.len();
+    for key in ["sig=", "password=", "client_secret=", "secret=", "token=", "apikey=", "api_key=", "sas=", "accountkey=", "sharedaccesskey="] {
+        let mut kscan = 0usize;
+        while let Some(rel) = s[kscan..].to_ascii_lowercase().find(key) {
+            let val_start = kscan + rel + key.len();
             let rest = &s[val_start..];
-            let val_end = rest
-                .find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ',' | ';' | ')'))
-                .unwrap_or(rest.len());
+            if rest.starts_with("[REDACTED]") {
+                kscan = val_start + "[REDACTED]".len();
+                continue;
+            }
+            let val_end = rest.find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ',' | ';' | ')')).unwrap_or(rest.len());
             s = format!("{}[REDACTED]{}", &s[..val_start], &rest[val_end..]);
+            kscan = val_start + "[REDACTED]".len();
         }
     }
     s
@@ -821,12 +834,13 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             probe_active_azure_accounts_with_preference(pref_user, pref_tid).await
         };
         if action == "login" && (force_interactive || probed.is_empty()) {
-            if let Ok(mut tg) = ctx.active_task.lock() {
-                if let Some(prev) = tg.take() {
-                    prev.abort();
-                }
-            }
             let Ok(mut guard) = ctx.session.write() else { return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"})); };
+            if guard.execution.as_ref().is_some_and(|e| e.status == "running") {
+                return json_resp(StatusCode::CONFLICT, &json!({"error": "execution_already_running"}));
+            }
+            if let Ok(mut tg) = ctx.active_task.lock() {
+                if let Some(prev) = tg.take() { prev.abort(); }
+            }
             guard.phase = String::from("working");
             guard.action = Some(String::from("login"));
             guard.error_code = None;
@@ -1040,12 +1054,16 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             }
             if action == "install" {
                 let has_active_review = guard.review.is_some()
-                    && guard
-                        .review_expires_at_unix
-                        .is_some_and(|exp| now_unix_secs() <= exp);
+                    && guard.review_expires_at_unix.is_some_and(|exp| now_unix_secs() <= exp);
                 if has_active_review {
                     return json_resp(StatusCode::CONFLICT, &json!({"error": "review_already_pending"}));
                 }
+                guard.last_failure_diagnosis = None;
+            } else {
+                guard.review = None;
+                guard.review_id = None;
+                guard.review_nonce = None;
+                guard.review_expires_at_unix = None;
             }
             let install_target = match payload.get("install_target").and_then(Value::as_str) {
                 Some(raw_target) => match validate_install_target(raw_target) {
@@ -1731,9 +1749,10 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
     let decision_req_id = expected_req_id.to_string();
     let decision_rev_id = expected_rev_id.to_string();
     let decision_digest = expected_digest.to_string();
-    let decision_runtime = guard.runtime_platform.clone();
-    let decision_db = guard.database_placement.clone();
-    let decision_region = guard.region.clone();
+    let rev_str = |k: &str| review.get("target").and_then(|t| t.get(k)).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let decision_runtime = rev_str("runtime_platform").unwrap_or_else(|| guard.runtime_platform.clone());
+    let decision_db = rev_str("database_placement").unwrap_or_else(|| guard.database_placement.clone());
+    let decision_region = rev_str("region").unwrap_or_else(|| guard.region.clone());
     let (active_sub_id, _) = guard.active_subscription();
     let decision_sub_id = review
         .get("target")
@@ -1857,16 +1876,9 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
     }
 
-    let decision_deployment_mode = review
-        .get("target")
-        .and_then(|t| t.get("deployment_mode"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| guard.deployment_mode.clone());
-    let decision_edition = guard.edition.clone();
-    let decision_lang = guard.default_lang.clone();
+    let decision_deployment_mode = rev_str("deployment_mode").unwrap_or_else(|| guard.deployment_mode.clone());
+    let decision_edition = rev_str("edition").unwrap_or_else(|| guard.edition.clone());
+    let decision_lang = rev_str("default_lang").unwrap_or_else(|| guard.default_lang.clone());
     let hub_fields = always_on::extract_decision_hub_fields(&review, &guard);
     let plan = resume::RetainedExecutionPlan {
         request_id: decision_req_id.clone(),

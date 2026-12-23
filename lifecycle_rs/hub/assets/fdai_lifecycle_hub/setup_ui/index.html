@@ -437,7 +437,8 @@
                         </div>
                         <div class="field" id="console-allowed-cidrs-field">
                           <label class="field-label" for="console-allowed-cidrs" data-i18n="consoleAllowedCidrsLabel">Console HTTPS allowlist CIDRs (optional)</label>
-                          <input id="console-allowed-cidrs" name="console_allowed_cidrs" type="text" maxlength="256" placeholder="203.0.113.0/24, 198.51.100.10/32" autocomplete="off" spellcheck="false">
+                          <input id="console-allowed-cidrs" name="console_allowed_cidrs" type="text" maxlength="256" placeholder="203.0.113.0/24, 198.51.100.10/32" autocomplete="off" spellcheck="false" aria-describedby="console-allowed-cidrs-help">
+                          <p id="console-allowed-cidrs-help" class="hint" data-i18n="consoleAllowedCidrsHelp">Leave empty unless strict IP allowlisting is required (Console is already protected by Entra ID). If set, enter your browser/office public egress IP — never a Jumpbox VM IP or private VNet CIDR, or outside browsers will see HTTP 403 RBAC: access denied.</p>
                         </div>
                       </div>
                       <p id="private-net-error" class="field-error" role="alert" hidden></p>
@@ -915,6 +916,7 @@
             <section id="ready-section" aria-labelledby="ready-heading" hidden>
               <h2 id="ready-heading" data-i18n="readyTitle">Installation verified ready</h2>
               <p data-i18n="readyHelp">The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.</p>
+              <p id="ready-deploy-meta" class="muted" hidden></p>
               <p id="console-origin-text" class="exact-value" hidden></p>
               <div class="button-row">
                 <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
@@ -932,10 +934,23 @@
                     <button id="copy-console-owner-cli" type="button" class="secondary" data-i18n="copyConsoleOwnerCli">Copy Owner grant CLI</button>
                   </div>
                 </section>
-                <p class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
+                <section id="console-ip-allowlist-notice-section" class="hub-handoff-card" hidden aria-labelledby="console-ip-allowlist-heading">
+                  <div class="hub-handoff-head">
+                    <h3 id="console-ip-allowlist-heading" data-i18n="consoleIpAllowlistTitle">Console HTTPS IP allowlist active</h3>
+                    <span class="badge" data-phase="review" data-i18n="consoleIpAllowlistBadge">IP restricted</span>
+                  </div>
+                  <p class="muted" id="console-ip-allowlist-desc" data-i18n="consoleIpAllowlistDesc">Only browsers from the allowed public CIDR(s) below can open Console. Browsers from other IPs receive HTTP 403 "RBAC: access denied" from Azure Container Apps Envoy (this is an IP filter, not an Entra/Azure RBAC error). Run the CLI below to inspect, add your browser's public IP, or remove the IP restriction:</p>
+                  <pre id="console-ip-allowlist-cli" class="failure-error-detail-pre"></pre>
+                  <div class="button-row">
+                    <button id="copy-console-ip-allowlist-cli" type="button" class="secondary" data-i18n="copyConsoleIpAllowlistCli">Copy IP allowlist CLI</button>
+                  </div>
+                </section>
+                <p id="next-step-note" class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
                 <div class="button-row">
-                  <a href="/deploy?mode=enroll" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
-                  <a href="/installations" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
+                  <a id="next-direct-update" href="/deploy?mode=upgrade" target="_top" class="button-link secondary-link" data-i18n="nextDirectUpdate">Update This Environment (/deploy)</a>
+                  <a id="next-enroll-agent" href="/deploy?mode=enroll" target="_top" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
+                  <a href="/installations" target="_top" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
+                  <button id="ready-new-install" type="button" class="secondary" data-i18n="readyNewInstall">Install Another Environment</button>
                 </div>
               </div>
               <section id="hub-entra-handoff-section" class="hub-handoff-card" hidden aria-labelledby="hub-handoff-heading">
