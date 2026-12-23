@@ -1,6 +1,6 @@
 {
   "algorithm": "sha256",
-  "file_count": 4923,
+  "file_count": 4924,
   "files": {
     ".github/instructions/agent-pantheon.instructions.md": "8313db353cd6aa5c1e57bba5e259d1a48ace7da67a15646e8e3c51cf80860921",
     ".github/instructions/agent-stewardship.instructions.md": "6d34f24fe8879f3edac388d5e7fd9ab138563ca386a5c401f72d8fc3c1698624",
@@ -2532,10 +2532,11 @@
     "crates/core/fdai-domain-core/src/subscription_security_shield/global_geo_catalog.rs": "4a266e9be830bbe3e8ca0ef83faa72bb597aa862fa4c05af09386a8a18918da3",
     "crates/core/fdai-domain-core/src/subscription_security_shield/m365_audit_detector.rs": "7d72dffbf914eb3314d4a3b21515c50dd39e985e245a8d44ccf4cd2df6f337bd",
     "crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/activity_log_rules.rs": "9ccc89c9b588553c78d793f23ba612acc751053c46472ff803e11c38c3ec088e",
-    "crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/mod.rs": "4c97a0d86be803262c0faebd71390e2358c5fc65dba82af010197f11595fcb0f",
+    "crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/cost_containment_runbook.rs": "f9da16e7aae09177fadf7f1dbaebe166e29db0e3b7b3df800e06646d5dff101d",
+    "crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/mod.rs": "a8b027cc4719e58247956ec6102d52367fc0fb32fc8e2e337d4e9daf5efdddb6",
     "crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/periodic_and_extended_rules.rs": "9a0f00cce58195b8b64578af04934b2a865bf08849a444ead3951e39cae83473",
-    "crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/tests.rs": "dd66573a3be996e431eaea33543394abd8542226f3501666a87bdd64d4c81030",
-    "crates/core/fdai-domain-core/src/subscription_security_shield/mod.rs": "ac5a5ad954a190c7750cb3bf6a8907b06b715aea7bb87f25f7d71098474f1834",
+    "crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/tests.rs": "87cbd12b81743d861b04e6e2bab859825509e1c280fe94c6c71d5b2218c8b860",
+    "crates/core/fdai-domain-core/src/subscription_security_shield/mod.rs": "d229a0fe65865622b6416f7e17ddbce04d894c61a4e405c55df24c38a28d787d",
     "crates/core/fdai-domain-core/src/subscription_security_shield/offline_geoip.rs": "c6f82db9fa7b73718cfbed403b0ec1773092460bb36cdd968fb138ebc6060e0a",
     "crates/core/fdai-domain-core/src/subscription_security_shield/security_ontology_distiller.rs": "3fb972e3b30147f29ce136c59d5f6ba8753dc74db24b54bb6534a93f98c9c28a",
     "crates/core/fdai-domain-core/src/subscription_security_shield/streaming_log/extended_bridge.rs": "4b3534a3ab0082287d76cb9197c2e1e7c66372948e3be56f0dca4d7250bc609b",
@@ -4926,7 +4927,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
     "tools_rs/fdai-xtask/tests/integration.rs": "0a9ced50a10e0ab0be908e634893c99a1e4246bef53118c401f5f28bec6c1bd8"
   },
-  "generated_at": "2026-12-23T11:59:07Z",
+  "generated_at": "2026-12-23T12:08:28Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

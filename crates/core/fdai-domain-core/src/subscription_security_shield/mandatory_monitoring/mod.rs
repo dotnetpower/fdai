@@ -17,6 +17,7 @@ use fdai_contracts::subscription_security::AttackPathSeverity;
 use serde::{Deserialize, Serialize};
 
 pub mod activity_log_rules;
+pub mod cost_containment_runbook;
 pub mod periodic_and_extended_rules;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,11 @@ mod tests;
 pub use activity_log_rules::{
     evaluate_mandatory_activity_log_rules, MandatoryArmEvent, CONTRIBUTOR_ROLE_DEF_GUID,
     OWNER_ROLE_DEF_GUID,
+};
+pub use cost_containment_runbook::{
+    evaluate_cost_containment_gate, CostContainmentActionKind, CostContainmentAuthorization,
+    CostContainmentGateDecision, CostContainmentProposal, CostContainmentSevenSafeguards,
+    GovernedRunbookDispatchPayload, MAX_COST_CONTAINMENT_BLAST_RADIUS,
 };
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,

@@ -1,7 +1,7 @@
 ---
 title: FDAI 로드맵
 translation_of: README.md
-translation_source_sha: b5041de82a0997ff47f9e134571c96765283a540
+translation_source_sha: 93c4b70719bfd3f661ea9ea581d2e976031dac5d
 translation_revised: 2026-12-15
 ---
 # FDAI 로드맵
@@ -85,6 +85,7 @@ FDAI는 결정론 우선, 이벤트 기반, 위험 통제 방식으로 작동합
 | 8 | [rule-catalog-collection-ko.md](rules-and-detection/rule-catalog-collection-ko.md) | 규칙, 체크리스트, 기준선의 출처와 YAML 형식 |
 | 9 | [rule-governance-ko.md](rules-and-detection/rule-governance-ko.md) | 관리자가 규칙을 작성하고 범위를 지정하며 활성화하거나 예외 처리하는 방식 (Azure Policy 유사) |
 | 10 | [observability-and-detection-ko.md](rules-and-detection/observability-and-detection-ko.md) | 이벤트 상관, 이상 탐지 및 예측 |
+| 10h | [mandatory-security-monitoring-ko.md](rules-and-detection/mandatory-security-monitoring-ko.md) | 필수 35개 Azure 보안 관제 기준: Activity Log 21개 알람, 주기 ARG/Kudu 드리프트 점검, ID/아웃바운드/Defender 통제 및 RiskGate 기반 고비용 차단 |
 | 10f | [root-cause-analysis-ko.md](rules-and-detection/root-cause-analysis-ko.md) | 인용된 T0/T1/T2 가설, 결정론적 인과사슬, grounding 및 읽기 전용 프로젝션 |
 | 10a | [manual-distillation-ko.md](rules-and-detection/manual-distillation-ko.md) | 도입 회사의 운영 / 배포 매뉴얼을 결정론적 규칙 / 워크플로우 / 정책으로 컴파일(런타임 RAG 대비)하고 증류를 검증 |
 | 10b | [operational-learning-ontology-ko.md](rules-and-detection/operational-learning-ontology-ko.md) | 벤치마크 및 실제 운영 인시던트 결과를 변경할 수 없는 사례, 결정론적 실패 지문, 통제된 규칙 후보, 재사용할 수 있는 승격된 운영 패턴으로 전환 |

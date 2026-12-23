@@ -478,3 +478,93 @@ fn kudu_probe_abstains_when_disabled_by_default_policy() {
         Some(&MandatoryEvaluationStatus::Abstained)
     );
 }
+
+#[test]
+fn ex06_cost_containment_gate_enforces_shadow_seven_safeguards_and_distinct_identities() {
+    let base_proposal = CostContainmentProposal {
+        proposal_id: String::from("prop-cost-001"),
+        trigger: CostUsageSpikeSample {
+            timestamp_ms: KST_BUSINESS_HOURS_MS,
+            resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-1"),
+            subscription_id: String::from("sub-1"),
+            metric_name: String::from("ProcessedPromptTokens"),
+            current_value: 1_500_000,
+            threshold_value: 500_000,
+            budget_percent_used: Some(95),
+        },
+        action: CostContainmentActionKind::DisableAoaiPublicAccess,
+        target_resource_ids: vec![String::from(
+            "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-1",
+        )],
+        safeguards: CostContainmentSevenSafeguards {
+            stop_condition: String::from("ProcessedPromptTokens < 100k for 15m"),
+            tested_rollback_plan: String::from("re-enable Private Endpoint + approved network ACL"),
+            blast_radius_resources: 1,
+            dry_run_passed: true,
+            logical_target_lock_id: String::from("lock-aoai-1"),
+            idempotency_key: String::from("idem-cost-20260601-01"),
+            two_phase_audit_token: String::from("audit-intent-9988"),
+        },
+    };
+
+    // 1. Default without authorization -> ShadowOnly
+    assert!(matches!(
+        evaluate_cost_containment_gate(
+            &base_proposal,
+            &CostContainmentAuthorization::ShadowProposalOnly,
+            "fdai-executor-mi"
+        ),
+        CostContainmentGateDecision::ShadowOnly { .. }
+    ));
+
+    // 2. Same approver and executor identity -> Denied
+    let same_id = evaluate_cost_containment_gate(
+        &base_proposal,
+        &CostContainmentAuthorization::HumanApproved {
+            approver_id: String::from("fdai-executor-mi"),
+            approval_ticket_id: String::from("TICKET-1"),
+        },
+        "fdai-executor-mi",
+    );
+    match same_id {
+        CostContainmentGateDecision::Denied { reason_codes, .. } => {
+            assert!(reason_codes.iter().any(|r| r == "approver_and_executor_identity_must_be_distinct"));
+        }
+        other => panic!("expected Denied for identical approver/executor, got {other:?}"),
+    }
+
+    // 3. Missing dry-run -> Denied
+    let mut no_dry = base_proposal.clone();
+    no_dry.safeguards.dry_run_passed = false;
+    assert!(matches!(
+        evaluate_cost_containment_gate(
+            &no_dry,
+            &CostContainmentAuthorization::StandingA3E {
+                policy_id: String::from("a3e-cost-guard"),
+                authorized_by: String::from("owner@example.invalid"),
+                max_blast_radius: 2,
+            },
+            "fdai-executor-mi"
+        ),
+        CostContainmentGateDecision::Denied { .. }
+    ));
+
+    // 4. Valid Standing A3-E with all 7 safeguards -> ApprovedForGovernedExecution
+    let ok = evaluate_cost_containment_gate(
+        &base_proposal,
+        &CostContainmentAuthorization::StandingA3E {
+            policy_id: String::from("a3e-cost-guard"),
+            authorized_by: String::from("owner@example.invalid"),
+            max_blast_radius: 2,
+        },
+        "fdai-executor-mi",
+    );
+    match ok {
+        CostContainmentGateDecision::ApprovedForGovernedExecution { payload } => {
+            assert_eq!(payload.authorization_ref, "a3e:a3e-cost-guard");
+            assert_eq!(payload.executor_identity, "fdai-executor-mi");
+            assert!(!payload.dry_run);
+        }
+        other => panic!("expected ApprovedForGovernedExecution, got {other:?}"),
+    }
+}
