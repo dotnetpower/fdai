@@ -36,6 +36,8 @@ pub struct ReadOnlyPolicyInspection {
     pub private_endpoint_mandated: bool,
     pub tag_or_naming_restricted: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub required_tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub constraints: Vec<PolicyConstraintHit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub recommendations: Vec<String>,
@@ -57,6 +59,7 @@ impl ReadOnlyPolicyInspection {
             allowed_locations: Vec::new(),
             private_endpoint_mandated: false,
             tag_or_naming_restricted: false,
+            required_tags: Vec::new(),
             constraints: Vec::new(),
             recommendations: Vec::new(),
             recommendations_ko: Vec::new(),
@@ -91,6 +94,7 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
     let mut allowed_locations_set: BTreeSet<String> = BTreeSet::new();
     let mut private_endpoint_mandated = false;
     let mut tag_or_naming_restricted = false;
+    let mut required_tags_set: BTreeSet<String> = BTreeSet::new();
     let mut constraints: Vec<PolicyConstraintHit> = Vec::new();
 
     for item in items.iter().take(512) {
@@ -158,7 +162,42 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
             }
         }
 
+        // Extract required tag key names from Azure Policy parameters (built-in & custom)
+        let mut found_param_tag = false;
+        if let Some(pmap) = params.and_then(Value::as_object) {
+            for (pkey, pval) in pmap {
+                let pkey_low = pkey.to_ascii_lowercase();
+                if pkey_low == "tagname"
+                    || pkey_low.starts_with("tagname")
+                    || pkey_low == "tagnames"
+                    || pkey_low == "requiredtag"
+                    || pkey_low == "requiredtags"
+                    || pkey_low == "listofrequiredtags"
+                {
+                    if let Some(raw_val) = pval.get("value") {
+                        if let Some(s) = raw_val.as_str() {
+                            for part in s.split([',', ';']) {
+                                let t = part.trim();
+                                if !t.is_empty() && t.len() <= 64 {
+                                    required_tags_set.insert(t.to_string());
+                                    found_param_tag = true;
+                                }
+                            }
+                        } else if let Some(arr) = raw_val.as_array() {
+                            for elem in arr {
+                                if let Some(t) = elem.as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 64) {
+                                    required_tags_set.insert(t.to_string());
+                                    found_param_tag = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let hay = format!("{} {} {}", name, display, desc).to_ascii_lowercase();
+        let hay_raw = format!("{} {} {}", name, display, desc);
         let mut matched_cat: Option<&'static str> = None;
 
         if hay.contains("public network access")
@@ -187,14 +226,21 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
                 matched_cat = Some("dataplane_auth_or_shared_key_restricted");
             }
         }
-        if (hay.contains("require a tag")
+        if (found_param_tag
+            || hay.contains("require a tag")
             || hay.contains("required tag")
+            || hay.contains("mandatory tag")
+            || hay.contains("tag on resource")
+            || hay_raw.contains("태그")
             || hay.contains("naming convention")
             || hay.contains("naming policy"))
             && matched_cat.is_none()
         {
             tag_or_naming_restricted = true;
             matched_cat = Some("tag_or_naming_policy");
+            for k in crate::hub_bootstrap_tags::extract_tag_keys_from_text(&hay_raw) {
+                required_tags_set.insert(k);
+            }
         }
 
         if let Some(cat) = matched_cat {
@@ -240,12 +286,23 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
         ));
     }
     if tag_or_naming_restricted {
-        recommendations.push(String::from(
-            "Tag or naming convention policy detected; configure custom naming options before deployment.",
-        ));
-        recommendations_ko.push(String::from(
-            "필수 태그 또는 네이밍 규칙 정책이 감지되었습니다. 배포 전 커스텀 네이밍/태그 정책을 확인하세요.",
-        ));
+        if required_tags_set.is_empty() {
+            recommendations.push(String::from(
+                "Tag or naming convention policy detected; configure Resource tags or custom naming options before deployment.",
+            ));
+            recommendations_ko.push(String::from(
+                "필수 태그 또는 네이밍 규칙 정책이 감지되었습니다. 배포 전 '리소스 태그' 또는 커스텀 네이밍 옵션을 확인하세요.",
+            ));
+        } else {
+            let tag_list: Vec<String> = required_tags_set.iter().cloned().collect();
+            let joined = tag_list.join(", ");
+            recommendations.push(format!(
+                "Required Azure tag policy detected ({joined}); enter matching key=value tags in Step 2 (Resource tags) before deployment."
+            ));
+            recommendations_ko.push(format!(
+                "필수 Azure 태그 정책이 감지되었습니다 ({joined}). 배포 전 2단계 '리소스 태그'에 key=value 형식으로 입력하세요."
+            ));
+        }
     }
 
     ReadOnlyPolicyInspection {
@@ -257,6 +314,7 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
         allowed_locations: allowed_locations_set.into_iter().collect(),
         private_endpoint_mandated,
         tag_or_naming_restricted,
+        required_tags: required_tags_set.into_iter().collect(),
         constraints,
         recommendations,
         recommendations_ko,
@@ -378,5 +436,32 @@ mod tests {
         assert_eq!(report.allowed_locations, vec!["koreacentral", "koreasouth"]);
         assert_eq!(report.constraints.len(), 4);
         assert!(report.recommendations.len() >= 3);
+    }
+
+    #[test]
+    fn readonly_policy_inspector_extracts_required_tags_from_builtin_and_korean_policies() {
+        let raw = json!([
+            {
+                "name": "require-rg-env-tag",
+                "displayName": "Require a tag on resource groups",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+                "parameters": {
+                    "tagName": { "value": "env" }
+                }
+            },
+            {
+                "name": "require-rg-service-tag-ko",
+                "displayName": "리소스 그룹에 service 태그 필수",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+            }
+        ]);
+        let report = inspect_policy_assignments_from_json(&raw);
+        assert_eq!(report.status, "measured");
+        assert!(report.tag_or_naming_restricted);
+        assert_eq!(report.required_tags, vec!["env", "service"]);
+        assert!(report.recommendations.iter().any(|r| r.contains("env, service")));
+        assert!(report.recommendations_ko.iter().any(|r| r.contains("env, service")));
     }
 }

@@ -135,12 +135,17 @@ create_profiled_core_aca() {
       {name: .[:$i], value: .[$i+1:]} |
       if (.value | startswith("secretref:"))
       then {name, secretRef: (.value | ltrimstr("secretref:"))} else . end]')" || return 1
+  local tags_json='{}'
+  if declare -F az_tags_json_object >/dev/null 2>&1; then
+    tags_json="$(az_tags_json_object)"
+  fi
   # ARM receives secret values on standard input, not in CLI arguments, files, or logs.
   jq -cn --arg location "$REGION" --arg identity "$UAMI_CORE_ID" --arg environment "$environment" \
     --arg image "$image" --arg registry "$ACR_LOGIN" --arg coreName "${CA_CORE_NAME:-ca-fdai-core}" --argjson vars "$env_data" \
+    --argjson tags "$tags_json" \
     --rawfile database /dev/fd/3 --rawfile control /dev/fd/4 \
     --rawfile credential "$LICENSING_CREDENTIAL" --rawfile recipient "$LICENSING_RECIPIENT_KEY" '
-      {location: $location, identity: {type:"UserAssigned",userAssignedIdentities:{($identity):{}}},
+      ({location: $location, identity: {type:"UserAssigned",userAssignedIdentities:{($identity):{}}},
        properties: {environmentId:$environment, configuration:{
          activeRevisionsMode:"Single", ingress:{external:false,targetPort:8014,allowInsecure:true},
          registries:[{server:$registry,identity:$identity}],
@@ -150,6 +155,7 @@ create_profiled_core_aca() {
            image:$image,resources:{cpu:0.5,memory:"1Gi"},
            env:($vars + [{name:"FDAI_RUNTIME_INSTALLATION_CREDENTIAL",secretRef:"installation-credential"},
                          {name:"FDAI_RUNTIME_ENTITLEMENT_RECIPIENT_KEY",secretRef:"entitlement-recipient"}])}]}}}
+       + (if ($tags | length) > 0 then {tags: $tags} else {} end))
     ' 3< <(printf '%s' "$FDAI_DB_DSN") 4< <(printf '%s' "$OPERATOR_CONTROL_TOKEN") |
     az rest --method put --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME:-ca-fdai-core}?api-version=2025-01-01" \
       --body @/dev/stdin --headers Content-Type=application/json --output none 2>/dev/null || {

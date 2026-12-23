@@ -272,6 +272,8 @@ pub struct FailureClassification {
     pub handoff_wrong_role_note_ko: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handoff_commands: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_tags: Vec<String>,
 }
 
 fn extract_privileged_handoff_block(log_text: &str) -> Option<(String, String)> {
@@ -474,6 +476,7 @@ fn simple_failure(
         handoff_wrong_role_note: None,
         handoff_wrong_role_note_ko: None,
         handoff_commands,
+        missing_tags: Vec::new(),
     }
 }
 
@@ -510,14 +513,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         || lower.contains("disallowedbypolicy")
         || lower.contains("policyviolation")
     {
-        return simple_failure(
-            "azure_policy_denied",
-            false,
-            "An Azure Policy assignment blocked resource creation or modification. Check the blocked policy name, target scope, and action in the error detail below, and request a scoped exemption or adjust deployment settings.",
-            "Azure Policy 할당이 리소스 생성 또는 수정을 차단했습니다. 아래 오류 원문에서 차단된 정책명·대상 스코프·액션을 확인하고, Azure 정책 관리자에게 예외(Exemption)를 요청하거나 배포 설정을 정책에 맞게 조정하세요.",
-            error_detail,
-            None,
-        );
+        return crate::hub_bootstrap_tags::classify_policy_denial(log_text, error_detail);
     }
     if let Some(rg_diag) = crate::hub_bootstrap_permissions::classify_rg_creation_handoff(
         handoff_tag, &lower, error_detail.clone(), handoff_cmds.clone(),
@@ -541,6 +537,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_wrong_role_note: Some(String::from("Resource-group-scoped Contributors cannot register subscription-level Azure Resource Providers. Run these commands with a subscription-scoped Contributor or Owner account.")),
             handoff_wrong_role_note_ko: Some(String::from("리소스 그룹(RG) 범위 Contributor 계정으로는 구독 리소스 공급자(RP)를 등록할 수 없습니다. 반드시 구독 범위 Contributor 또는 Owner 계정으로 실행하세요.")),
             handoff_commands: handoff_cmds,
+            missing_tags: Vec::new(),
         };
     }
     if handoff_tag == "azure_rbac_admin"
@@ -560,6 +557,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_wrong_role_note: Some(String::from("Do NOT run these commands with an Entra ID-only admin account (such as Cloud Application Administrator) or a Contributor account. Azure subscription RBAC write permission is required.")),
             handoff_wrong_role_note_ko: Some(String::from("Entra ID 전용 관리자(예: Cloud Application Administrator)나 Contributor 계정으로는 실행할 수 없습니다. 반드시 Azure 구독의 Owner 또는 User Access Administrator 계정으로 실행하세요.")),
             handoff_commands: handoff_cmds,
+            missing_tags: Vec::new(),
         };
     }
     if handoff_tag == "entra_app_admin"
@@ -578,6 +576,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             handoff_wrong_role_note: Some(String::from("This checkpoint requires Microsoft Entra ID directory permission (not Azure subscription Contributor/Owner alone).")),
             handoff_wrong_role_note_ko: Some(String::from("이 체크포인트는 Azure 구독 권한이 아니라 Microsoft Entra ID 디렉터리 앱 관리 권한이 필요합니다.")),
             handoff_commands: handoff_cmds,
+            missing_tags: Vec::new(),
         };
     }
     if lower.contains("authorizationfailed") || lower.contains("forbidden") {
@@ -745,6 +744,7 @@ pub struct BootstrapExecTarget<'a> {
     pub region: &'a str,
     pub subscription_id: Option<&'a str>,
     pub resource_group: Option<&'a str>,
+    pub resource_tags: Option<&'a std::collections::BTreeMap<String, String>>,
     pub vnet_name: Option<&'a str>,
     pub vnet_cidr: Option<&'a str>,
     pub network_access_mode: Option<&'a str>,
@@ -778,6 +778,7 @@ pub fn prepare_exec_spec_with_options(
         region,
         subscription_id: None,
         resource_group: None,
+        resource_tags: None,
         vnet_name: None,
         vnet_cidr: None,
         network_access_mode: None,
@@ -822,6 +823,9 @@ pub fn prepare_exec_spec_with_target(
             argv.push(String::from("--resource-group"));
             argv.push(valid_rg);
         }
+    }
+    if let Some(tags) = target.resource_tags.filter(|t| !t.is_empty()) {
+        crate::hub_bootstrap_tags::append_deploy_script_tag_args(&mut argv, tags)?;
     }
     if let Some(raw) = target.vnet_name.map(str::trim).filter(|s| !s.is_empty()) {
         let valid = crate::hub_bootstrap::validate_vnet_name(raw)?;
@@ -957,6 +961,7 @@ pub struct LifecycleHubExecTarget<'a> {
     pub database_placement: &'a str,
     pub subscription_id: Option<&'a str>,
     pub resource_group: Option<&'a str>,
+    pub resource_tags: Option<&'a std::collections::BTreeMap<String, String>>,
     pub hub_app_name: Option<&'a str>,
     pub hub_image: Option<&'a str>,
     pub release_hub_url: Option<&'a str>,
@@ -1026,6 +1031,11 @@ pub fn prepare_lifecycle_hub_exec_spec(
         if !valid_rg.is_empty() {
             argv.push(String::from("--resource-group"));
             argv.push(valid_rg);
+        }
+    }
+    if !target.bind_entra_only {
+        if let Some(tags) = target.resource_tags.filter(|t| !t.is_empty()) {
+            crate::hub_bootstrap_tags::append_deploy_script_tag_args(&mut argv, tags)?;
         }
     }
     if let Some(raw_app) = target.hub_app_name.map(str::trim).filter(|s| !s.is_empty()) {

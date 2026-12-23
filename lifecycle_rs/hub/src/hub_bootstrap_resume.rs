@@ -12,6 +12,7 @@ pub(super) struct RetainedExecutionPlan {
     pub region: String,
     pub subscription_id: Option<String>,
     pub resource_group: String,
+    pub resource_tags: std::collections::BTreeMap<String, String>,
     pub vnet_name: Option<String>,
     pub vnet_cidr: Option<String>,
     pub network_access_mode: String,
@@ -105,6 +106,22 @@ pub(super) fn handle_resume_action(
             }
         } else if plan.console_entra_app_id.is_none() && guard.console_entra_app_id.is_some() {
             plan.console_entra_app_id = guard.console_entra_app_id.clone();
+        }
+        if let Some(raw_tags_val) = payload.get("resource_tags") {
+            match crate::hub_bootstrap_tags::parse_resource_tags_value(raw_tags_val) {
+                Ok(valid_tags) => {
+                    guard.resource_tags = valid_tags.clone();
+                    plan.resource_tags = valid_tags;
+                }
+                Err(code) => {
+                    return json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": code}),
+                    );
+                }
+            }
+        } else if plan.resource_tags.is_empty() && !guard.resource_tags.is_empty() {
+            plan.resource_tags = guard.resource_tags.clone();
         }
 
         let mut combined_done = prev_exec.completed_stages.clone();
@@ -274,6 +291,7 @@ pub(super) fn launch_retained_execution(
             database_placement: &plan.database_placement,
             subscription_id: plan.subscription_id.as_deref(),
             resource_group: Some(&plan.resource_group),
+            resource_tags: (!plan.resource_tags.is_empty()).then_some(&plan.resource_tags),
             hub_app_name: plan.hub_app_name.as_deref(),
             hub_image: plan.hub_image.as_deref(),
             release_hub_url: Some(&plan.release_hub_url),
@@ -291,6 +309,7 @@ pub(super) fn launch_retained_execution(
             region: &plan.region,
             subscription_id: plan.subscription_id.as_deref(),
             resource_group: Some(&plan.resource_group),
+            resource_tags: (!plan.resource_tags.is_empty()).then_some(&plan.resource_tags),
             vnet_name: plan.vnet_name.as_deref(),
             vnet_cidr: plan.vnet_cidr.as_deref(),
             network_access_mode: Some(&plan.network_access_mode),

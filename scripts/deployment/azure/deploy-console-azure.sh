@@ -32,6 +32,7 @@
 #     [--preview-names] [--yes] \
 #     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --aks-service-type ClusterIP|LoadBalancer --k8s-namespace <ns>] \
 #     [--custom-domain <fqdn> --dns-rg <rg> --dns-zone <zone>] \
+#     [--tag <key=value>] [--tags <k1=v1,k2=v2>] \
 #     [--dry-run]
 
 set -euo pipefail
@@ -131,6 +132,100 @@ RESUME_FROM=""
 RESUME_FROM_INDEX=0
 DEPLOY_STAGE_ORDER=(providers_rg acr_images identities_rbac database entra_app runtime_infra db_migrations workloads_verify)
 ENROLLMENT_TENANT=""
+RESOURCE_TAGS=()
+AZ_TAG_CLI_ARGS=()
+
+append_azure_tag_pair() {
+  local raw="$1"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  [[ -z "$raw" ]] && return 0
+  if [[ "$raw" != *=* ]]; then
+    echo "ERROR: invalid --tag '${raw}' (expected key=value)" >&2
+    exit 2
+  fi
+  local key="${raw%%=*}"
+  local val="${raw#*=}"
+  key="${key#"${key%%[![:space:]]*}"}"
+  key="${key%"${key##*[![:space:]]}"}"
+  val="${val#"${val%%[![:space:]]*}"}"
+  val="${val%"${val##*[![:space:]]}"}"
+  if [[ -z "$key" || -z "$val" ]]; then
+    echo "ERROR: invalid --tag '${raw}' (both key and value must be non-empty)" >&2
+    exit 2
+  fi
+  if (( ${#key} > 128 || ${#val} > 256 )); then
+    echo "ERROR: invalid --tag '${raw}' (key <= 128 chars, value <= 256 chars)" >&2
+    exit 2
+  fi
+  if [[ "$key" == -* || "$key" =~ [\<\>%\&\\\?/] || "$key" =~ [[:cntrl:]] || "$val" =~ [[:cntrl:]] ]]; then
+    echo "ERROR: invalid --tag '${raw}' (disallowed characters in tag key or value)" >&2
+    exit 2
+  fi
+  local i replaced=0
+  for i in "${!RESOURCE_TAGS[@]}"; do
+    if [[ "${RESOURCE_TAGS[$i]%%=*}" == "$key" ]]; then
+      RESOURCE_TAGS[$i]="${key}=${val}"
+      replaced=1
+      break
+    fi
+  done
+  if [[ "$replaced" -eq 0 ]]; then
+    if (( ${#RESOURCE_TAGS[@]} >= 50 )); then
+      echo "ERROR: too many Azure tags (max 50)" >&2
+      exit 2
+    fi
+    RESOURCE_TAGS+=("${key}=${val}")
+  fi
+}
+
+append_azure_tags_list() {
+  local raw="$1" entry
+  local normalized="${raw//$'\r'/,}"
+  normalized="${normalized//$'\n'/,}"
+  normalized="${normalized//;/,}"
+  local IFS=','
+  local -a entries=()
+  read -r -a entries <<<"$normalized"
+  for entry in "${entries[@]}"; do
+    append_azure_tag_pair "$entry"
+  done
+}
+
+finalize_azure_tag_args() {
+  AZ_TAG_CLI_ARGS=()
+  if (( ${#RESOURCE_TAGS[@]} > 0 )); then
+    AZ_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}")
+  fi
+}
+
+format_az_tags_cli_fragment() {
+  (( ${#RESOURCE_TAGS[@]} > 0 )) || return 0
+  local out=" --tags" pair esc
+  for pair in "${RESOURCE_TAGS[@]}"; do
+    esc="${pair//\\/\\\\}"
+    esc="${esc//\"/\\\"}"
+    esc="${esc//\$/\\\$}"
+    esc="${esc//\`/\\\`}"
+    out+=" \"${esc}\""
+  done
+  printf '%s' "$out"
+}
+
+az_tags_json_object() {
+  if (( ${#RESOURCE_TAGS[@]} == 0 )); then
+    printf '{}'
+    return 0
+  fi
+  printf '%s\n' "${RESOURCE_TAGS[@]}" | jq -Rsc '
+    split("\n") | map(select(length > 0)) |
+    reduce .[] as $line ({}; ($line | index("=")) as $i |
+      if $i != null then . + {($line[0:$i]): $line[$i+1:]} else . end)'
+}
+
+if [[ -n "${FDAI_AZURE_TAGS:-}" ]]; then
+  append_azure_tags_list "$FDAI_AZURE_TAGS"
+fi
 
 deploy_stage_index() {
   local target="$1" i
@@ -556,6 +651,8 @@ while [[ $# -gt 0 ]]; do
     --build-from-source) BUILD_FROM_SOURCE=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --resume-from) RESUME_FROM="$2"; shift 2 ;;
+    --tag) append_azure_tag_pair "${2:-}"; shift 2 ;;
+    --tags) append_azure_tags_list "${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
       sed -n '2,28p' "$0"
@@ -583,6 +680,7 @@ case "$DATABASE_MODE" in
     ;;
 esac
 [[ -n "$VNET_NAME_OVERRIDE" ]] && validate_vnet_name "--vnet-name" "$VNET_NAME_OVERRIDE"
+finalize_azure_tag_args
 if [[ -n "$RESUME_FROM" ]]; then
   RESUME_FROM="${RESUME_FROM,,}"
   if ! RESUME_FROM_INDEX="$(deploy_stage_index "$RESUME_FROM")"; then
@@ -1390,6 +1488,9 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   echo "  database_mode    : ${DATABASE_MODE} (${DB_PROFILE_LABEL})"
   echo "  region           : ${REGION_DISPLAY}"
   echo "  resource_group   : ${RG_DISPLAY}"
+  if (( ${#RESOURCE_TAGS[@]} > 0 )); then
+    echo "  resource_tags    : ${RESOURCE_TAGS[*]}"
+  fi
   DRY_VNET_NAME="$RESOLVED_VNET_NAME"
   if [[ "$VNET_CIDR_EXPLICIT" == "1" ]]; then
     if [[ "$RUNTIME" == "aks" ]]; then
@@ -1414,6 +1515,11 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   [[ -n "$RELEASE_CHANNEL" ]] && echo "  release_channel  : ${RELEASE_CHANNEL}"
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
+  if [[ -n "${ENTRA_APP_ID:-}" ]]; then
+    echo "  entra_app_auth   : pre-provisioned appId=${ENTRA_APP_ID} (display=${ENTRA_APP_NAME})"
+  else
+    echo "  entra_app_auth   : auto-create/reuse Entra app '${ENTRA_APP_NAME}' (requires Entra Application Developer / Cloud Application Administrator; or pass --entra-app-id)"
+  fi
   [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]] && echo "  lifecycle_agent  : enabled (hub=${LIFECYCLE_HUB_URL}, key_id=${LIFECYCLE_HUB_KEY_ID})"
   if [[ "$RUNTIME" == "aca" ]]; then
     local_console_ingress=$([[ "$NETWORK_MODE" == "full-private" ]] && echo "internal-only:5290 + Private DNS + Easy Auth v2" || echo "external:5290 + Easy Auth v2")
@@ -1472,8 +1578,27 @@ if [[ -n "$ACTIVE_AZ_IDENTITY_INFO" ]]; then
 else
   echo "[deploy-console-azure] Active Azure CLI identity: ${ACTIVE_AZ_USER} (type=${ACTIVE_AZ_USER_TYPE}, subscription=${SUB_ID}, tenant=${TENANT_ID})"
 fi
-# Pin every Azure mutation to the account that supplies the installation binding.
-az() { command az "$@" --subscription "$SUB_ID"; }
+# Pin Azure ARM mutations/reads to the account that supplies the installation binding,
+# while skipping tenant/global/REST subcommands that do not accept --subscription
+# (e.g. `az ad`, `az rest`, `az extension`, `az account`) or calls that already pass it.
+az() {
+  case "${1:-}" in
+    ad|rest|extension|account|login|logout|version|config|configure|cloud)
+      command az "$@"
+      return $?
+      ;;
+  esac
+  local _arg
+  for _arg in "$@"; do
+    case "$_arg" in
+      --subscription|--subscription=*)
+        command az "$@"
+        return $?
+        ;;
+    esac
+  done
+  command az "$@" --subscription "$SUB_ID"
+}
 if [[ -n "${ENROLLMENT_TENANT:-}" ]]; then
   if [[ "${TENANT_ID,,}" != "${ENROLLMENT_TENANT,,}" || "${SUB_ID,,}" != "${SUBSCRIPTION_ID,,}" ]]; then
     echo "ERROR: Azure account does not match the approved serial enrollment target." >&2
@@ -1685,17 +1810,18 @@ else
     echo "[deploy-console-azure] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
   else
     set +e
-    RG_CREATE_ERR="$(az group create -n "$RG" -l "$REGION" -o none 2>&1)"
+    RG_CREATE_ERR="$(az group create -n "$RG" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none 2>&1)"
     RG_CREATE_RC=$?
     set -e
     if [[ "$RG_CREATE_RC" -ne 0 ]]; then
       if echo "$RG_CREATE_ERR" | grep -qiE "AuthorizationFailed|resourcegroups/write"; then
+        RG_TAGS_CLI_FRAG="$(format_az_tags_cli_fragment)"
         echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Resources/subscriptions/resourcegroups/write to create resource group '${RG}': ${RG_CREATE_ERR}" >&2
         {
           echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rg_admin) ---"
           echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
           echo "az account set --subscription \"${SUB_ID}\""
-          echo "az group create --name \"${RG}\" --location \"${REGION}\""
+          echo "az group create --name \"${RG}\" --location \"${REGION}\"${RG_TAGS_CLI_FRAG}"
           echo "# Also grant the installer account Contributor on the created RG if it is not already assigned:"
           if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 && -n "${DEPLOYER_PRINCIPAL_OID:-}" ]]; then
             echo "az role assignment create --assignee-object-id \"${DEPLOYER_PRINCIPAL_OID}\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/${SUB_ID}/resourceGroups/${RG}\""
@@ -1756,7 +1882,7 @@ if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
     ACR_RG="$RG"
   fi
   if [[ -z "$ACR_RG" ]]; then
-    az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false -o none
+    az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
     ACR_RG="$RG"
   elif [[ "$NETWORK_MODE" != "public" ]]; then
     EXISTING_ACR_SKU="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query sku.name -o tsv 2>/dev/null || true)"
@@ -1780,7 +1906,7 @@ ensure_private_endpoint_and_dns() {
     fi
   else
     if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
-      az network private-dns zone create -g "$dns_rg" -n "$zone_name" -o none
+      az network private-dns zone create -g "$dns_rg" -n "$zone_name" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
     fi
   fi
   local vnet_id
@@ -1793,7 +1919,7 @@ ensure_private_endpoint_and_dns() {
     az network private-endpoint create -g "$RG" -n "$pe_name" -l "$REGION" \
       --vnet-name "$vnet_name" --subnet "$pe_subnet" \
       --private-connection-resource-id "$target_id" \
-      --group-id "$group_id" --connection-name "$psc_name" -o none
+      --group-id "$group_id" --connection-name "$psc_name" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
   fi
   local zone_id
   zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
@@ -2240,11 +2366,11 @@ fi
 if [[ "$_UAMI_STAGE_SKIPPED" -eq 0 ]]; then
   emit_stage_start identities_rbac
   UAMI_CONSOLE_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query id -o tsv 2>/dev/null || true)"
-  [[ -n "$UAMI_CONSOLE_ID" ]] || UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" --query id -o tsv)"
+  [[ -n "$UAMI_CONSOLE_ID" ]] || UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} --query id -o tsv)"
   UAMI_CONSOLE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query principalId -o tsv)"
   UAMI_CONSOLE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query clientId -o tsv)"
   UAMI_CORE_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query id -o tsv 2>/dev/null || true)"
-  [[ -n "$UAMI_CORE_ID" ]] || UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" --query id -o tsv)"
+  [[ -n "$UAMI_CORE_ID" ]] || UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} --query id -o tsv)"
   UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query principalId -o tsv)"
   UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
 fi
@@ -2555,7 +2681,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
           if az postgres flexible-server create -g "$PG_RG" -n "$PG_SERVER" -l "$REGION" \
             --admin-user "$PG_USER" --admin-password "$PG_PW" \
             --sku-name "$SKU" --tier "$TIER" --version 16 --storage-size 32 \
-            --public-access "$PG_PUBLIC_ACCESS_FLAG" --yes -o none 2>/dev/null; then
+            --public-access "$PG_PUBLIC_ACCESS_FLAG" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} --yes -o none 2>/dev/null; then
             break
           fi
         done
@@ -2657,26 +2783,36 @@ if [[ -z "$APP_ID" ]]; then
       cat >&2 <<ENTRA_HANDOFF_MI_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin):
+# Target Entra tenant: ${TENANT_ID} (if tenantId below differs, run: az login --tenant "${TENANT_ID}")
 # VM Managed Identities typically lack Microsoft Graph permissions, so paste the printed ENTRA_APP_ID into /setup Step 2 (Pre-existing Entra App ID) and place the client secret on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE before clicking Resume:
-az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
+az account show --query "{user:user.name,tenantId:tenantId}" -o table
 APP_ID=\$(az ad app list --display-name "${ENTRA_APP_NAME}" --query "[0].appId" -o tsv)
 if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi
-az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
-az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
-az ad app credential reset --id "\$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
-echo "ENTRA_APP_ID=\$APP_ID"
+if [ -n "\$APP_ID" ]; then
+  az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
+  az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
+  az ad app credential reset --id "\$APP_ID" --display-name "aca-easy-auth-${REGION}" --years 1 --query password -o tsv
+  echo "ENTRA_APP_ID=\$APP_ID"
+else
+  echo "ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator) in tenant ${TENANT_ID}." >&2
+fi
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_HANDOFF_MI_EOF
     else
       cat >&2 <<ENTRA_HANDOFF_EOF
 --- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
 # Run as Entra Application Developer or Cloud Application Administrator (NOT Azure RBAC-only Admin), then click Verify & Resume in /setup:
-az ad signed-in-user show --query "{user:userPrincipalName,id:id}" -o table
+# Target Entra tenant: ${TENANT_ID} (if tenantId below differs, run: az login --tenant "${TENANT_ID}")
+az account show --query "{user:user.name,tenantId:tenantId}" -o table
 APP_ID=\$(az ad app list --display-name "${ENTRA_APP_NAME}" --query "[0].appId" -o tsv)
 if [ -z "\$APP_ID" ]; then APP_ID=\$(az ad app create --display-name "${ENTRA_APP_NAME}" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi
-az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
-az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
-echo "ENTRA_APP_ID=\$APP_ID"
+if [ -n "\$APP_ID" ]; then
+  az ad app owner add --id "\$APP_ID" --owner-object-id "${OWNER_TARGET}" 2>/dev/null || true
+  az ad sp create --id "\$APP_ID" -o none 2>/dev/null || true
+  echo "ENTRA_APP_ID=\$APP_ID"
+else
+  echo "ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator) in tenant ${TENANT_ID}." >&2
+fi
 --- FDAI_PRIVILEGED_HANDOFF_END ---
 ENTRA_HANDOFF_EOF
     fi
@@ -2947,7 +3083,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
       az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
         --address-prefixes "$VNET_CIDR" \
-        --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" -o none
+        --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
     elif ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" >/dev/null 2>&1; then
       az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
         --address-prefixes "$VNET_ACA_PREFIX" -o none
@@ -2983,7 +3119,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
       az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
         --sku Premium_LRS --kind FileStorage \
-        --https-only false --allow-blob-public-access false -o none
+        --https-only false --allow-blob-public-access false ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
     fi
     if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
       az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
@@ -3003,7 +3139,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if [[ -n "${LAW_NAME:-}" ]]; then
       if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
         echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} in ${RG} (${REGION})..."
-        az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" -o none
+        az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
       fi
       LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
       LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
@@ -3017,10 +3153,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
       az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
         "${LAW_ARGS[@]}" \
         "${ACA_INTERNAL_ARGS[@]}" \
-        --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" -o none
+        --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
     else
       az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
-        "${LAW_ARGS[@]}" -o none
+        "${LAW_ARGS[@]}" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
     fi
     unset LAW_SHARED_KEY LAW_ARGS
   elif [[ "$NETWORK_MODE" == "full-private" ]]; then
@@ -3038,7 +3174,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       ACA_DNS_RG="$RG"
       [[ "$PRIVATE_DNS_MODE" == "existing" ]] && ACA_DNS_RG="$PRIVATE_DNS_RG"
       if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
-        az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" -o none
+        az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
       fi
       ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
       if ! az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "link-${VNET_NAME}-aca" >/dev/null 2>&1; then
@@ -3085,7 +3221,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
         az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
           --sku Standard_LRS --kind StorageV2 --min-tls-version TLS1_2 \
-          --https-only true --allow-blob-public-access false -o none
+          --https-only true --allow-blob-public-access false ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
       fi
       if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
         az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
@@ -3149,7 +3285,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
       --arg mountType "$MOUNT_TYPE" \
       --arg mountOpts "$MOUNT_OPTIONS" \
       --arg pgAppName "$CA_POSTGRES_NAME" \
-      '{
+      --argjson tags "$(az_tags_json_object)" \
+      '({
         location: $loc,
         identity: (if $useAcr == "1" then { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } } else { type: "None" } end),
         properties: {
@@ -3185,7 +3322,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
             }]
           }
         }
-      }' > "$PG_PUT_JSON"
+      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$PG_PUT_JSON"
     az rest --method PUT \
       --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_POSTGRES_NAME}?api-version=2024-03-01" \
       --headers "Content-Type=application/json" --body "@${PG_PUT_JSON}" -o none
@@ -3271,6 +3408,7 @@ MIG_DOCKER_EOF
         PGUSER="${PG_USER}" \
         PGDATABASE="${PG_DB}" \
         PGPASSWORD=secretref:pg-password \
+      ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
       -o none
     MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
@@ -3344,6 +3482,7 @@ MIG_PRIV_DOCKER_EOF
         PGDATABASE="${PG_DB}" \
         PGSSLMODE=require \
         PGPASSWORD=secretref:pg-password \
+      ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
       -o none
     MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
@@ -3397,7 +3536,7 @@ MIG_PRIV_DOCKER_EOF
       --ingress internal --target-port 8014 --allow-insecure \
       --min-replicas 1 --max-replicas 2 --cpu 0.5 --memory 1.0Gi \
       --secrets "fdai-database-url=${FDAI_DB_DSN}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
-      --env-vars "${CORE_APP_ENV[@]}" -o none
+      --env-vars "${CORE_APP_ENV[@]}" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
   fi
 
   az containerapp create -g "$RG" -n "$CA_OPERATOR_NAME" \
@@ -3427,6 +3566,7 @@ MIG_PRIV_DOCKER_EOF
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
       "${STENCIL_ENV_ARGS[@]}" \
       "${LLM_ENV_ARGS[@]}" \
+    ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
     -o none
 
   CONSOLE_FQDN="$(az containerapp create -g "$RG" -n "$CA_CONSOLE_NAME" \
@@ -3465,6 +3605,7 @@ MIG_PRIV_DOCKER_EOF
       "${CONSOLE_LAW_ENV_ARGS[@]}" \
       "${STENCIL_ENV_ARGS[@]}" \
       "${LLM_ENV_ARGS[@]}" \
+    ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
     --query properties.configuration.ingress.fqdn -o tsv)"
 
   CORS_ORIGINS="https://${CONSOLE_FQDN}"
@@ -3731,7 +3872,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
     az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
       --address-prefixes "$VNET_CIDR" \
-      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" -o none
+      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
   elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
     az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
       --address-prefixes "$AKS_SUBNET_CIDR" -o none
@@ -3782,6 +3923,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     --enable-workload-identity \
     "${AKS_PRIVATE_ARGS[@]}" \
     --generate-ssh-keys \
+    ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
     -o none
 fi
 

@@ -226,6 +226,7 @@ pub(super) fn handle_bind_hub_entra(
         database_placement: &guard.database_placement,
         subscription_id: active_sub_id.as_deref(),
         resource_group: Some(&rg),
+        resource_tags: None,
         hub_app_name: Some(&app_name),
         hub_image: None,
         release_hub_url: None,
