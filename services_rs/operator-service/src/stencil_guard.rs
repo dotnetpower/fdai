@@ -15,6 +15,7 @@ use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct OperatorStencilGuard {
     pub active: bool,
+    pub fail_closed_fallback: bool,
     pub edition: Option<String>,
     pub enabled_panels: BTreeSet<String>,
 }
@@ -24,6 +25,7 @@ impl OperatorStencilGuard {
     pub fn unscoped() -> Self {
         Self {
             active: false,
+            fail_closed_fallback: false,
             edition: None,
             enabled_panels: all_catalog_panel_ids()
                 .into_iter()
@@ -68,6 +70,7 @@ impl OperatorStencilGuard {
                 // Unknown edition without explicit panel allowlist fails closed to locked panels only.
                 return Self {
                     active: true,
+                    fail_closed_fallback: true,
                     edition: Some(String::from("fail-closed-unknown-edition")),
                     enabled_panels: locked,
                 };
@@ -84,6 +87,7 @@ impl OperatorStencilGuard {
                 } else {
                     return Self {
                         active: true,
+                        fail_closed_fallback: true,
                         edition: resolved_ed.or_else(|| Some(String::from("fail-closed-invalid-panels"))),
                         enabled_panels: locked,
                     };
@@ -92,6 +96,7 @@ impl OperatorStencilGuard {
             if chosen.is_empty() {
                 return Self {
                     active: true,
+                    fail_closed_fallback: true,
                     edition: resolved_ed,
                     enabled_panels: locked,
                 };
@@ -105,6 +110,7 @@ impl OperatorStencilGuard {
 
         Self {
             active: true,
+            fail_closed_fallback: false,
             edition: resolved_ed,
             enabled_panels: enabled,
         }
@@ -227,6 +233,16 @@ impl OperatorStencilGuard {
         }
         Ok(())
     }
+
+    /// Returns `true` iff this Operator instance actively enforces a strictly-Lite
+    /// (`lite-observe-alert` or a strict subset of its canonical observation-only panels)
+    /// stencil guard, excluding fail-closed invalid-config fallbacks.
+    #[must_use]
+    pub fn is_watermark_free_lite(&self) -> bool {
+        self.active
+            && !self.fail_closed_fallback
+            && fdai_contracts::console_menu_catalog::is_panel_set_within_lite(&self.enabled_panels)
+    }
 }
 
 pub async fn stencil_guard_middleware(
@@ -311,5 +327,42 @@ mod tests {
         assert!(bad.active);
         assert_eq!(bad.check_path("/v1/cost/summary"), Err("cost-governance"));
         assert_eq!(bad.check_path("/v1/licensing/notice"), Ok(()));
+        assert!(!bad.is_watermark_free_lite());
+    }
+
+    #[test]
+    fn watermark_free_lite_holds_only_for_active_strictly_lite_stencils() {
+        let lite = OperatorStencilGuard::from_env_values(Some("lite-observe-alert"), None, None);
+        assert!(lite.is_watermark_free_lite());
+
+        let custom_lite = OperatorStencilGuard::from_env_values(
+            None,
+            Some("custom-lite"),
+            Some("dashboard,audit,settings-general,incidents"),
+        );
+        assert!(custom_lite.is_watermark_free_lite());
+
+        let custom_elevated = OperatorStencilGuard::from_env_values(
+            None,
+            Some("custom-elevated"),
+            Some("dashboard,audit,settings-general,hil-queue"),
+        );
+        assert!(!custom_elevated.is_watermark_free_lite());
+
+        let ent = OperatorStencilGuard::from_env_values(Some("full-enterprise"), None, None);
+        assert!(!ent.is_watermark_free_lite());
+
+        let std_sre = OperatorStencilGuard::from_env_values(Some("standard-sre"), None, None);
+        assert!(!std_sre.is_watermark_free_lite());
+
+        let unscoped = OperatorStencilGuard::unscoped();
+        assert!(!unscoped.is_watermark_free_lite());
+
+        let invalid_panels = OperatorStencilGuard::from_env_values(
+            None,
+            Some("custom-bad"),
+            Some("nonexistent-panel"),
+        );
+        assert!(!invalid_panels.is_watermark_free_lite());
     }
 }

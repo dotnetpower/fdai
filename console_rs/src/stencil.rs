@@ -370,6 +370,17 @@ impl StencilPolicy {
         !self.active || self.enabled_panels.contains(panel_id)
     }
 
+    /// Returns `true` iff this Console instance actively enforces a fail-closed strictly-Lite
+    /// (`lite-observe-alert` or a strict subset of its canonical observation-only panels)
+    /// policy, excluding fail-closed invalid-config fallbacks.
+    #[must_use]
+    pub fn is_watermark_free_lite(&self) -> bool {
+        self.active
+            && self.enforcement_mode == "fail-closed"
+            && self.source != "fail-closed-fallback"
+            && fdai_contracts::console_menu_catalog::is_panel_set_within_lite(&self.enabled_panels)
+    }
+
     #[must_use]
     pub fn enabled_panels_for_domain(&self, domain_id: &str) -> Vec<&'static str> {
         domain_panels(domain_id)
@@ -1107,5 +1118,33 @@ mod tests {
         assert_eq!(prof.stencil_id.as_deref(), Some("custom-sec"));
         assert!(prof.is_panel_enabled("rules"));
         assert!(!prof.is_panel_enabled("code-security"));
+
+        assert!(lite.is_watermark_free_lite());
+        assert!(v050.is_watermark_free_lite());
+        assert!(prof.is_watermark_free_lite());
+        assert!(!StencilPolicy::unscoped().is_watermark_free_lite());
+
+        let ent = StencilPolicy::from_layers(
+            StencilLayerInput::default(),
+            StencilLayerInput {
+                edition: Some("full-enterprise"),
+                enforce: Some("1"),
+                ..StencilLayerInput::default()
+            },
+        )
+        .expect("enterprise edition resolves");
+        assert!(!ent.is_watermark_free_lite());
+
+        let elevated = StencilPolicy::from_layers(
+            StencilLayerInput::default(),
+            StencilLayerInput {
+                stencil_id: Some("lite-observe-alert"),
+                enabled: Some("audit,dashboard,settings-general,hil-queue"),
+                enforce: Some("1"),
+                ..StencilLayerInput::default()
+            },
+        )
+        .expect("elevated custom stencil resolves");
+        assert!(!elevated.is_watermark_free_lite());
     }
 }

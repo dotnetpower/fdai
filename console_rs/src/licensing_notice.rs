@@ -26,7 +26,16 @@ const NOT_ACTIVATED: Notice = Notice {
     valid_for_ms: 0,
 };
 
-fn current_notice(payload: &Value, now_ms: u64) -> Option<Notice> {
+fn current_notice(payload: &Value, now_ms: u64, console_watermark_free_lite: bool) -> Option<Notice> {
+    match payload.get("entitlement_mode") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(mode)) if mode == "lite-free" => {
+            if !console_watermark_free_lite {
+                return None;
+            }
+        }
+        Some(_) => return None,
+    }
     let mut notice = match payload.get("notice")?.as_str()? {
         "none" => "none",
         "evaluation-ended" => "evaluation-ended",
@@ -89,8 +98,9 @@ async fn read_operator_notice(state: &AppState, auth: Option<&str>) -> Notice {
         .duration_since(UNIX_EPOCH)
         .ok()
         .and_then(|now| u64::try_from(now.as_millis()).ok());
+    let console_watermark_free_lite = state.stencil.is_watermark_free_lite();
     now_ms
         .zip(response.payload.as_ref())
-        .and_then(|(now, payload)| current_notice(payload, now))
+        .and_then(|(now, payload)| current_notice(payload, now, console_watermark_free_lite))
         .unwrap_or(NOT_ACTIVATED)
 }

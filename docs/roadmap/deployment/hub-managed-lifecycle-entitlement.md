@@ -141,7 +141,12 @@ Core can verify an already-accepted full installation grant from the PostgreSQL 
 existing private `FDAI_LICENSE_TOKEN` input. Do not select both sources. These paths verify the
 original issuer signature and both bindings. They don't exchange a serial for an entitlement.
 The authenticated Operator endpoint `/v1/licensing/notice` presents only the fresh Core notice,
-never the grant. Missing and stale observations are reported as not activated.
+never the grant. Missing and stale observations are reported as not activated, except when both
+Operator and Console actively enforce a strictly-Lite observation-only stencil
+(`lite-observe-alert` or a strict subset of its canonical panel allowlist), in which case Operator
+emits `notice: "none"` tagged `entitlement_mode: "lite-free"` and Console accepts it only while its
+own active stencil is also strictly-Lite (any non-Lite, unscoped, or fail-closed Console rejects
+`lite-free` and displays `not-activated`).
 An active Trial notice expires at the original 720-hour deadline even if Core hasn't published
 its next notice. The Console can't retain an active Trial observation past that deadline.
 
