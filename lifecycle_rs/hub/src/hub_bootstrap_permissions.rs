@@ -11,6 +11,8 @@ use tokio::process::Command;
 use crate::hub_state::{format_unix_rfc3339, now_unix_secs};
 
 const PERMISSION_PROBE_TIMEOUT_SECS: u64 = 10;
+const PROVIDER_LIST_TIMEOUT_SECS: u64 = 25;
+const MAX_PROVIDER_LIST_PAGES: usize = 5;
 
 /// Core Azure Resource Providers required across ACA/AKS + PostgreSQL + ACR + Networking + Observability.
 pub const REQUIRED_RESOURCE_PROVIDERS: &[&str] = &[
@@ -508,25 +510,150 @@ pub fn build_permissions_probe_summary_for_scope(
     )
 }
 
-async fn run_az_json(args: &[&str]) -> Option<Value> {
+enum AzJsonOutcome {
+    Ok(Value),
+    Failed,
+    TimedOut,
+}
+
+async fn run_az_json_outcome(args: &[&str], timeout_secs: u64) -> AzJsonOutcome {
     let mut cmd = Command::new("az");
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
-    let child = cmd.spawn().ok()?;
-    let output = tokio::time::timeout(
-        Duration::from_secs(PERMISSION_PROBE_TIMEOUT_SECS),
+    let Ok(child) = cmd.spawn() else {
+        return AzJsonOutcome::Failed;
+    };
+    let Ok(wait_res) = tokio::time::timeout(
+        Duration::from_secs(timeout_secs),
         child.wait_with_output(),
     )
     .await
-    .ok()?
-    .ok()?;
+    else {
+        return AzJsonOutcome::TimedOut;
+    };
+    let Ok(output) = wait_res else {
+        return AzJsonOutcome::Failed;
+    };
     if !output.status.success() {
-        return None;
+        return AzJsonOutcome::Failed;
     }
-    serde_json::from_slice(&output.stdout).ok()
+    match serde_json::from_slice(&output.stdout) {
+        Ok(v) => AzJsonOutcome::Ok(v),
+        Err(_) => AzJsonOutcome::Failed,
+    }
+}
+
+async fn run_az_json(args: &[&str]) -> Option<Value> {
+    match run_az_json_outcome(args, PERMISSION_PROBE_TIMEOUT_SECS).await {
+        AzJsonOutcome::Ok(v) => Some(v),
+        AzJsonOutcome::Failed | AzJsonOutcome::TimedOut => None,
+    }
+}
+
+/// Extracts registered provider namespaces from an ARM `/providers` response object
+/// (`{"value":[{"namespace":...,"registrationState":"Registered"}], "nextLink":...}`)
+/// or a plain JSON array of namespace strings.
+#[must_use]
+pub fn extract_registered_provider_namespaces(
+    json: &Value,
+) -> Option<(Vec<String>, Option<String>)> {
+    if let Some(arr) = json.as_array() {
+        let namespaces = arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        return Some((namespaces, None));
+    }
+    let entries = json.get("value")?.as_array()?;
+    let namespaces = entries
+        .iter()
+        .filter(|entry| {
+            entry
+                .get("registrationState")
+                .and_then(Value::as_str)
+                .is_some_and(|s| s.eq_ignore_ascii_case("registered"))
+        })
+        .filter_map(|entry| entry.get("namespace").and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let next_link = json
+        .get("nextLink")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.starts_with("https://management.azure.com/"))
+        .map(str::to_string);
+    Some((namespaces, next_link))
+}
+
+async fn fetch_registered_provider_namespaces(subscription_id: &str) -> Option<Vec<String>> {
+    let initial_url = format!(
+        "https://management.azure.com/subscriptions/{subscription_id}/providers?$select=namespace,registrationState&api-version=2021-04-01"
+    );
+    match run_az_json_outcome(
+        &["rest", "--method", "get", "--url", &initial_url, "-o", "json"],
+        PROVIDER_LIST_TIMEOUT_SECS,
+    )
+    .await
+    {
+        AzJsonOutcome::Ok(first_page) => {
+            if let Some((mut all_ns, mut next_link)) =
+                extract_registered_provider_namespaces(&first_page)
+            {
+                let mut page = 1usize;
+                while let Some(url) = next_link {
+                    if page >= MAX_PROVIDER_LIST_PAGES {
+                        break;
+                    }
+                    page += 1;
+                    match run_az_json_outcome(
+                        &["rest", "--method", "get", "--url", &url, "-o", "json"],
+                        PROVIDER_LIST_TIMEOUT_SECS,
+                    )
+                    .await
+                    {
+                        AzJsonOutcome::Ok(next_page) => {
+                            if let Some((ns_page, next)) =
+                                extract_registered_provider_namespaces(&next_page)
+                            {
+                                all_ns.extend(ns_page);
+                                next_link = next;
+                            } else {
+                                break;
+                            }
+                        }
+                        AzJsonOutcome::Failed | AzJsonOutcome::TimedOut => return None,
+                    }
+                }
+                return Some(all_ns);
+            }
+        }
+        AzJsonOutcome::TimedOut => return None,
+        AzJsonOutcome::Failed => {}
+    }
+
+    // Fallback for non-public/sovereign clouds where management.azure.com differs from active cloud.
+    let fallback_args = [
+        "provider",
+        "list",
+        "--subscription",
+        subscription_id,
+        "--query",
+        "[?registrationState=='Registered'].namespace",
+        "-o",
+        "json",
+    ];
+    match run_az_json_outcome(&fallback_args, PROVIDER_LIST_TIMEOUT_SECS).await {
+        AzJsonOutcome::Ok(v) => extract_registered_provider_namespaces(&v).map(|(ns, _)| ns),
+        AzJsonOutcome::Failed | AzJsonOutcome::TimedOut => None,
+    }
 }
 
 fn is_valid_uuid_like(s: &str) -> bool {
@@ -586,16 +713,6 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         "https://management.azure.com/subscriptions/{subscription_id}/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"
     );
     let arm_args = ["rest", "--method", "get", "--url", &perm_url, "-o", "json"];
-    let prov_args = [
-        "provider",
-        "list",
-        "--subscription",
-        subscription_id,
-        "--query",
-        "[?registrationState=='Registered'].namespace",
-        "-o",
-        "json",
-    ];
     let policy_args = [
         "rest",
         "--method",
@@ -616,7 +733,7 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
     ];
     let (arm_res, provider_res, policy_res, roles_res) = tokio::join!(
         run_az_json(&arm_args),
-        run_az_json(&prov_args),
+        fetch_registered_provider_namespaces(subscription_id),
         run_az_json(&policy_args),
         run_az_json(&roles_args),
     );
@@ -724,17 +841,12 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         runtime_discovery_total_providers,
         runtime_discovery_missing_providers,
         runtime_discovery_rp_commands,
-    ) = match provider_res.as_ref().and_then(Value::as_array) {
-        Some(arr) => {
-            let namespaces: Vec<String> = arr
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect();
+    ) = match provider_res.as_ref() {
+        Some(namespaces) => {
             let (reg, tot, miss, cmds) =
-                evaluate_registered_providers_for_list(&namespaces, &required_rps, subscription_id);
+                evaluate_registered_providers_for_list(namespaces, &required_rps, subscription_id);
             let (rt_reg, rt_tot, rt_miss, rt_cmds) = evaluate_registered_providers_for_list(
-                &namespaces,
+                namespaces,
                 RUNTIME_DISCOVERY_RESOURCE_PROVIDERS,
                 subscription_id,
             );
@@ -769,6 +881,18 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         permission_scope.as_deref(),
         probed_rg_out.as_deref(),
     );
+    if policy_and_providers == "unknown"
+        && subscription_role == "verified"
+        && rbac_delegation == "verified"
+        && !split_privilege_mode
+    {
+        detail = String::from(
+            "Subscription provisioning and UAMI RBAC delegation are verified; live Resource Provider status check timed out and will be verified during deployment.",
+        );
+        detail_ko = String::from(
+            "구독 리소스 배포 및 UAMI RBAC 위임 권한은 확인되었습니다. 리소스 공급자(RP) 실시간 조회가 지연되어 새로고침하거나 배포 단계에서 다시 확인합니다.",
+        );
+    }
     if subscription_role == "missing" && !writable_resource_groups.is_empty() {
         let joined = writable_resource_groups.join(", ");
         detail = format!(
@@ -1361,35 +1485,30 @@ pub async fn verify_privileged_handoff_with_context(
     }
     if category == "azure_provider_registration_denied" {
         let required_ns = parse_provider_handoff_commands(handoff_commands);
-        let reg_res = if let Some(sub) = subscription_id.filter(|s| is_valid_uuid_like(s)) {
-            run_az_json(&[
-                "provider",
-                "list",
-                "--subscription",
-                sub,
-                "--query",
-                "[?registrationState=='Registered'].namespace",
-                "-o",
-                "json",
-            ])
-            .await
+        let registered: Vec<String> = if let Some(sub) = subscription_id.filter(|s| is_valid_uuid_like(s)) {
+            fetch_registered_provider_namespaces(sub)
+                .await
+                .unwrap_or_default()
         } else {
-            run_az_json(&[
-                "provider",
-                "list",
-                "--query",
-                "[?registrationState=='Registered'].namespace",
-                "-o",
-                "json",
-            ])
+            match run_az_json_outcome(
+                &[
+                    "provider",
+                    "list",
+                    "--query",
+                    "[?registrationState=='Registered'].namespace",
+                    "-o",
+                    "json",
+                ],
+                PROVIDER_LIST_TIMEOUT_SECS,
+            )
             .await
+            {
+                AzJsonOutcome::Ok(v) => extract_registered_provider_namespaces(&v)
+                    .map(|(ns, _)| ns)
+                    .unwrap_or_default(),
+                AzJsonOutcome::Failed | AzJsonOutcome::TimedOut => Vec::new(),
+            }
         };
-        let registered: Vec<String> = reg_res
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect();
         return evaluate_provider_handoff_verification(&required_ns, &registered);
     }
     if category == "rbac_role_assignment_denied" {
@@ -1686,279 +1805,5 @@ pub async fn verify_privileged_handoff_with_context(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn arm_permissions_distinguish_owner_contributor_uaa_reader() {
-        let owner = json!({ "value": [{ "actions": ["*"], "notActions": [] }] });
-        assert_eq!(evaluate_arm_permissions_json(&owner), (true, true));
-
-        let contributor = json!({
-            "value": [{
-                "actions": ["*"],
-                "notActions": [
-                    "Microsoft.Authorization/*/Delete",
-                    "Microsoft.Authorization/*/Write",
-                    "Microsoft.Authorization/elevateAccess/Action"
-                ]
-            }]
-        });
-        assert_eq!(evaluate_arm_permissions_json(&contributor), (true, false));
-
-        let uaa = json!({
-            "value": [{
-                "actions": ["*/read", "Microsoft.Authorization/*"],
-                "notActions": []
-            }]
-        });
-        assert_eq!(evaluate_arm_permissions_json(&uaa), (false, true));
-
-        let reader = json!({ "value": [{ "actions": ["*/read"], "notActions": [] }] });
-        assert_eq!(evaluate_arm_permissions_json(&reader), (false, false));
-    }
-
-    #[test]
-    fn entra_app_create_permission_evaluates_roles_and_policy() {
-        let restricted = json!({ "defaultUserRolePermissions": { "allowedToCreateApps": false } });
-        let allowed = json!({ "defaultUserRolePermissions": { "allowedToCreateApps": true } });
-        let caa_roles = json!({ "value": [{ "displayName": "Cloud Application Administrator" }] });
-        let no_roles = json!({ "value": [] });
-
-        assert_eq!(
-            evaluate_entra_app_create_permission(Some(&restricted), Some(&no_roles)),
-            "handoff_required"
-        );
-        assert_eq!(
-            evaluate_entra_app_create_permission(Some(&restricted), Some(&caa_roles)),
-            "verified"
-        );
-        assert_eq!(
-            evaluate_entra_app_create_permission(Some(&allowed), Some(&no_roles)),
-            "verified"
-        );
-        assert_eq!(evaluate_entra_app_create_permission(None, None), "unknown");
-        assert!(is_managed_identity_user_key(Some("userAssignedIdentity:MSIResource-123")));
-        assert!(is_managed_identity_user_key(Some("systemAssignedIdentity")));
-        assert!(!is_managed_identity_user_key(Some("admin@contoso.onmicrosoft.com")));
-        assert_eq!(
-            evaluate_entra_app_create_permission_for_identity(None, None, true),
-            "handoff_required"
-        );
-        assert_eq!(
-            evaluate_entra_app_create_permission_for_identity(None, None, false),
-            "unknown"
-        );
-        let (mi_split, mi_en, mi_ko) = build_permissions_probe_summary_for_scope(
-            "verified",
-            "verified",
-            "handoff_required",
-            &[],
-            Some("subscription"),
-            None,
-        );
-        assert!(mi_split);
-        assert!(mi_en.contains("Entra Cloud Application Administrator"));
-        assert!(mi_ko.contains("Entra Cloud Application Administrator"));
-    }
-
-    #[test]
-    fn parse_and_verify_rbac_handoff_handles_required_and_optional_roles() {
-        let snippet = r#"
-# Run as Azure Subscription Owner or User Access Administrator (NOT Entra ID Admin):
-az account set --subscription "635f8861-9d50-4b05-b1f9-1ae35cf98389"
-az role assignment create --assignee-object-id "3885feb9-291d-4679-ba03-7f3d396f5eff" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ContainerRegistry/registries/acr1"
-az role assignment create --assignee-object-id "665f7616-bfca-4605-9f80-768e5d890555" --assignee-principal-type ServicePrincipal --role "Reader" --scope "/subscriptions/sub1"
-az role assignment create --assignee-object-id "665f7616-bfca-4605-9f80-768e5d890555" --assignee-principal-type ServicePrincipal --role "Cognitive Services OpenAI User" --scope "/subscriptions/sub1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai1"
-# Optional read-only observability roles (FinOps, Monitor, Security, Log Analytics):
-az role assignment create --assignee-object-id "665f7616-bfca-4605-9f80-768e5d890555" --assignee-principal-type ServicePrincipal --role "Cost Management Reader" --scope "/subscriptions/sub1"
-"#;
-        let parsed = parse_rbac_handoff_commands(snippet);
-        assert_eq!(parsed.len(), 4);
-        assert_eq!(parsed.iter().filter(|p| p.required).count(), 3);
-        assert_eq!(parsed.iter().filter(|p| !p.required).count(), 1);
-
-        let mut map = BTreeMap::new();
-        map.insert(
-            String::from("3885feb9-291d-4679-ba03-7f3d396f5eff"),
-            vec![json!({
-                "roleDefinitionName": "AcrPull",
-                "scope": "/subscriptions/sub1/resourceGroups/rg1/providers/Microsoft.ContainerRegistry/registries/acr1"
-            })],
-        );
-        map.insert(
-            String::from("665f7616-bfca-4605-9f80-768e5d890555"),
-            vec![
-                json!({ "roleDefinitionName": "Reader", "scope": "/subscriptions/sub1" }),
-                json!({
-                    "roleDefinitionName": "Cognitive Services OpenAI User",
-                    "scope": "/subscriptions/sub1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai1"
-                }),
-            ],
-        );
-        let res = evaluate_rbac_handoff_verification(&parsed, &map);
-        assert!(res.verified);
-        assert_eq!(res.required_verified, 3);
-        assert_eq!(res.required_total, 3);
-        assert_eq!(res.optional_verified, 0);
-        assert_eq!(res.optional_total, 1);
-    }
-
-    #[test]
-    fn parse_entra_handoff_extracts_display_name_owner_and_approle() {
-        let snippet = r#"
-APP_ID=$(az ad app create --display-name "fdai-console-aca-abcd1234" --sign-in-audience AzureADMyOrg --query appId -o tsv)
-az ad app owner add --id "$APP_ID" --owner-object-id "06bda9ea-890b-429d-b613-31e3de832403"
-"#;
-        let parsed = parse_entra_handoff_target(snippet);
-        assert_eq!(parsed.display_name.as_deref(), Some("fdai-console-aca-abcd1234"));
-        assert_eq!(
-            parsed.owner_object_id.as_deref(),
-            Some("06bda9ea-890b-429d-b613-31e3de832403")
-        );
-        assert!(parsed.app_id.is_none());
-    }
-
-    #[test]
-    fn required_providers_for_matrix_excludes_unused_aks_and_managed_pg_providers() {
-        let aca_self =
-            required_resource_providers_for_matrix("container-apps", "postgres-aca", "private-backends");
-        assert!(aca_self.contains(&"Microsoft.App"));
-        assert!(aca_self.contains(&"Microsoft.ContainerRegistry"));
-        assert!(aca_self.contains(&"Microsoft.Storage"));
-        let (rt_reg, rt_tot, rt_miss, rt_cmds) = evaluate_registered_providers_for_list(
-            &[String::from("Microsoft.ResourceGraph"), String::from("Microsoft.Insights")],
-            RUNTIME_DISCOVERY_RESOURCE_PROVIDERS,
-            "00000000-0000-0000-0000-000000000001",
-        );
-        assert_eq!(rt_tot, 7);
-        assert_eq!(rt_reg, 2);
-        assert_eq!(rt_miss.len(), 5);
-        assert!(rt_miss.iter().any(|p| p == "Microsoft.PolicyInsights"));
-        assert!(rt_miss.iter().any(|p| p == "Microsoft.CostManagement"));
-        assert_eq!(rt_cmds.len(), 5);
-        assert!(aca_self.contains(&"Microsoft.Network"));
-        assert!(!aca_self.contains(&"Microsoft.ContainerService"));
-        assert!(!aca_self.contains(&"Microsoft.DBforPostgreSQL"));
-        assert!(!aca_self.contains(&"Microsoft.KeyVault"));
-        assert!(!aca_self.contains(&"Microsoft.CognitiveServices"));
-
-        let aks_flex =
-            required_resource_providers_for_matrix("aks", "postgres-flex", "private-backends");
-        assert!(aks_flex.contains(&"Microsoft.ContainerService"));
-        assert!(aks_flex.contains(&"Microsoft.DBforPostgreSQL"));
-        assert!(!aks_flex.contains(&"Microsoft.App"));
-    }
-
-    #[test]
-    fn rg_scoped_contributor_summary_enables_split_privilege_mode() {
-        let (split, en, ko) = build_permissions_probe_summary_for_scope(
-            "verified",
-            "handoff_required",
-            "unknown",
-            &[String::from("Microsoft.App")],
-            Some("resource_group"),
-            Some("rg-app-dev"),
-        );
-        assert!(split);
-        assert!(en.contains("RG-scoped Contributor verified (rg-app-dev)"));
-        assert!(ko.contains("RG 범위 Contributor 권한 확인됨 (rg-app-dev)"));
-    }
-
-    #[test]
-    fn parse_and_verify_provider_handoff_checks_registered_namespaces() {
-        let cmds = r#"
-# Run as Azure Subscription Contributor or Owner (subscription scope):
-az account set --subscription "11111111-1111-1111-1111-111111111111"
-az provider register --namespace "Microsoft.App" --subscription "11111111-1111-1111-1111-111111111111" --wait
-az provider register --namespace "Microsoft.Storage" --subscription "11111111-1111-1111-1111-111111111111" --wait
-"#;
-        let parsed = parse_provider_handoff_commands(cmds);
-        assert_eq!(parsed, vec!["Microsoft.App", "Microsoft.Storage"]);
-
-        let partial = evaluate_provider_handoff_verification(
-            &parsed,
-            &[String::from("Microsoft.App")],
-        );
-        assert!(!partial.verified);
-        assert_eq!(partial.required_verified, 1);
-        assert_eq!(partial.required_total, 2);
-
-        let full = evaluate_provider_handoff_verification(
-            &parsed,
-            &[String::from("microsoft.app"), String::from("Microsoft.Storage")],
-        );
-        assert!(full.verified);
-        assert_eq!(full.required_verified, 2);
-
-        let log = "\
-ERROR: Required Azure Resource Provider(s) are not registered (Microsoft.App Microsoft.Storage).\n\
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---\n\
-az provider register --namespace \"Microsoft.App\" --subscription \"11111111-1111-1111-1111-111111111111\" --wait\n\
---- FDAI_PRIVILEGED_HANDOFF_END ---";
-        let diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(log);
-        assert_eq!(diag.category, "azure_provider_registration_denied");
-        assert!(diag.is_handoff);
-        assert!(!diag.retryable);
-    }
-
-    #[test]
-    fn arm_detailed_permissions_and_rg_creation_handoff_work() {
-        let contrib = json!({"value": [{"actions": ["*"], "notActions": ["Microsoft.Authorization/*/write"]}]});
-        assert_eq!(evaluate_arm_permissions_detailed(&contrib), (true, false, true));
-        let reader = json!({"value": [{"actions": ["*/read"], "notActions": []}]});
-        assert_eq!(evaluate_arm_permissions_detailed(&reader), (false, false, false));
-
-        let rg_log = "\
-ERROR: lacks Microsoft.Resources/subscriptions/resourcegroups/write to create resource group 'rg-app-dev'\n\
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rg_admin) ---\n\
-az account set --subscription \"11111111-1111-1111-1111-111111111111\"\n\
-az group create --name \"rg-app-dev\" --location \"koreacentral\"\n\
---- FDAI_PRIVILEGED_HANDOFF_END ---";
-        let diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(rg_log);
-        assert_eq!(diag.category, "azure_rg_creation_denied");
-        assert!(diag.is_handoff);
-        assert_eq!(
-            parse_rg_handoff_target(diag.handoff_commands.as_deref().unwrap_or("")).as_deref(),
-            Some("rg-app-dev")
-        );
-
-        let missing_rg = evaluate_rg_handoff_verification(Some("rg-app-dev"), false, None);
-        assert!(!missing_rg.verified);
-        let no_write = evaluate_rg_handoff_verification(Some("rg-app-dev"), true, Some(false));
-        assert!(!no_write.verified);
-        assert_eq!(no_write.required_total, 2);
-        assert_eq!(no_write.required_verified, 1);
-        let ready_rg = evaluate_rg_handoff_verification(Some("rg-app-dev"), true, Some(true));
-        assert!(ready_rg.verified);
-        assert_eq!(ready_rg.required_total, 2);
-        assert_eq!(ready_rg.required_verified, 2);
-    }
-
-    #[tokio::test]
-    async fn zero_graph_managed_identity_entra_handoff_verifies_when_app_id_configured() {
-        let snippet = "az ad app create --display-name \"fdai-app-acme-dev\"";
-        let unconfigured = verify_privileged_handoff_with_context(
-            "entra_app_registration_denied",
-            snippet,
-            None,
-            None,
-            true,
-        )
-        .await;
-        assert!(!unconfigured.verified);
-        assert!(unconfigured.summary.contains("ENTRA_APP_ID"));
-
-        let configured = verify_privileged_handoff_with_context(
-            "entra_app_registration_denied",
-            snippet,
-            None,
-            Some("11111111-2222-3333-4444-555555555555"),
-            true,
-        )
-        .await;
-        assert!(configured.verified);
-        assert_eq!(configured.required_verified, 1);
-    }
-}
+#[path = "hub_bootstrap_permissions_tests.rs"]
+mod tests;

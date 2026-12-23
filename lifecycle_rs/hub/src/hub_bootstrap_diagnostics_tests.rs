@@ -1,0 +1,188 @@
+use super::*;
+use crate::hub_bootstrap_exec::build_bootstrap_telemetry_with_permissions;
+use crate::hub_state::ActiveEntraSession;
+
+#[test]
+fn sync_hub_entra_updates_workstation_session_on_account_switch_and_preserves_msal() {
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let admin_acct = json!({
+        "id": "sub-1",
+        "name": "Prod Sub",
+        "tenant_id": "11111111-1111-1111-1111-111111111111",
+        "user": "admin@example.com",
+        "state": "Enabled",
+    });
+    let contrib_acct = json!({
+        "id": "sub-1",
+        "name": "Prod Sub",
+        "tenant_id": "11111111-1111-1111-1111-111111111111",
+        "user": "contrib@example.com",
+        "state": "Enabled",
+    });
+
+    sync_hub_entra_from_account(&hub, &admin_acct);
+    assert_eq!(
+        hub.entra_session
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.principal.clone()))
+            .as_deref(),
+        Some("admin@example.com")
+    );
+
+    // Switching workstation Azure CLI account updates entra-workstation session
+    sync_hub_entra_from_account(&hub, &contrib_acct);
+    assert_eq!(
+        hub.entra_session
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.principal.clone()))
+            .as_deref(),
+        Some("contrib@example.com")
+    );
+
+    // Explicit browser MSAL session is preserved, while telemetry still shows active CLI user
+    if let Ok(mut g) = hub.entra_session.write() {
+        *g = Some(ActiveEntraSession {
+            principal: String::from("msal-admin@example.com"),
+            display_name: String::from("MSAL Admin"),
+            tenant_id: String::from("11111111-1111-1111-1111-111111111111"),
+            auth_method: String::from("entra-msal-pkce"),
+            signed_in_at: String::from("2026-12-22T00:00:00Z"),
+        });
+    }
+    sync_hub_entra_from_account(&hub, &contrib_acct);
+    assert_eq!(
+        hub.entra_session
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.principal.clone()))
+            .as_deref(),
+        Some("msal-admin@example.com")
+    );
+
+    let tel = build_bootstrap_telemetry_with_permissions(
+        Some("msal-admin@example.com"),
+        Some("entra-msal-pkce"),
+        &[contrib_acct],
+        "container-apps",
+        "koreacentral",
+        None,
+    );
+    assert_eq!(tel["operator_user"], "contrib@example.com");
+
+    let tel_fallback = build_bootstrap_telemetry_with_permissions(
+        Some("msal-admin@example.com"),
+        Some("entra-msal-pkce"),
+        &[],
+        "container-apps",
+        "koreacentral",
+        None,
+    );
+    assert_eq!(tel_fallback["operator_user"], "msal-admin@example.com");
+}
+
+#[test]
+fn sync_accounts_preserves_explicit_cli_account_and_surfaces_identity_in_rbac_error() {
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    if let Ok(mut g) = hub.entra_session.write() {
+        *g = Some(ActiveEntraSession {
+            principal: String::from("admin@example.com"),
+            display_name: String::from("Admin"),
+            tenant_id: String::from("11111111-1111-1111-1111-111111111111"),
+            auth_method: String::from("entra-msal-pkce"),
+            signed_in_at: String::from("2026-12-22T00:00:00Z"),
+        });
+    }
+    let mut session = new_bootstrap_session(BootstrapDefaults::from_env());
+    session.accounts = vec![json!({
+        "id": "sub-1",
+        "name": "Prod Sub",
+        "tenant_id": "11111111-1111-1111-1111-111111111111",
+        "user": "contrib@example.com",
+        "state": "Enabled",
+    })];
+    session.synced_from_entra = false;
+
+    sync_accounts_with_hub_entra(&mut session, &hub);
+    assert_eq!(session.accounts.len(), 1);
+    assert_eq!(session.accounts[0]["user"], "contrib@example.com");
+    assert!(!session.synced_from_entra);
+
+    let diag = classify_bootstrap_failure(
+        "[deploy-console-azure] Active Azure CLI identity: contrib@example.com (type=user, subscription=sub-1)\n\
+         ERROR: Current Azure identity (contrib@example.com) lacks Microsoft.Authorization/roleAssignments/write (uami-console -> Cognitive Services OpenAI User @ /subscriptions/sub-1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai-1): AuthorizationFailed\n\
+         --- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---\n\
+         az role assignment create --assignee-object-id \"111\" --role \"Cognitive Services OpenAI User\" --scope \"/subscriptions/sub-1/resourceGroups/rg-common/providers/Microsoft.CognitiveServices/accounts/oai-1\"\n\
+         --- FDAI_PRIVILEGED_HANDOFF_END ---",
+    );
+    assert_eq!(diag.category, "rbac_role_assignment_denied");
+    let detail = diag.error_detail.as_deref().unwrap_or("");
+    assert!(detail.contains("contrib@example.com"));
+    assert!(detail.contains("Cognitive Services OpenAI User"));
+}
+
+#[test]
+fn rp_preflight_checks_report_unknown_without_misleading_zero_registered_counts() {
+    let base_probe = |status: &str, reg: usize, missing: Vec<String>| AzurePermissionsProbe {
+        checked_at: String::from("2026-12-23T05:00:00Z"),
+        subscription_id: String::from("11111111-1111-1111-1111-111111111111"),
+        account_user: Some(String::from("ops@example.com")),
+        permission_scope: Some(String::from("subscription")),
+        probed_resource_group: None,
+        writable_resource_groups: Vec::new(),
+        can_register_providers: true,
+        probed_matrix_key: Some(String::from("container-apps|postgres-aca|private-backends")),
+        subscription_role: String::from("verified"),
+        rbac_delegation: String::from("verified"),
+        entra_directory: String::from("verified"),
+        policy_and_providers: String::from(status),
+        split_privilege_mode: false,
+        registered_providers: reg,
+        total_providers: 7,
+        missing_providers: missing,
+        rp_register_commands: Vec::new(),
+        runtime_discovery_registered_providers: if status == "unknown" { 0 } else { 7 },
+        runtime_discovery_total_providers: 7,
+        runtime_discovery_missing_providers: Vec::new(),
+        runtime_discovery_rp_commands: Vec::new(),
+        policy_inspection: None,
+        detail: String::new(),
+        detail_ko: String::new(),
+    };
+
+    let (rp_unknown, rt_unknown) = build_rp_preflight_checks(
+        &base_probe("unknown", 0, Vec::new()),
+        "11111111-1111-1111-1111-111111111111",
+    );
+    assert_eq!(rp_unknown["status"], "warn");
+    let rp_u_en = rp_unknown["detail"].as_str().unwrap_or("");
+    let rp_u_ko = rp_unknown["detail_ko"].as_str().unwrap_or("");
+    assert!(!rp_u_en.is_empty() && !rp_u_en.contains("0/7"));
+    assert!(!rp_u_ko.is_empty() && !rp_u_ko.contains("0/7") && !rp_u_ko.contains("등록 완료"));
+    assert!(rp_unknown.get("action_commands").is_none());
+    assert_eq!(rt_unknown["status"], "warn");
+    let rt_u_ko = rt_unknown["detail_ko"].as_str().unwrap_or("");
+    assert!(!rt_u_ko.is_empty() && !rt_u_ko.contains("0/7") && !rt_u_ko.contains("등록 완료"));
+
+    let (rp_verified, rt_verified) = build_rp_preflight_checks(
+        &base_probe("verified", 7, Vec::new()),
+        "11111111-1111-1111-1111-111111111111",
+    );
+    assert_eq!(rp_verified["status"], "pass");
+    assert!(rp_verified["detail_ko"].as_str().unwrap_or("").contains("7/7개 등록 완료"));
+    assert_eq!(rt_verified["status"], "pass");
+    assert!(rt_verified["detail_ko"].as_str().unwrap_or("").contains("7/7개 등록 완료"));
+
+    let (rp_missing, _) = build_rp_preflight_checks(
+        &base_probe("missing", 6, vec![String::from("Microsoft.App")]),
+        "11111111-1111-1111-1111-111111111111",
+    );
+    assert_eq!(rp_missing["status"], "warn");
+    assert!(rp_missing["detail_ko"].as_str().unwrap_or("").contains("6/7개 등록됨"));
+    assert!(rp_missing["action_commands"]
+        .as_str()
+        .unwrap_or("")
+        .contains("az provider register --namespace \"Microsoft.App\""));
+    assert_eq!(rp_missing["can_auto_fix"], true);
+}
