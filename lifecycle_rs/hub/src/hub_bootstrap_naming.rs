@@ -1680,3 +1680,25 @@ pub fn append_lifecycle_hub_network_and_naming_args(
     }
     Ok(())
 }
+
+/// Appends network mode and allowed CIDRs flags for `--bind-entra-only` Lifecycle Hub verification.
+pub fn append_lifecycle_hub_bind_entra_network_args(
+    argv: &mut Vec<String>,
+    target: &crate::hub_bootstrap_exec::LifecycleHubExecTarget<'_>,
+) -> Result<(), &'static str> {
+    if let Some(raw_net) = target.network_access_mode.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_net = crate::hub_bootstrap_validation::validate_network_access_mode(raw_net)?;
+        if valid_net != "public" {
+            argv.push(String::from("--network-mode"));
+            argv.push(valid_net);
+        }
+    }
+    if let Some(raw_cidrs) = target.allowed_cidrs.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_cidrs = crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
+        if !valid_cidrs.is_empty() {
+            argv.push(String::from("--allowed-cidrs"));
+            argv.push(valid_cidrs);
+        }
+    }
+    Ok(())
+}

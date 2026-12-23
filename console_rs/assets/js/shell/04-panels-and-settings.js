@@ -432,27 +432,60 @@
         if (visibleKids.length < 2 || visibleKids[0] !== rail) return;
         rail.setAttribute("data-collapsible-left-rail", "true");
         const storeKey = `fdai-left-rail-collapsed:${pid}:${idx}`;
-        const label = rail.getAttribute("aria-label") || "탐색 · 필터";
+        const label = rail.getAttribute("aria-label") || rail.querySelector("strong")?.textContent?.trim() || "탐색 · 필터";
         const bar = document.createElement("div");
         bar.className = "cs-rail-collapse-bar";
         bar.innerHTML = `<span>${label}</span><button type="button" class="cs-rail-collapse-btn" data-rail-collapse aria-label="좌측 탐색 패널 접기">◀ 접기</button>`;
         rail.prepend(bar);
 
         const host = grid.closest(".graph-wb")?.querySelector(".graph-toolbar")
-          || grid.querySelector(".wb-center-head, .gov-rules-toolbar, .ag-toolbar, .card-head")
+          || grid.querySelector(".gov-rules-toolbar, .ag-toolbar, .card-head")
           || panel.querySelector(".graph-toolbar, .stat-strip");
         let restoreBtn = null;
+        let restoreBar = null;
         if (host) {
           restoreBtn = document.createElement("button");
           restoreBtn.type = "button";
           restoreBtn.className = "cs-btn cs-btn-sm cs-rail-restore-btn";
           restoreBtn.setAttribute("data-rail-restore", `${pid}:${idx}`);
-          restoreBtn.textContent = "▶ 탐색 패널";
+          restoreBtn.textContent = `▶ ${label} 펼치기`;
           restoreBtn.hidden = true;
           host.prepend(restoreBtn);
+        } else {
+          // Dynamic workbenches (e.g. incidents, hil-queue) replace center pane children on render,
+          // so mount a persistent slim restore bar directly before the grid.
+          restoreBar = document.createElement("div");
+          restoreBar.className = "cs-rail-restore-bar";
+          restoreBar.setAttribute("data-rail-restore-bar", `${pid}:${idx}`);
+          restoreBar.hidden = true;
+          restoreBtn = document.createElement("button");
+          restoreBtn.type = "button";
+          restoreBtn.className = "cs-btn cs-btn-sm cs-rail-restore-btn";
+          restoreBtn.setAttribute("data-rail-restore", `${pid}:${idx}`);
+          restoreBtn.setAttribute("aria-label", `${label} 패널 펼치기`);
+          restoreBtn.textContent = `▶ ${label} 펼치기`;
+          const restoreHint = document.createElement("span");
+          restoreHint.className = "cs-rail-restore-hint";
+          restoreHint.textContent = "좌측 목록이 접혀 있습니다 · 클릭하여 다시 펼치기";
+          restoreBar.append(restoreBtn, restoreHint);
+          grid.before(restoreBar);
         }
         const applyCollapsed = (collapsed) => {
-          grid.setAttribute("data-left-rail-collapsed", collapsed ? "true" : "false");
+          if (collapsed) {
+            if (!grid.dataset.prevGridCols && grid.style.gridTemplateColumns && grid.style.gridTemplateColumns !== "minmax(0, 1fr)") {
+              grid.dataset.prevGridCols = grid.style.gridTemplateColumns;
+            }
+            grid.setAttribute("data-left-rail-collapsed", "true");
+            grid.style.gridTemplateColumns = "minmax(0, 1fr)";
+          } else {
+            grid.setAttribute("data-left-rail-collapsed", "false");
+            if (grid.dataset.prevGridCols) {
+              grid.style.gridTemplateColumns = grid.dataset.prevGridCols;
+            } else if (grid.style.gridTemplateColumns === "minmax(0, 1fr)" && grid.getAttribute("data-float-grid") === "2col") {
+              grid.style.gridTemplateColumns = "";
+            }
+          }
+          if (restoreBar) restoreBar.hidden = !collapsed;
           if (restoreBtn) restoreBtn.hidden = !collapsed;
           try { window.localStorage.setItem(storeKey, collapsed ? "1" : "0"); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
           window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));

@@ -6,7 +6,6 @@
 use fdai_contracts::digest::sha256_prefixed_hex;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
-use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::{self, json, Value};
 use std::time::Duration;
@@ -298,7 +297,11 @@ pub async fn dispatch_effect_observation_request(
     let Ok(req) = req_builder.body(Full::new(Bytes::from(bytes))) else {
         return json!({"dispatched": false, "reason": "request_build_failed"});
     };
-    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let client = fdai_http_runtime::build_service_http_client::<Full<Bytes>>(
+        Duration::from_millis(1_500),
+        16,
+        Duration::from_secs(60),
+    );
     match tokio::time::timeout(EFFECT_DISPATCH_TIMEOUT, client.request(req)).await {
         Ok(Ok(resp)) => {
             let status = resp.status().as_u16();

@@ -1801,13 +1801,24 @@ pub(super) async fn probe_service_healthz(name: &'static str, port: u16, base_ur
         });
     };
 
+    let is_loopback = crate::upstream::is_loopback_base_url(base_url);
+    let probe_timeout = if is_loopback {
+        Duration::from_millis(350)
+    } else {
+        Duration::from_millis(2_500)
+    };
+    let body_timeout = if is_loopback {
+        Duration::from_millis(150)
+    } else {
+        Duration::from_millis(1_000)
+    };
     let started = Instant::now();
-    let res = timeout(Duration::from_millis(350), http.request(req)).await;
+    let res = timeout(probe_timeout, http.request(req)).await;
     match res {
         Ok(Ok(resp)) => {
             let code = resp.status().as_u16();
             let parsed_body: Option<Value> =
-                match timeout(Duration::from_millis(150), resp.into_body().collect()).await {
+                match timeout(body_timeout, resp.into_body().collect()).await {
                     Ok(Ok(collected)) => {
                         let bytes = collected.to_bytes();
                         if bytes.len() <= 8192 {

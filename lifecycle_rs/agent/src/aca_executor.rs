@@ -120,8 +120,8 @@ impl AcaTargetConfig {
         apps.insert(
             String::from("operator-service"),
             AcaAppTarget {
-                app_name: String::from("ca-fdai-operator"),
-                container_name: String::from("ca-fdai-operator"),
+                app_name: String::from("ca-fdai-operator-api"),
+                container_name: String::from("ca-fdai-operator-api"),
                 health_url: None,
                 require_auth_boundary: false,
             },
@@ -893,8 +893,13 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                         .pointer("/error/message")
                         .and_then(Value::as_str)
                         .unwrap_or("ARM ACR importImage rejected");
+                    let private_hint = if status == 403 || err_msg.to_ascii_lowercase().contains("publicnetworkaccess") || err_msg.to_ascii_lowercase().contains("firewall") {
+                        " (for Private Endpoint ACR, ensure --allow-trusted-services true is enabled and the Lifecycle Agent UAMI holds Contributor or Container Registry Data Importer/Reader on the target ACR, or pre-mirror images into the spoke ACR)"
+                    } else {
+                        ""
+                    };
                     return Err(format!(
-                        "cross-ACR import of {src_host}/fdai-{comp}@{digest} into '{acr_name}' failed (HTTP {status}): {err_msg}"
+                        "cross-ACR import of {src_host}/fdai-{comp}@{digest} into '{acr_name}' failed (HTTP {status}): {err_msg}{private_hint}"
                     ));
                 }
                 if doc.get("status").and_then(Value::as_str) == Some("Failed") {

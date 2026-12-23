@@ -1539,34 +1539,54 @@
     if (!wrap) {
       wrap = document.createElement("span");
       wrap.className = "page-help-wrap";
-      wrap.innerHTML = `<button type="button" class="page-help-btn" id="fdaiPageHelpBtn" aria-label="화면 설명 보기" aria-expanded="false">?</button><div class="page-help-pop" id="fdaiPageHelpPop" role="note" hidden></div>`;
+      wrap.innerHTML = `<button type="button" class="page-help-btn" id="fdaiPageHelpBtn" aria-label="화면 설명 보기" aria-expanded="false" aria-controls="fdaiPageHelpPop">?</button><div class="page-help-pop" id="fdaiPageHelpPop" role="dialog" aria-label="화면 설명" hidden></div>`;
       const h2 = copy.querySelector(".page-breadcrumb");
       if (h2) h2.insertAdjacentElement("afterend", wrap);
       else copy.appendChild(wrap);
       const btn = wrap.querySelector("#fdaiPageHelpBtn");
       const pop = wrap.querySelector("#fdaiPageHelpPop");
+      const setOpen = (open) => {
+        if (!pop) return;
+        pop.hidden = !open;
+        pop.style.display = open ? "block" : "none";
+        btn?.setAttribute("aria-expanded", String(open));
+        if (open) {
+          window.fdaiUltraTip?.hide?.();
+          const rect = btn?.getBoundingClientRect();
+          if (rect) {
+            const maxLeft = Math.max(12, window.innerWidth - Math.min(440, window.innerWidth * 0.78) - 16);
+            pop.style.left = `${Math.max(12, Math.min(rect.left, maxLeft))}px`;
+            pop.style.top = `${Math.round(rect.bottom + 8)}px`;
+          }
+        }
+      };
       btn?.addEventListener("click", (e) => {
         e.stopPropagation();
-        const next = pop.hidden;
-        pop.hidden = !next;
-        btn.setAttribute("aria-expanded", String(next));
+        const next = pop ? pop.hidden : false;
+        setOpen(next);
       });
       document.addEventListener("click", (e) => {
         if (pop && !pop.hidden && !wrap.contains(e.target)) {
-          pop.hidden = true;
-          btn?.setAttribute("aria-expanded", "false");
+          setOpen(false);
         }
       });
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape" && pop && !pop.hidden) {
-          pop.hidden = true;
-          btn?.setAttribute("aria-expanded", "false");
+          setOpen(false);
           btn?.focus();
         }
       });
     }
     const pop = wrap.querySelector("#fdaiPageHelpPop");
-    if (pop && summaryText) pop.textContent = summaryText;
+    if (pop) {
+      const resolved = String(
+        summaryText
+        || document.getElementById("activePanelSubtitle")?.textContent
+        || currentPanelTitle
+        || ""
+      ).trim();
+      pop.textContent = resolved || "현재 화면의 운영 상태와 상세 정보를 확인합니다.";
+    }
   }
 
   function applyLayoutTier(panelId, summaryText) {

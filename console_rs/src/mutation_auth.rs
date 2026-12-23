@@ -244,9 +244,73 @@ pub fn try_verify_loopback_local_cli_dev_session(headers: &HeaderMap) -> Option<
 pub fn has_env_authenticator_configured() -> bool {
     (std::env::var("FDAI_ENTRA_TENANT_ID").is_ok_and(|s| !s.trim().is_empty())
         && std::env::var("FDAI_API_AUDIENCE").is_ok_and(|s| !s.trim().is_empty()))
+        || (is_truthy_env("FDAI_CONSOLE_V1_TRUST_EASY_AUTH")
+            && std::env::var("FDAI_EASY_AUTH_ASSERTION_KEY")
+                .is_ok_and(|s| s.trim().len() >= 16))
         || std::env::var("FDAI_E2E_BEARER").is_ok_and(|s| !s.trim().is_empty())
         || is_truthy_env("FDAI_OPERATOR_API_DEV_MODE")
         || is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
+}
+
+fn try_verify_easy_auth_hs256_mutation(
+    explicit_auth_hdr: Option<&str>,
+    policy: MutationAuthPolicy,
+) -> Option<Result<String, (StatusCode, &'static str)>> {
+    if !is_truthy_env("FDAI_CONSOLE_V1_TRUST_EASY_AUTH") {
+        return None;
+    }
+    let secret = std::env::var("FDAI_EASY_AUTH_ASSERTION_KEY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| s.len() >= 16)?;
+    let raw_hdr = explicit_auth_hdr?;
+    let token = raw_hdr.strip_prefix("Bearer ").map(str::trim)?;
+    if token.is_empty() {
+        return None;
+    }
+    // Only intercept HS256 internal Easy Auth assertion JWTs; leave RS256 tokens for full authenticator.
+    let header_b64 = token.split('.').next()?;
+    let header_bytes = fdai_http_runtime::base64::Engine::decode(
+        &fdai_http_runtime::base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        header_b64,
+    )
+    .ok()?;
+    let hdr_val: serde_json::Value = serde_json::from_slice(&header_bytes).ok()?;
+    if hdr_val.get("alg").and_then(serde_json::Value::as_str) != Some("HS256") {
+        return None;
+    }
+    let verified = match fdai_http_runtime::auth::verify_easy_auth_assertion_jwt_for_secret(
+        token, &secret,
+    ) {
+        Ok(v) => v,
+        Err(_) => return Some(Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))),
+    };
+    let allowed: &[fdai_http_runtime::OperatorRole] = if policy.require_owner_only {
+        &[fdai_http_runtime::OperatorRole::Owner]
+    } else if policy.allow_contributor {
+        &[
+            fdai_http_runtime::OperatorRole::Contributor,
+            fdai_http_runtime::OperatorRole::Approver,
+            fdai_http_runtime::OperatorRole::Owner,
+        ]
+    } else {
+        &[
+            fdai_http_runtime::OperatorRole::Owner,
+            fdai_http_runtime::OperatorRole::Approver,
+        ]
+    };
+    if verified.principal.roles.iter().any(|r| allowed.contains(r)) {
+        Some(Ok(verified.principal.subject_id))
+    } else {
+        Some(Err((
+            StatusCode::FORBIDDEN,
+            if policy.require_owner_only {
+                "owner_role_required"
+            } else {
+                "insufficient_operator_role"
+            },
+        )))
+    }
 }
 
 /// Core fail-closed mutation authentication verifier shared across all Console v1 write domains.
@@ -289,6 +353,10 @@ pub async fn verify_mutation_auth_with_token(
 
     if explicit_auth_hdr.is_none() && has_non_loopback_browser_origin(headers) {
         return Err((StatusCode::FORBIDDEN, "cross_origin_mutation_denied"));
+    }
+
+    if let Some(easy_auth_result) = try_verify_easy_auth_hs256_mutation(explicit_auth_hdr, policy) {
+        return easy_auth_result;
     }
 
     if has_env_authenticator_configured() {

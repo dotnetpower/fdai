@@ -509,7 +509,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .stage-list-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.03em; color: var(--setup-muted); padding: 0 4px 6px; border-bottom: 1px solid var(--setup-rule); }
 .provision-stages { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr; }
 .provision-stages[data-hide-completed="true"] .provision-stage--completed,
-.provision-stages[data-hide-completed="true"] .provision-stage--skipped { display: none; }
+.provision-stages[data-hide-completed="true"] .provision-stage--skipped,
+.provision-stages[data-hide-completed="true"] .provision-stage--repaired { display: none; }
 .provision-stage { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 38px; padding: 6px 4px; border-bottom: 1px solid var(--setup-rule); }
 .provision-stage[aria-current="step"] { border-radius: 5px; background: var(--setup-active); padding-inline: 8px; }
 .provision-stage-index { font-family: var(--setup-mono); font-size: 11.5px; color: var(--setup-muted); font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -522,6 +523,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .provision-stage-state { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--setup-shade); color: var(--setup-muted); white-space: nowrap; }
 .provision-stage--completed .provision-stage-index, .provision-stage--completed .provision-stage-state { color: var(--setup-success); }
 .provision-stage--completed .provision-stage-state { background: var(--setup-success-bg); }
+.provision-stage--repaired .provision-stage-index, .provision-stage--repaired .provision-stage-state { color: var(--setup-success); }
+.provision-stage--repaired .provision-stage-state { background: var(--setup-success-bg); }
 .provision-stage--active .provision-stage-index, .provision-stage--active .provision-stage-state { color: var(--setup-accent); }
 .provision-stage--active .provision-stage-state { background: var(--setup-active); }
 .provision-stage--waiting .provision-stage-index, .provision-stage--waiting .provision-stage-state { color: var(--setup-warning); }

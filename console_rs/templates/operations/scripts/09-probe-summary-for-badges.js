@@ -95,8 +95,9 @@
       }
       const q = String(filters.q || "").trim().toLowerCase();
       return !q || [row.id, row.canonicalId, row.correlationId, row.rawTitle, row.title, row.humanTitle,
-        row.resource, row.rawResource, row.rawResourceRef, row.repo, row.filePath, row.path,
-        row.rule, row.reason, row.rec, row.rawRuleRef, row.rawRuleId, row.rawKey, row.rawTarget, row.action, row.sub,
+        row.summary, row.affectedText, row.resource, row.rawResource, row.rawResourceRef, row.repo, row.filePath, row.path,
+        row.rule, row.ruleId, row.ruleLabelKo, row.reason, row.rec, row.rawRuleRef, row.rawRuleId, row.rawKey, row.rawTarget, row.action, row.sub,
+        row.owner, row.linkedHil, row.status,
         row.rawAdv, row.tool, row.packageName, row.tierLabel, row.confLabel, row.severity,
         (row.agents || []).join(" "), (row.advisoryIds || []).join(" ")]
         .some((value) => String(value || "").toLowerCase().includes(q));

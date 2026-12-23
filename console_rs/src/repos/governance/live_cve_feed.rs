@@ -1536,7 +1536,13 @@ pub fn spawn_live_cve_feed_sync_worker(workspace_root: PathBuf, db: DbHandle) {
 
     let disabled = std::env::var("FDAI_LIVE_CVE_FEED_SYNC")
         .ok()
-        .is_some_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"));
+        .is_some_and(|v| v.trim() == "0" || v.trim().eq_ignore_ascii_case("false"))
+        || std::env::var("FDAI_AIRGAPPED_MODE")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        || std::env::var("FDAI_DISABLE_PUBLIC_THREAT_FEEDS")
+            .ok()
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
     if disabled || tokio::runtime::Handle::try_current().is_err() {
         return;
     }

@@ -1518,14 +1518,17 @@ pub async fn fetch_incidents_filtered_scoped(
     let local_int_sql = "SELECT key, value::text, \
                          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                          FROM state_kv WHERE (key LIKE 'console_v1:operations:intervention:%' OR key LIKE 'console_v4:operations:intervention:%') \
-                         ORDER BY updated_at DESC LIMIT 50";
+                         ORDER BY updated_at DESC LIMIT 500";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
+    let sub_lookup_sql = "SELECT DISTINCT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) \
+                          FROM ontology_resource WHERE object_type = 'Resource' LIMIT 40";
 
-    let (Ok(res), local_inc_res, local_int_res, scope_res) = tokio::join!(
+    let (Ok(res), local_inc_res, local_int_res, scope_res, sub_lookup_res) = tokio::join!(
         db.query_single_readonly(&sql),
         db.query_single_readonly(local_inc_sql),
         db.query_single_readonly(local_int_sql),
         db.query_single_readonly(scope_sql),
+        db.query_single_readonly(sub_lookup_sql),
     ) else {
         return db.not_measured(
             "operations",
@@ -1542,6 +1545,30 @@ pub async fn fetch_incidents_filtered_scoped(
     )
     .await;
 
+    let mut scope_to_sub: BTreeMap<String, String> = BTreeMap::new();
+    let mut register_sub = |candidate: &str| {
+        let trimmed = candidate.trim();
+        if trimmed.len() == 36 && trimmed.chars().filter(|&c| c == '-').count() == 4 {
+            let scope_hash = crate::repos::overview::subscription_scope_hash(trimmed);
+            scope_to_sub.entry(scope_hash).or_insert_with(|| trimmed.to_string());
+        }
+    };
+    if let Ok(sr) = sub_lookup_res {
+        for row in &sr.rows {
+            register_sub(&cell_str(row, 0));
+        }
+    }
+    if let Some(entries) = effective_scope
+        .pointer("/observe/entries")
+        .and_then(Value::as_array)
+    {
+        for entry in entries {
+            if let Some(s) = entry.get("subscription").and_then(Value::as_str) {
+                register_sub(s);
+            }
+        }
+    }
+
     let mut interventions_by_corr: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     if let Ok(int_rows) = local_int_res {
         for row in &int_rows.rows {
@@ -1553,6 +1580,11 @@ pub async fn fetch_incidents_filtered_scoped(
                     "action": str_field(&v, &["action"]),
                     "reason": str_field(&v, &["reason"]),
                     "actor": str_field(&v, &["actor"]),
+                    "target_status": v.get("target_status").cloned().unwrap_or(Value::Null),
+                    "owner": v.get("owner").cloned().unwrap_or(Value::Null),
+                    "ttl_days": v.get("ttl_days").cloned().unwrap_or(Value::Null),
+                    "channel": v.get("channel").cloned().unwrap_or(Value::Null),
+                    "linked_hil_id": v.get("linked_hil_id").cloned().unwrap_or(Value::Null),
                     "recorded_at": cell_str(row, 2)
                 }));
             }
@@ -1579,9 +1611,20 @@ pub async fn fetch_incidents_filtered_scoped(
             let resource = first_entry
                 .map(|e| str_field(e, &["target_ref", "resource_id", "resource_ref"]))
                 .unwrap_or_default();
-            let subscription = first_entry
+            let raw_subscription = first_entry
                 .map(|e| str_field(e, &["subscription"]))
                 .unwrap_or_default();
+            let subscription = if raw_subscription.starts_with("scope-") {
+                scope_to_sub
+                    .get(&raw_subscription.to_ascii_lowercase())
+                    .cloned()
+                    .unwrap_or(raw_subscription)
+            } else if raw_subscription.is_empty() && resource.starts_with("scope-") {
+                let prefix = resource.split('/').next().unwrap_or("").to_ascii_lowercase();
+                scope_to_sub.get(&prefix).cloned().unwrap_or_default()
+            } else {
+                raw_subscription
+            };
             let rule_id = first_entry
                 .map(|e| str_field(e, &["rule_id"]))
                 .unwrap_or_default();
@@ -1608,10 +1651,40 @@ pub async fn fetch_incidents_filtered_scoped(
                     }
                 }
             }
+            let latest_owner = extra_interventions
+                .iter()
+                .find_map(|iv| iv.get("owner").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .map(ToString::to_string);
+            let latest_triage_status = extra_interventions
+                .iter()
+                .find_map(|iv| iv.get("target_status").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .map(ToString::to_string);
+            let latest_linked_hil = extra_interventions
+                .iter()
+                .find_map(|iv| iv.get("linked_hil_id").and_then(Value::as_str).filter(|s| !s.is_empty()))
+                .map(ToString::to_string);
+            let latest_exemption = extra_interventions
+                .iter()
+                .find(|iv| iv.get("action").and_then(Value::as_str) == Some("exempt_ttl"))
+                .map(|iv| json!({
+                    "ttl_days": iv.get("ttl_days").cloned().unwrap_or(json!(30)),
+                    "reason": iv.get("reason").cloned().unwrap_or(Value::Null),
+                    "recorded_at": iv.get("recorded_at").cloned().unwrap_or(Value::Null),
+                    "actor": iv.get("actor").cloned().unwrap_or(Value::Null)
+                }));
+            let effective_state = latest_triage_status
+                .as_deref()
+                .unwrap_or_else(|| "");
+            let db_state = cell_str(row, 2);
+            let final_state = if !effective_state.is_empty() {
+                effective_state.to_string()
+            } else {
+                db_state
+            };
             json!({
                 "correlation_id": corr,
                 "last_seq": cell_i64(row, 1),
-                "state": cell_str(row, 2),
+                "state": final_state,
                 "vertical": cell_str(row, 3),
                 "severity": cell_str(row, 4),
                 "history_count": cell_i64(row, 5),
@@ -1625,6 +1698,9 @@ pub async fn fetch_incidents_filtered_scoped(
                 "subscription": subscription,
                 "rule_id": rule_id,
                 "lead_agent": actor,
+                "owner": latest_owner,
+                "linked_hil": latest_linked_hil,
+                "exemption": latest_exemption,
                 "history": history,
                 "interventions": extra_interventions
             })
@@ -1712,283 +1788,8 @@ pub async fn fetch_incidents_filtered_scoped(
         "measurement_status": "measured",
         "source": "postgres-direct",
         "effective_scope": effective_scope,
+        "scope_subscriptions": scope_to_sub,
         "count": items.len(),
         "items": items
     })
-}
-
-pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
-    let cnt_sql = "SELECT count(*), \
-                   COUNT(*) FILTER ( \
-                     WHERE COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
-                       AND NOT ( \
-                         COALESCE(kv.value->'approval_context'->>'expires_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
-                         AND (kv.value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
-                       ) \
-                       AND NOT EXISTS ( \
-                         SELECT 1 FROM state_kv dec \
-                         WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                       ) \
-                   ) \
-                   FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'";
-    let sql = "SELECT key, value::text, \
-               to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-               CASE \
-                 WHEN COALESCE(value->'approval_context'->>'expires_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
-                  AND (value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
-                 THEN 'true' ELSE 'false' \
-               END \
-               FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 60";
-    let dec_sql = "SELECT key, value::text, \
-                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM state_kv WHERE (key LIKE 'console_v1:operations:hil_decision:%' OR key LIKE 'console_v4:operations:hil_decision:%') \
-                   ORDER BY updated_at DESC LIMIT 60";
-    let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), \
-                     COALESCE(entry->>'approval_id', ''), \
-                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', '') \
-                     FROM audit_log WHERE action_kind LIKE 'hil.%' OR action_kind LIKE 'approval%' \
-                     ORDER BY seq DESC LIMIT 120";
-    let (Ok(cnt_res), Ok(res), dec_res, audit_res) = tokio::join!(
-        db.query_single_readonly(cnt_sql),
-        db.query_single_readonly(sql),
-        db.query_single_readonly(dec_sql),
-        db.query_single_readonly(audit_sql),
-    ) else {
-        return db.not_measured(
-            "operations",
-            "/api/v1/operations/hil-queue",
-            "postgres_unreachable",
-        );
-    };
-
-    let mut audit_seq_by_corr: BTreeMap<String, i64> = BTreeMap::new();
-    let mut audit_seq_by_approval: BTreeMap<String, i64> = BTreeMap::new();
-    let mut audit_seq_by_target: BTreeMap<String, i64> = BTreeMap::new();
-    if let Ok(arows) = audit_res {
-        for r in &arows.rows {
-            if let Some(seq) = cell_i64(r, 0) {
-                let corr = cell_str(r, 1);
-                if !corr.is_empty() {
-                    audit_seq_by_corr.entry(corr).or_insert(seq);
-                }
-                let appr = cell_str(r, 2);
-                if !appr.is_empty() {
-                    audit_seq_by_approval.entry(appr).or_insert(seq);
-                }
-                let tgt = cell_str(r, 3);
-                if !tgt.is_empty() {
-                    audit_seq_by_target.entry(tgt).or_insert(seq);
-                }
-            }
-        }
-    }
-
-    let total_count = cnt_res
-        .rows
-        .first()
-        .and_then(|r| cell_i64(r, 0))
-        .unwrap_or(0);
-    let pending_count = cnt_res
-        .rows
-        .first()
-        .and_then(|r| cell_i64(r, 1))
-        .unwrap_or(0);
-
-    let mut decisions_map: BTreeMap<String, Value> = BTreeMap::new();
-    if let Ok(drows) = dec_res {
-        for r in &drows.rows {
-            let v = parse_json_cell(r, 1);
-            let aid = str_field(&v, &["approval_id"]);
-            if !aid.is_empty() {
-                decisions_map.insert(
-                    aid,
-                    json!({
-                        "decision": str_field(&v, &["decision"]),
-                        "reason": str_field(&v, &["reason"]),
-                        "actor": str_field(&v, &["actor"]),
-                        "recorded_at": cell_str(r, 2)
-                    }),
-                );
-            }
-        }
-    }
-
-    let items: Vec<Value> = res
-        .rows
-        .iter()
-        .map(|row| {
-            let key = cell_str(row, 0);
-            let parsed = parse_json_cell(row, 1);
-            let updated_at = cell_str(row, 2);
-            let approval_id = {
-                let id = str_field(&parsed, &["approval_id"]);
-                if id.is_empty() {
-                    key.strip_prefix("hil_park:").unwrap_or(&key).to_string()
-                } else {
-                    id
-                }
-            };
-            let local_decision = decisions_map.get(&approval_id).cloned().unwrap_or(Value::Null);
-            let is_expired_row = cell_str(row, 3) == "true";
-            let raw_status = if !local_decision.is_null() {
-                str_field(&local_decision, &["decision"])
-            } else {
-                str_field(&parsed, &["status"])
-            };
-            let is_terminal = matches!(
-                raw_status.trim().to_ascii_lowercase().as_str(),
-                "approved"
-                    | "approve"
-                    | "approved_ready_to_execute"
-                    | "rejected"
-                    | "reject"
-                    | "expired"
-                    | "resolved"
-                    | "completed"
-                    | "cancelled"
-                    | "closed"
-            );
-            let status = if !is_terminal && is_expired_row {
-                "expired".to_string()
-            } else if raw_status.is_empty() {
-                "pending".to_string()
-            } else {
-                raw_status
-            };
-            let correlation_id = str_field(&parsed, &["correlation_id"]);
-            let target_ref = str_field(&parsed, &["action", "target_resource_ref"]);
-            let audit_seq = audit_seq_by_approval
-                .get(&approval_id)
-                .copied()
-                .or_else(|| audit_seq_by_corr.get(&correlation_id).copied())
-                .or_else(|| audit_seq_by_target.get(&target_ref).copied());
-            json!({
-                "key": key,
-                "approval_id": approval_id,
-                "audit_seq": audit_seq,
-                "rule_id": str_field(&parsed, &["rule_id"]),
-                "category": str_field(&parsed, &["category"]),
-                "severity": str_field(&parsed, &["severity"]),
-                "status": status,
-                "expired": !is_terminal && is_expired_row,
-                "action_type": str_field(&parsed, &["action_type"]),
-                "mode": str_field(&parsed, &["action", "mode"]),
-                "target_resource_ref": target_ref,
-                "correlation_id": correlation_id,
-                "submitter_oid": str_field(&parsed, &["submitter_oid"]),
-                "parked_at": str_field(&parsed, &["parked_at"]),
-                "quorum_required": str_field(&parsed, &["effective_quorum_required"]),
-                "idempotency_key": str_field(&parsed, &["idempotency_key"]),
-                "rollback_ref": str_field(&parsed, &["action", "rollback_ref"]),
-                "stop_condition": parsed.pointer("/action/stop_condition").cloned().unwrap_or(Value::Null),
-                "blast_radius": parsed.pointer("/action/blast_radius").cloned().unwrap_or(Value::Null),
-                "approval_context": parsed.get("approval_context").cloned().unwrap_or(Value::Null),
-                "local_decision": local_decision,
-                "updated_at": updated_at
-            })
-        })
-        .collect();
-
-    let private_aks = crate::repos::private_aks::fetch_private_aks_proposals(db).await;
-
-    json!({
-        "measurement_status": "measured",
-        "source": "postgres-direct",
-        "total_count": total_count,
-        "pending_count": pending_count,
-        "count": items.len(),
-        "items": items,
-        "private_aks_proposals": private_aks,
-    })
-}
-
-pub(crate) fn normalize_security_priority(severity: &str) -> &'static str {
-    match severity.trim().to_ascii_lowercase().as_str() {
-        "critical" => "P0",
-        "high" => "P1",
-        "medium" => "P2",
-        "low" | "info" | "clear" => "P3",
-        _ => "TBD",
-    }
-}
-
-pub(crate) fn security_severity_rank(severity: &str) -> u8 {
-    match severity.trim().to_ascii_lowercase().as_str() {
-        "critical" => 0,
-        "high" => 1,
-        "medium" => 2,
-        "undetermined" => 3,
-        "low" | "info" => 4,
-        _ => 5,
-    }
-}
-
-pub(crate) fn infer_code_ecosystem(file_path: &str) -> &'static str {
-    let lower = file_path.trim().to_ascii_lowercase();
-    if lower.is_empty() {
-        return "Container/Deps";
-    }
-    let file_name = lower.rsplit('/').next().unwrap_or(&lower);
-    if file_name.starts_with("dockerfile") || file_name.ends_with(".dockerfile") {
-        "Dockerfile"
-    } else if file_name == "requirements.txt"
-        || (file_name.starts_with("requirements") && file_name.ends_with(".txt"))
-        || file_name == "pyproject.toml"
-        || file_name == "poetry.lock"
-        || file_name == "uv.lock"
-        || file_name.ends_with(".py")
-    {
-        "Python"
-    } else if file_name == "package-lock.json"
-        || file_name == "package.json"
-        || file_name == "yarn.lock"
-        || file_name == "pnpm-lock.yaml"
-        || file_name.ends_with(".ts")
-        || file_name.ends_with(".tsx")
-        || file_name.ends_with(".js")
-        || file_name.ends_with(".jsx")
-    {
-        "Node.js"
-    } else if file_name == "go.mod" || file_name == "go.sum" || file_name.ends_with(".go") {
-        "Go"
-    } else if file_name == "cargo.toml" || file_name == "cargo.lock" || file_name.ends_with(".rs") {
-        "Rust"
-    } else if file_name.ends_with(".tf")
-        || file_name.ends_with(".tfvars")
-        || file_name.ends_with(".hcl")
-    {
-        "Terraform"
-    } else if file_name.ends_with(".yaml") || file_name.ends_with(".yml") {
-        "Kubernetes YAML"
-    } else if file_name == "pom.xml"
-        || file_name.starts_with("build.gradle")
-        || file_name.ends_with(".java")
-    {
-        "Java"
-    } else if file_name.ends_with(".csproj")
-        || file_name == "packages.lock.json"
-        || file_name.ends_with(".cs")
-    {
-        ".NET"
-    } else {
-        "Container/Deps"
-    }
-}
-
-pub(crate) fn extract_cvss_score(rationale: &str) -> Option<f64> {
-    if !rationale.to_ascii_lowercase().contains("cvss") {
-        return None;
-    }
-    let mut best: Option<f64> = None;
-    for token in rationale.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
-        if let Some((_, rhs)) = token.split_once('=') {
-            let cleaned = rhs.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
-            if let Ok(v) = cleaned.parse::<f64>() {
-                if (0.0..=10.0).contains(&v) {
-                    best = Some(best.map_or(v, |prev| prev.max(v)));
-                }
-            }
-        }
-    }
-    best
 }

@@ -8,11 +8,11 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use fdai_http_runtime::{build_service_http_client, ServiceHttpConnector};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Method, Request, Uri};
-use hyper_util::client::legacy::{connect::HttpConnector, Client};
-use hyper_util::rt::TokioExecutor;
+use hyper_util::client::legacy::Client;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::net::{IpAddr, Ipv4Addr};

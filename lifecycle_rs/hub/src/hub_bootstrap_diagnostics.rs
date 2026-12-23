@@ -191,7 +191,12 @@ pub(super) async fn handle_setup_api_preflight(
             .unwrap_or(false);
     let toolchain = probe_local_toolchain();
     let (toolchain_meta, required_present, required_missing, optional_missing) =
-        build_toolchain_requirements(&toolchain, &guard.runtime_platform, &guard.database_placement);
+        build_toolchain_requirements(
+            &toolchain,
+            &guard.runtime_platform,
+            &guard.database_placement,
+            &guard.network_access_mode,
+        );
     let rg_is_custom = rg_mode == "custom" || guard.naming.is_custom_active();
     let vnet_cidr_en = guard.vnet_cidr.as_deref().unwrap_or("auto-select free /24");
     let vnet_cidr_ko = guard.vnet_cidr.as_deref().unwrap_or("빈 /24 자동 선택");
@@ -614,9 +619,12 @@ fn build_toolchain_requirements(
     toolchain: &Value,
     runtime_platform: &str,
     database_placement: &str,
+    network_access_mode: &str,
 ) -> (Vec<Value>, Vec<String>, Vec<String>, Vec<String>) {
     let is_aks = runtime_platform == "aks";
     let is_managed_pg = database_placement == "postgres-flex";
+    let is_public_net = network_access_mode == "public";
+    let needs_local_psql = is_managed_pg && is_public_net;
     let specs: &[(&str, bool, &str, &str)] = &[
         (
             "az",
@@ -658,14 +666,18 @@ fn build_toolchain_requirements(
         ),
         (
             "psql",
-            is_managed_pg,
-            if is_managed_pg {
-                "Required for Managed PostgreSQL Flexible Server migrations"
+            needs_local_psql,
+            if needs_local_psql {
+                "Required for public Managed PostgreSQL Flexible Server migrations"
+            } else if is_managed_pg {
+                "Optional (Private Managed PostgreSQL runs migrations inside VNet via ACA/AKS Job)"
             } else {
                 "Optional (self-hosted PostgreSQL runs migrations inside its container)"
             },
-            if is_managed_pg {
-                "관리형 PostgreSQL Flexible Server 마이그레이션에 필수"
+            if needs_local_psql {
+                "공용 관리형 PostgreSQL Flexible Server 마이그레이션에 필수"
+            } else if is_managed_pg {
+                "선택 (Private 관리형 PG는 VNet 내부 ACA/AKS Job에서 마이그레이션 실행)"
             } else {
                 "선택 (자체 호스팅 PG는 컨테이너 내부에서 마이그레이션 실행)"
             },
@@ -1374,6 +1386,11 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
             for sk in &exec.skipped_stages {
                 if !combined_done.iter().any(|c| c == sk) {
                     combined_done.push(sk.clone());
+                }
+            }
+            for rp in &exec.repaired_stages {
+                if !combined_done.iter().any(|c| c == rp) {
+                    combined_done.push(rp.clone());
                 }
             }
             let completed_before = match resume_stage.as_deref() {

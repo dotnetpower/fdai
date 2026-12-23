@@ -1391,14 +1391,8 @@ pub(super) fn ensure_observer_relay_started(operator_url: &str) {
     }
     let tx = observer_relay_sender().clone();
     tokio::spawn(async move {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_millis(800)));
-        connector.set_nodelay(true);
-        let client: HyperClient<HttpConnector, Empty<Bytes>> =
-            HyperClient::builder(TokioExecutor::new())
-                .pool_max_idle_per_host(8)
-                .pool_idle_timeout(Duration::from_secs(60))
-                .build(connector);
+        let client: HyperClient<ServiceHttpConnector, Empty<Bytes>> =
+            build_service_http_client(Duration::from_millis(1_500), 8, Duration::from_secs(60));
         let mut backoff_secs: u64 = 2;
 
         loop {

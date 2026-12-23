@@ -1,37 +1,55 @@
           <section class="panel-view" data-panel-id="incidents" data-hub-root="incidents" data-panel-title="장애 대응" data-panel-summary="조사 → 승인 → 대응 → 검증 4단계 장애 대응, 상세 타임라인 및 수동 장애 등록" hidden>
             <section class="wb-3pane" data-ops-wb="incidents" aria-label="장애 대응 3단 워크벤치">
-              <div class="wb-col-list">
+              <div class="wb-col-list" aria-label="장애 목록">
                 <div class="wb-list-head">
-                  <div class="ops-inc-list-top">
-                    <strong style="font-size:13px">장애 목록</strong>
-                    <div class="toolbar-inline" style="gap:4px">
-                      <button type="button" class="cs-btn cs-btn-sm" id="incBriefBtn" data-no-float-open="true" data-action-surface="chat">브리핑</button>
-                      <button type="button" class="cs-btn cs-btn-sm" id="incExportJsonlBtn" title="JSONL 형식으로 내보내기" data-no-float-open="true" data-action-surface="download">내보내기</button>
-                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="incCreateOpenBtn" data-action-surface="modal">+ 장애 등록</button>
+                  <div class="ops-inc-search-row">
+                    <div class="search-wrap" style="flex:1 1 auto;min-width:0">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" style="width:100%" maxlength="200" autocomplete="off" spellcheck="false" placeholder="장애·리소스 검색" aria-label="장애 검색" id="incSearchInput" data-resource-autocomplete="1">
+                      <button type="button" class="search-clear" id="incSearchClear" aria-label="장애 검색어 지우기" hidden>×</button>
                     </div>
+                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent ops-inc-create-btn" id="incCreateOpenBtn" data-action-surface="modal" title="새 장애 직접 등록">+ 등록</button>
+                    <details class="ops-inc-more-menu" id="incMoreMenu">
+                      <summary class="cs-btn cs-btn-sm" aria-label="장애 목록 추가 작업" title="브리핑 · JSONL 내보내기">⋯</summary>
+                      <div class="ops-inc-more-pop" role="menu">
+                        <button type="button" class="ops-inc-more-item" id="incBriefBtn" role="menuitem" data-no-float-open="true" data-action-surface="chat">브리핑</button>
+                        <button type="button" class="ops-inc-more-item" id="incExportJsonlBtn" role="menuitem" title="JSONL 형식으로 내보내기" data-no-float-open="true" data-action-surface="download">JSONL 내보내기</button>
+                      </div>
+                    </details>
                   </div>
-                  <div class="search-wrap" style="width:100%">
-                    <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" style="width:100%" maxlength="200" autocomplete="off" spellcheck="false" placeholder="장애·리소스 검색" aria-label="장애 검색" id="incSearchInput" data-resource-autocomplete="1">
-                    <button type="button" class="search-clear" id="incSearchClear" aria-label="장애 검색어 지우기" hidden>×</button>
-                  </div>
-                  <div class="wb-filter-chips" role="group" aria-label="장애 상태 필터" id="incFilterChips">
+                  <div class="wb-filter-chips ops-inc-status-row" role="group" aria-label="장애 상태 필터" id="incFilterChips">
                     <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-filter="all">전체 4</button>
-                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="unresolved">미해결만</button>
+                    <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="unresolved">미해결</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="human">승인 1</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="sre">대응 2</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-filter="live">해결 1</button>
                   </div>
-                  <div class="wb-filter-chips" role="group" aria-label="심각도 빠른 필터" id="incSevChips">
-                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-sev="all">심각도 전체</button>
+                  <div class="wb-filter-chips ops-inc-sev-row" role="group" aria-label="심각도 빠른 필터" id="incSevChips">
+                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-inc-sev="all">전체</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-sev="critical">SEV-1</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-sev="high">SEV-2</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-sev="medium">SEV-3</button>
                     <button type="button" class="wb-chip" aria-pressed="false" data-inc-sev="low">SEV-4</button>
                   </div>
                   <div class="ops-wb-list-status">
-                    <span id="incListCount">표시 4 / 전체 4</span>
-                    <span>j/k · ↑/↓ · Enter</span>
+                    <label class="ops-inc-bulk-all-lbl" title="현재 필터 결과 일괄 선택">
+                      <input type="checkbox" id="incBulkAllChk" class="ops-inc-bulk-chk" aria-label="표시된 장애 일괄 선택" data-no-float-open="true">
+                      <span id="incListCount" title="키보드 탐색: j/k · ↑/↓ · Enter">표시 4 / 전체 4</span>
+                    </label>
+                    <select class="cs-select ops-inc-sort-select" id="incSortSelect" aria-label="장애 정렬 기준" data-no-float-open="true">
+                      <option value="recent">최신순</option>
+                      <option value="severity">심각도순</option>
+                      <option value="impact">영향 리소스순</option>
+                    </select>
+                  </div>
+                  <div class="ops-inc-bulk-bar" id="incBulkBar" hidden role="region" aria-label="일괄 조치 바">
+                    <span class="ops-inc-bulk-count" id="incBulkCount">0건 선택</span>
+                    <div class="ops-inc-bulk-btns">
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="incBulkHilBtn" data-no-float-open="true">일괄 승인 요청</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="incBulkExemptBtn" data-no-float-open="true">예외 30일</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="incBulkAssignBtn" data-no-float-open="true">담당 지정</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="incBulkClearBtn" data-no-float-open="true">해제</button>
+                    </div>
                   </div>
                 </div>
                 <div class="wb-list-body" id="incListBody" role="listbox" aria-label="장애 목록"></div>

@@ -217,6 +217,58 @@ fn classify_bootstrap_failure_prefers_cli_argument_error_over_private_networking
             .unwrap_or("")
             .contains("Shorthand Syntax Error")
     );
+
+    let immutable_err = classify_bootstrap_failure(
+        "FDAI_STAGE_START=runtime_infra\n\
+         ERROR: FDAI_IMMUTABLE_DRIFT: ACA Environment 'cae-fdai-prod' — is public (internal=false) and cannot be converted to --network-mode full-private in place",
+    );
+    assert_eq!(immutable_err.category, "immutable_resource_drift");
+    assert!(!immutable_err.retryable);
+    assert!(
+        immutable_err
+            .error_detail
+            .as_deref()
+            .unwrap_or("")
+            .contains("FDAI_IMMUTABLE_DRIFT")
+    );
+    assert!(immutable_err.remediation.contains("Automatic deletion is blocked"));
+    assert!(immutable_err.remediation_ko.contains("자동 삭제하지 않았으므로"));
+}
+
+#[test]
+fn embedded_deploy_scripts_implement_state_driven_reconcile_and_repair() {
+    for (name, script) in [
+        ("deploy-console-azure.sh", crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT),
+        (
+            "deploy-lifecycle-hub-azure.sh",
+            crate::hub_bootstrap_exec::EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
+        ),
+    ] {
+        assert!(
+            script.contains("emit_stage_repaired()"),
+            "{name} must emit FDAI_STAGE_REPAIRED markers on drift repair"
+        );
+        assert!(
+            script.contains("can_auto_skip_stage()"),
+            "{name} must support state-verified auto-skip even without --resume-from"
+        );
+        assert!(
+            script.contains("verify_private_endpoint_and_dns()"),
+            "{name} must verify PE provisioningState, target, and DNS zone group before skipping"
+        );
+        assert!(
+            script.contains("fail_immutable_drift()"),
+            "{name} must fail-closed on immutable stateful resource conflicts"
+        );
+        assert!(
+            script.contains("cleanup_failed_containerapp()"),
+            "{name} must auto-heal stateless Container Apps stuck in Failed provisioningState"
+        );
+        assert!(
+            script.contains("--force-reconcile)"),
+            "{name} must accept --force-reconcile flag"
+        );
+    }
 }
 
 #[test]
@@ -256,6 +308,10 @@ fn embedded_deploy_scripts_use_json_tags_for_aaz_shorthand_commands() {
     ] {
         let lines: Vec<&str> = script.lines().collect();
         for (idx, line) in lines.iter().enumerate() {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with('#') || trimmed.starts_with("echo ") {
+                continue;
+            }
             if let Some(cmd) = aaz_cmds.iter().find(|c| line.contains(**c)) {
                 let mut block = String::from(*line);
                 let mut cur = idx;
@@ -330,5 +386,102 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
         script.contains("pick_free_subnet_26_in_vnet")
             && script.contains("existing_env_subnet_id"),
         "ACA runtime_infra must reuse existing ACA/PE subnets or pick non-overlapping /26 prefixes"
+    );
+}
+
+#[test]
+fn embedded_deploy_script_wave2_pe_acr_dns_cidr_and_aks_parity() {
+    let script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    assert!(
+        script.contains(r#"if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then"#),
+        "ACR prebuilt import must import fdai-pg-migrator and fdai-pgvector for Managed PG + Private Endpoint modes too"
+    );
+    assert!(
+        script.contains("validate_console_allowed_cidrs")
+            && script.contains("0.0.0.0/0 is rejected"),
+        "deploy-console-azure.sh must validate --console-allowed-cidrs early and reject 0.0.0.0/0"
+    );
+    assert!(
+        script.contains("existing_linked_vnet")
+            && script.contains("az network private-dns link vnet list"),
+        "ensure_private_endpoint_and_dns must check existing Private DNS VNet links by virtualNetwork.id"
+    );
+    assert!(
+        script.contains("FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin)")
+            && script.contains("az network private-dns record-set a remove-record"),
+        "ACA full-private Private DNS must emit DNS admin handoff on zone RBAC failure and sync stale A records"
+    );
+    assert!(
+        script.contains("az containerapp ingress access-restriction remove")
+            && script.contains("LIVE_IP_RESTRICTED=1"),
+        "ACA private-backends must prune stale allow-cidr-* rules and treat verified HTTP 403 restriction cleanly"
+    );
+    assert!(
+        script.contains("loadBalancerSourceRanges:")
+            && script.contains(r#"set image statefulset/fdai-postgres "postgres=${ACR_LOGIN}/fdai-pgvector:pg16""#)
+            && script.contains("kubectl --request-timeout=10s get namespace default"),
+        "AKS private mode must apply loadBalancerSourceRanges, use ACR pgvector image, and pre-check private API reachability"
+    );
+    assert_eq!(
+        crate::hub_bootstrap_validation::validate_optional_cidr_list("0.0.0.0/0"),
+        Err("invalid_console_allowed_cidrs"),
+        "0.0.0.0/0 must be rejected in Console HTTPS allowed CIDRs"
+    );
+    assert_eq!(
+        crate::hub_bootstrap_validation::validate_optional_cidr_list("203.0.113.0/24, 198.51.100.10/32"),
+        Ok(String::from("203.0.113.0/24,198.51.100.10/32")),
+        "valid canonical CIDRs must normalize cleanly"
+    );
+}
+
+#[test]
+fn wave3_lifecycle_hub_pe_script_dns_handoff_and_private_permissions() {
+    let hub_script = crate::hub_bootstrap_exec::EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT;
+    assert!(
+        hub_script.contains("ensure_private_endpoint_and_dns")
+            && hub_script.contains("privatelink.file.core.windows.net")
+            && hub_script.contains("privatelink.postgres.database.azure.com")
+            && hub_script.contains("privatelink.azurecr.io"),
+        "deploy-lifecycle-hub-azure.sh must provision Storage File, PostgreSQL, and ACR Private Endpoints"
+    );
+    assert!(
+        !hub_script.contains(r#"[[ "$NETWORK_MODE" == "full-private" ]] && HUB_INGRESS="internal""#),
+        "full-private ACA Hub inside --internal-only env must keep --ingress external for VNet ILB reachability"
+    );
+    assert!(
+        hub_script.contains("verify_hub_readiness")
+            && hub_script.contains("set_hub_vnet_subnets")
+            && hub_script.contains("validate_hub_allowed_cidrs"),
+        "deploy-lifecycle-hub-azure.sh must use ARM readiness verify, pure-Bash subnet splitting, and CIDR validation"
+    );
+
+    let dns_log = "ERROR: failed to create ACA internal Private DNS Zone\n\
+--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---\n\
+az network private-dns zone create -g rg-dns -n example.internal\n\
+--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---\n";
+    let diag = crate::hub_bootstrap_exec::classify_bootstrap_failure(dns_log);
+    assert_eq!(diag.category, "azure_private_dns_handoff_required");
+    assert!(diag.is_handoff);
+    assert!(diag.handoff_commands.as_deref().unwrap_or("").contains("private-dns zone create"));
+
+    let net_contrib = serde_json::json!({
+        "value": [{ "actions": ["Microsoft.Network/*"], "notActions": [] }]
+    });
+    assert_eq!(
+        crate::hub_bootstrap_permissions::evaluate_private_network_permissions_json(&net_contrib),
+        (true, true, true)
+    );
+    let reader = serde_json::json!({
+        "value": [{ "actions": ["*/read"], "notActions": [] }]
+    });
+    assert_eq!(
+        crate::hub_bootstrap_permissions::evaluate_private_network_permissions_json(&reader),
+        (false, false, false)
+    );
+    let console_script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    assert!(
+        console_script.contains("privatelink.openai.azure.com")
+            && console_script.contains("OAI_PUB_ACCESS"),
+        "deploy-console-azure.sh must detect publicNetworkAccess=Disabled Azure OpenAI accounts in private mode"
     );
 }

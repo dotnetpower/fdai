@@ -1,11 +1,11 @@
 //! Pure-Rust upstream HTTP client for services_rs/operator-service (:8010).
 //! Preserves fail-closed and not-measured semantics (never fabricates 0 when offline).
 
+use fdai_http_runtime::{build_service_http_client, ServiceHttpConnector};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::Bytes;
 use hyper::{Method, Request, Uri};
-use hyper_util::client::legacy::{connect::HttpConnector, Client};
-use hyper_util::rt::TokioExecutor;
+use hyper_util::client::legacy::Client;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -50,7 +50,7 @@ pub(crate) fn is_loopback_base_url(base_url: &str) -> bool {
 #[derive(Clone)]
 pub struct UpstreamClient {
     base_url: String,
-    http: Client<HttpConnector, Full<Bytes>>,
+    http: Client<ServiceHttpConnector, Full<Bytes>>,
     unreachable_until_ms: Arc<AtomicU64>,
     consecutive_failures: Arc<AtomicU64>,
     local_cli_session: Arc<RwLock<Option<String>>>,
@@ -77,13 +77,11 @@ impl UpstreamClient {
             .and_then(|v| v.trim().parse::<u64>().ok())
             .filter(|&ms| (50..=10_000).contains(&ms))
             .unwrap_or(default_connect_ms);
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_millis(connect_ms)));
-        connector.set_nodelay(true);
-        let http = Client::builder(TokioExecutor::new())
-            .pool_max_idle_per_host(UPSTREAM_POOL_MAX_IDLE_PER_HOST)
-            .pool_idle_timeout(Duration::from_secs(UPSTREAM_POOL_IDLE_TIMEOUT_SECS))
-            .build(connector);
+        let http = build_service_http_client(
+            Duration::from_millis(connect_ms),
+            UPSTREAM_POOL_MAX_IDLE_PER_HOST,
+            Duration::from_secs(UPSTREAM_POOL_IDLE_TIMEOUT_SECS),
+        );
         Self {
             base_url: trimmed,
             http,

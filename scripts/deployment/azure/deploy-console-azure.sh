@@ -134,8 +134,12 @@ PREBUILT_MIGRATOR_AVAILABLE=0
 PREBUILT_PGVECTOR_AVAILABLE=0
 VERIFY_LIVE=1
 DRY_RUN=0
+FORCE_RECONCILE=0
 RESUME_FROM=""
 RESUME_FROM_INDEX=0
+_RG_FRESHLY_CREATED=0
+STAGE_DRIFT_REASON=""
+RG_INVENTORY_JSON=""
 DEPLOY_STAGE_ORDER=(providers_rg acr_images identities_rbac database entra_app runtime_infra db_migrations workloads_verify)
 ENROLLMENT_TENANT=""
 RESOURCE_TAGS=()
@@ -351,14 +355,107 @@ deploy_stage_index() {
 }
 
 should_skip_stage() {
+  [[ "$FORCE_RECONCILE" -eq 0 ]] || return 1
   local idx
   idx="$(deploy_stage_index "$1")" || return 1
   [[ "$RESUME_FROM_INDEX" -gt "$idx" ]]
 }
 
+can_auto_skip_stage() {
+  [[ "$FORCE_RECONCILE" -eq 0 ]]
+}
+
 emit_stage_start() { printf 'FDAI_STAGE_START=%s\n' "$1"; }
 emit_stage_done() { printf 'FDAI_STAGE_DONE=%s\n' "$1"; }
 emit_stage_skipped() { printf 'FDAI_STAGE_SKIPPED=%s\n' "$1"; }
+emit_stage_repaired() { printf 'FDAI_STAGE_REPAIRED=%s\n' "$1"; }
+
+normalize_azure_region() {
+  printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]'
+}
+
+fail_immutable_drift() {
+  local resource="$1"
+  local detail="$2"
+  echo "ERROR: FDAI_IMMUTABLE_DRIFT: ${resource} — ${detail}" >&2
+  exit 2
+}
+
+resource_has_required_tags() {
+  local existing_tags_json="$1"
+  [[ ${#RESOURCE_TAGS[@]} -eq 0 ]] && return 0
+  local pair k v actual
+  for pair in "${RESOURCE_TAGS[@]}"; do
+    k="${pair%%=*}"
+    v="${pair#*=}"
+    actual="$(printf '%s' "${existing_tags_json:-{\}}" | jq -r --arg k "$k" '.[$k] // empty' 2>/dev/null || true)"
+    if [[ "$actual" != "$v" ]]; then
+      STAGE_DRIFT_REASON="missing or mismatched tag '${k}'"
+      return 1
+    fi
+  done
+  return 0
+}
+
+refresh_rg_inventory() {
+  RG_INVENTORY_JSON="$(az resource list -g "$RG" --query "[].{name:name,type:type,location:location,provisioningState:provisioningState}" -o json 2>/dev/null || echo '[]')"
+}
+
+cleanup_failed_containerapp() {
+  local app_name="$1"
+  local prov
+  prov="$(az containerapp show -g "$RG" -n "$app_name" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+  if [[ "$prov" == "Failed" ]]; then
+    echo "[deploy-console-azure] Repair: Container App '${app_name}' is in Failed provisioningState; deleting broken shell before clean recreate..."
+    az containerapp delete -g "$RG" -n "$app_name" --yes -o none 2>/dev/null || true
+    return 0
+  fi
+  return 1
+}
+
+compute_migrations_digest() {
+  local hash_input=""
+  if [[ -f "$ROOT/migrations/0000_execution_order.json" ]]; then
+    hash_input="$(build_migration_sql 2>/dev/null || true)"
+  fi
+  if [[ -z "$hash_input" ]]; then
+    hash_input="prebuilt:${IMAGE_TAG}:${DATABASE_MODE}"
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$hash_input" | sha256sum | awk '{print substr($1,1,16)}'
+  elif command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$hash_input" | shasum -a 256 | awk '{print substr($1,1,16)}'
+  else
+    printf '%s' "$hash_input" | cksum | awk '{print $1}'
+  fi
+}
+
+stamp_migrations_verified_tag() {
+  local digest="$1"
+  [[ -n "$digest" ]] || return 0
+  local target_id="/subscriptions/${SUB_ID}/resourceGroups/${RG}"
+  if [[ "$DATABASE_MODE" == "managed" && -n "${PG_SERVER:-}" ]]; then
+    local pg_id
+    pg_id="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv 2>/dev/null || true)"
+    [[ -n "$pg_id" ]] && target_id="$pg_id"
+  fi
+  az tag update --resource-id "$target_id" --operation Merge --tags "fdai_migrations_sha=${digest}" -o none >/dev/null 2>&1 || true
+  if [[ "$target_id" != "/subscriptions/${SUB_ID}/resourceGroups/${RG}" ]]; then
+    az tag update --resource-id "/subscriptions/${SUB_ID}/resourceGroups/${RG}" --operation Merge --tags "fdai_migrations_sha=${digest}" -o none >/dev/null 2>&1 || true
+  fi
+}
+
+has_migrations_verified_tag() {
+  local expected="$1"
+  [[ -n "$expected" ]] || return 1
+  local actual=""
+  if [[ "$DATABASE_MODE" == "managed" && -n "${PG_SERVER:-}" ]]; then
+    actual="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query "tags.fdai_migrations_sha" -o tsv 2>/dev/null || true)"
+    [[ "$actual" == "$expected" ]] && return 0
+  fi
+  actual="$(az group show -n "$RG" --query "tags.fdai_migrations_sha" -o tsv 2>/dev/null || true)"
+  [[ "$actual" == "$expected" ]]
+}
 
 acr_has_tag() {
   local repo="$1" tag="$2"
@@ -835,6 +932,7 @@ while [[ $# -gt 0 ]]; do
     --build-from-source) BUILD_FROM_SOURCE=1; shift ;;
     --no-verify-live) VERIFY_LIVE=0; shift ;;
     --resume-from) RESUME_FROM="$2"; shift 2 ;;
+    --force-reconcile) FORCE_RECONCILE=1; shift ;;
     --tag) append_azure_tag_pair "${2:-}"; shift 2 ;;
     --tags) append_azure_tags_list "${2:-}"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -1059,6 +1157,49 @@ case "$PRIVATE_DNS_MODE" in
     exit 2
     ;;
 esac
+
+validate_console_allowed_cidrs() {
+  local raw="$1" item o1 o2 o3 o4 prefix val mask count=0
+  [[ -z "$raw" ]] && return 0
+  local -a entries=()
+  IFS=',' read -r -a entries <<<"$raw"
+  for item in "${entries[@]}"; do
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    [[ -z "$item" ]] && continue
+    count=$(( count + 1 ))
+    if (( count > 16 )); then
+      echo "ERROR: --console-allowed-cidrs supports at most 16 IPv4 CIDRs, got '${raw}'" >&2
+      exit 2
+    fi
+    if ! [[ "$item" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})/([0-9]{1,2})$ ]]; then
+      echo "ERROR: --console-allowed-cidrs entry '${item}' must be a canonical IPv4 CIDR (/1../32)" >&2
+      exit 2
+    fi
+    o1="${BASH_REMATCH[1]}" o2="${BASH_REMATCH[2]}" o3="${BASH_REMATCH[3]}" o4="${BASH_REMATCH[4]}" prefix="${BASH_REMATCH[5]}"
+    for part in "$o1" "$o2" "$o3" "$o4" "$prefix"; do
+      if [[ "$part" =~ ^0[0-9] ]]; then
+        echo "ERROR: --console-allowed-cidrs entry '${item}' must not contain leading zeros" >&2
+        exit 2
+      fi
+    done
+    if ! (( 10#$o1 <= 255 && 10#$o2 <= 255 && 10#$o3 <= 255 && 10#$o4 <= 255 && 10#$prefix >= 1 && 10#$prefix <= 32 )); then
+      echo "ERROR: --console-allowed-cidrs entry '${item}' must be a valid IPv4 CIDR with prefix /1../32 (0.0.0.0/0 is rejected)" >&2
+      exit 2
+    fi
+    val=$(( (10#$o1 << 24) | (10#$o2 << 16) | (10#$o3 << 8) | 10#$o4 ))
+    mask=$(( (0xFFFFFFFF << (32 - 10#$prefix)) & 0xFFFFFFFF ))
+    if (( (val & mask) != val )); then
+      echo "ERROR: --console-allowed-cidrs entry '${item}' has host bits set; use the canonical network address" >&2
+      exit 2
+    fi
+  done
+  if (( count == 0 )); then
+    echo "ERROR: --console-allowed-cidrs contained no valid CIDRs" >&2
+    exit 2
+  fi
+}
+validate_console_allowed_cidrs "$CONSOLE_ALLOWED_CIDRS"
 if [[ "$NETWORK_MODE" != "public" ]]; then
   ALLOW_AZURE_SERVICES_FIREWALL=0
   if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
@@ -1310,7 +1451,11 @@ resolve_all_resource_names() {
   if [[ -n "$SUBNET_PE_OVERRIDE" ]]; then
     SUBNET_PE="$SUBNET_PE_OVERRIDE"
   elif (( use_pat )); then
-    SUBNET_PE="$(naming_build_hyphen subnet db pri 80)"
+    if [[ "$RUNTIME" == "aks" ]]; then
+      SUBNET_PE="$(naming_build_hyphen subnet pe pri 80)"
+    else
+      SUBNET_PE="$(naming_build_hyphen subnet db pri 80)"
+    fi
   else
     SUBNET_PE="snet-fdai-pe"
   fi
@@ -1778,7 +1923,8 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   echo "  network_mode     : ${NETWORK_MODE} (private_dns=${PRIVATE_DNS_MODE}${PRIVATE_DNS_RG:+, dns_rg=${PRIVATE_DNS_RG}}, acr_sku=$([[ "$NETWORK_MODE" != "public" ]] && echo Premium || echo Basic))"
   [[ -n "$CONSOLE_ALLOWED_CIDRS" ]] && echo "  console_cidrs    : ${CONSOLE_ALLOWED_CIDRS}"
   echo "  image_tag        : ${IMAGE_TAG} (skip_build=${SKIP_BUILD})"
-  [[ -n "$RESUME_FROM" ]] && echo "  resume_from      : ${RESUME_FROM} (skip prior completed stages when resources exist)"
+  [[ -n "$RESUME_FROM" ]] && echo "  resume_from      : ${RESUME_FROM} (checkpoint hint; all stages state-verified)"
+  echo "  reconcile_mode   : $([[ "$FORCE_RECONCILE" -eq 1 ]] && echo "force-reconcile" || echo "state-verified auto-skip + drift repair")"
   echo "  edition          : ${EDITION} (default_lang=${DEFAULT_LANG})"
   [[ -n "$STENCIL_PROFILE" ]] && echo "  stencil_profile  : ${STENCIL_PROFILE}"
   [[ -n "$RELEASE_HUB_URL" ]] && echo "  release_hub_url  : ${RELEASE_HUB_URL}"
@@ -1989,10 +2135,69 @@ fi
 
 echo "[deploy-console-azure] subscription=${SUB_ID} runtime=${RUNTIME} database=${DATABASE_MODE}(${DB_PROFILE_LABEL}) region=${REGION} rg=${RG} acr=${ACR_NAME}"
 
-if should_skip_stage providers_rg && az group show -n "$RG" >/dev/null 2>&1; then
-  echo "[deploy-console-azure] Skipping stage providers_rg (resume checkpoint; resource group '${RG}' exists)."
+PROVIDERS=(Microsoft.ContainerRegistry Microsoft.ManagedIdentity Microsoft.OperationalInsights)
+if [[ "$RUNTIME" == "aca" ]]; then
+  PROVIDERS+=(Microsoft.App)
+  if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
+    PROVIDERS+=(Microsoft.Storage Microsoft.Network)
+  fi
+else
+  PROVIDERS+=(Microsoft.ContainerService Microsoft.Network)
+fi
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  PROVIDERS+=(Microsoft.Network)
+fi
+if [[ "$DATABASE_MODE" == "managed" ]]; then
+  PROVIDERS+=(Microsoft.DBforPostgreSQL)
+fi
+# Deduplicate required providers while preserving order.
+UNIQUE_PROVIDERS=()
+for p in "${PROVIDERS[@]}"; do
+  _seen=0
+  for u in "${UNIQUE_PROVIDERS[@]:-}"; do
+    [[ "$u" == "$p" ]] && _seen=1 && break
+  done
+  [[ "$_seen" -eq 0 ]] && UNIQUE_PROVIDERS+=("$p")
+done
+
+_RG_EXISTED_BEFORE=0
+_PROVIDERS_RG_HEALTHY=0
+STAGE_DRIFT_REASON=""
+_RG_INFO_JSON="$(az group show -n "$RG" -o json 2>/dev/null || true)"
+if [[ -n "$_RG_INFO_JSON" ]]; then
+  _RG_EXISTED_BEFORE=1
+  if can_auto_skip_stage; then
+    _PROVIDERS_RG_HEALTHY=1
+    if [[ "$RUNTIME" == "aca" ]] && ! az extension show --name containerapp >/dev/null 2>&1; then
+      _PROVIDERS_RG_HEALTHY=0
+      STAGE_DRIFT_REASON="Azure CLI 'containerapp' extension not installed"
+    fi
+    if [[ "$_PROVIDERS_RG_HEALTHY" -eq 1 ]]; then
+      _REGISTERED_RPS="$(az provider list --query "[?registrationState=='Registered'].namespace" -o tsv 2>/dev/null || true)"
+      for p in "${UNIQUE_PROVIDERS[@]}"; do
+        if ! printf '%s\n' "$_REGISTERED_RPS" | grep -Fixq "$p"; then
+          _PROVIDERS_RG_HEALTHY=0
+          STAGE_DRIFT_REASON="Resource Provider '${p}' not Registered"
+          break
+        fi
+      done
+    fi
+    if [[ "$_PROVIDERS_RG_HEALTHY" -eq 1 ]]; then
+      _RG_TAGS_JSON="$(printf '%s' "$_RG_INFO_JSON" | jq -c '.tags // {}' 2>/dev/null || echo '{}')"
+      if ! resource_has_required_tags "$_RG_TAGS_JSON"; then
+        _PROVIDERS_RG_HEALTHY=0
+      fi
+    fi
+  fi
+fi
+
+if [[ "$_PROVIDERS_RG_HEALTHY" -eq 1 ]]; then
+  echo "[deploy-console-azure] Skipping stage providers_rg (verified: RG '${RG}', ${#UNIQUE_PROVIDERS[@]} required providers, CLI extensions, and tags healthy)."
   emit_stage_skipped providers_rg
 else
+  if [[ "$_RG_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
+    echo "[deploy-console-azure] Stage providers_rg drift detected (${STAGE_DRIFT_REASON}); repairing..."
+  fi
   emit_stage_start providers_rg
   if [[ "$RUNTIME" == "aca" ]]; then
     if ! az extension show --name containerapp >/dev/null 2>&1; then
@@ -2000,30 +2205,6 @@ else
       az extension add --name containerapp --upgrade --only-show-errors >/dev/null 2>&1 || true
     fi
   fi
-  PROVIDERS=(Microsoft.ContainerRegistry Microsoft.ManagedIdentity Microsoft.OperationalInsights)
-  if [[ "$RUNTIME" == "aca" ]]; then
-    PROVIDERS+=(Microsoft.App)
-    if [[ "$DATABASE_MODE" == "self-hosted" && "$EPHEMERAL_DB" == "0" ]]; then
-      PROVIDERS+=(Microsoft.Storage Microsoft.Network)
-    fi
-  else
-    PROVIDERS+=(Microsoft.ContainerService Microsoft.Network)
-  fi
-  if [[ "$NETWORK_MODE" != "public" ]]; then
-    PROVIDERS+=(Microsoft.Network)
-  fi
-  if [[ "$DATABASE_MODE" == "managed" ]]; then
-    PROVIDERS+=(Microsoft.DBforPostgreSQL)
-  fi
-  # Deduplicate required providers while preserving order.
-  UNIQUE_PROVIDERS=()
-  for p in "${PROVIDERS[@]}"; do
-    _seen=0
-    for u in "${UNIQUE_PROVIDERS[@]:-}"; do
-      [[ "$u" == "$p" ]] && _seen=1 && break
-    done
-    [[ "$_seen" -eq 0 ]] && UNIQUE_PROVIDERS+=("$p")
-  done
   MISSING_PROVIDERS=()
   for p in "${UNIQUE_PROVIDERS[@]}"; do
     reg_state="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
@@ -2077,10 +2258,12 @@ else
     done
   fi
 
-  if az group show -n "$RG" >/dev/null 2>&1; then
+  if [[ "$_RG_EXISTED_BEFORE" -eq 1 ]]; then
     echo "[deploy-console-azure] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
     reconcile_resource_tags_best_effort "/subscriptions/${SUB_ID}/resourceGroups/${RG}"
+    emit_stage_repaired providers_rg
   else
+    _RG_FRESHLY_CREATED=1
     set +e
     RG_CREATE_ERR="$(az group create -n "$RG" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none 2>&1)"
     RG_CREATE_RC=$?
@@ -2107,8 +2290,12 @@ else
       fi
       exit 1
     fi
+    emit_stage_done providers_rg
   fi
-  emit_stage_done providers_rg
+fi
+
+if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
+  refresh_rg_inventory
 fi
 
 # 2. ACR (create if absent in subscription; Premium SKU required for Private Endpoint and production hardening)
@@ -2117,54 +2304,110 @@ if [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then
   ACR_SKU="Premium"
 fi
 _ACR_STAGE_SKIPPED=0
-if should_skip_stage acr_images; then
+_ACR_EXISTED_BEFORE=0
+STAGE_DRIFT_REASON=""
+if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
   ACR_RG="$(az acr list --query "[?name=='${ACR_NAME}'].resourceGroup | [0]" -o tsv 2>/dev/null || true)"
   if [[ -z "$ACR_RG" ]] && az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
     ACR_RG="$RG"
   fi
   if [[ -n "$ACR_RG" ]]; then
-    ACR_ID="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query id -o tsv)"
-    ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)"
-    if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
-      if [[ -n "${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}" ]] && command -v "${FDAI_ENROLLMENT_HELPER:-fdai-hub}" >/dev/null 2>&1; then
-        VERIFIED_INSTALL_RELEASE="$("${FDAI_ENROLLMENT_HELPER:-fdai-hub}" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")"
-        SOURCE_REGISTRY="$(jq -er '.registry | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
-        IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
-      elif [[ "$IMAGE_TAG_EXPLICIT" -eq 0 && -n "$RELEASE_VERSION" ]]; then
-        IMAGE_TAG="$RELEASE_VERSION"
-      elif [[ "$IMAGE_TAG_EXPLICIT" -eq 0 ]]; then
-        _EXISTING_TAG="$(az acr repository show-tags -n "$ACR_NAME" --repository fdai-console-v1 --orderby time_desc --top 1 -o tsv 2>/dev/null || true)"
-        [[ -n "$_EXISTING_TAG" ]] && IMAGE_TAG="$_EXISTING_TAG"
+    _ACR_EXISTED_BEFORE=1
+    _ACR_INFO_JSON="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" -o json 2>/dev/null || true)"
+    _ACR_PROV="$(printf '%s' "$_ACR_INFO_JSON" | jq -r '.provisioningState // empty' 2>/dev/null || true)"
+    _ACR_EXISTING_SKU="$(printf '%s' "$_ACR_INFO_JSON" | jq -r '.sku.name // empty' 2>/dev/null || true)"
+    _ACR_ADMIN_ENABLED="$(printf '%s' "$_ACR_INFO_JSON" | jq -r '.adminUserEnabled // false' 2>/dev/null || echo false)"
+    _ACR_TAGS_JSON="$(printf '%s' "$_ACR_INFO_JSON" | jq -c '.tags // {}' 2>/dev/null || echo '{}')"
+    if [[ "$_ACR_PROV" == "Failed" ]]; then
+      STAGE_DRIFT_REASON="ACR '${ACR_NAME}' is in Failed provisioningState"
+    elif can_auto_skip_stage; then
+      _ACR_HEALTHY=1
+      if [[ "$ACR_SKU" == "Premium" && "$_ACR_EXISTING_SKU" != "Premium" ]]; then
+        _ACR_HEALTHY=0
+        STAGE_DRIFT_REASON="ACR SKU is '${_ACR_EXISTING_SKU:-Basic}', expected 'Premium'"
+      elif [[ "${_ACR_ADMIN_ENABLED,,}" == "true" ]]; then
+        _ACR_HEALTHY=0
+        STAGE_DRIFT_REASON="ACR adminUserEnabled is true (expected false)"
+      elif ! resource_has_required_tags "$_ACR_TAGS_JSON"; then
+        _ACR_HEALTHY=0
       fi
-    fi
-    temporarily_allow_acr_public_for_ops
-    if acr_has_tag "fdai-console-v1" "$IMAGE_TAG" && acr_has_tag "fdai-operator-service" "$IMAGE_TAG" && acr_has_tag "fdai-core-control-plane" "$IMAGE_TAG"; then
-      if acr_has_tag "fdai-pg-migrator" "$IMAGE_TAG"; then PREBUILT_MIGRATOR_AVAILABLE=1; fi
-      if acr_has_tag "fdai-pgvector" "pg16"; then PREBUILT_PGVECTOR_AVAILABLE=1; fi
-      _ACR_STAGE_SKIPPED=1
-      echo "[deploy-console-azure] Skipping stage acr_images (resume checkpoint; ${ACR_NAME} already has tag '${IMAGE_TAG}')."
-      restore_acr_private_if_temporarily_opened
-      emit_stage_skipped acr_images
+      if [[ "$_ACR_HEALTHY" -eq 1 ]]; then
+        ACR_ID="$(printf '%s' "$_ACR_INFO_JSON" | jq -r '.id // empty')"
+        ACR_LOGIN="$(printf '%s' "$_ACR_INFO_JSON" | jq -r '.loginServer // empty')"
+        if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
+          if [[ -n "${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}" ]] && command -v "${FDAI_ENROLLMENT_HELPER:-fdai-hub}" >/dev/null 2>&1; then
+            VERIFIED_INSTALL_RELEASE="$("${FDAI_ENROLLMENT_HELPER:-fdai-hub}" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")"
+            SOURCE_REGISTRY="$(jq -er '.registry | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+            IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+          elif [[ "$IMAGE_TAG_EXPLICIT" -eq 0 && -n "$RELEASE_VERSION" ]]; then
+            IMAGE_TAG="$RELEASE_VERSION"
+          elif [[ "$IMAGE_TAG_EXPLICIT" -eq 0 ]]; then
+            _EXISTING_TAG="$(az acr repository show-tags -n "$ACR_NAME" --repository fdai-console-v1 --orderby time_desc --top 1 -o tsv 2>/dev/null || true)"
+            [[ -n "$_EXISTING_TAG" ]] && IMAGE_TAG="$_EXISTING_TAG"
+          fi
+        fi
+        temporarily_allow_acr_public_for_ops
+        _IMAGES_OK=0
+        if acr_has_tag "fdai-console-v1" "$IMAGE_TAG" \
+          && acr_has_tag "fdai-operator-service" "$IMAGE_TAG" \
+          && acr_has_tag "fdai-core-control-plane" "$IMAGE_TAG"; then
+          _IMAGES_OK=1
+          if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]] && ! acr_has_tag "fdai-lifecycle-agent" "$IMAGE_TAG"; then
+            _IMAGES_OK=0
+            STAGE_DRIFT_REASON="missing image fdai-lifecycle-agent:${IMAGE_TAG} in ACR"
+          fi
+          if [[ "$_IMAGES_OK" -eq 1 && "$PUBLISH_RELEASE_HUB" -eq 1 ]] && ! acr_has_tag "fdai-release-hub" "$IMAGE_TAG"; then
+            _IMAGES_OK=0
+            STAGE_DRIFT_REASON="missing image fdai-release-hub:${IMAGE_TAG} in ACR"
+          fi
+        else
+          STAGE_DRIFT_REASON="one or more core/operator/console images missing for tag '${IMAGE_TAG}'"
+        fi
+        if [[ "$_IMAGES_OK" -eq 1 ]]; then
+          if acr_has_tag "fdai-pg-migrator" "$IMAGE_TAG"; then PREBUILT_MIGRATOR_AVAILABLE=1; fi
+          if acr_has_tag "fdai-pgvector" "pg16"; then PREBUILT_PGVECTOR_AVAILABLE=1; fi
+          _ACR_STAGE_SKIPPED=1
+          echo "[deploy-console-azure] Skipping stage acr_images (verified: ACR '${ACR_NAME}' sku=${_ACR_EXISTING_SKU}, admin=false, tags & all '${IMAGE_TAG}' images ready)."
+          if [[ "$NETWORK_MODE" == "public" ]]; then
+            restore_acr_private_if_temporarily_opened
+          fi
+          emit_stage_skipped acr_images
+        fi
+      fi
     fi
   fi
 fi
 
 if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
+  if [[ "$_ACR_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
+    echo "[deploy-console-azure] Stage acr_images drift detected (${STAGE_DRIFT_REASON}); repairing..."
+  fi
   emit_stage_start acr_images
   ACR_RG="$(az acr list --query "[?name=='${ACR_NAME}'].resourceGroup | [0]" -o tsv 2>/dev/null || true)"
   if [[ -z "$ACR_RG" ]] && az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
     ACR_RG="$RG"
   fi
+  if [[ -n "$ACR_RG" ]]; then
+    _ACR_PROV_CUR="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query provisioningState -o tsv 2>/dev/null || true)"
+    if [[ "$_ACR_PROV_CUR" == "Failed" ]]; then
+      echo "[deploy-console-azure] Repair: deleting ACR '${ACR_NAME}' stuck in Failed provisioningState..."
+      az acr delete -g "$ACR_RG" -n "$ACR_NAME" --yes -o none 2>/dev/null || true
+      ACR_RG=""
+    fi
+  fi
   if [[ -z "$ACR_RG" ]]; then
     az_tag_args_for_component "acr"
     az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
     ACR_RG="$RG"
-  elif [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then
-    EXISTING_ACR_SKU="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query sku.name -o tsv 2>/dev/null || true)"
-    if [[ "$EXISTING_ACR_SKU" != "Premium" ]]; then
-      echo "[deploy-console-azure] Upgrading ACR '${ACR_NAME}' from ${EXISTING_ACR_SKU:-Basic} to Premium for Private Endpoint / production hardening..."
-      az acr update -g "$ACR_RG" -n "$ACR_NAME" --sku Premium -o none
+  else
+    if [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then
+      EXISTING_ACR_SKU="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query sku.name -o tsv 2>/dev/null || true)"
+      if [[ "$EXISTING_ACR_SKU" != "Premium" ]]; then
+        echo "[deploy-console-azure] Upgrading ACR '${ACR_NAME}' from ${EXISTING_ACR_SKU:-Basic} to Premium for Private Endpoint / production hardening..."
+        az acr update -g "$ACR_RG" -n "$ACR_NAME" --sku Premium -o none
+      fi
     fi
+    az acr update -g "$ACR_RG" -n "$ACR_NAME" --admin-enabled false -o none 2>/dev/null || true
   fi
   if [[ "$ACR_SKU" == "Premium" ]]; then
     az acr config retention update -r "$ACR_NAME" --days 30 --status enabled --type UntaggedManifests -o none 2>/dev/null || true
@@ -2174,6 +2417,50 @@ if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
   ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)"
   temporarily_allow_acr_public_for_ops
 fi
+
+verify_private_endpoint_and_dns() {
+  local zone_name="$1" group_id="$2" target_id="$3" pe_name="$4" vnet_name="$5"
+  local dns_rg="$RG"
+  [[ "$PRIVATE_DNS_MODE" == "existing" ]] && dns_rg="$PRIVATE_DNS_RG"
+  local zone_id vnet_id pe_json pe_prov pe_target pe_group dzg_zone
+  zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$zone_id" ]]; then
+    STAGE_DRIFT_REASON="Private DNS zone '${zone_name}' missing in '${dns_rg}'"
+    return 1
+  fi
+  vnet_id="$(az network vnet show -g "$RG" -n "$vnet_name" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$vnet_id" ]]; then
+    STAGE_DRIFT_REASON="VNet '${vnet_name}' missing for Private DNS link '${zone_name}'"
+    return 1
+  fi
+  if ! az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxiq "$vnet_id"; then
+    STAGE_DRIFT_REASON="VNet link missing on Private DNS zone '${zone_name}'"
+    return 1
+  fi
+  pe_json="$(az network private-endpoint show -g "$RG" -n "$pe_name" -o json 2>/dev/null || true)"
+  if [[ -z "$pe_json" ]]; then
+    STAGE_DRIFT_REASON="Private Endpoint '${pe_name}' missing"
+    return 1
+  fi
+  pe_prov="$(printf '%s' "$pe_json" | jq -r '.provisioningState // empty')"
+  pe_target="$(printf '%s' "$pe_json" | jq -r '.privateLinkServiceConnections[0].privateLinkServiceId // empty')"
+  pe_group="$(printf '%s' "$pe_json" | jq -r '.privateLinkServiceConnections[0].groupIds[0] // empty')"
+  if [[ "$pe_prov" != "Succeeded" ]]; then
+    STAGE_DRIFT_REASON="Private Endpoint '${pe_name}' provisioningState='${pe_prov:-unknown}'"
+    return 1
+  fi
+  if [[ "${pe_target,,}" != "${target_id,,}" || "${pe_group,,}" != "${group_id,,}" ]]; then
+    STAGE_DRIFT_REASON="Private Endpoint '${pe_name}' target/group mismatch"
+    return 1
+  fi
+  dzg_zone="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" \
+    --query "[?name=='default'].privateDnsZoneConfigs[0].privateDnsZoneId | [0]" -o tsv 2>/dev/null || true)"
+  if [[ -z "$dzg_zone" || "${dzg_zone,,}" != "${zone_id,,}" ]]; then
+    STAGE_DRIFT_REASON="Private Endpoint '${pe_name}' DNS zone group missing or mismatched"
+    return 1
+  fi
+  return 0
+}
 
 ensure_private_endpoint_and_dns() {
   local zone_name="$1" group_id="$2" target_id="$3" pe_name="$4" psc_name="$5" dns_link_name="$6" vnet_name="$7" pe_subnet="$8"
@@ -2189,18 +2476,29 @@ ensure_private_endpoint_and_dns() {
       az network private-dns zone create -g "$dns_rg" -n "$zone_name" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
     fi
   fi
-  local vnet_id
+  local vnet_id existing_linked_vnet effective_link_name
   vnet_id="$(az network vnet show -g "$RG" -n "$vnet_name" --query id -o tsv)"
-  if ! az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$dns_link_name" >/dev/null 2>&1; then
+  existing_linked_vnet="$(az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$vnet_id" | head -n 1 || true)"
+  if [[ -z "$existing_linked_vnet" ]]; then
+    effective_link_name="$dns_link_name"
+    if az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$effective_link_name" >/dev/null 2>&1; then
+      effective_link_name="${dns_link_name:0:71}-${SUB_HASH}"
+    fi
     az_tag_args_for_component "private-dns"
     az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
-      -n "$dns_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+      -n "$effective_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
   if az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
-    local existing_pe_target
-    existing_pe_target="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query 'privateLinkServiceConnections[0].privateLinkServiceId' -o tsv 2>/dev/null || true)"
-    if [[ -n "$existing_pe_target" && "${existing_pe_target,,}" != "${target_id,,}" ]]; then
-      echo "[deploy-console-azure] Recreating Private Endpoint '${pe_name}' (target changed from ${existing_pe_target##*/} to ${target_id##*/})..."
+    local existing_pe_json existing_pe_prov existing_pe_target existing_pe_group
+    existing_pe_json="$(az network private-endpoint show -g "$RG" -n "$pe_name" -o json 2>/dev/null || true)"
+    existing_pe_prov="$(printf '%s' "$existing_pe_json" | jq -r '.provisioningState // empty')"
+    existing_pe_target="$(printf '%s' "$existing_pe_json" | jq -r '.privateLinkServiceConnections[0].privateLinkServiceId // empty')"
+    existing_pe_group="$(printf '%s' "$existing_pe_json" | jq -r '.privateLinkServiceConnections[0].groupIds[0] // empty')"
+    if [[ "$existing_pe_prov" == "Failed" ]]; then
+      echo "[deploy-console-azure] Repair: recreating Private Endpoint '${pe_name}' stuck in Failed provisioningState..."
+      az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
+    elif [[ -n "$existing_pe_target" && "${existing_pe_target,,}" != "${target_id,,}" ]] || [[ -n "$existing_pe_group" && "${existing_pe_group,,}" != "${group_id,,}" ]]; then
+      echo "[deploy-console-azure] Repair: recreating Private Endpoint '${pe_name}' (target/group changed from ${existing_pe_target##*/}:${existing_pe_group} to ${target_id##*/}:${group_id})..."
       az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
     fi
   fi
@@ -2211,9 +2509,15 @@ ensure_private_endpoint_and_dns() {
       --private-connection-resource-id "$target_id" \
       --group-id "$group_id" --connection-name "$psc_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
-  local zone_id existing_dzg_id dzg_created=0
+  local zone_id existing_dzg_id existing_dzg_zone dzg_created=0
   zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
   existing_dzg_id="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" --query "[?name=='default'].id | [0]" -o tsv 2>/dev/null || true)"
+  existing_dzg_zone="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" --query "[?name=='default'].privateDnsZoneConfigs[0].privateDnsZoneId | [0]" -o tsv 2>/dev/null || true)"
+  if [[ -n "$existing_dzg_id" && "${existing_dzg_zone,,}" != "${zone_id,,}" ]]; then
+    echo "[deploy-console-azure] Repair: recreating DNS zone group 'default' on Private Endpoint '${pe_name}' (zone mismatch)..."
+    az network private-endpoint dns-zone-group delete -g "$RG" --endpoint-name "$pe_name" -n default -o none 2>/dev/null || true
+    existing_dzg_id=""
+  fi
   if [[ -z "$existing_dzg_id" ]]; then
     az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
       -n default --private-dns-zone "$zone_id" --zone-name "$group_id" -o none
@@ -2245,6 +2549,7 @@ lock_acr_private_endpoint() {
     "privatelink.azurecr.io" "registry" "$ACR_ID" \
     "$PE_ACR_NAME" "$PE_ACR_PSC_NAME" "$DNS_LINK_ACR_NAME" "$vnet_name" "$pe_subnet"
   az acr update -g "$ACR_RG" -n "$ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none
+  RESTORE_ACR_PRIVATE_ON_EXIT=0
 }
 
 bind_postgres_private_endpoint() {
@@ -2385,7 +2690,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       exit 1
     fi
   done
-  if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
+  if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then
     if acr_has_tag "fdai-pg-migrator" "$IMAGE_TAG"; then
       echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG} (already imported)."
       PREBUILT_MIGRATOR_AVAILABLE=1
@@ -2548,8 +2853,14 @@ DOCKER_EOF
     done
   fi
 fi
-restore_acr_private_if_temporarily_opened
-emit_stage_done acr_images
+if [[ "$NETWORK_MODE" == "public" ]]; then
+  restore_acr_private_if_temporarily_opened
+fi
+if [[ "$_ACR_EXISTED_BEFORE" -eq 1 ]]; then
+  emit_stage_repaired acr_images
+else
+  emit_stage_done acr_images
+fi
 fi
 
 print_azure_rbac_handoff() {
@@ -2661,76 +2972,26 @@ ensure_role_assignment_with_readback() {
 }
 
 # 4. Managed Identities (strict least-privilege separation: console/operator = AcrPull (+ OpenAI User); core = AcrPull + Reader)
-_UAMI_STAGE_SKIPPED=0
-if should_skip_stage identities_rbac; then
-  UAMI_CONSOLE_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query id -o tsv 2>/dev/null || true)"
-  UAMI_CORE_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query id -o tsv 2>/dev/null || true)"
-  if [[ -n "$UAMI_CONSOLE_ID" && -n "$UAMI_CORE_ID" ]]; then
-    UAMI_CONSOLE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query principalId -o tsv)"
-    UAMI_CONSOLE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query clientId -o tsv)"
-    UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query principalId -o tsv)"
-    UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
-    _UAMI_STAGE_SKIPPED=1
-  fi
-fi
-if [[ "$_UAMI_STAGE_SKIPPED" -eq 0 ]]; then
-  emit_stage_start identities_rbac
-  UAMI_CONSOLE_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query id -o tsv 2>/dev/null || true)"
-  if [[ -z "$UAMI_CONSOLE_ID" ]]; then
-    az_tag_args_for_component "console"
-    UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
-  else
-    reconcile_resource_tags_best_effort "$UAMI_CONSOLE_ID" "console"
-  fi
-  UAMI_CONSOLE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query principalId -o tsv)"
-  UAMI_CONSOLE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query clientId -o tsv)"
-
-  UAMI_OPERATOR_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query id -o tsv 2>/dev/null || true)"
-  if [[ -z "$UAMI_OPERATOR_ID" ]]; then
-    az_tag_args_for_component "operator-api"
-    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
-  else
-    reconcile_resource_tags_best_effort "$UAMI_OPERATOR_ID" "operator-api"
-  fi
-  UAMI_OPERATOR_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query principalId -o tsv)"
-  UAMI_OPERATOR_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query clientId -o tsv)"
-
-  UAMI_CORE_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query id -o tsv 2>/dev/null || true)"
-  if [[ -z "$UAMI_CORE_ID" ]]; then
-    az_tag_args_for_component "core"
-    UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
-  else
-    reconcile_resource_tags_best_effort "$UAMI_CORE_ID" "core"
-  fi
-  UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query principalId -o tsv)"
-  UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
-
-  UAMI_AGENT_ID=""
-  UAMI_AGENT_PRINCIPAL=""
-  UAMI_AGENT_CLIENT_ID=""
-  if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
-    UAMI_AGENT_ID="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query id -o tsv 2>/dev/null || true)"
-    if [[ -z "$UAMI_AGENT_ID" ]]; then
-      az_tag_args_for_component "lifecycle-agent"
-      UAMI_AGENT_ID="$(az identity create -g "$RG" -n "$UAMI_AGENT" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
-    else
-      reconcile_resource_tags_best_effort "$UAMI_AGENT_ID" "lifecycle-agent"
+# Compute target observation scopes up front so state verification and assignment use identical targets.
+_OBSERVE_TARGET_SCOPES=()
+if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
+  _RAW_RGS="${OBSERVE_RGS:-$RG}"
+  IFS=',' read -r -a _RG_ARR <<< "$_RAW_RGS"
+  for _rg_item in "${_RG_ARR[@]}"; do
+    _rg_trimmed="$(printf '%s' "$_rg_item" | xargs)"
+    if [[ -n "$_rg_trimmed" ]]; then
+      _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}/resourceGroups/${_rg_trimmed}")
     fi
-    UAMI_AGENT_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query principalId -o tsv)"
-    UAMI_AGENT_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query clientId -o tsv)"
+  done
+  if [[ ${#_OBSERVE_TARGET_SCOPES[@]} -eq 0 ]]; then
+    _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}/resourceGroups/${RG}")
   fi
 else
-  UAMI_OPERATOR_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query id -o tsv 2>/dev/null || true)"
-  if [[ -z "$UAMI_OPERATOR_ID" ]]; then
-    az_tag_args_for_component "operator-api"
-    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
-  fi
-  UAMI_OPERATOR_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query principalId -o tsv)"
-  UAMI_OPERATOR_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query clientId -o tsv)"
+  _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}")
 fi
 
-# Pre-discover Azure OpenAI / AI Services account (read-only) BEFORE RBAC assignment so a Contributor-only
-# handoff prints ACR, Subscription Reader, and optional OpenAI User roles together in one single admin handoff.
+# Pre-discover Azure OpenAI / AI Services account (read-only) BEFORE RBAC verification/assignment so a
+# Contributor-only handoff prints ACR, Subscription Reader, and optional OpenAI User roles together in one handoff.
 OAI_RG=""
 OAI_NAME=""
 OAI_ID=""
@@ -2785,10 +3046,145 @@ if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
   ' 2>/dev/null || true)
 fi
 
+_UAMI_STAGE_SKIPPED=0
+_UAMI_EXISTED_BEFORE=0
+STAGE_DRIFT_REASON=""
+UAMI_AGENT_ID=""
+UAMI_AGENT_PRINCIPAL=""
+UAMI_AGENT_CLIENT_ID=""
+if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
+  _UAMI_CON_JSON="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" -o json 2>/dev/null || true)"
+  _UAMI_OP_JSON="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" -o json 2>/dev/null || true)"
+  _UAMI_CORE_JSON="$(az identity show -g "$RG" -n "$UAMI_CORE" -o json 2>/dev/null || true)"
+  [[ -n "$_UAMI_CON_JSON" || -n "$_UAMI_OP_JSON" || -n "$_UAMI_CORE_JSON" ]] && _UAMI_EXISTED_BEFORE=1
+  if can_auto_skip_stage && [[ -n "$_UAMI_CON_JSON" && -n "$_UAMI_OP_JSON" && -n "$_UAMI_CORE_JSON" ]]; then
+    UAMI_CONSOLE_ID="$(printf '%s' "$_UAMI_CON_JSON" | jq -r '.id // empty')"
+    UAMI_CONSOLE_PRINCIPAL="$(printf '%s' "$_UAMI_CON_JSON" | jq -r '.principalId // empty')"
+    UAMI_CONSOLE_CLIENT_ID="$(printf '%s' "$_UAMI_CON_JSON" | jq -r '.clientId // empty')"
+    UAMI_OPERATOR_ID="$(printf '%s' "$_UAMI_OP_JSON" | jq -r '.id // empty')"
+    UAMI_OPERATOR_PRINCIPAL="$(printf '%s' "$_UAMI_OP_JSON" | jq -r '.principalId // empty')"
+    UAMI_OPERATOR_CLIENT_ID="$(printf '%s' "$_UAMI_OP_JSON" | jq -r '.clientId // empty')"
+    UAMI_CORE_ID="$(printf '%s' "$_UAMI_CORE_JSON" | jq -r '.id // empty')"
+    UAMI_CORE_PRINCIPAL="$(printf '%s' "$_UAMI_CORE_JSON" | jq -r '.principalId // empty')"
+    UAMI_CORE_CLIENT_ID="$(printf '%s' "$_UAMI_CORE_JSON" | jq -r '.clientId // empty')"
+    _UAMI_OK=1
+    if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
+      _UAMI_AGT_JSON="$(az identity show -g "$RG" -n "$UAMI_AGENT" -o json 2>/dev/null || true)"
+      if [[ -z "$_UAMI_AGT_JSON" ]]; then
+        _UAMI_OK=0
+        STAGE_DRIFT_REASON="UAMI '${UAMI_AGENT}' missing"
+      else
+        UAMI_AGENT_ID="$(printf '%s' "$_UAMI_AGT_JSON" | jq -r '.id // empty')"
+        UAMI_AGENT_PRINCIPAL="$(printf '%s' "$_UAMI_AGT_JSON" | jq -r '.principalId // empty')"
+        UAMI_AGENT_CLIENT_ID="$(printf '%s' "$_UAMI_AGT_JSON" | jq -r '.clientId // empty')"
+      fi
+    fi
+    if [[ "$_UAMI_OK" -eq 1 ]]; then
+      for _utags in \
+        "$(printf '%s' "$_UAMI_CON_JSON" | jq -c '.tags // {}')" \
+        "$(printf '%s' "$_UAMI_OP_JSON" | jq -c '.tags // {}')" \
+        "$(printf '%s' "$_UAMI_CORE_JSON" | jq -c '.tags // {}')"; do
+        if ! resource_has_required_tags "$_utags"; then
+          _UAMI_OK=0
+          break
+        fi
+      done
+    fi
+    if [[ "$_UAMI_OK" -eq 1 ]]; then
+      if ! has_role_assignment_with_rg_fallback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID"; then
+        _UAMI_OK=0; STAGE_DRIFT_REASON="missing AcrPull RBAC for ${UAMI_CONSOLE}"
+      elif ! has_role_assignment_with_rg_fallback "$UAMI_OPERATOR_PRINCIPAL" "AcrPull" "$ACR_ID"; then
+        _UAMI_OK=0; STAGE_DRIFT_REASON="missing AcrPull RBAC for ${UAMI_OPERATOR}"
+      elif ! has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID"; then
+        _UAMI_OK=0; STAGE_DRIFT_REASON="missing AcrPull RBAC for ${UAMI_CORE}"
+      elif [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]] && ! has_role_assignment_with_rg_fallback "$UAMI_AGENT_PRINCIPAL" "AcrPull" "$ACR_ID"; then
+        _UAMI_OK=0; STAGE_DRIFT_REASON="missing AcrPull RBAC for ${UAMI_AGENT}"
+      fi
+    fi
+    if [[ "$_UAMI_OK" -eq 1 ]]; then
+      for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
+        if ! has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope"; then
+          if [[ "$OBSERVE_SCOPE" != "rg" ]] && has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}/resourceGroups/${RG}"; then
+            continue
+          fi
+          _UAMI_OK=0; STAGE_DRIFT_REASON="missing Reader RBAC for ${UAMI_CORE} @ ${_obs_scope}"
+          break
+        fi
+      done
+    fi
+    if [[ "$_UAMI_OK" -eq 1 && -n "$OAI_ID" && "$OAI_EXPLICIT" -eq 1 ]]; then
+      if ! has_role_assignment_with_rg_fallback "$UAMI_CONSOLE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID" \
+        || ! has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "Cognitive Services OpenAI User" "$OAI_ID"; then
+        _UAMI_OK=0; STAGE_DRIFT_REASON="missing Cognitive Services OpenAI User RBAC on explicit OpenAI account"
+      fi
+    fi
+    if [[ "$_UAMI_OK" -eq 1 ]]; then
+      _CON_PRIV_CHK="$(az role assignment list --assignee "$UAMI_CONSOLE_PRINCIPAL" --scope "/subscriptions/${SUB_ID}" \
+        --query "[?scope=='/subscriptions/${SUB_ID}' && (roleDefinitionName=='Owner' || roleDefinitionName=='Contributor' || roleDefinitionName=='Reader')].roleDefinitionName" -o tsv 2>/dev/null || true)"
+      _CORE_PRIV_CHK="$(az role assignment list --assignee "$UAMI_CORE_PRINCIPAL" --scope "/subscriptions/${SUB_ID}" \
+        --query "[?scope=='/subscriptions/${SUB_ID}' && (roleDefinitionName=='Owner' || roleDefinitionName=='Contributor' || roleDefinitionName=='User Access Administrator')].roleDefinitionName" -o tsv 2>/dev/null || true)"
+      if [[ -n "$_CON_PRIV_CHK" || -n "$_CORE_PRIV_CHK" ]]; then
+        _UAMI_OK=0; STAGE_DRIFT_REASON="least-privilege RBAC violation detected"
+      fi
+    fi
+    if [[ "$_UAMI_OK" -eq 1 ]]; then
+      _UAMI_STAGE_SKIPPED=1
+    fi
+  elif [[ "$_UAMI_EXISTED_BEFORE" -eq 1 ]]; then
+    STAGE_DRIFT_REASON="one or more required UAMIs (${UAMI_CONSOLE}, ${UAMI_OPERATOR}, ${UAMI_CORE}) missing"
+  fi
+fi
+
 if [[ "$_UAMI_STAGE_SKIPPED" -eq 1 ]]; then
-  echo "[deploy-console-azure] Skipping stage identities_rbac (resume checkpoint; ${UAMI_CONSOLE} and ${UAMI_CORE} exist)."
+  echo "[deploy-console-azure] Skipping stage identities_rbac (verified: UAMIs, AcrPull/Reader RBAC, tags, and least-privilege boundary healthy)."
   emit_stage_skipped identities_rbac
 else
+  if [[ "$_UAMI_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
+    echo "[deploy-console-azure] Stage identities_rbac drift detected (${STAGE_DRIFT_REASON}); repairing..."
+  fi
+  emit_stage_start identities_rbac
+  UAMI_CONSOLE_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$UAMI_CONSOLE_ID" ]]; then
+    az_tag_args_for_component "console"
+    UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+  else
+    reconcile_resource_tags_best_effort "$UAMI_CONSOLE_ID" "console"
+  fi
+  UAMI_CONSOLE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query principalId -o tsv)"
+  UAMI_CONSOLE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query clientId -o tsv)"
+
+  UAMI_OPERATOR_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$UAMI_OPERATOR_ID" ]]; then
+    az_tag_args_for_component "operator-api"
+    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+  else
+    reconcile_resource_tags_best_effort "$UAMI_OPERATOR_ID" "operator-api"
+  fi
+  UAMI_OPERATOR_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query principalId -o tsv)"
+  UAMI_OPERATOR_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query clientId -o tsv)"
+
+  UAMI_CORE_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$UAMI_CORE_ID" ]]; then
+    az_tag_args_for_component "core"
+    UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+  else
+    reconcile_resource_tags_best_effort "$UAMI_CORE_ID" "core"
+  fi
+  UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query principalId -o tsv)"
+  UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
+
+  if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
+    UAMI_AGENT_ID="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query id -o tsv 2>/dev/null || true)"
+    if [[ -z "$UAMI_AGENT_ID" ]]; then
+      az_tag_args_for_component "lifecycle-agent"
+      UAMI_AGENT_ID="$(az identity create -g "$RG" -n "$UAMI_AGENT" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+    else
+      reconcile_resource_tags_best_effort "$UAMI_AGENT_ID" "lifecycle-agent"
+    fi
+    UAMI_AGENT_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query principalId -o tsv)"
+    UAMI_AGENT_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query clientId -o tsv)"
+  fi
+
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
 ensure_role_assignment_with_readback "$UAMI_OPERATOR_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_OPERATOR"
 if [[ -n "${UAMI_AGENT_PRINCIPAL:-}" ]]; then
@@ -2805,26 +3201,13 @@ for console_ro_role in "Log Analytics Reader"; do
 done
 ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CORE"
 # C2: Support both subscription-wide and RG-scoped least-privilege observation (`--observe-scope subscription|rg`).
-_OBSERVE_TARGET_SCOPES=()
 if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
-  _RAW_RGS="${OBSERVE_RGS:-$RG}"
-  IFS=',' read -r -a _RG_ARR <<< "$_RAW_RGS"
-  for _rg_item in "${_RG_ARR[@]}"; do
-    _rg_trimmed="$(printf '%s' "$_rg_item" | xargs)"
-    if [[ -n "$_rg_trimmed" ]]; then
-      _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}/resourceGroups/${_rg_trimmed}")
-    fi
-  done
-  if [[ ${#_OBSERVE_TARGET_SCOPES[@]} -eq 0 ]]; then
-    _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}/resourceGroups/${RG}")
-  fi
   echo "[deploy-console-azure] RG-scoped observation enabled (--observe-scope rg): assigning Reader on ${#_OBSERVE_TARGET_SCOPES[@]} resource group(s)."
   for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
     ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope" "$UAMI_CORE" \
       || echo "[deploy-console-azure] WARN: RG Reader assignment deferred on ${_obs_scope}. Admin CLI: az role assignment create --assignee-object-id ${UAMI_CORE_PRINCIPAL} --assignee-principal-type ServicePrincipal --role Reader --scope ${_obs_scope}" >&2
   done
 else
-  _OBSERVE_TARGET_SCOPES+=("/subscriptions/${SUB_ID}")
   if ! ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}" "$UAMI_CORE"; then
     echo "[deploy-console-azure] WARN: subscription-level Reader assignment failed for ${UAMI_CORE} (likely RG-scoped or split-privilege deployer)." >&2
     echo "[deploy-console-azure] Fallback: assigning RG-level Reader on /subscriptions/${SUB_ID}/resourceGroups/${RG} and printing Admin Handoff CLI." >&2
@@ -2913,8 +3296,24 @@ if [[ -n "$OAI_ID" && -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
       OAI_DEPLOYMENT=""
     fi
   fi
+  if [[ -n "$OAI_ENDPOINT" && "$NETWORK_MODE" != "public" ]]; then
+    OAI_PUB_ACCESS="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
+    if [[ "${OAI_PUB_ACCESS,,}" == "disabled" ]]; then
+      _oai_dns_rg="$RG"
+      [[ "$PRIVATE_DNS_MODE" == "existing" && -n "$PRIVATE_DNS_RG" ]] && _oai_dns_rg="$PRIVATE_DNS_RG"
+      if az network private-dns zone show -g "$_oai_dns_rg" -n "privatelink.openai.azure.com" >/dev/null 2>&1; then
+        echo "[deploy-console-azure] Private-Only Azure OpenAI (${OAI_NAME}, publicNetworkAccess=Disabled) detected; privatelink.openai.azure.com found in RG '${_oai_dns_rg}'. Ensure the spoke VNet is linked to that Private DNS Zone and can route to the OpenAI Private Endpoint."
+      else
+        echo "[deploy-console-azure] WARNING: Azure OpenAI account '${OAI_RG}/${OAI_NAME}' has publicNetworkAccess=Disabled, and Private DNS Zone 'privatelink.openai.azure.com' was not found in RG '${_oai_dns_rg}'. Link a Private Endpoint + privatelink.openai.azure.com (and privatelink.cognitiveservices.azure.com for AI Foundry) to the spoke VNet for keyless LLM calls to succeed." >&2
+      fi
+    fi
+  fi
 fi
-emit_stage_done identities_rbac
+if [[ "$_UAMI_EXISTED_BEFORE" -eq 1 ]]; then
+  emit_stage_repaired identities_rbac
+else
+  emit_stage_done identities_rbac
+fi
 fi
 
 # Helper: emit ordered migration SQL stream using pure Bash + jq
@@ -2965,56 +3364,91 @@ hydrate_existing_db_dsn() {
   [[ -n "$existing" ]] && printf '%s\n' "$existing"
 }
 
+_DB_PREEXISTED=0
 if [[ "$DATABASE_MODE" == "managed" ]]; then
   PG_HOST="${PG_SERVER}.postgres.database.azure.com"
   if [[ -z "$EXISTING_PG_SERVER" ]]; then
     _PG_EXISTS=0
-    if az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" >/dev/null 2>&1; then
-      _PG_EXISTS=1
+    _PG_INFO_JSON=""
+    if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
+      _PG_INFO_JSON="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" -o json 2>/dev/null || true)"
     fi
-    if should_skip_stage database && [[ "$_PG_EXISTS" -eq 1 ]]; then
-      echo "[deploy-console-azure] Skipping stage database (resume checkpoint; PostgreSQL Flexible Server '${PG_SERVER}' exists)."
-      if [[ "$NETWORK_MODE" != "public" ]]; then
-        PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
+    if [[ -n "$_PG_INFO_JSON" ]]; then
+      _PG_EXISTS=1
+      _DB_PREEXISTED=1
+      _PG_LOC="$(printf '%s' "$_PG_INFO_JSON" | jq -r '.location // empty')"
+      _PG_STATE="$(printf '%s' "$_PG_INFO_JSON" | jq -r '.state // empty')"
+      _PG_PUB_ACCESS="$(printf '%s' "$_PG_INFO_JSON" | jq -r '.network.publicNetworkAccess // empty')"
+      _PG_ID_CUR="$(printf '%s' "$_PG_INFO_JSON" | jq -r '.id // empty')"
+      if [[ -n "$_PG_LOC" && "$(normalize_azure_region "$_PG_LOC")" != "$(normalize_azure_region "$REGION")" ]]; then
+        fail_immutable_drift "PostgreSQL Flexible Server '${PG_SERVER}'" "exists in region '${_PG_LOC}', expected '${REGION}' (cannot move region in place; remove or use a different server name/RG)"
       fi
-      _RETAINED_DSN="$(hydrate_existing_db_dsn || true)"
-      if [[ -n "$_RETAINED_DSN" ]]; then
-        FDAI_DB_DSN="$_RETAINED_DSN"
-        unset _RETAINED_DSN
-      else
-        PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
-        az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --admin-password "$PG_PW" -o none
-        FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
-        if ! should_skip_stage db_migrations; then
+      if [[ "$_PG_STATE" == "Failed" || "$_PG_STATE" == "Dropping" ]]; then
+        fail_immutable_drift "PostgreSQL Flexible Server '${PG_SERVER}'" "is in '${_PG_STATE}' state; refusing automatic deletion to protect data — inspect/delete manually and resume"
+      fi
+    fi
+    _DB_STAGE_SKIPPED=0
+    STAGE_DRIFT_REASON=""
+    if [[ "$_PG_EXISTS" -eq 1 ]] && can_auto_skip_stage; then
+      _DB_HEALTHY=1
+      if [[ "$_PG_STATE" != "Ready" ]]; then
+        _DB_HEALTHY=0; STAGE_DRIFT_REASON="PostgreSQL Flexible Server state='${_PG_STATE:-unknown}' (expected Ready)"
+      elif [[ "$NETWORK_MODE" != "public" && "${_PG_PUB_ACCESS,,}" == "enabled" ]]; then
+        _DB_HEALTHY=0; STAGE_DRIFT_REASON="PostgreSQL publicNetworkAccess is Enabled in ${NETWORK_MODE} mode"
+      elif [[ "$NETWORK_MODE" == "public" && "${_PG_PUB_ACCESS,,}" == "disabled" ]]; then
+        _DB_HEALTHY=0; STAGE_DRIFT_REASON="PostgreSQL publicNetworkAccess is Disabled in public mode"
+      elif ! az postgres flexible-server db show -g "$PG_RG" -s "$PG_SERVER" -d "$PG_DB" >/dev/null 2>&1; then
+        _DB_HEALTHY=0; STAGE_DRIFT_REASON="database '${PG_DB}' missing on '${PG_SERVER}'"
+      fi
+      if [[ "$_DB_HEALTHY" -eq 1 ]]; then
+        _RETAINED_DSN="$(hydrate_existing_db_dsn || true)"
+        if [[ -n "$_RETAINED_DSN" ]]; then
+          FDAI_DB_DSN="$_RETAINED_DSN"
+          unset _RETAINED_DSN
           if [[ "$NETWORK_MODE" != "public" ]]; then
-            PRIVATE_PG_PW="$PG_PW"
-            DEFER_PRIVATE_PG_MIGRATION=1
-          else
-            PUBLIC_PG_PW="$PG_PW"
-            DEFER_PUBLIC_PG_MIGRATION=1
+            PRIVATE_PG_ID="$_PG_ID_CUR"
           fi
+          _DB_STAGE_SKIPPED=1
+          echo "[deploy-console-azure] Skipping stage database (verified: Managed PostgreSQL '${PG_SERVER}' Ready, db '${PG_DB}', network=${_PG_PUB_ACCESS:-ok}, retained DSN healthy)."
+          emit_stage_skipped database
+        else
+          STAGE_DRIFT_REASON="retained workload DB DSN not yet stored; synchronizing credentials"
         fi
-        unset PG_PW
       fi
-      emit_stage_skipped database
-    else
+    fi
+    if [[ "$_DB_STAGE_SKIPPED" -eq 0 ]]; then
+      if [[ "$_PG_EXISTS" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
+        echo "[deploy-console-azure] Stage database drift detected (${STAGE_DRIFT_REASON}); repairing..."
+      fi
       emit_stage_start database
       if [[ "$_PG_EXISTS" -eq 1 ]]; then
+        if [[ "${_PG_STATE:-}" == "Stopped" ]]; then
+          echo "[deploy-console-azure] Repair: starting stopped Managed PostgreSQL Flexible Server '${PG_SERVER}'..."
+          az postgres flexible-server start -g "$PG_RG" -n "$PG_SERVER" -o none
+        fi
+        if [[ "$NETWORK_MODE" != "public" && "${_PG_PUB_ACCESS,,}" == "enabled" ]]; then
+          echo "[deploy-console-azure] Repair: disabling public network access on Managed PostgreSQL '${PG_SERVER}' for ${NETWORK_MODE} mode..."
+          az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --public-access Disabled -o none 2>/dev/null || true
+        elif [[ "$NETWORK_MODE" == "public" && "${_PG_PUB_ACCESS,,}" == "disabled" ]]; then
+          echo "[deploy-console-azure] Repair: enabling public network access on Managed PostgreSQL '${PG_SERVER}' for public mode..."
+          az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --public-access Enabled -o none 2>/dev/null || true
+        fi
+        az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
+        reconcile_resource_tags_best_effort "$_PG_ID_CUR" "state-store"
         _RETAINED_DSN="$(hydrate_existing_db_dsn || true)"
         if [[ -n "$_RETAINED_DSN" ]]; then
           echo "[deploy-console-azure] Reusing existing Managed PostgreSQL Flexible Server '${PG_SERVER}' and retained DSN secret."
           FDAI_DB_DSN="$_RETAINED_DSN"
           unset _RETAINED_DSN
           if [[ "$NETWORK_MODE" != "public" ]]; then
-            PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
+            PRIVATE_PG_ID="$_PG_ID_CUR"
           fi
         else
           PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
           echo "[deploy-console-azure] Reusing existing Managed PostgreSQL Flexible Server '${PG_SERVER}'; synchronizing admin password for idempotent rerun."
           az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --admin-password "$PG_PW" -o none
-          az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
           if [[ "$NETWORK_MODE" != "public" ]]; then
-            PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
+            PRIVATE_PG_ID="$_PG_ID_CUR"
             PRIVATE_PG_PW="$PG_PW"
             DEFER_PRIVATE_PG_MIGRATION=1
           else
@@ -3027,6 +3461,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
           FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
           unset PG_PW
         fi
+        emit_stage_repaired database
       else
         PG_PW="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)"
         PG_PUBLIC_ACCESS_FLAG="0.0.0.0"
@@ -3080,10 +3515,11 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
         fi
         FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
         unset PG_PW
+        emit_stage_done database
       fi
-      emit_stage_done database
     fi
   else
+    _DB_PREEXISTED=1
     if [[ -z "${FDAI_DATABASE_URL:-}" ]]; then
       echo "ERROR: --pg-server requires FDAI_DATABASE_URL in environment" >&2
       exit 1
@@ -3092,10 +3528,10 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
       PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
     fi
     FDAI_DB_DSN="$FDAI_DATABASE_URL"
-    if should_skip_stage database; then emit_stage_skipped database; else emit_stage_start database; emit_stage_done database; fi
+    if can_auto_skip_stage; then emit_stage_skipped database; else emit_stage_start database; emit_stage_done database; fi
   fi
 else
-  if should_skip_stage database; then emit_stage_skipped database; else emit_stage_start database; emit_stage_done database; fi
+  if can_auto_skip_stage && [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then emit_stage_skipped database; else emit_stage_start database; emit_stage_done database; fi
 fi
 
 run_public_managed_pg_migration() {
@@ -3143,10 +3579,29 @@ if [[ -z "$APP_ID" ]]; then
   APP_ID="$(az ad app list --display-name "$ENTRA_APP_NAME" --query "[0].appId" -o tsv 2>/dev/null || true)"
 fi
 _ENTRA_STAGE_SKIPPED=0
-if should_skip_stage entra_app && [[ -n "$APP_ID" ]]; then
-  echo "[deploy-console-azure] Skipping stage entra_app (resume checkpoint; Entra app '${ENTRA_APP_NAME}' exists, appId=${APP_ID})."
-  _ENTRA_STAGE_SKIPPED=1
-else
+_ENTRA_EXISTED_BEFORE=0
+_ENTRA_REPAIRED=0
+STAGE_DRIFT_REASON=""
+if [[ -n "$APP_ID" ]]; then
+  _ENTRA_EXISTED_BEFORE=1
+  _ENTRA_APP_JSON="$(az ad app show --id "$APP_ID" -o json 2>/dev/null || true)"
+  OBJ_ID="$(printf '%s' "$_ENTRA_APP_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
+  if can_auto_skip_stage; then
+    if [[ -z "$OBJ_ID" || "${FDAI_SKIP_ENTRA_GRAPH_MUTATION:-0}" == "1" ]]; then
+      _ENTRA_STAGE_SKIPPED=1
+      echo "[deploy-console-azure] Skipping stage entra_app (verified: pre-provisioned Entra app '${ENTRA_APP_NAME}', appId=${APP_ID})."
+    elif az ad sp show --id "$APP_ID" >/dev/null 2>&1; then
+      _ENTRA_STAGE_SKIPPED=1
+      echo "[deploy-console-azure] Skipping stage entra_app (verified: Entra app '${ENTRA_APP_NAME}' and Service Principal healthy, appId=${APP_ID})."
+    else
+      STAGE_DRIFT_REASON="Entra Service Principal missing for appId=${APP_ID}"
+    fi
+  fi
+fi
+if [[ "$_ENTRA_STAGE_SKIPPED" -eq 0 ]]; then
+  if [[ "$_ENTRA_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
+    echo "[deploy-console-azure] Stage entra_app drift detected (${STAGE_DRIFT_REASON}); repairing..."
+  fi
   emit_stage_start entra_app
 fi
 if [[ -z "$APP_ID" ]]; then
@@ -3208,10 +3663,18 @@ ROLE_APPROVER="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Approv
 [[ -n "$ROLE_APPROVER" ]] || ROLE_APPROVER="$(uuid5_dns "${APP_ID}.role.Approver")"
 ROLE_CONTRIB="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Contributor'].id | [0]" -o tsv 2>/dev/null || true)"
 [[ -n "$ROLE_CONTRIB" ]] || ROLE_CONTRIB="$(uuid5_dns "${APP_ID}.role.Contributor")"
+if [[ "$_ENTRA_STAGE_SKIPPED" -eq 0 && "$_ENTRA_EXISTED_BEFORE" -eq 1 && -n "$OBJ_ID" && "${FDAI_SKIP_ENTRA_GRAPH_MUTATION:-0}" != "1" ]]; then
+  if ! az ad sp show --id "$APP_ID" >/dev/null 2>&1; then
+    az ad sp create --id "$APP_ID" -o none 2>/dev/null || true
+    _ENTRA_REPAIRED=1
+  fi
+fi
 ROLE_READER="$(az ad app show --id "$APP_ID" --query "appRoles[?value=='Reader'].id | [0]" -o tsv 2>/dev/null || true)"
 [[ -n "$ROLE_READER" ]] || ROLE_READER="$(uuid5_dns "${APP_ID}.role.Reader")"
 if [[ "$_ENTRA_STAGE_SKIPPED" -eq 1 ]]; then
   emit_stage_skipped entra_app
+elif [[ "$_ENTRA_EXISTED_BEFORE" -eq 1 ]]; then
+  emit_stage_repaired entra_app
 else
   emit_stage_done entra_app
 fi
@@ -3426,34 +3889,154 @@ if [[ "$RUNTIME" == "aca" ]]; then
     NEED_ACA_VNET=1
   fi
   _ACA_INFRA_SKIPPED=0
-  if should_skip_stage runtime_infra && az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
-    _ACA_PG_READY=1
-    if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-      EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
-      if [[ -z "$EXISTING_PG_PW" ]]; then
-        _ACA_PG_READY=0
+  _ACA_INFRA_EXISTED_BEFORE=0
+  STAGE_DRIFT_REASON=""
+  _ENV_INFO_JSON=""
+  if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
+    _ENV_INFO_JSON="$(az containerapp env show -g "$RG" -n "$ENV_NAME" -o json 2>/dev/null || true)"
+  fi
+  if [[ -n "$_ENV_INFO_JSON" ]]; then
+    _ACA_INFRA_EXISTED_BEFORE=1
+    _ENV_PROV="$(printf '%s' "$_ENV_INFO_JSON" | jq -r '.properties.provisioningState // empty')"
+    _ENV_LOC="$(printf '%s' "$_ENV_INFO_JSON" | jq -r '.location // empty')"
+    _ENV_INTERNAL="$(printf '%s' "$_ENV_INFO_JSON" | jq -r '.properties.vnetConfiguration.internal // false')"
+    _ENV_SUBNET_CUR="$(printf '%s' "$_ENV_INFO_JSON" | jq -r '.properties.vnetConfiguration.infrastructureSubnetId // empty')"
+    if [[ "$_ENV_PROV" == "Failed" ]]; then
+      _ENV_APP_CNT="$(az containerapp list -g "$RG" --query "[?properties.managedEnvironmentId && ends_with(properties.managedEnvironmentId, '/managedEnvironments/${ENV_NAME}')] | length(@)" -o tsv 2>/dev/null || echo 1)"
+      if [[ "${_ENV_APP_CNT:-1}" == "0" ]]; then
+        echo "[deploy-console-azure] Repair: ACA Environment '${ENV_NAME}' is in Failed state with 0 apps; deleting empty broken environment before clean recreate..."
+        az containerapp env delete -g "$RG" -n "$ENV_NAME" --yes -o none 2>/dev/null || true
+        _ENV_INFO_JSON=""
+        STAGE_DRIFT_REASON="deleted Failed empty ACA environment '${ENV_NAME}'"
+      else
+        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is in Failed provisioningState with ${_ENV_APP_CNT} app(s); refusing automatic deletion — inspect/clean manually"
+      fi
+    else
+      if [[ -n "$_ENV_LOC" && "$(normalize_azure_region "$_ENV_LOC")" != "$(normalize_azure_region "$REGION")" ]]; then
+        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "exists in region '${_ENV_LOC}', expected '${REGION}' (cannot move region in place)"
+      fi
+      if [[ "$NETWORK_MODE" == "full-private" && "${_ENV_INTERNAL,,}" != "true" ]]; then
+        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is public (internal=false) and cannot be converted to --network-mode full-private in place; use a new environment name or resource group"
+      fi
+      if [[ "$NETWORK_MODE" == "public" && "${_ENV_INTERNAL,,}" == "true" ]]; then
+        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is internal-only (internal=true) and cannot be converted to --network-mode public in place; use a new environment name or resource group"
+      fi
+      if [[ "$NEED_ACA_VNET" == "1" && -z "$_ENV_SUBNET_CUR" ]]; then
+        fail_immutable_drift "ACA Environment '${ENV_NAME}'" "was created without VNet integration and cannot be attached to a VNet in place for ${NETWORK_MODE}/NFS mode; use a new environment name or resource group"
       fi
     fi
-    if [[ "$_ACA_PG_READY" -eq 1 ]]; then
-      VNET_NAME="$RESOLVED_VNET_NAME"
-      ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
-      ENV_DEFAULT_DOMAIN="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)"
-      ENV_STATIC_IP="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)"
+  fi
+  if [[ "$_RG_FRESHLY_CREATED" -eq 0 && ( "$NEED_ACA_NFS" == "1" || ( "$DATABASE_MODE" == "self-hosted" && "$USE_PERSISTENT_PG" == "1" ) ) ]]; then
+    _SA_CHECK_NAME="${STORAGE_ACCOUNT:-stfdaipg${SUB_HASH}}"
+    _SA_INFO_JSON="$(az storage account show -g "$RG" -n "$_SA_CHECK_NAME" -o json 2>/dev/null || true)"
+    if [[ -n "$_SA_INFO_JSON" ]]; then
+      _SA_PROV="$(printf '%s' "$_SA_INFO_JSON" | jq -r '.provisioningState // empty')"
+      _SA_LOC="$(printf '%s' "$_SA_INFO_JSON" | jq -r '.location // empty')"
+      _SA_KIND="$(printf '%s' "$_SA_INFO_JSON" | jq -r '.kind // empty')"
+      if [[ "$_SA_PROV" == "Failed" ]]; then
+        fail_immutable_drift "Storage Account '${_SA_CHECK_NAME}'" "is in Failed provisioningState; refusing automatic deletion to protect persistent DB storage"
+      fi
+      if [[ -n "$_SA_LOC" && "$(normalize_azure_region "$_SA_LOC")" != "$(normalize_azure_region "$REGION")" ]]; then
+        fail_immutable_drift "Storage Account '${_SA_CHECK_NAME}'" "exists in region '${_SA_LOC}', expected '${REGION}'"
+      fi
+      if [[ "$NEED_ACA_NFS" == "1" && "$_SA_KIND" != "FileStorage" ]]; then
+        fail_immutable_drift "Storage Account '${_SA_CHECK_NAME}'" "has kind '${_SA_KIND}', expected 'FileStorage' for NFSv4.1; cannot change kind in place"
+      fi
+    fi
+  fi
+
+  if [[ -n "$_ENV_INFO_JSON" ]] && can_auto_skip_stage; then
+    _ACA_INFRA_OK=1
+    if [[ "$_ENV_PROV" != "Succeeded" ]]; then
+      _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="ACA environment '${ENV_NAME}' provisioningState='${_ENV_PROV:-unknown}'"
+    fi
+    VNET_NAME="$RESOLVED_VNET_NAME"
+    ENV_ID="$(printf '%s' "$_ENV_INFO_JSON" | jq -r '.id // empty')"
+    ENV_DEFAULT_DOMAIN="$(printf '%s' "$_ENV_INFO_JSON" | jq -r '.properties.defaultDomain // empty')"
+    ENV_STATIC_IP="$(printf '%s' "$_ENV_INFO_JSON" | jq -r '.properties.staticIp // empty')"
+    if [[ "$_ACA_INFRA_OK" -eq 1 && "$NEED_ACA_VNET" == "1" ]]; then
+      if [[ -n "$_ENV_SUBNET_CUR" && "${_ENV_SUBNET_CUR,,}" == *"/virtualnetworks/${VNET_NAME,,}/subnets/"* ]]; then
+        SUBNET_ACA="${_ENV_SUBNET_CUR##*/}"
+      fi
+      if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="VNet '${VNET_NAME}' missing"
+      elif ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query "delegations[?serviceName=='Microsoft.App/environments'].name | [0]" -o tsv 2>/dev/null | grep -q '.'; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="ACA subnet '${SUBNET_ACA}' missing Microsoft.App/environments delegation"
+      fi
+    fi
+    if [[ "$_ACA_INFRA_OK" -eq 1 && ( "$NEED_ACA_NFS" == "1" || "$NETWORK_MODE" != "public" ) ]]; then
+      if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
+        _found_pe_snet="$(az network vnet subnet list -g "$RG" --vnet-name "$VNET_NAME" --query "[?name!='${SUBNET_ACA}' && length(delegations || \`[]\`)==\`0\`].name | [0]" -o tsv 2>/dev/null || true)"
+        if [[ -n "$_found_pe_snet" ]]; then
+          SUBNET_PE="$_found_pe_snet"
+        else
+          _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="Private Endpoint subnet '${SUBNET_PE}' missing in '${VNET_NAME}'"
+        fi
+      fi
+    fi
+    if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_MODE" != "public" && "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
+      if ! verify_private_endpoint_and_dns "privatelink.postgres.database.azure.com" "postgresqlServer" "$PRIVATE_PG_ID" "$PE_PG_NAME" "$VNET_NAME"; then
+        _ACA_INFRA_OK=0
+      fi
+    fi
+    if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_MODE" == "full-private" && -n "$ENV_DEFAULT_DOMAIN" && -n "$ENV_STATIC_IP" ]]; then
+      _aca_dns_rg="$RG"
+      [[ "$PRIVATE_DNS_MODE" == "existing" ]] && _aca_dns_rg="$PRIVATE_DNS_RG"
+      _aca_vnet_id="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv 2>/dev/null || true)"
+      if ! az network private-dns zone show -g "$_aca_dns_rg" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="ACA internal Private DNS zone '${ENV_DEFAULT_DOMAIN}' missing"
+      elif ! az network private-dns link vnet list -g "$_aca_dns_rg" -z "$ENV_DEFAULT_DOMAIN" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxiq "$_aca_vnet_id"; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="ACA internal Private DNS VNet link missing"
+      elif ! az network private-dns record-set a show -g "$_aca_dns_rg" -z "$ENV_DEFAULT_DOMAIN" -n "*" --query 'aRecords[].ipv4Address' -o tsv 2>/dev/null | grep -Fxq "$ENV_STATIC_IP"; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="ACA internal Private DNS wildcard A record does not match ${ENV_STATIC_IP}"
+      fi
+    fi
+    if [[ "$_ACA_INFRA_OK" -eq 1 && "$DATABASE_MODE" == "self-hosted" && "$USE_PERSISTENT_PG" == "1" ]]; then
+      _SA_V_NAME="${STORAGE_ACCOUNT:-stfdaipg${SUB_HASH}}"
+      _SHARE_V_NAME="${STORAGE_SHARE:-fdai-pgdata}"
+      _SA_V_ID="$(az storage account show -g "$RG" -n "$_SA_V_NAME" --query id -o tsv 2>/dev/null || true)"
+      if [[ -z "$_SA_V_ID" ]]; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="Storage Account '${_SA_V_NAME}' missing"
+      elif ! az storage share-rm show -g "$RG" --storage-account "$_SA_V_NAME" -n "$_SHARE_V_NAME" >/dev/null 2>&1; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="Azure Files share '${_SHARE_V_NAME}' missing"
+      elif ! az containerapp env storage show -g "$RG" -n "$ENV_NAME" --storage-name pgdata >/dev/null 2>&1; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="ACA environment storage mount 'pgdata' missing"
+      elif [[ "$NEED_ACA_NFS" == "1" || "$NETWORK_MODE" != "public" ]]; then
+        if ! verify_private_endpoint_and_dns "privatelink.file.core.windows.net" "file" "$_SA_V_ID" "$PE_FILE_NAME" "$VNET_NAME"; then
+          _ACA_INFRA_OK=0
+        fi
+      fi
+    fi
+    if [[ "$_ACA_INFRA_OK" -eq 1 && "$DATABASE_MODE" == "self-hosted" ]]; then
+      _PG_APP_PROV="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+      EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
+      if [[ "$_PG_APP_PROV" != "Succeeded" || -z "$EXISTING_PG_PW" ]]; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="self-hosted Postgres '${CA_POSTGRES_NAME}' not Succeeded or pg-password secret missing (state=${_PG_APP_PROV:-missing})"
+      fi
+    fi
+    if [[ "$_ACA_INFRA_OK" -eq 1 ]]; then
       OPERATOR_INTERNAL_TLS_URL="http://${CA_OPERATOR_NAME}"
       if [[ -n "$ENV_DEFAULT_DOMAIN" ]]; then
         OPERATOR_INTERNAL_TLS_URL="https://${CA_OPERATOR_NAME}.internal.${ENV_DEFAULT_DOMAIN}"
+      fi
+      if [[ -n "${APPI_NAME:-}" ]]; then
+        APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
       fi
       if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
         PG_PW="$EXISTING_PG_PW"
         unset EXISTING_PG_PW
         FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
+        _DB_PREEXISTED=1
       fi
       _ACA_INFRA_SKIPPED=1
-      echo "[deploy-console-azure] Skipping stage runtime_infra (resume checkpoint; ACA environment '${ENV_NAME}' exists)."
+      echo "[deploy-console-azure] Skipping stage runtime_infra (verified: ACA environment '${ENV_NAME}', VNet/PE/DNS, storage, and DB runtime healthy)."
       emit_stage_skipped runtime_infra
     fi
   fi
   if [[ "$_ACA_INFRA_SKIPPED" -eq 0 ]]; then
+  if [[ "$_ACA_INFRA_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
+    echo "[deploy-console-azure] Stage runtime_infra drift detected (${STAGE_DRIFT_REASON}); repairing..."
+  fi
   emit_stage_start runtime_infra
   if [[ "$NEED_ACA_VNET" == "1" ]]; then
     VNET_NAME="$RESOLVED_VNET_NAME"
@@ -3594,18 +4177,48 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if [[ -n "$ENV_STATIC_IP" ]]; then
       ACA_DNS_RG="$RG"
       [[ "$PRIVATE_DNS_MODE" == "existing" ]] && ACA_DNS_RG="$PRIVATE_DNS_RG"
-      if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
-        az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
-      fi
       ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
-      if ! az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "link-${VNET_NAME}-aca" >/dev/null 2>&1; then
+      ACA_DNS_LINK_NAME="link-${VNET_NAME}-aca"
+      if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
+        if ! az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none 2>/dev/null; then
+          {
+            echo "ERROR: failed to create ACA internal Private DNS Zone '${ENV_DEFAULT_DOMAIN}' in resource group '${ACA_DNS_RG}'."
+            echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
+            echo "# Run as Private DNS Zone Contributor on resource group '${ACA_DNS_RG}', then click Verify & Resume in /setup:"
+            echo "az network private-dns zone create -g \"${ACA_DNS_RG}\" -n \"${ENV_DEFAULT_DOMAIN}\""
+            echo "az network private-dns link vnet create -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"${ACA_DNS_LINK_NAME}\" --virtual-network \"${ACA_VNET_ID}\" --registration-enabled false"
+            echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"*\" -a \"${ENV_STATIC_IP}\""
+            echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"@\" -a \"${ENV_STATIC_IP}\""
+            echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
+          } >&2
+          exit 1
+        fi
+      fi
+      ACA_EXISTING_LINK="$(az network private-dns link vnet list -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$ACA_VNET_ID" | head -n 1 || true)"
+      if [[ -z "$ACA_EXISTING_LINK" ]]; then
+        if az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$ACA_DNS_LINK_NAME" >/dev/null 2>&1; then
+          ACA_DNS_LINK_NAME="${ACA_DNS_LINK_NAME:0:71}-${SUB_HASH}"
+        fi
         az_tag_args_for_component "private-dns"
         az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
-          -n "link-${VNET_NAME}-aca" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+          -n "$ACA_DNS_LINK_NAME" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
       fi
-      az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "*" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
-      az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "@" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
-      echo "[deploy-console-azure] Bound ACA internal Private DNS (${ENV_DEFAULT_DOMAIN} -> ${ENV_STATIC_IP})."
+      for _rec_name in "*" "@"; do
+        _existing_ips="$(az network private-dns record-set a show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" --query 'aRecords[].ipv4Address' -o tsv 2>/dev/null || true)"
+        _has_target_ip=0
+        while IFS= read -r _old_ip; do
+          [[ -z "$_old_ip" ]] && continue
+          if [[ "$_old_ip" == "$ENV_STATIC_IP" ]]; then
+            _has_target_ip=1
+          else
+            az network private-dns record-set a remove-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$_old_ip" --keep-empty-record-set -o none
+          fi
+        done <<<"$_existing_ips"
+        if [[ "$_has_target_ip" -eq 0 ]]; then
+          az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" -a "$ENV_STATIC_IP" -o none
+        fi
+      done
+      echo "[deploy-console-azure] Bound ACA internal Private DNS (${ENV_DEFAULT_DOMAIN} -> ${ENV_STATIC_IP} in RG ${ACA_DNS_RG})."
     fi
   fi
   OPERATOR_INTERNAL_TLS_URL="http://${CA_OPERATOR_NAME}"
@@ -3626,6 +4239,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     MOUNT_TYPE=""
     MOUNT_OPTIONS=""
     echo "[deploy-console-azure] Deploying self-hosted PostgreSQL 16 (pgvector) inside ACA environment ${ENV_NAME}..."
+    cleanup_failed_containerapp "$CA_POSTGRES_NAME" || true
     if [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
       az rest --method PUT \
         --url "https://management.azure.com${ENV_ID}/storages/pgdata?api-version=2025-01-01" \
@@ -3774,12 +4388,32 @@ if [[ "$RUNTIME" == "aca" ]]; then
     done
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
   fi
-  emit_stage_done runtime_infra
+  if [[ "$_ACA_INFRA_EXISTED_BEFORE" -eq 1 ]]; then
+    emit_stage_repaired runtime_infra
+  else
+    emit_stage_done runtime_infra
+  fi
   fi
 
-  if should_skip_stage db_migrations; then
-    echo "[deploy-console-azure] Skipping stage db_migrations (resume checkpoint)."
+  _MIG_DIGEST="$(compute_migrations_digest)"
+  _ACA_MIG_SKIPPED=0
+  if can_auto_skip_stage && [[ "$DEFER_PRIVATE_PG_MIGRATION" != "1" && "$DEFER_PUBLIC_PG_MIGRATION" != "1" ]]; then
+    if has_migrations_verified_tag "$_MIG_DIGEST" \
+      || { should_skip_stage db_migrations && [[ "$_DB_PREEXISTED" -eq 1 ]]; }; then
+      _ACA_MIG_SKIPPED=1
+    fi
+  fi
+  if [[ "$_ACA_MIG_SKIPPED" -eq 1 ]]; then
+    echo "[deploy-console-azure] Skipping stage db_migrations (verified: schema digest '${_MIG_DIGEST}' already applied)."
     unset PG_PW PRIVATE_PG_PW PUBLIC_PG_PW
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      if ! verify_private_endpoint_and_dns "privatelink.azurecr.io" "registry" "$ACR_ID" "$PE_ACR_NAME" "$VNET_NAME" \
+        || [[ "$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)" != "Disabled" ]]; then
+        lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
+      else
+        RESTORE_ACR_PRIVATE_ON_EXIT=0
+      fi
+    fi
     emit_stage_skipped db_migrations
   else
   emit_stage_start db_migrations
@@ -4051,10 +4685,89 @@ MIG_PRIV_DOCKER_EOF
   elif [[ "$NETWORK_MODE" != "public" ]]; then
     lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
   fi
+  stamp_migrations_verified_tag "$_MIG_DIGEST"
   emit_stage_done db_migrations
   fi
 
+  _ACA_WORKLOADS_SKIPPED=0
+  _ACA_WORKLOADS_EXISTED_BEFORE=0
+  if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
+    _CORE_APP_JSON="$(az containerapp show -g "$RG" -n "$CA_CORE_NAME" -o json 2>/dev/null || true)"
+    _OP_APP_JSON="$(az containerapp show -g "$RG" -n "$CA_OPERATOR_NAME" -o json 2>/dev/null || true)"
+    _CON_APP_JSON="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" -o json 2>/dev/null || true)"
+    [[ -n "$_CORE_APP_JSON" || -n "$_OP_APP_JSON" || -n "$_CON_APP_JSON" ]] && _ACA_WORKLOADS_EXISTED_BEFORE=1
+    if can_auto_skip_stage \
+      && [[ "$UPGRADE_EDITION_IN_PLACE" -eq 0 && "$ATTACH_UPGRADE_PROFILE" -eq 0 && "$WITH_LIFECYCLE_AGENT" -eq 0 && -z "$CUSTOM_DOMAIN" ]] \
+      && [[ -n "$_CORE_APP_JSON" && -n "$_OP_APP_JSON" && -n "$_CON_APP_JSON" ]]; then
+      _WL_OK=1
+      _T_CORE_IMG="$(application_image core-control-plane)"
+      _T_OP_IMG="$(application_image operator-service)"
+      _T_CON_IMG="$(application_image console-v1)"
+      if [[ "$(printf '%s' "$_CORE_APP_JSON" | jq -r '.properties.provisioningState // empty')" != "Succeeded" ]] \
+        || [[ "$(printf '%s' "$_CORE_APP_JSON" | jq -r '.properties.template.containers[0].image // empty')" != "$_T_CORE_IMG" ]] \
+        || [[ -z "$(printf '%s' "$_CORE_APP_JSON" | jq -r '.properties.latestReadyRevisionName // empty')" ]]; then
+        _WL_OK=0
+      elif [[ "$(printf '%s' "$_OP_APP_JSON" | jq -r '.properties.provisioningState // empty')" != "Succeeded" ]] \
+        || [[ "$(printf '%s' "$_OP_APP_JSON" | jq -r '.properties.template.containers[0].image // empty')" != "$_T_OP_IMG" ]] \
+        || [[ -z "$(printf '%s' "$_OP_APP_JSON" | jq -r '.properties.latestReadyRevisionName // empty')" ]]; then
+        _WL_OK=0
+      elif [[ "$(printf '%s' "$_CON_APP_JSON" | jq -r '.properties.provisioningState // empty')" != "Succeeded" ]] \
+        || [[ "$(printf '%s' "$_CON_APP_JSON" | jq -r '.properties.template.containers[0].image // empty')" != "$_T_CON_IMG" ]] \
+        || [[ -z "$(printf '%s' "$_CON_APP_JSON" | jq -r '.properties.latestReadyRevisionName // empty')" ]]; then
+        _WL_OK=0
+      fi
+      if [[ "$_WL_OK" -eq 1 ]]; then
+        _AUTH_CLIENT_CUR="$(az rest --method GET \
+          --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
+          --query 'properties.identityProviders.azureActiveDirectory.registration.clientId' -o tsv 2>/dev/null || true)"
+        [[ "$_AUTH_CLIENT_CUR" == "$APP_ID" ]] || _WL_OK=0
+      fi
+      CONSOLE_FQDN="$(printf '%s' "$_CON_APP_JSON" | jq -r '.properties.configuration.ingress.fqdn // empty')"
+      if [[ "$_WL_OK" -eq 1 && -n "$CONSOLE_FQDN" && "$VERIFY_LIVE" == "1" && "$NETWORK_MODE" != "full-private" ]]; then
+        _QH="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
+        _QR="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/readyz" 2>/dev/null || echo 000)"
+        if [[ "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" && "$_QH" == "403" ]]; then
+          : # IP-restricted as expected
+        elif [[ "$_QH" == "200" && "$_QR" == "200" ]]; then
+          _QM="$(curl --proto '=https' --tlsv1.2 -sS -m 8 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
+          [[ "$_QM" == "302" || "$_QM" == "401" || "$_QM" == "403" ]] || _WL_OK=0
+        else
+          _WL_OK=0
+        fi
+      fi
+      if [[ "$_WL_OK" -eq 1 && -n "$CONSOLE_FQDN" ]]; then
+        _ACA_WORKLOADS_SKIPPED=1
+        echo "[deploy-console-azure] Skipping stage workloads_verify (verified: Core/Operator/Console Succeeded on '${IMAGE_TAG}', Easy Auth bound to ${APP_ID}, and readiness healthy)."
+        _pe_json="{}"
+        for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}"; do
+          _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
+          [[ -n "$_pn" ]] || continue
+          if _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
+            _pe_json="$(jq -cn --argjson base "$_pe_json" --arg k "$_pk" --argjson v "$_pe_cfg" '$base + {($k): $v}')"
+          fi
+        done
+        _act_json="$(jq -cn \
+          --arg cfqdn "${CONSOLE_FQDN:-}" \
+          --arg adom "${ENV_DEFAULT_DOMAIN:-}" \
+          --arg asip "${ENV_STATIC_IP:-}" \
+          --arg vcidr "${VNET_CIDR:-}" \
+          --arg saca "${VNET_ACA_PREFIX:-}" \
+          --arg spe "${VNET_PE_PREFIX:-}" \
+          --arg stype "${STORAGE_TYPE:-}" \
+          --argjson pes "$_pe_json" \
+          '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes}')"
+        echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
+        emit_stage_skipped workloads_verify
+        echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+        exit 0
+      fi
+    fi
+  fi
+
   emit_stage_start workloads_verify
+  cleanup_failed_containerapp "$CA_CORE_NAME" || true
+  cleanup_failed_containerapp "$CA_OPERATOR_NAME" || true
+  cleanup_failed_containerapp "$CA_CONSOLE_NAME" || true
   ENV_LAW_CUSTOMER_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null || true)"
   CONSOLE_LAW_ENV_ARGS=()
   if [[ -n "$ENV_LAW_CUSTOMER_ID" && "$ENV_LAW_CUSTOMER_ID" != "None" ]]; then
@@ -4070,6 +4783,14 @@ MIG_PRIV_DOCKER_EOF
     APPI_ENV_ARGS=("APPLICATIONINSIGHTS_CONNECTION_STRING=${APPI_CONN_STR}")
   fi
 
+  CORE_PRIVATE_ENV_ARGS=("FDAI_NETWORK_MODE=${NETWORK_MODE}" "FDAI_OBSERVE_SCOPE=${OBSERVE_SCOPE}")
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    CORE_PRIVATE_ENV_ARGS+=("FDAI_ALLOW_PRIVATE_LOG_WORKSPACES=1")
+  fi
+  if [[ -n "${OBSERVE_RGS:-}" ]]; then
+    CORE_PRIVATE_ENV_ARGS+=("FDAI_OBSERVE_RGS=${OBSERVE_RGS}")
+  fi
+
   CORE_APP_ENV=(
     FDAI_EXECUTION_VENUE=deployed
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
@@ -4081,7 +4802,7 @@ MIG_PRIV_DOCKER_EOF
     "AZURE_REGION=${REGION}" "AZURE_RESOURCE_GROUP=${RG}" "AZURE_TENANT_ID=${TENANT_ID}"
     "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
     "FDAI_MAINTAINERS=${DEPLOYER_OID}" "FDAI_ENTRA_TENANT_ID=${TENANT_ID}" "FDAI_API_AUDIENCE=api://${APP_ID}"
-    "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
+    "${CORE_PRIVATE_ENV_ARGS[@]}" "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
@@ -4168,6 +4889,7 @@ MIG_PRIV_DOCKER_EOF
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      "FDAI_NETWORK_MODE=${NETWORK_MODE}" \
       "${APPI_ENV_ARGS[@]}" \
       "${CONSOLE_LAW_ENV_ARGS[@]}" \
       "${STENCIL_ENV_ARGS[@]}" \
@@ -4188,14 +4910,28 @@ MIG_PRIV_DOCKER_EOF
   if [[ "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
     echo "[deploy-console-azure] Applying Console HTTPS ingress IP restrictions (${CONSOLE_ALLOWED_CIDRS})..."
     _cidr_idx=1
+    _applied_rules=()
     IFS=',' read -r -a _cidr_arr <<<"$CONSOLE_ALLOWED_CIDRS"
     for _cidr in "${_cidr_arr[@]}"; do
       _cidr="${_cidr// /}"
       [[ -z "$_cidr" ]] && continue
+      _rule_name="allow-cidr-${_cidr_idx}"
       az containerapp ingress access-restriction set -g "$RG" -n "$CA_CONSOLE_NAME" \
-        --rule-name "allow-cidr-${_cidr_idx}" --ip-address "$_cidr" --action Allow -o none
+        --rule-name "$_rule_name" --ip-address "$_cidr" --action Allow -o none
+      _applied_rules+=("$_rule_name")
       _cidr_idx=$(( _cidr_idx + 1 ))
     done
+    while IFS= read -r _existing_rule; do
+      [[ -z "$_existing_rule" ]] && continue
+      _keep_rule=0
+      for _ar in "${_applied_rules[@]}"; do
+        if [[ "$_existing_rule" == "$_ar" ]]; then _keep_rule=1; break; fi
+      done
+      if [[ "$_keep_rule" -eq 0 ]]; then
+        az containerapp ingress access-restriction remove -g "$RG" -n "$CA_CONSOLE_NAME" \
+          --rule-name "$_existing_rule" -o none 2>/dev/null || true
+      fi
+    done < <(az containerapp ingress access-restriction list -g "$RG" -n "$CA_CONSOLE_NAME" --query "[?starts_with(name, 'allow-cidr-')].name" -o tsv 2>/dev/null || true)
   fi
 
   patch_entra_app "$REDIRECTS_JSON"
@@ -4312,6 +5048,7 @@ AUTH_EOF
     else
       echo "[deploy-console-azure] Running live post-deploy health & Easy Auth boundary checks on https://${CONSOLE_FQDN}..."
       LIVE_OK=0
+      LIVE_IP_RESTRICTED=0
       for _ in $(seq 1 18); do
         H_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/healthz" 2>/dev/null || echo 000)"
         R_CODE="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/readyz" 2>/dev/null || echo 000)"
@@ -4319,33 +5056,46 @@ AUTH_EOF
           LIVE_OK=1
           break
         fi
+        if [[ "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" && "$H_CODE" == "403" ]]; then
+          PRIV_PROV="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+          PRIV_READY="$(az containerapp show -g "$RG" -n "$CA_CONSOLE_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+          if [[ "$PRIV_PROV" == "Succeeded" && -n "$PRIV_READY" ]]; then
+            LIVE_OK=1
+            LIVE_IP_RESTRICTED=1
+            break
+          fi
+        fi
         sleep 5
       done
       if [[ "$LIVE_OK" != "1" ]]; then
         echo "ERROR: live health verification failed (healthz=${H_CODE:-000}, readyz=${R_CODE:-000})" >&2
         exit 1
       fi
-      UNAUTH_META="000"
-      UNAUTH_MUT="000"
-      AUTH_BOUNDARY_OK=0
-      for _ in $(seq 1 18); do
-        UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
-        UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
-        if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
-          echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
+      if [[ "$LIVE_IP_RESTRICTED" == "1" ]]; then
+        echo "[deploy-console-azure] Private-Backends ACA ARM revision verified (revision=${PRIV_READY}) and HTTPS IP restriction (${CONSOLE_ALLOWED_CIDRS}) actively blocked this workstation (HTTP 403) as expected."
+      else
+        UNAUTH_META="000"
+        UNAUTH_MUT="000"
+        AUTH_BOUNDARY_OK=0
+        for _ in $(seq 1 18); do
+          UNAUTH_META="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/meta" 2>/dev/null || echo 000)"
+          UNAUTH_MUT="$(curl --proto '=https' --tlsv1.2 -sS -m 10 -X POST -H 'Content-Type: application/json' -d '{"alert_key":"inv:probe","action":"ack"}' -o /dev/null -w '%{http_code}' "https://${CONSOLE_FQDN}/api/v1/subscription-shield/inbox-alerts/action" 2>/dev/null || echo 000)"
+          if [[ "$UNAUTH_META" == "200" || "$UNAUTH_MUT" == "200" ]]; then
+            echo "ERROR: fail-closed auth boundary violated: unauthenticated request succeeded (meta=${UNAUTH_META}, mut=${UNAUTH_MUT})" >&2
+            exit 1
+          fi
+          if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401" || "$UNAUTH_META" == "403") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401" || "$UNAUTH_MUT" == "403") ]]; then
+            AUTH_BOUNDARY_OK=1
+            break
+          fi
+          sleep 5
+        done
+        if [[ "$AUTH_BOUNDARY_OK" != "1" ]]; then
+          echo "ERROR: fail-closed auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}; expected 302/401/403)" >&2
           exit 1
         fi
-        if [[ ("$UNAUTH_META" == "302" || "$UNAUTH_META" == "401" || "$UNAUTH_META" == "403") && ("$UNAUTH_MUT" == "302" || "$UNAUTH_MUT" == "401" || "$UNAUTH_MUT" == "403") ]]; then
-          AUTH_BOUNDARY_OK=1
-          break
-        fi
-        sleep 5
-      done
-      if [[ "$AUTH_BOUNDARY_OK" != "1" ]]; then
-        echo "ERROR: fail-closed auth boundary did not converge (meta=${UNAUTH_META}, mut=${UNAUTH_MUT}; expected 302/401/403)" >&2
-        exit 1
+        echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
       fi
-      echo "[deploy-console-azure] Live health & fail-closed auth verified (healthz=200, readyz=200, unauth_meta=${UNAUTH_META}, unauth_mut=${UNAUTH_MUT}, entra_app_id=${APP_ID})"
     fi
   fi
 
@@ -4371,7 +5121,11 @@ AUTH_EOF
     --argjson pes "$_pe_json" \
     '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes}')"
   echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
-  emit_stage_done workloads_verify
+  if [[ "$_ACA_WORKLOADS_EXISTED_BEFORE" -eq 1 ]]; then
+    emit_stage_repaired workloads_verify
+  else
+    emit_stage_done workloads_verify
+  fi
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
   exit 0
 fi
@@ -4385,35 +5139,125 @@ if ! command -v kubectl >/dev/null 2>&1; then
 fi
 
 _AKS_INFRA_SKIPPED=0
-if should_skip_stage runtime_infra && az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
-  if [[ -n "$LICENSING_PROFILE_DIR" ]]; then
-    KUBECONFIG="$(mktemp)"
-    TEMP_FILES+=("$KUBECONFIG")
-    export KUBECONFIG
-    az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --file "$KUBECONFIG" --overwrite-existing >/dev/null
-  else
-    az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --overwrite-existing >/dev/null
+_AKS_INFRA_EXISTED_BEFORE=0
+STAGE_DRIFT_REASON=""
+_AKS_INFO_JSON=""
+if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
+  _AKS_INFO_JSON="$(az aks show -g "$RG" -n "$AKS_CLUSTER" -o json 2>/dev/null || true)"
+fi
+if [[ -n "$_AKS_INFO_JSON" ]]; then
+  _AKS_INFRA_EXISTED_BEFORE=1
+  _AKS_PROV="$(printf '%s' "$_AKS_INFO_JSON" | jq -r '.provisioningState // empty')"
+  _AKS_LOC="$(printf '%s' "$_AKS_INFO_JSON" | jq -r '.location // empty')"
+  _AKS_POWER="$(printf '%s' "$_AKS_INFO_JSON" | jq -r '.powerState.code // empty')"
+  _AKS_OIDC_EN="$(printf '%s' "$_AKS_INFO_JSON" | jq -r '.oidcIssuerProfile.enabled // false')"
+  _AKS_WI_EN="$(printf '%s' "$_AKS_INFO_JSON" | jq -r '.securityProfile.workloadIdentity.enabled // false')"
+  if [[ -n "$_AKS_LOC" && "$(normalize_azure_region "$_AKS_LOC")" != "$(normalize_azure_region "$REGION")" ]]; then
+    fail_immutable_drift "AKS Cluster '${AKS_CLUSTER}'" "exists in region '${_AKS_LOC}', expected '${REGION}'"
   fi
-  AKS_OIDC_ISSUER="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
-  _AKS_PG_READY=1
-  if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-    EXISTING_AKS_PG_PW="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-postgres-auth -o jsonpath='{.data.POSTGRES_PASSWORD}' 2>/dev/null | base64 -d 2>/dev/null || true)"
-    if [[ -n "$EXISTING_AKS_PG_PW" ]]; then
-      FDAI_DB_DSN="postgresql://${PG_USER}:${EXISTING_AKS_PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
-      unset EXISTING_AKS_PG_PW
-    else
-      _AKS_PG_READY=0
+  if [[ "$_AKS_PROV" == "Failed" ]]; then
+    fail_immutable_drift "AKS Cluster '${AKS_CLUSTER}'" "is in Failed provisioningState; refusing automatic deletion — inspect/delete manually and resume"
+  fi
+  if can_auto_skip_stage; then
+    _AKS_OK=1
+    if [[ "$_AKS_PROV" != "Succeeded" ]]; then
+      _AKS_OK=0; STAGE_DRIFT_REASON="AKS cluster '${AKS_CLUSTER}' provisioningState='${_AKS_PROV:-unknown}'"
+    elif [[ "$_AKS_POWER" == "Stopped" ]]; then
+      _AKS_OK=0; STAGE_DRIFT_REASON="AKS cluster '${AKS_CLUSTER}' is Stopped"
+    elif [[ "${_AKS_OIDC_EN,,}" != "true" || "${_AKS_WI_EN,,}" != "true" ]]; then
+      _AKS_OK=0; STAGE_DRIFT_REASON="AKS OIDC Issuer or Workload Identity not enabled"
     fi
-  fi
-  if [[ "$_AKS_PG_READY" -eq 1 ]]; then
-    _AKS_INFRA_SKIPPED=1
-    echo "[deploy-console-azure] Skipping stage runtime_infra (resume checkpoint; AKS cluster '${AKS_CLUSTER}' exists)."
-    emit_stage_skipped runtime_infra
+    if [[ "$_AKS_OK" -eq 1 && "$NETWORK_MODE" != "public" && "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
+      AKS_VNET_NAME="$RESOLVED_VNET_NAME"
+      _ex_aks_snet="$(printf '%s' "$_AKS_INFO_JSON" | jq -r '.agentPoolProfiles[0].vnetSubnetId // empty')"
+      if [[ -n "$_ex_aks_snet" && "$_ex_aks_snet" == *"/virtualNetworks/"*"/subnets/"* ]]; then
+        _tmp_vnet="${_ex_aks_snet#*/virtualNetworks/}"
+        AKS_VNET_NAME="${_tmp_vnet%%/subnets/*}"
+      fi
+      if ! verify_private_endpoint_and_dns "privatelink.postgres.database.azure.com" "postgresqlServer" "$PRIVATE_PG_ID" "$PE_PG_NAME" "$AKS_VNET_NAME"; then
+        _AKS_OK=0
+      fi
+    fi
+    if [[ "$_AKS_OK" -eq 1 ]]; then
+      if [[ -n "$LICENSING_PROFILE_DIR" ]]; then
+        KUBECONFIG="$(mktemp)"
+        TEMP_FILES+=("$KUBECONFIG")
+        export KUBECONFIG
+        az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --file "$KUBECONFIG" --overwrite-existing >/dev/null
+      else
+        az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --overwrite-existing >/dev/null
+      fi
+      AKS_OIDC_ISSUER="$(printf '%s' "$_AKS_INFO_JSON" | jq -r '.oidcIssuerProfile.issuerUrl // empty')"
+      if ! kubectl get namespace "$K8S_NAMESPACE" >/dev/null 2>&1; then
+        _AKS_OK=0; STAGE_DRIFT_REASON="Kubernetes namespace '${K8S_NAMESPACE}' missing"
+      elif [[ "$DATABASE_MODE" == "self-hosted" ]]; then
+        EXISTING_AKS_PG_PW="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-postgres-auth -o jsonpath='{.data.POSTGRES_PASSWORD}' 2>/dev/null | base64 -d 2>/dev/null || true)"
+        _AKS_PG_READY_REPS="$(kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)"
+        if [[ -n "$EXISTING_AKS_PG_PW" && "${_AKS_PG_READY_REPS:-0}" =~ ^[1-9][0-9]*$ ]]; then
+          FDAI_DB_DSN="postgresql://${PG_USER}:${EXISTING_AKS_PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
+          unset EXISTING_AKS_PG_PW
+          _DB_PREEXISTED=1
+        else
+          _AKS_OK=0; STAGE_DRIFT_REASON="AKS self-hosted Postgres not ready or secret missing"
+        fi
+      fi
+    fi
+    if [[ "$_AKS_OK" -eq 1 ]]; then
+      _AKS_INFRA_SKIPPED=1
+      echo "[deploy-console-azure] Skipping stage runtime_infra (verified: AKS cluster '${AKS_CLUSTER}' Succeeded/Running, OIDC/WI, namespace, and DB runtime healthy)."
+      emit_stage_skipped runtime_infra
+    fi
   fi
 fi
 
 if [[ "$_AKS_INFRA_SKIPPED" -eq 0 ]]; then
+if [[ "$_AKS_INFRA_EXISTED_BEFORE" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
+  echo "[deploy-console-azure] Stage runtime_infra drift detected (${STAGE_DRIFT_REASON}); repairing..."
+fi
 emit_stage_start runtime_infra
+if [[ "$_AKS_INFRA_EXISTED_BEFORE" -eq 1 && "${_AKS_POWER:-}" == "Stopped" ]]; then
+  echo "[deploy-console-azure] Repair: starting stopped AKS cluster '${AKS_CLUSTER}'..."
+  az aks start -g "$RG" -n "$AKS_CLUSTER" -o none
+fi
+AKS_VNET_NAME="$RESOLVED_VNET_NAME"
+_EXISTING_AKS_SUBNET_ID="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query 'agentPoolProfiles[0].vnetSubnetId' -o tsv 2>/dev/null || true)"
+if [[ -n "$_EXISTING_AKS_SUBNET_ID" && "$_EXISTING_AKS_SUBNET_ID" == *"/virtualNetworks/"*"/subnets/"* ]]; then
+  _tmp_vnet="${_EXISTING_AKS_SUBNET_ID#*/virtualNetworks/}"
+  AKS_VNET_NAME="${_tmp_vnet%%/subnets/*}"
+fi
+resolve_vnet_cidr "$AKS_VNET_NAME"
+AKS_SUBNET_CIDR="$VNET_CIDR"
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  if [[ -z "${VNET_AKS_PE_PREFIX:-}" ]]; then
+    echo "ERROR: AKS private mode requires VNet CIDR /24 or larger to carve AKS + PE subnets (got '${VNET_CIDR}')" >&2
+    exit 2
+  fi
+  AKS_SUBNET_CIDR="$VNET_AKS_PREFIX"
+fi
+if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
+  az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
+    --address-prefixes "$VNET_CIDR" \
+    --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
+elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
+  az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
+    --address-prefixes "$AKS_SUBNET_CIDR" -o none
+fi
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  if ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
+    _existing_aks_snet_cidrs="$(az network vnet subnet list -g "$RG" --vnet-name "$AKS_VNET_NAME" --query '[].addressPrefix' -o tsv 2>/dev/null || true)"
+    _picked_aks_pe="$(pick_free_subnet_26_in_vnet "$VNET_CIDR" "$_existing_aks_snet_cidrs" "$VNET_AKS_PE_PREFIX" || true)"
+    if [[ -n "$_picked_aks_pe" ]]; then
+      VNET_AKS_PE_PREFIX="$_picked_aks_pe"
+      az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" \
+        --address-prefixes "$VNET_AKS_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
+    else
+      echo "ERROR: cannot place '${SUBNET_PE}' inside '${AKS_VNET_NAME}' (${VNET_CIDR}) without overlapping existing subnets." >&2
+      exit 2
+    fi
+  fi
+  lock_acr_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
+  bind_postgres_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
+fi
 if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ -z "$AKS_VM_SIZE" ]]; then
     for sku in Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2als_v7 Standard_B2ms; do
@@ -4425,32 +5269,6 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
       fi
     done
     AKS_VM_SIZE="${AKS_VM_SIZE:-Standard_D2ds_v5}"
-  fi
-  AKS_VNET_NAME="$RESOLVED_VNET_NAME"
-  resolve_vnet_cidr "$AKS_VNET_NAME"
-  AKS_SUBNET_CIDR="$VNET_CIDR"
-  if [[ "$NETWORK_MODE" != "public" ]]; then
-    if [[ -z "${VNET_AKS_PE_PREFIX:-}" ]]; then
-      echo "ERROR: AKS private mode requires VNet CIDR /24 or larger to carve AKS + PE subnets (got '${VNET_CIDR}')" >&2
-      exit 2
-    fi
-    AKS_SUBNET_CIDR="$VNET_AKS_PREFIX"
-  fi
-  if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
-    az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
-      --address-prefixes "$VNET_CIDR" \
-      --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
-  elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
-    az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
-      --address-prefixes "$AKS_SUBNET_CIDR" -o none
-  fi
-  if [[ "$NETWORK_MODE" != "public" ]]; then
-    if ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
-      az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes "$VNET_AKS_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
-    fi
-    lock_acr_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
-    bind_postgres_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
   fi
   AKS_SUBNET_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" --query id -o tsv)"
   AKS_SERVICE_CIDR="10.43.0.0/24"
@@ -4466,6 +5284,14 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   AKS_PRIVATE_ARGS=()
   if [[ "$NETWORK_MODE" == "full-private" ]]; then
     AKS_PRIVATE_ARGS=(--enable-private-cluster)
+    if [[ "$PRIVATE_DNS_MODE" == "existing" && -n "$PRIVATE_DNS_RG" ]]; then
+      AKS_PRIV_ZONE_ID="$(az network private-dns zone show -g "$PRIVATE_DNS_RG" -n "privatelink.${REGION}.azmk8s.io" --query id -o tsv 2>/dev/null || true)"
+      if [[ -n "$AKS_PRIV_ZONE_ID" ]]; then
+        AKS_PRIVATE_ARGS+=(--private-dns-zone "$AKS_PRIV_ZONE_ID")
+      else
+        echo "[deploy-console-azure] NOTE: privatelink.${REGION}.azmk8s.io not found in '${PRIVATE_DNS_RG}'; AKS will use Azure-managed system Private DNS zone." >&2
+      fi
+    fi
   fi
   AKS_LAW_ID=""
   if [[ -n "${LAW_NAME:-}" ]]; then
@@ -4538,6 +5364,13 @@ else
   az aks get-credentials -g "$RG" -n "$AKS_CLUSTER" --overwrite-existing >/dev/null
 fi
 AKS_OIDC_ISSUER="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query oidcIssuerProfile.issuerUrl -o tsv)"
+
+if [[ "$NETWORK_MODE" == "full-private" ]]; then
+  if ! kubectl --request-timeout=10s get namespace default >/dev/null 2>&1; then
+    echo "ERROR: Private AKS API server for '${AKS_CLUSTER}' is not reachable from this workstation. Run deploy-console-azure.sh from a VNet-connected jumpbox / VPN / Bastion (or use 'az aks command invoke') where privatelink.${REGION}.azmk8s.io resolves." >&2
+    exit 1
+  fi
+fi
 
 kubectl create namespace "$K8S_NAMESPACE" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 mount_aks_licensing
@@ -4617,12 +5450,22 @@ stringData:
 PGSEC_EOF
 
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-postgres-statefulset.yaml" >/dev/null
+  if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" || "$NETWORK_MODE" != "public" ]]; then
+    kubectl -n "$K8S_NAMESPACE" set image statefulset/fdai-postgres "postgres=${ACR_LOGIN}/fdai-pgvector:pg16" >/dev/null
+  fi
   echo "[deploy-console-azure] Waiting for AKS self-hosted PostgreSQL StatefulSet fdai-postgres-0..."
   kubectl -n "$K8S_NAMESPACE" rollout status statefulset/fdai-postgres --timeout=300s
   FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@fdai-postgres.${K8S_NAMESPACE}.svc.cluster.local:5432/${PG_DB}?sslmode=disable"
   unset PG_PW
 fi
-emit_stage_done runtime_infra
+if [[ "$_AKS_INFRA_EXISTED_BEFORE" -eq 1 ]]; then
+  emit_stage_repaired runtime_infra
+else
+  emit_stage_done runtime_infra
+fi
+fi
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  restore_acr_private_if_temporarily_opened
 fi
 
 # Least-privilege split Secrets via stdin YAML:
@@ -4656,8 +5499,18 @@ stringData:
 RTSEC_EOF
 unset FDAI_DB_DSN ASSERT_KEY OPERATOR_CONTROL_TOKEN
 
-if should_skip_stage db_migrations; then
-  echo "[deploy-console-azure] Skipping stage db_migrations (resume checkpoint)."
+_AKS_MIG_DIGEST="$(compute_migrations_digest)"
+_AKS_MIG_SKIPPED=0
+if can_auto_skip_stage && [[ "$DEFER_PRIVATE_PG_MIGRATION" != "1" && "$DEFER_PUBLIC_PG_MIGRATION" != "1" ]]; then
+  _AKS_CM_SHA="$(kubectl -n "$K8S_NAMESPACE" get configmap fdai-migration-state -o jsonpath='{.data.sha}' 2>/dev/null || true)"
+  if [[ "$_AKS_CM_SHA" == "$_AKS_MIG_DIGEST" ]] \
+    || has_migrations_verified_tag "$_AKS_MIG_DIGEST" \
+    || { should_skip_stage db_migrations && [[ "$_DB_PREEXISTED" -eq 1 ]]; }; then
+    _AKS_MIG_SKIPPED=1
+  fi
+fi
+if [[ "$_AKS_MIG_SKIPPED" -eq 1 ]]; then
+  echo "[deploy-console-azure] Skipping stage db_migrations (verified: AKS schema digest '${_AKS_MIG_DIGEST}' already applied)."
   unset PRIVATE_PG_PW PUBLIC_PG_PW
   emit_stage_skipped db_migrations
 else
@@ -4760,9 +5613,16 @@ MIGJOB_EOF
 elif [[ "$DEFER_PUBLIC_PG_MIGRATION" == "1" ]]; then
   run_public_managed_pg_migration
 fi
+kubectl -n "$K8S_NAMESPACE" create configmap fdai-migration-state \
+  --from-literal="sha=${_AKS_MIG_DIGEST}" --dry-run=client -o yaml | kubectl apply -f - >/dev/null 2>&1 || true
+stamp_migrations_verified_tag "$_AKS_MIG_DIGEST"
 emit_stage_done db_migrations
 fi
 
+_AKS_WORKLOADS_EXISTED_BEFORE=0
+if kubectl -n "$K8S_NAMESPACE" get deployment fdai-console-v1 >/dev/null 2>&1; then
+  _AKS_WORKLOADS_EXISTED_BEFORE=1
+fi
 emit_stage_start workloads_verify
 if [[ -n "$REGISTERED_INSTALLATION" ]]; then
   # Render the pinned refs locally; the API server must never receive the template's default tags first.
@@ -4776,6 +5636,17 @@ else
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-core-deployment.yaml" >/dev/null
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-operator-deployment.yaml" >/dev/null
   kubectl -n "$K8S_NAMESPACE" apply -f "$ROOT/deploy_rs/k8s-console-v1-deployment.yaml" >/dev/null
+fi
+
+AKS_LB_SOURCE_RANGES_YAML=""
+if [[ "$AKS_SERVICE_TYPE" == "LoadBalancer" && "$NETWORK_MODE" == "private-backends" && -n "$CONSOLE_ALLOWED_CIDRS" ]]; then
+  AKS_LB_SOURCE_RANGES_YAML=$'  loadBalancerSourceRanges:\n'
+  IFS=',' read -r -a _aks_cidr_arr <<<"$CONSOLE_ALLOWED_CIDRS"
+  for _aks_cidr in "${_aks_cidr_arr[@]}"; do
+    _aks_cidr="${_aks_cidr// /}"
+    [[ -z "$_aks_cidr" ]] && continue
+    AKS_LB_SOURCE_RANGES_YAML+=$'    - '"${_aks_cidr}"$'\n'
+  done
 fi
 
 kubectl -n "$K8S_NAMESPACE" apply -f - <<SVC_EOF
@@ -4811,7 +5682,7 @@ metadata:
     service.beta.kubernetes.io/azure-load-balancer-internal: "$([[ "$NETWORK_MODE" == "full-private" && "$AKS_SERVICE_TYPE" == "LoadBalancer" ]] && echo true || echo false)"
 spec:
   type: ${AKS_SERVICE_TYPE}
-  selector:
+${AKS_LB_SOURCE_RANGES_YAML}  selector:
     app: fdai-console-v1
   ports:
     - port: 80
@@ -4838,21 +5709,22 @@ K8S_APPI_ENVS=()
 if [[ -n "${APPI_CONN_STR:-}" ]]; then
   K8S_APPI_ENVS=("APPLICATIONINSIGHTS_CONNECTION_STRING=${APPI_CONN_STR}")
 fi
+K8S_LAW_ENVS=()
+if [[ -n "${LAW_NAME:-}" ]]; then
+  _AKS_LAW_CID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv 2>/dev/null || true)"
+  if [[ -n "$_AKS_LAW_CID" && "$_AKS_LAW_CID" != "None" ]]; then
+    K8S_LAW_ENVS=("FDAI_MONITOR_WORKSPACE_ID=${_AKS_LAW_CID}")
+  fi
+fi
+K8S_PRIVATE_ENVS=("FDAI_NETWORK_MODE=${NETWORK_MODE}" "FDAI_OBSERVE_SCOPE=${OBSERVE_SCOPE}")
+if [[ "$NETWORK_MODE" != "public" ]]; then
+  K8S_PRIVATE_ENVS+=("FDAI_ALLOW_PRIVATE_LOG_WORKSPACES=1")
+fi
+if [[ -n "${OBSERVE_RGS:-}" ]]; then
+  K8S_PRIVATE_ENVS+=("FDAI_OBSERVE_RGS=${OBSERVE_RGS}")
+fi
 
-kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
-  --from=secret/fdai-db-secret \
-  --from=secret/fdai-control-token-secret \
-  FDAI_EXECUTION_VENUE=deployed \
-  "${K8S_APPI_ENVS[@]}" \
-  "${CORE_LICENSING_ENV[@]}" FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
-  FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
-  FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
-  AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
-  FDAI_AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
-  FDAI_MAINTAINERS="${DEPLOYER_OID}" \
-  FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
-  FDAI_API_AUDIENCE="api://${APP_ID}" >/dev/null
-
+K8S_CORE_LLM_ENVS=()
 K8S_CONSOLE_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
@@ -4867,11 +5739,36 @@ if [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
     "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}" \
     "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}" \
     "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}" \
-    "LLM_MODE=azure"; do
+    "LLM_MODE=azure" \
+    "FDAI_NARRATOR_AUTO_SELECT=0"; do
+    K8S_CORE_LLM_ENVS+=("$_oai_kv")
     K8S_CONSOLE_LLM_ENVS+=("$_oai_kv")
     K8S_OPERATOR_LLM_ENVS+=("$_oai_kv")
   done
 fi
+
+kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
+  --from=secret/fdai-db-secret \
+  --from=secret/fdai-control-token-secret \
+  FDAI_EXECUTION_VENUE=deployed \
+  "${K8S_PRIVATE_ENVS[@]}" \
+  "${K8S_LAW_ENVS[@]}" \
+  "${K8S_APPI_ENVS[@]}" \
+  "${K8S_CORE_LLM_ENVS[@]}" \
+  "${CORE_LICENSING_ENV[@]}" \
+  FDAI_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
+  FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
+  AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
+  AZURE_REGION="${REGION}" \
+  AZURE_RESOURCE_GROUP="${RG}" \
+  AZURE_TENANT_ID="${TENANT_ID}" \
+  AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
+  FDAI_AZURE_CLIENT_ID="${UAMI_CORE_CLIENT_ID}" \
+  FDAI_MAINTAINERS="${DEPLOYER_OID}" \
+  FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
+  FDAI_API_AUDIENCE="api://${APP_ID}" >/dev/null
 
 if [[ -n "$LICENSING_CREDENTIAL" ]]; then
   kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane --from=secret/fdai-native-licensing >/dev/null
@@ -4886,6 +5783,11 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   HOST=0.0.0.0 \
   FDAI_OPERATOR_SERVICE_PORT=8010 \
   FDAI_CORE_URL="http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" \
+  AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  AZURE_REGION="${REGION}" \
+  AZURE_RESOURCE_GROUP="${RG}" \
+  AZURE_TENANT_ID="${TENANT_ID}" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
   "${K8S_APPI_ENVS[@]}" \
@@ -4905,9 +5807,15 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
   FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
   AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
+  FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
+  AZURE_REGION="${REGION}" \
+  AZURE_RESOURCE_GROUP="${RG}" \
+  AZURE_TENANT_ID="${TENANT_ID}" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
+  FDAI_NETWORK_MODE="${NETWORK_MODE}" \
   FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1 \
+  "${K8S_LAW_ENVS[@]}" \
   "${K8S_APPI_ENVS[@]}" \
   "${STENCIL_ENV_ARGS[@]}" \
   "${K8S_CONSOLE_LLM_ENVS[@]}" >/dev/null
@@ -5066,6 +5974,10 @@ _aks_act_json="$(jq -cn \
   --argjson pes "$_aks_pe_json" \
   '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes}')"
 echo "FDAI_NETWORK_ACTUALS_JSON=${_aks_act_json}"
-emit_stage_done workloads_verify
+if [[ "$_AKS_WORKLOADS_EXISTED_BEFORE" -eq 1 ]]; then
+  emit_stage_repaired workloads_verify
+else
+  emit_stage_done workloads_verify
+fi
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."

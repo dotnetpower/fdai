@@ -24,12 +24,14 @@ pub(super) const PANELS: [&str; 15] = [
     "change-calendar",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 27] = [
+pub(super) const API_ENDPOINTS: [&str; 29] = [
     "/api/v1/operations/summary",
     "/api/v1/operations/live",
     "/api/v1/operations/live/stream",
     "/api/v1/operations/incidents",
     "/api/v1/operations/incidents/intervention",
+    "/api/v1/operations/incidents/hil-request",
+    "/api/v1/operations/incidents/reprobe",
     "/api/v1/operations/hil-queue",
     "/api/v1/operations/hil-queue/decision",
     "/api/v1/operations/alert-quality",
@@ -74,6 +76,14 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/v1/operations/incidents/intervention",
             post(api_operations_incident_intervention),
+        )
+        .route(
+            "/api/v1/operations/incidents/hil-request",
+            post(api_operations_incident_hil_request),
+        )
+        .route(
+            "/api/v1/operations/incidents/reprobe",
+            post(api_operations_incident_reprobe),
         )
         .route("/api/v1/operations/hil-queue", get(api_operations_hil_queue))
         .route(
@@ -845,11 +855,37 @@ pub(super) fn enrich_incident_items_from_db(
             }
         }
     }
+    let scope_sub_map = db_obj.get("scope_subscriptions").and_then(Value::as_object);
     let mut seen_corrs: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for up_item in up_items.iter_mut() {
         let Some(up_obj) = up_item.as_object_mut() else {
             continue;
         };
+        if let Some(smap) = scope_sub_map {
+            let cur_sub = up_obj
+                .get("subscription")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let scope_key = if cur_sub.starts_with("scope-") {
+                Some(cur_sub.to_ascii_lowercase())
+            } else if cur_sub.is_empty() {
+                up_obj
+                    .get("resource")
+                    .or_else(|| up_obj.get("target_ref"))
+                    .and_then(Value::as_str)
+                    .and_then(|r| r.split('/').next())
+                    .filter(|p| p.starts_with("scope-"))
+                    .map(str::to_ascii_lowercase)
+            } else {
+                None
+            };
+            if let Some(sk) = scope_key {
+                if let Some(real_sub) = smap.get(&sk).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+                    up_obj.insert("subscription".to_string(), Value::String(real_sub.to_string()));
+                }
+            }
+        }
         let corr_key = up_obj
             .get("correlation_id")
             .and_then(Value::as_str)
@@ -865,6 +901,45 @@ pub(super) fn enrich_incident_items_from_db(
             seen_corrs.insert(k.clone());
             if let Some(db_map) = db_by_corr.get(k) {
                 merge_db_object_fields(up_obj, db_map, false);
+                if let Some(db_sub) = db_map
+                    .get("subscription")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.starts_with("scope-"))
+                {
+                    let up_sub = up_obj
+                        .get("subscription")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .unwrap_or("");
+                    if up_sub.is_empty() || up_sub.starts_with("scope-") {
+                        up_obj.insert("subscription".to_string(), Value::String(db_sub.to_string()));
+                    }
+                }
+                for override_k in ["owner", "linked_hil", "exemption", "interventions"] {
+                    if let Some(v) = db_map.get(override_k) {
+                        let non_empty = match v {
+                            Value::Null => false,
+                            Value::String(s) => !s.is_empty(),
+                            Value::Array(a) => !a.is_empty(),
+                            _ => true,
+                        };
+                        if non_empty {
+                            up_obj.insert(override_k.to_string(), v.clone());
+                        }
+                    }
+                }
+                if let Some(ivs) = db_map.get("interventions").and_then(Value::as_array) {
+                    if let Some(triage_st) = ivs.iter().find_map(|iv| {
+                        iv.get("target_status")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                    }) {
+                        up_obj.insert("state".to_string(), Value::String(triage_st.to_string()));
+                        up_obj.insert("lifecycle_state".to_string(), Value::String(triage_st.to_string()));
+                        up_obj.insert("status".to_string(), Value::String(triage_st.to_string()));
+                    }
+                }
             }
         }
         if !up_obj.contains_key("state") || up_obj.get("state").is_some_and(Value::is_null) {
@@ -1705,4 +1780,49 @@ pub(super) struct IncidentInterventionRequest {
     pub(super) reason: String,
     #[serde(default)]
     pub(super) idempotency_key: Option<String>,
+    #[serde(default)]
+    pub(super) target_status: Option<String>,
+    #[serde(default)]
+    pub(super) owner: Option<String>,
+    #[serde(default)]
+    pub(super) ttl_days: Option<u32>,
+    #[serde(default)]
+    pub(super) channel: Option<String>,
+    #[serde(default)]
+    pub(super) linked_hil_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IncidentHilRequestPayload {
+    pub(super) correlation_id: String,
+    pub(super) action_type: String,
+    pub(super) target_resource_ref: String,
+    pub(super) reason: String,
+    #[serde(default)]
+    pub(super) title: Option<String>,
+    #[serde(default)]
+    pub(super) severity: Option<String>,
+    #[serde(default)]
+    pub(super) rule_id: Option<String>,
+    #[serde(default)]
+    pub(super) category: Option<String>,
+    #[serde(default)]
+    pub(super) mode: Option<String>,
+    #[serde(default)]
+    pub(super) rollback_ref: Option<String>,
+    #[serde(default)]
+    pub(super) stop_condition: Option<String>,
+    #[serde(default)]
+    pub(super) blast_radius: Option<String>,
+    #[serde(default)]
+    pub(super) dry_run_summary: Option<String>,
+    #[serde(default)]
+    pub(super) idempotency_key: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct IncidentReprobeRequest {
+    pub(super) correlation_id: String,
+    #[serde(default)]
+    pub(super) mode: Option<String>,
 }

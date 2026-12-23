@@ -47,28 +47,34 @@ use part1_panel_ids::{
     json_no_store_response, live_sse_limiter, merge_db_live_fields, merge_db_object_fields,
     not_measured_reason, now_unix_ms, page_operations, postgres_direct_response, query_param_value,
     sanitize_query_string, single_upstream_response, validated_bearer_actor, with_optional_query,
-    CreateIncidentRequest, IncidentInterventionRequest, API_ENDPOINTS, LIVE_DB_ENRICH_KEYS,
+    CreateIncidentRequest, IncidentHilRequestPayload, IncidentInterventionRequest,
+    IncidentReprobeRequest, API_ENDPOINTS, LIVE_DB_ENRICH_KEYS,
     LIVE_SSE_INTERVAL_SECS, LIVE_SSE_LIMITER, MAX_AUTH_HEADER_LEN, MAX_LIVE_SSE_CONNECTIONS,
     MAX_LIVE_SSE_TICKS, MAX_QUERY_LEN, PANELS,
 };
 pub use part1_panel_ids::{panel_ids, router};
 mod part2_operations_incident_interven;
+mod code_security_api;
+#[allow(unused_imports)]
+use code_security_api::{
+    api_cs_adjudicate_issue, api_cs_attack_paths, api_cs_compare_images,
+    api_cs_compliance_summary, api_cs_counterfactual_remediation, api_cs_cwe_coverage,
+    api_cs_export_sbom_cyclonedx, api_cs_framework_scorecard, api_cs_hot_attack_path_drift,
+    api_cs_hot_attack_paths, api_cs_hot_calibration, api_cs_hot_preregister, api_cs_hot_settle,
+    api_cs_import_sarif, api_cs_list_repositories, api_cs_pipeline_readiness, api_cs_policy_gate,
+    api_cs_query_sbom, api_cs_refresh_osv_db, api_cs_register_repository, api_cs_remediation_pack,
+    api_cs_scan_container_image, api_cs_trigger_scan, api_cs_update_policy,
+    enforce_code_security_write_auth, SbomQueryParams,
+};
 #[allow(unused_imports)]
 use part2_operations_incident_interven::{
-    api_code_security_source_context, api_cs_adjudicate_issue, api_cs_attack_paths,
-    api_cs_compare_images, api_cs_compliance_summary, api_cs_counterfactual_remediation,
-    api_cs_cwe_coverage, api_cs_export_sbom_cyclonedx, api_cs_framework_scorecard,
-    api_cs_hot_attack_path_drift, api_cs_hot_attack_paths, api_cs_hot_calibration,
-    api_cs_hot_preregister, api_cs_hot_settle, api_cs_import_sarif, api_cs_list_repositories,
-    api_cs_pipeline_readiness, api_cs_policy_gate, api_cs_query_sbom, api_cs_refresh_osv_db,
-    api_cs_register_repository, api_cs_remediation_pack, api_cs_scan_container_image,
-    api_cs_trigger_scan, api_cs_update_policy, api_operations_alert_quality,
-    api_operations_automation, api_operations_automation_blueprints, api_operations_baselines,
+    api_code_security_source_context, api_operations_alert_quality, api_operations_automation,
+    api_operations_automation_blueprints, api_operations_baselines,
     api_operations_conversation_delivery, api_operations_detection_readiness, api_operations_gpu,
-    api_operations_hil_decision, api_operations_hil_queue, api_operations_incident_intervention,
+    api_operations_hil_decision, api_operations_hil_queue, api_operations_incident_hil_request,
+    api_operations_incident_intervention, api_operations_incident_reprobe,
     api_operations_processes, api_operations_scheduler_runs, api_operations_security,
-    api_operations_workflow_apps, enforce_code_security_write_auth, HilDecisionRequest,
-    SbomQueryParams, SourceContextQuery,
+    api_operations_workflow_apps, HilDecisionRequest, SourceContextQuery,
 };
 mod part3_operations_background_tasks;
 #[allow(unused_imports)]

@@ -235,6 +235,11 @@ pub(super) fn handle_resume_action(
                 combined_done.push(sk.clone());
             }
         }
+        for rp in &prev_exec.repaired_stages {
+            if !combined_done.iter().any(|c| c == rp) {
+                combined_done.push(rp.clone());
+            }
+        }
         let prior_completed = match resume_stage.as_deref() {
             Some(st) => stages_before(&plan.install_target, st, &combined_done),
             None => Vec::new(),
@@ -349,7 +354,33 @@ fn apply_stage_progress_event(
             s.push_log(
                 "info",
                 "stage",
-                &format!("Stage skipped via resume checkpoint: {st_id} ({title})"),
+                &format!("Stage skipped (verified healthy): {st_id} ({title})"),
+            );
+        }
+        StageProgressEvent::Repaired(st_id) => {
+            if !exec.repaired_stages.iter().any(|c| c == &st_id) {
+                exec.repaired_stages.push(st_id.clone());
+            }
+            if !exec.completed_stages.iter().any(|c| c == &st_id) {
+                exec.completed_stages.push(st_id.clone());
+            }
+            if exec.current_stage.as_deref() == Some(st_id.as_str()) {
+                exec.current_stage = None;
+            }
+            if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == st_id) {
+                t.status = String::from("repaired");
+                if t.started_at.is_none() {
+                    t.started_at = Some(now.clone());
+                }
+                t.finished_at = Some(now);
+            }
+            let title = find_deploy_stage(&install_target, &st_id)
+                .map(|m| m.title)
+                .unwrap_or(st_id.as_str());
+            s.push_log(
+                "info",
+                "stage",
+                &format!("Stage repaired & verified: {st_id} ({title})"),
             );
         }
     }
@@ -523,6 +554,7 @@ pub(super) fn launch_retained_execution(
                 current_stage: resume_from_stage.clone(),
                 completed_stages: prior_completed.clone(),
                 skipped_stages: Vec::new(),
+                repaired_stages: Vec::new(),
                 failed_stage: None,
                 resume_from_stage: resume_from_stage.clone(),
                 stage_timings: init_stage_timings(&plan.install_target, &prior_completed),
@@ -663,7 +695,7 @@ pub(super) fn launch_retained_execution(
                                 exec.current_stage = None;
                                 if !spec.dry_run {
                                     for t in &mut exec.stage_timings {
-                                        if t.status != "skipped" {
+                                        if t.status != "skipped" && t.status != "repaired" {
                                             t.status = String::from("completed");
                                             if t.finished_at.is_none() {
                                                 t.finished_at = Some(finished_at.clone());
@@ -1115,6 +1147,182 @@ exit 0
             lines[1].contains("--resume-from identities_rbac"),
             "resumed run missing --resume-from identities_rbac: {}",
             lines[1]
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn state_reconcile_tracks_repaired_and_skipped_stages_without_resume_flag() {
+        assert_eq!(
+            parse_stage_marker("FDAI_STAGE_REPAIRED=runtime_infra\n"),
+            Some(StageProgressEvent::Repaired(String::from("runtime_infra")))
+        );
+        assert_eq!(
+            resolve_failed_stage(
+                "console",
+                None,
+                &[],
+                &[],
+                None,
+                "FDAI_STAGE_SKIPPED=providers_rg\nFDAI_STAGE_START=acr_images\nFDAI_STAGE_REPAIRED=acr_images\nFDAI_STAGE_START=identities_rbac\nERROR: boom"
+            ),
+            Some(String::from("identities_rbac"))
+        );
+
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "fdai-reconcile-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&tmp_dir).unwrap();
+        let mock_script = tmp_dir.join("mock-reconcile.sh");
+        let script_body = r#"#!/usr/bin/env bash
+set -euo pipefail
+echo "FDAI_STAGE_SKIPPED=providers_rg"
+echo "FDAI_STAGE_START=acr_images"
+echo "FDAI_STAGE_REPAIRED=acr_images"
+echo "FDAI_STAGE_SKIPPED=identities_rbac"
+echo "FDAI_STAGE_SKIPPED=database"
+echo "FDAI_STAGE_SKIPPED=entra_app"
+echo "FDAI_STAGE_START=runtime_infra"
+echo "FDAI_STAGE_REPAIRED=runtime_infra"
+echo "FDAI_STAGE_SKIPPED=db_migrations"
+echo "FDAI_STAGE_START=workloads_verify"
+echo "FDAI_STAGE_DONE=workloads_verify"
+echo "[deploy-console-azure] READY (ACA, db=self-hosted, network=public): https://console-reconciled.example.invalid"
+exit 0
+"#;
+        std::fs::write(&mock_script, script_body).unwrap();
+        std::fs::set_permissions(&mock_script, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+        let app = build_bootstrap_routes_with_test_executor(
+            Arc::clone(&hub),
+            BootstrapDefaults::from_env(),
+            mock_script.clone(),
+            true,
+        )
+        .with_state(hub);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+        let origin = format!("http://127.0.0.1:{port}");
+        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+        let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+            let c = client.clone();
+            async move {
+                let mut b = HyperRequest::builder()
+                    .method(method)
+                    .uri(format!("http://127.0.0.1:{port}{path}"));
+                if body.is_some() {
+                    b = b.header("content-type", "application/json");
+                }
+                for (k, v) in extra {
+                    b = b.header(k, v);
+                }
+                let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+                let resp = c.request(req).await.unwrap();
+                let status = resp.status();
+                let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+                (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+            }
+        };
+
+        let (_, st0) = send("GET", "/setup/api/status", vec![], None).await;
+        let csrf = st0["csrf_token"].as_str().unwrap().to_string();
+
+        let (inst_code, inst_json) = send(
+            "POST",
+            "/setup/api/actions",
+            vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+            Some(
+                json!({
+                    "action": "install",
+                    "payload": {
+                        "runtime_platform": "container-apps",
+                        "database_placement": "postgres-aca",
+                        "region": "westus3"
+                    }
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(inst_code, StatusCode::OK);
+        let req_id = inst_json["request_id"].as_str().unwrap().to_string();
+        let rev_id = inst_json["review"]["id"].as_str().unwrap().to_string();
+        let digest = inst_json["review"]["digest"].as_str().unwrap().to_string();
+        let confirm = inst_json["review"]["confirmation_required"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let (dec_code, _) = send(
+            "POST",
+            "/setup/api/decisions",
+            vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+            Some(
+                json!({
+                    "approved": true,
+                    "request_id": req_id,
+                    "review_id": rev_id,
+                    "digest": digest,
+                    "confirmation": confirm,
+                    "execute_live": true
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(dec_code, StatusCode::OK);
+
+        let mut done = Value::Null;
+        for _ in 0..40 {
+            let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
+            if st["phase"] != "working" {
+                done = st;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(done["phase"], "ready");
+        assert_eq!(done["deployment_ready"], true);
+        assert_eq!(
+            done["execution"]["skipped_stages"],
+            json!([
+                "providers_rg",
+                "identities_rbac",
+                "database",
+                "entra_app",
+                "db_migrations"
+            ])
+        );
+        assert_eq!(
+            done["execution"]["repaired_stages"],
+            json!(["acr_images", "runtime_infra"])
+        );
+        let timings = done["execution"]["stage_timings"].as_array().unwrap();
+        assert_eq!(
+            timings.iter().find(|t| t["id"] == "acr_images").unwrap()["status"],
+            "repaired"
+        );
+        assert_eq!(
+            timings.iter().find(|t| t["id"] == "runtime_infra").unwrap()["status"],
+            "repaired"
+        );
+        assert_eq!(
+            timings.iter().find(|t| t["id"] == "providers_rg").unwrap()["status"],
+            "skipped"
+        );
+        assert_eq!(
+            timings.iter().find(|t| t["id"] == "workloads_verify").unwrap()["status"],
+            "completed"
         );
 
         let _ = std::fs::remove_dir_all(&tmp_dir);

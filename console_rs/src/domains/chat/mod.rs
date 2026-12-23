@@ -18,12 +18,12 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
+use fdai_http_runtime::{build_service_http_client, ServiceHttpConnector};
 use futures_util::stream;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Method, Request, Uri};
-use hyper_util::client::legacy::{connect::HttpConnector, Client};
-use hyper_util::rt::TokioExecutor;
+use hyper_util::client::legacy::Client;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::RwLock;

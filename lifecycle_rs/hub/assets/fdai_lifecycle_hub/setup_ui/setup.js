@@ -846,8 +846,8 @@
   ];
   const STAGE_CATALOG = CONSOLE_STAGE_CATALOG;
   const stageStateLabels = {
-    en: { completed: "Completed", skipped: "Skipped", active: "In progress", waiting: "Approval required", failed: "Failed", blocked: "Blocked", pending: "Pending" },
-    ko: { completed: "완료", skipped: "건너뜀", active: "진행 중", waiting: "승인 필요", failed: "실패", blocked: "차단됨", pending: "대기 중" },
+    en: { completed: "Completed", skipped: "Skipped", repaired: "Repaired", active: "In progress", waiting: "Approval required", failed: "Failed", blocked: "Blocked", pending: "Pending" },
+    ko: { completed: "완료", skipped: "건너뜀", repaired: "보정 완료", active: "진행 중", waiting: "승인 필요", failed: "실패", blocked: "차단됨", pending: "대기 중" },
   };
   function formatIsoHms(iso) {
     if (typeof iso !== "string" || !iso) return "";
@@ -933,12 +933,12 @@
         currentIdx = states.findIndex(s => s === "failed" || s === "blocked" || s === "active");
       }
       if (currentIdx < 0) {
-        const lastDone = states.reduce((acc, s, i) => (s === "completed" || s === "skipped" ? i : acc), -1);
+        const lastDone = states.reduce((acc, s, i) => (s === "completed" || s === "skipped" || s === "repaired" ? i : acc), -1);
         currentIdx = phase === "ready" && status?.deployment_ready
           ? Math.max(0, total - 1)
           : Math.min(Math.max(0, total - 1), Math.max(0, lastDone + 1));
       }
-      const completedCount = states.filter(s => s === "completed" || s === "skipped").length;
+      const completedCount = states.filter(s => s === "completed" || s === "skipped" || s === "repaired").length;
       const activeCount = states.filter(s => s === "active" || s === "waiting" || s === "failed" || s === "blocked").length;
       const queuedCount = total - completedCount - activeCount;
       const elapsed = exec.started_at ? formatElapsedBetween(exec.started_at, exec.finished_at) : "";
@@ -1091,7 +1091,7 @@
     log_analytics: 63, app_insights: 260, aca_env: 32, ca_console: 32, ca_operator: 32,
     uami_console: 128, uami_operator: 128, uami_core: 128, uami_agent: 128,
     ca_core: 32, ca_postgres: 32, caj_pg_migrate: 32, aks_cluster: 63, aks_nodepool: 12,
-    postgres: 63, uami_console: 128, uami_core: 128, entra_app: 120,
+    postgres: 63, entra_app: 120,
   };
   let networkModeTouched = false;
   function getSelectedNetworkMode() {
@@ -1107,7 +1107,18 @@
     if (!t) return true;
     const parts = t.split(",").map(s => s.trim()).filter(Boolean);
     if (!parts.length || parts.length > 16) return false;
-    return parts.every(p => /^(\d{1,3}\.){3}\d{1,3}\/\d{1,2}$/.test(p) && p.split("/")[0].split(".").every(o => Number(o) <= 255) && Number(p.split("/")[1]) <= 32);
+    return parts.every(p => {
+      const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/.exec(p);
+      if (!m) return false;
+      const segs = m.slice(1, 6);
+      if (segs.some(s => /^0\d/.test(s))) return false;
+      const octs = segs.slice(0, 4).map(Number);
+      const len = Number(segs[4]);
+      if (octs.some(o => o > 255) || len < 1 || len > 32) return false;
+      const ipInt = (((octs[0] << 24) >>> 0) | (octs[1] << 16) | (octs[2] << 8) | octs[3]) >>> 0;
+      const mask = len === 32 ? 0xFFFFFFFF : ((0xFFFFFFFF << (32 - len)) >>> 0);
+      return ((ipInt & mask) >>> 0) === ipInt;
+    });
   }
   function isPrivateNetworkValidNow(runtimeVal) {
     const mode = getSelectedNetworkMode();
@@ -2328,9 +2339,9 @@
     if ($("console-runtime-field")) $("console-runtime-field").hidden = isHub;
     if ($("console-edition-field")) $("console-edition-field").hidden = isHub;
     if ($("console-entra-app-id-field")) $("console-entra-app-id-field").hidden = isHub;
-    if ($("vnet-name-field")) $("vnet-name-field").hidden = isHub;
-    if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = isHub;
-    if ($("network-access-field")) $("network-access-field").hidden = isHub;
+    if ($("vnet-name-field")) $("vnet-name-field").hidden = false;
+    if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = false;
+    if ($("network-access-field")) $("network-access-field").hidden = false;
     if ($("org-prefix-card")) $("org-prefix-card").hidden = isHub;
     if ($("hub-entra-config-card")) $("hub-entra-config-card").hidden = !isHub;
     if (isHub) {
@@ -2815,8 +2826,8 @@
         if (slice.some(s => s === "failed" || s === "blocked")) groupState = "failed";
         else if (slice.some(s => s === "waiting")) groupState = "waiting";
         else if (slice.some(s => s === "active")) groupState = "active";
-        else if (slice.length > 0 && slice.every(s => s === "completed" || s === "skipped")) groupState = "completed";
-        const doneInGroup = slice.filter(s => s === "completed" || s === "skipped").length;
+        else if (slice.length > 0 && slice.every(s => s === "completed" || s === "skipped" || s === "repaired")) groupState = "completed";
+        const doneInGroup = slice.filter(s => s === "completed" || s === "skipped" || s === "repaired").length;
         const li = document.createElement("li");
         li.className = `phase-overview-item phase-overview-item--${groupState}`;
         const badge = document.createElement("span");
@@ -3462,8 +3473,8 @@
             : `Checkpoint retained (${doneN}/${totalN} stages completed)`);
           let detailText = stageLabel
             ? (locale === "ko"
-                ? `'${stageLabel}' 단계부터 이어서 재개합니다. 이미 완료된 앞 단계는 자동으로 건너뜁니다.`
-                : `Resuming from '${stageLabel}'. Previously completed stages will be skipped automatically.`)
+                ? `'${stageLabel}' 단계부터 이어서 재개합니다. 정상 생성된 앞 단계는 실제 리소스 검증 후 자동으로 건너뛰며, 불일치가 있으면 보정합니다.`
+                : `Resuming from '${stageLabel}'. Verified healthy resources are skipped automatically, and drifted resources are repaired in place.`)
             : (locale === "ko"
                 ? "저장된 동일 배포 계획으로 중단 지점부터 이어서 재개합니다."
                 : "Resuming the retained deployment plan from the interruption point.");

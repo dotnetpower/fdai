@@ -6,19 +6,25 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 mod part1_parse_json_cell;
+mod hil_queue;
+mod security_scoring;
 #[allow(unused_imports)]
 pub(crate) use part1_parse_json_cell::{
-    extract_cvss_score, infer_azure_gpu_model, infer_code_ecosystem, is_synthetic_gpu_observation,
-    is_vm_power_state_stopped, normalize_security_priority, security_severity_rank,
+    infer_azure_gpu_model, is_synthetic_gpu_observation, is_vm_power_state_stopped,
+};
+#[allow(unused_imports)]
+pub(crate) use security_scoring::{
+    extract_cvss_score, infer_code_ecosystem, normalize_security_priority, security_severity_rank,
 };
 #[allow(unused_imports)]
 use part1_parse_json_cell::{
     extract_gpu_vm_sku, extract_vm_power_state, num_field, parse_json_cell, str_field,
 };
+pub use hil_queue::fetch_hil_queue;
 pub use part1_parse_json_cell::{
-    fetch_gpu_observations, fetch_hil_queue, fetch_incidents, fetch_incidents_filtered,
-    fetch_incidents_filtered_scoped,
-    fetch_live_inventory, fetch_live_stream_snapshot, fetch_summary,
+    fetch_gpu_observations, fetch_incidents, fetch_incidents_filtered,
+    fetch_incidents_filtered_scoped, fetch_live_inventory, fetch_live_stream_snapshot,
+    fetch_summary,
 };
 mod source_freshness;
 pub use source_freshness::compute_dynamic_source_freshness;

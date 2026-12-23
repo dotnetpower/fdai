@@ -63,18 +63,17 @@ pub(super) const ALLOWED_IANA_AREAS: [&str; 11] = [
     "Pacific",
 ];
 
-pub(super) static DIAG_HTTP_CLIENT: OnceLock<Client<HttpConnector, Full<Bytes>>> = OnceLock::new();
+pub(super) static DIAG_HTTP_CLIENT: OnceLock<Client<ServiceHttpConnector, Full<Bytes>>> =
+    OnceLock::new();
 pub(super) static DIAG_SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
 
-pub(super) fn diagnostic_http_client() -> &'static Client<HttpConnector, Full<Bytes>> {
+pub(super) fn diagnostic_http_client() -> &'static Client<ServiceHttpConnector, Full<Bytes>> {
     DIAG_HTTP_CLIENT.get_or_init(|| {
-        let mut connector = HttpConnector::new();
-        connector.set_connect_timeout(Some(Duration::from_millis(200)));
-        connector.set_nodelay(true);
-        Client::builder(TokioExecutor::new())
-            .pool_max_idle_per_host(16)
-            .pool_idle_timeout(Duration::from_secs(60))
-            .build(connector)
+        build_service_http_client(
+            Duration::from_millis(1_500),
+            16,
+            Duration::from_secs(60),
+        )
     })
 }
 
@@ -789,16 +788,34 @@ pub(super) fn is_safe_webhook_url(raw: &str) -> bool {
     }
 
     let lower = lower_pre;
-    !(lower == "localhost"
-        || lower.ends_with(".localhost")
-        || lower.ends_with(".local")
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return false;
+    }
+    let is_private_suffix = lower.ends_with(".local")
         || lower.ends_with(".internal")
         || lower.ends_with(".home.arpa")
         || lower.ends_with(".svc")
         || lower.ends_with(".lan")
         || lower.ends_with(".corp")
-        || lower.ends_with(".intranet")
-        || !lower.contains('.'))
+        || lower.ends_with(".intranet");
+    if is_private_suffix {
+        return std::env::var("FDAI_PRIVATE_ALLOWED_DOMAINS")
+            .ok()
+            .is_some_and(|raw| {
+                raw.split(',').any(|entry| {
+                    let pat = entry.trim().trim_end_matches('.').to_ascii_lowercase();
+                    if pat.is_empty() {
+                        return false;
+                    }
+                    if let Some(sfx) = pat.strip_prefix('.') {
+                        lower == sfx || lower.ends_with(&format!(".{sfx}"))
+                    } else {
+                        lower == pat || lower.ends_with(&format!(".{pat}"))
+                    }
+                })
+            });
+    }
+    lower.contains('.')
 }
 
 pub(super) fn validate_policy_object(val: &Value) -> Result<(), &'static str> {

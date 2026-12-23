@@ -1630,14 +1630,34 @@ fn verify_easy_auth_assertion_jwt(
     build_verified_identity_from_claims(&claims, group_ids)
 }
 
+fn load_rbac_group_ids_from_env() -> BTreeMap<OperatorRole, String> {
+    let mut group_ids = BTreeMap::new();
+    for (role, key) in [
+        (OperatorRole::Reader, "FDAI_RBAC_READERS_GROUP_ID"),
+        (OperatorRole::Contributor, "FDAI_RBAC_CONTRIBUTORS_GROUP_ID"),
+        (OperatorRole::Approver, "FDAI_RBAC_APPROVERS_GROUP_ID"),
+        (OperatorRole::Owner, "FDAI_RBAC_OWNERS_GROUP_ID"),
+        (OperatorRole::BreakGlass, "FDAI_RBAC_BREAK_GLASS_GROUP_ID"),
+    ] {
+        if let Ok(raw) = std::env::var(key) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() && !group_ids.values().any(|existing| existing == trimmed) {
+                group_ids.insert(role, trimmed.to_string());
+            }
+        }
+    }
+    group_ids
+}
+
 /// Verifies an internal HS256 Easy Auth assertion JWT minted by Console v1 using the shared
-/// HMAC secret (without requiring Entra JWKS network calls).
+/// HMAC secret (without requiring Entra JWKS network calls), honoring configured
+/// `FDAI_RBAC_*_GROUP_ID` Entra Security Group mappings.
 pub fn verify_easy_auth_assertion_jwt_for_secret(
     token: &str,
     secret: &str,
 ) -> Result<VerifiedOperatorIdentity, AuthError> {
-    let empty_groups = BTreeMap::new();
-    verify_easy_auth_assertion_jwt(token, secret, &empty_groups, unix_now_secs())
+    let group_ids = load_rbac_group_ids_from_env();
+    verify_easy_auth_assertion_jwt(token, secret, &group_ids, unix_now_secs())
 }
 
 #[cfg(test)]

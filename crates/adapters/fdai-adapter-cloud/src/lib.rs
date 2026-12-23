@@ -1662,10 +1662,22 @@ fn build_default_imds_token_url(resource: &str) -> String {
 }
 
 async fn try_workload_identity_token(resource: &str) -> Result<Option<CachedToken>, String> {
+    try_workload_identity_token_for_client_id(resource, None).await
+}
+
+pub(crate) async fn try_workload_identity_token_for_client_id(
+    resource: &str,
+    client_id_override: Option<&str>,
+) -> Result<Option<CachedToken>, String> {
     let Ok(token_file) = std::env::var("AZURE_FEDERATED_TOKEN_FILE") else {
         return Ok(None);
     };
-    let Some(client_id) = resolve_managed_identity_client_id() else {
+    let Some(client_id) = client_id_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(resolve_managed_identity_client_id)
+    else {
         return Ok(None);
     };
     let Ok(tenant_id) = std::env::var("AZURE_TENANT_ID") else {
@@ -1727,6 +1739,13 @@ async fn try_workload_identity_token(resource: &str) -> Result<Option<CachedToke
 
 /// Azure Container Apps / Azure App Service Managed Identity (`IDENTITY_ENDPOINT` + `IDENTITY_HEADER`).
 async fn try_aca_identity_endpoint_token(resource: &str) -> Result<Option<CachedToken>, String> {
+    try_aca_identity_endpoint_token_for_client_id(resource, None).await
+}
+
+pub(crate) async fn try_aca_identity_endpoint_token_for_client_id(
+    resource: &str,
+    client_id_override: Option<&str>,
+) -> Result<Option<CachedToken>, String> {
     let Ok(endpoint) = std::env::var("IDENTITY_ENDPOINT") else {
         return Ok(None);
     };
@@ -1738,7 +1757,11 @@ async fn try_aca_identity_endpoint_token(resource: &str) -> Result<Option<Cached
     if ep.is_empty() || hdr.is_empty() {
         return Ok(None);
     }
-    let client_id = resolve_managed_identity_client_id();
+    let client_id = client_id_override
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(resolve_managed_identity_client_id);
     let sep = if ep.contains('?') { '&' } else { '?' };
     let mut url = format!(
         "{ep}{sep}api-version=2019-08-01&resource={}",

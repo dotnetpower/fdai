@@ -639,13 +639,45 @@ pub(super) fn jsonrpc_err(id: Value, code: i32, message: &str, data: Value) -> V
     })
 }
 
+pub(super) fn resolve_gateway_base_url(headers: &HeaderMap) -> String {
+    let host = headers
+        .get("x-forwarded-host")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(',').next())
+        .map(str::trim)
+        .filter(|h| !h.is_empty() && !h.chars().any(char::is_control))
+        .or_else(|| {
+            headers
+                .get(header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|h| !h.is_empty() && !h.chars().any(char::is_control))
+        });
+    let Some(h) = host else {
+        return String::from("http://127.0.0.1:5290");
+    };
+    let scheme = headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(',').next())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| s == "https" || s == "http")
+        .unwrap_or_else(|| {
+            if headers.contains_key("x-ms-client-principal")
+                || headers.contains_key("x-arr-ssl")
+                || h.ends_with(".azurecontainerapps.io")
+            {
+                String::from("https")
+            } else {
+                String::from("http")
+            }
+        });
+    format!("{scheme}://{h}")
+}
+
 pub(super) async fn handle_mcp_get(headers: HeaderMap) -> Response {
     let gs = gateway_state().read().await;
-    let base_url = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(|h| format!("http://{h}"))
-        .unwrap_or_else(|| "http://127.0.0.1:5290".to_string());
+    let base_url = resolve_gateway_base_url(&headers);
     let payload = json!({
         "service": "fdai-labs-mcp-server",
         "transport": "streamable-http",
@@ -1116,11 +1148,7 @@ pub(super) async fn handle_mcp_post(
 
 pub(super) async fn handle_a2a_agent_card(headers: HeaderMap) -> Response {
     let gs = gateway_state().read().await;
-    let base_url = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(|h| format!("http://{h}"))
-        .unwrap_or_else(|| "http://127.0.0.1:5290".to_string());
+    let base_url = resolve_gateway_base_url(&headers);
     let card = build_agent_card_json(&gs, &base_url);
     json_gateway_response(StatusCode::OK, card)
 }

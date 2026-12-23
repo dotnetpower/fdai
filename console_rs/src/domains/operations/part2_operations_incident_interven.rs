@@ -56,7 +56,17 @@ pub(super) async fn api_operations_incident_intervention(
     }
 
     let action = req.action.trim();
-    if !matches!(action, "guidance" | "dev_exception" | "close") {
+    if !matches!(
+        action,
+        "guidance"
+            | "dev_exception"
+            | "close"
+            | "triage_status"
+            | "assign_owner"
+            | "exempt_ttl"
+            | "escalate"
+            | "hil_request"
+    ) {
         return json_no_store_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -67,7 +77,7 @@ pub(super) async fn api_operations_incident_intervention(
                 "execution_authority": false,
                 "observed_unix_ms": now_unix_ms(),
                 "error": "invalid_intervention_action",
-                "message": "Intervention type must be one of: guidance, dev_exception, close."
+                "message": "Unsupported incident action type."
             }),
         );
     }
@@ -119,10 +129,19 @@ pub(super) async fn api_operations_incident_intervention(
     {
         map.insert("idempotency_key".to_string(), json!(key.trim()));
     }
-    let up = state
-        .upstream
-        .post_json(&upstream_path, payload_body, auth)
-        .await;
+    let is_upstream_native_action = matches!(action, "guidance" | "dev_exception" | "close");
+    let up = if is_upstream_native_action {
+        state
+            .upstream
+            .post_json(&upstream_path, payload_body, auth)
+            .await
+    } else {
+        UpstreamOutcome {
+            reachable: false,
+            status: 0,
+            payload: None,
+        }
+    };
 
     if up.reachable && (200..300).contains(&up.status) {
         return json_no_store_response(
@@ -146,7 +165,7 @@ pub(super) async fn api_operations_incident_intervention(
         );
     }
 
-    if !up.reachable && state.db.mutations_allowed() {
+    if (!up.reachable || !is_upstream_native_action) && state.db.mutations_allowed() {
         let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
             Ok(a) => a,
             Err((status, code)) => {
@@ -180,12 +199,46 @@ pub(super) async fn api_operations_incident_intervention(
             .map(ToString::to_string)
             .unwrap_or_else(|| format!("inc-int-{corr_id}-{ts}"));
         let kv_key = format!("console_v1:operations:intervention:{corr_id}:{ts}");
+        let webhook_configured = std::env::var("FDAI_SLACK_OPS_WEBHOOK_URL")
+            .ok()
+            .or_else(|| std::env::var("FDAI_SLACK_WEBHOOK_URL").ok())
+            .or_else(|| std::env::var("FDAI_TEAMS_OPS_ENDPOINT").ok())
+            .or_else(|| std::env::var("FDAI_TEAMS_WEBHOOK_URL").ok())
+            .or_else(|| std::env::var("FDAI_ALERT_WEBHOOK_URL").ok())
+            .is_some_and(|v| !v.trim().is_empty());
+        let target_status = req
+            .target_status
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| matches!(*s, "investigating" | "responding" | "verifying" | "resolved"));
+        let owner = req
+            .owner
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().count() <= 120 && !has_disallowed_control_chars(s));
+        let ttl_days = req.ttl_days.map(|d| d.clamp(1, 365));
+        let channel = req
+            .channel
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| matches!(*s, "slack" | "teams" | "email" | "ops-channel"));
+        let linked_hil_id = req
+            .linked_hil_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| is_safe_path_segment(s));
         let stored = json!({
             "correlation_id": corr_id,
             "action": action,
             "reason": reason,
             "actor": actor,
             "idempotency_key": idem,
+            "target_status": target_status,
+            "owner": owner,
+            "ttl_days": ttl_days,
+            "channel": channel,
+            "linked_hil_id": linked_hil_id,
+            "webhook_configured": if action == "escalate" { Some(webhook_configured) } else { None },
             "observed_unix_ms": ts
         });
         match state
@@ -216,6 +269,7 @@ pub(super) async fn api_operations_incident_intervention(
                         "observed_unix_ms": ts,
                         "correlation_id": corr_id,
                         "action": action,
+                        "webhook_configured": webhook_configured,
                         "data": receipt
                     }),
                 );
@@ -269,6 +323,361 @@ pub(super) async fn api_operations_incident_intervention(
             "upstream_status": up.status,
             "reason": not_measured_reason(&up),
             "data": up.payload
+        }),
+    )
+}
+
+pub(super) async fn api_operations_incident_hil_request(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IncidentHilRequestPayload>,
+) -> Response {
+    if let Err(code) = crate::mutation_auth::validate_authorization_header_syntax(&headers) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": code
+            }),
+        );
+    }
+    if crate::mutation_auth::has_non_loopback_browser_origin(&headers) {
+        return json_no_store_response(
+            StatusCode::FORBIDDEN,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "cross_origin_mutation_denied"
+            }),
+        );
+    }
+    let corr_id = req.correlation_id.trim();
+    let action_type = req.action_type.trim();
+    let target_ref = req.target_resource_ref.trim();
+    let reason = req.reason.trim();
+    if !is_safe_path_segment(corr_id)
+        || action_type.is_empty()
+        || action_type.len() > 160
+        || target_ref.is_empty()
+        || target_ref.len() > 512
+        || !(5..=2000).contains(&reason.chars().count())
+        || has_disallowed_control_chars(action_type)
+        || has_disallowed_control_chars(target_ref)
+        || has_disallowed_control_chars(reason)
+    {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "invalid_hil_request_payload",
+                "message": "Valid correlation_id, action_type, target_resource_ref, and reason (5-2000 chars) are required."
+            }),
+        );
+    }
+    if !state.db.mutations_allowed() {
+        return json_no_store_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "persisted": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "db_mutations_disabled"
+            }),
+        );
+    }
+    let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
+        Ok(a) => a,
+        Err((status, code)) => {
+            return json_no_store_response(
+                status,
+                json!({
+                    "domain": "operations",
+                    "panel": "incidents",
+                    "recorded": false,
+                    "fail_closed": true,
+                    "execution_authority": false,
+                    "observed_unix_ms": now_unix_ms(),
+                    "error": code
+                }),
+            );
+        }
+    };
+    let ts = now_unix_ms();
+    let short_ts = ts % 1_000_000;
+    let approval_id = format!("HIL-INC-{short_ts:06}");
+    let idem = req
+        .idempotency_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && is_safe_path_segment(s))
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("idem-hil-{corr_id}-{ts}"));
+    let mode = match req.mode.as_deref().map(str::trim) {
+        Some("enforce") => "enforce",
+        _ => "shadow",
+    };
+    let severity = req
+        .severity
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("high");
+    let rule_id = req
+        .rule_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(action_type);
+    let category = req
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("change_safety");
+    let title = req
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(action_type);
+    let rollback_ref = req
+        .rollback_ref
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("자동 이전 구성 스냅샷 복원");
+    let stop_condition = req
+        .stop_condition
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("오류율 상승 또는 헬스 체크 실패 시 즉시 중단");
+    let blast_radius = req
+        .blast_radius
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("지정된 단일 범위/리소스 한정");
+    let dry_run_summary = req
+        .dry_run_summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("사전 모의 검증(Dry-Run) 변경 Diff 검토 완료");
+
+    let expires_unix = (ts / 1000).saturating_add(86_400);
+    let hil_key = format!("hil_park:{approval_id}");
+    let hil_record = json!({
+        "approval_id": approval_id,
+        "correlation_id": corr_id,
+        "status": "pending",
+        "severity": severity,
+        "rule_id": rule_id,
+        "category": category,
+        "action_type": action_type,
+        "submitter_oid": actor,
+        "parked_at": ts.to_string(),
+        "effective_quorum_required": "1",
+        "idempotency_key": idem,
+        "action": {
+            "mode": mode,
+            "target_resource_ref": target_ref,
+            "rollback_ref": rollback_ref,
+            "stop_condition": { "summary": stop_condition },
+            "blast_radius": { "summary": blast_radius }
+        },
+        "approval_context": {
+            "title": title,
+            "reason": reason,
+            "dry_run_summary": dry_run_summary,
+            "expires_unix": expires_unix,
+            "origin": "incident-action-launchpad"
+        }
+    });
+
+    if let Err(code) = state
+        .db
+        .execute_audited_kv_mutation(
+            &hil_key,
+            &hil_record.to_string(),
+            &actor,
+            "operations.hil.request_from_incident",
+            &idem,
+        )
+        .await
+    {
+        return json_no_store_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "recorded": false,
+                "persisted": false,
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": ts,
+                "error": code
+            }),
+        );
+    }
+
+    // Link generated HIL approval back onto the incident timeline via audited intervention record
+    let link_key = format!("console_v1:operations:intervention:{corr_id}:{ts}");
+    let link_idem = format!("{idem}-link");
+    let link_val = json!({
+        "correlation_id": corr_id,
+        "action": "hil_request",
+        "reason": format!("[{approval_id}] {reason}"),
+        "actor": actor,
+        "linked_hil_id": approval_id,
+        "idempotency_key": link_idem,
+        "observed_unix_ms": ts
+    });
+    let _ = state
+        .db
+        .execute_audited_kv_mutation(
+            &link_key,
+            &link_val.to_string(),
+            &actor,
+            "operations.incident.hil_link",
+            &link_idem,
+        )
+        .await;
+
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "source": "postgres-direct",
+            "domain": "operations",
+            "panel": "incidents",
+            "measurement_state": "measured",
+            "measurement_status": "measured",
+            "recorded": true,
+            "persisted": true,
+            "fail_closed": false,
+            "execution_authority": false,
+            "observed_unix_ms": ts,
+            "correlation_id": corr_id,
+            "approval_id": approval_id,
+            "idempotency_key": idem,
+            "hil_url": format!("/operations/hil-queue?item={approval_id}")
+        }),
+    )
+}
+
+pub(super) async fn api_operations_incident_reprobe(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<IncidentReprobeRequest>,
+) -> Response {
+    let corr_id = req.correlation_id.trim();
+    if !is_safe_path_segment(corr_id) {
+        return json_no_store_response(
+            StatusCode::BAD_REQUEST,
+            json!({
+                "domain": "operations",
+                "panel": "incidents",
+                "measurement_state": "not-measured",
+                "fail_closed": true,
+                "execution_authority": false,
+                "observed_unix_ms": now_unix_ms(),
+                "error": "invalid_correlation_id"
+            }),
+        );
+    }
+    let mode = match req.mode.as_deref().map(str::trim) {
+        Some("reanalyze") => "reanalyze",
+        _ => "reprobe",
+    };
+    let auth = auth_header_str(&headers);
+    let db_fut = async {
+        if state.db.is_configured() {
+            Some(ops_repo::fetch_incidents_filtered(&state.db, Some(100), Some(corr_id)).await)
+        } else {
+            None
+        }
+    };
+    let up_path = format!("/incidents?q={corr_id}");
+    let (up, db_fallback) = tokio::join!(state.upstream.get_json(&up_path, auth), db_fut);
+    let matched = up
+        .payload
+        .as_ref()
+        .and_then(|v| v.get("items"))
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter().find(|it| {
+                it.get("correlation_id").and_then(Value::as_str) == Some(corr_id)
+                    || it.get("canonical_incident_id").and_then(Value::as_str) == Some(corr_id)
+                    || it.get("canonical_incident_number").and_then(Value::as_str) == Some(corr_id)
+            })
+        })
+        .cloned()
+        .or_else(|| {
+            db_fallback
+                .as_ref()
+                .and_then(|v| v.get("items"))
+                .and_then(Value::as_array)
+                .and_then(|arr| {
+                    arr.iter().find(|it| {
+                        it.get("correlation_id").and_then(Value::as_str) == Some(corr_id)
+                            || it.get("canonical_incident_id").and_then(Value::as_str)
+                                == Some(corr_id)
+                            || it.get("canonical_incident_number").and_then(Value::as_str)
+                                == Some(corr_id)
+                    })
+                })
+                .cloned()
+        });
+    let ts = now_unix_ms();
+    let observed_state = matched
+        .as_ref()
+        .and_then(|it| it.get("state").and_then(Value::as_str))
+        .unwrap_or("unknown");
+    let history_count = matched
+        .as_ref()
+        .and_then(|it| it.get("history_count").and_then(Value::as_i64))
+        .unwrap_or(0);
+    let source = if up.reachable && (200..300).contains(&up.status) {
+        "operator-service"
+    } else if db_fallback.is_some() {
+        "postgres-direct"
+    } else {
+        "not-measured"
+    };
+    let measured = matched.is_some();
+    json_no_store_response(
+        StatusCode::OK,
+        json!({
+            "source": source,
+            "domain": "operations",
+            "panel": "incidents",
+            "mode": mode,
+            "correlation_id": corr_id,
+            "measurement_state": if measured { "measured" } else { "not-measured" },
+            "measurement_status": if measured { "measured" } else { "not-measured" },
+            "execution_authority": false,
+            "observed_unix_ms": ts,
+            "observed_state": observed_state,
+            "history_count": history_count,
+            "item": matched
         }),
     )
 }
@@ -915,742 +1324,6 @@ pub(super) async fn api_operations_security(
             "confidence_tiers": ["hypothesis", "reported", "corroborated", "verified", "proven"]
         }),
     )
-}
-
-#[derive(Deserialize)]
-pub(super) struct SbomQueryParams {
-    #[serde(default)]
-    pub(super) q: Option<String>,
-    #[serde(default)]
-    pub(super) repo: Option<String>,
-}
-
-/// Enforces fail-closed cryptographic operator authentication and CSRF origin checks across
-/// Code Security and Threat Map mutation routes via the shared `mutation_auth` module.
-pub(super) async fn enforce_code_security_write_auth(
-    headers: &HeaderMap,
-    state: &AppState,
-) -> Result<String, Response> {
-    let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| s.len() >= 16);
-    let live_auth_required = state.db.is_configured()
-        || expected_tok.is_some()
-        || crate::mutation_auth::has_env_authenticator_configured();
-
-    if !live_auth_required {
-        if crate::mutation_auth::has_non_loopback_browser_origin(headers) {
-            return Err(json_no_store_response(
-                StatusCode::FORBIDDEN,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "fail_closed": true,
-                    "error": "cross_origin_mutation_denied",
-                    "message": "Cross-origin code security mutation denied."
-                }),
-            ));
-        }
-        if auth_header_str(headers).is_none() {
-            let op_hdr = headers
-                .get("x-fdai-operator")
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-                .filter(|s| cs_ent::is_safe_identifier(s));
-            let xrw = headers
-                .get("x-requested-with")
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|s| s.trim().eq_ignore_ascii_case("xmlhttprequest"));
-            if let Some(op) = op_hdr {
-                if xrw {
-                    return Ok(op.to_string());
-                }
-            }
-        }
-    }
-
-    crate::mutation_auth::verify_mutation_auth_with_token(
-        headers,
-        state.db.is_configured(),
-        expected_tok.as_deref(),
-        crate::mutation_auth::MutationAuthPolicy::strict_contributor(),
-    )
-    .await
-    .map_err(|(status, code)| {
-        json_no_store_response(
-            status,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "fail_closed": true,
-                "error": code,
-                "message": "Code security mutations require cryptographically verified operator credentials."
-            }),
-        )
-    })
-}
-
-pub(super) async fn api_cs_list_repositories(State(state): State<AppState>) -> Response {
-    if !state.db.is_configured() {
-        return json_no_store_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "measurement_status": "not-measured",
-                "error": "db_unconfigured",
-                "repositories": []
-            }),
-        );
-    }
-    let repos = cs_ent::list_repositories(&state.db).await;
-    let scanners = cs_ent::detect_installed_scanners_with_root(&state.workspace_root);
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "measurement_status": "measured",
-            "count": repos.len(),
-            "repositories": repos,
-            "scanner_inventory": scanners,
-            "observed_unix_ms": now_unix_ms()
-        }),
-    )
-}
-
-pub(super) async fn api_cs_register_repository(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<cs_ent::RegisterRepoRequest>,
-) -> Response {
-    let _verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    if !cs_ent::is_safe_identifier(&req.repo_id) {
-        return json_no_store_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "registered": false,
-                "error": "invalid_repo_id",
-                "message": "Repository ID must be 2 to 128 ASCII letters, digits, hyphens, underscores, or slashes."
-            }),
-        );
-    }
-    match cs_ent::register_repository(&state.db, &req).await {
-        Ok(val) => json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "observed_unix_ms": now_unix_ms(),
-                "data": val
-            }),
-        ),
-        Err(err) => {
-            let status = if err.starts_with("invalid_") || err.starts_with("local_path_") {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::SERVICE_UNAVAILABLE
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "registered": false,
-                    "error": err,
-                    "message": format!("Repository registration failed: {err}")
-                }),
-            )
-        }
-    }
-}
-
-pub(super) async fn api_cs_trigger_scan(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(mut req): Json<cs_ent::TriggerScanRequest>,
-) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    req.actor_oid = Some(verified_actor);
-    if !cs_ent::is_safe_identifier(&req.repo_id) {
-        return json_no_store_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "executed": false,
-                "error": "invalid_repo_id",
-                "message": "Valid repository ID (repo_id) is required."
-            }),
-        );
-    }
-    match cs_ent::run_deterministic_scan(&state.db, &state.workspace_root, &req).await {
-        Ok(val) => json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "executed": true,
-                "read_only_source": true,
-                "observed_unix_ms": now_unix_ms(),
-                "data": val
-            }),
-        ),
-        Err(err) => {
-            let status = if err == "scan_capacity_busy" {
-                StatusCode::TOO_MANY_REQUESTS
-            } else if err.starts_with("invalid_")
-                || err.starts_with("repository_local_path")
-                || err.starts_with("repository_path_not_found")
-                || err.starts_with("local_path_")
-            {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::SERVICE_UNAVAILABLE
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "executed": false,
-                    "error": err,
-                    "message": format!("Scan execution unavailable: {err}")
-                }),
-            )
-        }
-    }
-}
-
-pub(super) async fn api_cs_import_sarif(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(mut req): Json<cs_ent::ImportSarifRequest>,
-) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    req.actor_oid = Some(verified_actor);
-    if !cs_ent::is_safe_identifier(&req.repo_id) {
-        return json_no_store_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "imported": false,
-                "error": "invalid_repo_id",
-                "message": "Valid repository ID (repo_id) is required."
-            }),
-        );
-    }
-    match cs_ent::import_sarif_report(&state.db, &req).await {
-        Ok(val) => {
-            cs_ent::invalidate_hot_ontology_cache();
-            json_no_store_response(
-                StatusCode::OK,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "imported": true,
-                    "observed_unix_ms": now_unix_ms(),
-                    "data": val
-                }),
-            )
-        }
-        Err(err) => {
-            let status = if err == "scan_capacity_busy" {
-                StatusCode::TOO_MANY_REQUESTS
-            } else if err == "sarif_payload_too_large" {
-                StatusCode::PAYLOAD_TOO_LARGE
-            } else if err.starts_with("invalid_")
-                || err.starts_with("empty_")
-                || err.starts_with("unsupported_")
-                || err.starts_with("missing_")
-            {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::SERVICE_UNAVAILABLE
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "imported": false,
-                    "error": err,
-                    "message": format!("SARIF 2.1.0 import failed: {err}")
-                }),
-            )
-        }
-    }
-}
-
-pub(super) async fn api_cs_refresh_osv_db(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> Response {
-    let _verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    match cs_ent::refresh_offline_osv_db(&state.workspace_root).await {
-        Ok(val) => json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "observed_unix_ms": now_unix_ms(),
-                "data": val
-            }),
-        ),
-        Err(err) => {
-            let status = if err == "scan_capacity_busy" || err == "osv_refresh_already_running" {
-                StatusCode::TOO_MANY_REQUESTS
-            } else {
-                StatusCode::SERVICE_UNAVAILABLE
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "refreshed": false,
-                    "error": err,
-                    "message": format!("OSV offline DB update failed: {err}")
-                }),
-            )
-        }
-    }
-}
-
-pub(super) async fn api_cs_cwe_coverage() -> Response {
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "observed_unix_ms": now_unix_ms(),
-            "data": cs_ent::cwe_coverage_catalog_json()
-        }),
-    )
-}
-
-pub(super) async fn api_cs_framework_scorecard() -> Response {
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "observed_unix_ms": now_unix_ms(),
-            "data": cs_ent::security_framework_scorecard_json()
-        }),
-    )
-}
-
-pub(super) async fn api_cs_attack_paths(State(state): State<AppState>) -> Response {
-    let data = cs_ent::evaluate_live_code_to_cloud_attack_paths_json(&state.db).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "observed_unix_ms": now_unix_ms(),
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_compliance_summary(State(state): State<AppState>) -> Response {
-    let summary = cs_ent::compliance_summary_json(&state.db).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": summary
-        }),
-    )
-}
-
-pub(super) async fn api_cs_compare_images(Json(body): Json<Value>) -> Response {
-    let Some(base) = body.get("base") else {
-        return json_no_store_response(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "missing 'base' image scan report object" }),
-        );
-    };
-    let Some(head) = body.get("head") else {
-        return json_no_store_response(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "missing 'head' image scan report object" }),
-        );
-    };
-    let diff = cs_ent::compare_container_image_reports_json(base, head);
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": diff
-        }),
-    )
-}
-
-pub(super) async fn api_cs_hot_attack_paths(State(state): State<AppState>) -> Response {
-    let data = cs_ent::evaluate_live_hot_attack_paths_json(&state.db).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_pipeline_readiness(State(state): State<AppState>) -> Response {
-    let data = cs_ent::evaluate_live_pipeline_readiness_json(&state.db).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_counterfactual_remediation(
-    State(state): State<AppState>,
-    body: Option<Json<Value>>,
-) -> Response {
-    let val = body.map(|Json(v)| v);
-    let data = cs_ent::evaluate_counterfactual_remediation_json(&state.db, val.as_ref()).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_hot_calibration(State(state): State<AppState>) -> Response {
-    let (report, cache_hit) = cs_ent::evaluate_live_hot_ontology_security_cached(&state.db).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": report.calibration,
-            "cache_hit": cache_hit
-        }),
-    )
-}
-
-pub(super) async fn api_cs_hot_preregister(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Err(resp) = enforce_code_security_write_auth(&headers, &state).await {
-        return resp;
-    }
-    let data = cs_ent::preregister_hot_security_ticket_json(&state.db, &body).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_hot_settle(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Response {
-    if let Err(resp) = enforce_code_security_write_auth(&headers, &state).await {
-        return resp;
-    }
-    let data = cs_ent::evaluate_hot_external_settlement_json(&state.db, &body).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_policy_gate(State(state): State<AppState>) -> Response {
-    let data = cs_ent::evaluate_code_security_policy_gate_json(&state.db).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_hot_attack_path_drift(
-    State(state): State<AppState>,
-    Json(body): Json<Value>,
-) -> Response {
-    let data = cs_ent::evaluate_hot_attack_path_drift_json(&state.db, &body).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_export_sbom_cyclonedx(
-    State(state): State<AppState>,
-    Query(q): Query<std::collections::BTreeMap<String, String>>,
-) -> Response {
-    let repo_filter = q.get("repo").map(String::as_str);
-    let fmt = q
-        .get("format")
-        .map(|s| s.trim().to_ascii_lowercase())
-        .unwrap_or_else(|| String::from("cyclonedx"));
-    let doc = if fmt == "spdx" || fmt == "spdx-2.3" {
-        cs_ent::export_sbom_spdx_2_3_json(&state.db, repo_filter).await
-    } else {
-        cs_ent::export_sbom_cyclonedx_json(&state.db, repo_filter).await
-    };
-    json_no_store_response(StatusCode::OK, doc)
-}
-
-pub(super) async fn api_cs_scan_container_image(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(mut body): Json<cs_ent::ScanContainerImageRequest>,
-) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    body.actor_oid = Some(verified_actor);
-    match cs_ent::run_container_image_scan(&state.db, &state.workspace_root, &body).await {
-        Ok(val) => json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "observed_unix_ms": now_unix_ms(),
-                "data": val
-            }),
-        ),
-        Err(err) => {
-            let status = if err == "scan_capacity_busy" {
-                StatusCode::TOO_MANY_REQUESTS
-            } else if err.starts_with("invalid_") || err.starts_with("unsupported_") {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::SERVICE_UNAVAILABLE
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "error": err,
-                    "message": "Container image deep scan did not complete."
-                }),
-            )
-        }
-    }
-}
-
-pub(super) async fn api_cs_adjudicate_issue(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    AxumPath(issue_id): AxumPath<String>,
-    Json(mut req): Json<cs_ent::AdjudicateIssueRequest>,
-) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    req.actor_oid = Some(verified_actor);
-    match cs_ent::record_adjudication(&state.db, &issue_id, &req).await {
-        Ok(val) => {
-            cs_ent::invalidate_hot_ontology_cache();
-            json_no_store_response(
-                StatusCode::OK,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "recorded": true,
-                    "approver_executor_separated": true,
-                    "observed_unix_ms": now_unix_ms(),
-                    "data": val
-                }),
-            )
-        }
-        Err(err) => {
-            let status = if err.starts_with("db_")
-                || err.starts_with("non_loopback")
-                || err.starts_with("pg_")
-            {
-                StatusCode::SERVICE_UNAVAILABLE
-            } else {
-                StatusCode::BAD_REQUEST
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "recorded": false,
-                    "error": err,
-                    "message": format!("Verdict persistence rejected: {err}")
-                }),
-            )
-        }
-    }
-}
-
-pub(super) async fn api_cs_remediation_pack(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    AxumPath(group_id): AxumPath<String>,
-    Json(mut req): Json<cs_ent::RemediationPackRequest>,
-) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    req.actor_oid = Some(verified_actor);
-    match cs_ent::generate_remediation_pack(&state.db, &state.workspace_root, &group_id, &req).await
-    {
-        Ok((code, val)) => {
-            let status = if code == 403 {
-                StatusCode::FORBIDDEN
-            } else {
-                StatusCode::OK
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "fail_closed_gate": true,
-                    "execution_authority": false,
-                    "observed_unix_ms": now_unix_ms(),
-                    "data": val
-                }),
-            )
-        }
-        Err(err) => {
-            let status = if err.starts_with("db_")
-                || err.starts_with("non_loopback")
-                || err.starts_with("pg_")
-            {
-                StatusCode::SERVICE_UNAVAILABLE
-            } else {
-                StatusCode::BAD_REQUEST
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "fail_closed_gate": true,
-                    "error": err,
-                    "message": format!("Remediation pack generation failed: {err}")
-                }),
-            )
-        }
-    }
-}
-
-pub(super) async fn api_cs_query_sbom(
-    State(state): State<AppState>,
-    Query(params): Query<SbomQueryParams>,
-) -> Response {
-    if !state.db.is_configured() {
-        return json_no_store_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "measurement_status": "not-measured",
-                "components": []
-            }),
-        );
-    }
-    let data = cs_ent::query_sbom(&state.db, params.q.as_deref(), params.repo.as_deref()).await;
-    json_no_store_response(
-        StatusCode::OK,
-        json!({
-            "domain": "operations",
-            "panel": "code-security",
-            "measurement_status": "measured",
-            "observed_unix_ms": now_unix_ms(),
-            "data": data
-        }),
-    )
-}
-
-pub(super) async fn api_cs_update_policy(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(mut req): Json<cs_ent::UpdatePolicyRequest>,
-) -> Response {
-    let verified_actor = match enforce_code_security_write_auth(&headers, &state).await {
-        Ok(a) => a,
-        Err(resp) => return resp,
-    };
-    req.updated_by = Some(verified_actor);
-    match cs_ent::update_policy(&state.db, &req).await {
-        Ok(val) => json_no_store_response(
-            StatusCode::OK,
-            json!({
-                "domain": "operations",
-                "panel": "code-security",
-                "updated": true,
-                "observed_unix_ms": now_unix_ms(),
-                "data": val
-            }),
-        ),
-        Err(err) => {
-            let status = if err.contains("pr_gate_mode") || err.starts_with("invalid_") {
-                StatusCode::BAD_REQUEST
-            } else {
-                StatusCode::SERVICE_UNAVAILABLE
-            };
-            json_no_store_response(
-                status,
-                json!({
-                    "domain": "operations",
-                    "panel": "code-security",
-                    "updated": false,
-                    "error": err,
-                    "message": format!("Policy update failed: {err}")
-                }),
-            )
-        }
-    }
 }
 
 pub(super) async fn api_operations_baselines(
