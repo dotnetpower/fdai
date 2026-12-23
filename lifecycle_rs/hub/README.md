@@ -1,7 +1,7 @@
 # FDAI Lifecycle Hub (`lifecycle_rs/hub`)
 
 Pure-Rust Axum server for the FDAI Lifecycle Hub (`fdai-hub`). It provides the local and managed
-fleet UI, the 4-step Azure Setup Wizard (`/setup`) with 2x2 same-region runtime/database planning
+fleet UI, the 4-step FDAI Setup Wizard (`/setup`) with 2x2 same-region runtime/database planning
 and 3-tier enterprise resource naming, and signed installation enrollment and upgrade workflows.
 
 For step-by-step installation across a local PC, an Azure Linux VM (via SSH or Bastion tunnel), or
@@ -31,7 +31,7 @@ cargo run --locked -p fdai-hub -- --check
 | Path | Purpose |
 |------|---------|
 | `/` and `/deploy` | Lifecycle Hub fleet UI and Deploy Center |
-| `/setup` | 4-step Azure Setup Wizard (runtime, DB, org prefix, enterprise naming preview, dry-run/live deploy) |
+| `/setup` | 4-step FDAI Setup Wizard (runtime, DB, org prefix, enterprise naming preview, dry-run/live deploy) |
 | `/setup/api/naming/preview` | Server-side ARM validation and full pre-creation resource name preview |
 | `/healthz` | Liveness endpoint |
 
