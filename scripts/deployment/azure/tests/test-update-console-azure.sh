@@ -1,0 +1,387 @@
+#!/usr/bin/env bash
+# Synthetic mock regression suite for update-console-azure.sh and publish-console-release.sh
+# (zero live Azure or network calls).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
+SCRIPTS_DIR="$ROOT/scripts/deployment/azure"
+TMPDIR_TEST="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR_TEST"' EXIT
+
+echo "[test] 1. Syntax checks (bash -n)"
+bash -n "$SCRIPTS_DIR/update-console-azure.sh"
+bash -n "$SCRIPTS_DIR/publish-console-release.sh"
+
+echo "[test] 2. CLI input validation (leading hyphen RG, invalid component)"
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group -evil --dry-run 2>/dev/null; then
+  echo "FAIL: leading-hyphen --resource-group must fail" >&2
+  exit 1
+fi
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-ok --only unknown-app --dry-run 2>/dev/null; then
+  echo "FAIL: invalid --only component must fail" >&2
+  exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# Shared mock toolchain (az, curl, kubectl)
+# ---------------------------------------------------------------------------
+MOCK_BIN="$TMPDIR_TEST/bin"
+STATE_DIR="$TMPDIR_TEST/state"
+mkdir -p "$MOCK_BIN" "$STATE_DIR"
+
+DG_OLD="sha256:1111111111111111111111111111111111111111111111111111111111111111"
+DG_CORE="sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+DG_OP="sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+DG_WEB="sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+DG_MIG="sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+
+write_catalog() {
+  local expires_at="$1"
+  local file="$2"
+  local m_old m_new m_rec
+  m_old="$(jq -cn --arg dg "$DG_OLD" '{
+    schema_version:"fdai.application-release.v1", release_id:"1.2.0",
+    source_commit:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", schema_target:10,
+    distributions:{oci:{registry:"pubfdai.azurecr.io", anonymous_pull:true}},
+    images:[
+      {component:"core-control-plane", repository:"fdai-core-control-plane", image_digest:$dg},
+      {component:"operator-service", repository:"fdai-operator-service", image_digest:$dg},
+      {component:"console-v1", repository:"fdai-console-v1", image_digest:$dg}
+    ]
+  }')"
+  m_new="$(jq -cn --arg c "$DG_CORE" --arg o "$DG_OP" --arg w "$DG_WEB" --arg m "$DG_MIG" '{
+    schema_version:"fdai.application-release.v1", release_id:"1.10.0",
+    source_commit:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", schema_target:12,
+    distributions:{oci:{registry:"pubfdai.azurecr.io", anonymous_pull:true}},
+    images:[
+      {component:"core-control-plane", repository:"fdai-core-control-plane", image_digest:$c},
+      {component:"operator-service", repository:"fdai-operator-service", image_digest:$o},
+      {component:"console-v1", repository:"fdai-console-v1", image_digest:$w},
+      {component:"pg-migrator", repository:"fdai-pg-migrator", image_digest:$m}
+    ]
+  }')"
+  m_rec="$(jq -cn --arg dg "$DG_WEB" '{
+    schema_version:"fdai.application-release.v1", release_id:"9.0.0",
+    source_commit:"cccccccccccccccccccccccccccccccccccccccc", schema_target:99,
+    distributions:{oci:{registry:"pubfdai.azurecr.io", anonymous_pull:true}},
+    images:[
+      {component:"core-control-plane", repository:"fdai-core-control-plane", image_digest:$dg},
+      {component:"operator-service", repository:"fdai-operator-service", image_digest:$dg},
+      {component:"console-v1", repository:"fdai-console-v1", image_digest:$dg}
+    ]
+  }')"
+  jq -cn \
+    --arg exp "$expires_at" \
+    --arg m_old "$m_old" --arg m_new "$m_new" --arg m_rec "$m_rec" \
+    '{
+      schema_version: "fdai.release-catalog-export.v1",
+      expires_at: $exp,
+      channels: { RELEASE: ["1.2.0", "1.10.0", "9.0.0"] },
+      releases: [
+        { id: "1.2.0", published_at: "2026-01-01T00:00:00Z", recalled_at: null, channels: ["RELEASE"], manifest: $m_old },
+        { id: "1.10.0", published_at: "2026-06-01T00:00:00Z", recalled_at: null, channels: ["RELEASE"], manifest: $m_new },
+        { id: "9.0.0", published_at: "2026-07-01T00:00:00Z", recalled_at: "2026-07-02T00:00:00Z", channels: ["RELEASE"], manifest: $m_rec }
+      ]
+    }' > "$file"
+}
+
+cat > "$MOCK_BIN/curl" <<'MOCK_CURL'
+#!/usr/bin/env bash
+set -euo pipefail
+out_file=""
+url=""
+write_out=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -o) out_file="$2"; shift 2 ;;
+    -w) write_out="$2"; shift 2 ;;
+    -H|-m|--connect-timeout|--max-time|--retry|--retry-delay|--proto|--data-binary|-X) shift 2 ;;
+    -fsSL|-fsS|-sS|--http1.1|--tlsv1.2) shift ;;
+    http://*|https://*) url="$1"; shift ;;
+    *) shift ;;
+  esac
+done
+if [[ "$url" == *"/v1/catalog/export" ]]; then
+  if [[ -n "$out_file" ]]; then
+    cp "$MOCK_CATALOG_FILE" "$out_file"
+  else
+    cat "$MOCK_CATALOG_FILE"
+  fi
+  exit 0
+fi
+if [[ "$url" == *"/healthz" || "$url" == *"/readyz" ]]; then
+  code="${MOCK_HEALTH_CODE:-200}"
+  printf '%s' "$code"
+  exit 0
+fi
+exit 0
+MOCK_CURL
+chmod +x "$MOCK_BIN/curl"
+
+cat > "$MOCK_BIN/az" <<'MOCK_AZ'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "AZ: $*" >> "$MOCK_LOG"
+
+case "$*" in
+  "account set "*) exit 0 ;;
+  "account show --query id -o tsv") echo "11111111-2222-3333-4444-555555555555" ;;
+  "group exists "*) echo "true" ;;
+  "containerapp list "*)
+    if [[ "${MOCK_MODE:-aca}" == "aks" ]]; then
+      echo "[]"
+    else
+      cat "$MOCK_ACA_LIST"
+    fi
+    ;;
+  "containerapp show "*)
+    app=""
+    args=("$@")
+    for ((i=0; i<${#args[@]}; i++)); do
+      if [[ "${args[$i]}" == "-n" ]]; then app="${args[$((i+1))]}"; fi
+    done
+    img="$(cat "$STATE_DIR/img_${app}" 2>/dev/null || echo "")"
+    jq -cn --arg img "$img" '{
+      provisioningState: "Succeeded",
+      latestRevisionName: "rev-002",
+      latestReadyRevisionName: "rev-002",
+      template: { containers: [{ image: $img }] }
+    }'
+    ;;
+  "containerapp update "*)
+    app="" img=""
+    args=("$@")
+    for ((i=0; i<${#args[@]}; i++)); do
+      if [[ "${args[$i]}" == "-n" ]]; then app="${args[$((i+1))]}"; fi
+      if [[ "${args[$i]}" == "--image" ]]; then img="${args[$((i+1))]}"; fi
+    done
+    if [[ "${MOCK_FAIL_APP:-}" == "$app" && "$img" != *"${DG_OLD:-}"* ]]; then
+      exit 1
+    fi
+    printf '%s' "$img" > "$STATE_DIR/img_${app}"
+    ;;
+  "containerapp secret show "*) echo "postgresql://user:pass@pg:5432/fdai" ;;
+  "containerapp job delete "*) exit 0 ;;
+  "containerapp job start "*) echo "exec-001" ;;
+  "containerapp job execution show "*) echo "Succeeded" ;;
+  "rest --method PUT "*) exit 0 ;;
+  "acr list --query [?name=="*) echo "rg-fdai-mock" ;;
+  "acr list -g "*) echo "custacr123" ;;
+  "acr show -g "*" -n "*)
+    jq -cn --arg pub "${MOCK_ACR_PUBLIC:-Enabled}" '{loginServer:"custacr123.azurecr.io", publicNetworkAccess:$pub}'
+    ;;
+  "acr show -n "*" --query loginServer"*) echo "pubfdai.azurecr.io" ;;
+  "acr show -n "*" --query {sku:sku.name"*) echo '{"sku":"Standard","anon":true}' ;;
+  "acr update "*) exit 0 ;;
+  "acr import "*) exit 0 ;;
+  "acr manifest list-metadata "*) echo "" ;;
+  "aks list "*)
+    if [[ "${MOCK_MODE:-aca}" == "aks" ]]; then echo "aks-fdai-mock"; else echo ""; fi
+    ;;
+  "aks get-credentials "*) exit 0 ;;
+  *) exit 0 ;;
+esac
+MOCK_AZ
+chmod +x "$MOCK_BIN/az"
+
+cat > "$MOCK_BIN/kubectl" <<'MOCK_KUBECTL'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "KUBECTL: $*" >> "$MOCK_LOG"
+case "$*" in
+  *"get deployment fdai-lifecycle-agent"*)
+    [[ "${MOCK_AGENT:-0}" == "1" ]] && exit 0 || exit 1
+    ;;
+  *"get deployment "*" -o jsonpath={.spec.template.spec.containers[0].image}"*)
+    dep="$(awk '{for(i=1;i<=NF;i++) if($i=="deployment"){print $(i+1); exit}}' <<<"$*")"
+    cat "$STATE_DIR/k8s_${dep}"
+    ;;
+  *"get deployment "*" -o jsonpath={.metadata.annotations"*)
+    echo "1"
+    ;;
+  *"get deployment/"*" -o json"*)
+    dep="$(awk '{for(i=1;i<=NF;i++) if($i ~ /^deployment\//){sub(/^deployment\//,"",$i); print $i; exit}}' <<<"$*")"
+    img="$(cat "$STATE_DIR/k8s_${dep}")"
+    jq -cn --arg img "$img" '{
+      metadata:{generation:2},
+      spec:{replicas:1, template:{spec:{containers:[{image:$img}]}}},
+      status:{observedGeneration:2, availableReplicas:1}
+    }'
+    ;;
+  *"set image deployment/"*)
+    dep="$(awk '{for(i=1;i<=NF;i++) if($i ~ /^deployment\//){sub(/^deployment\//,"",$i); print $i; exit}}' <<<"$*")"
+    spec="${@: -1}"
+    img="${spec#*=}"
+    printf '%s' "$img" > "$STATE_DIR/k8s_${dep}"
+    ;;
+  *"apply -f -"*)
+    cat >/dev/null
+    exit 0
+    ;;
+  *"rollout status "*|*"delete job "*|*"wait --for=condition=complete"*)
+    exit 0
+    ;;
+  *) exit 0 ;;
+esac
+MOCK_KUBECTL
+chmod +x "$MOCK_BIN/kubectl"
+
+write_aca_list() {
+  local core_img="$1" op_img="$2" web_img="$3" with_agent="${4:-0}"
+  local agent_arr='[]'
+  if [[ "$with_agent" == "1" ]]; then
+    agent_arr='[{"name":"ca-fdai-lifecycle-agent","location":"koreacentral","properties":{"environmentId":"/env/1","template":{"containers":[{"image":"custacr123.azurecr.io/fdai-lifecycle-agent:1.2.0"}]}}}]'
+  fi
+  jq -cn \
+    --arg ci "$core_img" --arg oi "$op_img" --arg wi "$web_img" \
+    --argjson extra "$agent_arr" '
+    [
+      {
+        name: "ca-custom-core", location: "koreacentral",
+        identity: { userAssignedIdentities: { "/uami/core": {} } },
+        properties: { environmentId: "/env/1", latestReadyRevisionName: "rev-001", template: { containers: [{ image: $ci }] } }
+      },
+      {
+        name: "ca-custom-ops", location: "koreacentral",
+        identity: { userAssignedIdentities: { "/uami/ops": {} } },
+        properties: { environmentId: "/env/1", latestReadyRevisionName: "rev-001", template: { containers: [{ image: $oi }] } }
+      },
+      {
+        name: "ca-custom-web", location: "koreacentral",
+        identity: { userAssignedIdentities: { "/uami/web": {} } },
+        properties: {
+          environmentId: "/env/1", latestReadyRevisionName: "rev-001",
+          configuration: { ingress: { fqdn: "console.example.invalid" } },
+          template: { containers: [{ image: $wi }] }
+        }
+      }
+    ] + $extra
+  ' > "$MOCK_ACA_LIST"
+}
+
+export PATH="$MOCK_BIN:$PATH"
+export STATE_DIR
+export MOCK_CATALOG_FILE="$TMPDIR_TEST/catalog.json"
+export MOCK_ACA_LIST="$TMPDIR_TEST/aca-list.json"
+export MOCK_LOG="$TMPDIR_TEST/mock.log"
+export DG_OLD
+
+# --- Test 3: Expired catalog rejected ---
+echo "[test] 3. Expired catalog rejected fail-closed"
+write_catalog "2020-01-01T00:00:00Z" "$MOCK_CATALOG_FILE"
+write_aca_list "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "custacr123.azurecr.io/fdai-operator-service:1.2.0" "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>/dev/null; then
+  echo "FAIL: expired catalog should fail" >&2
+  exit 1
+fi
+
+# --- Test 4: Latest non-recalled SemVer selection + dry-run ---
+echo "[test] 4. Latest non-recalled SemVer (1.10.0 over 1.2.0, skipping recalled 9.0.0) + dry-run"
+write_catalog "2099-01-01T00:00:00Z" "$MOCK_CATALOG_FILE"
+: > "$MOCK_LOG"
+dry_out="$(bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run)"
+grep -q "Target Release   : 1.10.0" <<<"$dry_out"
+grep -q "ca-custom-web" <<<"$dry_out"
+grep -q "fdai-pg-migrator@${DG_MIG}" <<<"$dry_out"
+! grep -q "containerapp update" "$MOCK_LOG"
+
+# --- Test 5: Full 3-service ACA update + Private ACR toggle/restore + migrator job ---
+echo "[test] 5. Full ACA update with Private ACR restore, migrator job, and sequential rollout"
+: > "$MOCK_LOG"
+MOCK_ACR_PUBLIC="Disabled" MOCK_HEALTH_CODE="200" \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null
+grep -q "acr update -g rg-fdai-mock -n custacr123 --public-network-enabled true" "$MOCK_LOG"
+grep -q "acr update -g rg-fdai-mock -n custacr123 --public-network-enabled false" "$MOCK_LOG"
+grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-pg-migrator@${DG_MIG}" "$MOCK_LOG"
+grep -q "containerapp job start -g rg-fdai-mock -n caj-fdai-update-migrate" "$MOCK_LOG"
+grep -q "containerapp update -g rg-fdai-mock -n ca-custom-core --image custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" "$MOCK_LOG"
+grep -q "containerapp update -g rg-fdai-mock -n ca-custom-ops --image custacr123.azurecr.io/fdai-operator-service@${DG_OP}" "$MOCK_LOG"
+grep -q "containerapp update -g rg-fdai-mock -n ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
+
+# --- Test 6: Single-component --only console-v1 update ---
+echo "[test] 6. Single-component --only console-v1 updates only console app"
+: > "$MOCK_LOG"
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --skip-migrations --yes >/dev/null
+grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
+! grep -q "ca-custom-core" "$MOCK_LOG"
+! grep -q "ca-custom-ops" "$MOCK_LOG"
+
+# --- Test 7: Direct anonymous pull mode (--direct-pull) ---
+echo "[test] 7. Direct anonymous pull skips ACR import and pulls from pubfdai.azurecr.io"
+: > "$MOCK_LOG"
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --direct-pull --skip-migrations --yes >/dev/null
+! grep -q "acr import" "$MOCK_LOG"
+grep -q "ca-custom-web --image pubfdai.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
+
+# --- Test 8: No-op when already on target digest ---
+echo "[test] 8. No-op when already running target digests"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" \
+  "custacr123.azurecr.io/fdai-operator-service@${DG_OP}" \
+  "custacr123.azurecr.io/fdai-console-v1@${DG_WEB}"
+: > "$MOCK_LOG"
+noop_out="$(bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes)"
+grep -q "already running release '1.10.0'" <<<"$noop_out"
+! grep -q "containerapp update" "$MOCK_LOG"
+
+# --- Test 9: Downgrade guard + --allow-rollback ---
+echo "[test] 9. Downgrade blocked by default, allowed with --allow-rollback"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:2.0.0" \
+  "custacr123.azurecr.io/fdai-operator-service:2.0.0" \
+  "custacr123.azurecr.io/fdai-console-v1:2.0.0"
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>/dev/null; then
+  echo "FAIL: downgrade without --allow-rollback must be blocked" >&2
+  exit 1
+fi
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --allow-rollback --dry-run >/dev/null
+
+# --- Test 10: Lifecycle Agent conflict guard ---
+echo "[test] 10. Lifecycle Agent conflict blocked by default, allowed with --override-lifecycle-agent"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0" 1
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>/dev/null; then
+  echo "FAIL: lifecycle agent conflict must be blocked by default" >&2
+  exit 1
+fi
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --override-lifecycle-agent --dry-run >/dev/null
+
+# --- Test 11: Automatic rollback when console-v1 fails after core & operator updated ---
+echo "[test] 11. Automatic rollback restores core & operator when console-v1 fails"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" \
+  "custacr123.azurecr.io/fdai-operator-service@${DG_OLD}" \
+  "custacr123.azurecr.io/fdai-console-v1@${DG_OLD}"
+: > "$MOCK_LOG"
+if MOCK_FAIL_APP="ca-custom-web" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --skip-migrations --yes 2>/dev/null; then
+  echo "FAIL: failed console rollout must return non-zero" >&2
+  exit 1
+fi
+grep -q "ca-custom-ops --image custacr123.azurecr.io/fdai-operator-service@${DG_OLD}" "$MOCK_LOG"
+grep -q "ca-custom-core --image custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" "$MOCK_LOG"
+
+# --- Test 12: AKS runtime full + single-component update ---
+echo "[test] 12. AKS runtime discovery, migrator job, and single-component update"
+printf '%s' "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" > "$STATE_DIR/k8s_fdai-core-control-plane"
+printf '%s' "custacr123.azurecr.io/fdai-operator-service:1.2.0" > "$STATE_DIR/k8s_fdai-operator-service"
+printf '%s' "custacr123.azurecr.io/fdai-console-v1:1.2.0" > "$STATE_DIR/k8s_fdai-console-v1"
+: > "$MOCK_LOG"
+MOCK_MODE="aks" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --yes >/dev/null
+grep -q "KUBECTL: -n fdai apply -f -" "$MOCK_LOG"
+grep -q "KUBECTL: -n fdai set image deployment/fdai-console-v1 console-v1=custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
+! grep -q "set image deployment/fdai-core-control-plane" "$MOCK_LOG"
+
+# --- Test 13: publish-console-release.sh --dry-run includes pg-migrator & anonymous_pull ---
+echo "[test] 13. publish-console-release.sh --dry-run emits pg-migrator and anonymous_pull=true"
+pub_out="$(bash "$SCRIPTS_DIR/publish-console-release.sh" \
+  --release-hub-url https://hub.msfdai.com \
+  --acr pubfdai \
+  --version 1.11.0 \
+  --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+  --dry-run)"
+grep -q '"component": "pg-migrator"' <<<"$pub_out"
+grep -q '"anonymous_pull": true' <<<"$pub_out"
+
+echo "[test] PASS: all 13 synthetic update-console-azure and publish-console-release checks passed."

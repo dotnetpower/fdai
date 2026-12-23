@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Generic, customer-agnostic Release Hub publisher for the Pure-Rust FDAI Console 3-service stack
-# (fdai-console-v1 + fdai-operator-service + fdai-core-control-plane).
+# Generic, customer-agnostic Release Hub publisher for the Pure-Rust FDAI Console stack
+# (fdai-console-v1 + fdai-operator-service + fdai-core-control-plane + fdai-pg-migrator).
 #
-# Resolves immutable sha256 image digests from ACR (optionally building & pushing first and/or
-# mirroring into a target installation ACR), uploads OCI manifests, registers a signed
-# `fdai.application-release.v1` release on Release Hub, publishes to DEV, and optionally promotes
-# to RELEASE_CANDIDATE / RELEASE.
+# Resolves immutable sha256 image digests from ACR (optionally building & pushing first,
+# ensuring anonymous pull on Standard/Premium ACR, and/or mirroring into a target ACR),
+# uploads OCI manifests, registers a signed `fdai.application-release.v1` release on
+# Release Hub, publishes to DEV, and optionally promotes to RELEASE_CANDIDATE / RELEASE.
 #
 # Usage:
 #   scripts/deployment/azure/publish-console-release.sh \
@@ -25,6 +25,7 @@
 #     [--canary-observations-json <json-array>] \
 #     [--trivy-scan] \
 #     [--buildx-cache-scope <scope>] \
+#     [--no-anonymous-pull] \
 #     [--skip-build] \
 #     [--dry-run]
 
@@ -49,8 +50,10 @@ MIN_HEALTHY_CANARIES=""
 CANARY_OBSERVATIONS_JSON=""
 TRIVY_SCAN=0
 BUILDX_CACHE_SCOPE=""
+ENABLE_ANONYMOUS_PULL=1
 SKIP_BUILD=0
 DRY_RUN=0
+PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -70,6 +73,7 @@ while [[ $# -gt 0 ]]; do
     --canary-observations-json) CANARY_OBSERVATIONS_JSON="$2"; shift 2 ;;
     --trivy-scan) TRIVY_SCAN=1; shift ;;
     --buildx-cache-scope) BUILDX_CACHE_SCOPE="$2"; shift 2 ;;
+    --no-anonymous-pull) ENABLE_ANONYMOUS_PULL=0; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
@@ -204,6 +208,46 @@ if [[ -z "$ACR_LOGIN" ]]; then
   exit 1
 fi
 
+ensure_acr_anonymous_pull() {
+  local acr="$1"
+  [[ "$ENABLE_ANONYMOUS_PULL" -eq 1 && "$DRY_RUN" -eq 0 ]] || return 0
+  local info sku anon
+  info="$(az acr show -n "$acr" --query '{sku:sku.name,anon:anonymousPullEnabled}' -o json 2>/dev/null || echo '{}')"
+  sku="$(jq -r '.sku // empty' <<<"$info")"
+  anon="$(jq -r '.anon // false' <<<"$info")"
+  if [[ "$anon" == "true" ]]; then
+    echo "[publish-console-release] ACR '${acr}' already has anonymous pull enabled."
+    return 0
+  fi
+  if [[ "$sku" == "Standard" || "$sku" == "Premium" ]]; then
+    if az acr update -n "$acr" --anonymous-pull-enabled true -o none 2>/dev/null; then
+      echo "[publish-console-release] Enabled anonymous pull on ACR '${acr}' (sku=${sku})."
+    else
+      echo "[publish-console-release] WARNING: could not enable anonymous pull on ACR '${acr}' (check RBAC); cross-tenant anonymous import may require manual enablement." >&2
+    fi
+  else
+    echo "[publish-console-release] WARNING: ACR '${acr}' SKU '${sku:-unknown}' does not support anonymous pull (requires Standard or Premium)." >&2
+  fi
+}
+
+build_migrator_sql() {
+  local mdir="$ROOT/migrations"
+  printf 'CREATE EXTENSION IF NOT EXISTS pgcrypto;\nCREATE EXTENSION IF NOT EXISTS "uuid-ossp";\nCREATE EXTENSION IF NOT EXISTS vector;\n'
+  local ordered rel
+  ordered="$({
+    jq -r '.files[]' "$mdir/0000_execution_order.json"
+    find "$mdir" -maxdepth 1 -type f -name '00[0-9][0-9]_*.sql' ! -name '0000_*' ! -name '0001_*' -printf '%f\n' | sort
+  } | awk '!seen[$0]++')"
+  while IFS= read -r rel; do
+    [[ -n "$rel" && -f "$mdir/$rel" ]] || continue
+    printf '\n-- %s\n' "$rel"
+    cat "$mdir/$rel"
+    printf '\n'
+  done <<<"$ordered"
+}
+
+ensure_acr_anonymous_pull "$ACR_NAME"
+
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   if [[ "$ALREADY_REGISTERED" -gt 0 ]]; then
     echo "ERROR: release '${VERSION}' is already registered on Release Hub (releases are immutable). Use --skip-build to promote an existing release or choose a new SemVer." >&2
@@ -248,6 +292,45 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       fi
       docker push "$full_tag"
     done
+
+    # Build and push fdai-pg-migrator so remote updates work without a local git checkout
+    mig_work="$(mktemp -d /tmp/fdai-publish-migrator-XXXXXX)"
+    trap 'rm -rf "${mig_work:-}"' EXIT
+    build_migrator_sql > "$mig_work/migrations.sql"
+    cat > "$mig_work/run-migrations.sh" <<'MIG_SH_EOF'
+#!/bin/sh
+set -eu
+if [ -n "${FDAI_DATABASE_URL:-}" ]; then
+  psql "$FDAI_DATABASE_URL" -q -v ON_ERROR_STOP=0 -f /tmp/fdai-migrations.sql
+  TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
+else
+  for _ in $(seq 1 40); do
+    if pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" >/dev/null 2>&1; then
+      break
+    fi
+    sleep 3
+  done
+  pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"
+  psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q -v ON_ERROR_STOP=0 -f /tmp/fdai-migrations.sql
+  TABLE_COUNT="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
+fi
+echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"
+echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
+MIG_SH_EOF
+    chmod 0755 "$mig_work/run-migrations.sh"
+    cat > "$mig_work/Dockerfile" <<MIG_DOCKER_EOF
+FROM ${PGVECTOR_PINNED_IMAGE}
+COPY migrations.sql /tmp/fdai-migrations.sql
+COPY run-migrations.sh /usr/local/bin/fdai-run-migrations.sh
+ENTRYPOINT ["/usr/local/bin/fdai-run-migrations.sh"]
+MIG_DOCKER_EOF
+    mig_tag="${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG}"
+    docker build -f "$mig_work/Dockerfile" \
+      --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
+      --label "org.opencontainers.image.version=${VERSION}" \
+      -t "$mig_tag" "$mig_work"
+    docker push "$mig_tag"
+    rm -rf "$mig_work"
   fi
 fi
 
@@ -256,12 +339,13 @@ declare -A COMP_REPOS=(
   ["console-v1"]="fdai-console-v1"
   ["operator-service"]="fdai-operator-service"
   ["core-control-plane"]="fdai-core-control-plane"
+  ["pg-migrator"]="fdai-pg-migrator"
 )
 
 if [[ "$SKIP_BUILD" -eq 1 && "$ALREADY_REGISTERED" -gt 0 ]]; then
   echo "[publish-console-release] Release ${VERSION} already registered (--skip-build); reusing existing signed digests for promotion..."
   EXISTING_MANIFEST="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '.releases[] | select(.id == $v) | .manifest')"
-  for comp in core-control-plane operator-service console-v1; do
+  for comp in core-control-plane operator-service console-v1 pg-migrator; do
     dg="$(printf '%s' "$EXISTING_MANIFEST" | jq -r --arg c "$comp" '.images[]? | select(.component == $c) | .image_digest' | head -n 1)"
     if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
       COMP_DIGESTS["$comp"]="$dg"
@@ -273,17 +357,33 @@ else
     dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "$repo" \
       --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
     if [[ ! "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-      echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/${repo}:${IMAGE_TAG} (got '${dg}')" >&2
-      exit 1
+      if [[ "$DRY_RUN" -eq 1 ]]; then
+        dg="sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      else
+        echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/${repo}:${IMAGE_TAG} (got '${dg}')" >&2
+        exit 1
+      fi
     fi
     COMP_DIGESTS["$comp"]="$dg"
     echo "[publish-console-release] Resolved ${comp} -> ${ACR_LOGIN}/${repo}@${dg}"
   done
+  mig_dg="$(az acr manifest list-metadata -r "$ACR_NAME" -n "fdai-pg-migrator" \
+    --query "[?tags != null && contains(tags, '${IMAGE_TAG}')].digest | [0]" -o tsv 2>/dev/null || true)"
+  if [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    COMP_DIGESTS["pg-migrator"]="$mig_dg"
+    echo "[publish-console-release] Resolved pg-migrator -> ${ACR_LOGIN}/fdai-pg-migrator@${mig_dg}"
+  elif [[ "$DRY_RUN" -eq 1 ]]; then
+    COMP_DIGESTS["pg-migrator"]="sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  elif [[ "$SKIP_BUILD" -eq 0 ]]; then
+    echo "ERROR: failed to resolve immutable sha256 digest for ${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG} (got '${mig_dg}')" >&2
+    exit 1
+  fi
 fi
 
 if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
+  ensure_acr_anonymous_pull "$MIRROR_ACR"
   echo "[publish-console-release] Mirroring digest-pinned images into target ACR '${MIRROR_ACR}'..."
-  for comp in core-control-plane operator-service console-v1; do
+  for comp in core-control-plane operator-service console-v1 pg-migrator; do
     repo="${COMP_REPOS[$comp]}"
     dg="${COMP_DIGESTS[$comp]:-}"
     if [[ -z "$dg" ]]; then continue; fi
@@ -305,6 +405,8 @@ MANIFEST_JSON="$(jq -cn \
   --arg dg_console "${COMP_DIGESTS[console-v1]:-}" \
   --arg dg_operator "${COMP_DIGESTS[operator-service]:-}" \
   --arg dg_core "${COMP_DIGESTS[core-control-plane]:-}" \
+  --arg dg_migrator "${COMP_DIGESTS[pg-migrator]:-}" \
+  --argjson anon_pull "$([[ "$ENABLE_ANONYMOUS_PULL" -eq 1 ]] && echo true || echo false)" \
   --argjson schema_rev "$SCHEMA_TARGET" \
   '{
     schema_version: "fdai.application-release.v1",
@@ -316,14 +418,17 @@ MANIFEST_JSON="$(jq -cn \
     distributions: {
       oci: {
         registry: $reg,
+        anonymous_pull: $anon_pull,
         workloads: ["core-control-plane", "operator-service", "console-v1"]
       }
     },
-    images: [
+    images: ([
       { component: "core-control-plane", repository: "fdai-core-control-plane", image_digest: $dg_core, image_ref: ($reg + "/fdai-core-control-plane@" + $dg_core) },
       { component: "operator-service", repository: "fdai-operator-service", image_digest: $dg_operator, image_ref: ($reg + "/fdai-operator-service@" + $dg_operator) },
       { component: "console-v1", repository: "fdai-console-v1", image_digest: $dg_console, image_ref: ($reg + "/fdai-console-v1@" + $dg_console) }
-    ]
+    ] + (if $dg_migrator != "" then [
+      { component: "pg-migrator", repository: "fdai-pg-migrator", image_digest: $dg_migrator, image_ref: ($reg + "/fdai-pg-migrator@" + $dg_migrator) }
+    ] else [] end))
   }')"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -334,9 +439,10 @@ fi
 
 # 1. Upload OCI manifest pointers for each component (skip when promoting an already-registered release).
 if [[ "$ALREADY_REGISTERED" -eq 0 ]]; then
-  for comp in core-control-plane operator-service console-v1; do
+  for comp in core-control-plane operator-service console-v1 pg-migrator; do
     repo="${COMP_REPOS[$comp]}"
-    dg="${COMP_DIGESTS[$comp]}"
+    dg="${COMP_DIGESTS[$comp]:-}"
+    [[ -n "$dg" ]] || continue
     oci_body="$(jq -cn \
       --arg dg "$dg" \
       --arg comp "$comp" \

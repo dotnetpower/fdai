@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 8b940e7d6c3ba4818c6006a015d80176b4104830
-translation_revised: 2026-12-22
+translation_source_sha: e610127b71916c7f9c5f1e3f294bf191c131b875
+translation_revised: 2026-12-23
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -286,6 +286,61 @@ Kubernetes 배포 매니페스트
 distroless Dockerfile([`deploy_rs/Dockerfile.distroless`](../../deploy_rs/Dockerfile.distroless))은
 동일한 환경 변수 계약, 기본 차단 인증, 시작 시 카탈로그 자동 적재를 공유합니다. 따라서 AKS,
 Release Hub, Lifecycle Hub를 통해 배포해도 동일한 데이터 완전성과 채팅 동작을 유지합니다.
+
+## `hub.msfdai.com`에서 기존 배포 업데이트
+
+Lifecycle Hub 또는 `deploy-console-azure.sh`로 FDAI 관리 콘솔을 배포한 이후에는 초기 인프라
+옵션을 다시 입력하지 않고도 실행 중인 ACA/AKS 워크로드를 `https://hub.msfdai.com`의 최신
+게시(미회수) 릴리스로 직접 업데이트할 수 있습니다.
+
+```bash
+# 1. 최신 RELEASE 버전 및 이미지 다이제스트 diff 미리 보기 (Azure 변경 없음)
+scripts/deployment/azure/update-console-azure.sh \
+  --resource-group <resource-group> \
+  --dry-run
+
+# 2. 전체 3-서비스 스택(core -> operator -> console-v1) + DB 마이그레이터 적용
+scripts/deployment/azure/update-console-azure.sh \
+  --resource-group <resource-group> \
+  --yes
+
+# 3. 단일 컴포넌트만 업데이트 (예: 콘솔웹만 교체)
+scripts/deployment/azure/update-console-azure.sh \
+  --resource-group <resource-group> \
+  --only console-v1 \
+  --yes
+
+# 4. 고객 ACR import 없이 익명 pull로 직접 업데이트
+scripts/deployment/azure/update-console-azure.sh \
+  --resource-group <resource-group> \
+  --direct-pull \
+  --yes
+```
+
+로컬 저장소 체크아웃 없이 단일 바이너리 `fdai-hub`만 설치된 환경에서도 내장 서브커맨드로
+동일하게 실행할 수 있습니다.
+
+```bash
+fdai-hub update-console --resource-group <resource-group> --dry-run
+fdai-hub update-console --resource-group <resource-group> --yes
+```
+
+[`scripts/deployment/azure/update-console-azure.sh`](../../scripts/deployment/azure/update-console-azure.sh)의
+주요 안전 동작:
+
+- 리소스 그룹에서 기존 ACA Container Apps 또는 AKS Deployment, 대상 ACR, 현재 이미지를 자동
+  역조회하므로 VNet, Entra ID, RBAC, 시크릿 정의를 건드리지 않습니다.
+- `https://hub.msfdai.com`에서 만료되지 않고 회수되지 않은(`recalled_at == null`) 최신 SemVer
+  릴리스를 자동 선택합니다(기본 `--channel RELEASE`, 특정 버전 지정은 `--version <semver>`).
+  향후 `--hub-public-key <path-or-b64>` 또는 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 제공하면
+  Ed25519 서명 검증이 자동으로 활성화됩니다.
+- 다이제스트 고정 이미지(`@sha256:...`)를 크로스 테넌트 익명 pull 호환 `az acr import`로 고객
+  ACR에 가져오며(Private ACR는 `EXIT` 트랩으로 임시 개방 후 반드시 원복), `--direct-pull`로
+  직접 익명 pull도 지원합니다.
+- 워크로드 교체 전에 릴리스에 포함된 `fdai-pg-migrator` 작업을 선행 실행하며(`--skip-migrations`로
+  생략 가능), `--allow-rollback` 없이는 다운그레이드를 차단하고, Lifecycle Agent가 감지되면
+  `--override-lifecycle-agent` 없이는 중단하며, readback 또는 `/healthz`·`/readyz` 검증 실패 시
+  업데이트된 컴포넌트를 이전 이미지로 자동 롤백합니다.
 
 ## 배포 결과 확인
 

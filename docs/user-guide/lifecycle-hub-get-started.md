@@ -271,6 +271,28 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
 3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Run a **Dry-run verification** first (0 Azure changes), then switch to **Deploy to Azure now** when `FDAI_BOOTSTRAP_EXECUTE=1` is enabled.
 4. **Step 4 - Ready:** Copy or open the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
 
+## Updating an already-deployed Console from `hub.msfdai.com`
+
+Once Lifecycle Hub has deployed the FDAI Management Console (ACA or AKS), you can update it
+directly from the CLI to the latest published, non-recalled release on `https://hub.msfdai.com`
+using either the standalone `fdai-hub` binary or the repository script:
+
+```bash
+# Dry-run: inspect current vs latest hub.msfdai.com release (0 Azure changes)
+fdai-hub update-console --resource-group <resource-group> --dry-run
+
+# Apply full stack update (fdai-pg-migrator + core -> operator -> console-v1)
+fdai-hub update-console --resource-group <resource-group> --yes
+
+# Update only a single component (e.g., console-v1) or pull anonymously without customer ACR import
+fdai-hub update-console --resource-group <resource-group> --only console-v1 --yes
+fdai-hub update-console --resource-group <resource-group> --direct-pull --yes
+```
+
+In a repository checkout, `scripts/deployment/azure/update-console-azure.sh` accepts the exact
+same flags. When you later want strict Ed25519 catalog signature verification, pass
+`--hub-public-key <path-or-b64>` (or export `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`).
+
 ## Common options & environment variables
 
 | Variable or flag | Default | Purpose |

@@ -4,6 +4,7 @@ pub mod customer_installation_release;
 pub mod issuer_carrier;
 pub mod hub_bootstrap;
 pub mod hub_bootstrap_exec;
+pub mod hub_update_exec;
 pub mod hub_bootstrap_identity;
 pub mod hub_bootstrap_naming;
 pub mod hub_bootstrap_permissions;

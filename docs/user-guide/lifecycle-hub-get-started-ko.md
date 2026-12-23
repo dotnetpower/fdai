@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: b2003988eaa17bfe997dcc144951f38de846faed
+translation_source_sha: a643b4805c553ea8011ff6cb0964eeff7736e683
 translation_revised: 2026-12-23
 ---
 
@@ -273,6 +273,28 @@ az network bastion tunnel \
    - 콘솔 배포 시 **조직(Prefix) · 리소스 명명 규칙** 카드에서 **기본 CAF**, **조직 표준**, 또는 **커스텀 템플릿**을 선택해 생성 전 리소스 이름을 검증합니다. 상시 Lifecycle Hub 배포 시에는 필요에 따라 **상시 Hub 세부 설정**을 열어 Container App 이름, 이미지, 또는 인라인 Entra 운영자 인증을 지정할 수 있습니다.
 3. **3단계 - 계획 검토 및 실행:** 계획 다이제스트에 잠긴 정확한 리소스 이름 목록을 검토합니다. 먼저 **드라이런 검증**으로 Azure 변경 없이 점검한 뒤, `FDAI_BOOTSTRAP_EXECUTE=1` 모드에서 **실제 Azure에 배포**를 실행합니다.
 4. **4단계 - 설치 완료:** 검증된 HTTPS 주소(FDAI Console 또는 상시 Lifecycle Hub)를 복사하거나 바로 엽니다. 인라인 Entra 인증 없이 배포한 상시 Lifecycle Hub라면 이 화면에서 바로 **2단계: Entra 운영자 인증 핸드오프**를 마무리할 수 있습니다.
+
+## 배포 완료 후 `hub.msfdai.com` 최신 버전으로 콘솔 업데이트
+
+Lifecycle Hub로 FDAI 관리 콘솔(ACA 또는 AKS)을 배포한 뒤에는 단일 바이너리 `fdai-hub` 또는
+저장소 스크립트를 실행해 `https://hub.msfdai.com`의 최신 게시(미회수) 릴리스로 직접
+업데이트할 수 있습니다.
+
+```bash
+# 드라이런: 현재 버전과 hub.msfdai.com 최신 릴리스 diff 확인 (Azure 변경 없음)
+fdai-hub update-console --resource-group <resource-group> --dry-run
+
+# 전체 스택 업데이트 적용 (fdai-pg-migrator + core -> operator -> console-v1)
+fdai-hub update-console --resource-group <resource-group> --yes
+
+# 단일 컴포넌트만 업데이트(예: console-v1) 또는 고객 ACR import 없는 직접 익명 pull
+fdai-hub update-console --resource-group <resource-group> --only console-v1 --yes
+fdai-hub update-console --resource-group <resource-group> --direct-pull --yes
+```
+
+저장소 체크아웃에서는 `scripts/deployment/azure/update-console-azure.sh`가 동일한 플래그를
+지원합니다. 추후 엄격한 Ed25519 카탈로그 서명 검증을 켜려면 `--hub-public-key <path-or-b64>`
+(또는 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`)를 함께 지정하세요.
 
 ## 주요 옵션 및 환경 변수
 

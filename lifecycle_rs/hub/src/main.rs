@@ -140,6 +140,29 @@ async fn main() {
         }
         return;
     }
+    if raw_args.first().is_some_and(|verb| verb == "update-console") {
+        let script = match fdai_hub::hub_update_exec::resolve_update_script_path() {
+            Ok(path) => path,
+            Err(error) => {
+                eprintln!("ERROR: failed to locate embedded update-console-azure.sh ({error})");
+                std::process::exit(1);
+            }
+        };
+        let mut cmd = std::process::Command::new("bash");
+        cmd.arg(&script).args(&raw_args[1..]);
+        if std::env::var_os("FDAI_ENROLLMENT_HELPER").is_none() {
+            if let Ok(exe) = std::env::current_exe() {
+                cmd.env("FDAI_ENROLLMENT_HELPER", exe);
+            }
+        }
+        match cmd.status() {
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(error) => {
+                eprintln!("ERROR: failed to execute bash for update-console: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
     if raw_args.first().is_some_and(|verb| verb == "report-installation-readback") {
         let [origin, installation, tenant, subscription, release, digest] = &raw_args[1..] else {
             eprintln!("Usage: fdai-hub report-installation-readback <origin> <installation> <tenant> <subscription> <release> <digest>");

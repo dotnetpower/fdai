@@ -152,7 +152,7 @@ fn verify_catalog_selection(
             (_, images) = extract_manifest_images(&json!({"images": workloads}));
         }
     }
-    let selected = ["console-v1", "operator-service", "core-control-plane"]
+    let mut selected: BTreeMap<String, String> = ["console-v1", "operator-service", "core-control-plane"]
         .into_iter()
         .map(|component| {
             let digest = images
@@ -162,6 +162,12 @@ fn verify_catalog_selection(
             Ok((component.to_owned(), digest))
         })
         .collect::<Result<_, &'static str>>()?;
+    if let Some(migrator_digest) = images
+        .remove("pg-migrator")
+        .filter(|digest| is_valid_sha256_digest(digest))
+    {
+        selected.insert(String::from("pg-migrator"), migrator_digest);
+    }
     Ok(InstallRelease {
         release_version: id.into(),
         registry: registry.into(),
@@ -184,10 +190,16 @@ mod tests {
         let at = "2026-12-20T01:00:00Z";
         let now = canonical_report_time(at).ok_or("invalid fixture time")?;
         let digest = format!("sha256:{}", "a".repeat(64));
+        let mig_digest = format!("sha256:{}", "b".repeat(64));
         let entry = |id: &str, recalled: Option<&str>| {
             let manifest = json!({
                 "release_id": id, "source_commit": "a".repeat(40),
-                "workloads": {"console-v1": digest, "operator-service": digest, "core-control-plane": digest},
+                "images": [
+                    {"component": "console-v1", "image_digest": digest},
+                    {"component": "operator-service", "image_digest": digest},
+                    {"component": "core-control-plane", "image_digest": digest},
+                    {"component": "pg-migrator", "image_digest": mig_digest},
+                ],
             }).to_string();
             let signature = STANDARD.encode(signer.sign(manifest.as_bytes()).as_ref());
             json!({"id": id, "manifest": manifest, "signature": signature, "published_at": at, "recalled_at": recalled})
@@ -213,6 +225,7 @@ mod tests {
         let selected = select(raw.as_bytes(), "RELEASE", None, now)?;
         assert_eq!(selected.release_version, "1.10.0");
         assert_eq!(&selected.images["console-v1"], &digest);
+        assert_eq!(&selected.images["pg-migrator"], &mig_digest);
         assert!(select(raw.as_bytes(), "RELEASE", Some("9.0.0"), now).is_err());
         assert!(select(raw.as_bytes(), "OTHER", None, now).is_err());
         assert!(select(raw.as_bytes(), "RELEASE", None, now + 3600).is_err());
