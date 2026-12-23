@@ -2300,3 +2300,138 @@ variable "app_vnet_aks_address_space" {
     error_message = "app_vnet_aks_address_space must be null or a canonical RFC1918 private IPv4 CIDR between /16 and /26."
   }
 }
+
+# -----------------------------------------------------------------------
+# Mandatory 35-Control Security Monitoring Baseline (Opt-in root wiring)
+# -----------------------------------------------------------------------
+
+variable "enable_mandatory_35_monitoring" {
+  description = "Provision FDAI's mandatory 35-control Azure security monitoring baseline (Activity Log alerts, Scheduled Query Rules v2, optional EX-06 runbook/Defender/Policy). Requires enable_monitoring = true."
+  type        = bool
+  default     = false
+}
+
+variable "teams_webhook_url" {
+  description = "Microsoft Teams Workflows webhook URL for real-time security alerts (Section 3 #5). Supply via CI secret / Key Vault."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "security_sms_receivers" {
+  description = "SMS receivers attached to the security_critical Action Group for High-priority alerts (Section 3 #5)."
+  type = list(object({
+    name         = string
+    country_code = string
+    phone_number = string
+  }))
+  default   = []
+  sensitive = true
+}
+
+variable "mandatory_direct_sms_for_contextual_high" {
+  description = "When true, contextual High-priority Activity Log alerts also page SMS directly in addition to FDAI webhook filtering."
+  type        = bool
+  default     = false
+}
+
+variable "mandatory_cicd_caller_allowlist" {
+  description = "Approved CI/CD service principal callers for mandatory monitoring drift and deployment alerts."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_allowed_kv_caller_oids" {
+  description = "Approved Key Vault service/platform caller OIDs exempt from ex-09 new-caller alerts."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_known_stopped_app_resource_ids" {
+  description = "Optional ARG-synced list of long-stopped App Service / slot ARM resource IDs (>90d stopped) included in PQ-01a."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_allowed_egress_domains" {
+  description = "Approved outbound FQDN suffixes for EX-04 Firewall & DNS egress monitoring."
+  type        = list(string)
+  default     = ["azure.com", "microsoft.com", "windows.net"]
+}
+
+variable "mandatory_allowed_egress_cidrs" {
+  description = "Approved outbound IPv4 CIDRs for EX-04 VNet Flow Log (NTANetAnalytics) & EX-08 SP warmup filtering."
+  type        = list(string)
+  default     = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+}
+
+variable "mandatory_break_glass_upns" {
+  description = "Designated emergency Break-Glass account UPNs monitored with highest priority in EX-02."
+  type        = list(string)
+  default     = []
+}
+
+variable "mandatory_monitored_aoai_resource_ids" {
+  description = "Additional map of logical key -> Azure OpenAI account ARM IDs monitored by EX-10 and EX-06."
+  type        = map(string)
+  default     = {}
+}
+
+variable "mandatory_monitored_app_service_plan_ids" {
+  description = "Optional map of logical key -> App Service Plan ARM IDs monitored by EX-06 CPU spike alerts."
+  type        = map(string)
+  default     = {}
+}
+
+variable "enable_mandatory_cost_containment_runbook" {
+  description = "Provision the EX-06 governed cost-spike containment Automation Account and PowerShell 7.2 runbook (DryRun default)."
+  type        = bool
+  default     = true
+}
+
+variable "enable_mandatory_cost_runbook_rbac" {
+  description = "Assign the least-privilege Custom RBAC role (no Delete actions) to the EX-06 Automation Account Managed Identity."
+  type        = bool
+  default     = false
+}
+
+variable "enable_mandatory_defender_baseline" {
+  description = "Manage subscription-wide Defender for Cloud plans and optional Continuous Export (EX-11)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_defender_appservices_plan" {
+  description = "Enable Defender for App Service Standard plan (verify per-instance cost before enabling)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_defender_ai_plan" {
+  description = "Enable Defender for AI Services Standard plan (verify consumption pricing before enabling)."
+  type        = bool
+  default     = false
+}
+
+variable "enable_defender_alert_export" {
+  description = "Enable Continuous Export of High/Medium Defender alerts to Log Analytics."
+  type        = bool
+  default     = false
+}
+
+variable "enable_mandatory_azure_policy_baseline" {
+  description = "Deploy subscription-wide Mandatory Monitoring Azure Policy Initiative (DINE diagnostics + Audit/Deny guardrails)."
+  type        = bool
+  default     = false
+}
+
+variable "mandatory_policy_enforcement_mode" {
+  description = "Effect for preventive Mandatory Monitoring Azure Policies: Audit (default) or Deny."
+  type        = string
+  default     = "Audit"
+
+  validation {
+    condition     = contains(["Audit", "Deny"], var.mandatory_policy_enforcement_mode)
+    error_message = "mandatory_policy_enforcement_mode must be 'Audit' or 'Deny'."
+  }
+}

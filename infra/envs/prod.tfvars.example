@@ -116,3 +116,19 @@ document_storage_replication_type = "ZRS"
 
 # browser_evidence_cleanup_cron_expression = "0 3 * * *"
 # browser_evidence_cleanup_limit           = 100 # default; override if needed
+
+# ---------------------------------------------------------------
+# Mandatory 35-Control Azure Security Monitoring Baseline (Opt-in)
+# Requires enable_monitoring = true. Supply teams_webhook_url and
+# security_sms_receivers via CI secrets / Key Vault, never in Git.
+# ---------------------------------------------------------------
+# enable_mandatory_35_monitoring            = true
+# mandatory_cicd_caller_allowlist           = ["<cicd-sp-object-id-or-upn>"]
+# mandatory_allowed_egress_domains          = ["azure.com", "microsoft.com", "windows.net"]
+# mandatory_allowed_egress_cidrs            = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+# enable_mandatory_cost_containment_runbook = true
+# enable_mandatory_cost_runbook_rbac        = false # enable after reviewing least-privilege Custom RBAC
+# enable_mandatory_defender_baseline        = false # review per-instance/token pricing for AppServices & AI
+# enable_defender_alert_export              = false
+# enable_mandatory_azure_policy_baseline    = true
+# mandatory_policy_enforcement_mode         = "Audit" # switch to "Deny" after audit soak

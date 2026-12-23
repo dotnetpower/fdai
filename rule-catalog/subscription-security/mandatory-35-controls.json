@@ -11,7 +11,10 @@
       "number": 1,
       "title_en": "Publish profile download",
       "title_ko": "게시 프로필 다운로드",
-      "azure_operations": ["Microsoft.Web/sites/publishxml/action"],
+      "azure_operations": [
+        "Microsoft.Web/sites/publishxml/action",
+        "Microsoft.Web/sites/slots/publishxml/action"
+      ],
       "criteria_ko": "배포 파이프라인 외 호출자",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
@@ -27,7 +30,10 @@
       "number": 2,
       "title_en": "Publishing credentials lookup",
       "title_ko": "게시 자격 증명 조회",
-      "azure_operations": ["Microsoft.Web/sites/listpublishingcredentials/action"],
+      "azure_operations": [
+        "Microsoft.Web/sites/listpublishingcredentials/action",
+        "Microsoft.Web/sites/slots/listpublishingcredentials/action"
+      ],
       "criteria_ko": "허용 호출자 외",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
@@ -43,7 +49,10 @@
       "number": 3,
       "title_en": "App configuration and settings list",
       "title_ko": "앱 구성·설정 조회",
-      "azure_operations": ["Microsoft.Web/sites/config/list/action"],
+      "azure_operations": [
+        "Microsoft.Web/sites/config/list/action",
+        "Microsoft.Web/sites/slots/config/list/action"
+      ],
       "criteria_ko": "허용 호출자 외, 반복 호출",
       "priority": "medium",
       "enforcement_tier": "mandatory",
@@ -61,7 +70,9 @@
       "title_ko": "Function 호스트 키 조회",
       "azure_operations": [
         "Microsoft.Web/sites/host/listkeys/action",
-        "Microsoft.Web/sites/host/default/listkeys/action"
+        "Microsoft.Web/sites/host/default/listkeys/action",
+        "Microsoft.Web/sites/slots/host/listkeys/action",
+        "Microsoft.Web/sites/slots/host/default/listkeys/action"
       ],
       "criteria_ko": "허용 호출자 외, 새 IP, 10분 내 반복",
       "priority": "high",
@@ -78,7 +89,10 @@
       "number": 5,
       "title_en": "App Service start action",
       "title_ko": "앱 시작",
-      "azure_operations": ["Microsoft.Web/sites/start/action"],
+      "azure_operations": [
+        "Microsoft.Web/sites/start/action",
+        "Microsoft.Web/sites/slots/start/action"
+      ],
       "criteria_ko": "Stopped 앱 시작, 심야(00~06시) 시작",
       "priority": "medium",
       "enforcement_tier": "mandatory",
@@ -110,7 +124,11 @@
       "number": 7,
       "title_en": "VM Run Command execution",
       "title_ko": "VM 원격 실행",
-      "azure_operations": ["Microsoft.Compute/virtualMachines/runCommand/action"],
+      "azure_operations": [
+        "Microsoft.Compute/virtualMachines/runCommand/action",
+        "Microsoft.Compute/virtualMachines/extensions/write",
+        "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommand/action"
+      ],
       "criteria_ko": "발생 즉시",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
@@ -166,6 +184,7 @@
         "Microsoft.Network/networkSecurityGroups/write",
         "Microsoft.Sql/servers/firewallRules/write",
         "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write",
+        "Microsoft.DBforMySQL/flexibleServers/firewallRules/write",
         "Microsoft.Network/publicIPAddresses/write"
       ],
       "criteria_ko": "인터넷 허용 규칙, 신규 Public IP",
@@ -183,7 +202,10 @@
       "number": 11,
       "title_en": "VM Run Command resource creation",
       "title_ko": "Run Command 리소스 생성",
-      "azure_operations": ["Microsoft.Compute/virtualMachines/runCommands/write"],
+      "azure_operations": [
+        "Microsoft.Compute/virtualMachines/runCommands/write",
+        "Microsoft.HybridCompute/machines/runCommands/write"
+      ],
       "criteria_ko": "발생 즉시",
       "priority": "medium",
       "enforcement_tier": "mandatory",
@@ -231,7 +253,16 @@
       "number": 14,
       "title_en": "Diagnostic settings deletion",
       "title_ko": "진단 설정 삭제",
-      "azure_operations": ["Microsoft.Insights/diagnosticSettings/delete"],
+      "azure_operations": [
+        "Microsoft.Insights/diagnosticSettings/delete",
+        "Microsoft.Insights/diagnosticSettings/write",
+        "Microsoft.Insights/activityLogAlerts/delete",
+        "Microsoft.Insights/activityLogAlerts/write",
+        "Microsoft.Insights/scheduledQueryRules/delete",
+        "Microsoft.Insights/scheduledQueryRules/write",
+        "Microsoft.Insights/actionGroups/delete",
+        "Microsoft.Insights/actionGroups/write"
+      ],
       "criteria_ko": "발생 즉시(탐지 회피 시도)",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
@@ -247,7 +278,10 @@
       "number": 15,
       "title_en": "Policy assignment deletion",
       "title_ko": "정책 할당 삭제",
-      "azure_operations": ["Microsoft.Authorization/policyAssignments/delete"],
+      "azure_operations": [
+        "Microsoft.Authorization/policyAssignments/delete",
+        "Microsoft.Authorization/policyExemptions/write"
+      ],
       "criteria_ko": "발생 즉시",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
@@ -295,7 +329,10 @@
       "number": 18,
       "title_en": "App Service SCM/FTP Basic Auth enabled",
       "title_ko": "SCM·FTP Basic Auth 전환",
-      "azure_operations": ["Microsoft.Web/sites/basicPublishingCredentialsPolicies/write"],
+      "azure_operations": [
+        "Microsoft.Web/sites/basicPublishingCredentialsPolicies/write",
+        "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write"
+      ],
       "criteria_ko": "allow=true 전환",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
@@ -346,7 +383,12 @@
       "number": 21,
       "title_en": "Storage account keys lookup",
       "title_ko": "Storage 키 조회",
-      "azure_operations": ["Microsoft.Storage/storageAccounts/listKeys/action"],
+      "azure_operations": [
+        "Microsoft.Storage/storageAccounts/listKeys/action",
+        "Microsoft.Storage/storageAccounts/listAccountSas/action",
+        "Microsoft.Storage/storageAccounts/listServiceSas/action",
+        "Microsoft.Storage/storageAccounts/regenerateKey/action"
+      ],
       "criteria_ko": "허용 호출자 외",
       "priority": "medium",
       "enforcement_tier": "mandatory",

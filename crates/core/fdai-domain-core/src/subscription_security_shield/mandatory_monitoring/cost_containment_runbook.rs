@@ -58,6 +58,8 @@ pub struct CostContainmentProposal {
     pub trigger: CostUsageSpikeSample,
     pub action: CostContainmentActionKind,
     pub target_resource_ids: Vec<String>,
+    #[serde(default)]
+    pub deployment_name: Option<String>,
     pub safeguards: CostContainmentSevenSafeguards,
 }
 
@@ -67,6 +69,8 @@ pub struct GovernedRunbookDispatchPayload {
     pub action: CostContainmentActionKind,
     pub subscription_id: String,
     pub target_resource_ids: Vec<String>,
+    #[serde(default)]
+    pub deployment_name: Option<String>,
     pub dry_run: bool,
     pub idempotency_key: String,
     pub logical_target_lock_id: String,
@@ -115,6 +119,16 @@ pub fn evaluate_cost_containment_gate(
     }
     if proposal.target_resource_ids.is_empty() {
         reasons.push(String::from("empty_target_resource_ids"));
+    }
+    if proposal.action == CostContainmentActionKind::ScaleAoaiDeploymentToZero
+        && proposal
+            .deployment_name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty()
+    {
+        reasons.push(String::from("missing_deployment_name_for_aoai_scale_to_zero"));
     }
 
     let sg = &proposal.safeguards;
@@ -189,6 +203,7 @@ pub fn evaluate_cost_containment_gate(
             action: proposal.action,
             subscription_id: proposal.trigger.subscription_id.clone(),
             target_resource_ids: proposal.target_resource_ids.clone(),
+            deployment_name: proposal.deployment_name.clone(),
             dry_run: false,
             idempotency_key: sg.idempotency_key.clone(),
             logical_target_lock_id: sg.logical_target_lock_id.clone(),

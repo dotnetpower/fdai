@@ -1001,3 +1001,15 @@ output "arg_uami_pool" {
     uami_pool                 = module.arg_uami_pool[0].uami_pool
   } : null
 }
+
+output "mandatory_35_monitoring" {
+  description = "Summary handles for the opt-in Mandatory 35-Control Security Monitoring baseline. Null when disabled."
+  value = var.enable_mandatory_35_monitoring && var.enable_monitoring ? {
+    security_critical_action_group_id = module.monitoring[0].security_critical_action_group_id
+    activity_log_alert_count          = length(module.mandatory_activity_log_alerts[0].alert_ids)
+    scheduled_query_rule_count        = length(module.mandatory_scheduled_queries[0].scheduled_query_ids)
+    cost_containment_runbook_id       = try(module.cost_spike_containment_runbook[0].containment_runbook_id, "")
+    defender_enabled_plans            = try(module.mandatory_defender_for_cloud[0].enabled_standard_plans, [])
+    policy_enforcement_mode           = var.enable_mandatory_azure_policy_baseline ? var.mandatory_policy_enforcement_mode : "disabled"
+  } : null
+}

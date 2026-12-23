@@ -1,10 +1,11 @@
-//! Periodic ARG / App Service Config Drift & Opt-in Read-Only Kudu SCM Probe Builders.
+//! Periodic ARG / Read-Only ARM App-Settings / Opt-in Read-Only Kudu SCM Probe Builders.
 //!
 //! Strictly read-only (`execution_authority = false`):
-//! - Canonical ARG KQL queries for periodic security drift (Table 2 #2, #3)
+//! - Canonical ARG KQL queries for periodic security drift (Table 2 #1, #2, #3)
 //! - Deterministic generation-to-generation ARG snapshot diffing with Activity Log caller join
-//! - Weekly `WEBSITE_RUN_FROM_PACKAGE != 1` and `scm_basic_auth == true` inventory extraction
-//! - Opt-in Read-Only Kudu VFS / WebJobs / Process / Trace metadata parser
+//! - Weekly `WEBSITE_RUN_FROM_PACKAGE != 1` (via Read-Only ARM `config/appsettings/list`, retaining
+//!   ONLY the boolean match without storing any secret values) and `scm_basic_auth == true` inventory
+//! - Opt-in Read-Only Kudu VFS / WebJobs / Process / Trace metadata parser supporting Linux & Windows
 //!   (enforces HTTPS + Entra Bearer Token only; explicitly rejects Basic Auth and file bodies)
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
@@ -19,6 +20,8 @@ use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::Value;
 
 /// ARG query for App Services & Deployment Slots (Table 2 #1, #2, #3).
+/// Note: Azure Resource Graph strips `properties.siteConfig.appSettings` for security;
+/// `WEBSITE_RUN_FROM_PACKAGE` MUST be queried separately via Read-Only ARM `config/appsettings/list`.
 pub const ARG_WEB_SITES_AND_SLOTS_KQL: &str = "\
 Resources \
 | where type in~ ('microsoft.web/sites', 'microsoft.web/sites/slots') \
@@ -26,8 +29,7 @@ Resources \
     state = tostring(properties.state), \
     scmBasicAuth = tobool(properties.siteConfig.scmBasicAuthEnabled), \
     ftpBasicAuth = tobool(properties.siteConfig.ftpBasicAuthEnabled), \
-    vnetRouteAll = tobool(properties.siteConfig.vnetRouteAllEnabled), \
-    runFromPackage = tostring(properties.siteConfig.appSettings)";
+    vnetRouteAll = tobool(properties.siteConfig.vnetRouteAllEnabled)";
 
 /// ARG query for VNet Subnets carrying `Microsoft.Web/serverFarms` delegation (Table 2 #2 ②).
 pub const ARG_SUBNET_DELEGATIONS_KQL: &str = "\
@@ -39,10 +41,15 @@ Resources \
 | project vnetId = id, subscriptionId, subnetName = tostring(subnet.name), \
     serviceName = tostring(delegation.properties.serviceName)";
 
-/// ARG query for NSG internet-open rules and SQL firewall rules (Table 2 #2 ④).
+/// ARG query for NSG internet-open rules and SQL/PostgreSQL/MySQL firewall rules (Table 2 #2 ④).
 pub const ARG_NSG_AND_SQL_FW_KQL: &str = "\
 Resources \
-| where type in~ ('microsoft.network/networksecuritygroups', 'microsoft.sql/servers/firewallrules', 'microsoft.dbforpostgresql/flexibleservers/firewallrules') \
+| where type in~ ( \
+    'microsoft.network/networksecuritygroups', \
+    'microsoft.sql/servers/firewallrules', \
+    'microsoft.dbforpostgresql/flexibleservers/firewallrules', \
+    'microsoft.dbformysql/flexibleservers/firewallrules' \
+  ) \
 | project id, type, subscriptionId, properties";
 
 /// ARG query for Public IP Addresses (Table 2 #2 ⑤).
@@ -51,17 +58,33 @@ Resources \
 | where type =~ 'microsoft.network/publicipaddresses' \
 | project id, name, subscriptionId, location, ipAddress = tostring(properties.ipAddress)";
 
-/// Compact, deterministic ARG security snapshot used for generation-to-generation diffing.
+/// ARG query for PaaS data/AI services with `publicNetworkAccess == Enabled` (P1-5).
+pub const ARG_PAAS_PUBLIC_ACCESS_KQL: &str = "\
+Resources \
+| where type in~ ( \
+    'microsoft.storage/storageaccounts', \
+    'microsoft.keyvault/vaults', \
+    'microsoft.cognitiveservices/accounts', \
+    'microsoft.documentdb/databaseaccounts' \
+  ) \
+| where tostring(properties.publicNetworkAccess) =~ 'Enabled' \
+| project id, type, subscriptionId, location";
+
+/// Compact, deterministic ARG security snapshot used for generation-to-generation diffing
+/// and long-stopped App Service tracking (`pq-01a` / `al-05` enrichment).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ArgSecuritySnapshot {
     pub subscription_id: String,
-    pub slots: BTreeMap<String, String>,                  // resource_id -> slot_name
-    pub serverfarms_delegated_subnets: BTreeSet<String>,  // "<vnet_id>/subnets/<name>"
-    pub webapp_scm_basic_auth: BTreeMap<String, bool>,    // resource_id -> allow
-    pub webapp_ftp_basic_auth: BTreeMap<String, bool>,    // resource_id -> allow
-    pub nsg_internet_allow_rules: BTreeMap<String, String>, // "<nsg_id>/<rule>" -> source_prefix
+    pub slots: BTreeMap<String, String>,                          // resource_id -> slot_name
+    pub stopped_app_ids: BTreeSet<String>,                        // lowercased resource IDs currently Stopped
+    pub serverfarms_delegated_subnets: BTreeSet<String>,          // "<vnet_id>/subnets/<name>"
+    pub webapp_scm_basic_auth: BTreeMap<String, bool>,            // resource_id -> allow
+    pub webapp_ftp_basic_auth: BTreeMap<String, bool>,            // resource_id -> allow
+    pub nsg_internet_allow_rules: BTreeMap<String, String>,       // "<nsg_id>/<rule>" -> source_prefix
     pub sql_open_firewall_rules: BTreeMap<String, (String, String)>, // rule_id -> (start, end)
     pub public_ip_ids: BTreeSet<String>,
+    pub paas_public_access_resources: BTreeMap<String, String>,   // resource_id -> resource_type
 }
 
 /// Caller identity resolved from recent Activity Log events for a target ARM resource ID.
@@ -159,7 +182,7 @@ pub fn diff_arg_snapshots_to_infra_deltas(
         }
     }
 
-    // ④ Newly added NSG internet-allow or SQL open firewall rules
+    // ④ Newly added NSG internet-allow or SQL/PG/MySQL open firewall rules
     for (rule_id, source_prefix) in &curr.nsg_internet_allow_rules {
         if !prev.nsg_internet_allow_rules.contains_key(rule_id) {
             let (caller, caller_ip) = lookup_caller(rule_id);
@@ -207,12 +230,89 @@ pub fn diff_arg_snapshots_to_infra_deltas(
         }
     }
 
+    // ⑥ Newly enabled PaaS publicNetworkAccess (P1-5)
+    for (res_id, res_type) in &curr.paas_public_access_resources {
+        if !prev.paas_public_access_resources.contains_key(res_id) {
+            let (caller, caller_ip) = lookup_caller(res_id);
+            deltas.push(InfraDriftDelta {
+                resource_id: res_id.clone(),
+                subscription_id: curr.subscription_id.clone(),
+                timestamp_ms: now_ms,
+                caller,
+                caller_ip,
+                kind: InfraDriftKind::PaasPublicAccessEnabled {
+                    resource_type: res_type.clone(),
+                },
+            });
+        }
+    }
+
     deltas
 }
 
+/// Builds the Read-Only ARM `POST .../config/appsettings/list` URL for an App Service or slot (P0-2).
+/// Validates the ARM resource ID strictly to prevent SSRF or path traversal.
+pub fn build_arm_appsettings_list_url(resource_id: &str) -> Result<String, &'static str> {
+    let trimmed = resource_id.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("/subscriptions/")
+        || !lower.contains("/providers/microsoft.web/sites/")
+        || trimmed.contains("..")
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return Err("invalid_app_service_arm_resource_id");
+    }
+    Ok(format!(
+        "https://management.azure.com{}/config/appsettings/list?api-version=2023-12-01",
+        trimmed.trim_end_matches('/')
+    ))
+}
+
+/// Extracts ONLY the normalized `WEBSITE_RUN_FROM_PACKAGE` compliance flag (`"1"` vs `"0"` / `""`)
+/// from an ARM `config/appsettings/list` JSON response and immediately discards all other app
+/// setting keys and secret values (zero secret retention, P0-2).
+/// Note: Ensure the FDAI Observer Managed Identity is allowlisted in `AL-03` (`allowed_key_callers`).
+#[must_use]
+pub fn extract_run_from_package_flag_from_arm_appsettings(arm_response: &Value) -> String {
+    let props = arm_response
+        .get("properties")
+        .and_then(Value::as_object)
+        .or_else(|| arm_response.as_object());
+    let Some(map) = props else {
+        return String::new();
+    };
+    for (k, v) in map {
+        if k.eq_ignore_ascii_case("WEBSITE_RUN_FROM_PACKAGE") {
+            let raw = v.as_str().unwrap_or("").trim();
+            return if raw == "1" {
+                String::from("1")
+            } else if raw.is_empty() {
+                String::new()
+            } else {
+                // Never echo external SAS URLs or secret-bearing values into audit logs.
+                String::from("non_1_or_url")
+            };
+        }
+    }
+    String::new()
+}
+
 /// Extracts Table 2 #3 ② weekly App Service drift samples (`WEBSITE_RUN_FROM_PACKAGE`, SCM Basic Auth).
+/// Prefer `merge_weekly_app_config_drift` when ARM `appsettings/list` responses are collected.
 #[must_use]
 pub fn extract_weekly_app_config_drift(arg_rows: &[Value]) -> Vec<AppServiceConfigDriftSample> {
+    merge_weekly_app_config_drift(arg_rows, &BTreeMap::new())
+}
+
+/// Merges ARG App Service rows (`scmBasicAuth`) with Read-Only ARM `appsettings/list` boolean flags
+/// (`resource_id_lowercase -> "1" | "non_1_or_url" | ""`) for accurate weekly `pq-03 ②` drift checks.
+#[must_use]
+pub fn merge_weekly_app_config_drift(
+    arg_rows: &[Value],
+    arm_run_from_package_by_id_lc: &BTreeMap<String, String>,
+) -> Vec<AppServiceConfigDriftSample> {
     let mut out = Vec::with_capacity(arg_rows.len());
     for row in arg_rows {
         let resource_id = row
@@ -230,13 +330,18 @@ pub fn extract_weekly_app_config_drift(arg_rows: &[Value]) -> Vec<AppServiceConf
             .unwrap_or("")
             .trim()
             .to_string();
-        let website_run_from_package = row
-            .get("websiteRunFromPackage")
-            .or_else(|| row.pointer("/properties/WEBSITE_RUN_FROM_PACKAGE"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let key_lc = resource_id.to_ascii_lowercase();
+        let website_run_from_package = arm_run_from_package_by_id_lc
+            .get(&key_lc)
+            .cloned()
+            .unwrap_or_else(|| {
+                row.get("websiteRunFromPackage")
+                    .or_else(|| row.pointer("/properties/WEBSITE_RUN_FROM_PACKAGE"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            });
         let scm_basic_auth_enabled = row
             .get("scmBasicAuth")
             .or_else(|| row.pointer("/properties/scmBasicAuthEnabled"))
@@ -250,6 +355,33 @@ pub fn extract_weekly_app_config_drift(arg_rows: &[Value]) -> Vec<AppServiceConf
         });
     }
     out
+}
+
+/// OS-aware Kudu Read-Only VFS paths for Linux vs Windows App Service plans (P2-5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KuduProbePaths {
+    pub wwwroot_vfs_path: &'static str,
+    pub webjobs_vfs_path: &'static str,
+    pub trace_logs_vfs_path: &'static str,
+}
+
+impl KuduProbePaths {
+    #[must_use]
+    pub const fn for_os(is_linux: bool) -> Self {
+        if is_linux {
+            Self {
+                wwwroot_vfs_path: "/api/vfs/home/site/wwwroot/",
+                webjobs_vfs_path: "/api/vfs/home/site/wwwroot/App_Data/jobs/",
+                trace_logs_vfs_path: "/api/vfs/home/LogFiles/",
+            }
+        } else {
+            Self {
+                wwwroot_vfs_path: "/api/vfs/site/wwwroot/",
+                webjobs_vfs_path: "/api/vfs/site/wwwroot/App_Data/jobs/",
+                trace_logs_vfs_path: "/api/vfs/LogFiles/",
+            }
+        }
+    }
 }
 
 /// Security-boundary validation for Opt-in Read-Only Kudu SCM probe targets.

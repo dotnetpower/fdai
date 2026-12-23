@@ -1,0 +1,633 @@
+//! Hardening Waves 1-4, 3-Way SSOT Consistency, and FP / FN / Over-Alerting Regression Tests.
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use super::super::entra_signin_detector::EntraSignInRecord;
+use super::*;
+
+// 2026-06-01T16:30:00Z = 2026-06-02T01:30:00 KST (off-hours 00:00..06:00 KST)
+const KST_OFF_HOURS_MS: i64 = 1_780_331_400_000;
+// 2026-06-01T02:00:00Z = 2026-06-01T11:00:00 KST (business hours 09:00..18:00 KST)
+const KST_BUSINESS_HOURS_MS: i64 = 1_780_279_200_000;
+
+fn repo_root() -> PathBuf {
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    manifest_dir
+        .ancestors()
+        .nth(3)
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+fn arm_ev(op: &str, caller: &str, ts: i64) -> MandatoryArmEvent {
+    MandatoryArmEvent {
+        timestamp_ms: ts,
+        subscription_id: String::from("sub-approved-01"),
+        caller: caller.to_string(),
+        caller_ip: String::from("203.0.113.99"),
+        operation: op.to_string(),
+        resource_id: String::from(
+            "/subscriptions/sub-approved-01/resourceGroups/rg-app/providers/Microsoft.Web/sites/app-01",
+        ),
+        status: String::from("Succeeded"),
+        ..MandatoryArmEvent::default()
+    }
+}
+
+#[test]
+fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
+    let root = repo_root();
+    let catalog_raw = std::fs::read_to_string(
+        root.join("rule-catalog/subscription-security/mandatory-35-controls.json"),
+    )
+    .expect("read mandatory-35-controls.json");
+    let catalog: serde_json::Value =
+        serde_json::from_str(&catalog_raw).expect("parse mandatory-35-controls.json");
+
+    let controls = catalog["controls"].as_array().expect("controls array");
+    assert_eq!(controls.len(), MANDATORY_CONTROL_COUNT);
+
+    let json_ids: Vec<&str> = controls
+        .iter()
+        .map(|c| c["id"].as_str().expect("id string"))
+        .collect();
+    assert_eq!(json_ids, mandatory_35_control_ids());
+
+    let tf_al = std::fs::read_to_string(
+        root.join("infra/modules/security/mandatory-activity-log-alerts/main.tf"),
+    )
+    .expect("read mandatory-activity-log-alerts/main.tf");
+    let tf_al_lower = tf_al.to_ascii_lowercase();
+
+    let policy = MandatoryMonitoringPolicy {
+        cicd_principals: vec![String::from("sp-ci@example.invalid")],
+        allowed_key_callers: vec![String::from("sp-key@example.invalid")],
+        allowed_rbac_callers: vec![String::from("admin-day@example.invalid")],
+        approved_ai_subscriptions: vec![String::from("sub-approved-01")],
+        approved_ai_regions: vec![String::from("koreacentral")],
+        ..MandatoryMonitoringPolicy::default()
+    };
+
+    // Verify every Activity Log operation declared in the JSON SSOT exists in Terraform AND fires in Rust.
+    for ctrl in controls {
+        if ctrl["section"].as_str() != Some("activity_log") {
+            continue;
+        }
+        let cid = ctrl["id"].as_str().unwrap();
+        let ops = ctrl["azure_operations"].as_array().unwrap();
+        assert!(!ops.is_empty(), "{cid} must declare azure_operations");
+        for op_val in ops {
+            let op = op_val.as_str().unwrap();
+            assert!(
+                tf_al_lower.contains(&op.to_ascii_lowercase()),
+                "Terraform mandatory-activity-log-alerts missing SSOT operation `{op}` for {cid}"
+            );
+
+            // Synthetic non-allowlisted event must trigger the matching Rust control.
+            let mut ev = arm_ev(op, "rogue@example.invalid", KST_OFF_HOURS_MS);
+            ev.is_new_resource = true;
+            ev.location = String::from("eastus");
+            ev.site_state_before = String::from("Stopped");
+            ev.role_definition = OWNER_ROLE_DEF_GUID.to_string();
+            ev.pricing_tier = String::from("Free");
+            ev.allow_basic_auth = Some(true);
+            ev.nsg_source_prefix = String::from("Internet");
+            ev.nsg_access = String::from("Allow");
+            ev.sql_fw_start_ip = String::from("0.0.0.0");
+            ev.sql_fw_end_ip = String::from("255.255.255.255");
+            let input = MandatoryMonitoringInput {
+                now_ms: KST_OFF_HOURS_MS,
+                arm_events: vec![ev],
+                ..MandatoryMonitoringInput::default()
+            };
+            let report = evaluate_mandatory_monitoring(&input, &policy);
+            assert_eq!(
+                report.control_statuses.get(cid),
+                Some(&MandatoryEvaluationStatus::Violated),
+                "Rust evaluator did not trigger {cid} for SSOT operation `{op}`"
+            );
+        }
+    }
+
+    // Verify critical KQL hardening invariants in Terraform Scheduled Query Rules.
+    let tf_sq = std::fs::read_to_string(
+        root.join("infra/modules/observability/mandatory-scheduled-queries/main.tf"),
+    )
+    .expect("read mandatory-scheduled-queries/main.tf");
+    assert!(tf_sq.contains("bin(KstTime, 15m)"), "PQ-01b must normalize 15m buckets");
+    assert!(tf_sq.contains("ZeroFloor"), "PQ-01b must guard zero-baseline apps");
+    assert!(tf_sq.contains("pq-03a-non-cicd-app-deploy"), "PQ-03a KQL rule must exist");
+    assert!(tf_sq.contains("al-recon-failed-high-risk"), "Failed recon KQL rule must exist");
+    assert!(tf_sq.contains("parse_ipv4(DestIp)"), "EX-04 NTANetAnalytics must validate IPv4 tokens");
+    assert!(tf_sq.contains("TargetPrincipal"), "EX-03 must correlate 2-hop TargetPrincipal");
+    assert!(tf_sq.contains("GeneratedTokens"), "EX-10 must alert on GeneratedTokens");
+    assert!(tf_sq.contains("AzureOpenAIRequests"), "EX-10 must alert on AzureOpenAIRequests");
+}
+
+#[test]
+fn wave1_pq01_zero_baseline_fn_and_micro_traffic_fp_and_stopped_cpu() {
+    let policy = MandatoryMonitoringPolicy::default();
+    let input = MandatoryMonitoringInput {
+        now_ms: KST_OFF_HOURS_MS,
+        app_traffic_samples: vec![
+            // FN closed: idle app (baseline == 0 over 14d) suddenly surges >= 10 MiB at 01:30 KST
+            AppServiceTrafficSample {
+                resource_id: String::from("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites/app-idle"),
+                subscription_id: String::from("s"),
+                timestamp_ms: KST_OFF_HOURS_MS,
+                bytes_sent: 12 * 1024 * 1024,
+                bytes_sent_14d_avg: 0,
+                baseline_sample_days: 14,
+                ..AppServiceTrafficSample::default()
+            },
+            // FP closed: tiny healthcheck noise (100B vs 20B avg -> 5x but below 1 KiB min_signal)
+            AppServiceTrafficSample {
+                resource_id: String::from("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites/app-tiny"),
+                subscription_id: String::from("s"),
+                timestamp_ms: KST_OFF_HOURS_MS,
+                bytes_sent: 100,
+                bytes_sent_14d_avg: 20,
+                baseline_sample_days: 14,
+                ..AppServiceTrafficSample::default()
+            },
+            // FN closed: Stopped app with 0 HTTP logs but 2,500ms CPU execution
+            AppServiceTrafficSample {
+                resource_id: String::from("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites/app-stopped-cpu"),
+                subscription_id: String::from("s"),
+                is_stopped: true,
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                cpu_time_ms: 2_500,
+                ..AppServiceTrafficSample::default()
+            },
+        ],
+        ..MandatoryMonitoringInput::default()
+    };
+
+    let report = evaluate_mandatory_monitoring(&input, &policy);
+    assert!(report
+        .findings
+        .iter()
+        .any(|f| f.target_resource.ends_with("app-idle") && f.status == MandatoryEvaluationStatus::Violated));
+    assert!(!report
+        .findings
+        .iter()
+        .any(|f| f.target_resource.ends_with("app-tiny")));
+    assert!(report
+        .findings
+        .iter()
+        .any(|f| f.target_resource.ends_with("app-stopped-cpu") && f.status == MandatoryEvaluationStatus::Violated));
+}
+
+#[test]
+fn wave2_bypass_closures_slots_evasion_failed_recon_2hop_and_ipv4_cidr() {
+    let mut policy = MandatoryMonitoringPolicy {
+        cicd_principals: vec![String::from("sp-ci@example.invalid")],
+        allowed_rbac_callers: vec![String::from("admin-day@example.invalid")],
+        allowed_observer_principals: vec![String::from("mi-fdai-observer@example.invalid")],
+        approved_ai_subscriptions: vec![String::from("sub-approved-01")],
+        approved_ai_regions: vec![String::from("koreacentral")],
+        ..MandatoryMonitoringPolicy::default()
+    };
+    policy.known_ips_by_actor.insert(
+        String::from("mi-fdai-observer@example.invalid"),
+        BTreeSet::from([String::from("10.10.0.5")]),
+    );
+    // Deliberately mixed-case keys to verify case-insensitive map lookup fix!
+    policy
+        .approved_aoai_model_max_capacity
+        .insert(String::from("GPT-4o-Mini"), 50);
+
+    // IPv4 wide-range SQL bypass vs benign /24 range
+    assert!(is_internet_open_sql_fw("0.0.0.1", "255.255.255.254"));
+    assert!(!is_internet_open_sql_fw("203.0.113.1", "203.0.113.254"));
+    assert!(ipv4_in_cidr("10.20.30.40", "10.0.0.0/8"));
+    assert!(!ipv4_in_cidr("203.0.113.5", "10.0.0.0/8"));
+
+    let mut events = vec![
+        // 1. Benign CI/CD defense-evasion reconcile (is_enabled_after=true) -> must NOT FP
+        MandatoryArmEvent {
+            is_enabled_after: Some(true),
+            ..arm_ev("Microsoft.Insights/activityLogAlerts/write", "sp-ci@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+        // 2. Malicious alert disable (is_enabled_after=false) -> MUST alert AL-14
+        MandatoryArmEvent {
+            is_enabled_after: Some(false),
+            resource_id: String::from("/subscriptions/sub-approved-01/resourceGroups/rg/providers/Microsoft.Insights/activityLogAlerts/al-07"),
+            ..arm_ev("Microsoft.Insights/activityLogAlerts/write", "rogue@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+        // 3. Policy exemption bypass -> MUST alert AL-15
+        arm_ev("Microsoft.Authorization/policyExemptions/write", "rogue@example.invalid", KST_BUSINESS_HOURS_MS),
+        // 4. Expanded AL-06 role: User Access Administrator by allowed dayshift caller -> still privileged, MUST alert AL-06
+        MandatoryArmEvent {
+            role_definition: USER_ACCESS_ADMIN_ROLE_DEF_GUID.to_string(),
+            target_principal_id: String::from("11111111-2222-3333-4444-555555555555"),
+            ..arm_ev("Microsoft.Authorization/roleAssignments/write", "admin-day@example.invalid", KST_BUSINESS_HOURS_MS - 30_000)
+        },
+        // 5. 2-Hop EX-03: Human user (with matching caller_object_id) calls Storage listAccountSas within 60m!
+        MandatoryArmEvent {
+            caller_object_id: String::from("11111111-2222-3333-4444-555555555555"),
+            ..arm_ev("Microsoft.Storage/storageAccounts/listAccountSas/action", "target-user@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+        // 6. Outbound NSG Allow * -> MUST NOT FP on AL-10
+        MandatoryArmEvent {
+            nsg_source_prefix: String::from("*"),
+            nsg_access: String::from("Allow"),
+            nsg_direction: String::from("Outbound"),
+            resource_id: String::from("/subscriptions/sub-approved-01/resourceGroups/rg/providers/Microsoft.Network/networkSecurityGroups/nsg-out"),
+            ..arm_ev("Microsoft.Network/networkSecurityGroups/securityRules/write", "ops@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+        // 7. Inbound NSG plural sourceAddressPrefixes with 0.0.0.0/1 CIDR bypass -> MUST alert AL-10
+        MandatoryArmEvent {
+            nsg_source_prefixes: vec![String::from("10.0.0.0/8"), String::from("0.0.0.0/1")],
+            nsg_access: String::from("Allow"),
+            nsg_direction: String::from("Inbound"),
+            resource_id: String::from("/subscriptions/sub-approved-01/resourceGroups/rg/providers/Microsoft.Network/networkSecurityGroups/nsg-in"),
+            ..arm_ev("Microsoft.Network/networkSecurityGroups/securityRules/write", "rogue@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+        // 8. PaaS Storage publicNetworkAccess=Enabled & allowSharedKeyAccess=true -> alerts AL-10 & AL-21
+        MandatoryArmEvent {
+            public_network_access: String::from("Enabled"),
+            allow_shared_key_access: Some(true),
+            resource_id: String::from("/subscriptions/sub-approved-01/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/stopen01"),
+            ..arm_ev("Microsoft.Storage/storageAccounts/write", "rogue@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+        // 9. Benign CI metadata update on existing AOAI with omitted location -> MUST NOT FP on AL-08
+        MandatoryArmEvent {
+            is_new_resource: false,
+            location: String::new(),
+            resource_id: String::from("/subscriptions/sub-approved-01/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-ok"),
+            ..arm_ev("Microsoft.CognitiveServices/accounts/write", "sp-ci@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+        // 10. Approved AOAI deployment using mixed-case map key -> MUST NOT FP on AL-20
+        MandatoryArmEvent {
+            deployment_model: String::from("gpt-4o-mini"),
+            deployment_capacity: Some(30),
+            resource_id: String::from("/subscriptions/sub-approved-01/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-ok/deployments/d1"),
+            ..arm_ev("Microsoft.CognitiveServices/accounts/deployments/write", "sp-ci@example.invalid", KST_BUSINESS_HOURS_MS)
+        },
+    ];
+
+    // 11. Allowlisted Observer calling appsettings/list 5x from known IP -> MUST NOT self-alert AL-03!
+    for i in 0..5 {
+        events.push(MandatoryArmEvent {
+            caller_ip: String::from("10.10.0.5"),
+            ..arm_ev(
+                "Microsoft.Web/sites/config/appsettings/list/action",
+                "mi-fdai-observer@example.invalid",
+                KST_BUSINESS_HOURS_MS + i * 1_000,
+            )
+        });
+    }
+
+    // 12. Repeated Failed/Denied recon (3x within 10m on elevateAccess) -> MUST alert AL-12 once
+    for i in 0..3 {
+        events.push(MandatoryArmEvent {
+            status: String::from("Failed"),
+            ..arm_ev(
+                "Microsoft.Authorization/elevateAccess/action",
+                "recon-bot@example.invalid",
+                KST_BUSINESS_HOURS_MS + i * 5_000,
+            )
+        });
+    }
+
+    let input = MandatoryMonitoringInput {
+        now_ms: KST_BUSINESS_HOURS_MS + 60_000,
+        arm_events: events,
+        ..MandatoryMonitoringInput::default()
+    };
+    let report = evaluate_mandatory_monitoring(&input, &policy);
+
+    assert_eq!(report.control_statuses.get("fdai.mon.al-14"), Some(&MandatoryEvaluationStatus::Violated));
+    assert!(!report.findings.iter().any(|f| f.control_id == "fdai.mon.al-14" && f.actor == "sp-ci@example.invalid"));
+    assert_eq!(report.control_statuses.get("fdai.mon.al-15"), Some(&MandatoryEvaluationStatus::Violated));
+    assert_eq!(report.control_statuses.get("fdai.mon.al-06"), Some(&MandatoryEvaluationStatus::Violated));
+    assert!(report.findings.iter().any(|f| {
+        f.control_id == "fdai.mon.ex-03"
+            && f.actor == "target-user@example.invalid"
+            && f.evidence.iter().any(|e| e == "prior_rbac_2hop=true")
+    }));
+    assert!(!report.findings.iter().any(|f| f.target_resource.ends_with("nsg-out")));
+    assert!(report.findings.iter().any(|f| f.target_resource.ends_with("nsg-in")));
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.al-10" && f.target_resource.ends_with("stopen01")));
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.al-21" && f.target_resource.ends_with("stopen01")));
+    assert_eq!(report.control_statuses.get("fdai.mon.al-08"), Some(&MandatoryEvaluationStatus::Compliant));
+    assert_eq!(report.control_statuses.get("fdai.mon.al-20"), Some(&MandatoryEvaluationStatus::Compliant));
+    assert_eq!(report.control_statuses.get("fdai.mon.al-03"), Some(&MandatoryEvaluationStatus::Compliant));
+    assert_eq!(
+        report.findings.iter().filter(|f| f.control_id == "fdai.mon.al-12" && f.actor == "recon-bot@example.invalid").count(),
+        1
+    );
+}
+
+#[test]
+fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
+    let mut policy = MandatoryMonitoringPolicy {
+        enable_kudu_artifact_probe: true,
+        i5_filename_case_insensitive: true,
+        allowed_egress_cidrs: vec![String::from("203.0.113.0/24")],
+        break_glass_accounts: vec![String::from("bg-emergency@example.invalid")],
+        allowed_kv_service_callers: vec![String::from("mi-backup-svc")],
+        ..MandatoryMonitoringPolicy::default()
+    };
+    // Mixed-case Key Vault & AOAI keys to confirm case-insensitive lookup
+    policy.known_kv_callers.insert(
+        String::from("/subscriptions/Sub-1/resourceGroups/RG/providers/Microsoft.KeyVault/vaults/KV-Prod"),
+        BTreeSet::from([String::from("mi-app-01")]),
+    );
+    policy.known_aoai_callers.insert(
+        String::from("/subscriptions/Sub-1/resourceGroups/RG/providers/Microsoft.CognitiveServices/accounts/AOAI-PE"),
+        BTreeSet::from([String::from("mi-core-llm")]),
+    );
+
+    // Kudu i5 benign web-word FP exclusion & case-insensitive matching
+    assert!(is_suspicious_i5_filename_with_options("I9x0k2.py", true));
+    assert!(!is_suspicious_i5_filename_with_options("images.png", true));
+    assert!(!is_suspicious_i5_filename_with_options("inline.css", true));
+
+    // Over-alerting deduplication test: 8 repeated AL-01 calls within 10m -> 1 finding + 7 suppressed
+    let burst_events: Vec<MandatoryArmEvent> = (0..8)
+        .map(|i| arm_ev("Microsoft.Web/sites/publishxml/action", "attacker@example.invalid", KST_BUSINESS_HOURS_MS + i * 5_000))
+        .collect();
+
+    let input = MandatoryMonitoringInput {
+        now_ms: KST_BUSINESS_HOURS_MS + 60_000,
+        arm_events: burst_events,
+        kudu_artifact_snapshots: vec![KuduArtifactProbeSnapshot {
+            resource_id: String::from("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Web/sites/app-kudu"),
+            subscription_id: String::from("s"),
+            timestamp_ms: KST_BUSINESS_HOURS_MS,
+            is_stopped: false,
+            // Benign "images.png" and "ssh-agent" must NOT trigger; "nc" MUST trigger!
+            new_wwwroot_or_webjobs_files: vec![String::from("wwwroot/images.png")],
+            observed_webjobs: Vec::new(),
+            running_processes: vec![String::from("ssh-agent"), String::from("/usr/bin/nc")],
+            new_trace_files: Vec::new(),
+        }],
+        entra_signins: vec![
+            // Benign OS broker single-factor -> MUST NOT FP on EX-02
+            EntraSignInRecord {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                user_principal_name: String::from("user@example.invalid"),
+                error_code: Some(0),
+                authentication_requirement: String::from("singleFactorAuthentication"),
+                app_display_name: String::from("Windows Sign In"),
+                ..EntraSignInRecord::default()
+            },
+            // Break-Glass account -> MUST alert EX-02 with direct SMS
+            EntraSignInRecord {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                user_principal_name: String::from("bg-emergency@example.invalid"),
+                error_code: Some(0),
+                authentication_requirement: String::from("multiFactorAuthentication"),
+                app_display_name: String::from("Azure Portal"),
+                ..EntraSignInRecord::default()
+            },
+        ],
+        entra_risk_events: vec![
+            // Dismissed risk event -> MUST NOT FP
+            EntraRiskEventSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                user_principal_name: String::from("cleared@example.invalid"),
+                ip_address: String::from("198.51.100.1"),
+                risk_event_type: String::from("impossibleTravel"),
+                risk_level: String::from("high"),
+                risk_state: String::from("dismissed"),
+            },
+            // Active risk event -> MUST alert EX-01
+            EntraRiskEventSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                user_principal_name: String::from("compromised@example.invalid"),
+                ip_address: String::from("198.51.100.2"),
+                risk_event_type: String::from("leakedCredentials"),
+                risk_level: String::from("high"),
+                risk_state: String::from("atRisk"),
+            },
+        ],
+        entra_ca_policy_events: vec![EntraCaPolicyAuditEvent {
+            timestamp_ms: KST_BUSINESS_HOURS_MS,
+            actor: String::from("rogue-admin@example.invalid"),
+            source_ip: String::from("198.51.100.9"),
+            policy_name: String::from("Require MFA for Admins"),
+            operation: String::from("Delete conditional access policy"),
+            result_status: String::from("success"),
+        }],
+        egress_flow_samples: vec![
+            // NTANetAnalytics record with allowlisted IP + numeric stats -> MUST NOT FP!
+            EgressFlowSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                source_resource_id: String::from("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vnet-ok"),
+                subscription_id: String::from("s"),
+                destination: String::from("203.0.113.42|1|0|0|0|1024|2048"),
+                bytes_sent: 2048,
+                vnet_route_all_disabled: false,
+                telemetry_source: String::from("vnet_flow_log"),
+            },
+            // NTANetAnalytics record with unapproved external IP -> MUST alert EX-04
+            EgressFlowSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                source_resource_id: String::from("/subscriptions/s/resourceGroups/rg/providers/Microsoft.Network/virtualNetworks/vnet-bad"),
+                subscription_id: String::from("s"),
+                destination: String::from("203.0.113.42|1|0 198.51.100.77|2|0"),
+                bytes_sent: 4096,
+                vnet_route_all_disabled: false,
+                telemetry_source: String::from("vnet_flow_log"),
+            },
+        ],
+        sp_audit_events: vec![
+            // Benign metadata update -> MUST NOT FP
+            EntraSpAuditEvent {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                actor: String::from("admin@example.invalid"),
+                source_ip: String::from("10.0.0.1"),
+                target_sp_id: String::from("sp-benign"),
+                operation: String::from("Update service principal"),
+                result_status: String::from("success"),
+            },
+            // OIDC Federated Identity Credential backdoor -> MUST alert EX-07
+            EntraSpAuditEvent {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                actor: String::from("rogue@example.invalid"),
+                source_ip: String::from("198.51.100.5"),
+                target_sp_id: String::from("sp-prod"),
+                operation: String::from("Add federated identity credential"),
+                result_status: String::from("success"),
+            },
+        ],
+        sp_signin_samples: vec![
+            // Managed Identity during warmup -> Abstained (no IPv6/Azure MI FP)
+            SpSignInSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                sp_id: String::from("mi-prod"),
+                source_ip: String::from("20.194.10.5"),
+                resource_name: String::from("Key Vault"),
+                baseline_sample_days: 3,
+                is_managed_identity: true,
+            },
+            // Non-MI SP during warmup from external IP -> Violated (warmup blind spot closed)
+            SpSignInSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                sp_id: String::from("sp-new-ext"),
+                source_ip: String::from("198.51.100.88"),
+                resource_name: String::from("ARM"),
+                baseline_sample_days: 2,
+                is_managed_identity: false,
+            },
+        ],
+        kv_access_samples: vec![
+            // Allowlisted KV service caller -> MUST NOT FP on new_caller
+            KeyVaultAccessSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                vault_id: String::from("/subscriptions/sub-1/resourcegroups/rg/providers/microsoft.keyvault/vaults/kv-prod"),
+                subscription_id: String::from("sub-1"),
+                caller: String::from("mi-backup-svc"),
+                source_ip: String::from("10.0.0.8"),
+                secret_read_count: 5,
+                operation_name: String::from("KeyBackup"),
+            },
+            // Unknown caller performing KeyDecrypt -> MUST alert EX-09
+            KeyVaultAccessSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                vault_id: String::from("/subscriptions/sub-1/resourcegroups/rg/providers/microsoft.keyvault/vaults/kv-prod"),
+                subscription_id: String::from("sub-1"),
+                caller: String::from("rogue-oid"),
+                source_ip: String::from("198.51.100.55"),
+                secret_read_count: 1,
+                operation_name: String::from("KeyDecrypt"),
+            },
+        ],
+        aoai_usage_samples: vec![
+            // Private Endpoint masked IP 0.0.0.0 with known caller -> MUST NOT FP
+            AoaiUsageWindowSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                resource_id: String::from("/subscriptions/sub-1/resourcegroups/rg/providers/microsoft.cognitiveservices/accounts/aoai-pe"),
+                subscription_id: String::from("sub-1"),
+                caller_ip: String::from("0.0.0.0"),
+                caller_identity: String::from("mi-core-llm"),
+                total_tokens: 5_000,
+                baseline_tokens_avg: 4_000,
+                baseline_sample_days: 14,
+                ..AoaiUsageWindowSample::default()
+            },
+            // Private Endpoint unknown caller identity -> MUST alert EX-10
+            AoaiUsageWindowSample {
+                timestamp_ms: KST_BUSINESS_HOURS_MS,
+                resource_id: String::from("/subscriptions/sub-1/resourcegroups/rg/providers/microsoft.cognitiveservices/accounts/aoai-pe"),
+                subscription_id: String::from("sub-1"),
+                caller_ip: String::from("0.0.0.0"),
+                caller_identity: String::from("rogue-pe-caller"),
+                total_tokens: 1_000,
+                baseline_tokens_avg: 4_000,
+                baseline_sample_days: 14,
+                ..AoaiUsageWindowSample::default()
+            },
+        ],
+        telemetry_table_health: vec![TelemetryTableHealth {
+            table_name: String::from("AppServiceAuditLogs"),
+            subscription_id: String::from("sub-1"),
+            row_count_24h: 0,
+        }],
+        ..MandatoryMonitoringInput::default()
+    };
+
+    let report = evaluate_mandatory_monitoring(&input, &policy);
+
+    // 1. Over-alerting deduplication collapsed 8 AL-01 calls into 1 finding with 7 suppressed
+    assert_eq!(report.suppressed_duplicate_count, 7);
+    let al01_findings: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|f| f.control_id == "fdai.mon.al-01")
+        .collect();
+    assert_eq!(al01_findings.len(), 1);
+    assert!(al01_findings[0]
+        .evidence
+        .iter()
+        .any(|e| e == "suppressed_duplicates=7"));
+
+    // 2. Kudu: `nc` caught, `ssh-agent` and `images.png` NOT in evidence
+    let kudu = report
+        .findings
+        .iter()
+        .find(|f| f.control_id == "fdai.mon.pq-03" && f.actor == "kudu-artifact-probe")
+        .expect("kudu finding");
+    assert!(kudu.evidence.iter().any(|e| e.contains("/usr/bin/nc")));
+    assert!(!kudu.evidence.iter().any(|e| e.contains("ssh-agent") || e.contains("images.png")));
+
+    // 3. EX-01 active risk caught, dismissed suppressed
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-01" && f.actor == "compromised@example.invalid"));
+    assert!(!report.findings.iter().any(|f| f.actor == "cleared@example.invalid"));
+
+    // 4. EX-02 Break-Glass & CA delete caught, Windows Sign In suppressed
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-02" && f.actor == "bg-emergency@example.invalid" && f.direct_azure_alert_sms));
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-02" && f.actor == "rogue-admin@example.invalid"));
+    assert!(!report.findings.iter().any(|f| f.actor == "user@example.invalid"));
+
+    // 5. EX-04 NTANetAnalytics numeric counters ignored, unapproved IP caught
+    assert!(!report.findings.iter().any(|f| f.target_resource.ends_with("vnet-ok")));
+    assert!(report.findings.iter().any(|f| f.target_resource.ends_with("vnet-bad")));
+
+    // 6. EX-07 OIDC FIC caught, benign metadata update suppressed
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-07" && f.target_resource == "sp-prod"));
+    assert!(!report.findings.iter().any(|f| f.target_resource == "sp-benign"));
+
+    // 7. EX-08 MI warmup abstained, external SP warmup violated
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-08" && f.actor == "mi-prod" && f.status == MandatoryEvaluationStatus::Abstained));
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-08" && f.actor == "sp-new-ext" && f.status == MandatoryEvaluationStatus::Violated));
+
+    // 8. EX-09 KeyDecrypt rogue caught, allowlisted service caller suppressed
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-09" && f.actor == "rogue-oid"));
+    assert!(!report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-09" && f.actor == "mi-backup-svc"));
+
+    // 9. EX-10 PE unknown caller caught, known caller with masked 0.0.0.0 IP suppressed
+    assert!(report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-10" && f.actor == "rogue-pe-caller"));
+    assert!(!report.findings.iter().any(|f| f.control_id == "fdai.mon.ex-10" && f.actor == "mi-core-llm"));
+
+    // 10. Telemetry silence recorded as Abstained
+    assert!(report.findings.iter().any(|f| {
+        f.status == MandatoryEvaluationStatus::Abstained
+            && f.evidence.iter().any(|e| e == "telemetry_silence_table=AppServiceAuditLogs")
+    }));
+
+    // 11. EX-06 ScaleAoaiDeploymentToZero requires explicit deployment_name
+    let mut scale_prop = CostContainmentProposal {
+        proposal_id: String::from("prop-scale-01"),
+        trigger: CostUsageSpikeSample {
+            timestamp_ms: KST_BUSINESS_HOURS_MS,
+            resource_id: String::from("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-1"),
+            subscription_id: String::from("sub-1"),
+            metric_name: String::from("GeneratedTokens"),
+            current_value: 900_000,
+            threshold_value: 250_000,
+            budget_percent_used: None,
+        },
+        action: CostContainmentActionKind::ScaleAoaiDeploymentToZero,
+        target_resource_ids: vec![String::from("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-1")],
+        deployment_name: None,
+        safeguards: CostContainmentSevenSafeguards {
+            stop_condition: String::from("tokens < 50k"),
+            tested_rollback_plan: String::from("restore TPM capacity"),
+            blast_radius_resources: 1,
+            dry_run_passed: true,
+            logical_target_lock_id: String::from("lock-1"),
+            idempotency_key: String::from("idem-1"),
+            two_phase_audit_token: String::from("audit-1"),
+        },
+    };
+    let auth = CostContainmentAuthorization::HumanApproved {
+        approver_id: String::from("owner@example.invalid"),
+        approval_ticket_id: String::from("CHG-100"),
+    };
+    assert!(matches!(
+        evaluate_cost_containment_gate(&scale_prop, &auth, "fdai-executor-mi"),
+        CostContainmentGateDecision::Denied { .. }
+    ));
+    scale_prop.deployment_name = Some(String::from("gpt-4o-mini"));
+    assert!(matches!(
+        evaluate_cost_containment_gate(&scale_prop, &auth, "fdai-executor-mi"),
+        CostContainmentGateDecision::ApprovedForGovernedExecution { .. }
+    ));
+}

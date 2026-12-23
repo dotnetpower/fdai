@@ -10,28 +10,34 @@ stay customer-agnostic, and route state changes through FDAI RiskGate with Human
 explicit standing authorization.
 
 > **Scope:** Azure is the implemented target. All allowlists (CI/CD service principals,
-> approved subscriptions, regions, AOAI models, capacity ceilings, egress domains, and
-> Teams/SMS receivers) are supplied externally via configuration or Terraform variables and
-> never committed to this repository.
+> approved subscriptions, regions, AOAI models, capacity ceilings, egress domains/CIDRs,
+> break-glass accounts, and Teams/SMS receivers) are supplied externally via configuration or
+> Terraform variables and never committed to this repository.
 
 ## Design at a glance
 
 Azure native Activity Log Alerts provide sub-2-minute push alerting for unconditional
-high-risk operations, while Log Analytics Scheduled Query Rules and FDAI's Pure-Rust
+high-risk operations (including slot operations, VM Extensions/VMSS/Arc, and defense-evasion
+deletes), while Log Analytics Scheduled Query Rules and FDAI's Pure-Rust
 `subscription_security_shield::mandatory_monitoring` engine enforce stateful context
-(allowed callers, KST off-hours `00:00-06:00`, 10-minute rolling repetition, first-seen IP
-novelty, prior RBAC correlation, and 14-day same-hour dynamic baselines). Every control maps
-1:1 to the SSOT catalog at
-[`rule-catalog/subscription-security/mandatory-35-controls.json`](../../../rule-catalog/subscription-security/mandatory-35-controls.json).
+(allowed callers, KST off-hours `00:00-06:00`, 10-minute rolling repetition, repeated
+`Failed`/`Denied` reconnaissance, first-seen IP novelty, 1-hop and 2-hop prior RBAC
+correlation, 14-day same-hour 15-minute normalized dynamic baselines with zero-baseline
+floors, telemetry-silence `abstained` healthchecks, and anti-over-alerting deduplication).
+Every control maps 1:1 to the SSOT catalog at
+[`rule-catalog/subscription-security/mandatory-35-controls.json`](../../../rule-catalog/subscription-security/mandatory-35-controls.json)
+and is wired into root [`infra/main.tf`](../../../infra/main.tf) behind the opt-in
+`enable_mandatory_35_monitoring` toggle.
 
 ```mermaid
 flowchart LR
-    AL["Azure Activity Log (21 ops)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
-    LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + Dynamic Alerts"]
-    ALA -->|"Unconditional High (6)"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
-    ALA -->|"Contextual High/Medium"| OBS["FDAI Core Control Plane Observer"]
-    SQR --> OBS
-    OBS --> ENG["Pure-Rust Mandatory 35 Engine (T0)"]
+    AL["Azure Activity Log (21 controls / 48 ops)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
+    LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + Dynamic Metric Alerts"]
+    ALA -->|"Unconditional High"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
+    ALA -->|"Contextual High/Medium"| WH["FDAI Common Alert Schema Webhook + Enricher"]
+    SQR --> OBS["FDAI Core Control Plane Observer (3-Lane + PG Store)"]
+    WH --> OBS
+    OBS --> ENG["Pure-Rust Mandatory 35 Engine + Dedup (T0)"]
     ENG --> GATE["Finding -> RiskGate (Shadow / Human Approval / A3-E)"]
     GATE --> AG_CRIT
     GATE --> RUN["EX-06 Governed Cost Containment Runbook"]
@@ -43,77 +49,141 @@ flowchart LR
 
 Provisioned per subscription via
 [`infra/modules/security/mandatory-activity-log-alerts/`](../../../infra/modules/security/mandatory-activity-log-alerts/main.tf)
-and backed by the subscription Activity Log `DeployIfNotExists` policy initiative in
+and backed by the subscription Activity Log plus resource diagnostic settings
+(App Service, Key Vault, Cognitive Services/AOAI) `DeployIfNotExists` policy initiative and
+`Audit`/`Deny` enforcement toggle in
 [`infra/modules/governance/azure-policy/main.tf`](../../../infra/modules/governance/azure-policy/main.tf).
 
 - **Unconditional High (direct Teams + SMS + FDAI Webhook):** `#7` VM `runCommand/action`,
-  `#12` `elevateAccess/action`, `#14` `diagnosticSettings/delete`, `#15`
-  `policyAssignments/delete`, `#17` Defender `pricings/write` (`Free`), and `#18` App Service
-  `basicPublishingCredentialsPolicies/write` (`allow=true`).
-- **Contextual High (FDAI filter before SMS, opt-in direct SMS toggle):** `#1` `publishxml`,
-  `#2` `listpublishingcredentials`, `#4` Function `host/listkeys`, `#6` `roleAssignments/write`
-  (Owner/Contributor or outside KST business-hour allowlist), `#8` AOAI/Cognitive creation
-  (unapproved subscription/region), `#10` NSG/SQL firewall internet rules and Public IP write,
-  `#19` AOAI `listKeys`/`regenerateKey`, and `#20` unapproved AOAI model/capacity deployment.
-- **Medium (Teams + FDAI Webhook):** `#3` `config/list`, `#5` `sites/start` (Stopped app or
-  00:00-06:00 KST), `#9` new App Service/`restore-*` slot, `#11` `runCommands/write`, `#13`
-  `roleDefinitions/write`, `#16` `locks/delete`, and `#21` Storage `listKeys`.
+  VM Extensions (`extensions/write`), and VMSS `runCommand/action`; `#12`
+  `elevateAccess/action`; `#14` monitoring/diagnostic deletes (`diagnosticSettings/delete`,
+  `activityLogAlerts/delete`, `scheduledQueryRules/delete`, `actionGroups/delete`); `#15`
+  `policyAssignments/delete` and `policyExemptions/write`; `#17` Defender `pricings/write`
+  (`Free`); and `#18` App Service & slot `basicPublishingCredentialsPolicies/write`
+  (`allow=true`).
+- **Contextual High (FDAI webhook filter before SMS, opt-in direct SMS toggle):** `#1`
+  `sites` and `sites/slots` `publishxml`; `#2` `sites` and `sites/slots`
+  `listpublishingcredentials`; `#4` Function & slot `host/listkeys` and `host/default/listkeys`;
+  `#6` `roleAssignments/write` (Owner, Contributor, User Access Administrator, RBAC
+  Administrator, Key Vault Administrator, AOAI Contributor, Website Contributor, Storage Key
+  Operator, custom privileged roles, or outside KST business-hour allowlist); `#8`
+  AOAI/Cognitive creation (unapproved subscription/region); `#10` inbound NSG rules and full
+  NSG overwrites (singular and plural prefixes, `/8` or wider CIDRs), SQL/PostgreSQL/MySQL
+  wide internet firewall rules (e.g. `0.0.0.1-255.255.255.254`), new Public IP writes, and
+  PaaS `publicNetworkAccess=Enabled` / `networkAcls.defaultAction=Allow`; `#14` alert/diagnostic
+  `write` tampering (filtering benign CI/CD reconciles); `#19` AOAI `listKeys`/`regenerateKey`;
+  and `#20` unapproved AOAI model/capacity deployment.
+- **Medium (Teams + FDAI Webhook):** `#3` `sites` and `sites/slots` `config/list` and
+  `appsettings/list` (exempting allowlisted security observers from known IPs); `#5` `sites`
+  and `sites/slots` `start/action` (ARG-enriched Stopped state or `00:00-06:00 KST`); `#9` new
+  App Service/`restore-*` slot; `#11` VM & Azure Arc `runCommands/write`; `#13`
+  `roleDefinitions/write`; `#16` `locks/delete`; `#21` Storage `listKeys`, `listAccountSas`,
+  `listServiceSas`, `regenerateKey`, and `allowSharedKeyAccess=true`; plus repeated
+  `Failed`/`Denied` reconnaissance attempts (`>= 3` within 10 minutes).
 
 ### Section 2: Periodic execution and queries (`fdai.mon.pq-01` .. `pq-03`)
 
 Implemented across
 [`infra/modules/observability/mandatory-scheduled-queries/main.tf`](../../../infra/modules/observability/mandatory-scheduled-queries/main.tf)
 and the strictly read-only (`execution_authority = false`) observer in
-[`services_rs/core-control-plane/src/mandatory_monitoring_observer/`](../../../services_rs/core-control-plane/src/mandatory_monitoring_observer/mod.rs).
+[`services_rs/core-control-plane/src/mandatory_monitoring_observer/`](../../../services_rs/core-control-plane/src/mandatory_monitoring_observer/mod.rs)
+with 3-lane scheduling (`5m` / `15m` / `7d`), Azure Monitor Common Alert Schema webhook
+ingestion (`/api/v1/mandatory-monitoring/webhook/azure-alert`), telemetry silence health
+endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseline durability.
 
-- **PQ-01 (Stopped app traffic and off-hours 3x spike):** Alerts on `>= 1` HTTP request to any
-  Stopped App Service or deployment/staging slot, and on `BytesSent`, `CpuTime`, or
-  `AppConnections` during `00:00-06:00 KST` exceeding `3.0x` the trailing 14-day same-hour
-  average. Records `abstained` while fewer than 14 baseline days exist.
-- **PQ-02 (Configuration and network drift):** Diffs consecutive Azure Resource Graph (ARG)
-  snapshots for `restore-*` or unapproved slots, newly added `Microsoft.Web/serverFarms`
-  subnet delegations, SCM/FTP Basic Auth `false -> true`, NSG/SQL internet-open rules
-  (including SQL `0.0.0.0-255.255.255.255`), and new Public IPs. Elevates priority to High
-  when the attributed Activity Log caller is not an approved CI/CD service principal.
-- **PQ-03 (Non-CI deployment, weekly drift, optional Kudu probe):** Flags non-CI zip/Kudu/VFS
-  deployments, compiles a weekly inventory of apps with `WEBSITE_RUN_FROM_PACKAGE != 1` or
-  SCM Basic Auth enabled, and provides an opt-in (`enable_kudu_artifact_probe = false` by
-  default) read-only Kudu metadata probe checking new `.py`/`.ps1`/`.sh` files, filenames
-  matching `^i[0-9a-z]{5}\b`, unapproved WebJobs, `python`/`bash`/`powershell` processes, and
-  new trace files on Stopped apps. Enforces HTTPS `.scm.azurewebsites.net` + Entra Bearer
-  token only (never Basic Auth, never file bodies).
+- **PQ-01 (Stopped app traffic/CPU and off-hours 3x or floor spike):** Combines 90-day
+  `AzureActivity` stop state with ARG-backed long-stopped App Service inventories and
+  evaluates both `AppServiceHTTPLogs` and `AzureMetrics` (`Requests`, `CpuTime`). Off-hours
+  `00:00-06:00 KST` compares 15-minute normalized buckets (`bin(KstTime, 15m)`) against the
+  trailing 14-day same-hour 15-minute average with both zero-baseline absolute floors
+  (`10 MiB` BytesSent, `30s` CpuTime, `20` AppConnections) and micro-noise floors (`1 KiB`,
+  `1s`, `5` connections) to eliminate both zero-baseline false negatives and tiny-jitter
+  false positives.
+- **PQ-02 (Configuration and network drift):** Diffs persisted consecutive Azure Resource
+  Graph (ARG) snapshots for `restore-*` or unapproved slots, newly added
+  `Microsoft.Web/serverFarms` subnet delegations, SCM/FTP Basic Auth `false -> true`,
+  inbound NSG / SQL / PostgreSQL / MySQL internet-open rules, new Public IPs, and PaaS
+  `publicNetworkAccess=Enabled`. Elevates priority to High for non-CI/CD callers.
+- **PQ-03 (Non-CI deployment, weekly drift, optional Kudu probe):** Detects non-CI
+  `AppServiceAuditLogs` (`OneDeploy`/`ZipDeploy`/`Kudu`/`FTP`/`WebDeploy`) and ARM
+  extension/sourcecontrol writes (`pq-03a`), collects weekly `WEBSITE_RUN_FROM_PACKAGE != 1`
+  compliance via Read-Only ARM `POST .../config/appsettings/list` (discarding all secret values
+  immediately, since ARG strips `appSettings`), and provides an opt-in
+  (`enable_kudu_artifact_probe = false` by default) OS-aware (Linux & Windows) read-only Kudu
+  metadata probe checking `.py`/`.ps1`/`.sh` files, `^i[0-9a-z]{5}\b` (with benign web-word
+  FP guards and optional case-insensitivity), unapproved WebJobs, exact-basename
+  `python`/`bash`/`sh`/`powershell`/`curl`/`wget`/`nc`/`ncat`/`socat` processes, and new
+  trace files on Stopped apps using HTTPS `.scm.azurewebsites.net` + Entra Bearer only.
 
 ### Section 3: Identity, network, cost, and Defender controls (`fdai.mon.ex-01` .. `ex-11`)
 
-- **Identity (`ex-01`, `ex-02`, `ex-07`, `ex-08`):** Entra sign-in anomalies (multi-region,
-  multi-IP, fail-then-success, impossible travel), successful single-factor sign-ins without
-  MFA, Service Principal credential/owner/consent changes, and Service Principal sign-ins from
-  non-baseline IPs (14-day baseline; `abstained` during warmup).
-- **Secrets and AI (`ex-03`, `ex-09`, `ex-10`):** Correlated `listKeys` lookups within 10
-  minutes or following `roleAssignments/write` within 60 minutes, Key Vault new-caller or mass
-  secret reads, and AOAI dynamic token/request spikes, HTTP 401/429 bursts, and new caller IPs.
-- **Outbound egress visibility (`ex-04`):** Combines Azure Firewall application/network logs
-  (FQDN allowlist enforcement) with VNet Flow Logs / Traffic Analytics (high-volume external
-  transfers), supplemented by App Service `vnetRouteAllEnabled` drift audits, DNS Analytics,
-  and NAT Gateway metrics.
+- **Identity (`ex-01`, `ex-02`, `ex-07`, `ex-08`):** Combines `SigninLogs`,
+  `AADNonInteractiveUserSignInLogs` (with elevated IP threshold to prevent mobile dual-stack
+  FPs), and active `AADUserRiskEvents` (excluding `dismissed`/`remediated` FPs and benign
+  MFA/device prompt codes); alerts on single-factor sign-ins without MFA (excluding benign
+  OS broker apps), emergency Break-Glass logins, and Conditional Access policy tamper/deletion;
+  tracks Service Principal credentials, OIDC Federated Identity Credentials, owners, delegated
+  grants, and app role assignments (excluding overly broad metadata updates); and monitors
+  both `AADServicePrincipalSignInLogs` and `AADManagedIdentitySignInLogs` against 14-day
+  baselines plus warmup external-IPv4 SP detection.
+- **Secrets and AI (`ex-03`, `ex-09`, `ex-10`):** Correlates `listKeys`/SAS/regenerateKey
+  lookups with 10-minute repetition, 14-day new caller IPs, and both 1-hop (caller) and
+  2-hop (`target_principal_id` / `caller_object_id`) prior `roleAssignments/write` within
+  60 minutes; monitors Key Vault `SecretGet`/`SecretList`/`KeySign`/`KeyDecrypt`/`KeyGet`/
+  `CertificateGet`/`SecretBackup`/`KeyBackup` with service-caller allowlists; and tracks AOAI
+  dynamic `ProcessedPromptTokens`, `GeneratedTokens`, and `AzureOpenAIRequests` alerts plus
+  401/429 bursts, new IPs (ignoring masked `0.0.0.0`/`::`), and Private Endpoint caller OIDs.
+- **Outbound egress visibility (`ex-04`):** Combines `AZFWApplicationRule`, `AZFWDnsQuery`,
+  space-then-pipe parsed `NTANetAnalytics` (`parse_ipv4(DestIp)` + CIDR allowlist), NAT
+  Gateway `ByteCount` metrics, and App Service `vnetRouteAllEnabled` audits.
 - **Real-time High alerting (`ex-05`):** Dedicated `security_critical` Action Group in
   [`infra/modules/observability/monitoring/main.tf`](../../../infra/modules/observability/monitoring/main.tf)
   delivering Teams Webhook + SMS + FDAI Ingress Webhook notifications.
-- **Short-term high-cost containment (`ex-06`):** Combines 5-minute usage metric alerts and
-  budget alerts in
+- **Short-term high-cost containment (`ex-06`):** Combines 5-minute `ProcessedPromptTokens`,
+  `GeneratedTokens`, App Service Plan `CpuPercentage`, Log Analytics daily billable `Usage`,
+  and subscription budget alerts in
   [`infra/modules/observability/cost-spike-containment-runbook/`](../../../infra/modules/observability/cost-spike-containment-runbook/main.tf)
   with FDAI's RiskGate evaluator
-  ([`cost_containment_runbook.rs`](../../../crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/cost_containment_runbook.rs)).
-  Alerts never execute destructive changes directly; execution requires Human approval or
-  Standing A3-E authorization, distinct approver/executor identities, and all seven FDAI
-  safeguards (stop condition, tested rollback, blast-radius cap `<= 5`, passed dry-run,
-  logical-target lock, stable idempotency key, and two-phase audit).
-- **Defender for Cloud plans (`ex-11`):** Enforces `Arm`, `StorageAccounts`, `KeyVaults`, plus
-  explicit cost-review opt-in toggles (`enable_defender_appservices_plan`,
-  `enable_defender_ai_plan`) in
+  ([`cost_containment_runbook.rs`](../../../crates/core/fdai-domain-core/src/subscription_security_shield/mandatory_monitoring/cost_containment_runbook.rs)),
+  explicit `DeploymentName` enforcement for `scale_aoai_deployment_to_zero`, opt-in
+  least-privilege Custom RBAC (`not_actions = ["*/delete"]`), and Private Endpoint / Hybrid
+  Worker options. Alerts never execute destructive changes directly; execution requires Human
+  approval or Standing A3-E authorization, distinct approver/executor identities, and all
+  seven FDAI safeguards.
+- **Defender for Cloud plans (`ex-11`):** Enforces `Arm`, `StorageAccounts`, `KeyVaults`,
+  opt-in cost-reviewed `AppServices` and `AI` plans, and opt-in Continuous Export
+  (`azurerm_security_center_automation`) of High/Medium alerts into Log Analytics in
   [`infra/modules/security/defender-for-cloud/main.tf`](../../../infra/modules/security/defender-for-cloud/main.tf).
 
-Example: `AOAI ProcessedPromptTokens > 500k/15m -> EX-06 Metric Alert -> FDAI RiskGate (verifies A3-E + 7 safeguards + distinct executor) -> DryRun=false Automation Runbook -> independent readback & two-phase audit`.
+## False-positive, false-negative, and over-alerting controls
+
+- **False-positive (FP) prevention:** 15-minute bucket normalization and minimum signal floors
+  on `pq-01b`; inbound-only NSG filtering; `allowed_observer_principals` exemption for weekly
+  `pq-03` `appsettings/list` scans; benign CI/CD reconcile filtering on `al-08`, `al-10` PIP,
+  and `al-14` write rules; `NTANetAnalytics` `parse_ipv4` token validation; benign OS broker
+  and dismissed-risk filtering on `ex-01`/`ex-02`; precise SP audit operations on `ex-07`;
+  and masked `0.0.0.0`/`::` Private Endpoint handling on `ex-10`.
+- **False-negative (FN) prevention:** Zero-baseline floors on `pq-01b`; stopped-app CPU and
+  ARG-backed long-stopped tracking on `pq-01a`; case-insensitive policy map lookups; 6 App
+  Service slot ops, 5 defense-evasion families, VM Extensions/VMSS/Arc, Storage SAS/SharedKey,
+  SQL IPv4 wide-range CIDR math, NSG plural `sourceAddressPrefixes` and `/8` CIDR checks,
+  2-hop `target_principal_id` RBAC correlation, OIDC Federated Identity Credentials, and
+  24-hour telemetry-silence `abstained` watchdogs.
+- **Over-alerting (noise) prevention:** Stateful `auto_mitigation_enabled = true` on all
+  Scheduled Query Rules, webhook filtering before SMS for contextual High alerts, and
+  deterministic `(control_id, status, target_resource, actor)` deduplication within
+  `dedup_window_ms` (default 10 minutes) preserving highest priority and duplicate counts.
+
+Example: `AOAI GeneratedTokens > 250k/15m -> EX-06 Metric Alert -> FDAI RiskGate (verifies A3-E + DeploymentName + 7 safeguards + distinct executor) -> DryRun=false Automation Runbook -> independent readback & two-phase audit`.
+
+## Multi-subscription rollout pattern
+
+For multi-subscription Landing Zones, assign the `mandatory_monitoring_baseline` Azure Policy
+Initiative at Management Group scope (starting with `mandatory_policy_enforcement_mode = "Audit"`
+and promoting to `"Deny"` after soak), deploy `mandatory-activity-log-alerts` per workload
+subscription via Terraform workspace/stack iteration pointing at the central security Log
+Analytics workspace and FDAI Action Groups, and register target subscriptions in the Hub
+Control Plane observer.
 
 ## Related docs
 

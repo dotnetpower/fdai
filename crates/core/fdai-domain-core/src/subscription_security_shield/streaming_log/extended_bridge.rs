@@ -45,7 +45,15 @@ use fdai_contracts::subscription_security::ActivitySignalKind;
 /// Returns `(category, severity, score_x100)` if the operation is security-relevant.
 #[must_use]
 pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &'static str, u32)> {
-    if op_low.contains("diagnosticsettings/delete") {
+    if op_low.contains("diagnosticsettings/delete")
+        || op_low.contains("diagnosticsettings/write")
+        || op_low.contains("activitylogalerts/delete")
+        || op_low.contains("activitylogalerts/write")
+        || op_low.contains("scheduledqueryrules/delete")
+        || op_low.contains("scheduledqueryrules/write")
+        || op_low.contains("actiongroups/delete")
+        || op_low.contains("actiongroups/write")
+    {
         Some(("observability_blinding", "critical", 950))
     } else if op_low.contains("elevateaccess") {
         Some(("arm_elevate_access", "critical", 970))
@@ -53,6 +61,7 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
         Some(("arm_aks_admin_cred", "critical", 960))
     } else if op_low.contains("listpublishingcredentials")
         || op_low.contains("sites/publishxml/action")
+        || op_low.contains("sites/slots/publishxml/action")
         || op_low.contains("host/default/listkeys")
         || op_low.contains("host/listkeys")
         || op_low.contains("functions/listkeys")
@@ -70,6 +79,7 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
     } else if op_low.contains("runcommand")
         || op_low.contains("deploymentscripts/write")
         || op_low.contains("virtualmachines/extensions/write")
+        || op_low.contains("hybridcompute/machines/runcommands")
     {
         Some(("arm_compute_exec", "critical", 930))
     } else if op_low.contains("roleassignments/write")
@@ -90,6 +100,9 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
     } else if op_low.contains("cognitiveservices/accounts/listkeys")
         || op_low.contains("cognitiveservices/accounts/regeneratekey")
         || op_low.contains("storageaccounts/listkeys")
+        || op_low.contains("storageaccounts/listaccountsas")
+        || op_low.contains("storageaccounts/listservicesas")
+        || op_low.contains("storageaccounts/regeneratekey")
     {
         Some(("arm_listkeys_exfil", "high", 870))
     } else if op_low.contains("cognitiveservices/accounts/write")
@@ -97,12 +110,15 @@ pub fn classify_arm_high_risk_operation(op_low: &str) -> Option<(&'static str, &
     {
         Some(("arm_ai_provisioning", "high", 820))
     } else if op_low.contains("networksecuritygroups/securityrules/write")
+        || op_low.contains("networksecuritygroups/write")
         || op_low.contains("firewallrules/write")
         || op_low.contains("publicipaddresses/write")
     {
         Some(("arm_network_exposure_change", "high", 860))
     } else if op_low.contains("microsoft.web/sites/config/list/action")
+        || op_low.contains("microsoft.web/sites/slots/config/list/action")
         || op_low.contains("microsoft.web/sites/start/action")
+        || op_low.contains("microsoft.web/sites/slots/start/action")
         || op_low.contains("microsoft.web/sites/slots/write")
         || op_low.contains("microsoft.web/sites/write")
     {

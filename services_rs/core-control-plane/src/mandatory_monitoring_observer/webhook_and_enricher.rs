@@ -1,0 +1,354 @@
+//! Azure Monitor Common Alert Schema Webhook Parser, Context Enricher & Notification Router (P0-4).
+//!
+//! Converts incoming Azure Monitor Common Alert Schema (`azureMonitorCommonAlertSchema`) payloads
+//! for contextual and immediate Activity Log alerts into enriched `MandatoryArmEvent` records,
+//! enriches pre-event state (such as `al-05` prior `Stopped` state from cached ARG snapshots),
+//! runs the deterministic 35-control evaluator, and returns the Teams/SMS vs Suppressed decision.
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fdai_domain_core::subscription_security_shield::entra_signin_detector::parse_iso8601_utc_ms;
+use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
+    evaluate_mandatory_monitoring, MandatoryArmEvent, MandatoryControlFinding,
+    MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
+    MandatoryNotificationChannel,
+};
+use fdai_http_runtime::serde::{Deserialize, Serialize};
+use fdai_http_runtime::serde_json::Value;
+
+use super::arg_and_kudu::ArgSecuritySnapshot;
+
+/// Dispatch verdict returned by `/api/v1/mandatory-monitoring/webhook/azure-alert`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebhookAlertDispatchResult {
+    pub schema_valid: bool,
+    pub alert_rule: String,
+    pub dispatch_action: String, // "dispatch_teams_sms" | "dispatch_teams_only" | "suppressed"
+    pub enriched_stopped_state: bool,
+    pub violated_control_ids: Vec<String>,
+    pub findings: Vec<MandatoryControlFinding>,
+    pub reason: String,
+}
+
+fn str_at<'a>(val: &'a Value, ptr: &str) -> &'a str {
+    val.pointer(ptr).and_then(Value::as_str).map(str::trim).unwrap_or("")
+}
+
+fn first_non_empty<'a>(candidates: &[&'a str]) -> String {
+    candidates
+        .iter()
+        .copied()
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn extract_subscription_from_id(res_id: &str) -> String {
+    let lower = res_id.to_ascii_lowercase();
+    let Some(idx) = lower.find("/subscriptions/") else {
+        return String::new();
+    };
+    res_id[idx + "/subscriptions/".len()..]
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_string()
+}
+
+/// Parses an Azure Monitor Common Alert Schema JSON body into a `MandatoryArmEvent`.
+/// Returns `None` when the payload does not carry an Activity Log operation.
+#[must_use]
+pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) -> Option<MandatoryArmEvent> {
+    let ctx = payload.pointer("/data/alertContext")?;
+    let essentials = payload.pointer("/data/essentials").unwrap_or(&Value::Null);
+
+    let operation = first_non_empty(&[
+        str_at(ctx, "/operationName"),
+        str_at(ctx, "/operationName/value"),
+        str_at(ctx, "/properties/operationName"),
+        str_at(essentials, "/alertRule"),
+    ]);
+    if operation.is_empty() {
+        return None;
+    }
+
+    let resource_id = first_non_empty(&[
+        str_at(ctx, "/resourceId"),
+        str_at(essentials, "/alertTargetIDs/0"),
+        str_at(ctx, "/properties/resource"),
+    ]);
+
+    let subscription_id = first_non_empty(&[
+        str_at(ctx, "/subscriptionId"),
+        str_at(essentials, "/subscriptionId"),
+        &extract_subscription_from_id(&resource_id),
+    ]);
+
+    let caller = first_non_empty(&[
+        str_at(ctx, "/caller"),
+        str_at(ctx, "/authorization/evidence/principalId"),
+        str_at(ctx, "/claims/http:~1~1schemas.xmlsoap.org~1ws~12005~105~1identity~1claims~1upn"),
+        str_at(ctx, "/claims/appid"),
+    ]);
+
+    let caller_object_id = first_non_empty(&[
+        str_at(ctx, "/claims/http:~1~1schemas.microsoft.com~1identity~1claims~1objectidentifier"),
+        str_at(ctx, "/authorization/evidence/principalId"),
+    ]);
+
+    let caller_ip = first_non_empty(&[
+        str_at(ctx, "/callerIpAddress"),
+        str_at(ctx, "/httpRequest/clientIpAddress"),
+        str_at(ctx, "/claims/ipaddr"),
+    ]);
+
+    let status = first_non_empty(&[
+        str_at(ctx, "/status"),
+        str_at(ctx, "/status/value"),
+        "Succeeded",
+    ]);
+
+    let timestamp_ms = [
+        str_at(ctx, "/eventTimestamp"),
+        str_at(essentials, "/firedDateTime"),
+    ]
+    .iter()
+    .filter(|s| !s.is_empty())
+    .find_map(|s| parse_iso8601_utc_ms(s))
+    .unwrap_or(fallback_now_ms);
+
+    // Optional requestbody JSON string embedded inside Activity Log `properties.requestbody`
+    let req_body_val: Value = ctx
+        .pointer("/properties/requestbody")
+        .or_else(|| ctx.pointer("/properties/requestBody"))
+        .and_then(Value::as_str)
+        .and_then(|s| fdai_http_runtime::serde_json::from_str::<Value>(s).ok())
+        .or_else(|| ctx.pointer("/properties/requestbody").cloned())
+        .unwrap_or(Value::Null);
+
+    let props = ctx.pointer("/properties").unwrap_or(&Value::Null);
+
+    let location = first_non_empty(&[
+        str_at(&req_body_val, "/location"),
+        str_at(props, "/location"),
+        str_at(ctx, "/location"),
+    ]);
+
+    let role_definition = first_non_empty(&[
+        str_at(&req_body_val, "/properties/roleDefinitionId"),
+        str_at(props, "/roleDefinitionId"),
+        str_at(props, "/roleDefinition"),
+    ]);
+
+    let target_principal_id = first_non_empty(&[
+        str_at(&req_body_val, "/properties/principalId"),
+        str_at(props, "/principalId"),
+        str_at(props, "/targetPrincipalId"),
+    ]);
+
+    let pricing_tier = first_non_empty(&[
+        str_at(&req_body_val, "/properties/pricingTier"),
+        str_at(props, "/pricingTier"),
+    ]);
+
+    let allow_basic_auth = req_body_val
+        .pointer("/properties/allow")
+        .or_else(|| props.pointer("/allow"))
+        .and_then(Value::as_bool);
+
+    let deployment_model = first_non_empty(&[
+        str_at(&req_body_val, "/properties/model/name"),
+        str_at(props, "/deploymentModel"),
+    ]);
+
+    let deployment_capacity = req_body_val
+        .pointer("/sku/capacity")
+        .or_else(|| req_body_val.pointer("/properties/scaleSettings/capacity"))
+        .or_else(|| props.pointer("/deploymentCapacity"))
+        .and_then(Value::as_u64);
+
+    let nsg_source_prefix = first_non_empty(&[
+        str_at(&req_body_val, "/properties/sourceAddressPrefix"),
+        str_at(props, "/sourceAddressPrefix"),
+    ]);
+    let nsg_source_prefixes = req_body_val
+        .pointer("/properties/sourceAddressPrefixes")
+        .or_else(|| props.pointer("/sourceAddressPrefixes"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let nsg_access = first_non_empty(&[
+        str_at(&req_body_val, "/properties/access"),
+        str_at(props, "/access"),
+    ]);
+    let nsg_direction = first_non_empty(&[
+        str_at(&req_body_val, "/properties/direction"),
+        str_at(props, "/direction"),
+    ]);
+
+    let sql_fw_start_ip = first_non_empty(&[
+        str_at(&req_body_val, "/properties/startIpAddress"),
+        str_at(props, "/startIpAddress"),
+    ]);
+    let sql_fw_end_ip = first_non_empty(&[
+        str_at(&req_body_val, "/properties/endIpAddress"),
+        str_at(props, "/endIpAddress"),
+    ]);
+
+    let public_network_access = first_non_empty(&[
+        str_at(&req_body_val, "/properties/publicNetworkAccess"),
+        str_at(props, "/publicNetworkAccess"),
+    ]);
+    let network_acl_default_action = first_non_empty(&[
+        str_at(&req_body_val, "/properties/networkAcls/defaultAction"),
+        str_at(props, "/networkAclsDefaultAction"),
+    ]);
+    let allow_shared_key_access = req_body_val
+        .pointer("/properties/allowSharedKeyAccess")
+        .or_else(|| props.pointer("/allowSharedKeyAccess"))
+        .and_then(Value::as_bool);
+    let is_enabled_after = req_body_val
+        .pointer("/properties/enabled")
+        .or_else(|| props.pointer("/enabled"))
+        .and_then(Value::as_bool);
+
+    let sub_status = str_at(ctx, "/subStatus").to_ascii_lowercase();
+    let is_new_resource = sub_status == "created"
+        || props
+            .pointer("/isNewResource")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+    let site_state_before = str_at(props, "/siteStateBefore").to_string();
+
+    Some(MandatoryArmEvent {
+        timestamp_ms,
+        subscription_id,
+        caller,
+        caller_object_id,
+        caller_ip,
+        operation,
+        resource_id,
+        status,
+        location,
+        role_definition,
+        target_principal_id,
+        site_state_before,
+        is_new_resource,
+        pricing_tier,
+        allow_basic_auth,
+        deployment_model,
+        deployment_capacity,
+        nsg_source_prefix,
+        nsg_source_prefixes,
+        nsg_access,
+        nsg_direction,
+        sql_fw_start_ip,
+        sql_fw_end_ip,
+        public_network_access,
+        network_acl_default_action,
+        allow_shared_key_access,
+        is_enabled_after,
+    })
+}
+
+/// Evaluates an Azure Monitor Common Alert Schema webhook payload against the 35-control policy,
+/// enriching missing attributes (such as `al-05` prior Stopped state) from cached ARG snapshots.
+#[must_use]
+pub fn evaluate_azure_alert_webhook(
+    payload: &Value,
+    policy: &MandatoryMonitoringPolicy,
+    cached_arg_by_sub: &BTreeMap<String, ArgSecuritySnapshot>,
+    now_ms: i64,
+) -> WebhookAlertDispatchResult {
+    let schema_id = payload
+        .get("schemaId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    let alert_rule = str_at(payload, "/data/essentials/alertRule").to_string();
+    let schema_valid = schema_id.eq_ignore_ascii_case("azureMonitorCommonAlertSchema");
+
+    let Some(mut arm_ev) = parse_azure_common_alert_schema(payload, now_ms) else {
+        return WebhookAlertDispatchResult {
+            schema_valid,
+            alert_rule,
+            dispatch_action: String::from("suppressed"),
+            enriched_stopped_state: false,
+            violated_control_ids: Vec::new(),
+            findings: Vec::new(),
+            reason: String::from("no_activity_log_operation_in_alert_context"),
+        };
+    };
+
+    // Enrich `site_state_before` for `al-05` from cached ARG snapshot when omitted in ARM Activity Log.
+    let mut enriched_stopped_state = false;
+    if arm_ev.site_state_before.trim().is_empty() {
+        let sub_key = arm_ev.subscription_id.trim().to_ascii_lowercase();
+        let res_lc = arm_ev.resource_id.trim().to_ascii_lowercase();
+        if let Some(snap) = cached_arg_by_sub.get(&sub_key) {
+            if snap.stopped_app_ids.iter().any(|s| s.eq_ignore_ascii_case(&res_lc)) {
+                arm_ev.site_state_before = String::from("Stopped");
+                enriched_stopped_state = true;
+            }
+        }
+    }
+
+    let input = MandatoryMonitoringInput {
+        now_ms,
+        arm_events: vec![arm_ev],
+        ..MandatoryMonitoringInput::default()
+    };
+    let report = evaluate_mandatory_monitoring(&input, policy);
+
+    let violated: Vec<MandatoryControlFinding> = report
+        .findings
+        .into_iter()
+        .filter(|f| f.status == MandatoryEvaluationStatus::Violated)
+        .collect();
+
+    if violated.is_empty() {
+        return WebhookAlertDispatchResult {
+            schema_valid,
+            alert_rule,
+            dispatch_action: String::from("suppressed"),
+            enriched_stopped_state,
+            violated_control_ids: Vec::new(),
+            findings: Vec::new(),
+            reason: String::from("allowlisted_or_non_violating_context"),
+        };
+    }
+
+    let needs_sms = violated
+        .iter()
+        .any(|f| f.channel == MandatoryNotificationChannel::TeamsSms);
+    let ids: Vec<String> = violated
+        .iter()
+        .map(|f| f.control_id.clone())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    WebhookAlertDispatchResult {
+        schema_valid,
+        alert_rule,
+        dispatch_action: if needs_sms {
+            String::from("dispatch_teams_sms")
+        } else {
+            String::from("dispatch_teams_only")
+        },
+        enriched_stopped_state,
+        violated_control_ids: ids,
+        findings: violated,
+        reason: String::from("mandatory_control_violated"),
+    }
+}
