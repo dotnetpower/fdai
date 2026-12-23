@@ -146,11 +146,11 @@
     }
     #csTable, #vrTable { table-layout: fixed; width: 100%; }
     #vrTable { min-width: 720px; }
-    #csTable th:nth-child(1), #csTable td:nth-child(1) { width: 72px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #csTable th:nth-child(1), #csTable td:nth-child(1) { width: 94px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #csTable th:nth-child(2), #csTable td:nth-child(2) { overflow-wrap: anywhere; word-break: break-word; }
     #csTable th:nth-child(3), #csTable td:nth-child(3) { width: 136px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #csTable th:nth-child(4), #csTable td:nth-child(4) { width: 108px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #csTable th:nth-child(5), #csTable td:nth-child(5) { width: 104px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+    #csTable th:nth-child(5), #csTable td:nth-child(5) { width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
     #vrTable th:nth-child(1), #vrTable td:nth-child(1) { width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #vrTable th:nth-child(2), #vrTable td:nth-child(2) { word-break: keep-all; overflow-wrap: break-word; }
     #vrTable th:nth-child(3), #vrTable td:nth-child(3) { width: 116px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -164,7 +164,7 @@
     #blTable th:nth-child(2), #blTable td:nth-child(2) { width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #blTable th:nth-child(3), #blTable td:nth-child(3) { width: 120px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #blTable th:nth-child(4), #blTable td:nth-child(4) { width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #blTable th:nth-child(5), #blTable td:nth-child(5) { width: 104px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+    #blTable th:nth-child(5), #blTable td:nth-child(5) { width: 124px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
     #detMatrixTable th:last-child, #detMatrixTable td:last-child { width: 122px; white-space: nowrap; }
     .ops-inline-flex { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
     .ops-inline-flex > img, .ops-inline-flex > .cs-badge, .ops-inline-flex > .cs-dot { flex-shrink: 0; }

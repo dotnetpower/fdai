@@ -108,6 +108,33 @@
     button, input, select, textarea { font: inherit; color: inherit; }
     button { touch-action: manipulation; }
     a { color: inherit; text-decoration: none; }
+    .fdai-licensing-watermark {
+      position: fixed;
+      inset: auto max(16px, env(safe-area-inset-right)) max(52px, calc(env(safe-area-inset-bottom) + 48px)) auto;
+      z-index: 2147483647;
+      width: max-content;
+      max-width: min(320px, calc(100vw - 32px));
+      box-sizing: border-box;
+      margin: 0;
+      padding: 8px 12px;
+      border: 1px solid var(--cs-hairline);
+      border-radius: var(--cs-radius, 4px);
+      background: var(--cs-card);
+      background: color-mix(in srgb, var(--cs-card) 94%, transparent);
+      color: var(--cs-text);
+      font-size: 12px;
+      line-height: 1.45;
+      overflow-wrap: anywhere;
+      pointer-events: none;
+    }
+    .fdai-licensing-watermark::backdrop { background: transparent; pointer-events: none; }
+    .fdai-licensing-copy > * { display: block; }
+    .fdai-licensing-copy-ko,
+    .fdai-licensing-watermark:lang(ko) .fdai-licensing-copy-en,
+    .fdai-licensing-watermark:not([data-notice="evaluation-ended"]) .fdai-licensing-expired,
+    .fdai-licensing-watermark[data-notice="evaluation-ended"] .fdai-licensing-inactive,
+    .fdai-licensing-watermark[data-notice="none"] { display: none; }
+    .fdai-licensing-watermark:lang(ko) .fdai-licensing-copy-ko { display: block; }
     code, kbd, pre, samp { font-family: var(--cs-font-mono); font-size: 12px; }
     svg { max-width: 100%; }
     :focus-visible { outline: 2px solid var(--sig-live); outline-offset: 2px; }

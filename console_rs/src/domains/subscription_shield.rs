@@ -98,7 +98,7 @@ async fn proxy_operator_shield(
             );
         }
     }
-    if matches!(res.status, 401 | 403) {
+    if auth.is_some() && matches!(res.status, 401 | 403) {
         return json_no_store(
             StatusCode::from_u16(res.status).unwrap_or(StatusCode::UNAUTHORIZED),
             json!({
@@ -165,7 +165,7 @@ async fn proxy_operator_shield_with_db_fallback(
                 );
             }
         }
-    } else if matches!(res.status, 401 | 403) {
+    } else if auth.is_some() && matches!(res.status, 401 | 403) {
         return json_no_store(
             StatusCode::from_u16(res.status).unwrap_or(StatusCode::UNAUTHORIZED),
             json!({
@@ -664,6 +664,64 @@ mod tests {
             .map_err(|e| e.to_string())?;
         let Ok(resp_ok) = app.oneshot(ok_req).await;
         assert_eq!(resp_ok.status(), StatusCode::OK);
+
+        srv.abort();
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn upstream_401_falls_back_when_no_auth_header_and_preserves_401_when_auth_sent(
+    ) -> Result<(), String> {
+        let mock_operator = Router::new().route(
+            "/api/v1/operator/security/subscription-shield/overview",
+            get(|| async {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": "unauthorized" })),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .map_err(|e| e.to_string())?;
+        let addr = listener.local_addr().map_err(|e| e.to_string())?;
+        let srv = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock_operator).await;
+        });
+
+        let mut state = AppState::from_repo_root(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .parent()
+                .map_or_else(|| PathBuf::from("."), PathBuf::from),
+            format!("http://{addr}"),
+        );
+        state.db = crate::db::DbHandle::from_dsn_opt(None, false);
+        let app = router().with_state(state);
+
+        // 1. Anonymous loopback request falls through cleanly to honest not-measured (no 401 spam).
+        let anon_req = Request::builder()
+            .uri("/api/v1/subscription-shield/overview")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(anon_resp) = app.clone().oneshot(anon_req).await;
+        assert_eq!(anon_resp.status(), StatusCode::OK);
+        let anon_bytes = to_bytes(anon_resp.into_body(), 1024 * 1024)
+            .await
+            .map_err(|e| e.to_string())?;
+        let anon_body: Value = serde_json::from_slice(&anon_bytes).map_err(|e| e.to_string())?;
+        assert_eq!(
+            anon_body.get("measurement_status").and_then(Value::as_str),
+            Some("not-measured")
+        );
+
+        // 2. Explicit Authorization header rejected by upstream preserves 401 fail-closed.
+        let authed_req = Request::builder()
+            .uri("/api/v1/subscription-shield/overview")
+            .header(header::AUTHORIZATION, "Bearer invalid-token")
+            .body(Body::empty())
+            .map_err(|e| e.to_string())?;
+        let Ok(authed_resp) = app.oneshot(authed_req).await;
+        assert_eq!(authed_resp.status(), StatusCode::UNAUTHORIZED);
 
         srv.abort();
         Ok(())

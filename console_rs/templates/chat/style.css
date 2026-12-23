@@ -672,8 +672,8 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      flex: 1 1 200px;
-      min-width: 0;
+      flex: 1 0 268px;
+      min-width: 240px;
       overflow: visible;
     }
 
@@ -2160,16 +2160,15 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      flex-wrap: nowrap;
+      gap: 4px 12px;
+      flex-wrap: wrap;
       padding: 0 4px;
       min-width: 0;
     }
 
     .cd-composer-foot > span:first-child {
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      overflow-wrap: anywhere;
+      white-space: normal;
       min-width: 0;
     }
 
