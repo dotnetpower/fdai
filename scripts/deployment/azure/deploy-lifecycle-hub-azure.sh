@@ -1766,9 +1766,6 @@ else
         if az acr repository show-tags -n "$ACR_NAME" --repository "docker-hub/library/rust" --query "[?@=='1-slim-bookworm']" -o tsv 2>/dev/null | grep -q '^1-slim-bookworm$'; then
           HUB_BASE_BUILD_ARGS+=(--build-arg "RUST_BASE_IMAGE=${ACR_LOGIN}/docker-hub/library/rust:1-slim-bookworm")
         fi
-        if az acr repository show-tags -n "$ACR_NAME" --repository "gcr-io/distroless/cc-debian12" --query "[?@=='nonroot']" -o tsv 2>/dev/null | grep -q '^nonroot$'; then
-          HUB_BASE_BUILD_ARGS+=(--build-arg "DISTROLESS_BASE_IMAGE=${ACR_LOGIN}/gcr-io/distroless/cc-debian12:nonroot")
-        fi
         log_info "Building lifecycle-hub image in ACR '${ACR_NAME}' (target: lifecycle-hub, sha: ${HUB_BUILD_SHA:-none})..."
         az acr build \
           -r "$ACR_NAME" \
