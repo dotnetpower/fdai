@@ -170,11 +170,13 @@ fn verify_catalog_selection(
             Ok((component.to_owned(), digest))
         })
         .collect::<Result<_, &'static str>>()?;
-    if let Some(migrator_digest) = images
-        .remove("pg-migrator")
-        .filter(|digest| is_valid_sha256_digest(digest))
-    {
-        selected.insert(String::from("pg-migrator"), migrator_digest);
+    for optional in ["pg-migrator", "lifecycle-agent"] {
+        if let Some(digest) = images
+            .remove(optional)
+            .filter(|digest| is_valid_sha256_digest(digest))
+        {
+            selected.insert(String::from(optional), digest);
+        }
     }
     Ok(InstallRelease {
         release_version: id.into(),
@@ -207,6 +209,7 @@ mod tests {
                     {"component": "operator-service", "image_digest": digest},
                     {"component": "core-control-plane", "image_digest": digest},
                     {"component": "pg-migrator", "image_digest": mig_digest},
+                    {"component": "lifecycle-agent", "image_digest": mig_digest},
                 ],
             }).to_string();
             let signature = STANDARD.encode(signer.sign(manifest.as_bytes()).as_ref());
@@ -234,6 +237,7 @@ mod tests {
         assert_eq!(selected.release_version, "1.10.0");
         assert_eq!(&selected.images["console-v1"], &digest);
         assert_eq!(&selected.images["pg-migrator"], &mig_digest);
+        assert_eq!(&selected.images["lifecycle-agent"], &mig_digest);
         let selected_all = select(raw.as_bytes(), "all", None, now)?;
         assert_eq!(selected_all.release_version, "1.10.0");
         assert!(select(raw.as_bytes(), "RELEASE", Some("9.0.0"), now).is_err());
