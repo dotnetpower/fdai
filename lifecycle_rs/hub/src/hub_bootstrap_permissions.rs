@@ -253,6 +253,36 @@ pub fn evaluate_entra_app_create_permission(
     "unknown"
 }
 
+/// Returns `true` when an `account_identity_key()` / account user string
+/// identifies a VM Managed Identity (`userAssignedIdentity` or `systemAssignedIdentity`).
+#[must_use]
+pub fn is_managed_identity_user_key(account_user: Option<&str>) -> bool {
+    let Some(raw) = account_user.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let prefix = raw.split(':').next().unwrap_or(raw).trim();
+    prefix.eq_ignore_ascii_case("userAssignedIdentity")
+        || prefix.eq_ignore_ascii_case("systemAssignedIdentity")
+}
+
+/// Evaluates Entra app-registration permission with Managed Identity awareness.
+/// VM Managed Identities cannot query `/me/memberOf` and rarely hold Graph
+/// `Application.ReadWrite.All`, so an unreadable Graph probe resolves to
+/// `"handoff_required"` instead of `"unknown"` so split-privilege UI surfaces upfront.
+#[must_use]
+pub fn evaluate_entra_app_create_permission_for_identity(
+    policy_json: Option<&Value>,
+    roles_json: Option<&Value>,
+    is_managed_identity: bool,
+) -> &'static str {
+    let base = evaluate_entra_app_create_permission(policy_json, roles_json);
+    if base == "unknown" && is_managed_identity {
+        "handoff_required"
+    } else {
+        base
+    }
+}
+
 /// Returns only the Azure Resource Providers actually required for the selected target matrix.
 #[must_use]
 pub fn required_resource_providers_for_matrix(
@@ -671,8 +701,11 @@ pub async fn probe_azure_bootstrap_permissions_for_target(
         }
     }
 
-    let entra_directory =
-        evaluate_entra_app_create_permission(policy_res.as_ref(), roles_res.as_ref());
+    let entra_directory = evaluate_entra_app_create_permission_for_identity(
+        policy_res.as_ref(),
+        roles_res.as_ref(),
+        is_managed_identity_user_key(account_user),
+    );
     let required_rps = required_resource_providers_for_matrix(
         runtime_platform,
         database_placement,
@@ -869,6 +902,7 @@ pub fn classify_rg_creation_handoff(
             handoff_wrong_role_note: Some(String::from("RG-scoped Contributors can deploy inside an existing Resource Group, but cannot create a new Resource Group at subscription scope.")),
             handoff_wrong_role_note_ko: Some(String::from("RG 범위 Contributor 계정은 이미 존재하는 리소스 그룹 내부 배포만 가능하며, 구독 범위에 새 리소스 그룹을 생성할 수 없습니다.")),
             handoff_commands: handoff_cmds,
+            missing_tags: Vec::new(),
         });
     }
     None
@@ -1705,6 +1739,28 @@ mod tests {
             "verified"
         );
         assert_eq!(evaluate_entra_app_create_permission(None, None), "unknown");
+        assert!(is_managed_identity_user_key(Some("userAssignedIdentity:MSIResource-123")));
+        assert!(is_managed_identity_user_key(Some("systemAssignedIdentity")));
+        assert!(!is_managed_identity_user_key(Some("admin@contoso.onmicrosoft.com")));
+        assert_eq!(
+            evaluate_entra_app_create_permission_for_identity(None, None, true),
+            "handoff_required"
+        );
+        assert_eq!(
+            evaluate_entra_app_create_permission_for_identity(None, None, false),
+            "unknown"
+        );
+        let (mi_split, mi_en, mi_ko) = build_permissions_probe_summary_for_scope(
+            "verified",
+            "verified",
+            "handoff_required",
+            &[],
+            Some("subscription"),
+            None,
+        );
+        assert!(mi_split);
+        assert!(mi_en.contains("Entra Cloud Application Administrator"));
+        assert!(mi_ko.contains("Entra Cloud Application Administrator"));
     }
 
     #[test]

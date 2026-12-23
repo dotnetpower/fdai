@@ -135,6 +135,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .failure-handoff-pre { margin: 0; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--setup-rule-strong); background: var(--setup-surface); color: var(--setup-text); font-family: var(--setup-mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; overflow-x: auto; max-height: 240px; }
 .failure-error-detail-box { margin-top: 8px; display: grid; gap: 5px; font-size: 12px; }
 .failure-error-detail-pre { margin: 0; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--setup-rule-strong); background: var(--setup-surface); color: var(--setup-text); font-family: var(--setup-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; overflow-x: auto; max-height: 180px; }
+.failure-tag-recovery-box { margin-top: 10px; padding: 10px 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--setup-accent) 35%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-accent) 5%, var(--setup-surface)); display: grid; gap: 6px; }
+.failure-tag-recovery-box input { font-family: var(--setup-mono); font-size: 12.5px; }
 .failure-wrong-role-note { margin: 6px 0 0; padding: 8px 11px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--setup-warn, #d97706) 35%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-warn, #d97706) 10%, var(--setup-surface)); color: var(--setup-text); font-size: 12px; line-height: 1.45; }
 #failure-diagnosis-card[data-handoff="true"] { border-color: color-mix(in srgb, var(--setup-accent) 40%, var(--setup-rule)); background: color-mix(in srgb, var(--setup-accent) 5%, var(--setup-surface)); }
 #failure-diagnosis-card[data-handoff="true"] #failure-diag-badge { background: color-mix(in srgb, var(--setup-accent) 14%, var(--setup-surface)); color: var(--setup-accent); border-color: color-mix(in srgb, var(--setup-accent) 35%, transparent); }
@@ -391,6 +393,10 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .dry-run-summary-grid > div { min-width: 0; padding: 9px 12px; background: var(--setup-surface); }
 .dry-run-summary-grid dt { color: var(--setup-subtle); font-size: 11.5px; font-weight: 500; }
 .dry-run-summary-grid dd { margin: 3px 0 0; color: var(--setup-text); font-family: var(--setup-font); font-size: 12.5px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.dry-run-preflight-alerts[hidden] { display: none; }
+.dry-run-preflight-alerts { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--setup-warning, #d97706) 45%, var(--setup-rule)); border-radius: 8px; background: color-mix(in srgb, var(--setup-warning, #d97706) 7%, var(--setup-surface)); }
+.dry-run-preflight-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.dry-run-preflight-head strong { font-size: 13px; color: var(--setup-text); }
 .dry-run-live-hint { padding: 11px 14px; }
 .dry-run-hint-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; flex: 1; }
 .dry-run-hint-body p { margin: 0; max-width: none; font-size: 12.5px; color: var(--setup-text); }

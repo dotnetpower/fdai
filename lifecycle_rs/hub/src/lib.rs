@@ -8,6 +8,7 @@ pub mod hub_bootstrap_identity;
 pub mod hub_bootstrap_naming;
 pub mod hub_bootstrap_permissions;
 pub mod hub_bootstrap_policy_inspector;
+pub mod hub_bootstrap_tags;
 pub mod hub_bootstrap_whitelist;
 pub mod hub_bootstrap_validation;
 pub mod hub_catalog;

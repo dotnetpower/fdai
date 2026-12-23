@@ -356,10 +356,17 @@ pub(super) async fn handle_setup_api_preflight(
                 active_is_mi,
                 active_principal_oid,
             );
+            let rg_tags_frag = if !guard.resource_tags.is_empty() {
+                crate::hub_bootstrap_tags::format_az_tags_cli_fragment(&guard.resource_tags)
+            } else if let Some(req_tags) = probe.policy_inspection.as_ref().map(|p| &p.required_tags).filter(|t| !t.is_empty()) {
+                format!(" --tags {}", req_tags.iter().map(|k| format!("\"{k}=<value>\"")).collect::<Vec<_>>().join(" "))
+            } else {
+                String::new()
+            };
             Some(format!(
                 "# Run as Azure Subscription Owner or User Access Administrator:\n\
                  az account set --subscription \"{sub_placeholder}\"\n\
-                 az group create --name \"{pf_effective_rg}\" --location \"{region}\"\n\
+                 az group create --name \"{pf_effective_rg}\" --location \"{region}\"{rg_tags_frag}\n\
                  {grant_cmd}",
                 region = guard.region
             ))
@@ -458,25 +465,55 @@ pub(super) async fn handle_setup_api_preflight(
             },
         });
         if !pre_app_configured && probe.entra_directory != "verified" {
+            let active_tenant_id = active_acct
+                .and_then(|a| a.get("tenant_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let tenant_note = match active_tenant_id {
+                Some(tid) => format!(
+                    "# Target Entra tenant: {tid} (if tenantId below differs, run: az login --tenant \"{tid}\")\n"
+                ),
+                None => String::new(),
+            };
+            let tenant_err_suffix = match active_tenant_id {
+                Some(tid) => format!(" in tenant {tid}"),
+                None => String::new(),
+            };
+            let region = guard.region.as_str();
             let cli_text = if active_is_mi {
                 let oid_expr = active_principal_oid.unwrap_or("<MANAGED_IDENTITY_OBJECT_ID>");
                 format!(
-                    "# Pre-provision for VM Managed Identity (run as Entra Cloud Application Administrator):\n\
-                     APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)\n\
-                     az ad app owner add --id \"$APP_ID\" --owner-object-id \"{oid_expr}\" 2>/dev/null || true\n\
-                     az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
-                     # If the VM Managed Identity has no Microsoft Graph write permission, also create a secret file for the VM:\n\
-                     # az ad app credential reset --id \"$APP_ID\" --display-name \"aca-easy-auth\" --years 1 --query password -o tsv > ~/.fdai/entra-secret && chmod 600 ~/.fdai/entra-secret\n\
-                     echo \"Enter this Entra App ID in Step 2: $APP_ID\""
+                    "# Pre-provision for VM Managed Identity (run as Entra Application Developer or Cloud Application Administrator):\n\
+                     {tenant_note}\
+                     az account show --query \"{{user:user.name,tenantId:tenantId}}\" -o table\n\
+                     APP_ID=$(az ad app list --display-name \"{planned_entra_name}\" --query \"[0].appId\" -o tsv)\n\
+                     if [ -z \"$APP_ID\" ]; then APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi\n\
+                     if [ -n \"$APP_ID\" ]; then\n\
+                       az ad app owner add --id \"$APP_ID\" --owner-object-id \"{oid_expr}\" 2>/dev/null || true\n\
+                       az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
+                       # If the VM Managed Identity lacks Graph write permission, save the printed secret on the VM (chmod 600) as FDAI_ENTRA_CLIENT_SECRET_FILE:\n\
+                       az ad app credential reset --id \"$APP_ID\" --display-name \"aca-easy-auth-{region}\" --years 1 --query password -o tsv\n\
+                       echo \"Enter this Entra App ID in Step 2: $APP_ID\"\n\
+                     else\n\
+                       echo \"ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator){tenant_err_suffix}.\" >&2\n\
+                     fi"
                 )
             } else {
                 format!(
-                    "# Optional upfront pre-provision (run as Entra Cloud Application Administrator, then paste App ID in Step 2):\n\
-                     APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv)\n\
-                     OWNER_OID=$(az ad user show --id \"{active_user}\" --query id -o tsv 2>/dev/null || true)\n\
-                     [ -n \"$OWNER_OID\" ] && az ad app owner add --id \"$APP_ID\" --owner-object-id \"$OWNER_OID\" 2>/dev/null || true\n\
-                     az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
-                     echo \"Enter this Entra App ID in Step 2: $APP_ID\""
+                    "# Optional upfront pre-provision (run as Entra Application Developer or Cloud Application Administrator, then paste App ID in Step 2):\n\
+                     {tenant_note}\
+                     az account show --query \"{{user:user.name,tenantId:tenantId}}\" -o table\n\
+                     APP_ID=$(az ad app list --display-name \"{planned_entra_name}\" --query \"[0].appId\" -o tsv)\n\
+                     if [ -z \"$APP_ID\" ]; then APP_ID=$(az ad app create --display-name \"{planned_entra_name}\" --sign-in-audience AzureADMyOrg --enable-id-token-issuance true --query appId -o tsv); fi\n\
+                     if [ -n \"$APP_ID\" ]; then\n\
+                       OWNER_OID=$(az ad user show --id \"{active_user}\" --query id -o tsv 2>/dev/null || true)\n\
+                       [ -n \"$OWNER_OID\" ] && az ad app owner add --id \"$APP_ID\" --owner-object-id \"$OWNER_OID\" 2>/dev/null || true\n\
+                       az ad sp create --id \"$APP_ID\" -o none 2>/dev/null || true\n\
+                       echo \"Enter this Entra App ID in Step 2: $APP_ID\"\n\
+                     else\n\
+                       echo \"ERROR: Entra app creation failed. Verify active Entra role (Application Developer / Cloud Application Administrator){tenant_err_suffix}.\" >&2\n\
+                     fi"
                 )
             };
             entra_check["action_commands"] = Value::String(cli_text);
@@ -1453,6 +1490,8 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         },
         "region": s.region,
         "resource_group": effective_rg,
+        "resource_tags": s.resource_tags,
+        "resource_tags_text": crate::hub_bootstrap_tags::format_resource_tags_input(&s.resource_tags),
         "default_resource_group": default_rg,
         "resource_group_mode": rg_mode,
         "vnet_name": s.vnet_name,

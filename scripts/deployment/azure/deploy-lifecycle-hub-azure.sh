@@ -30,6 +30,7 @@
 #     [--entra-operator-ids <oid1,oid2>] \
 #     [--bind-entra-only] \
 #     [--resume-from <stage>] \
+#     [--tag <key=value>] [--tags <k1=v1,k2=v2>] \
 #     [--yes] [--dry-run]
 
 set -euo pipefail
@@ -65,6 +66,84 @@ RESUME_FROM_INDEX=0
 DEPLOY_STAGE_ORDER=(providers_rg acr_images runtime_infra database workloads_verify verify)
 AUTO_APPROVE=0
 DRY_RUN=0
+RESOURCE_TAGS=()
+AZ_TAG_CLI_ARGS=()
+
+append_azure_tag_pair() {
+  local raw="$1"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+  [[ -z "$raw" ]] && return 0
+  if [[ "$raw" != *=* ]]; then
+    die "Invalid --tag '${raw}' (expected key=value)"
+  fi
+  local key="${raw%%=*}"
+  local val="${raw#*=}"
+  key="${key#"${key%%[![:space:]]*}"}"
+  key="${key%"${key##*[![:space:]]}"}"
+  val="${val#"${val%%[![:space:]]*}"}"
+  val="${val%"${val##*[![:space:]]}"}"
+  if [[ -z "$key" || -z "$val" ]]; then
+    die "Invalid --tag '${raw}' (both key and value must be non-empty)"
+  fi
+  if (( ${#key} > 128 || ${#val} > 256 )); then
+    die "Invalid --tag '${raw}' (key <= 128 chars, value <= 256 chars)"
+  fi
+  if [[ "$key" == -* || "$key" =~ [\<\>%\&\\\?/] || "$key" =~ [[:cntrl:]] || "$val" =~ [[:cntrl:]] ]]; then
+    die "Invalid --tag '${raw}' (disallowed characters in tag key or value)"
+  fi
+  local i replaced=0
+  for i in "${!RESOURCE_TAGS[@]}"; do
+    if [[ "${RESOURCE_TAGS[$i]%%=*}" == "$key" ]]; then
+      RESOURCE_TAGS[$i]="${key}=${val}"
+      replaced=1
+      break
+    fi
+  done
+  if [[ "$replaced" -eq 0 ]]; then
+    if (( ${#RESOURCE_TAGS[@]} >= 50 )); then
+      die "Too many Azure tags (max 50)"
+    fi
+    RESOURCE_TAGS+=("${key}=${val}")
+  fi
+}
+
+append_azure_tags_list() {
+  local raw="$1" entry
+  local normalized="${raw//$'\r'/,}"
+  normalized="${normalized//$'\n'/,}"
+  normalized="${normalized//;/,}"
+  local IFS=','
+  local -a entries=()
+  read -r -a entries <<<"$normalized"
+  for entry in "${entries[@]}"; do
+    append_azure_tag_pair "$entry"
+  done
+}
+
+finalize_azure_tag_args() {
+  AZ_TAG_CLI_ARGS=()
+  if (( ${#RESOURCE_TAGS[@]} > 0 )); then
+    AZ_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}")
+  fi
+}
+
+format_az_tags_cli_fragment() {
+  (( ${#RESOURCE_TAGS[@]} > 0 )) || return 0
+  local out=" --tags" pair esc
+  for pair in "${RESOURCE_TAGS[@]}"; do
+    esc="${pair//\\/\\\\}"
+    esc="${esc//\"/\\\"}"
+    esc="${esc//\$/\\\$}"
+    esc="${esc//\`/\\\`}"
+    out+=" \"${esc}\""
+  done
+  printf '%s' "$out"
+}
+
+if [[ -n "${FDAI_AZURE_TAGS:-}" ]]; then
+  append_azure_tags_list "$FDAI_AZURE_TAGS"
+fi
 
 deploy_stage_index() {
   local target="$1" i
@@ -149,6 +228,8 @@ while [[ $# -gt 0 ]]; do
     --entra-operator-ids) ENTRA_OPERATOR_IDS="${2:-}"; shift 2 ;;
     --bind-entra-only) BIND_ENTRA_ONLY=1; shift ;;
     --resume-from) RESUME_FROM="${2:-}"; shift 2 ;;
+    --tag) append_azure_tag_pair "${2:-}"; shift 2 ;;
+    --tags) append_azure_tags_list "${2:-}"; shift 2 ;;
     --yes) AUTO_APPROVE=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -173,6 +254,7 @@ REGION="${REGION,,}"
 if [[ ! "$REGION" =~ ^[a-z0-9]{2,32}$ ]]; then
   die "Invalid Azure region: '${REGION}'"
 fi
+finalize_azure_tag_args
 
 if [[ -n "$ENTRA_TENANT_ID" ]] && ! is_uuid "$ENTRA_TENANT_ID"; then
   die "Invalid --entra-tenant-id (must be a UUID): '${ENTRA_TENANT_ID}'"
@@ -276,6 +358,9 @@ if [[ "$BIND_ENTRA_ONLY" -eq 1 ]]; then
   log_info "Phase 2 Entra Operator Auth binding plan:"
   log_info "  Subscription    : ${SUBSCRIPTION_ID:-<active>}"
   log_info "  Resource Group  : ${RG}"
+if (( ${#RESOURCE_TAGS[@]} > 0 )); then
+  log_info "  Resource Tags   : ${RESOURCE_TAGS[*]}"
+fi
   log_info "  Container App   : ${HUB_APP_NAME}"
   log_info "  Entra Tenant ID : ${ENTRA_TENANT_ID}"
   log_info "  Entra Client ID : ${ENTRA_CLIENT_ID}"
@@ -327,6 +412,9 @@ log_info "Always-on Lifecycle Hub deployment plan:"
 log_info "  Subscription    : ${SUBSCRIPTION_ID:-<active>}"
 log_info "  Region          : ${REGION}"
 log_info "  Resource Group  : ${RG}"
+if (( ${#RESOURCE_TAGS[@]} > 0 )); then
+  log_info "  Resource Tags   : ${RESOURCE_TAGS[*]}"
+fi
 log_info "  Database Mode   : ${DATABASE_MODE}"
 log_info "  ACA Environment : ${ENV_NAME}"
 log_info "  Log Analytics   : ${LAW_NAME}"
@@ -442,17 +530,18 @@ else
   else
     log_info "[1/6] Ensuring resource group '${RG}' in '${REGION}'..."
     set +e
-    RG_CREATE_ERR="$(az group create --name "$RG" --location "$REGION" -o none 2>&1)"
+    RG_CREATE_ERR="$(az group create --name "$RG" --location "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none 2>&1)"
     RG_CREATE_RC=$?
     set -e
     if [[ "$RG_CREATE_RC" -ne 0 ]]; then
       if echo "$RG_CREATE_ERR" | grep -qiE "AuthorizationFailed|resourcegroups/write"; then
+        RG_TAGS_CLI_FRAG="$(format_az_tags_cli_fragment)"
         echo "ERROR: Current Azure identity (${ACTIVE_AZ_USER:-unknown}) lacks Microsoft.Resources/subscriptions/resourcegroups/write to create resource group '${RG}': ${RG_CREATE_ERR}" >&2
         {
           echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rg_admin) ---"
           echo "# Run as Azure Subscription Contributor or Owner (subscription scope), then click Verify & Resume in /setup:"
           echo "az account set --subscription \"${SUBSCRIPTION_ID}\""
-          echo "az group create --name \"${RG}\" --location \"${REGION}\""
+          echo "az group create --name \"${RG}\" --location \"${REGION}\"${RG_TAGS_CLI_FRAG}"
           echo "# Also grant the installer account Contributor on the created RG if it is not already assigned:"
           if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 && -n "${DEPLOYER_PRINCIPAL_OID:-}" ]]; then
             echo "az role assignment create --assignee-object-id \"${DEPLOYER_PRINCIPAL_OID}\" --assignee-principal-type ServicePrincipal --role \"Contributor\" --scope \"/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}\""
@@ -497,7 +586,7 @@ else
     if [[ -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" ]]; then
       log_info "Ensuring ACR '${ACR_NAME}' in '${RG}'..."
       if ! az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
-        az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku Basic --admin-enabled true -o none
+        az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku Basic --admin-enabled true ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
       else
         az acr update -g "$RG" -n "$ACR_NAME" --admin-enabled true -o none
       fi
@@ -536,7 +625,7 @@ else
   emit_stage_start runtime_infra
   log_info "[3/6] Ensuring Log Analytics workspace '${LAW_NAME}' and Container Apps environment '${ENV_NAME}'..."
   if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
-    az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" -o none
+    az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
   fi
   LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
   LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
@@ -546,6 +635,7 @@ else
       -g "$RG" -n "$ENV_NAME" -l "$REGION" \
       --logs-workspace-id "$LAW_CUSTOMER_ID" \
       --logs-workspace-key "$LAW_SHARED_KEY" \
+      ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
       -o none
   fi
   emit_stage_done runtime_infra
@@ -605,6 +695,7 @@ else
         -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
         --sku Standard_LRS --kind StorageV2 \
         --min-tls-version TLS1_2 --allow-blob-public-access false \
+        ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
         -o none
     fi
     SA_KEY="$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query '[0].value' -o tsv)"
@@ -647,6 +738,7 @@ else
         --admin-user "$PG_ADMIN" --admin-password "$PG_PASS" \
         --version 16 --tier Burstable --sku-name Standard_B1ms \
         --storage-size 32 --public-access 0.0.0.0 \
+        ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
         --yes -o none
       HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
       unset PG_PASS
@@ -689,6 +781,9 @@ else
     CREATE_ARGS+=(--secrets "${APP_SECRETS[@]}")
   fi
   CREATE_ARGS+=(--env-vars "${APP_ENV_VARS[@]}")
+  if [[ ${#AZ_TAG_CLI_ARGS[@]} -gt 0 ]]; then
+    CREATE_ARGS+=("${AZ_TAG_CLI_ARGS[@]}")
+  fi
 
   if az containerapp show -g "$RG" -n "$HUB_APP_NAME" >/dev/null 2>&1; then
     log_info "Updating existing Container App '${HUB_APP_NAME}'..."

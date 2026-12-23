@@ -188,6 +188,14 @@
     consoleEntraAppIdLabel: "Pre-provisioned Entra App ID (optional · for split-privilege customers)",
     consoleEntraAppIdHelp: "Leave empty to create/reuse the Entra Easy Auth app automatically. If your Entra administrator pre-created an app and added you as owner, paste its Application (client) ID here to avoid an Entra handoff pause.",
     invalidConsoleEntraAppId: "Enter a valid UUID for the pre-provisioned Entra Application (client) ID.",
+    resourceTagsLabel: "Azure resource tags (optional)",
+    resourceTagsHelp: "Comma-separated key=value tags applied to the resource group and created Azure resources (required when Azure Policy enforces tags).",
+    invalidResourceTags: "Enter tags as comma-separated key=value pairs with non-empty keys and values (e.g. env=prod, service=fdai).",
+    applyDetectedTags: "Prefill detected tags",
+    reviewTargetTags: "Azure resource tags",
+    recoveryTagsLabel: "Required Azure tags (key=value, comma-separated)",
+    recoveryTagsHelp: "Enter values for each required tag and click Resume to retry resource group and resource creation with --tags.",
+    recoveryTagsIncomplete: "Enter non-empty values for every required tag (e.g. env=prod, service=fdai) before resuming.",
     failureHandoffTitle: "Run with privileged account, then click Resume", copyFailureHandoff: "Copy privileged CLI commands",
     abortPrompt: "Type ABORT to safely interrupt the bootstrap session:",
     abortConfirmBtn: "Confirm abort", abortCancelBtn: "Cancel",
@@ -439,6 +447,14 @@
     installationSerial: "고객 설치 시리얼 (선택)",
     installationSerialNote: "등록을 위해 승인한 테넌트와 구독을 Release Hub에 보냅니다. 사용권을 활성화하지는 않습니다.",
     reviewTargetTenant: "Azure 테넌트",
+    resourceTagsLabel: "Azure 리소스 태그 (선택)",
+    resourceTagsHelp: "리소스 그룹 및 생성되는 Azure 리소스에 적용할 쉼표 구분 key=value 태그입니다 (Azure Policy 필수 태그 정책 대응).",
+    invalidResourceTags: "태그는 빈 값 없이 쉼표 구분 key=value 형식으로 입력하세요 (예: env=prod, service=fdai).",
+    applyDetectedTags: "감지된 태그 키 채우기",
+    reviewTargetTags: "Azure 리소스 태그",
+    recoveryTagsLabel: "필수 Azure 태그 입력 (key=value, 쉼표 구분)",
+    recoveryTagsHelp: "정책이 요구하는 각 태그 값을 입력한 뒤 '작업 재개'를 누르면 --tags를 포함해 리소스 그룹 및 리소스 생성을 재시도합니다.",
+    recoveryTagsIncomplete: "작업 재개 전에 모든 필수 태그 값을 비우지 말고 입력하세요 (예: env=prod, service=fdai).",
     recoveryHelp: "작업이 중단되었거나 준비 완료가 검증되지 않았습니다. 차단 원인을 해결한 뒤 저장된 상태를 점검하고 명시적으로 재개하세요. 대상이나 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 중지한 다음 검토된 시작 옵션으로 다시 실행하세요.",
     inspect: "저장된 상태 점검", resume: "작업 재개", reset: "설정 초기화 (다시 선택)", readyTitle: "설치 준비 완료 검증됨",
     readyHelp: "FDAI Console이 Azure에서 24시간 상시 실행 중입니다. 이제 이 로컬 창을 닫거나 PC를 꺼도 정상 동작하며, 아래의 검증된 HTTPS 주소로 언제든 Console에 접속하세요.",
@@ -956,6 +972,10 @@
     };
   }
   let rgManuallyEdited = false;
+  let tagsManuallyEdited = false;
+  let recoveryTagsManuallyEdited = false;
+  let lastRecoveryTagDiagKey = "";
+  let detectedPolicyRequiredTags = [];
   let rgInputFocused = false;
   let rgResetToAuto = false;
   let vnetManuallyEdited = false;
@@ -2234,6 +2254,50 @@
     if (trimmed.length > 90 || trimmed.endsWith(".") || trimmed.includes("..")) return false;
     return /^[A-Za-z0-9][A-Za-z0-9._()-]{0,89}$/.test(trimmed);
   }
+  function isValidResourceTagsClient(raw, requireNonEmpty = false) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return !requireNonEmpty;
+    const parts = trimmed.split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean);
+    if (parts.length === 0) return !requireNonEmpty;
+    if (parts.length > 50) return false;
+    for (const part of parts) {
+      const eq = part.indexOf("=");
+      if (eq <= 0) return false;
+      const key = part.slice(0, eq).trim();
+      const val = part.slice(eq + 1).trim();
+      if (!key || !val || key.length > 128 || val.length > 256) return false;
+      if (key.startsWith("-") || /[<>%&\\?/=]/.test(key)) return false;
+    }
+    return true;
+  }
+  function mergeTagKeysIntoTemplate(existingRaw, requiredKeys) {
+    const map = new Map();
+    const order = [];
+    String(existingRaw || "").split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
+      const eq = part.indexOf("=");
+      const key = (eq >= 0 ? part.slice(0, eq) : part).trim();
+      const val = eq >= 0 ? part.slice(eq + 1).trim() : "";
+      if (key) {
+        if (!map.has(key)) order.push(key);
+        map.set(key, val);
+      }
+    });
+    (requiredKeys || []).forEach(k => {
+      const key = String(k || "").trim();
+      if (key && !map.has(key)) {
+        order.push(key);
+        map.set(key, "");
+      }
+    });
+    return order.map(k => `${k}=${map.get(k) || ""}`).join(", ");
+  }
+  function formatTagsMap(tagsObj) {
+    if (!tagsObj || typeof tagsObj !== "object" || Array.isArray(tagsObj)) return "";
+    return Object.entries(tagsObj)
+      .filter(([k, v]) => typeof k === "string" && k.trim() && typeof v === "string" && v.trim())
+      .map(([k, v]) => `${k.trim()}=${v.trim()}`)
+      .join(", ");
+  }
   function getSelectedInstallTarget() {
     return qs('input[name="install-target"]:checked')?.value || "console";
   }
@@ -2631,6 +2695,13 @@
     if ($("console-entra-app-id") && status?.guided_profile?.console_entra_app_id && !$("console-entra-app-id").value) {
       $("console-entra-app-id").value = status.guided_profile.console_entra_app_id;
     }
+    const tagsInput = $("resource-tags");
+    if (tagsInput && !tagsManuallyEdited && document.activeElement !== tagsInput) {
+      const srvTags = typeof status?.guided_profile?.resource_tags_text === "string"
+        ? status.guided_profile.resource_tags_text
+        : formatTagsMap(status?.guided_profile?.resource_tags);
+      if (srvTags) tagsInput.value = srvTags;
+    }
   }
   let stageRenderKey = "";
   function renderProvisionStages() {
@@ -2999,6 +3070,11 @@
       rgBadge.dataset.mode = rgMode === "custom" ? "custom" : "auto";
       setText("review-target-rg-badge", text(rgMode === "custom" ? "rgModeCustom" : "rgModeAuto"));
     }
+    const reviewTagsStr = formatTagsMap(target.resource_tags ?? profile.resource_tags);
+    if ($("review-tags-row")) {
+      $("review-tags-row").hidden = !reviewTagsStr;
+      if (reviewTagsStr) setText("review-target-tags", reviewTagsStr);
+    }
     setText("review-target-vnet", formatVnetSummary(target.vnet_name ?? profile.effective_vnet_name ?? profile.vnet_name, target.vnet_cidr ?? profile.vnet_cidr));
     setText("review-target-network", formatNetworkModeLabel(target.network_access_mode ?? profile.network_access_mode ?? "public"));
     setText("review-target-region", regionVal);
@@ -3277,6 +3353,7 @@
         const liveEnabled = status?.telemetry?.execute_live_enabled === true;
         if ($("dryrun-proceed-live")) $("dryrun-proceed-live").hidden = !liveEnabled;
         if ($("dryrun-live-hint")) $("dryrun-live-hint").hidden = liveEnabled;
+        renderDryRunPreflightAlerts();
       }
     }
     $("recovery-section").hidden = !recovery && !(ready && !url);
@@ -3400,6 +3477,23 @@
           detailBox.hidden = !errorDetail;
           if (errorDetail && $("failure-error-detail-code")) {
             $("failure-error-detail-code").textContent = errorDetail;
+          }
+        }
+        const tagRecBox = $("failure-tag-recovery-box");
+        const diagMissingTags = Array.isArray(diag.missing_tags) ? diag.missing_tags.filter(t => typeof t === "string" && t.trim()) : [];
+        const showTagRecovery = diag.category === "azure_policy_denied" && diagMissingTags.length > 0;
+        if (tagRecBox) {
+          tagRecBox.hidden = !showTagRecovery;
+          if (showTagRecovery && $("recovery-resource-tags")) {
+            const diagKey = `${status?.execution?.job_id || ""}|${diagMissingTags.join(",")}`;
+            if (diagKey !== lastRecoveryTagDiagKey) {
+              lastRecoveryTagDiagKey = diagKey;
+              recoveryTagsManuallyEdited = false;
+            }
+            if (!recoveryTagsManuallyEdited && document.activeElement !== $("recovery-resource-tags")) {
+              const baseTags = ($("resource-tags")?.value || status?.guided_profile?.resource_tags_text || "").trim();
+              $("recovery-resource-tags").value = mergeTagKeysIntoTemplate(baseTags, diagMissingTags);
+            }
           }
         }
         const wrongRoleEl = $("failure-wrong-role-note");
@@ -3608,7 +3702,8 @@
       status?.guided_profile?.region, status?.guided_profile?.runtime_platform,
       status?.guided_profile?.database_placement, status?.guided_profile?.edition,
       status?.guided_profile?.resource_group, status?.guided_profile?.effective_vnet_name,
-      status?.guided_profile?.vnet_cidr, status?.guided_profile?.naming || null,
+      status?.guided_profile?.vnet_cidr, status?.guided_profile?.console_entra_app_id || "",
+      status?.guided_profile?.naming || null,
       lvl, locale,
     ]);
     if (!force && queryKey === lastPfLogQueryKey) return;
@@ -3706,6 +3801,34 @@
               });
               body.append(rgRow);
             }
+            if (chk.id === "azure-readonly-policy-inspection" && Array.isArray(chk.policy_inspection?.required_tags) && chk.policy_inspection.required_tags.length > 0) {
+              detectedPolicyRequiredTags = chk.policy_inspection.required_tags.filter(t => typeof t === "string" && t.trim());
+              if ($("resource-tags-policy-hint") && $("resource-tags-policy-text")) {
+                $("resource-tags-policy-hint").hidden = detectedPolicyRequiredTags.length === 0;
+                $("resource-tags-policy-text").textContent = locale === "ko"
+                  ? `Azure Policy 필수 태그 감지: ${detectedPolicyRequiredTags.join(", ")}`
+                  : `Azure Policy required tags detected: ${detectedPolicyRequiredTags.join(", ")}`;
+              }
+              const tagRow = document.createElement("div");
+              tagRow.className = "pf-action-row";
+              const tagBtn = document.createElement("button");
+              tagBtn.type = "button";
+              tagBtn.className = "quiet pf-action-btn";
+              tagBtn.textContent = locale === "ko"
+                ? `필수 태그 입력란에 채우기 (${detectedPolicyRequiredTags.join(", ")})`
+                : `Prefill required tags (${detectedPolicyRequiredTags.join(", ")})`;
+              tagBtn.addEventListener("click", () => {
+                const inp = $("resource-tags");
+                if (inp) {
+                  tagsManuallyEdited = true;
+                  inp.value = mergeTagKeysIntoTemplate(inp.value, detectedPolicyRequiredTags);
+                  inp.focus();
+                }
+                navigateToStep(2);
+              });
+              tagRow.append(tagBtn);
+              body.append(tagRow);
+            }
             if (chk.can_auto_fix && chk.id === "azure-resource-providers") {
               const fixRow = document.createElement("div");
               fixRow.className = "pf-action-row";
@@ -3757,6 +3880,7 @@
           }));
         }
       }
+      renderDryRunPreflightAlerts();
     } catch { /* ignore transient preflight errors */ }
     try {
       const data = await request(`logs?level=${encodeURIComponent(lvl)}`);
@@ -3770,6 +3894,110 @@
         stream.textContent = nextText;
       }
     } catch { /* ignore transient log errors */ }
+  }
+
+  function renderDryRunPreflightAlerts() {
+    const box = $("dryrun-preflight-alerts");
+    const list = $("dryrun-preflight-list");
+    if (!box || !list) return;
+    const checks = Array.isArray(lastPreflight?.checks) ? lastPreflight.checks : [];
+    const actionable = checks.filter(chk => (
+      chk && chk.status !== "pass" && (
+        chk.status === "fail"
+        || (typeof chk.action_commands === "string" && chk.action_commands.trim().length > 0)
+        || ["entra-app-registration", "azure-rbac-delegation", "azure-resource-providers", "azure-readonly-policy-inspection"].includes(chk.id)
+      )
+    ));
+    if (actionable.length === 0) {
+      box.hidden = true;
+      list.replaceChildren();
+      return;
+    }
+    box.hidden = false;
+    setText(
+      "dryrun-preflight-title",
+      locale === "ko"
+        ? "실제 배포 전 확인 · 관리자 1회 CLI 안내"
+        : "Pre-deploy checks & expected 1-time Admin CLI",
+    );
+    const pill = $("dryrun-preflight-count");
+    if (pill) {
+      const hasFail = actionable.some(chk => chk.status === "fail");
+      pill.dataset.status = hasFail ? "fail" : "warn";
+      pill.textContent = locale === "ko"
+        ? `사전 확인 ${actionable.length}건`
+        : `${actionable.length} to review`;
+    }
+    setText(
+      "dryrun-preflight-note",
+      locale === "ko"
+        ? "드라이런은 Azure 변경 없이 통과했습니다. 아래 항목(예: Entra ID 앱 등록, RBAC, 미등록 RP)은 실제 배포 중 권한 관리자 1회 실행이 필요하므로, 지금 미리 실행한 뒤 2단계에 반영하고 배포를 시작할 수 있습니다."
+        : "Dry-run passed with 0 Azure changes. The items below (such as Entra ID app registration, RBAC, or unregistered RPs) are expected to require 1-time admin action during live deploy — you can pre-provision them now and update Step 2 before proceeding.",
+    );
+    list.replaceChildren(...actionable.map(chk => {
+      const li = document.createElement("li");
+      li.className = "preflight-item";
+      const dot = document.createElement("span");
+      dot.className = "pf-dot";
+      dot.dataset.status = chk.status || "warn";
+      dot.setAttribute("aria-hidden", "true");
+      const body = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
+      const detail = document.createElement("div");
+      detail.className = "muted";
+      detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
+      body.append(title, detail);
+      if (chk.id === "entra-app-registration") {
+        const navRow = document.createElement("div");
+        navRow.className = "pf-action-row";
+        const navBtn = document.createElement("button");
+        navBtn.type = "button";
+        navBtn.className = "quiet pf-action-btn";
+        navBtn.textContent = locale === "ko"
+          ? "2단계에서 사전 Entra App ID 입력"
+          : "Enter pre-provisioned Entra App ID in Step 2";
+        navBtn.addEventListener("click", () => {
+          navigateToStep(2);
+          const inp = $("console-entra-app-id");
+          if (inp) {
+            const det = inp.closest("details");
+            if (det) det.open = true;
+            inp.focus();
+          }
+        });
+        navRow.append(navBtn);
+        body.append(navRow);
+      }
+      if (typeof chk.action_commands === "string" && chk.action_commands.trim()) {
+        const cmdWrap = document.createElement("div");
+        cmdWrap.className = "pf-cmd-box";
+        const cmdHead = document.createElement("div");
+        cmdHead.className = "pf-cmd-head";
+        const cmdLbl = document.createElement("span");
+        cmdLbl.className = "muted";
+        cmdLbl.textContent = locale === "ko" ? "권한 관리자용 1회 CLI 명령" : "1-time Admin CLI commands";
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "quiet pf-action-btn";
+        copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI";
+        copyBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(chk.action_commands);
+            copyBtn.textContent = locale === "ko" ? "복사됨 ✓" : "Copied ✓";
+            setTimeout(() => { copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI"; }, 1800);
+          } catch { /* ignore clipboard errors */ }
+        });
+        const pre = document.createElement("pre");
+        pre.className = "pf-cmd-pre";
+        pre.textContent = chk.action_commands;
+        cmdHead.append(cmdLbl, copyBtn);
+        cmdWrap.append(cmdHead, pre);
+        body.append(cmdWrap);
+      }
+      li.append(dot, body);
+      return li;
+    }));
   }
 
   function updateEditionHint() {
@@ -4370,6 +4598,16 @@
       if ($("resource-group")) $("resource-group").focus();
       return;
     }
+    const tagsInputVal = $("resource-tags") ? $("resource-tags").value.trim() : "";
+    if (!isValidResourceTagsClient(tagsInputVal, false)) {
+      if ($("resource-tags-error")) {
+        $("resource-tags-error").hidden = false;
+        $("resource-tags-error").textContent = text("invalidResourceTags");
+      }
+      if ($("resource-tags")) $("resource-tags").focus();
+      return;
+    }
+    if ($("resource-tags-error")) $("resource-tags-error").hidden = true;
     if (isHubTarget) {
       const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
       const hubPayload = {
@@ -4378,6 +4616,7 @@
         database_placement: dbMode === "managed" ? "postgres-flex" : "postgres-aca",
         subscription_id: subscriptionId,
         default_lang: locale,
+        resource_tags: tagsInputVal,
       };
       if (qRegion) hubPayload.region = qRegion;
       if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
@@ -4473,6 +4712,7 @@
       private_dns_resource_group: privateDnsMode === "existing" ? privateDnsRg : "",
       console_allowed_cidrs: networkAccessMode === "private-backends" ? consoleAllowedCidrs : "",
       console_entra_app_id: consoleEntraAppId || "",
+      resource_tags: tagsInputVal,
     };
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
@@ -4681,7 +4921,63 @@
     if (useDeviceCode) payload.use_device_code = true;
     action("login", payload);
   });
-  for (const name of ["accounts", "resume", "inspect", "reset"]) {
+  if ($("resource-tags")) {
+    $("resource-tags").addEventListener("input", () => {
+      tagsManuallyEdited = true;
+      const errEl = $("resource-tags-error");
+      if (errEl) {
+        const ok = isValidResourceTagsClient($("resource-tags").value, false);
+        errEl.hidden = ok;
+        errEl.textContent = ok ? "" : text("invalidResourceTags");
+      }
+    }, listenerOpts);
+  }
+  if ($("apply-policy-tags-btn")) {
+    $("apply-policy-tags-btn").addEventListener("click", () => {
+      const inp = $("resource-tags");
+      if (inp && detectedPolicyRequiredTags.length > 0) {
+        tagsManuallyEdited = true;
+        inp.value = mergeTagKeysIntoTemplate(inp.value, detectedPolicyRequiredTags);
+        inp.focus();
+      }
+    }, listenerOpts);
+  }
+  if ($("recovery-resource-tags")) {
+    $("recovery-resource-tags").addEventListener("input", () => {
+      recoveryTagsManuallyEdited = true;
+      const errEl = $("recovery-tags-error");
+      if (errEl) {
+        const ok = isValidResourceTagsClient($("recovery-resource-tags").value, true);
+        errEl.hidden = ok;
+        errEl.textContent = ok ? "" : text("recoveryTagsIncomplete");
+      }
+    }, listenerOpts);
+  }
+  if ($("resume")) {
+    $("resume").addEventListener("click", () => {
+      const tagRecBox = $("failure-tag-recovery-box");
+      if (tagRecBox && !tagRecBox.hidden && $("recovery-resource-tags")) {
+        const recVal = $("recovery-resource-tags").value.trim();
+        if (!isValidResourceTagsClient(recVal, true)) {
+          if ($("recovery-tags-error")) {
+            $("recovery-tags-error").hidden = false;
+            $("recovery-tags-error").textContent = text("recoveryTagsIncomplete");
+          }
+          $("recovery-resource-tags").focus();
+          return;
+        }
+        if ($("recovery-tags-error")) $("recovery-tags-error").hidden = true;
+        if ($("resource-tags")) {
+          tagsManuallyEdited = true;
+          $("resource-tags").value = recVal;
+        }
+        action("resume", { resource_tags: recVal });
+        return;
+      }
+      action("resume");
+    });
+  }
+  for (const name of ["accounts", "inspect", "reset"]) {
     if ($(name)) $(name).addEventListener("click", () => action(name));
   }
   $("refresh").addEventListener("click", () => { notice(""); loadStatus(true); });

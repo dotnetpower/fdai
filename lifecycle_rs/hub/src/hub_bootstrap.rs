@@ -119,6 +119,7 @@ pub struct BootstrapDefaults {
     pub deployment_mode: String,
     pub region: String,
     pub resource_group: Option<String>,
+    pub resource_tags: std::collections::BTreeMap<String, String>,
     pub vnet_name: Option<String>,
     pub vnet_cidr: Option<String>,
     pub network_access_mode: String,
@@ -217,12 +218,17 @@ impl BootstrapDefaults {
             .ok()
             .and_then(|s| validate_release_channel(&s).ok())
             .filter(|s| !s.is_empty());
+        let resource_tags = std::env::var("FDAI_AZURE_TAGS")
+            .ok()
+            .and_then(|s| crate::hub_bootstrap_tags::parse_resource_tags_str(&s).ok())
+            .unwrap_or_default();
         Self {
             runtime_platform,
             database_placement,
             deployment_mode,
             region,
             resource_group,
+            resource_tags,
             vnet_name,
             vnet_cidr,
             network_access_mode: net_defaults.network_access_mode,
@@ -369,6 +375,7 @@ struct BootstrapSessionState {
     deployment_mode: String,
     region: String,
     resource_group: Option<String>,
+    resource_tags: std::collections::BTreeMap<String, String>,
     vnet_name: Option<String>,
     vnet_cidr: Option<String>,
     network_access_mode: String,
@@ -516,6 +523,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         deployment_mode: defaults.deployment_mode,
         region: defaults.region,
         resource_group: defaults.resource_group,
+        resource_tags: defaults.resource_tags,
         vnet_name: defaults.vnet_name,
         vnet_cidr: defaults.vnet_cidr,
         network_access_mode: defaults.network_access_mode,
@@ -1186,6 +1194,12 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     );
                 }
             }
+            if let Some(raw_tags_val) = payload.get("resource_tags") {
+                match crate::hub_bootstrap_tags::parse_resource_tags_value(raw_tags_val) {
+                    Ok(valid_tags) => { guard.resource_tags = valid_tags; }
+                    Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
+                }
+            }
             for (key, slot_is_name) in [("vnet_name", true), ("vnet_cidr", false)] {
                 if let Some(v) = payload.get(key) {
                     let parsed = if v.is_null() {
@@ -1412,7 +1426,15 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     }
                     d
                 };
-                let _ = &mut details;
+                if !guard.resource_tags.is_empty() {
+                    let tags_text = crate::hub_bootstrap_tags::format_resource_tags_input(&guard.resource_tags);
+                    let tags_cli = crate::hub_bootstrap_tags::format_equivalent_cli_tags_suffix(&guard.resource_tags);
+                    if let Some(last) = details.last_mut() {
+                        if last.starts_with("Equivalent CLI:") { last.push_str(&tags_cli); }
+                    }
+                    let insert_at = details.len().saturating_sub(1);
+                    details.insert(insert_at, format!("Azure resource tags: {tags_text}"));
+                }
                 let stencil_hash = guard
                     .stencil_profile_json
                     .as_deref()
@@ -1454,10 +1476,11 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     guard.private_dns_resource_group.as_deref().unwrap_or(""),
                     guard.console_allowed_cidrs.as_deref().unwrap_or(""),
                     format!(
-                        "{}|{}|{}",
+                        "{}|{}|{}|{}",
                         guard.naming.digest_fragment(),
                         planned_digest_part,
-                        guard.console_entra_app_id.as_deref().unwrap_or("")
+                        guard.console_entra_app_id.as_deref().unwrap_or(""),
+                        crate::hub_bootstrap_tags::resource_tags_digest_fragment(&guard.resource_tags)
                     )
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
@@ -1519,6 +1542,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         "tenant_id": effective_tenant_id,
                         "subscription_name": effective_sub_name,
                         "resource_group": effective_rg,
+                        "resource_tags": guard.resource_tags,
                         "default_resource_group": default_rg,
                         "resource_group_mode": rg_mode,
                         "region": sel.region,
@@ -1788,6 +1812,12 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         .map(str::to_string)
         .or_else(|| guard.console_entra_app_id.clone());
 
+    let decision_resource_tags: std::collections::BTreeMap<String, String> = review
+        .get("target")
+        .and_then(|t| t.get("resource_tags"))
+        .and_then(|v| crate::hub_bootstrap_tags::parse_resource_tags_value(v).ok())
+        .unwrap_or_else(|| guard.resource_tags.clone());
+
     guard.last_decision = Some(json!({
         "approved": approved,
         "request_id": decision_req_id,
@@ -1798,6 +1828,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         "region": decision_region,
         "subscription_id": decision_sub_id,
         "resource_group": decision_rg,
+        "resource_tags": decision_resource_tags,
         "vnet_name": decision_vnet_name,
         "vnet_cidr": decision_vnet_cidr,
         "network_access_mode": decision_net.network_access_mode,
@@ -1834,6 +1865,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         region: decision_region,
         subscription_id: decision_sub_id,
         resource_group: decision_rg,
+        resource_tags: decision_resource_tags,
         vnet_name: decision_vnet_name,
         vnet_cidr: decision_vnet_cidr,
         network_access_mode: decision_net.network_access_mode,
