@@ -309,6 +309,49 @@ pub(super) fn handle_resume_action(
     json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
 }
 
+fn advance_to_next_pending_stage(
+    s: &mut BootstrapSessionState,
+    job_id: &str,
+    after_stage_id: &str,
+    now: &str,
+) {
+    let Some(ref mut exec) = s.execution else {
+        return;
+    };
+    let install_target = exec.install_target.clone();
+    let stages = deploy_stages_for_target(&install_target);
+    let total = stages.len();
+    let start_search = stages
+        .iter()
+        .position(|st| st.id == after_stage_id)
+        .map(|i| i + 1)
+        .unwrap_or(0);
+    let next_meta = stages[start_search..].iter().find(|st| {
+        exec.stage_timings
+            .iter()
+            .find(|t| t.id == st.id)
+            .map(|t| t.status == "pending")
+            .unwrap_or(false)
+    });
+    if let Some(next_st) = next_meta {
+        let next_id = next_st.id.to_string();
+        exec.current_stage = Some(next_id.clone());
+        if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == next_id) {
+            t.status = String::from("active");
+            if t.started_at.is_none() {
+                t.started_at = Some(now.to_string());
+            }
+            t.finished_at = None;
+        }
+        let idx = stages
+            .iter()
+            .position(|st| st.id == next_st.id)
+            .map(|i| i + 1)
+            .unwrap_or(1);
+        s.message = format!("[{idx}/{total}] {} ({job_id})", next_st.title);
+    }
+}
+
 fn apply_stage_progress_event(
     s: &mut BootstrapSessionState,
     job_id: &str,
@@ -330,10 +373,18 @@ fn apply_stage_progress_event(
             exec.skipped_stages.retain(|c| c != &st_id);
             exec.repaired_stages.retain(|c| c != &st_id);
             exec.current_stage = Some(st_id.clone());
-            if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == st_id) {
-                t.status = String::from("active");
-                t.started_at = Some(now);
-                t.finished_at = None;
+            for t in &mut exec.stage_timings {
+                if t.id == st_id {
+                    t.status = String::from("active");
+                    if t.started_at.is_none() {
+                        t.started_at = Some(now.clone());
+                    }
+                    t.finished_at = None;
+                } else if t.status == "active" {
+                    t.status = String::from("pending");
+                    t.started_at = None;
+                    t.finished_at = None;
+                }
             }
             let idx = stages.iter().position(|st| st.id == st_id).map(|i| i + 1).unwrap_or(1);
             let title = find_deploy_stage(&install_target, &st_id)
@@ -354,12 +405,13 @@ fn apply_stage_progress_event(
                 if t.started_at.is_none() {
                     t.started_at = Some(now.clone());
                 }
-                t.finished_at = Some(now);
+                t.finished_at = Some(now.clone());
             }
             let title = find_deploy_stage(&install_target, &st_id)
                 .map(|m| m.title)
                 .unwrap_or(st_id.as_str());
             s.push_log("info", "stage", &format!("Stage completed: {st_id} ({title})"));
+            advance_to_next_pending_stage(s, job_id, &st_id, &now);
         }
         StageProgressEvent::Skipped(st_id) => {
             if !exec.skipped_stages.iter().any(|c| c == &st_id) {
@@ -373,7 +425,10 @@ fn apply_stage_progress_event(
             }
             if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == st_id) {
                 t.status = String::from("skipped");
-                t.finished_at = Some(now);
+                if t.started_at.is_none() {
+                    t.started_at = Some(now.clone());
+                }
+                t.finished_at = Some(now.clone());
             }
             let title = find_deploy_stage(&install_target, &st_id)
                 .map(|m| m.title)
@@ -383,6 +438,7 @@ fn apply_stage_progress_event(
                 "stage",
                 &format!("Stage skipped (verified healthy): {st_id} ({title})"),
             );
+            advance_to_next_pending_stage(s, job_id, &st_id, &now);
         }
         StageProgressEvent::Repaired(st_id) => {
             if !exec.repaired_stages.iter().any(|c| c == &st_id) {
@@ -399,7 +455,7 @@ fn apply_stage_progress_event(
                 if t.started_at.is_none() {
                     t.started_at = Some(now.clone());
                 }
-                t.finished_at = Some(now);
+                t.finished_at = Some(now.clone());
             }
             let title = find_deploy_stage(&install_target, &st_id)
                 .map(|m| m.title)
@@ -409,6 +465,7 @@ fn apply_stage_progress_event(
                 "stage",
                 &format!("Stage repaired & verified: {st_id} ({title})"),
             );
+            advance_to_next_pending_stage(s, job_id, &st_id, &now);
         }
     }
 }
@@ -574,6 +631,20 @@ pub(super) fn launch_retained_execution(
                     plan.runtime_platform, plan.database_placement, plan.region, plan.resource_group
                 )
             };
+            let initial_stage_id = resume_from_stage.clone().or_else(|| {
+                deploy_stages_for_target(&plan.install_target)
+                    .iter()
+                    .find(|st| !prior_completed.iter().any(|c| c == st.id))
+                    .map(|st| st.id.to_string())
+            });
+            let mut initial_stage_timings = init_stage_timings(&plan.install_target, &prior_completed);
+            if let Some(ref st_id) = initial_stage_id {
+                if let Some(t) = initial_stage_timings.iter_mut().find(|t| t.id == *st_id) {
+                    t.status = String::from("active");
+                    t.started_at = Some(started_at.clone());
+                    t.finished_at = None;
+                }
+            }
             guard.execution = Some(BootstrapExecutionRecord {
                 job_id: job_id.clone(),
                 request_id: plan.request_id.clone(),
@@ -592,13 +663,13 @@ pub(super) fn launch_retained_execution(
                 console_url: None,
                 error_code: None,
                 log_tail: String::new(),
-                current_stage: resume_from_stage.clone(),
+                current_stage: initial_stage_id,
                 completed_stages: prior_completed.clone(),
                 skipped_stages: Vec::new(),
                 repaired_stages: Vec::new(),
                 failed_stage: None,
                 resume_from_stage: resume_from_stage.clone(),
-                stage_timings: init_stage_timings(&plan.install_target, &prior_completed),
+                stage_timings: initial_stage_timings,
             });
             guard.push_log(
                 "info",
@@ -754,15 +825,19 @@ pub(super) fn launch_retained_execution(
                                     &log_tail,
                                 );
                                 if let Some(ref st_id) = failed_st {
-                                    if let Some(t) =
-                                        exec.stage_timings.iter_mut().find(|t| t.id == *st_id)
-                                    {
-                                        t.status = String::from(if is_handoff_pause {
-                                            "blocked"
-                                        } else {
-                                            "failed"
-                                        });
-                                        t.finished_at = Some(finished_at.clone());
+                                    for t in &mut exec.stage_timings {
+                                        if t.id == *st_id {
+                                            t.status = String::from(if is_handoff_pause {
+                                                "blocked"
+                                            } else {
+                                                "failed"
+                                            });
+                                            t.finished_at = Some(finished_at.clone());
+                                        } else if t.status == "active" {
+                                            t.status = String::from("pending");
+                                            t.started_at = None;
+                                            t.finished_at = None;
+                                        }
                                     }
                                 }
                                 exec.failed_stage = failed_st;
@@ -1368,5 +1443,73 @@ exit 0
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
         srv.abort();
+    }
+
+    #[test]
+    fn skipped_stage_records_start_time_and_activates_next_pending_stage() {
+        let mut s = super::new_bootstrap_session(BootstrapDefaults::from_env());
+        let started_at = String::from("2026-12-23T12:58:00Z");
+        let mut timings = super::init_stage_timings("console", &[]);
+        timings[0].status = String::from("active");
+        timings[0].started_at = Some(started_at.clone());
+        s.execution = Some(super::BootstrapExecutionRecord {
+            job_id: String::from("job-stage-advance"),
+            request_id: String::from("req-1"),
+            review_id: String::from("rev-1"),
+            status: String::from("running"),
+            dry_run: false,
+            install_target: String::from("console"),
+            runtime_platform: String::from("container-apps"),
+            database_placement: String::from("postgres-aca"),
+            region: String::from("koreacentral"),
+            resource_group: Some(String::from("rg-test")),
+            started_at,
+            finished_at: None,
+            exit_code: None,
+            command_preview: String::from("deploy-console-azure.sh"),
+            console_url: None,
+            error_code: None,
+            log_tail: String::new(),
+            current_stage: Some(String::from("providers_rg")),
+            completed_stages: Vec::new(),
+            skipped_stages: Vec::new(),
+            repaired_stages: Vec::new(),
+            failed_stage: None,
+            resume_from_stage: None,
+            stage_timings: timings,
+        });
+
+        super::apply_stage_progress_event(
+            &mut s,
+            "job-stage-advance",
+            StageProgressEvent::Skipped(String::from("providers_rg")),
+        );
+
+        let exec = s.execution.as_ref().unwrap();
+        assert_eq!(exec.current_stage.as_deref(), Some("acr_images"));
+        let st0 = exec.stage_timings.iter().find(|t| t.id == "providers_rg").unwrap();
+        assert_eq!(st0.status, "skipped");
+        assert!(st0.started_at.is_some());
+        assert!(st0.finished_at.is_some());
+
+        let st1 = exec.stage_timings.iter().find(|t| t.id == "acr_images").unwrap();
+        assert_eq!(st1.status, "active");
+        let precheck_started_at = st1.started_at.clone();
+        assert!(precheck_started_at.is_some());
+
+        // Subsequent explicit Started event keeps the original precheck start timestamp and single active stage.
+        super::apply_stage_progress_event(
+            &mut s,
+            "job-stage-advance",
+            StageProgressEvent::Started(String::from("acr_images")),
+        );
+        let exec = s.execution.as_ref().unwrap();
+        let st1_after = exec.stage_timings.iter().find(|t| t.id == "acr_images").unwrap();
+        assert_eq!(st1_after.status, "active");
+        assert_eq!(st1_after.started_at, precheck_started_at);
+        assert_eq!(
+            exec.stage_timings.iter().filter(|t| t.status == "active").count(),
+            1
+        );
     }
 }

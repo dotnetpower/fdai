@@ -552,6 +552,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .provision-stage-state { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--setup-shade); color: var(--setup-muted); white-space: nowrap; }
 .provision-stage--completed .provision-stage-index, .provision-stage--completed .provision-stage-state { color: var(--setup-success); }
 .provision-stage--completed .provision-stage-state { background: var(--setup-success-bg); }
+.provision-stage--skipped .provision-stage-index, .provision-stage--skipped .provision-stage-state { color: var(--setup-success); }
+.provision-stage--skipped .provision-stage-state { background: var(--setup-success-bg); }
 .provision-stage--repaired .provision-stage-index, .provision-stage--repaired .provision-stage-state { color: var(--setup-success); }
 .provision-stage--repaired .provision-stage-state { background: var(--setup-success-bg); }
 .provision-stage--active .provision-stage-index, .provision-stage--active .provision-stage-state { color: var(--setup-accent); }
@@ -684,7 +686,8 @@ fieldset#configuration-fields:disabled { opacity: 0.68; transition: opacity 0.16
 .stages-details-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .stages-details-toolbar .stage-list-head { flex: 1; border-bottom: 0; padding-bottom: 0; }
 .phase-overview { list-style: none; margin: 10px 0 4px; padding: 0; display: grid; gap: 8px; }
-.phase-overview-item { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--setup-rule); border-radius: 8px; background: var(--setup-shade); transition: border-color 0.2s ease, background-color 0.2s ease; }
+.phase-overview-item { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--setup-rule); border-radius: 8px; background: var(--setup-shade); transition: border-color 0.2s ease, background-color 0.2s ease; cursor: pointer; }
+.phase-overview-item:hover { border-color: var(--setup-rule-strong); }
 .phase-overview-item--active { border-color: var(--setup-accent); background: var(--setup-active); }
 .phase-overview-item--completed { background: var(--setup-success-bg); }
 .phase-overview-item--failed { border-color: var(--setup-danger); background: var(--setup-danger-bg); }
@@ -697,6 +700,7 @@ fieldset#configuration-fields:disabled { opacity: 0.68; transition: opacity 0.16
 .phase-overview-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
 .phase-overview-body strong { font-size: 13px; color: var(--setup-text); }
 .phase-overview-current { font-size: 11.5px; color: var(--setup-accent); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phase-overview-sub { font-size: 11.5px; color: var(--setup-muted); line-height: 1.4; overflow-wrap: anywhere; }
 .phase-overview-item--failed .phase-overview-current { color: var(--setup-danger); }
 .phase-overview-meta { font-family: var(--setup-mono); font-size: 11.5px; color: var(--setup-muted); }
 .phase-overview-item--active .provision-stage-state,
