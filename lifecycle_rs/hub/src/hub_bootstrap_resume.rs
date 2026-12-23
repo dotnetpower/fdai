@@ -2,7 +2,8 @@
 
 use super::*;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub(super) struct RetainedExecutionPlan {
     pub request_id: String,
     pub review_id: String,
@@ -36,6 +37,109 @@ pub(super) struct RetainedExecutionPlan {
     pub hub_entra_operator_ids: Option<String>,
     pub hub_entra_inline: bool,
     pub live_apply_requested: bool,
+}
+
+impl Default for RetainedExecutionPlan {
+    fn default() -> Self {
+        Self {
+            request_id: String::new(),
+            review_id: String::new(),
+            install_target: String::from("console"),
+            runtime_platform: String::from("container-apps"),
+            database_placement: String::from("postgres-aca"),
+            deployment_mode: String::from("production"),
+            region: String::from("westus3"),
+            subscription_id: None,
+            resource_group: String::new(),
+            resource_tags: std::collections::BTreeMap::new(),
+            vnet_name: None,
+            vnet_cidr: None,
+            network_access_mode: String::from("public"),
+            private_dns_mode: String::from("auto"),
+            private_dns_resource_group: None,
+            console_allowed_cidrs: None,
+            console_entra_app_id: None,
+            naming: NamingConvention::default(),
+            planned_resources: Vec::new(),
+            release_hub_url: String::new(),
+            release_version: None,
+            release_channel: None,
+            edition: String::new(),
+            default_lang: String::from("en"),
+            hub_app_name: None,
+            hub_image: None,
+            hub_entra_tenant_id: None,
+            hub_entra_client_id: None,
+            hub_entra_operator_scope: None,
+            hub_entra_operator_ids: None,
+            hub_entra_inline: false,
+            live_apply_requested: false,
+        }
+    }
+}
+
+pub(super) fn handle_reset_or_cancel_action(
+    ctx: &Arc<BootstrapContext>,
+    mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
+    action: &str,
+) -> Response {
+    if let Ok(mut task_guard) = ctx.active_task.lock() {
+        if let Some(handle) = task_guard.take() {
+            handle.abort();
+        }
+    }
+    if action == "cancel" {
+        if let Some(ref mut exec) = guard.execution {
+            if exec.status == "running" {
+                exec.status = String::from("cancelled");
+                exec.finished_at = Some(format_unix_rfc3339(now_unix_secs()));
+                exec.error_code = Some(String::from("operator_cancelled"));
+                let failed_st = resolve_failed_stage(
+                    &exec.install_target,
+                    exec.current_stage.as_deref(),
+                    &exec.completed_stages,
+                    &exec.skipped_stages,
+                    exec.resume_from_stage.as_deref(),
+                    &exec.log_tail,
+                );
+                if let Some(ref st_id) = failed_st {
+                    if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == *st_id) {
+                        t.status = String::from("blocked");
+                        t.finished_at = exec.finished_at.clone();
+                    }
+                }
+                exec.failed_stage = failed_st;
+            }
+        }
+        guard.phase = String::from("interrupted");
+        guard.action = Some(String::from("cancel"));
+        guard.message = String::from("Bootstrap execution cancelled by operator.");
+        guard.push_log("warn", "cancel", "Bootstrap execution cancelled by operator.");
+        record_bootstrap_audit(&ctx.hub, "bootstrap_exec_cancelled", "operator_cancelled");
+        checkpoint::persist_if_resumable(&guard, ctx.checkpoint_path.as_deref());
+    } else {
+        guard.phase = String::from("idle");
+        guard.action = None;
+        guard.request_id = None;
+        guard.error_code = None;
+        guard.console_url = None;
+        guard.deployment_ready = false;
+        guard.review = None;
+        guard.review_id = None;
+        guard.review_nonce = None;
+        guard.review_expires_at_unix = None;
+        guard.last_failure_diagnosis = None;
+        guard.handoff_verification = None;
+        guard.retained_plan = None;
+        guard.execution = None;
+        guard.restored_checkpoint = None;
+        guard.message = String::from(
+            "Bootstrap setup reset. Select your runtime and database placement to begin.",
+        );
+        guard.push_log("info", "reset", "Bootstrap setup session reset by operator.");
+        checkpoint::clear_persisted(ctx.checkpoint_path.as_deref());
+    }
+    json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
 }
 
 pub(super) fn handle_resume_action(
@@ -441,6 +545,9 @@ pub(super) fn launch_retained_execution(
                 ),
             );
             record_bootstrap_audit(&ctx.hub, "bootstrap_exec_started", &job_id);
+            if !spec.dry_run {
+                checkpoint::persist_if_resumable(&guard, ctx.checkpoint_path.as_deref());
+            }
             let payload_resp = render_status_payload(&guard, &ctx.hub);
             drop(guard);
 
@@ -515,6 +622,10 @@ pub(super) fn launch_retained_execution(
                     move |event| {
                         if let Ok(mut s) = ctx_stage.session.write() {
                             apply_stage_progress_event(&mut s, &job_id_stage, event);
+                            checkpoint::persist_if_resumable(
+                                &s,
+                                ctx_stage.checkpoint_path.as_deref(),
+                            );
                         }
                     },
                 )
@@ -592,6 +703,8 @@ pub(super) fn launch_retained_execution(
                                 s.deployment_ready = true;
                                 s.console_url = parsed_url;
                                 s.error_code = None;
+                                s.restored_checkpoint = None;
+                                checkpoint::clear_persisted(ctx_bg.checkpoint_path.as_deref());
                                 if decision_install_target == "lifecycle-hub" {
                                     s.hub_entra_bound = decision_hub_entra_inline;
                                     s.message = if decision_hub_entra_inline {
@@ -616,6 +729,12 @@ pub(super) fn launch_retained_execution(
                                 } else {
                                     String::from("Deployment finished without an independently verified HTTPS Console URL. Inspect retained state before opening Console.")
                                 };
+                                if !spec.dry_run {
+                                    checkpoint::persist_if_resumable(
+                                        &s,
+                                        ctx_bg.checkpoint_path.as_deref(),
+                                    );
+                                }
                             }
                             record_bootstrap_audit(&ctx_bg.hub, "bootstrap_exec_succeeded", &job_id_bg);
                         } else {
@@ -673,6 +792,12 @@ pub(super) fn launch_retained_execution(
                                 if is_handoff_pause { "bootstrap_handoff_required" } else { "bootstrap_exec_failed" },
                                 &job_id_bg,
                             );
+                            if !spec.dry_run {
+                                checkpoint::persist_if_resumable(
+                                    &s,
+                                    ctx_bg.checkpoint_path.as_deref(),
+                                );
+                            }
                         }
                     }
                 }

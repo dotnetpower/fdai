@@ -839,6 +839,7 @@ pub(super) async fn handle_setup_api_abort(
     );
     guard.push_log("warn", "abort", "Operator requested explicit bootstrap abort.");
     record_bootstrap_audit(&ctx.hub, "bootstrap_aborted", &guard.edition);
+    checkpoint::persist_if_resumable(&guard, ctx.checkpoint_path.as_deref());
     let rollback = build_rollback_plan_json(&guard);
     json_resp(
         StatusCode::OK,
@@ -1379,6 +1380,15 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
                 Some(st) => stages_before(&plan.install_target, st, &combined_done),
                 None => combined_done,
             };
+            let current_build = crate::hub_build_info();
+            let current_sha = current_build.git_sha.unwrap_or("");
+            let restored = s.restored_checkpoint.as_ref();
+            let persisted_across_restart =
+                restored.is_some_and(|m| m.persisted_across_restart);
+            let saved_hub_build_sha = restored.and_then(|m| m.saved_hub_build_sha.clone());
+            let hub_upgraded = saved_hub_build_sha
+                .as_deref()
+                .is_some_and(|prev| !prev.is_empty() && prev != current_sha);
             json!({
                 "can_resume_in_place": true,
                 "install_target": plan.install_target,
@@ -1390,6 +1400,13 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
                 "total_stages": target_stages.len(),
                 "failed_stage": exec.failed_stage,
                 "live_apply": !exec.dry_run,
+                "persisted_across_restart": persisted_across_restart,
+                "saved_at": restored.and_then(|m| m.saved_at.clone()),
+                "saved_hub_build_sha": saved_hub_build_sha,
+                "current_hub_build_sha": current_build.git_sha,
+                "hub_upgraded_since_checkpoint": hub_upgraded,
+                "resource_group": plan.resource_group,
+                "subscription_id": plan.subscription_id,
             })
         } else {
             Value::Null
@@ -1516,11 +1533,36 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
     })
 }
 
-pub(super) async fn handle_verify_handoff_action(ctx: &Arc<BootstrapContext>) -> Response {
+pub(super) async fn handle_verify_handoff_action(
+    ctx: &Arc<BootstrapContext>,
+    payload: &Map<String, Value>,
+) -> Response {
+    let supplied_entra_app_id = match payload
+        .get("console_entra_app_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => match validate_optional_uuid(raw, "invalid_console_entra_app_id") {
+            Ok(valid) if !valid.is_empty() => Some(valid),
+            Ok(_) => None,
+            Err(code) => {
+                return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+            }
+        },
+        None => None,
+    };
     let verify_input = {
-        let Ok(guard) = ctx.session.read() else {
+        let Ok(mut guard) = ctx.session.write() else {
             return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
         };
+        if let Some(ref app_id) = supplied_entra_app_id {
+            guard.console_entra_app_id = Some(app_id.clone());
+            if let Some(ref mut plan) = guard.retained_plan {
+                plan.console_entra_app_id = Some(app_id.clone());
+            }
+            checkpoint::persist_if_resumable(&guard, ctx.checkpoint_path.as_deref());
+        }
         let diag = guard.last_failure_diagnosis.as_ref();
         let category = diag
             .and_then(|d| d.get("category"))

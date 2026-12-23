@@ -38,6 +38,7 @@ use fdai_http_runtime::axum::routing::{get, post};
 use fdai_http_runtime::axum::Router;
 use fdai_http_runtime::constant_time_eq_str;
 use fdai_http_runtime::ring::rand::{SecureRandom, SystemRandom};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::sync::{Arc, RwLock};
 
@@ -82,7 +83,7 @@ pub fn redact_bootstrap_log_line(raw: &str) -> String {
     s
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct BootstrapLogEntry {
     seq: u64,
     timestamp: String,
@@ -406,6 +407,7 @@ struct BootstrapSessionState {
     handoff_verification: Option<HandoffVerificationResult>,
     retained_plan: Option<resume::RetainedExecutionPlan>,
     execution: Option<BootstrapExecutionRecord>,
+    restored_checkpoint: Option<checkpoint::RestoredCheckpointMeta>,
 }
 
 impl BootstrapSessionState {
@@ -483,6 +485,7 @@ struct BootstrapContext {
     hub: Arc<LifecycleHubState>,
     session: RwLock<BootstrapSessionState>,
     active_task: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
+    checkpoint_path: Option<std::path::PathBuf>,
     #[cfg(test)]
     test_script_override: Option<(std::path::PathBuf, bool)>,
 }
@@ -560,6 +563,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         handoff_verification: None,
         retained_plan: None,
         execution: None,
+        restored_checkpoint: None,
     }
 }
 
@@ -979,7 +983,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
     }
 
     if action == "verify_handoff" {
-        return diagnostics::handle_verify_handoff_action(&ctx).await;
+        return diagnostics::handle_verify_handoff_action(&ctx, &payload).await;
     }
     if action == "register_providers" {
         return diagnostics::handle_register_providers_action(&ctx).await;
@@ -1601,60 +1605,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
             }
             json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
         }
-        "reset" | "cancel" => {
-            if let Ok(mut task_guard) = ctx.active_task.lock() {
-                if let Some(handle) = task_guard.take() {
-                    handle.abort();
-                }
-            }
-            if action == "cancel" {
-                if let Some(ref mut exec) = guard.execution {
-                    if exec.status == "running" {
-                        exec.status = String::from("cancelled");
-                        exec.finished_at = Some(format_unix_rfc3339(now_unix_secs()));
-                        exec.error_code = Some(String::from("operator_cancelled"));
-                        let failed_st = resolve_failed_stage(
-                            &exec.install_target,
-                            exec.current_stage.as_deref(),
-                            &exec.completed_stages,
-                            &exec.skipped_stages,
-                            exec.resume_from_stage.as_deref(),
-                            &exec.log_tail,
-                        );
-                        if let Some(ref st_id) = failed_st {
-                            if let Some(t) = exec.stage_timings.iter_mut().find(|t| t.id == *st_id) {
-                                t.status = String::from("blocked");
-                                t.finished_at = exec.finished_at.clone();
-                            }
-                        }
-                        exec.failed_stage = failed_st;
-                    }
-                }
-                guard.phase = String::from("interrupted");
-                guard.action = Some(String::from("cancel"));
-                guard.message = String::from("Bootstrap execution cancelled by operator.");
-                guard.push_log("warn", "cancel", "Bootstrap execution cancelled by operator.");
-                record_bootstrap_audit(&ctx.hub, "bootstrap_exec_cancelled", "operator_cancelled");
-            } else {
-                guard.phase = String::from("idle");
-                guard.action = None;
-                guard.request_id = None;
-                guard.error_code = None;
-                guard.console_url = None;
-                guard.deployment_ready = false;
-                guard.review = None;
-                guard.review_id = None;
-                guard.review_nonce = None;
-                guard.review_expires_at_unix = None;
-                guard.last_failure_diagnosis = None;
-                guard.handoff_verification = None;
-                guard.retained_plan = None;
-                guard.execution = None;
-                guard.message = String::from("Bootstrap setup reset. Select your runtime and database placement to begin.");
-                guard.push_log("info", "reset", "Bootstrap setup session reset by operator.");
-            }
-            json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
-        }
+        "reset" | "cancel" => resume::handle_reset_or_cancel_action(&ctx, guard, action),
         "inspect" => {
             let summary = build_inspect_summary(&guard.phase, &guard.runtime_platform, &guard.database_placement, &guard.region, guard.accounts.len(), guard.execution.as_ref());
             guard.action = Some(String::from("inspect")); guard.message = summary.clone(); guard.push_log("info", "inspect", &summary);
@@ -1929,6 +1880,8 @@ mod always_on;
 mod diagnostics;
 #[path = "hub_bootstrap_network.rs"]
 mod network;
+#[path = "hub_bootstrap_checkpoint.rs"]
+mod checkpoint;
 #[path = "hub_bootstrap_resume.rs"]
 mod resume;
 #[path = "hub_bootstrap_support_log.rs"]
@@ -1961,10 +1914,14 @@ fn build_bootstrap_routes_inner(
     defaults: BootstrapDefaults,
     #[cfg(test)] test_script_override: Option<(std::path::PathBuf, bool)>,
 ) -> Router<Arc<LifecycleHubState>> {
+    let checkpoint_path = checkpoint::resolve_checkpoint_path(&hub);
+    let mut initial_session = new_bootstrap_session(defaults);
+    checkpoint::hydrate_from_disk_if_present(&mut initial_session, checkpoint_path.as_deref());
     let ctx = Arc::new(BootstrapContext {
         hub,
-        session: RwLock::new(new_bootstrap_session(defaults)),
+        session: RwLock::new(initial_session),
         active_task: std::sync::Mutex::new(None),
+        checkpoint_path,
         #[cfg(test)]
         test_script_override,
     });

@@ -3460,13 +3460,26 @@
           setText("resume-checkpoint-title", locale === "ko"
             ? `중단 체크포인트 저장됨 (${doneN}/${totalN}단계 완료)`
             : `Checkpoint retained (${doneN}/${totalN} stages completed)`);
-          setText("resume-checkpoint-detail", stageLabel
+          let detailText = stageLabel
             ? (locale === "ko"
                 ? `'${stageLabel}' 단계부터 이어서 재개합니다. 이미 완료된 앞 단계는 자동으로 건너뜁니다.`
                 : `Resuming from '${stageLabel}'. Previously completed stages will be skipped automatically.`)
             : (locale === "ko"
                 ? "저장된 동일 배포 계획으로 중단 지점부터 이어서 재개합니다."
-                : "Resuming the retained deployment plan from the interruption point."));
+                : "Resuming the retained deployment plan from the interruption point.");
+          if (ckpt.persisted_across_restart) {
+            const rgNote = ckpt.resource_group ? ` (RG: ${ckpt.resource_group})` : "";
+            if (ckpt.hub_upgraded_since_checkpoint && ckpt.saved_hub_build_sha && ckpt.current_hub_build_sha) {
+              detailText += locale === "ko"
+                ? ` 재시작 후 디스크에서 복원됨${rgNote} — 이전 버전(${ckpt.saved_hub_build_sha}) 체크포인트를 현재 버전(${ckpt.current_hub_build_sha})으로 이어서 실행합니다.`
+                : ` Restored from disk after restart${rgNote} — continuing checkpoint saved by ${ckpt.saved_hub_build_sha} on current build ${ckpt.current_hub_build_sha}.`;
+            } else {
+              detailText += locale === "ko"
+                ? ` 프로세스 재시작 후 디스크에서 자동 복원되었습니다${rgNote}.`
+                : ` Automatically restored from disk after hub restart${rgNote}.`;
+            }
+          }
+          setText("resume-checkpoint-detail", detailText);
         }
         if (resumeBtn) {
           resumeBtn.textContent = stageLabel
@@ -3615,7 +3628,7 @@
     }
     return 15000;
   }
-  async function request(path, body, timeoutMs) {
+  async function request(path, body, timeoutMs, csrfRetried = false) {
     const effectiveTimeout = typeof timeoutMs === "number" && timeoutMs > 0
       ? timeoutMs
       : resolveRequestTimeoutMs(path, body);
@@ -3631,6 +3644,22 @@
     let data;
     try { data = await response.json(); } catch { throw new Error(text("invalid")); }
     if (!response.ok) {
+      if (
+        response.status === 403 &&
+        body !== undefined &&
+        path !== "session" &&
+        !csrfRetried &&
+        data &&
+        data.error === "invalid_or_missing_csrf_token"
+      ) {
+        const fresh = await request("status", undefined, 10000, true);
+        if (validStatus(fresh) && fresh.csrf_token) {
+          csrf = fresh.csrf_token;
+          status = fresh;
+          connected = true;
+          return request(path, body, timeoutMs, true);
+        }
+      }
       if (response.status === 401) {
         throw new Error(text("auth"));
       }
@@ -4772,7 +4801,10 @@
     }, listenerOpts);
   });
   if ($("verify-handoff-btn")) {
-    $("verify-handoff-btn").addEventListener("click", () => action("verify_handoff"), listenerOpts);
+    $("verify-handoff-btn").addEventListener("click", () => {
+      const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
+      action("verify_handoff", entraAppId ? { console_entra_app_id: entraAppId } : {});
+    }, listenerOpts);
   }
   if ($("copy-failure-handoff")) {
     $("copy-failure-handoff").addEventListener("click", () => {
@@ -4978,6 +5010,8 @@
   }
   if ($("resume")) {
     $("resume").addEventListener("click", () => {
+      const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
+      const resumePayload = entraAppId ? { console_entra_app_id: entraAppId } : {};
       const tagRecBox = $("failure-tag-recovery-box");
       if (tagRecBox && !tagRecBox.hidden && $("recovery-resource-tags")) {
         const recVal = $("recovery-resource-tags").value.trim();
@@ -4994,10 +5028,10 @@
           tagsManuallyEdited = true;
           $("resource-tags").value = recVal;
         }
-        action("resume", { resource_tags: recVal });
+        action("resume", { ...resumePayload, resource_tags: recVal });
         return;
       }
-      action("resume");
+      action("resume", resumePayload);
     });
   }
   for (const name of ["accounts", "inspect", "reset"]) {
