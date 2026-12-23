@@ -45,9 +45,23 @@ REGION="${FDAI_BOOTSTRAP_REGION:-koreacentral}"
 SUBSCRIPTION_ID=""
 RG=""
 DATABASE_MODE="embedded-files"
+DEPLOYMENT_MODE="production"
+NETWORK_MODE="public"
+PRIVATE_DNS_MODE="auto"
+PRIVATE_DNS_RG=""
+ALLOWED_CIDRS=""
+VNET_NAME=""
+VNET_CIDR=""
+SUBNET_ACA="snet-fdai-hub-aca"
+SUBNET_PE="snet-fdai-hub-pe"
+ALLOW_CUSTOM_NAMING=0
+BUILD_FROM_SOURCE=0
+LAW_RETENTION_DAYS="30"
+LAW_DAILY_QUOTA_GB="1"
 HUB_APP_NAME=""
 ENV_NAME=""
 LAW_NAME=""
+UAMI_HUB_NAME=""
 STORAGE_ACCOUNT=""
 STORAGE_SHARE="fdai-hub-state"
 PG_SERVER=""
@@ -121,11 +135,60 @@ append_azure_tags_list() {
   done
 }
 
+ensure_fdai_base_tags() {
+  local env_label="prod"
+  if [[ "${DEPLOYMENT_MODE,,}" == "test" ]]; then
+    env_label="dev"
+  fi
+  local -a base_pairs=(
+    "fdai:managed=true"
+    "fdai:workload=fdai"
+    "fdai:env=${env_label}"
+    "fdai:layer=ops-bootstrap"
+    "fdai:managed-by=fdai-lifecycle-hub"
+    "fdai:vertical=shared"
+  )
+  if [[ -n "${RSHORT:-}" ]]; then
+    base_pairs+=("fdai:region-token=${RSHORT}")
+  fi
+  local -a user_saved=("${RESOURCE_TAGS[@]}")
+  RESOURCE_TAGS=()
+  local pair key val
+  for pair in "${base_pairs[@]}"; do
+    append_azure_tag_pair "$pair"
+  done
+  for pair in "${user_saved[@]}"; do
+    key="${pair%%=*}"
+    val="${pair#*=}"
+    if [[ "${key,,}" == fdai:* ]]; then
+      key="${key,,}"
+      val="${val,,}"
+      [[ "$key" == "fdai:managed" ]] && val="true"
+    fi
+    append_azure_tag_pair "${key}=${val}"
+  done
+  finalize_azure_tag_args
+}
+
 finalize_azure_tag_args() {
   AZ_TAG_CLI_ARGS=()
   if (( ${#RESOURCE_TAGS[@]} > 0 )); then
     AZ_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}")
   fi
+}
+
+az_tag_args_for_component() {
+  local comp="$1"
+  AZ_COMP_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}" "fdai:component=${comp}")
+}
+
+reconcile_resource_tags_best_effort() {
+  local res_id="$1" comp="${2:-}"
+  [[ -n "$res_id" ]] || return 0
+  local -a tags_to_apply=("${RESOURCE_TAGS[@]}")
+  [[ -n "$comp" ]] && tags_to_apply+=("fdai:component=${comp}")
+  (( ${#tags_to_apply[@]} > 0 )) || return 0
+  az tag update --resource-id "$res_id" --operation Merge --tags "${tags_to_apply[@]}" -o none 2>/dev/null || true
 }
 
 format_az_tags_cli_fragment() {
@@ -183,26 +246,67 @@ die() {
   exit 1
 }
 
+# Canonical Microsoft CAF Azure public-region short token table (synchronized with fdai-contracts::azure_naming).
+# Fail-closed on unknown regions (no truncation).
 region_short() {
   case "${1,,}" in
-    koreacentral) printf 'krc' ;;
-    koreasouth) printf 'krs' ;;
+    australiaeast) printf 'aue' ;;
+    australiacentral) printf 'auc' ;;
+    australiacentral2) printf 'auc2' ;;
+    australiasoutheast) printf 'ause' ;;
+    austriaeast) printf 'ate' ;;
+    belgiumcentral) printf 'bec' ;;
+    brazilsouth) printf 'brs' ;;
+    brazilsoutheast) printf 'brse' ;;
+    canadacentral) printf 'cac' ;;
+    canadaeast) printf 'cae' ;;
+    centralindia) printf 'cin' ;;
+    centralus) printf 'cus' ;;
+    chilecentral) printf 'clc' ;;
+    eastasia) printf 'ea' ;;
     eastus) printf 'eus' ;;
     eastus2) printf 'eus2' ;;
-    westus2) printf 'wus2' ;;
-    westus3) printf 'wus3' ;;
-    centralus) printf 'cus' ;;
-    southcentralus) printf 'scus' ;;
+    francecentral) printf 'frc' ;;
+    francesouth) printf 'frs' ;;
+    germanynorth) printf 'gn' ;;
+    germanywestcentral) printf 'gwc' ;;
+    indonesiacentral) printf 'idc' ;;
+    israelcentral) printf 'ilc' ;;
+    italynorth) printf 'itn' ;;
     japaneast) printf 'jpe' ;;
     japanwest) printf 'jpw' ;;
-    southeastasia) printf 'sea' ;;
-    eastasia) printf 'ea' ;;
-    australiaeast) printf 'aue' ;;
-    swedencentral) printf 'sec' ;;
-    westeurope) printf 'weu' ;;
+    koreacentral) printf 'krc' ;;
+    koreasouth) printf 'krs' ;;
+    malaysiawest) printf 'myw' ;;
+    mexicocentral) printf 'mxc' ;;
+    newzealandnorth) printf 'nzn' ;;
+    northcentralus) printf 'ncus' ;;
     northeurope) printf 'neu' ;;
+    norwayeast) printf 'nwe' ;;
+    norwaywest) printf 'nww' ;;
+    polandcentral) printf 'plc' ;;
+    qatarcentral) printf 'qac' ;;
+    southafricanorth) printf 'san' ;;
+    southafricawest) printf 'saw' ;;
+    southcentralus) printf 'scus' ;;
+    southeastasia) printf 'sea' ;;
+    southindia) printf 'sin' ;;
+    spaincentral) printf 'spc' ;;
+    swedencentral) printf 'swc' ;;
+    switzerlandnorth) printf 'swn' ;;
+    switzerlandwest) printf 'sww' ;;
+    taiwannorth) printf 'twn' ;;
+    uaecentral) printf 'uac' ;;
+    uaenorth) printf 'uan' ;;
     uksouth) printf 'uks' ;;
-    *) printf '%s' "${1,,}" | tr -cd 'a-z0-9' | cut -c1-6 ;;
+    ukwest) printf 'ukw' ;;
+    westcentralus) printf 'wcus' ;;
+    westeurope) printf 'weu' ;;
+    westindia) printf 'win' ;;
+    westus) printf 'wus' ;;
+    westus2) printf 'wus2' ;;
+    westus3) printf 'wus3' ;;
+    *) return 1 ;;
   esac
 }
 
@@ -216,6 +320,24 @@ while [[ $# -gt 0 ]]; do
     --subscription) SUBSCRIPTION_ID="${2:-}"; shift 2 ;;
     --resource-group) RG="${2:-}"; shift 2 ;;
     --database) DATABASE_MODE="${2:-}"; shift 2 ;;
+    --mode) DEPLOYMENT_MODE="${2,,}"; shift 2 ;;
+    --network-mode) NETWORK_MODE="${2,,}"; shift 2 ;;
+    --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
+    --private-dns-rg) PRIVATE_DNS_RG="${2:-}"; shift 2 ;;
+    --allowed-cidrs|--console-allowed-cidrs) ALLOWED_CIDRS="${2:-}"; shift 2 ;;
+    --vnet-name) VNET_NAME="${2:-}"; shift 2 ;;
+    --vnet-cidr) VNET_CIDR="${2:-}"; shift 2 ;;
+    --subnet-aca-name) SUBNET_ACA="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --subnet-pe-name) SUBNET_PE="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --allow-custom-naming) ALLOW_CUSTOM_NAMING=1; shift ;;
+    --build-from-source) BUILD_FROM_SOURCE=1; shift ;;
+    --law-name) LAW_NAME="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --law-retention-days) LAW_RETENTION_DAYS="${2:-}"; shift 2 ;;
+    --law-daily-quota-gb) LAW_DAILY_QUOTA_GB="${2:-}"; shift 2 ;;
+    --uami-hub-name) UAMI_HUB_NAME="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --storage-account) STORAGE_ACCOUNT="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --storage-share) STORAGE_SHARE="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pg-server-name) PG_SERVER="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --hub-app-name) HUB_APP_NAME="${2:-}"; shift 2 ;;
     --env-name) ENV_NAME="${2:-}"; shift 2 ;;
     --acr-name) ACR_NAME="${2:-}"; shift 2 ;;
@@ -250,11 +372,32 @@ case "${DATABASE_MODE,,}" in
     ;;
 esac
 
+case "${DEPLOYMENT_MODE,,}" in
+  production|test) DEPLOYMENT_MODE="${DEPLOYMENT_MODE,,}" ;;
+  *) die "Unsupported --mode '${DEPLOYMENT_MODE}'. Use 'production' or 'test'." ;;
+esac
+
+case "${NETWORK_MODE,,}" in
+  public|private-backends|full-private) NETWORK_MODE="${NETWORK_MODE,,}" ;;
+  *) die "Unsupported --network-mode '${NETWORK_MODE}'. Use 'public', 'private-backends', or 'full-private'." ;;
+esac
+
+case "${PRIVATE_DNS_MODE,,}" in
+  auto|existing) PRIVATE_DNS_MODE="${PRIVATE_DNS_MODE,,}" ;;
+  *) die "Unsupported --private-dns-mode '${PRIVATE_DNS_MODE}'. Use 'auto' or 'existing'." ;;
+esac
+if [[ "$NETWORK_MODE" != "public" && "$PRIVATE_DNS_MODE" == "existing" && -z "$PRIVATE_DNS_RG" ]]; then
+  die "--private-dns-mode existing requires --private-dns-rg <resource-group>."
+fi
+
 REGION="${REGION,,}"
 if [[ ! "$REGION" =~ ^[a-z0-9]{2,32}$ ]]; then
   die "Invalid Azure region: '${REGION}'"
 fi
-finalize_azure_tag_args
+if ! RSHORT="$(region_short "$REGION")"; then
+  die "Azure region '${REGION}' is not in the reviewed Microsoft CAF region token table."
+fi
+ensure_fdai_base_tags
 
 if [[ -n "$ENTRA_TENANT_ID" ]] && ! is_uuid "$ENTRA_TENANT_ID"; then
   die "Invalid --entra-tenant-id (must be a UUID): '${ENTRA_TENANT_ID}'"
@@ -291,15 +434,27 @@ SUB_HASH="000000"
 if [[ -n "$SUBSCRIPTION_ID" ]]; then
   SUB_HASH="$(printf '%s' "$SUBSCRIPTION_ID" | sha256sum | cut -c1-6)"
 fi
-RSHORT="$(region_short "$REGION")"
 
 [[ -z "$RG" ]] && RG="rg-fdai-hub-${RSHORT}-${SUB_HASH}"
 [[ -z "$HUB_APP_NAME" ]] && HUB_APP_NAME="ca-fdai-hub-${RSHORT}-${SUB_HASH}"
 [[ -z "$ENV_NAME" ]] && ENV_NAME="cae-fdai-hub-${RSHORT}-${SUB_HASH}"
-[[ -z "$LAW_NAME" ]] && LAW_NAME="law-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$LAW_NAME" ]] && LAW_NAME="log-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$UAMI_HUB_NAME" ]] && UAMI_HUB_NAME="id-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$VNET_NAME" ]] && VNET_NAME="vnet-fdai-hub-${RSHORT}"
 [[ -z "$STORAGE_ACCOUNT" ]] && STORAGE_ACCOUNT="$(printf 'stfdaihub%s%s' "$RSHORT" "$SUB_HASH" | tr -cd 'a-z0-9' | cut -c1-24)"
-[[ -z "$PG_SERVER" ]] && PG_SERVER="pg-fdai-hub-${RSHORT}-${SUB_HASH}"
-[[ -z "$ACR_NAME" ]] && ACR_NAME="$(printf 'acrfdaihub%s%s' "$RSHORT" "$SUB_HASH" | tr -cd 'a-z0-9' | cut -c1-50)"
+[[ -z "$PG_SERVER" ]] && PG_SERVER="psql-fdai-hub-${RSHORT}-${SUB_HASH}"
+[[ -z "$ACR_NAME" ]] && ACR_NAME="$(printf 'crfdaihub%s%s' "$RSHORT" "$SUB_HASH" | tr -cd 'a-z0-9' | cut -c1-50)"
+
+if [[ "$ALLOW_CUSTOM_NAMING" != "1" && "$BIND_ENTRA_ONLY" -ne 1 ]]; then
+  [[ "${RG,,}" =~ ^rg- ]] || die "--resource-group '${RG}' must follow Microsoft CAF prefix 'rg-' (or pass --allow-custom-naming)"
+  [[ "${HUB_APP_NAME,,}" =~ ^ca- ]] || die "--hub-app-name '${HUB_APP_NAME}' must follow Microsoft CAF prefix 'ca-' (or pass --allow-custom-naming)"
+  [[ "${ENV_NAME,,}" =~ ^cae- ]] || die "--env-name '${ENV_NAME}' must follow Microsoft CAF prefix 'cae-' (or pass --allow-custom-naming)"
+  [[ "${LAW_NAME,,}" =~ ^log- ]] || die "--law-name '${LAW_NAME}' must follow Microsoft CAF prefix 'log-' (or pass --allow-custom-naming)"
+  [[ "${UAMI_HUB_NAME,,}" =~ ^id- ]] || die "--uami-hub-name '${UAMI_HUB_NAME}' must follow Microsoft CAF prefix 'id-' (or pass --allow-custom-naming)"
+  [[ "${STORAGE_ACCOUNT}" =~ ^st[a-z0-9]{1,22}$ ]] || die "--storage-account '${STORAGE_ACCOUNT}' must follow Microsoft CAF prefix 'st' (3..24 lowercase alnum)"
+  [[ "${PG_SERVER,,}" =~ ^(psql|pgsql)- ]] || die "--pg-server-name '${PG_SERVER}' must follow Microsoft CAF prefix 'psql-' (or pass --allow-custom-naming)"
+  [[ "${ACR_NAME}" =~ ^cr[a-z0-9]{3,48}$ ]] || die "--acr-name '${ACR_NAME}' must follow Microsoft CAF prefix 'cr' (5..50 lowercase alnum)"
+fi
 
 print_phase2_handoff() {
   local hub_url="$1"
@@ -416,8 +571,11 @@ if (( ${#RESOURCE_TAGS[@]} > 0 )); then
   log_info "  Resource Tags   : ${RESOURCE_TAGS[*]}"
 fi
 log_info "  Database Mode   : ${DATABASE_MODE}"
+log_info "  Deployment Mode : ${DEPLOYMENT_MODE}"
+log_info "  Network Mode    : ${NETWORK_MODE} (private_dns=${PRIVATE_DNS_MODE}${PRIVATE_DNS_RG:+, dns_rg=${PRIVATE_DNS_RG}})"
 log_info "  ACA Environment : ${ENV_NAME}"
-log_info "  Log Analytics   : ${LAW_NAME}"
+log_info "  Log Analytics   : ${LAW_NAME} (retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)"
+log_info "  Hub Identity    : ${UAMI_HUB_NAME}"
 log_info "  Container App   : ${HUB_APP_NAME}"
 if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
   log_info "  State Storage   : ${STORAGE_ACCOUNT} (Azure Files share: ${STORAGE_SHARE}, single replica)"
@@ -492,7 +650,10 @@ else
     log_info "[1/6] Installing Azure CLI 'containerapp' extension (non-interactive)..."
     az extension add --name containerapp --upgrade --only-show-errors >/dev/null 2>&1 || true
   fi
-  HUB_PROVIDERS=(Microsoft.App Microsoft.OperationalInsights)
+  HUB_PROVIDERS=(Microsoft.App Microsoft.OperationalInsights Microsoft.ManagedIdentity)
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    HUB_PROVIDERS+=(Microsoft.Network)
+  fi
   if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
     HUB_PROVIDERS+=(Microsoft.Storage)
   else
@@ -527,6 +688,7 @@ else
   fi
   if az group show --name "$RG" >/dev/null 2>&1; then
     log_info "[1/6] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
+    reconcile_resource_tags_best_effort "/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}"
   else
     log_info "[1/6] Ensuring resource group '${RG}' in '${REGION}'..."
     set +e
@@ -561,6 +723,22 @@ else
   emit_stage_done providers_rg
 fi
 
+# Dedicated User-Assigned Managed Identity for Zero-Trust ACR pull and Azure Files OAuth
+UAMI_HUB_ID="$(az identity show -g "$RG" -n "$UAMI_HUB_NAME" --query id -o tsv 2>/dev/null || true)"
+if [[ -z "$UAMI_HUB_ID" ]]; then
+  az_tag_args_for_component "lifecycle-hub"
+  UAMI_HUB_ID="$(az identity create -g "$RG" -n "$UAMI_HUB_NAME" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+else
+  reconcile_resource_tags_best_effort "$UAMI_HUB_ID" "lifecycle-hub"
+fi
+UAMI_HUB_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_HUB_NAME" --query principalId -o tsv)"
+UAMI_HUB_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_HUB_NAME" --query clientId -o tsv)"
+
+HUB_ACR_SKU="Basic"
+if [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then
+  HUB_ACR_SKU="Premium"
+fi
+
 REGISTRY_ARGS=()
 RESOLVED_IMAGE="$HUB_IMAGE"
 _HUB_ACR_SKIP_READY=0
@@ -572,25 +750,31 @@ fi
 if should_skip_stage acr_images && { [[ -n "$RESOLVED_IMAGE" ]] || [[ "$_HUB_ACR_SKIP_READY" -eq 1 ]]; }; then
   log_info "[2/6] Skipping Lifecycle Hub image build (resume checkpoint; image already available)."
   if [[ -z "$RESOLVED_IMAGE" ]]; then
+    ACR_ID="$(az acr show -g "$RG" -n "$ACR_NAME" --query id -o tsv)"
     ACR_LOGIN="$(az acr show -g "$RG" -n "$ACR_NAME" --query loginServer -o tsv)"
     RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
-    ACR_USER="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query username -o tsv)"
-    ACR_PASS="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query 'passwords[0].value' -o tsv)"
-    REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-username "$ACR_USER" --registry-password "$ACR_PASS")
+    az role assignment create --assignee-object-id "$UAMI_HUB_PRINCIPAL" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "$ACR_ID" -o none 2>/dev/null || true
+    REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-identity "$UAMI_HUB_ID")
   fi
   emit_stage_skipped acr_images
 else
   emit_stage_start acr_images
   log_info "[2/6] Resolving Lifecycle Hub container image..."
   if [[ -z "$RESOLVED_IMAGE" ]]; then
-    if [[ -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" ]]; then
-      log_info "Ensuring ACR '${ACR_NAME}' in '${RG}'..."
+    if [[ "$BUILD_FROM_SOURCE" -eq 1 && -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" ]]; then
+      log_info "Ensuring ACR '${ACR_NAME}' in '${RG}' (sku=${HUB_ACR_SKU}, admin-enabled=false)..."
       if ! az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
-        az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku Basic --admin-enabled true ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+        az_tag_args_for_component "acr"
+        az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$HUB_ACR_SKU" --admin-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
       else
-        az acr update -g "$RG" -n "$ACR_NAME" --admin-enabled true -o none
+        az acr update -g "$RG" -n "$ACR_NAME" --admin-enabled false -o none 2>/dev/null || true
       fi
+      if [[ "$HUB_ACR_SKU" == "Premium" ]]; then
+        az acr config retention update -r "$ACR_NAME" --days 30 --status enabled --type UntaggedManifests -o none 2>/dev/null || true
+      fi
+      ACR_ID="$(az acr show -g "$RG" -n "$ACR_NAME" --query id -o tsv)"
       ACR_LOGIN="$(az acr show -g "$RG" -n "$ACR_NAME" --query loginServer -o tsv)"
+      az role assignment create --assignee-object-id "$UAMI_HUB_PRINCIPAL" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "$ACR_ID" -o none 2>/dev/null || true
       if [[ "$_HUB_ACR_SKIP_READY" -eq 1 ]]; then
         log_info "Reusing existing image ${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG} in ACR '${ACR_NAME}' (idempotent rerun)."
       else
@@ -608,11 +792,9 @@ else
           "$ROOT"
       fi
       RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
-      ACR_USER="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query username -o tsv)"
-      ACR_PASS="$(az acr credential show -g "$RG" -n "$ACR_NAME" --query 'passwords[0].value' -o tsv)"
-      REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-username "$ACR_USER" --registry-password "$ACR_PASS")
+      REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-identity "$UAMI_HUB_ID")
     else
-      die "No --hub-image specified and '${ROOT}/deploy_rs/Dockerfile.hubs.rust' was not found. Pass --hub-image <registry/fdai-lifecycle-hub:tag> or run from a cloned fdai repository."
+      die "No --hub-image specified. Pass a digest-pinned --hub-image <registry/fdai-lifecycle-hub@sha256:...> (or pass --build-from-source explicitly from a local checkout; silent source build fallback is prohibited)."
     fi
   fi
   emit_stage_done acr_images
@@ -623,19 +805,50 @@ if should_skip_stage runtime_infra && az containerapp env show -g "$RG" -n "$ENV
   emit_stage_skipped runtime_infra
 else
   emit_stage_start runtime_infra
-  log_info "[3/6] Ensuring Log Analytics workspace '${LAW_NAME}' and Container Apps environment '${ENV_NAME}'..."
+  log_info "[3/6] Ensuring Log Analytics workspace '${LAW_NAME}' (retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day) and Container Apps environment '${ENV_NAME}'..."
   if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
-    az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+    az_tag_args_for_component "observability"
+    az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
+      --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
+      "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
   fi
   LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
   LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
 
+  SUBNET_ACA_ID=""
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    VNET_CIDR="${VNET_CIDR:-10.220.0.0/24}"
+    VNET_ACA_PREFIX="${VNET_CIDR%/*}/25"
+    VNET_PE_PREFIX="$(printf '%s' "${VNET_CIDR%/*}" | awk -F. '{printf "%d.%d.%d.128/26",$1,$2,$3}')"
+    if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
+      az_tag_args_for_component "network"
+      az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
+        --address-prefixes "$VNET_CIDR" \
+        --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" \
+        "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+      az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
+        --delegations Microsoft.App/environments -o none
+    fi
+    if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
+      az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
+        --address-prefixes "$VNET_PE_PREFIX" --disable-private-endpoint-network-policies true -o none
+    fi
+    SUBNET_ACA_ID="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query id -o tsv)"
+  fi
+
   if ! az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1; then
+    az_tag_args_for_component "aca-env"
+    ENV_NET_ARGS=()
+    if [[ -n "$SUBNET_ACA_ID" ]]; then
+      ENV_NET_ARGS=(--enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID")
+      [[ "$NETWORK_MODE" == "full-private" ]] && ENV_NET_ARGS+=(--internal-only true)
+    fi
     az containerapp env create \
       -g "$RG" -n "$ENV_NAME" -l "$REGION" \
       --logs-workspace-id "$LAW_CUSTOMER_ID" \
       --logs-workspace-key "$LAW_SHARED_KEY" \
-      ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
+      "${ENV_NET_ARGS[@]}" \
+      "${AZ_COMP_TAG_CLI_ARGS[@]}" \
       -o none
   fi
   emit_stage_done runtime_infra
@@ -643,6 +856,8 @@ fi
 
 APP_SECRETS=()
 APP_ENV_VARS=(
+  "FDAI_EXECUTION_VENUE=deployed"
+  "AZURE_CLIENT_ID=${UAMI_HUB_CLIENT_ID}"
   "FDAI_LIFECYCLE_HUB_HOST=0.0.0.0"
   "FDAI_LIFECYCLE_HUB_PORT=8080"
   "FDAI_LIFECYCLE_HUB_STATIC_DIR=/app/ui"
@@ -691,28 +906,49 @@ else
   log_info "[4/6] Provisioning durable state (${DATABASE_MODE})..."
   if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
     if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
+      az_tag_args_for_component "state-store"
       az storage account create \
         -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
         --sku Standard_LRS --kind StorageV2 \
-        --min-tls-version TLS1_2 --allow-blob-public-access false \
-        ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
+        --https-only true --min-tls-version TLS1_2 --allow-blob-public-access false \
+        "${AZ_COMP_TAG_CLI_ARGS[@]}" \
         -o none
     fi
-    SA_KEY="$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query '[0].value' -o tsv)"
     az storage share-rm create \
       --resource-group "$RG" \
       --storage-account "$STORAGE_ACCOUNT" \
       --name "$STORAGE_SHARE" \
       --quota 5 \
       -o none
-    az containerapp env storage set \
-      -g "$RG" -n "$ENV_NAME" \
-      --storage-name hubstate \
-      --azure-file-account-name "$STORAGE_ACCOUNT" \
-      --azure-file-account-key "$SA_KEY" \
-      --azure-file-share-name "$STORAGE_SHARE" \
-      --access-mode ReadWrite \
-      -o none
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --public-network-access Disabled -o none 2>/dev/null || true
+    fi
+    ALLOW_KEYS="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query allowSharedKeyAccess -o tsv 2>/dev/null || echo true)"
+    if [[ "$ALLOW_KEYS" == "false" ]]; then
+      SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
+      az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --enable-smb-oauth true -o none
+      az containerapp env identity assign -g "$RG" -n "$ENV_NAME" --user-assigned "$UAMI_HUB_ID" -o none
+      az role assignment create --assignee-object-id "$UAMI_HUB_PRINCIPAL" --assignee-principal-type ServicePrincipal --role "Storage File Data Privileged Contributor" --scope "$SA_ID" -o none 2>/dev/null || true
+      az containerapp env storage set \
+        -g "$RG" -n "$ENV_NAME" \
+        --storage-name hubstate \
+        --azure-file-account-name "$STORAGE_ACCOUNT" \
+        --azure-file-share-name "$STORAGE_SHARE" \
+        --azure-file-identity "$UAMI_HUB_ID" \
+        --access-mode ReadWrite \
+        -o none
+    else
+      SA_KEY="$(az storage account keys list -g "$RG" -n "$STORAGE_ACCOUNT" --query '[0].value' -o tsv)"
+      az containerapp env storage set \
+        -g "$RG" -n "$ENV_NAME" \
+        --storage-name hubstate \
+        --azure-file-account-name "$STORAGE_ACCOUNT" \
+        --azure-file-account-key "$SA_KEY" \
+        --azure-file-share-name "$STORAGE_SHARE" \
+        --access-mode ReadWrite \
+        -o none
+      unset SA_KEY
+    fi
     MOUNT_AZURE_FILES=1
   else
     PG_ADMIN="fdaihubadmin"
@@ -733,13 +969,31 @@ else
       fi
     else
       PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
+      PG_PUB_ACCESS="0.0.0.0"
+      [[ "$NETWORK_MODE" != "public" ]] && PG_PUB_ACCESS="None"
+      PG_TIER="Burstable"
+      PG_SKU="Standard_B1ms"
+      PG_HARDENING_ARGS=()
+      if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
+        PG_TIER="GeneralPurpose"
+        PG_SKU="Standard_D2ds_v5"
+        PG_HARDENING_ARGS=(--backup-retention 35 --high-availability ZoneRedundant --geo-redundant-backup Enabled)
+      fi
+      az_tag_args_for_component "state-store"
       az postgres flexible-server create \
         -g "$RG" -n "$PG_SERVER" -l "$REGION" \
         --admin-user "$PG_ADMIN" --admin-password "$PG_PASS" \
-        --version 16 --tier Burstable --sku-name Standard_B1ms \
-        --storage-size 32 --public-access 0.0.0.0 \
-        ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
+        --version 16 --tier "$PG_TIER" --sku-name "$PG_SKU" \
+        --storage-size 32 --public-access "$PG_PUB_ACCESS" \
+        "${PG_HARDENING_ARGS[@]}" \
+        "${AZ_COMP_TAG_CLI_ARGS[@]}" \
         --yes -o none
+      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGAUDIT" -o none 2>/dev/null || true
+      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name pgaudit.log --value "DDL,ROLE,WRITE" -o none 2>/dev/null || true
+      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name connection_throttle.enable --value "on" -o none 2>/dev/null || true
+      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_connections --value "on" -o none 2>/dev/null || true
+      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_disconnections --value "on" -o none 2>/dev/null || true
+      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_checkpoints --value "on" -o none 2>/dev/null || true
       HUB_DB_DSN="postgresql://${PG_ADMIN}:${PG_PASS}@${PG_HOST}:5432/${PG_DB}?sslmode=require"
       unset PG_PASS
     fi
@@ -762,12 +1016,15 @@ if should_skip_stage workloads_verify && az containerapp show -g "$RG" -n "$HUB_
 else
   emit_stage_start workloads_verify
   log_info "[5/6] Deploying Container App '${HUB_APP_NAME}'..."
+  HUB_INGRESS="external"
+  [[ "$NETWORK_MODE" == "full-private" ]] && HUB_INGRESS="internal"
   CREATE_ARGS=(
     -g "$RG"
     -n "$HUB_APP_NAME"
     --environment "$ENV_NAME"
     --image "$RESOLVED_IMAGE"
-    --ingress external
+    --user-assigned "$UAMI_HUB_ID"
+    --ingress "$HUB_INGRESS"
     --target-port 8080
     --min-replicas 1
     --max-replicas "$MAX_REPLICAS"
@@ -781,9 +1038,8 @@ else
     CREATE_ARGS+=(--secrets "${APP_SECRETS[@]}")
   fi
   CREATE_ARGS+=(--env-vars "${APP_ENV_VARS[@]}")
-  if [[ ${#AZ_TAG_CLI_ARGS[@]} -gt 0 ]]; then
-    CREATE_ARGS+=("${AZ_TAG_CLI_ARGS[@]}")
-  fi
+  az_tag_args_for_component "lifecycle-hub"
+  CREATE_ARGS+=("${AZ_COMP_TAG_CLI_ARGS[@]}")
 
   if az containerapp show -g "$RG" -n "$HUB_APP_NAME" >/dev/null 2>&1; then
     log_info "Updating existing Container App '${HUB_APP_NAME}'..."
@@ -792,8 +1048,22 @@ else
     fi
     UPDATE_ARGS=(-g "$RG" -n "$HUB_APP_NAME" --image "$RESOLVED_IMAGE" --min-replicas 1 --max-replicas "$MAX_REPLICAS" --set-env-vars "${APP_ENV_VARS[@]}")
     az containerapp update "${UPDATE_ARGS[@]}" -o none
+    HUB_APP_RES_ID="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query id -o tsv 2>/dev/null || true)"
+    reconcile_resource_tags_best_effort "$HUB_APP_RES_ID" "lifecycle-hub"
   else
     az containerapp create "${CREATE_ARGS[@]}" -o none
+  fi
+  if [[ "$NETWORK_MODE" == "private-backends" && -n "$ALLOWED_CIDRS" ]]; then
+    log_info "Applying Lifecycle Hub HTTPS ingress IP restrictions (${ALLOWED_CIDRS})..."
+    _hub_cidr_idx=1
+    IFS=',' read -r -a _hub_cidr_arr <<<"$ALLOWED_CIDRS"
+    for _hub_cidr in "${_hub_cidr_arr[@]}"; do
+      _hub_cidr="$(printf '%s' "$_hub_cidr" | xargs)"
+      [[ -n "$_hub_cidr" ]] || continue
+      az containerapp ingress access-restriction set -g "$RG" -n "$HUB_APP_NAME" \
+        --rule-name "allow-${_hub_cidr_idx}" --ip-address "$_hub_cidr" --action Allow -o none 2>/dev/null || true
+      _hub_cidr_idx=$(( _hub_cidr_idx + 1 ))
+    done
   fi
 
   if [[ "$MOUNT_AZURE_FILES" -eq 1 ]]; then

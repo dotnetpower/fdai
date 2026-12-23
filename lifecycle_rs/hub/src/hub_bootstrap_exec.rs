@@ -741,6 +741,7 @@ pub fn prepare_exec_spec_with_edition(
 pub struct BootstrapExecTarget<'a> {
     pub runtime_platform: &'a str,
     pub database_placement: &'a str,
+    pub deployment_mode: Option<&'a str>,
     pub region: &'a str,
     pub subscription_id: Option<&'a str>,
     pub resource_group: Option<&'a str>,
@@ -773,28 +774,14 @@ pub fn prepare_exec_spec_with_options(
     live_apply_requested: bool,
 ) -> Result<ExecCommandSpec, &'static str> {
     prepare_exec_spec_with_target(&BootstrapExecTarget {
-        runtime_platform,
-        database_placement,
-        region,
-        subscription_id: None,
-        resource_group: None,
-        resource_tags: None,
-        vnet_name: None,
-        vnet_cidr: None,
-        network_access_mode: None,
-        private_dns_mode: None,
-        private_dns_resource_group: None,
-        console_allowed_cidrs: None,
-        console_entra_app_id: None,
-        naming: None,
-        planned_resources: None,
-        release_hub_url: None,
-        release_version: None,
-        release_channel: None,
-        edition,
-        default_lang,
-        stencil_profile_path,
-        live_apply_requested,
+        runtime_platform, database_placement, deployment_mode: None, region,
+        subscription_id: None, resource_group: None, resource_tags: None,
+        vnet_name: None, vnet_cidr: None, network_access_mode: None,
+        private_dns_mode: None, private_dns_resource_group: None,
+        console_allowed_cidrs: None, console_entra_app_id: None,
+        naming: None, planned_resources: None,
+        release_hub_url: None, release_version: None, release_channel: None,
+        edition, default_lang, stencil_profile_path, live_apply_requested,
     })
 }
 
@@ -803,6 +790,13 @@ pub fn prepare_exec_spec_with_target(
 ) -> Result<ExecCommandSpec, &'static str> {
     let live_env_enabled = is_live_bootstrap_execute_enabled();
     let dry_run = !(target.live_apply_requested && live_env_enabled);
+    let raw_mode = target.deployment_mode.unwrap_or("production").trim();
+    let mode_sel = validate_bootstrap_matrix(
+        target.runtime_platform,
+        target.database_placement,
+        raw_mode,
+        target.region,
+    )?;
     let mut argv = build_deploy_console_argv_with_edition(
         target.runtime_platform,
         target.database_placement,
@@ -810,6 +804,8 @@ pub fn prepare_exec_spec_with_target(
         target.edition,
         dry_run,
     )?;
+    argv.push(String::from("--mode"));
+    argv.push(mode_sel.deployment_mode.clone());
     if let Some(raw_sub) = target.subscription_id.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_sub = crate::hub_bootstrap::validate_azure_subscription_id(raw_sub)?;
         if !valid_sub.is_empty() {
@@ -824,9 +820,9 @@ pub fn prepare_exec_spec_with_target(
             argv.push(valid_rg);
         }
     }
-    if let Some(tags) = target.resource_tags.filter(|t| !t.is_empty()) {
-        crate::hub_bootstrap_tags::append_deploy_script_tag_args(&mut argv, tags)?;
-    }
+    let base_tags = crate::hub_bootstrap_tags::fdai_base_tags(&mode_sel.deployment_mode, &mode_sel.region, "control-plane");
+    let effective_tags = crate::hub_bootstrap_tags::merge_fdai_base_tags(&base_tags, target.resource_tags.filter(|t| !t.is_empty()))?;
+    crate::hub_bootstrap_tags::append_deploy_script_tag_args(&mut argv, &effective_tags)?;
     if let Some(raw) = target.vnet_name.map(str::trim).filter(|s| !s.is_empty()) {
         let valid = crate::hub_bootstrap::validate_vnet_name(raw)?;
         argv.push(String::from("--vnet-name"));
@@ -959,9 +955,18 @@ pub fn prepare_exec_spec_with_target(
 pub struct LifecycleHubExecTarget<'a> {
     pub region: &'a str,
     pub database_placement: &'a str,
+    pub deployment_mode: Option<&'a str>,
     pub subscription_id: Option<&'a str>,
     pub resource_group: Option<&'a str>,
     pub resource_tags: Option<&'a std::collections::BTreeMap<String, String>>,
+    pub vnet_name: Option<&'a str>,
+    pub vnet_cidr: Option<&'a str>,
+    pub network_access_mode: Option<&'a str>,
+    pub private_dns_mode: Option<&'a str>,
+    pub private_dns_resource_group: Option<&'a str>,
+    pub allowed_cidrs: Option<&'a str>,
+    pub naming: Option<&'a crate::hub_bootstrap_naming::NamingConvention>,
+    pub planned_resources: Option<&'a [crate::hub_bootstrap_naming::PlannedResourceName]>,
     pub hub_app_name: Option<&'a str>,
     pub hub_image: Option<&'a str>,
     pub release_hub_url: Option<&'a str>,
@@ -982,6 +987,17 @@ pub fn prepare_lifecycle_hub_exec_spec(
     if !is_valid_azure_region(&clean_region) {
         return Err("invalid_azure_region");
     }
+    let clean_mode = match target
+        .deployment_mode
+        .unwrap_or("production")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "" | "production" => "production",
+        "test" => "test",
+        _ => return Err("unsupported_deployment_mode"),
+    };
     let db_flag = match target.database_placement.trim().to_ascii_lowercase().as_str() {
         "" | "postgres-aca" | "self-hosted" | "embedded-files" => "embedded-files",
         "postgres-flex" | "managed" => "managed",
@@ -1014,9 +1030,11 @@ pub fn prepare_lifecycle_hub_exec_spec(
         argv.push(String::from("--bind-entra-only"));
     } else {
         argv.push(String::from("--region"));
-        argv.push(clean_region);
+        argv.push(clean_region.clone());
         argv.push(String::from("--database"));
         argv.push(String::from(db_flag));
+        argv.push(String::from("--mode"));
+        argv.push(String::from(clean_mode));
     }
 
     if let Some(raw_sub) = target.subscription_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -1034,9 +1052,14 @@ pub fn prepare_lifecycle_hub_exec_spec(
         }
     }
     if !target.bind_entra_only {
-        if let Some(tags) = target.resource_tags.filter(|t| !t.is_empty()) {
-            crate::hub_bootstrap_tags::append_deploy_script_tag_args(&mut argv, tags)?;
-        }
+        let base_tags =
+            crate::hub_bootstrap_tags::fdai_base_tags(clean_mode, &clean_region, "ops-bootstrap");
+        let effective_tags = crate::hub_bootstrap_tags::merge_fdai_base_tags(
+            &base_tags,
+            target.resource_tags.filter(|t| !t.is_empty()),
+        )?;
+        crate::hub_bootstrap_tags::append_deploy_script_tag_args(&mut argv, &effective_tags)?;
+        crate::hub_bootstrap_naming::append_lifecycle_hub_network_and_naming_args(&mut argv, target)?;
     }
     if let Some(raw_app) = target.hub_app_name.map(str::trim).filter(|s| !s.is_empty()) {
         let valid_app = crate::hub_bootstrap_validation::validate_optional_hub_app_name(raw_app)?;

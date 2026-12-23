@@ -44,6 +44,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
+DEPLOYMENT_MODE="production"
 SUBSCRIPTION_ID=""
 RG=""
 REGION=""
@@ -82,12 +83,17 @@ NAMING_POSTFIX=""
 NAMING_TYPE_CODES=""
 ENV_NAME_OVERRIDE=""
 LAW_NAME_OVERRIDE=""
+APPI_NAME_OVERRIDE=""
+LAW_RETENTION_DAYS="30"
+LAW_DAILY_QUOTA_GB="1"
 SUBNET_ACA_OVERRIDE=""
 SUBNET_PE_OVERRIDE=""
 SUBNET_AKS_OVERRIDE=""
 PG_SERVER_OVERRIDE=""
 UAMI_CONSOLE_OVERRIDE=""
+UAMI_OPERATOR_OVERRIDE=""
 UAMI_CORE_OVERRIDE=""
+UAMI_AGENT_OVERRIDE=""
 CA_CONSOLE_OVERRIDE=""
 CA_OPERATOR_OVERRIDE=""
 CA_CORE_OVERRIDE=""
@@ -192,11 +198,77 @@ append_azure_tags_list() {
   done
 }
 
+ensure_fdai_base_tags() {
+  local env_label="prod"
+  if [[ "${DEPLOYMENT_MODE,,}" == "test" ]]; then
+    env_label="dev"
+  fi
+  local rtok="${REGION_SHORT:-}"
+  if [[ -z "$rtok" && -n "${REGION:-}" ]]; then
+    rtok="$(azure_region_short "$REGION" 2>/dev/null || true)"
+  fi
+  local -a base_pairs=(
+    "fdai:managed=true"
+    "fdai:workload=fdai"
+    "fdai:env=${env_label}"
+    "fdai:layer=control-plane"
+    "fdai:managed-by=fdai-lifecycle-hub"
+    "fdai:vertical=shared"
+  )
+  if [[ -n "$rtok" ]]; then
+    base_pairs+=("fdai:region-token=${rtok}")
+  fi
+  # Merge user tags on top of base_tags, preserving fdai:managed=true and lowercase fdai:* values.
+  local -a user_saved=("${RESOURCE_TAGS[@]}")
+  RESOURCE_TAGS=()
+  local pair key val
+  for pair in "${base_pairs[@]}"; do
+    append_azure_tag_pair "$pair"
+  done
+  for pair in "${user_saved[@]}"; do
+    key="${pair%%=*}"
+    val="${pair#*=}"
+    if [[ "${key,,}" == fdai:* ]]; then
+      key="${key,,}"
+      val="${val,,}"
+      if [[ "$key" == "fdai:managed" ]]; then
+        val="true"
+      fi
+    fi
+    append_azure_tag_pair "${key}=${val}"
+  done
+  finalize_azure_tag_args
+}
+
 finalize_azure_tag_args() {
   AZ_TAG_CLI_ARGS=()
   if (( ${#RESOURCE_TAGS[@]} > 0 )); then
     AZ_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}")
   fi
+}
+
+az_tag_args_for_component() {
+  local comp="$1" vertical="${2:-}"
+  AZ_COMP_TAG_CLI_ARGS=(--tags "${RESOURCE_TAGS[@]}" "fdai:component=${comp}")
+  if [[ -n "$vertical" ]]; then
+    AZ_COMP_TAG_CLI_ARGS+=("fdai:vertical=${vertical}")
+  fi
+}
+
+az_tags_json_for_component() {
+  local comp="$1"
+  az_tags_json_object | jq -c --arg comp "$comp" '. + {"fdai:component": $comp}'
+}
+
+reconcile_resource_tags_best_effort() {
+  local res_id="$1" comp="${2:-}"
+  [[ -n "$res_id" ]] || return 0
+  local -a tags_to_apply=("${RESOURCE_TAGS[@]}")
+  if [[ -n "$comp" ]]; then
+    tags_to_apply+=("fdai:component=${comp}")
+  fi
+  (( ${#tags_to_apply[@]} > 0 )) || return 0
+  az tag update --resource-id "$res_id" --operation Merge --tags "${tags_to_apply[@]}" -o none 2>/dev/null || true
 }
 
 format_az_tags_cli_fragment() {
@@ -601,12 +673,18 @@ while [[ $# -gt 0 ]]; do
     --naming-type-codes) NAMING_TYPE_CODES="${2,,}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --env-name) ENV_NAME_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --law-name) LAW_NAME_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --appi-name) APPI_NAME_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --law-retention-days) LAW_RETENTION_DAYS="$2"; shift 2 ;;
+    --law-daily-quota-gb) LAW_DAILY_QUOTA_GB="$2"; shift 2 ;;
+    --mode) DEPLOYMENT_MODE="${2,,}"; shift 2 ;;
     --subnet-aca-name) SUBNET_ACA_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --subnet-pe-name) SUBNET_PE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --subnet-aks-name) SUBNET_AKS_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --pg-server-name) PG_SERVER_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --uami-console-name) UAMI_CONSOLE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --uami-operator-name) UAMI_OPERATOR_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --uami-core-name) UAMI_CORE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --uami-agent-name) UAMI_AGENT_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --ca-console-name) CA_CONSOLE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --ca-operator-name) CA_OPERATOR_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --ca-core-name) CA_CORE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
@@ -895,6 +973,14 @@ if [[ "$DATABASE_MODE" == "self-hosted" && -n "$EXISTING_PG_SERVER" ]]; then
   exit 2
 fi
 
+case "$DEPLOYMENT_MODE" in
+  production|test) ;;
+  *)
+    echo "ERROR: --mode must be 'production' or 'test', got '${DEPLOYMENT_MODE}'" >&2
+    exit 2
+    ;;
+esac
+
 [[ -n "$NAMING_ORG" ]] && validate_naming_token "--naming-org" "$NAMING_ORG" 12 0
 [[ -n "$NAMING_SYSTEM" ]] && validate_naming_token "--naming-system" "$NAMING_SYSTEM" 12 0
 [[ -n "$NAMING_WORKLOAD" ]] && validate_naming_token "--naming-workload" "$NAMING_WORKLOAD" 12 0
@@ -909,7 +995,9 @@ fi
 [[ -n "$SUBNET_AKS_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-aks-name" "$SUBNET_AKS_OVERRIDE"
 [[ -n "$PG_SERVER_OVERRIDE" ]] && validate_arm_pg_name "--pg-server-name" "$PG_SERVER_OVERRIDE"
 [[ -n "$UAMI_CONSOLE_OVERRIDE" ]] && validate_arm_uami_name "--uami-console-name" "$UAMI_CONSOLE_OVERRIDE"
+[[ -n "$UAMI_OPERATOR_OVERRIDE" ]] && validate_arm_uami_name "--uami-operator-name" "$UAMI_OPERATOR_OVERRIDE"
 [[ -n "$UAMI_CORE_OVERRIDE" ]] && validate_arm_uami_name "--uami-core-name" "$UAMI_CORE_OVERRIDE"
+[[ -n "$UAMI_AGENT_OVERRIDE" ]] && validate_arm_uami_name "--uami-agent-name" "$UAMI_AGENT_OVERRIDE"
 [[ -n "$CA_CONSOLE_OVERRIDE" ]] && validate_arm_aca_name "--ca-console-name" "$CA_CONSOLE_OVERRIDE"
 [[ -n "$CA_OPERATOR_OVERRIDE" ]] && validate_arm_aca_name "--ca-operator-name" "$CA_OPERATOR_OVERRIDE"
 [[ -n "$CA_CORE_OVERRIDE" ]] && validate_arm_aca_name "--ca-core-name" "$CA_CORE_OVERRIDE"
@@ -928,10 +1016,10 @@ fi
 [[ -n "$AKS_NODEPOOL_OVERRIDE" ]] && validate_arm_aks_nodepool_name "--aks-nodepool-name" "$AKS_NODEPOOL_OVERRIDE"
 
 declare -A NAMING_TC=(
-  [rg]="rg" [vnet]="vnet" [subnet]="sbn" [acr]="acr" [storage]="st"
-  [postgres]="pgdb" [aks]="aks" [aksnode]="rg" [cae]="cae" [ca]="ca" [caj]="caj"
-  [law]="law" [uami]="id" [entra]="app" [pe]="pep" [psc]="psc" [dnslink]="link"
-  [share]="share" [kv]="kv" [eh]="eh" [cdn]="cdn"
+  [rg]="rg" [vnet]="vnet" [subnet]="snet" [acr]="cr" [storage]="st"
+  [postgres]="psql" [aks]="aks" [aksnode]="rg" [cae]="cae" [ca]="ca" [caj]="caj"
+  [law]="log" [appi]="appi" [uami]="id" [entra]="app" [pe]="pep" [psc]="psc" [dnslink]="link"
+  [share]="share" [kv]="kv" [eh]="evhns" [cdn]="cdn"
 )
 if [[ -n "$NAMING_TYPE_CODES" ]]; then
   IFS=',' read -ra _tc_pairs <<<"$NAMING_TYPE_CODES"
@@ -955,7 +1043,17 @@ compose_naming_hyphen() {
   done
   while [[ "$out" == *--* ]]; do out="${out//--/-}"; done
   if (( ${#out} > max_len )); then
-    out="${out:0:max_len}"
+    local orig="$out"
+    out="${out//fdai/aip}"
+    if (( ${#out} > max_len )); then
+      local hash6 keep prefix
+      hash6="$(printf '%s' "$orig" | sha256sum | cut -c1-6)"
+      keep=$(( max_len - 7 ))
+      (( keep < 1 )) && keep=1
+      prefix="${out:0:keep}"
+      prefix="${prefix%"${prefix##*[^-]}"}"
+      out="${prefix}-${hash6}"
+    fi
     out="${out%"${out##*[^-]}"}"
   fi
   printf '%s\n' "$out"
@@ -967,6 +1065,17 @@ compose_naming_alnum() {
   for part in "$@"; do joined+="$part"; done
   joined="${joined,,}"
   joined="${joined//[^a-z0-9]/}"
+  if (( ${#joined} > max_len )); then
+    local orig="$joined"
+    joined="${joined//fdai/aip}"
+    if (( ${#joined} > max_len )); then
+      local hash6 keep
+      hash6="$(printf '%s' "$orig" | sha256sum | cut -c1-6)"
+      keep=$(( max_len - 6 ))
+      (( keep < 1 )) && keep=1
+      joined="${joined:0:keep}${hash6}"
+    fi
+  fi
   printf '%s\n' "${joined:0:max_len}"
 }
 
@@ -1013,7 +1122,14 @@ resolve_all_resource_names() {
   elif (( use_pat )); then
     LAW_NAME="$(naming_build_hyphen law "" "" 63)"
   else
-    LAW_NAME="law-fdai-console-${rshort}"
+    LAW_NAME="log-fdai-console-${rshort}"
+  fi
+  if [[ -n "$APPI_NAME_OVERRIDE" ]]; then
+    APPI_NAME="$APPI_NAME_OVERRIDE"
+  elif (( use_pat )); then
+    APPI_NAME="$(naming_build_hyphen appi "" "" 260)"
+  else
+    APPI_NAME="appi-fdai-console-${rshort}"
   fi
   if [[ -z "$AKS_CLUSTER" ]]; then
     if (( use_pat )); then AKS_CLUSTER="$(naming_build_hyphen aks "" "" 63)"
@@ -1041,12 +1157,26 @@ resolve_all_resource_names() {
   else
     UAMI_CONSOLE="id-fdai-console-${rshort}"
   fi
+  if [[ -n "$UAMI_OPERATOR_OVERRIDE" ]]; then
+    UAMI_OPERATOR="$UAMI_OPERATOR_OVERRIDE"
+  elif (( use_pat )); then
+    UAMI_OPERATOR="$(naming_build_hyphen uami operator "" 128)"
+  else
+    UAMI_OPERATOR="id-fdai-operator-api-${rshort}"
+  fi
   if [[ -n "$UAMI_CORE_OVERRIDE" ]]; then
     UAMI_CORE="$UAMI_CORE_OVERRIDE"
   elif (( use_pat )); then
     UAMI_CORE="$(naming_build_hyphen uami core "" 128)"
   else
     UAMI_CORE="id-fdai-core-observer-${rshort}"
+  fi
+  if [[ -n "$UAMI_AGENT_OVERRIDE" ]]; then
+    UAMI_AGENT="$UAMI_AGENT_OVERRIDE"
+  elif (( use_pat )); then
+    UAMI_AGENT="$(naming_build_hyphen uami agent "" 128)"
+  else
+    UAMI_AGENT="id-fdai-lifecycle-agent-${rshort}"
   fi
   if [[ -n "$EXISTING_PG_SERVER" ]]; then
     PG_SERVER="$EXISTING_PG_SERVER"
@@ -1097,7 +1227,7 @@ resolve_all_resource_names() {
   elif (( use_pat )); then
     CA_OPERATOR_NAME="$(naming_build_hyphen ca ops "" 32)"
   else
-    CA_OPERATOR_NAME="ca-fdai-operator"
+    CA_OPERATOR_NAME="ca-fdai-operator-api"
   fi
   if [[ -n "$CA_CORE_OVERRIDE" ]]; then
     CA_CORE_NAME="$CA_CORE_OVERRIDE"
@@ -1200,10 +1330,39 @@ resolve_all_resource_names() {
   validate_caf_acr "$ACR_NAME"
   validate_vnet_name "--vnet-name" "$RESOLVED_VNET_NAME"
   validate_arm_uami_name "--uami-console-name" "$UAMI_CONSOLE"
+  validate_arm_uami_name "--uami-operator-name" "$UAMI_OPERATOR"
   validate_arm_uami_name "--uami-core-name" "$UAMI_CORE"
+  validate_arm_uami_name "--uami-agent-name" "$UAMI_AGENT"
+  validate_arm_law_name "--law-name" "$LAW_NAME"
   validate_arm_entra_app_name "--entra-app-name" "$ENTRA_APP_NAME"
-  if [[ "${UAMI_CONSOLE,,}" == "${UAMI_CORE,,}" ]]; then
-    echo "ERROR: --uami-console-name and --uami-core-name must be distinct to preserve least-privilege RBAC ('${UAMI_CONSOLE}')" >&2
+  if [[ "$ALLOW_CUSTOM_NAMING" != "1" ]]; then
+    [[ "${LAW_NAME,,}" =~ ^log- ]] || { echo "ERROR: --law-name '${LAW_NAME}' must follow Microsoft CAF prefix 'log-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    [[ "${RESOLVED_VNET_NAME,,}" =~ ^vnet- ]] || { echo "ERROR: --vnet-name '${RESOLVED_VNET_NAME}' must follow Microsoft CAF prefix 'vnet-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    [[ "${UAMI_CONSOLE,,}" =~ ^id- ]] || { echo "ERROR: --uami-console-name '${UAMI_CONSOLE}' must follow Microsoft CAF prefix 'id-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    [[ "${UAMI_OPERATOR,,}" =~ ^id- ]] || { echo "ERROR: --uami-operator-name '${UAMI_OPERATOR}' must follow Microsoft CAF prefix 'id-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    [[ "${UAMI_CORE,,}" =~ ^id- ]] || { echo "ERROR: --uami-core-name '${UAMI_CORE}' must follow Microsoft CAF prefix 'id-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    [[ "${UAMI_AGENT,,}" =~ ^id- ]] || { echo "ERROR: --uami-agent-name '${UAMI_AGENT}' must follow Microsoft CAF prefix 'id-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    if [[ "$RUNTIME" == "aca" ]]; then
+      [[ "${ENV_NAME,,}" =~ ^cae- ]] || { echo "ERROR: --env-name '${ENV_NAME}' must follow Microsoft CAF prefix 'cae-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${CA_CONSOLE_NAME,,}" =~ ^ca- ]] || { echo "ERROR: --ca-console-name '${CA_CONSOLE_NAME}' must follow Microsoft CAF prefix 'ca-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${CA_OPERATOR_NAME,,}" =~ ^ca- ]] || { echo "ERROR: --ca-operator-name '${CA_OPERATOR_NAME}' must follow Microsoft CAF prefix 'ca-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${CA_CORE_NAME,,}" =~ ^ca- ]] || { echo "ERROR: --ca-core-name '${CA_CORE_NAME}' must follow Microsoft CAF prefix 'ca-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${CA_POSTGRES_NAME,,}" =~ ^ca- ]] || { echo "ERROR: --ca-postgres-name '${CA_POSTGRES_NAME}' must follow Microsoft CAF prefix 'ca-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${CAJ_MIGRATE_NAME,,}" =~ ^caj- ]] || { echo "ERROR: --caj-migrate-name '${CAJ_MIGRATE_NAME}' must follow Microsoft CAF prefix 'caj-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${SUBNET_ACA,,}" =~ ^snet- ]] || { echo "ERROR: --subnet-aca-name '${SUBNET_ACA}' must follow Microsoft CAF prefix 'snet-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${SUBNET_PE,,}" =~ ^snet- ]] || { echo "ERROR: --subnet-pe-name '${SUBNET_PE}' must follow Microsoft CAF prefix 'snet-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${PE_FILE_NAME,,}" =~ ^pep- ]] || { echo "ERROR: --pe-file-name '${PE_FILE_NAME}' must follow Microsoft CAF prefix 'pep-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    else
+      [[ "${AKS_SUBNET_NAME,,}" =~ ^snet- ]] || { echo "ERROR: --subnet-aks-name '${AKS_SUBNET_NAME}' must follow Microsoft CAF prefix 'snet-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    fi
+    if [[ "$DATABASE_MODE" == "managed" ]]; then
+      [[ "${PG_SERVER,,}" =~ ^(psql|pgsql)- ]] || { echo "ERROR: --pg-server-name '${PG_SERVER}' must follow Microsoft CAF prefix 'psql-' (or pass --allow-custom-naming)" >&2; exit 2; }
+      [[ "${PE_PG_NAME,,}" =~ ^pep- ]] || { echo "ERROR: --pe-pg-name '${PE_PG_NAME}' must follow Microsoft CAF prefix 'pep-' (or pass --allow-custom-naming)" >&2; exit 2; }
+    fi
+    [[ "${PE_ACR_NAME,,}" =~ ^pep- ]] || { echo "ERROR: --pe-acr-name '${PE_ACR_NAME}' must follow Microsoft CAF prefix 'pep-' (or pass --allow-custom-naming)" >&2; exit 2; }
+  fi
+  if [[ "${UAMI_CONSOLE,,}" == "${UAMI_CORE,,}" || "${UAMI_CONSOLE,,}" == "${UAMI_OPERATOR,,}" || "${UAMI_OPERATOR,,}" == "${UAMI_CORE,,}" ]]; then
+    echo "ERROR: --uami-console-name, --uami-operator-name, and --uami-core-name must be distinct to preserve least-privilege RBAC" >&2
     exit 2
   fi
   if [[ "$RUNTIME" == "aca" ]]; then
@@ -1298,8 +1457,9 @@ print_planned_resource_names() {
     printf '  %-28s : %s\n' "pe_acr_psc" "$PE_ACR_PSC_NAME"
     printf '  %-28s : %s\n' "dns_link_acr" "$DNS_LINK_ACR_NAME"
   fi
+  printf '  %-28s : %s\n' "log_analytics" "$LAW_NAME"
+  printf '  %-28s : %s\n' "app_insights" "$APPI_NAME"
   if [[ "$RUNTIME" == "aca" ]]; then
-    printf '  %-28s : %s\n' "log_analytics" "$LAW_NAME"
     printf '  %-28s : %s\n' "aca_env" "$ENV_NAME"
     printf '  %-28s : %s\n' "ca_console" "$CA_CONSOLE_NAME"
     printf '  %-28s : %s\n' "ca_operator" "$CA_OPERATOR_NAME"
@@ -1333,6 +1493,7 @@ print_planned_resource_names() {
     fi
   fi
   printf '  %-28s : %s\n' "uami_console" "$UAMI_CONSOLE"
+  printf '  %-28s : %s\n' "uami_operator" "$UAMI_OPERATOR"
   printf '  %-28s : %s\n' "uami_core" "$UAMI_CORE"
   printf '  %-28s : %s\n' "entra_app" "$ENTRA_APP_NAME"
 }
@@ -1477,6 +1638,8 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
     DRY_SUB_HASH="$(printf '%s' "$DRY_SUB_ID" | sha256sum | cut -c1-6)"
   fi
   resolve_all_resource_names "$REGION_SHORT_DISPLAY" "$DRY_SUB_HASH"
+  REGION_SHORT="$REGION_SHORT_DISPLAY"
+  ensure_fdai_base_tags
   RG_DISPLAY="$RG"
   if [[ "$PREVIEW_NAMES" == "1" ]]; then
     print_planned_resource_names
@@ -1486,6 +1649,7 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   [[ -n "$SUBSCRIPTION_ID" ]] && echo "  subscription     : ${SUBSCRIPTION_ID}"
   echo "  runtime          : ${RUNTIME} (same-region co-located)"
   echo "  database_mode    : ${DATABASE_MODE} (${DB_PROFILE_LABEL})"
+  echo "  deployment_mode  : ${DEPLOYMENT_MODE}"
   echo "  region           : ${REGION_DISPLAY}"
   echo "  resource_group   : ${RG_DISPLAY}"
   if (( ${#RESOURCE_TAGS[@]} > 0 )); then
@@ -1695,6 +1859,7 @@ fi
 
 REGION_SHORT="$(azure_region_short "$REGION")"
 resolve_all_resource_names "$REGION_SHORT" "$SUB_HASH"
+ensure_fdai_base_tags
 PG_RG="${EXISTING_PG_RG:-$RG}"
 PG_USER="fdaiadmin"
 PG_DB="fdai"
@@ -1808,6 +1973,7 @@ else
 
   if az group show -n "$RG" >/dev/null 2>&1; then
     echo "[deploy-console-azure] Resource group '${RG}' already exists; skipping az group create (RG-scoped Contributor compatible)."
+    reconcile_resource_tags_best_effort "/subscriptions/${SUB_ID}/resourceGroups/${RG}"
   else
     set +e
     RG_CREATE_ERR="$(az group create -n "$RG" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none 2>&1)"
@@ -1839,9 +2005,9 @@ else
   emit_stage_done providers_rg
 fi
 
-# 2. ACR (create if absent in subscription; Premium SKU required for Private Endpoint)
+# 2. ACR (create if absent in subscription; Premium SKU required for Private Endpoint and production hardening)
 ACR_SKU="Basic"
-if [[ "$NETWORK_MODE" != "public" ]]; then
+if [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then
   ACR_SKU="Premium"
 fi
 _ACR_STAGE_SKIPPED=0
@@ -1882,16 +2048,21 @@ if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
     ACR_RG="$RG"
   fi
   if [[ -z "$ACR_RG" ]]; then
-    az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+    az_tag_args_for_component "acr"
+    az acr create -g "$RG" -n "$ACR_NAME" -l "$REGION" --sku "$ACR_SKU" --admin-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
     ACR_RG="$RG"
-  elif [[ "$NETWORK_MODE" != "public" ]]; then
+  elif [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then
     EXISTING_ACR_SKU="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query sku.name -o tsv 2>/dev/null || true)"
     if [[ "$EXISTING_ACR_SKU" != "Premium" ]]; then
-      echo "[deploy-console-azure] Upgrading ACR '${ACR_NAME}' from ${EXISTING_ACR_SKU:-Basic} to Premium for Private Endpoint support..."
+      echo "[deploy-console-azure] Upgrading ACR '${ACR_NAME}' from ${EXISTING_ACR_SKU:-Basic} to Premium for Private Endpoint / production hardening..."
       az acr update -g "$ACR_RG" -n "$ACR_NAME" --sku Premium -o none
     fi
   fi
+  if [[ "$ACR_SKU" == "Premium" ]]; then
+    az acr config retention update -r "$ACR_NAME" --days 30 --status enabled --type UntaggedManifests -o none 2>/dev/null || true
+  fi
   ACR_ID="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query id -o tsv)"
+  reconcile_resource_tags_best_effort "$ACR_ID" "acr"
   ACR_LOGIN="$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query loginServer -o tsv)"
 fi
 
@@ -1912,14 +2083,16 @@ ensure_private_endpoint_and_dns() {
   local vnet_id
   vnet_id="$(az network vnet show -g "$RG" -n "$vnet_name" --query id -o tsv)"
   if ! az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$dns_link_name" >/dev/null 2>&1; then
+    az_tag_args_for_component "private-dns"
     az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
-      -n "$dns_link_name" --virtual-network "$vnet_id" --registration-enabled false -o none
+      -n "$dns_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
   fi
   if ! az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
+    az_tag_args_for_component "private-endpoint"
     az network private-endpoint create -g "$RG" -n "$pe_name" -l "$REGION" \
       --vnet-name "$vnet_name" --subnet "$pe_subnet" \
       --private-connection-resource-id "$target_id" \
-      --group-id "$group_id" --connection-name "$psc_name" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+      --group-id "$group_id" --connection-name "$psc_name" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
   fi
   local zone_id
   zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
@@ -2366,13 +2539,57 @@ fi
 if [[ "$_UAMI_STAGE_SKIPPED" -eq 0 ]]; then
   emit_stage_start identities_rbac
   UAMI_CONSOLE_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query id -o tsv 2>/dev/null || true)"
-  [[ -n "$UAMI_CONSOLE_ID" ]] || UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} --query id -o tsv)"
+  if [[ -z "$UAMI_CONSOLE_ID" ]]; then
+    az_tag_args_for_component "console"
+    UAMI_CONSOLE_ID="$(az identity create -g "$RG" -n "$UAMI_CONSOLE" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+  else
+    reconcile_resource_tags_best_effort "$UAMI_CONSOLE_ID" "console"
+  fi
   UAMI_CONSOLE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query principalId -o tsv)"
   UAMI_CONSOLE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CONSOLE" --query clientId -o tsv)"
+
+  UAMI_OPERATOR_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$UAMI_OPERATOR_ID" ]]; then
+    az_tag_args_for_component "operator-api"
+    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+  else
+    reconcile_resource_tags_best_effort "$UAMI_OPERATOR_ID" "operator-api"
+  fi
+  UAMI_OPERATOR_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query principalId -o tsv)"
+  UAMI_OPERATOR_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query clientId -o tsv)"
+
   UAMI_CORE_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query id -o tsv 2>/dev/null || true)"
-  [[ -n "$UAMI_CORE_ID" ]] || UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} --query id -o tsv)"
+  if [[ -z "$UAMI_CORE_ID" ]]; then
+    az_tag_args_for_component "core"
+    UAMI_CORE_ID="$(az identity create -g "$RG" -n "$UAMI_CORE" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+  else
+    reconcile_resource_tags_best_effort "$UAMI_CORE_ID" "core"
+  fi
   UAMI_CORE_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_CORE" --query principalId -o tsv)"
   UAMI_CORE_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_CORE" --query clientId -o tsv)"
+
+  UAMI_AGENT_ID=""
+  UAMI_AGENT_PRINCIPAL=""
+  UAMI_AGENT_CLIENT_ID=""
+  if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 ]]; then
+    UAMI_AGENT_ID="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query id -o tsv 2>/dev/null || true)"
+    if [[ -z "$UAMI_AGENT_ID" ]]; then
+      az_tag_args_for_component "lifecycle-agent"
+      UAMI_AGENT_ID="$(az identity create -g "$RG" -n "$UAMI_AGENT" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+    else
+      reconcile_resource_tags_best_effort "$UAMI_AGENT_ID" "lifecycle-agent"
+    fi
+    UAMI_AGENT_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query principalId -o tsv)"
+    UAMI_AGENT_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_AGENT" --query clientId -o tsv)"
+  fi
+else
+  UAMI_OPERATOR_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query id -o tsv 2>/dev/null || true)"
+  if [[ -z "$UAMI_OPERATOR_ID" ]]; then
+    az_tag_args_for_component "operator-api"
+    UAMI_OPERATOR_ID="$(az identity create -g "$RG" -n "$UAMI_OPERATOR" -l "$REGION" "${AZ_COMP_TAG_CLI_ARGS[@]}" --query id -o tsv)"
+  fi
+  UAMI_OPERATOR_PRINCIPAL="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query principalId -o tsv)"
+  UAMI_OPERATOR_CLIENT_ID="$(az identity show -g "$RG" -n "$UAMI_OPERATOR" --query clientId -o tsv)"
 fi
 
 # Pre-discover Azure OpenAI / AI Services account (read-only) BEFORE RBAC assignment so a Contributor-only
@@ -2436,6 +2653,10 @@ if [[ "$_UAMI_STAGE_SKIPPED" -eq 1 ]]; then
   emit_stage_skipped identities_rbac
 else
 ensure_role_assignment_with_readback "$UAMI_CONSOLE_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_CONSOLE"
+ensure_role_assignment_with_readback "$UAMI_OPERATOR_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_OPERATOR"
+if [[ -n "${UAMI_AGENT_PRINCIPAL:-}" ]]; then
+  ensure_role_assignment_with_readback "$UAMI_AGENT_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_AGENT"
+fi
 for console_ro_role in "Log Analytics Reader"; do
   az role assignment create \
     --assignee-object-id "$UAMI_CONSOLE_PRINCIPAL" \
@@ -2675,16 +2896,37 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
         if [[ "$NETWORK_MODE" != "public" ]]; then
           PG_PUBLIC_ACCESS_FLAG="None"
         fi
-        for spec in "Burstable|Standard_B1ms" "GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5"; do
+        PG_HARDENING_ARGS=()
+        if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
+          PG_SKU_CANDIDATES=("GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5" "Burstable|Standard_B1ms")
+        else
+          PG_SKU_CANDIDATES=("Burstable|Standard_B1ms" "GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5")
+        fi
+        az_tag_args_for_component "state-store"
+        for spec in "${PG_SKU_CANDIDATES[@]}"; do
           TIER="${spec%%|*}"
           SKU="${spec#*|}"
+          PG_HARDENING_ARGS=()
+          if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
+            PG_HARDENING_ARGS+=(--backup-retention 35)
+            if [[ "$TIER" != "Burstable" ]]; then
+              PG_HARDENING_ARGS+=(--high-availability ZoneRedundant --geo-redundant-backup Enabled)
+            fi
+          fi
           if az postgres flexible-server create -g "$PG_RG" -n "$PG_SERVER" -l "$REGION" \
             --admin-user "$PG_USER" --admin-password "$PG_PW" \
             --sku-name "$SKU" --tier "$TIER" --version 16 --storage-size 32 \
-            --public-access "$PG_PUBLIC_ACCESS_FLAG" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} --yes -o none 2>/dev/null; then
+            --public-access "$PG_PUBLIC_ACCESS_FLAG" "${PG_HARDENING_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" --yes -o none 2>/dev/null; then
             break
           fi
         done
+        # Apply FDAI PostgreSQL Flexible Server security, audit, and pgvector parameters (infra/modules/state-store/postgres-flex/main.tf)
+        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGAUDIT" -o none 2>/dev/null || true
+        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name pgaudit.log --value "DDL,ROLE,WRITE" -o none 2>/dev/null || true
+        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name connection_throttle.enable --value "on" -o none 2>/dev/null || true
+        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_connections --value "on" -o none 2>/dev/null || true
+        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_disconnections --value "on" -o none 2>/dev/null || true
+        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name log_checkpoints --value "on" -o none 2>/dev/null || true
         az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
         if [[ "$NETWORK_MODE" != "public" ]]; then
           PRIVATE_PG_ID="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query id -o tsv)"
@@ -3117,9 +3359,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
     STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
     echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (pe=${VNET_PE_PREFIX})..."
     if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
+      az_tag_args_for_component "state-store"
       az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
-        --sku Premium_LRS --kind FileStorage \
-        --https-only false --allow-blob-public-access false ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+        --sku Premium_LRS --kind FileStorage --min-tls-version TLS1_2 \
+        --https-only false --allow-blob-public-access false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
     fi
     if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
       az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
@@ -3138,12 +3381,24 @@ if [[ "$RUNTIME" == "aca" ]]; then
     LAW_ARGS=()
     if [[ -n "${LAW_NAME:-}" ]]; then
       if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
-        echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} in ${RG} (${REGION})..."
-        az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+        echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} in ${RG} (${REGION}, retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)..."
+        az_tag_args_for_component "observability"
+        az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
+          --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
+          "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
       fi
+      LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv)"
       LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
       LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
       LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
+      if [[ -n "${APPI_NAME:-}" ]] && az monitor app-insights component show -g "$RG" --app "$APPI_NAME" >/dev/null 2>&1; then
+        APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
+      elif [[ -n "${APPI_NAME:-}" ]]; then
+        az_tag_args_for_component "observability"
+        APPI_CONN_STR="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
+          --workspace "$LAW_ID" --retention-time "$LAW_RETENTION_DAYS" \
+          "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>/dev/null || true)"
+      fi
     fi
     if [[ -n "$SUBNET_ACA_ID" ]]; then
       ACA_INTERNAL_ARGS=()
@@ -3178,8 +3433,9 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
       ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
       if ! az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "link-${VNET_NAME}-aca" >/dev/null 2>&1; then
+        az_tag_args_for_component "private-dns"
         az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
-          -n "link-${VNET_NAME}-aca" --virtual-network "$ACA_VNET_ID" --registration-enabled false -o none
+          -n "link-${VNET_NAME}-aca" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
       fi
       az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "*" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
       az network private-dns record-set a add-record -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "@" -a "$ENV_STATIC_IP" -o none 2>/dev/null || true
@@ -3285,7 +3541,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       --arg mountType "$MOUNT_TYPE" \
       --arg mountOpts "$MOUNT_OPTIONS" \
       --arg pgAppName "$CA_POSTGRES_NAME" \
-      --argjson tags "$(az_tags_json_object)" \
+      --argjson tags "$(az_tags_json_for_component "postgres")" \
       '({
         location: $loc,
         identity: (if $useAcr == "1" then { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } } else { type: "None" } end),
@@ -3515,44 +3771,59 @@ MIG_PRIV_DOCKER_EOF
     CONSOLE_LAW_ENV_ARGS=("FDAI_MONITOR_WORKSPACE_ID=${ENV_LAW_CUSTOMER_ID}")
   fi
 
+  CORE_INTERNAL_TLS_URL="http://${CA_CORE_NAME}"
+  if [[ -n "${ENV_DEFAULT_DOMAIN:-}" ]]; then
+    CORE_INTERNAL_TLS_URL="https://${CA_CORE_NAME}.internal.${ENV_DEFAULT_DOMAIN}"
+  fi
+  APPI_ENV_ARGS=()
+  if [[ -n "${APPI_CONN_STR:-}" ]]; then
+    APPI_ENV_ARGS=("APPLICATIONINSIGHTS_CONNECTION_STRING=${APPI_CONN_STR}")
+  fi
+
   CORE_APP_ENV=(
+    FDAI_EXECUTION_VENUE=deployed
     FDAI_REPO_ROOT=/app FDAI_CORE_CONTROL_PLANE_HOST=0.0.0.0 HOST=0.0.0.0 FDAI_CORE_CONTROL_PLANE_PORT=8014
     FDAI_DATABASE_URL=secretref:fdai-database-url FDAI_STATE_STORE_DSN=secretref:fdai-database-url
     FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}"
-    "FDAI_ALERT_OPERATOR_URL=http://${CA_OPERATOR_NAME}" FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1
+    "FDAI_ALERT_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}" FDAI_AZURE_INVENTORY_OBSERVER_ENABLED=1
     FDAI_EXTENDED_OBSERVERS_ENABLED=1 FDAI_KUBERNETES_SUBSCRIPTION_DISCOVERY=1
     "AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_ID=${SUB_ID}" "FDAI_AZURE_SUBSCRIPTION_IDS=${SUB_ID}"
     "AZURE_REGION=${REGION}" "AZURE_RESOURCE_GROUP=${RG}" "AZURE_TENANT_ID=${TENANT_ID}"
     "AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}" "FDAI_AZURE_CLIENT_ID=${UAMI_CORE_CLIENT_ID}"
     "FDAI_MAINTAINERS=${DEPLOYER_OID}" "FDAI_ENTRA_TENANT_ID=${TENANT_ID}" "FDAI_API_AUDIENCE=api://${APP_ID}"
-    "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
+    "${APPI_ENV_ARGS[@]}" "${CONSOLE_LAW_ENV_ARGS[@]}" "${CORE_LLM_ENV_ARGS[@]}" "${CORE_LICENSING_ENV[@]}"
   )
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then
     create_profiled_core_aca "${CORE_APP_ENV[@]}"
   else
+    az_tag_args_for_component "core"
     az containerapp create -g "$RG" -n "$CA_CORE_NAME" --environment "$ENV_NAME" \
       --image "$(application_image core-control-plane)" --user-assigned "$UAMI_CORE_ID" \
       --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CORE_ID" \
-      --ingress internal --target-port 8014 --allow-insecure \
+      --ingress internal --target-port 8014 \
       --min-replicas 1 --max-replicas 2 --cpu 0.5 --memory 1.0Gi \
       --secrets "fdai-database-url=${FDAI_DB_DSN}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
-      --env-vars "${CORE_APP_ENV[@]}" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+      --env-vars "${CORE_APP_ENV[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
   fi
 
+  az_tag_args_for_component "operator-api"
   az containerapp create -g "$RG" -n "$CA_OPERATOR_NAME" \
     --environment "$ENV_NAME" \
     --image "$(application_image operator-service)" \
-    --user-assigned "$UAMI_CONSOLE_ID" \
-    --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_CONSOLE_ID" \
-    --ingress internal --target-port 8010 --allow-insecure \
+    --user-assigned "$UAMI_OPERATOR_ID" \
+    --registry-server "$ACR_LOGIN" --registry-identity "$UAMI_OPERATOR_ID" \
+    --ingress internal --target-port 8010 \
     --min-replicas 1 --max-replicas 2 --cpu 0.5 --memory 1.0Gi \
     --secrets "fdai-database-url=${FDAI_DB_DSN}" "easy-auth-assertion-key=${ASSERT_KEY}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
     --env-vars \
+      FDAI_EXECUTION_VENUE=deployed \
       FDAI_REPO_ROOT=/app \
       FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 \
       HOST=0.0.0.0 \
       FDAI_OPERATOR_SERVICE_PORT=8010 \
-      "FDAI_CORE_URL=http://${CA_CORE_NAME}" \
+      "FDAI_CORE_URL=${CORE_INTERNAL_TLS_URL}" \
+      AZURE_CLIENT_ID="${UAMI_OPERATOR_CLIENT_ID}" \
+      FDAI_AZURE_CLIENT_ID="${UAMI_OPERATOR_CLIENT_ID}" \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       AZURE_REGION="${REGION}" \
@@ -3564,11 +3835,13 @@ MIG_PRIV_DOCKER_EOF
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      "${APPI_ENV_ARGS[@]}" \
       "${STENCIL_ENV_ARGS[@]}" \
       "${LLM_ENV_ARGS[@]}" \
-    ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
+    "${AZ_COMP_TAG_CLI_ARGS[@]}" \
     -o none
 
+  az_tag_args_for_component "console"
   CONSOLE_FQDN="$(az containerapp create -g "$RG" -n "$CA_CONSOLE_NAME" \
     --environment "$ENV_NAME" \
     --image "$(application_image console-v1)" \
@@ -3578,6 +3851,7 @@ MIG_PRIV_DOCKER_EOF
     --min-replicas 1 --max-replicas 3 --cpu 1.0 --memory 2.0Gi \
     --secrets "fdai-database-url=${FDAI_DB_DSN}" "easy-auth-assertion-key=${ASSERT_KEY}" "operator-control-token=${OPERATOR_CONTROL_TOKEN}" \
     --env-vars \
+      FDAI_EXECUTION_VENUE=deployed \
       FDAI_REPO_ROOT=/app \
       HOME=/tmp \
       XDG_CONFIG_HOME=/tmp/.config \
@@ -3585,8 +3859,10 @@ MIG_PRIV_DOCKER_EOF
       CHROME_BIN=/usr/bin/chromium \
       FDAI_CHROMIUM_BIN=/usr/bin/chromium \
       FDAI_SITE_CAPTURE_DIR=/tmp/fdai-site-login-captures \
-      "FDAI_OPERATOR_URL=http://${CA_OPERATOR_NAME}" \
-      "FDAI_CORE_URL=http://${CA_CORE_NAME}" \
+      "FDAI_OPERATOR_URL=${OPERATOR_INTERNAL_TLS_URL}" \
+      "FDAI_CORE_URL=${CORE_INTERNAL_TLS_URL}" \
+      AZURE_CLIENT_ID="${UAMI_CONSOLE_CLIENT_ID}" \
+      FDAI_AZURE_CLIENT_ID="${UAMI_CONSOLE_CLIENT_ID}" \
       AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
       FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
@@ -3602,10 +3878,11 @@ MIG_PRIV_DOCKER_EOF
       FDAI_STATE_STORE_DSN=secretref:fdai-database-url \
       FDAI_EASY_AUTH_ASSERTION_KEY=secretref:easy-auth-assertion-key \
       FDAI_OPERATOR_CONTROL_TOKEN=secretref:operator-control-token \
+      "${APPI_ENV_ARGS[@]}" \
       "${CONSOLE_LAW_ENV_ARGS[@]}" \
       "${STENCIL_ENV_ARGS[@]}" \
       "${LLM_ENV_ARGS[@]}" \
-    ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
+    "${AZ_COMP_TAG_CLI_ARGS[@]}" \
     --query properties.configuration.ingress.fqdn -o tsv)"
 
   CORS_ORIGINS="https://${CONSOLE_FQDN}"
@@ -3900,12 +4177,38 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ "$NETWORK_MODE" == "full-private" ]]; then
     AKS_PRIVATE_ARGS=(--enable-private-cluster)
   fi
+  AKS_LAW_ID=""
+  if [[ -n "${LAW_NAME:-}" ]]; then
+    if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
+      echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} for AKS Container Insights (${REGION}, retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)..."
+      az_tag_args_for_component "observability"
+      az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
+        --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
+        "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+    fi
+    AKS_LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv 2>/dev/null || true)"
+    if [[ -n "${APPI_NAME:-}" && -n "$AKS_LAW_ID" ]]; then
+      if az monitor app-insights component show -g "$RG" --app "$APPI_NAME" >/dev/null 2>&1; then
+        APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
+      else
+        az_tag_args_for_component "observability"
+        APPI_CONN_STR="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
+          --workspace "$AKS_LAW_ID" --retention-time "$LAW_RETENTION_DAYS" \
+          "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>/dev/null || true)"
+      fi
+    fi
+  fi
+  AKS_ADDONS_ARGS=(--enable-addons "azure-policy,azure-keyvault-secrets-provider")
+  if [[ -n "$AKS_LAW_ID" ]]; then
+    AKS_ADDONS_ARGS=(--enable-addons "azure-policy,monitoring,azure-keyvault-secrets-provider" --workspace-resource-id "$AKS_LAW_ID")
+  fi
   echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, nodepool=${AKS_NODEPOOL_NAME}, node_rg=${AKS_NODE_RG}, vm=${AKS_VM_SIZE}, vnet=${AKS_VNET_NAME} ${VNET_CIDR}, aks_subnet=${AKS_SUBNET_CIDR}, network=${NETWORK_MODE}, svc=${AKS_SERVICE_CIDR}, pod=${AKS_POD_CIDR})..."
   # Azure CNI Overlay + Cilium keeps pod IPs out of the VNet so a /24 VNet fits
   # and stays compatible with AKS NetworkPolicy (Azure NPM rejects overlay mode).
   # Create AKS without `--attach-acr` so RG-scoped Contributor / UAMI identities
   # lacking Microsoft.Authorization/roleAssignments/write do not fail cluster creation;
   # AcrPull for kubeletidentity is reconciled via ensure_role_assignment_with_readback below.
+  az_tag_args_for_component "aks"
   az aks create -g "$RG" -n "$AKS_CLUSTER" -l "$REGION" \
     --node-resource-group "$AKS_NODE_RG" \
     --nodepool-name "$AKS_NODEPOOL_NAME" \
@@ -3921,10 +4224,14 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     --node-vm-size "$AKS_VM_SIZE" \
     --enable-oidc-issuer \
     --enable-workload-identity \
+    --auto-upgrade-channel patch \
+    --node-os-upgrade-channel NodeImage \
+    "${AKS_ADDONS_ARGS[@]}" \
     "${AKS_PRIVATE_ARGS[@]}" \
     --generate-ssh-keys \
-    ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} \
+    "${AZ_COMP_TAG_CLI_ARGS[@]}" \
     -o none
+  reconcile_resource_tags_best_effort "/subscriptions/${SUB_ID}/resourceGroups/${AKS_NODE_RG}" "aks-nodes"
 fi
 
 AKS_KUBELET_OID="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query 'identityProfile.kubeletidentity.objectId' -o tsv 2>/dev/null || true)"
@@ -3951,6 +4258,12 @@ az identity federated-credential create -g "$RG" --identity-name "$UAMI_CONSOLE"
   --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-console-sa" \
   --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
 
+az identity federated-credential create -g "$RG" --identity-name "$UAMI_OPERATOR" \
+  --name "aks-${K8S_NAMESPACE}-operator" \
+  --issuer "$AKS_OIDC_ISSUER" \
+  --subject "system:serviceaccount:${K8S_NAMESPACE}:fdai-operator-sa" \
+  --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
+
 az identity federated-credential create -g "$RG" --identity-name "$UAMI_CORE" \
   --name "aks-${K8S_NAMESPACE}-core" \
   --issuer "$AKS_OIDC_ISSUER" \
@@ -3962,13 +4275,32 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: fdai-console-sa
+  labels:
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: console
+    fdai.io/managed: "true"
   annotations:
     azure.workload.identity/client-id: "${UAMI_CONSOLE_CLIENT_ID}"
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  name: fdai-operator-sa
+  labels:
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: operator-api
+    fdai.io/managed: "true"
+  annotations:
+    azure.workload.identity/client-id: "${UAMI_OPERATOR_CLIENT_ID}"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
   name: fdai-core-sa
+  labels:
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: core
+    fdai.io/managed: "true"
   annotations:
     azure.workload.identity/client-id: "${UAMI_CORE_CLIENT_ID}"
 SA_EOF
@@ -4065,21 +4397,47 @@ elif [[ "$DEFER_PRIVATE_PG_MIGRATION" == "1" ]]; then
   if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" ]]; then
     AKS_MIG_IMG="${ACR_LOGIN}/fdai-pgvector:pg16"
   fi
+  kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<MIGSEC_EOF
+apiVersion: v1
+kind: Secret
+metadata:
+  name: fdai-pg-migrate-secret
+  labels:
+    app.kubernetes.io/part-of: fdai
+    fdai.io/managed: "true"
+type: Opaque
+stringData:
+  PGPASSWORD: "${PRIVATE_PG_PW}"
+MIGSEC_EOF
   kubectl -n "$K8S_NAMESPACE" apply -f - <<MIGJOB_EOF >/dev/null
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: fdai-pg-migrate
+  labels:
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: pg-migrate
+    fdai.io/managed: "true"
 spec:
   backoffLimit: 2
   activeDeadlineSeconds: 300
   template:
     spec:
       restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: migrate
           image: ${AKS_MIG_IMG}
           command: ["sh", "-eu", "-c", "psql -h \"\$PGHOST\" -p 5432 -U \"\$PGUSER\" -d \"\$PGDATABASE\" -q -v ON_ERROR_STOP=0 -f /migrations/migrations.sql"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
           env:
             - name: PGHOST
               value: "${PG_HOST}"
@@ -4090,7 +4448,10 @@ spec:
             - name: PGSSLMODE
               value: "require"
             - name: PGPASSWORD
-              value: "${PRIVATE_PG_PW}"
+              valueFrom:
+                secretKeyRef:
+                  name: fdai-pg-migrate-secret
+                  key: PGPASSWORD
           volumeMounts:
             - name: sql
               mountPath: /migrations
@@ -4103,6 +4464,7 @@ MIGJOB_EOF
   kubectl -n "$K8S_NAMESPACE" wait --for=condition=complete job/fdai-pg-migrate --timeout=300s >/dev/null
   kubectl -n "$K8S_NAMESPACE" delete job fdai-pg-migrate --ignore-not-found >/dev/null
   kubectl -n "$K8S_NAMESPACE" delete configmap fdai-pg-migration-sql --ignore-not-found >/dev/null
+  kubectl -n "$K8S_NAMESPACE" delete secret fdai-pg-migrate-secret --ignore-not-found >/dev/null
   unset PRIVATE_PG_PW
   echo "[deploy-console-azure] Private Managed PostgreSQL migrations verified inside AKS (${PG_HOST}:5432)"
 elif [[ "$DEFER_PUBLIC_PG_MIGRATION" == "1" ]]; then
@@ -4178,13 +4540,20 @@ fi
 kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-core-control-plane --type=merge -p \
   '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-core-sa"}}}}' >/dev/null
 kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-operator-service --type=merge -p \
-  '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-console-sa"}}}}' >/dev/null
+  '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-operator-sa"}}}}' >/dev/null
 kubectl -n "$K8S_NAMESPACE" patch deployment/fdai-console-v1 --type=merge -p \
   '{"spec":{"template":{"metadata":{"labels":{"azure.workload.identity/use":"true"}},"spec":{"serviceAccountName":"fdai-console-sa"}}}}' >/dev/null
+
+K8S_APPI_ENVS=()
+if [[ -n "${APPI_CONN_STR:-}" ]]; then
+  K8S_APPI_ENVS=("APPLICATIONINSIGHTS_CONNECTION_STRING=${APPI_CONN_STR}")
+fi
 
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-control-token-secret \
+  FDAI_EXECUTION_VENUE=deployed \
+  "${K8S_APPI_ENVS[@]}" \
   "${CORE_LICENSING_ENV[@]}" FDAI_ALERT_OPERATOR_URL="http://fdai-operator-service.${K8S_NAMESPACE}.svc.cluster.local:8010" \
   FDAI_AZURE_SUBSCRIPTION_ID="${SUB_ID}" \
   FDAI_AZURE_SUBSCRIPTION_IDS="${SUB_ID}" \
@@ -4194,18 +4563,24 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-core-control-plane \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" >/dev/null
 
-K8S_LLM_ENVS=(
+K8S_CONSOLE_LLM_ENVS=(
   "AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
   "FDAI_AZURE_CLIENT_ID=${UAMI_CONSOLE_CLIENT_ID}"
 )
+K8S_OPERATOR_LLM_ENVS=(
+  "AZURE_CLIENT_ID=${UAMI_OPERATOR_CLIENT_ID}"
+  "FDAI_AZURE_CLIENT_ID=${UAMI_OPERATOR_CLIENT_ID}"
+)
 if [[ -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
-  K8S_LLM_ENVS+=(
-    "AZURE_OPENAI_ENDPOINT=${OAI_ENDPOINT}"
-    "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}"
-    "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}"
-    "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}"
-    "LLM_MODE=azure"
-  )
+  for _oai_kv in \
+    "AZURE_OPENAI_ENDPOINT=${OAI_ENDPOINT}" \
+    "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}" \
+    "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}" \
+    "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}" \
+    "LLM_MODE=azure"; do
+    K8S_CONSOLE_LLM_ENVS+=("$_oai_kv")
+    K8S_OPERATOR_LLM_ENVS+=("$_oai_kv")
+  done
 fi
 
 if [[ -n "$LICENSING_CREDENTIAL" ]]; then
@@ -4215,6 +4590,7 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-easy-auth-secret \
   --from=secret/fdai-control-token-secret \
+  FDAI_EXECUTION_VENUE=deployed \
   FDAI_REPO_ROOT=/app \
   FDAI_OPERATOR_SERVICE_HOST=0.0.0.0 \
   HOST=0.0.0.0 \
@@ -4222,13 +4598,15 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-operator-service \
   FDAI_CORE_URL="http://fdai-core-control-plane.${K8S_NAMESPACE}.svc.cluster.local:8014" \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
+  "${K8S_APPI_ENVS[@]}" \
   "${STENCIL_ENV_ARGS[@]}" \
-  "${K8S_LLM_ENVS[@]}" >/dev/null
+  "${K8S_OPERATOR_LLM_ENVS[@]}" >/dev/null
 
 kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
   --from=secret/fdai-db-secret \
   --from=secret/fdai-easy-auth-secret \
   --from=secret/fdai-control-token-secret \
+  FDAI_EXECUTION_VENUE=deployed \
   HOME=/tmp \
   XDG_CONFIG_HOME=/tmp/.config \
   XDG_CACHE_HOME=/tmp/.cache \
@@ -4240,8 +4618,130 @@ kubectl -n "$K8S_NAMESPACE" set env deployment/fdai-console-v1 \
   FDAI_ENTRA_TENANT_ID="${TENANT_ID}" \
   FDAI_API_AUDIENCE="api://${APP_ID}" \
   FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1 \
+  "${K8S_APPI_ENVS[@]}" \
   "${STENCIL_ENV_ARGS[@]}" \
-  "${K8S_LLM_ENVS[@]}" >/dev/null
+  "${K8S_CONSOLE_LLM_ENVS[@]}" >/dev/null
+
+# Apply AKS baseline PDB, HPA, and NetworkPolicy per app-shape.instructions.md & runtime-deployment-profiles.md
+kubectl -n "$K8S_NAMESPACE" apply -f - >/dev/null <<'K8S_GOV_EOF'
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fdai-operator-pdb
+  labels:
+    app.kubernetes.io/part-of: fdai
+    fdai.io/managed: "true"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: fdai-operator-service
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: fdai-console-pdb
+  labels:
+    app.kubernetes.io/part-of: fdai
+    fdai.io/managed: "true"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: fdai-console-v1
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fdai-operator-hpa
+  labels:
+    app.kubernetes.io/part-of: fdai
+    fdai.io/managed: "true"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fdai-operator-service
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 75
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: fdai-console-hpa
+  labels:
+    app.kubernetes.io/part-of: fdai
+    fdai.io/managed: "true"
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: fdai-console-v1
+  minReplicas: 2
+  maxReplicas: 4
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 75
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fdai-core-ingress
+  labels:
+    app.kubernetes.io/part-of: fdai
+    fdai.io/managed: "true"
+spec:
+  podSelector:
+    matchLabels:
+      app: fdai-core-control-plane
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: fdai-operator-service
+        - podSelector:
+            matchLabels:
+              app: fdai-console-v1
+      ports:
+        - protocol: TCP
+          port: 8014
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: fdai-operator-ingress
+  labels:
+    app.kubernetes.io/part-of: fdai
+    fdai.io/managed: "true"
+spec:
+  podSelector:
+    matchLabels:
+      app: fdai-operator-service
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: fdai-console-v1
+        - podSelector:
+            matchLabels:
+              app: fdai-core-control-plane
+      ports:
+        - protocol: TCP
+          port: 8010
+K8S_GOV_EOF
 
 kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-core-control-plane --timeout=240s
 kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-operator-service --timeout=240s

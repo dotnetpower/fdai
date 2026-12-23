@@ -1079,16 +1079,17 @@
   let lastServerPreview = null;
   let lastServerPreviewKey = "";
   const DEFAULT_TYPE_CODES = {
-    rg: "rg", vnet: "vnet", subnet: "sbn", acr: "acr", storage: "st", share: "share",
-    postgres: "pgdb", aks: "aks", aksnode: "rg", cae: "cae", ca: "ca", caj: "caj",
-    law: "law", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link",
+    rg: "rg", vnet: "vnet", subnet: "snet", acr: "cr", storage: "st", share: "share",
+    postgres: "psql", aks: "aks", aksnode: "rg", cae: "cae", ca: "ca", caj: "caj",
+    law: "log", appi: "appi", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link",
   };
   const MAX_LEN_BY_KEY = {
     resource_group: 90, aks_node_rg: 90, acr: 50, storage_account: 24, storage_share: 63,
     vnet: 64, pe_file: 64, pe_file_psc: 80, pe_acr: 64, pe_acr_psc: 80, pe_postgres: 64, pe_postgres_psc: 80,
     subnet_aca: 80, subnet_pe: 80, subnet_aks: 80,
     private_dns_link: 80, dns_link_acr: 80, dns_link_postgres: 80,
-    log_analytics: 63, aca_env: 32, ca_console: 32, ca_operator: 32,
+    log_analytics: 63, app_insights: 260, aca_env: 32, ca_console: 32, ca_operator: 32,
+    uami_console: 128, uami_operator: 128, uami_core: 128, uami_agent: 128,
     ca_core: 32, ca_postgres: 32, caj_pg_migrate: 32, aks_cluster: 63, aks_nodepool: 12,
     postgres: 63, uami_console: 128, uami_core: 128, entra_app: 120,
   };
@@ -1294,9 +1295,24 @@
     };
   }
   function regionShortClient(region) {
-    const map = { koreacentral: "krc", koreasouth: "krs", westus3: "wus3", westus2: "wus2", eastus: "eus", eastus2: "eus2", japaneast: "jpe", japanwest: "jpw", southeastasia: "sea", eastasia: "ea", westeurope: "weu", northeurope: "neu" };
+    const map = {
+      australiaeast: "aue", australiacentral: "auc", australiacentral2: "auc2", australiasoutheast: "ause",
+      austriaeast: "ate", belgiumcentral: "bec", brazilsouth: "brs", brazilsoutheast: "brse",
+      canadacentral: "cac", canadaeast: "cae", centralindia: "cin", centralus: "cus",
+      chilecentral: "clc", eastasia: "ea", eastus: "eus", eastus2: "eus2",
+      francecentral: "frc", francesouth: "frs", germanynorth: "gn", germanywestcentral: "gwc",
+      indonesiacentral: "idc", israelcentral: "ilc", italynorth: "itn", japaneast: "jpe",
+      japanwest: "jpw", koreacentral: "krc", koreasouth: "krs", malaysiawest: "myw",
+      mexicocentral: "mxc", newzealandnorth: "nzn", northcentralus: "ncus", northeurope: "neu",
+      norwayeast: "nwe", norwaywest: "nww", polandcentral: "plc", qatarcentral: "qac",
+      southafricanorth: "san", southafricawest: "saw", southcentralus: "scus", southeastasia: "sea",
+      southindia: "sin", spaincentral: "spc", swedencentral: "swc", switzerlandnorth: "swn",
+      switzerlandwest: "sww", taiwannorth: "twn", uaecentral: "uac", uaenorth: "uan",
+      uksouth: "uks", ukwest: "ukw", westcentralus: "wcus", westeurope: "weu",
+      westindia: "win", westus: "wus", westus2: "wus2", westus3: "wus3",
+    };
     const r = String(region || "westus3").trim().toLowerCase();
-    return map[r] || r.slice(0, 6);
+    return map[r] || "";
   }
   function composeDelimited(parts, delim) {
     const d = delim === "_" ? "_" : (delim === "" ? "" : "-");
@@ -1406,11 +1422,12 @@
       out.push(row("pe_acr_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "ACR Private Service Connection", "ACR Private Service 연결", `psc-${acrRow.name}-acr`, buildFor("pe_acr_psc", "default", "psc", "acr", "", "", false)));
       out.push(row("dns_link_acr", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "ACR Private DNS VNet Link", "ACR Private DNS VNet 링크", `link-${resolvedVnet}-acr`, buildFor("dns_link_acr", "default", "dnslink", "acr", "", "", false)));
     }
+    out.push(row("log_analytics", "observability", "Microsoft.OperationalInsights/workspaces", "Log Analytics Workspace", "Log Analytics 작업 영역", `log-fdai-console-${regShort}`, buildFor("log_analytics", "default", "law", "", "", "", false)));
+    out.push(row("app_insights", "observability", "Microsoft.Insights/components", "Application Insights", "Application Insights", `appi-fdai-console-${regShort}`, buildFor("app_insights", "default", "appi", "", "", "", false)));
     if (isAca) {
-      out.push(row("log_analytics", "aca", "Microsoft.OperationalInsights/workspaces", "Log Analytics Workspace", "Log Analytics 작업 영역", `law-fdai-console-${regShort}`, buildFor("log_analytics", "default", "law", "", "", "", false)));
       out.push(row("aca_env", "aca", "Microsoft.App/managedEnvironments", "Container Apps Environment", "Container Apps 환경", `cae-fdai-console-${regShort}`, buildFor("aca_env", "container_app", "cae", "", "", "", false)));
       out.push(row("ca_console", "aca", "Microsoft.App/containerApps", "Console web app", "콘솔 웹 앱", "ca-fdai-console-v1", buildFor("ca_console", "container_app", "ca", "web", "", "1", false)));
-      out.push(row("ca_operator", "aca", "Microsoft.App/containerApps", "Operator service app", "오퍼레이터 서비스 앱", "ca-fdai-operator", buildFor("ca_operator", "container_app", "ca", "ops", "", "1", false)));
+      out.push(row("ca_operator", "aca", "Microsoft.App/containerApps", "Operator API service app", "오퍼레이터 API 서비스 앱", "ca-fdai-operator-api", buildFor("ca_operator", "container_app", "ca", "ops", "", "1", false)));
       out.push(row("ca_core", "aca", "Microsoft.App/containerApps", "Core control-plane app", "코어 컨트롤플레인 앱", "ca-fdai-core", buildFor("ca_core", "container_app", "ca", "core", "", "1", false)));
       if (isSelfPg) {
         out.push(row("ca_postgres", "aca", "Microsoft.App/containerApps", "Self-hosted PostgreSQL app", "자체 호스팅 PostgreSQL 앱", "ca-fdai-postgres", buildFor("ca_postgres", "container_app", "ca", "pg", "", "1", false)));
@@ -1441,6 +1458,7 @@
       }
     }
     out.push(row("uami_console", "identity", "Microsoft.ManagedIdentity/userAssignedIdentities", "Console Managed Identity", "콘솔 관리 ID", `id-fdai-console-${regShort}`, buildFor("uami_console", "default", "uami", "console", "", "", false)));
+    out.push(row("uami_operator", "identity", "Microsoft.ManagedIdentity/userAssignedIdentities", "Operator API Managed Identity", "오퍼레이터 API 관리 ID", `id-fdai-operator-api-${regShort}`, buildFor("uami_operator", "default", "uami", "operator", "", "", false)));
     out.push(row("uami_core", "identity", "Microsoft.ManagedIdentity/userAssignedIdentities", "Core Observer Managed Identity", "코어 관찰자 관리 ID", `id-fdai-core-observer-${regShort}`, buildFor("uami_core", "default", "uami", "core", "", "", false)));
     out.push(row("entra_app", "identity", "Microsoft.Graph/applications", "Entra ID App Registration", "Entra ID 앱 등록", subHash ? `fdai-console-${rtSlug}-${subHash}` : `fdai-console-${rtSlug}`, buildFor("entra_app", "default", "entra", "console", "", "", false)));
     const seen = Object.create(null);

@@ -17,6 +17,72 @@ pub fn default_resource_tags() -> BTreeMap<String, String> {
     tags
 }
 
+/// Canonical FDAI ownership and governance base tag set (`fdai:*` namespace)
+/// per `docs/roadmap/deployment/deployment-resource-conventions.md`.
+#[must_use]
+pub fn fdai_base_tags(
+    deployment_mode: &str,
+    region: &str,
+    layer: &str,
+) -> BTreeMap<String, String> {
+    let mut tags = BTreeMap::new();
+    let env_val = if deployment_mode.trim().eq_ignore_ascii_case("test") {
+        "dev"
+    } else {
+        "prod"
+    };
+    let layer_val = match layer.trim().to_ascii_lowercase().as_str() {
+        "ops-bootstrap" => "ops-bootstrap",
+        _ => "control-plane",
+    };
+    tags.insert(String::from("fdai:managed"), String::from("true"));
+    tags.insert(String::from("fdai:workload"), String::from("fdai"));
+    tags.insert(String::from("fdai:env"), String::from(env_val));
+    if let Ok(token) = fdai_contracts::azure_naming::azure_region_short_name(region) {
+        tags.insert(String::from("fdai:region-token"), String::from(token));
+    }
+    tags.insert(String::from("fdai:layer"), String::from(layer_val));
+    tags.insert(
+        String::from("fdai:managed-by"),
+        String::from("fdai-lifecycle-hub"),
+    );
+    tags.insert(String::from("fdai:vertical"), String::from("shared"));
+    tags
+}
+
+/// Merges deployment/user-supplied tags on top of canonical FDAI `base_tags`.
+///
+/// Enforces:
+/// - `fdai:*` keys and values remain stable and lowercase.
+/// - `fdai:managed=true` ownership marker is always preserved.
+/// - Total tag count never exceeds Azure's 50-tag limit.
+pub fn merge_fdai_base_tags(
+    base: &BTreeMap<String, String>,
+    user_tags: Option<&BTreeMap<String, String>>,
+) -> Result<BTreeMap<String, String>, &'static str> {
+    let mut out = validate_resource_tags_map(base)?;
+    if let Some(extra) = user_tags {
+        let valid_extra = validate_resource_tags_map(extra)?;
+        for (k, v) in valid_extra {
+            if k.to_ascii_lowercase().starts_with("fdai:") {
+                let norm_key = k.to_ascii_lowercase();
+                if norm_key == "fdai:managed" {
+                    // Ownership marker cannot be disabled or overridden away from "true".
+                    out.insert(String::from("fdai:managed"), String::from("true"));
+                } else {
+                    out.insert(norm_key, v.to_ascii_lowercase());
+                }
+            } else {
+                out.insert(k, v);
+            }
+        }
+    }
+    out.insert(String::from("fdai:managed"), String::from("true"));
+    if out.len() > MAX_AZURE_TAGS {
+        return Err("too_many_resource_tags");
+    }
+    Ok(out)
+}
 fn is_valid_tag_key(key: &str) -> bool {
     if key.is_empty() || key.len() > MAX_TAG_KEY_LEN || key.starts_with('-') {
         return false;
@@ -156,6 +222,39 @@ pub fn format_az_tags_cli_fragment(tags: &BTreeMap<String, String>) -> String {
         out.push('"');
     }
     out
+}
+
+/// Formats `--tags ...` for Subscription Admin RG handoff commands, merging canonical
+/// `fdai:*` base tags, user-supplied tags, and any policy-required placeholder tags.
+#[must_use]
+pub fn format_handoff_rg_tags_fragment(
+    deployment_mode: &str,
+    region: &str,
+    install_target: &str,
+    user_tags: &BTreeMap<String, String>,
+    policy_required_tags: Option<&[String]>,
+) -> String {
+    let layer = if install_target == "lifecycle-hub" {
+        "ops-bootstrap"
+    } else {
+        "control-plane"
+    };
+    let base = fdai_base_tags(deployment_mode, region, layer);
+    let merged = merge_fdai_base_tags(&base, (!user_tags.is_empty()).then_some(user_tags))
+        .unwrap_or(base);
+    let mut frag = format_az_tags_cli_fragment(&merged);
+    if let Some(req_tags) = policy_required_tags.filter(|t| !t.is_empty()) {
+        let missing: Vec<String> = req_tags
+            .iter()
+            .filter(|k| !merged.keys().any(|ek| ek.eq_ignore_ascii_case(k)))
+            .map(|k| format!("\"{k}=<value>\""))
+            .collect();
+        if !missing.is_empty() {
+            frag.push(' ');
+            frag.push_str(&missing.join(" "));
+        }
+    }
+    frag
 }
 
 /// Formats `--tag "k1=v1" --tag "k2=v2"` for Equivalent CLI preview lines.
@@ -411,6 +510,7 @@ mod tests {
         let console_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
             runtime_platform: "container-apps",
             database_placement: "postgres-aca",
+            deployment_mode: Some("production"),
             region: "koreacentral",
             subscription_id: Some("00000000-1111-2222-3333-444444444444"),
             resource_group: Some("rg-app-prod"),
@@ -435,13 +535,29 @@ mod tests {
         .expect("console exec spec with tags");
         assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "env=prod"]));
         assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "service=fdai"]));
+        assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:managed=true"]));
+        assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:workload=fdai"]));
+        assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:env=prod"]));
+        assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:region-token=krc"]));
+        assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:layer=control-plane"]));
+        assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:managed-by=fdai-lifecycle-hub"]));
+        assert!(console_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:vertical=shared"]));
 
         let hub_spec = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
             region: "koreacentral",
             database_placement: "postgres-aca",
+            deployment_mode: Some("production"),
             subscription_id: Some("00000000-1111-2222-3333-444444444444"),
             resource_group: Some("rg-hub-prod"),
             resource_tags: Some(&tags),
+            vnet_name: None,
+            vnet_cidr: None,
+            network_access_mode: None,
+            private_dns_mode: None,
+            private_dns_resource_group: None,
+            allowed_cidrs: None,
+            naming: None,
+            planned_resources: None,
             hub_app_name: Some("ca-fdai-hub-prod"),
             hub_image: None,
             release_hub_url: Some("https://hub.msfdai.com"),
@@ -455,6 +571,199 @@ mod tests {
         .expect("lifecycle-hub exec spec with tags");
         assert!(hub_spec.argv.windows(2).any(|w| w == ["--tag", "env=prod"]));
         assert!(hub_spec.argv.windows(2).any(|w| w == ["--tag", "service=fdai"]));
+        assert!(hub_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:managed=true"]));
+        assert!(hub_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:layer=ops-bootstrap"]));
+        assert!(hub_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:region-token=krc"]));
+    }
+
+    #[test]
+    fn fdai_base_tags_enforce_ownership_marker_and_lowercase_namespace() {
+        let base = fdai_base_tags("test", "swedencentral", "control-plane");
+        assert_eq!(base.get("fdai:managed").map(String::as_str), Some("true"));
+        assert_eq!(base.get("fdai:workload").map(String::as_str), Some("fdai"));
+        assert_eq!(base.get("fdai:env").map(String::as_str), Some("dev"));
+        assert_eq!(base.get("fdai:region-token").map(String::as_str), Some("swc"));
+        assert_eq!(base.get("fdai:layer").map(String::as_str), Some("control-plane"));
+        assert_eq!(base.get("fdai:managed-by").map(String::as_str), Some("fdai-lifecycle-hub"));
+        assert_eq!(base.get("fdai:vertical").map(String::as_str), Some("shared"));
+
+        let user = parse_resource_tags_str("fdai:managed=false, FDAI:Vertical=Resilience, CostCenter=CC-42").unwrap();
+        let merged = merge_fdai_base_tags(&base, Some(&user)).expect("merge");
+        // Ownership marker cannot be turned off.
+        assert_eq!(merged.get("fdai:managed").map(String::as_str), Some("true"));
+        // fdai:* keys and values are normalized lowercase.
+        assert_eq!(merged.get("fdai:vertical").map(String::as_str), Some("resilience"));
+        // Customer tags preserve their original casing.
+        assert_eq!(merged.get("CostCenter").map(String::as_str), Some("CC-42"));
+    }
+
+    #[test]
+    fn fdai_conventions_are_enforced_across_console_and_lifecycle_hub_installs() {
+        use crate::hub_bootstrap::{is_valid_azure_region, validate_bootstrap_matrix};
+        use crate::hub_bootstrap_naming::{
+            enforce_length_safety, region_short_token, resolve_planned_resources, NamingConvention,
+        };
+
+        // 1. Reviewed region table fail-closed (no truncation) and canonical swedencentral -> swc.
+        assert!(is_valid_azure_region("koreacentral"));
+        assert!(is_valid_azure_region("swedencentral"));
+        assert!(!is_valid_azure_region("unknownregion99"));
+        assert_eq!(region_short_token("swedencentral"), "swc");
+        assert_eq!(region_short_token("australiaeast"), "aue");
+        assert_eq!(region_short_token("unknownregion99"), "");
+        assert_eq!(
+            validate_bootstrap_matrix(
+                "container-apps",
+                "postgres-aca",
+                "production",
+                "unknownregion99"
+            )
+            .unwrap_err(),
+            "invalid_azure_region"
+        );
+
+        // 2. Length-safety substitutes fdai -> aip before falling back to deterministic hash.
+        let long_ca = enforce_length_safety("ca-fdai-staging-swedencentral-012", 32, true);
+        assert!(long_ca.len() <= 32);
+        assert!(long_ca.contains("aip"));
+        let very_long =
+            enforce_length_safety("ca-fdai-very-long-component-name-exceeds-limit", 32, true);
+        assert!(very_long.len() <= 32);
+        assert_eq!(
+            very_long,
+            enforce_length_safety("ca-fdai-very-long-component-name-exceeds-limit", 32, true)
+        );
+
+        // 3. Default Console CAF manifest includes log-*, appi-*, ca-fdai-operator-api, id-fdai-operator-api-*, and passes dry-run with fdai:* base tags.
+        let sel =
+            validate_bootstrap_matrix("container-apps", "postgres-flex", "test", "swedencentral")
+                .unwrap();
+        let planned = resolve_planned_resources(
+            &sel,
+            Some("00000000-1111-2222-3333-444444444444"),
+            None,
+            None,
+            None,
+            &NamingConvention::default(),
+        );
+        let by_key = |k: &str| {
+            planned
+                .iter()
+                .find(|r| r.key == k)
+                .map(|r| r.name.as_str())
+                .unwrap_or("")
+        };
+        assert_eq!(by_key("log_analytics"), "log-fdai-console-swc");
+        assert_eq!(by_key("app_insights"), "appi-fdai-console-swc");
+        assert_eq!(by_key("ca_operator"), "ca-fdai-operator-api");
+        assert_eq!(by_key("uami_operator"), "id-fdai-operator-api-swc");
+
+        let console_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
+            runtime_platform: "container-apps",
+            database_placement: "postgres-flex",
+            deployment_mode: Some("test"),
+            region: "swedencentral",
+            subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+            resource_group: None,
+            resource_tags: None,
+            vnet_name: None,
+            vnet_cidr: None,
+            network_access_mode: None,
+            private_dns_mode: None,
+            private_dns_resource_group: None,
+            console_allowed_cidrs: None,
+            console_entra_app_id: None,
+            naming: None,
+            planned_resources: None,
+            release_hub_url: Some("https://hub.msfdai.com"),
+            release_version: None,
+            release_channel: None,
+            edition: Some("lite-observe-alert"),
+            default_lang: Some("ko"),
+            stencil_profile_path: None,
+            live_apply_requested: false,
+        })
+        .expect("console spec");
+        assert!(console_spec.argv.windows(2).any(|w| w == ["--mode", "test"]));
+        let console_out = std::process::Command::new(&console_spec.script_path)
+            .args(&console_spec.argv)
+            .output()
+            .expect("deploy-console-azure.sh dry-run");
+        assert!(
+            console_out.status.success(),
+            "console dry-run failed: {}",
+            String::from_utf8_lossy(&console_out.stderr)
+        );
+        let c_stdout = String::from_utf8_lossy(&console_out.stdout);
+        assert!(c_stdout.contains("log-fdai-console-swc"));
+        assert!(c_stdout.contains("appi-fdai-console-swc"));
+        assert!(c_stdout.contains("ca-fdai-operator-api"));
+        assert!(c_stdout.contains("id-fdai-operator-api-swc"));
+        assert!(c_stdout.contains("deployment_mode  : test"));
+        assert!(c_stdout.contains("fdai:managed=true"));
+        assert!(c_stdout.contains("fdai:env=dev"));
+        assert!(c_stdout.contains("fdai:region-token=swc"));
+        assert!(c_stdout.contains("fdai:layer=control-plane"));
+
+        // 4. Always-on Lifecycle Hub supports private networking, mode, CAF names (log-/psql-/cr/id-), and fdai:* base tags.
+        let hub_spec = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
+            region: "swedencentral",
+            database_placement: "postgres-flex",
+            deployment_mode: Some("production"),
+            subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+            resource_group: None,
+            resource_tags: None,
+            vnet_name: Some("vnet-fdai-hub-swc"),
+            vnet_cidr: Some("10.220.0.0/24"),
+            network_access_mode: Some("private-backends"),
+            private_dns_mode: Some("auto"),
+            private_dns_resource_group: None,
+            allowed_cidrs: Some("203.0.113.0/24"),
+            naming: None,
+            planned_resources: None,
+            hub_app_name: None,
+            hub_image: None,
+            release_hub_url: Some("https://hub.msfdai.com"),
+            entra_tenant_id: None,
+            entra_client_id: None,
+            entra_operator_scope: None,
+            entra_operator_ids: None,
+            bind_entra_only: false,
+            live_apply_requested: false,
+        })
+        .expect("always-on hub spec with private-backends");
+        assert!(hub_spec.argv.windows(2).any(|w| w == ["--network-mode", "private-backends"]));
+        assert!(hub_spec.argv.windows(2).any(|w| w == ["--allowed-cidrs", "203.0.113.0/24"]));
+        assert!(hub_spec.argv.windows(2).any(|w| w == ["--mode", "production"]));
+        assert!(hub_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:managed=true"]));
+        assert!(hub_spec.argv.windows(2).any(|w| w == ["--tag", "fdai:region-token=swc"]));
+
+        let hub_out = std::process::Command::new(&hub_spec.script_path)
+            .args(&hub_spec.argv)
+            .output()
+            .expect("deploy-lifecycle-hub-azure.sh dry-run");
+        assert!(
+            hub_out.status.success(),
+            "lifecycle-hub dry-run failed: {}",
+            String::from_utf8_lossy(&hub_out.stderr)
+        );
+        let h_stdout = String::from_utf8_lossy(&hub_out.stdout);
+        assert!(h_stdout.contains("log-fdai-hub-swc-"));
+        assert!(h_stdout.contains("psql-fdai-hub-swc-"));
+        assert!(h_stdout.contains("crfdaihubswc"));
+        assert!(h_stdout.contains("id-fdai-hub-swc-"));
+        assert!(h_stdout.contains("Network Mode    : private-backends"));
+        assert!(h_stdout.contains("Deployment Mode : production"));
+        assert!(h_stdout.contains("fdai:managed=true"));
+        assert!(h_stdout.contains("fdai:layer=ops-bootstrap"));
+        assert!(h_stdout.contains("fdai:region-token=swc"));
+
+        // 5. Unknown region fails closed in deploy-lifecycle-hub-azure.sh.
+        let bad_region_out = std::process::Command::new(&hub_spec.script_path)
+            .args(["--region", "unknownregion99", "--dry-run"])
+            .output()
+            .expect("deploy-lifecycle-hub-azure.sh bad region");
+        assert!(!bad_region_out.status.success(), "unknown region must fail closed");
     }
 
     #[tokio::test]
@@ -555,11 +864,14 @@ mod tests {
         assert_eq!(ok_json["guided_profile"]["resource_tags_text"], "env=prod, service=fdai");
         assert_eq!(ok_json["review"]["target"]["resource_tags"]["env"], "prod");
         assert_eq!(ok_json["review"]["target"]["resource_tags"]["service"], "fdai");
+        assert_eq!(ok_json["review"]["target"]["effective_resource_tags"]["fdai:managed"], "true");
+        assert_eq!(ok_json["review"]["target"]["effective_resource_tags"]["fdai:region-token"], "krc");
         let details = ok_json["review"]["details"].as_array().expect("review details");
-        assert!(details.iter().any(|d| d.as_str().is_some_and(|s| s.contains("env=prod, service=fdai"))));
-        assert!(details.iter().any(|d| d.as_str().is_some_and(|s| s.contains("--tag \"env=prod\""))));
+        assert!(details.iter().any(|d| d.as_str().is_some_and(|s| s.contains("env=prod") && s.contains("fdai:managed=true") && s.contains("service=fdai"))));
+        assert!(details.iter().any(|d| d.as_str().is_some_and(|s| s.contains("--tag \"env=prod\"") && s.contains("--tag \"fdai:managed=true\""))));
 
-        // Explicitly passing empty resource_tags clears the pre-filled defaults.
+        // Explicitly passing empty resource_tags clears the pre-filled user defaults
+        // while effective_resource_tags still preserves mandatory fdai:* base tags.
         let (rst_st, _) = send(
             "POST",
             "/setup/api/actions",
@@ -591,6 +903,10 @@ mod tests {
         let clr_json: Value = serde_json::from_slice(&clr_bytes).expect("parse cleared json");
         assert_eq!(clr_json["guided_profile"]["resource_tags_text"], "");
         assert_eq!(clr_json["guided_profile"]["resource_tags"], json!({}));
+        assert_eq!(
+            clr_json["review"]["target"]["effective_resource_tags"]["fdai:managed"],
+            "true"
+        );
         srv.abort();
     }
 }

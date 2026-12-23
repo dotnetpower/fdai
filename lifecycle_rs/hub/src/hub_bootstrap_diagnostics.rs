@@ -368,13 +368,13 @@ pub(super) async fn handle_setup_api_preflight(
                 active_is_mi,
                 active_principal_oid,
             );
-            let rg_tags_frag = if !guard.resource_tags.is_empty() {
-                crate::hub_bootstrap_tags::format_az_tags_cli_fragment(&guard.resource_tags)
-            } else if let Some(req_tags) = probe.policy_inspection.as_ref().map(|p| &p.required_tags).filter(|t| !t.is_empty()) {
-                format!(" --tags {}", req_tags.iter().map(|k| format!("\"{k}=<value>\"")).collect::<Vec<_>>().join(" "))
-            } else {
-                String::new()
-            };
+            let rg_tags_frag = crate::hub_bootstrap_tags::format_handoff_rg_tags_fragment(
+                &guard.deployment_mode,
+                &guard.region,
+                &guard.install_target,
+                &guard.resource_tags,
+                probe.policy_inspection.as_ref().map(|p| p.required_tags.as_slice()),
+            );
             Some(format!(
                 "# Run as Azure Subscription Owner or User Access Administrator:\n\
                  az account set --subscription \"{sub_placeholder}\"\n\

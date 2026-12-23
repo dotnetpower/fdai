@@ -487,6 +487,7 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
     let spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform: "container-apps",
         database_placement: "postgres-aca",
+        deployment_mode: Some("production"),
         region: "westus3",
         subscription_id: Some("00000000-1111-2222-3333-444444444444"),
         resource_group: Some("rg-fdai(prod)"), resource_tags: None,
@@ -748,8 +749,8 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
         "system_code": "fdai",
         "postfix": "01",
         "overrides": {
-            "subnet_aca": "acme-fdai-sbn-app-pri",
-            "subnet_pe": "acme-fdai-sbn-db-pri"
+            "subnet_aca": "acme-fdai-snet-app-pri",
+            "subnet_pe": "acme-fdai-snet-db-pri"
         }
     }))
     .expect("valid custom naming");
@@ -757,9 +758,9 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
     let planned = resolve_planned_resources(&sel, None, None, None, Some("172.29.0.0/24"), &naming);
     let by_key = |k: &str| planned.iter().find(|r| r.key == k).map(|r| r.name.as_str()).unwrap_or("");
     assert_eq!(by_key("vnet"), "acme-fdai-vnet-01");
-    assert_eq!(by_key("subnet_aca"), "acme-fdai-sbn-app-pri");
-    assert_eq!(by_key("subnet_pe"), "acme-fdai-sbn-db-pri");
-    assert_eq!(by_key("acr"), "acmefdaiacr01");
+    assert_eq!(by_key("subnet_aca"), "acme-fdai-snet-app-pri");
+    assert_eq!(by_key("subnet_pe"), "acme-fdai-snet-db-pri");
+    assert_eq!(by_key("acr"), "acmefdaicr01");
     assert_eq!(by_key("storage_account"), "acmefdaist01");
     assert_eq!(by_key("resource_group"), "acme-fdai-rg-01");
     assert!(planned.iter().all(|r| r.valid));
@@ -775,6 +776,7 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
     let spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform: "container-apps",
         database_placement: "postgres-aca",
+        deployment_mode: Some("production"),
         region: "koreacentral",
         subscription_id: Some("00000000-1111-2222-3333-444444444444"),
         resource_group: Some(by_key("resource_group")), resource_tags: None,
@@ -798,9 +800,9 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
     .expect("custom naming exec spec should build");
 
     assert!(spec.argv.iter().any(|a| a == "--allow-custom-naming"));
-    assert!(spec.argv.windows(2).any(|w| w == ["--acr-name", "acmefdaiacr01"]));
-    assert!(spec.argv.windows(2).any(|w| w == ["--subnet-aca-name", "acme-fdai-sbn-app-pri"]));
-    assert!(spec.argv.windows(2).any(|w| w == ["--subnet-pe-name", "acme-fdai-sbn-db-pri"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--acr-name", "acmefdaicr01"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--subnet-aca-name", "acme-fdai-snet-app-pri"]));
+    assert!(spec.argv.windows(2).any(|w| w == ["--subnet-pe-name", "acme-fdai-snet-db-pri"]));
 
     let out = std::process::Command::new(&spec.script_path)
         .args(&spec.argv)
@@ -814,9 +816,9 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("Pre-Creation Azure Resource Name Manifest:"));
     assert!(stdout.contains("acme-fdai-rg-01"));
-    assert!(stdout.contains("acmefdaiacr01"));
-    assert!(stdout.contains("acme-fdai-sbn-app-pri"));
-    assert!(stdout.contains("acme-fdai-sbn-db-pri"));
+    assert!(stdout.contains("acmefdaicr01"));
+    assert!(stdout.contains("acme-fdai-snet-app-pri"));
+    assert!(stdout.contains("acme-fdai-snet-db-pri"));
 
     // Duplicate sibling names (e.g. ca_console == ca_operator) must be flagged invalid.
     let dup_naming = parse_and_validate_naming_convention(&json!({
@@ -902,22 +904,23 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
     assert!(planned_aca.iter().all(|r| r.valid), "all ACA planned resources must be valid: {planned_aca:#?}");
     assert_eq!(aca_map.get("resource_group"), Some(&"acme-fdai-rg"));
     assert_eq!(aca_map.get("vnet"), Some(&"acme-fdai-vnet"));
-    assert_eq!(aca_map.get("subnet_aca"), Some(&"acme-fdai-sbn-app-pri"));
-    assert_eq!(aca_map.get("subnet_pe"), Some(&"acme-fdai-sbn-db-pri"));
-    assert_eq!(aca_map.get("log_analytics"), Some(&"acme-fdai-law"));
+    assert_eq!(aca_map.get("subnet_aca"), Some(&"acme-fdai-snet-app-pri"));
+    assert_eq!(aca_map.get("subnet_pe"), Some(&"acme-fdai-snet-db-pri"));
+    assert_eq!(aca_map.get("log_analytics"), Some(&"acme-fdai-log"));
     assert_eq!(aca_map.get("aca_env"), Some(&"acme-fdai-cae"));
     assert_eq!(aca_map.get("ca_console"), Some(&"acme-fdai-ca-web"));
     assert_eq!(aca_map.get("ca_operator"), Some(&"acme-fdai-ca-ops"));
     assert_eq!(aca_map.get("ca_core"), Some(&"acme-fdai-ca-core"));
     assert_eq!(aca_map.get("ca_postgres"), Some(&"acme-fdai-ca-pg"));
     assert_eq!(aca_map.get("caj_pg_migrate"), Some(&"acme-fdai-caj-mig"));
-    assert_eq!(aca_map.get("acr"), Some(&"acmefdaiacr"));
+    assert_eq!(aca_map.get("acr"), Some(&"acmefdaicr"));
     assert_eq!(aca_map.get("storage_account"), Some(&"acmefdaist"));
     assert_eq!(aca_map.get("storage_share"), Some(&"acme-fdai-share-pgdata"));
     assert_eq!(aca_map.get("pe_file"), Some(&"acme-fdai-pep-file"));
     assert_eq!(aca_map.get("pe_file_psc"), Some(&"acme-fdai-psc-file"));
     assert_eq!(aca_map.get("private_dns_link"), Some(&"acme-fdai-link-file"));
     assert_eq!(aca_map.get("uami_console"), Some(&"acme-fdai-id-console"));
+    assert_eq!(aca_map.get("uami_operator"), Some(&"acme-fdai-id-operator"));
     assert_eq!(aca_map.get("uami_core"), Some(&"acme-fdai-id-core"));
     assert_eq!(aca_map.get("entra_app"), Some(&"acme-fdai-app-console"));
 
@@ -932,13 +935,14 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
     assert_eq!(aks_map.get("aks_cluster"), Some(&"acme-fdai-aks"));
     assert_eq!(aks_map.get("aks_node_rg"), Some(&"acme-fdai-rg-node"));
     assert_eq!(aks_map.get("aks_nodepool"), Some(&"npfdai"));
-    assert_eq!(aks_map.get("subnet_aks"), Some(&"acme-fdai-sbn-aks-pri"));
-    assert_eq!(aks_map.get("postgres"), Some(&"acme-fdai-pgdb"));
+    assert_eq!(aks_map.get("subnet_aks"), Some(&"acme-fdai-snet-aks-pri"));
+    assert_eq!(aks_map.get("postgres"), Some(&"acme-fdai-psql"));
     assert_eq!(aks_map.get("entra_app"), Some(&"acme-fdai-app-console"));
 
     let aks_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform: "aks",
         database_placement: "postgres-flex",
+        deployment_mode: Some("production"),
         region: "koreacentral",
         subscription_id: Some("00000000-1111-2222-3333-444444444444"),
         resource_group: Some(aks_map["resource_group"]), resource_tags: None,
@@ -977,7 +981,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
     assert!(aks_stdout.contains("acme-fdai-aks"));
     assert!(aks_stdout.contains("acme-fdai-rg-node"));
     assert!(aks_stdout.contains("npfdai"));
-    assert!(aks_stdout.contains("acme-fdai-pgdb"));
+    assert!(aks_stdout.contains("acme-fdai-psql"));
 
     // 4. Duplicate AKS node RG == resource_group must be rejected.
     let dup_rg_naming = parse_and_validate_naming_convention(&json!({
@@ -1034,7 +1038,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         .get("planned_resources")
         .and_then(Value::as_array)
         .expect("planned_resources array");
-    assert_eq!(preview_rows.len(), 20);
+    assert_eq!(preview_rows.len(), 22);
     let fixed_rows = body
         .get("fixed_resources")
         .and_then(Value::as_array)
@@ -1227,21 +1231,14 @@ fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_c
     assert_eq!(validate_install_target("always-on-hub").unwrap(), "lifecycle-hub");
     assert_eq!(validate_install_target("invalid-target").unwrap_err(), "invalid_install_target");
 
-    // Phase 1 dry-run (pure Contributor, zero Entra fields required).
     let phase1 = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
-        region: "koreacentral",
-        database_placement: "postgres-aca",
-        subscription_id: Some("00000000-0000-0000-0000-000000000001"),
-        resource_group: Some("rg-fdai-hub-krc-test"), resource_tags: None,
-        hub_app_name: Some("ca-fdai-hub-krc-test"),
-        hub_image: None,
-        release_hub_url: Some("https://hub.msfdai.com"),
-        entra_tenant_id: None,
-        entra_client_id: None,
-        entra_operator_scope: None,
-        entra_operator_ids: None,
-        bind_entra_only: false,
-        live_apply_requested: false,
+        region: "koreacentral", database_placement: "postgres-aca", deployment_mode: Some("production"),
+        subscription_id: Some("00000000-0000-0000-0000-000000000001"), resource_group: Some("rg-fdai-hub-krc-test"),
+        resource_tags: None, vnet_name: None, vnet_cidr: None, network_access_mode: None, private_dns_mode: None,
+        private_dns_resource_group: None, allowed_cidrs: None, naming: None, planned_resources: None,
+        hub_app_name: Some("ca-fdai-hub-krc-test"), hub_image: None, release_hub_url: Some("https://hub.msfdai.com"),
+        entra_tenant_id: None, entra_client_id: None, entra_operator_scope: None, entra_operator_ids: None,
+        bind_entra_only: false, live_apply_requested: false,
     })
     .expect("phase 1 lifecycle-hub spec must build");
     assert!(phase1.dry_run);
@@ -1249,58 +1246,43 @@ fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_c
     assert!(phase1.argv.contains(&String::from("--region")));
     assert!(phase1.argv.contains(&String::from("koreacentral")));
     assert!(phase1.argv.contains(&String::from("embedded-files")));
+    assert!(phase1.argv.windows(2).any(|w| w == ["--mode", "production"]));
+    assert!(phase1.argv.windows(2).any(|w| w == ["--tag", "fdai:managed=true"]));
+    assert!(phase1.argv.windows(2).any(|w| w == ["--tag", "fdai:layer=ops-bootstrap"]));
     assert!(phase1.argv.contains(&String::from("--dry-run")));
 
-    // Unpaired tenant/client IDs must be rejected fail-closed.
     let unpaired = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
-        region: "koreacentral",
-        database_placement: "postgres-flex",
-        subscription_id: None,
-        resource_group: None, resource_tags: None,
-        hub_app_name: None,
-        hub_image: None,
-        release_hub_url: None,
-        entra_tenant_id: Some("11111111-1111-1111-1111-111111111111"),
-        entra_client_id: None,
-        entra_operator_scope: None,
-        entra_operator_ids: None,
-        bind_entra_only: false,
-        live_apply_requested: false,
+        region: "koreacentral", database_placement: "postgres-flex", deployment_mode: Some("production"),
+        subscription_id: None, resource_group: None, resource_tags: None, vnet_name: None, vnet_cidr: None,
+        network_access_mode: None, private_dns_mode: None, private_dns_resource_group: None, allowed_cidrs: None,
+        naming: None, planned_resources: None, hub_app_name: None, hub_image: None, release_hub_url: None,
+        entra_tenant_id: Some("11111111-1111-1111-1111-111111111111"), entra_client_id: None,
+        entra_operator_scope: None, entra_operator_ids: None, bind_entra_only: false, live_apply_requested: false,
     });
     assert_eq!(unpaired.unwrap_err(), "entra_tenant_and_client_must_be_paired");
 
-    // Phase 2 --bind-entra-only requires both tenant and client UUIDs.
     let missing_phase2 = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
-        region: "koreacentral",
-        database_placement: "postgres-aca",
-        subscription_id: None,
-        resource_group: Some("rg-fdai-hub-krc-test"), resource_tags: None,
-        hub_app_name: Some("ca-fdai-hub-krc-test"),
-        hub_image: None,
-        release_hub_url: None,
-        entra_tenant_id: None,
-        entra_client_id: None,
-        entra_operator_scope: None,
-        entra_operator_ids: None,
-        bind_entra_only: true,
-        live_apply_requested: false,
+        region: "koreacentral", database_placement: "postgres-aca", deployment_mode: Some("production"),
+        subscription_id: None, resource_group: Some("rg-fdai-hub-krc-test"), resource_tags: None,
+        vnet_name: None, vnet_cidr: None, network_access_mode: None, private_dns_mode: None,
+        private_dns_resource_group: None, allowed_cidrs: None, naming: None, planned_resources: None,
+        hub_app_name: Some("ca-fdai-hub-krc-test"), hub_image: None, release_hub_url: None,
+        entra_tenant_id: None, entra_client_id: None, entra_operator_scope: None, entra_operator_ids: None,
+        bind_entra_only: true, live_apply_requested: false,
     });
     assert_eq!(missing_phase2.unwrap_err(), "entra_tenant_and_client_required");
 
     let phase2 = prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
-        region: "koreacentral",
-        database_placement: "postgres-aca",
-        subscription_id: None,
-        resource_group: Some("rg-fdai-hub-krc-test"), resource_tags: None,
-        hub_app_name: Some("ca-fdai-hub-krc-test"),
-        hub_image: None,
-        release_hub_url: None,
+        region: "koreacentral", database_placement: "postgres-aca", deployment_mode: Some("production"),
+        subscription_id: None, resource_group: Some("rg-fdai-hub-krc-test"), resource_tags: None,
+        vnet_name: None, vnet_cidr: None, network_access_mode: None, private_dns_mode: None,
+        private_dns_resource_group: None, allowed_cidrs: None, naming: None, planned_resources: None,
+        hub_app_name: Some("ca-fdai-hub-krc-test"), hub_image: None, release_hub_url: None,
         entra_tenant_id: Some("11111111-1111-1111-1111-111111111111"),
         entra_client_id: Some("22222222-2222-2222-2222-222222222222"),
         entra_operator_scope: Some("api://22222222-2222-2222-2222-222222222222/Hub.Operator"),
         entra_operator_ids: Some("33333333-3333-3333-3333-333333333333"),
-        bind_entra_only: true,
-        live_apply_requested: false,
+        bind_entra_only: true, live_apply_requested: false,
     })
     .expect("phase 2 bind-entra-only spec must build");
     assert!(phase2.argv.contains(&String::from("--bind-entra-only")));
@@ -1556,6 +1538,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
     let missing_dns_rg = prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform: "container-apps",
         database_placement: "postgres-flex",
+        deployment_mode: Some("production"),
         region: "koreacentral",
         subscription_id: Some("00000000-1111-2222-3333-444444444444"),
         resource_group: Some("rg-fdai-priv"), resource_tags: None,
@@ -1582,6 +1565,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
     let spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform: "container-apps",
         database_placement: "postgres-flex",
+        deployment_mode: Some("production"),
         region: "koreacentral",
         subscription_id: Some("00000000-1111-2222-3333-444444444444"),
         resource_group: Some("rg-fdai-priv"), resource_tags: None,
@@ -1842,6 +1826,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
     let bad_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform: "container-apps",
         database_placement: "postgres-aca",
+        deployment_mode: Some("production"),
         region: "koreacentral",
         subscription_id: Some("00000000-1111-2222-3333-444444444444"),
         resource_group: Some("rg-fdai-split"), resource_tags: None,
@@ -1868,6 +1853,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
     let good_spec = prepare_exec_spec_with_target(&BootstrapExecTarget {
         runtime_platform: "container-apps",
         database_placement: "postgres-aca",
+        deployment_mode: Some("production"),
         region: "koreacentral",
         subscription_id: Some("00000000-1111-2222-3333-444444444444"),
         resource_group: Some("rg-fdai-split"), resource_tags: None,
