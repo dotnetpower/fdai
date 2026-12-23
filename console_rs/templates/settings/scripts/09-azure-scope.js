@@ -13,6 +13,12 @@
   const MODE_ALL = "all";
   const MODE_RG = "resourceGroups";
   const t = (ko, en) => (window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko, en) : ko);
+  const isEn = () => {
+    if (window.fdaiV1I18n && typeof window.fdaiV1I18n.getLang === "function") {
+      return window.fdaiV1I18n.getLang() === "en";
+    }
+    return String(document.documentElement.lang || "ko").toLowerCase().startsWith("en");
+  };
   const byId = (id) => document.getElementById(id);
 
   /* Static markup catalog: every `data-i18n*` key used by the Azure scope card and dialog.

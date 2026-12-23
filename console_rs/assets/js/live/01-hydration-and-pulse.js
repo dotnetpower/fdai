@@ -174,6 +174,49 @@
     perfStats.p50Ms = sorted.length ? sorted[Math.floor(sorted.length / 2)] : 0;
   }
 
+  let authExpiredBannerShown = false;
+  function clearAuthSessionExpiredBanner() {
+    if (!authExpiredBannerShown) return;
+    authExpiredBannerShown = false;
+    const existing = document.getElementById("fdaiSessionExpiredBanner");
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+  }
+  function notifyAuthSessionExpired() {
+    if (authExpiredBannerShown || typeof document === "undefined" || !document.body) return;
+    authExpiredBannerShown = true;
+    const isKo = (document.documentElement.lang || "").toLowerCase().startsWith("ko");
+    const banner = document.createElement("div");
+    banner.id = "fdaiSessionExpiredBanner";
+    banner.setAttribute("role", "alert");
+    banner.style.cssText =
+      "position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;" +
+      "display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:10px;" +
+      "background:#1e293b;color:#f8fafc;border:1px solid #f59e0b;box-shadow:0 8px 24px rgba(0,0,0,.35);font-size:13px;";
+    const msg = document.createElement("span");
+    msg.textContent = isKo
+      ? "인증 세션이 만료되었습니다. 다시 로그인해 주세요."
+      : "Your sign-in session has expired. Please sign in again.";
+    const link = document.createElement("a");
+    const nextUri = encodeURIComponent(window.location.pathname + window.location.search);
+    link.href = "/.auth/login/aad?post_login_redirect_uri=" + nextUri;
+    link.textContent = isKo ? "다시 로그인" : "Sign in again";
+    link.style.cssText =
+      "padding:5px 12px;border-radius:6px;background:#f59e0b;color:#0f172a;font-weight:600;text-decoration:none;";
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.textContent = "×";
+    dismiss.setAttribute("aria-label", isKo ? "닫기" : "Dismiss");
+    dismiss.style.cssText =
+      "background:transparent;border:none;color:#cbd5e1;font-size:16px;cursor:pointer;padding:0 4px;";
+    dismiss.addEventListener("click", clearAuthSessionExpiredBanner);
+    banner.appendChild(msg);
+    banner.appendChild(link);
+    banner.appendChild(dismiss);
+    document.body.appendChild(banner);
+    window.dispatchEvent(new CustomEvent("fdai:auth-session-expired"));
+  }
+  window.__fdaiNotifyAuthExpired = notifyAuthSessionExpired;
+
   async function fetchJsonSafe(url, opts) {
     const o = opts || {};
     const method = String(o.method || "GET").toUpperCase();
@@ -199,6 +242,11 @@
       }
       try {
         const resp = await fetch(url, fetchOpts);
+        if (resp.status === 401 || resp.type === "opaqueredirect") {
+          notifyAuthSessionExpired();
+        } else if (resp.ok) {
+          clearAuthSessionExpiredBanner();
+        }
         const data = await resp.json().catch(() => null);
         const elapsed = (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now()) - startedAt;
         recordApiLatency(url, elapsed, resp.status);
@@ -1232,6 +1280,9 @@
     "fdai.delivery.rule_evaluator": "원인 분석 (Mimir)",
     "fdai.delivery.ontology_projection": "자산 관계 저장소 (Muninn)",
     "fdai.delivery.observation_campaign": "상태 모니터링 (Heimdall)",
+    "policy bundle": "정책 번들",
+    "policy-bundle": "정책 번들",
+    "policy_bundle": "정책 번들",
   };
 
   const MODE_STATE_KO = {

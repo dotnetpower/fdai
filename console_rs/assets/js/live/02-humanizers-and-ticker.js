@@ -352,6 +352,22 @@
       });
       es.onerror = () => {
         globalPulseErrorCount += 1;
+        if (globalPulseErrorCount === 2 && typeof fetch === "function") {
+          fetch("/api/v1/meta", {
+            method: "GET",
+            redirect: "manual",
+            headers: { Accept: "application/json" }
+          })
+            .then((r) => {
+              if (r && (r.status === 401 || r.type === "opaqueredirect")) {
+                if (typeof window.__fdaiNotifyAuthExpired === "function") {
+                  window.__fdaiNotifyAuthExpired();
+                }
+                stopGlobalLivePulse();
+              }
+            })
+            .catch(() => {});
+        }
         if (es.readyState === EventSource.CLOSED || globalPulseErrorCount >= 2) {
           globalPulseOffline = true;
           markPulseDisconnected(Math.floor(Date.now() / 1000));
@@ -360,6 +376,11 @@
       };
       globalPulseEs = es;
       startGlobalAgeTimer();
+      if (!window.__fdaiPulseUnloadHooked) {
+        window.__fdaiPulseUnloadHooked = true;
+        window.addEventListener("pagehide", stopGlobalLivePulse);
+        window.addEventListener("beforeunload", stopGlobalLivePulse);
+      }
     } catch (_err) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("live", _err); }
   }
 

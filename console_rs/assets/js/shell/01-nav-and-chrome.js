@@ -1034,8 +1034,8 @@
         </button>
         <button type="button" class="top-pill" id="fdaiQuickJumpBtn" aria-label="통합 검색 (Ctrl+K)"><span>검색</span><span class="count-num">⌘K</span></button>
         <div class="seg-group" role="group" aria-label="데이터 모드">
-          <button type="button" class="seg-btn is-active" aria-pressed="true" data-data-mode="live">Live</button>
-          <button type="button" class="seg-btn" aria-pressed="false" data-data-mode="sample">Sample</button>
+          <button type="button" class="seg-btn is-active" aria-pressed="true" data-data-mode="live">${tUi("실시간", "Live")}</button>
+          <button type="button" class="seg-btn" aria-pressed="false" data-data-mode="sample">${tUi("샘플", "Sample")}</button>
         </div>
         ${isStencilPanelEnabled("command-deck-chat") ? `<button type="button" class="chat-header-trigger" id="fdaiChatTrigger" aria-expanded="${chatOpen}" aria-label="AI 채팅 열기 (Ctrl+J)">
           ${ICONS.chat}<span>채팅</span>
@@ -1050,11 +1050,40 @@
           </div>
           <div class="fdai-notif-list" id="fdaiNotifPreviewList"></div>
         </section>
+        <button type="button" class="top-pill fdai-lang-toggle" id="fdaiLangToggle" aria-label="${tUi("언어 전환 (한국어 / English)", "Switch language (Korean / English)")}" title="${tUi("언어 전환 (한국어 / English)", "Switch language (Korean / English)")}">${String(document.documentElement.lang || "ko").toLowerCase().startsWith("en") ? "EN" : "KO"}</button>
         <button type="button" class="icon-btn" id="fdaiThemeToggle" aria-label="라이트 다크 테마 전환">${ICONS.theme}</button>
       </div>
     `;
     document.getElementById("fdaiQuickJumpBtn")?.addEventListener("click", () => openCommandPalette());
     document.getElementById("fdaiChatTrigger")?.addEventListener("click", () => toggleChatSidebar());
+    const langToggleBtn = document.getElementById("fdaiLangToggle");
+    const syncLangToggleLabel = () => {
+      if (!langToggleBtn) return;
+      const cur = (window.fdaiV1I18n && typeof window.fdaiV1I18n.getLang === "function")
+        ? window.fdaiV1I18n.getLang()
+        : (String(document.documentElement.lang || "ko").toLowerCase().startsWith("en") ? "en" : "ko");
+      langToggleBtn.textContent = cur === "en" ? "EN" : "KO";
+      langToggleBtn.setAttribute("aria-pressed", String(cur === "en"));
+      const liveBtn = document.querySelector('[data-data-mode="live"]');
+      const sampleBtn = document.querySelector('[data-data-mode="sample"]');
+      if (liveBtn) liveBtn.textContent = cur === "en" ? "Live" : "실시간";
+      if (sampleBtn) sampleBtn.textContent = cur === "en" ? "Sample" : "샘플";
+    };
+    syncLangToggleLabel();
+    langToggleBtn?.addEventListener("click", () => {
+      const cur = (window.fdaiV1I18n && typeof window.fdaiV1I18n.getLang === "function")
+        ? window.fdaiV1I18n.getLang()
+        : (String(document.documentElement.lang || "ko").toLowerCase().startsWith("en") ? "en" : "ko");
+      const next = cur === "en" ? "ko" : "en";
+      if (window.fdaiV1I18n && typeof window.fdaiV1I18n.setLang === "function") {
+        window.fdaiV1I18n.setLang(next);
+      } else {
+        document.documentElement.lang = next;
+        try { window.localStorage.setItem("fdai-lang", next); } catch (_e) {}
+      }
+      syncLangToggleLabel();
+    });
+    window.addEventListener("fdai:lang-change", syncLangToggleLabel);
     document.getElementById("fdaiThemeToggle")?.addEventListener("click", () => {
       const dark = document.documentElement.getAttribute("data-theme") === "dark";
       if (dark) {

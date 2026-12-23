@@ -1056,8 +1056,10 @@
     }
 
     let activeHoverEl = null;
+    let tipSuppressUntil = 0;
 
     document.addEventListener("pointerover", (e) => {
+      if (Date.now() < tipSuppressUntil) return;
       if (!(e.target instanceof Element)) return;
       if (e.target.closest("canvas#fdaiOntologyKgCanvas")) return;
       if (e.target.closest("svg.cs-ut-interactive-svg") && !e.target.closest("[data-ut-title], [data-ut-tip], [data-tip-text]")) return;
@@ -1107,8 +1109,16 @@
       hideTip();
     }, true);
 
-    window.addEventListener("scroll", hideTip, { capture: true, passive: true });
-    window.addEventListener("keydown", (e) => { if (e.key === "Escape") hideTip(); });
+    const dismissTipNow = (suppressMs = 0) => {
+      activeHoverEl = null;
+      if (suppressMs > 0) tipSuppressUntil = Date.now() + suppressMs;
+      hideTip();
+    };
+    document.addEventListener("pointerdown", () => dismissTipNow(750), true);
+    document.addEventListener("click", () => dismissTipNow(750), true);
+    window.addEventListener("blur", () => dismissTipNow(0));
+    window.addEventListener("scroll", () => dismissTipNow(0), { capture: true, passive: true });
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape") dismissTipNow(400); });
 
     // Global SVG Edge-Behind-Node Invariant: ensure all graph node groups always paint ABOVE edges/lines
     // and every node card background rect uses an opaque surface fill so connecting lines never cross over text.

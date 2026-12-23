@@ -914,7 +914,6 @@
         renderIncidents();
         return;
       }
-      const defaultSub = liveKnownSubs[0] || "미지정";
       const mapped = items.map((it) => {
         const id = it.canonical_incident_number || it.canonical_incident_id || it.correlation_id || "INC-DB";
         const st = String(it.state || "in_progress").toLowerCase();
@@ -948,17 +947,31 @@
           };
         });
         (it.interventions || []).forEach((iv) => {
+          const ivAct = String(iv.action || "guidance");
+          const ivTitleMap = {
+            guidance: "운영 가이드 메모 기록",
+            dev_exception: "개발 예외 생성 요청",
+            close: "운영자 종결 요청",
+            triage_status: `상태 전환 (${iv.target_status === "resolved" ? "해결됨" : iv.target_status === "verifying" ? "효과 확인 중" : iv.target_status === "responding" ? "대응 진행 중" : "조사 중"})`,
+            assign_owner: `담당자 지정 (${iv.owner || "미지정"})`,
+            exempt_ttl: `기한부 예외 적용 (${iv.ttl_days || 30}일)`,
+            escalate: `채널 에스컬레이션 (${iv.channel || "ops-channel"})`,
+            hil_request: `승인 요청 상정 (${iv.linked_hil_id || "HIL"})`,
+          };
           timeline.push({
             time: formatEventClockWithDate(iv.recorded_at),
-            delta: "개입",
+            delta: ivAct === "hil_request" ? "승인 상정" : "개입",
             actor: iv.actor || "운영자",
             actorIcon: "",
-            category: "approval",
-            catLabel: hAct(iv.action || "운영 개입"),
-            tone: "human",
-            title: `운영자 개입 (${hAct(iv.action || "지침 기록")})`,
+            category: ivAct === "triage_status" && iv.target_status === "resolved" ? "verify" : "approval",
+            catLabel: ivAct === "hil_request" ? "승인 요청" : hAct(ivAct),
+            tone: ivAct === "triage_status" && iv.target_status === "resolved" ? "live" : "human",
+            title: ivTitleMap[ivAct] || `운영자 개입 (${hAct(ivAct)})`,
             detail: iv.reason || "",
-            chips: [`조치: ${hAct(iv.action || "지침")}`, "운영 이력 저장"],
+            chips: [
+              iv.linked_hil_id ? `연결 승인: ${iv.linked_hil_id}` : `조치: ${ivTitleMap[ivAct] || hAct(ivAct)}`,
+              "운영 이력 저장",
+            ],
             artifact: `key=${iv.key || ""}`,
           });
         });
@@ -979,14 +992,20 @@
         }
         const vertKo = humanizeIncidentText(hRes(it.vertical || "resilience"));
         const resRaw = it.resource || it.target_ref || historyArr[0]?.entry?.resource_id || historyArr[0]?.entry?.target_ref || it.correlation_id || id;
-        const resLeaf = leafResourceName(String(resRaw || "").replace(/^resource:/i, ""));
+        const resLeafRaw = leafResourceName(String(resRaw || "").replace(/^resource:/i, ""));
+        const resLeaf = formatScopeLabelKo(resLeafRaw);
         const resKindKo = hCleanParens(hRes(resRaw));
-        const resKo = resLeaf && resKindKo && !resKindKo.toLowerCase().includes(resLeaf.toLowerCase())
-          ? `${resLeaf} (${resKindKo})`
-          : (resKindKo || resLeaf || "대상 미지정");
+        const resKo = /^scope-/i.test(String(resLeafRaw || ""))
+          ? resLeaf
+          : (resLeaf && resKindKo && !resKindKo.toLowerCase().includes(resLeaf.toLowerCase())
+            ? `${resLeaf} (${resKindKo})`
+            : (resKindKo || resLeaf || "대상 미지정"));
         const rawTitle = it.title || "";
+        const resCntMatch = String(rawTitle || it.summary || "").match(/\((\d+)\s+resources?\)/i);
+        const resourceCount = Number(it.affected_resource_count || (resCntMatch ? resCntMatch[1] : 1)) || 1;
         const titleKo = hCleanParens(humanizeIncidentText(rawTitle) || `${vertKo} · ${resKo} 장애`);
-        const summaryKo = hCleanParens(humanizeIncidentText(it.summary || "실시간 운영 이력에서 확인된 운영 장애입니다."));
+        const parsedSum = parseIncidentSummaryParts(it.summary || "", titleKo, resKo, resourceCount);
+        const summaryKo = hCleanParens(parsedSum.summaryKo);
         const rawHyp = String(it.hypothesis || it.root_cause || "").trim();
         const hypothesisKo = rawHyp && rawHyp !== it.summary
           ? hCleanParens(humanizeIncidentText(rawHyp))
@@ -1006,11 +1025,12 @@
             })()
           : formatEventClockWithDate(it.opened_at);
         const slaText = `확인 이력 ${it.history_count || timeline.length}건`;
-        const rawSub = it.subscription || defaultSub;
+        const rawSub = String(it.subscription || "").trim();
         const realAgents = Array.isArray(it.involved_agents) && it.involved_agents.length
           ? Array.from(new Set(it.involved_agents.filter(Boolean)))
           : [it.lead_agent || "Heimdall"];
-        const lifecycleLow = String(it.lifecycle_state || it.status || st || "").toLowerCase();
+        // Prioritize explicit/triage-updated `st` (`it.state`) before upstream `lifecycle_state`/`status`
+        const lifecycleLow = String(st || it.lifecycle_state || it.status || "").toLowerCase();
         const linkedHilRef = it.linked_hil || it.approval_id || null;
         const needsApproval = !isResolved && (Boolean(linkedHilRef) || /approv|hil|waiting/.test(lifecycleLow));
         const isMitigating = !isResolved && !needsApproval && /mitigat|respond|execut|remediat/.test(lifecycleLow);
@@ -1049,10 +1069,26 @@
                     { n: "3. 대응", st: "wait", badge: "대기", tone: "neutral", who: hActor("Thor") },
                     { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
                   ];
+        const sevRank = sev === "critical" ? 1 : (sev === "high" ? 2 : (sev === "medium" ? 3 : 4));
+        const cleanTimeline = timeline.map((ev, tIdx) => ({
+          ...ev,
+          title: tIdx === 0 && !isResolved
+            ? (ev.catLabel && ev.catLabel !== "기록" ? `${ev.catLabel} · 장애 탐지 및 등록` : "보안·정책 기준 이탈 최초 탐지")
+            : hCleanParens(humanizeIncidentText(ev.title)),
+          detail: parseIncidentSummaryParts(ev.detail, titleKo, resKo, resourceCount).summaryKo,
+        }));
         return {
           id,
           rawTitle,
           rawSub,
+          openedMs: Number.isFinite(openedMs) ? openedMs : 0,
+          resourceCount,
+          sevRank,
+          ruleId: parsedSum.ruleId || it.rule_id || "",
+          ruleLabelKo: parsedSum.ruleLabelKo,
+          affectedText: parsedSum.affectedText,
+          owner: it.owner || "",
+          exemption: it.exemption || null,
           filterFacts: { severity: it.severity, status: st, scope: rawSub },
           canonicalId: it.canonical_incident_id || "",
           correlationId: it.correlation_id || "",
@@ -1091,7 +1127,7 @@
           ],
           aiSummary: `${vertKo} 영역의 ${resKo}에서 ${sevMeta.label}(${sevMeta.code}) 등급 장애가 확인되었습니다. ${summaryKo}`,
           phases,
-          timeline,
+          timeline: cleanTimeline,
         };
       });
       replaceArray(INCIDENTS, mapped);

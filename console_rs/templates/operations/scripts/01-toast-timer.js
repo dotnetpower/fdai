@@ -1044,7 +1044,129 @@
         const m = s.match(/(\d+)/);
         return `전체 ${m ? Number(m[1]).toLocaleString() : ""}개 리소스의 인벤토리 및 분석기 상태 점검을 완료했습니다.`;
       }
+      // Strip trailing redundant scope/resource/count parentheses from incident headlines
+      const stripped = s
+        .replace(/\s*\(scope-[0-9a-f]{8,}\)\s*$/i, "")
+        .replace(/\s*\(\d+\s+resources?\)\s*$/i, "")
+        .replace(/\s*\((?:no_diagnostic_settings|no_private_endpoint|https_only_disabled)\)\s*(?:\([^)]+\))?\s*$/i, "")
+        .trim();
+
+      const AZURE_POLICY_DEF_KO = {
+        "fc9b3da7-8347-4380-8e70-0a0361d8dedd": "Linux VM 컴퓨팅 보안 기준선 준수",
+        "fc4d8e41-e223-45ea-9bf5-eada37891d87": "VM·VMSS 호스트 기반 암호화(EncryptionAtHost)",
+        "fc5e4038-4584-4632-8c85-c0448d374b2c": "Azure Firewall 보호 구성",
+        "013e242c-8828-4970-87b3-ab247555486d": "VM Azure Backup 백업 활성화",
+        "090c7b07-b4ed-4561-ad20-e9075f3ccaff": "컨테이너 레지스트리(ACR) 취약점 평가",
+        "13a6c84f-49a5-410a-b5df-5b880c3fe009": "Linux VM 신뢰할 수 있는 부팅(Trusted Boot)",
+        "3ac7c827-eea2-4bde-acc7-9568cd320efa": "서버 시크릿 노출 점검",
+        "501541f7-f7e7-4cd6-868c-4190fdad3ac9": "서버 취약점 평가 적용",
+        "630c64f9-8b6b-4c64-b511-6544ceff6fd6": "Linux VM SSH 키 인증 강제",
+        "6ba6d016-e7c3-4842-b8f2-4992ebc0d72d": "VM 내 SQL Server 취약점 평가 조치",
+        "ae89ebca-1c92-4898-ac2c-9f63decb045c": "VM 게스트 구성(Guest Config) 확장 설치",
+        "ca88aadc-6e2b-416c-9de2-5a0f01d1693f": "Linux 디스크 암호화 구성",
+        "f85bf3e0-d513-442e-89c3-1784ad63382b": "VM 시스템 보안 업데이트 적용",
+      };
+      if (!window._fdaiAzurePolicyDefKo) window._fdaiAzurePolicyDefKo = AZURE_POLICY_DEF_KO;
+
+      const policyNonComp = s.match(/^Azure Policy NonCompliant:\s*([0-9a-f-]{8,36})(?:\s*\((\d+)\s+resources?\))?/i);
+      if (policyNonComp) {
+        const fullId = policyNonComp[1].toLowerCase();
+        const shortId = fullId.slice(0, 8);
+        const mapped = AZURE_POLICY_DEF_KO[fullId];
+        return mapped ? `${mapped} 미준수 (${shortId}…)` : `Azure Policy 정책 비준수 (${shortId}…)`;
+      }
+
+      // Common Microsoft Defender for Cloud & Azure security posture recommendations -> natural Korean
+      const defenderExact = [
+        [/^Microsoft Defender for Storage plan should be enabled with Malware Scanning and Sensitive Data Threat Detection/i, "스토리지용 Defender 플랜(악성코드 검사·민감 데이터 위협 탐지) 비활성화"],
+        [/^Microsoft Defender for Storage(?: plan)? should be enabled/i, "스토리지용 Microsoft Defender 보호 플랜 비활성화"],
+        [/^Microsoft Defender for servers should be enabled/i, "서버용 Microsoft Defender 보호 플랜 비활성화"],
+        [/^Microsoft Defender for open-source relational databases should be enabled/i, "오픈소스 관계형 DB용 Defender 보호 플랜 비활성화"],
+        [/^Microsoft Defender for Key Vault should be enabled/i, "Key Vault용 Microsoft Defender 보호 플랜 비활성화"],
+        [/^Microsoft Defender for Containers should be enabled/i, "컨테이너용 Microsoft Defender 보호 플랜 비활성화"],
+        [/^Microsoft Defender for App Service should be enabled/i, "App Service용 Microsoft Defender 보호 플랜 비활성화"],
+        [/^Microsoft Defender for Resource Manager should be enabled/i, "Resource Manager용 Microsoft Defender 보호 플랜 비활성화"],
+        [/^Microsoft Defender CSPM should be enabled/i, "Microsoft Defender CSPM(클라우드 보안 태세 관리) 비활성화"],
+        [/^Microsoft Defender for SQL should be enabled for unprotected PostgreSQL flexible servers/i, "PostgreSQL 유연한 서버용 SQL Defender 미적용"],
+        [/^Microsoft Defender for SQL should be enabled/i, "SQL용 Microsoft Defender 보호 플랜 비활성화"],
+        [/^Secure transfer to storage accounts should be enabled/i, "스토리지 계정 보안 전송(HTTPS) 비활성화"],
+        [/^Key Vault secrets should have an expiration date/i, "Key Vault 비밀 만료일 미설정"],
+        [/^Managed identity should be enabled on web apps/i, "웹 앱 관리 ID(Managed Identity) 비활성화"],
+        [/^Linux virtual machines should enable Azure Disk Encryption or EncryptionAtHost\.?/i, "Linux VM 디스크 암호화(ADE·호스트 암호화) 미적용"],
+        [/^postgresql-server\.high-availability\s*[\u2014-]\s*/i, "PostgreSQL 서버 고가용성(HA) 비활성화"],
+        [/^secret-store\.diagnostic-settings-required\s*[\u2014-]\s*/i, "Key Vault 진단 로그 설정 누락"],
+        [/^object-storage\.private-endpoint\.required\s*[\u2014-]\s*/i, "스토리지 계정 프라이빗 엔드포인트 미구성"],
+        [/^object-storage\.https-only\.required\s*[\u2014-]\s*/i, "스토리지 계정 HTTPS 전용 전송 비활성화"],
+      ];
+      for (const [rx, ko] of defenderExact) {
+        if (rx.test(stripped)) {
+          // Preserve trailing resource name if present like "(kv-fdairh2610-release)" on non-scope titles
+          const resTail = stripped.match(/\(([a-z0-9][a-z0-9._-]{2,})\)$/i);
+          if (resTail && !/^scope-/i.test(resTail[1]) && !/^\d+\s+resources?$/i.test(resTail[1])) {
+            return `${ko} · ${resTail[1]}`;
+          }
+          return ko;
+        }
+      }
+
+      // Generic "Microsoft Defender for <X> should be enabled" fallback
+      const defGen = stripped.match(/^Microsoft Defender for ([^|(]+?)(?:\s+plan)?\s+should be enabled/i);
+      if (defGen) {
+        return `${defGen[1].trim()}용 Microsoft Defender 보호 플랜 비활성화`;
+      }
+
+      const ruleFrag = stripped.replace(/\bRule:\s*defender\.assessment\.([a-z0-9-]+)/gi, (_m, slug) => {
+        const words = String(slug).split("-").filter(Boolean);
+        if (words.length > 5 && words[words.length - 1].length <= 2) words.pop();
+        return `Defender 보안 태세 규칙(${words.join(" ")})`;
+      });
+      if (ruleFrag !== stripped) return ruleFrag;
+      return stripped;
+    }
+
+    function formatScopeLabelKo(raw) {
+      const s = String(raw || "").trim();
+      const m = s.match(/^scope-([0-9a-f]{6,})/i);
+      if (m) return `구독 범위 (${m[1].slice(0, 8)})`;
       return s;
+    }
+
+    function parseIncidentSummaryParts(rawSummary, titleKo, resLabel, resourceCount) {
+      const raw = String(rawSummary || "").trim();
+      const parts = raw.split(/\s*\|\s*/).map((p) => p.trim()).filter(Boolean);
+      let ruleId = "";
+      let ruleLabelKo = "";
+      let affectedText = "";
+      for (const p of parts) {
+        const rm = p.match(/^Rule:\s*(.+)$/i);
+        if (rm) {
+          ruleId = rm[1].trim();
+          if (/^defender\.assessment\./i.test(ruleId)) ruleLabelKo = "Defender 보안 태세 점검";
+          else if (/^azure-policy\./i.test(ruleId)) ruleLabelKo = `Azure Policy 정책 점검 (${ruleId.replace(/^azure-policy\./i, "").slice(0, 8)}…)`;
+          else if (/^postgresql-server\.high-availability/i.test(ruleId)) ruleLabelKo = "PostgreSQL 고가용성(HA) 기준";
+          else if (/^secret-store\.diagnostic-settings/i.test(ruleId)) ruleLabelKo = "Key Vault 진단 설정 기준";
+          else if (/^object-storage\.private-endpoint/i.test(ruleId)) ruleLabelKo = "스토리지 프라이빗 엔드포인트 기준";
+          else if (/^object-storage\.https-only/i.test(ruleId)) ruleLabelKo = "스토리지 HTTPS 전용 전송 기준";
+          else ruleLabelKo = ruleId;
+        }
+        const am = p.match(/^Affected\s+resources?\s*\((\d+)\)\s*:\s*(.*)$/i);
+        if (am) {
+          const cnt = Number(am[1]) || resourceCount || 1;
+          const target = formatScopeLabelKo(am[2].trim()) || resLabel;
+          affectedText = `${cnt.toLocaleString()}개 대상 (${target})`;
+        }
+      }
+      const hasPipe = parts.length > 1 || /\bRule:/i.test(raw) || /\bAffected\s+resources?/i.test(raw);
+      const cntNum = Number(resourceCount) || 1;
+      const cleanSummaryKo = hasPipe
+        ? `${resLabel}에서 '${titleKo}' 항목이 탐지되었습니다. (영향 대상 ${cntNum.toLocaleString()}건${ruleLabelKo ? ` · ${ruleLabelKo}` : ""})`
+        : (humanizeIncidentText(raw) || "실시간 운영 이력에서 확인된 운영 장애입니다.");
+      return {
+        summaryKo: cleanSummaryKo,
+        ruleId,
+        ruleLabelKo: ruleLabelKo || "실시간 운영·보안 관측 규칙",
+        affectedText: affectedText || `${cntNum.toLocaleString()}개 대상 (${resLabel})`,
+      };
     }
 
     function buildTablePager(totalRows, pageSize, currentPage, onPageChange, opts) {

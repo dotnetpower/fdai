@@ -603,12 +603,37 @@ fn merge_evals(evals: Vec<Option<LiveControlEvaluation>>, agent: &'static str, r
     })
 }
 
+fn port_spec_includes_risky(spec: &str) -> bool {
+    const RISKY_PORTS: &[u16] = &[22, 3389, 5432, 1433, 3306, 6379];
+    let trimmed = spec.trim();
+    if trimmed == "*" {
+        return true;
+    }
+    if let Some((start_s, end_s)) = trimmed.split_once('-') {
+        if let (Ok(lo), Ok(hi)) = (start_s.trim().parse::<u16>(), end_s.trim().parse::<u16>()) {
+            let (a, b) = if lo <= hi { (lo, hi) } else { (hi, lo) };
+            return RISKY_PORTS.iter().any(|&rp| rp >= a && rp <= b);
+        }
+        return false;
+    }
+    if let Ok(port) = trimmed.parse::<u16>() {
+        return RISKY_PORTS.contains(&port);
+    }
+    false
+}
+
 fn is_nsg_safe_from_open_mgmt(top: &Value, inner: &Value) -> Option<bool> {
     let rules = inner
         .get("securityRules")
         .and_then(Value::as_array)
         .or_else(|| top.get("inbound_security_rules").and_then(Value::as_array))
         .or_else(|| top.get("security_rules").and_then(Value::as_array))?;
+    let is_open_src = |src: &str| {
+        matches!(
+            src.trim(),
+            "*" | "Internet" | "internet" | "0.0.0.0/0" | "Any" | "any" | "::/0"
+        )
+    };
     for rule in rules {
         let props = rule.get("properties").unwrap_or(rule);
         let access = props.get("access").and_then(Value::as_str).unwrap_or("");
@@ -620,8 +645,16 @@ fn is_nsg_safe_from_open_mgmt(top: &Value, inner: &Value) -> Option<bool> {
             .get("sourceAddressPrefix")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let any_src = matches!(src, "*" | "Internet" | "0.0.0.0/0" | "Any" | "any");
-        if !any_src {
+        let srcs_any = props
+            .get("sourceAddressPrefixes")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .any(is_open_src)
+            })
+            .unwrap_or(false);
+        if !is_open_src(src) && !srcs_any {
             continue;
         }
         let dst_port = props
@@ -633,12 +666,9 @@ fn is_nsg_safe_from_open_mgmt(top: &Value, inner: &Value) -> Option<bool> {
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_str).collect::<Vec<_>>())
             .unwrap_or_default();
-        let risky_port = |p: &str| {
-            matches!(p, "*" | "22" | "3389" | "5432" | "1433" | "3306" | "6379")
-                || p.contains("22")
-                || p.contains("3389")
-        };
-        if risky_port(dst_port) || dst_ports.iter().any(|p| risky_port(p)) {
+        if port_spec_includes_risky(dst_port)
+            || dst_ports.iter().any(|p| port_spec_includes_risky(p))
+        {
             return Some(false);
         }
     }
@@ -651,14 +681,30 @@ fn eval_storage_https_and_tls(onto_index: &GovernanceOntologyIndex) -> Option<Li
         &["object-storage"],
         "fdai.pantheon.tyr",
         "Storage Account HTTPS 전용 및 최소 TLS 1.2 실측 속성 평가",
-        |_, _, inner| {
+        |_, top, inner| {
             let https = inner.get("supportsHttpsTrafficOnly").and_then(Value::as_bool);
             let tls = inner.get("minimumTlsVersion").and_then(Value::as_str);
             if https.is_none() && tls.is_none() {
                 return None;
             }
+            let tls_ok = tls
+                .map(|t| t.eq_ignore_ascii_case("TLS1_2") || t.eq_ignore_ascii_case("TLS1_3"))
+                .unwrap_or(true);
+            let is_nfs_storage = inner
+                .get("isNfsV3Enabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || top
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .map(|k| k.eq_ignore_ascii_case("FileStorage"))
+                    .unwrap_or(false);
+            if is_nfs_storage && https == Some(false) {
+                // Azure ARM forbids supportsHttpsTrafficOnly=true on NFS FileStorage/NFSv3 accounts:
+                // abstain rather than emit a false positive when TLS floor is compliant.
+                return if tls_ok { None } else { Some(false) };
+            }
             let https_ok = https.unwrap_or(true);
-            let tls_ok = tls.map(|t| t.eq_ignore_ascii_case("TLS1_2") || t.eq_ignore_ascii_case("TLS1_3")).unwrap_or(true);
             Some(https_ok && tls_ok)
         },
     )
@@ -737,13 +783,15 @@ fn eval_storage_public_network(onto_index: &GovernanceOntologyIndex) -> Option<L
                 .and_then(Value::as_str)
                 .map(|a| a.eq_ignore_ascii_case("Deny"))
                 .unwrap_or(false);
-            if blob_pub.is_none() && pna.is_none() && pe_cnt == 0 {
+            if blob_pub.is_none() && pna.is_none() && pe_cnt == 0 && !acl_deny {
                 return None;
             }
             let no_anon_blob = blob_pub.map(|b| !b).unwrap_or(true);
-            let net_private = pna.map(|p| p.eq_ignore_ascii_case("Disabled")).unwrap_or(false)
-                || pe_cnt > 0
-                || acl_deny;
+            let pna_disabled = pna.map(|p| p.eq_ignore_ascii_case("Disabled")).unwrap_or(false);
+            let pna_explicit_enabled = pna.map(|p| p.eq_ignore_ascii_case("Enabled")).unwrap_or(false);
+            // A Private Endpoint alone does NOT block public internet ingress when PublicNetworkAccess is
+            // explicitly Enabled and networkAcls.defaultAction is Allow.
+            let net_private = pna_disabled || acl_deny || (pe_cnt > 0 && !pna_explicit_enabled);
             Some(no_anon_blob && net_private)
         },
     )
@@ -811,7 +859,9 @@ fn eval_kv_private_endpoint(onto_index: &GovernanceOntologyIndex) -> Option<Live
                 .and_then(Value::as_str)
                 .map(|a| a.eq_ignore_ascii_case("Deny"))
                 .unwrap_or(false);
-            Some(pe_cnt > 0 || pna.map(|p| p.eq_ignore_ascii_case("Disabled")).unwrap_or(false) || acl_deny)
+            let pna_disabled = pna.map(|p| p.eq_ignore_ascii_case("Disabled")).unwrap_or(false);
+            let pna_explicit_enabled = pna.map(|p| p.eq_ignore_ascii_case("Enabled")).unwrap_or(false);
+            Some(pna_disabled || acl_deny || (pe_cnt > 0 && !pna_explicit_enabled))
         },
     )
 }
@@ -1803,5 +1853,51 @@ mod tests {
             shield_outcomes: &empty_so,
         });
         assert!(strat.is_none());
+    }
+
+    #[test]
+    fn live_evaluator_prevents_nsg_nfs_and_public_access_false_positives_and_negatives() {
+        // 1) NSG: port 5222 / 8220 must NOT false-positive on "22"; range 20-25 and sourceAddressPrefixes MUST be caught.
+        let nsg_safe = json!({
+            "securityRules": [
+                { "properties": { "access": "Allow", "direction": "Inbound", "sourceAddressPrefix": "Internet", "destinationPortRange": "5222" } },
+                { "properties": { "access": "Allow", "direction": "Inbound", "sourceAddressPrefix": "*", "destinationPortRanges": ["8220", "13389"] } }
+            ]
+        });
+        assert_eq!(is_nsg_safe_from_open_mgmt(&json!({}), &nsg_safe), Some(true));
+
+        let nsg_range_vuln = json!({
+            "securityRules": [
+                { "properties": { "access": "Allow", "direction": "Inbound", "sourceAddressPrefixes": ["10.0.0.0/8", "0.0.0.0/0"], "destinationPortRange": "20-25" } }
+            ]
+        });
+        assert_eq!(is_nsg_safe_from_open_mgmt(&json!({}), &nsg_range_vuln), Some(false));
+
+        // 2) NFS FileStorage account with httpsOnly=false + TLS1_2 must abstain (not false-positive fail).
+        let nfs_idx = make_index(vec![
+            (
+                "stfdaipgnfsddcc51",
+                "object-storage",
+                json!({
+                    "kind": "FileStorage",
+                    "properties": {
+                        "supportsHttpsTrafficOnly": false,
+                        "minimumTlsVersion": "TLS1_2",
+                        "allowBlobPublicAccess": false,
+                        "publicNetworkAccess": "Enabled",
+                        "privateEndpointConnections": [{ "id": "pe-1" }],
+                        "networkAcls": { "defaultAction": "Allow" }
+                    }
+                }),
+            ),
+        ]);
+        // HTTPS-only abstains on NFS FileStorage when TLS1_2 is met
+        let https_eval = eval_storage_https_and_tls(&nfs_idx);
+        assert!(https_eval.is_none(), "NFS FileStorage should abstain instead of false-positive violation");
+
+        // 3) PublicNetworkAccess=Enabled + defaultAction=Allow + PE must STILL be flagged (no false negative).
+        let pub_eval = eval_storage_public_network(&nfs_idx).expect("public network check should evaluate");
+        assert_eq!(pub_eval.violated, 1);
+        assert_eq!(pub_eval.compliant, 0);
     }
 }

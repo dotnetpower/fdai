@@ -1,0 +1,189 @@
+//! SRP submodule `hil_queue` split from `operations`.
+
+#[allow(unused_imports)]
+use super::*;
+
+pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
+    let cnt_sql = "SELECT count(*), \
+                   COUNT(*) FILTER ( \
+                     WHERE COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
+                       AND NOT ( \
+                         COALESCE(kv.value->'approval_context'->>'expires_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
+                         AND (kv.value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
+                       ) \
+                       AND NOT EXISTS ( \
+                         SELECT 1 FROM state_kv dec \
+                         WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
+                       ) \
+                   ) \
+                   FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'";
+    let sql = "SELECT key, value::text, \
+               to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+               CASE \
+                 WHEN COALESCE(value->'approval_context'->>'expires_at', '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' \
+                  AND (value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
+                 THEN 'true' ELSE 'false' \
+               END \
+               FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 60";
+    let dec_sql = "SELECT key, value::text, \
+                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+                   FROM state_kv WHERE (key LIKE 'console_v1:operations:hil_decision:%' OR key LIKE 'console_v4:operations:hil_decision:%') \
+                   ORDER BY updated_at DESC LIMIT 60";
+    let audit_sql = "SELECT seq, COALESCE(correlation_id, ''), \
+                     COALESCE(entry->>'approval_id', ''), \
+                     COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', '') \
+                     FROM audit_log WHERE action_kind LIKE 'hil.%' OR action_kind LIKE 'approval%' \
+                     ORDER BY seq DESC LIMIT 120";
+    let (Ok(cnt_res), Ok(res), dec_res, audit_res) = tokio::join!(
+        db.query_single_readonly(cnt_sql),
+        db.query_single_readonly(sql),
+        db.query_single_readonly(dec_sql),
+        db.query_single_readonly(audit_sql),
+    ) else {
+        return db.not_measured(
+            "operations",
+            "/api/v1/operations/hil-queue",
+            "postgres_unreachable",
+        );
+    };
+
+    let mut audit_seq_by_corr: BTreeMap<String, i64> = BTreeMap::new();
+    let mut audit_seq_by_approval: BTreeMap<String, i64> = BTreeMap::new();
+    let mut audit_seq_by_target: BTreeMap<String, i64> = BTreeMap::new();
+    if let Ok(arows) = audit_res {
+        for r in &arows.rows {
+            if let Some(seq) = cell_i64(r, 0) {
+                let corr = cell_str(r, 1);
+                if !corr.is_empty() {
+                    audit_seq_by_corr.entry(corr).or_insert(seq);
+                }
+                let appr = cell_str(r, 2);
+                if !appr.is_empty() {
+                    audit_seq_by_approval.entry(appr).or_insert(seq);
+                }
+                let tgt = cell_str(r, 3);
+                if !tgt.is_empty() {
+                    audit_seq_by_target.entry(tgt).or_insert(seq);
+                }
+            }
+        }
+    }
+
+    let total_count = cnt_res
+        .rows
+        .first()
+        .and_then(|r| cell_i64(r, 0))
+        .unwrap_or(0);
+    let pending_count = cnt_res
+        .rows
+        .first()
+        .and_then(|r| cell_i64(r, 1))
+        .unwrap_or(0);
+
+    let mut decisions_map: BTreeMap<String, Value> = BTreeMap::new();
+    if let Ok(drows) = dec_res {
+        for r in &drows.rows {
+            let v = parse_json_cell(r, 1);
+            let aid = str_field(&v, &["approval_id"]);
+            if !aid.is_empty() {
+                decisions_map.insert(
+                    aid,
+                    json!({
+                        "decision": str_field(&v, &["decision"]),
+                        "reason": str_field(&v, &["reason"]),
+                        "actor": str_field(&v, &["actor"]),
+                        "recorded_at": cell_str(r, 2)
+                    }),
+                );
+            }
+        }
+    }
+
+    let items: Vec<Value> = res
+        .rows
+        .iter()
+        .map(|row| {
+            let key = cell_str(row, 0);
+            let parsed = parse_json_cell(row, 1);
+            let updated_at = cell_str(row, 2);
+            let approval_id = {
+                let id = str_field(&parsed, &["approval_id"]);
+                if id.is_empty() {
+                    key.strip_prefix("hil_park:").unwrap_or(&key).to_string()
+                } else {
+                    id
+                }
+            };
+            let local_decision = decisions_map.get(&approval_id).cloned().unwrap_or(Value::Null);
+            let is_expired_row = cell_str(row, 3) == "true";
+            let raw_status = if !local_decision.is_null() {
+                str_field(&local_decision, &["decision"])
+            } else {
+                str_field(&parsed, &["status"])
+            };
+            let is_terminal = matches!(
+                raw_status.trim().to_ascii_lowercase().as_str(),
+                "approved"
+                    | "approve"
+                    | "approved_ready_to_execute"
+                    | "rejected"
+                    | "reject"
+                    | "expired"
+                    | "resolved"
+                    | "completed"
+                    | "cancelled"
+                    | "closed"
+            );
+            let status = if !is_terminal && is_expired_row {
+                "expired".to_string()
+            } else if raw_status.is_empty() {
+                "pending".to_string()
+            } else {
+                raw_status
+            };
+            let correlation_id = str_field(&parsed, &["correlation_id"]);
+            let target_ref = str_field(&parsed, &["action", "target_resource_ref"]);
+            let audit_seq = audit_seq_by_approval
+                .get(&approval_id)
+                .copied()
+                .or_else(|| audit_seq_by_corr.get(&correlation_id).copied())
+                .or_else(|| audit_seq_by_target.get(&target_ref).copied());
+            json!({
+                "key": key,
+                "approval_id": approval_id,
+                "audit_seq": audit_seq,
+                "rule_id": str_field(&parsed, &["rule_id"]),
+                "category": str_field(&parsed, &["category"]),
+                "severity": str_field(&parsed, &["severity"]),
+                "status": status,
+                "expired": !is_terminal && is_expired_row,
+                "action_type": str_field(&parsed, &["action_type"]),
+                "mode": str_field(&parsed, &["action", "mode"]),
+                "target_resource_ref": target_ref,
+                "correlation_id": correlation_id,
+                "submitter_oid": str_field(&parsed, &["submitter_oid"]),
+                "parked_at": str_field(&parsed, &["parked_at"]),
+                "quorum_required": str_field(&parsed, &["effective_quorum_required"]),
+                "idempotency_key": str_field(&parsed, &["idempotency_key"]),
+                "rollback_ref": str_field(&parsed, &["action", "rollback_ref"]),
+                "stop_condition": parsed.pointer("/action/stop_condition").cloned().unwrap_or(Value::Null),
+                "blast_radius": parsed.pointer("/action/blast_radius").cloned().unwrap_or(Value::Null),
+                "approval_context": parsed.get("approval_context").cloned().unwrap_or(Value::Null),
+                "local_decision": local_decision,
+                "updated_at": updated_at
+            })
+        })
+        .collect();
+
+    let private_aks = crate::repos::private_aks::fetch_private_aks_proposals(db).await;
+
+    json!({
+        "measurement_status": "measured",
+        "source": "postgres-direct",
+        "total_count": total_count,
+        "pending_count": pending_count,
+        "count": items.len(),
+        "items": items,
+        "private_aks_proposals": private_aks,
+    })
+}
