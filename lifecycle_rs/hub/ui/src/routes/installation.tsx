@@ -127,7 +127,7 @@ export function InstallationPage({ installationId }: { installationId: string })
         return (
           <>
             <div class="crumb">
-              <Link href={installationsPath()}>{tr(locale, "Installations", "설치 환경")}</Link> ›{" "}
+              <Link href={installationsPath()}>{tr(locale, "Installations", "설치 현황")}</Link> ›{" "}
               {installation.installation_id}
             </div>
             <div class="m-head">

@@ -80,6 +80,44 @@ fn sync_hub_entra_updates_workstation_session_on_account_switch_and_preserves_ms
         None,
     );
     assert_eq!(tel_fallback["operator_user"], "msal-admin@example.com");
+
+    // VM Managed Identity must NEVER overwrite human Entra ID operator session
+    let uami_acct = json!({
+        "id": "sub-mi",
+        "name": "VM Sub",
+        "tenant_id": "22222222-2222-2222-2222-222222222222",
+        "user": "userAssignedIdentity",
+        "is_managed_identity": true,
+        "assigned_identity_info": "MSI@50342",
+        "state": "Enabled",
+    });
+    sync_hub_entra_from_account(&hub, &uami_acct);
+    assert_eq!(
+        hub.entra_session
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|s| s.principal.clone()))
+            .as_deref(),
+        Some("msal-admin@example.com")
+    );
+    let tel_uami = build_bootstrap_telemetry_with_permissions(
+        Some("msal-admin@example.com"),
+        Some("entra-msal-pkce"),
+        &[uami_acct.clone()],
+        "container-apps",
+        "koreacentral",
+        None,
+    );
+    assert_eq!(tel_uami["is_managed_identity"], true);
+    assert_eq!(tel_uami["azure_account_type"], "managed_identity");
+    assert_eq!(tel_uami["operator_user"], "msal-admin@example.com");
+
+    // When no human Entra session exists, UAMI must leave hub.entra_session empty
+    if let Ok(mut g) = hub.entra_session.write() {
+        *g = None;
+    }
+    sync_hub_entra_from_account(&hub, &uami_acct);
+    assert!(hub.entra_session.read().ok().and_then(|g| g.clone()).is_none());
 }
 
 #[test]

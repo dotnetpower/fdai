@@ -1384,8 +1384,9 @@ pub fn probe_workstation_azure_accounts(
 
 pub use crate::hub_bootstrap_identity::{
     account_identity_key, extract_jwt_oid_claim, is_managed_identity_account,
-    parse_device_code_prompt, probe_active_principal_oid, run_az_login_interactive,
-    run_az_login_managed_identity, validate_managed_identity_id,
+    is_managed_identity_principal, parse_device_code_prompt, probe_active_principal_oid,
+    run_az_login_interactive, run_az_login_managed_identity, sync_hub_entra_from_account,
+    validate_managed_identity_id,
 };
 
 pub async fn probe_active_azure_accounts() -> Vec<Value> {
@@ -1497,16 +1498,32 @@ pub fn build_bootstrap_telemetry_with_permissions(
     probe: Option<&crate::hub_bootstrap_permissions::AzurePermissionsProbe>,
 ) -> Value {
     let account = accounts.first();
+    let is_mi = account.is_some_and(is_managed_identity_account);
     let account_user = account
         .and_then(|a| a.get("user"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let operator_user = account_user.or_else(|| {
-        entra_principal
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    });
+    let human_entra_user = entra_principal
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !is_managed_identity_principal(s));
+    let operator_user = if is_mi {
+        human_entra_user.or(account_user)
+    } else {
+        account_user.or(human_entra_user)
+    };
+    let managed_identity_info = account
+        .and_then(|a| a.get("assigned_identity_info"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let azure_account_type = if is_mi {
+        "managed_identity"
+    } else if account_user.is_some() {
+        "user"
+    } else {
+        "none"
+    };
     let sub_enabled = account
         .and_then(|a| a.get("state"))
         .and_then(Value::as_str)
@@ -1565,38 +1582,16 @@ pub fn build_bootstrap_telemetry_with_permissions(
     };
     json!({
         "operator_user": operator_user,
+        "azure_account_user": account_user,
+        "azure_account_type": azure_account_type,
+        "is_managed_identity": is_mi,
+        "managed_identity_info": managed_identity_info,
         "auth_method": entra_auth_method,
         "runtime_platform": runtime_platform,
         "region": region,
         "execute_live_enabled": is_live_bootstrap_execute_enabled(),
         "permissions": permissions,
     })
-}
-
-pub fn sync_hub_entra_from_account(hub: &LifecycleHubState, account: &Value) {
-    let user = account.get("user").and_then(Value::as_str).unwrap_or("").trim();
-    let tid = account.get("tenant_id").and_then(Value::as_str).unwrap_or("").trim();
-    if user.is_empty() {
-        return;
-    }
-    if let Ok(mut guard) = hub.entra_session.write() {
-        let should_sync = guard.as_ref().is_none_or(|existing| {
-            existing.auth_method == "entra-workstation"
-                && (!existing.principal.eq_ignore_ascii_case(user)
-                    || (!tid.is_empty() && !existing.tenant_id.eq_ignore_ascii_case(tid)))
-        });
-        if should_sync {
-            let sub_name = account.get("name").and_then(Value::as_str).unwrap_or("").trim();
-            let display = if sub_name.is_empty() { user.to_string() } else { format!("{user} ({sub_name})") };
-            *guard = Some(ActiveEntraSession {
-                principal: user.to_string(),
-                display_name: display,
-                tenant_id: if tid.is_empty() { String::from("00000000-0000-0000-0000-000000000000") } else { tid.to_string() },
-                auth_method: String::from("entra-workstation"),
-                signed_in_at: format_unix_rfc3339(now_unix_secs()),
-            });
-        }
-    }
 }
 
 #[must_use]

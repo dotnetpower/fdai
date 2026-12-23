@@ -34,7 +34,12 @@ export function OnboardingLaunchpad({
   const remoteMode = Boolean(setupStatus?.remote_mode);
   const pendingCount = setupStatus?.pending_count ?? 0;
   const catalogConfigured = setupStatus?.catalog_configured ?? false;
-  const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session);
+  const rawPrincipal = entraStatus?.session?.principal?.trim() ?? "";
+  const isMiPrincipal =
+    rawPrincipal.toLowerCase() === "userassignedidentity" ||
+    rawPrincipal.toLowerCase() === "systemassignedidentity" ||
+    rawPrincipal.toLowerCase().startsWith("msi@");
+  const signedIn = Boolean(entraStatus?.authenticated && entraStatus.session && !isMiPrincipal);
   const hubBase = releaseHubOrigin.trim().replace(/\/+$/, "") || "https://hub.msfdai.com";
   const localBootstrapCli = installerBinariesAvailable
     ? `curl -fsSL ${hubBase}/install | sh -s -- --tool fdai-hub --modify-path && "$HOME/.local/bin/fdai-hub" start --release-hub ${hubBase}`
@@ -106,7 +111,7 @@ export function OnboardingLaunchpad({
               </button>
             ) : (
               <button type="button" class="lc-text-btn" onClick={openEntraLoginDialog}>
-                {tr(locale, "Link Entra ID for audit attribution (optional) ->", "감사 귀속용 Entra ID 연결 (선택) ->")}
+                {tr(locale, "Link Entra ID for audit attribution (optional) →", "감사 귀속용 Entra ID 연결 (선택) →")}
               </button>
             )}
           </div>
@@ -145,8 +150,8 @@ export function OnboardingLaunchpad({
             )}
             <Link href="/catalog" class="lc-text-link">
               {catalogConfigured
-                ? tr(locale, "Connection settings ->", "연결 설정 ->")
-                : tr(locale, "Configure connection ->", "연결 및 승인 설정 ->")}
+                ? tr(locale, "Connection settings →", "연결 설정 →")
+                : tr(locale, "Configure connection →", "연결 및 승인 설정 →")}
             </Link>
           </div>
         </div>
@@ -187,19 +192,19 @@ export function OnboardingLaunchpad({
             {bootstrapAvailable
               ? tr(
                   locale,
-                  "Deploy signed FDAI Console + same-region PostgreSQL on AKS or ACA. Starts with local az login only — no Hub Entra ID sign-in required.",
-                  "서명된 FDAI Console과 동일 리전 PostgreSQL을 AKS 또는 ACA에 새로 배포합니다. Hub Entra ID 로그인 없이 로컬 az login만으로 바로 시작할 수 있습니다.",
+                  "Deploy signed FDAI Console + same-region PostgreSQL on AKS or ACA. Starts with local az login or Azure VM UAMI — no Hub Entra ID sign-in required.",
+                  "서명된 FDAI Console과 동일 리전 PostgreSQL을 AKS 또는 ACA에 새로 배포합니다. Hub Entra ID 로그인 없이 로컬 az login 또는 Azure VM UAMI로 바로 시작할 수 있습니다.",
                 )
               : tr(
                   locale,
-                  "Browser bootstrap (/setup) is disabled in remote Hub mode by security policy. Run fdai-hub locally on your workstation to execute the first Azure install.",
-                  "원격 허브 모드에서는 보안 정책상 브라우저 직접 설치(/setup)가 비활성 상태입니다. 로컬 PC에서 fdai-hub를 실행해 최초 설치를 진행하세요.",
+                  "Browser setup wizard is disabled in remote Hub mode by security policy. Run fdai-hub locally on your workstation to execute the first Azure install.",
+                  "원격 허브 모드에서는 보안 정책상 웹 설치 마법사가 비활성 상태입니다. 로컬 PC에서 fdai-hub를 실행해 최초 설치를 진행하세요.",
                 )}
           </p>
           <p class="lc-boundary-note">
             {tr(
               locale,
-              "Boundary: Completing Azure setup opens your FDAI Console immediately, without auto-enrolling the cluster into Lifecycle Hub.",
+              "Boundary: Completing FDAI setup opens your FDAI Console immediately, without auto-enrolling the cluster into Lifecycle Hub.",
               "경계 안내: 설치가 끝나면 FDAI Console을 바로 열 수 있으며, Lifecycle Hub 중앙 업그레이드 등록(Enrollment)은 별도 승인 단계입니다.",
             )}
           </p>
@@ -216,7 +221,7 @@ export function OnboardingLaunchpad({
                   openSetupWizardModal({ lang: locale });
                 }}
               >
-                {tr(locale, "Start Azure Setup Wizard", "Azure 설치 마법사 시작")}
+                {tr(locale, "Start FDAI Setup Wizard", "FDAI 설치 마법사 시작")}
               </a>
               <Link href={deployPath({ mode: "bootstrap" })} class="btn">
                 {tr(locale, "Preview options & CLI", "옵션 · CLI 미리보기")}
@@ -320,7 +325,7 @@ export function OnboardingLaunchpad({
           {tr(locale, "Configure Release Hub & trust pin", "Release Hub 연결 · 신뢰 고정")}
         </Link>
         <Link href={updatesPath()}>{tr(locale, "Inspect signed updates", "서명 업데이트 상태 보기")}</Link>
-        <Link href={auditPath()}>{tr(locale, "Audit log", "운영 이력")}</Link>
+        <Link href={auditPath()}>{tr(locale, "Audit log", "감사 이력")}</Link>
       </footer>
     </div>
   );

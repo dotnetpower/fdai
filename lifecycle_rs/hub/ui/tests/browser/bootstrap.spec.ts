@@ -379,10 +379,10 @@ test("English fallback, Korean selector, long content, keyboard and desktop geom
   const app = await fixture(page);
   await app.open();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
-  await expect(page.getByRole("heading", { name: "Set up FDAI in Azure" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "FDAI Setup Wizard" })).toBeVisible();
   await page.locator("#locale").selectOption("ko");
   await expect(page.locator("html")).toHaveAttribute("lang", "ko");
-  await expect(page.getByRole("heading", { name: "Azure에 FDAI 설치" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "FDAI 설치 마법사" })).toBeVisible();
   await page.locator("#wizard-prev-btn").focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("#account-connected-badge")).toBeVisible();
@@ -492,7 +492,7 @@ test("shared Hub locale and theme carry into the wizard and back, with Korean st
   await expect(page.locator("#message")).toContainText("1단계에서");
   await expect(page.locator("#message")).not.toContainText("Sign in to Azure");
   await expect(page.locator("a.back-hub-link")).toHaveAttribute("href", "/installations");
-  await expect(page.locator("a.back-hub-link")).toContainText("설치 환경");
+  await expect(page.locator("a.back-hub-link")).toContainText("설치 현황");
 
   await page.locator("#theme-toggle").click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -1285,4 +1285,131 @@ test("failed installation surfaces stage checkpoint and resumes in place without
   await expect(page.locator("#provision-stages li").nth(0)).toHaveClass(/provision-stage--skipped/);
   await expect(page.locator("#provision-stages li").nth(2)).toHaveClass(/provision-stage--active/);
 });
+
+test("UAMI vs User Entra ID cards, live progress indicators, and read-only step inspection while working", async ({ page }) => {
+  const uamiAccount = {
+    id: "00000000-0000-0000-0000-000000000099",
+    name: "ME-MngEnv-Test",
+    tenant_id: "11111111-1111-1111-1111-111111111111",
+    user: "userAssignedIdentity",
+    is_managed_identity: true,
+    assigned_identity_info: "MSI@50342",
+    state: "Enabled",
+  };
+  const stageTimings = [
+    { id: "providers_rg", index: 1, title: "Providers & Resource Group", title_ko: "리소스 공급자 및 리소스 그룹", status: "completed", start_time: "20:00:00", end_time: "20:00:20", duration: "20s" },
+    { id: "acr_images", index: 2, title: "ACR & Container Images", title_ko: "ACR 및 컨테이너 이미지 준비", status: "completed", start_time: "20:00:20", end_time: "20:02:00", duration: "1m 40s" },
+    { id: "identities_rbac", index: 3, title: "Managed Identities & RBAC", title_ko: "관리 ID 및 RBAC 권한 부여", status: "completed", start_time: "20:02:00", end_time: "20:02:30", duration: "30s" },
+    { id: "database", index: 4, title: "Database Provisioning", title_ko: "데이터베이스 프로비저닝", status: "completed", start_time: "20:02:30", end_time: "20:04:00", duration: "1m 30s" },
+    { id: "entra_app", index: 5, title: "Entra ID Authentication", title_ko: "Entra ID 인증 앱 구성", status: "completed", start_time: "20:04:00", end_time: "20:04:20", duration: "20s" },
+    { id: "runtime_infra", index: 6, title: "Network & Runtime Infrastructure", title_ko: "네트워크 및 런타임 인프라", status: "active", start_time: "20:04:20", end_time: null, duration: null },
+    { id: "db_migrations", index: 7, title: "Database Schema Migrations", title_ko: "데이터베이스 마이그레이션", status: "pending", start_time: null, end_time: null, duration: null },
+    { id: "workloads_verify", index: 8, title: "Workloads & Readiness Verification", title_ko: "워크로드 배포 및 정상 동작 검증", status: "pending", start_time: null, end_time: null, duration: null },
+  ];
+  const deployStages = stageTimings.map((t) => ({
+    id: t.id,
+    title: t.title,
+    title_ko: t.title_ko,
+    desc: t.title,
+    desc_ko: t.title_ko,
+  }));
+  const app = await fixture(page, {
+    ...idle(),
+    accounts: [],
+    guided_profile: { ...idle().guided_profile, default_lang: "ko" },
+  });
+  await app.open();
+
+  // Step 1: FDAI branding + explicit User Entra ID vs VM UAMI mode cards
+  await expect(page.getByRole("heading", { name: "FDAI 설치 마법사" })).toBeVisible();
+  await expect(page.locator("#card-auth-user")).toHaveClass(/is-selected/);
+  await expect(page.locator("#uami-guidance-box")).toBeHidden();
+  await page.locator("#card-auth-uami").click();
+  await expect(page.locator("#card-auth-uami")).toHaveClass(/is-selected/);
+  await expect(page.locator("#uami-guidance-box")).toBeVisible();
+  await expect(page.locator("#managed-identity-id")).toBeVisible();
+  await expect(page.locator("#login")).toHaveText("VM 관리 ID(UAMI)로 연결");
+
+  // Transition to active deployment running at stage 6/8 via UAMI
+  app.set({
+    ...idle(),
+    phase: "working",
+    request_id: "req-live-uami",
+    action: "install",
+    accounts: [uamiAccount],
+    guided_profile: { ...idle().guided_profile, default_lang: "ko" },
+    message: "[6/8] Network & Runtime Infrastructure (job-live-1)",
+    telemetry: {
+      operator_user: "userAssignedIdentity",
+      is_managed_identity: true,
+      azure_account_type: "managed_identity",
+      execute_live_enabled: true,
+      region: "koreacentral",
+      runtime_platform: "container-apps",
+      total_duration: "4m 20s",
+      deploy_stages: deployStages,
+      permissions: {
+        verified: false,
+        probed: true,
+        split_privilege_mode: true,
+        subscription_role: "verified",
+        rbac_delegation: "verified",
+        entra_directory: "handoff_required",
+        policy_and_providers: "verified",
+        registered_providers: 12,
+        total_providers: 12,
+        detail_ko: "분리 권한(협업 설치) 모드 감지됨: 설치 중 Entra CLI 1회 실행이 필요합니다",
+      },
+      stage_timings: stageTimings,
+    },
+    execution: {
+      job_id: "job-live-1",
+      request_id: "req-live-uami",
+      review_id: "rev-live-1",
+      status: "running",
+      dry_run: false,
+      install_target: "console",
+      runtime_platform: "container-apps",
+      database_placement: "postgres-aca",
+      region: "koreacentral",
+      resource_group: "rg-fdai-aca-krc",
+      current_stage: "runtime_infra",
+      completed_stages: ["providers_rg", "acr_images", "identities_rbac", "database", "entra_app"],
+      skipped_stages: [],
+      failed_stage: null,
+      stage_timings: stageTimings,
+    },
+  });
+  await page.locator("#refresh").click();
+
+  // Friendly UAMI identity pill ("MI" avatar, never raw "userAssignedIdentity" / "US")
+  await expect(page.locator("#operator-user")).toHaveText("VM 관리 ID (UAMI)");
+  await expect(page.locator("#operator-avatar")).toHaveText("MI");
+
+  // Live in-progress cues: no leftover skeleton, active spinner + heartbeat + animated meter
+  await expect(page.locator("#skeleton")).toBeHidden();
+  await expect(page.locator("#stage-live-spinner")).toBeVisible();
+  await expect(page.locator("#live-heartbeat")).toBeVisible();
+  await expect(page.locator("#provision-meter")).toHaveClass(/is-working/);
+  await expect(page.locator("#status-section")).toHaveAttribute("data-phase", "working");
+
+  // Step count arithmetic matches total (5 + 1 + 2 = 8) & active group shows current stage name
+  await expect(page.locator("#stages-summary")).toHaveText("전체 8단계 중 5단계 완료 · 1단계 진행 중 · 2단계 남음");
+  await expect(page.locator(".phase-overview-item--active .phase-overview-current")).toContainText("네트워크 및 런타임 인프라");
+
+  // Permission banner updates dynamically once Identity/DB/Entra stages completed
+  await expect(page.locator("#perm-heading")).toContainText("권한 · Entra 단계 완료됨");
+  await expect(page.locator("#perm-summary-text")).not.toContainText("userAssignedIdentity");
+  await expect(page.locator("#perm-summary-text")).toContainText("권한·DB·Entra 단계가 완료되어");
+
+  // Read-only Step 1/2 inspection during active deployment + return to live progress
+  await page.locator("#wizard-prev-btn").click();
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator("#working-readonly-banner")).toBeVisible();
+  await expect(page.locator("#install")).toBeHidden();
+  await page.locator("#working-return-btn").click();
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "3");
+  await expect(page.locator("#working-readonly-banner")).toBeHidden();
+});
+
 

@@ -337,10 +337,17 @@ export function SetupWizardModal({
     >
       <header class="lc-setup-modal-header">
         <div class="lc-setup-modal-title-group">
-          <span class="lc-setup-modal-brand" aria-hidden="true">F</span>
+          <img
+            src="/brand/fdai-logo.png"
+            alt=""
+            class="lc-setup-modal-brand-img"
+            width="24"
+            height="24"
+            aria-hidden="true"
+          />
           <div class="lc-setup-modal-title-wrap">
             <h2 id="lc-setup-modal-title" class="lc-setup-modal-title">
-              {tr(locale, "Azure Setup Wizard", "Azure 설치 마법사")}
+              {tr(locale, "FDAI Setup Wizard", "FDAI 설치 마법사")}
             </h2>
             <span class="lc-setup-modal-arch-pill">{archTag}</span>
             {phaseLabel && (

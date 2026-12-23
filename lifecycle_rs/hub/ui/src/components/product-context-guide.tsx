@@ -59,8 +59,8 @@ export function ProductContextGuide({ locale, remoteMode, compact = false }: Pro
           <p>
             {tr(
               locale,
-              "Day 0: deploy FDAI into Azure (/setup). Day 2: manage channels, maintenance windows, and signed upgrade Plans.",
-              "Day 0: Azure에 첫 FDAI 설치(/setup). Day 2: 여러 환경의 채널 구독·유지보수 창·업그레이드 계획 관리.",
+              "Day 0: deploy FDAI into Azure via the Setup Wizard. Day 2: manage channels, maintenance windows, and signed upgrade Plans.",
+              "Day 0: FDAI 설치 마법사로 Azure에 최초 배포. Day 2: 여러 환경의 채널 구독·유지보수 창·업그레이드 계획 관리.",
             )}
           </p>
         </li>
@@ -157,13 +157,13 @@ export function ProductContextGuide({ locale, remoteMode, compact = false }: Pro
         </div>
         <div class="lc-auth-role">
           <strong>
-            {tr(locale, "Azure Subscription Access (az login)", "Azure 배포 권한 (az login)")}
+            {tr(locale, "Azure Provisioning Identity (az login / VM UAMI)", "Azure 배포 신원 (az login · VM UAMI)")}
           </strong>
           <p>
             {tr(
               locale,
-              "Needed only when provisioning Azure resources in /setup. Credentials stay on your local executor and are never sent to the Hub.",
-              "실제 Azure 리소스를 생성하는 /setup 단계에서만 필요합니다. 자격증명은 로컬 실행기에만 머물며 Hub 서버로 전송되지 않습니다.",
+              "Needed only inside the FDAI Setup Wizard to provision Azure resources. Use User Entra ID on workstations or VM UAMI on restricted Azure VMs — credentials stay local.",
+              "FDAI 설치 마법사에서 실제 Azure 리소스를 생성할 때만 필요합니다. PC에서는 사용자 Entra ID(az login), 대화형 로그인이 차단된 Azure VM에서는 VM UAMI를 선택할 수 있으며 자격증명은 로컬에만 머뭅니다.",
             )}
           </p>
         </div>

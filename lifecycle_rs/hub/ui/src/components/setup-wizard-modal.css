@@ -131,6 +131,14 @@ dialog.lc-setup-modal.is-closing::backdrop {
   flex-wrap: wrap;
 }
 
+.lc-setup-modal-brand-img {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  object-fit: contain;
+  flex: 0 0 24px;
+}
+
 .lc-setup-modal-brand {
   width: 26px;
   height: 26px;
@@ -213,6 +221,27 @@ dialog.lc-setup-modal.is-closing::backdrop {
   border-radius: 50%;
   background: currentColor;
   flex: 0 0 6px;
+}
+
+.lc-setup-modal-phase-pill[data-phase="working"] .lc-setup-modal-phase-dot {
+  animation: lcSetupLiveDot 1.6s ease-in-out infinite;
+}
+
+@keyframes lcSetupLiveDot {
+  0%, 100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 50%, transparent);
+  }
+  50% {
+    opacity: 0.72;
+    box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 0%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lc-setup-modal-phase-pill[data-phase="working"] .lc-setup-modal-phase-dot {
+    animation: none;
+  }
 }
 
 .lc-setup-modal-actions {
