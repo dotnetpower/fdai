@@ -61,7 +61,8 @@ pub use arg_and_kudu::{
     ARG_PUBLIC_IPS_KQL, ARG_SUBNET_DELEGATIONS_KQL, ARG_WEB_SITES_AND_SLOTS_KQL,
 };
 pub use persistence::{
-    build_upsert_arg_snapshot_sql, build_upsert_baseline_sql, MandatoryObserverPersistence,
+    build_upsert_arg_snapshot_sql, build_upsert_baseline_sql,
+    parse_log_observer_state_kv_table_health, MandatoryObserverPersistence,
     MANDATORY_OBSERVER_DDL_SQL,
 };
 pub use webhook_and_enricher::{
@@ -302,6 +303,20 @@ impl MandatoryMonitoringObserverState {
                 *self.last_persistence_error.write().await = Some(err);
             }
         }
+        self.sync_table_health_from_pg_observer().await;
+    }
+
+    /// Syncs live 24h Log Analytics table row counts persisted by `azure_log_observer` in `state_kv`
+    /// so `/health` and `/readiness` detect telemetry silence even before manual `/evaluate` calls.
+    pub async fn sync_table_health_from_pg_observer(&self) {
+        if !self.persistence.is_pg_configured() {
+            return;
+        }
+        if let Ok(tables) = self.persistence.load_live_log_table_health().await {
+            if !tables.is_empty() {
+                *self.last_table_health.write().await = tables;
+            }
+        }
     }
 
     /// Spawns startup PG hydration + 3-Lane read-only background heartbeat & observation scheduler
@@ -336,6 +351,7 @@ impl MandatoryMonitoringObserverState {
             ticker.tick().await;
             loop {
                 ticker.tick().await;
+                base_state.sync_table_health_from_pg_observer().await;
                 let mut m = base_state.lane_metrics.write().await;
                 m.baseline_lane_ticks = m.baseline_lane_ticks.saturating_add(1);
                 m.baseline_lane_last_tick_ms = current_unix_ms();

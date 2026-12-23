@@ -19,7 +19,7 @@ locals {
       action_group_id      = var.critical_action_group_id
       query                = <<-KQL
         let argStoppedApps = print ResourceId = ${local.known_stopped_apps_list} | mv-expand ResourceId to typeof(string) | where isnotempty(ResourceId);
-        let activityStoppedApps = AzureActivity
+        let latestLifecycle = AzureActivity
           | where TimeGenerated > ago(90d)
           | where OperationNameValue in~ (
               "Microsoft.Web/sites/stop/action",
@@ -28,10 +28,11 @@ locals {
               "Microsoft.Web/sites/slots/start/action"
             )
           | where ActivityStatusValue =~ "Success"
-          | summarize arg_max(TimeGenerated, OperationNameValue) by ResourceId = tolower(_ResourceId)
-          | where OperationNameValue endswith "/stop/action"
-          | project ResourceId;
-        let stoppedApps = union activityStoppedApps, argStoppedApps | distinct ResourceId;
+          | summarize arg_max(TimeGenerated, OperationNameValue) by ResourceId = tolower(_ResourceId);
+        let activityStoppedApps = latestLifecycle | where OperationNameValue endswith "/stop/action" | project ResourceId;
+        let activityStartedApps = latestLifecycle | where OperationNameValue endswith "/start/action" | project ResourceId;
+        let activeArgStoppedApps = argStoppedApps | join kind=leftanti activityStartedApps on ResourceId;
+        let stoppedApps = union activityStoppedApps, activeArgStoppedApps | distinct ResourceId;
         union isfuzzy=true
         (
           AppServiceHTTPLogs
@@ -118,13 +119,19 @@ locals {
         | extend NsgSrc = tolower(tostring(ReqBody.properties.sourceAddressPrefix))
         | extend NsgSrcList = tolower(tostring(ReqBody.properties.sourceAddressPrefixes))
         | extend FwStart = tostring(ReqBody.properties.startIpAddress), FwEnd = tostring(ReqBody.properties.endIpAddress)
+        | extend FwSpan = iif(isnotempty(parse_ipv4(FwStart)) and isnotempty(parse_ipv4(FwEnd)), tolong(parse_ipv4(FwEnd)) - tolong(parse_ipv4(FwStart)), tolong(-1))
+        | extend NsgWidePublicCidr = (NsgSrc matches regex @"^([0-9]+\.){3}[0-9]+/[0-8]$" and not(NsgSrc matches regex @"^(10\.|127\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)"))
+        | extend PaasPublicAccess = tolower(tostring(ReqBody.properties.publicNetworkAccess))
+        | extend PaasAclDefault = tolower(tostring(ReqBody.properties.networkAcls.defaultAction))
+        | extend StorageSharedKey = tobool(ReqBody.properties.allowSharedKeyAccess)
         | where (
             (OperationNameValue =~ "Microsoft.Web/sites/slots/write" and (ResLower contains "/slots/restore-" or CallerLower !in (ciCallers)))
             or (OperationNameValue in~ ("Microsoft.Network/virtualNetworks/subnets/write", "Microsoft.Network/virtualNetworks/write") and Props contains "Microsoft.Web/serverFarms")
             or (OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write") and (BasicAuthAllow == true or (isnull(BasicAuthAllow) and not(Props contains "allow" and Props contains "false"))))
-            or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and NsgDir != "outbound" and (NsgAccess == "" or NsgAccess == "allow") and (NsgSrc in ("*", "any", "internet", "0.0.0.0/0", "::/0") or NsgSrcList has_any ("*", "any", "internet", "0.0.0.0/0", "::/0") or (isempty(NsgSrc) and isempty(NsgSrcList) and Props has_any ("Internet", "0.0.0.0/0", "::/0"))))
-            or (OperationNameValue in~ ("Microsoft.Sql/servers/firewallRules/write", "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write", "Microsoft.DBforMySQL/flexibleServers/firewallRules/write") and (FwStart == "0.0.0.0" or FwEnd startswith "255.255.255." or (isempty(FwStart) and (Props contains "0.0.0.0" or Props contains "255.255.255."))))
+            or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and NsgDir != "outbound" and (NsgAccess == "" or NsgAccess == "allow") and (NsgSrc in ("*", "any", "internet", "0.0.0.0/0", "::/0") or NsgWidePublicCidr or NsgSrcList has_any ("*", "any", "internet", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1") or (isempty(NsgSrc) and isempty(NsgSrcList) and Props has_any ("Internet", "0.0.0.0/0", "::/0"))))
+            or (OperationNameValue in~ ("Microsoft.Sql/servers/firewallRules/write", "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write", "Microsoft.DBforMySQL/flexibleServers/firewallRules/write") and (FwStart == "0.0.0.0" or FwEnd startswith "255.255.255." or FwSpan >= 16777215 or (isempty(FwStart) and (Props contains "0.0.0.0" or Props contains "255.255.255."))))
             or (OperationNameValue =~ "Microsoft.Network/publicIPAddresses/write" and (ActivitySubstatusValue =~ "Created" or CallerLower !in (ciCallers)))
+            or (OperationNameValue in~ ("Microsoft.Storage/storageAccounts/write", "Microsoft.KeyVault/vaults/write", "Microsoft.CognitiveServices/accounts/write", "Microsoft.DocumentDB/databaseAccounts/write", "Microsoft.Sql/servers/write", "Microsoft.DBforPostgreSQL/flexibleServers/write", "Microsoft.DBforMySQL/flexibleServers/write") and (PaasPublicAccess == "enabled" or PaasAclDefault == "allow" or StorageSharedKey == true))
           )
         | extend EffectivePriority = iff(CallerLower !in (ciCallers), "High", "Medium")
       KQL
@@ -305,7 +312,6 @@ locals {
         | where ActivityStatusValue =~ "Success"
         | where OperationNameValue has_any ("listKeys", "listpublishingcredentials", "host/listkeys", "host/default/listkeys", "regenerateKey", "listAccountSas", "listServiceSas")
         | extend CallerLower = tolower(Caller), CallerOid = tolower(tostring(parse_json(Claims)["http://schemas.microsoft.com/identity/claims/objectidentifier"]))
-        | where CallerLower !in (ciCallers)
         | summarize KeyCalls10m = count(), ObservedIPs = make_set(CallerIpAddress), AnyOid = any(CallerOid) by CallerLower
         | join kind=leftouter recentRbacPrincipals on $left.CallerLower == $right.PrincipalKey
         | join kind=leftouter (recentRbacPrincipals | project OidKey = PrincipalKey, RbacTimeOid = RbacTime) on $left.AnyOid == $right.OidKey
@@ -313,7 +319,7 @@ locals {
         | mv-apply ip = ObservedIPs to typeof(string) on (
             summarize NewIpCount = countif(isnotempty(ip) and array_length(KnownIPs) > 0 and not(set_has_element(KnownIPs, ip)))
           )
-        | where KeyCalls10m >= 3 or isnotempty(RbacTime) or isnotempty(RbacTimeOid) or NewIpCount >= 1
+        | where isnotempty(RbacTime) or isnotempty(RbacTimeOid) or (CallerLower !in (ciCallers) and (KeyCalls10m >= 3 or NewIpCount >= 1))
       KQL
     }
 
@@ -450,13 +456,13 @@ locals {
         let baselineCallers = AzureDiagnostics
           | where TimeGenerated between (ago(14d) .. ago(15m))
           | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in (kvOps)
-          | extend CallerOid = tolower(identity_claim_oid_g)
+          | extend CallerOid = tolower(coalesce(identity_claim_oid_g, identity_claim_appid_g, identity_claim_upn_s, CallerIPAddress))
           | where isnotempty(CallerOid)
           | summarize KnownCallers = make_set(CallerOid) by _ResourceId;
         AzureDiagnostics
         | where TimeGenerated > ago(15m)
         | where ResourceProvider =~ "MICROSOFT.KEYVAULT" and OperationName in (kvOps)
-        | extend CallerOid = tolower(identity_claim_oid_g)
+        | extend CallerOid = tolower(coalesce(identity_claim_oid_g, identity_claim_appid_g, identity_claim_upn_s, CallerIPAddress))
         | where isnotempty(CallerOid)
         | summarize ReadCount = count(), Operations = make_set(OperationName) by _ResourceId, CallerOid, CallerIPAddress
         | join kind=leftouter baselineCallers on _ResourceId

@@ -222,7 +222,7 @@ resource "azurerm_policy_definition" "audit_webapp_vnet_route_all" {
   name         = "fdai-audit-webapp-vnet-route-all"
   policy_type  = "Custom"
   mode         = "Indexed"
-  display_name = "FDAI: Audit/Deny App Service without vnetRouteAllEnabled (Egress Bypass)"
+  display_name = "FDAI: Audit/Deny App Service & Slot without vnetRouteAllEnabled (Egress Bypass)"
 
   parameters = jsonencode({
     effect = {
@@ -234,14 +234,30 @@ resource "azurerm_policy_definition" "audit_webapp_vnet_route_all" {
 
   policy_rule = jsonencode({
     if = {
-      allOf = [
+      anyOf = [
         {
-          field  = "type"
-          equals = "Microsoft.Web/sites"
+          allOf = [
+            {
+              field  = "type"
+              equals = "Microsoft.Web/sites"
+            },
+            {
+              field     = "Microsoft.Web/sites/siteConfig.vnetRouteAllEnabled"
+              notEquals = true
+            }
+          ]
         },
         {
-          field     = "Microsoft.Web/sites/siteConfig.vnetRouteAllEnabled"
-          notEquals = true
+          allOf = [
+            {
+              field  = "type"
+              equals = "Microsoft.Web/sites/slots"
+            },
+            {
+              field     = "Microsoft.Web/sites/slots/siteConfig.vnetRouteAllEnabled"
+              notEquals = true
+            }
+          ]
         }
       ]
     }
@@ -387,7 +403,8 @@ resource "azurerm_policy_definition" "dine_subscription_activity_log_to_la" {
         deploymentScope = "subscription"
         existenceScope  = "subscription"
         roleDefinitionIds = [
-          "/providers/microsoft.authorization/roleDefinitions/b24988ac-6180-42a0-ab88-20f7382dd24c"
+          "/providers/microsoft.authorization/roleDefinitions/749f88d5-cbae-40b8-bcfc-e573ddc772fa",
+          "/providers/microsoft.authorization/roleDefinitions/92aaf0da-9dab-42b6-94a3-d43ce8d16293"
         ]
         existenceCondition = {
           allOf = [
@@ -498,6 +515,77 @@ resource "azurerm_policy_definition" "dine_app_service_diagnostics" {
             parameters = {
               resourceName = { value = "[field('name')]" }
               workspaceId  = { value = "[parameters('logAnalyticsWorkspaceId')]" }
+            }
+          }
+        }
+      }
+    }
+  })
+}
+
+resource "azurerm_policy_definition" "dine_app_service_slot_diagnostics" {
+  name         = "fdai-dine-appservice-slot-diag-la"
+  policy_type  = "Custom"
+  mode         = "Indexed"
+  display_name = "FDAI: Deploy App Service Slot Diagnostic Settings (HTTP/Audit/Platform Logs & Metrics) to Log Analytics"
+
+  parameters = jsonencode({
+    logAnalyticsWorkspaceId = { type = "String" }
+  })
+
+  policy_rule = jsonencode({
+    if = {
+      field  = "type"
+      equals = "Microsoft.Web/sites/slots"
+    }
+    then = {
+      effect = "DeployIfNotExists"
+      details = {
+        type = "Microsoft.Insights/diagnosticSettings"
+        roleDefinitionIds = [
+          "/providers/microsoft.authorization/roleDefinitions/749f88d5-cbae-40b8-bcfc-e573ddc772fa",
+          "/providers/microsoft.authorization/roleDefinitions/92aaf0da-9dab-42b6-94a3-d43ce8d16293"
+        ]
+        existenceCondition = {
+          allOf = [
+            {
+              field  = "Microsoft.Insights/diagnosticSettings/workspaceId"
+              equals = "[parameters('logAnalyticsWorkspaceId')]"
+            }
+          ]
+        }
+        deployment = {
+          properties = {
+            mode = "incremental"
+            template = {
+              "$schema"      = "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#"
+              contentVersion = "1.0.0.0"
+              parameters = {
+                resourceName = { type = "string" }
+                workspaceId  = { type = "string" }
+              }
+              resources = [
+                {
+                  type       = "Microsoft.Web/sites/slots/providers/diagnosticSettings"
+                  apiVersion = "2021-05-01-preview"
+                  name       = "[concat(parameters('resourceName'), '/Microsoft.Insights/fdai-mandatory-diag')]"
+                  properties = {
+                    workspaceId = "[parameters('workspaceId')]"
+                    logs = [
+                      { category = "AppServiceHTTPLogs", enabled = true },
+                      { category = "AppServiceAuditLogs", enabled = true },
+                      { category = "AppServicePlatformLogs", enabled = true }
+                    ]
+                    metrics = [
+                      { category = "AllMetrics", enabled = true }
+                    ]
+                  }
+                }
+              ]
+            }
+            parameters = {
+              resourceName = { value = "[field('name')]" }
+              workspaceId  = { value = "[parameters('workspaceId')]" }
             }
           }
         }
@@ -708,6 +796,14 @@ resource "azurerm_policy_set_definition" "mandatory_monitoring_baseline" {
   policy_definition_reference {
     policy_definition_id = azurerm_policy_definition.dine_app_service_diagnostics.id
     reference_id         = "DineAppServiceDiagnostics"
+    parameter_values = jsonencode({
+      logAnalyticsWorkspaceId = { value = "[parameters('logAnalyticsWorkspaceId')]" }
+    })
+  }
+
+  policy_definition_reference {
+    policy_definition_id = azurerm_policy_definition.dine_app_service_slot_diagnostics.id
+    reference_id         = "DineAppServiceSlotDiagnostics"
     parameter_values = jsonencode({
       logAnalyticsWorkspaceId = { value = "[parameters('logAnalyticsWorkspaceId')]" }
     })

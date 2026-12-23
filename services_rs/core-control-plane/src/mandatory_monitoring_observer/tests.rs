@@ -473,4 +473,39 @@ async fn audit_bug01_bug02_bug07_webhook_auth_rolling_correlation_diag_logs_and_
         .advisories
         .iter()
         .any(|a| a.code == "prereq_entra_p2_identity_protection"));
+
+    // 7. GAP-7: Live `observation-campaign:source:logs` parser + collector_feed_unobserved transparency
+    let live_kv_payload = json!({
+        "subscription_id": "sub-live-1",
+        "tables": [
+            { "table": "AzureActivity", "rows": 120, "errors": 0 },
+            { "table": "SigninLogs", "rows": 0, "errors": 0 }
+        ]
+    });
+    let parsed_tables = parse_log_observer_state_kv_table_health(&live_kv_payload);
+    assert_eq!(parsed_tables.len(), 2);
+    assert_eq!(parsed_tables[0].table_name, "AzureActivity");
+    assert_eq!(parsed_tables[0].row_count_24h, 120);
+    assert_eq!(parsed_tables[1].table_name, "SigninLogs");
+    assert_eq!(parsed_tables[1].row_count_24h, 0);
+
+    let sched_state = MandatoryMonitoringObserverState::new(MandatoryMonitoringObserverConfig {
+        enabled: true,
+        scheduler_enabled: true,
+        fast_lane_interval_secs: 300,
+        baseline_lane_interval_secs: 900,
+        weekly_drift_interval_secs: 604_800,
+        policy: MandatoryMonitoringPolicy::default(),
+        policy_source: String::from("test"),
+        policy_load_error: None,
+        webhook_secret_token: Some(String::from("tok")),
+    });
+    let sched_readiness = sched_state.build_readiness_report().await;
+    assert!(
+        sched_readiness
+            .advisories
+            .iter()
+            .any(|a| a.code == "collector_feed_unobserved"),
+        "scheduler_enabled without received /evaluate cycles must surface collector_feed_unobserved"
+    );
 }

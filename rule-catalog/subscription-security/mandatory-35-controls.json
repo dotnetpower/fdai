@@ -185,7 +185,13 @@
         "Microsoft.Sql/servers/firewallRules/write",
         "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write",
         "Microsoft.DBforMySQL/flexibleServers/firewallRules/write",
-        "Microsoft.Network/publicIPAddresses/write"
+        "Microsoft.Network/publicIPAddresses/write",
+        "Microsoft.Storage/storageAccounts/write",
+        "Microsoft.KeyVault/vaults/write",
+        "Microsoft.DocumentDB/databaseAccounts/write",
+        "Microsoft.Sql/servers/write",
+        "Microsoft.DBforPostgreSQL/flexibleServers/write",
+        "Microsoft.DBforMySQL/flexibleServers/write"
       ],
       "criteria_ko": "인터넷 허용 규칙, 신규 Public IP",
       "priority": "high",
@@ -387,7 +393,8 @@
         "Microsoft.Storage/storageAccounts/listKeys/action",
         "Microsoft.Storage/storageAccounts/listAccountSas/action",
         "Microsoft.Storage/storageAccounts/listServiceSas/action",
-        "Microsoft.Storage/storageAccounts/regenerateKey/action"
+        "Microsoft.Storage/storageAccounts/regenerateKey/action",
+        "Microsoft.Storage/storageAccounts/write"
       ],
       "criteria_ko": "허용 호출자 외",
       "priority": "medium",

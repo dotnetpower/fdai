@@ -13,10 +13,47 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use fdai_domain_core::subscription_security_shield::mandatory_monitoring::TelemetryTableHealth;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::serde_json;
+use fdai_http_runtime::serde_json::{self, Value};
 
 use super::arg_and_kudu::ArgSecuritySnapshot;
+
+/// Parses `state_kv` key `observation-campaign:source:logs` (written by `azure_log_observer`)
+/// into `TelemetryTableHealth` rows for the 24h telemetry silence watchdog (GAP-7).
+#[must_use]
+pub fn parse_log_observer_state_kv_table_health(val: &Value) -> Vec<TelemetryTableHealth> {
+    let Some(tables) = val.get("tables").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let sub_id = val
+        .get("subscription_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let mut out = Vec::with_capacity(tables.len());
+    for entry in tables {
+        let name = entry
+            .get("table")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if name.is_empty() {
+            continue;
+        }
+        let rows = entry
+            .get("rows")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        out.push(TelemetryTableHealth {
+            table_name: name.to_string(),
+            subscription_id: sub_id.clone(),
+            row_count_24h: rows,
+        });
+    }
+    out
+}
 
 /// Idempotent DDL ensuring observer snapshot & baseline durability tables exist.
 pub const MANDATORY_OBSERVER_DDL_SQL: &str = "\
@@ -234,5 +271,34 @@ impl MandatoryObserverPersistence {
             .await
             .map_err(|e| format!("pg_baseline_upsert_failed: {e}"))?;
         Ok(true)
+    }
+
+    /// Reads live Log Analytics table row counts from `state_kv` (`observation-campaign:source:logs`)
+    /// written by `azure_log_observer` so the 24h telemetry silence watchdog stays current with zero
+    /// duplicate Azure API calls (GAP-7).
+    pub async fn load_live_log_table_health(&self) -> Result<Vec<TelemetryTableHealth>, String> {
+        let Some(cfg) = &self.pg_config else {
+            return Ok(Vec::new());
+        };
+        let mut client = PgWireClient::checkout_pooled(cfg)
+            .await
+            .map_err(|e| format!("pg_connect_failed: {e}"))?;
+        let res = client
+            .simple_query(
+                "SELECT value::text FROM state_kv WHERE key = 'observation-campaign:source:logs' LIMIT 1;",
+            )
+            .await
+            .map_err(|e| format!("pg_load_table_health_failed: {e}"))?;
+        let Some(raw) = res
+            .rows
+            .first()
+            .and_then(|r| r.first())
+            .and_then(|v| v.as_deref())
+        else {
+            return Ok(Vec::new());
+        };
+        let parsed = serde_json::from_str::<Value>(raw)
+            .map_err(|e| format!("pg_parse_table_health_failed: {e}"))?;
+        Ok(parse_log_observer_state_kv_table_health(&parsed))
     }
 }
