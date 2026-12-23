@@ -542,16 +542,44 @@ pub(super) async fn handle_setup_api_preflight(
 
         // C9/P7: Zero-mutation read-only Azure Policy inspection summary
         if let Some(pol) = &probe.policy_inspection {
-            let has_constraints = pol.public_network_access_restricted
-                || pol.private_endpoint_mandated
-                || pol.shared_key_or_dataplane_restricted
-                || pol.allowed_locations_restricted
-                || pol.tag_or_naming_restricted;
+            let has_constraints = pol.has_any_constraint();
             let pol_status = if pol.status != "measured" || has_constraints {
                 "warn"
             } else {
                 "pass"
             };
+            let recommended_network_mode: Option<&str> =
+                if (pol.public_network_access_restricted || pol.private_endpoint_mandated)
+                    && guard.network_access_mode == "public"
+                {
+                    Some("private-backends")
+                } else {
+                    None
+                };
+            let recommended_region: Option<&str> = if pol.allowed_locations_restricted
+                && !pol.allowed_locations.is_empty()
+                && !pol
+                    .allowed_locations
+                    .iter()
+                    .any(|loc| loc.eq_ignore_ascii_case(&guard.region))
+            {
+                pol.allowed_locations.first().map(String::as_str)
+            } else {
+                None
+            };
+            let recommended_storage_type: Option<&str> = if pol.https_only_storage_mandated {
+                Some("AzureFile")
+            } else {
+                None
+            };
+            let recommended_overrides = json!({
+                "network_access_mode": recommended_network_mode,
+                "region": recommended_region,
+                "storage_type": recommended_storage_type,
+                "aks_disable_local_accounts": pol.aks_local_accounts_disabled,
+                "aks_node_rg_tag_warning": pol.tag_or_naming_restricted && guard.runtime_platform == "aks",
+                "required_tags": pol.required_tags,
+            });
             let detail_en = if pol.status != "measured" {
                 format!(
                     "Read-only policy inspection unavailable ({})",
@@ -559,7 +587,7 @@ pub(super) async fn handle_setup_api_preflight(
                 )
             } else if !has_constraints {
                 format!(
-                    "Scanned {} Azure Policy assignment(s): no blocking public-access/PE/region constraints detected",
+                    "Scanned {} Azure Policy assignment(s): no blocking public-access/PE/region/storage/auth constraints detected",
                     pol.total_assignments_scanned
                 )
             } else {
@@ -577,7 +605,7 @@ pub(super) async fn handle_setup_api_preflight(
                 )
             } else if !has_constraints {
                 format!(
-                    "Azure Policy 할당 {}건 스캔 완료: 차단성 네트워크/PE/리전 정책 미감지",
+                    "Azure Policy 할당 {}건 스캔 완료: 차단성 네트워크/PE/리전/스토리지/인증 정책 미감지",
                     pol.total_assignments_scanned
                 )
             } else {
@@ -596,6 +624,7 @@ pub(super) async fn handle_setup_api_preflight(
                 "detail": detail_en,
                 "detail_ko": detail_ko,
                 "policy_inspection": pol,
+                "recommended_overrides": recommended_overrides,
             }));
         }
     }

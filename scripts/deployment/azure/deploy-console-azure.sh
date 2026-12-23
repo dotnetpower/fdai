@@ -68,6 +68,12 @@ OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-subscription}"
 OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
 PRIVATE_DNS_MODE="auto"
 PRIVATE_DNS_RG=""
+SKIP_DNS_VNET_LINK="${FDAI_SKIP_DNS_VNET_LINK:-0}"
+SUBNET_NSG_ID="${FDAI_SUBNET_NSG_ID:-}"
+AUTO_SUBNET_NSG="${FDAI_AUTO_SUBNET_NSG:-1}"
+AKS_DISABLE_LOCAL_ACCOUNTS="${FDAI_AKS_DISABLE_LOCAL_ACCOUNTS:-0}"
+PG_ENTRA_AUTH="${FDAI_PG_ENTRA_AUTH:-0}"
+PRIVATE_LAW_ACCESS="${FDAI_PRIVATE_LAW_ACCESS:-0}"
 CONSOLE_ALLOWED_CIDRS=""
 DEFER_PRIVATE_PG_MIGRATION=0
 PRIVATE_PG_ID=""
@@ -911,6 +917,12 @@ while [[ $# -gt 0 ]]; do
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
     --private-dns-mode) PRIVATE_DNS_MODE="${2,,}"; shift 2 ;;
     --private-dns-rg) PRIVATE_DNS_RG="$2"; shift 2 ;;
+    --skip-dns-vnet-link) SKIP_DNS_VNET_LINK=1; shift ;;
+    --subnet-nsg-id) SUBNET_NSG_ID="$2"; shift 2 ;;
+    --no-auto-subnet-nsg) AUTO_SUBNET_NSG=0; shift ;;
+    --aks-disable-local-accounts) AKS_DISABLE_LOCAL_ACCOUNTS=1; shift ;;
+    --pg-entra-auth) PG_ENTRA_AUTH=1; shift ;;
+    --private-law-access) PRIVATE_LAW_ACCESS=1; shift ;;
     --console-allowed-cidrs) CONSOLE_ALLOWED_CIDRS="$2"; shift 2 ;;
     --pe-acr-name) PE_ACR_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --pe-acr-psc-name) PE_ACR_PSC_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
@@ -2402,6 +2414,7 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
       if [[ "$_ACR_HEALTHY" -eq 1 ]]; then
         ACR_ID="$(printf '%s' "$_ACR_INFO_JSON" | jq -r '.id // empty')"
         ACR_LOGIN="$(printf '%s' "$_ACR_INFO_JSON" | jq -r '.loginServer // empty')"
+        temporarily_allow_acr_public_for_ops
         if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
           if [[ -n "${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}" ]] && command -v "${FDAI_ENROLLMENT_HELPER:-fdai-hub}" >/dev/null 2>&1; then
             VERIFIED_INSTALL_RELEASE="$("${FDAI_ENROLLMENT_HELPER:-fdai-hub}" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")"
@@ -2409,12 +2422,11 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
             IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
           elif [[ "$IMAGE_TAG_EXPLICIT" -eq 0 && -n "$RELEASE_VERSION" ]]; then
             IMAGE_TAG="$RELEASE_VERSION"
-          elif [[ "$IMAGE_TAG_EXPLICIT" -eq 0 ]]; then
-            _EXISTING_TAG="$(az acr repository show-tags -n "$ACR_NAME" --repository fdai-console-v1 --orderby time_desc --top 1 -o tsv 2>/dev/null || true)"
+          elif [[ "$IMAGE_TAG_EXPLICIT" -eq 0 && "${ACR_DATA_PLANE_UNREACHABLE:-0}" != "1" ]]; then
+            _EXISTING_TAG="$(az acr repository show-tags -n "$ACR_NAME" --repository fdai-console-v1 --orderby time_desc --top 1 -o tsv </dev/null 2>/dev/null || true)"
             [[ -n "$_EXISTING_TAG" ]] && IMAGE_TAG="$_EXISTING_TAG"
           fi
         fi
-        temporarily_allow_acr_public_for_ops
         _IMAGES_OK=0
         if acr_has_tag "fdai-console-v1" "$IMAGE_TAG" \
           && acr_has_tag "fdai-operator-service" "$IMAGE_TAG" \
@@ -2506,9 +2518,11 @@ verify_private_endpoint_and_dns() {
     STAGE_DRIFT_REASON="VNet '${vnet_name}' missing for Private DNS link '${zone_name}'"
     return 1
   fi
-  if ! az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxiq "$vnet_id"; then
-    STAGE_DRIFT_REASON="VNet link missing on Private DNS zone '${zone_name}'"
-    return 1
+  if [[ "$PRIVATE_DNS_MODE" != "existing" || "${SKIP_DNS_VNET_LINK:-0}" != "1" ]]; then
+    if ! az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxiq "$vnet_id"; then
+      STAGE_DRIFT_REASON="VNet link missing on Private DNS zone '${zone_name}'"
+      return 1
+    fi
   fi
   pe_json="$(az network private-endpoint show -g "$RG" -n "$pe_name" -o json 2>/dev/null || true)"
   if [[ -z "$pe_json" ]]; then
@@ -2535,6 +2549,24 @@ verify_private_endpoint_and_dns() {
   return 0
 }
 
+ensure_subnet_nsg_id() {
+  local vnet_name="$1"
+  if [[ -n "${SUBNET_NSG_ID:-}" ]]; then
+    printf '%s' "$SUBNET_NSG_ID"
+    return 0
+  fi
+  if [[ "${AUTO_SUBNET_NSG:-1}" != "1" ]]; then
+    return 0
+  fi
+  local nsg_name="nsg-${vnet_name}"
+  nsg_name="${nsg_name:0:80}"
+  if ! az network nsg show -g "$RG" -n "$nsg_name" >/dev/null 2>&1; then
+    az_tag_args_for_component "network"
+    az network nsg create -g "$RG" -n "$nsg_name" -l "$REGION" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none </dev/null >/dev/null
+  fi
+  az network nsg show -g "$RG" -n "$nsg_name" --query id -o tsv </dev/null
+}
+
 ensure_private_endpoint_and_dns() {
   local zone_name="$1" group_id="$2" target_id="$3" pe_name="$4" psc_name="$5" dns_link_name="$6" vnet_name="$7" pe_subnet="$8"
   local dns_rg="$RG"
@@ -2546,20 +2578,45 @@ ensure_private_endpoint_and_dns() {
     fi
   else
     if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
-      az network private-dns zone create -g "$dns_rg" -n "$zone_name" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
+      az_tag_args_for_component "private-dns"
+      az network private-dns zone create -g "$dns_rg" -n "$zone_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
     fi
   fi
   local vnet_id existing_linked_vnet effective_link_name
   vnet_id="$(az network vnet show -g "$RG" -n "$vnet_name" --query id -o tsv)"
-  existing_linked_vnet="$(az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$vnet_id" | head -n 1 || true)"
-  if [[ -z "$existing_linked_vnet" ]]; then
-    effective_link_name="$dns_link_name"
-    if az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$effective_link_name" >/dev/null 2>&1; then
-      effective_link_name="${dns_link_name:0:71}-${SUB_HASH}"
+  if [[ "$PRIVATE_DNS_MODE" == "existing" && "${SKIP_DNS_VNET_LINK:-0}" == "1" ]]; then
+    echo "[deploy-console-azure] Skipping Private DNS VNet link on '${zone_name}' (--skip-dns-vnet-link enabled for Hub/Custom DNS)."
+  else
+    existing_linked_vnet="$(az network private-dns link vnet list -g "$dns_rg" -z "$zone_name" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$vnet_id" | head -n 1 || true)"
+    if [[ -z "$existing_linked_vnet" ]]; then
+      effective_link_name="$dns_link_name"
+      if az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$effective_link_name" >/dev/null 2>&1; then
+        effective_link_name="${dns_link_name:0:71}-${SUB_HASH}"
+      fi
+      az_tag_args_for_component "private-dns"
+      local _link_err="" _link_rc=0
+      set +e
+      _link_err="$(az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
+        -n "$effective_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none 2>&1)"
+      _link_rc=$?
+      set -e
+      if [[ "$_link_rc" -ne 0 ]]; then
+        if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
+          local _dns_tags_frag
+          _dns_tags_frag="$(format_az_tags_cli_fragment)"
+          {
+            echo "ERROR: failed to link VNet '${vnet_name}' to existing Private DNS Zone '${zone_name}' in RG '${dns_rg}': ${_link_err}"
+            echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
+            echo "# Run as Private DNS Zone Contributor on resource group '${dns_rg}' (or re-run with --skip-dns-vnet-link if Hub/Custom DNS resolves this zone):"
+            echo "az network private-dns link vnet create -g \"${dns_rg}\" -z \"${zone_name}\" -n \"${effective_link_name}\" --virtual-network \"${vnet_id}\" --registration-enabled false${_dns_tags_frag}"
+            echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
+          } >&2
+          exit 1
+        fi
+        echo "ERROR: failed to create Private DNS VNet link '${effective_link_name}' on '${zone_name}': ${_link_err}" >&2
+        exit 1
+      fi
     fi
-    az_tag_args_for_component "private-dns"
-    az network private-dns link vnet create -g "$dns_rg" -z "$zone_name" \
-      -n "$effective_link_name" --virtual-network "$vnet_id" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
   fi
   if az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
     local existing_pe_json existing_pe_prov existing_pe_target existing_pe_group
@@ -2592,8 +2649,26 @@ ensure_private_endpoint_and_dns() {
     existing_dzg_id=""
   fi
   if [[ -z "$existing_dzg_id" ]]; then
-    az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
-      -n default --private-dns-zone "$zone_id" --zone-name "$group_id" -o none
+    local _dzg_err="" _dzg_rc=0
+    set +e
+    _dzg_err="$(az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
+      -n default --private-dns-zone "$zone_id" --zone-name "$group_id" -o none 2>&1)"
+    _dzg_rc=$?
+    set -e
+    if [[ "$_dzg_rc" -ne 0 ]]; then
+      if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
+        {
+          echo "ERROR: failed to bind Private Endpoint '${pe_name}' to central Private DNS Zone '${zone_name}' (requires Microsoft.Network/privateDnsZones/join/action on '${dns_rg}'): ${_dzg_err}"
+          echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
+          echo "# Run as Private DNS Zone Contributor on '${dns_rg}' (or let central Azure Policy DINE bind the DNS zone group):"
+          echo "az network private-endpoint dns-zone-group create -g \"${RG}\" --endpoint-name \"${pe_name}\" -n default --private-dns-zone \"${zone_id}\" --zone-name \"${group_id}\""
+          echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
+        } >&2
+        exit 1
+      fi
+      echo "ERROR: failed to create DNS zone group on Private Endpoint '${pe_name}': ${_dzg_err}" >&2
+      exit 1
+    fi
     dzg_created=1
   fi
   if [[ "$dzg_created" -eq 1 ]]; then
@@ -2769,7 +2844,7 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
     fi
     if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 && "$SOURCE_REGISTRY" == *.azurecr.io ]]; then
       src_acr_short="${SOURCE_REGISTRY%.azurecr.io}"
-      fallback_mig_tag="$(az acr repository show-tags -n "$src_acr_short" --repository fdai-pg-migrator --orderby time_desc --top 1 -o tsv 2>/dev/null || true)"
+      fallback_mig_tag="$(az acr repository show-tags -n "$src_acr_short" --repository fdai-pg-migrator --orderby time_desc --top 1 -o tsv </dev/null 2>/dev/null || true)"
       if [[ -n "$fallback_mig_tag" ]] && az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/fdai-pg-migrator:${fallback_mig_tag}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
         echo "[deploy-console-azure] Imported fallback ${SOURCE_REGISTRY}/fdai-pg-migrator:${fallback_mig_tag} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
         PREBUILT_MIGRATOR_AVAILABLE=1
@@ -3360,13 +3435,25 @@ if [[ -n "$OAI_ID" && -n "$OAI_ENDPOINT" && -n "$OAI_DEPLOYMENT" ]]; then
   fi
   if [[ -n "$OAI_ENDPOINT" && "$NETWORK_MODE" != "public" ]]; then
     OAI_PUB_ACCESS="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
+    OAI_DISABLE_LOCAL_AUTH="$(az cognitiveservices account show --ids "$OAI_ID" --query properties.disableLocalAuth -o tsv 2>/dev/null || echo false)"
+    if [[ "${OAI_DISABLE_LOCAL_AUTH,,}" == "true" ]]; then
+      echo "[deploy-console-azure] Azure OpenAI (${OAI_NAME}) enforces disableLocalAuth=true; FDAI runtime uses keyless UAMI token authentication."
+    fi
     if [[ "${OAI_PUB_ACCESS,,}" == "disabled" ]]; then
       _oai_dns_rg="$RG"
       [[ "$PRIVATE_DNS_MODE" == "existing" && -n "$PRIVATE_DNS_RG" ]] && _oai_dns_rg="$PRIVATE_DNS_RG"
+      _oai_zone_ok=0
       if az network private-dns zone show -g "$_oai_dns_rg" -n "privatelink.openai.azure.com" >/dev/null 2>&1; then
-        echo "[deploy-console-azure] Private-Only Azure OpenAI (${OAI_NAME}, publicNetworkAccess=Disabled) detected; privatelink.openai.azure.com found in RG '${_oai_dns_rg}'. Ensure the spoke VNet is linked to that Private DNS Zone and can route to the OpenAI Private Endpoint."
+        _oai_zone_ok=1
+      fi
+      _cog_zone_ok=0
+      if az network private-dns zone show -g "$_oai_dns_rg" -n "privatelink.cognitiveservices.azure.com" >/dev/null 2>&1; then
+        _cog_zone_ok=1
+      fi
+      if [[ "$_oai_zone_ok" -eq 1 || "$_cog_zone_ok" -eq 1 ]]; then
+        echo "[deploy-console-azure] Private-Only Azure OpenAI (${OAI_NAME}, publicNetworkAccess=Disabled) detected; private DNS zone found in RG '${_oai_dns_rg}' (openai=${_oai_zone_ok}, cognitiveservices=${_cog_zone_ok}). Ensure the spoke VNet is linked to that Private DNS Zone and can route to the OpenAI Private Endpoint."
       else
-        echo "[deploy-console-azure] WARNING: Azure OpenAI account '${OAI_RG}/${OAI_NAME}' has publicNetworkAccess=Disabled, and Private DNS Zone 'privatelink.openai.azure.com' was not found in RG '${_oai_dns_rg}'. Link a Private Endpoint + privatelink.openai.azure.com (and privatelink.cognitiveservices.azure.com for AI Foundry) to the spoke VNet for keyless LLM calls to succeed." >&2
+        echo "[deploy-console-azure] WARNING: Azure OpenAI account '${OAI_RG}/${OAI_NAME}' has publicNetworkAccess=Disabled, and neither 'privatelink.openai.azure.com' nor 'privatelink.cognitiveservices.azure.com' was found in RG '${_oai_dns_rg}'. Link a Private Endpoint + Private DNS Zone to the spoke VNet for keyless LLM calls to succeed." >&2
       fi
     fi
   fi
@@ -3493,7 +3580,15 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
           az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --public-access Disabled -o none 2>/dev/null || true
         elif [[ "$NETWORK_MODE" == "public" && "${_PG_PUB_ACCESS,,}" == "disabled" ]]; then
           echo "[deploy-console-azure] Repair: enabling public network access on Managed PostgreSQL '${PG_SERVER}' for public mode..."
-          az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --public-access Enabled -o none 2>/dev/null || true
+          _pg_pub_err=""
+          set +e
+          _pg_pub_err="$(az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --public-access Enabled -o none 2>&1)"
+          _pg_pub_rc=$?
+          set -e
+          if [[ "$_pg_pub_rc" -ne 0 ]]; then
+            echo "ERROR: Failed to enable public network access on Managed PostgreSQL '${PG_SERVER}' (likely Azure Policy denying publicNetworkAccess=Enabled; use --network-mode private-backends or full-private): ${_pg_pub_err}" >&2
+            exit 1
+          fi
         fi
         az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
         reconcile_resource_tags_best_effort "$_PG_ID_CUR" "state-store"
@@ -3537,6 +3632,8 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
           PG_SKU_CANDIDATES=("Burstable|Standard_B1ms" "GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5")
         fi
         az_tag_args_for_component "state-store"
+        _PG_CREATED=0
+        _PG_LAST_ERR=""
         for spec in "${PG_SKU_CANDIDATES[@]}"; do
           TIER="${spec%%|*}"
           SKU="${spec#*|}"
@@ -3547,14 +3644,32 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
               PG_HARDENING_ARGS+=(--high-availability ZoneRedundant --geo-redundant-backup Enabled)
             fi
           fi
-          if az postgres flexible-server create -g "$PG_RG" -n "$PG_SERVER" -l "$REGION" \
+          if [[ "${PG_ENTRA_AUTH:-0}" == "1" ]]; then
+            PG_HARDENING_ARGS+=(--active-directory-auth Enabled)
+          fi
+          set +e
+          _PG_LAST_ERR="$(az postgres flexible-server create -g "$PG_RG" -n "$PG_SERVER" -l "$REGION" \
             --admin-user "$PG_USER" --admin-password "$PG_PW" \
             --sku-name "$SKU" --tier "$TIER" --version 16 --storage-size 32 \
-            --public-access "$PG_PUBLIC_ACCESS_FLAG" "${PG_HARDENING_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" --yes -o none 2>/dev/null; then
+            --public-access "$PG_PUBLIC_ACCESS_FLAG" "${PG_HARDENING_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" --yes -o none 2>&1)"
+          _pg_rc=$?
+          set -e
+          if [[ "$_pg_rc" -eq 0 ]]; then
+            _PG_CREATED=1
             break
           fi
+          if echo "$_PG_LAST_ERR" | grep -qiE "RequestDisallowedByPolicy|DisallowedByPolicy|PolicyViolation|AuthorizationFailed"; then
+            echo "ERROR: PostgreSQL Flexible Server creation (${PG_SERVER}, sku=${SKU}) was denied by Azure Policy or RBAC: ${_PG_LAST_ERR}" >&2
+            exit 1
+          fi
+          echo "[deploy-console-azure] PostgreSQL SKU '${TIER}/${SKU}' unavailable in ${REGION} (${_PG_LAST_ERR%%$'\n'*}); trying next candidate..." >&2
         done
+        if [[ "$_PG_CREATED" -ne 1 ]]; then
+          echo "ERROR: Failed to create Managed PostgreSQL Flexible Server '${PG_SERVER}' across all SKU candidates: ${_PG_LAST_ERR}" >&2
+          exit 1
+        fi
         # Apply FDAI PostgreSQL Flexible Server security, audit, and pgvector parameters (infra/modules/state-store/postgres-flex/main.tf)
+        az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name ssl_min_protocol_version --value "TLSv1.2" -o none 2>/dev/null || true
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGAUDIT" -o none 2>/dev/null || true
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name pgaudit.log --value "DDL,ROLE,WRITE" -o none 2>/dev/null || true
         az postgres flexible-server parameter set -g "$PG_RG" -s "$PG_SERVER" --name connection_throttle.enable --value "on" -o none 2>/dev/null || true
@@ -3601,7 +3716,15 @@ run_public_managed_pg_migration() {
     return 0
   fi
   MY_IP="$(curl --proto '=https' --tlsv1.2 -fsS -m 10 https://api.ipify.org)"
-  az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n temp-migrate --start-ip-address "$MY_IP" --end-ip-address "$MY_IP" -o none
+  _temp_fw_err=""
+  set +e
+  _temp_fw_err="$(az postgres flexible-server firewall-rule create -g "$PG_RG" -s "$PG_SERVER" -n temp-migrate --start-ip-address "$MY_IP" --end-ip-address "$MY_IP" -o none 2>&1)"
+  _temp_fw_rc=$?
+  set -e
+  if [[ "$_temp_fw_rc" -ne 0 ]]; then
+    echo "ERROR: Failed to create temporary PostgreSQL migration firewall rule 'temp-migrate' (use --network-mode private-backends to run migrations via VNet job without public firewall rules): ${_temp_fw_err}" >&2
+    exit 1
+  fi
   TEMP_FW_PG_RG="$PG_RG"
   TEMP_FW_PG_SERVER="$PG_SERVER"
 
@@ -4124,10 +4247,17 @@ if [[ "$RUNTIME" == "aca" ]]; then
     VNET_NAME="$RESOLVED_VNET_NAME"
     resolve_vnet_cidr "$VNET_NAME"
     echo "[deploy-console-azure] Provisioning ACA VNet (${VNET_NAME} ${VNET_CIDR}; aca=${VNET_ACA_PREFIX})..."
+    if [[ -n "$VNET_NAME" ]]; then
+      ACA_NSG_ID="$(ensure_subnet_nsg_id "$VNET_NAME" || true)"
+      ACA_NSG_ARGS=()
+      [[ -n "$ACA_NSG_ID" ]] && ACA_NSG_ARGS=(--nsg "$ACA_NSG_ID")
+    fi
     if ! az network vnet show -g "$RG" -n "$VNET_NAME" >/dev/null 2>&1; then
+      az_tag_args_for_component "network"
       az network vnet create -g "$RG" -n "$VNET_NAME" -l "$REGION" \
         --address-prefixes "$VNET_CIDR" \
-        --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
+        --subnet-name "$SUBNET_ACA" --subnet-prefixes "$VNET_ACA_PREFIX" \
+        "${ACA_NSG_ARGS[@]}" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
     else
       existing_env_subnet_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query 'properties.vnetConfiguration.infrastructureSubnetId' -o tsv 2>/dev/null || true)"
       if [[ -n "$existing_env_subnet_id" && "${existing_env_subnet_id,,}" == *"/virtualnetworks/${VNET_NAME,,}/subnets/"* ]]; then
@@ -4151,7 +4281,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
             exit 2
           fi
           az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
-            --address-prefixes "$VNET_ACA_PREFIX" -o none
+            --address-prefixes "$VNET_ACA_PREFIX" "${ACA_NSG_ARGS[@]}" -o none
         fi
       fi
     fi
@@ -4171,7 +4301,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       elif free_pe_prefix="$(pick_free_subnet_26_in_vnet "$VNET_CIDR" "$existing_subnets_prefixes" "$VNET_PE_PREFIX")"; then
         VNET_PE_PREFIX="$free_pe_prefix"
         az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
-          --address-prefixes "$VNET_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
+          --address-prefixes "$VNET_PE_PREFIX" --private-endpoint-network-policies Disabled "${ACA_NSG_ARGS[@]}" -o none
       elif [[ -n "$existing_pe_subnet" ]]; then
         echo "[deploy-console-azure] Reusing existing non-delegated subnet '${existing_pe_subnet}' in '${VNET_NAME}' for Private Endpoints."
         SUBNET_PE="$existing_pe_subnet"
@@ -4189,22 +4319,45 @@ if [[ "$RUNTIME" == "aca" ]]; then
   if [[ "$NEED_ACA_NFS" == "1" ]]; then
     STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
     echo "[deploy-console-azure] Provisioning Private Endpoint + Azure Files NFSv4.1 (${STORAGE_ACCOUNT}/${STORAGE_SHARE}) in ${VNET_NAME} (pe=${VNET_PE_PREFIX})..."
+    _NFS_POLICY_FALLBACK=0
     if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
       az_tag_args_for_component "state-store"
-      az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
+      NFS_SA_POLICY_ARGS=(--allow-shared-key-access false)
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        NFS_SA_POLICY_ARGS+=(--public-network-access Disabled --default-action Deny)
+      fi
+      _nfs_sa_err=""
+      set +e
+      _nfs_sa_err="$(az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
         --sku Premium_LRS --kind FileStorage --min-tls-version TLS1_2 \
-        --https-only false --allow-blob-public-access false "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
+        --https-only false --allow-blob-public-access false "${NFS_SA_POLICY_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none 2>&1)"
+      _nfs_sa_rc=$?
+      set -e
+      if [[ "$_nfs_sa_rc" -ne 0 ]]; then
+        if echo "$_nfs_sa_err" | grep -qiE "supportsHttpsTrafficOnly|secure transfer|https|RequestDisallowedByPolicy|DisallowedByPolicy" \
+          && ! echo "$_nfs_sa_err" | grep -qiE "tag|태그|location|region"; then
+          echo "[deploy-console-azure] NOTE: FileStorage NFSv4.1 (--https-only false) was blocked by Azure Policy (${_nfs_sa_err%%$'\n'*}); automatically switching to --storage-type AzureFile (SMB over TLS, --https-only true, allowSharedKeyAccess=false, UAMI SMB OAuth)." >&2
+          STORAGE_TYPE="AzureFile"
+          NEED_ACA_NFS=0
+          _NFS_POLICY_FALLBACK=1
+        else
+          echo "ERROR: Storage Account '${STORAGE_ACCOUNT}' creation failed: ${_nfs_sa_err}" >&2
+          exit 1
+        fi
+      fi
     fi
-    if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
-      az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
-        --quota 100 --enabled-protocols NFS --root-squash NoRootSquash -o none
-    fi
-    SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
-    ensure_private_endpoint_and_dns \
-      "privatelink.file.core.windows.net" "file" "$SA_ID" \
-      "$PE_FILE_NAME" "$PE_FILE_PSC_NAME" "$PRIVATE_DNS_LINK_NAME" "$VNET_NAME" "$SUBNET_PE"
-    if [[ "$NETWORK_MODE" != "public" ]]; then
-      az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --public-network-access Disabled -o none
+    if [[ "$_NFS_POLICY_FALLBACK" -eq 0 ]]; then
+      if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
+        az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
+          --quota 100 --enabled-protocols NFS --root-squash NoRootSquash -o none
+      fi
+      SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
+      ensure_private_endpoint_and_dns \
+        "privatelink.file.core.windows.net" "file" "$SA_ID" \
+        "$PE_FILE_NAME" "$PE_FILE_PSC_NAME" "$PRIVATE_DNS_LINK_NAME" "$VNET_NAME" "$SUBNET_PE"
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --public-network-access Disabled --default-action Deny -o none 2>/dev/null || true
+      fi
     fi
   fi
 
@@ -4214,23 +4367,47 @@ if [[ "$RUNTIME" == "aca" ]]; then
       if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
         echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} in ${RG} (${REGION}, retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)..."
         az_tag_args_for_component "observability"
+        LAW_NET_ARGS=()
+        if [[ "${PRIVATE_LAW_ACCESS:-0}" == "1" ]]; then
+          LAW_NET_ARGS=(--ingestion-access Disabled --query-access Disabled)
+        fi
         az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
           --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
-          "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+          "${LAW_NET_ARGS[@]}" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
       fi
       LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv)"
       LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
-      LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv)"
-      LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
+      LAW_SHARED_KEY=""
+      set +e
+      LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv 2>&1)"
+      _law_key_rc=$?
+      set -e
+      if [[ "$_law_key_rc" -eq 0 && -n "$LAW_SHARED_KEY" ]]; then
+        LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
+      else
+        echo "[deploy-console-azure] WARN: Log Analytics shared key retrieval failed (likely disableLocalAuth=true policy: ${LAW_SHARED_KEY%%$'\n'*}); creating ACA environment with --logs-destination none." >&2
+        LAW_SHARED_KEY=""
+        LAW_ARGS=(--logs-destination none)
+      fi
       if [[ -n "${APPI_NAME:-}" ]] && az monitor app-insights component show -g "$RG" --app "$APPI_NAME" >/dev/null 2>&1; then
         APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
       elif [[ -n "${APPI_NAME:-}" ]]; then
         az_tag_args_for_component "observability"
-        APPI_CONN_STR="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
+        set +e
+        _appi_out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
           --workspace "$LAW_ID" --retention-time "$LAW_RETENTION_DAYS" \
-          "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>/dev/null || true)"
+          "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>&1)"
+        _appi_rc=$?
+        set -e
+        if [[ "$_appi_rc" -eq 0 ]]; then
+          APPI_CONN_STR="$_appi_out"
+        else
+          echo "[deploy-console-azure] WARN: Application Insights '${APPI_NAME}' creation skipped (${_appi_out%%$'\n'*})." >&2
+          APPI_CONN_STR=""
+        fi
       fi
     fi
+    az_tag_args_for_component "aca-env"
     if [[ -n "$SUBNET_ACA_ID" ]]; then
       ACA_INTERNAL_ARGS=()
       if [[ "$NETWORK_MODE" == "full-private" ]]; then
@@ -4239,10 +4416,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
       az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
         "${LAW_ARGS[@]}" \
         "${ACA_INTERNAL_ARGS[@]}" \
-        --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+        --enable-workload-profiles --infrastructure-subnet-resource-id "$SUBNET_ACA_ID" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
     else
       az containerapp env create -g "$RG" -n "$ENV_NAME" -l "$REGION" \
-        "${LAW_ARGS[@]}" ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+        "${LAW_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
     fi
     unset LAW_SHARED_KEY LAW_ARGS
   elif [[ "$NETWORK_MODE" == "full-private" ]]; then
@@ -4262,13 +4439,15 @@ if [[ "$RUNTIME" == "aca" ]]; then
       ACA_VNET_ID="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
       ACA_DNS_LINK_NAME="link-${VNET_NAME}-aca"
       if ! az network private-dns zone show -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" >/dev/null 2>&1; then
-        if ! az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none 2>/dev/null; then
+        az_tag_args_for_component "private-dns"
+        if ! az network private-dns zone create -g "$ACA_DNS_RG" -n "$ENV_DEFAULT_DOMAIN" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none 2>/dev/null; then
+          _aca_dns_tags_frag="$(format_az_tags_cli_fragment)"
           {
             echo "ERROR: failed to create ACA internal Private DNS Zone '${ENV_DEFAULT_DOMAIN}' in resource group '${ACA_DNS_RG}'."
             echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
             echo "# Run as Private DNS Zone Contributor on resource group '${ACA_DNS_RG}', then click Verify & Resume in /setup:"
-            echo "az network private-dns zone create -g \"${ACA_DNS_RG}\" -n \"${ENV_DEFAULT_DOMAIN}\""
-            echo "az network private-dns link vnet create -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"${ACA_DNS_LINK_NAME}\" --virtual-network \"${ACA_VNET_ID}\" --registration-enabled false"
+            echo "az network private-dns zone create -g \"${ACA_DNS_RG}\" -n \"${ENV_DEFAULT_DOMAIN}\"${_aca_dns_tags_frag}"
+            echo "az network private-dns link vnet create -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"${ACA_DNS_LINK_NAME}\" --virtual-network \"${ACA_VNET_ID}\" --registration-enabled false${_aca_dns_tags_frag}"
             echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"*\" -a \"${ENV_STATIC_IP}\""
             echo "az network private-dns record-set a add-record -g \"${ACA_DNS_RG}\" -z \"${ENV_DEFAULT_DOMAIN}\" -n \"@\" -a \"${ENV_STATIC_IP}\""
             echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
@@ -4276,14 +4455,18 @@ if [[ "$RUNTIME" == "aca" ]]; then
           exit 1
         fi
       fi
-      ACA_EXISTING_LINK="$(az network private-dns link vnet list -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$ACA_VNET_ID" | head -n 1 || true)"
-      if [[ -z "$ACA_EXISTING_LINK" ]]; then
-        if az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$ACA_DNS_LINK_NAME" >/dev/null 2>&1; then
-          ACA_DNS_LINK_NAME="${ACA_DNS_LINK_NAME:0:71}-${SUB_HASH}"
+      if [[ "$PRIVATE_DNS_MODE" == "existing" && "${SKIP_DNS_VNET_LINK:-0}" == "1" ]]; then
+        echo "[deploy-console-azure] Skipping ACA internal Private DNS VNet link (--skip-dns-vnet-link enabled)."
+      else
+        ACA_EXISTING_LINK="$(az network private-dns link vnet list -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" --query "[].virtualNetwork.id" -o tsv 2>/dev/null | grep -Fxi "$ACA_VNET_ID" | head -n 1 || true)"
+        if [[ -z "$ACA_EXISTING_LINK" ]]; then
+          if az network private-dns link vnet show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$ACA_DNS_LINK_NAME" >/dev/null 2>&1; then
+            ACA_DNS_LINK_NAME="${ACA_DNS_LINK_NAME:0:71}-${SUB_HASH}"
+          fi
+          az_tag_args_for_component "private-dns"
+          az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
+            -n "$ACA_DNS_LINK_NAME" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
         fi
-        az_tag_args_for_component "private-dns"
-        az network private-dns link vnet create -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" \
-          -n "$ACA_DNS_LINK_NAME" --virtual-network "$ACA_VNET_ID" --registration-enabled false "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
       fi
       for _rec_name in "*" "@"; do
         _existing_ips="$(az network private-dns record-set a show -g "$ACA_DNS_RG" -z "$ENV_DEFAULT_DOMAIN" -n "$_rec_name" --query 'aRecords[].ipv4Address' -o tsv 2>/dev/null || true)"
@@ -4337,9 +4520,14 @@ if [[ "$RUNTIME" == "aca" ]]; then
       STORAGE_ACCOUNT="${STORAGE_ACCOUNT:-stfdaipg${SUB_HASH}}"
       STORAGE_SHARE="${STORAGE_SHARE:-fdai-pgdata}"
       if ! az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" >/dev/null 2>&1; then
+        az_tag_args_for_component "state-store"
+        SMB_SA_POLICY_ARGS=(--allow-shared-key-access false)
+        if [[ "$NETWORK_MODE" != "public" ]]; then
+          SMB_SA_POLICY_ARGS+=(--public-network-access Disabled --default-action Deny)
+        fi
         az storage account create -g "$RG" -n "$STORAGE_ACCOUNT" -l "$REGION" \
           --sku Standard_LRS --kind StorageV2 --min-tls-version TLS1_2 \
-          --https-only true --allow-blob-public-access false ${AZ_TAG_CLI_ARGS[@]+"${AZ_TAG_CLI_ARGS[@]}"} -o none
+          --https-only true --allow-blob-public-access false "${SMB_SA_POLICY_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" -o none
       fi
       if ! az storage share-rm show -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" >/dev/null 2>&1; then
         az storage share-rm create -g "$RG" --storage-account "$STORAGE_ACCOUNT" -n "$STORAGE_SHARE" \
@@ -4350,10 +4538,10 @@ if [[ "$RUNTIME" == "aca" ]]; then
         ensure_private_endpoint_and_dns \
           "privatelink.file.core.windows.net" "file" "$SA_ID" \
           "$PE_FILE_NAME" "$PE_FILE_PSC_NAME" "$PRIVATE_DNS_LINK_NAME" "$VNET_NAME" "$SUBNET_PE"
-        az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --public-network-access Disabled -o none
+        az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --public-network-access Disabled --default-action Deny -o none 2>/dev/null || true
       fi
-      ALLOW_KEYS="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query allowSharedKeyAccess -o tsv 2>/dev/null || echo true)"
-      if [[ "$ALLOW_KEYS" == "false" ]]; then
+      ALLOW_KEYS="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query allowSharedKeyAccess -o tsv 2>/dev/null || echo false)"
+      if [[ -z "$ALLOW_KEYS" || "${ALLOW_KEYS,,}" == "false" ]]; then
         SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
         az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --enable-smb-oauth true -o none
         az containerapp env identity assign -g "$RG" -n "$ENV_NAME" --user-assigned "$UAMI_CONSOLE_ID" -o none
@@ -4382,7 +4570,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if [[ "$PREBUILT_PGVECTOR_AVAILABLE" == "1" ]]; then
       PG_ACA_IMAGE="${ACR_LOGIN}/fdai-pgvector:pg16"
       PG_USE_ACR=1
-    elif az acr repository show-tags -n "$ACR_NAME" --repository fdai-pgvector --query "[?@=='pg16'] | [0]" -o tsv 2>/dev/null | grep -q '^pg16$'; then
+    elif acr_has_tag "fdai-pgvector" "pg16"; then
       PG_ACA_IMAGE="${ACR_LOGIN}/fdai-pgvector:pg16"
       PG_USE_ACR=1
     else
@@ -5376,13 +5564,17 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
   fi
   AKS_SUBNET_CIDR="$VNET_AKS_PREFIX"
 fi
+AKS_NSG_ID="$(ensure_subnet_nsg_id "$AKS_VNET_NAME" || true)"
+AKS_NSG_ARGS=()
+[[ -n "$AKS_NSG_ID" ]] && AKS_NSG_ARGS=(--nsg "$AKS_NSG_ID")
 if ! az network vnet show -g "$RG" -n "$AKS_VNET_NAME" >/dev/null 2>&1; then
+  az_tag_args_for_component "network"
   az network vnet create -g "$RG" -n "$AKS_VNET_NAME" -l "$REGION" \
     --address-prefixes "$VNET_CIDR" \
-    --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" ${AZ_AAZ_TAG_CLI_ARGS[@]+"${AZ_AAZ_TAG_CLI_ARGS[@]}"} -o none
+    --subnet-name "$AKS_SUBNET_NAME" --subnet-prefixes "$AKS_SUBNET_CIDR" "${AKS_NSG_ARGS[@]}" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
 elif ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" >/dev/null 2>&1; then
   az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$AKS_SUBNET_NAME" \
-    --address-prefixes "$AKS_SUBNET_CIDR" -o none
+    --address-prefixes "$AKS_SUBNET_CIDR" "${AKS_NSG_ARGS[@]}" -o none
 fi
 if [[ "$NETWORK_MODE" != "public" ]]; then
   if ! az network vnet subnet show -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
@@ -5391,7 +5583,7 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
     if [[ -n "$_picked_aks_pe" ]]; then
       VNET_AKS_PE_PREFIX="$_picked_aks_pe"
       az network vnet subnet create -g "$RG" --vnet-name "$AKS_VNET_NAME" -n "$SUBNET_PE" \
-        --address-prefixes "$VNET_AKS_PE_PREFIX" --private-endpoint-network-policies Disabled -o none
+        --address-prefixes "$VNET_AKS_PE_PREFIX" --private-endpoint-network-policies Disabled "${AKS_NSG_ARGS[@]}" -o none
     else
       echo "ERROR: cannot place '${SUBNET_PE}' inside '${AKS_VNET_NAME}' (${VNET_CIDR}) without overlapping existing subnets." >&2
       exit 2
@@ -5440,9 +5632,13 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     if ! az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" >/dev/null 2>&1; then
       echo "[deploy-console-azure] Creating Log Analytics Workspace ${LAW_NAME} for AKS Container Insights (${REGION}, retention=${LAW_RETENTION_DAYS}d, quota=${LAW_DAILY_QUOTA_GB}GB/day)..."
       az_tag_args_for_component "observability"
+      AKS_LAW_NET_ARGS=()
+      if [[ "${PRIVATE_LAW_ACCESS:-0}" == "1" ]]; then
+        AKS_LAW_NET_ARGS=(--ingestion-access Disabled --query-access Disabled)
+      fi
       az monitor log-analytics workspace create -g "$RG" -n "$LAW_NAME" -l "$REGION" \
         --retention-time "$LAW_RETENTION_DAYS" --quota "$LAW_DAILY_QUOTA_GB" \
-        "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+        "${AKS_LAW_NET_ARGS[@]}" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
     fi
     AKS_LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv 2>/dev/null || true)"
     if [[ -n "${APPI_NAME:-}" && -n "$AKS_LAW_ID" ]]; then
@@ -5450,15 +5646,28 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
         APPI_CONN_STR="$(az monitor app-insights component show -g "$RG" --app "$APPI_NAME" --query connectionString -o tsv 2>/dev/null || true)"
       else
         az_tag_args_for_component "observability"
-        APPI_CONN_STR="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
+        set +e
+        _aks_appi_out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
           --workspace "$AKS_LAW_ID" --retention-time "$LAW_RETENTION_DAYS" \
-          "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>/dev/null || true)"
+          "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>&1)"
+        _aks_appi_rc=$?
+        set -e
+        if [[ "$_aks_appi_rc" -eq 0 ]]; then
+          APPI_CONN_STR="$_aks_appi_out"
+        else
+          echo "[deploy-console-azure] WARN: Application Insights '${APPI_NAME}' creation skipped (${_aks_appi_out%%$'\n'*})." >&2
+          APPI_CONN_STR=""
+        fi
       fi
     fi
   fi
   AKS_ADDONS_ARGS=(--enable-addons "azure-policy,azure-keyvault-secrets-provider")
   if [[ -n "$AKS_LAW_ID" ]]; then
     AKS_ADDONS_ARGS=(--enable-addons "azure-policy,monitoring,azure-keyvault-secrets-provider" --workspace-resource-id "$AKS_LAW_ID")
+  fi
+  AKS_AUTH_ARGS=()
+  if [[ "${AKS_DISABLE_LOCAL_ACCOUNTS:-0}" == "1" ]]; then
+    AKS_AUTH_ARGS=(--enable-aad --enable-azure-rbac --disable-local-accounts)
   fi
   echo "[deploy-console-azure] Creating AKS cluster ${AKS_CLUSTER} in ${REGION} (nodes=${AKS_NODE_COUNT}, nodepool=${AKS_NODEPOOL_NAME}, node_rg=${AKS_NODE_RG}, vm=${AKS_VM_SIZE}, vnet=${AKS_VNET_NAME} ${VNET_CIDR}, aks_subnet=${AKS_SUBNET_CIDR}, network=${NETWORK_MODE}, svc=${AKS_SERVICE_CIDR}, pod=${AKS_POD_CIDR})..."
   # Azure CNI Overlay + Cilium keeps pod IPs out of the VNet so a /24 VNet fits
@@ -5486,6 +5695,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
     --node-os-upgrade-channel NodeImage \
     "${AKS_ADDONS_ARGS[@]}" \
     "${AKS_PRIVATE_ARGS[@]}" \
+    "${AKS_AUTH_ARGS[@]}" \
     --generate-ssh-keys \
     "${AZ_COMP_TAG_CLI_ARGS[@]}" \
     -o none

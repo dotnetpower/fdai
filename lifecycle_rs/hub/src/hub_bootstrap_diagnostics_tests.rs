@@ -597,3 +597,91 @@ fn embedded_update_script_resolves_and_enforces_safe_update_guards() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn enterprise_azure_policy_hardening_guards_and_classifiers() {
+    let console_script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    let hub_script = crate::hub_bootstrap_exec::EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT;
+    let licensing_script = include_str!("../../../scripts/deployment/azure/console-installation-licensing.sh");
+
+    assert!(
+        console_script.contains("ensure_subnet_nsg_id")
+            && console_script.contains("--allow-shared-key-access false")
+            && console_script.contains("--default-action Deny")
+            && console_script.contains("ssl_min_protocol_version")
+            && console_script.contains("--aks-disable-local-accounts")
+            && console_script.contains("--skip-dns-vnet-link")
+            && console_script.contains("--logs-destination none"),
+        "deploy-console-azure.sh must enforce enterprise Azure Policy hardening flags"
+    );
+    assert!(
+        hub_script.contains("ensure_hub_subnet_nsg_id")
+            && hub_script.contains("ACR_DATA_PLANE_UNREACHABLE")
+            && hub_script.contains("--allow-shared-key-access false")
+            && hub_script.contains("--default-action Deny")
+            && hub_script.contains("ssl_min_protocol_version")
+            && hub_script.contains("--skip-dns-vnet-link")
+            && hub_script.contains("--logs-destination none"),
+        "deploy-lifecycle-hub-azure.sh must enforce enterprise Azure Policy hardening parity"
+    );
+    assert!(
+        licensing_script.contains("allowInsecure:false")
+            && !licensing_script.contains("allowInsecure:true"),
+        "console-installation-licensing.sh must keep Core ACA ingress allowInsecure=false"
+    );
+
+    let https_denial = crate::hub_bootstrap_exec::classify_bootstrap_failure(
+        "ERROR: (RequestDisallowedByPolicy) Resource 'stfdai' disallowed: supportsHttpsTrafficOnly must be true",
+    );
+    assert_eq!(https_denial.category, "azure_policy_denied");
+    assert!(!https_denial.retryable);
+    assert!(https_denial.remediation.contains("AzureFile"));
+
+    let pna_denial = crate::hub_bootstrap_exec::classify_bootstrap_failure(
+        "ERROR: (RequestDisallowedByPolicy) publicNetworkAccess must be Disabled",
+    );
+    assert_eq!(pna_denial.category, "azure_policy_denied");
+    assert!(!pna_denial.retryable);
+    assert!(pna_denial.remediation.contains("private-backends"));
+
+    let nsg_denial = crate::hub_bootstrap_exec::classify_bootstrap_failure(
+        "ERROR: (RequestDisallowedByPolicy) Subnets should be associated with a network security group",
+    );
+    assert_eq!(nsg_denial.category, "azure_policy_denied");
+    assert!(!nsg_denial.retryable);
+    assert!(nsg_denial.remediation.contains("--subnet-nsg-id"));
+
+    let pol = crate::hub_bootstrap_policy_inspector::inspect_policy_assignments_from_json(
+        &serde_json::json!([
+            {
+                "name": "https-storage",
+                "displayName": "Secure transfer to storage accounts should be enabled",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+            },
+            {
+                "name": "aks-no-local",
+                "displayName": "AKS disableLocalAccounts",
+                "enforcementMode": "Default",
+                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+            }
+        ]),
+    );
+    let mut aca_argv = vec![String::from("--runtime"), String::from("aca")];
+    crate::hub_bootstrap_policy_inspector::apply_policy_inspection_argv_overrides(
+        &mut aca_argv,
+        "container-apps",
+        "postgres-aca",
+        Some(&pol),
+    );
+    assert!(aca_argv.windows(2).any(|w| w == ["--storage-type", "AzureFile"]));
+
+    let mut aks_argv = vec![String::from("--runtime"), String::from("aks")];
+    crate::hub_bootstrap_policy_inspector::apply_policy_inspection_argv_overrides(
+        &mut aks_argv,
+        "aks",
+        "postgres-flex",
+        Some(&pol),
+    );
+    assert!(aks_argv.iter().any(|a| a == "--aks-disable-local-accounts"));
+}

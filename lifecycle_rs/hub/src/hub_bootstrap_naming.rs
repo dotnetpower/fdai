@@ -1627,6 +1627,11 @@ pub fn append_lifecycle_hub_network_and_naming_args(
     if net_mode != "public" {
         argv.push(String::from("--network-mode"));
         argv.push(net_mode);
+        if target.database_placement.eq_ignore_ascii_case("postgres-flex")
+            || target.database_placement.eq_ignore_ascii_case("managed")
+        {
+            argv.push(String::from("--no-allow-azure-services"));
+        }
         let dns_mode = match target.private_dns_mode {
             Some(raw) => crate::hub_bootstrap_validation::validate_private_dns_mode(raw)?,
             None => String::from("auto"),

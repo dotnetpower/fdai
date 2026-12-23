@@ -437,6 +437,110 @@ pub fn classify_policy_denial(
         };
     }
 
+    if lower.contains("supportshttpstrafficonly")
+        || lower.contains("secure transfer")
+        || (lower.contains("https") && lower.contains("storage"))
+    {
+        return FailureClassification {
+            category: String::from("azure_policy_denied"),
+            retryable: false,
+            is_handoff: false,
+            remediation: String::from("Azure Policy mandates HTTPS-only Secure Transfer on Storage Accounts, which blocks NFSv4.1 (--https-only false). Re-run with --storage-type AzureFile (SMB over TLS + UAMI OAuth) or click Resume."),
+            remediation_ko: String::from("Azure Policy에서 Storage Account 보안 전송(HTTPS 필수)을 강제하여 NFSv4.1(--https-only false)이 차단되었습니다. --storage-type AzureFile(SMB over TLS + UAMI OAuth) 모드로 전환한 뒤 다시 시도하세요."),
+            error_detail,
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
+            handoff_commands: None,
+            missing_tags: Vec::new(),
+        };
+    }
+
+    if lower.contains("publicnetworkaccess")
+        || lower.contains("public network access")
+        || lower.contains("public-access")
+        || lower.contains("private endpoint")
+    {
+        return FailureClassification {
+            category: String::from("azure_policy_denied"),
+            retryable: false,
+            is_handoff: false,
+            remediation: String::from("Azure Policy blocked public network access on an Azure resource. Switch Network Isolation Mode in Step 2 to 'private-backends' or 'full-private' (Private Endpoints), then click Resume."),
+            remediation_ko: String::from("Azure Policy가 리소스의 공용 네트워크 액세스(publicNetworkAccess)를 차단했습니다. 2단계 네트워크 격리 모드를 'private-backends' 또는 'full-private'(Private Endpoint)로 변경한 뒤 '작업 재개'를 누르세요."),
+            error_detail,
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
+            handoff_commands: None,
+            missing_tags: Vec::new(),
+        };
+    }
+
+    if lower.contains("allowsharedkeyaccess")
+        || lower.contains("shared key")
+        || lower.contains("disablelocalauth")
+        || lower.contains("disablelocalaccounts")
+        || lower.contains("local authentication")
+        || lower.contains("local accounts")
+    {
+        return FailureClassification {
+            category: String::from("azure_policy_denied"),
+            retryable: false,
+            is_handoff: false,
+            remediation: String::from("Azure Policy blocked Shared Key or local authentication. Ensure keyless Managed Identity (UAMI) mode is enabled (for AKS pass --aks-disable-local-accounts; for Storage use --allow-shared-key-access false with SMB OAuth)."),
+            remediation_ko: String::from("Azure Policy가 Shared Key 또는 로컬 인증을 차단했습니다. 관리 ID(UAMI) 키리스 인증이 활성화되었는지 확인하세요(AKS는 --aks-disable-local-accounts, Storage는 SMB OAuth 적용)."),
+            error_detail,
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
+            handoff_commands: None,
+            missing_tags: Vec::new(),
+        };
+    }
+
+    if lower.contains("networksecuritygroup")
+        || lower.contains("network security group")
+        || (lower.contains("subnet") && lower.contains("nsg"))
+    {
+        return FailureClassification {
+            category: String::from("azure_policy_denied"),
+            retryable: false,
+            is_handoff: false,
+            remediation: String::from("Azure Policy requires every subnet to be associated with a Network Security Group (NSG). Provide a corporate --subnet-nsg-id (or keep auto-NSG enabled) and click Resume."),
+            remediation_ko: String::from("Azure Policy에서 모든 서브넷에 네트워크 보안 그룹(NSG) 연결을 요구합니다. 사내 NSG ID(--subnet-nsg-id)를 지정하거나 자동 NSG 연결을 유지한 뒤 다시 시도하세요."),
+            error_detail,
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
+            handoff_commands: None,
+            missing_tags: Vec::new(),
+        };
+    }
+
+    if lower.contains("allowed locations")
+        || lower.contains("disallowedlocation")
+        || lower.contains("allowedlocations")
+    {
+        return FailureClassification {
+            category: String::from("azure_policy_denied"),
+            retryable: false,
+            is_handoff: false,
+            remediation: String::from("Azure Policy restricts deployment to specific Azure regions. Choose an allowed region in Step 2 and click Resume."),
+            remediation_ko: String::from("Azure Policy가 허용 리전을 제한하고 있습니다. 2단계에서 허용된 Azure 리전을 선택한 뒤 '작업 재개'를 누르세요."),
+            error_detail,
+            handoff_role: None,
+            handoff_role_ko: None,
+            handoff_wrong_role_note: None,
+            handoff_wrong_role_note_ko: None,
+            handoff_commands: None,
+            missing_tags: Vec::new(),
+        };
+    }
+
     FailureClassification {
         category: String::from("azure_policy_denied"),
         retryable: false,
