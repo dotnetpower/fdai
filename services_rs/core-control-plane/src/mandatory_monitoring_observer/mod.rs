@@ -32,7 +32,7 @@ use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
     MandatoryMonitoringReadinessReport, MandatoryMonitoringReport,
     MandatoryMonitoringRuntimeContext, MandatoryNotificationChannel, MandatoryPriority,
-    SpSignInSample, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
+    MandatoryRolloutMode, SpSignInSample, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
 };
 use fdai_http_runtime::axum::{
     extract::{DefaultBodyLimit, RawQuery, State},
@@ -48,10 +48,21 @@ use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator
 use tokio::sync::RwLock;
 
 pub mod arg_and_kudu;
+pub mod baselines;
+pub mod collectors;
+pub mod lanes;
 pub mod persistence;
+pub mod telemetry_source;
+#[cfg(test)]
+mod lane_tests;
 #[cfg(test)]
 mod tests;
 pub mod webhook_and_enricher;
+
+pub use baselines::{KstHourBaselineStore, LearnedIdentityBaselines};
+pub use collectors::MandatoryCollectionConfig;
+pub use lanes::{KuduKnownArtifacts, LaneStatus};
+pub use telemetry_source::{KuduGetRequest, LiveAzureTelemetrySource, MandatoryTelemetrySource};
 
 pub use arg_and_kudu::{
     build_arm_appsettings_list_url, diff_arg_snapshots_to_infra_deltas,
@@ -203,6 +214,9 @@ pub struct MandatoryEvaluationRequest {
     pub infra_drift_deltas: Vec<InfraDriftDelta>,
     #[serde(default)]
     pub arg_snapshot: Option<ArgSecuritySnapshot>,
+    /// Additional per-subscription ARG generations (live fast lane, multi-subscription).
+    #[serde(default)]
+    pub arg_snapshots: Vec<ArgSecuritySnapshot>,
     #[serde(default)]
     pub caller_attributions: BTreeMap<String, ResourceCallerAttribution>,
     #[serde(default)]
@@ -252,7 +266,28 @@ pub struct ObserverLaneMetrics {
     pub rolling_arm_events_buffered: usize,
     #[serde(default)]
     pub pg_hydrated_subscriptions: usize,
+    #[serde(default)]
+    pub kudu_lane_ticks: u64,
+    #[serde(default)]
+    pub kudu_lane_last_tick_ms: i64,
+    /// Violations recorded as Finding/Console alerts at `low` severity (never paged) because the
+    /// control is in `shadow` rollout mode (G7).
+    #[serde(default)]
+    pub shadow_findings_recorded: u64,
+    /// Identical findings (same evidence digest) suppressed by observer-level idempotency.
+    #[serde(default)]
+    pub duplicate_dispatch_suppressed: u64,
+    /// Activity Log events already present in the rolling ring (overlapping 10m pulls) dropped.
+    #[serde(default)]
+    pub duplicate_arm_events_dropped: u64,
+    #[serde(default)]
+    pub lane_collect_errors: u64,
+    #[serde(default)]
+    pub pg_hydrated_arm_ring_events: usize,
 }
+
+const MAX_DISPATCHED_DIGESTS: usize = 4_096;
+const MAX_PERSISTED_RING_EVENTS: usize = 2_048;
 
 #[derive(Clone)]
 pub struct MandatoryMonitoringObserverState {
@@ -265,15 +300,41 @@ pub struct MandatoryMonitoringObserverState {
     last_persistence_error: Arc<RwLock<Option<String>>>,
     lane_metrics: Arc<RwLock<ObserverLaneMetrics>>,
     persistence: Arc<MandatoryObserverPersistence>,
+    collection: Arc<MandatoryCollectionConfig>,
+    telemetry_source: Option<Arc<dyn MandatoryTelemetrySource>>,
+    baselines: Arc<RwLock<KstHourBaselineStore>>,
+    learned: Arc<RwLock<LearnedIdentityBaselines>>,
+    kudu_known: Arc<RwLock<BTreeMap<String, KuduKnownArtifacts>>>,
+    app_inventory: Arc<RwLock<Vec<collectors::AppInventoryEntry>>>,
+    lane_status: Arc<RwLock<BTreeMap<String, LaneStatus>>>,
+    dispatched_digests: Arc<RwLock<(VecDeque<String>, BTreeSet<String>)>>,
+    lane_locks: Arc<[tokio::sync::Mutex<()>; 4]>,
 }
 
 impl MandatoryMonitoringObserverState {
+    /// Production wiring: env config + PG persistence + live keyless Azure telemetry source.
     #[must_use]
     pub fn from_env() -> Self {
         Self::new_with_persistence(
             MandatoryMonitoringObserverConfig::from_env(),
             MandatoryObserverPersistence::from_env(),
         )
+        .with_collection_config(MandatoryCollectionConfig::from_env())
+        .with_telemetry_source(Arc::new(LiveAzureTelemetrySource::from_env()))
+    }
+
+    /// Overrides the read-only telemetry source (live Azure or a test mock).
+    #[must_use]
+    pub fn with_telemetry_source(mut self, source: Arc<dyn MandatoryTelemetrySource>) -> Self {
+        self.telemetry_source = Some(source);
+        self
+    }
+
+    /// Overrides subscription / workspace / bound configuration for live lanes.
+    #[must_use]
+    pub fn with_collection_config(mut self, collection: MandatoryCollectionConfig) -> Self {
+        self.collection = Arc::new(collection);
+        self
     }
 
     #[must_use]
@@ -297,6 +358,20 @@ impl MandatoryMonitoringObserverState {
             last_persistence_error: Arc::new(RwLock::new(initial_pg_err)),
             lane_metrics: Arc::new(RwLock::new(ObserverLaneMetrics::default())),
             persistence: Arc::new(persistence),
+            collection: Arc::new(MandatoryCollectionConfig::default()),
+            telemetry_source: None,
+            baselines: Arc::new(RwLock::new(KstHourBaselineStore::default())),
+            learned: Arc::new(RwLock::new(LearnedIdentityBaselines::default())),
+            kudu_known: Arc::new(RwLock::new(BTreeMap::new())),
+            app_inventory: Arc::new(RwLock::new(Vec::new())),
+            lane_status: Arc::new(RwLock::new(BTreeMap::new())),
+            dispatched_digests: Arc::new(RwLock::new((VecDeque::new(), BTreeSet::new()))),
+            lane_locks: Arc::new([
+                tokio::sync::Mutex::new(()),
+                tokio::sync::Mutex::new(()),
+                tokio::sync::Mutex::new(()),
+                tokio::sync::Mutex::new(()),
+            ]),
         }
     }
 
@@ -322,7 +397,52 @@ impl MandatoryMonitoringObserverState {
                 *self.last_persistence_error.write().await = Some(err);
             }
         }
+        // G10: rolling 65m ARM ring survives restarts (EX-03 60m RBAC->listKeys correlation).
+        let now_ms = current_unix_ms();
+        match self
+            .persistence
+            .load_state_blobs(persistence::ARM_RING_BLOB_KEY, false, now_ms)
+            .await
+        {
+            Ok(blobs) => {
+                if let Some((_, blob)) = blobs.into_iter().next() {
+                    let events = lanes::decode_arm_ring_blob(&blob, now_ms, ROLLING_ARM_EVENT_TTL_MS);
+                    let n = self.merge_hydrated_ring(events).await;
+                    self.lane_metrics.write().await.pg_hydrated_arm_ring_events = n;
+                }
+            }
+            Err(err) => {
+                *self.last_persistence_error.write().await = Some(err);
+            }
+        }
+        if let Err(err) = self.hydrate_lane_state(now_ms).await {
+            *self.last_persistence_error.write().await = Some(err);
+        }
         self.sync_table_health_from_pg_observer().await;
+    }
+
+    /// Merges hydrated ring events (deduplicated, time-ordered, bounded). Returns ring length.
+    pub(crate) async fn merge_hydrated_ring(&self, events: Vec<MandatoryArmEvent>) -> usize {
+        let mut ring = self.rolling_arm_events.write().await;
+        let mut seen: BTreeSet<(i64, String, String, String)> = ring.iter().map(arm_event_key).collect();
+        let mut merged: Vec<MandatoryArmEvent> = ring.drain(..).collect();
+        for ev in events {
+            if seen.insert(arm_event_key(&ev)) {
+                merged.push(ev);
+            }
+        }
+        merged.sort_by_key(|e| e.timestamp_ms);
+        let start = merged.len().saturating_sub(MAX_ROLLING_ARM_EVENTS);
+        ring.extend(merged.into_iter().skip(start));
+        let len = ring.len();
+        drop(ring);
+        self.lane_metrics.write().await.rolling_arm_events_buffered = len;
+        len
+    }
+
+    /// Snapshot of the rolling ARM ring (tests / diagnostics).
+    pub async fn rolling_arm_events_snapshot(&self) -> Vec<MandatoryArmEvent> {
+        self.rolling_arm_events.read().await.iter().cloned().collect()
     }
 
     /// Syncs live Log Analytics table row counts & observer error status persisted by
@@ -356,60 +476,109 @@ impl MandatoryMonitoringObserverState {
         if !self.config.enabled || !self.config.scheduler_enabled {
             return;
         }
-        let fast_state = self.clone();
-        let fast_secs = self.config.fast_lane_interval_secs;
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(fast_secs));
-            ticker.tick().await;
-            loop {
-                ticker.tick().await;
-                let mut m = fast_state.lane_metrics.write().await;
+        let lanes_cfg: [(&'static str, u64, u64, usize); 4] = [
+            (lanes::LANE_FAST, self.config.fast_lane_interval_secs, 20, 0),
+            (lanes::LANE_BASELINE, self.config.baseline_lane_interval_secs, 60, 1),
+            (lanes::LANE_WEEKLY, self.config.weekly_drift_interval_secs, 120, 2),
+            (lanes::LANE_KUDU, self.collection.kudu_interval_secs, 180, 3),
+        ];
+        for (lane, secs, startup_delay_secs, lock_idx) in lanes_cfg {
+            let state = self.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(startup_delay_secs)).await;
+                let mut ticker = tokio::time::interval(Duration::from_secs(secs.max(60)));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    ticker.tick().await;
+                    state.bump_lane_tick(lane).await;
+                    // Single-flight per lane: a slow run never overlaps the next tick.
+                    let Ok(_guard) = state.lane_locks[lock_idx].try_lock() else {
+                        continue;
+                    };
+                    if lane == lanes::LANE_BASELINE {
+                        state.sync_table_health_from_pg_observer().await;
+                    }
+                    let _ = state.run_lane_once(lane).await;
+                }
+            });
+        }
+    }
+
+    async fn bump_lane_tick(&self, lane: &str) {
+        let now = current_unix_ms();
+        let mut m = self.lane_metrics.write().await;
+        match lane {
+            lanes::LANE_FAST => {
                 m.fast_lane_ticks = m.fast_lane_ticks.saturating_add(1);
-                m.fast_lane_last_tick_ms = current_unix_ms();
+                m.fast_lane_last_tick_ms = now;
             }
-        });
-
-        let base_state = self.clone();
-        let base_secs = self.config.baseline_lane_interval_secs;
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(base_secs));
-            ticker.tick().await;
-            loop {
-                ticker.tick().await;
-                base_state.sync_table_health_from_pg_observer().await;
-                let mut m = base_state.lane_metrics.write().await;
+            lanes::LANE_BASELINE => {
                 m.baseline_lane_ticks = m.baseline_lane_ticks.saturating_add(1);
-                m.baseline_lane_last_tick_ms = current_unix_ms();
+                m.baseline_lane_last_tick_ms = now;
             }
-        });
-
-        let weekly_state = self.clone();
-        let weekly_secs = self.config.weekly_drift_interval_secs;
-        tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(Duration::from_secs(weekly_secs));
-            ticker.tick().await;
-            loop {
-                ticker.tick().await;
-                let mut m = weekly_state.lane_metrics.write().await;
+            lanes::LANE_WEEKLY => {
                 m.weekly_lane_ticks = m.weekly_lane_ticks.saturating_add(1);
-                m.weekly_lane_last_tick_ms = current_unix_ms();
+                m.weekly_lane_last_tick_ms = now;
             }
-        });
+            _ => {
+                m.kudu_lane_ticks = m.kudu_lane_ticks.saturating_add(1);
+                m.kudu_lane_last_tick_ms = now;
+            }
+        }
+    }
+
+    /// Records `digest` as dispatched; returns `false` when it was already dispatched (idempotency).
+    async fn first_dispatch_of(&self, digest: &str) -> bool {
+        let mut guard = self.dispatched_digests.write().await;
+        let (order, set) = &mut *guard;
+        if set.contains(digest) {
+            return false;
+        }
+        set.insert(digest.to_string());
+        order.push_back(digest.to_string());
+        while order.len() > MAX_DISPATCHED_DIGESTS {
+            if let Some(old) = order.pop_front() {
+                set.remove(&old);
+            }
+        }
+        true
+    }
+
+    /// Maps a violated finding to its operational alert severity/title under the control's
+    /// rollout mode (G7): `shadow` => `low` + `[shadow]` title (Finding/Console only, never paged,
+    /// because the dispatcher only sends outbound webhooks at `>= high`); `active` => full priority.
+    #[must_use]
+    pub fn dispatch_severity_and_title(
+        policy: &MandatoryMonitoringPolicy,
+        f: &MandatoryControlFinding,
+    ) -> (AlertSeverity, String, bool) {
+        match policy.rollout_mode_for(&f.control_id) {
+            MandatoryRolloutMode::Shadow => {
+                (AlertSeverity::Low, format!("[shadow] {}", f.title_en), true)
+            }
+            MandatoryRolloutMode::Active => {
+                let severity = match f.priority {
+                    MandatoryPriority::High => AlertSeverity::Critical,
+                    MandatoryPriority::Medium => AlertSeverity::High,
+                };
+                (severity, f.title_en.clone(), false)
+            }
+        }
     }
 
     async fn emit_findings_to_operational_dispatcher(&self, findings: &[MandatoryControlFinding]) {
         let mut pg_client = self.persistence.checkout_client().await;
         let mut emitted = 0_u64;
+        let mut shadow = 0_u64;
+        let mut duplicates = 0_u64;
         for f in findings {
             if f.status != MandatoryEvaluationStatus::Violated
                 || (f.control_id == "fdai.mon.ex-05" && f.actor == "fdai-alert-router")
             {
                 continue;
             }
-            let severity = match f.priority {
-                MandatoryPriority::High => AlertSeverity::Critical,
-                MandatoryPriority::Medium => AlertSeverity::High,
-            };
+            let (severity, title, is_shadow) =
+                Self::dispatch_severity_and_title(&self.config.policy, f);
             let digest_input = format!(
                 "{}|{}|{}|{}|{}",
                 f.control_id,
@@ -424,13 +593,20 @@ impl MandatoryMonitoringObserverState {
                 use std::fmt::Write as _;
                 let _ = write!(&mut hex, "{b:02x}");
             }
+            if !self.first_dispatch_of(&hex).await {
+                duplicates = duplicates.saturating_add(1);
+                continue;
+            }
+            if is_shadow {
+                shadow = shadow.saturating_add(1);
+            }
             let event = OperationalAlertEvent {
                 source: String::from("mandatory_monitoring_observer"),
                 alert_kind: f.control_id.clone(),
                 severity,
                 subscription_id: f.subscription_id.clone(),
                 resource_id: f.target_resource.clone(),
-                title: f.title_en.clone(),
+                title,
                 summary: format!("{} [{}]", f.title_ko, f.evidence.join("; ")),
                 recommended_guard: f.governance_proposal_hint.clone(),
                 evidence_digest: format!("sha256:{hex}"),
@@ -439,9 +615,12 @@ impl MandatoryMonitoringObserverState {
             let _ = dispatch_operational_alert(pg_client.as_mut(), event).await;
             emitted = emitted.saturating_add(1);
         }
-        if emitted > 0 {
+        if emitted > 0 || duplicates > 0 {
             let mut m = self.lane_metrics.write().await;
             m.operational_alerts_emitted = m.operational_alerts_emitted.saturating_add(emitted);
+            m.shadow_findings_recorded = m.shadow_findings_recorded.saturating_add(shadow);
+            m.duplicate_dispatch_suppressed =
+                m.duplicate_dispatch_suppressed.saturating_add(duplicates);
         }
     }
 
@@ -462,8 +641,29 @@ impl MandatoryMonitoringObserverState {
             }
         }
         let len = ring.len();
+        let snapshot: Vec<MandatoryArmEvent> = if self.persistence.is_pg_configured() {
+            ring.iter().cloned().collect()
+        } else {
+            Vec::new()
+        };
         drop(ring);
         self.lane_metrics.write().await.rolling_arm_events_buffered = len;
+        if !snapshot.is_empty() {
+            // G10: durable ring with absolute TTL so restarts keep 60m correlation.
+            let blob = lanes::encode_arm_ring_blob(&snapshot, MAX_PERSISTED_RING_EVENTS);
+            if let Err(err) = self
+                .persistence
+                .persist_state_blob(
+                    persistence::ARM_RING_BLOB_KEY,
+                    &blob,
+                    now_ms,
+                    Some(now_ms.saturating_add(ROLLING_ARM_EVENT_TTL_MS)),
+                )
+                .await
+            {
+                *self.last_persistence_error.write().await = Some(err);
+            }
+        }
     }
 
     /// Evaluates submitted telemetry + optional ARG generation diff against all 35 controls,
@@ -479,6 +679,28 @@ impl MandatoryMonitoringObserverState {
         let now_ms = req.now_ms.unwrap_or_else(current_unix_ms);
         let mut infra_deltas = req.infra_drift_deltas;
         let mut current_arm_events = req.arm_events;
+        let mut incoming_snapshots: Vec<ArgSecuritySnapshot> = Vec::new();
+        incoming_snapshots.extend(req.arg_snapshot);
+        incoming_snapshots.extend(req.arg_snapshots);
+
+        // Idempotency: overlapping Activity Log pulls (10m window every 5m) must not re-inject
+        // events already in the rolling ring.
+        if !current_arm_events.is_empty() {
+            let ring = self.rolling_arm_events.read().await;
+            if !ring.is_empty() {
+                let known: BTreeSet<(i64, String, String, String)> =
+                    ring.iter().map(arm_event_key).collect();
+                drop(ring);
+                let before = current_arm_events.len();
+                current_arm_events.retain(|ev| !known.contains(&arm_event_key(ev)));
+                let dropped = (before - current_arm_events.len()) as u64;
+                if dropped > 0 {
+                    let mut m = self.lane_metrics.write().await;
+                    m.duplicate_arm_events_dropped =
+                        m.duplicate_arm_events_dropped.saturating_add(dropped);
+                }
+            }
+        }
 
         // Enrich `site_state_before = "Stopped"` for `al-05` BEFORE overwriting `previous_arg_by_sub`
         // with a newer post-start snapshot, falling back to the incoming `req.arg_snapshot` if no
@@ -503,11 +725,10 @@ impl MandatoryMonitoringObserverState {
                         .iter()
                         .any(|s| s.trim().trim_end_matches('/').eq_ignore_ascii_case(&res_lc))
                 });
-                let is_stopped_incoming = req
-                    .arg_snapshot
-                    .as_ref()
+                let is_stopped_incoming = incoming_snapshots
+                    .iter()
                     .filter(|s| s.subscription_id.trim().eq_ignore_ascii_case(&sub_key))
-                    .is_some_and(|snap| {
+                    .any(|snap| {
                         snap.stopped_app_ids
                             .iter()
                             .any(|s| s.trim().trim_end_matches('/').eq_ignore_ascii_case(&res_lc))
@@ -518,7 +739,7 @@ impl MandatoryMonitoringObserverState {
             }
         }
 
-        if let Some(curr_snap) = req.arg_snapshot {
+        for curr_snap in incoming_snapshots {
             let sub_key = curr_snap.subscription_id.trim().to_ascii_lowercase();
             let mut guard = self.previous_arg_by_sub.write().await;
             if let Some(prev_snap) = guard.get(&sub_key) {
@@ -617,7 +838,13 @@ impl MandatoryMonitoringObserverState {
             telemetry_table_health: effective_table_health,
         };
 
-        let mut report = evaluate_mandatory_monitoring(&input, &self.config.policy);
+        // G5: operator seeds UNION learned rolling-14-day identity baselines.
+        let effective_policy = self
+            .learned
+            .read()
+            .await
+            .merge_into_policy(&self.config.policy, now_ms);
+        let mut report = evaluate_mandatory_monitoring(&input, &effective_policy);
         if has_prior_arm {
             filter_report_to_current_arm_batch(&mut report, &current_arm_keys);
         }
@@ -640,6 +867,32 @@ impl MandatoryMonitoringObserverState {
         payload: &Value,
         now_ms: i64,
     ) -> WebhookAlertDispatchResult {
+        // G11: non-Common-Alert-Schema payloads are recorded but never evaluated or dispatched.
+        let schema_id = payload
+            .get("schemaId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if !schema_id.eq_ignore_ascii_case("azureMonitorCommonAlertSchema") {
+            let mut m = self.lane_metrics.write().await;
+            m.webhook_alerts_received = m.webhook_alerts_received.saturating_add(1);
+            m.webhook_alerts_suppressed = m.webhook_alerts_suppressed.saturating_add(1);
+            return WebhookAlertDispatchResult {
+                schema_valid: false,
+                alert_rule: payload
+                    .pointer("/data/essentials/alertRule")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .take(256)
+                    .collect(),
+                dispatch_action: String::from("suppressed_schema_invalid"),
+                enriched_stopped_state: false,
+                violated_control_ids: Vec::new(),
+                findings: Vec::new(),
+                reason: String::from("non_common_alert_schema_payload"),
+            };
+        }
         let cutoff = now_ms.saturating_sub(ROLLING_ARM_EVENT_TTL_MS);
 
         let prior_events: Vec<MandatoryArmEvent> = {
@@ -685,6 +938,7 @@ impl MandatoryMonitoringObserverState {
 
     /// Computes the deterministic 35-control Policy-Dependent Readiness Report (`false_healthy_blocked = true`).
     pub async fn build_readiness_report(&self) -> MandatoryMonitoringReadinessReport {
+        let (live_observer_connected, _) = self.live_collection_state().await;
         let ctx = MandatoryMonitoringRuntimeContext {
             observer_enabled: self.config.enabled,
             scheduler_enabled: self.config.scheduler_enabled,
@@ -694,7 +948,7 @@ impl MandatoryMonitoringObserverState {
             policy_load_error: self.config.policy_load_error.clone(),
             webhook_auth_configured: self.config.webhook_auth_configured(),
             webhook_entra_auth_available: OperatorAuthenticator::from_env().is_ok(),
-            live_observer_connected: true,
+            live_observer_connected,
             log_observer_error: self.last_log_observer_error.read().await.clone(),
             observed_tables: self.last_table_health.read().await.clone(),
             last_report: self.last_report.read().await.clone(),
@@ -864,9 +1118,23 @@ async fn handle_status(State(state): State<MandatoryMonitoringObserverState>) ->
     let lane_metrics = state.lane_metrics.read().await.clone();
     let last_pg_err = state.last_persistence_error.read().await.clone();
     let readiness = state.build_readiness_report().await;
+    let (live_connected, last_collect_error) = state.live_collection_state().await;
+    let lane_status = state.lane_status.read().await.clone();
     (
         StatusCode::OK,
         Json(json!({
+            "live_observer_connected": live_connected,
+            "last_collect_error": last_collect_error,
+            "lane_status": lane_status,
+            "collection": {
+                "telemetry_source_configured": state.telemetry_source.is_some(),
+                "subscriptions_configured": state.collection.subscriptions.len(),
+                "workspace_configured": state.collection.workspace_id.is_some(),
+                "kudu_interval_secs": state.collection.kudu_interval_secs,
+                "max_metric_apps": state.collection.max_metric_apps,
+                "max_weekly_apps": state.collection.max_weekly_apps,
+                "max_kudu_apps": state.collection.max_kudu_apps,
+            },
             "enabled": state.config.enabled,
             "scheduler_enabled": state.config.scheduler_enabled,
             "pg_persistence_configured": state.persistence.is_pg_configured(),
@@ -947,6 +1215,12 @@ async fn handle_evaluate(
         return err_resp.into_response();
     }
     let report = state.evaluate_cycle(req).await;
+    // An authenticated external collector push counts as a live feed for readiness (G9).
+    let mut run = lanes::LaneRun::new_for_api();
+    run.ok.insert(String::from("evaluate_api_push"));
+    state
+        .record_lane_status(lanes::LANE_EVALUATE_API, &run, Some(&report), None)
+        .await;
     (StatusCode::OK, Json(report)).into_response()
 }
 
@@ -1085,6 +1359,19 @@ fn filter_report_to_current_arm_batch(
                 && f.channel == MandatoryNotificationChannel::TeamsOnly
         })
         .count();
+}
+
+/// Identity of an Activity Log event for ring deduplication.
+fn arm_event_key(ev: &MandatoryArmEvent) -> (i64, String, String, String) {
+    (
+        ev.timestamp_ms,
+        ev.caller.trim().to_ascii_lowercase(),
+        ev.resource_id
+            .trim()
+            .trim_end_matches('/')
+            .to_ascii_lowercase(),
+        ev.operation.trim().to_ascii_lowercase(),
+    )
 }
 
 fn current_unix_ms() -> i64 {

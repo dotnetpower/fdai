@@ -140,8 +140,9 @@ pub struct LogObserverSnapshot {
     pub threat_signature_catalog_rules: usize,
 }
 
+/// Keyless MI bearer token cache entry (shared with `mandatory_monitoring_observer` live lanes).
 #[derive(Debug, Clone)]
-struct CachedToken {
+pub(crate) struct CachedToken {
     token: String,
     expires_at: Instant,
 }
@@ -257,7 +258,7 @@ impl AzureLogObserverState {
         });
     }
 
-    async fn acquire_cached_token(
+    pub(crate) async fn acquire_cached_token(
         cache: &RwLock<Option<CachedToken>>,
         scope: &str,
         force_refresh: bool,
@@ -1039,7 +1040,7 @@ fn is_valid_azure_guid_or_slug(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn is_auth_token_error(err: &str) -> bool {
+pub(crate) fn is_auth_token_error(err: &str) -> bool {
     let low = err.to_ascii_lowercase();
     low.starts_with("http 401:")
         || low.contains("expiredauthenticationtoken")
@@ -1068,7 +1069,7 @@ fn is_allowed_azure_url(url: &str) -> bool {
         || url.starts_with("https://management.azure.com/")
 }
 
-async fn http_json_request(
+pub(crate) async fn http_json_request(
     method: Method,
     url: &str,
     bearer_token: &str,
