@@ -414,6 +414,13 @@ cleanup_failed_containerapp() {
   if [[ "$prov" == "Failed" ]]; then
     echo "[deploy-console-azure] Repair: Container App '${app_name}' is in Failed provisioningState; deleting broken shell before clean recreate..."
     az containerapp delete -g "$RG" -n "$app_name" --yes -o none 2>/dev/null || true
+    local _del_wait=0
+    while [[ "$_del_wait" -lt 18 ]] && az containerapp show -g "$RG" -n "$app_name" --query id -o tsv </dev/null >/dev/null 2>&1; do
+      sleep 5
+      _del_wait=$((_del_wait + 1))
+    done
+    # Allow Azure Managed Identity plane to finalize async deletion before recreate.
+    sleep 5
     return 0
   fi
   return 1
@@ -430,15 +437,51 @@ put_aca_resource_with_acr_retry() {
     if [[ "$rc" -eq 0 ]]; then
       return 0
     fi
-    if [[ "$attempt" -lt 5 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate' <<<"$err_out"; then
+    if [[ "$attempt" -lt 5 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|FailedIdentityOperation|pending delete operation' <<<"$err_out"; then
       wait_s=$((attempt * 15))
-      echo "[deploy-console-azure] Transient ACR image pull failure for ${label} (attempt ${attempt}/5; Private DNS or AcrPull RBAC may still be propagating) — retrying in ${wait_s}s..." >&2
+      echo "[deploy-console-azure] Transient ACA create/update failure for ${label} (attempt ${attempt}/5; Private ACR DNS/RBAC or pending delete may still be settling) - retrying in ${wait_s}s..." >&2
       sleep "$wait_s"
       continue
     fi
     printf '%s\n' "$err_out" >&2
     return "$rc"
   done
+}
+
+dump_aca_app_diagnostics() {
+  local raw_app="${1:-}"
+  local safe_app="${raw_app//[^a-zA-Z0-9_-]/}"
+  [[ -n "$safe_app" ]] || return 0
+  local rev_summary
+  rev_summary="$(az containerapp revision list -g "$RG" -n "$safe_app" \
+    --query '[].{name:name,prov:properties.provisioningState,run:properties.runningState,health:properties.healthState,details:properties.runningStateDetails}' \
+    -o json 2>/dev/null || true)"
+  if [[ -n "$rev_summary" && "$rev_summary" != "[]" ]]; then
+    echo "[deploy-console-azure] Container App '${safe_app}' revision status: ${rev_summary}" >&2
+  fi
+  local law_cid rows q
+  law_cid="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null || true)"
+  [[ -n "$law_cid" && "$law_cid" != "None" ]] || return 0
+  q="ContainerAppSystemLogs_CL | where TimeGenerated > ago(30m) and ContainerAppName_s == '${safe_app}' | order by TimeGenerated desc | take 15 | project TimeGenerated, Reason_s, Log_s"
+  rows="$(az rest --method POST --resource https://api.loganalytics.io \
+    --uri "https://api.loganalytics.io/v1/workspaces/${law_cid}/query" \
+    --headers "Content-Type=application/json" \
+    --body "$(jq -cn --arg q "$q" '{query:$q}')" \
+    --query 'tables[0].rows' -o json 2>/dev/null || true)"
+  if [[ -n "$rows" && "$rows" != "[]" && "$rows" != "null" ]]; then
+    echo "[deploy-console-azure] Recent system logs for Container App '${safe_app}':" >&2
+    printf '%s\n' "$rows" | jq -r '.[] | "  [\(.[0])] \(.[1]): \(.[2])"' >&2 2>/dev/null || true
+  fi
+  q="ContainerAppConsoleLogs_CL | where TimeGenerated > ago(30m) and ContainerAppName_s == '${safe_app}' | order by TimeGenerated desc | take 20 | project TimeGenerated, Log_s"
+  rows="$(az rest --method POST --resource https://api.loganalytics.io \
+    --uri "https://api.loganalytics.io/v1/workspaces/${law_cid}/query" \
+    --headers "Content-Type=application/json" \
+    --body "$(jq -cn --arg q "$q" '{query:$q}')" \
+    --query 'tables[0].rows' -o json 2>/dev/null || true)"
+  if [[ -n "$rows" && "$rows" != "[]" && "$rows" != "null" ]]; then
+    echo "[deploy-console-azure] Recent console logs for Container App '${safe_app}':" >&2
+    printf '%s\n' "$rows" | jq -r '.[] | "  [\(.[0])] \(.[1])"' >&2 2>/dev/null || true
+  fi
 }
 
 compute_migrations_digest() {
@@ -4242,9 +4285,11 @@ if [[ "$RUNTIME" == "aca" ]]; then
     fi
     if [[ "$_ACA_INFRA_OK" -eq 1 && "$DATABASE_MODE" == "self-hosted" ]]; then
       _PG_APP_PROV="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+      _PG_APP_READY="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
+      _PG_APP_LATEST="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
       EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
-      if [[ "$_PG_APP_PROV" != "Succeeded" || -z "$EXISTING_PG_PW" ]]; then
-        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="self-hosted Postgres '${CA_POSTGRES_NAME}' not Succeeded or pg-password secret missing (state=${_PG_APP_PROV:-missing})"
+      if [[ "$_PG_APP_PROV" != "Succeeded" || -z "$_PG_APP_READY" || "$_PG_APP_READY" != "$_PG_APP_LATEST" || -z "$EXISTING_PG_PW" ]]; then
+        _ACA_INFRA_OK=0; STAGE_DRIFT_REASON="self-hosted Postgres '${CA_POSTGRES_NAME}' not ready or pg-password secret missing (state=${_PG_APP_PROV:-missing}, ready=${_PG_APP_READY:-none}, latest=${_PG_APP_LATEST:-none})"
       fi
     fi
     if [[ "$_ACA_INFRA_OK" -eq 1 ]]; then
@@ -4423,7 +4468,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
         az_tag_args_for_component "observability"
         set +e
         _appi_out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
-          --workspace "$LAW_ID" --retention-time "$LAW_RETENTION_DAYS" \
+          --workspace "$LAW_ID" \
           "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>&1)"
         _appi_rc=$?
         set -e
@@ -4521,6 +4566,18 @@ if [[ "$RUNTIME" == "aca" ]]; then
 
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
     EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
+    if [[ -z "$EXISTING_PG_PW" ]]; then
+      _RETAINED_SELF_DSN="$(hydrate_existing_db_dsn || true)"
+      if [[ -n "$_RETAINED_SELF_DSN" && "$_RETAINED_SELF_DSN" == *"@${CA_POSTGRES_NAME}:"* ]]; then
+        _dsn_creds="${_RETAINED_SELF_DSN#*://}"
+        _dsn_creds="${_dsn_creds%%@*}"
+        if [[ "$_dsn_creds" == *:* ]]; then
+          EXISTING_PG_PW="${_dsn_creds#*:}"
+        fi
+        unset _dsn_creds
+      fi
+      unset _RETAINED_SELF_DSN
+    fi
     if [[ -n "$EXISTING_PG_PW" ]]; then
       PG_PW="$EXISTING_PG_PW"
       unset EXISTING_PG_PW
@@ -4620,6 +4677,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
     fi
 
+    PG_STARTUP_WRAPPER='(for _ in $(seq 1 60); do if pg_isready -h 127.0.0.1 -p 5432 -q 2>/dev/null; then esc_u="$(printf "%s" "$POSTGRES_USER" | sed "s/\"/\"\"/g")"; esc_p="$(printf "%s" "$POSTGRES_PASSWORD" | sed "s/'\''/'\'''\''/g")"; printf "SET log_statement = '\''none'\''; ALTER ROLE \"%s\" WITH PASSWORD '\''%s'\'';\n" "$esc_u" "$esc_p" | psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 >/dev/null 2>&1 || true; break; fi; sleep 2; done) & exec docker-entrypoint.sh postgres -c log_connections=on -c "log_line_prefix=%m [%p] %q%u@%d/%a/%h "'
     PG_PUT_JSON="$(mktemp /tmp/.fdai-aca-pg-put-XXXXXX.json)"
     TEMP_FILES+=("$PG_PUT_JSON")
     jq -n \
@@ -4631,6 +4689,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       --arg pgUser "$PG_USER" \
       --arg pgDb "$PG_DB" \
       --arg pgPw "$PG_PW" \
+      --arg pgCmd "$PG_STARTUP_WRAPPER" \
       --arg useAcr "$PG_USE_ACR" \
       --arg mounted "$STORAGE_MOUNTED" \
       --arg mountType "$MOUNT_TYPE" \
@@ -4660,7 +4719,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
               name: $pgAppName,
               image: $img,
               resources: { cpu: 1.0, memory: "2Gi" },
-              args: ["postgres", "-c", "log_connections=on", "-c", "log_line_prefix=%m [%p] %q%u@%d/%a/%h "],
+              command: ["/bin/sh"],
+              args: ["-c", $pgCmd],
               env: [
                 { name: "POSTGRES_USER", value: $pgUser },
                 { name: "POSTGRES_PASSWORD", secretRef: "pg-password" },
@@ -4684,14 +4744,21 @@ if [[ "$RUNTIME" == "aca" ]]; then
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$PG_PUT_JSON"
     PG_PUT_URI="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_POSTGRES_NAME}?api-version=2024-03-01"
     PG_PROV="InProgress"
+    PG_READY=""
+    PG_LATEST=""
+    PG_READY_OK=0
     for _pg_attempt in 1 2; do
       put_aca_resource_with_acr_retry "$PG_PUT_URI" "$PG_PUT_JSON" "${CA_POSTGRES_NAME}"
       PG_PROV="InProgress"
+      PG_READY=""
+      PG_LATEST=""
+      PG_READY_OK=0
       for _ in $(seq 1 30); do
         PG_PROV="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
         PG_READY="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
         PG_LATEST="$(az containerapp show -g "$RG" -n "$CA_POSTGRES_NAME" --query properties.latestRevisionName -o tsv 2>/dev/null || true)"
         if [[ "$PG_PROV" == "Succeeded" && -n "$PG_READY" && "$PG_READY" == "$PG_LATEST" ]]; then
+          PG_READY_OK=1
           break
         fi
         if [[ "$PG_PROV" == "Failed" ]]; then
@@ -4699,18 +4766,21 @@ if [[ "$RUNTIME" == "aca" ]]; then
         fi
         sleep 4
       done
-      if [[ "$PG_PROV" == "Succeeded" ]]; then
+      if [[ "$PG_PROV" == "Succeeded" && "$PG_READY_OK" -eq 1 ]]; then
         break
       fi
       if [[ "$PG_PROV" == "Failed" && "$_pg_attempt" -eq 1 ]]; then
-        echo "[deploy-console-azure] Self-hosted PostgreSQL '${CA_POSTGRES_NAME}' entered Failed provisioningState (likely transient Private ACR DNS/RBAC propagation) — cleaning up and retrying in 20s..." >&2
+        echo "[deploy-console-azure] Self-hosted PostgreSQL '${CA_POSTGRES_NAME}' entered Failed provisioningState (likely transient Private ACR DNS/RBAC propagation) - cleaning up and retrying in 20s..." >&2
         cleanup_failed_containerapp "$CA_POSTGRES_NAME" || true
         sleep 20
+      else
+        break
       fi
     done
     rm -f "$PG_PUT_JSON"
-    if [[ "$PG_PROV" != "Succeeded" ]]; then
-      echo "ERROR: Self-hosted PostgreSQL Container App '${CA_POSTGRES_NAME}' failed provisioning (state=${PG_PROV}) pulling '${PG_ACA_IMAGE}'. Verify ACR Private Endpoint/DNS and AcrPull RBAC for ${UAMI_CONSOLE}, then resume." >&2
+    if [[ "$PG_PROV" != "Succeeded" || "$PG_READY_OK" -ne 1 ]]; then
+      dump_aca_app_diagnostics "$CA_POSTGRES_NAME"
+      echo "ERROR: Self-hosted PostgreSQL Container App '${CA_POSTGRES_NAME}' did not reach a ready revision (provisioningState=${PG_PROV:-unknown}, latestReadyRevision=${PG_READY:-none}, latestRevision=${PG_LATEST:-none}, image=${PG_ACA_IMAGE}). Inspect the revision status and logs above (registry access, startup probe, or storage volume mount), then resume." >&2
       exit 1
     fi
     FDAI_DB_DSN="postgresql://${PG_USER}:${PG_PW}@${CA_POSTGRES_NAME}:5432/${PG_DB}?sslmode=disable"
@@ -4818,7 +4888,7 @@ MIG_DOCKER_EOF
     fi
 
     echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
-    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA)"; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
+    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; if ! DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA)"; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER}." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
     TEMP_FILES+=("$MIG_JOB_JSON")
@@ -4842,7 +4912,7 @@ MIG_DOCKER_EOF
           environmentId: $envId,
           configuration: {
             triggerType: "Manual",
-            replicaTimeout: 300,
+            replicaTimeout: 420,
             replicaRetryLimit: 2,
             manualTriggerConfig: { replicaCompletionCount: 1, parallelism: 1 },
             registries: [{ server: $acr, identity: $uamiId }],
@@ -4883,7 +4953,7 @@ MIG_DOCKER_EOF
     fi
     MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
-    for _ in $(seq 1 60); do
+    for _ in $(seq 1 90); do
       MIG_STATUS="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
       if [[ "$MIG_STATUS" == "Succeeded" || "$MIG_STATUS" == "Failed" ]]; then
         break
@@ -4893,6 +4963,7 @@ MIG_DOCKER_EOF
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
       MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null || true)"
       dump_aca_migration_job_logs "$MIG_EXEC_NAME"
+      dump_aca_app_diagnostics "$CA_POSTGRES_NAME"
       az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
       echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS}): ${MIG_DETAIL}" >&2
       exit 1
@@ -4937,7 +5008,7 @@ MIG_PRIV_DOCKER_EOF
     lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
     echo "[deploy-console-azure] Running VNet-internal ACA migration job (${CAJ_MIGRATE_NAME}) against private PostgreSQL (${PG_HOST}:5432)..."
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
-    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA)"; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
+    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 30); do pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; if ! pg_isready -t 5 -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; then echo "[fdai-pg-migrator] ERROR: PostgreSQL ${PGHOST}:${PGPORT} did not respond to pg_isready after 30 retries." >&2; exit 2; fi; if ! DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA)"; then echo "[fdai-pg-migrator] ERROR: psql failed connecting or authenticating to ${PGHOST}:${PGPORT} as ${PGUSER}." >&2; exit 2; fi; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
     TEMP_FILES+=("$MIG_JOB_JSON")
     jq -n \
@@ -4960,7 +5031,7 @@ MIG_PRIV_DOCKER_EOF
           environmentId: $envId,
           configuration: {
             triggerType: "Manual",
-            replicaTimeout: 300,
+            replicaTimeout: 420,
             replicaRetryLimit: 2,
             manualTriggerConfig: { replicaCompletionCount: 1, parallelism: 1 },
             registries: [{ server: $acr, identity: $uamiId }],
@@ -5002,7 +5073,7 @@ MIG_PRIV_DOCKER_EOF
     fi
     MIG_EXEC_NAME="$(az containerapp job start -g "$RG" -n "$CAJ_MIGRATE_NAME" --query name -o tsv)"
     MIG_STATUS="Running"
-    for _ in $(seq 1 60); do
+    for _ in $(seq 1 90); do
       MIG_STATUS="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query properties.status -o tsv 2>/dev/null || echo Running)"
       if [[ "$MIG_STATUS" == "Succeeded" || "$MIG_STATUS" == "Failed" ]]; then
         break
@@ -5717,7 +5788,7 @@ if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
         az_tag_args_for_component "observability"
         set +e
         _aks_appi_out="$(az monitor app-insights component create -g "$RG" --app "$APPI_NAME" -l "$REGION" \
-          --workspace "$AKS_LAW_ID" --retention-time "$LAW_RETENTION_DAYS" \
+          --workspace "$AKS_LAW_ID" \
           "${AZ_COMP_TAG_CLI_ARGS[@]}" --query connectionString -o tsv 2>&1)"
         _aks_appi_rc=$?
         set -e

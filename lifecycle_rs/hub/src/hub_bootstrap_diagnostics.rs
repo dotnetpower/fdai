@@ -1527,6 +1527,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
             "aks": ["postgres-flex", "postgres-aks"]
         },
         "deployment_modes": ["production", "test"],
+        "regions": fdai_contracts::azure_naming::reviewed_azure_region_short_names().into_keys().collect::<Vec<_>>(),
         "editions": [
             "lite-observe-alert",
             "standard-sre",

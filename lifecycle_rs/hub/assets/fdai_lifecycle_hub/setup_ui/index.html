@@ -89,8 +89,8 @@
           <dl id="rail-summary" class="rail-summary">
             <div><dt data-i18n="railRuntime">Runtime</dt><dd id="rail-runtime-val">ACA</dd></div>
             <div><dt data-i18n="railSubscription">Subscription</dt><dd id="rail-subscription-val">Not connected</dd></div>
-            <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val" class="mono-id">rg-fdai-aca-westus3</dd></div>
-            <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val" class="mono-id">westus3</dd></div>
+            <div><dt data-i18n="railResourceGroup">Resource group</dt><dd id="rail-rg-val" class="mono-id">rg-fdai-aca-koreacentral</dd></div>
+            <div><dt data-i18n="railRegion">Region</dt><dd id="rail-region-val" class="mono-id">koreacentral</dd></div>
             <div><dt data-i18n="railEdition">Edition</dt><dd id="rail-edition-val" class="mono-id">lite-observe-alert</dd></div>
             <div><dt data-i18n="railArtifacts">Artifacts</dt><dd id="rail-artifact-val">Signed images</dd></div>
           </dl>
@@ -338,6 +338,28 @@
                   </div>
                 </div>
                 <div class="field-grid">
+                  <div class="field" id="region-field">
+                    <label class="field-label" for="region" data-i18n="region">Azure region</label>
+                    <select id="region" name="region" aria-describedby="region-help">
+                      <option value="koreacentral" selected>koreacentral — Korea Central</option>
+                      <option value="koreasouth">koreasouth — Korea South</option>
+                      <option value="japaneast">japaneast — Japan East</option>
+                      <option value="japanwest">japanwest — Japan West</option>
+                      <option value="eastasia">eastasia — East Asia</option>
+                      <option value="southeastasia">southeastasia — Southeast Asia</option>
+                      <option value="eastus">eastus — East US</option>
+                      <option value="eastus2">eastus2 — East US 2</option>
+                      <option value="westus2">westus2 — West US 2</option>
+                      <option value="westus3">westus3 — West US 3</option>
+                      <option value="centralus">centralus — Central US</option>
+                      <option value="westeurope">westeurope — West Europe</option>
+                      <option value="northeurope">northeurope — North Europe</option>
+                      <option value="swedencentral">swedencentral — Sweden Central</option>
+                      <option value="uksouth">uksouth — UK South</option>
+                      <option value="australiaeast">australiaeast — Australia East</option>
+                    </select>
+                    <p id="region-help" class="hint" data-i18n="regionSelectHelp">Azure region where compute, VNet, ACR, and PostgreSQL are co-located. Change regions if your subscription lacks SKU or networking quota.</p>
+                  </div>
                   <div class="field rg-field">
                     <div class="rg-field-head">
                       <label class="field-label" for="resource-group" data-i18n="resourceGroupLabel">Target resource group</label>
@@ -578,9 +600,9 @@
                   <summary data-i18n="guidedSummaryToggle">View fixed target defaults &amp; limits</summary>
                   <dl id="guided-summary" class="guided-defaults" aria-label="Read-only deployment target" data-i18n-aria-label="readOnlyTargetAria">
                     <div><dt data-i18n="activeSubscription">Active subscription</dt><dd id="guided-subscription">Sign in first</dd></div>
-                    <div><dt data-i18n="resourceGroupLabel">Target resource group</dt><dd id="guided-rg" class="mono-id">rg-fdai-aca-westus3</dd></div>
+                    <div><dt data-i18n="resourceGroupLabel">Target resource group</dt><dd id="guided-rg" class="mono-id">rg-fdai-aca-koreacentral</dd></div>
                     <div><dt data-i18n="reviewTargetVnet">Virtual Network (VNet)</dt><dd id="guided-vnet" class="mono-id">Auto · /24</dd></div>
-                    <div><dt data-i18n="region">Azure region</dt><dd id="guided-region" class="mono-id">westus3</dd></div>
+                    <div><dt data-i18n="region">Azure region</dt><dd id="guided-region" class="mono-id">koreacentral</dd></div>
                     <div><dt data-i18n="databasePlacement">Database</dt><dd id="guided-database" data-i18n="dbPostgresFlex">PostgreSQL Flexible Server</dd></div>
                     <div><dt data-i18n="artifacts">Artifacts</dt><dd id="guided-artifacts" data-i18n="hubMode">Signed prebuilt images</dd></div>
                     <div><dt>Release Hub</dt><dd id="guided-release-hub" class="mono-id">https://hub.msfdai.com</dd></div>

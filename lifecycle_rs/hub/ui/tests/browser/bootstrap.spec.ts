@@ -179,17 +179,45 @@ test("launcher defaults are read-only and trust material is absent from the brow
   expect(acaBox && aksBox && acaBox.x < aksBox.x).toBe(true);
   await expect(page.locator("#perm-heading")).toHaveText("Azure account connected");
   await expect(page.locator("#perm-heading")).toHaveAttribute("data-verified", "false");
-  await expect(page.locator("#subscription, #region, #cost, #public-key, #key-file, #source-root")).toHaveCount(0);
+  await expect(page.locator("#subscription, #cost, #public-key, #key-file, #source-root")).toHaveCount(0);
+  await expect(page.locator("#region")).toBeVisible();
+  await expect(page.locator("#region")).toHaveValue("westus3");
   await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBe(1);
-  expect(app.posts[0].body).toEqual({
+  expect(app.posts[0].body).toMatchObject({
     action: "install",
     payload: {
       runtime_platform: "container-apps", subscription_id: account.id,
       edition: "lite-observe-alert", default_lang: "en",
       database_placement: "postgres-aca",
+      region: "westus3",
     },
   });
+});
+
+test("region selector updates target summaries, auto resource group, and install payload", async ({ page }) => {
+  const app = await fixture(page, {
+    ...idle(),
+    guided_profile: { ...guidedProfile, region: "koreacentral" },
+    supported_matrix: {
+      regions: ["koreacentral", "koreasouth", "japaneast", "eastus", "westus3"],
+    },
+  });
+  await app.open();
+  const regionSelect = page.locator("#region");
+  await expect(regionSelect).toBeVisible();
+  await expect(regionSelect).toHaveValue("koreacentral");
+  await expect(page.locator("#rail-region-val")).toHaveText("koreacentral");
+
+  await regionSelect.selectOption("japaneast");
+  await expect(regionSelect).toHaveValue("japaneast");
+  await expect(page.locator("#rail-region-val")).toHaveText("japaneast");
+  await expect(page.locator("#guided-region")).toHaveText("japaneast");
+  await expect(page.locator("#resource-group")).toHaveAttribute("placeholder", /japaneast/);
+
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect((app.posts[0].body as { action: string; payload: Record<string, unknown> }).payload.region).toBe("japaneast");
 });
 
 test("runtime cards expose keyboard focus and arrow-key selection", async ({ page }) => {

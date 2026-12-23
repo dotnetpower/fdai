@@ -855,29 +855,7 @@ fn is_already_masked_host(host: &str) -> bool {
 }
 
 fn strip_ansi_and_cr(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let bytes = raw.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
-            i += 2;
-            while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
-                i += 1;
-            }
-            if i < bytes.len() {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] == b'\r' {
-            i += 1;
-            continue;
-        }
-        let ch = raw[i..].chars().next().unwrap_or(' ');
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
+    crate::hub_bootstrap_exec::normalize_terminal_output(raw)
 }
 
 fn is_uuid_at(bytes: &[u8], start: usize) -> bool {
@@ -1095,8 +1073,9 @@ pub(crate) fn extract_compact_exec_excerpt(
             omitted_earlier = true;
         }
         let mut line = collapsed[idx].clone();
-        if line.len() > 400 {
-            let mut cut = 400;
+        let line_cap = if is_high_signal_exec_line(&line) { 1200 } else { 400 };
+        if line.len() > line_cap {
+            let mut cut = line_cap;
             while cut > 0 && !line.is_char_boundary(cut) {
                 cut -= 1;
             }
@@ -1914,5 +1893,34 @@ mod tests {
             assert!(out.contains(".azurecontainerapps.io/"), "{out}");
             assert_eq!(out.matches('#').count(), 1, "unexpected double-tag in: {out}");
         }
+    }
+
+    #[test]
+    fn compact_exec_excerpt_strips_az_cli_spinner_noise_and_preserves_long_error_lines() {
+        let concatenated_spinner =
+            "/ Running .. | Running .. \\ Running .. - Running .. ".repeat(8);
+        let full_error = "ERROR: The managed environment operation failed because the Microsoft.Network/publicIPAddresses resource returned QuotaExceeded: Cannot create more than 10 public IP addresses for this subscription in koreacentral. Review Usage + Quotas or switch to another Azure region.";
+        let raw = format!(
+            "[deploy-console-azure] Provisioning ACA VNet...\n\
+             / Running ..\r| Running ..\r\\ Running ..\r- Running ..\r\n\
+             {concatenated_spinner}{full_error}\n"
+        );
+        let (lines, _, _) = extract_compact_exec_excerpt(&raw, 30, 4096);
+        assert!(
+            lines.iter().all(|l| !l.contains("/ Running ..")),
+            "spinner noise remained in excerpt: {lines:?}"
+        );
+        let err_line = lines
+            .iter()
+            .find(|l| l.starts_with("ERROR: The managed environment operation failed"))
+            .expect("clean ERROR line must be present");
+        assert!(
+            err_line.contains("Microsoft.Network/publicIPAddresses"),
+            "error line lost resource provider detail: {err_line}"
+        );
+        assert!(
+            err_line.contains("switch to another Azure region."),
+            "high-signal error line should not truncate prematurely: {err_line}"
+        );
     }
 }

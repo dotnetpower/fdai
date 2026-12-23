@@ -69,11 +69,12 @@ Endpoint에 더해 ACA 내부 전용 환경 + Private DNS 또는 AKS Private Clu
 1. **Azure 로그인**을 선택합니다. 실행기는 운영자의 로컬 `~/.azure` 캐시를 비공개 프로필로 동기화하고,
    선택적 테넌트 ID 또는 도메인 입력과 헤드리스 터미널용 디바이스 코드 로그인을 지원하며 테넌트 수준
    플레이스홀더 계정을 제외합니다. 인증은 Microsoft가 처리하며 토큰은 Hub에 전달되지 않습니다.
-2. 현재 Azure CLI 기본 구독과 시작 명령에서 고정한 지역, 비용 한도, 서명 이미지 원본,
-   PostgreSQL Flexible Server 배치, 비파괴 연속 승인 방식을 검토합니다. 브라우저에서는 이 값을
-   변경할 수 없습니다. 구독을 바꾸려면 Bootstrap을 중지하고 Azure CLI에서 대상 구독을 선택한 후
-   다시 시작하세요. 시작 명령에서 고정한 값을 바꾸려면 아직 적용하지 않은 설정을 초기화하고 검토한
-   옵션으로 다시 시작하세요.
+2. 현재 Azure CLI 기본 구독과 시작 명령에서 고정한 비용 한도, 서명 이미지 원본, 비파괴 연속 승인
+   방식(브라우저에서 읽기 전용)을 검토합니다. 대상 **Azure 지역**은 시작 명령의 `--region` 값을
+   기본값으로 하며, 검토된 Azure 퍼블릭 리전 목록에서 직접 선택할 수 있습니다(리소스 그룹 기본값,
+   이름 미리보기, 동일 리전 DB 배치가 선택한 리전에 맞춰 자동 반영됩니다). 구독을 바꾸려면 Bootstrap을
+   중지하고 Azure CLI에서 대상 구독을 선택한 후 다시 시작하세요. 그 외 시작 명령에서 고정한 값을 바꾸려면
+   아직 적용하지 않은 설정을 초기화하고 검토한 옵션으로 다시 시작하세요.
 3. **AKS** 또는 **Azure Container Apps(ACA)**와 동일 리전 PostgreSQL 호스팅 방식(**Managed
    PostgreSQL Flexible Server** `postgres-flex` 또는 **설치형 PostgreSQL 16**
    `postgres-aks`/`postgres-aca`)을 선택한 다음 **FDAI Console 배포**를 선택합니다. 서버는

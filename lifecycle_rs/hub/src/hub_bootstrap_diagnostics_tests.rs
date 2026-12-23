@@ -743,3 +743,249 @@ ERROR: Bad Request({\"error\":{\"code\":\"InvalidParameterValueInContainerTempla
     let sku_err = classify_bootstrap_failure("ERROR: SkuNotAvailable in koreacentral");
     assert_eq!(sku_err.category, "quota_or_sku_unavailable");
 }
+
+#[test]
+fn classify_bootstrap_failure_handles_aca_network_quota_and_spinner_noise() {
+    let spinner_prefix = "/ Running ..\r| Running ..\r\\ Running ..\r- Running ..\r".repeat(12);
+    let raw_log = format!(
+        "[deploy-console-azure] subscription=sub-1 runtime=aca database=self-hosted(postgres-aca) region=koreacentral rg=rg-demo\n\
+         {spinner_prefix}ERROR: The managed environment operation failed because the Microsoft.Network/publicIPAddresses resource returned QuotaExceeded: Cannot create more than 10 public IP addresses for this subscription in this region."
+    );
+    let diag = classify_bootstrap_failure(&raw_log);
+    assert_eq!(diag.category, "quota_or_sku_unavailable");
+    assert!(diag.retryable);
+    assert!(
+        !diag.remediation.contains("--database self-hosted"),
+        "already-self-hosted ACA network quota must not suggest --database self-hosted: {}",
+        diag.remediation
+    );
+    assert!(diag.remediation.contains("Public IP") || diag.remediation.contains("networking quota"));
+    assert!(diag.remediation_ko.contains("다른 Azure 리전"));
+    let detail = diag.error_detail.expect("error_detail must be extracted cleanly");
+    assert!(!detail.contains("/ Running .."), "spinner frames leaked into error_detail: {detail}");
+    assert!(detail.contains("Microsoft.Network/publicIPAddresses"), "error_detail truncated: {detail}");
+    assert!(detail.contains("QuotaExceeded"), "error_detail missing root error code: {detail}");
+
+    // Non-quota ACA Managed Environment Microsoft.Network error gets a dedicated actionable category.
+    let net_log = "\
+[deploy-console-azure] subscription=sub-1 runtime=aca database=self-hosted(postgres-aca) region=koreacentral rg=rg-demo\n\
+/ Running .. | Running .. \\ Running .. - Running .. / Running ..ERROR: The managed environment operation failed because the Microsoft.Network/virtualNetworks/subnets delegation validation failed for subnet snet-aca.";
+    let net_diag = classify_bootstrap_failure(net_log);
+    assert_eq!(net_diag.category, "aca_managed_environment_network_error");
+    assert!(net_diag.retryable);
+    let net_detail = net_diag.error_detail.expect("net error_detail extracted");
+    assert!(!net_detail.contains("/ Running .."));
+    assert!(net_detail.contains("delegation validation failed"));
+
+    // Legitimate bullet lines starting with "- Running " must NOT be stripped as CLI spinners.
+    let preserved = crate::hub_bootstrap_exec::normalize_terminal_output(
+        "- Running database migrations\n/ Starting .. | Running .. ERROR: boom\n",
+    );
+    assert!(preserved.contains("- Running database migrations"), "preserved={preserved}");
+    assert!(preserved.contains("\nERROR: boom"), "preserved={preserved}");
+    assert!(!preserved.contains("/ Starting .."), "preserved={preserved}");
+
+    // Policy denial mentioning "quota" must remain azure_policy_denied, not quota_or_sku_unavailable.
+    let pol_quota = classify_bootstrap_failure(
+        "ERROR: (RequestDisallowedByPolicy) Resource disallowed by policy 'enforce-network-quota-policy'.",
+    );
+    assert_eq!(pol_quota.category, "azure_policy_denied");
+}
+
+#[tokio::test]
+async fn setup_status_exposes_supported_regions_and_configure_preserves_database() {
+    use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
+    use fdai_http_runtime::hyper::body::Bytes;
+    use fdai_http_runtime::hyper::Request as HyperRequest;
+    use fdai_http_runtime::hyper_util::client::legacy::Client;
+    use fdai_http_runtime::hyper_util::rt::TokioExecutor;
+
+    let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
+    let app = build_bootstrap_routes_with_defaults(Arc::clone(&hub), BootstrapDefaults::from_env())
+        .with_state(hub);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        let _ = fdai_http_runtime::axum::serve(listener, app).await;
+    });
+    let origin = format!("http://127.0.0.1:{port}");
+    let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let send = |method: &'static str, path: &'static str, extra: Vec<(&'static str, String)>, body: Option<String>| {
+        let c = client.clone();
+        async move {
+            let mut b = HyperRequest::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{port}{path}"));
+            if body.is_some() {
+                b = b.header("content-type", "application/json");
+            }
+            for (k, v) in extra {
+                b = b.header(k, v);
+            }
+            let req = b.body(Full::new(Bytes::from(body.unwrap_or_default()))).unwrap();
+            let resp = c.request(req).await.unwrap();
+            let status = resp.status();
+            let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+            (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+        }
+    };
+
+    let (st_code, st_json) = send("GET", "/setup/api/status", vec![], None).await;
+    assert_eq!(st_code, StatusCode::OK);
+    if std::env::var("FDAI_BOOTSTRAP_REGION").is_err() {
+        assert_eq!(st_json["guided_profile"]["region"], "koreacentral");
+    }
+    let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
+    let regions = st_json["supported_matrix"]["regions"]
+        .as_array()
+        .expect("supported_matrix.regions must be an array");
+    assert!(regions.len() >= 45);
+    assert!(regions.iter().any(|r| r == "koreacentral"));
+    assert!(regions.iter().any(|r| r == "japaneast"));
+    assert!(regions.iter().any(|r| r == "westus3"));
+
+    let (cfg1_code, cfg1_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
+        Some(
+            json!({
+                "action": "configure",
+                "payload": {
+                    "runtime_platform": "container-apps",
+                    "database_placement": "postgres-flex",
+                    "region": "koreacentral"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(cfg1_code, StatusCode::OK);
+    assert_eq!(cfg1_json["guided_profile"]["database_placement"], "postgres-flex");
+    assert_eq!(cfg1_json["guided_profile"]["region"], "koreacentral");
+
+    let (cfg2_code, cfg2_json) = send(
+        "POST",
+        "/setup/api/actions",
+        vec![("origin", origin), ("x-fdai-csrf", csrf)],
+        Some(
+            json!({
+                "action": "configure",
+                "payload": {
+                    "region": "japaneast"
+                }
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(cfg2_code, StatusCode::OK);
+    assert_eq!(cfg2_json["guided_profile"]["region"], "japaneast");
+    assert_eq!(
+        cfg2_json["guided_profile"]["database_placement"],
+        "postgres-flex",
+        "region-only configure must preserve existing database_placement"
+    );
+
+    srv.abort();
+}
+
+#[test]
+fn embedded_deploy_script_hardens_self_hosted_postgres_readiness_delete_and_password_sync() {
+    let script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    assert!(
+        script.contains("FailedIdentityOperation|pending delete operation")
+            && script.contains("while [[ \"$_del_wait\" -lt 18 ]]"),
+        "deploy-console-azure.sh must wait for failed Container App deletion and retry pending-delete MSI conflicts"
+    );
+    assert!(
+        script.contains("PG_READY_OK=1")
+            && script.contains("if [[ \"$PG_PROV\" != \"Succeeded\" || \"$PG_READY_OK\" -ne 1 ]]; then")
+            && script.contains("dump_aca_app_diagnostics \"$CA_POSTGRES_NAME\""),
+        "deploy-console-azure.sh must fail fast with Postgres revision diagnostics when latestReadyRevisionName never becomes ready"
+    );
+    assert!(
+        script.contains("_PG_APP_READY=")
+            && script.contains("\"${_PG_APP_READY}\" != \"$_PG_APP_LATEST\"")
+            || (script.contains("_PG_APP_READY=") && script.contains("$_PG_APP_READY\" != \"$_PG_APP_LATEST")),
+        "runtime_infra auto-skip must verify self-hosted Postgres latestReadyRevisionName matches latestRevisionName"
+    );
+    assert!(
+        script.contains("PG_STARTUP_WRAPPER=")
+            && script.contains("pg_isready -h 127.0.0.1 -p 5432 -q")
+            && script.contains("exec docker-entrypoint.sh postgres"),
+        "self-hosted Postgres must reconcile POSTGRES_PASSWORD against existing PGDATA after TCP startup while keeping docker-entrypoint.sh as PID 1"
+    );
+    assert!(
+        script.contains("pg_isready -t 5 -h \"$PGHOST\"")
+            && script.contains("replicaTimeout: 420")
+            && script.contains("did not respond to pg_isready after 30 retries"),
+        "ACA migration job must bound pg_isready with -t 5, allow 420s replicaTimeout, and log explicit connection/auth diagnostics"
+    );
+}
+
+#[test]
+fn resolve_failed_stage_reports_restarted_stage_during_resume_drift_repair() {
+    let completed = vec![
+        String::from("providers_rg"),
+        String::from("acr_images"),
+        String::from("identities_rbac"),
+        String::from("database"),
+        String::from("entra_app"),
+        String::from("runtime_infra"),
+    ];
+    let skipped = vec![String::from("identities_rbac"), String::from("database")];
+    let log_tail = "\
+FDAI_STAGE_START=providers_rg\n\
+FDAI_STAGE_REPAIRED=providers_rg\n\
+FDAI_STAGE_START=runtime_infra\n\
+ERROR: Conflict(FailedIdentityOperation pending delete operation)\n";
+
+    // When runtime_infra restarts for drift repair on a resume from db_migrations and fails,
+    // failed_stage must point to runtime_infra rather than falsely reporting db_migrations.
+    let failed_via_current = resolve_failed_stage(
+        "console",
+        Some("runtime_infra"),
+        &completed,
+        &skipped,
+        Some("db_migrations"),
+        log_tail,
+    );
+    assert_eq!(failed_via_current.as_deref(), Some("runtime_infra"));
+
+    let failed_via_log = resolve_failed_stage(
+        "console",
+        None,
+        &completed,
+        &skipped,
+        Some("db_migrations"),
+        log_tail,
+    );
+    assert_eq!(failed_via_log.as_deref(), Some("runtime_infra"));
+}
+
+#[test]
+fn classify_bootstrap_failure_maps_pending_delete_and_aca_postgres_migration_failures() {
+    let pending_delete_log = "\
+[deploy-console-azure] Provisioning Private Endpoint for ACR\n\
+ERROR: Conflict({\"error\":{\"code\":\"FailedIdentityOperation\",\"message\":\"Request specified that resource '/subscriptions/s/resourcegroups/rg/providers/Microsoft.App/containerApps/ca-fdai-postgres' is new, but resource already exists. This may be due to a pending delete operation, try again later.\"}})";
+    let pending_diag = classify_bootstrap_failure(pending_delete_log);
+    assert_eq!(pending_diag.category, "transient_resource_pending_delete");
+    assert!(pending_diag.retryable);
+
+    let mig_log = "\
+[deploy-console-azure] Private ACR 'acr1' data-plane is not directly reachable\n\
+[deploy-console-azure] Provisioning Private Endpoint (privatelink.file.core.windows.net)\n\
+ERROR: ACA PostgreSQL migration job did not succeed (execution=caj-mig-1, status=Failed): {\"status\":\"Failed\"}";
+    let mig_diag = classify_bootstrap_failure(mig_log);
+    assert_eq!(mig_diag.category, "database_readiness_or_migration");
+    assert!(mig_diag.retryable);
+
+    let pg_ready_log = "\
+[deploy-console-azure] Container App 'ca-fdai-postgres' revision status: [{\"health\":\"Unhealthy\"}]\n\
+ERROR: Self-hosted PostgreSQL Container App 'ca-fdai-postgres' did not reach a ready revision (provisioningState=Succeeded, latestReadyRevision=none, latestRevision=ca-fdai-postgres--rev1, image=acr1.azurecr.io/fdai-pgvector:pg16). Inspect the revision status and logs above (registry access, startup probe, or storage volume mount), then resume.";
+    let pg_diag = classify_bootstrap_failure(pg_ready_log);
+    assert_eq!(pg_diag.category, "database_readiness_or_migration");
+    assert!(pg_diag.retryable);
+}

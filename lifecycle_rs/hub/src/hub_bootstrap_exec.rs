@@ -278,33 +278,10 @@ pub struct FailureClassification {
     pub missing_tags: Vec<String>,
 }
 
-const MAX_ERROR_DETAIL_BYTES: usize = 800;
+const MAX_ERROR_DETAIL_BYTES: usize = 1200;
 
 fn strip_ansi_escapes(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    let bytes = raw.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes[i] == 0x1b && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
-            i += 2;
-            while i < bytes.len() && !bytes[i].is_ascii_alphabetic() {
-                i += 1;
-            }
-            if i < bytes.len() {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] != b'\r' {
-            if let Some(ch) = raw[i..].chars().next() {
-                out.push(ch);
-                i += ch.len_utf8();
-                continue;
-            }
-        }
-        i += 1;
-    }
-    out
+    stages::normalize_terminal_output(raw)
 }
 
 fn truncate_head_utf8(s: &str, max_bytes: usize) -> String {
@@ -336,6 +313,14 @@ fn is_primary_error_line(lower: &str) -> bool {
         || lower.contains("insufficient privileges")
         || lower.contains("forbidden")
         || lower.contains("skunotavailable")
+        || lower.contains("quotaexceeded")
+        || lower.contains("quota exceeded")
+        || lower.contains("operation results in exceeding quota")
+        || lower.contains("exceeding approved")
+        || lower.contains("insufficient quota")
+        || lower.contains("publicipcountlimitreached")
+        || lower.contains("the managed environment operation failed")
+        || (lower.starts_with("error:") && !lower.contains("creation skipped"))
         || lower.contains("password authentication failed")
         || lower.contains("aadsts")
 }
@@ -469,6 +454,12 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
+    if lower.contains("requestdisallowedbypolicy")
+        || lower.contains("disallowedbypolicy")
+        || lower.contains("policyviolation")
+    {
+        return crate::hub_bootstrap_tags::classify_policy_denial(log_text, error_detail);
+    }
     let error_lower = error_detail.as_deref().unwrap_or("").to_ascii_lowercase();
     let has_quota_error = lower.contains("skunotavailable")
         || lower.contains("quotaexceeded")
@@ -476,25 +467,15 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         || lower.contains("operation results in exceeding quota")
         || lower.contains("exceeding approved")
         || lower.contains("insufficient quota")
+        || lower.contains("publicipcountlimitreached")
         || lower.contains("failed to provision postgresql flexible server")
         || (error_lower.contains("quota")
             && !error_lower.contains("--law-daily-quota-gb")
-            && !error_lower.contains("--quota "));
+            && !error_lower.contains("--quota ")
+            && !error_lower.contains("quota=1gb"));
     if has_quota_error {
-        return simple_failure(
-            "quota_or_sku_unavailable",
-            true,
-            "Target Azure region lacks VM or PostgreSQL SKU quota. Switch to --database self-hosted or another region.",
-            "선택한 Azure 리전의 VM 또는 PostgreSQL SKU 쿼터가 부족합니다. --database self-hosted 또는 다른 리전을 선택하세요.",
-            error_detail,
-            None,
-        );
-    }
-    if lower.contains("requestdisallowedbypolicy")
-        || lower.contains("disallowedbypolicy")
-        || lower.contains("policyviolation")
-    {
-        return crate::hub_bootstrap_tags::classify_policy_denial(log_text, error_detail);
+        let (rem_en, rem_ko) = stages::quota_remediation_messages(&lower);
+        return simple_failure("quota_or_sku_unavailable", true, rem_en, rem_ko, error_detail, None);
     }
     if let Some(rg_diag) = crate::hub_bootstrap_permissions::classify_rg_creation_handoff(
         handoff_tag, &lower, error_detail.clone(), handoff_cmds.clone(),
@@ -606,6 +587,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_pending_delete_failure(&lower) {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
+    }
     if lower.contains("password authentication failed") || lower.contains("postgresql migration failed") {
         return simple_failure(
             "database_migration_or_auth",
@@ -615,6 +599,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             error_detail,
             None,
         );
+    }
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_db_readiness_or_migration_failure(&lower) {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
     }
     if lower.contains("fdai_immutable_drift")
         || lower.contains("cannot be converted to --network-mode")
@@ -648,6 +635,9 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         handoff_tag, error_detail.clone(), handoff_cmds.clone(),
     ) {
         return net_diag;
+    }
+    if let Some((cat, rem_en, rem_ko)) = stages::classify_aca_managed_env_network_failure(&lower) {
+        return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
     }
     if lower.contains("privateendpoint")
         || lower.contains("private-endpoint")
@@ -1153,8 +1143,9 @@ fn is_sensitive_key(key_lower: &str) -> bool {
 
 #[must_use]
 pub fn redact_log_secrets(raw: &str) -> String {
+    let normalized = stages::normalize_terminal_output(raw);
     let mut out_lines = Vec::new();
-    for line in raw.lines() {
+    for line in normalized.lines() {
         let mut sanitized = String::with_capacity(line.len());
         let tokens: Vec<&str> = line.split_whitespace().collect();
         let mut i = 0usize;
