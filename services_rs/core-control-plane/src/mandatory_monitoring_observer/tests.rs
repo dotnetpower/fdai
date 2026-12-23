@@ -350,13 +350,33 @@ async fn audit_bug01_bug02_bug07_webhook_auth_rolling_correlation_diag_logs_and_
         webhook_secret_token: Some(String::from("secret-tok-123")),
     });
 
-    // 1. BUG-01: Webhook auth rejects missing/wrong token and accepts constant-time match
+    // 1. BUG-01 / P3-04: Webhook auth rejects missing/wrong token and accepts header OR ?code=/?token=
+    let empty_headers = HeaderMap::new();
     let mut bad_headers = HeaderMap::new();
     bad_headers.insert("x-fdai-webhook-token", "wrong".parse().unwrap());
-    assert!(require_webhook_auth(&bad_headers, Some("secret-tok-123")).await.is_err());
+    assert!(require_webhook_auth(&bad_headers, None, Some("secret-tok-123")).await.is_err());
     let mut ok_headers = HeaderMap::new();
     ok_headers.insert("x-fdai-webhook-token", "secret-tok-123".parse().unwrap());
-    assert!(require_webhook_auth(&ok_headers, Some("secret-tok-123")).await.is_ok());
+    assert!(require_webhook_auth(&ok_headers, None, Some("secret-tok-123")).await.is_ok());
+    assert!(
+        require_webhook_auth(&empty_headers, Some("code=secret-tok-123"), Some("secret-tok-123"))
+            .await
+            .is_ok()
+    );
+    assert!(
+        require_webhook_auth(
+            &empty_headers,
+            Some("foo=1&token=secret-tok%2D123"),
+            Some("secret-tok-123")
+        )
+        .await
+        .is_ok()
+    );
+    assert!(
+        require_webhook_auth(&empty_headers, Some("code=wrong-secret"), Some("secret-tok-123"))
+            .await
+            .is_err()
+    );
 
     // 2. BUG-07: CI/CD diagnosticSettings/write with enabled=true log categories -> SUPPRESSED (no FP)
     let diag_ci_ok = json!({
@@ -474,20 +494,86 @@ async fn audit_bug01_bug02_bug07_webhook_auth_rolling_correlation_diag_logs_and_
         .iter()
         .any(|a| a.code == "prereq_entra_p2_identity_protection"));
 
-    // 7. GAP-7: Live `observation-campaign:source:logs` parser + collector_feed_unobserved transparency
-    let live_kv_payload = json!({
+    // 7. GAP-7 / P3-07: Live `observation-campaign:source:logs` parser (30m vs 24h semantics + error)
+    let live_kv_30m = json!({
         "subscription_id": "sub-live-1",
+        "status": "ok",
+        "error": null,
         "tables": [
             { "table": "AzureActivity", "rows": 120, "errors": 0 },
-            { "table": "SigninLogs", "rows": 0, "errors": 0 }
+            { "table": "AuditLogs", "rows": 0, "errors": 0 }
         ]
     });
-    let parsed_tables = parse_log_observer_state_kv_table_health(&live_kv_payload);
-    assert_eq!(parsed_tables.len(), 2);
-    assert_eq!(parsed_tables[0].table_name, "AzureActivity");
-    assert_eq!(parsed_tables[0].row_count_24h, 120);
-    assert_eq!(parsed_tables[1].table_name, "SigninLogs");
-    assert_eq!(parsed_tables[1].row_count_24h, 0);
+    let (parsed_30m, err_30m) = parse_log_observer_state_kv_status(&live_kv_30m);
+    assert!(err_30m.is_none());
+    // 30m snapshot must NOT fabricate 24h silence for quiet low-volume tables (`AuditLogs` rows=0 in 30m).
+    assert_eq!(parsed_30m.len(), 1);
+    assert_eq!(parsed_30m[0].table_name, "AzureActivity");
+    assert_eq!(parsed_30m[0].row_count_24h, 120);
+
+    let live_kv_24h = json!({
+        "subscription_id": "sub-live-1",
+        "window_hours": 24,
+        "error": "workspace_timeout",
+        "tables": [
+            { "table": "AzureActivity", "rows": 500 },
+            { "table": "SigninLogs", "rows": 0 }
+        ]
+    });
+    let (parsed_24h, err_24h) = parse_log_observer_state_kv_status(&live_kv_24h);
+    assert_eq!(err_24h.as_deref(), Some("workspace_timeout"));
+    assert_eq!(parsed_24h.len(), 2);
+    assert_eq!(parsed_24h[1].table_name, "SigninLogs");
+    assert_eq!(parsed_24h[1].row_count_24h, 0);
+
+    // 8. P3-10: Pre-filtered Scheduled Query (`Log Alerts V2`) webhook forwards cleanly without
+    //    being suppressed as missing Activity Log `operationName`, does not pollute `rolling_arm_events`,
+    //    and `Resolved` suppresses cleanly.
+    let ring_before = state.lane_metrics.read().await.rolling_arm_events_buffered;
+    let sq_fired_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "sq-fdai-prod-pq-01a-stopped-app-traffic",
+                "monitoringService": "Log Alerts V2",
+                "severity": "Sev1",
+                "monitorCondition": "Fired",
+                "firedDateTime": "2026-01-15T02:30:00Z",
+                "alertTargetIDs": ["/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Web/sites/app-stopped"],
+                "description": "Stopped app received HTTP traffic"
+            },
+            "alertContext": {}
+        }
+    });
+    let sq_res = state
+        .ingest_azure_alert_webhook_at(&sq_fired_payload, base_ts)
+        .await;
+    assert_eq!(sq_res.dispatch_action, "dispatch_teams_sms");
+    assert_eq!(sq_res.violated_control_ids, vec!["fdai.mon.pq-01"]);
+    assert_eq!(
+        state.lane_metrics.read().await.rolling_arm_events_buffered,
+        ring_before,
+        "non-Activity-Log webhooks must not pollute rolling_arm_events"
+    );
+
+    let sq_resolved_payload = json!({
+        "schemaId": "azureMonitorCommonAlertSchema",
+        "data": {
+            "essentials": {
+                "alertRule": "sq-fdai-prod-pq-01a-stopped-app-traffic",
+                "monitoringService": "Log Alerts V2",
+                "severity": "Sev1",
+                "monitorCondition": "Resolved",
+                "firedDateTime": "2026-01-15T02:45:00Z"
+            },
+            "alertContext": {}
+        }
+    });
+    let sq_resolved = state
+        .ingest_azure_alert_webhook_at(&sq_resolved_payload, base_ts + 60_000)
+        .await;
+    assert_eq!(sq_resolved.dispatch_action, "suppressed");
+    assert_eq!(sq_resolved.reason, "azure_monitor_alert_resolved");
 
     let sched_state = MandatoryMonitoringObserverState::new(MandatoryMonitoringObserverConfig {
         enabled: true,

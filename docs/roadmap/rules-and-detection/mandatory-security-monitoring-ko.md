@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: bd74570ca5cedc7a50c76720df965b21fb95edaf
+translation_source_sha: 1d01b783ba20f1e0af37dfe8a3f3880b4da5552a
 translation_revised: 2026-12-23
 ---
 # 필수 35개 보안 관제 기준
@@ -30,7 +30,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 
 ```mermaid
 flowchart LR
-    AL["Azure Activity Log (21개 통제 / 54개 오퍼레이션)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
+    AL["Azure Activity Log (21개 통제 / 56개 오퍼레이션)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
     LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + 동적 메트릭 알람"]
     ALA -->|"무예외 상"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
     ALA -->|"문맥 필터 상/중"| WH["FDAI Common Alert Schema Webhook + 보강기"]
@@ -49,7 +49,7 @@ flowchart LR
 [`infra/modules/security/mandatory-activity-log-alerts/`](../../../infra/modules/security/mandatory-activity-log-alerts/main.tf)를
 통해 구독 단위로 일괄 배포하며,
 [`infra/modules/governance/azure-policy/main.tf`](../../../infra/modules/governance/azure-policy/main.tf)의
-구독 Activity Log 및 리소스별 진단 설정(App Service, Key Vault, Cognitive Services/AOAI)
+구독 Activity Log 및 리소스별 진단 설정(App Service, App Service 슬롯, Key Vault, Cognitive Services/AOAI)
 `DeployIfNotExists` 정책 이니셔티브와 `Audit`/`Deny` 전환 토글로 중앙 수집 및 예방 통제를 강제합니다.
 
 - **무예외 상(Teams + SMS + FDAI Webhook 즉시 직발송):** `#7` VM `runCommand/action`, VM 확장
@@ -169,17 +169,19 @@ Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`, 운영 콘솔 `
 패널에 직접 표시)는 `false_healthy_blocked = true`와 함께 35개 통제별 `operational_state`
 (`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
 `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) 및 한영 `policy_advisories`를
-노출합니다. PostgreSQL 연동 시 옵저버가 `azure_log_observer`의 24시간 테이블 건수(`state_kv`
-`observation-campaign:source:logs`)를 자동 동기화하며, 스케줄러 활성화 후 주기 번들이 아직
+노출합니다. PostgreSQL 연동 시 옵저버가 `azure_log_observer`의 실시간 활성 테이블 건수 및 조회 오류(`state_kv`
+`observation-campaign:source:logs`, 30분 스냅샷을 24시간 침묵으로 오판하지 않음)를 자동 동기화하며, 스케줄러 활성화 후 주기 번들이 아직
 도착하지 않은 경우 `collector_feed_unobserved` 경고를 명시합니다. 루트 Terraform 출력
 `mandatory_35_monitoring_readiness_warnings`는 `terraform plan`/`apply` 시점에 미설정 항목을
-즉시 경고하며, Azure Policy DINE은 App Service 본체와 배포 슬롯(`DineAppServiceSlotDiagnostics`)을
-모두 포함합니다.
+즉시 경고하며, Azure Policy DINE은 App Service 배포 슬롯(`DineAppServiceSlotDiagnostics`)을 포함한 5개 대상을 모두 포괄합니다.
+Scheduled Query Rules v2는 신규 워크스페이스 배포 오류 방지를 위해 `skip_query_validation = true`를 적용하고,
+Defender Continuous Export는 `High` OR `Medium` 분리 `rule_set`을 사용하며, Azure Monitor Action Group 웹훅은
+HTTPS `?code=`/`?token=` 또는 Entra `aad_auth`로 인증합니다.
 
 | 정책 / 환경 조건 | 영향 통제 | 미충족 시 동작 영향 | 사용자 인지 및 조치 방법 |
 |---|---|---|---|
 | `FDAI_MANDATORY_MONITORING_ENABLED=false` 또는 `FDAI_MANDATORY_SCHEDULER_ENABLED=false` | 전체 35개 / 주기 레인 | 옵저버 또는 3-Lane 스케줄러 비활성화(수동 `/evaluate` 또는 웹훅만 동작) | `/readiness` 및 `/health`에 `disabled_by_policy` 또는 `background_scheduler_disabled_by_policy` 표시 |
-| `FDAI_MANDATORY_POLICY_PATH` 읽기/파싱 실패 | 전체 35개 | 빈 기본 정책으로 폴백 | `/readiness` 및 `/health`에 `policy_load_failed` 블로커와 원인 오류 표시 |
+| `FDAI_MANDATORY_POLICY_PATH` / `FDAI_MANDATORY_POLICY_JSON` 읽기/파싱 실패 | 전체 35개 | 빈 기본 정책으로 폴백 | `/readiness` 및 `/health`에 `policy_load_failed` 블로커와 원인 오류 표시 |
 | `enable_kudu_artifact_probe=false`(Opt-in 기본값) 또는 Private SCM | `pq-03` (3) | 신규 `.py`/`.ps1`/`.sh`, `^i[0-9a-z]{5}\b`, WebJobs, 실행 프로세스, Stopped trace 미점검 | `kudu_artifact_probe_disabled_by_policy` 경고 상시 표시(Entra Bearer SCM 경로 필요) |
 | `Microsoft.Web/sites/config/list/action` RBAC 미부여 | `pq-03` (2) | 주간 `WEBSITE_RUN_FROM_PACKAGE != 1` 점검이 ARM `appsettings/list` 조회 불가 | `pq-03` 외부 선행 조건에 표시(최소 권한 부여 및 `allowed_observer_principals` 등록) |
 | 허용 목록 비어 있음(`cicd_principals`, `allowed_key_callers`, `allowed_rbac_callers`, `approved_ai_*`, `allowed_egress_*`) | `al-01..21`, `pq-02`, `pq-03`, `ex-03`, `ex-04` | 정상 CI/CD 또는 운영자 작업에서 오탐 발생 | `/readiness`가 `needs_configuration`으로 표시, Terraform 출력이 누락 변수 경고 |
@@ -189,9 +191,9 @@ Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`, 운영 콘솔 `
 | 기존 리소스 Azure Policy DINE Remediation Task 미실행 | `pq-01`, `pq-03`, `ex-09`, `ex-10` | DINE은 신규 리소스에만 자동 적용되므로 기존 리소스 로그 누락 | DINE MI에 `Monitoring Contributor` + `Log Analytics Contributor` 자동 부여 후 기존 리소스 Remediation 1회 실행 |
 | Azure Firewall 진단 로그 / VNet Flow Logs(`NTANetAnalytics`) 미활성 | `ex-04` | 아웃바운드 통신 테이블 공백(`AZFW*`, 레거시 `AzureDiagnostics`, `NTANetAnalytics`) | 24시간 침묵 워치독 및 `prereq_network_egress_telemetry` 경고 표시 |
 | Defender 비용 Opt-in 플랜(`AppServices`, `AI`) 또는 Continuous Export 비활성 | `ex-11`, `al-17` | Defender 기본 탐지 및 `SecurityAlert` KQL 알람(`ex-11-defender-high-medium-alerts`) 미동작 | Terraform `mandatory_35_monitoring_readiness_warnings` 및 `/readiness`에 표시 |
-| `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, 또는 비용 데이터 지연 | `ex-06` | RiskGate 승인 및 최소 권한 RBAC 활성화 전까지 DryRun만 수행, 비용 데이터는 수 시간 지연 | Terraform 출력 및 `/readiness`에 표시, 즉각 탐지는 5분 사용량 메트릭 활용 |
+| `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, 폐쇄망 Automation PE, 또는 비용 데이터 지연 | `ex-06` | RiskGate 승인, 최소 권한 RBAC, 분리된 Webhook/`DSCAndHybridWorker` PE 또는 Hybrid Worker 구성 전까지 DryRun만 수행, 비용 데이터는 수 시간 지연 | Terraform 출력 및 `/readiness`에 표시, 즉각 탐지는 5분 사용량 메트릭 활용 |
 | `mandatory_policy_enforcement_mode = "Audit"`(`"Deny"` 미전환) | `al-08`, `al-10`, `al-18`, `ex-04` | Azure Policy가 위반 기록만 남기고 리소스 생성을 차단하지 않음 | Terraform 출력에 표시, 안정화 후 `"Deny"` 전환 |
-| `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 또는 웹훅 인증 토큰 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, 웹훅은 `OperatorAuthenticator` 또는 `FDAI_MANDATORY_WEBHOOK_TOKEN` 필요 | `/health`, `/status`, `/readiness`에 표시 |
+| `FDAI_DATABASE_URL`/`FDAI_STATE_STORE_DSN` 또는 웹훅 인증 토큰 미설정 | `al-05`, `pq-01`, `pq-02`, `al-01..20` | 재시작 시 ARG 스냅샷/기준선 초기화, Azure Monitor Action Group 웹훅은 커스텀 헤더 불가로 `?code=`(`FDAI_MANDATORY_WEBHOOK_TOKEN`) 또는 Entra `aad_auth` 필요 | `/health`, `/status`, `/readiness` 및 Terraform 경고에 표시 |
 
 ## 다중 구독 일괄 배포 패턴
 

@@ -1,4 +1,4 @@
-# Subscription-wide Mandatory Activity Log Alerts (Table 1: 21 controls / 48 hardened ARM operations).
+# Subscription-wide Mandatory Activity Log Alerts (Table 1: 21 controls / 56 hardened ARM operations).
 #
 # Routing contract (approved design + Wave 2 bypass closures):
 # - Unconditional High-priority (#7/extensions/VMSS, #12, #14/defense-evasion, #15/exemptions, #17, #18/slots):
@@ -45,6 +45,18 @@ locals {
       priority    = "medium"
       direct_sms  = false
       description = "FDAI AL-03b [Medium]: App Service deployment slot configuration/settings listed."
+    }
+    "al-03c-config-appsettings-list" = {
+      operation   = "Microsoft.Web/sites/config/appsettings/list/action"
+      priority    = "medium"
+      direct_sms  = false
+      description = "FDAI AL-03c [Medium]: App Service application settings (secrets/connection strings) listed."
+    }
+    "al-03d-slots-config-appsettings-list" = {
+      operation   = "Microsoft.Web/sites/slots/config/appsettings/list/action"
+      priority    = "medium"
+      direct_sms  = false
+      description = "FDAI AL-03d [Medium]: App Service deployment slot application settings listed."
     }
     "al-04-func-host-listkeys" = {
       operation   = "Microsoft.Web/sites/host/listkeys/action"

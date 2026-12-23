@@ -20,11 +20,39 @@ use fdai_http_runtime::serde_json::{self, Value};
 use super::arg_and_kudu::ArgSecuritySnapshot;
 
 /// Parses `state_kv` key `observation-campaign:source:logs` (written by `azure_log_observer`)
-/// into `TelemetryTableHealth` rows for the 24h telemetry silence watchdog (GAP-7).
+/// into `(TelemetryTableHealth, Option<observer_error>)` for the telemetry watchdog (GAP-7 / P3-07).
+///
+/// Important window semantics (`P3-07`):
+/// - `azure_log_observer` queries a 30-minute window (`ago(30m)`). A table with `rows > 0` in 30m
+///   is guaranteed active over 24h, whereas `rows == 0` in 30m is normal for low-volume tables
+///   (`AuditLogs`, `AppServiceAuditLogs`, `AADServicePrincipalSignInLogs`) and MUST NOT be
+///   fabricated into a false 24h silence Blocker unless the payload explicitly covers `>= 24h`
+///   (`window_hours >= 24` or per-entry `rows_24h`).
 #[must_use]
-pub fn parse_log_observer_state_kv_table_health(val: &Value) -> Vec<TelemetryTableHealth> {
+pub fn parse_log_observer_state_kv_status(
+    val: &Value,
+) -> (Vec<TelemetryTableHealth>, Option<String>) {
+    let observer_error = val
+        .get("error")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            let status = val
+                .get("status")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if status.eq_ignore_ascii_case("error") || status.eq_ignore_ascii_case("unavailable") {
+                Some(format!("azure_log_observer_status={status}"))
+            } else {
+                None
+            }
+        });
+
     let Some(tables) = val.get("tables").and_then(Value::as_array) else {
-        return Vec::new();
+        return (Vec::new(), observer_error);
     };
     let sub_id = val
         .get("subscription_id")
@@ -32,6 +60,11 @@ pub fn parse_log_observer_state_kv_table_health(val: &Value) -> Vec<TelemetryTab
         .map(str::trim)
         .unwrap_or("")
         .to_string();
+    let payload_is_24h = val
+        .get("window_hours")
+        .and_then(Value::as_u64)
+        .is_some_and(|h| h >= 24);
+
     let mut out = Vec::with_capacity(tables.len());
     for entry in tables {
         let name = entry
@@ -42,17 +75,32 @@ pub fn parse_log_observer_state_kv_table_health(val: &Value) -> Vec<TelemetryTab
         if name.is_empty() {
             continue;
         }
-        let rows = entry
-            .get("rows")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        out.push(TelemetryTableHealth {
-            table_name: name.to_string(),
-            subscription_id: sub_id.clone(),
-            row_count_24h: rows,
-        });
+        if let Some(rows_24h) = entry.get("rows_24h").and_then(Value::as_u64) {
+            out.push(TelemetryTableHealth {
+                table_name: name.to_string(),
+                subscription_id: sub_id.clone(),
+                row_count_24h: rows_24h,
+            });
+            continue;
+        }
+        let rows = entry.get("rows").and_then(Value::as_u64).unwrap_or(0);
+        // Only treat `rows == 0` as 24h silence when the source window is explicitly >= 24h;
+        // for 30m snapshots, only record confirmed active (`rows > 0`) tables.
+        if rows > 0 || payload_is_24h {
+            out.push(TelemetryTableHealth {
+                table_name: name.to_string(),
+                subscription_id: sub_id.clone(),
+                row_count_24h: rows,
+            });
+        }
     }
-    out
+    (out, observer_error)
+}
+
+/// Backward-compatible wrapper returning parsed `TelemetryTableHealth` rows from `state_kv`.
+#[must_use]
+pub fn parse_log_observer_state_kv_table_health(val: &Value) -> Vec<TelemetryTableHealth> {
+    parse_log_observer_state_kv_status(val).0
 }
 
 /// Idempotent DDL ensuring observer snapshot & baseline durability tables exist.
@@ -273,12 +321,13 @@ impl MandatoryObserverPersistence {
         Ok(true)
     }
 
-    /// Reads live Log Analytics table row counts from `state_kv` (`observation-campaign:source:logs`)
-    /// written by `azure_log_observer` so the 24h telemetry silence watchdog stays current with zero
-    /// duplicate Azure API calls (GAP-7).
-    pub async fn load_live_log_table_health(&self) -> Result<Vec<TelemetryTableHealth>, String> {
+    /// Reads live Log Analytics table row counts and observer error status from `state_kv`
+    /// (`observation-campaign:source:logs`) written by `azure_log_observer` (GAP-7 / P3-07).
+    pub async fn load_live_log_table_health_with_status(
+        &self,
+    ) -> Result<(Vec<TelemetryTableHealth>, Option<String>), String> {
         let Some(cfg) = &self.pg_config else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         };
         let mut client = PgWireClient::checkout_pooled(cfg)
             .await
@@ -295,10 +344,17 @@ impl MandatoryObserverPersistence {
             .and_then(|r| r.first())
             .and_then(|v| v.as_deref())
         else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         };
         let parsed = serde_json::from_str::<Value>(raw)
             .map_err(|e| format!("pg_parse_table_health_failed: {e}"))?;
-        Ok(parse_log_observer_state_kv_table_health(&parsed))
+        Ok(parse_log_observer_state_kv_status(&parsed))
+    }
+
+    /// Reads live Log Analytics table row counts from `state_kv` (`observation-campaign:source:logs`).
+    pub async fn load_live_log_table_health(&self) -> Result<Vec<TelemetryTableHealth>, String> {
+        self.load_live_log_table_health_with_status()
+            .await
+            .map(|(tables, _)| tables)
     }
 }

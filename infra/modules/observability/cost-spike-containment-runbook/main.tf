@@ -172,18 +172,40 @@ resource "azurerm_role_assignment" "cost_containment_executor" {
   principal_type     = "ServicePrincipal"
 }
 
-# P2-4: Optional Private Endpoint for closed-network Automation Account execution.
-resource "azurerm_private_endpoint" "automation" {
+# P2-4 / P3-05: Dedicated Private Endpoints for closed-network Automation Account execution.
+# Azure Automation allows only 1 subresource groupId per Private Endpoint, so Webhook and
+# DSCAndHybridWorker MUST be provisioned as separate Private Endpoints.
+resource "azurerm_private_endpoint" "automation_webhook" {
   count               = var.private_endpoint_subnet_id != "" ? 1 : 0
-  name                = "${var.name_prefix}-aa-pe"
+  name                = "${var.name_prefix}-aa-wh-pe"
   location            = var.location
   resource_group_name = var.resource_group_name
   subnet_id           = var.private_endpoint_subnet_id
 
   private_service_connection {
-    name                           = "${var.name_prefix}-aa-psc"
+    name                           = "${var.name_prefix}-aa-wh-psc"
     private_connection_resource_id = azurerm_automation_account.cost_guard.id
-    subresource_names              = var.hybrid_worker_group_name != "" ? ["Webhook", "DSCAndHybridWorker"] : ["Webhook"]
+    subresource_names              = ["Webhook"]
+    is_manual_connection           = false
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+}
+
+resource "azurerm_private_endpoint" "automation_hybrid_worker" {
+  count               = var.private_endpoint_subnet_id != "" && var.hybrid_worker_group_name != "" ? 1 : 0
+  name                = "${var.name_prefix}-aa-hw-pe"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  subnet_id           = var.private_endpoint_subnet_id
+
+  private_service_connection {
+    name                           = "${var.name_prefix}-aa-hw-psc"
+    private_connection_resource_id = azurerm_automation_account.cost_guard.id
+    subresource_names              = ["DSCAndHybridWorker"]
     is_manual_connection           = false
   }
 
@@ -304,6 +326,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "log_analytics_ingesti
   description             = "Alerts when daily billable Log Analytics ingestion exceeds threshold (cost-spike guard)."
   enabled                 = true
   auto_mitigation_enabled = true
+  skip_query_validation   = true
 
   criteria {
     query                   = <<-KQL

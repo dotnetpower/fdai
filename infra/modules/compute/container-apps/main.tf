@@ -164,6 +164,13 @@ locals {
     var.isolated_executor_authority_cutover ? {
       FDAI_ISOLATED_EXECUTOR_AUTHORITY_CUTOVER = "1"
     } : {},
+    var.mandatory_monitoring_enabled ? {
+      FDAI_MANDATORY_MONITORING_ENABLED = "true"
+      FDAI_MANDATORY_SCHEDULER_ENABLED  = var.mandatory_scheduler_enabled ? "true" : "false"
+    } : {},
+    trimspace(var.mandatory_policy_json) == "" ? {} : {
+      FDAI_MANDATORY_POLICY_JSON = var.mandatory_policy_json
+    },
   )
 }
 

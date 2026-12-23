@@ -14,7 +14,7 @@ output "fdai_webhook_action_group_id" {
 }
 
 output "fdai_webhook_only_configured" {
-  value       = var.alert_webhook_url != ""
+  value       = nonsensitive(var.alert_webhook_url != "")
   description = "True when a dedicated FDAI webhook-only filter Action Group is active."
 }
 

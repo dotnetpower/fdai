@@ -76,6 +76,7 @@ pub struct MandatoryMonitoringRuntimeContext {
     pub policy_load_error: Option<String>,
     pub webhook_auth_configured: bool,
     pub live_observer_connected: bool,
+    pub log_observer_error: Option<String>,
     pub observed_tables: Vec<TelemetryTableHealth>,
     pub last_report: Option<MandatoryMonitoringReport>,
 }
@@ -376,10 +377,10 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
                 "fdai.mon.ex-09",
                 "fdai.mon.ex-10",
             ]),
-            summary_en: s("Azure Policy DeployIfNotExists (DINE) only auto-configures diagnostic settings on newly created resources; pre-existing App Services, Key Vaults, and AOAI accounts require a one-time Policy Remediation Task."),
-            summary_ko: s("Azure Policy DINE 정책은 신규 리소스에만 자동 적용되며, 기존 App Service·Key Vault·AOAI 리소스는 정책 Remediation Task를 1회 실행해야 진단 로그가 수집됩니다."),
-            remediation_en: s("Run Azure Policy Remediation Tasks for fdai-mon-baseline (DineActivityLogExport, DineAppServiceDiagnostics, DineKeyVaultDiagnostics, DineAoaiDiagnostics) after terraform apply."),
-            remediation_ko: s("terraform apply 후 fdai-mon-baseline 이니셔티브의 4개 DINE 정책에 대해 기존 리소스 Remediation Task를 실행하세요."),
+            summary_en: s("Azure Policy DeployIfNotExists (DINE) only auto-configures diagnostic settings on newly created resources; pre-existing App Services, Deployment Slots, Key Vaults, and AOAI accounts require a one-time Policy Remediation Task."),
+            summary_ko: s("Azure Policy DINE 정책은 신규 리소스에만 자동 적용되며, 기존 App Service·배포 슬롯·Key Vault·AOAI 리소스는 정책 Remediation Task를 1회 실행해야 진단 로그가 수집됩니다."),
+            remediation_en: s("Run Azure Policy Remediation Tasks for all 5 fdai-mon-baseline DINE policies (DineActivityLogExport, DineAppServiceDiagnostics, DineAppServiceSlotDiagnostics, DineKeyVaultDiagnostics, DineAoaiDiagnostics) after terraform apply."),
+            remediation_ko: s("terraform apply 후 fdai-mon-baseline 이니셔티브의 5개 DINE 정책(Activity Log, App Service, App Service Slot, Key Vault, AOAI)에 대해 기존 리소스 Remediation Task를 실행하세요."),
         },
         PolicyReadinessAdvisory {
             code: s("prereq_network_egress_telemetry"),
@@ -412,8 +413,8 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
             policy_key: s("ex06_riskgate_and_runbook_rbac"),
             auto_detectable: false,
             affected_controls: vec_s(&["fdai.mon.ex-06"]),
-            summary_en: s("EX-06 containment runbook defaults to Shadow/DryRun and requires RiskGate Human or Standing A3-E approval plus opt-in least-privilege Custom RBAC (enable_mandatory_cost_runbook_rbac=true). Billing budget alerts lag hours behind usage metrics."),
-            summary_ko: s("EX-06 고비용 차단 런북은 기본 Shadow/DryRun 모드이며 실제 차단에는 RiskGate 승인(Human/A3-E)과 최소권한 RBAC(enable_mandatory_cost_runbook_rbac=true) 활성화가 필요합니다. 또한 비용 데이터는 수 시간 지연 반영됩니다."),
+            summary_en: s("EX-06 containment runbook defaults to Shadow/DryRun and requires RiskGate Human or Standing A3-E approval plus opt-in least-privilege Custom RBAC (enable_mandatory_cost_runbook_rbac=true). Automation Account disables public network access, so live invocation requires Private Endpoints (Webhook + DSCAndHybridWorker) or a Hybrid Worker. Billing budget alerts lag hours behind usage metrics."),
+            summary_ko: s("EX-06 고비용 차단 런북은 기본 Shadow/DryRun 모드이며 실제 차단에는 RiskGate 승인(Human/A3-E), 최소권한 RBAC(enable_mandatory_cost_runbook_rbac=true), 그리고 폐쇄망 Private Endpoint(Webhook·DSCAndHybridWorker) 또는 Hybrid Worker 경로가 필요합니다. 또한 비용 데이터는 수 시간 지연 반영됩니다."),
             remediation_en: s("Configure short-term usage metric targets (AOAI/App Plan/LA) in Terraform, review Custom RBAC before enabling, and keep DryRun tested."),
             remediation_ko: s("Terraform에 단시간 사용량 알람 대상(AOAI·App Plan·LA)을 등록하고, Custom RBAC 검토 후 활성화하며 DryRun을 사전 검증하세요."),
         },
@@ -597,13 +598,13 @@ pub fn evaluate_mandatory_monitoring_readiness(
             code: s("policy_file_load_failed"),
             severity: ReadinessAdvisorySeverity::Blocker,
             category: s("runtime_policy"),
-            policy_key: s("FDAI_MANDATORY_POLICY_PATH"),
+            policy_key: s("FDAI_MANDATORY_POLICY_PATH / FDAI_MANDATORY_POLICY_JSON"),
             auto_detectable: true,
             affected_controls: all_35.clone(),
-            summary_en: format!("Failed to load FDAI_MANDATORY_POLICY_PATH ({err}); fell back to empty default policy."),
-            summary_ko: format!("정책 파일(FDAI_MANDATORY_POLICY_PATH) 로드에 실패하여({err}) 빈 기본 정책으로 동작 중입니다."),
-            remediation_en: s("Fix the file path or JSON syntax in FDAI_MANDATORY_POLICY_PATH and restart core-control-plane."),
-            remediation_ko: s("FDAI_MANDATORY_POLICY_PATH 파일 경로와 JSON 형식을 수정한 뒤 재시작하세요."),
+            summary_en: format!("Failed to load mandatory monitoring policy ({err}); fell back to empty default policy."),
+            summary_ko: format!("필수 관제 정책(FDAI_MANDATORY_POLICY_PATH / FDAI_MANDATORY_POLICY_JSON) 로드에 실패하여({err}) 빈 기본 정책으로 동작 중입니다."),
+            remediation_en: s("Fix the file path or JSON syntax in FDAI_MANDATORY_POLICY_PATH / FDAI_MANDATORY_POLICY_JSON and restart core-control-plane."),
+            remediation_ko: s("FDAI_MANDATORY_POLICY_PATH 또는 FDAI_MANDATORY_POLICY_JSON의 경로·JSON 형식을 수정한 뒤 재시작하세요."),
         });
     }
 
@@ -697,10 +698,36 @@ pub fn evaluate_mandatory_monitoring_readiness(
                 "fdai.mon.al-20",
                 "fdai.mon.ex-05",
             ]),
-            summary_en: s("Dedicated FDAI_MANDATORY_WEBHOOK_TOKEN is not set; Azure Monitor webhook ingress falls back to OperatorAuthenticator Bearer JWT/control token."),
-            summary_ko: s("전용 웹훅 인증 토큰(FDAI_MANDATORY_WEBHOOK_TOKEN)이 미설정 상태입니다. Azure Monitor 웹훅 호출 시 OperatorAuthenticator Bearer 인증이 필요합니다."),
-            remediation_en: s("Set FDAI_MANDATORY_WEBHOOK_TOKEN (or configure Entra AAD auth on the Azure Monitor Action Group webhook receiver)."),
-            remediation_ko: s("FDAI_MANDATORY_WEBHOOK_TOKEN을 설정하거나 Action Group 웹훅에 Entra AAD 인증을 구성하세요."),
+            summary_en: s("Dedicated FDAI_MANDATORY_WEBHOOK_TOKEN is not set; Azure Monitor Action Group webhooks cannot send custom headers and must either pass ?code= with FDAI_MANDATORY_WEBHOOK_TOKEN or use Entra aad_auth Bearer JWT."),
+            summary_ko: s("전용 웹훅 인증 토큰(FDAI_MANDATORY_WEBHOOK_TOKEN)이 미설정 상태입니다. Azure Monitor Action Group 웹훅은 커스텀 헤더를 지원하지 않으므로 ?code= 공유 토큰 또는 Entra aad_auth Bearer JWT 인증을 구성해야 합니다."),
+            remediation_en: s("Set FDAI_MANDATORY_WEBHOOK_TOKEN (with ?code=<secret> on the HTTPS Action Group webhook URI) or configure mandatory_webhook_aad_object_id (Entra aad_auth)."),
+            remediation_ko: s("FDAI_MANDATORY_WEBHOOK_TOKEN(?code=<시크릿> HTTPS URI 연동) 또는 mandatory_webhook_aad_object_id(Entra aad_auth)를 구성하세요."),
+        });
+    }
+
+    if let Some(err) = ctx.log_observer_error.as_deref().filter(|e| !e.trim().is_empty()) {
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("log_observer_query_error"),
+            severity: ReadinessAdvisorySeverity::Warning,
+            category: s("telemetry_silence"),
+            policy_key: s("azure_log_observer"),
+            auto_detectable: true,
+            affected_controls: vec_s(&[
+                "fdai.mon.pq-01",
+                "fdai.mon.pq-03",
+                "fdai.mon.ex-01",
+                "fdai.mon.ex-02",
+                "fdai.mon.ex-04",
+                "fdai.mon.ex-07",
+                "fdai.mon.ex-08",
+                "fdai.mon.ex-09",
+                "fdai.mon.ex-10",
+                "fdai.mon.ex-11",
+            ]),
+            summary_en: format!("Live Log Analytics observer reported an error ({err}); automated table-health telemetry may be stale."),
+            summary_ko: format!("실시간 Log Analytics 옵저버(azure_log_observer) 조회 오류가 감지되어({err}) 테이블 수집 상태 확인이 지연될 수 있습니다."),
+            remediation_en: s("Verify Log Analytics Reader RBAC, FDAI_MONITOR_WORKSPACE_ID, and network connectivity for azure_log_observer."),
+            remediation_ko: s("azure_log_observer의 Log Analytics Reader 권한, FDAI_MONITOR_WORKSPACE_ID, 네트워크 연결을 확인하세요."),
         });
     }
 

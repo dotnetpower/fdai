@@ -31,7 +31,7 @@ and is wired into root [`infra/main.tf`](../../../infra/main.tf) behind the opt-
 
 ```mermaid
 flowchart LR
-    AL["Azure Activity Log (21 controls / 54 ops)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
+    AL["Azure Activity Log (21 controls / 56 ops)"] --> ALA["Activity Log Alerts (IaC / Policy DINE)"]
     LA["Log Analytics + Metrics + ARG"] --> SQR["Scheduled Queries v2 + Dynamic Metric Alerts"]
     ALA -->|"Unconditional High"| AG_CRIT["Action Group: Teams + SMS + Webhook"]
     ALA -->|"Contextual High/Medium"| WH["FDAI Common Alert Schema Webhook + Enricher"]
@@ -50,7 +50,7 @@ flowchart LR
 Provisioned per subscription via
 [`infra/modules/security/mandatory-activity-log-alerts/`](../../../infra/modules/security/mandatory-activity-log-alerts/main.tf)
 and backed by the subscription Activity Log plus resource diagnostic settings
-(App Service, Key Vault, Cognitive Services/AOAI) `DeployIfNotExists` policy initiative and
+(App Service, App Service Slots, Key Vault, Cognitive Services/AOAI) `DeployIfNotExists` policy initiative and
 `Audit`/`Deny` enforcement toggle in
 [`infra/modules/governance/azure-policy/main.tf`](../../../infra/modules/governance/azure-policy/main.tf).
 
@@ -186,17 +186,21 @@ report `unobserved`, and both Control Plane (`/api/v1/mandatory-monitoring/readi
 `detection-readiness` Console panel) expose `false_healthy_blocked = true` alongside per-control
 `operational_state` (`active`, `active_with_caveats`, `warming_up`, `needs_configuration`,
 `degraded_telemetry_silence`, `disabled_by_policy`, `unobserved`) and bilingual
-`policy_advisories`. When PostgreSQL is configured, the observer automatically syncs 24h table
-row counts from `azure_log_observer` (`state_kv` `observation-campaign:source:logs`) and
+`policy_advisories`. When PostgreSQL is configured, the observer automatically syncs live active
+table counts and query errors from `azure_log_observer` (`state_kv`
+`observation-campaign:source:logs`, never fabricating 24h silence from 30-minute snapshots) and
 surfaces `collector_feed_unobserved` whenever the scheduler is active before periodic bundles
 arrive. Root Terraform output `mandatory_35_monitoring_readiness_warnings` surfaces
 deployment-time gaps directly during `terraform plan` and `terraform apply`, while Azure Policy
-DINE covers both App Service sites and deployment slots (`DineAppServiceSlotDiagnostics`).
+DINE covers all 5 targets including App Service deployment slots (`DineAppServiceSlotDiagnostics`).
+Scheduled Query Rules v2 set `skip_query_validation = true` for fresh workspaces, Defender
+Continuous Export uses separate `rule_set` blocks (`High` OR `Medium`), and Azure Monitor
+Action Group webhooks authenticate via HTTPS `?code=`/`?token=` or Entra `aad_auth`.
 
 | Policy / environment condition | Affected controls | Runtime effect if unmet | How operators recognize & resolve |
 |---|---|---|---|
 | `FDAI_MANDATORY_MONITORING_ENABLED=false` or `FDAI_MANDATORY_SCHEDULER_ENABLED=false` | All 35 / periodic lanes | Observer or 3-lane scheduler inactive; only manual `/evaluate` or webhooks ingest data | `/readiness` and `/health` report `disabled_by_policy` or `background_scheduler_disabled_by_policy` |
-| `FDAI_MANDATORY_POLICY_PATH` unreadable or invalid JSON | All 35 | Falls back to empty default policy | `/readiness` and `/health` report `policy_load_failed` blocker with exact error |
+| `FDAI_MANDATORY_POLICY_PATH` / `FDAI_MANDATORY_POLICY_JSON` unreadable or invalid JSON | All 35 | Falls back to empty default policy | `/readiness` and `/health` report `policy_load_failed` blocker with exact error |
 | `enable_kudu_artifact_probe=false` (Opt-in default) or Private SCM | `pq-03` (3) | New `.py`/`.ps1`/`.sh`, `^i[0-9a-z]{5}\b`, WebJobs, processes, and stopped traces are not scanned | Surfaced as `kudu_artifact_probe_disabled_by_policy`; requires Entra Bearer SCM access |
 | Missing `Microsoft.Web/sites/config/list/action` RBAC | `pq-03` (2) | Weekly `WEBSITE_RUN_FROM_PACKAGE != 1` audit cannot query ARM `appsettings/list` | Surfaced in `pq-03` external prerequisites; grant read-only custom role and add MI to `allowed_observer_principals` |
 | Empty allowlists (`cicd_principals`, `allowed_key_callers`, `allowed_rbac_callers`, `approved_ai_*`, `allowed_egress_*`) | `al-01..21`, `pq-02`, `pq-03`, `ex-03`, `ex-04` | Routine CI/CD or operator calls trigger false positives | `/readiness` marks controls `needs_configuration` and Terraform output lists missing variables |
@@ -206,9 +210,9 @@ DINE covers both App Service sites and deployment slots (`DineAppServiceSlotDiag
 | Pre-existing resources not remediated by Azure Policy DINE | `pq-01`, `pq-03`, `ex-09`, `ex-10` | DINE attaches diagnostics only to new resources until Remediation Tasks run | DINE MI receives `Monitoring Contributor` + `Log Analytics Contributor`; run one-time Remediation Task per policy |
 | Azure Firewall diagnostics / VNet Flow Logs (`NTANetAnalytics`) not enabled | `ex-04` | Outbound egress tables empty (`AZFW*`, legacy `AzureDiagnostics`, `NTANetAnalytics`) | 24h table silence watchdog + `prereq_network_egress_telemetry` advisory |
 | Defender cost-opt-in plans (`AppServices`, `AI`) or Continuous Export disabled | `ex-11`, `al-17` | Native Defender detections and `SecurityAlert` KQL rule (`ex-11-defender-high-medium-alerts`) stay idle | Surfaced in Terraform `mandatory_35_monitoring_readiness_warnings` and `/readiness` |
-| `EX-06` Shadow/DryRun or `enable_mandatory_cost_runbook_rbac=false` or budget lag | `ex-06` | Runbook validates dry-run only until RiskGate approval + Custom RBAC are enabled; billing lags hours | Surfaced in Terraform outputs and `/readiness`; rely on 5m usage metrics for immediate spikes |
+| `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, private Automation PE, or budget lag | `ex-06` | Runbook validates dry-run only until RiskGate approval + Custom RBAC + separate Webhook/`DSCAndHybridWorker` PEs or Hybrid Worker are enabled; billing lags hours | Surfaced in Terraform outputs and `/readiness`; rely on 5m usage metrics for immediate spikes |
 | `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |
-| `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset or webhook auth unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; webhook requires `OperatorAuthenticator` or `FDAI_MANDATORY_WEBHOOK_TOKEN` | Surfaced in `/health`, `/status`, and `/readiness` |
+| `FDAI_DATABASE_URL` / `FDAI_STATE_STORE_DSN` unset or webhook auth unset | `al-05`, `pq-01`, `pq-02`, `al-01..20` | ARG snapshots and baselines reset on restart; Azure Monitor Action Group webhooks cannot send custom headers and require `?code=` with `FDAI_MANDATORY_WEBHOOK_TOKEN` or Entra `aad_auth` | Surfaced in `/health`, `/status`, `/readiness`, and Terraform warnings |
 
 ## Multi-subscription rollout pattern
 

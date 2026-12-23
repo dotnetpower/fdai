@@ -51,7 +51,9 @@
       "title_ko": "앱 구성·설정 조회",
       "azure_operations": [
         "Microsoft.Web/sites/config/list/action",
-        "Microsoft.Web/sites/slots/config/list/action"
+        "Microsoft.Web/sites/slots/config/list/action",
+        "Microsoft.Web/sites/config/appsettings/list/action",
+        "Microsoft.Web/sites/slots/config/appsettings/list/action"
       ],
       "criteria_ko": "허용 호출자 외, 반복 호출",
       "priority": "medium",

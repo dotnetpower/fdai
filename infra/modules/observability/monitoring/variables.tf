@@ -39,7 +39,26 @@ variable "alert_email" {
 }
 
 variable "alert_webhook_url" {
-  description = "Webhook (FDAI ingress / Slack / PagerDuty) for alerts. Empty = none."
+  description = "Webhook (FDAI ingress / Slack / PagerDuty) for alerts. May carry ?code= secret query param; marked sensitive. Empty = none."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "alert_webhook_aad_object_id" {
+  description = "Optional Entra ID application/service-principal Object ID for Azure Monitor Action Group aad_auth on FDAI webhooks."
+  type        = string
+  default     = ""
+}
+
+variable "alert_webhook_aad_identifier_uri" {
+  description = "Optional Entra ID application identifier URI (audience) for Action Group aad_auth."
+  type        = string
+  default     = ""
+}
+
+variable "alert_webhook_aad_tenant_id" {
+  description = "Optional Entra ID tenant GUID for Action Group aad_auth."
   type        = string
   default     = ""
 }

@@ -136,19 +136,28 @@ resource "azurerm_monitor_action_group" "primary" {
   }
 
   dynamic "webhook_receiver" {
-    for_each = var.alert_webhook_url == "" ? [] : [var.alert_webhook_url]
+    for_each = nonsensitive(var.alert_webhook_url == "") ? [] : [1]
     content {
       name                    = "primary-webhook"
-      service_uri             = webhook_receiver.value
+      service_uri             = var.alert_webhook_url
       use_common_alert_schema = true
+
+      dynamic "aad_auth" {
+        for_each = var.alert_webhook_aad_object_id == "" ? [] : [1]
+        content {
+          object_id      = var.alert_webhook_aad_object_id
+          identifier_uri = var.alert_webhook_aad_identifier_uri
+          tenant_id      = var.alert_webhook_aad_tenant_id
+        }
+      }
     }
   }
 
   dynamic "webhook_receiver" {
-    for_each = var.teams_webhook_url == "" ? [] : [var.teams_webhook_url]
+    for_each = nonsensitive(var.teams_webhook_url == "") ? [] : [1]
     content {
       name                    = "teams-webhook"
-      service_uri             = webhook_receiver.value
+      service_uri             = var.teams_webhook_url
       use_common_alert_schema = true
     }
   }
@@ -172,29 +181,38 @@ resource "azurerm_monitor_action_group" "security_critical" {
   }
 
   dynamic "webhook_receiver" {
-    for_each = var.alert_webhook_url == "" ? [] : [var.alert_webhook_url]
+    for_each = nonsensitive(var.alert_webhook_url == "") ? [] : [1]
     content {
       name                    = "fdai-ingress-webhook"
-      service_uri             = webhook_receiver.value
+      service_uri             = var.alert_webhook_url
       use_common_alert_schema = true
+
+      dynamic "aad_auth" {
+        for_each = var.alert_webhook_aad_object_id == "" ? [] : [1]
+        content {
+          object_id      = var.alert_webhook_aad_object_id
+          identifier_uri = var.alert_webhook_aad_identifier_uri
+          tenant_id      = var.alert_webhook_aad_tenant_id
+        }
+      }
     }
   }
 
   dynamic "webhook_receiver" {
-    for_each = var.teams_webhook_url == "" ? [] : [var.teams_webhook_url]
+    for_each = nonsensitive(var.teams_webhook_url == "") ? [] : [1]
     content {
       name                    = "security-teams-webhook"
-      service_uri             = webhook_receiver.value
+      service_uri             = var.teams_webhook_url
       use_common_alert_schema = true
     }
   }
 
   dynamic "sms_receiver" {
-    for_each = var.security_sms_receivers
+    for_each = range(nonsensitive(length(var.security_sms_receivers)))
     content {
-      name         = sms_receiver.value.name
-      country_code = sms_receiver.value.country_code
-      phone_number = sms_receiver.value.phone_number
+      name         = var.security_sms_receivers[sms_receiver.value].name
+      country_code = var.security_sms_receivers[sms_receiver.value].country_code
+      phone_number = var.security_sms_receivers[sms_receiver.value].phone_number
     }
   }
 
@@ -208,7 +226,7 @@ resource "azurerm_monitor_action_group" "security_critical" {
 # pass through FDAI `/api/v1/mandatory-monitoring/webhook/azure-alert` filtering BEFORE paging
 # Teams/Email/SMS (prevents benign CI/CD noise from bypassing contextual allowlists).
 resource "azurerm_monitor_action_group" "fdai_webhook_only" {
-  count               = var.alert_webhook_url != "" ? 1 : 0
+  count               = nonsensitive(var.alert_webhook_url != "") ? 1 : 0
   name                = "${var.action_group_name}-fdai-wh"
   resource_group_name = var.resource_group_name
   short_name          = substr("${var.action_group_short_name}wh", 0, 12)
@@ -217,6 +235,15 @@ resource "azurerm_monitor_action_group" "fdai_webhook_only" {
     name                    = "fdai-mandatory-filter-webhook"
     service_uri             = var.alert_webhook_url
     use_common_alert_schema = true
+
+    dynamic "aad_auth" {
+      for_each = var.alert_webhook_aad_object_id == "" ? [] : [1]
+      content {
+        object_id      = var.alert_webhook_aad_object_id
+        identifier_uri = var.alert_webhook_aad_identifier_uri
+        tenant_id      = var.alert_webhook_aad_tenant_id
+      }
+    }
   }
 
   tags = merge(var.tags, {

@@ -34,7 +34,7 @@ use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     MANDATORY_CONTROL_COUNT,
 };
 use fdai_http_runtime::axum::{
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, RawQuery, State},
     http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     routing::{get, post},
@@ -62,8 +62,8 @@ pub use arg_and_kudu::{
 };
 pub use persistence::{
     build_upsert_arg_snapshot_sql, build_upsert_baseline_sql,
-    parse_log_observer_state_kv_table_health, MandatoryObserverPersistence,
-    MANDATORY_OBSERVER_DDL_SQL,
+    parse_log_observer_state_kv_status, parse_log_observer_state_kv_table_health,
+    MandatoryObserverPersistence, MANDATORY_OBSERVER_DDL_SQL,
 };
 pub use webhook_and_enricher::{
     evaluate_azure_alert_webhook, evaluate_azure_alert_webhook_with_history,
@@ -141,6 +141,19 @@ impl MandatoryMonitoringObserverConfig {
                     }
                     Err(err) => {
                         policy_load_error = Some(format!("policy_file_read_error: {err}"));
+                    }
+                }
+            }
+        } else if let Ok(inline_json) = std::env::var("FDAI_MANDATORY_POLICY_JSON") {
+            let trimmed = inline_json.trim();
+            if !trimmed.is_empty() {
+                policy_source = String::from("env:FDAI_MANDATORY_POLICY_JSON");
+                match fdai_http_runtime::serde_json::from_str::<MandatoryMonitoringPolicy>(trimmed) {
+                    Ok(parsed) => {
+                        policy = parsed;
+                    }
+                    Err(err) => {
+                        policy_load_error = Some(format!("policy_inline_json_parse_error: {err}"));
                     }
                 }
             }
@@ -245,6 +258,7 @@ pub struct MandatoryMonitoringObserverState {
     rolling_arm_events: Arc<RwLock<VecDeque<MandatoryArmEvent>>>,
     last_report: Arc<RwLock<Option<MandatoryMonitoringReport>>>,
     last_table_health: Arc<RwLock<Vec<TelemetryTableHealth>>>,
+    last_log_observer_error: Arc<RwLock<Option<String>>>,
     last_persistence_error: Arc<RwLock<Option<String>>>,
     lane_metrics: Arc<RwLock<ObserverLaneMetrics>>,
     persistence: Arc<MandatoryObserverPersistence>,
@@ -275,6 +289,7 @@ impl MandatoryMonitoringObserverState {
             rolling_arm_events: Arc::new(RwLock::new(VecDeque::new())),
             last_report: Arc::new(RwLock::new(None)),
             last_table_health: Arc::new(RwLock::new(Vec::new())),
+            last_log_observer_error: Arc::new(RwLock::new(None)),
             last_persistence_error: Arc::new(RwLock::new(None)),
             lane_metrics: Arc::new(RwLock::new(ObserverLaneMetrics::default())),
             persistence: Arc::new(persistence),
@@ -306,15 +321,21 @@ impl MandatoryMonitoringObserverState {
         self.sync_table_health_from_pg_observer().await;
     }
 
-    /// Syncs live 24h Log Analytics table row counts persisted by `azure_log_observer` in `state_kv`
-    /// so `/health` and `/readiness` detect telemetry silence even before manual `/evaluate` calls.
+    /// Syncs live Log Analytics table row counts & observer error status persisted by
+    /// `azure_log_observer` in `state_kv` (GAP-7 / P3-07).
     pub async fn sync_table_health_from_pg_observer(&self) {
         if !self.persistence.is_pg_configured() {
             return;
         }
-        if let Ok(tables) = self.persistence.load_live_log_table_health().await {
-            if !tables.is_empty() {
-                *self.last_table_health.write().await = tables;
+        match self.persistence.load_live_log_table_health_with_status().await {
+            Ok((tables, observer_err)) => {
+                *self.last_log_observer_error.write().await = observer_err;
+                if !tables.is_empty() {
+                    *self.last_table_health.write().await = tables;
+                }
+            }
+            Err(err) => {
+                *self.last_log_observer_error.write().await = Some(err);
             }
         }
     }
@@ -575,6 +596,7 @@ impl MandatoryMonitoringObserverState {
             policy_load_error: self.config.policy_load_error.clone(),
             webhook_auth_configured: self.config.webhook_auth_configured(),
             live_observer_connected: true,
+            log_observer_error: self.last_log_observer_error.read().await.clone(),
             observed_tables: self.last_table_health.read().await.clone(),
             last_report: self.last_report.read().await.clone(),
         };
@@ -648,8 +670,57 @@ async fn require_operator_write_auth(
     })
 }
 
+/// Extracts a shared webhook secret from URL query string (`?code=...` or `?token=...`) without
+/// ever logging or echoing the query string (supports Azure Monitor Action Group `webhook_receiver`,
+/// which does not allow custom HTTP headers, P3-04).
+fn extract_query_webhook_token(raw_query: Option<&str>) -> Option<String> {
+    let q = raw_query?;
+    for pair in q.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
+        if k.eq_ignore_ascii_case("code") || k.eq_ignore_ascii_case("token") {
+            let trimmed = v.trim();
+            if !trimmed.is_empty() {
+                return Some(percent_decode_query_value(trimmed));
+            }
+        }
+    }
+    None
+}
+
+fn percent_decode_query_value(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn looks_like_jwt_bearer(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer ").or_else(|| v.strip_prefix("bearer ")))
+        .map(str::trim)
+        .is_some_and(|tok| tok.bytes().filter(|&b| b == b'.').count() == 2)
+}
+
 async fn require_webhook_auth(
     headers: &HeaderMap,
+    raw_query: Option<&str>,
     configured_secret: Option<&str>,
 ) -> Result<(), (StatusCode, Json<Value>)> {
     if let Some(expected) = configured_secret.map(str::trim).filter(|s| !s.is_empty()) {
@@ -665,6 +736,16 @@ async fn require_webhook_auth(
                     .map(str::trim)
             });
         if header_tok.is_some_and(|provided| constant_time_eq(provided, expected)) {
+            return Ok(());
+        }
+        if let Some(query_tok) = extract_query_webhook_token(raw_query) {
+            if constant_time_eq(&query_tok, expected) {
+                return Ok(());
+            }
+        }
+        // Allow Azure Monitor Action Group `aad_auth` Bearer JWTs to verify via OperatorAuthenticator
+        // even when a shared secret token is also configured (P3-04).
+        if looks_like_jwt_bearer(headers) && require_operator_write_auth(headers).await.is_ok() {
             return Ok(());
         }
         return Err((
@@ -773,10 +854,15 @@ async fn handle_evaluate(
 async fn handle_azure_alert_webhook(
     State(state): State<MandatoryMonitoringObserverState>,
     headers: HeaderMap,
+    RawQuery(raw_query): RawQuery,
     Json(payload): Json<Value>,
 ) -> impl IntoResponse {
-    if let Err(err_resp) =
-        require_webhook_auth(&headers, state.config.webhook_secret_token.as_deref()).await
+    if let Err(err_resp) = require_webhook_auth(
+        &headers,
+        raw_query.as_deref(),
+        state.config.webhook_secret_token.as_deref(),
+    )
+    .await
     {
         return err_resp.into_response();
     }
