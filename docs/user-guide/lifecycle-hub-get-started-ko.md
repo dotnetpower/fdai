@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 742dbaec8a9558404c7912e6de1ee0f13667cd9c
-translation_revised: 2026-12-22
+translation_source_sha: b2003988eaa17bfe997dcc144951f38de846faed
+translation_revised: 2026-12-23
 ---
 
 # Lifecycle Hub 시작하기
@@ -40,6 +40,46 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 | **3. Entra ID 앱 등록** | Entra `Cloud Application Administrator`, `Application Administrator` 또는 `Global Administrator` | Microsoft Entra 테넌트 | Entra 앱 등록(`az ad app create`), 리디렉션 URI 및 App Role 구성 |
 
 > **Entra 관리자와 Azure RBAC 관리자를 혼동하지 마세요:** Entra ID 전용 관리자(예: `Cloud Application Administrator`, `User Administrator`)에는 Azure 구독의 `Microsoft.Authorization/roleAssignments/write` 권한이 없으며, 순수 `Contributor` 역시 RBAC 역할을 할당할 수 없습니다. `/setup`이 **Azure RBAC 핸드오프(`az role assignment create`)**에서 일시 중지되면 Entra 전용 계정이 아니라 반드시 Azure 구독의 **`Owner`** 또는 **`User Access Administrator`** 계정으로 해당 명령을 실행하세요.
+
+### 필요한 Azure 리소스 공급자 (사전 등록)
+
+FDAI의 실시간 리소스 탐색과 보안/운영 현황 수집을 위해 대상 구독에 아래 7개 Azure 리소스 공급자(Resource Provider)가 등록되어 있어야 합니다. 로그인한 계정에 구독 단위 공급자 등록 권한이 없는 경우(예: 리소스 그룹 범위 `Contributor`), 구독 `Contributor` 또는 `Owner` 권한 계정으로 설치 전에 미리 등록하세요:
+
+| 리소스 공급자 | 용도 |
+|---------------|------|
+| `Microsoft.ResourceGraph` | 리소스 인벤토리 및 토폴로지 탐색 |
+| `Microsoft.PolicyInsights` | Azure Policy 준수 현황 조회 |
+| `Microsoft.Security` | Microsoft Defender for Cloud 보안 평가 조회 |
+| `Microsoft.CostManagement` | 비용 관리(Cost Management) 및 FinOps 조회 |
+| `Microsoft.ResourceHealth` | Azure Resource Health 상태 관측 |
+| `Microsoft.RecoveryServices` | Recovery Services 백업 및 자격 증명 모음 현황 조회 |
+| `Microsoft.Insights` | Activity Log, 메트릭, 진단 설정 및 경고 조회 |
+
+Azure CLI로 7개 리소스 공급자를 한 번에 등록하고 상태를 확인할 수 있습니다:
+
+```bash
+# 선택: 대상 구독 먼저 지정
+# az account set --subscription "<SUBSCRIPTION_ID>"
+
+PROVIDERS=(
+  Microsoft.ResourceGraph
+  Microsoft.PolicyInsights
+  Microsoft.Security
+  Microsoft.CostManagement
+  Microsoft.ResourceHealth
+  Microsoft.RecoveryServices
+  Microsoft.Insights
+)
+
+for rp in "${PROVIDERS[@]}"; do
+  az provider register --namespace "$rp"
+done
+
+# 등록 상태 확인 (모두 Registered가 될 때까지 1-2분 소요될 수 있음)
+for rp in "${PROVIDERS[@]}"; do
+  printf '%-30s %s\n' "$rp" "$(az provider show --namespace "$rp" --query registrationState -o tsv)"
+done
+```
 
 ### 선택: 클린 Linux VM에 사전 도구 설치
 

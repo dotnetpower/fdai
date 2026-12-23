@@ -38,6 +38,46 @@ Deploying through `/setup` touches three separate permission domains. One accoun
 
 > **Do not mix Entra ID and Azure RBAC handoffs:** An Entra ID-only administrator (for example `Cloud Application Administrator` or `User Administrator`) does **not** hold Azure subscription `Microsoft.Authorization/roleAssignments/write` permission, and a pure `Contributor` cannot assign RBAC roles either. When `/setup` pauses at an **Azure RBAC handoff (`az role assignment create`)**, run those commands as an Azure subscription **`Owner`** or **`User Access Administrator`** - not with the Entra-only admin account.
 
+### Required Azure Resource Providers (pre-registration)
+
+FDAI live discovery and posture collection require seven Azure Resource Providers to be registered on the target subscription. When the signed-in account lacks subscription-level registration permission (for example, a resource-group-scoped `Contributor`), have a subscription `Contributor` or `Owner` pre-register them before setup:
+
+| Resource Provider | Used for |
+|-------------------|----------|
+| `Microsoft.ResourceGraph` | Resource inventory and topology discovery |
+| `Microsoft.PolicyInsights` | Azure Policy compliance posture |
+| `Microsoft.Security` | Microsoft Defender for Cloud security posture |
+| `Microsoft.CostManagement` | Cost Management and FinOps queries |
+| `Microsoft.ResourceHealth` | Azure Resource Health status observation |
+| `Microsoft.RecoveryServices` | Recovery Services backup and vault posture |
+| `Microsoft.Insights` | Activity Log, metrics, diagnostic settings, and alerts |
+
+Register all seven providers and check their registration state with Azure CLI:
+
+```bash
+# Optional: select the target subscription first
+# az account set --subscription "<SUBSCRIPTION_ID>"
+
+PROVIDERS=(
+  Microsoft.ResourceGraph
+  Microsoft.PolicyInsights
+  Microsoft.Security
+  Microsoft.CostManagement
+  Microsoft.ResourceHealth
+  Microsoft.RecoveryServices
+  Microsoft.Insights
+)
+
+for rp in "${PROVIDERS[@]}"; do
+  az provider register --namespace "$rp"
+done
+
+# Check registration status (may take 1-2 minutes until all show Registered)
+for rp in "${PROVIDERS[@]}"; do
+  printf '%-30s %s\n' "$rp" "$(az provider show --namespace "$rp" --query registrationState -o tsv)"
+done
+```
+
 ### Optional: install prerequisites on a clean Linux VM
 
 If you are starting from a fresh Ubuntu/Debian or RHEL/Rocky/Alma Linux VM without Azure CLI (`az`) or `jq`:
