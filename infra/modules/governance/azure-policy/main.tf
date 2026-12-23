@@ -2,7 +2,7 @@
 # Blocks IaC-bypass creation of public IPs, public Storage/KeyVault/Postgres/ACR access,
 # local auth/shared keys, and missing Key Vault Purge Protection.
 # Mandatory Monitoring Initiative (Wave 3/4): Resource Diagnostic Settings DINE policies
-# (Subscription Activity Log, App Service, Key Vault, AOAI) + Audit/Deny preventive toggles.
+# (Subscription Activity Log, App Service, App Service Slots, Key Vault, AOAI) + Audit/Deny preventive toggles.
 
 variable "subscription_id" {
   description = "Target Azure subscription ARM resource ID (/subscriptions/<uuid>)."
@@ -585,7 +585,7 @@ resource "azurerm_policy_definition" "dine_app_service_slot_diagnostics" {
             }
             parameters = {
               resourceName = { value = "[field('name')]" }
-              workspaceId  = { value = "[parameters('workspaceId')]" }
+              workspaceId  = { value = "[parameters('logAnalyticsWorkspaceId')]" }
             }
           }
         }
@@ -654,7 +654,7 @@ resource "azurerm_policy_definition" "dine_key_vault_diagnostics" {
             }
             parameters = {
               resourceName = { value = "[field('name')]" }
-              workspaceId  = { value = "[parameters('workspaceId')]" }
+              workspaceId  = { value = "[parameters('logAnalyticsWorkspaceId')]" }
             }
           }
         }
@@ -724,7 +724,7 @@ resource "azurerm_policy_definition" "dine_aoai_diagnostics" {
             }
             parameters = {
               resourceName = { value = "[field('name')]" }
-              workspaceId  = { value = "[parameters('workspaceId')]" }
+              workspaceId  = { value = "[parameters('logAnalyticsWorkspaceId')]" }
             }
           }
         }

@@ -97,6 +97,8 @@ resource "azurerm_security_center_automation" "defender_alerts_export" {
 
   source {
     event_source = "Alerts"
+    # Separate rule_set blocks evaluate with logical OR (High OR Medium).
+    # Putting both rules inside a single rule_set evaluates as logical AND (always false).
     rule_set {
       rule {
         property_path  = "Severity"
@@ -104,6 +106,8 @@ resource "azurerm_security_center_automation" "defender_alerts_export" {
         expected_value = "High"
         property_type  = "String"
       }
+    }
+    rule_set {
       rule {
         property_path  = "Severity"
         operator       = "Equals"

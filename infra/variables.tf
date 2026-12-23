@@ -2465,3 +2465,33 @@ variable "mandatory_budget_contact_emails" {
   type        = list(string)
   default     = []
 }
+
+variable "mandatory_scheduler_enabled" {
+  description = "Enable the Mandatory 35-Control background 3-Lane scheduler/table-health sync in Container Apps when enable_mandatory_35_monitoring = true."
+  type        = bool
+  default     = true
+}
+
+variable "mandatory_webhook_aad_object_id" {
+  description = "Optional Entra ID application/SP Object ID for Azure Monitor Action Group aad_auth on FDAI mandatory alert webhooks."
+  type        = string
+  default     = ""
+}
+
+variable "mandatory_webhook_aad_identifier_uri" {
+  description = "Optional Entra ID application identifier URI (audience) for Azure Monitor Action Group aad_auth."
+  type        = string
+  default     = ""
+}
+
+variable "mandatory_webhook_aad_tenant_id" {
+  description = "Optional Entra ID tenant GUID for Azure Monitor Action Group aad_auth."
+  type        = string
+  default     = ""
+}
+
+variable "mandatory_webhook_token_secret_id" {
+  description = "Optional Key Vault secret resource ID backing FDAI_MANDATORY_WEBHOOK_TOKEN for ?code=/X-FDAI-Webhook-Token webhook auth."
+  type        = string
+  default     = ""
+}

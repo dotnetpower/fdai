@@ -909,3 +909,21 @@ variable "dr_drill_dry_run" {
   type        = bool
   default     = true
 }
+
+variable "mandatory_monitoring_enabled" {
+  description = "Enable Mandatory 35-Control Security Monitoring runtime env wiring (FDAI_MANDATORY_MONITORING_ENABLED)."
+  type        = bool
+  default     = false
+}
+
+variable "mandatory_scheduler_enabled" {
+  description = "Enable Mandatory 35-Control background 3-Lane heartbeat/table-health scheduler (FDAI_MANDATORY_SCHEDULER_ENABLED)."
+  type        = bool
+  default     = false
+}
+
+variable "mandatory_policy_json" {
+  description = "Optional inline JSON payload for FDAI_MANDATORY_POLICY_JSON (synthesized from Terraform allowlists/regions; never contains secrets)."
+  type        = string
+  default     = ""
+}

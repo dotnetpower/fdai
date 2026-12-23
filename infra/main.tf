@@ -3021,6 +3021,17 @@ module "compute" {
   console_base_url = (
     var.enable_console ? "https://${module.console[0].default_hostname}" : ""
   )
+  mandatory_monitoring_enabled = var.enable_mandatory_35_monitoring
+  mandatory_scheduler_enabled  = var.enable_mandatory_35_monitoring && var.mandatory_scheduler_enabled
+  mandatory_policy_json = var.enable_mandatory_35_monitoring ? jsonencode({
+    cicd_principals             = var.mandatory_cicd_caller_allowlist
+    approved_ai_subscriptions   = [data.azurerm_client_config.current.subscription_id]
+    approved_ai_regions         = var.mandatory_allowed_ai_regions
+    allowed_egress_destinations = var.mandatory_allowed_egress_domains
+    allowed_egress_cidrs        = var.mandatory_allowed_egress_cidrs
+    break_glass_accounts        = var.mandatory_break_glass_upns
+    allowed_kv_service_callers  = var.mandatory_allowed_kv_caller_oids
+  }) : ""
 
   # Persistence DSNs (KV-backed; executor MI reads at runtime).
   state_store_dsn_secret_id        = azurerm_key_vault_secret.state_store_dsn.id
@@ -3478,16 +3489,19 @@ module "monitoring" {
   count  = var.enable_monitoring ? 1 : 0
   source = "./modules/observability/monitoring"
 
-  workload                   = var.workload
-  resource_group_name        = module.resource_group.name
-  location                   = var.region
-  log_analytics_workspace_id = module.log_analytics.workspace_id
-  action_group_name          = "ag-${var.workload}${local.full_suffix}"
-  action_group_short_name    = substr(var.workload, 0, 12)
-  alert_email                = var.alert_email
-  alert_webhook_url          = var.alert_webhook_url
-  teams_webhook_url          = var.teams_webhook_url
-  security_sms_receivers     = var.security_sms_receivers
+  workload                         = var.workload
+  resource_group_name              = module.resource_group.name
+  location                         = var.region
+  log_analytics_workspace_id       = module.log_analytics.workspace_id
+  action_group_name                = "ag-${var.workload}${local.full_suffix}"
+  action_group_short_name          = substr(var.workload, 0, 12)
+  alert_email                      = var.alert_email
+  alert_webhook_url                = var.alert_webhook_url
+  alert_webhook_aad_object_id      = var.mandatory_webhook_aad_object_id
+  alert_webhook_aad_identifier_uri = var.mandatory_webhook_aad_identifier_uri
+  alert_webhook_aad_tenant_id      = var.mandatory_webhook_aad_tenant_id
+  teams_webhook_url                = var.teams_webhook_url
+  security_sms_receivers           = var.security_sms_receivers
 
   postgres_id            = module.state_store.id
   key_vault_id           = module.key_vault.id
@@ -3499,7 +3513,7 @@ module "monitoring" {
 
 # -----------------------------------------------------------------------
 # Mandatory 35-Control Security Monitoring Baseline (Opt-in, P0-5 wiring)
-# Activates subscription-wide Activity Log alerts (21 controls / 48 ops),
+# Activates subscription-wide Activity Log alerts (21 controls / 56 ops),
 # Scheduled Query Rules v2 (PQ-01..03, EX-01..10, Failed Recon),
 # governed EX-06 cost-spike containment runbook, Defender plans/export,
 # and Azure Policy DINE + Audit/Deny guardrails.

@@ -9,11 +9,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::parse_iso8601_utc_ms;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     evaluate_mandatory_monitoring, MandatoryArmEvent, MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
-    MandatoryNotificationChannel,
+    MandatoryNotificationChannel, MandatoryPriority,
 };
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::Value;
@@ -69,9 +70,10 @@ pub fn parse_azure_common_alert_schema(payload: &Value, fallback_now_ms: i64) ->
         str_at(ctx, "/operationName"),
         str_at(ctx, "/operationName/value"),
         str_at(ctx, "/properties/operationName"),
-        str_at(essentials, "/alertRule"),
     ]);
-    if operation.is_empty() {
+    // Do NOT fall back to `essentials/alertRule`: Scheduled Query Rules and Metric Alerts have no
+    // ARM `operationName` and are routed separately so they never pollute `rolling_arm_events` (P3-10).
+    if operation.is_empty() || !operation.contains('/') {
         return None;
     }
 
@@ -295,6 +297,145 @@ pub fn evaluate_azure_alert_webhook(
     evaluate_azure_alert_webhook_with_history(payload, policy, cached_arg_by_sub, &[], now_ms).0
 }
 
+fn map_alert_rule_to_mandatory_control_id(alert_rule: &str) -> Option<&'static str> {
+    let lower = alert_rule.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    const PATTERNS: [(&str, &str); 15] = [
+        ("pq-01", "fdai.mon.pq-01"),
+        ("pq-02", "fdai.mon.pq-02"),
+        ("pq-03", "fdai.mon.pq-03"),
+        ("ex-01", "fdai.mon.ex-01"),
+        ("ex-02", "fdai.mon.ex-02"),
+        ("ex-03", "fdai.mon.ex-03"),
+        ("ex-04", "fdai.mon.ex-04"),
+        ("ex-06", "fdai.mon.ex-06"),
+        ("ex-07", "fdai.mon.ex-07"),
+        ("ex-08", "fdai.mon.ex-08"),
+        ("ex-09", "fdai.mon.ex-09"),
+        ("ex-10", "fdai.mon.ex-10"),
+        ("ex-11", "fdai.mon.ex-11"),
+        ("al-recon", "fdai.mon.al-14"),
+        ("aoai-surge", "fdai.mon.ex-06"),
+    ];
+    for (needle, cid) in PATTERNS {
+        if lower.contains(needle) {
+            return Some(cid);
+        }
+    }
+    if lower.contains("cost-guard")
+        || lower.contains("asp-cpu-surge")
+        || lower.contains("la-ingestion-surge")
+        || lower.contains("monthly-budget")
+    {
+        return Some("fdai.mon.ex-06");
+    }
+    None
+}
+
+/// Evaluates pre-filtered Scheduled Query (`Log Alerts V2`) or Metric (`Platform`) webhooks so
+/// they forward into `operational_alert_dispatcher` instead of being silently suppressed (P3-10).
+fn evaluate_non_activity_log_alert(
+    payload: &Value,
+    schema_valid: bool,
+    alert_rule: String,
+    now_ms: i64,
+) -> Option<WebhookAlertDispatchResult> {
+    let essentials = payload.pointer("/data/essentials")?;
+    let svc = str_at(essentials, "/monitoringService").to_ascii_lowercase();
+    let is_query_or_metric = svc.contains("log alerts")
+        || svc.contains("log analytics")
+        || svc.contains("platform")
+        || svc.contains("metric");
+    let control_id = map_alert_rule_to_mandatory_control_id(&alert_rule);
+    if !is_query_or_metric && control_id.is_none() {
+        return None;
+    }
+
+    let condition = str_at(essentials, "/monitorCondition");
+    if condition.eq_ignore_ascii_case("Resolved") {
+        return Some(WebhookAlertDispatchResult {
+            schema_valid,
+            alert_rule,
+            dispatch_action: String::from("suppressed"),
+            enriched_stopped_state: false,
+            violated_control_ids: Vec::new(),
+            findings: Vec::new(),
+            reason: String::from("azure_monitor_alert_resolved"),
+        });
+    }
+
+    let cid = control_id.unwrap_or("fdai.mon.ex-05");
+    let sev_raw = str_at(essentials, "/severity").to_ascii_lowercase();
+    let is_high = matches!(sev_raw.as_str(), "sev0" | "sev1");
+    let priority = if is_high {
+        MandatoryPriority::High
+    } else {
+        MandatoryPriority::Medium
+    };
+    let channel = if is_high {
+        MandatoryNotificationChannel::TeamsSms
+    } else {
+        MandatoryNotificationChannel::TeamsOnly
+    };
+    let target_resource = first_non_empty(&[
+        str_at(essentials, "/alertTargetIDs/0"),
+        str_at(essentials, "/configurationItems/0"),
+        &alert_rule,
+    ]);
+    let subscription_id = extract_subscription_from_id(&target_resource);
+    let fired_ts = parse_iso8601_utc_ms(str_at(essentials, "/firedDateTime")).unwrap_or(now_ms);
+    let desc = str_at(essentials, "/description");
+    let summary_en = if desc.is_empty() {
+        format!("Azure Monitor alert fired: {alert_rule}")
+    } else {
+        format!("{alert_rule}: {desc}")
+    };
+    let finding = MandatoryControlFinding {
+        control_id: cid.to_string(),
+        priority,
+        severity: if is_high {
+            AttackPathSeverity::Critical
+        } else {
+            AttackPathSeverity::High
+        },
+        channel,
+        direct_azure_alert_sms: is_high,
+        status: MandatoryEvaluationStatus::Violated,
+        actor: format!("azure-monitor:{}", str_at(essentials, "/monitoringService")),
+        source_ip: String::new(),
+        target_resource,
+        subscription_id,
+        event_time_ms: fired_ts,
+        title_en: summary_en.clone(),
+        title_ko: format!("Azure Monitor 알람 발생({cid}): {alert_rule}"),
+        evidence: vec![
+            format!("alert_rule={alert_rule}"),
+            format!("monitoring_service={}", str_at(essentials, "/monitoringService")),
+            format!("severity={}", str_at(essentials, "/severity")),
+        ],
+        governance_proposal_hint: if cid == "fdai.mon.ex-06" {
+            Some(String::from("cost.governed_runbook_disable_proposal"))
+        } else {
+            None
+        },
+    };
+    Some(WebhookAlertDispatchResult {
+        schema_valid,
+        alert_rule,
+        dispatch_action: if is_high {
+            String::from("dispatch_teams_sms")
+        } else {
+            String::from("dispatch_teams_only")
+        },
+        enriched_stopped_state: false,
+        violated_control_ids: vec![cid.to_string()],
+        findings: vec![finding],
+        reason: String::from("azure_monitor_query_or_metric_alert_forwarded"),
+    })
+}
+
 /// Evaluates an incoming webhook payload WITH rolling prior ARM event history (BUG-02) so
 /// 10-minute repetition (`al-03`/`al-04`/`al-19`/`al-recon`) and 60-minute 1-hop/2-hop
 /// RBAC->`listKeys` correlation (`ex-03`) work across real-time Azure Monitor webhooks without
@@ -316,6 +457,11 @@ pub fn evaluate_azure_alert_webhook_with_history(
     let schema_valid = schema_id.eq_ignore_ascii_case("azureMonitorCommonAlertSchema");
 
     let Some(mut arm_ev) = parse_azure_common_alert_schema(payload, now_ms) else {
+        if let Some(forwarded) =
+            evaluate_non_activity_log_alert(payload, schema_valid, alert_rule.clone(), now_ms)
+        {
+            return (forwarded, None);
+        }
         return (
             WebhookAlertDispatchResult {
                 schema_valid,

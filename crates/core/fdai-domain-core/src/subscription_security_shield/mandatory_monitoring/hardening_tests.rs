@@ -133,6 +133,8 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
     assert!(tf_sq.contains("activityStartedApps"), "PQ-01a must subtract re-started apps from static ARG stopped list");
     assert!(tf_sq.contains("FwSpan >= 16777215"), "PQ-02 must enforce exact /8 IPv4 firewall span math");
     assert!(tf_sq.contains("identity_claim_appid_g"), "EX-09 must coalesce fallback Key Vault caller identities");
+    assert!(tf_sq.contains("skip_query_validation   = true"), "Scheduled Query Rules v2 must set skip_query_validation=true for fresh workspaces (P3-06)");
+    assert!(tf_sq.contains("let appAge = AzureMetrics"), "PQ-01b must compute appAge so mature night-idle apps fire ZeroFloor (P3-09)");
 
     let tf_pol = std::fs::read_to_string(
         root.join("infra/modules/governance/azure-policy/main.tf"),
@@ -154,6 +156,19 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
         tf_pol.contains("Microsoft.Web/sites/slots/siteConfig.vnetRouteAllEnabled"),
         "VNet route-all policy must cover deployment slots"
     );
+    assert!(
+        !tf_pol.contains("workspaceId  = { value = \"[parameters('workspaceId')]\" }"),
+        "DINE policy deployment parameters must reference [parameters('logAnalyticsWorkspaceId')], never undefined workspaceId (P3-01)"
+    );
+
+    let tf_def = std::fs::read_to_string(
+        root.join("infra/modules/security/defender-for-cloud/main.tf"),
+    )
+    .expect("read defender-for-cloud/main.tf");
+    assert!(
+        tf_def.matches("rule_set {").count() >= 2,
+        "Defender Continuous Export must separate High and Medium into distinct rule_set blocks (OR semantics, P3-02)"
+    );
 
     let tf_mon = std::fs::read_to_string(
         root.join("infra/modules/observability/monitoring/main.tf"),
@@ -162,6 +177,38 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
     assert!(
         tf_mon.contains("fdai_webhook_only"),
         "Dedicated webhook-only Action Group must exist for contextual filtering"
+    );
+    assert!(
+        tf_mon.contains("nonsensitive(var.teams_webhook_url == \"\")")
+            && tf_mon.contains("range(nonsensitive(length(var.security_sms_receivers)))"),
+        "monitoring/main.tf must wrap sensitive webhook/SMS existence checks with nonsensitive(...) (P3-03)"
+    );
+    assert!(
+        tf_mon.contains("dynamic \"aad_auth\""),
+        "monitoring/main.tf must support optional Azure Monitor Action Group aad_auth (P3-04)"
+    );
+
+    let tf_run = std::fs::read_to_string(
+        root.join("infra/modules/observability/cost-spike-containment-runbook/main.tf"),
+    )
+    .expect("read cost-spike-containment-runbook/main.tf");
+    assert!(
+        tf_run.contains("resource \"azurerm_private_endpoint\" \"automation_webhook\"")
+            && tf_run.contains("resource \"azurerm_private_endpoint\" \"automation_hybrid_worker\""),
+        "Automation Account PEs must split Webhook and DSCAndHybridWorker into separate resources (P3-05)"
+    );
+    assert!(
+        tf_run.contains("skip_query_validation   = true"),
+        "EX-06 Log Analytics ingestion Scheduled Query Rule must set skip_query_validation=true (P3-06)"
+    );
+
+    let tf_ca = std::fs::read_to_string(
+        root.join("infra/modules/compute/container-apps/main.tf"),
+    )
+    .expect("read container-apps/main.tf");
+    assert!(
+        tf_ca.contains("FDAI_MANDATORY_POLICY_JSON"),
+        "container-apps/main.tf must wire FDAI_MANDATORY_POLICY_JSON (P3-11)"
     );
 
     let tf_out = std::fs::read_to_string(root.join("infra/outputs.tf")).expect("read infra/outputs.tf");
@@ -804,4 +851,32 @@ fn audit_bug04_bug05_bug06_bug08_and_policy_readiness_never_false_green() {
     assert_eq!(rep.control_statuses.get("fdai.mon.al-03"), Some(&MandatoryEvaluationStatus::Compliant));
     assert_eq!(rep.control_statuses.get("fdai.mon.al-10"), Some(&MandatoryEvaluationStatus::Compliant));
     assert_eq!(rep.control_statuses.get("fdai.mon.pq-01"), Some(&MandatoryEvaluationStatus::Abstained));
+
+    // 6. P3-07/P3-12: Log observer query error surfaces explicitly and DINE advisory lists all 5 policies.
+    let readiness_log_err = evaluate_mandatory_monitoring_readiness(
+        &default_policy,
+        &MandatoryMonitoringRuntimeContext {
+            observer_enabled: true,
+            scheduler_enabled: true,
+            live_observer_connected: true,
+            log_observer_error: Some(String::from("403_missing_log_analytics_reader")),
+            ..MandatoryMonitoringRuntimeContext::default()
+        },
+    );
+    assert!(
+        readiness_log_err
+            .advisories
+            .iter()
+            .any(|a| a.code == "log_observer_query_error"),
+        "azure_log_observer query errors must surface as explicit readiness warning"
+    );
+    let dine_adv = readiness_log_err
+        .advisories
+        .iter()
+        .find(|a| a.code == "prereq_dine_existing_resource_remediation")
+        .expect("DINE remediation advisory");
+    assert!(
+        dine_adv.remediation_en.contains("DineAppServiceSlotDiagnostics"),
+        "DINE remediation advisory must include all 5 policies including App Service Slots"
+    );
 }

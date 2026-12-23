@@ -63,6 +63,10 @@ locals {
       action_group_id      = var.critical_action_group_id
       query                = <<-KQL
         let targetMetrics = dynamic(["BytesSent", "CpuTime", "AppConnections"]);
+        let appAge = AzureMetrics
+          | where TimeGenerated between (ago(15d) .. ago(1d))
+          | where ResourceProvider =~ "MICROSOFT.WEB"
+          | summarize AppDays = dcount(bin(TimeGenerated + 9h, 1d)) by _ResourceId;
         let baseline = AzureMetrics
           | where TimeGenerated between (ago(15d) .. ago(1d))
           | where ResourceProvider =~ "MICROSOFT.WEB" and MetricName in (targetMetrics)
@@ -81,6 +85,7 @@ locals {
         | extend MetricVal = iff(MetricName == "AppConnections", coalesce(Average, Total, 0.0), coalesce(Total, Average, 0.0))
         | summarize Current15m = iff(MetricName == "AppConnections", avg(MetricVal), sum(MetricVal)) by _ResourceId, MetricName, KstHour
         | join kind=leftouter baseline on _ResourceId, MetricName, KstHour
+        | join kind=leftouter appAge on _ResourceId
         | extend ZeroFloor = case(
             MetricName == "BytesSent", toreal(${var.off_hours_bytes_sent_floor}),
             MetricName == "CpuTime", toreal(${var.off_hours_cpu_time_floor_secs}),
@@ -93,9 +98,8 @@ locals {
             MetricName == "AppConnections", 5.0,
             1.0
           )
-        | where coalesce(BaselineDays, 0) >= 14
-        | where (coalesce(BaselineAvg15m, 0.0) > 0.0 and Current15m >= MinSignal and Current15m >= BaselineAvg15m * ${var.off_hours_spike_multiplier})
-            or (coalesce(BaselineAvg15m, 0.0) == 0.0 and Current15m >= ZeroFloor)
+        | where (coalesce(BaselineDays, 0) >= 14 and coalesce(BaselineAvg15m, 0.0) > 0.0 and Current15m >= MinSignal and Current15m >= BaselineAvg15m * ${var.off_hours_spike_multiplier})
+            or ((coalesce(BaselineDays, 0) >= 14 or coalesce(AppDays, 0) >= 14) and coalesce(BaselineAvg15m, 0.0) == 0.0 and Current15m >= ZeroFloor)
       KQL
     }
 
@@ -510,11 +514,14 @@ locals {
       window_duration      = "PT15M"
       action_group_id      = var.critical_action_group_id
       query                = <<-KQL
-        SecurityAlert
-        | where TimeGenerated > ago(15m)
-        | where AlertSeverity in~ ("High", "Medium")
-        | where Status !in~ ("Dismissed", "Resolved")
-        | summarize AlertCount = count(), LatestTime = max(TimeGenerated) by AlertName, AlertSeverity, ProviderName, CompromisedEntity
+        union isfuzzy=true
+        (
+          SecurityAlert
+          | where TimeGenerated > ago(15m)
+          | where AlertSeverity in~ ("High", "Medium")
+          | where Status !in~ ("Dismissed", "Resolved")
+          | summarize AlertCount = count(), LatestTime = max(TimeGenerated) by AlertName, AlertSeverity, ProviderName, CompromisedEntity
+        )
       KQL
     }
   }
@@ -534,6 +541,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "mandatory" {
   description             = each.value.description
   enabled                 = var.enabled
   auto_mitigation_enabled = true
+  skip_query_validation   = true
 
   criteria {
     query                   = each.value.query
