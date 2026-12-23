@@ -188,6 +188,13 @@
     consoleEntraAppIdLabel: "Pre-provisioned Entra App ID (optional · for split-privilege customers)",
     consoleEntraAppIdHelp: "Leave empty to create/reuse the Entra Easy Auth app automatically. If your Entra administrator pre-created an app and added you as owner, paste its Application (client) ID here to avoid an Entra handoff pause.",
     invalidConsoleEntraAppId: "Enter a valid UUID for the pre-provisioned Entra Application (client) ID.",
+    consoleOwnerIdLabel: "Initial Console Owner (Object ID or email · recommended for VM Managed Identity)",
+    consoleOwnerIdHelp: "Leave empty when signed in as a human user (assigned automatically). When deploying from a VM Managed Identity, enter the human operator's Entra Object ID (UUID) or email so the Console Owner App Role is assigned automatically without landing on Access Required.",
+    invalidConsoleOwnerId: "Enter a valid Entra user Object ID (UUID) or email address (e.g. admin@contoso.com).",
+    consoleOwnerHandoffTitle: "Grant initial Console Owner role",
+    consoleOwnerHandoffBadge: "1-time role assignment",
+    consoleOwnerHandoffDesc: "Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra admin (replacing <USER_OBJECT_ID> if needed), then click Refresh sign-in on Console.",
+    copyConsoleOwnerCli: "Copy Owner grant CLI",
     resourceTagsLabel: "Azure resource tags (optional)",
     resourceTagsHelp: "Comma-separated key=value tags applied to the resource group and created Azure resources (required when Azure Policy enforces tags).",
     invalidResourceTags: "Enter tags as comma-separated key=value pairs with non-empty keys and values (e.g. env=prod, service=fdai).",
@@ -292,6 +299,13 @@
     consoleEntraAppIdLabel: "사전 등록된 Entra App ID (선택 · 권한 분리 고객사용)",
     consoleEntraAppIdHelp: "비워 두면 Entra Easy Auth 앱을 자동으로 생성/재사용합니다. 고객사 Entra 관리자가 미리 앱을 등록하고 소유자로 지정해 준 경우 Application (client) ID를 입력하면 Entra 핸드오프 없이 진행됩니다.",
     invalidConsoleEntraAppId: "유효한 UUID 형식의 Entra Application (client) ID를 입력하세요.",
+    consoleOwnerIdLabel: "초기 Console 관리자(Owner) Object ID 또는 이메일 (선택 · VM Managed Identity 권장)",
+    consoleOwnerIdHelp: "사람 계정으로 로그인한 경우 비워 두면 자동으로 Owner 권한이 부여됩니다. VM Managed Identity로 배포할 때 관리자 계정의 Entra Object ID(UUID) 또는 이메일을 입력하면 배포 직후 Access Required 화면 없이 바로 로그인됩니다.",
+    invalidConsoleOwnerId: "유효한 Entra 사용자 Object ID(UUID) 또는 이메일(예: admin@contoso.com)을 입력하세요.",
+    consoleOwnerHandoffTitle: "초기 Console 관리자(Owner) 역할 부여 안내",
+    consoleOwnerHandoffBadge: "1회 권한 부여 필요",
+    consoleOwnerHandoffDesc: "VM Managed Identity로 배포되어 사람 계정에 Owner 역할이 자동 할당되지 않았습니다. 아래 명령을 1회 실행(<USER_OBJECT_ID>를 관리자 Object ID로 치환)한 뒤 콘솔에서 Refresh sign-in을 누르세요.",
+    copyConsoleOwnerCli: "Owner 권한 부여 CLI 복사",
     failureHandoffTitle: "권한이 있는 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
     abortPrompt: "진행 중인 부트스트랩을 안전하게 중단하려면 정확히 ABORT 를 입력하세요:",
     abortConfirmBtn: "중단 확인", abortCancelBtn: "취소",
@@ -2728,6 +2742,9 @@
     if ($("console-entra-app-id") && status?.guided_profile?.console_entra_app_id && !$("console-entra-app-id").value) {
       $("console-entra-app-id").value = status.guided_profile.console_entra_app_id;
     }
+    if ($("console-owner-id") && status?.guided_profile?.console_owner_id && !$("console-owner-id").value) {
+      $("console-owner-id").value = status.guided_profile.console_owner_id;
+    }
     const tagsInput = $("resource-tags");
     if (tagsInput && !tagsManuallyEdited && document.activeElement !== tagsInput) {
       const hasSrvField = typeof status?.guided_profile?.resource_tags_text === "string";
@@ -3408,6 +3425,14 @@
     }
     if ($("console-ready-handoff")) {
       $("console-ready-handoff").hidden = isHubReady;
+    }
+    const ownerHandoff = status?.console_owner_handoff;
+    if ($("console-owner-handoff-section")) {
+      const showOwnerHandoff = Boolean(ready && !isHubReady && ownerHandoff && ownerHandoff.assigned === false && ownerHandoff.grant_cli);
+      $("console-owner-handoff-section").hidden = !showOwnerHandoff;
+      if (showOwnerHandoff && $("console-owner-handoff-cli")) {
+        $("console-owner-handoff-cli").textContent = ownerHandoff.grant_cli;
+      }
     }
     renderNetworkWhitelistCard("ready-whitelist-card", ready ? (status?.guided_profile?.network_whitelist || null) : null);
     const hubHandoff = status?.hub_entra_handoff;
@@ -4762,6 +4787,19 @@
       return;
     }
     if (consoleEntraErr) consoleEntraErr.hidden = true;
+    const consoleOwnerId = ($("console-owner-id")?.value || "").trim();
+    const consoleOwnerErr = $("console-owner-id-error");
+    const ownerUuidOk = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(consoleOwnerId);
+    const ownerEmailOk = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(consoleOwnerId);
+    if (consoleOwnerId && !ownerUuidOk && !ownerEmailOk) {
+      if (consoleOwnerErr) {
+        consoleOwnerErr.textContent = text("invalidConsoleOwnerId");
+        consoleOwnerErr.hidden = false;
+      }
+      $("console-owner-id")?.focus();
+      return;
+    }
+    if (consoleOwnerErr) consoleOwnerErr.hidden = true;
     const relChoice = getSelectedReleaseInfo();
     const payload = {
       runtime_platform: runtimePlatform,
@@ -4775,6 +4813,7 @@
       private_dns_resource_group: privateDnsMode === "existing" ? privateDnsRg : "",
       console_allowed_cidrs: networkAccessMode === "private-backends" ? consoleAllowedCidrs : "",
       console_entra_app_id: consoleEntraAppId || "",
+      console_owner_id: consoleOwnerId || "",
       resource_tags: tagsInputVal,
     };
     if (relChoice.version) payload.release_version = relChoice.version;
@@ -5019,10 +5058,20 @@
       }
     }, listenerOpts);
   }
+  if ($("copy-console-owner-cli")) {
+    $("copy-console-owner-cli").addEventListener("click", () => {
+      const val = status?.console_owner_handoff?.grant_cli || $("console-owner-handoff-cli")?.textContent || "";
+      if (val) copyWithFeedback($("copy-console-owner-cli"), val);
+    }, listenerOpts);
+  }
   if ($("resume")) {
     $("resume").addEventListener("click", () => {
       const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
-      const resumePayload = entraAppId ? { console_entra_app_id: entraAppId } : {};
+      const consoleOwnerId = $("console-owner-id")?.value?.trim() || "";
+      const resumePayload = {
+        ...(entraAppId ? { console_entra_app_id: entraAppId } : {}),
+        ...(consoleOwnerId ? { console_owner_id: consoleOwnerId } : {}),
+      };
       const tagRecBox = $("failure-tag-recovery-box");
       if (tagRecBox && !tagRecBox.hidden && $("recovery-resource-tags")) {
         const recVal = $("recovery-resource-tags").value.trim();

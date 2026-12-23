@@ -52,6 +52,8 @@ pub(super) struct PersistedBootstrapCheckpoint {
     #[serde(default)]
     pub console_entra_app_id: Option<String>,
     #[serde(default)]
+    pub console_owner_id: Option<String>,
+    #[serde(default)]
     pub resource_tags: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     pub logs: Vec<BootstrapLogEntry>,
@@ -173,6 +175,7 @@ fn build_persisted_checkpoint(s: &BootstrapSessionState) -> Option<PersistedBoot
         execution: exec,
         last_failure_diagnosis: s.last_failure_diagnosis.clone(),
         console_entra_app_id: s.console_entra_app_id.clone(),
+        console_owner_id: s.console_owner_id.clone(),
         resource_tags: s.resource_tags.clone(),
         logs,
     })
@@ -313,6 +316,10 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
         .console_entra_app_id
         .clone()
         .or_else(|| plan.console_entra_app_id.clone());
+    s.console_owner_id = ckpt
+        .console_owner_id
+        .clone()
+        .or_else(|| plan.console_owner_id.clone());
     s.naming = plan.naming.clone();
     if !plan.release_hub_url.is_empty() {
         s.release_hub_url = plan.release_hub_url.clone();
@@ -746,6 +753,7 @@ exit 0
             execution: exec,
             last_failure_diagnosis: None,
             console_entra_app_id: None,
+            console_owner_id: None,
             resource_tags: std::collections::BTreeMap::new(),
             logs: Vec::new(),
         };

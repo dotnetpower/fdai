@@ -384,6 +384,7 @@ struct BootstrapSessionState {
     private_dns_resource_group: Option<String>,
     console_allowed_cidrs: Option<String>,
     console_entra_app_id: Option<String>,
+    console_owner_id: Option<String>,
     naming: NamingConvention,
     monthly_cost_ceiling: u64,
     release_hub_url: String,
@@ -534,6 +535,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         private_dns_resource_group: defaults.private_dns_resource_group,
         console_allowed_cidrs: defaults.console_allowed_cidrs,
         console_entra_app_id: None,
+        console_owner_id: None,
         naming: NamingConvention::default(),
         monthly_cost_ceiling: 1500,
         release_hub_url: defaults.release_hub_url,
@@ -1261,6 +1263,22 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_console_entra_app_id"}));
                 }
             }
+            if let Some(raw_owner) = payload.get("console_owner_id") {
+                if raw_owner.is_null() {
+                    guard.console_owner_id = None;
+                } else if let Some(s) = raw_owner.as_str() {
+                    match crate::hub_bootstrap_validation::validate_optional_console_owner(s) {
+                        Ok(valid) => {
+                            guard.console_owner_id = if valid.is_empty() { None } else { Some(valid) };
+                        }
+                        Err(code) => {
+                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        }
+                    }
+                } else {
+                    return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_console_owner"}));
+                }
+            }
             guard.install_target = install_target.clone();
             guard.runtime_platform = sel.runtime_platform.clone();
             guard.database_placement = sel.database_placement.clone();
@@ -1543,6 +1561,39 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     )
                 };
                 guard.review_expires_at_unix = Some(expires_unix);
+                let review_target = json!({
+                    "install_target": guard.install_target,
+                    "hub_app_name": effective_hub_app_name,
+                    "hub_image": guard.hub_image,
+                    "hub_entra_tenant_id": guard.hub_entra_tenant_id,
+                    "hub_entra_client_id": guard.hub_entra_client_id,
+                    "hub_entra_operator_scope": guard.hub_entra_operator_scope,
+                    "hub_entra_operator_ids": guard.hub_entra_operator_ids,
+                    "subscription_id": effective_sub_id,
+                    "tenant_id": effective_tenant_id,
+                    "subscription_name": effective_sub_name,
+                    "resource_group": effective_rg,
+                    "resource_tags": guard.resource_tags,
+                    "effective_resource_tags": effective_tags,
+                    "default_resource_group": default_rg,
+                    "resource_group_mode": rg_mode,
+                    "region": sel.region,
+                    "runtime_platform": sel.runtime_platform,
+                    "database_placement": sel.database_placement,
+                    "deployment_mode": sel.deployment_mode,
+                    "edition": guard.edition,
+                    "release_hub_url": effective_release_hub_url,
+                    "release_version": guard.release_version,
+                    "release_channel": guard.release_channel,
+                    "vnet_name": effective_vnet_name,
+                    "vnet_cidr": guard.vnet_cidr,
+                    "network_access_mode": guard.network_access_mode,
+                    "private_dns_mode": guard.private_dns_mode,
+                    "private_dns_resource_group": guard.private_dns_resource_group,
+                    "console_allowed_cidrs": guard.console_allowed_cidrs,
+                    "console_entra_app_id": guard.console_entra_app_id,
+                    "console_owner_id": guard.console_owner_id,
+                });
                 guard.review = Some(json!({
                     "id": rev_id,
                     "digest": digest,
@@ -1554,38 +1605,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     "planned_resources": planned_resources_to_json(&planned_resources),
                     "fixed_resources": fixed_azure_resources_with_network(&sel, &guard.network_access_mode),
                     "network_whitelist": diagnostics::build_session_network_whitelist(&guard, &ctx.hub, &sel, &effective_rg, effective_vnet_name.as_deref(), &effective_hub_app_name, &planned_resources, false),
-                    "target": {
-                        "install_target": guard.install_target,
-                        "hub_app_name": effective_hub_app_name,
-                        "hub_image": guard.hub_image,
-                        "hub_entra_tenant_id": guard.hub_entra_tenant_id,
-                        "hub_entra_client_id": guard.hub_entra_client_id,
-                        "hub_entra_operator_scope": guard.hub_entra_operator_scope,
-                        "hub_entra_operator_ids": guard.hub_entra_operator_ids,
-                        "subscription_id": effective_sub_id,
-                        "tenant_id": effective_tenant_id,
-                        "subscription_name": effective_sub_name,
-                        "resource_group": effective_rg,
-                        "resource_tags": guard.resource_tags,
-                        "effective_resource_tags": effective_tags,
-                        "default_resource_group": default_rg,
-                        "resource_group_mode": rg_mode,
-                        "region": sel.region,
-                        "runtime_platform": sel.runtime_platform,
-                        "database_placement": sel.database_placement,
-                        "deployment_mode": sel.deployment_mode,
-                        "edition": guard.edition,
-                        "release_hub_url": effective_release_hub_url,
-                        "release_version": guard.release_version,
-                        "release_channel": guard.release_channel,
-                        "vnet_name": effective_vnet_name,
-                        "vnet_cidr": guard.vnet_cidr,
-                        "network_access_mode": guard.network_access_mode,
-                        "private_dns_mode": guard.private_dns_mode,
-                        "private_dns_resource_group": guard.private_dns_resource_group,
-                        "console_allowed_cidrs": guard.console_allowed_cidrs,
-                        "console_entra_app_id": guard.console_entra_app_id,
-                    },
+                    "target": review_target,
                 }));
                 let plan_log = format!(
                     "Prepared plan ({}: {} + {}, mode={}, region={}, net={}).",
@@ -1783,6 +1803,14 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .or_else(|| guard.console_entra_app_id.clone());
+    let decision_console_owner_id = review
+        .get("target")
+        .and_then(|t| t.get("console_owner_id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| guard.console_owner_id.clone());
 
     let decision_resource_tags: std::collections::BTreeMap<String, String> = review
         .get("target")
@@ -1854,6 +1882,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         private_dns_resource_group: decision_net.private_dns_resource_group,
         console_allowed_cidrs: decision_net.console_allowed_cidrs,
         console_entra_app_id: decision_console_entra_app_id,
+        console_owner_id: decision_console_owner_id,
         naming: decision_naming,
         planned_resources: decision_planned,
         release_hub_url: decision_release_hub_url,

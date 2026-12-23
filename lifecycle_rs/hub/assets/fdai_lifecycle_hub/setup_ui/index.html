@@ -408,6 +408,12 @@
                     <p id="console-entra-app-id-help" class="hint" data-i18n="consoleEntraAppIdHelp">Leave empty to create/reuse the Entra Easy Auth app automatically. If your Entra administrator pre-created an app and added you as owner, paste its Application (client) ID here to avoid an Entra handoff pause.</p>
                     <p id="console-entra-app-id-error" class="field-error" role="alert" hidden></p>
                   </div>
+                  <div class="field field--full" id="console-owner-id-field">
+                    <label class="field-label" for="console-owner-id" data-i18n="consoleOwnerIdLabel">Initial Console Owner (Object ID or email · recommended for VM Managed Identity)</label>
+                    <input id="console-owner-id" name="console_owner_id" type="text" maxlength="128" placeholder="admin@contoso.com or 00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-owner-id-help">
+                    <p id="console-owner-id-help" class="hint" data-i18n="consoleOwnerIdHelp">Leave empty when signed in as a human user (assigned automatically). When deploying from a VM Managed Identity, enter the human operator's Entra Object ID (UUID) or email so the Console Owner App Role is assigned automatically without landing on Access Required.</p>
+                    <p id="console-owner-id-error" class="field-error" role="alert" hidden></p>
+                  </div>
                 </div>
                 <details id="naming-disclosure" class="setup-disclosure setup-disclosure--card">
                   <summary>
@@ -838,6 +844,17 @@
                 <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy Console URL</button>
               </div>
               <div class="ready-handoff" id="console-ready-handoff">
+                <section id="console-owner-handoff-section" class="hub-handoff-card" hidden aria-labelledby="console-owner-handoff-heading">
+                  <div class="hub-handoff-head">
+                    <h3 id="console-owner-handoff-heading" data-i18n="consoleOwnerHandoffTitle">Grant initial Console Owner role</h3>
+                    <span class="badge" data-phase="review" data-i18n="consoleOwnerHandoffBadge">1-time role assignment</span>
+                  </div>
+                  <p class="muted" id="console-owner-handoff-desc" data-i18n="consoleOwnerHandoffDesc">Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra admin (replacing &lt;USER_OBJECT_ID&gt; if needed), then click Refresh sign-in on Console.</p>
+                  <pre id="console-owner-handoff-cli" class="failure-error-detail-pre"></pre>
+                  <div class="button-row">
+                    <button id="copy-console-owner-cli" type="button" class="secondary" data-i18n="copyConsoleOwnerCli">Copy Owner grant CLI</button>
+                  </div>
+                </section>
                 <p class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
                 <div class="button-row">
                   <a href="/deploy?mode=enroll" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
