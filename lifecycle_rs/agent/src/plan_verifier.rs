@@ -100,6 +100,52 @@ pub struct LocalEffectBoundary {
     pub current_schema_revision: u64,
     pub last_applied_sequence: u64,
     pub require_target_images: bool,
+    /// Additional trusted Hub signing keys (`key_id` -> base64 Ed25519 public key), e.g. the
+    /// current + next key during Hub key rotation. The pinned key is always trusted.
+    pub additional_trusted_hub_keys: BTreeMap<String, String>,
+    /// Tolerated clock skew (seconds) when evaluating plan expiry.
+    pub clock_skew_secs: u64,
+}
+
+pub const DEFAULT_CLOCK_SKEW_SECS: u64 = 120;
+pub const MAX_CLOCK_SKEW_SECS: u64 = 900;
+
+impl LocalEffectBoundary {
+    /// Resolves the trusted public key for `key_id` from the pinned key or the rotation keyset.
+    #[must_use]
+    pub fn trusted_key_for(&self, key_id: &str) -> Option<&str> {
+        if key_id == self.pinned_hub_key_id && !self.pinned_hub_public_key_b64.trim().is_empty() {
+            return Some(self.pinned_hub_public_key_b64.as_str());
+        }
+        self.additional_trusted_hub_keys
+            .get(key_id)
+            .map(String::as_str)
+            .filter(|k| !k.trim().is_empty())
+    }
+}
+
+/// Parses `FDAI_AGENT_HUB_PUBLIC_KEYS` (`kid=b64,kid2=b64`) into a validated keyset.
+pub fn parse_trusted_hub_keyset(raw: &str) -> Result<BTreeMap<String, String>, String> {
+    let mut out = BTreeMap::new();
+    for entry in raw.split([',', ';']).map(str::trim).filter(|e| !e.is_empty()) {
+        let Some((kid, key)) = entry.split_once('=') else {
+            return Err(format!("trusted hub key entry '{entry}' must be key_id=base64"));
+        };
+        let (kid, key) = (kid.trim(), key.trim());
+        let valid_kid = !kid.is_empty()
+            && kid.len() <= 128
+            && kid.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
+        if !valid_kid {
+            return Err(format!("invalid trusted hub key id '{kid}'"));
+        }
+        // base64 values may themselves end in '=' padding; split_once keeps the remainder intact.
+        let decoded = B64.decode(key).map_err(|_| format!("trusted hub key '{kid}' is not base64"))?;
+        if decoded.len() != 32 {
+            return Err(format!("trusted hub key '{kid}' must be a 32-byte Ed25519 public key"));
+        }
+        out.insert(kid.to_string(), key.to_string());
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -293,15 +339,15 @@ pub fn verify_signed_plan(
             ),
         ));
     }
-    if plan.hub_key_id != boundary.pinned_hub_key_id {
+    let Some(trusted_pub_b64) = boundary.trusted_key_for(&plan.hub_key_id) else {
         return Err(PlanRejection::new(
             "hub_key_id_mismatch",
             format!(
-                "Plan hub_key_id '{}' does not match pinned '{}'",
+                "Plan hub_key_id '{}' is not the pinned '{}' nor in the trusted Hub keyset",
                 plan.hub_key_id, boundary.pinned_hub_key_id
             ),
         ));
-    }
+    };
     if !matches!(plan.plan_type.as_str(), "upgrade" | "edition-upgrade") {
         return Err(PlanRejection::new(
             "plan_type_unsupported",
@@ -323,7 +369,8 @@ pub fn verify_signed_plan(
             format!("Unparseable expires_at '{}'", plan.expires_at),
         ));
     };
-    if exp_unix <= now_unix {
+    let skew = boundary.clock_skew_secs.min(MAX_CLOCK_SKEW_SECS);
+    if exp_unix.saturating_add(skew) <= now_unix {
         return Err(PlanRejection::new(
             "plan_expired",
             format!("Plan expired at {}", plan.expires_at),
@@ -431,11 +478,104 @@ pub fn verify_signed_plan(
             ),
         ));
     }
-    if !verify_ed25519_b64(&boundary.pinned_hub_public_key_b64, &canonical, &plan.signature) {
+    if !verify_ed25519_b64(trusted_pub_b64, &canonical, &plan.signature) {
         return Err(PlanRejection::new(
             "plan_signature_invalid",
             "Hub Ed25519 signature verification failed",
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod keyset_tests {
+    use super::*;
+    use fdai_http_runtime::ring::rand::SystemRandom;
+    use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+    fn keypair() -> Result<Ed25519KeyPair, String> {
+        let doc = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).map_err(|_| "gen")?;
+        Ed25519KeyPair::from_pkcs8(doc.as_ref()).map_err(|_| String::from("kp"))
+    }
+
+    fn signed_plan(kp: &Ed25519KeyPair, kid: &str, expires_at: &str) -> SignedUpgradePlan {
+        let mut plan = SignedUpgradePlan {
+            plan_id: "plan-1".into(),
+            installation_id: "inst-1".into(),
+            sequence: 2,
+            plan_type: "upgrade".into(),
+            target_release_id: "0.6.0".into(),
+            target_release_digest: "e".repeat(64),
+            target_images: BTreeMap::from([("console-v1".into(), format!("sha256:{}", "1".repeat(64)))]),
+            target_source_registry: None,
+            target_schema_revision: Some(3),
+            target_edition: None,
+            target_stencil_env: BTreeMap::new(),
+            entitlement_carrier_handoff: None,
+            source_state_digest: "f".repeat(64),
+            configuration_digest: "a".repeat(64),
+            hub_key_id: kid.into(),
+            entity_ids: vec!["inst-1-core".into()],
+            expires_at: expires_at.into(),
+            exact_plan_digest: String::new(),
+            signature: String::new(),
+        };
+        let canon = canonical_unsigned_plan_bytes(&plan);
+        plan.exact_plan_digest = sha256_hex(&canon);
+        plan.signature = B64.encode(kp.sign(&canon).as_ref());
+        plan
+    }
+
+    fn boundary(pinned: &Ed25519KeyPair, extra: BTreeMap<String, String>) -> LocalEffectBoundary {
+        LocalEffectBoundary {
+            installation_id: "inst-1".into(),
+            pinned_hub_key_id: "hub-k1".into(),
+            pinned_hub_public_key_b64: B64.encode(pinned.public_key().as_ref()),
+            allowed_entities: BTreeSet::from(["inst-1-core".into()]),
+            allowed_namespace: "fdai".into(),
+            current_schema_revision: 1,
+            last_applied_sequence: 1,
+            require_target_images: true,
+            additional_trusted_hub_keys: extra,
+            clock_skew_secs: DEFAULT_CLOCK_SKEW_SECS,
+        }
+    }
+
+    #[test]
+    fn rotated_next_key_from_trusted_keyset_is_accepted_and_unknown_kid_rejected() -> Result<(), String> {
+        let current = keypair()?;
+        let next = keypair()?;
+        let keyset_raw = format!("hub-k2={}", B64.encode(next.public_key().as_ref()));
+        let keyset = parse_trusted_hub_keyset(&keyset_raw)?;
+        let b = boundary(&current, keyset);
+        assert!(verify_signed_plan(&signed_plan(&current, "hub-k1", "2099-01-01T00:00:00Z"), &b, 1_700_000_000).is_ok());
+        assert!(verify_signed_plan(&signed_plan(&next, "hub-k2", "2099-01-01T00:00:00Z"), &b, 1_700_000_000).is_ok());
+        // Key id bound to its own key: next key signing under the pinned id must fail.
+        let cross = verify_signed_plan(&signed_plan(&next, "hub-k1", "2099-01-01T00:00:00Z"), &b, 1_700_000_000);
+        assert_eq!(cross.err().map(|r| r.reason_code), Some("plan_signature_invalid"));
+        let unknown = verify_signed_plan(&signed_plan(&next, "hub-k9", "2099-01-01T00:00:00Z"), &b, 1_700_000_000);
+        assert_eq!(unknown.err().map(|r| r.reason_code), Some("hub_key_id_mismatch"));
+        assert!(parse_trusted_hub_keyset("bad").is_err());
+        assert!(parse_trusted_hub_keyset("k=AAAA").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn expiry_tolerates_bounded_clock_skew() -> Result<(), String> {
+        let kp = keypair()?;
+        let plan = signed_plan(&kp, "hub-k1", "2026-01-01T00:00:00Z");
+        let exp = parse_rfc3339_to_unix("2026-01-01T00:00:00Z").ok_or("parse")?;
+        let mut b = boundary(&kp, BTreeMap::new());
+        assert!(verify_signed_plan(&plan, &b, exp + 60).is_ok(), "within default 120s skew");
+        assert_eq!(verify_signed_plan(&plan, &b, exp + 121).err().map(|r| r.reason_code), Some("plan_expired"));
+        b.clock_skew_secs = 0;
+        assert_eq!(verify_signed_plan(&plan, &b, exp).err().map(|r| r.reason_code), Some("plan_expired"));
+        b.clock_skew_secs = 10_000;
+        assert_eq!(
+            verify_signed_plan(&plan, &b, exp + MAX_CLOCK_SKEW_SECS + 1).err().map(|r| r.reason_code),
+            Some("plan_expired"),
+            "skew is capped"
+        );
+        Ok(())
+    }
 }

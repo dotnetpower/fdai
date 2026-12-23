@@ -1,10 +1,14 @@
 pub mod aca_executor;
+pub mod agent_runtime;
 pub mod azure_auth;
 pub mod enroll_cli;
 pub mod executor;
+pub mod fs_atomic;
 pub mod journal;
-pub mod migrated;
+pub mod k8s_api;
+pub mod key_store;
 pub mod plan_verifier;
+pub mod reconcile_cli;
 pub mod reconciler;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
