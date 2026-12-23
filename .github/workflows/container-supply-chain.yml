@@ -15,6 +15,11 @@ on:
       - "services_rs/**"
       - "extensions_rs/cost-governance/**"
       - "tools_rs/fdai-deployment-cli/**"
+      - "lifecycle_rs/**"
+      - "scripts/deployment/azure/deploy-console-azure.sh"
+      - "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh"
+      - "scripts/deployment/azure/console-installation-licensing.sh"
+      - "scripts/deployment/azure/update-console-azure.sh"
       - "rule-catalog/**"
       - "provider-schema-catalog/**"
       - "policies/**"
@@ -67,6 +72,13 @@ env:
   IMAGE_NAME: ${{ github.repository }}
   TARGET_COMMIT_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.commit_sha || github.sha }}
   IMAGE_TAG: sha-${{ github.event_name == 'workflow_dispatch' && inputs.commit_sha || github.sha }}
+  # Lifecycle/Release Hub and agent images built from the multi-stage deploy_rs/Dockerfile.hubs.rust;
+  # `stage` selects the Dockerfile target. Kept in the workflow until fdai-deployment-cli
+  # select-changed-images (tools_rs/fdai-deployment-cli/src/supply_chain_ops.rs) learns these targets.
+  HUB_IMAGE_TARGETS_JSON: >-
+    [{"dockerfile":"deploy_rs/Dockerfile.hubs.rust","image":"fdai-lifecycle-hub","service":"lifecycle-hub","target":"lifecycle-hub","stage":"lifecycle-hub"},
+    {"dockerfile":"deploy_rs/Dockerfile.hubs.rust","image":"fdai-release-hub","service":"release-hub","target":"release-hub","stage":"release-hub"},
+    {"dockerfile":"deploy_rs/Dockerfile.hubs.rust","image":"fdai-lifecycle-agent","service":"lifecycle-agent","target":"lifecycle-agent","stage":"lifecycle-agent"}]
 
 jobs:
   ci-admission:
@@ -208,10 +220,45 @@ jobs:
           RUSTFLAGS: "-C debuginfo=0"
         run: |
           set -euo pipefail
+          hub_targets="$(jq -c '.' <<<"$HUB_IMAGE_TARGETS_JSON")"
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             export CARGO_BUILD_JOBS="$(nproc 2>/dev/null || echo 2)"
-            raw_output="$(cargo run --locked -q -p fdai-deployment-cli -- select-changed-images --images "$SELECTED_IMAGES")"
-            raw_matrix="$(printf '%s\n' "$raw_output" | sed -n 's/^matrix=//p' | tail -n 1)"
+            # Split Hub targets (selected here) from distroless service targets (selected by the CLI).
+            cli_names=()
+            hub_selected='[]'
+            IFS=',' read -r -a requested_names <<<"$SELECTED_IMAGES"
+            for raw_name in "${requested_names[@]}"; do
+              name="$(printf '%s' "$raw_name" | tr -d '[:space:]')"
+              [[ -n "$name" ]] || continue
+              if [[ "$name" == "all" ]]; then
+                cli_names+=("all")
+                hub_selected="$hub_targets"
+                continue
+              fi
+              hub_match="$(jq -c --arg n "$name" '[.[] | select(.target == $n or .image == $n)]' <<<"$hub_targets")"
+              if [[ "$(jq -r 'length' <<<"$hub_match")" -gt 0 ]]; then
+                if [[ "$(jq -r --argjson m "$hub_match" '[.[] | select(.target == $m[0].target)] | length' <<<"$hub_selected")" -gt 0 ]]; then
+                  echo "images must not repeat a target or its image alias" >&2
+                  exit 1
+                fi
+                hub_selected="$(jq -c --argjson m "$hub_match" '. + $m' <<<"$hub_selected")"
+              else
+                cli_names+=("$name")
+              fi
+            done
+            if [[ " ${cli_names[*]-} " == *" all "* && ${#cli_names[@]} -ne 1 ]]; then
+              echo "images must name known targets or image names, or only 'all'" >&2
+              exit 1
+            fi
+            if [[ ${#cli_names[@]} -gt 0 ]]; then
+              cli_selection="$(IFS=','; printf '%s' "${cli_names[*]}")"
+              raw_output="$(cargo run --locked -q -p fdai-deployment-cli -- select-changed-images --images "$cli_selection")"
+              raw_matrix="$(printf '%s\n' "$raw_output" | sed -n 's/^matrix=//p' | tail -n 1)"
+            else
+              raw_matrix='{"include":[]}'
+            fi
+            [[ -n "$raw_matrix" ]] || raw_matrix='{"include":[]}'
+            raw_matrix="$(jq -c --argjson hubs "$hub_selected" '{include: ((.include // []) + $hubs)}' <<<"$raw_matrix")"
           else
             [[ "$BASE_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] &&
               [[ "$BASE_COMMIT_SHA" != "0000000000000000000000000000000000000000" ]] || {
@@ -221,7 +268,15 @@ jobs:
             # Zero-compile PR packaging selector mirroring tools_rs/fdai-deployment-cli/src/supply_chain_ops.rs.
             raw_matrix="$(
               git diff --no-renames --name-only "$BASE_COMMIT_SHA" "$TARGET_COMMIT_SHA" |
-                jq -Rsc '
+                jq -Rsc --argjson hub_targets "$hub_targets" '
+                  def hub_targets: $hub_targets;
+                  def is_hub_input:
+                    . == "deploy_rs/Dockerfile.hubs.rust" or
+                    (startswith("lifecycle_rs/") and test("(^|/)(Cargo\\.toml|package\\.json|package-lock\\.json)$")) or
+                    . == "scripts/deployment/azure/deploy-console-azure.sh" or
+                    . == "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh" or
+                    . == "scripts/deployment/azure/console-installation-licensing.sh" or
+                    . == "scripts/deployment/azure/update-console-azure.sh";
                   def targets: [
                     {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-core-control-plane","service":"core-control-plane","target":"core-control-plane"},
                     {"dockerfile":"deploy_rs/Dockerfile.distroless","image":"fdai-cost-governance","service":"core-control-plane","target":"cost-governance"},
@@ -250,8 +305,9 @@ jobs:
                   def core_exact: ["docs/internals/sregym-absorption-ledger.json","migrations/0000_execution_order.json"];
                   def core_prefixes: ["migrations/","config/","policies/","provider-schema-catalog/","rule-catalog/"];
                   (split("\n") | map(sub("^\\./"; "") | select(length > 0)) | map(select(is_packaging_input))) as $paths |
+                  ($paths | any(is_hub_input)) as $hubs_changed |
                   if ($paths | any(. as $p | (all_exact | index($p) != null) or any(all_prefixes[]; . as $pref | $p | startswith($pref)))) then
-                    {include: targets}
+                    {include: (targets + hub_targets)}
                   else
                     (reduce $paths[] as $p ({all: false, sel: []};
                       if .all then .
@@ -271,8 +327,9 @@ jobs:
                         else . end)
                       end
                     )) as $acc |
-                    if $acc.all then {include: targets}
-                    else {include: [targets[] | select(.target as $t | ($acc.sel | index($t) != null))]}
+                    (if $hubs_changed then hub_targets else [] end) as $hub_sel |
+                    if $acc.all then {include: (targets + $hub_sel)}
+                    else {include: ([targets[] | select(.target as $t | ($acc.sel | index($t) != null))] + $hub_sel)}
                     end
                   end
                 '
@@ -294,7 +351,8 @@ jobs:
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             # Deduplicate entries sharing the exact same Dockerfile during PR verification
             # so identical multi-binary builds are compiled and Trivy-scanned once instead of N times.
-            filtered_include="$(jq -c 'unique_by(.dockerfile)' <<<"$filtered_include")"
+            # Hub images come from distinct stages of one Dockerfile, so dedupe on dockerfile+stage.
+            filtered_include="$(jq -c 'unique_by(.dockerfile + "#" + (.stage // ""))' <<<"$filtered_include")"
           fi
           filtered_matrix="$(jq -cn --argjson inc "$filtered_include" '{include: $inc}')"
           count="$(jq -r 'length' <<<"$filtered_include")"
@@ -453,6 +511,12 @@ jobs:
                 bin_arg="FDAI_BUILD_BIN_ARGS=-p fdai-system-knowledge-service --bin fdai-system-knowledge-service"
                 ;;
             esac
+          elif [[ "$MATRIX_DOCKERFILE" == "deploy_rs/Dockerfile.hubs.rust" ]]; then
+            case "$MATRIX_TARGET" in
+              lifecycle-hub|release-hub|lifecycle-agent) stage="$MATRIX_TARGET" ;;
+              *) echo "Unknown Dockerfile.hubs.rust target: $MATRIX_TARGET" >&2; exit 1 ;;
+            esac
+            bin_arg="FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}"
           fi
           repo_lower="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
           cache_slug="$(printf '%s' "$MATRIX_DOCKERFILE" | sed 's/[^a-zA-Z0-9._-]/-/g' | tr '[:upper:]' '[:lower:]')"
@@ -693,8 +757,11 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.stage || '' }}
           load: true
           push: false
+          build-args: |
+            FDAI_BUILD_SHA=${{ env.TARGET_COMMIT_SHA }}
           cache-from: ${{ steps.docker-cache.outputs.cache_from }}
           cache-to: ${{ steps.docker-cache.outputs.cache_to }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}

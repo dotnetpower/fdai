@@ -149,9 +149,16 @@ grep -q "kind: RoleBinding$" "$KUBECTL_YAML"
 grep -q "name: fdai-lifecycle-agent-rb" "$KUBECTL_YAML"
 
 echo "[test] 6. Static hardening guards on migrate-db-to-managed.sh and expand-enterprise-topology.sh"
-grep -q 'CA_OPERATOR_NAME="ca-fdai-operator-api"' "$SCRIPTS_DIR/migrate-db-to-managed.sh"
+grep -q "column_name IN ('seq', 'previous_hash', 'entry_hash')" "$SCRIPTS_DIR/migrate-db-to-managed.sh"
+! grep -qw 'prev_hash' "$SCRIPTS_DIR/migrate-db-to-managed.sh"
+grep -q -- '--force-overwrite-target' "$SCRIPTS_DIR/migrate-db-to-managed.sh"
+grep -q 'fdai-database-url' "$SCRIPTS_DIR/expand-enterprise-topology.sh"
+grep -q 'verify_db_secret_consistency' "$SCRIPTS_DIR/expand-enterprise-topology.sh"
+for f in deploy-console-azure.sh update-console-azure.sh migrate-db-to-managed.sh expand-enterprise-topology.sh; do
+  ! grep -q -- '--admin-password' "$SCRIPTS_DIR/$f" || { echo "FAIL: $f passes a PG admin password in argv" >&2; exit 1; }
+done
 grep -q 'flexible-server db create.* -n "\$PG_DB"' "$SCRIPTS_DIR/migrate-db-to-managed.sh"
-grep -q 'firewall-rule create.* -s "\$TARGET_PG_SERVER"' "$SCRIPTS_DIR/migrate-db-to-managed.sh"
+grep -q 'firewall-rule create -g "\$TARGET_PG_RG" -s "\$TARGET_PG_SERVER"' "$SCRIPTS_DIR/migrate-db-to-managed.sh"
 ! grep -q -- "--query 'value' -o json 2>/dev/null || echo '\[\]'" "$SCRIPTS_DIR/migrate-db-to-managed.sh"
 grep -q 'allowInsecure: false' "$SCRIPTS_DIR/expand-enterprise-topology.sh"
 grep -q 'kind: NetworkPolicy' "$SCRIPTS_DIR/expand-enterprise-topology.sh"

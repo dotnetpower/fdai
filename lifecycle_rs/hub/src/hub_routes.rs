@@ -27,7 +27,7 @@ use crate::hub_state::{
     canonical_json_bytes, compute_settings_digest, detect_workstation_accounts,
     is_valid_installation_id, parse_rfc3339_to_unix, parse_strict_json_object, sha256_hex,
     ActiveEntraSession, DestructiveConfirmationRecord, EntityRecord, HubError, InstallationRecord,
-    LifecycleCommandRecord, LifecycleHubState, MaintenanceWindow, PendingEnrollmentRecord,
+    LifecycleHubState, MaintenanceWindow, PendingEnrollmentRecord,
     PlanReportRecord, SuppressionRecord, MAX_APPROVAL_BYTES, MAX_ENROLLMENT_BYTES,
     MAX_REPORT_BYTES, MAX_STATE_BYTES,
 };
@@ -42,6 +42,9 @@ use fdai_http_runtime::format_utc_rfc3339_now;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+/// Maximum tolerated agent clock skew into the future for `reported_at` (W2-11).
+pub(crate) const MAX_AGENT_CLOCK_SKEW_SECS: u64 = 300;
 
 pub(crate) fn json_resp(status: StatusCode, val: &Value) -> Response {
     let bytes = serde_json::to_vec(val).unwrap_or_else(|_| b"{}".to_vec());
@@ -211,7 +214,8 @@ async fn handle_metrics(State(st): State<Arc<LifecycleHubState>>, headers: Heade
 # TYPE fdai_lifecycle_hub_audit_records_total gauge\nfdai_lifecycle_hub_audit_records_total {audits}\n\
 # TYPE fdai_lifecycle_hub_audit_chain_intact gauge\nfdai_lifecycle_hub_audit_chain_intact {intact}\n\
 # TYPE fdai_lifecycle_hub_accepted_catalog_revision gauge\nfdai_lifecycle_hub_accepted_catalog_revision {cat_rev}\n\
-# TYPE fdai_lifecycle_hub_storage_pg_enabled gauge\nfdai_lifecycle_hub_storage_pg_enabled {pg_flag}\n"
+# TYPE fdai_lifecycle_hub_storage_pg_enabled gauge\nfdai_lifecycle_hub_storage_pg_enabled {pg_flag}\n{storage}",
+        storage = st.render_storage_metrics()
     );
     Response::builder()
         .status(StatusCode::OK)
@@ -317,8 +321,13 @@ async fn lifecycle_hub_guard_middleware(
     .await
     {
         Ok(Some(principal)) => {
-            if let Err(code) = crate::hub_security_helpers::enforce_route_rbac(
+            let matched = req
+                .extensions()
+                .get::<fdai_http_runtime::axum::extract::MatchedPath>()
+                .map(|m| m.as_str().to_string());
+            if let Err(code) = crate::hub_route_policy::enforce_route_rbac_with_template(
                 req.method(),
+                matched.as_deref(),
                 &path,
                 &principal,
                 &st.remote_policy,
@@ -345,7 +354,12 @@ async fn lifecycle_hub_guard_middleware(
             return resp;
         }
     }
-    let mut resp = next.run(req).await;
+    let audit_ctx = crate::hub_audit::AuditContext::from_request(
+        &st,
+        req.extensions().get::<fdai_http_runtime::VerifiedHubPrincipal>(),
+        &corr_id,
+    );
+    let mut resp = crate::hub_audit::AUDIT_CONTEXT.scope(audit_ctx, next.run(req)).await;
     if let Ok(hv) = fdai_http_runtime::axum::http::HeaderValue::from_str(&corr_id) {
         resp.headers_mut().insert(HeaderName::from_static("x-correlation-id"), hv);
     }
@@ -370,6 +384,49 @@ async fn handle_auth_session(State(st): State<Arc<LifecycleHubState>>, req: Requ
     json_resp(StatusCode::OK, &entra_status_val(&st))
 }
 
+/// Resolve the local operator identity from verifiable workstation sources only.
+fn resolve_verified_local_operator(
+    requested: &str,
+    requested_tenant: Option<&str>,
+) -> Result<(String, String), HubError> {
+    let mut candidates: Vec<(String, String)> = detect_workstation_accounts()
+        .iter()
+        .filter_map(|v| {
+            Some((
+                v.get("principal")?.as_str()?.to_string(),
+                v.get("tenant_id")?.as_str()?.to_string(),
+            ))
+        })
+        .collect();
+    if let Ok(configured) = std::env::var("FDAI_LIFECYCLE_HUB_LOCAL_OPERATOR") {
+        let c = configured.trim();
+        if !c.is_empty() && c.len() <= 320 {
+            let tenant = std::env::var("FDAI_ENTRA_TENANT_ID")
+                .ok()
+                .map(|t| t.trim().to_ascii_lowercase())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| String::from("00000000-0000-0000-0000-000000000000"));
+            candidates.push((c.to_string(), tenant));
+        }
+    }
+    let tenant_ok = |t: &str| requested_tenant.is_none_or(|rt| rt.eq_ignore_ascii_case(t));
+    let found = if requested.is_empty() {
+        candidates.into_iter().find(|(_, t)| tenant_ok(t))
+    } else {
+        candidates
+            .into_iter()
+            .find(|(p, t)| p.eq_ignore_ascii_case(requested) && tenant_ok(t))
+    };
+    found.ok_or_else(|| HubError::new(403, "local_operator_identity_unverified"))
+}
+
+fn is_plausible_upn(p: &str) -> bool {
+    let p = p.trim();
+    p.len() <= 320
+        && !p.chars().any(|c| c.is_whitespace() || c.is_control())
+        && p.split_once('@').is_some_and(|(u, d)| !u.is_empty() && d.contains('.') && !d.starts_with('.'))
+}
+
 async fn handle_entra_login(State(st): State<Arc<LifecycleHubState>>, req: Request) -> Response {
     if st.remote_policy.is_remote_mode() {
         return err_resp(&HubError::new(403, "remote_local_session_disabled"));
@@ -377,15 +434,34 @@ async fn handle_entra_login(State(st): State<Arc<LifecycleHubState>>, req: Reque
     let (_, body) = match read_json_limited(req, 8192, &st.remote_policy).await { Ok(v) => v, Err(e) => return err_resp(&e) };
     let mode = body.get("mode").and_then(Value::as_str).unwrap_or("workstation");
     let principal = body.get("principal").and_then(Value::as_str).unwrap_or("").trim().to_string();
-    let tenant_id = body.get("tenant_id").and_then(Value::as_str).unwrap_or("00000000-0000-0000-0000-000000000000").trim().to_string();
-    let display_name = body.get("display_name").and_then(Value::as_str).unwrap_or(&principal).trim().to_string();
-    let resolved_principal = if !principal.is_empty() {
-        principal
-    } else if let Some(first) = detect_workstation_accounts().first().and_then(|v| v.get("principal")).and_then(Value::as_str) {
-        first.to_string()
-    } else {
-        return err_resp(&HubError::unprocessable("principal_required"));
+    let requested_tenant = body.get("tenant_id").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    // W2-15: the local session actor is bound to a *verified* local operator identity — an
+    // account signed in to the workstation Azure CLI profile, or the explicitly configured
+    // `FDAI_LIFECYCLE_HUB_LOCAL_OPERATOR`. Arbitrary principal strings are rejected.
+    // Browser MSAL (PKCE) sign-in cannot be re-verified by a loopback-only Hub without the
+    // Azure CLI profile, so it is accepted only for a well-formed UPN and recorded with an
+    // explicit `-client-asserted` auth method so audit readers can tell it apart.
+    let msal_asserted = mode == "msal_account";
+    let verified = match resolve_verified_local_operator(&principal, requested_tenant) {
+        Ok(v) => v,
+        Err(_) if msal_asserted && is_plausible_upn(&principal) => (
+            principal.clone(),
+            requested_tenant
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_else(|| String::from("00000000-0000-0000-0000-000000000000")),
+        ),
+        Err(e) => return err_resp(&e),
     };
+    let msal_client_asserted = msal_asserted
+        && resolve_verified_local_operator(&verified.0, Some(verified.1.as_str())).is_err();
+    let (resolved_principal, tenant_id) = verified;
+    let display_name = body
+        .get("display_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 256)
+        .unwrap_or(&resolved_principal)
+        .to_string();
     if crate::hub_bootstrap_identity::is_managed_identity_principal(&resolved_principal) {
         return err_resp(&HubError::unprocessable("managed_identity_not_operator"));
     }
@@ -393,7 +469,13 @@ async fn handle_entra_login(State(st): State<Arc<LifecycleHubState>>, req: Reque
         principal: resolved_principal.clone(),
         display_name: if display_name.is_empty() { resolved_principal } else { display_name },
         tenant_id,
-        auth_method: if mode == "msal_account" { String::from("entra-msal-pkce") } else { String::from("entra-workstation") },
+        auth_method: if msal_client_asserted {
+            String::from("entra-msal-pkce-client-asserted")
+        } else if msal_asserted {
+            String::from("entra-msal-pkce")
+        } else {
+            String::from("entra-workstation")
+        },
         signed_in_at: format_utc_rfc3339_now(),
     };
     if let Ok(mut g) = st.entra_session.write() { *g = Some(sess); }
@@ -564,7 +646,11 @@ async fn handle_post_enrollment(
         database_mode,
     };
     let res = st.mutate_and_persist(|draft| {
-        if draft.installations.contains_key(&inst_id) {
+        if draft
+            .installations
+            .get(&inst_id)
+            .is_some_and(|i| !crate::hub_installation_admin::is_decommissioned(&i.enrollment))
+        {
             return Err(HubError::conflict("installation_already_enrolled"));
         }
         if draft.pending_enrollments.contains_key(&inst_id) {
@@ -718,19 +804,8 @@ async fn handle_get_installation(State(st): State<Arc<LifecycleHubState>>, AxPat
     json_resp(StatusCode::OK, &LifecycleHubState::build_installation_detail(&guard, inst))
 }
 
-async fn handle_get_plan(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_id): AxPath<String>) -> Response {
-    let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    if !guard.installations.contains_key(&inst_id) {
-        return err_resp(&HubError::not_found("unknown_installation"));
-    }
-    let now_s = format_utc_rfc3339_now();
-    let Some(plan) = guard
-        .plans
-        .values()
-        .find(|p| p.installation_id == inst_id && p.is_open() && p.expires_at.as_str() > now_s.as_str())
-    else {
-        return empty_resp(StatusCode::NO_CONTENT);
-    };
+/// Shared signed-plan payload builder for `GET .../plan` and `GET .../plans/{plan_id}`.
+fn build_plan_payload(plan: &crate::hub_state::PlanRecord, include_history: bool) -> Value {
     let mut payload = json!({
         "plan_id": plan.plan_id,
         "installation_id": plan.installation_id,
@@ -748,21 +823,45 @@ async fn handle_get_plan(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_i
         "exact_plan_digest": plan.exact_plan_digest,
         "signature": plan.signature,
     });
-    if let (Some(ref src_reg), Some(obj)) = (&plan.target_source_registry, payload.as_object_mut()) {
+    let Some(obj) = payload.as_object_mut() else { return payload; };
+    if include_history {
+        obj.insert(String::from("status"), json!(plan.derived_status()));
+        obj.insert(String::from("events"), json!(plan.events));
+        obj.insert(String::from("evaluations"), json!(plan.evaluations));
+        obj.insert(String::from("reports"), json!(plan.reports));
+    }
+    if let Some(ref src_reg) = plan.target_source_registry {
         obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
     }
-    if let (Some(ref ed), Some(obj)) = (&plan.target_edition, payload.as_object_mut()) {
+    if let Some(ref ed) = plan.target_edition {
         obj.insert(String::from("target_edition"), Value::String(ed.clone()));
     }
     if !plan.target_stencil_env.is_empty() {
-        if let Some(obj) = payload.as_object_mut() {
-            obj.insert(String::from("target_stencil_env"), json!(plan.target_stencil_env));
-        }
+        obj.insert(String::from("target_stencil_env"), json!(plan.target_stencil_env));
     }
-    if let (Some(ref handoff), Some(obj)) = (&plan.entitlement_carrier_handoff, payload.as_object_mut()) {
+    if let Some(ref handoff) = plan.entitlement_carrier_handoff {
         obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
     }
-    json_resp(StatusCode::OK, &payload)
+    payload
+}
+
+async fn handle_get_plan(State(st): State<Arc<LifecycleHubState>>, AxPath(inst_id): AxPath<String>) -> Response {
+    let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
+    let Some(inst) = guard.installations.get(&inst_id) else {
+        return err_resp(&HubError::not_found("unknown_installation"));
+    };
+    if crate::hub_installation_admin::is_decommissioned(&inst.enrollment) {
+        return err_resp(&HubError::new(410, "installation_decommissioned"));
+    }
+    let now_s = format_utc_rfc3339_now();
+    let Some(plan) = guard
+        .plans
+        .values()
+        .find(|p| p.installation_id == inst_id && p.is_open() && p.expires_at.as_str() > now_s.as_str())
+    else {
+        return empty_resp(StatusCode::NO_CONTENT);
+    };
+    json_resp(StatusCode::OK, &build_plan_payload(plan, false))
 }
 
 async fn handle_get_plan_detail(
@@ -773,42 +872,7 @@ async fn handle_get_plan_detail(
     let Some(plan) = guard.plans.get(&plan_id).filter(|p| p.installation_id == inst_id) else {
         return err_resp(&HubError::not_found("unknown_plan"));
     };
-    let mut payload = json!({
-        "plan_id": plan.plan_id,
-        "installation_id": plan.installation_id,
-        "sequence": plan.sequence,
-        "plan_type": plan.plan_type,
-        "target_release_id": plan.target_release_id,
-        "target_release_digest": plan.target_release_digest,
-        "target_images": plan.target_images,
-        "target_schema_revision": plan.target_schema_revision,
-        "source_state_digest": plan.source_state_digest,
-        "configuration_digest": plan.configuration_digest,
-        "hub_key_id": plan.hub_key_id,
-        "entity_ids": plan.entity_ids,
-        "expires_at": plan.expires_at,
-        "exact_plan_digest": plan.exact_plan_digest,
-        "signature": plan.signature,
-        "status": plan.derived_status(),
-        "events": plan.events,
-        "evaluations": plan.evaluations,
-        "reports": plan.reports,
-    });
-    if let (Some(ref src_reg), Some(obj)) = (&plan.target_source_registry, payload.as_object_mut()) {
-        obj.insert(String::from("target_source_registry"), Value::String(src_reg.clone()));
-    }
-    if let (Some(ref ed), Some(obj)) = (&plan.target_edition, payload.as_object_mut()) {
-        obj.insert(String::from("target_edition"), Value::String(ed.clone()));
-    }
-    if !plan.target_stencil_env.is_empty() {
-        if let Some(obj) = payload.as_object_mut() {
-            obj.insert(String::from("target_stencil_env"), json!(plan.target_stencil_env));
-        }
-    }
-    if let (Some(ref handoff), Some(obj)) = (&plan.entitlement_carrier_handoff, payload.as_object_mut()) {
-        obj.insert(String::from("entitlement_carrier_handoff"), handoff.clone());
-    }
-    json_resp(StatusCode::OK, &payload)
+    json_resp(StatusCode::OK, &build_plan_payload(plan, true))
 }
 
 async fn handle_post_state(
@@ -821,6 +885,9 @@ async fn handle_post_state(
     let Some(reported_unix) = parse_rfc3339_to_unix(reported_at) else {
         return err_resp(&HubError::unprocessable("state_invalid"));
     };
+    if reported_unix > crate::hub_state::now_unix_secs().saturating_add(MAX_AGENT_CLOCK_SKEW_SECS) {
+        return err_resp(&HubError::unprocessable("reported_at_in_future"));
+    }
     let provided_sig = headers
         .get("x-fdai-agent-signature")
         .and_then(|v| v.to_str().ok())
@@ -831,6 +898,9 @@ async fn handle_post_state(
         let Some(inst) = draft.installations.get_mut(&inst_id) else {
             return Err(HubError::not_found("unknown_installation"));
         };
+        if crate::hub_installation_admin::is_decommissioned(&inst.enrollment) {
+            return Err(HubError::new(410, "installation_decommissioned"));
+        }
         if st.remote_policy.is_remote_mode() && provided_sig.is_none() {
             return Err(HubError::new(403, "agent_signature_required"));
         }
@@ -842,9 +912,11 @@ async fn handle_post_state(
                 return Err(HubError::new(403, "invalid_agent_signature"));
             }
         }
-        if parse_rfc3339_to_unix(&inst.reported_at).is_some_and(|prev_u| reported_unix < prev_u) {
+        // Strictly increasing: an equal timestamp is a replay (409, no audit append).
+        if parse_rfc3339_to_unix(&inst.reported_at).is_some_and(|prev_u| reported_unix <= prev_u) {
             return Err(HubError::conflict("stale_state"));
         }
+        let before = inst.clone();
         inst.reported_at = reported_at.to_string();
         if let Some(sr) = body.get("schema_revision").and_then(Value::as_u64) { inst.schema_revision = sr; }
         if let Some(cr) = body.get("current_release").and_then(Value::as_str) { inst.current_release = Some(cr.to_string()); }
@@ -853,7 +925,9 @@ async fn handle_post_state(
         if let Some(ents) = body.get("entities").and_then(|v| serde_json::from_value::<Vec<EntityRecord>>(v.clone()).ok()) {
             inst.entities = ents;
         }
-        LifecycleHubState::append_audit(draft, "state_recorded", &inst_id, reported_at);
+        if crate::hub_state::installation_report_changed(&before, inst) {
+            LifecycleHubState::append_audit(draft, "state_recorded", &inst_id, reported_at);
+        }
         let _ = st.evaluate_and_plan_locked(draft, &inst_id);
         Ok(())
     });
@@ -875,8 +949,12 @@ async fn handle_post_report(
     let reason_code = body.get("reason_code").and_then(Value::as_str).unwrap_or("ok").to_string();
     let summary = body.get("summary").and_then(Value::as_str).unwrap_or("").to_string();
     let reported_at = body.get("reported_at").and_then(Value::as_str).map(str::trim).map(String::from).unwrap_or_else(format_utc_rfc3339_now);
-    if parse_rfc3339_to_unix(&reported_at).is_none() {
-        return err_resp(&HubError::unprocessable("report_invalid"));
+    match parse_rfc3339_to_unix(&reported_at) {
+        None => return err_resp(&HubError::unprocessable("report_invalid")),
+        Some(u) if u > crate::hub_state::now_unix_secs().saturating_add(MAX_AGENT_CLOCK_SKEW_SECS) => {
+            return err_resp(&HubError::unprocessable("reported_at_in_future"));
+        }
+        Some(_) => {}
     }
     let exact_digest = body
         .get("exact_plan_digest")
@@ -900,6 +978,13 @@ async fn handle_post_report(
     let res = st.mutate_and_persist(|draft| {
         if st.remote_policy.is_remote_mode() && provided_sig.is_none() {
             return Err(HubError::new(403, "agent_signature_required"));
+        }
+        if draft
+            .installations
+            .get(&inst_id)
+            .is_some_and(|i| crate::hub_installation_admin::is_decommissioned(&i.enrollment))
+        {
+            return Err(HubError::new(410, "installation_decommissioned"));
         }
         let mut verified_rollback = None;
         let mut verified_stencil_rollback = None;
@@ -1069,6 +1154,7 @@ async fn handle_post_suppression(
     if end_u <= start_u {
         return err_resp(&HubError::unprocessable("suppression_window_invalid"));
     }
+    let (starts_at, ends_at) = (crate::hub_state::format_unix_rfc3339(start_u), crate::hub_state::format_unix_rfc3339(end_u));
     let rec = SuppressionRecord {
         scope: scope.clone(),
         starts_at,
@@ -1214,22 +1300,16 @@ async fn handle_list_audit(
     State(st): State<Arc<LifecycleHubState>>,
     Query(q): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    let intact = LifecycleHubState::verify_audit_chain(&guard.audit_records);
     let inst_f = q.get("installation_id").map(String::as_str);
     let action_f = q.get("action").map(String::as_str);
     let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(100).clamp(1, 500);
     let offset = q.get("offset").and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
-    let recs: Vec<&crate::hub_state::AuditRecord> = guard
-        .audit_records
-        .iter()
-        .rev()
-        .filter(|r| inst_f.is_none_or(|f| r.installation_id == f))
-        .filter(|r| action_f.is_none_or(|a| r.action == a))
-        .skip(offset)
-        .take(limit)
-        .collect();
-    json_resp(StatusCode::OK, &json!({"chain_intact": intact, "records": recs}))
+    let (recs, intact) = match st.list_audit_page(inst_f, action_f, offset, limit).await {
+        Ok(v) => v,
+        Err(e) => return err_resp(&e),
+    };
+    let anchor = st.data.read().ok().and_then(|g| g.audit_anchor.clone());
+    json_resp(StatusCode::OK, &json!({"chain_intact": intact, "records": recs, "archive_anchor": anchor}))
 }
 
 async fn handle_list_configurations(State(st): State<Arc<LifecycleHubState>>) -> Response {
@@ -1238,26 +1318,42 @@ async fn handle_list_configurations(State(st): State<Arc<LifecycleHubState>>) ->
     for inst in guard.installations.values() {
         by_dig.entry(inst.configuration_digest.clone()).or_default().push(inst.installation_id.clone());
     }
-    let items: Vec<Value> = by_dig.into_iter().map(|(dig, ids)| json!({
-        "digest": dig,
-        "imported_at": format_utc_rfc3339_now(),
-        "schema_key_count": 0,
-        "override_count": 0,
-        "installation_ids": ids,
-        "signature_status": "not-recorded",
-    })).collect();
+    // W2-15: never fabricate `imported_at` / key counts. Report the recorded import time and
+    // counts only when a configuration import record exists; otherwise omit them.
+    let items: Vec<Value> = by_dig.into_iter().map(|(dig, ids)| {
+        let mut item = json!({
+            "digest": dig,
+            "installation_ids": ids,
+            "signature_status": "not-recorded",
+        });
+        let recorded = ids.iter().filter_map(|id| guard.configurations.get(id)).find(|c| {
+            c.get("digest").and_then(Value::as_str) == Some(dig.as_str())
+        });
+        let imported_at = recorded
+            .and_then(|c| c.get("imported_at").or_else(|| c.get("updated_at")))
+            .and_then(Value::as_str);
+        if let Some(obj) = item.as_object_mut() {
+            obj.insert(String::from("imported_at"), imported_at.map_or(Value::Null, |t| Value::String(t.to_string())));
+            for key in ["schema_key_count", "override_count"] {
+                if let Some(n) = recorded.and_then(|c| c.get(key)).and_then(Value::as_u64) {
+                    obj.insert(String::from(key), json!(n));
+                }
+            }
+        }
+        item
+    }).collect();
     json_resp(StatusCode::OK, &json!({"configurations": items}))
 }
 
 async fn handle_get_commands(State(st): State<Arc<LifecycleHubState>>) -> Response {
     let guard = match st.data.read() { Ok(g) => g, Err(_) => return err_resp(&HubError::unavailable("storage_unavailable")) };
-    let now_s = format_utc_rfc3339_now();
+    let now_u = crate::hub_state::now_unix_secs();
     let items: Vec<Value> = guard.commands.iter().rev().map(|c| {
-        let expired = c.expires_at.as_str() <= now_s.as_str();
+        let (active, expired) = crate::hub_state::command_window_state(c, now_u);
         json!({
             "command_id": c.command_id, "installation_id": c.installation_id, "kind": c.kind,
             "actor": c.actor, "reason": c.reason, "scope": c.scope, "starts_at": c.starts_at,
-            "expires_at": c.expires_at, "active": !expired, "expired": expired,
+            "expires_at": c.expires_at, "active": active, "expired": expired,
             "reconciles_to_git_on_expiry": true, "target_action_type": c.target_action_type,
             "target_mode": c.target_mode, "target_autonomy": c.target_autonomy,
             "engage_kill_switch": c.engage_kill_switch, "bypass_scopes": c.bypass_scopes,
@@ -1265,58 +1361,6 @@ async fn handle_get_commands(State(st): State<Arc<LifecycleHubState>>) -> Respon
         })
     }).collect();
     json_resp(StatusCode::OK, &json!({"commands": items}))
-}
-
-async fn handle_post_command(
-    State(st): State<Arc<LifecycleHubState>>,
-    AxPath(inst_id): AxPath<String>,
-    req: Request,
-) -> Response {
-    let req_principal = req.extensions().get::<fdai_http_runtime::VerifiedHubPrincipal>().cloned();
-    let (_, body) = match read_json_limited(req, MAX_APPROVAL_BYTES, &st.remote_policy).await { Ok(v) => v, Err(e) => return err_resp(&e) };
-    let kind = body.get("kind").and_then(Value::as_str).unwrap_or("");
-    if !matches!(kind, "suppression-window" | "authority-lowering" | "break-glass") {
-        return err_resp(&HubError::unprocessable("command_invalid"));
-    }
-    let conf = body.get("confirmation").and_then(Value::as_str).unwrap_or("");
-    if conf != inst_id { return err_resp(&HubError::unprocessable("confirmation_mismatch")); }
-    let starts_at = body.get("starts_at").and_then(Value::as_str).map(str::trim).map(String::from).unwrap_or_else(format_utc_rfc3339_now);
-    let expires_at = body.get("expires_at").and_then(Value::as_str).map(str::trim).map(String::from)
-        .unwrap_or_else(|| crate::hub_state::format_unix_rfc3339(crate::hub_state::now_unix_secs().saturating_add(3600)));
-    let (Some(start_u), Some(exp_u)) = (parse_rfc3339_to_unix(&starts_at), parse_rfc3339_to_unix(&expires_at)) else {
-        return err_resp(&HubError::unprocessable("command_invalid"));
-    };
-    if exp_u <= start_u {
-        return err_resp(&HubError::unprocessable("command_window_invalid"));
-    }
-    let cmd_id = body.get("command_id").and_then(Value::as_str).map(String::from)
-        .unwrap_or_else(|| format!("cmd-{}", &sha256_hex(format!("{inst_id}:{kind}:{}", format_utc_rfc3339_now()).as_bytes())[..12]));
-    let actor = crate::hub_security_helpers::resolve_request_actor(&st, req_principal.as_ref());
-    let rec = LifecycleCommandRecord {
-        command_id: cmd_id.clone(),
-        installation_id: inst_id.clone(),
-        kind: kind.to_string(),
-        actor,
-        reason: body.get("reason").and_then(Value::as_str).unwrap_or("operator command").to_string(),
-        scope: body.get("scope").and_then(Value::as_str).unwrap_or("installation").to_string(),
-        starts_at,
-        expires_at,
-        target_action_type: body.get("target_action_type").and_then(Value::as_str).map(String::from),
-        target_mode: body.get("target_mode").and_then(Value::as_str).map(String::from),
-        target_autonomy: body.get("target_autonomy").and_then(Value::as_str).map(String::from),
-        engage_kill_switch: body.get("engage_kill_switch").and_then(Value::as_bool).unwrap_or(false),
-        bypass_scopes: body.get("bypass_scopes").and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default(),
-        override_count: 1,
-    };
-    let res = st.mutate_and_persist(|draft| {
-        if !draft.installations.contains_key(&inst_id) { return Err(HubError::not_found("unknown_installation")); }
-        draft.commands.push(rec.clone());
-        LifecycleHubState::append_audit(draft, "lifecycle_command_issued", &inst_id, &cmd_id);
-        Ok(())
-    });
-    if let Err(e) = res { return err_resp(&e); }
-    json_resp(StatusCode::CREATED, &json!(rec))
 }
 
 async fn handle_get_confirmations(State(st): State<Arc<LifecycleHubState>>) -> Response {
@@ -1358,9 +1402,9 @@ async fn handle_post_confirmation_proposal(
             delete_count: body.get("delete_count").and_then(Value::as_u64).unwrap_or(0),
             affected_addresses: body.get("affected_addresses").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect()).unwrap_or_default(),
-            foundation_ownership_verified: body.get("foundation_ownership_verified").and_then(Value::as_bool).unwrap_or(true),
-            within_local_envelope: body.get("within_local_envelope").and_then(Value::as_bool).unwrap_or(true),
-            dry_run_succeeded: body.get("dry_run_succeeded").and_then(Value::as_bool).unwrap_or(true),
+            foundation_ownership_verified: body.get("foundation_ownership_verified").and_then(Value::as_bool).unwrap_or(false),
+            within_local_envelope: body.get("within_local_envelope").and_then(Value::as_bool).unwrap_or(false),
+            dry_run_succeeded: body.get("dry_run_succeeded").and_then(Value::as_bool).unwrap_or(false),
             status: String::from("pending"),
             created_at: format_utc_rfc3339_now(),
             decided_by: None,
@@ -1453,7 +1497,6 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
     state: Arc<LifecycleHubState>,
     defaults: BootstrapDefaults,
 ) -> Router {
-    let is_remote = state.remote_policy.is_remote_mode();
     let app = Router::new()
         .route("/healthz", get(handle_healthz).head(handle_healthz))
         .route("/readyz", get(handle_readyz).head(handle_readyz))
@@ -1497,7 +1540,10 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
         .route("/v1/installations/{installation_id}/application-binding", get(handle_get_execution_settings).post(handle_post_execution_settings))
         .route("/v1/installations/{installation_id}/channel", post(handle_update_installation_channel))
         .route("/v1/installations/{installation_id}/recompute", post(handle_recompute))
-        .route("/v1/installations/{installation_id}/commands", post(handle_post_command))
+        .route("/v1/installations/{installation_id}/commands", post(crate::hub_lifecycle_commands::handle_post_command))
+        .route("/v1/installations/{installation_id}/commands/active", get(crate::hub_lifecycle_commands::handle_get_active_commands))
+        .route("/v1/installations/{installation_id}/rotate-key", post(crate::hub_installation_admin::handle_rotate_installation_key))
+        .route("/v1/installations/{installation_id}/decommission", post(crate::hub_installation_admin::handle_decommission_installation))
         .route("/v1/installations/{installation_id}/plans/{plan_id}/confirmations", post(handle_post_confirmation_proposal))
         .route("/v1/installations/{installation_id}/plans/{plan_id}/confirmations/decision", post(handle_post_confirmation_decision))
         .route("/v1/installations/{installation_id}/configuration-keys", get(handle_config_keys_status))
@@ -1529,16 +1575,15 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
         .route("/v1/catalog/releases", get(handle_catalog_releases))
         .route("/v1/catalog/local-channels", get(handle_local_channels_get).post(handle_local_channels_post))
         .with_state(Arc::clone(&state));
-    // P1-22: Migrated compat routes are disabled in remote mode and strictly wrapped inside
-    // `lifecycle_hub_guard_middleware` in local mode so they can never bypass host/auth guards.
-    let app = if is_remote {
-        app
-    } else {
-        app.merge(fdai_http_runtime::build_migrated_routes_router(
-            crate::build_service_http_router,
-        ))
-    };
+    // W7-18: the migrated stub router (`/migrated/routes`) is no longer exposed in any mode; the
+    // real router above is the only HTTP surface (its routes are enumerated in
+    // `hub_route_policy::HUB_ROUTE_POLICY`).
+    let limiter = crate::hub_rate_limit::HubRateLimiter::from_env();
     app.layer(fdai_http_runtime::axum::middleware::from_fn_with_state(
+        limiter,
+        crate::hub_rate_limit::rate_limit_middleware,
+    ))
+    .layer(fdai_http_runtime::axum::middleware::from_fn_with_state(
         state,
         lifecycle_hub_guard_middleware,
     ))
@@ -1595,3 +1640,7 @@ mod tests;
 #[cfg(test)]
 #[path = "hub_security_tests.rs"]
 mod security_tests;
+
+#[cfg(test)]
+#[path = "hub_w2_tests.rs"]
+mod w2_tests;

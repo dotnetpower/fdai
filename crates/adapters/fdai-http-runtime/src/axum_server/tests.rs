@@ -445,3 +445,66 @@ async fn executor_boundary_rejects_generic_internal_token_and_requires_dedicated
 
     srv.abort();
 }
+
+#[tokio::test]
+async fn hub_fallback_serves_only_static_spa_and_404s_console_routes() {
+    use http_body_util::BodyExt as _;
+    use hyper_util::client::legacy::Client;
+    use hyper_util::rt::TokioExecutor;
+
+    let tmp_dir = std::env::temp_dir().join(format!("fdai_hub_fallback_{}", std::process::id()));
+    let _ = fs::create_dir_all(tmp_dir.join("assets"));
+    let _ = fs::write(tmp_dir.join("index.html"), "<html>hub-spa</html>");
+    let _ = fs::write(tmp_dir.join("assets/app.js"), "console.log(1)");
+    let cfg = ServerRuntimeConfig {
+        service_id: String::from("hub"),
+        host: String::from("127.0.0.1"),
+        port: 0,
+        static_dir: Some(tmp_dir.clone()),
+        cors_allow_origins: Vec::new(),
+        entitlement_notice: String::from("not-activated"),
+        console_runtime_config_json: None,
+    };
+    let auth = OperatorAuthenticator::new(AuthMode::FailClosedUnconfigured);
+    let app = build_axum_router_with_routes(cfg, CompatRouter::new(), auth, Router::new());
+    let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else { return };
+    let Ok(addr) = listener.local_addr() else { return };
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<http_body_util::Full<hyper::body::Bytes>>();
+    let send = |method: &'static str, path: &'static str, accept: &'static str| {
+        let client = client.clone();
+        async move {
+            let req = hyper::Request::builder()
+                .method(method)
+                .uri(format!("http://127.0.0.1:{}{path}", addr.port()))
+                .header("accept", accept)
+                .header("content-type", "application/json")
+                .body(http_body_util::Full::new(hyper::body::Bytes::from_static(b"{}")))
+                .expect("req");
+            let resp = client.request(req).await.expect("resp");
+            let status = resp.status();
+            let body = resp.into_body().collect().await.map(|c| c.to_bytes().to_vec()).unwrap_or_default();
+            (status, String::from_utf8_lossy(&body).to_string())
+        }
+    };
+    let (s, b) = send("GET", "/", "text/html").await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(b.contains("hub-spa"));
+    let (s, _) = send("GET", "/assets/app.js", "*/*").await;
+    assert_eq!(s, StatusCode::OK);
+    for (method, path) in [
+        ("PUT", "/runtime/settings"),
+        ("POST", "/chat/stream"),
+        ("GET", "/chat/health"),
+        ("GET", "/local-auth/me"),
+        ("POST", "/incidents/i1/interventions"),
+        ("GET", "/runtime/settings"),
+    ] {
+        let (s, b) = send(method, path, "application/json").await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{method} {path} -> {b}");
+    }
+    srv.abort();
+    let _ = fs::remove_dir_all(&tmp_dir);
+}

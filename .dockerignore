@@ -51,6 +51,8 @@ scripts/
 !scripts/deployment/azure/deploy-lifecycle-hub-azure.sh
 !scripts/deployment/azure/console-installation-licensing.sh
 !scripts/deployment/azure/update-console-azure.sh
+!scripts/deployment/azure/lib/
+!scripts/deployment/azure/lib/**
 !scripts/deployment/azure/run_inventory_network_certification_migrations.py
 !scripts/deployment/local/materialize-authoritative-catalogs.py
 # alembic migrations ARE shipped in the runtime image so a one-off
@@ -81,5 +83,9 @@ __pycache__/
 **/.uv_cache/
 **/.cache/
 **/dist/
+# Host-installed dependencies must never enter the build context; images run
+# `npm ci` themselves (avoids ~100MB+ uploads and clobbering clean installs).
+node_modules/
+**/node_modules/
 .coverage
 htmlcov/

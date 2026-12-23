@@ -1,21 +1,14 @@
 //! Lifecycle Hub live Release Hub integration, TUF/Ed25519 catalog adoption, local channels, and governance sub-APIs.
 
 use crate::hub_state::{
-    compute_settings_digest, is_valid_installation_id, sha256_hex,
-    AcceptedCatalogRelease, AcceptedCatalogState, EntityRecord, HubError, InstallationRecord,
+    is_valid_installation_id, sha256_hex,
+    AcceptedCatalogRelease, AcceptedCatalogState, HubError,
     LifecycleHubState, PersistedLifecycleHubData, MAX_CATALOG_BYTES,
 };
 use fdai_http_runtime::format_utc_rfc3339_now;
-use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
-use fdai_http_runtime::hyper::body::Bytes;
-use fdai_http_runtime::hyper::{HeaderMap, Request as HyperRequest};
-use fdai_http_runtime::hyper_util::client::legacy::Client;
-use fdai_http_runtime::ServiceHttpConnector;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
-use std::sync::{OnceLock, RwLock};
-use std::time::Duration;
 
 fn channel_order_rank(channel: &str) -> (usize, &str) {
     let rank = match channel {
@@ -108,141 +101,7 @@ pub fn normalize_release_hub_endpoint(raw: &str) -> Result<String, HubError> {
     Ok(norm)
 }
 
-#[derive(Clone)]
-struct CachedHttpGetEntry {
-    etag: String,
-    headers: HeaderMap,
-    body: Vec<u8>,
-}
-
-const MAX_HTTP_ETAG_CACHE_ENTRIES: usize = 64;
-
-static SHARED_RELEASE_HUB_CLIENT: OnceLock<Client<ServiceHttpConnector, Full<Bytes>>> = OnceLock::new();
-static HTTP_ETAG_CACHE: OnceLock<RwLock<BTreeMap<String, CachedHttpGetEntry>>> = OnceLock::new();
-
-fn shared_release_hub_client() -> &'static Client<ServiceHttpConnector, Full<Bytes>> {
-    SHARED_RELEASE_HUB_CLIENT.get_or_init(|| {
-        fdai_http_runtime::build_service_http_client::<Full<Bytes>>(
-            Duration::from_secs(5),
-            8,
-            Duration::from_secs(90),
-        )
-    })
-}
-
-fn http_etag_cache() -> &'static RwLock<BTreeMap<String, CachedHttpGetEntry>> {
-    HTTP_ETAG_CACHE.get_or_init(|| RwLock::new(BTreeMap::new()))
-}
-
-pub async fn fetch_http_get_bounded(url: &str, max_bytes: usize) -> Result<(u16, HeaderMap, Vec<u8>), HubError> {
-    crate::hub_security_helpers::validate_outbound_url_ssrf(url).await?;
-    let client = shared_release_hub_client();
-    let bearer = if crate::hub_security_helpers::should_attach_release_hub_bearer(url) {
-        std::env::var("FDAI_RELEASE_HUB_BEARER_TOKEN")
-            .ok()
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty() && !t.bytes().any(|b| b < 32 || b == 127))
-    } else {
-        None
-    };
-    let cache_key = match bearer.as_deref() {
-        Some(tok) => format!("{url}|{}", sha256_hex(tok.as_bytes())),
-        None => url.to_string(),
-    };
-    let cached_entry = http_etag_cache()
-        .read()
-        .ok()
-        .and_then(|g| g.get(&cache_key).cloned());
-    let mut builder = HyperRequest::builder()
-        .method("GET")
-        .uri(url)
-        .header("accept", "application/json")
-        .header("accept-encoding", "gzip")
-        .header("user-agent", "fdai-lifecycle-hub/1.0");
-    if let Some(ref entry) = cached_entry {
-        builder = builder.header("if-none-match", &entry.etag);
-    }
-    if let Some(ref trimmed) = bearer {
-        builder = builder.header("authorization", format!("Bearer {trimmed}"));
-    }
-    let req = builder
-        .body(Full::new(Bytes::new()))
-        .map_err(|_| HubError::unavailable("release_hub_unreachable"))?;
-    let is_loopback_target = url.starts_with("http://127.0.0.1")
-        || url.starts_with("http://localhost")
-        || url.starts_with("http://[::1]");
-    let connect_timeout = if is_loopback_target {
-        Duration::from_millis(1500)
-    } else {
-        Duration::from_secs(5)
-    };
-    let resp = tokio::time::timeout(connect_timeout, client.request(req))
-        .await
-        .map_err(|_| HubError::unavailable("release_hub_timeout"))?
-        .map_err(|_| HubError::unavailable("release_hub_unreachable"))?;
-    let status = resp.status().as_u16();
-    if status == 304 {
-        if let Some(entry) = cached_entry {
-            if entry.body.len() <= max_bytes {
-                let mut merged = entry.headers;
-                for (k, v) in resp.headers() {
-                    if !matches!(k.as_str(), "content-length" | "content-encoding") {
-                        merged.insert(k.clone(), v.clone());
-                    }
-                }
-                return Ok((200, merged, entry.body));
-            }
-        }
-    }
-    if (300..400).contains(&status) && status != 304 {
-        return Err(HubError::unavailable("release_hub_redirect_blocked"));
-    }
-    let mut headers = resp.headers().clone();
-    let is_gzip = headers
-        .get("content-encoding")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|p| p.trim().eq_ignore_ascii_case("gzip")));
-    let limited = Limited::new(resp.into_body(), max_bytes);
-    let collected = tokio::time::timeout(Duration::from_secs(5), limited.collect())
-        .await
-        .map_err(|_| HubError::unavailable("release_hub_timeout"))?
-        .map_err(|_| HubError::unavailable("release_hub_response_too_large"))?;
-    let raw_bytes = collected.to_bytes().to_vec();
-    let bytes = if is_gzip {
-        headers.remove("content-encoding");
-        headers.remove("content-length");
-        fdai_http_runtime::gunzip_bytes_bounded(&raw_bytes, max_bytes)
-            .map_err(|_| HubError::unavailable("release_hub_response_too_large"))?
-    } else {
-        raw_bytes
-    };
-    if status == 200 && bytes.len() <= MAX_CATALOG_BYTES {
-        if let Some(etag) = headers
-            .get("etag")
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && s.len() <= 256)
-            .map(str::to_string)
-        {
-            if let Ok(mut guard) = http_etag_cache().write() {
-                if guard.len() >= MAX_HTTP_ETAG_CACHE_ENTRIES && !guard.contains_key(&cache_key) {
-                    if let Some(first_key) = guard.keys().next().cloned() {
-                        guard.remove(&first_key);
-                    }
-                }
-                guard.insert(
-                    cache_key,
-                    CachedHttpGetEntry {
-                        etag,
-                        headers: headers.clone(),
-                        body: bytes.clone(),
-                    },
-                );
-            }
-        }
-    }
-    Ok((status, headers, bytes))
-}
+pub use crate::hub_outbound_http::fetch_http_get_bounded;
 
 pub(crate) fn is_valid_sha256_digest(raw: &str) -> bool {
     let Some(hex) = raw.strip_prefix("sha256:") else {
@@ -792,6 +651,11 @@ pub fn compute_catalog_diff(
     })
 }
 
+/// Verify (signature/pin, freshness, digests, revision floor, TUF) and adopt a catalog export.
+///
+/// `tuf_evidence` MUST be supplied (and verified for this exact export) whenever a catalog key
+/// is pinned; floors and root keys ratchet only from that evidence (W2-9).
+#[allow(clippy::too_many_arguments)]
 pub fn adopt_export_into_state(
     st: &LifecycleHubState,
     data: &mut PersistedLifecycleHubData,
@@ -800,6 +664,7 @@ pub fn adopt_export_into_state(
     key_id_hdr: Option<&str>,
     actor: &str,
     reason: &str,
+    tuf_evidence: Option<&crate::hub_catalog_tuf::TufEvidence>,
 ) -> Result<(AcceptedCatalogState, Vec<Value>), HubError> {
     let doc: Value = serde_json::from_slice(raw_bytes).map_err(|_| HubError::unprocessable("invalid_catalog_export"))?;
     let rev = doc.get("revision").and_then(Value::as_u64).ok_or_else(|| HubError::unprocessable("invalid_catalog_export"))?;
@@ -812,28 +677,7 @@ pub fn adopt_export_into_state(
         return Err(HubError::conflict("catalog_expired"));
     }
     let export_sha = sha256_hex(raw_bytes);
-
-    if let Some(ref pinned_pk) = data.catalog_trust.trusted_public_key_b64 {
-        if let Some(ref pinned_kid) = data.catalog_trust.trusted_key_id {
-            if let Some(hdr_kid) = key_id_hdr {
-                if hdr_kid != pinned_kid {
-                    return Err(HubError::conflict("untrusted_catalog_key_id"));
-                }
-            }
-        }
-        if !LifecycleHubState::verify_ed25519_b64(pinned_pk, raw_bytes, sig_b64) {
-            return Err(HubError::conflict("catalog_signature_invalid"));
-        }
-    } else {
-        let pin_matches = data
-            .catalog_trust
-            .approved_sha256
-            .as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case(export_sha.as_str()));
-        if !pin_matches {
-            return Err(HubError::conflict("catalog_trust_not_configured"));
-        }
-    }
+    crate::hub_catalog_tuf::verify_export_against_trust(&data.catalog_trust, raw_bytes, sig_b64, key_id_hdr)?;
     if !export_releases_have_valid_digests(&doc) {
         return Err(HubError::unprocessable("invalid_image_digest"));
     }
@@ -841,7 +685,11 @@ pub fn adopt_export_into_state(
         if rev < cur.revision {
             return Err(HubError::conflict("catalog_rollback_blocked"));
         }
+        if rev == cur.revision && !cur.sha256.eq_ignore_ascii_case(&export_sha) {
+            return Err(HubError::conflict("catalog_revision_reused"));
+        }
     }
+    crate::hub_catalog_tuf::require_and_ratchet_tuf(&mut data.catalog_trust, tuf_evidence, &export_sha, rev)?;
     let releases = parse_export_releases(&doc);
     let mut channels = BTreeMap::new();
     if let Some(ch_obj) = doc.get("channels").and_then(Value::as_object) {
@@ -859,8 +707,6 @@ pub fn adopt_export_into_state(
         channels,
     };
     data.accepted_catalog = Some(accepted.clone());
-    data.catalog_trust.snapshot_version = data.catalog_trust.snapshot_version.max(rev);
-    data.catalog_trust.timestamp_version = data.catalog_trust.timestamp_version.max(rev);
     let now_s = format_utc_rfc3339_now();
     data.update_events.push(json!({
         "action": "adopted",
@@ -882,157 +728,87 @@ pub fn adopt_export_into_state(
     Ok((accepted, plan_outcomes))
 }
 
+/// `/v1/release-hub/provision` (W2-3): target an *already enrolled* installation at a release
+/// from the verified Release Hub export. The export is adopted through
+/// [`adopt_export_into_state`] (revision floor, same-revision SHA binding, TUF, recall state) when
+/// it differs from the accepted catalog; the installation record is never created here and the
+/// signed catalog's channel membership is never mutated.
+#[allow(clippy::too_many_arguments)]
 pub fn provision_from_release_catalog(
     st: &LifecycleHubState,
     data: &mut PersistedLifecycleHubData,
     endpoint: &str,
-    catalog_doc: &Value,
+    raw_bytes: &[u8],
+    sig_b64: &str,
+    key_id_hdr: Option<&str>,
+    actor: &str,
     body: &Map<String, Value>,
+    tuf_evidence: Option<&crate::hub_catalog_tuf::TufEvidence>,
 ) -> Result<Value, HubError> {
     let inst_id = body.get("installation_id").and_then(Value::as_str).unwrap_or("").trim();
     if !is_valid_installation_id(inst_id) {
         return Err(HubError::unprocessable("release_hub_provision_invalid"));
     }
-    let rel_id = body.get("release_id").and_then(Value::as_str).unwrap_or("").trim();
-    let channel = body
-        .get("channel")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("RELEASE_CANDIDATE");
-    if !st.is_channel_allowed(channel) {
-        return Err(HubError::new(403, "dev_channel_requires_vendor_key"));
+    let rel_id = body.get("release_id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if rel_id.is_empty() {
+        return Err(HubError::unprocessable("release_hub_provision_invalid"));
     }
-    let region = body.get("region").and_then(Value::as_str).unwrap_or("koreacentral").trim();
-    let releases = catalog_doc.get("releases").and_then(Value::as_array).ok_or_else(|| HubError::conflict("release_not_found"))?;
-    let rel = releases
+    let Some(inst) = data.installations.get(inst_id) else {
+        return Err(HubError::conflict("installation_not_enrolled"));
+    };
+    if inst.enrollment != "enrolled" {
+        return Err(HubError::conflict("installation_not_enrolled"));
+    }
+    if let Some(ch) = body.get("channel").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+        if !st.is_channel_allowed(ch) {
+            return Err(HubError::new(403, "dev_channel_requires_vendor_key"));
+        }
+        if ch != inst.channel {
+            return Err(HubError::conflict("installation_channel_mismatch"));
+        }
+    }
+    let catalog_doc: Value = serde_json::from_slice(raw_bytes).map_err(|_| HubError::unavailable("release_hub_invalid_catalog"))?;
+    let export_sha = sha256_hex(raw_bytes);
+    let already_accepted = data
+        .accepted_catalog
+        .as_ref()
+        .is_some_and(|c| c.sha256.eq_ignore_ascii_case(&export_sha));
+    if already_accepted {
+        crate::hub_catalog_tuf::verify_export_against_trust(&data.catalog_trust, raw_bytes, sig_b64, key_id_hdr)?;
+    } else {
+        adopt_export_into_state(st, data, raw_bytes, sig_b64, key_id_hdr, actor, "release-hub-provision", tuf_evidence)?;
+    }
+    let accepted = data.accepted_catalog.as_ref().ok_or_else(|| HubError::conflict("release_not_found"))?;
+    let accepted_rel = accepted
+        .releases
         .iter()
-        .find(|r| r.get("id").and_then(Value::as_str) == Some(rel_id))
+        .find(|r| r.release_id == rel_id)
         .ok_or_else(|| HubError::conflict("release_not_found"))?;
-    if derive_release_state(rel) == "recalled" {
+    if accepted_rel.recalled {
         return Err(HubError::conflict("release_recalled"));
     }
-    let manifest_val = parse_release_manifest_json(rel);
-    let (images, component_digests) = extract_manifest_images(&manifest_val);
-    let detail = extract_release_detail_summary(rel);
-    let source_commit = manifest_val
-        .get("source_commit")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let platform_tag = manifest_val
-        .get("platform_tag")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let schema_target = manifest_val
-        .get("schema_target")
-        .and_then(Value::as_u64)
-        .or(Some(1));
-    let schema_range = manifest_val.get("schema_range").cloned();
-    let raw_rel_channels: Vec<String> = rel
-        .get("channels")
-        .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(String::from).collect())
-        .unwrap_or_default();
     if !st.dev_channel_enabled
-        && !raw_rel_channels.is_empty()
-        && raw_rel_channels.iter().all(|c| c.eq_ignore_ascii_case("DEV"))
+        && !accepted_rel.channels.is_empty()
+        && accepted_rel.channels.iter().all(|c| c.eq_ignore_ascii_case("DEV"))
     {
         return Err(HubError::new(403, "dev_channel_requires_vendor_key"));
     }
-    let rel_channels: Vec<String> = if raw_rel_channels.is_empty() {
-        vec![channel.to_string()]
-    } else if st.dev_channel_enabled {
-        raw_rel_channels
-    } else {
-        raw_rel_channels
-            .into_iter()
-            .filter(|c| !c.eq_ignore_ascii_case("DEV"))
-            .collect()
-    };
+    let rel_doc = catalog_doc
+        .get("releases")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.iter().find(|r| r.get("id").and_then(Value::as_str) == Some(rel_id.as_str())))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let manifest_val = parse_release_manifest_json(&rel_doc);
+    let (_, component_digests) = extract_manifest_images(&manifest_val);
+    let detail = extract_release_detail_summary(&rel_doc);
+    let channel = data.installations.get(inst_id).map(|i| i.channel.clone()).unwrap_or_default();
+    if let Some(inst) = data.installations.get_mut(inst_id) {
+        inst.approved_target_release = Some(rel_id.clone());
+    }
     let now_s = format_utc_rfc3339_now();
-    if !data.installations.contains_key(inst_id) {
-        let cfg_dig = sha256_hex(format!("cfg:{inst_id}:{rel_id}").as_bytes());
-        let set_dig = compute_settings_digest(None, &[], 60);
-        data.installations.insert(inst_id.to_string(), InstallationRecord {
-            installation_id: inst_id.to_string(),
-            enrollment: String::from("enrolled"),
-            installation_key_id: sha256_hex(inst_id.as_bytes())[..16].to_string(),
-            installation_public_key_b64: None,
-            channel: channel.to_string(),
-            version_range: String::from("*"),
-            region: region.to_string(),
-            allowed_regions: vec![region.to_string()],
-            windows: Vec::new(),
-            plan_duration_minutes: 60,
-            upgrade_policy: String::from("auto"),
-            approved_target_release: None,
-            product: None,
-            settings_digest: set_dig,
-            configuration_digest: cfg_dig,
-            reported_at: now_s.clone(),
-            schema_revision: 1,
-            current_release: None,
-            health: Some(String::from("unknown")),
-            entities: vec![EntityRecord {
-                entity_id: format!("{inst_id}-core"),
-                kind: String::from("application"),
-                managed: true,
-                ownership_gap: None,
-                release_id: None,
-                health: Some(String::from("unknown")),
-            }],
-            suppressions: Vec::new(),
-            last_evaluation: None,
-            plan_sequence: 0,
-            console_url: None,
-            current_edition: None,
-            desired_edition: None,
-            approved_target_edition: None,
-            allow_trial_watermark_upgrade: false,
-            override_maintenance_window: false,
-            desired_stencil_panels: Vec::new(),
-            database_mode: None,
-            entitlement_status: None,
-            observed_workloads: vec![
-                String::from("core-control-plane"),
-                String::from("operator-service"),
-                String::from("console-v1"),
-            ],
-        });
-    }
-    let accepted_rel = AcceptedCatalogRelease {
-        release_id: rel_id.to_string(),
-        digest: rel.get("digest").and_then(Value::as_str).unwrap_or("").to_string(),
-        source_commit,
-        platform_tag,
-        channels: rel_channels,
-        schema_target,
-        schema_range,
-        images,
-        source_registry: extract_manifest_source_registry(&manifest_val),
-        recall_notices: Vec::new(),
-        recalled: false,
-    };
-    let cat = data.accepted_catalog.get_or_insert_with(|| AcceptedCatalogState {
-        revision: catalog_doc.get("revision").and_then(Value::as_u64).unwrap_or(1),
-        sha256: catalog_doc.get("export_sha256").and_then(Value::as_str).unwrap_or("").to_string(),
-        expires_at: catalog_doc.get("expires_at").and_then(Value::as_str).unwrap_or(&now_s).to_string(),
-        releases: Vec::new(),
-        channels: BTreeMap::new(),
-    });
-    if let Some(existing) = cat.releases.iter_mut().find(|r| r.release_id == rel_id) {
-        *existing = accepted_rel;
-    } else {
-        cat.releases.push(accepted_rel);
-    }
-    let ch_list = cat.channels.entry(channel.to_string()).or_default();
-    if !ch_list.contains(&rel_id.to_string()) {
-        ch_list.push(rel_id.to_string());
-    }
     let eval = st.evaluate_and_plan_locked(data, inst_id)?;
-    LifecycleHubState::append_audit(data, "release_hub_provision", inst_id, rel_id);
+    LifecycleHubState::append_audit(data, "release_hub_provision", inst_id, &format!("{rel_id}:by={actor}"));
     Ok(json!({
         "installation_id": inst_id,
         "release_id": rel_id,
@@ -1048,102 +824,6 @@ pub fn provision_from_release_catalog(
         "plan_issued_at": now_s,
         "apply_required": true,
         "effect_verified": false,
-    }))
-}
-
-pub async fn fetch_and_verify_tuf_metadata(
-    endpoint: &str,
-    pinned_pk: Option<&str>,
-    trust: &crate::hub_state::CatalogTrustState,
-    expected_export_sha256: &str,
-    expected_export_revision: u64,
-) -> Option<Value> {
-    let pk = pinned_pk.map(str::trim).filter(|s| !s.is_empty())?;
-    let (status, _, bytes) = fetch_http_get_bounded(&format!("{endpoint}/v1/catalog/metadata"), MAX_CATALOG_BYTES).await.ok()?;
-    if status != 200 { return None; }
-    let doc: Value = serde_json::from_slice(&bytes).ok()?;
-    let root_signed = doc.get("root").and_then(|r| r.get("signed"))?;
-    let snap_signed = doc.get("snapshot").and_then(|r| r.get("signed"))?;
-    let ts_signed = doc.get("timestamp").and_then(|r| r.get("signed"))?;
-    let tgt_signed = doc.get("targets").and_then(|r| r.get("signed"))?;
-
-    let check_role = |role_name: &str| -> bool {
-        let Some(role) = doc.get(role_name) else { return false; };
-        let Some(signed) = role.get("signed") else { return false; };
-        let Some(sig) = role.get("signature").and_then(Value::as_str) else { return false; };
-        LifecycleHubState::verify_ed25519_b64(pk, &crate::hub_state::canonical_json_bytes(signed), sig)
-    };
-    let sigs_ok = check_role("root") && check_role("targets") && check_role("snapshot") && check_role("timestamp");
-    let root_ver = root_signed.get("version").and_then(Value::as_u64).unwrap_or(0);
-    let tgt_ver = tgt_signed.get("version").and_then(Value::as_u64).unwrap_or(0);
-    let snap_ver = snap_signed.get("version").and_then(Value::as_u64).unwrap_or(0);
-    let ts_ver = ts_signed.get("version").and_then(Value::as_u64).unwrap_or(0);
-    let max_recall = tgt_signed.get("max_recall_sequence").and_then(Value::as_u64).unwrap_or(0);
-    let floor_ok = root_ver >= trust.root_version
-        && snap_ver >= trust.snapshot_version
-        && ts_ver >= trust.timestamp_version
-        && max_recall >= trust.max_recall_sequence;
-    let now_u = crate::hub_state::now_unix_secs();
-    let is_fresh = |signed: &Value| -> bool {
-        signed
-            .get("expires_at")
-            .and_then(Value::as_str)
-            .and_then(crate::hub_state::parse_rfc3339_to_unix)
-            .is_some_and(|exp_u| exp_u > now_u)
-    };
-    let expired = !(is_fresh(root_signed)
-        && is_fresh(tgt_signed)
-        && is_fresh(snap_signed)
-        && is_fresh(ts_signed));
-
-    let expected_snap_sha = sha256_hex(&crate::hub_state::canonical_json_bytes(snap_signed));
-    let expected_tgt_sha = sha256_hex(&crate::hub_state::canonical_json_bytes(tgt_signed));
-    let ts_to_snap_ok = ts_signed.get("snapshot_version").and_then(Value::as_u64) == Some(snap_ver)
-        && ts_signed
-            .get("snapshot_sha256")
-            .and_then(Value::as_str)
-            .is_some_and(|h| h.eq_ignore_ascii_case(&expected_snap_sha));
-    let snap_to_tgt_ok = snap_signed.get("targets_version").and_then(Value::as_u64) == Some(tgt_ver)
-        && snap_signed
-            .get("targets_sha256")
-            .and_then(Value::as_str)
-            .is_some_and(|h| h.eq_ignore_ascii_case(&expected_tgt_sha));
-    let chain_ok = ts_to_snap_ok && snap_to_tgt_ok;
-
-    let export_binding_ok = tgt_signed
-        .get("export_sha256")
-        .and_then(Value::as_str)
-        .is_some_and(|h| h.eq_ignore_ascii_case(expected_export_sha256))
-        && tgt_ver == expected_export_revision.max(1);
-
-    let verified = sigs_ok && floor_ok && !expired && chain_ok && export_binding_ok;
-    let reason = if !sigs_ok {
-        "tuf_signature_invalid"
-    } else if expired {
-        "tuf_metadata_expired"
-    } else if !floor_ok {
-        "tuf_rollback_detected"
-    } else if !chain_ok {
-        "tuf_chain_hash_mismatch"
-    } else if !export_binding_ok {
-        "tuf_export_binding_mismatch"
-    } else {
-        "verified"
-    };
-    Some(json!({
-        "mode": "tuf",
-        "verified": verified,
-        "reason": reason,
-        "root": {"version": root_ver, "expires_at": root_signed.get("expires_at")},
-        "targets": {"version": tgt_ver, "expires_at": tgt_signed.get("expires_at")},
-        "snapshot": {"version": snap_ver, "expires_at": snap_signed.get("expires_at")},
-        "timestamp": {"version": ts_ver, "expires_at": ts_signed.get("expires_at")},
-        "expired": expired,
-        "root_rotation": root_ver > trust.root_version && trust.root_version > 0,
-        "previous_root_version": trust.root_version,
-        "max_recall_sequence": max_recall,
-        "allowed_plan_types": ["upgrade"],
-        "demote_operator_overrides_to_shadow": false,
     }))
 }
 
@@ -1436,11 +1116,18 @@ mod tests {
         assert_eq!(customer_preview["release_count"], 0);
         assert!(customer_preview["channels"].get("DEV").is_none());
 
+        let export_raw = crate::hub_state::canonical_json_bytes(&export_doc);
+        let pin_trust = |data: &mut PersistedLifecycleHubData, raw: &[u8]| {
+            data.catalog_trust.approved_sha256 = Some(sha256_hex(raw));
+            data.catalog_trust.approved_revision = 7;
+        };
         let customer_st = LifecycleHubState::open_ephemeral_with_dev_channel("https://hub.msfdai.com", false);
         let mut customer_data = PersistedLifecycleHubData::fresh(
             String::from("https://hub.msfdai.com"),
             String::from("test"),
         );
+        pin_trust(&mut customer_data, &export_raw);
+        customer_data.installations.insert(String::from("inst-demo"), test_installation("inst-demo", "DEV"));
         let mut customer_body = Map::new();
         customer_body.insert(String::from("installation_id"), json!("inst-demo"));
         customer_body.insert(String::from("release_id"), json!("0.5.0"));
@@ -1449,8 +1136,12 @@ mod tests {
             &customer_st,
             &mut customer_data,
             "https://hub.msfdai.com",
-            &export_doc,
+            &export_raw,
+            "",
+            None,
+            "op",
             &customer_body,
+            None,
         )
         .expect_err("customer mode must reject DEV provision");
         assert_eq!(dev_err.status, 403);
@@ -1461,26 +1152,102 @@ mod tests {
             String::from("https://hub.msfdai.com"),
             String::from("test"),
         );
+        pin_trust(&mut data, &export_raw);
         let mut body = Map::new();
         body.insert(String::from("installation_id"), json!("inst-demo"));
         body.insert(String::from("release_id"), json!("0.5.0"));
         body.insert(String::from("channel"), json!("DEV"));
-        let receipt = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &export_doc, &body)
-            .expect("provision succeeds from public export");
+        // W2-3: provision never creates installation records.
+        let err = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &export_raw, "", None, "op", &body, None)
+            .expect_err("unenrolled installation must be rejected");
+        assert_eq!(err.code, "installation_not_enrolled");
+        assert!(data.installations.is_empty());
+        assert!(data.accepted_catalog.is_none());
+
+        data.installations.insert(String::from("inst-demo"), test_installation("inst-demo", "DEV"));
+        let receipt = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &export_raw, "", None, "op", &body, None)
+            .expect("provision succeeds from verified export");
         assert_eq!(receipt["stencil_id"], "lite-observe-alert");
         assert_eq!(receipt["digest_verified"], true);
         assert_eq!(receipt["component_digests"]["operator-service"], dg_op);
         assert_eq!(receipt["enabled_panel_count"], 5);
         let accepted = data.accepted_catalog.as_ref().expect("accepted catalog populated");
+        assert_eq!(accepted.revision, 7);
         assert_eq!(accepted.releases[0].images.len(), 2, "must preserve build image digests");
         assert_eq!(accepted.releases[0].source_commit, "deadbeef");
+        assert_eq!(
+            data.installations.get("inst-demo").and_then(|i| i.approved_target_release.as_deref()),
+            Some("0.5.0")
+        );
 
-        // Recalled release via recalled_at must fail closed even without explicit state field.
+        // Unpinned (tampered) export bytes are rejected.
+        let mut tampered = export_doc.clone();
+        tampered["revision"] = json!(8);
+        let tampered_raw = crate::hub_state::canonical_json_bytes(&tampered);
+        let err = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &tampered_raw, "", None, "op", &body, None)
+            .expect_err("unpinned export must be rejected");
+        assert_eq!(err.code, "catalog_trust_not_configured");
+
+        // A recalled release (recalled_at) in a newer verified export fails closed.
         let mut recalled_doc = export_doc.clone();
+        recalled_doc["revision"] = json!(9);
         recalled_doc["releases"][0]["recalled_at"] = json!("2026-12-14T01:00:00Z");
-        let err = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &recalled_doc, &body)
+        let recalled_raw = crate::hub_state::canonical_json_bytes(&recalled_doc);
+        pin_trust(&mut data, &recalled_raw);
+        let err = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &recalled_raw, "", None, "op", &body, None)
             .expect_err("recalled release must be rejected");
         assert_eq!(err.code, "release_recalled");
+
+        // Revision floor: an older export (rev 7 < accepted 9) is blocked.
+        pin_trust(&mut data, &export_raw);
+        let err = provision_from_release_catalog(&st, &mut data, "https://hub.msfdai.com", &export_raw, "", None, "op", &body, None)
+            .expect_err("rollback must be rejected");
+        assert_eq!(err.code, "catalog_rollback_blocked");
+    }
+
+    fn test_installation(inst_id: &str, channel: &str) -> crate::hub_state::InstallationRecord {
+        crate::hub_state::InstallationRecord {
+            installation_id: inst_id.to_string(),
+            enrollment: String::from("enrolled"),
+            installation_key_id: String::from("k-test"),
+            installation_public_key_b64: None,
+            channel: channel.to_string(),
+            version_range: String::from("*"),
+            region: String::from("koreacentral"),
+            allowed_regions: vec![String::from("koreacentral")],
+            windows: Vec::new(),
+            plan_duration_minutes: 60,
+            upgrade_policy: String::from("auto"),
+            approved_target_release: None,
+            product: None,
+            settings_digest: crate::hub_state::compute_settings_digest(None, &[], 60),
+            configuration_digest: String::from("cfg"),
+            reported_at: String::from("2026-12-14T00:00:00Z"),
+            schema_revision: 1,
+            current_release: None,
+            health: Some(String::from("unknown")),
+            entities: vec![crate::hub_state::EntityRecord {
+                entity_id: format!("{inst_id}-core"),
+                kind: String::from("application"),
+                managed: true,
+                ownership_gap: None,
+                release_id: None,
+                health: Some(String::from("unknown")),
+            }],
+            suppressions: Vec::new(),
+            last_evaluation: None,
+            plan_sequence: 0,
+            console_url: None,
+            current_edition: None,
+            desired_edition: None,
+            approved_target_edition: None,
+            allow_trial_watermark_upgrade: false,
+            override_maintenance_window: false,
+            desired_stencil_panels: Vec::new(),
+            database_mode: None,
+            entitlement_status: None,
+            observed_workloads: vec![String::from("core-control-plane")],
+        }
     }
 
     #[test]

@@ -25,6 +25,9 @@ const AZ_PROBE_TIMEOUT_SECS: u64 = 5;
 #[path = "hub_bootstrap_stages.rs"]
 mod stages;
 pub use stages::*;
+#[path = "hub_bootstrap_proc.rs"]
+mod proc_run;
+pub use proc_run::*;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BootstrapExecutionRecord {
@@ -61,6 +64,15 @@ pub struct BootstrapExecutionRecord {
     pub resume_from_stage: Option<String>,
     #[serde(default)]
     pub stage_timings: Vec<BootstrapStageTiming>,
+    /// `deploy` (default, empty for legacy checkpoints) or `bind_hub_entra`.
+    #[serde(default)]
+    pub job_kind: String,
+    /// Spawned script process-group identity (persisted for restart-safe orphan detection).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_process: Option<ChildProcessInfo>,
+    /// Operator-facing result notes (e.g. AKS complete without ingress URL, policy not measured).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +80,8 @@ pub struct ExecCommandSpec {
     pub script_path: PathBuf,
     pub argv: Vec<String>,
     pub dry_run: bool,
+    /// Private materialized asset root (removed when the last spec clone drops after the run).
+    pub asset_root: Option<std::sync::Arc<MaterializedAssetRoot>>,
 }
 
 pub fn build_deploy_console_argv(
@@ -119,217 +133,14 @@ pub fn build_deploy_console_argv_with_edition(
     Ok(argv)
 }
 
-pub(crate) const EMBEDDED_DEPLOY_SCRIPT: &str =
-    include_str!("../../../scripts/deployment/azure/deploy-console-azure.sh");
-pub(crate) const EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT: &str =
-    include_str!("../../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh");
-
-fn ensure_private_bootstrap_dir() -> Result<PathBuf, &'static str> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static DIR_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    let base = std::env::temp_dir().join(format!("fdai-hub-bootstrap-{}", std::process::id()));
-    let is_safe_existing_dir = |p: &Path| -> bool {
-        let Ok(meta) = fs::symlink_metadata(p) else {
-            return false;
-        };
-        if meta.file_type().is_symlink() || !meta.is_dir() {
-            return false;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            if (meta.permissions().mode() & 0o077) != 0 {
-                return false;
-            }
-        }
-        true
-    };
-    if is_safe_existing_dir(&base) {
-        return Ok(base);
-    }
-    let create_private = |p: &Path| -> std::io::Result<()> {
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt as _;
-            builder.mode(0o700);
-        }
-        builder.create(p)
-    };
-    if create_private(&base).is_ok() && is_safe_existing_dir(&base) {
-        return Ok(base);
-    }
-    for _ in 0..8 {
-        let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let alt = std::env::temp_dir().join(format!(
-            "fdai-hub-bootstrap-{}-{}-{seq}",
-            std::process::id(),
-            now_unix_secs()
-        ));
-        if create_private(&alt).is_ok() && is_safe_existing_dir(&alt) {
-            return Ok(alt);
-        }
-    }
-    Err("deploy_script_materialize_failed")
-}
-
-fn write_file_atomic_with_mode(
-    dir: &Path,
-    filename: &str,
-    content: &[u8],
-    mode: u32,
-) -> Result<PathBuf, &'static str> {
-    use std::io::Write as _;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-
-    let target_path = dir.join(filename);
-    if let Ok(meta) = fs::symlink_metadata(&target_path) {
-        if !meta.file_type().is_symlink() && meta.is_file() {
-            let mode_ok = {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt as _;
-                    (meta.permissions().mode() & 0o777) == mode
-                }
-                #[cfg(not(unix))]
-                {
-                    let _ = mode;
-                    true
-                }
-            };
-            if mode_ok && fs::read(&target_path).is_ok_and(|existing| existing == content) {
-                return Ok(target_path);
-            }
-        }
-    }
-    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = dir.join(format!(".{filename}.{}.{seq}.tmp", std::process::id()));
-    let mut opts = fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        opts.mode(mode);
-    }
-    let mut file = opts
-        .open(&tmp_path)
-        .map_err(|_| "deploy_script_materialize_failed")?;
-    if file.write_all(content).is_err() || file.sync_all().is_err() {
-        let _ = fs::remove_file(&tmp_path);
-        return Err("deploy_script_materialize_failed");
-    }
-    drop(file);
-    if fs::rename(&tmp_path, &target_path).is_err() {
-        let _ = fs::remove_file(&tmp_path);
-        return Err("deploy_script_materialize_failed");
-    }
-    Ok(target_path)
-}
-
-fn materialize_embedded_script(
-    filename: &str,
-    content: &str,
-    extra_files: &[(&str, &str)],
-) -> Result<PathBuf, &'static str> {
-    let dir = ensure_private_bootstrap_dir()?;
-    let script_path = write_file_atomic_with_mode(&dir, filename, content.as_bytes(), 0o700)?;
-    for (extra_name, extra_content) in extra_files {
-        let _ = write_file_atomic_with_mode(&dir, extra_name, extra_content.as_bytes(), 0o600)?;
-    }
-    validate_script_file(&script_path)
-}
-
-fn materialize_embedded_deploy_script() -> Result<PathBuf, &'static str> {
-    materialize_embedded_script(
-        "deploy-console-azure.sh",
-        EMBEDDED_DEPLOY_SCRIPT,
-        &[(
-            "console-installation-licensing.sh",
-            include_str!("../../../scripts/deployment/azure/console-installation-licensing.sh"),
-        )],
-    )
-}
-
-fn materialize_embedded_lifecycle_hub_deploy_script() -> Result<PathBuf, &'static str> {
-    materialize_embedded_script(
-        "deploy-lifecycle-hub-azure.sh",
-        EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
-        &[],
-    )
-}
-
-fn local_script_matches_embedded(path: &Path, embedded: &str) -> bool {
-    fs::read_to_string(path)
-        .map(|content| content == embedded)
-        .unwrap_or(false)
-}
-
-fn use_local_scripts_override() -> bool {
-    std::env::var("FDAI_BOOTSTRAP_USE_LOCAL_SCRIPTS")
-        .ok()
-        .as_deref()
-        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes" | "YES"))
-}
-
-fn resolve_script_with_embedded_fallback(
-    explicit_env_var: &str,
-    candidates: &[&str],
-    embedded: &str,
-    materialize: fn() -> Result<PathBuf, &'static str>,
-) -> Result<PathBuf, &'static str> {
-    if let Ok(explicit) = std::env::var(explicit_env_var) {
-        let trimmed = explicit.trim();
-        if !trimmed.is_empty() {
-            return validate_script_file(&PathBuf::from(trimmed));
-        }
-    }
-    let allow_drifted_local = use_local_scripts_override();
-    for c in candidates {
-        if let Ok(valid) = validate_script_file(&PathBuf::from(c)) {
-            if allow_drifted_local || local_script_matches_embedded(&valid, embedded) {
-                return Ok(valid);
-            }
-        }
-    }
-    materialize()
-}
-
-pub fn resolve_lifecycle_hub_deploy_script_path() -> Result<PathBuf, &'static str> {
-    resolve_script_with_embedded_fallback(
-        "FDAI_BOOTSTRAP_LIFECYCLE_HUB_DEPLOY_SCRIPT",
-        &[
-            "scripts/deployment/azure/deploy-lifecycle-hub-azure.sh",
-            "../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh",
-            "../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh",
-        ],
-        EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
-        materialize_embedded_lifecycle_hub_deploy_script,
-    )
-}
-
-pub fn resolve_deploy_script_path() -> Result<PathBuf, &'static str> {
-    resolve_script_with_embedded_fallback(
-        "FDAI_BOOTSTRAP_DEPLOY_SCRIPT",
-        &[
-            "scripts/deployment/azure/deploy-console-azure.sh",
-            "../scripts/deployment/azure/deploy-console-azure.sh",
-            "../../scripts/deployment/azure/deploy-console-azure.sh",
-        ],
-        EMBEDDED_DEPLOY_SCRIPT,
-        materialize_embedded_deploy_script,
-    )
-}
-
-fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
-    let meta = fs::symlink_metadata(path).map_err(|_| "deploy_script_not_found")?;
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err("deploy_script_must_be_regular_file");
-    }
-    let canonical = fs::canonicalize(path).map_err(|_| "deploy_script_not_found")?;
-    Ok(canonical)
-}
+#[allow(unused_imports)]
+pub(crate) use crate::hub_bootstrap_assets::{
+    local_script_matches_embedded, EMBEDDED_DEPLOY_SCRIPT, EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT,
+};
+pub use crate::hub_bootstrap_assets::{
+    resolve_deploy_script, resolve_deploy_script_path, resolve_lifecycle_hub_deploy_script,
+    resolve_lifecycle_hub_deploy_script_path, MaterializedAssetRoot, ResolvedDeployScript,
+};
 
 pub fn prepare_exec_spec(
     runtime_platform: &str,
@@ -569,6 +380,18 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     {
         return simple_failure(cat, true, rem_en, rem_ko, error_detail, None);
     }
+    if let Some((rem_en, rem_ko)) = stages::classify_transient_in_progress(&err_lower)
+        .or_else(|| stages::classify_transient_in_progress(&lower))
+    {
+        return FailureClassification {
+            category: String::from("transient_in_progress"),
+            retryable: true,
+            remediation: rem_en,
+            remediation_ko: rem_ko,
+            error_detail,
+            ..Default::default()
+        };
+    }
     if err_lower.contains("authorizationfailed") || err_lower.contains("forbidden") {
         return simple_failure(
             "rbac_denied",
@@ -768,7 +591,8 @@ pub fn write_ephemeral_stencil_profile_guard(
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .take(32)
         .collect();
-    let dir = ensure_private_bootstrap_dir().map_err(|_| "stencil_profile_tmp_write_failed")?;
+    let dir = crate::hub_bootstrap_assets::private_bootstrap_base_dir()
+        .map_err(|_| "stencil_profile_tmp_write_failed")?;
     for _ in 0..8 {
         let seq = STENCIL_SEQ.fetch_add(1, Ordering::Relaxed);
         let path = dir.join(format!(
@@ -1029,11 +853,14 @@ pub fn prepare_exec_spec_with_target(
             argv.push(valid_ch);
         }
     }
-    let script_path = resolve_deploy_script_path()?;
+    let resolved = resolve_deploy_script()?;
+    let runtime_flag = argv.get(1).map(String::as_str).unwrap_or("aca");
+    crate::hub_bootstrap_assets::preflight_console_assets(&resolved.path, runtime_flag)?;
     Ok(ExecCommandSpec {
-        script_path,
+        script_path: resolved.path,
         argv,
         dry_run,
+        asset_root: resolved.asset_root,
     })
 }
 
@@ -1202,11 +1029,12 @@ pub fn prepare_lifecycle_hub_exec_spec(
         argv.push(String::from("--yes"));
     }
 
-    let script_path = resolve_lifecycle_hub_deploy_script_path()?;
+    let resolved = resolve_lifecycle_hub_deploy_script()?;
     Ok(ExecCommandSpec {
-        script_path,
+        script_path: resolved.path,
         argv,
         dry_run,
+        asset_root: resolved.asset_root,
     })
 }
 
@@ -1232,27 +1060,105 @@ fn truncate_tail_utf8(s: &str, max_bytes: usize) -> String {
     s[start..].to_string()
 }
 
+/// Script-specific readiness line prefixes (generic `READY` text elsewhere is ignored).
+const READY_LINE_PREFIXES: &[&str] = &[
+    "[deploy-console-azure] READY",
+    "LIFECYCLE_HUB_READY ",
+    "LIFECYCLE_HUB_ENTRA_BOUND READY ",
+];
+const DEPLOY_COMPLETE_MARKER: &str = "FDAI_DEPLOY_COMPLETE";
+
+fn validate_https_url_token(tok: &str) -> Option<String> {
+    let trimmed = tok.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"' | '\''));
+    let rest = trimmed.strip_prefix("https://")?;
+    let host = rest.split('/').next().unwrap_or("");
+    let valid = !host.is_empty()
+        && !trimmed.contains("..")
+        && trimmed.len() <= 256
+        && trimmed.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b':' | b'/' | b'.' | b'-' | b'_' | b'[' | b']')
+        });
+    valid.then(|| trimmed.trim_end_matches('/').to_string())
+}
+
+fn strip_ready_prefix(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    READY_LINE_PREFIXES
+        .iter()
+        .find_map(|p| t.strip_prefix(p))
+}
+
+/// Explicit completion marker emitted by deploy scripts:
+/// `FDAI_DEPLOY_COMPLETE url=<https-url-or-empty> runtime=<aca|aks>`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeployCompletion {
+    pub url: Option<String>,
+    pub runtime: Option<String>,
+}
+
 #[must_use]
-pub fn extract_verified_console_url(output: &str) -> Option<String> {
+pub fn parse_deploy_complete_marker(output: &str) -> Option<DeployCompletion> {
     for line in output.lines().rev() {
-        if !line.contains("READY") {
+        let t = line.trim();
+        let Some(rest) = t.strip_prefix(DEPLOY_COMPLETE_MARKER) else {
+            continue;
+        };
+        if !(rest.is_empty() || rest.starts_with(' ') || rest.starts_with('\t')) {
             continue;
         }
-        for tok in line.split_whitespace() {
-            let trimmed = tok.trim_matches(|c: char| matches!(c, '(' | ')' | ',' | ';' | '"' | '\''));
-            if let Some(rest) = trimmed.strip_prefix("https://") {
-                let host = rest.split('/').next().unwrap_or("");
-                let valid = !host.is_empty()
-                    && !trimmed.contains("..")
-                    && trimmed.len() <= 256
-                    && trimmed.bytes().all(|b| {
-                        b.is_ascii_alphanumeric()
-                            || matches!(b, b':' | b'/' | b'.' | b'-' | b'_' | b'[' | b']')
-                    });
-                if valid {
-                    return Some(trimmed.trim_end_matches('/').to_string());
+        let mut out = DeployCompletion::default();
+        for kv in rest.split_whitespace() {
+            if let Some(v) = kv.strip_prefix("url=") {
+                out.url = validate_https_url_token(v);
+            } else if let Some(v) = kv.strip_prefix("runtime=") {
+                let rt = v.trim().to_ascii_lowercase();
+                if matches!(rt.as_str(), "aca" | "aks") {
+                    out.runtime = Some(rt);
                 }
             }
+        }
+        return Some(out);
+    }
+    None
+}
+
+/// Detects deploy completion: explicit `FDAI_DEPLOY_COMPLETE` marker first, else a
+/// script-specific READY line (AKS READY lines carry no URL; that is still complete).
+#[must_use]
+pub fn detect_deploy_completion(output: &str) -> Option<DeployCompletion> {
+    if let Some(marker) = parse_deploy_complete_marker(output) {
+        return Some(marker);
+    }
+    for line in output.lines().rev() {
+        let Some(rest) = strip_ready_prefix(line) else {
+            continue;
+        };
+        let runtime = if rest.trim_start().starts_with("(AKS") {
+            Some(String::from("aks"))
+        } else if rest.trim_start().starts_with("(ACA") {
+            Some(String::from("aca"))
+        } else {
+            None
+        };
+        return Some(DeployCompletion {
+            url: rest.split_whitespace().find_map(validate_https_url_token),
+            runtime,
+        });
+    }
+    None
+}
+
+#[must_use]
+pub fn extract_verified_console_url(output: &str) -> Option<String> {
+    if let Some(url) = parse_deploy_complete_marker(output).and_then(|c| c.url) {
+        return Some(url);
+    }
+    for line in output.lines().rev() {
+        let Some(rest) = strip_ready_prefix(line) else {
+            continue;
+        };
+        if let Some(url) = rest.split_whitespace().find_map(validate_https_url_token) {
+            return Some(url);
         }
     }
     None
@@ -1789,6 +1695,7 @@ mod tests {
             script_path: script.clone(),
             argv: vec![String::from("--dry-run")],
             dry_run: true,
+            asset_root: None,
         };
         let (code, log, err) = run_exec_spec(&spec, 15).await;
         assert_eq!(code, 0);

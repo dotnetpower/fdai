@@ -1,7 +1,8 @@
 use super::*;
 use crate::hub_catalog::{adopt_export_into_state, apply_catalog_trust_approval};
+use crate::hub_route_policy::enforce_route_rbac;
 use crate::hub_security_helpers::{
-    check_mutation_origin_with_policy, enforce_route_rbac, is_ip_public_routable,
+    check_mutation_origin_with_policy, is_ip_public_routable,
     parse_rfc3339_strict, should_attach_release_hub_bearer, validate_carrier_b64,
     validate_console_url, validate_https_host_not_private_literal,
 };
@@ -197,6 +198,7 @@ async fn p0_04_tuf_and_catalog_reject_self_signed_missing_tuf_tampered_binding_a
             Some(&key_id),
             "op",
             "test",
+            None,
         )
         .err();
         assert_eq!(err.map(|e| e.code), Some(String::from("catalog_trust_not_configured")));
@@ -230,6 +232,7 @@ async fn p0_04_tuf_and_catalog_reject_self_signed_missing_tuf_tampered_binding_a
             Some(&key_id),
             "op",
             "test",
+            None,
         )
         .err();
         assert_eq!(err.map(|e| e.code), Some(String::from("invalid_image_digest")));

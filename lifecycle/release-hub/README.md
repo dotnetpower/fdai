@@ -11,10 +11,10 @@ It does not deploy FDAI, build images, publish to a registry, or grant installat
 
 | Path | Responsibility |
 |------|----------------|
-| `src/fdai_release_hub` | Loopback API, development signing and transactional local metadata |
-| `ui` | Independent Preact UI using shared Calm Slate tokens and primitives |
-| `tests` | API, persistence and Lifecycle Hub consumer regression tests |
-| `../hub/src/fdai_lifecycle_hub/catalog_import.py` | Opt-in pinned export admission into the existing catalog |
+| `lifecycle_rs/release-hub/src` | Loopback API, development signing and transactional local metadata (`fdai-release-hub`) |
+| `lifecycle_rs/release-hub/ui` | Independent Preact UI using shared Calm Slate tokens and primitives |
+| `lifecycle_rs/release-hub/src/*_tests.rs` | API, persistence and Lifecycle Hub consumer regression tests |
+| `lifecycle_rs/hub/src/migrated/catalog_import.rs` | Opt-in pinned export admission into the existing catalog |
 
 ## Local design, critique, and revised boundary
 
@@ -309,10 +309,8 @@ don't bypass expiry checks or edit timestamps to recover it.
 ## Testing
 
 ```bash
-uv run --project lifecycle/release-hub --with pytest --with pytest-cov --with httpx \
-  python -m pytest -q --no-cov -p no:cacheprovider -c /dev/null \
-  lifecycle_rs/release-hub/tests lifecycle_rs/hub/tests/test_release_hub_consumer.py \
-  lifecycle_rs/hub/tests/test_planning.py lifecycle_rs/hub/tests/test_cli.py
+cargo test -p fdai-release-hub
+cargo test -p fdai-hub
 npm --prefix lifecycle_rs/release-hub/ui run typecheck
 npm --prefix lifecycle_rs/release-hub/ui test
 npm --prefix lifecycle_rs/release-hub/ui run build

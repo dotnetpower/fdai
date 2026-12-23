@@ -1,9 +1,40 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 
 export type AsyncState<T> =
-  | { status: "loading"; data: null; error: null }
-  | { status: "ready"; data: T; error: null }
-  | { status: "error"; data: null; error: Error };
+  | { status: "loading"; data: null; error: null; staleError?: null }
+  | { status: "ready"; data: T; error: null; staleError?: Error | null }
+  | { status: "error"; data: null; error: Error; staleError?: null };
+
+export type AsyncTrigger = "deps" | "reload";
+
+/**
+ * Pure transition for the start of a fetch. A reload of the same entity keeps the last good
+ * data on screen (marked refreshing); a dependency change (a different entity) never shows
+ * the previous entity's data.
+ */
+export function asyncStateOnStart<T>(prev: AsyncState<T>, trigger: AsyncTrigger): AsyncState<T> {
+  if (trigger === "reload" && prev.status === "ready") return prev;
+  return { status: "loading", data: null, error: null };
+}
+
+/**
+ * Pure transition for a failed fetch. A failed reload keeps the last good data and records the
+ * failure as `staleError`, so the screen can show a stale banner instead of wiping the data.
+ */
+export function asyncStateOnError<T>(
+  prev: AsyncState<T>,
+  trigger: AsyncTrigger,
+  error: Error,
+): AsyncState<T> {
+  if (trigger === "reload" && prev.status === "ready") {
+    return { status: "ready", data: prev.data, error: null, staleError: error };
+  }
+  return { status: "error", data: null, error };
+}
+
+function sameDeps(a: readonly unknown[] | null, b: readonly unknown[]): boolean {
+  return a !== null && a.length === b.length && a.every((value, index) => Object.is(value, b[index]));
+}
 
 /**
  * Run `fetcher` whenever `deps` changes, and expose its loading/ready/error state.
@@ -17,32 +48,28 @@ export function useAsync<T>(
   const [refreshing, setRefreshing] = useState(false);
   const [revision, setRevision] = useState(0);
   const reload = useCallback(() => setRevision((value) => value + 1), []);
+  const lastDepsRef = useRef<readonly unknown[] | null>(null);
 
   useEffect(() => {
     let current = true;
-    // Preserve ready content across manual reloads to avoid full-screen skeleton flicker.
+    const trigger: AsyncTrigger = sameDeps(lastDepsRef.current, deps) ? "reload" : "deps";
+    lastDepsRef.current = [...deps];
     setState((prev) => {
-      if (prev.status === "ready") {
-        setRefreshing(true);
-        return prev;
-      }
-      setRefreshing(false);
-      return { status: "loading", data: null, error: null };
+      const next = asyncStateOnStart(prev, trigger);
+      setRefreshing(next.status === "ready");
+      return next;
     });
     fetcher().then(
       (data) => {
         if (current) {
-          setState({ status: "ready", data, error: null });
+          setState({ status: "ready", data, error: null, staleError: null });
           setRefreshing(false);
         }
       },
       (error: unknown) => {
         if (current) {
-          setState({
-            status: "error",
-            data: null,
-            error: error instanceof Error ? error : new Error(String(error)),
-          });
+          const err = error instanceof Error ? error : new Error(String(error));
+          setState((prev) => asyncStateOnError(prev, trigger, err));
           setRefreshing(false);
         }
       },

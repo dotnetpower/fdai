@@ -3,11 +3,18 @@ import {
   hubApi,
   HubApiError,
   type AzureDirectInstallation,
+  type AzureDirectInstallationsResponse,
   type AzureDirectUpdateJob,
+  type AzureDirectUpdateRequest,
   type BootstrapStatus,
 } from "../api";
+import { describeHubError, isApproverRequired } from "../hub-errors";
 import { tr } from "../locale";
+import { startSequentialPoller } from "../polling";
 import { compareSemver } from "../release-order";
+import { catalogPath } from "../router";
+import { formatTimestamp } from "../format";
+import { Link } from "./link";
 import { Badge } from "./badge";
 import { ChannelBadges } from "./channel-badges";
 import { safeConsoleUrl } from "./installation-summary";
@@ -41,6 +48,11 @@ export interface AzureDirectUpdatePanelProps {
   releases: readonly SelectableReleaseOption[];
   allowedChannels: readonly string[];
   bootstrapStatus?: BootstrapStatus | null;
+  /**
+   * Installations response already fetched by the host page. `undefined` makes the panel fetch
+   * on its own; `null` means the host is still loading it.
+   */
+  sharedInstallations?: AzureDirectInstallationsResponse | null;
   onUpdated?: () => void;
 }
 
@@ -115,8 +127,11 @@ export function resolveTargetVersionForChannel(
   return channelReleases.some((rel) => rel.id === trimmed) ? trimmed : "";
 }
 
+export const HUB_PUBLIC_KEY_PLACEHOLDER = "<RELEASE_HUB_PUBLIC_KEY_B64>";
+
 export function buildDirectUpdateCliFallback(params: {
   resourceGroup: string;
+  subscriptionId?: string;
   runtime: string;
   releaseHubUrl: string;
   channel: string;
@@ -125,12 +140,16 @@ export function buildDirectUpdateCliFallback(params: {
   skipMigrations?: boolean;
   allowRollback?: boolean;
   overrideAgent?: boolean;
+  dryRun?: boolean;
 }): string {
   const cmdParts = [
     "fdai-hub update-console",
     `--resource-group ${params.resourceGroup}`,
+    ...(params.subscriptionId?.trim() ? [`--subscription ${params.subscriptionId.trim()}`] : []),
     `--runtime ${params.runtime}`,
     `--hub-url ${params.releaseHubUrl}`,
+    // update-console exits 2 without a pinned Release Hub signing key.
+    `--hub-public-key ${HUB_PUBLIC_KEY_PLACEHOLDER}`,
     `--channel ${params.channel}`,
     ...(params.targetVersion?.trim() ? [`--version ${params.targetVersion.trim()}`] : []),
     ...(params.selectedComponents.length < ALL_COMPONENTS.length
@@ -139,9 +158,155 @@ export function buildDirectUpdateCliFallback(params: {
     ...(params.skipMigrations ? ["--skip-migrations"] : []),
     ...(params.allowRollback ? ["--allow-rollback"] : []),
     ...(params.overrideAgent ? ["--override-lifecycle-agent"] : []),
+    ...(params.dryRun ? ["--dry-run"] : []),
   ];
   return cmdParts.join(" ");
 }
+
+export interface DirectUpdateForm {
+  resourceGroup: string;
+  subscriptionId: string;
+  runtime: string;
+  channel: string;
+  targetVersion: string;
+  components: readonly string[];
+  skipMigrations: boolean;
+  allowRollback: boolean;
+  overrideAgent: boolean;
+}
+
+function canonicalComponents(components: readonly string[]): string[] {
+  const order = ALL_COMPONENTS.map((c) => c.id);
+  return [...new Set(components)].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+}
+
+/** The exact request body for the current form. */
+export function buildDirectUpdateRequest(form: DirectUpdateForm, dryRun: boolean): AzureDirectUpdateRequest {
+  const sub = form.subscriptionId.trim();
+  const ver = form.targetVersion.trim().replace(/^v/i, "");
+  return {
+    resource_group: form.resourceGroup.trim(),
+    ...(sub ? { subscription_id: sub } : {}),
+    runtime: form.runtime,
+    channel: form.channel,
+    ...(ver ? { target_version: ver } : {}),
+    components: canonicalComponents(form.components),
+    dry_run: dryRun,
+    skip_migrations: form.skipMigrations,
+    allow_rollback: form.allowRollback,
+    override_lifecycle_agent: form.overrideAgent,
+  };
+}
+
+/** True when two requests describe the same update (the dry-run flag is ignored). */
+export function sameUpdateRequest(a: AzureDirectUpdateRequest, b: AzureDirectUpdateRequest): boolean {
+  const norm = (r: AzureDirectUpdateRequest) =>
+    JSON.stringify([
+      r.resource_group.trim().toLowerCase(),
+      r.subscription_id?.trim() ?? "",
+      r.runtime ?? "auto",
+      r.channel ?? "",
+      r.target_version ?? "",
+      canonicalComponents(r.components ?? []),
+      Boolean(r.skip_migrations),
+      Boolean(r.allow_rollback),
+      Boolean(r.override_lifecycle_agent),
+    ]);
+  return norm(a) === norm(b);
+}
+
+export interface ReviewedDryRun {
+  jobId: string;
+  request: AzureDirectUpdateRequest;
+}
+
+/** A dry-run is reviewable for a live run only when it finished successfully and is not a no-op. */
+export function isReviewableDryRun(job: AzureDirectUpdateJob | null, reviewed: ReviewedDryRun | null): boolean {
+  return Boolean(
+    job && reviewed && job.job_id === reviewed.jobId && job.dry_run && job.phase === "ready" && !job.already_current,
+  );
+}
+
+/**
+ * Build the live request from the reviewed dry-run job's echoed parameters, so the live run
+ * applies exactly what was previewed (including the resolved version). Returns null when the
+ * job is not a successful dry-run of `reviewed`, or the echo diverges from what was sent.
+ */
+export function buildLiveRequestFromDryRun(
+  job: AzureDirectUpdateJob | null,
+  reviewed: ReviewedDryRun | null,
+): AzureDirectUpdateRequest | null {
+  if (!job || !reviewed || !isReviewableDryRun(job, reviewed)) return null;
+  const sent = reviewed.request;
+  if (job.resource_group.trim().toLowerCase() !== sent.resource_group.trim().toLowerCase()) return null;
+  if (sent.channel && job.channel && job.channel !== sent.channel) return null;
+  const pinnedVersion = (job.resolved_version || job.requested_version || sent.target_version || "")
+    .trim()
+    .replace(/^v/i, "");
+  const sub = (job.subscription_id ?? sent.subscription_id ?? "").trim();
+  const components = job.components.length > 0 ? job.components : sent.components ?? [];
+  return {
+    resource_group: job.resource_group,
+    ...(sub ? { subscription_id: sub } : {}),
+    runtime: job.runtime || sent.runtime || "auto",
+    channel: job.channel || sent.channel || "RELEASE",
+    ...(pinnedVersion ? { target_version: pinnedVersion } : {}),
+    components: canonicalComponents(components),
+    dry_run: false,
+    skip_migrations: Boolean(sent.skip_migrations),
+    allow_rollback: Boolean(sent.allow_rollback),
+    override_lifecycle_agent: Boolean(sent.override_lifecycle_agent),
+  };
+}
+
+/** Live runs require the operator to type the exact resource group name. */
+export function liveConfirmationSatisfied(typed: string, resourceGroup: string): boolean {
+  const rg = resourceGroup.trim();
+  return rg.length > 0 && typed.trim() === rg;
+}
+
+export function riskyLiveOptions(req: AzureDirectUpdateRequest | null): string[] {
+  if (!req) return [];
+  return [
+    ...(req.skip_migrations ? ["--skip-migrations"] : []),
+    ...(req.allow_rollback ? ["--allow-rollback"] : []),
+    ...(req.override_lifecycle_agent ? ["--override-lifecycle-agent"] : []),
+  ];
+}
+
+/** Stages where aborting would leave the schema ahead of the running images. */
+const NON_ABORTABLE_STAGES = new Set(["migrate"]);
+
+export function abortAvailability(job: AzureDirectUpdateJob | null): {
+  allowed: boolean;
+  stageId: string;
+  stage: { en: string; ko: string };
+} {
+  const stageId = job?.stage ?? "";
+  const known =
+    UPDATE_STAGES.find((st) => st.id === stageId) ??
+    UPDATE_STAGES[(job?.stage_index ?? 0) - 1] ?? { id: stageId, en: stageId || "unknown", ko: stageId || "알 수 없음" };
+  return {
+    allowed: job?.phase === "running" && !NON_ABORTABLE_STAGES.has(known.id),
+    stageId: known.id,
+    stage: { en: known.en, ko: known.ko },
+  };
+}
+
+export type DirectUpdateErrorKind = "live-disabled" | "catalog-trust" | "approver-required" | "other";
+
+export function classifyDirectUpdateError(err: unknown): DirectUpdateErrorKind {
+  if (err instanceof HubApiError && err.reasonCode === "live_execute_not_enabled") return "live-disabled";
+  if (err instanceof HubApiError && err.reasonCode === "catalog_trust_not_configured") return "catalog-trust";
+  // Any other 403 (including on a dry-run preview) means the operator lacks the Approver role.
+  if (isApproverRequired(err)) return "approver-required";
+  return "other";
+}
+
+/** Status polling: 2s base, exponential backoff to 30s; show "unavailable" after 3 failures. */
+export const DIRECT_POLL_BASE_MS = 2_000;
+export const DIRECT_POLL_MAX_MS = 30_000;
+export const DIRECT_POLL_UNAVAILABLE_AFTER = 3;
 
 function planStatusVariant(status: string): "ok" | "info" | "warn" | "mute" {
   if (status === "UPDATE") return "info";
@@ -165,6 +330,7 @@ export function AzureDirectUpdatePanel({
   releases,
   allowedChannels,
   bootstrapStatus = null,
+  sharedInstallations,
   onUpdated,
 }: AzureDirectUpdatePanelProps) {
   const [loading, setLoading] = useState(true);
@@ -180,6 +346,12 @@ export function AzureDirectUpdatePanel({
   const [errorMsg, setErrorMsg] = useState("");
   const [cliFallback, setCliFallback] = useState("");
   const [copiedCli, setCopiedCli] = useState(false);
+  const [catalogTrustMissing, setCatalogTrustMissing] = useState(false);
+  const [reviewed, setReviewed] = useState<ReviewedDryRun | null>(null);
+  const [liveConfirmText, setLiveConfirmText] = useState("");
+  const [abortConfirmOpen, setAbortConfirmOpen] = useState(false);
+  const [pollFailingSince, setPollFailingSince] = useState<string | null>(null);
+  const [pollFailureCount, setPollFailureCount] = useState(0);
 
   const [resourceGroup, setResourceGroup] = useState(initialResourceGroup);
   const [subscriptionId, setSubscriptionId] = useState("");
@@ -257,27 +429,51 @@ export function AzureDirectUpdatePanel({
     }
   }, [initialRelease]);
 
+  function applyInstallationsResponse(res: AzureDirectInstallationsResponse) {
+    setRemoteMode(res.remote_mode);
+    setLocalExecuteEnabled(res.local_execute_enabled);
+    setReleaseHubUrl(res.release_hub_url || "https://hub.msfdai.com");
+    setRecorded(res.installations ?? []);
+    if (res.active_job) setJob((prev) => prev ?? res.active_job ?? null);
+    const preselected = initialResourceGroup.trim().toLowerCase();
+    const preselectedRecord = preselected
+      ? res.installations?.find((item) => item.resource_group.toLowerCase() === preselected)
+      : undefined;
+    if (preselectedRecord) {
+      // A deep link (?rg=) still targets the recorded subscription and runtime.
+      setSubscriptionId((prev) => prev || preselectedRecord.subscription_id || "");
+      if (preselectedRecord.runtime === "aca" || preselectedRecord.runtime === "aks") {
+        setRuntime((prev) => (prev === "auto" ? (preselectedRecord.runtime as "aca" | "aks") : prev));
+      }
+    }
+    if (!initialResourceGroup && !autoSelectedRef.current) {
+      const first = res.installations?.[0];
+      if (first) {
+        autoSelectedRef.current = true;
+        setResourceGroup(first.resource_group);
+        if (first.subscription_id) setSubscriptionId(first.subscription_id);
+        if (first.runtime === "aca" || first.runtime === "aks") setRuntime(first.runtime);
+        if (!initialChannel && first.channel) setChannel(first.channel);
+      }
+    }
+  }
+
+  // The host page may share its installations response to avoid a duplicate fetch.
   useEffect(() => {
+    if (sharedInstallations === undefined) return;
+    if (sharedInstallations) {
+      applyInstallationsResponse(sharedInstallations);
+      setLoading(false);
+    }
+  }, [sharedInstallations]);
+
+  useEffect(() => {
+    if (sharedInstallations !== undefined) return;
     let active = true;
     void hubApi
       .listAzureInstallations()
       .then((res) => {
-        if (!active) return;
-        setRemoteMode(res.remote_mode);
-        setLocalExecuteEnabled(res.local_execute_enabled);
-        setReleaseHubUrl(res.release_hub_url || "https://hub.msfdai.com");
-        setRecorded(res.installations ?? []);
-        if (res.active_job) setJob(res.active_job);
-        if (!initialResourceGroup && !autoSelectedRef.current) {
-          const first = res.installations?.[0];
-          if (first) {
-            autoSelectedRef.current = true;
-            setResourceGroup(first.resource_group);
-            if (first.subscription_id) setSubscriptionId(first.subscription_id);
-            if (first.runtime === "aca" || first.runtime === "aks") setRuntime(first.runtime);
-            if (!initialChannel && first.channel) setChannel(first.channel);
-          }
-        }
+        if (active) applyInstallationsResponse(res);
       })
       .catch(() => {
         // Non-fatal: manual RG input still works
@@ -303,33 +499,36 @@ export function AzureDirectUpdatePanel({
     }
   }, [combinedInstallations, resourceGroup, initialChannel]);
 
-  // Poll live update job sequentially while running with monotonic sequence guard
+  // Poll the running job sequentially: backoff after failures, pause while the tab is hidden,
+  // and surface "status unavailable since ..." instead of a card that silently looks live.
   useEffect(() => {
     if (job?.phase !== "running") return;
-    let cancelled = false;
-    let timerId: number | null = null;
-    const runPoll = async () => {
-      const seq = ++pollSeqRef.current;
-      try {
+    setPollFailureCount(0);
+    setPollFailingSince(null);
+    const poller = startSequentialPoller({
+      baseMs: DIRECT_POLL_BASE_MS,
+      maxMs: DIRECT_POLL_MAX_MS,
+      run: async () => {
+        const seq = ++pollSeqRef.current;
         const res = await hubApi.getAzureDirectUpdateStatus();
-        if (cancelled || !mountedRef.current || seq !== pollSeqRef.current) return;
+        if (!mountedRef.current || seq !== pollSeqRef.current) return false;
         setLocalExecuteEnabled(res.local_execute_enabled);
         if (res.job) {
           setJob(res.job);
-          if (res.job.phase !== "running") return;
+          if (res.job.phase !== "running") return false;
         }
-      } catch {
-        // Transient poll failure; retry after delay
-      }
-      if (!cancelled && mountedRef.current) {
-        timerId = window.setTimeout(() => void runPoll(), 2_000);
-      }
-    };
-    timerId = window.setTimeout(() => void runPoll(), 2_000);
-    return () => {
-      cancelled = true;
-      if (timerId !== null) window.clearTimeout(timerId);
-    };
+        return true;
+      },
+      onSuccess: () => {
+        setPollFailureCount(0);
+        setPollFailingSince(null);
+      },
+      onFailure: (count) => {
+        setPollFailureCount(count);
+        setPollFailingSince((since) => since ?? new Date().toISOString());
+      },
+    });
+    return () => poller.stop();
   }, [job?.phase]);
 
   // Trigger post-update refresh independently of the poll effect cleanup when a running job finishes
@@ -401,7 +600,7 @@ export function AzureDirectUpdatePanel({
         );
       }
     } catch (err) {
-      const msg = err instanceof HubApiError ? err.message : String(err);
+      const msg = describeHubError(err, locale);
       setErrorMsg(
         tr(
           locale,
@@ -414,9 +613,105 @@ export function AzureDirectUpdatePanel({
     }
   }
 
-  async function handleRunUpdate(dryRun: boolean) {
-    const rg = resourceGroup.trim();
-    if (!rg) {
+  const formRequest = buildDirectUpdateRequest(
+    {
+      resourceGroup,
+      subscriptionId,
+      runtime,
+      channel,
+      targetVersion: selectedTargetVersion,
+      components: selectedComponents,
+      skipMigrations,
+      allowRollback,
+      overrideAgent,
+    },
+    true,
+  );
+  const liveRequest = buildLiveRequestFromDryRun(job, reviewed);
+  const formDiverged = Boolean(reviewed && !sameUpdateRequest(formRequest, reviewed.request));
+  const liveConfirmed = liveRequest
+    ? liveConfirmationSatisfied(liveConfirmText, liveRequest.resource_group)
+    : false;
+  const canProceedLive = Boolean(liveRequest) && !formDiverged && liveConfirmed;
+
+  function reportStartError(err: unknown, attempted: AzureDirectUpdateRequest) {
+    const kind = classifyDirectUpdateError(err);
+    const fallback = buildDirectUpdateCliFallback({
+      resourceGroup: attempted.resource_group,
+      ...(attempted.subscription_id ? { subscriptionId: attempted.subscription_id } : {}),
+      runtime: attempted.runtime ?? "auto",
+      releaseHubUrl,
+      channel: attempted.channel ?? channel,
+      ...(attempted.target_version ? { targetVersion: attempted.target_version } : {}),
+      selectedComponents: attempted.components ?? selectedComponents,
+      skipMigrations: Boolean(attempted.skip_migrations),
+      allowRollback: Boolean(attempted.allow_rollback),
+      overrideAgent: Boolean(attempted.override_lifecycle_agent),
+      dryRun: attempted.dry_run,
+    });
+    if (kind === "live-disabled") {
+      setErrorMsg(
+        tr(
+          locale,
+          "Live Azure updates from the browser require starting fdai-hub with FDAI_BOOTSTRAP_EXECUTE=1. You can run a Dry-Run preview here or copy the exact CLI command below.",
+          "웹 UI에서 실제 Azure 업데이트를 실행하려면 FDAI_BOOTSTRAP_EXECUTE=1 환경 변수로 fdai-hub를 실행해야 합니다. 여기서 사전 점검(Dry-Run)을 먼저 확인하거나 아래 CLI 명령으로 바로 실행하세요.",
+        ),
+      );
+      setCliFallback(fallback);
+    } else if (kind === "catalog-trust") {
+      setCatalogTrustMissing(true);
+      setErrorMsg(
+        tr(
+          locale,
+          "Catalog trust is not configured on this Hub, so signed Release Hub images cannot be verified. Register the Release Hub signing public key in Release Hub connection & trust, or run the CLI below with --hub-public-key.",
+          "이 Hub에 카탈로그 신뢰가 구성되지 않아 Release Hub 서명 이미지를 검증할 수 없습니다. Release Hub 연결·신뢰 설정에서 서명 공개 키를 등록하거나 아래 CLI를 --hub-public-key와 함께 실행하세요.",
+        ),
+      );
+      setCliFallback(fallback);
+    } else if (kind === "approver-required") {
+      setErrorMsg(
+        tr(
+          locale,
+          `Azure direct updates, including Dry-Run previews, require the Approver role (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Ask an Approver to run it, or run the CLI below with your own Azure permissions.`,
+          `Azure 직접 업데이트는 사전 점검(Dry-Run)을 포함해 Approver 역할이 필요합니다 (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Approver에게 실행을 요청하거나 본인 Azure 권한으로 아래 CLI를 실행하세요.`,
+        ),
+      );
+      setCliFallback(fallback);
+    } else {
+      setErrorMsg(
+        tr(
+          locale,
+          `Could not start Azure update: ${describeHubError(err, locale)}`,
+          `Azure 업데이트를 시작하지 못했습니다: ${describeHubError(err, locale)}`,
+        ),
+      );
+    }
+  }
+
+  async function startUpdate(body: AzureDirectUpdateRequest) {
+    setStarting(true);
+    setErrorMsg("");
+    setCliFallback("");
+    setCatalogTrustMissing(false);
+    try {
+      const started = await hubApi.startAzureDirectUpdate(body);
+      setJob(started);
+      if (body.dry_run) {
+        setReviewed({ jobId: started.job_id, request: body });
+      } else {
+        setReviewed(null);
+      }
+      setLiveConfirmText("");
+      setAbortConfirmOpen(false);
+    } catch (err) {
+      reportStartError(err, body);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function handleDryRun() {
+    if (!formRequest.resource_group) {
       setErrorMsg(
         tr(
           locale,
@@ -426,69 +721,28 @@ export function AzureDirectUpdatePanel({
       );
       return;
     }
-    setStarting(true);
-    setErrorMsg("");
-    setCliFallback("");
-    try {
-      const started = await hubApi.startAzureDirectUpdate({
-        resource_group: rg,
-        ...(subscriptionId.trim() ? { subscription_id: subscriptionId.trim() } : {}),
-        runtime,
-        channel,
-        ...(selectedTargetVersion ? { target_version: selectedTargetVersion } : {}),
-        components: selectedComponents,
-        dry_run: dryRun,
-        skip_migrations: skipMigrations,
-        allow_rollback: allowRollback,
-        override_lifecycle_agent: overrideAgent,
-      });
-      setJob(started);
-    } catch (err) {
-      if (err instanceof HubApiError && err.reasonCode === "live_execute_not_enabled") {
-        setErrorMsg(
-          tr(
-            locale,
-            "Live Azure updates from the browser require starting fdai-hub with FDAI_BOOTSTRAP_EXECUTE=1. You can run a Dry-Run preview here or copy the exact CLI command below.",
-            "웹 UI에서 실제 Azure 업데이트를 실행하려면 FDAI_BOOTSTRAP_EXECUTE=1 환경 변수로 fdai-hub를 실행해야 합니다. 여기서 사전 점검(Dry-Run)을 먼저 확인하거나 아래 CLI 명령으로 바로 실행하세요.",
-          ),
-        );
-        setCliFallback(
-          buildDirectUpdateCliFallback({
-            resourceGroup: rg,
-            runtime,
-            releaseHubUrl,
-            channel,
-            ...(selectedTargetVersion ? { targetVersion: selectedTargetVersion } : {}),
-            selectedComponents,
-            skipMigrations,
-            allowRollback,
-            overrideAgent,
-          }),
-        );
-      } else {
-        const msg = err instanceof HubApiError ? err.message : String(err);
-        setErrorMsg(
-          tr(locale, `Could not start Azure update (${msg}).`, `Azure 업데이트를 시작하지 못했습니다 (${msg}).`),
-        );
-      }
-    } finally {
-      setStarting(false);
-    }
+    await startUpdate(formRequest);
+  }
+
+  /** Live runs only ever replay the reviewed dry-run's parameters, after typed confirmation. */
+  async function handleProceedLive() {
+    if (!liveRequest || formDiverged || !liveConfirmed || starting) return;
+    await startUpdate(liveRequest);
   }
 
   async function handleAbort() {
-    if (aborting) return;
+    if (aborting || !abortAvailability(job).allowed) return;
     setAborting(true);
     setErrorMsg("");
     try {
       await hubApi.abortAzureDirectUpdate();
+      setAbortConfirmOpen(false);
     } catch (err) {
-      const msg = err instanceof HubApiError ? err.message : String(err);
       setErrorMsg(
         tr(
           locale,
-          `Could not abort Azure update (${msg}).`,
-          `Azure 업데이트를 중단하지 못했습니다 (${msg}).`,
+          `Could not abort Azure update: ${describeHubError(err, locale)}`,
+          `Azure 업데이트를 중단하지 못했습니다: ${describeHubError(err, locale)}`,
         ),
       );
     } finally {
@@ -511,6 +765,7 @@ export function AzureDirectUpdatePanel({
   const versionDiff =
     currentVer && effectiveTargetVer ? compareSemver(effectiveTargetVer, currentVer) : null;
   const isRunning = job?.phase === "running";
+  const abortInfo = abortAvailability(job);
   const jobConsoleUrl = safeConsoleUrl(job?.console_url ?? selectedRecord?.console_url);
 
   if (remoteMode) {
@@ -746,7 +1001,7 @@ export function AzureDirectUpdatePanel({
             {currentVer ? `v${currentVer}` : tr(locale, "Detect on Dry-Run", "사전 점검 시 확인")}
           </strong>
           <span class="soft" aria-hidden="true">→</span>
-          <strong class="mono">{effectiveTargetVer ? `v${effectiveTargetVer}` : "Latest"}</strong>
+          <strong class="mono">{effectiveTargetVer ? `v${effectiveTargetVer}` : tr(locale, "Latest", "최신")}</strong>
           {versionDiff !== null && versionDiff > 0 && (
             <Badge variant="info">{tr(locale, "Upgrade ready", "업그레이드 가능")}</Badge>
           )}
@@ -816,7 +1071,7 @@ export function AzureDirectUpdatePanel({
           type="button"
           class="btn"
           disabled={starting || isRunning || !resourceGroup.trim()}
-          onClick={() => void handleRunUpdate(true)}
+          onClick={() => void handleDryRun()}
         >
           {starting
             ? tr(locale, "Starting...", "시작 중...")
@@ -825,8 +1080,13 @@ export function AzureDirectUpdatePanel({
         <button
           type="button"
           class="btn primary"
-          disabled={starting || isRunning || !resourceGroup.trim()}
-          onClick={() => void handleRunUpdate(false)}
+          disabled={starting || isRunning || !canProceedLive}
+          title={
+            liveRequest
+              ? undefined
+              : tr(locale, "Run a successful Dry-Run preview first.", "먼저 사전 점검(Dry-Run)을 성공적으로 완료하세요.")
+          }
+          onClick={() => void handleProceedLive()}
         >
           {isRunning
             ? tr(locale, "Updating...", "업데이트 진행 중...")
@@ -842,12 +1102,90 @@ export function AzureDirectUpdatePanel({
             {tr(locale, "Inspect RG Version", "이 RG 현재 버전 조회")}
           </button>
         )}
-        {isRunning && (
-          <button type="button" class="btn" disabled={aborting} onClick={() => void handleAbort()}>
-            {aborting ? tr(locale, "Cancelling...", "취소 중...") : tr(locale, "Cancel", "취소")}
+        {isRunning && !abortConfirmOpen && (
+          <button
+            type="button"
+            class="btn"
+            disabled={aborting || !abortInfo.allowed}
+            title={
+              abortInfo.allowed
+                ? undefined
+                : tr(
+                    locale,
+                    "Cancelling is unavailable during the DB migration stage.",
+                    "DB 마이그레이션 단계에서는 취소할 수 없습니다.",
+                  )
+            }
+            onClick={() => setAbortConfirmOpen(true)}
+          >
+            {tr(locale, "Cancel", "취소")}
           </button>
         )}
       </div>
+
+      {!liveRequest && !isRunning && (
+        <p class="note stack-xs">
+          {tr(
+            locale,
+            "Live updates are enabled only after a successful Dry-Run preview; the live run applies exactly the reviewed plan.",
+            "실제 업데이트는 사전 점검(Dry-Run)이 성공한 뒤에만 가능하며, 검토한 계획 그대로 적용됩니다.",
+          )}
+        </p>
+      )}
+
+      {isRunning && !abortInfo.allowed && (
+        <p class="note stack-xs" role="status">
+          {tr(
+            locale,
+            "Cancel is disabled while DB migrations run: interrupting now could leave the schema ahead of the running images.",
+            "DB 마이그레이션 중에는 취소할 수 없습니다. 지금 중단하면 스키마가 실행 중인 이미지보다 앞서게 될 수 있습니다.",
+          )}
+        </p>
+      )}
+
+      {isRunning && abortConfirmOpen && (
+        <div class="banner warn stack-xs" role="alertdialog" aria-labelledby="lc-abort-confirm-title">
+          <strong id="lc-abort-confirm-title">
+            {tr(
+              locale,
+              `Abort the update during the "${abortInfo.stage.en}" stage?`,
+              `"${abortInfo.stage.ko}" 단계에서 업데이트를 중단할까요?`,
+            )}
+          </strong>
+          <span>
+            {tr(
+              locale,
+              "Components that were already rolled out stay on the new version; review the execution log and run a Dry-Run again before retrying.",
+              "이미 배포된 컴포넌트는 새 버전으로 유지됩니다. 재시도 전에 실행 로그를 확인하고 사전 점검을 다시 실행하세요.",
+            )}
+          </span>
+          <div class="acts acts-gap-sm">
+            <button
+              type="button"
+              class="btn danger"
+              disabled={aborting || !abortInfo.allowed}
+              onClick={() => void handleAbort()}
+            >
+              {aborting
+                ? tr(locale, "Cancelling...", "취소 중...")
+                : tr(locale, `Abort during ${abortInfo.stage.en}`, `${abortInfo.stage.ko} 단계에서 중단`)}
+            </button>
+            <button type="button" class="btn" onClick={() => setAbortConfirmOpen(false)}>
+              {tr(locale, "Keep running", "계속 진행")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isRunning && pollFailingSince && pollFailureCount >= DIRECT_POLL_UNAVAILABLE_AFTER && (
+        <p class="banner warn stack-xs" role="status">
+          {tr(
+            locale,
+            `Status unavailable since ${formatTimestamp(pollFailingSince, undefined, locale)}; retrying with backoff. The update may still be running.`,
+            `${formatTimestamp(pollFailingSince, undefined, locale)}부터 상태를 확인할 수 없습니다. 간격을 늘려 재시도 중이며, 업데이트는 계속 진행 중일 수 있습니다.`,
+          )}
+        </p>
+      )}
 
       {!localExecuteEnabled && (
         <p class="note stack-xs">
@@ -862,6 +1200,14 @@ export function AzureDirectUpdatePanel({
       {errorMsg && (
         <p class="banner fail stack-xs" role="alert">
           {errorMsg}
+          {catalogTrustMissing && (
+            <>
+              {" "}
+              <Link href={catalogPath()}>
+                {tr(locale, "Open catalog trust setup", "카탈로그 신뢰 설정 열기")}
+              </Link>
+            </>
+          )}
         </p>
       )}
 
@@ -878,7 +1224,22 @@ export function AzureDirectUpdatePanel({
       )}
 
       {job && (
-        <section class="lc-update-job-card" aria-live="polite">
+        <section class="lc-update-job-card" aria-live="off">
+          <p class="sr-only" role="status">
+            {job.phase === "running"
+              ? tr(
+                  locale,
+                  `Update running: stage ${job.stage_index} of ${job.stage_total}, ${abortInfo.stage.en}`,
+                  `업데이트 진행 중: ${job.stage_total}단계 중 ${job.stage_index}단계, ${abortInfo.stage.ko}`,
+                )
+              : job.phase === "ready"
+                ? tr(locale, "Update job finished", "업데이트 작업 완료")
+                : job.phase === "failed"
+                  ? tr(locale, "Update job failed", "업데이트 작업 실패")
+                  : job.phase === "aborted"
+                    ? tr(locale, "Update job cancelled", "업데이트 작업 취소됨")
+                    : ""}
+          </p>
           <div class="lc-update-job-head">
             <div class="lc-azure-card-title">
               {isRunning && <span class="lc-live-pulse" aria-hidden="true" />}
@@ -988,15 +1349,49 @@ export function AzureDirectUpdatePanel({
           )}
 
           <div class="acts stack-xs">
-            {job.phase === "ready" && job.dry_run && !job.already_current && (
-              <button
-                type="button"
-                class="btn primary"
-                disabled={starting}
-                onClick={() => void handleRunUpdate(false)}
-              >
-                {tr(locale, "Proceed with Live Update", "이 계획대로 업데이트 실행")}
-              </button>
+            {liveRequest && (
+              <div class="lc-live-confirm stack-xs">
+                {formDiverged && (
+                  <p class="banner warn" role="status">
+                    {tr(
+                      locale,
+                      "The form no longer matches the reviewed Dry-Run. Run a new Dry-Run, or restore the reviewed values, before proceeding.",
+                      "입력값이 검토한 사전 점검과 달라졌습니다. 진행하려면 사전 점검을 다시 실행하거나 검토한 값으로 되돌리세요.",
+                    )}
+                  </p>
+                )}
+                {riskyLiveOptions(liveRequest).length > 0 && (
+                  <p class="banner warn">
+                    {tr(locale, "High-risk options enabled: ", "고위험 옵션 사용: ")}
+                    <code class="mono">{riskyLiveOptions(liveRequest).join(" ")}</code>
+                  </p>
+                )}
+                <label class="lc-field">
+                  <span>
+                    {tr(
+                      locale,
+                      `Type the resource group name (${liveRequest.resource_group}) to confirm the live update to v${liveRequest.target_version ?? "?"}`,
+                      `실제 업데이트(v${liveRequest.target_version ?? "?"})를 확인하려면 리소스 그룹 이름(${liveRequest.resource_group})을 입력하세요`,
+                    )}
+                  </span>
+                  <input
+                    class="input mono"
+                    autoComplete="off"
+                    spellcheck={false}
+                    value={liveConfirmText}
+                    placeholder={liveRequest.resource_group}
+                    onInput={(e) => setLiveConfirmText(e.currentTarget.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  class="btn primary"
+                  disabled={starting || !canProceedLive}
+                  onClick={() => void handleProceedLive()}
+                >
+                  {tr(locale, "Proceed with Live Update", "이 계획대로 업데이트 실행")}
+                </button>
+              </div>
             )}
             {job.phase === "ready" && !job.dry_run && jobConsoleUrl && (
               <a href={jobConsoleUrl} target="_blank" rel="noreferrer" class="btn primary">
@@ -1016,7 +1411,7 @@ export function AzureDirectUpdatePanel({
                 {tr(locale, `Execution log (${job.logs.length} lines)`, `실행 로그 보기 (${job.logs.length}줄)`)}
               </summary>
               <pre class="lc-code-block lc-update-log">
-                {job.logs.map((l) => l.message).join("\n")}
+                {job.logs.map((l) => l.message).join("\n") || tr(locale, "(no diagnostic logs yet)", "(아직 진단 로그가 없습니다)")}
               </pre>
             </details>
           )}

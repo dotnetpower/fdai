@@ -1,6 +1,152 @@
 "use strict";
 
 (() => {
+  // Pure helpers shared by the wizard; exposed on mountSetupWizard.helpers for behavioural tests.
+  function wlCsvEscape(v) {
+    let s = String(v ?? "");
+    // Neutralize spreadsheet formula injection: a leading = + - @ (or tab/CR) is prefixed with '.
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  }
+  function wlTsvEscape(v) {
+    const s = String(v ?? "").replace(/[\t\r\n]+/g, " ").trim();
+    return /^[=+\-@]/.test(s) ? `'${s}` : s;
+  }
+  // Append only new log lines so the role="log" live region announces additions, not the
+  // whole log on every poll. A non-append change (window rotation) replaces the content once.
+  function renderLogStream(stream, previousText, nextText, emptyText) {
+    if (!nextText) {
+      if (stream.textContent !== emptyText) stream.textContent = emptyText;
+      return "";
+    }
+    if (nextText === previousText) return previousText;
+    if (previousText && nextText.startsWith(previousText + "\n")) {
+      stream.appendChild((stream.ownerDocument || document).createTextNode(nextText.slice(previousText.length)));
+    } else {
+      stream.textContent = nextText;
+    }
+    return nextText;
+  }
+
+  // Localized operator messages for Bootstrap error codes returned by /setup/api/* (EN/KO).
+  const BOOTSTRAP_ERROR_MESSAGES = Object.freeze({
+    deploy_assets_missing: {
+      en: "Required deployment assets (AKS manifests or DB migrations) are missing from the deploy script tree. Unset FDAI_BOOTSTRAP_DEPLOY_SCRIPT to use the embedded tree, or point it at a full checkout, then retry.",
+      ko: "배포 스크립트 트리에 필요한 배포 자산(AKS 매니페스트 또는 DB 마이그레이션)이 없습니다. FDAI_BOOTSTRAP_DEPLOY_SCRIPT를 해제해 내장 트리를 사용하거나 전체 체크아웃 경로를 지정한 뒤 다시 시도하세요.",
+    },
+    bootstrap_checkpoint_locked: {
+      en: "Another Lifecycle Hub process still owns this deployment checkpoint. Use that Hub, or stop it before starting or resuming here.",
+      ko: "다른 Lifecycle Hub 프로세스가 이 배포 체크포인트를 아직 보유하고 있습니다. 해당 Hub를 사용하거나 종료한 뒤 여기서 시작/재개하세요.",
+    },
+    deployment_process_still_running: {
+      en: "A deploy script started before the Lifecycle Hub restarted is still running. Wait for it to finish, or stop the orphaned deployment before resuming.",
+      ko: "Lifecycle Hub 재시작 전에 시작된 배포 스크립트가 아직 실행 중입니다. 완료될 때까지 기다리거나 남은 배포를 중지한 뒤 재개하세요.",
+    },
+    bind_failure_not_resumable: {
+      en: "The Phase-2 Entra bind failed on its own job; the deployed Hub is unchanged. Fix the bind cause and run Bind Entra again instead of resuming the deploy plan.",
+      ko: "Phase-2 Entra 바인딩이 별도 작업에서 실패했으며 배포된 Hub는 변경되지 않았습니다. 배포 계획을 재개하지 말고 원인을 해결한 뒤 'Entra 바인딩'을 다시 실행하세요.",
+    },
+    hub_entra_bind_failed: {
+      en: "Phase-2 Entra bind failed. The deployed Hub is unchanged; fix the cause shown below and run Bind Entra again.",
+      ko: "Phase-2 Entra 바인딩에 실패했습니다. 배포된 Hub는 변경되지 않았으니 아래 원인을 해결한 뒤 'Entra 바인딩'을 다시 실행하세요.",
+    },
+    no_orphan_process_running: {
+      en: "No orphaned deploy process is running anymore. Refresh status, then Resume from the retained checkpoint.",
+      ko: "실행 중인 남은 배포 프로세스가 더 이상 없습니다. 상태를 새로 고친 뒤 저장된 체크포인트에서 재개하세요.",
+    },
+    orphan_process_terminated: {
+      en: "The orphaned deploy script was stopped. Wait about a minute for Azure operations to settle, then Resume.",
+      ko: "남은 배포 스크립트를 중지했습니다. Azure 작업이 정리되도록 약 1분 기다린 뒤 재개하세요.",
+    },
+    hub_restarted_during_execution: {
+      en: "The Lifecycle Hub restarted during execution. Inspect the retained checkpoint, then Resume.",
+      ko: "실행 중 Lifecycle Hub가 재시작되었습니다. 저장된 체크포인트를 점검한 뒤 재개하세요.",
+    },
+    execution_already_running: {
+      en: "A deployment is already running. Wait for it to finish.",
+      ko: "배포가 이미 실행 중입니다. 완료될 때까지 기다리세요.",
+    },
+    no_active_execution: {
+      en: "There is no running deployment to stop.",
+      ko: "중지할 실행 중인 배포가 없습니다.",
+    },
+    insufficient_operator_role: {
+      en: "This action requires the Approver role.",
+      ko: "이 작업에는 Approver 역할이 필요합니다.",
+    },
+  });
+  function bootstrapErrorMessage(code, lang) {
+    const entry = typeof code === "string" && Object.prototype.hasOwnProperty.call(BOOTSTRAP_ERROR_MESSAGES, code)
+      ? BOOTSTRAP_ERROR_MESSAGES[code]
+      : null;
+    if (!entry) return null;
+    return lang === "ko" ? entry.ko : entry.en;
+  }
+  // Localized hint for a failure diagnosis category (shown above the backend remediation text).
+  function failureCategoryHint(category, lang) {
+    if (typeof category !== "string" || !category.endsWith("transient_in_progress")) return null;
+    return lang === "ko"
+      ? "Azure가 이전 작업을 아직 처리 중입니다. 2~5분 기다린 뒤 '작업 재개'를 누르세요."
+      : "Azure is still processing a previous operation — wait 2-5 minutes and Resume.";
+  }
+  // Operator-facing view of a cancel/abort/kill_orphan `stop_summary`.
+  function describeStopSummary(summary, lang) {
+    if (!summary || typeof summary !== "object") return null;
+    const ko = lang === "ko";
+    const stageTitle = (ko ? summary.in_flight_stage_title_ko : summary.in_flight_stage_title) ||
+      summary.in_flight_stage_title || summary.in_flight_stage || "";
+    const resources = Array.isArray(summary.likely_resources)
+      ? summary.likely_resources
+        .filter(r => r && typeof r === "object" && (r.name || r.key))
+        .map(r => `${r.name || r.key}${r.resource_type ? ` (${r.resource_type})` : ""}`)
+      : [];
+    const guidance = (ko ? summary.guidance_ko : summary.guidance) || summary.guidance || "";
+    const wait = Number(summary.wait_before_resume_secs);
+    return {
+      stage: String(stageTitle),
+      resources,
+      resourceGroup: typeof summary.resource_group === "string" ? summary.resource_group : "",
+      guidance: String(guidance),
+      waitSecs: Number.isFinite(wait) && wait > 0 ? wait : 0,
+    };
+  }
+  // Localized lines for `execution.notes` (e.g. AKS completed without a public Console URL).
+  function describeExecutionNotes(notes, lang) {
+    if (!Array.isArray(notes)) return [];
+    return notes.filter(n => typeof n === "string" && n.trim()).map(note => {
+      if (note.startsWith("deploy_complete_without_url")) {
+        const rt = (note.match(/runtime=([a-z0-9-]+)/i) || [])[1] || "aks";
+        return lang === "ko"
+          ? `배포가 완료되었습니다(런타임 ${rt}). Console은 공개 HTTPS 인그레스로 노출되지 않습니다. 클러스터 인그레스 또는 kubectl port-forward로 접속하세요.`
+          : `Deployment completed (runtime ${rt}). Console is not exposed on a public HTTPS ingress; reach it through the cluster ingress or kubectl port-forward.`;
+      }
+      return note;
+    });
+  }
+  // Restart-orphan state: a previous Hub's deploy process is still alive (or another Hub holds the lease).
+  function orphanDeploymentState(st) {
+    const stillRunning = st?.execution?.status === "still_running";
+    const locked = stillRunning && st?.error_code === "bootstrap_checkpoint_locked";
+    return { stillRunning, locked, canKill: stillRunning && !locked };
+  }
+  // Phase-2 Entra bind job view (separate from the deploy execution).
+  function bindExecutionView(bind, lang) {
+    if (!bind || typeof bind !== "object" || typeof bind.status !== "string") return null;
+    const ko = lang === "ko";
+    const labels = ko
+      ? { running: "Entra 바인딩 진행 중", succeeded: "Entra 바인딩 완료", failed: "Entra 바인딩 실패" }
+      : { running: "Entra bind running", succeeded: "Entra bind succeeded", failed: "Entra bind failed" };
+    const phase = bind.status === "succeeded" ? "ready" : bind.status === "failed" ? "failed" : "working";
+    const parts = [bind.job_id, bind.resource_group, bind.dry_run ? (ko ? "드라이런" : "dry-run") : ""].filter(Boolean);
+    return {
+      status: bind.status,
+      phase,
+      label: labels[bind.status] || bind.status,
+      meta: parts.join(" · "),
+      errorCode: typeof bind.error_code === "string" ? bind.error_code : "",
+    };
+  }
+
   function mountSetupWizard(options = {}) {
   const root = options.root || document;
   const embedded = Boolean(options.embedded);
@@ -8,6 +154,10 @@
   const onArchChange = typeof options.onArchChange === "function" ? options.onArchChange : null;
   const onStatusChange = typeof options.onStatusChange === "function" ? options.onStatusChange : null;
   const fetchImpl = typeof options.fetchImpl === "function" ? options.fetchImpl : fetch;
+  // Page visibility is read from the real `document.hidden`; tests may inject `options.isHidden`.
+  const isDocumentHidden = typeof options.isHidden === "function"
+    ? options.isHidden
+    : () => typeof document !== "undefined" && document.hidden === true;
   const escapeAttrValue = (val) => {
     const s = String(val ?? "");
     if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(s);
@@ -156,6 +306,18 @@
     copyConsoleUrl: "Copy Console URL", copiedConsoleUrl: "Copied!",
     hideCompletedStages: "Hide completed", showCompletedStages: "Show all",
     consoleUnavailable: "A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.",
+    targetSubscription: "Target subscription", bindExecTitle: "Phase-2 Entra bind (separate job)",
+    orphanRunningTitle: "A previous deployment is still running",
+    orphanRunningHelp: "A deploy script started before this Lifecycle Hub restarted is still running. Resume is disabled until it finishes or you stop it.",
+    orphanLockedHelp: "Another Lifecycle Hub process still owns this deployment checkpoint. Use that Hub, or stop it, before resuming here. Resume is disabled.",
+    killOrphanBtn: "Stop orphaned deployment",
+    killOrphanPrompt: "Type STOP to terminate the orphaned deploy script (SIGTERM, then SIGKILL after a grace period):",
+    killOrphanConfirmBtn: "Confirm stop",
+    stopSummaryTitle: "Deployment stopped", stopSummaryResources: "Resources that stage was likely creating:",
+    stopSummaryStage: "In-flight stage", stopSummaryNoStage: "No stage was in flight.",
+    reviewPolicyOverrides: "Azure Policy-derived deploy options",
+    reviewPolicyOverridesHelp: "These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.",
+    executionNotesTitle: "Completion notes",
     next: "Review, apply, verify",
     nextReview: "Review the actual plan, immutable digest, scope, and confirmation.",
     nextApply: "Approve each stage separately and follow its reported progress.",
@@ -208,6 +370,7 @@
     supportLogCopyFailed: "Copy failed — select text manually",
     supportLogLoading: "Loading masked install logs...",
     supportLogUnavailable: "Unable to load diagnostic logs right now. Refresh status and try again.",
+    noDiagnosticLogs: "(no diagnostic logs yet)",
     supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
     rollbackPlanTitle: "Non-destructive rollback checklist", failureDiagTitle: "Failure root-cause diagnosis",
@@ -350,6 +513,7 @@
     supportLogCopyFailed: "복사 실패 — 본문을 직접 선택해 복사하세요",
     supportLogLoading: "마스킹된 설치 로그를 불러오는 중입니다...",
     supportLogUnavailable: "지금 진단 로그를 불러올 수 없습니다. 상태를 새로 고친 뒤 다시 시도해 주세요.",
+    noDiagnosticLogs: "(아직 진단 로그가 없습니다)",
     supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
     rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", failureDiagTitle: "실패 원인 진단 및 복구 가이드",
@@ -554,6 +718,18 @@
     openConsole: "FDAI Console 열기", copyConsoleUrl: "콘솔 주소 복사", copiedConsoleUrl: "복사됨!",
     hideCompletedStages: "완료 단계 접기", showCompletedStages: "전체 단계 보기",
     consoleUnavailable: "안전한 HTTPS Console 주소가 없습니다. 진행하기 전에 배포 상태를 점검하세요.",
+    targetSubscription: "대상 구독", bindExecTitle: "Phase-2 Entra 바인딩 (별도 작업)",
+    orphanRunningTitle: "이전 배포가 아직 실행 중입니다",
+    orphanRunningHelp: "이 Lifecycle Hub가 재시작되기 전에 시작된 배포 스크립트가 아직 실행 중입니다. 완료되거나 중지할 때까지 '작업 재개'가 비활성화됩니다.",
+    orphanLockedHelp: "다른 Lifecycle Hub 프로세스가 이 배포 체크포인트를 아직 보유하고 있습니다. 여기서 재개하기 전에 해당 Hub를 사용하거나 종료하세요. '작업 재개'가 비활성화됩니다.",
+    killOrphanBtn: "남은 배포 중지",
+    killOrphanPrompt: "남은 배포 스크립트를 종료하려면 STOP 을 입력하세요 (SIGTERM 후 유예 시간이 지나면 SIGKILL):",
+    killOrphanConfirmBtn: "중지 확인",
+    stopSummaryTitle: "배포가 중지되었습니다", stopSummaryResources: "해당 단계에서 생성 중이었을 가능성이 있는 리소스:",
+    stopSummaryStage: "진행 중이던 단계", stopSummaryNoStage: "진행 중이던 단계가 없습니다.",
+    reviewPolicyOverrides: "Azure Policy 기반 배포 옵션",
+    reviewPolicyOverridesHelp: "Azure Policy 할당 때문에 배포 명령에 아래 옵션이 추가됩니다. 계획을 승인하면 이 옵션도 함께 승인됩니다.",
+    executionNotesTitle: "완료 참고 사항",
     next: "검토, 적용, 검증", nextReview: "실제 계획, 변경 불가능한 다이제스트, 범위, 확인 문구를 검토합니다.",
     nextApply: "각 단계를 별도로 승인하고 보고된 진행 상황을 확인합니다.",
     nextVerify: "권위 있는 관측으로 준비 완료를 검증한 후에만 Console을 엽니다.",
@@ -926,7 +1102,7 @@
     }
   }
   function syncLiveTicker() {
-    const shouldRun = !destroyed && connected && status?.phase === "working" && !document.hidden;
+    const shouldRun = !destroyed && connected && status?.phase === "working" && !isDocumentHidden();
     if (shouldRun && !liveTickerTimer) {
       liveTickerTimer = setInterval(updateLiveIndicators, 1000);
     } else if (!shouldRun && liveTickerTimer) {
@@ -1037,6 +1213,9 @@
       return `아티팩트 출처: ${detail.slice(17).replace("global Release Hub", "공식 Release Hub")}`;
     }
     if (detail.startsWith("Equivalent CLI: ")) return `동등 CLI 명령: ${detail.slice(16)}`;
+    if (detail.startsWith("Azure Policy-derived deploy options: ")) {
+      return `Azure Policy 기반 배포 옵션: ${detail.slice("Azure Policy-derived deploy options: ".length)}`;
+    }
     return detail;
   }
   function localizeMessage(value) {
@@ -1909,13 +2088,6 @@
     if (res === "observed") return isKo ? "실측 확정" : "Observed";
     if (res === "dynamic-at-deploy") return isKo ? "배포 시 확정" : "At deploy";
     return isKo ? "사전 확정" : "Pre-known";
-  }
-  function wlCsvEscape(v) {
-    const s = String(v ?? "");
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  }
-  function wlTsvEscape(v) {
-    return String(v ?? "").replace(/[\t\r\n]+/g, " ").trim();
   }
   function buildWhitelistRowsForExport(wl, isKo) {
     const rules = Array.isArray(wl?.rules) ? wl.rules : [];
@@ -3248,6 +3420,9 @@
           if (tel?.ops_rg && tel?.dev_rg) metaParts.push(`${tel.ops_rg} / ${tel.dev_rg}`);
           else if (status?.execution?.resource_group) metaParts.push(status.execution.resource_group);
           metaParts.push(runtimeLabel);
+          if (typeof status?.target_subscription_id === "string" && status.target_subscription_id) {
+            metaParts.push(`${text("targetSubscription")}: ${status.target_subscription_id}`);
+          }
           if (tel?.started_at && tel?.completed_at) metaParts.push(`${tel.started_at} ~ ${tel.completed_at}`);
           setText("deploy-sub-meta", metaParts.join(" · "));
         }
@@ -3565,13 +3740,20 @@
     $("approve").disabled = !available || !reviewCurrent() ||
       (isLiveModeSelected() && !Boolean($("live-confirm-check")?.checked));
     $("decline").disabled = !available || !reviewCurrent();
-    $("resume").disabled = !available || active || status?.phase === "ready";
-    if ($("apply-recovery-continue")) $("apply-recovery-continue").disabled = !available || active || status?.phase === "ready";
+    const orphan = orphanDeploymentState(status);
+    $("resume").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
+    if ($("apply-recovery-continue")) $("apply-recovery-continue").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
     $("inspect").disabled = !available || active;
-    if ($("reset")) $("reset").disabled = !available || active || status?.phase === "ready";
+    if ($("reset")) $("reset").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
+    if ($("kill-orphan")) $("kill-orphan").disabled = !available || !orphan.canKill;
+    if ($("kill-orphan-confirm-submit")) {
+      $("kill-orphan-confirm-submit").disabled = !available || !orphan.canKill ||
+        ($("kill-orphan-confirm-input")?.value.trim() || "") !== "STOP";
+    }
     if ($("dryrun-proceed-live")) $("dryrun-proceed-live").disabled = !available || active;
     if ($("abort-bootstrap")) $("abort-bootstrap").disabled = !available || !abortable;
   }
+  let lastStopSummary = null;
   let activeStep = 1;
   let userNavStep = null;
   let pendingBackTarget = null;
@@ -3699,9 +3881,16 @@
     const rgName = target.resource_group || profile.resource_group || effRg.value;
     const rgMode = target.resource_group_mode || profile.resource_group_mode || effRg.mode;
     const subName = target.subscription_name || account?.name || text("notConnected");
-    const subId = target.subscription_id || account?.id || "";
-    const subText = subId ? `${subName} (${subId.slice(0, 8)}…)` : subName;
+    const subId = target.subscription_id || status?.target_subscription_id || account?.id || "";
+    const subText = subId ? `${subName} (${subId})` : subName;
     setText("review-target-sub", subText);
+    const policyOverrides = Array.isArray(review?.policy_argv_overrides)
+      ? review.policy_argv_overrides.filter(o => typeof o === "string" && o.trim())
+      : [];
+    if ($("review-policy-overrides-row")) {
+      $("review-policy-overrides-row").hidden = policyOverrides.length === 0;
+      setText("review-policy-overrides", policyOverrides.join(" "));
+    }
     $("review-tenant-row").hidden = !target.tenant_id;
     setText("review-target-tenant", target.tenant_id || "-");
     setText("review-target-rg", rgName);
@@ -3909,6 +4098,71 @@
     if (accountSec) accountSec.dataset.connected = String(hasAccounts);
     updateNavBar(phase, hasAccounts, ready);
   }
+  function renderBindExecution() {
+    const box = $("bind-exec-box");
+    if (!box) return;
+    const view = bindExecutionView(status?.bind_execution, locale);
+    box.hidden = !view;
+    if (!view) return;
+    const badge = $("bind-exec-badge");
+    if (badge) {
+      badge.dataset.phase = view.phase;
+      setText("bind-exec-badge", view.label);
+    }
+    setText("bind-exec-meta", view.meta);
+    const detail = $("bind-exec-detail");
+    if (detail) {
+      const diag = status?.last_failure_diagnosis;
+      const bindDiag = diag && typeof diag === "object" && diag.job_kind === "bind_hub_entra" ? diag : null;
+      const lines = [];
+      if (view.status === "failed") {
+        lines.push(bootstrapErrorMessage("hub_entra_bind_failed", locale));
+        if (bindDiag) {
+          const hint = failureCategoryHint(bindDiag.category, locale);
+          if (hint) lines.push(hint);
+          const rem = (locale === "ko" && bindDiag.remediation_ko) ? bindDiag.remediation_ko : bindDiag.remediation;
+          if (rem) lines.push(`${bindDiag.category ? `[${bindDiag.category}] ` : ""}${rem}`);
+        }
+      }
+      detail.hidden = lines.length === 0;
+      setText("bind-exec-detail", lines.join(" "));
+    }
+  }
+  function renderOrphanAndStopSummary(recoveryVisible) {
+    const orphan = orphanDeploymentState(status);
+    const banner = $("orphan-running-banner");
+    if (banner) {
+      banner.hidden = !orphan.stillRunning;
+      const detail = $("orphan-running-detail");
+      if (detail) {
+        const key = orphan.locked ? "orphanLockedHelp" : "orphanRunningHelp";
+        detail.dataset.i18n = key;
+        detail.textContent = text(key);
+      }
+      if ($("kill-orphan")) $("kill-orphan").hidden = !orphan.canKill;
+      if (!orphan.canKill && $("kill-orphan-confirm-panel")) $("kill-orphan-confirm-panel").hidden = true;
+    }
+    if (lastStopSummary && ["working", "ready", "idle", "review"].includes(status?.phase)) lastStopSummary = null;
+    const box = $("stop-summary-box");
+    if (!box) return;
+    const view = recoveryVisible ? describeStopSummary(lastStopSummary, locale) : null;
+    box.hidden = !view;
+    if (!view) return;
+    setText("stop-summary-stage", view.stage
+      ? `${text("stopSummaryStage")}: ${view.stage}${view.resourceGroup ? ` · RG ${view.resourceGroup}` : ""}`
+      : text("stopSummaryNoStage"));
+    const list = $("stop-summary-resources");
+    if (list) {
+      list.hidden = view.resources.length === 0;
+      list.replaceChildren(...view.resources.map(r => {
+        const li = document.createElement("li");
+        li.textContent = r;
+        return li;
+      }));
+    }
+    if ($("stop-summary-resources-label")) $("stop-summary-resources-label").hidden = view.resources.length === 0;
+    setText("stop-summary-guidance", view.guidance);
+  }
   function render() {
     const phase = status.phase;
     updateStepper(phase);
@@ -3951,6 +4205,17 @@
     $("action-name").textContent = status.action || "-";
     $("error-row").hidden = !status.error_code;
     $("error-code").textContent = status.error_code || "";
+    const targetSubId = typeof status.target_subscription_id === "string" ? status.target_subscription_id : "";
+    if ($("target-sub-row")) {
+      $("target-sub-row").hidden = !targetSubId;
+      setText("target-sub-id", targetSubId);
+    }
+    if ($("error-code-message")) {
+      const errMsg = bootstrapErrorMessage(status.error_code, locale);
+      $("error-code-message").hidden = !errMsg;
+      setText("error-code-message", errMsg || "");
+    }
+    renderBindExecution();
     $("observed").textContent = observedAt ? `${text("observed")}: ${observedAt.toLocaleString(locale === "ko" ? "ko-KR" : "en-US")}` : "";
     const accounts = JSON.stringify(status.accounts);
     if (accountKey !== accounts) {
@@ -4026,7 +4291,23 @@
         renderDryRunPreflightAlerts();
       }
     }
-    $("recovery-section").hidden = !recovery && !(ready && !url);
+    const completionNotes = ready ? describeExecutionNotes(status.execution?.notes, locale) : [];
+    const notesInsteadOfUrl = ready && !url && completionNotes.length > 0;
+    if ($("execution-notes-box")) {
+      $("execution-notes-box").hidden = completionNotes.length === 0;
+      const notesKey = JSON.stringify(completionNotes);
+      const list = $("execution-notes-list");
+      if (list && list.dataset.key !== notesKey) {
+        list.dataset.key = notesKey;
+        list.replaceChildren(...completionNotes.map(note => {
+          const li = document.createElement("li");
+          li.textContent = note;
+          return li;
+        }));
+      }
+    }
+    $("recovery-section").hidden = !recovery && !(ready && !url && !notesInsteadOfUrl);
+    renderOrphanAndStopSummary(recovery);
     $("console-link").removeAttribute("href");
     $("console-link").hidden = !url;
     if ($("console-origin-text")) {
@@ -4129,7 +4410,7 @@
         }
       }
     }
-    $("console-unavailable").hidden = Boolean(url);
+    $("console-unavailable").hidden = Boolean(url) || notesInsteadOfUrl;
     syncGuidedProfileControls();
     controls();
     renderTelemetryAndArch();
@@ -4255,6 +4536,11 @@
         }
         if ($("failure-diag-text")) {
           $("failure-diag-text").textContent = (locale === "ko" && diag.remediation_ko) ? diag.remediation_ko : (diag.remediation || "");
+        }
+        if ($("failure-diag-category-hint")) {
+          const catHint = failureCategoryHint(diag.category, locale);
+          $("failure-diag-category-hint").hidden = !catHint;
+          setText("failure-diag-category-hint", catHint || "");
         }
         const detailBox = $("failure-error-detail-box");
         const errorDetail = typeof diag.error_detail === "string" ? diag.error_detail.trim() : "";
@@ -4523,16 +4809,25 @@
       if (response.status === 401) {
         throw new Error(text("auth"));
       }
-      throw new Error(typeof data.error === "string" ? data.error : text("requestFailed"));
+      const code = typeof data?.error === "string" ? data.error : "";
+      const known = bootstrapErrorMessage(code, locale);
+      const serverMsg = locale === "ko"
+        ? (typeof data?.message_ko === "string" ? data.message_ko : "")
+        : (typeof data?.message === "string" ? data.message : "");
+      const shown = serverMsg || known;
+      const failure = new Error(shown ? `${shown}${code ? ` (${code})` : ""}` : (code || text("requestFailed")));
+      failure.code = code;
+      failure.data = data;
+      throw failure;
     }
     return data;
   }
   function schedule() {
     clearTimeout(timer);
     if (destroyed) return;
-    const syntheticHidden = Object.prototype.hasOwnProperty.call(document, "hidden") && document.hidden;
+    const pageHidden = isDocumentHidden();
     const needsPoll = status?.phase === "working" || status?.phase === "review";
-    if (!syntheticHidden && needsPoll && !pending && !authenticating) {
+    if (!pageHidden && needsPoll && !pending && !authenticating) {
       timer = setTimeout(() => { if (!destroyed) loadStatus(false); }, status?.phase === "working" ? 1500 : 5000);
     }
   }
@@ -4579,7 +4874,17 @@
     }
     const isReadOnlyRefresh = path === "actions" && (body?.action === "refresh" || body?.action === "accounts");
     let timedOutReadOnly = false;
-    try { await request(path, body); }
+    const stopAction = path === "abort" || (path === "actions" && ["cancel", "kill_orphan"].includes(body?.action));
+    const clearsStopSummary = path === "decisions" ||
+      (path === "actions" && ["install", "resume", "reset", "login", "bind_hub_entra"].includes(body?.action));
+    try {
+      const result = await request(path, body);
+      if (stopAction && result && typeof result.stop_summary === "object" && result.stop_summary) {
+        lastStopSummary = result.stop_summary;
+      } else if (clearsStopSummary) {
+        lastStopSummary = null;
+      }
+    }
     catch (error) {
       pendingBackTarget = null;
       pendingLiveIntent = false;
@@ -4877,11 +5182,10 @@
       lastLogs = Array.isArray(data.entries) ? data.entries : [];
       const nextText = lastLogs
         .map(e => `[${e.timestamp}] [${String(e.level || "info").toUpperCase()}] [${e.stage}] ${e.message}`)
-        .join("\n") || "(no diagnostic logs yet)";
+        .join("\n");
       const stream = $("bootstrap-log-stream");
-      if (stream && nextText !== lastLogRenderText) {
-        lastLogRenderText = nextText;
-        stream.textContent = nextText;
+      if (stream) {
+        lastLogRenderText = renderLogStream(stream, lastLogRenderText, nextText, text("noDiagnosticLogs"));
       }
     } catch { /* ignore transient log errors */ }
   }
@@ -5214,9 +5518,44 @@
       refreshPreflightAndLogs(true);
     });
   }
+  function closeKillOrphanPanel() {
+    if ($("kill-orphan-confirm-panel")) $("kill-orphan-confirm-panel").hidden = true;
+    if ($("kill-orphan-confirm-input")) $("kill-orphan-confirm-input").value = "";
+    if ($("kill-orphan-confirm-submit")) $("kill-orphan-confirm-submit").disabled = true;
+  }
+  if ($("kill-orphan")) {
+    $("kill-orphan").addEventListener("click", () => {
+      if (!orphanDeploymentState(status).canKill) return;
+      const panel = $("kill-orphan-confirm-panel");
+      if (panel) panel.hidden = false;
+      if ($("kill-orphan-confirm-input")) { $("kill-orphan-confirm-input").value = ""; $("kill-orphan-confirm-input").focus(); }
+      if ($("kill-orphan-confirm-submit")) $("kill-orphan-confirm-submit").disabled = true;
+    });
+  }
+  if ($("kill-orphan-confirm-input")) {
+    $("kill-orphan-confirm-input").addEventListener("input", () => {
+      if ($("kill-orphan-confirm-submit")) {
+        $("kill-orphan-confirm-submit").disabled = $("kill-orphan-confirm-input").value.trim() !== "STOP";
+      }
+    });
+  }
+  if ($("kill-orphan-confirm-cancel")) {
+    $("kill-orphan-confirm-cancel").addEventListener("click", closeKillOrphanPanel);
+  }
+  if ($("kill-orphan-confirm-submit")) {
+    $("kill-orphan-confirm-submit").addEventListener("click", async () => {
+      if ($("kill-orphan-confirm-input")?.value.trim() !== "STOP") return;
+      if (!orphanDeploymentState(status).canKill) return;
+      closeKillOrphanPanel();
+      await action("kill_orphan");
+      refreshPreflightAndLogs(true);
+    });
+  }
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       let handled = false;
+      const kp = $("kill-orphan-confirm-panel");
+      if (kp && !kp.hidden) { closeKillOrphanPanel(); handled = true; }
       const rb = $("rollback-plan-drawer");
       if (rb && !rb.hidden) { rb.hidden = true; handled = true; }
       const pd = $("perm-drawer");
@@ -6183,8 +6522,7 @@
   }
   $("refresh").addEventListener("click", () => { notice(""); loadStatus(true); });
   const refreshIfStale = () => {
-    const syntheticHidden = Object.prototype.hasOwnProperty.call(document, "hidden") && document.hidden;
-    if (!syntheticHidden && !pending && !loading && !authenticating && (!observedAt || Date.now() - observedAt.getTime() > 5000)) {
+    if (!isDocumentHidden() && !pending && !loading && !authenticating && (!observedAt || Date.now() - observedAt.getTime() > 5000)) {
       loadStatus(false);
     }
   };
@@ -6200,7 +6538,7 @@
       localize();
     });
   }
-  document.addEventListener("visibilitychange", () => { clearTimeout(timer); syncLiveTicker(); if (!destroyed && !document.hidden) loadStatus(); }, listenerOpts);
+  document.addEventListener("visibilitychange", () => { clearTimeout(timer); syncLiveTicker(); if (!destroyed && !isDocumentHidden()) loadStatus(); }, listenerOpts);
   async function initialize() {
     let token = !embedded ? new URLSearchParams(location.hash.slice(1)).get("session") : null;
     if (!embedded && location.hash) history.replaceState(null, "", location.pathname + location.search);
@@ -6253,6 +6591,10 @@
     },
   };
   }
+  mountSetupWizard.helpers = Object.freeze({
+    wlCsvEscape, wlTsvEscape, renderLogStream, bootstrapErrorMessage, failureCategoryHint,
+    describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
+  });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;
   }

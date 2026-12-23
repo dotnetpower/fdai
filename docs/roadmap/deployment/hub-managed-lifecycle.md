@@ -563,6 +563,61 @@ source near the selected restore point with writers excluded. Native server iden
 DNS, Entra-only/admin bindings and temporary-resource absence need separate authoritative
 readback. Local PostgreSQL tests don't validate Azure PITR or managed identity.
 
+### Azure Hub secrets, probes and state recovery runbook
+
+`deploy-lifecycle-hub-azure.sh` keeps Hub secrets in a dedicated Key Vault
+(`kv-fdai-hub-<region>-<hash>` or `--key-vault-name`) with RBAC and purge protection. The
+Hub's user-assigned identity gets `Key Vault Secrets User`. Container Apps reads the
+secrets through Key Vault references:
+
+| Key Vault secret | Container Apps secret | Hub environment variable |
+| --- | --- | --- |
+| `fdai-hub-signing-key-pkcs8-b64` | `fdai-hub-signing-key` | `FDAI_LIFECYCLE_HUB_SIGNING_KEY_PKCS8_B64` |
+| `fdai-hub-metrics-bearer` | `fdai-hub-metrics-bearer` | `FDAI_METRICS_BEARER` |
+
+The script creates each secret only if it is absent and never rotates it silently. It
+reads secret metadata through Azure Resource Manager, so it still works when Key Vault
+public access is disabled. The signing key is a base64 Ed25519 PKCS#8 v2 document. If the
+read fails, the script stops instead of generating a replacement key. Managed PostgreSQL
+runs one replica until compare-and-swap state persistence is available. The Hub container
+has startup and readiness probes on `/readyz` and a liveness probe on `/healthz`.
+
+**Signing key migration to Key Vault (embedded-files, one-time).** An existing
+embedded-files Hub keeps `/state/lifecycle-hub-ed25519.pkcs8` from its Azure Files share,
+because enrolled Agents pin that key. To move it without changing the key, run the
+following from an approved host that has `Storage File Data Privileged Reader` on the share
+and `Key Vault Secrets Officer` on the vault, and has a private-network path if needed:
+
+```bash
+umask 077; d="$(mktemp -d)"
+az storage file download --account-name <storage-account> --share-name fdai-hub-state \
+  --path lifecycle-hub-ed25519.pkcs8 --dest "$d/key.pkcs8" --auth-mode login \
+  --enable-file-backup-request-intent
+base64 < "$d/key.pkcs8" | tr -d '\n' > "$d/key.b64"
+az keyvault secret set --vault-name <kv-name> --name fdai-hub-signing-key-pkcs8-b64 \
+  --file "$d/key.b64" --content-type 'application/pkcs8;base64' -o none
+rm -rf "$d"
+```
+
+Then run the deploy script again. It finds the secret and wires the reference. Check that
+`/v1/hub/public-key` still returns the key ID that the Agents pin.
+
+**Azure Files restore (embedded-files).** The state share has 14-day share soft delete.
+If the share was deleted, stop the Hub
+(`az containerapp update -n <hub-app> -g <rg> --min-replicas 0 --max-replicas 0`). Next,
+list deleted shares with `az storage share-rm list -g <rg> --storage-account <sa> --include-deleted`
+and restore the share with
+`az storage share-rm restore -g <rg> -n fdai-hub-state --deleted-version <version> --storage-account <sa>`.
+Finally, restore the replica count to 1 and confirm that `/readyz` returns `audit_chain_intact`.
+For file-level history, also enable Azure Backup for Azure Files on the storage account.
+This script doesn't configure Azure Backup.
+
+**Managed PostgreSQL restore.** Use a point-in-time restore to a new server
+(`az postgres flexible-server restore`). Copy the `fdai-hub-database-url` value to the new
+host, keeping `sslmode=verify-full`. The Hub's PostgreSQL client checks the certificate
+chain and host name against the bundled web PKI roots. Then follow the bounded inspection
+above before you allow writers.
+
 ## Core concepts
 
 Four concepts carry the whole design. Keeping them apart is what lets one product serve every

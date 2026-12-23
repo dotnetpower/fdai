@@ -322,15 +322,100 @@ apply_in_place_edition_upgrade() {
   echo "[deploy-console-azure] In-place edition upgrade converged to '${target_ed}' (DB and Entra preserved)."
 }
 
+# Resolve the Lifecycle Agent image: explicit override > signed release digest
+# (`lifecycle-agent` component of fdai.application-release.v1) > legacy tag fallback.
+lifecycle_agent_image() {
+  local digest=""
+  if [[ -n "${LIFECYCLE_AGENT_IMAGE:-}" ]]; then
+    printf '%s' "$LIFECYCLE_AGENT_IMAGE"
+    return 0
+  fi
+  if [[ -n "${VERIFIED_INSTALL_RELEASE:-}" ]]; then
+    digest="$(jq -er '.images["lifecycle-agent"] | strings | select(test("^sha256:[0-9a-f]{64}$"))' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
+    if [[ -n "$digest" ]]; then
+      printf '%s/fdai-lifecycle-agent@%s' "$ACR_LOGIN" "$digest"
+      return 0
+    fi
+  fi
+  echo "[deploy-console-azure] WARN: no signed lifecycle-agent digest available; falling back to ${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}." >&2
+  printf '%s/fdai-lifecycle-agent:%s' "$ACR_LOGIN" "$IMAGE_TAG"
+}
+
+# Durable /state for the ACA Lifecycle Agent: a dedicated Azure Files (SMB) share holding the
+# agent Ed25519 key, journal and heartbeat. Without it every restart regenerates the agent key
+# (Hub then rejects state/reports) and journal replay protection is lost.
+ensure_lifecycle_agent_aca_state_storage() {
+  local agent_uami_id="$1" location="$2" sa share="fdai-agent-state" sa_id principal allow_keys
+  sa="${LIFECYCLE_AGENT_STORAGE_ACCOUNT:-stfdaiagt$(printf '%s/%s' "${SUB_ID,,}" "${RG,,}" | sha256sum | cut -c1-12)}"
+  if ! az storage account show -g "$RG" -n "$sa" >/dev/null 2>&1; then
+    local -a sa_args=(--allow-shared-key-access false)
+    if [[ "${NETWORK_MODE:-public}" != "public" ]]; then
+      sa_args+=(--public-network-access Disabled --default-action Deny)
+    fi
+    local -a sa_tags=()
+    if declare -F az_tag_args_for_component >/dev/null 2>&1; then
+      az_tag_args_for_component "lifecycle-agent"
+      sa_tags=("${AZ_COMP_TAG_CLI_ARGS[@]}")
+    fi
+    az storage account create -g "$RG" -n "$sa" -l "$location" \
+      --sku Standard_LRS --kind StorageV2 --https-only true --min-tls-version TLS1_2 \
+      --allow-blob-public-access false "${sa_args[@]}" ${sa_tags[@]+"${sa_tags[@]}"} -o none
+  fi
+  if ! az storage share-rm show -g "$RG" --storage-account "$sa" -n "$share" >/dev/null 2>&1; then
+    az storage share-rm create -g "$RG" --storage-account "$sa" -n "$share" --quota 1 -o none
+  fi
+  az storage account file-service-properties update -g "$RG" --account-name "$sa" \
+    --enable-delete-retention true --delete-retention-days 14 -o none 2>/dev/null \
+    || echo "[deploy-console-azure] WARN: could not enable share soft delete on '${sa}'." >&2
+  sa_id="$(az storage account show -g "$RG" -n "$sa" --query id -o tsv)"
+  if [[ "${NETWORK_MODE:-public}" != "public" ]] && declare -F ensure_private_endpoint_and_dns >/dev/null 2>&1; then
+    ensure_private_endpoint_and_dns "privatelink.file.core.windows.net" "file" "$sa_id" \
+      "pep-${sa}-file" "psc-${sa}-file" "${PRIVATE_DNS_LINK_NAME:-link-${VNET_NAME:-fdai}-file}" \
+      "${RESOLVED_VNET_NAME:-${VNET_NAME:-}}" "${SUBNET_PE:-}"
+    az storage account update -g "$RG" -n "$sa" --public-network-access Disabled --default-action Deny -o none 2>/dev/null || true
+  fi
+  allow_keys="$(az storage account show -g "$RG" -n "$sa" --query allowSharedKeyAccess -o tsv 2>/dev/null || echo false)"
+  if [[ -z "$allow_keys" || "${allow_keys,,}" == "false" ]]; then
+    principal="$(az identity show --ids "$agent_uami_id" --query principalId -o tsv)"
+    az storage account update -g "$RG" -n "$sa" --enable-smb-oauth true -o none
+    az containerapp env identity assign -g "$RG" -n "$ENV_NAME" --user-assigned "$agent_uami_id" -o none
+    if declare -F ensure_role_assignment_with_readback >/dev/null 2>&1; then
+      ensure_role_assignment_with_readback "$principal" "Storage File Data SMB MI Admin" "$sa_id" "lifecycle-agent" "a235d3ee-5935-4cfb-8cc5-a3303ad5995e"
+    else
+      az role assignment create --assignee-object-id "$principal" --assignee-principal-type ServicePrincipal \
+        --role "a235d3ee-5935-4cfb-8cc5-a3303ad5995e" --scope "$sa_id" -o none 2>/dev/null || true
+    fi
+    az containerapp env storage set -g "$RG" -n "$ENV_NAME" --storage-name agentstate \
+      --azure-file-account-name "$sa" --azure-file-share-name "$share" \
+      --azure-file-identity "$agent_uami_id" --access-mode ReadWrite -o none
+  else
+    local sa_key
+    sa_key="$(az storage account keys list -g "$RG" -n "$sa" --query '[0].value' -o tsv)"
+    az containerapp env storage set -g "$RG" -n "$ENV_NAME" --storage-name agentstate \
+      --azure-file-account-name "$sa" --azure-file-account-key "$sa_key" \
+      --azure-file-share-name "$share" --access-mode ReadWrite -o none
+    unset sa_key
+  fi
+}
+
+# Health endpoint served by fdai-agent when FDAI_AGENT_HEALTH_ADDR is set (GET /healthz).
+# Distroless images cannot run exec probes, so liveness uses httpGet. Set
+# LIFECYCLE_AGENT_HEALTH_PROBES=0 only for agent images that predate the health server.
+LIFECYCLE_AGENT_HEALTH_PORT=8086
+
 # Optional Lifecycle Agent deployment (`--with-lifecycle-agent`) so Lite and Enterprise
 # installations auto-report edition/topology state and reconcile signed Hub Plans.
 deploy_lifecycle_agent() {
   [[ "${WITH_LIFECYCLE_AGENT:-0}" -eq 1 ]] || return 0
   local inst_id="${LIFECYCLE_INSTALLATION_ID:-site-${INSTALLATION_BINDING:0:16}}"
-  local agent_image="${ACR_LOGIN}/fdai-lifecycle-agent:${IMAGE_TAG}"
+  local agent_image
+  agent_image="$(lifecycle_agent_image)"
   local agent_uami_id="${UAMI_AGENT_ID:-$UAMI_CORE_ID}"
   local agent_uami_client_id="${UAMI_AGENT_CLIENT_ID:-$UAMI_CORE_CLIENT_ID}"
   local agent_sa="fdai-lifecycle-agent-sa"
+  local health_probes="${LIFECYCLE_AGENT_HEALTH_PROBES:-1}"
+  local health_addr=""
+  [[ "$health_probes" == "1" ]] && health_addr="0.0.0.0:${LIFECYCLE_AGENT_HEALTH_PORT}"
   if [[ "$RUNTIME" == "aca" ]]; then
     local ca_agent="${CA_AGENT_NAME:-ca-fdai-lifecycle-agent}"
     local ca_console="${CA_CONSOLE_NAME:-ca-fdai-console-v1}"
@@ -356,33 +441,65 @@ deploy_lifecycle_agent() {
       "FDAI_AGENT_ACA_CONSOLE_URL=${console_url}"
       "FDAI_AGENT_ACA_APPS=${agent_aca_apps}"
       "FDAI_AGENT_ALLOWED_ENTITIES=${inst_id}-core"
+      "FDAI_AGENT_KEY_FILE=/state/agent-ed25519.pkcs8"
+      "FDAI_AGENT_JOURNAL_FILE=/state/agent-journal.json"
+      "FDAI_AGENT_HEARTBEAT_FILE=/state/agent-heartbeat"
       "AZURE_CLIENT_ID=${agent_uami_client_id}"
     )
-    local -a agent_tag_args=()
-    if declare -F az_tag_args_for_component >/dev/null 2>&1; then
-      az_tag_args_for_component "lifecycle-agent"
-      agent_tag_args=("${AZ_COMP_TAG_CLI_ARGS[@]}")
-    elif (( ${#AZ_TAG_CLI_ARGS[@]} > 0 )); then
-      agent_tag_args=("${AZ_TAG_CLI_ARGS[@]}")
+    [[ -n "$health_addr" ]] && agent_env+=("FDAI_AGENT_HEALTH_ADDR=${health_addr}")
+    local env_json env_id env_loc tags_json='{}' probes_json='[]' body_file
+    env_json="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query '{id:id,location:location}' -o json)"
+    env_id="$(jq -r '.id' <<<"$env_json")"
+    env_loc="$(jq -r '.location' <<<"$env_json")"
+    ensure_lifecycle_agent_aca_state_storage "$agent_uami_id" "${REGION:-$env_loc}"
+    if declare -F az_tags_json_for_component >/dev/null 2>&1; then
+      tags_json="$(az_tags_json_for_component "lifecycle-agent")"
     fi
-    if az containerapp show -g "$RG" -n "$ca_agent" >/dev/null 2>&1; then
-      az containerapp update -g "$RG" -n "$ca_agent" --image "$agent_image" \
-        --set-env-vars "${agent_env[@]}" -o none
-      if declare -F reconcile_resource_tags_best_effort >/dev/null 2>&1; then
-        local agent_res_id
-        agent_res_id="$(az containerapp show -g "$RG" -n "$ca_agent" --query id -o tsv 2>/dev/null || true)"
-        reconcile_resource_tags_best_effort "$agent_res_id" "lifecycle-agent"
-      fi
-    else
-      az containerapp create -g "$RG" -n "$ca_agent" --environment "$ENV_NAME" \
-        --image "$agent_image" --user-assigned "$agent_uami_id" \
-        --registry-server "$ACR_LOGIN" --registry-identity "$agent_uami_id" \
-        --min-replicas 1 --max-replicas 1 --cpu 0.25 --memory 0.5Gi \
-        --env-vars "${agent_env[@]}" \
-        ${agent_tag_args[@]+"${agent_tag_args[@]}"} \
-        -o none
+    if [[ -n "$health_addr" ]]; then
+      probes_json="$(jq -cn --argjson port "$LIFECYCLE_AGENT_HEALTH_PORT" '[
+        {type:"Startup", httpGet:{path:"/healthz", port:$port, scheme:"HTTP"}, initialDelaySeconds:5, periodSeconds:10, timeoutSeconds:5, failureThreshold:10},
+        {type:"Readiness", httpGet:{path:"/healthz", port:$port, scheme:"HTTP"}, periodSeconds:15, timeoutSeconds:5, failureThreshold:3},
+        {type:"Liveness", httpGet:{path:"/healthz", port:$port, scheme:"HTTP"}, periodSeconds:30, timeoutSeconds:5, failureThreshold:3}
+      ]')"
     fi
-    echo "[deploy-console-azure] Lifecycle Agent '${ca_agent}' configured for Hub '${LIFECYCLE_HUB_URL}' (installation=${inst_id})."
+    body_file="$(mktemp /tmp/.fdai-agent-app-put-XXXXXX.json)"
+    printf '%s\n' "${agent_env[@]}" | jq -Rsc \
+      --arg loc "$env_loc" --arg envId "$env_id" --arg uami "$agent_uami_id" --arg acr "$ACR_LOGIN" \
+      --arg img "$agent_image" --argjson tags "$tags_json" --argjson probes "$probes_json" '
+      [split("\n")[] | select(length > 0) | (index("=")) as $i | {name: .[:$i], value: .[$i+1:]}] as $env |
+      ({
+        location: $loc,
+        identity: { type: "UserAssigned", userAssignedIdentities: { ($uami): {} } },
+        properties: {
+          environmentId: $envId,
+          configuration: {
+            activeRevisionsMode: "Single",
+            registries: [{ server: $acr, identity: $uami }]
+          },
+          template: {
+            scale: { minReplicas: 1, maxReplicas: 1 },
+            volumes: [
+              { name: "agentstate", storageType: "AzureFile", storageName: "agentstate",
+                mountOptions: "uid=65532,gid=65532,dir_mode=0700,file_mode=0600,nobrl" }
+            ],
+            containers: [{
+              name: "lifecycle-agent",
+              image: $img,
+              resources: { cpu: 0.25, memory: "0.5Gi" },
+              env: $env,
+              probes: $probes,
+              volumeMounts: [{ volumeName: "agentstate", mountPath: "/state" }]
+            }]
+          }
+        }
+      } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' >"$body_file"
+    local put_rc=0
+    az rest --method put \
+      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_agent}?api-version=2025-01-01" \
+      --headers "Content-Type=application/json" --body "@${body_file}" -o none || put_rc=$?
+    rm -f "$body_file"
+    [[ "$put_rc" -eq 0 ]] || { echo "ERROR: Lifecycle Agent ACA PUT failed for '${ca_agent}'." >&2; return 1; }
+    echo "[deploy-console-azure] Lifecycle Agent '${ca_agent}' configured for Hub '${LIFECYCLE_HUB_URL}' (installation=${inst_id}, image=${agent_image}, /state=Azure Files)."
   else
     if [[ -n "${AKS_OIDC_ISSUER:-}" && -n "${UAMI_AGENT:-}" ]]; then
       az identity federated-credential create -g "$RG" --identity-name "$UAMI_AGENT" \
@@ -390,6 +507,23 @@ deploy_lifecycle_agent() {
         --issuer "$AKS_OIDC_ISSUER" \
         --subject "system:serviceaccount:${K8S_NAMESPACE}:${agent_sa}" \
         --audience "api://AzureADTokenExchange" -o none 2>/dev/null || true
+    fi
+    local health_env="" probes_yaml=""
+    if [[ -n "$health_addr" ]]; then
+      health_env="            - { name: FDAI_AGENT_HEALTH_ADDR, value: \"${health_addr}\" }"
+      probes_yaml="          ports:
+            - { name: health, containerPort: ${LIFECYCLE_AGENT_HEALTH_PORT}, protocol: TCP }
+          startupProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 10
+            failureThreshold: 18
+          readinessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 15
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 30
+            failureThreshold: 3"
     fi
     kubectl -n "$K8S_NAMESPACE" apply -f - <<EOF
 apiVersion: v1
@@ -403,7 +537,12 @@ metadata:
     fdai.io/managed: "true"
   annotations:
     azure.workload.identity/client-id: "${agent_uami_client_id}"
+automountServiceAccountToken: true
 ---
+# Least privilege for the in-cluster Kubernetes API client: rollouts of the FDAI
+# deployments (get/list/watch/patch/update + replicaset/pod status) and only the staged
+# entitlement Secret. Kubernetes cannot scope the create verb by resourceNames, so it stays
+# unnamed while read/update/patch are pinned to the single Secret the agent manages.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -415,17 +554,21 @@ metadata:
     fdai.io/managed: "true"
 rules:
   - apiGroups: ["apps"]
-    resources: ["deployments", "replicasets"]
+    resources: ["deployments"]
     verbs: ["get", "list", "watch", "patch", "update"]
-  - apiGroups: ["batch"]
-    resources: ["jobs"]
-    verbs: ["get", "list", "watch", "create", "delete"]
-  - apiGroups: [""]
-    resources: ["pods", "pods/log"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
-    resources: ["secrets", "configmaps"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["fdai-staged-entitlement"]
+    verbs: ["get", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -445,6 +588,22 @@ roleRef:
   kind: Role
   name: fdai-lifecycle-agent-role
 ---
+# Durable agent key, journal and heartbeat (default StorageClass, single writer).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: fdai-lifecycle-agent-state
+  labels:
+    app.kubernetes.io/name: fdai-lifecycle-agent
+    app.kubernetes.io/part-of: fdai
+    app.kubernetes.io/component: lifecycle-agent
+    fdai.io/managed: "true"
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -456,6 +615,8 @@ metadata:
     fdai.io/managed: "true"
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app: fdai-lifecycle-agent }
   template:
@@ -469,10 +630,22 @@ spec:
         azure.workload.identity/use: "true"
     spec:
       serviceAccountName: ${agent_sa}
+      automountServiceAccountToken: true
       securityContext:
         runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
         seccompProfile:
           type: RuntimeDefault
+      volumes:
+        - name: agent-state
+          persistentVolumeClaim:
+            claimName: fdai-lifecycle-agent-state
+        - name: agent-tmp
+          emptyDir:
+            sizeLimit: 64Mi
       containers:
         - name: lifecycle-agent
           image: "${agent_image}"
@@ -489,6 +662,10 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            - { name: agent-state, mountPath: /state }
+            - { name: agent-tmp, mountPath: /tmp }
+${probes_yaml}
           env:
             - { name: FDAI_EXECUTION_VENUE, value: "deployed" }
             - { name: FDAI_AGENT_RUNTIME, value: "k8s" }
@@ -499,9 +676,13 @@ spec:
             - { name: FDAI_AGENT_HUB_PUBLIC_KEY_B64, value: "${LIFECYCLE_HUB_PUBLIC_KEY_B64}" }
             - { name: FDAI_AGENT_REGISTRY, value: "${ACR_LOGIN}" }
             - { name: FDAI_AGENT_ALLOWED_ENTITIES, value: "${inst_id}-core" }
+            - { name: FDAI_AGENT_KEY_FILE, value: "/state/agent-ed25519.pkcs8" }
+            - { name: FDAI_AGENT_JOURNAL_FILE, value: "/state/agent-journal.json" }
+            - { name: FDAI_AGENT_HEARTBEAT_FILE, value: "/state/agent-heartbeat" }
+${health_env}
 EOF
-    kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-lifecycle-agent --timeout=180s
-    echo "[deploy-console-azure] Lifecycle Agent deployment/fdai-lifecycle-agent ready (installation=${inst_id})."
+    kubectl -n "$K8S_NAMESPACE" rollout status deployment/fdai-lifecycle-agent --timeout=240s
+    echo "[deploy-console-azure] Lifecycle Agent deployment/fdai-lifecycle-agent ready (installation=${inst_id}, image=${agent_image}, /state=PVC)."
   fi
 }
 

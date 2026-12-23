@@ -13,6 +13,10 @@ set -euo pipefail
 set +x
 umask 077
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/az-common.sh
+source "${FDAI_AZ_COMMON_LIB:-${SCRIPT_DIR}/lib/az-common.sh}"
+
 RUNTIME="aca"
 EDITION="full-enterprise"
 RG=""
@@ -131,31 +135,28 @@ for bin in az jq; do
 done
 
 if [[ -n "$SUBSCRIPTION_ID" ]]; then
-  az() {
-    case "${1:-}" in
-      ad|rest|extension|account|login|logout|version|config|configure|cloud)
-        command az "$@"
-        return $?
-        ;;
-    esac
-    local _arg
-    for _arg in "$@"; do
-      case "$_arg" in
-        --subscription|--subscription=*)
-          command az "$@"
-          return $?
-          ;;
-      esac
-    done
-    command az "$@" --subscription "$SUBSCRIPTION_ID"
-  }
+  SUB_ID="$(command az account show --subscription "$SUBSCRIPTION_ID" --query id -o tsv)"
+else
+  SUB_ID="$(command az account show --query id -o tsv)"
 fi
-SUB_ID="$(az account show ${SUBSCRIPTION_ID:+--subscription "$SUBSCRIPTION_ID"} --query id -o tsv)"
-if [[ "$(az group exists --name "$RG" -o tsv)" != "true" ]]; then
-  echo "ERROR: resource group '$RG' does not exist." >&2
+if ! fdai_is_guid "$SUB_ID"; then
+  echo "ERROR: could not resolve Azure subscription (run 'az login')." >&2
   exit 2
 fi
-REGION="${REGION:-$(az group show -n "$RG" --query location -o tsv)}"
+SUB_ID="${SUB_ID,,}"
+fdai_install_az_subscription_wrapper "$SUB_ID"
+fdai_init_cloud_endpoints
+ARM="$FDAI_ARM_ENDPOINT"
+_rg_rc=0
+_RG_LOCATION="$(az_read group show -n "$RG" --query location -o tsv)" || _rg_rc=$?
+if [[ "$_rg_rc" -eq 3 ]]; then
+  echo "ERROR: resource group '$RG' does not exist." >&2
+  exit 2
+elif [[ "$_rg_rc" -ne 0 || -z "$_RG_LOCATION" ]]; then
+  echo "ERROR: could not read resource group '$RG' location (refusing to guess region)." >&2
+  exit 1
+fi
+REGION="${REGION:-$_RG_LOCATION}"
 if [[ -z "$ACR_LOGIN" ]]; then
   ACR_LOGIN="$(az acr list -g "$RG" --query '[0].loginServer' -o tsv)"
 fi
@@ -208,6 +209,57 @@ if [[ "$EDITION" == "full-enterprise" ]]; then
   fi
 fi
 
+# W3-3: refuse to expand while DB-secret holders disagree on the database (split-brain after a
+# partial migrate-db-to-managed.sh cutover) or while a migration write freeze is in progress, so
+# new Enterprise workloads never start writing to a different database than Core.
+verify_db_secret_consistency() {
+  [[ "$RUNTIME" == "aca" ]] || return 0
+  local holders jobs_json name kind url raw host core_host="" bad=0
+  holders="$(jq -r '.[]? | select(any(.properties.configuration.secrets[]?; .name == "fdai-database-url")) | "app:\(.name)"' <<<"$APPS_JSON")"
+  jobs_json="$(az_read containerapp job list -g "$RG" -o json)" || {
+    [[ $? -eq 3 ]] && jobs_json="[]" || { echo "ERROR: could not list Container Apps Jobs in '${RG}'." >&2; return 1; }
+  }
+  holders+=$'\n'"$(jq -r '.[]? | select(any(.properties.configuration.secrets[]?; .name == "fdai-database-url")) | "job:\(.name)"' <<<"${jobs_json:-[]}")"
+  while read -r kind_name; do
+    [[ -n "$kind_name" ]] || continue
+    kind="${kind_name%%:*}"; name="${kind_name#*:}"
+    if [[ "$kind" == "app" ]]; then
+      url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${name}/listSecrets?api-version=2025-01-01"
+    else
+      url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${name}/listSecrets?api-version=2025-01-01"
+    fi
+    if ! raw="$(az_retry rest --method post --uri "$url" --query 'value' -o json)" || ! jq -e 'type == "array"' <<<"$raw" >/dev/null 2>&1; then
+      echo "ERROR: could not read secrets of ${kind} '${name}' to verify database consistency." >&2
+      return 1
+    fi
+    host="$(jq -r '.[] | select(.name == "fdai-database-url") | .value // ""' <<<"$raw")"
+    host="${host#*://}"; host="${host##*@}"; host="${host%%[:/?]*}"; host="${host,,}"
+    if [[ "$name" == "$CA_CORE_NAME" ]]; then
+      core_host="$host"
+    fi
+    printf '%s\t%s\n' "$name" "$host"
+  done <<<"$holders" > "${_DBC_FILE:=$(mktemp)}"
+  [[ -n "$core_host" ]] || { echo "ERROR: Core app '${CA_CORE_NAME}' has no fdai-database-url secret." >&2; rm -f "$_DBC_FILE"; return 1; }
+  while IFS=$'\t' read -r name host; do
+    if [[ "$host" != "$core_host" ]]; then
+      echo "ERROR: '${name}' uses database host '${host:-<empty>}' but Core uses '${core_host}' (split database; finish or roll back migrate-db-to-managed.sh first)." >&2
+      bad=1
+    fi
+  done < "$_DBC_FILE"
+  rm -f "$_DBC_FILE"
+  local frozen
+  frozen="$(az_read containerapp revision list -g "$RG" -n "$CA_CORE_NAME" --query "[?properties.active].name" -o tsv)" || return 1
+  if [[ -z "$frozen" ]]; then
+    echo "ERROR: Core app '${CA_CORE_NAME}' has no active revision (a migrate-db-to-managed.sh write freeze may be in progress)." >&2
+    bad=1
+  fi
+  return "$bad"
+}
+
+if [[ "$RUNTIME" == "aca" ]]; then
+  verify_db_secret_consistency || exit 1
+fi
+
 # 1. Provision dedicated UAMI for isolated-executor (strictly separated from uami-core / uami-console)
 az identity create -g "$RG" -n "$UAMI_EXECUTOR_NAME" -l "$REGION" -o none
 UAMI_EXEC_ID="$(az identity show -g "$RG" -n "$UAMI_EXECUTOR_NAME" --query id -o tsv)"
@@ -250,7 +302,7 @@ aca_internal_https_url() {
 
 # Helper: read Core shared secrets fail-closed (never silently fall back to empty array)
 read_core_shared_secrets() {
-  local core_list_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME}/listSecrets?api-version=2025-01-01"
+  local core_list_url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CORE_NAME}/listSecrets?api-version=2025-01-01"
   local raw filtered
   if ! raw="$(az rest --method post --uri "$core_list_url" --query 'value' -o json 2>/dev/null)" || ! jq -e 'type == "array"' <<<"$raw" >/dev/null 2>&1; then
     echo "ERROR: could not read secrets from '${CA_CORE_NAME}' via listSecrets (refusing to deploy workload without DB/control-token secrets)." >&2
@@ -270,7 +322,7 @@ upsert_aca_internal_app() {
   local env_id secrets_json app_url
   env_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
   secrets_json="$(read_core_shared_secrets)" || return 1
-  app_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}?api-version=2025-01-01"
+  app_url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}?api-version=2025-01-01"
   jq -cn \
     --arg loc "$REGION" --arg uami "$uami_id" --arg envId "$env_id" \
     --arg reg "$ACR_LOGIN" --arg name "$app_name" --arg img "$image" \
@@ -306,7 +358,7 @@ upsert_aca_cron_job() {
   env_id="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
   secrets_json="$(read_core_shared_secrets)" || return 1
   core_url="$(aca_internal_https_url "$CA_CORE_NAME")"
-  job_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2025-01-01"
+  job_url="${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2025-01-01"
   jq -cn \
     --arg loc "$REGION" --arg uami "$uami_id" --arg envId "$env_id" \
     --arg reg "$ACR_LOGIN" --arg name "$job_name" --arg img "$image" \

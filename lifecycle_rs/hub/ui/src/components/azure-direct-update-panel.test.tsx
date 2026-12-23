@@ -56,9 +56,10 @@ describe("AzureDirectUpdatePanel helpers", () => {
       targetVersion: "0.5.7",
       selectedComponents: ["core-control-plane", "console-v1"],
       skipMigrations: true,
+      subscriptionId: "00000000-0000-0000-0000-000000000001",
     });
     expect(cli).toBe(
-      "fdai-hub update-console --resource-group hictest2-fdai-rg-poc --runtime aca --hub-url https://hub.msfdai.com --channel RELEASE --version 0.5.7 --only core-control-plane,console-v1 --skip-migrations",
+      "fdai-hub update-console --resource-group hictest2-fdai-rg-poc --subscription 00000000-0000-0000-0000-000000000001 --runtime aca --hub-url https://hub.msfdai.com --hub-public-key <RELEASE_HUB_PUBLIC_KEY_B64> --channel RELEASE --version 0.5.7 --only core-control-plane,console-v1 --skip-migrations",
     );
   });
 

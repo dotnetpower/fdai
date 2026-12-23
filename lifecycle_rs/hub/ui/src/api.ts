@@ -313,9 +313,11 @@ export interface ReleaseInventoryItem {
 
 export interface ConfigurationInventoryItem {
   digest: string;
-  imported_at: string;
-  schema_key_count: number;
-  override_count: number;
+  /** Null when no configuration import record exists (the Hub never fabricates a time). */
+  imported_at: string | null;
+  /** Omitted when no configuration import record exists. */
+  schema_key_count?: number;
+  override_count?: number;
   installation_ids: readonly string[];
   signature_status: "not-recorded";
 }
@@ -490,6 +492,40 @@ export interface IssueLifecycleCommandPayload {
   confirmation: string;
 }
 
+/** `POST /v1/installations/{id}/rotate-key` (Approver). `confirmation` must equal the installation id. */
+export interface RotateInstallationKeyRequest {
+  confirmation: string;
+  reason: string;
+  new_public_key_b64: string;
+  new_key_signature: string;
+  old_key_signature?: string;
+  break_glass?: boolean;
+}
+
+export interface RotateInstallationKeyResponse {
+  installation_id: string;
+  previous_installation_key_id: string;
+  installation_key_id: string;
+  authorization: "old-key-signed" | "break-glass";
+  rotated_at: string;
+  rotated_by: string;
+}
+
+/** `POST /v1/installations/{id}/decommission` (Approver). `confirmation` = `decommission {id}`. */
+export interface DecommissionInstallationRequest {
+  confirmation: string;
+  reason: string;
+}
+
+export interface DecommissionInstallationResponse {
+  installation_id: string;
+  enrollment: "decommissioned";
+  superseded_plans: number;
+  decommissioned_at: string;
+  decommissioned_by: string;
+  reason: string;
+}
+
 export interface DestructiveConfirmationItem {
   installation_id: string;
   plan_id: string;
@@ -579,11 +615,31 @@ export class HubApiError extends Error {
   }
 }
 
+/** Dispatched on `window` whenever a Hub API call is rejected with 401 or 403. */
+export const HUB_AUTH_REQUIRED_EVENT = "fdai-hub-auth-required";
+
+let defaultRequestTimeoutMs = 15_000;
+
+/** Configure the timeout applied to API calls that do not pass their own `signal`. */
+export function setDefaultRequestTimeout(ms: number): void {
+  if (Number.isFinite(ms) && ms > 0) defaultRequestTimeoutMs = ms;
+}
+
+export function getDefaultRequestTimeout(): number {
+  return defaultRequestTimeoutMs;
+}
+
+function notifyAuthRequired(status: number, reasonCode: string): void {
+  if (status !== 401 && status !== 403) return;
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  window.dispatchEvent(new CustomEvent(HUB_AUTH_REQUIRED_EVENT, { detail: { status, reasonCode } }));
+}
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const signal = init?.signal;
-  signal?.throwIfAborted();
-  const pending = fetchJson<T>(path, init);
-  if (!signal) return pending;
+  // Every API call is bounded: callers without their own signal get the default timeout.
+  const signal = init?.signal ?? AbortSignal.timeout(defaultRequestTimeoutMs);
+  signal.throwIfAborted();
+  const pending = fetchJson<T>(path, { ...init, signal });
   return new Promise<T>((resolve, reject) => {
     const aborted = () => reject(signal.reason);
     signal.addEventListener("abort", aborted, { once: true });
@@ -601,7 +657,9 @@ async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
     const body = (await response.json().catch(() => ({ error: response.statusText }))) as {
       error?: string;
     };
-    throw new HubApiError(response.status, body.error ?? "unknown_error");
+    const reasonCode = body.error ?? "unknown_error";
+    notifyAuthRequired(response.status, reasonCode);
+    throw new HubApiError(response.status, reasonCode);
   }
   return (await response.json()) as T;
 }
@@ -931,6 +989,16 @@ export const hubApi = {
   bindApplication: (installationId: string, body: ApplicationBindingRequest) =>
     request<{ changed: boolean; settings_digest: string }>(
       `/v1/installations/${encodeURIComponent(installationId)}/application-binding`,
+      { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) },
+    ),
+  rotateInstallationKey: (installationId: string, body: RotateInstallationKeyRequest) =>
+    request<RotateInstallationKeyResponse>(
+      `/v1/installations/${encodeURIComponent(installationId)}/rotate-key`,
+      { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) },
+    ),
+  decommissionInstallation: (installationId: string, body: DecommissionInstallationRequest) =>
+    request<DecommissionInstallationResponse>(
+      `/v1/installations/${encodeURIComponent(installationId)}/decommission`,
       { method: "POST", body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) },
     ),
   getPlan: (installationId: string, planId: string) =>

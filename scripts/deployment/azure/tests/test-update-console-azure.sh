@@ -140,9 +140,33 @@ echo "AZ: $*" >> "$MOCK_LOG"
 
 case "$*" in
   "account set "*) exit 0 ;;
+  "version"*) echo '{"azure-cli":"2.67.0"}' ;;
   "account get-access-token "*) exit 0 ;;
   "account show"*) echo "11111111-2222-3333-4444-555555555555" ;;
   "group exists "*) echo "true" ;;
+  "group show "*)
+    if [[ "${MOCK_GROUP_SHOW_FAIL:-0}" == "1" ]]; then
+      echo "ERROR: (TooManyRequests) Rate limit exceeded. Retry-After: 0" >&2
+      exit 1
+    fi
+    echo "koreacentral"
+    ;;
+  "containerapp job list "*)
+    if [[ -n "${MOCK_ACA_JOBS_FILE:-}" ]]; then cat "$MOCK_ACA_JOBS_FILE"; else echo "[]"; fi
+    ;;
+  "containerapp job update "*)
+    job="" img=""
+    args=("$@")
+    for ((i=0; i<${#args[@]}; i++)); do
+      if [[ "${args[$i]}" == "-n" ]]; then job="${args[$((i+1))]}"; fi
+      if [[ "${args[$i]}" == "--image" ]]; then img="${args[$((i+1))]}"; fi
+    done
+    printf '%s' "$img" > "$STATE_DIR/jobimg_${job}"
+    ;;
+  "containerapp job show -g "*" -n caj-fdai-canary "*)
+    img="$(cat "$STATE_DIR/jobimg_caj-fdai-canary" 2>/dev/null || echo "")"
+    jq -cn --arg img "$img" '{provisioningState:"Succeeded", template:{containers:[{name:"caj-fdai-canary", image:$img}]}}'
+    ;;
   "containerapp env show --ids "*)
     echo "${MOCK_ACA_ENV_INTERNAL:-false}"
     ;;
@@ -221,18 +245,24 @@ case "$*" in
       fi
       exit 0
     fi
+    echo "ERROR: (ResourceNotFound) The Resource 'Microsoft.App/jobs/caj-fdai-update-migrate' was not found." >&2
     exit 1
     ;;
   "containerapp job start "*) echo "exec-001" ;;
   "containerapp job execution show "*) echo "Succeeded" ;;
   "rest --method PUT "*)
     touch "$STATE_DIR/job_exists"
-    # Capture body file if present for UAMI/job inspection
+    # Capture body (stdin or file) for UAMI/job inspection
     args=("$@")
     for ((i=0; i<${#args[@]}; i++)); do
       if [[ "${args[$i]}" == "--body" ]]; then
         body_arg="${args[$((i+1))]#@}"
-        [[ -f "$body_arg" ]] && cp "$body_arg" "$STATE_DIR/last_job.json"
+        if [[ "$body_arg" == "/dev/stdin" ]]; then
+          cat > "$STATE_DIR/last_job.json"
+        elif [[ -f "$body_arg" ]]; then
+          cp "$body_arg" "$STATE_DIR/last_job.json"
+          echo "BODY_FILE_USED" >> "$MOCK_LOG"
+        fi
       fi
     done
     exit 0
@@ -280,6 +310,9 @@ cat > "$MOCK_BIN/kubectl" <<'MOCK_KUBECTL'
 set -euo pipefail
 echo "KUBECTL: $*" >> "$MOCK_LOG"
 case "$*" in
+  *"get secret fdai-db-secret"*)
+    printf '%s' "postgresql://user:pass@psql-mock.postgres.database.azure.com:5432/fdai" | base64
+    ;;
   *"get deployment fdai-lifecycle-agent"*)
     [[ "${MOCK_AGENT:-0}" == "1" ]] && exit 0 || exit 1
     ;;
@@ -307,10 +340,35 @@ case "$*" in
     ;;
   *"apply -f -"*)
     cat > "$STATE_DIR/last_k8s_apply.yaml"
+    touch "$STATE_DIR/k8s_job_applied"
     exit 0
     ;;
-  *"rollout status "*|*"delete job "*|*"wait --for=condition=complete"*)
+  *"get job fdai-update-migrate -o json"*)
+    if [[ -f "$STATE_DIR/k8s_job_applied" ]]; then
+      if [[ "${MOCK_K8S_JOB_STATE:-succeeded}" == "running" ]]; then
+        echo '{"status":{"active":1}}'
+      elif [[ "${MOCK_K8S_JOB_STATE:-succeeded}" == "failed" ]]; then
+        echo '{"status":{"failed":1}}'
+      else
+        echo '{"status":{"succeeded":1}}'
+      fi
+    else
+      exit 1
+    fi
+    ;;
+  *"delete job "*)
+    rm -f "$STATE_DIR/k8s_job_applied"
     exit 0
+    ;;
+  *"rollout status "*|*"wait --for=condition=complete"*)
+    exit 0
+    ;;
+  *"get --raw "*)
+    [[ "${MOCK_K8S_HEALTH_FAIL:-0}" == "1" ]] && exit 1
+    echo ok
+    ;;
+  *"get svc "*)
+    echo 8080
     ;;
   *) exit 0 ;;
 esac
@@ -366,6 +424,10 @@ export MOCK_CATALOG_FILE="$TMPDIR_TEST/catalog.json"
 export MOCK_ACA_LIST="$TMPDIR_TEST/aca-list.json"
 export MOCK_LOG="$TMPDIR_TEST/mock.log"
 export DG_OLD
+export FDAI_STATE_HOME="$TMPDIR_TEST/fdai-home"
+export FDAI_AZ_RETRY_BASE_DELAY=0
+export FDAI_LIVE_PROBE_INTERVAL=0
+export FDAI_MIGRATION_POLL_INTERVAL=0
 
 # --- Test 2b: Unsigned catalog fails closed by default unless --allow-unsigned / env is set ---
 echo "[test] 2b. Unsigned catalog fails closed by default without --hub-public-key or --allow-unsigned"
@@ -413,7 +475,7 @@ grep -q "containerapp update -g rg-fdai-mock -n ca-custom-web --image custacr123
 # --- Test 6: Single-component --only console-v1 update ---
 echo "[test] 6. Single-component --only console-v1 updates only console app"
 : > "$MOCK_LOG"
-bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --skip-migrations --yes >/dev/null
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --skip-migrations --yes >/dev/null
 grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
 ! grep -q "ca-custom-core" "$MOCK_LOG"
 ! grep -q "ca-custom-ops" "$MOCK_LOG"
@@ -421,7 +483,7 @@ grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" 
 # --- Test 7: Direct anonymous pull mode (--direct-pull) ---
 echo "[test] 7. Direct anonymous pull skips ACR import and pulls from pubfdai.azurecr.io"
 : > "$MOCK_LOG"
-bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --direct-pull --skip-migrations --yes >/dev/null
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --direct-pull --skip-migrations --yes >/dev/null
 ! grep -q "acr import" "$MOCK_LOG"
 grep -q "ca-custom-web --image pubfdai.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
 
@@ -458,7 +520,13 @@ if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --d
   echo "FAIL: lifecycle agent conflict must be blocked by default" >&2
   exit 1
 fi
-bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --override-lifecycle-agent --dry-run >/dev/null
+# Release 1.10.0 pins no lifecycle-agent digest -> the agent would stay on an old image: fail closed (exit 3)
+set +e
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --override-lifecycle-agent --dry-run >/dev/null 2>&1
+agent_rc=$?
+set -e
+[[ "$agent_rc" -eq 3 ]] || { echo "FAIL: unpinned lifecycle-agent must fail closed with skew exit 3 (got $agent_rc)" >&2; exit 1; }
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --override-lifecycle-agent --allow-skew --dry-run >/dev/null
 
 # --- Test 11: Automatic rollback when console-v1 fails after core & operator updated ---
 echo "[test] 11. Automatic rollback restores core & operator when console-v1 fails"
@@ -480,7 +548,7 @@ printf '%s' "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" > "$STATE_DIR/
 printf '%s' "custacr123.azurecr.io/fdai-operator-service:1.2.0" > "$STATE_DIR/k8s_fdai-operator-service"
 printf '%s' "custacr123.azurecr.io/fdai-console-v1:1.2.0" > "$STATE_DIR/k8s_fdai-console-v1"
 : > "$MOCK_LOG"
-MOCK_MODE="aks" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --yes >/dev/null
+MOCK_MODE="aks" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --yes >/dev/null
 grep -q "KUBECTL: -n fdai apply -f -" "$MOCK_LOG"
 grep -q "KUBECTL: -n fdai set image deployment/fdai-console-v1 console-v1=custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
 ! grep -q "set image deployment/fdai-core-control-plane" "$MOCK_LOG"
@@ -519,7 +587,7 @@ write_aca_list \
   "custacr123.azurecr.io/fdai-console-v1:1.2.0" 0 false
 : > "$MOCK_LOG"
 MOCK_HEALTH_CODE="000" \
-  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --skip-migrations --yes >/dev/null
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --skip-migrations --yes >/dev/null
 grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
 ! grep -q "fdai-console-v1:1.2.0" "$MOCK_LOG"
 
@@ -578,7 +646,7 @@ rm -f "$STATE_DIR"/show_count_*
 : > "$MOCK_LOG"
 lag_out="$(
   MOCK_ACA_ASYNC_LAG_CALLS=2 FDAI_ACA_READBACK_INTERVAL_SECS=0 FDAI_ACA_READBACK_MAX_ATTEMPTS=5 \
-    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --skip-migrations --yes
+    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --allow-skew --skip-migrations --yes
 )"
 grep -q "Waiting for ACA revision readiness on core-control-plane" <<<"$lag_out"
 grep -q "Verified core-control-plane (ca-custom-core)" <<<"$lag_out"
@@ -591,7 +659,7 @@ rm -f "$STATE_DIR"/show_count_*
 set +e
 fail_out="$(
   MOCK_ACA_ASYNC_LAG_CALLS=5 MOCK_ACA_REV_FAILED=1 FDAI_ACA_READBACK_INTERVAL_SECS=0 FDAI_ACA_READBACK_MAX_ATTEMPTS=5 \
-    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --skip-migrations --yes 2>&1
+    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --allow-skew --skip-migrations --yes 2>&1
 )"
 fail_rc=$?
 set -e
@@ -634,13 +702,13 @@ write_aca_list \
   "custacr123.azurecr.io/fdai-console-v1:1.2.0" 0 true
 : > "$MOCK_LOG"
 MOCK_ACA_ENV_INTERNAL="true" MOCK_HEALTH_CODE="000" \
-  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --skip-migrations --yes >/dev/null
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --skip-migrations --yes >/dev/null
 grep -q "containerapp env show --ids /env/1" "$MOCK_LOG"
 ! grep -q "fdai-console-v1:1.2.0" "$MOCK_LOG"
 
 # --- Test 24: Missing fdai-database-url secret fails closed in run_aca_migration_job ---
 echo "[test] 24. Unreadable fdai-database-url secret fails closed before rollout"
-if MOCK_EMPTY_DB_SECRET="1" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --yes 2>/dev/null; then
+if MOCK_EMPTY_DB_SECRET="1" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --yes 2>/dev/null; then
   echo "FAIL: unreadable fdai-database-url secret must fail closed" >&2
   exit 1
 fi
@@ -649,7 +717,7 @@ fi
 echo "[test] 25. SIGTERM trap restores Private ACR publicNetworkAccess=Disabled"
 : > "$MOCK_LOG"
 MOCK_ACR_PUBLIC="Disabled" MOCK_SLEEP_ON_IMPORT="1" \
-  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --skip-migrations --yes >/dev/null 2>&1 &
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --allow-skew --skip-migrations --yes >/dev/null 2>&1 &
 upd_pid=$!
 for _ in $(seq 1 30); do
   grep -q "public-network-enabled true" "$MOCK_LOG" 2>/dev/null && break
@@ -659,4 +727,109 @@ kill -TERM "$upd_pid" 2>/dev/null || true
 wait "$upd_pid" 2>/dev/null || true
 grep -q "public-network-enabled false" "$MOCK_LOG"
 
-echo "[test] PASS: all 25 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 26: rollback snapshot persisted 0600 under FDAI_STATE_HOME and job body via stdin ---
+echo "[test] 26. Rollback snapshot persisted (0600) and migration job body sent via stdin (no temp file)"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" \
+  "custacr123.azurecr.io/fdai-operator-service@${DG_OLD}" \
+  "custacr123.azurecr.io/fdai-console-v1@${DG_OLD}"
+rm -f "$FDAI_STATE_HOME"/update-snapshots/*.json
+: > "$MOCK_LOG"
+upd_out="$(MOCK_HEALTH_CODE=200 bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes 2>&1)"
+snap="$(ls -1 "$FDAI_STATE_HOME"/update-snapshots/*.json | head -n 1)"
+[[ -n "$snap" && -f "$snap" ]] || { echo "FAIL: snapshot not persisted" >&2; exit 1; }
+[[ "$(stat -c '%a' "$snap")" == "600" ]] || { echo "FAIL: snapshot must be 0600" >&2; exit 1; }
+jq -e '.schema == "fdai.update-snapshot.v1" and (.entries | length) == 3 and (.pitr_restore_point | length) > 0' "$snap" >/dev/null
+grep -q "Rollback snapshot saved: ${snap}" <<<"$upd_out"
+! grep -q "BODY_FILE_USED" "$MOCK_LOG"
+jq -e '.properties.configuration.secrets[0].value == "postgresql://user:pass@pg:5432/fdai"' "$STATE_DIR/last_job.json" >/dev/null
+grep -q -- "--single-transaction" "$STATE_DIR/last_job.json"
+
+# --- Test 27: --rollback <snapshot> restores previous images and verifies them ---
+echo "[test] 27. --rollback restores snapshot images with readback verification"
+: > "$MOCK_LOG"
+rb_out="$(bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --rollback "$snap" --yes 2>&1)"
+grep -q "ROLLBACK completed and verified" <<<"$rb_out"
+grep -q "containerapp update -g rg-fdai-mock -n ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_OLD}" "$MOCK_LOG"
+grep -q "containerapp update -g rg-fdai-mock -n ca-custom-core --image custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" "$MOCK_LOG"
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-other --rollback "$snap" --yes >/dev/null 2>&1; then
+  echo "FAIL: rollback snapshot for a different RG must be refused" >&2
+  exit 1
+fi
+
+# --- Test 28: rollback verification failure exits 4 (no || true masking) ---
+echo "[test] 28. Unverifiable rollback exits with code 4"
+jq '.entries[2].image = "custacr123.azurecr.io/fdai-console-v1:1.2.0"' "$snap" > "${snap%.json}-bad.json"
+chmod 600 "${snap%.json}-bad.json"
+set +e
+MOCK_FAIL_APP="ca-custom-web" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --rollback "${snap%.json}-bad.json" --yes >/dev/null 2>&1
+rb_rc=$?
+set -e
+[[ "$rb_rc" -eq 4 ]] || { echo "FAIL: unverified rollback must exit 4 (got $rb_rc)" >&2; exit 1; }
+
+# --- Test 29: jobs built from release images are updated with core (canary) ---
+echo "[test] 29. ACA job running the core image is rolled out with the release"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" \
+  "custacr123.azurecr.io/fdai-operator-service@${DG_OLD}" \
+  "custacr123.azurecr.io/fdai-console-v1@${DG_OLD}"
+export MOCK_ACA_JOBS_FILE="$TMPDIR_TEST/jobs.json"
+jq -cn --arg img "custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" \
+  '[{name:"caj-fdai-canary", properties:{template:{containers:[{name:"caj-fdai-canary", image:$img}]}}}]' > "$MOCK_ACA_JOBS_FILE"
+: > "$MOCK_LOG"
+MOCK_HEALTH_CODE=200 bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --skip-migrations --yes >/dev/null 2>&1
+grep -q "containerapp job update -g rg-fdai-mock -n caj-fdai-canary --image custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE} --container-name caj-fdai-canary" "$MOCK_LOG"
+
+# --- Test 30: enterprise workload with no pinned digest fails closed (skew) unless --allow-skew ---
+echo "[test] 30. Enterprise executor without a pinned release digest fails closed (exit 3)"
+jq '. + [{name:"ca-fdai-executor", location:"koreacentral", properties:{environmentId:"/env/1", latestReadyRevisionName:"rev-001", template:{containers:[{name:"ca-fdai-executor", image:"custacr123.azurecr.io/fdai-isolated-executor:1.2.0"}]}}}]' "$MOCK_ACA_LIST" > "${MOCK_ACA_LIST}.ent"
+mv "${MOCK_ACA_LIST}.ent" "$MOCK_ACA_LIST"
+set +e
+skew_out="$(bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run 2>&1)"
+skew_rc=$?
+set -e
+[[ "$skew_rc" -eq 3 ]] || { echo "FAIL: unpinned enterprise workload must fail with exit 3 (got $skew_rc)" >&2; exit 1; }
+grep -q "isolated-executor (app ca-fdai-executor)" <<<"$skew_out"
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run --allow-skew >/dev/null 2>&1
+unset MOCK_ACA_JOBS_FILE
+
+# --- Test 31: region lookup failure fails closed (no koreacentral fallback) ---
+echo "[test] 31. Resource-group/region read failure (429) fails closed"
+set +e
+MOCK_GROUP_SHOW_FAIL=1 FDAI_AZ_RETRY_ATTEMPTS=2 bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run >/dev/null 2>&1
+region_rc=$?
+set -e
+[[ "$region_rc" -eq 1 ]] || { echo "FAIL: region read failure must exit 1 (got $region_rc)" >&2; exit 1; }
+! grep -v "^ *#" "$SCRIPTS_DIR/update-console-azure.sh" | grep -q "koreacentral"
+
+# --- Test 32: still-running AKS migration job is never deleted on timeout ---
+echo "[test] 32. AKS migration timeout keeps the running Job and exits non-zero"
+printf '%s' "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" > "$STATE_DIR/k8s_fdai-core-control-plane"
+printf '%s' "custacr123.azurecr.io/fdai-operator-service:1.2.0" > "$STATE_DIR/k8s_fdai-operator-service"
+printf '%s' "custacr123.azurecr.io/fdai-console-v1:1.2.0" > "$STATE_DIR/k8s_fdai-console-v1"
+rm -f "$STATE_DIR/k8s_job_applied"
+: > "$MOCK_LOG"
+set +e
+MOCK_MODE="aks" MOCK_K8S_JOB_STATE=running FDAI_MIGRATION_TIMEOUT_SECS=1 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null 2>&1
+mig_rc=$?
+set -e
+[[ "$mig_rc" -ne 0 ]] || { echo "FAIL: AKS migration timeout must exit non-zero" >&2; exit 1; }
+grep -q "apply -f -" "$MOCK_LOG"
+! grep -q "delete job fdai-update-migrate" <(sed -n '/apply -f -/,$p' "$MOCK_LOG")
+! grep -q "set image" "$MOCK_LOG"
+rm -f "$STATE_DIR/k8s_job_applied"
+
+# --- Test 33: AKS core-only update runs live health via service proxy ---
+echo "[test] 33. AKS live health check (service proxy) runs for core-only update and rolls back on failure"
+: > "$MOCK_LOG"
+set +e
+MOCK_MODE="aks" MOCK_K8S_HEALTH_FAIL=1 FDAI_LIVE_PROBE_ATTEMPTS=1 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --allow-skew --skip-migrations --yes >/dev/null 2>&1
+hc_rc=$?
+set -e
+[[ "$hc_rc" -ne 0 ]] || { echo "FAIL: failing AKS live health must exit non-zero" >&2; exit 1; }
+grep -q "get --raw /api/v1/namespaces/fdai/services/fdai-core-control-plane:8080/proxy/healthz" "$MOCK_LOG"
+grep -q "set image deployment/fdai-core-control-plane core-control-plane=custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "$MOCK_LOG"
+
+echo "[test] PASS: all 33 synthetic update-console-azure and publish-console-release checks passed."

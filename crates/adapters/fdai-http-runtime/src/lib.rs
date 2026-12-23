@@ -36,7 +36,7 @@ pub use fdai_adapter_cloud::{
 };
 pub use auth::{AuthError, AuthMode, EntraJwtConfig, LocalAzureCliProfile, OperatorAuthenticator, OperatorPrincipal, OperatorPrincipalKind, OperatorRole, VerifiedHubPrincipal, VerifiedOperatorIdentity, APPROVAL_ROLES, CONTRIBUTOR_ROLES, READER_ROLES};
 pub use axum_server::{build_axum_router, build_axum_router_with_routes, build_axum_router_with_store, format_utc_rfc3339_now, serve_axum_http, serve_axum_http_with_routes, ServerRuntimeConfig};
-pub use hub_security::{check_metrics_bearer, check_trusted_host, constant_time_eq_str, enforce_hub_remote_auth, log_structured_hub_event, resolve_or_generate_correlation_id, HostCheckOutcome, HubPgLedger, HubRemotePolicy};
+pub use hub_security::{check_metrics_bearer, check_trusted_host, constant_time_eq_str, enforce_hub_remote_auth, log_structured_hub_event, resolve_or_generate_correlation_id, HostCheckOutcome, HubPgLedger, HubRemotePolicy, HubStorageMetrics, PgAuditArchiveRow, PgCasOutcome};
 pub use live_infra::LiveInfraHandle;
 pub use local_ocr::{
     available_languages as local_ocr_available_languages, normalize_ocr_provider_id,
