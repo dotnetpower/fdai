@@ -74,11 +74,17 @@ fn verify_catalog_selection(
     {
         return Err("The signed Release catalog has expired or has invalid freshness metadata.");
     }
-    let members = document
-        .get("channels")
-        .and_then(|channels| channels.get(channel))
-        .and_then(Value::as_array)
-        .ok_or("The selected release channel isn't in the signed catalog.")?;
+    let channel_members = if channel.eq_ignore_ascii_case("all") {
+        None
+    } else {
+        Some(
+            document
+                .get("channels")
+                .and_then(|channels| channels.get(channel))
+                .and_then(Value::as_array)
+                .ok_or("The selected release channel isn't in the signed catalog.")?,
+        )
+    };
     let release = document
         .get("releases")
         .and_then(Value::as_array)
@@ -87,9 +93,11 @@ fn verify_catalog_selection(
                 .iter()
                 .filter_map(|row| {
                     let id = row.get("id").and_then(Value::as_str)?;
+                    let in_channel = channel_members
+                        .is_none_or(|members| members.iter().any(|entry| entry.as_str() == Some(id)));
                     (parse_semver(id).is_some()
                         && version.is_none_or(|requested| requested == id)
-                        && members.iter().any(|entry| entry.as_str() == Some(id))
+                        && in_channel
                         && row.get("recalled_at").is_some_and(Value::is_null)
                         && row.get("published_at").and_then(Value::as_str).is_some())
                     .then_some((id, row))
@@ -226,6 +234,8 @@ mod tests {
         assert_eq!(selected.release_version, "1.10.0");
         assert_eq!(&selected.images["console-v1"], &digest);
         assert_eq!(&selected.images["pg-migrator"], &mig_digest);
+        let selected_all = select(raw.as_bytes(), "all", None, now)?;
+        assert_eq!(selected_all.release_version, "1.10.0");
         assert!(select(raw.as_bytes(), "RELEASE", Some("9.0.0"), now).is_err());
         assert!(select(raw.as_bytes(), "OTHER", None, now).is_err());
         assert!(select(raw.as_bytes(), "RELEASE", None, now + 3600).is_err());

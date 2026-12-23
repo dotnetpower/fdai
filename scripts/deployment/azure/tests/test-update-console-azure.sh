@@ -164,15 +164,40 @@ case "$*" in
   "containerapp job delete "*) exit 0 ;;
   "containerapp job start "*) echo "exec-001" ;;
   "containerapp job execution show "*) echo "Succeeded" ;;
-  "rest --method PUT "*) exit 0 ;;
+  "rest --method PUT "*)
+    for ((i=0; i<$#; i++)); do
+      :
+    done
+    # Capture body file if present for UAMI/job inspection
+    args=("$@")
+    for ((i=0; i<${#args[@]}; i++)); do
+      if [[ "${args[$i]}" == "--body" ]]; then
+        body_arg="${args[$((i+1))]#@}"
+        [[ -f "$body_arg" ]] && cp "$body_arg" "$STATE_DIR/last_job.json"
+      fi
+    done
+    exit 0
+    ;;
   "acr list --query [?name=="*) echo "rg-fdai-mock" ;;
   "acr list -g "*) echo "custacr123" ;;
+  "acr repository list "*)
+    if [[ "${MOCK_ACR_PUBLIC:-Enabled}" == "Disabled" && "${MOCK_ACR_PRIVATE_REACHABLE:-0}" != "1" ]]; then
+      exit 1
+    fi
+    exit 0
+    ;;
   "acr show -g "*" -n "*)
     jq -cn --arg pub "${MOCK_ACR_PUBLIC:-Enabled}" '{loginServer:"custacr123.azurecr.io", publicNetworkAccess:$pub}'
     ;;
   "acr show -n "*" --query loginServer"*) echo "pubfdai.azurecr.io" ;;
   "acr show -n "*" --query {sku:sku.name"*) echo '{"sku":"Standard","anon":true}' ;;
-  "acr update "*) exit 0 ;;
+  "acr update "*)
+    if [[ "${MOCK_ACR_POLICY_DENY:-0}" == "1" && "$*" == *"--public-network-enabled true"* ]]; then
+      echo "ERROR: RequestDisallowedByPolicy: publicNetworkAccess=Enabled denied" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
   "acr import "*) exit 0 ;;
   "acr manifest list-metadata "*) echo "" ;;
   "aks list "*)
@@ -215,7 +240,7 @@ case "$*" in
     printf '%s' "$img" > "$STATE_DIR/k8s_${dep}"
     ;;
   *"apply -f -"*)
-    cat >/dev/null
+    cat > "$STATE_DIR/last_k8s_apply.yaml"
     exit 0
     ;;
   *"rollout status "*|*"delete job "*|*"wait --for=condition=complete"*)
@@ -227,32 +252,42 @@ MOCK_KUBECTL
 chmod +x "$MOCK_BIN/kubectl"
 
 write_aca_list() {
-  local core_img="$1" op_img="$2" web_img="$3" with_agent="${4:-0}"
+  local core_img="$1" op_img="$2" web_img="$3" with_agent="${4:-0}" ingress_ext="${5:-true}"
   local agent_arr='[]'
   if [[ "$with_agent" == "1" ]]; then
     agent_arr='[{"name":"ca-fdai-lifecycle-agent","location":"koreacentral","properties":{"environmentId":"/env/1","template":{"containers":[{"image":"custacr123.azurecr.io/fdai-lifecycle-agent:1.2.0"}]}}}]'
   fi
   jq -cn \
     --arg ci "$core_img" --arg oi "$op_img" --arg wi "$web_img" \
+    --argjson ext "$ingress_ext" \
     --argjson extra "$agent_arr" '
     [
       {
         name: "ca-custom-core", location: "koreacentral",
         identity: { userAssignedIdentities: { "/uami/core": {} } },
-        properties: { environmentId: "/env/1", latestReadyRevisionName: "rev-001", template: { containers: [{ image: $ci }] } }
+        properties: {
+          environmentId: "/env/1", latestReadyRevisionName: "rev-001",
+          template: { containers: [{ name: "core-control-plane", image: $ci }] }
+        }
       },
       {
         name: "ca-custom-ops", location: "koreacentral",
         identity: { userAssignedIdentities: { "/uami/ops": {} } },
-        properties: { environmentId: "/env/1", latestReadyRevisionName: "rev-001", template: { containers: [{ image: $oi }] } }
+        properties: {
+          environmentId: "/env/1", latestReadyRevisionName: "rev-001",
+          template: { containers: [{ name: "operator-service", image: $oi }] }
+        }
       },
       {
         name: "ca-custom-web", location: "koreacentral",
-        identity: { userAssignedIdentities: { "/uami/web": {} } },
+        identity: { userAssignedIdentities: { "/uami/unrelated": {}, "/uami/acr-pull": {} } },
         properties: {
           environmentId: "/env/1", latestReadyRevisionName: "rev-001",
-          configuration: { ingress: { fqdn: "console.example.invalid" } },
-          template: { containers: [{ image: $wi }] }
+          configuration: {
+            ingress: { fqdn: "console.example.invalid", external: $ext },
+            registries: [{ server: "custacr123.azurecr.io", identity: "/uami/acr-pull" }]
+          },
+          template: { containers: [{ name: "console-v1", image: $wi }] }
         }
       }
     ] + $extra
@@ -384,4 +419,51 @@ pub_out="$(bash "$SCRIPTS_DIR/publish-console-release.sh" \
 grep -q '"component": "pg-migrator"' <<<"$pub_out"
 grep -q '"anonymous_pull": true' <<<"$pub_out"
 
-echo "[test] PASS: all 13 synthetic update-console-azure and publish-console-release checks passed."
+# --- Test 14: Private ACR + Azure Policy denying publicNetworkAccess=Enabled ---
+echo "[test] 14. Private ACR policy denial falls back to strict private-only ARM import"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+: > "$MOCK_LOG"
+MOCK_ACR_PUBLIC="Disabled" MOCK_ACR_POLICY_DENY="1" MOCK_HEALTH_CODE="200" \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null
+grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
+! grep -q "public-network-enabled false" "$MOCK_LOG"
+# Also verify registry-bound UAMI (/uami/acr-pull) was selected for migrator job and --container-name passed
+grep -q '"/uami/acr-pull"' "$STATE_DIR/last_job.json"
+grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB} --container-name console-v1" "$MOCK_LOG"
+
+# --- Test 15: Full-private ACA (internal ingress) succeeds when workstation curl returns 000 ---
+echo "[test] 15. Full-private ACA (ingress.external=false) accepts ARM readiness without rollback"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0" 0 false
+: > "$MOCK_LOG"
+MOCK_HEALTH_CODE="000" \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only console-v1 --skip-migrations --yes >/dev/null
+grep -q "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_WEB}" "$MOCK_LOG"
+! grep -q "fdai-console-v1:1.2.0" "$MOCK_LOG"
+
+# --- Test 16: Digest-pinned current workload still triggers downgrade guard ---
+echo "[test] 16. Digest-pinned workload (1.10.0) rejects downgrade to --version 1.2.0 unless --allow-rollback"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" \
+  "custacr123.azurecr.io/fdai-operator-service@${DG_OP}" \
+  "custacr123.azurecr.io/fdai-console-v1@${DG_WEB}"
+if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --version 1.2.0 --dry-run 2>/dev/null; then
+  echo "FAIL: digest-pinned downgrade without --allow-rollback must be blocked" >&2
+  exit 1
+fi
+bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --version 1.2.0 --allow-rollback --dry-run >/dev/null
+
+# --- Test 17: AKS migration Job manifest enforces restricted Pod securityContext & table check ---
+echo "[test] 17. AKS migration Job YAML enforces securityContext and fdai-run-migrations.sh"
+grep -q "runAsNonRoot: true" "$STATE_DIR/last_k8s_apply.yaml"
+grep -q "allowPrivilegeEscalation: false" "$STATE_DIR/last_k8s_apply.yaml"
+grep -q "RuntimeDefault" "$STATE_DIR/last_k8s_apply.yaml"
+grep -q "fdai-run-migrations.sh" "$STATE_DIR/last_k8s_apply.yaml"
+grep -q "public_tables=" "$STATE_DIR/last_k8s_apply.yaml"
+
+echo "[test] PASS: all 17 synthetic update-console-azure and publish-console-release checks passed."
