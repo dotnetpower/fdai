@@ -173,7 +173,9 @@ unknown, no-op, denial, rollback, or human-review outcome with an audit record.
 
 ## Issue Lifecycle (MUST)
 
-- Every new issue includes explicit, observable **Exit criteria** as a checkbox list.
+- Every new issue (including CLI-created issues via `gh issue create`, which bypasses issue forms)
+  MUST include an `## Exit criteria` (or `### Exit criteria`) heading with at least one observable
+  checkbox item (`- [ ] ...`), plus `type:`, `priority:`, and `area:` labels when applicable.
 - Read-only analysis, reproduction, and a local task-owned checkpoint commit do not require an
    issue solely for bookkeeping. Reuse or create one before a push, pull request, external state
    change, or tracked delivery begins. Use `project-board.py start <issue-number>` when GitHub is

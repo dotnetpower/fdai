@@ -175,6 +175,287 @@ fn requires_policy(payload: &Map<String, Value>) -> bool {
         .any(|suf| raw_path.ends_with(suf))
 }
 
+fn split_shell_segments(cmd: &str) -> Vec<String> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut chars = cmd.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        if !in_single && ch == '\\' {
+            current.push(ch);
+            escaped = true;
+            continue;
+        }
+        if !in_double && ch == '\'' {
+            in_single = !in_single;
+            current.push(ch);
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+            current.push(ch);
+            continue;
+        }
+        if !in_single && !in_double {
+            if matches!(ch, ';' | '\n') {
+                if !current.trim().is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+                continue;
+            }
+            if ch == '&' && chars.peek() == Some(&'&') {
+                let _ = chars.next();
+                if !current.trim().is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+                continue;
+            }
+            if ch == '|' {
+                if chars.peek() == Some(&'|') {
+                    let _ = chars.next();
+                }
+                if !current.trim().is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+                continue;
+            }
+        }
+        current.push(ch);
+    }
+    if !current.trim().is_empty() {
+        segments.push(current);
+    }
+    segments
+}
+
+fn unquoted_shell_tokens(segment: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for ch in segment.chars() {
+        if escaped {
+            current.push(ch);
+            escaped = false;
+            continue;
+        }
+        if !in_single && ch == '\\' {
+            escaped = true;
+            continue;
+        }
+        if !in_double && ch == '\'' {
+            in_single = !in_single;
+            continue;
+        }
+        if !in_single && ch == '"' {
+            in_double = !in_double;
+            continue;
+        }
+        if !in_single && !in_double && ch.is_whitespace() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        current.push(ch);
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn is_env_assignment(token: &str) -> bool {
+    let Some((key, _)) = token.split_once('=') else {
+        return false;
+    };
+    !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !key.as_bytes()[0].is_ascii_digit()
+}
+
+fn segment_invokes_gh_issue_create(tokens: &[String]) -> bool {
+    let mut idx = 0;
+    while idx < tokens.len() && (tokens[idx] == "env" || is_env_assignment(&tokens[idx])) {
+        idx += 1;
+    }
+    let Some(first) = tokens.get(idx) else {
+        return false;
+    };
+    if first != "gh" && !first.ends_with("/gh") {
+        return false;
+    }
+    let mut subcommands = Vec::new();
+    let mut i = idx + 1;
+    while i < tokens.len() && subcommands.len() < 2 {
+        let tok = tokens[i].as_str();
+        if tok == "-R" || tok == "--repo" {
+            i += 2;
+            continue;
+        }
+        if tok.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        subcommands.push(tok);
+        i += 1;
+    }
+    subcommands == ["issue", "create"]
+}
+
+fn gh_issue_create_requires_inline_check(tokens: &[String], full_cmd: &str) -> bool {
+    let mut has_inline_body = false;
+    let mut i = 0;
+    while i < tokens.len() {
+        let tok = tokens[i].as_str();
+        if matches!(tok, "--help" | "-h" | "--web" | "-w" | "--editor" | "-e") {
+            return false;
+        }
+        if tok == "--body-file" || tok == "-F" {
+            let target = tokens.get(i + 1).map(String::as_str).unwrap_or("");
+            if target == "-" {
+                if full_cmd.contains("<<") {
+                    has_inline_body = true;
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+            i += 2;
+            continue;
+        }
+        if let Some(target) = tok
+            .strip_prefix("--body-file=")
+            .or_else(|| tok.strip_prefix("-F="))
+        {
+            if target == "-" {
+                if full_cmd.contains("<<") {
+                    has_inline_body = true;
+                } else {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+            i += 1;
+            continue;
+        }
+        if tok == "--body"
+            || tok == "-b"
+            || tok.starts_with("--body=")
+            || tok.starts_with("-b=")
+        {
+            has_inline_body = true;
+        }
+        i += 1;
+    }
+    has_inline_body
+}
+
+fn split_logical_lines(text: &str) -> Vec<&str> {
+    text.split('\n')
+        .flat_map(|line| line.split("\\n"))
+        .collect()
+}
+
+fn has_exit_criteria_heading(text: &str) -> bool {
+    const HEADINGS: &[&str] = &[
+        "## exit criteria",
+        "### exit criteria",
+        "## acceptance criteria",
+        "### acceptance criteria",
+    ];
+    for raw in split_logical_lines(text) {
+        let lower = raw.to_ascii_lowercase();
+        for heading in HEADINGS {
+            if let Some(pos) = lower.find(heading) {
+                let before_ok = pos == 0
+                    || lower[..pos]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '='));
+                let after = lower[pos + heading.len()..].trim_start();
+                let after = after.strip_prefix(':').unwrap_or(after);
+                let after_ok = after.is_empty()
+                    || after
+                        .chars()
+                        .next()
+                        .is_some_and(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'));
+                if before_ok && after_ok {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn has_exit_criteria_checkbox(text: &str) -> bool {
+    const BOXES: &[&str] = &[
+        "- [ ] ",
+        "- [x] ",
+        "- [X] ",
+        "* [ ] ",
+        "* [x] ",
+        "* [X] ",
+    ];
+    for raw in split_logical_lines(text) {
+        for marker in BOXES {
+            if let Some(pos) = raw.find(marker) {
+                let before_ok = pos == 0
+                    || raw[..pos]
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '='));
+                let after = raw[pos + marker.len()..].trim();
+                let after = after.trim_matches(|c| matches!(c, '"' | '\'' | '\\'));
+                if before_ok && !after.is_empty() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn check_gh_issue_create_command(cmd: &str) -> Option<Value> {
+    let mut requires_check = false;
+    for segment in split_shell_segments(cmd) {
+        let tokens = unquoted_shell_tokens(&segment);
+        if segment_invokes_gh_issue_create(&tokens)
+            && gh_issue_create_requires_inline_check(&tokens, cmd)
+        {
+            requires_check = true;
+            break;
+        }
+    }
+    if !requires_check {
+        return None;
+    }
+    if has_exit_criteria_heading(cmd) && has_exit_criteria_checkbox(cmd) {
+        return None;
+    }
+    Some(json!({
+        "continue": true,
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": "FDAI issue lifecycle contract: `gh issue create` must include an `## Exit criteria` (or `### Exit criteria`) heading and at least one observable checkbox item (`- [ ] ...`)."
+        }
+    }))
+}
+
 fn check_heavy_validation_command(cmd: &str) -> Option<Value> {
     let normalized = cmd
         .split_whitespace()
@@ -235,6 +516,9 @@ pub fn evaluate_pre_tool_dispatch(payload: &Value) -> Value {
             .and_then(|m| m.get("command"))
             .and_then(Value::as_str)
         {
+            if let Some(denial) = check_gh_issue_create_command(cmd) {
+                return denial;
+            }
             if let Some(guidance) = check_heavy_validation_command(cmd) {
                 return guidance;
             }

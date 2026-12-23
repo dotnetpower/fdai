@@ -65,7 +65,9 @@ delivery should normally consume one workflow attempt.
 
 1. **Freeze the delivery scope.** Record the task-owned paths, current commit, topic branch, base
    branch, linked issue, and unrelated worktree changes. Preserve unrelated staged and unstaged
-   edits. If no issue exists, create one with observable exit criteria before the first push or PR.
+   edits. If no issue exists, create one with an `## Exit criteria` heading and at least one
+   observable `- [ ]` checkbox item (plus `type:`, `priority:`, and `area:` labels when applicable)
+   before the first push or PR so the issue lifecycle contract passes cleanly.
 2. **Validate and commit locally.** Reuse unchanged focused evidence, review the task-owned diff,
    and commit with an explicit pathspec. Apply the local-first CI budget to the final candidate
    after synchronizing its intended base. Never bypass hooks or substitute a remote-created commit.
