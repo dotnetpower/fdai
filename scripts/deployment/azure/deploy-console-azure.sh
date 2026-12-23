@@ -41,6 +41,13 @@ umask 077
 export AZURE_EXTENSION_USE_DYNAMIC_INSTALL=yes_without_prompt
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+_FDAI_AZ_COMMON_LIB="${FDAI_AZ_COMMON_LIB:-$(dirname "${BASH_SOURCE[0]}")/lib/az-common.sh}"
+if [[ ! -r "$_FDAI_AZ_COMMON_LIB" ]]; then
+  echo "ERROR: missing shared helper library '${_FDAI_AZ_COMMON_LIB}' (lib/az-common.sh must ship next to this script)." >&2
+  exit 2
+fi
+# shellcheck source=lib/az-common.sh
+source "$_FDAI_AZ_COMMON_LIB"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
@@ -56,6 +63,8 @@ DNS_ZONE=""
 EXISTING_PG_SERVER=""
 EXISTING_PG_RG=""
 ALLOW_AZURE_SERVICES_FIREWALL=1
+ALLOW_PG_DOWNGRADE="${FDAI_ALLOW_PG_DOWNGRADE:-0}"
+ALLOW_UNPINNED_AGENT="${FDAI_ALLOW_UNPINNED_AGENT:-0}"
 STORAGE_ACCOUNT=""
 STORAGE_SHARE=""
 STORAGE_TYPE="NfsAzureFile"
@@ -348,6 +357,18 @@ format_az_tags_cli_fragment() {
 
 shell_escape_single_quotes() {
   printf '%s' "${1//\'/\'\\\'\'}"
+}
+
+# Final machine-readable completion marker parsed by Lifecycle Hub (keep the READY lines as well):
+#   FDAI_DEPLOY_COMPLETE url=<console-url-or-empty> runtime=<aca|aks>
+emit_deploy_complete() {
+  printf 'FDAI_DEPLOY_COMPLETE url=%s runtime=%s\n' "${1:-}" "${2:-$RUNTIME}"
+}
+
+_fdai_console_url_aca() {
+  local host="${CUSTOM_DOMAIN:-${CONSOLE_FQDN:-}}"
+  [[ -n "$host" ]] && printf 'https://%s' "$host"
+  return 0
 }
 
 generate_pg_password() {
@@ -1101,6 +1122,8 @@ while [[ $# -gt 0 ]]; do
     --upgrade-edition) EDITION="$2"; UPGRADE_EDITION_IN_PLACE=1; shift 2 ;;
     --attach-upgrade-profile) ATTACH_UPGRADE_PROFILE=1; shift ;;
     --with-lifecycle-agent) WITH_LIFECYCLE_AGENT=1; shift ;;
+    --allow-unpinned-agent) ALLOW_UNPINNED_AGENT=1; shift ;;
+    --allow-pg-downgrade) ALLOW_PG_DOWNGRADE=1; shift ;;
     --lifecycle-hub-url) LIFECYCLE_HUB_URL="$2"; shift 2 ;;
     --lifecycle-installation-id) LIFECYCLE_INSTALLATION_ID="$2"; shift 2 ;;
     --lifecycle-hub-key-id) LIFECYCLE_HUB_KEY_ID="$2"; shift 2 ;;
@@ -2186,6 +2209,9 @@ for req_bin in az jq openssl sha1sum sha256sum awk; do
     exit 1
   fi
 done
+_req_versions=(az jq)
+[[ "$RUNTIME" == "aks" ]] && _req_versions+=(kubectl)
+fdai_require_tool_versions "${_req_versions[@]}" || exit 1
 if [[ "$DATABASE_MODE" == "managed" && "$NETWORK_MODE" == "public" && "$UPGRADE_EDITION_IN_PLACE" -eq 0 && "$ATTACH_UPGRADE_PROFILE" -eq 0 && "$ACTIVATE_EXISTING" -eq 0 ]]; then
   if ! command -v psql >/dev/null 2>&1; then
     echo "ERROR: 'psql' (postgresql-client) is required for public Managed PostgreSQL migrations (or use --network-mode private-backends to run migrations via a VNet job)." >&2
@@ -2219,24 +2245,26 @@ fi
 # Pin Azure ARM mutations/reads to the account that supplies the installation binding,
 # while skipping tenant/global/REST subcommands that do not accept --subscription
 # (e.g. `az ad`, `az rest`, `az extension`, `az account`) or calls that already pass it.
-az() {
-  case "${1:-}" in
-    ad|rest|extension|account|login|logout|version|config|configure|cloud)
-      command az "$@"
-      return $?
-      ;;
-  esac
-  local _arg
-  for _arg in "$@"; do
-    case "$_arg" in
-      --subscription|--subscription=*)
-        command az "$@"
-        return $?
-        ;;
-    esac
-  done
-  command az "$@" --subscription "$SUB_ID"
+fdai_install_az_subscription_wrapper "$SUB_ID"
+fdai_init_cloud_endpoints
+ARM_ENDPOINT="$FDAI_ARM_ENDPOINT"
+PG_DNS_SUFFIX="$FDAI_PG_DNS_SUFFIX"
+
+# resolve_existing_rg_region -> prints RG location; rc 3 when the RG does not exist; exits on read failure
+resolve_existing_rg_region() {
+  local loc rc=0
+  loc="$(az_read group show -n "$RG" --query location -o tsv)" || rc=$?
+  if [[ "$rc" -eq 0 && -n "$loc" ]]; then
+    printf '%s\n' "$loc"
+    return 0
+  fi
+  if [[ "$rc" -eq 3 ]]; then
+    return 3
+  fi
+  echo "ERROR: could not read the location of resource group '${RG}' (refusing to fall back to a default region, which would change resource names)." >&2
+  exit 1
 }
+
 if [[ -n "${ENROLLMENT_TENANT:-}" ]]; then
   if [[ "${TENANT_ID,,}" != "${ENROLLMENT_TENANT,,}" || "${SUB_ID,,}" != "${SUBSCRIPTION_ID,,}" ]]; then
     echo "ERROR: Azure account does not match the approved serial enrollment target." >&2
@@ -2271,9 +2299,17 @@ fi
 if [[ "$UPGRADE_EDITION_IN_PLACE" -eq 1 || "$ATTACH_UPGRADE_PROFILE" -eq 1 ]]; then
   SUB_HASH="$(printf '%s' "$SUB_ID" | sha256sum | cut -c1-6)"
   if [[ -z "$REGION" ]]; then
-    REGION="$(az group show -n "$RG" --query location -o tsv 2>/dev/null || echo koreacentral)"
+    _rg_region_rc=0
+    REGION="$(resolve_existing_rg_region)" || _rg_region_rc=$?
+    if [[ "$_rg_region_rc" -ne 0 || -z "$REGION" ]]; then
+      echo "ERROR: resource group '${RG}' not found; in-place edition upgrade requires an existing installation (or pass --region)." >&2
+      exit 1
+    fi
   fi
-  REGION_SHORT="$(azure_region_short "$REGION" 2>/dev/null || echo krc)"
+  if ! REGION_SHORT="$(azure_region_short "$REGION")"; then
+    echo "ERROR: no short-region code is known for '${REGION}' (refusing to guess; resource names must match the existing deployment)." >&2
+    exit 1
+  fi
   resolve_all_resource_names "$REGION_SHORT" "$SUB_HASH"
   # Auto-discover actual deployed workload names in $RG when not explicitly overridden
   if [[ "$RUNTIME" == "aca" ]]; then
@@ -2300,7 +2336,7 @@ fi
 
 resolve_active_principal_oid() {
   local tok payload oid
-  tok="$(command az account get-access-token --subscription "$SUB_ID" --resource https://management.azure.com --query accessToken -o tsv 2>/dev/null || true)"
+  tok="$(command az account get-access-token --subscription "$SUB_ID" --resource "${ARM_ENDPOINT}" --query accessToken -o tsv 2>/dev/null || true)"
   if [[ -n "$tok" && "$tok" == *.*.* ]]; then
     payload="$(printf '%s' "$tok" | cut -d. -f2 | tr '_-' '/+')"
     case $(( ${#payload} % 4 )) in
@@ -2333,7 +2369,11 @@ if [[ -n "${CONSOLE_OWNER:-}" ]]; then
     fi
   fi
 fi
-if [[ -n "${FDAI_DEPLOYER_OID:-}" && "${FDAI_DEPLOYER_OID}" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+if [[ -n "${FDAI_DEPLOYER_OID:-}" ]]; then
+  if ! fdai_is_guid "$FDAI_DEPLOYER_OID"; then
+    echo "ERROR: FDAI_DEPLOYER_OID / --console-owner '${FDAI_DEPLOYER_OID}' is not an Entra Object ID GUID." >&2
+    exit 2
+  fi
   EXPLICIT_DEPLOYER_OID=1
 fi
 DEPLOYER_OID="${FDAI_DEPLOYER_OID:-$(az ad signed-in-user show --query id -o tsv 2>/dev/null || true)}"
@@ -2347,17 +2387,30 @@ if [[ -z "$DEPLOYER_OID" || ! "$DEPLOYER_OID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
     DEPLOYER_OID="$DEPLOYER_PRINCIPAL_OID"
   fi
 fi
-if [[ -z "$DEPLOYER_OID" ]]; then
-  DEPLOYER_OID="$(az account show --query user.name -o tsv 2>/dev/null || echo 'managed-identity')"
+if ! fdai_is_guid "$DEPLOYER_OID"; then
+  echo "ERROR: could not resolve the deployer's Entra Object ID (got '${DEPLOYER_OID:-<empty>}'); FDAI_MAINTAINERS requires a GUID." >&2
+  echo "       Pass --console-owner <object-id-guid> or set FDAI_DEPLOYER_OID=<object-id-guid> (UPNs and identity names are not accepted)." >&2
+  exit 1
 fi
+DEPLOYER_OID="${DEPLOYER_OID,,}"
 SUB_HASH="$(printf '%s' "$SUB_ID" | sha256sum | cut -c1-6)"
 
 # 1. Select region (co-located compute + database)
+if [[ -z "$REGION" && -n "$RG" ]]; then
+  # An existing resource group pins the region (names embed the short region code); only a brand-new
+  # RG (not found) falls through to region selection. Read failures abort inside the helper.
+  _rg_region_rc=0
+  _existing_rg_region="$(resolve_existing_rg_region)" || _rg_region_rc=$?
+  if [[ "$_rg_region_rc" -eq 0 && -n "$_existing_rg_region" ]]; then
+    REGION="$(normalize_azure_region "$_existing_rg_region")"
+    echo "[deploy-console-azure] Using existing resource group '${RG}' region '${REGION}'."
+  fi
+fi
 if [[ -z "$REGION" ]]; then
   if [[ "$DATABASE_MODE" == "managed" ]]; then
     for candidate in koreacentral eastasia southeastasia westus3 westus2 eastus eastus2 northeurope westeurope; do
-      cnt="$(az rest --method get \
-        --url "https://management.azure.com/subscriptions/${SUB_ID}/providers/Microsoft.DBforPostgreSQL/locations/${candidate}/capabilities?api-version=2023-06-01-preview" \
+      cnt="$(az_retry rest --method get \
+        --url "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/providers/Microsoft.DBforPostgreSQL/locations/${candidate}/capabilities?api-version=2023-06-01-preview" \
         --query "length(value[0].supportedServerEditions[].supportedServerSkus[?status=='Available' || status=='Visible'][])" \
         -o tsv 2>/dev/null || echo 0)"
       if [[ "${cnt:-0}" -gt 0 ]]; then
@@ -2371,7 +2424,10 @@ if [[ -z "$REGION" ]]; then
   fi
 fi
 
-REGION_SHORT="$(azure_region_short "$REGION")"
+if ! REGION_SHORT="$(azure_region_short "$REGION")"; then
+  echo "ERROR: no short-region code is known for '${REGION}' (refusing to guess resource names)." >&2
+  exit 1
+fi
 resolve_all_resource_names "$REGION_SHORT" "$SUB_HASH"
 ensure_fdai_base_tags
 PG_RG="${EXISTING_PG_RG:-$RG}"
@@ -2954,7 +3010,7 @@ bind_postgres_private_endpoint() {
   if [[ "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
     echo "[deploy-console-azure] Binding PostgreSQL Flexible Server Private Endpoint (${PE_PG_NAME}) on ${PG_SERVER}..."
     ensure_private_endpoint_and_dns \
-      "privatelink.postgres.database.azure.com" "postgresqlServer" "$PRIVATE_PG_ID" \
+      "privatelink.${PG_DNS_SUFFIX}" "postgresqlServer" "$PRIVATE_PG_ID" \
       "$PE_PG_NAME" "$PE_PG_PSC_NAME" "$DNS_LINK_PG_NAME" "$vnet_name" "$pe_subnet"
     local _pg_pna
     _pg_pna="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query network.publicNetworkAccess -o tsv 2>/dev/null || echo '')"
@@ -3089,18 +3145,28 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
     if [[ "$BUILD_FROM_SOURCE" -eq 0 ]] && acr_has_tag "fdai-lifecycle-agent" "$IMAGE_TAG"; then
       echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-lifecycle-agent:${IMAGE_TAG} (already imported)."
     else
-      agent_selector=":${IMAGE_TAG}"
-      if [[ -n "${RH_SELECTED_JSON:-}" ]]; then
+      # Pin the agent to the digest in the signed release manifest (same sources as core/operator/console).
+      agent_dg=""
+      if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+        agent_dg="$(jq -r '.images["lifecycle-agent"] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
+      elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
         agent_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
           ((.manifest | fromjson?) // {}) as $m
           | (
               ($m.images[]? | select(.component == "lifecycle-agent") | (.image_digest // .digest // empty))
               // ($m.workloads["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end)
+              // ($m.components["lifecycle-agent"] | if type == "string" then . else (.image_digest // .digest // empty) end)
             ) // empty
         ' 2>/dev/null | head -n 1 || true)"
-        if [[ "$agent_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-          agent_selector="@${agent_dg}"
-        fi
+      fi
+      if [[ "$agent_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        agent_selector="@${agent_dg}"
+      elif [[ "$ALLOW_UNPINNED_AGENT" == "1" ]]; then
+        echo "[deploy-console-azure] WARN: --allow-unpinned-agent: release manifest has no pinned 'lifecycle-agent' digest; importing mutable tag ':${IMAGE_TAG}'." >&2
+        agent_selector=":${IMAGE_TAG}"
+      else
+        echo "ERROR: --with-lifecycle-agent requires a 'lifecycle-agent' sha256 digest in the signed release manifest (refusing unpinned ':${IMAGE_TAG}'); pass --allow-unpinned-agent to accept a mutable tag." >&2
+        exit 1
       fi
       agent_imported=0
       for agent_src in "fdai-lifecycle-agent" "fdai/lifecycle-agent" "lifecycle-agent"; do
@@ -3121,22 +3187,28 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG} (already imported)."
       PREBUILT_MIGRATOR_AVAILABLE=1
     else
+      # The migrator must match this release's schema: pinned digest when the manifest has one,
+      # otherwise the exact release tag. Never ':latest' or the newest tag in the source registry.
+      mig_selector=":${IMAGE_TAG}"
+      mig_dg=""
+      if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+        mig_dg="$(jq -r '.images["pg-migrator"] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
+      elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
+        mig_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '
+          ((.manifest | fromjson?) // {}) as $m
+          | (($m.images[]? | select(.component == "pg-migrator") | (.image_digest // .digest // empty))) // empty
+        ' 2>/dev/null | head -n 1 || true)"
+      fi
+      [[ "$mig_dg" =~ ^sha256:[0-9a-f]{64}$ ]] && mig_selector="@${mig_dg}"
       for mig_repo in "fdai-pg-migrator" "fdai/pg-migrator"; do
-        for mig_tag in "${IMAGE_TAG}" "latest"; do
-          if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${mig_repo}:${mig_tag}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
-            echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${mig_repo}:${mig_tag} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
-            PREBUILT_MIGRATOR_AVAILABLE=1
-            break 2
-          fi
-        done
+        if az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/${mig_repo}${mig_selector}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
+          echo "[deploy-console-azure] Imported ${SOURCE_REGISTRY}/${mig_repo}${mig_selector} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
+          PREBUILT_MIGRATOR_AVAILABLE=1
+          break
+        fi
       done
-    fi
-    if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 && "$SOURCE_REGISTRY" == *.azurecr.io ]]; then
-      src_acr_short="${SOURCE_REGISTRY%.azurecr.io}"
-      fallback_mig_tag="$(az acr repository show-tags -n "$src_acr_short" --repository fdai-pg-migrator --orderby time_desc --top 1 -o tsv </dev/null 2>/dev/null || true)"
-      if [[ -n "$fallback_mig_tag" ]] && az acr import -n "$ACR_NAME" --source "${SOURCE_REGISTRY}/fdai-pg-migrator:${fallback_mig_tag}" -t "fdai-pg-migrator:${IMAGE_TAG}" --force -o none 2>/dev/null; then
-        echo "[deploy-console-azure] Imported fallback ${SOURCE_REGISTRY}/fdai-pg-migrator:${fallback_mig_tag} -> ${ACR_NAME}/fdai-pg-migrator:${IMAGE_TAG}"
-        PREBUILT_MIGRATOR_AVAILABLE=1
+      if [[ "$PREBUILT_MIGRATOR_AVAILABLE" -eq 0 ]]; then
+        echo "[deploy-console-azure] NOTE: no release-matched fdai-pg-migrator${mig_selector} in '${SOURCE_REGISTRY}'; the migrator will be built from this checkout's migrations." >&2
       fi
     fi
     if acr_has_tag "fdai-pgvector" "pg16"; then
@@ -3838,8 +3910,11 @@ build_migration_sql() {
 FDAI_DB_DSN=""
 DEFER_PUBLIC_PG_MIGRATION=0
 PUBLIC_PG_PW=""
+# hydrate_existing_db_dsn: prints the retained workload DSN.
+#   rc 0 found, rc 3 confirmed absent, rc 1 could not read (throttling/RBAC/network) - callers must
+#   NOT treat rc 1 as "absent" (that would silently rotate the PG admin password under live workloads).
 hydrate_existing_db_dsn() {
-  local existing="" app_cand
+  local out app_cand rc saw_fail=0 errf attempt
   if [[ -n "${FDAI_DATABASE_URL:-}" ]]; then
     printf '%s\n' "$FDAI_DATABASE_URL"
     return 0
@@ -3847,23 +3922,131 @@ hydrate_existing_db_dsn() {
   if [[ "$RUNTIME" == "aca" ]]; then
     for app_cand in "$CA_CORE_NAME" "$CA_OPERATOR_NAME" "$CA_CONSOLE_NAME"; do
       [[ -n "$app_cand" ]] || continue
-      existing="$(az containerapp secret show -g "$RG" -n "$app_cand" --secret-name fdai-database-url --query value -o tsv 2>/dev/null || true)"
-      [[ -n "$existing" ]] && break
+      rc=0
+      out="$(az_read containerapp secret show -g "$RG" -n "$app_cand" --secret-name fdai-database-url --query value -o tsv)" || rc=$?
+      if [[ "$rc" -eq 0 && -n "$out" ]]; then
+        printf '%s\n' "$out"
+        return 0
+      fi
+      [[ "$rc" -eq 1 ]] && saw_fail=1
     done
   elif command -v kubectl >/dev/null 2>&1; then
-    existing="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-db-secret -o jsonpath='{.data.FDAI_DATABASE_URL}' 2>/dev/null | base64 -d 2>/dev/null || true)"
+    errf="$(mktemp)"
+    for attempt in 1 2 3; do
+      rc=0
+      out="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-db-secret -o jsonpath='{.data.FDAI_DATABASE_URL}' 2>"$errf")" || rc=$?
+      if [[ "$rc" -eq 0 ]]; then
+        break
+      fi
+      if grep -qiE 'NotFound|not found' "$errf"; then
+        break
+      fi
+      sleep "$(( attempt * ${FDAI_AZ_RETRY_BASE_DELAY:-2} ))"
+    done
+    if [[ "$rc" -eq 0 && -n "$out" ]]; then
+      rm -f "$errf"
+      printf '%s' "$out" | base64 -d
+      printf '\n'
+      return 0
+    fi
+    if [[ "$rc" -ne 0 ]] && ! grep -qiE 'NotFound|not found' "$errf"; then
+      saw_fail=1
+    fi
+    rm -f "$errf"
   fi
-  [[ -n "$existing" ]] && printf '%s\n' "$existing"
+  if [[ "$saw_fail" -eq 1 ]]; then
+    return 1
+  fi
+  return 3
+}
+
+# read_retained_dsn_or_abort <var-name>: sets the named variable to the retained DSN ("" when absent);
+# aborts on read failure instead of rotating credentials.
+read_retained_dsn_or_abort() {
+  local __var="$1" __val="" __rc=0
+  __val="$(hydrate_existing_db_dsn)" || __rc=$?
+  if [[ "$__rc" -eq 1 ]]; then
+    echo "ERROR: could not read the retained 'fdai-database-url' secret (transient Azure/Kubernetes read failure after retries)." >&2
+    echo "       Refusing to rotate the PostgreSQL admin password while workloads may still use the current one; re-run when the read succeeds." >&2
+    exit 1
+  fi
+  printf -v "$__var" '%s' "$__val"
+}
+
+# PostgreSQL Flexible Server ARM helpers: the admin password travels only via stdin -> jq -> az rest stdin
+# (never argv, never a temp file).
+pg_arm_uri() {
+  printf '%s/subscriptions/%s/resourceGroups/%s/providers/Microsoft.DBforPostgreSQL/flexibleServers/%s?api-version=2024-08-01' \
+    "$ARM_ENDPOINT" "$SUB_ID" "$PG_RG" "$PG_SERVER"
+}
+
+wait_pg_ready() {
+  local state="" i
+  for i in $(seq 1 "${FDAI_PG_READY_POLLS:-120}"); do
+    state="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" --query state -o tsv 2>/dev/null || true)"
+    [[ "$state" == "Ready" ]] && return 0
+    if [[ "$state" == "Failed" || "$state" == "Dropping" ]]; then
+      break
+    fi
+    sleep "${FDAI_PG_READY_INTERVAL:-10}"
+  done
+  echo "ERROR: Managed PostgreSQL '${PG_SERVER}' did not reach Ready (state=${state:-unknown})." >&2
+  return 1
+}
+
+# pg_arm_set_admin_password  (password on stdin)
+pg_arm_set_admin_password() {
+  jq -cn --rawfile pw /dev/stdin '{properties: {administratorLoginPassword: $pw}}' |
+    az rest --method patch --uri "$(pg_arm_uri)" --body @/dev/stdin --headers Content-Type=application/json --output none
+}
+
+# pg_arm_create <tier> <sku>  (password on stdin)
+pg_arm_create() {
+  local tier="$1" sku="$2" pna="Enabled" ha="Disabled" geo="Disabled" retention=7 aad="Disabled" tags_json
+  [[ "$NETWORK_MODE" != "public" ]] && pna="Disabled"
+  if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
+    retention=35
+    if [[ "$tier" != "Burstable" ]]; then
+      ha="ZoneRedundant"
+      geo="Enabled"
+    fi
+  fi
+  [[ "${PG_ENTRA_AUTH:-0}" == "1" ]] && aad="Enabled"
+  tags_json="$(az_tags_json_for_component "state-store")"
+  jq -cn --rawfile pw /dev/stdin --arg loc "$REGION" --arg tier "$tier" --arg sku "$sku" --arg admin "$PG_USER" \
+    --arg pna "$pna" --arg ha "$ha" --arg geo "$geo" --argjson ret "$retention" --arg aad "$aad" --argjson tags "$tags_json" '
+    {
+      location: $loc,
+      sku: { name: $sku, tier: $tier },
+      tags: $tags,
+      properties: {
+        createMode: "Create",
+        version: "16",
+        administratorLogin: $admin,
+        administratorLoginPassword: $pw,
+        storage: { storageSizeGB: 32 },
+        network: { publicNetworkAccess: $pna },
+        backup: { backupRetentionDays: $ret, geoRedundantBackup: $geo },
+        highAvailability: { mode: $ha },
+        authConfig: { activeDirectoryAuth: $aad, passwordAuth: "Enabled" }
+      }
+    }' | az rest --method put --uri "$(pg_arm_uri)" --body @/dev/stdin --headers Content-Type=application/json --output none
 }
 
 _DB_PREEXISTED=0
 if [[ "$DATABASE_MODE" == "managed" ]]; then
-  PG_HOST="${PG_SERVER}.postgres.database.azure.com"
+  PG_HOST="${PG_SERVER}.${PG_DNS_SUFFIX}"
   if [[ -z "$EXISTING_PG_SERVER" ]]; then
     _PG_EXISTS=0
     _PG_INFO_JSON=""
     if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
-      _PG_INFO_JSON="$(az postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" -o json 2>/dev/null || true)"
+      _pg_show_rc=0
+      _PG_INFO_JSON="$(az_read postgres flexible-server show -g "$PG_RG" -n "$PG_SERVER" -o json)" || _pg_show_rc=$?
+      if [[ "$_pg_show_rc" -eq 1 ]]; then
+        echo "ERROR: could not read Managed PostgreSQL '${PG_SERVER}' (read failure is not 'absent'; refusing to create or re-key it)." >&2
+        exit 1
+      fi
+      [[ "$_pg_show_rc" -eq 3 ]] && _PG_INFO_JSON=""
     fi
     if [[ -n "$_PG_INFO_JSON" ]]; then
       _PG_EXISTS=1
@@ -3893,7 +4076,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
         _DB_HEALTHY=0; STAGE_DRIFT_REASON="database '${PG_DB}' missing on '${PG_SERVER}'"
       fi
       if [[ "$_DB_HEALTHY" -eq 1 ]]; then
-        _RETAINED_DSN="$(hydrate_existing_db_dsn || true)"
+        read_retained_dsn_or_abort _RETAINED_DSN
         if [[ -n "$_RETAINED_DSN" ]]; then
           FDAI_DB_DSN="$_RETAINED_DSN"
           unset _RETAINED_DSN
@@ -3935,7 +4118,7 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
         fi
         az postgres flexible-server db create -g "$PG_RG" -s "$PG_SERVER" -n "$PG_DB" -o none 2>/dev/null || true
         reconcile_resource_tags_best_effort "$_PG_ID_CUR" "state-store"
-        _RETAINED_DSN="$(hydrate_existing_db_dsn || true)"
+        read_retained_dsn_or_abort _RETAINED_DSN
         if [[ -n "$_RETAINED_DSN" ]]; then
           echo "[deploy-console-azure] Reusing existing Managed PostgreSQL Flexible Server '${PG_SERVER}' and retained DSN secret."
           FDAI_DB_DSN="$_RETAINED_DSN"
@@ -3946,7 +4129,8 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
         else
           PG_PW="$(generate_pg_password)"
           echo "[deploy-console-azure] Reusing existing Managed PostgreSQL Flexible Server '${PG_SERVER}'; synchronizing admin password for idempotent rerun."
-          az postgres flexible-server update -g "$PG_RG" -n "$PG_SERVER" --admin-password "$PG_PW" -o none
+          printf '%s' "$PG_PW" | pg_arm_set_admin_password
+          wait_pg_ready || exit 1
           if [[ "$NETWORK_MODE" != "public" ]]; then
             PRIVATE_PG_ID="$_PG_ID_CUR"
             PRIVATE_PG_PW="$PG_PW"
@@ -3983,23 +4167,23 @@ if [[ "$DATABASE_MODE" == "managed" ]]; then
           TIER="${spec%%|*}"
           SKU="${spec#*|}"
           PG_HARDENING_ARGS=()
-          if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
-            PG_HARDENING_ARGS+=(--backup-retention 35)
-            if [[ "$TIER" != "Burstable" ]]; then
-              PG_HARDENING_ARGS+=(--high-availability ZoneRedundant --geo-redundant-backup Enabled)
-            fi
+          if [[ "$DEPLOYMENT_MODE" == "production" && "$TIER" == "Burstable" && "$ALLOW_PG_DOWNGRADE" != "1" ]]; then
+            echo "ERROR: no GeneralPurpose PostgreSQL SKU with zone-redundant HA is available in ${REGION} (last error: ${_PG_LAST_ERR%%$'\n'*})." >&2
+            echo "       Refusing to downgrade a production deployment to ${TIER}/${SKU} without HA; pick another --region or pass --allow-pg-downgrade explicitly." >&2
+            exit 1
           fi
-          if [[ "${PG_ENTRA_AUTH:-0}" == "1" ]]; then
-            PG_HARDENING_ARGS+=(--active-directory-auth Enabled)
+          if [[ "$DEPLOYMENT_MODE" == "production" && "$TIER" == "Burstable" ]]; then
+            echo "[deploy-console-azure] WARN: --allow-pg-downgrade: production PostgreSQL falls back to ${TIER}/${SKU} without zone-redundant HA." >&2
           fi
           set +e
-          _PG_LAST_ERR="$(az postgres flexible-server create -g "$PG_RG" -n "$PG_SERVER" -l "$REGION" \
-            --admin-user "$PG_USER" --admin-password "$PG_PW" \
-            --sku-name "$SKU" --tier "$TIER" --version 16 --storage-size 32 \
-            --public-access "$PG_PUBLIC_ACCESS_FLAG" "${PG_HARDENING_ARGS[@]}" "${AZ_COMP_TAG_CLI_ARGS[@]}" --yes -o none 2>&1)"
+          _PG_LAST_ERR="$(printf '%s' "$PG_PW" | pg_arm_create "$TIER" "$SKU" 2>&1)"
           _pg_rc=$?
           set -e
           if [[ "$_pg_rc" -eq 0 ]]; then
+            if ! wait_pg_ready; then
+              echo "ERROR: Managed PostgreSQL '${PG_SERVER}' (${TIER}/${SKU}) was accepted by ARM but did not become Ready." >&2
+              exit 1
+            fi
             _PG_CREATED=1
             break
           fi
@@ -4579,7 +4763,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
       fi
     fi
     if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_MODE" != "public" && "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
-      if ! verify_private_endpoint_and_dns "privatelink.postgres.database.azure.com" "postgresqlServer" "$PRIVATE_PG_ID" "$PE_PG_NAME" "$VNET_NAME"; then
+      if ! verify_private_endpoint_and_dns "privatelink.${PG_DNS_SUFFIX}" "postgresqlServer" "$PRIVATE_PG_ID" "$PE_PG_NAME" "$VNET_NAME"; then
         _ACA_INFRA_OK=0
       fi
     fi
@@ -4779,14 +4963,16 @@ if [[ "$RUNTIME" == "aca" ]]; then
       LAW_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query id -o tsv)"
       LAW_CUSTOMER_ID="$(az monitor log-analytics workspace show -g "$RG" -n "$LAW_NAME" --query customerId -o tsv)"
       LAW_SHARED_KEY=""
-      set +e
-      LAW_SHARED_KEY="$(az monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv 2>&1)"
-      _law_key_rc=$?
-      set -e
-      if [[ "$_law_key_rc" -eq 0 && -n "$LAW_SHARED_KEY" ]]; then
+      _law_key_err="$(mktemp)"
+      _law_key_rc=0
+      # stdout only: stderr (warnings/errors) must never be mistaken for the key.
+      LAW_SHARED_KEY="$(az_retry monitor log-analytics workspace get-shared-keys -g "$RG" -n "$LAW_NAME" --query primarySharedKey -o tsv 2>"$_law_key_err")" || _law_key_rc=$?
+      _law_key_msg="$(head -n 1 "$_law_key_err" 2>/dev/null || true)"
+      rm -f "$_law_key_err"
+      if [[ "$_law_key_rc" -eq 0 && -n "$LAW_SHARED_KEY" && "$LAW_SHARED_KEY" =~ ^[A-Za-z0-9+/=]{20,}$ ]]; then
         LAW_ARGS=(--logs-workspace-id "$LAW_CUSTOMER_ID" --logs-workspace-key "$LAW_SHARED_KEY")
       else
-        echo "[deploy-console-azure] WARN: Log Analytics shared key retrieval failed (likely disableLocalAuth=true policy: ${LAW_SHARED_KEY%%$'\n'*}); creating ACA environment with --logs-destination none." >&2
+        echo "[deploy-console-azure] WARN: Log Analytics shared key retrieval failed (rc=${_law_key_rc}; likely disableLocalAuth=true policy: ${_law_key_msg:-empty key}); creating ACA environment with --logs-destination none." >&2
         LAW_SHARED_KEY=""
         LAW_ARGS=(--logs-destination none)
       fi
@@ -4896,9 +5082,15 @@ if [[ "$RUNTIME" == "aca" ]]; then
   fi
 
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-    EXISTING_PG_PW="$(az containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv 2>/dev/null || true)"
+    _pgpw_rc=0
+    EXISTING_PG_PW="$(az_read containerapp secret show -g "$RG" -n "$CA_POSTGRES_NAME" --secret-name pg-password --query value -o tsv)" || _pgpw_rc=$?
+    if [[ "$_pgpw_rc" -eq 1 ]]; then
+      echo "ERROR: could not read the '${CA_POSTGRES_NAME}' pg-password secret (read failure is not 'absent'; refusing to generate a new password that would not match the existing data volume)." >&2
+      exit 1
+    fi
+    [[ "$_pgpw_rc" -eq 3 ]] && EXISTING_PG_PW=""
     if [[ -z "$EXISTING_PG_PW" ]]; then
-      _RETAINED_SELF_DSN="$(hydrate_existing_db_dsn || true)"
+      read_retained_dsn_or_abort _RETAINED_SELF_DSN
       if [[ -n "$_RETAINED_SELF_DSN" && "$_RETAINED_SELF_DSN" == *"@${CA_POSTGRES_NAME}:"* ]]; then
         _dsn_creds="${_RETAINED_SELF_DSN#*://}"
         _dsn_creds="${_dsn_creds%%@*}"
@@ -4923,7 +5115,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
     cleanup_failed_containerapp "$CA_POSTGRES_NAME" || true
     if [[ "$USE_PERSISTENT_PG" == "1" && "$STORAGE_TYPE" == "NfsAzureFile" ]]; then
       az rest --method PUT \
-        --url "https://management.azure.com${ENV_ID}/storages/pgdata?api-version=2025-01-01" \
+        --url "${ARM_ENDPOINT}${ENV_ID}/storages/pgdata?api-version=2025-01-01" \
         --headers "Content-Type=application/json" \
         --body "$(jq -cn \
           --arg srv "${STORAGE_ACCOUNT}.file.core.windows.net" \
@@ -5073,7 +5265,7 @@ if [[ "$RUNTIME" == "aca" ]]; then
           }
         }
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$PG_PUT_JSON"
-    PG_PUT_URI="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_POSTGRES_NAME}?api-version=2024-03-01"
+    PG_PUT_URI="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_POSTGRES_NAME}?api-version=2024-03-01"
     PG_PROV="InProgress"
     PG_READY=""
     PG_LATEST=""
@@ -5294,7 +5486,7 @@ MIG_DOCKER_EOF
         }
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$MIG_JOB_JSON"
     put_aca_resource_with_acr_retry \
-      "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
+      "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
       "$MIG_JOB_JSON" \
       "${CAJ_MIGRATE_NAME}"
     rm -f "$MIG_JOB_JSON"
@@ -5422,7 +5614,7 @@ MIG_PRIV_DOCKER_EOF
         }
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$MIG_JOB_JSON"
     put_aca_resource_with_acr_retry \
-      "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
+      "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${CAJ_MIGRATE_NAME}?api-version=2024-03-01" \
       "$MIG_JOB_JSON" \
       "${CAJ_MIGRATE_NAME}"
     rm -f "$MIG_JOB_JSON"
@@ -5510,7 +5702,7 @@ MIG_PRIV_DOCKER_EOF
       fi
       if [[ "$_WL_OK" -eq 1 ]]; then
         _AUTH_CLIENT_CUR="$(az rest --method GET \
-          --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
+          --uri "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
           --query 'properties.identityProviders.azureActiveDirectory.registration.clientId' -o tsv 2>/dev/null || true)"
         [[ "$_AUTH_CLIENT_CUR" == "$APP_ID" ]] || _WL_OK=0
       fi
@@ -5585,6 +5777,7 @@ MIG_PRIV_DOCKER_EOF
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
         emit_stage_skipped workloads_verify
         echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+        emit_deploy_complete "$(_fdai_console_url_aca)" aca
         exit 0
       fi
     fi
@@ -5638,8 +5831,8 @@ MIG_PRIV_DOCKER_EOF
       min_rep="$6" max_rep="$7" cpu="$8" mem="$9" comp_tag="${10}"
     shift 10
     local -a env_pairs=("$@")
-    local app_uri="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}?api-version=2025-01-01"
-    local list_secrets_uri="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}/listSecrets?api-version=2025-01-01"
+    local app_uri="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}?api-version=2025-01-01"
+    local list_secrets_uri="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${app_name}/listSecrets?api-version=2025-01-01"
     local existing_secrets='[]'
     if az containerapp show -g "$RG" -n "$app_name" >/dev/null 2>&1; then
       existing_secrets="$(az rest --method POST --uri "$list_secrets_uri" --query 'value' -o json 2>/dev/null || echo '[]')"
@@ -5914,8 +6107,8 @@ ENTRA_OWNER_HANDOFF_EOF
     done
   fi
   # Upsert microsoft-provider-authentication-secret via ARM listSecrets + PATCH stdin (zero argv secrets)
-  _con_app_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}?api-version=2025-01-01"
-  _con_list_secrets_url="https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/listSecrets?api-version=2025-01-01"
+  _con_app_url="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}?api-version=2025-01-01"
+  _con_list_secrets_url="${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/listSecrets?api-version=2025-01-01"
   if ! _con_existing_secrets="$(az rest --method POST --uri "$_con_list_secrets_url" --query 'value' -o json 2>/dev/null)" || ! jq -e 'type == "array"' <<<"$_con_existing_secrets" >/dev/null 2>&1; then
     echo "ERROR: could not read existing secrets on '${CA_CONSOLE_NAME}' via listSecrets before upserting Easy Auth secret." >&2
     exit 1
@@ -5959,7 +6152,7 @@ ENTRA_OWNER_HANDOFF_EOF
 }
 AUTH_EOF
   az rest --method PUT \
-    --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
+    --uri "${ARM_ENDPOINT}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${CA_CONSOLE_NAME}/authConfigs/current?api-version=2025-01-01" \
     --headers "Content-Type=application/json" --body "@${AUTH_CFG}" -o none
   rm -f "$AUTH_CFG"
 
@@ -6146,6 +6339,7 @@ AUTH_EOF
     emit_stage_done workloads_verify
   fi
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+  emit_deploy_complete "$(_fdai_console_url_aca)" aca
   exit 0
 fi
 
@@ -6199,7 +6393,7 @@ if [[ -n "$_AKS_INFO_JSON" ]]; then
         || [[ "$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)" != "Disabled" ]]; then
         _AKS_OK=0; STAGE_DRIFT_REASON="${STAGE_DRIFT_REASON:-ACR Private Endpoint/DNS or publicNetworkAccess=Disabled drift}"
       elif [[ "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
-        if ! verify_private_endpoint_and_dns "privatelink.postgres.database.azure.com" "postgresqlServer" "$PRIVATE_PG_ID" "$PE_PG_NAME" "$AKS_VNET_NAME"; then
+        if ! verify_private_endpoint_and_dns "privatelink.${PG_DNS_SUFFIX}" "postgresqlServer" "$PRIVATE_PG_ID" "$PE_PG_NAME" "$AKS_VNET_NAME"; then
           _AKS_OK=0
         fi
       fi
@@ -6477,7 +6671,18 @@ metadata:
 SA_EOF
 
 if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
-  EXISTING_AKS_PG_PW="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-postgres-auth -o jsonpath='{.data.POSTGRES_PASSWORD}' 2>/dev/null | base64 -d 2>/dev/null || true)"
+  _aks_pw_err="$(mktemp)"
+  _aks_pw_rc=0
+  _aks_pw_b64="$(kubectl -n "$K8S_NAMESPACE" get secret fdai-postgres-auth -o jsonpath='{.data.POSTGRES_PASSWORD}' 2>"$_aks_pw_err")" || _aks_pw_rc=$?
+  if [[ "$_aks_pw_rc" -ne 0 ]] && ! grep -qiE 'NotFound|not found' "$_aks_pw_err"; then
+    rm -f "$_aks_pw_err"
+    echo "ERROR: could not read Kubernetes secret 'fdai-postgres-auth' (read failure is not 'absent'; refusing to generate a new password that would not match the existing data volume)." >&2
+    exit 1
+  fi
+  rm -f "$_aks_pw_err"
+  EXISTING_AKS_PG_PW=""
+  [[ -n "$_aks_pw_b64" ]] && EXISTING_AKS_PG_PW="$(printf '%s' "$_aks_pw_b64" | base64 -d)"
+  unset _aks_pw_b64
   if [[ -n "$EXISTING_AKS_PG_PW" ]]; then
     PG_PW="$EXISTING_AKS_PG_PW"
     unset EXISTING_AKS_PG_PW
@@ -7073,3 +7278,4 @@ else
 fi
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."
+emit_deploy_complete "$([[ -n "${CUSTOM_DOMAIN:-}" ]] && printf 'https://%s' "$CUSTOM_DOMAIN")" aks
