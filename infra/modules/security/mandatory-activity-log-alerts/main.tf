@@ -7,6 +7,8 @@
 #   FDAI webhook filter first (optionally direct Teams + SMS when var.direct_sms_for_contextual_high = true)
 # - Medium-priority (#3/slots, #5/slots, #9/slots, #11/Arc, #13, #16, #21/SAS/regenerateKey):
 #   medium_action_group_id (Teams + FDAI webhook)
+# - var.native_unfiltered_al17_al18_to_critical = false demotes the unfiltered native #17/#18 alerts to
+#   medium (noise cut); the filtered KQL rules (pricingTier == Free / allow == true) still page critical.
 
 locals {
   mandatory_activity_log_rules = {
@@ -361,6 +363,51 @@ locals {
   }
 }
 
+locals {
+  # AL-17 / AL-18 native alerts cannot filter on requestbody (pricingTier == "Free" / allow == true),
+  # so every Defender pricing or Basic Auth policy write pages them. Operators may demote these
+  # unfiltered native alerts to the medium Action Group while the dedicated filtered KQL rules in
+  # mandatory-scheduled-queries (al-17-defender-free-downgrade / al-18-basic-auth-allow-true) keep paging critical.
+  unfiltered_native_critical_keys = toset([
+    "al-17-defender-pricings-write",
+    "al-18-basic-publishing-creds-write",
+    "al-18b-slots-basic-publishing-creds-write",
+  ])
+
+  # Single routing source of truth: "critical" | "webhook" | "medium". Re-used by the
+  # Azure Policy DeployIfNotExists template (dine_baseline output) so both paths never drift.
+  demote_unfiltered_native = !var.native_unfiltered_al17_al18_to_critical
+  high_route_by_direct_sms = {
+    "true"  = "critical"
+    "false" = var.direct_sms_for_contextual_high ? "critical" : "webhook"
+  }
+  mandatory_activity_log_routes = {
+    for k, v in local.mandatory_activity_log_rules : k => (
+      v.priority != "high" || (local.demote_unfiltered_native && contains(local.unfiltered_native_critical_keys, k)) ? "medium" : local.high_route_by_direct_sms[tostring(v.direct_sms)]
+    )
+  }
+
+  action_group_by_route = {
+    critical = var.critical_action_group_id
+    webhook  = var.fdai_webhook_action_group_id
+    medium   = var.medium_action_group_id
+  }
+
+  dine_rules = {
+    for k, v in local.mandatory_activity_log_rules : k => {
+      operation   = v.operation
+      priority    = v.priority
+      direct_sms  = v.direct_sms
+      description = v.description
+      route       = local.mandatory_activity_log_routes[k]
+    }
+  }
+
+  # Digest tag lets the Azure Policy DINE existence check recognise Terraform-managed alerts
+  # (no duplicate deployment) and redeploy when the rule set or routing changes.
+  rules_digest = substr(sha256(jsonencode(local.dine_rules)), 0, 16)
+}
+
 resource "azurerm_monitor_activity_log_alert" "mandatory" {
   for_each = local.mandatory_activity_log_rules
 
@@ -378,17 +425,12 @@ resource "azurerm_monitor_activity_log_alert" "mandatory" {
   }
 
   action {
-    action_group_id = (
-      each.value.priority == "high"
-      ? (each.value.direct_sms || var.direct_sms_for_contextual_high
-        ? var.critical_action_group_id
-      : var.fdai_webhook_action_group_id)
-      : var.medium_action_group_id
-    )
+    action_group_id = local.action_group_by_route[local.mandatory_activity_log_routes[each.key]]
     webhook_properties = {
       fdai_control_key = each.key
       fdai_priority    = each.value.priority
       fdai_direct_sms  = tostring(each.value.direct_sms)
+      fdai_route       = local.mandatory_activity_log_routes[each.key]
     }
   }
 
@@ -396,5 +438,6 @@ resource "azurerm_monitor_activity_log_alert" "mandatory" {
     fdai_mandatory_monitoring = "true"
     fdai_control_key          = each.key
     fdai_priority             = each.value.priority
+    fdai_rules_digest         = local.rules_digest
   })
 }

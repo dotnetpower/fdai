@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     mandatory_35_control_ids, MandatoryEvaluationStatus, MandatoryMonitoringPolicy,
-    MandatoryMonitoringReport, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
+    MandatoryMonitoringReport, MandatoryRolloutMode, TelemetryTableHealth, MANDATORY_CONTROL_COUNT,
 };
 
 /// Explicit operational state for each of the 35 mandatory controls (never false-green).
@@ -42,7 +42,7 @@ pub enum ReadinessAdvisorySeverity {
 pub struct PolicyReadinessAdvisory {
     pub code: String,
     pub severity: ReadinessAdvisorySeverity,
-    /// `"runtime_policy" | "allowlist_config" | "baseline_warmup" | "telemetry_silence" | "external_azure_prerequisite" | "opt_in_feature" | "durability_security"`
+    /// `"runtime_policy" | "allowlist_config" | "baseline_warmup" | "telemetry_silence" | "external_azure_prerequisite" | "opt_in_feature" | "durability_security" | "rollout_shadow"`
     pub category: String,
     pub policy_key: String,
     pub auto_detectable: bool,
@@ -312,6 +312,28 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             summary_ko: s("known_aoai_ips 및 known_aoai_callers가 비어 있어 EX-10 새 IP·PE 호출자 탐지가 Rust 평가에서 비활성 상태입니다(토큰·401/429 급증 탐지는 동작)."),
             remediation_en: s("Populate known_aoai_ips for public endpoints and known_aoai_callers (Entra OID/SP) for Private Endpoint AOAI accounts."),
             remediation_ko: s("퍼블릭 AOAI는 known_aoai_ips, Private Endpoint AOAI는 known_aoai_callers(Entra OID/SP) 기준선을 등록하세요."),
+        });
+    }
+
+    let shadow_controls: Vec<String> = mandatory_35_control_ids()
+        .into_iter()
+        .filter(|cid| policy.rollout_mode_for(cid) == MandatoryRolloutMode::Shadow)
+        .map(String::from)
+        .collect();
+    if !shadow_controls.is_empty() {
+        // Informational only: shadow mode is the constitution-mandated starting state, not an
+        // unhealthy configuration, so it never downgrades operational state or overall status.
+        advisories.push(PolicyReadinessAdvisory {
+            code: s("fdai_layer_rollout_shadow_mode"),
+            severity: ReadinessAdvisorySeverity::Info,
+            category: s("rollout_shadow"),
+            policy_key: s("default_rollout_mode,control_rollout_modes"),
+            auto_detectable: true,
+            affected_controls: shadow_controls,
+            summary_en: s("FDAI-layer paging suppressed (shadow mode): findings are evaluated, recorded, and surfaced, but the FDAI layer does not page; the Azure-native Activity Log alert path remains the independent paging path."),
+            summary_ko: s("FDAI 계층 알림이 섀도 모드로 억제되어 있습니다: 탐지 결과는 평가·기록·표출되지만 FDAI 계층은 페이징하지 않으며, Azure 네이티브 Activity Log 알람 경로는 그대로 유지됩니다."),
+            remediation_en: s("Promote individual controls to `active` via control_rollout_modes (or default_rollout_mode) after shadow-period false-positive review."),
+            remediation_ko: s("섀도 기간 오탐 검토 후 control_rollout_modes(또는 default_rollout_mode)로 개별 항목을 active로 승격하세요."),
         });
     }
 

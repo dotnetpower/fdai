@@ -52,3 +52,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "native_unfiltered_al17_al18_to_critical" {
+  description = "When true (default), the unfiltered native AL-17 (Defender pricings/write) and AL-18 (Basic Auth policy write) Activity Log alerts page the critical Action Group. Set false to route them to the medium Action Group while the filtered KQL rules (pricingTier == Free / allow == true) in mandatory-scheduled-queries keep paging critical."
+  type        = bool
+  default     = true
+}

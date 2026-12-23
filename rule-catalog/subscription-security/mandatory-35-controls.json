@@ -15,14 +15,18 @@
         "Microsoft.Web/sites/publishxml/action",
         "Microsoft.Web/sites/slots/publishxml/action"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "배포 파이프라인 외 호출자",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-059"],
       "mitre_techniques": ["T1552.001"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-02",
@@ -34,14 +38,18 @@
         "Microsoft.Web/sites/listpublishingcredentials/action",
         "Microsoft.Web/sites/slots/listpublishingcredentials/action"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자 외",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-059"],
       "mitre_techniques": ["T1552.001"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-03",
@@ -55,14 +63,18 @@
         "Microsoft.Web/sites/config/appsettings/list/action",
         "Microsoft.Web/sites/slots/config/appsettings/list/action"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자 외, 반복 호출",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": [],
       "mitre_techniques": ["T1552.007"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-04",
@@ -76,14 +88,18 @@
         "Microsoft.Web/sites/slots/host/listkeys/action",
         "Microsoft.Web/sites/slots/host/default/listkeys/action"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자 외, 새 IP, 10분 내 반복",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-060"],
       "mitre_techniques": ["T1552.001"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-05",
@@ -95,14 +111,22 @@
         "Microsoft.Web/sites/start/action",
         "Microsoft.Web/sites/slots/start/action"
       ],
+      "data_sources": [
+        "AzureActivity",
+        "Azure Monitor Activity Log Alert",
+        "Azure Resource Graph (App Service state snapshot)"
+      ],
       "criteria_ko": "Stopped 앱 시작, 심야(00~06시) 시작",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": [],
       "mitre_techniques": ["T1496"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-06",
@@ -111,14 +135,18 @@
       "title_en": "RBAC role assignment write",
       "title_ko": "역할 할당",
       "azure_operations": ["Microsoft.Authorization/roleAssignments/write"],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "소유자·기여자 부여, 허용 호출자(주간시간) 외",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-048"],
       "mitre_techniques": ["T1098.003"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-07",
@@ -131,14 +159,18 @@
         "Microsoft.Compute/virtualMachines/extensions/write",
         "Microsoft.Compute/virtualMachineScaleSets/virtualMachines/runCommand/action"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": true,
       "existing_det_refs": ["DET-056"],
       "mitre_techniques": ["T1059"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-08",
@@ -147,14 +179,18 @@
       "title_en": "New AOAI or Cognitive Services account creation",
       "title_ko": "신규 AOAI·Cognitive Services 생성",
       "azure_operations": ["Microsoft.CognitiveServices/accounts/write"],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "승인 없는 구독·리전",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["AP-16"],
       "mitre_techniques": ["T1578.002"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-09",
@@ -166,14 +202,18 @@
         "Microsoft.Web/sites/write",
         "Microsoft.Web/sites/slots/write"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "신규 생성, restore-* 슬롯명",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-134"],
       "mitre_techniques": ["T1578"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-10",
@@ -195,14 +235,18 @@
         "Microsoft.DBforPostgreSQL/flexibleServers/write",
         "Microsoft.DBforMySQL/flexibleServers/write"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "인터넷 허용 규칙, 신규 Public IP",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-070", "DET-080"],
       "mitre_techniques": ["T1562.007", "T1190"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-11",
@@ -214,14 +258,18 @@
         "Microsoft.Compute/virtualMachines/runCommands/write",
         "Microsoft.HybridCompute/machines/runCommands/write"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-056"],
       "mitre_techniques": ["T1059"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-12",
@@ -230,14 +278,22 @@
       "title_en": "Root privilege elevation (elevateAccess)",
       "title_ko": "권한 상승",
       "azure_operations": ["Microsoft.Authorization/elevateAccess/action"],
+      "data_sources": [
+        "AuditLogs",
+        "AzureActivity",
+        "Azure Monitor Activity Log Alert"
+      ],
       "criteria_ko": "발생 즉시",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": true,
       "existing_det_refs": ["DET-046"],
       "mitre_techniques": ["T1078.004", "T1098.003"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-13",
@@ -246,14 +302,18 @@
       "title_en": "Custom role definition change",
       "title_ko": "사용자 지정 역할 변경",
       "azure_operations": ["Microsoft.Authorization/roleDefinitions/write"],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-049"],
       "mitre_techniques": ["T1098.003"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-14",
@@ -271,14 +331,18 @@
         "Microsoft.Insights/actionGroups/delete",
         "Microsoft.Insights/actionGroups/write"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시(탐지 회피 시도)",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": true,
       "existing_det_refs": ["DET-089"],
       "mitre_techniques": ["T1562.008"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-15",
@@ -290,14 +354,18 @@
         "Microsoft.Authorization/policyAssignments/delete",
         "Microsoft.Authorization/policyExemptions/write"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": true,
       "existing_det_refs": ["DET-047"],
       "mitre_techniques": ["T1562.001"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-16",
@@ -306,14 +374,18 @@
       "title_en": "Resource lock deletion",
       "title_ko": "리소스 잠금 삭제",
       "azure_operations": ["Microsoft.Authorization/locks/delete"],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "발생 즉시",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-050"],
       "mitre_techniques": ["T1485", "T1562"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-17",
@@ -322,14 +394,18 @@
       "title_en": "Defender for Cloud pricing tier downgrade to Free",
       "title_ko": "Defender 플랜 변경",
       "azure_operations": ["Microsoft.Security/pricings/write"],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "Free 전환 시",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": true,
       "existing_det_refs": ["DET-098"],
       "mitre_techniques": ["T1562.001"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-18",
@@ -341,14 +417,18 @@
         "Microsoft.Web/sites/basicPublishingCredentialsPolicies/write",
         "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "allow=true 전환",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": true,
       "existing_det_refs": ["DET-135"],
       "mitre_techniques": ["T1078", "T1190"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-19",
@@ -360,14 +440,18 @@
         "Microsoft.CognitiveServices/accounts/listKeys/action",
         "Microsoft.CognitiveServices/accounts/regenerateKey/action"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자 외, 새 IP, 반복",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-024", "DET-116"],
       "mitre_techniques": ["T1552.001"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-20",
@@ -376,14 +460,18 @@
       "title_en": "Unapproved AOAI model deployment",
       "title_ko": "AOAI 모델 배포",
       "azure_operations": ["Microsoft.CognitiveServices/accounts/deployments/write"],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "승인 없는 모델·용량",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-023", "DET-031"],
       "mitre_techniques": ["T1496"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.al-21",
@@ -398,14 +486,18 @@
         "Microsoft.Storage/storageAccounts/regenerateKey/action",
         "Microsoft.Storage/storageAccounts/write"
       ],
+      "data_sources": ["AzureActivity", "Azure Monitor Activity Log Alert"],
       "criteria_ko": "허용 호출자 외",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-067", "DET-116"],
       "mitre_techniques": ["T1552.001"],
-      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts"
+      "iac_module_ref": "infra/modules/security/mandatory-activity-log-alerts",
+      "iac_module_refs": ["infra/modules/security/mandatory-activity-log-alerts"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.pq-01",
@@ -414,14 +506,22 @@
       "title_en": "Stopped app traffic/CPU and off-hours KST 3x spike",
       "title_ko": "Stopped 앱 트래픽·CPU 발생, 심야 급증",
       "azure_operations": [],
+      "data_sources": [
+        "AppServiceHTTPLogs",
+        "AzureMetrics",
+        "Azure Resource Graph (App Service/slot state)"
+      ],
       "criteria_ko": "Stopped 앱 요청>=1; 00:00~06:00 KST BytesSent/CpuTime/AppConnections 2주 동시간대 평균 3배 이상; 슬롯·스테이징 동일 적용",
       "priority": "high",
       "enforcement_tier": "mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": [],
       "mitre_techniques": ["T1496", "T1071"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.pq-02",
@@ -437,14 +537,18 @@
         "Microsoft.Sql/servers/firewallRules/write",
         "Microsoft.Network/publicIPAddresses/write"
       ],
+      "data_sources": ["Azure Resource Graph", "AzureActivity"],
       "criteria_ko": "restore-*/미승인 슬롯, Microsoft.Web/serverFarms 위임, Basic Auth false->true, NSG/SQL Any/Internet/0.0.0.0/0, 신규 PIP; 비-CI 호출자 우선순위 상",
       "priority": "high",
       "enforcement_tier": "mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-070", "DET-080", "DET-134", "DET-135"],
       "mitre_techniques": ["T1562.007", "T1190"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.pq-03",
@@ -453,14 +557,26 @@
       "title_en": "Non-CI deployment, weekly config drift, optional Kudu artifacts/WebJobs/processes/trace",
       "title_ko": "신규 .py·.ps1·.sh, i<5자리> 파일명, 비인가 WebJobs, 실행 중 python·bash·powershell 프로세스, Stopped 앱의 신규 trace",
       "azure_operations": [],
+      "data_sources": [
+        "AppServiceAuditLogs",
+        "AzureActivity",
+        "ARM Microsoft.Web/sites/config/appsettings/list API",
+        "Kudu SCM API (opt-in)"
+      ],
       "criteria_ko": "비-CI 배포(zip/Kudu/파일쓰기); 주 1회 WEBSITE_RUN_FROM_PACKAGE!=1 또는 SCM Basic Auth=true 목록화; 선택적 Kudu 파일/정규식 ^i[0-9a-z]{5}\\b/WebJobs/프로세스/Stopped trace 점검",
       "priority": "high",
       "enforcement_tier": "mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-135", "DET-136"],
       "mitre_techniques": ["T1059", "T1505.003"],
-      "iac_module_ref": "services_rs/core-control-plane/src/mandatory_monitoring_observer"
+      "iac_module_ref": "services_rs/core-control-plane/src/mandatory_monitoring_observer",
+      "iac_module_refs": [
+        "services_rs/core-control-plane/src/mandatory_monitoring_observer",
+        "infra/modules/observability/mandatory-scheduled-queries"
+      ],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-01",
@@ -469,14 +585,22 @@
       "title_en": "Entra sign-in anomaly",
       "title_ko": "로그인 이상",
       "azure_operations": [],
+      "data_sources": [
+        "SigninLogs",
+        "AADNonInteractiveUserSignInLogs",
+        "AADUserRiskEvents"
+      ],
       "criteria_ko": "다지역·다수 IP 단시간 접속, 실패 후 성공, 불가능한 이동",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["sub-shield.entra-01", "sub-shield.entra-02"],
       "mitre_techniques": ["T1078", "T1110"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-02",
@@ -485,14 +609,18 @@
       "title_en": "Successful single-factor sign-in without MFA",
       "title_ko": "MFA 없는 단일 접속",
       "azure_operations": [],
+      "data_sources": ["SigninLogs", "AuditLogs"],
       "criteria_ko": "조건부 액세스 MFA 강제 + MFA 없이 성공한 예외 로그인 알람",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-002", "sub-shield.entra-03"],
       "mitre_techniques": ["T1078", "T1556"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-03",
@@ -507,14 +635,18 @@
         "Microsoft.Web/sites/host/listkeys/action",
         "Microsoft.Web/sites/listpublishingcredentials/action"
       ],
+      "data_sources": ["AzureActivity"],
       "criteria_ko": "허용 호출자 외, 새 IP, 10분 내 반복, 직전 역할 할당",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-116"],
       "mitre_techniques": ["T1552.001", "T1098.003"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-04",
@@ -523,14 +655,27 @@
       "title_en": "Outbound internet egress anomaly",
       "title_ko": "인터넷 방향 통신 구간",
       "azure_operations": [],
+      "data_sources": [
+        "AZFWApplicationRule",
+        "AZFWNetworkRule",
+        "AZFWDnsQuery",
+        "NTANetAnalytics",
+        "AzureDiagnostics"
+      ],
       "criteria_ko": "허용 목록 외 목적지, 대용량 전송 (Firewall 로그, VNet Flow Logs, DNS/NAT/App VNet Route 연계)",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-081", "DET-082"],
       "mitre_techniques": ["T1041", "T1048"],
-      "iac_module_ref": "infra/modules/network/firewall-flowlogs"
+      "iac_module_ref": "infra/modules/network/firewall-flowlogs",
+      "iac_module_refs": [
+        "infra/modules/network/firewall-flowlogs",
+        "infra/modules/observability/mandatory-scheduled-queries"
+      ],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-05",
@@ -539,14 +684,18 @@
       "title_en": "Real-time alerting for all High-priority operations",
       "title_ko": "고위험 작업 실시간 알림",
       "azure_operations": [],
+      "data_sources": ["Azure Monitor Action Group"],
       "criteria_ko": "Action Group -> Teams·SMS (1번 표 상 이벤트 전체)",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": true,
       "existing_det_refs": [],
       "mitre_techniques": [],
-      "iac_module_ref": "infra/modules/observability/monitoring"
+      "iac_module_ref": "infra/modules/observability/monitoring",
+      "iac_module_refs": ["infra/modules/observability/monitoring"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-06",
@@ -555,14 +704,27 @@
       "title_en": "Short-term high-cost spike alerting and governed containment hook",
       "title_ko": "단시간 고비용 알람 및 차단",
       "azure_operations": [],
+      "data_sources": [
+        "AzureMetrics",
+        "Azure Monitor metric alerts",
+        "Azure Consumption Budgets API"
+      ],
       "criteria_ko": "사용량 메트릭 알람 + 예산 알람 -> 런북 차단 인터페이스(FDAI RiskGate 연동)",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-023"],
       "mitre_techniques": ["T1496"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/cost-spike-containment-runbook",
+      "iac_module_refs": ["infra/modules/observability/cost-spike-containment-runbook"],
+      "rollout_mode": "shadow",
+      "budget_tier_priority": {
+        "50": "medium",
+        "80": "medium",
+        "100": "high"
+      }
     },
     {
       "id": "fdai.mon.ex-07",
@@ -571,14 +733,18 @@
       "title_en": "Service Principal credential, owner, or consent change",
       "title_ko": "서비스 주체 자격 증명 변경",
       "azure_operations": [],
+      "data_sources": ["AuditLogs"],
       "criteria_ko": "Entra Audit 로그: 자격 증명·소유자 추가, 앱 동의",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-012", "DET-014"],
       "mitre_techniques": ["T1098.001", "T1550.001"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-08",
@@ -587,14 +753,18 @@
       "title_en": "Service Principal sign-in from non-baseline IP",
       "title_ko": "서비스 주체 로그인 이상",
       "azure_operations": [],
+      "data_sources": ["AADServicePrincipalSignInLogs", "AADManagedIdentitySignInLogs"],
       "criteria_ko": "Entra 서비스 주체 로그인 로그: 기준선에 없는 IP",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-019"],
       "mitre_techniques": ["T1078.004"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-09",
@@ -603,14 +773,18 @@
       "title_en": "Key Vault secret access anomaly",
       "title_ko": "Key Vault 비밀 조회 이상",
       "azure_operations": [],
+      "data_sources": ["AzureDiagnostics", "AZKVAuditLogs"],
       "criteria_ko": "Key Vault 진단 로그: 새 호출자, 대량 조회",
       "priority": "medium",
       "enforcement_tier": "mandatory",
       "notification_route": "teams",
+      "notification_channel": "teams",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-063"],
       "mitre_techniques": ["T1552.001"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-10",
@@ -619,14 +793,18 @@
       "title_en": "Azure OpenAI usage, error, and new IP anomaly",
       "title_ko": "AOAI 사용량 이상",
       "azure_operations": [],
+      "data_sources": ["AzureDiagnostics", "AzureMetrics"],
       "criteria_ko": "메트릭 알람(동적 임계치) + 진단 로그: 토큰·요청 급증, 401·429 급증, 새 IP",
       "priority": "high",
       "enforcement_tier": "locked_mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-023", "AP-16"],
       "mitre_techniques": ["T1496", "T1530"],
-      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries"
+      "iac_module_ref": "infra/modules/observability/mandatory-scheduled-queries",
+      "iac_module_refs": ["infra/modules/observability/mandatory-scheduled-queries"],
+      "rollout_mode": "shadow"
     },
     {
       "id": "fdai.mon.ex-11",
@@ -635,14 +813,18 @@
       "title_en": "Defender for Cloud required plans active",
       "title_ko": "Defender for Cloud 플랜 활성화",
       "azure_operations": [],
+      "data_sources": ["Microsoft.Security/pricings API", "SecurityAlert"],
       "criteria_ko": "App Service, Resource Manager, Storage, Key Vault, AI 서비스 플랜 활성화 점검(비용 확인 필요)",
       "priority": "high",
       "enforcement_tier": "mandatory",
       "notification_route": "teams_sms",
+      "notification_channel": "teams_sms",
       "direct_azure_alert_sms": false,
       "existing_det_refs": ["DET-098"],
       "mitre_techniques": ["T1562.001"],
-      "iac_module_ref": "infra/modules/security/defender-for-cloud"
+      "iac_module_ref": "infra/modules/security/defender-for-cloud",
+      "iac_module_refs": ["infra/modules/security/defender-for-cloud"],
+      "rollout_mode": "shadow"
     }
   ]
 }

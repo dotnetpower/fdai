@@ -1,0 +1,77 @@
+# Offline mock plans for mandatory Scheduled Query Rules routing and AOAI dynamic metric alerts.
+# Run: terraform -chdir=infra/modules/observability/mandatory-scheduled-queries test
+
+mock_provider "azurerm" {}
+
+variables {
+  resource_group_name        = "rg-fdai-test"
+  location                   = "koreacentral"
+  log_analytics_workspace_id = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai-test/providers/Microsoft.OperationalInsights/workspaces/law-test"
+  critical_action_group_id   = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai-test/providers/Microsoft.Insights/actionGroups/ag-critical"
+  medium_action_group_id     = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai-test/providers/Microsoft.Insights/actionGroups/ag-medium"
+  cicd_caller_allowlist      = ["sp-ci@example.invalid"]
+  aoai_resource_ids = {
+    core = "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-fdai-test/providers/Microsoft.CognitiveServices/accounts/aoai-test"
+  }
+}
+
+run "pq02_split_and_filtered_al17_al18" {
+  command = plan
+
+  assert {
+    condition = (
+      one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["pq-02-config-network-slot-drift"].action[*].action_groups)[0] == var.critical_action_group_id &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["pq-02-config-network-slot-drift"].criteria[*].query), "| where CallerLower !in (ciCallers)")
+    )
+    error_message = "PQ-02 non-CI/CD callers must page the critical Action Group."
+  }
+
+  assert {
+    condition = (
+      one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["pq-02b-cicd-config-network-slot-drift"].action[*].action_groups)[0] == var.medium_action_group_id &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["pq-02b-cicd-config-network-slot-drift"].criteria[*].query), "| where CallerLower in (ciCallers)")
+    )
+    error_message = "PQ-02b CI/CD callers must route to the medium Action Group."
+  }
+
+  assert {
+    condition = (
+      one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["al-17-defender-free-downgrade"].action[*].action_groups)[0] == var.critical_action_group_id &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["al-17-defender-free-downgrade"].criteria[*].query), "MICROSOFT.SECURITY/PRICINGS/WRITE") &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["al-17-defender-free-downgrade"].criteria[*].query), "PricingTier =~ \"Free\"")
+    )
+    error_message = "AL-17 filtered KQL (pricingTier == Free) must page critical."
+  }
+
+  assert {
+    condition = (
+      one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["al-18-basic-auth-allow-true"].action[*].action_groups)[0] == var.critical_action_group_id &&
+      strcontains(one(azurerm_monitor_scheduled_query_rules_alert_v2.mandatory["al-18-basic-auth-allow-true"].criteria[*].query), "BasicAuthAllow == true")
+    )
+    error_message = "AL-18 filtered KQL (allow == true) must page critical."
+  }
+}
+
+run "ex10_401_429_dynamic_alert" {
+  command = plan
+
+  assert {
+    condition     = length(azurerm_monitor_metric_alert.aoai_dynamic_auth_throttle_errors) == 1
+    error_message = "EX-10 401/429 dynamic metric alert must exist per AOAI account."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in azurerm_monitor_metric_alert.aoai_dynamic_auth_throttle_errors["core"].dynamic_criteria : (
+        c.metric_name == "AzureOpenAIRequests" &&
+        anytrue([for d in c.dimension : d.name == "StatusCode" && d.operator == "Include" && toset(d.values) == toset(["401", "429"])])
+      )
+    ])
+    error_message = "EX-10 alert must use dynamic AzureOpenAIRequests filtered on StatusCode Include [401, 429]."
+  }
+
+  assert {
+    condition     = one([for a in azurerm_monitor_metric_alert.aoai_dynamic_auth_throttle_errors["core"].action : a.action_group_id]) == var.critical_action_group_id
+    error_message = "EX-10 401/429 alert must page the critical Action Group."
+  }
+}

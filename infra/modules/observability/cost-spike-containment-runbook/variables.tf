@@ -25,7 +25,7 @@ variable "risk_gate_action_group_id" {
 }
 
 variable "enable_subscription_budget" {
-  description = "Opt-in toggle to provision a subscription-level consumption budget alert (80% forecasted / 100% actual)."
+  description = "Opt-in toggle to provision a subscription-level consumption budget alert (budget_forecast_thresholds Forecasted, default 50/80/100%, plus 100% Actual)."
   type        = bool
   default     = false
 }
@@ -40,6 +40,22 @@ variable "budget_start_date" {
   description = "Optional first day of the month (YYYY-MM-01T00:00:00Z) for the consumption budget; leave empty to default to the active deployment month."
   type        = string
   default     = ""
+}
+
+variable "budget_forecast_thresholds" {
+  description = "Forecasted budget notification thresholds (percent of monthly_budget_amount). A 100% Actual notification is always added; Azure allows at most 5 notifications per budget."
+  type        = list(number)
+  default     = [50, 80, 100]
+
+  validation {
+    condition = (
+      length(var.budget_forecast_thresholds) >= 1 &&
+      length(distinct(var.budget_forecast_thresholds)) == length(var.budget_forecast_thresholds) &&
+      length(var.budget_forecast_thresholds) <= 4 &&
+      alltrue([for t in var.budget_forecast_thresholds : t > 0 && t <= 1000])
+    )
+    error_message = "budget_forecast_thresholds must hold 1-4 distinct percentages in (0, 1000] (plus the fixed 100% Actual notification, Azure caps budgets at 5 notifications)."
+  }
 }
 
 variable "budget_contact_emails" {
@@ -58,6 +74,29 @@ variable "monitored_app_service_plan_ids" {
   description = "Optional map of logical key -> App Service Plan ARM ID for CPU/instance cost-spike alerting."
   type        = map(string)
   default     = {}
+}
+
+variable "monitored_vm_ids" {
+  description = "Optional map of logical key -> Virtual Machine ARM ID for dynamic-threshold Percentage CPU cost-spike alerting."
+  type        = map(string)
+  default     = {}
+}
+
+variable "usage_spike_alert_sensitivity" {
+  description = "Dynamic-threshold sensitivity (Low | Medium | High) for EX-06 AOAI request and VM CPU usage spike alerts."
+  type        = string
+  default     = "Medium"
+
+  validation {
+    condition     = contains(["Low", "Medium", "High"], var.usage_spike_alert_sensitivity)
+    error_message = "usage_spike_alert_sensitivity must be Low, Medium, or High."
+  }
+}
+
+variable "enable_app_service_scale_out_alert" {
+  description = "Provision one subscription-scoped Autoscale scale-out Activity Log alert (App Service Plan instance count increase) routed to FDAI RiskGate. Counts against the 100 Activity Log Alert per-subscription quota."
+  type        = bool
+  default     = true
 }
 
 variable "log_analytics_workspace_id" {

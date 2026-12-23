@@ -16,6 +16,8 @@ use super::CostUsageSpikeSample;
 
 pub const MAX_COST_CONTAINMENT_BLAST_RADIUS: u16 = 5;
 
+/// Governed containment actions (design 4.5): AOAI deployment capacity 0, key rotation, public
+/// access block, App Service stop, plus non-essential workload disable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CostContainmentActionKind {
@@ -23,6 +25,8 @@ pub enum CostContainmentActionKind {
     DisableAoaiPublicAccess,
     StopAppService,
     DisableNonEssentialWorkload,
+    /// Rotate (regenerate) AOAI / Cognitive Services account keys to cut off leaked-key abuse.
+    RotateKeys,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

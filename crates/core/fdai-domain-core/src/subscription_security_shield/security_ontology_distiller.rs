@@ -412,6 +412,7 @@ mod tests {
             operation: String::from("microsoft.cognitiveservices/accounts/write"),
             resource_id: String::from("/subscriptions/sub-synth-a/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-a"),
             status: String::from("Succeeded"),
+            ..ArmActivityRecord::default()
         }];
         let corr = evaluate_cross_plane_correlation(&entra, &secret_windows, &arm, &[], &[], &[], base + 60_000);
         let confounder = SecurityConfounderContext {

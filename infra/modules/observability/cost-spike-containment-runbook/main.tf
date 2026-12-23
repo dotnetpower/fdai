@@ -8,7 +8,7 @@
 #   with an opt-in least-privilege Custom RBAC Role (explicitly forbidding `*/delete`) and defaults to `DryRun = $true`.
 
 locals {
-  effective_budget_start_date = trimspace(var.budget_start_date) != "" ? trimspace(var.budget_start_date) : formatdate("YYYY-MM-01T00:00:00Z", plantimestamp())
+  effective_budget_start_date = trimspace(var.budget_start_date) != "" ? trimspace(var.budget_start_date) : formatdate("YYYY-MM-01'T'00:00:00Z", plantimestamp())
   create_automation_dns_zone  = var.private_endpoint_subnet_id != "" && var.vnet_id != ""
 
   governed_containment_runbook_script = <<-PS1
@@ -395,6 +395,101 @@ resource "azurerm_monitor_metric_alert" "app_service_plan_cpu_spike" {
   })
 }
 
+# 4.5 real-time usage metric spikes (cost data lags by hours): dynamic AOAI request volume,
+# optional VM CPU, and App Service autoscale scale-out. All route to FDAI RiskGate only.
+resource "azurerm_monitor_metric_alert" "aoai_requests_dynamic_spike" {
+  for_each = var.monitored_aoai_resource_ids
+
+  name                = "${var.name_prefix}-aoai-req-surge-${each.key}"
+  resource_group_name = var.resource_group_name
+  scopes              = [each.value]
+  description         = "FDAI EX-06: Dynamic-threshold short-term AOAI AzureOpenAIRequests surge; routes to FDAI RiskGate for governed containment."
+  severity            = 2
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+  auto_mitigate       = true
+
+  dynamic_criteria {
+    metric_namespace         = "Microsoft.CognitiveServices/accounts"
+    metric_name              = "AzureOpenAIRequests"
+    aggregation              = "Total"
+    operator                 = "GreaterThan"
+    alert_sensitivity        = var.usage_spike_alert_sensitivity
+    evaluation_total_count   = 4
+    evaluation_failure_count = 3
+  }
+
+  action {
+    action_group_id = var.risk_gate_action_group_id
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+}
+
+resource "azurerm_monitor_metric_alert" "vm_cpu_dynamic_spike" {
+  for_each = var.monitored_vm_ids
+
+  name                = "${var.name_prefix}-vm-cpu-surge-${each.key}"
+  resource_group_name = var.resource_group_name
+  scopes              = [each.value]
+  description         = "FDAI EX-06: Dynamic-threshold short-term VM Percentage CPU surge (cryptomining / runaway compute cost); routes to FDAI RiskGate."
+  severity            = 2
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+  auto_mitigate       = true
+
+  dynamic_criteria {
+    metric_namespace         = "Microsoft.Compute/virtualMachines"
+    metric_name              = "Percentage CPU"
+    aggregation              = "Average"
+    operator                 = "GreaterThan"
+    alert_sensitivity        = var.usage_spike_alert_sensitivity
+    evaluation_total_count   = 4
+    evaluation_failure_count = 3
+  }
+
+  action {
+    action_group_id = var.risk_gate_action_group_id
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+}
+
+# App Service scale-out: Microsoft.Web/serverfarms exposes no instance-count platform metric, so
+# scale-out is observed from the Autoscale Activity Log event (subscription-wide, one rule).
+resource "azurerm_monitor_activity_log_alert" "app_service_scale_out" {
+  count               = var.enable_app_service_scale_out_alert ? 1 : 0
+  name                = "${var.name_prefix}-autoscale-scale-out"
+  resource_group_name = var.resource_group_name
+  location            = "global"
+  scopes              = [var.subscription_id]
+  description         = "FDAI EX-06: Autoscale scale-out (App Service Plan / VMSS instance count increase) detected; routes to FDAI RiskGate for cost review."
+
+  criteria {
+    category       = "Autoscale"
+    operation_name = "Microsoft.Insights/AutoscaleSettings/Scaleup/Action"
+  }
+
+  action {
+    action_group_id = var.risk_gate_action_group_id
+    webhook_properties = {
+      fdai_control_key = "ex-06"
+      fdai_signal      = "autoscale_scale_out"
+    }
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-06"
+  })
+}
+
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "log_analytics_ingestion_spike" {
   count                   = var.log_analytics_workspace_id != "" ? 1 : 0
   name                    = "${var.name_prefix}-la-ingestion-surge"
@@ -453,13 +548,18 @@ resource "azurerm_consumption_budget_subscription" "monthly_guard" {
     ignore_changes = [time_period[0].start_date]
   }
 
-  notification {
-    enabled        = true
-    threshold      = 80
-    operator       = "GreaterThanOrEqualTo"
-    threshold_type = "Forecasted"
-    contact_emails = var.budget_contact_emails
-    contact_groups = [var.risk_gate_action_group_id]
+  # 4.5 early-warning ladder: Forecasted thresholds (default 50/80/100) + one 100% Actual
+  # notification (Azure caps a budget at 5 notifications; enforced by variable validation).
+  dynamic "notification" {
+    for_each = toset([for t in var.budget_forecast_thresholds : tostring(t)])
+    content {
+      enabled        = true
+      threshold      = tonumber(notification.value)
+      operator       = "GreaterThanOrEqualTo"
+      threshold_type = "Forecasted"
+      contact_emails = var.budget_contact_emails
+      contact_groups = [var.risk_gate_action_group_id]
+    }
   }
 
   notification {

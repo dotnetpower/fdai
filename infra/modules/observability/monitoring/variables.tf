@@ -81,6 +81,24 @@ variable "security_sms_receivers" {
   sensitive = true
 }
 
+variable "security_logic_app_resource_id" {
+  description = "Optional Logic App ARM resource ID attached as logic_app_receiver on the security critical and medium Action Groups. Null = none; must be set together with security_logic_app_callback_url."
+  type        = string
+  default     = null
+}
+
+variable "security_logic_app_callback_url" {
+  description = "Optional Logic App HTTP trigger callback URL (carries a SAS signature; sensitive) for the security Action Group logic_app_receiver. Null = none."
+  type        = string
+  default     = null
+  sensitive   = true
+
+  validation {
+    condition     = (var.security_logic_app_callback_url == null) == (var.security_logic_app_resource_id == null)
+    error_message = "security_logic_app_resource_id and security_logic_app_callback_url must be set together (or both left null)."
+  }
+}
+
 # Resource ids to monitor. Empty string skips that resource's alerts.
 variable "postgres_id" {
   type    = string

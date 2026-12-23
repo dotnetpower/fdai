@@ -2485,7 +2485,7 @@ variable "mandatory_allowed_ai_regions" {
 }
 
 variable "enable_mandatory_subscription_budget" {
-  description = "Opt-in toggle to provision a subscription consumption budget alert (80% forecasted / 100% actual) feeding EX-06 RiskGate."
+  description = "Opt-in toggle to provision a subscription consumption budget alert (mandatory_budget_forecast_thresholds Forecasted, default 50/80/100%, plus 100% Actual) feeding EX-06 RiskGate."
   type        = bool
   default     = false
 }
@@ -2536,4 +2536,119 @@ variable "mandatory_webhook_token_secret_id" {
   description = "Optional Key Vault secret resource ID backing FDAI_MANDATORY_WEBHOOK_TOKEN for ?code=/X-FDAI-Webhook-Token webhook auth."
   type        = string
   default     = ""
+}
+
+variable "mandatory_native_unfiltered_al17_al18_to_critical" {
+  description = "When true (default), unfiltered native AL-17/AL-18 Activity Log alerts page the critical Action Group. Set false to route them to the medium Action Group while the filtered KQL rules (pricingTier == Free / allow == true) keep paging critical."
+  type        = bool
+  default     = true
+}
+
+variable "mandatory_logic_app_receiver_resource_id" {
+  description = "Optional Logic App ARM ID attached as logic_app_receiver to the security critical and medium Action Groups (Teams Workflows relay). Null = none."
+  type        = string
+  default     = null
+}
+
+variable "mandatory_logic_app_receiver_callback_url" {
+  description = "Optional Logic App HTTP trigger callback URL (SAS-signed; supply via CI secret / Key Vault) for the security Action Group logic_app_receiver. Null = none."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
+variable "mandatory_policy_management_group_id" {
+  description = "Optional Management Group ARM ID (/providers/Microsoft.Management/managementGroups/<name>) for rolling the Mandatory Monitoring initiative out to every descendant subscription. Null keeps the subscription-scoped assignment."
+  type        = string
+  default     = null
+}
+
+variable "mandatory_enforce_hard_deny_guardrails" {
+  description = "Enforce the hard-Deny Azure Policy guardrails (public IPs + Storage shared key, publicNetworkAccess Enabled, Key Vault without purge protection) assigned by the mandatory policy baseline. Default true preserves the existing preventive Deny; set false to explicitly opt out to DoNotEnforce (compliance only)."
+  type        = bool
+  default     = true
+}
+
+variable "mandatory_nsg_open_inbound_policy_effect" {
+  description = "Effect for the NSG internet-inbound Allow guardrail in the Mandatory Monitoring initiative: Audit (default), Deny, or Disabled."
+  type        = string
+  default     = "Audit"
+
+  validation {
+    condition     = contains(["Audit", "Deny", "Disabled"], var.mandatory_nsg_open_inbound_policy_effect)
+    error_message = "mandatory_nsg_open_inbound_policy_effect must be Audit, Deny, or Disabled."
+  }
+}
+
+variable "enable_mandatory_activity_log_alert_dine" {
+  description = "Include the DeployIfNotExists policy that deploys the 21-control Activity Log Alert set (single-sourced from mandatory-activity-log-alerts) into every subscription in the initiative scope. Requires enable_monitoring for the Action Groups."
+  type        = bool
+  default     = true
+}
+
+variable "mandatory_dine_alert_resource_group_name" {
+  description = "Existing resource group name (identical in every target subscription) receiving DINE-deployed Activity Log Alerts. Empty defaults to this deployment's resource group name."
+  type        = string
+  default     = ""
+}
+
+variable "mandatory_activity_log_event_hub_authorization_rule_id" {
+  description = "Optional Event Hub authorization rule ARM ID added as a second Activity Log export destination by the DINE policy. Empty = Log Analytics only."
+  type        = string
+  default     = ""
+}
+
+variable "mandatory_activity_log_event_hub_name" {
+  description = "Optional Event Hub name for the Activity Log DINE export (applied only when non-empty)."
+  type        = string
+  default     = ""
+}
+
+variable "mandatory_budget_forecast_thresholds" {
+  description = "EX-06 subscription budget Forecasted notification thresholds (percent); a 100% Actual notification is always added (Azure max 5)."
+  type        = list(number)
+  default     = [50, 80, 100]
+}
+
+variable "mandatory_monitored_vm_ids" {
+  description = "Optional map of logical key -> Virtual Machine ARM IDs monitored by EX-06 dynamic Percentage CPU spike alerts."
+  type        = map(string)
+  default     = {}
+}
+
+variable "budget_forecasted_alert_thresholds" {
+  description = "Forecasted notification thresholds (percent) for the opt-in resource-group monthly budget, added alongside the 90% / 100% Actual notifications (Azure max 5 per budget)."
+  type        = list(number)
+  default     = [50, 80, 100]
+
+  validation {
+    condition = (
+      length(var.budget_forecasted_alert_thresholds) <= 3 &&
+      length(distinct(var.budget_forecasted_alert_thresholds)) == length(var.budget_forecasted_alert_thresholds) &&
+      alltrue([for t in var.budget_forecasted_alert_thresholds : t > 0 && t <= 1000])
+    )
+    error_message = "budget_forecasted_alert_thresholds must hold at most 3 distinct percentages in (0, 1000] (Azure caps a budget at 5 notifications including the two Actual ones)."
+  }
+}
+
+variable "mandatory_default_rollout_mode" {
+  description = "Default promotion mode for every mandatory 35-control rule in the FDAI engine (FDAI_MANDATORY_POLICY_JSON default_rollout_mode): shadow (default, observe-only) or active."
+  type        = string
+  default     = "shadow"
+
+  validation {
+    condition     = contains(["shadow", "active"], var.mandatory_default_rollout_mode)
+    error_message = "mandatory_default_rollout_mode must be 'shadow' or 'active'."
+  }
+}
+
+variable "mandatory_control_rollout_modes" {
+  description = "Optional per-control rollout overrides (control id, e.g. fdai.mon.al-07 -> shadow | active) emitted as control_rollout_modes in FDAI_MANDATORY_POLICY_JSON."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for m in values(var.mandatory_control_rollout_modes) : contains(["shadow", "active"], m)])
+    error_message = "mandatory_control_rollout_modes values must be 'shadow' or 'active'."
+  }
 }

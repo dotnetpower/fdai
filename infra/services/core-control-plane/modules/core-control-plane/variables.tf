@@ -400,8 +400,14 @@ variable "mandatory_monitoring" {
     enabled                 = optional(bool, false)
     scheduler_enabled       = optional(bool, true)
     kudu_probe_enabled      = optional(bool, false)
+    kudu_interval_secs      = optional(number, 3600)
     policy_json             = optional(string, "")
     webhook_token_secret_id = optional(string, "")
   })
   default = {}
+
+  validation {
+    condition     = var.mandatory_monitoring.kudu_interval_secs >= 300 && var.mandatory_monitoring.kudu_interval_secs <= 604800 && floor(var.mandatory_monitoring.kudu_interval_secs) == var.mandatory_monitoring.kudu_interval_secs
+    error_message = "mandatory_monitoring.kudu_interval_secs must be a whole number of seconds between 300 and 604800."
+  }
 }

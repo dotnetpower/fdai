@@ -7,3 +7,8 @@ output "aoai_dynamic_metric_alert_ids" {
   description = "Map of AOAI dynamic-threshold metric alert keys to ARM resource IDs."
   value       = { for k, v in azurerm_monitor_metric_alert.aoai_dynamic_tokens : k => v.id }
 }
+
+output "aoai_auth_throttle_metric_alert_ids" {
+  description = "Map of AOAI dynamic-threshold HTTP 401/429 AzureOpenAIRequests metric alert keys to ARM resource IDs."
+  value       = { for k, v in azurerm_monitor_metric_alert.aoai_dynamic_auth_throttle_errors : k => v.id }
+}

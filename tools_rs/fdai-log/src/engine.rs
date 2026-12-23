@@ -1143,6 +1143,7 @@ fn csv_row_to_arm(headers: &[String], row: &[String], default_ts: i64) -> ArmAct
         operation: get(find(&["operationname", "operationnamevalue"])).to_ascii_lowercase(),
         resource_id,
         status: get(find(&["status", "activitystatusvalue", "resulttype"])),
+        ..ArmActivityRecord::default()
     }
 }
 

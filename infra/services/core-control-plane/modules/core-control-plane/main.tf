@@ -231,6 +231,7 @@ module "container_app" {
     { name = "FDAI_MANDATORY_MONITORING_ENABLED", value = "true" },
     { name = "FDAI_MANDATORY_SCHEDULER_ENABLED", value = var.mandatory_monitoring.scheduler_enabled ? "true" : "false" },
     { name = "FDAI_MANDATORY_KUDU_PROBE_ENABLED", value = var.mandatory_monitoring.kudu_probe_enabled ? "true" : "false" },
+    { name = "FDAI_MANDATORY_KUDU_INTERVAL_SECS", value = tostring(var.mandatory_monitoring.kudu_interval_secs) },
     ], (!var.mandatory_monitoring.enabled
     || trimspace(var.mandatory_monitoring.policy_json) == "") ? [] : [
     { name = "FDAI_MANDATORY_POLICY_JSON", value = var.mandatory_monitoring.policy_json },

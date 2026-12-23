@@ -1,5 +1,6 @@
 # Mandatory Scheduled Query Rules v2 (KQL) & AOAI Dynamic Metric Alerts
-# Hardened Waves 1-3: covers Table 1 (Failed Recon), Table 2 (#1, #2, #3a), and Table 3 (#1, #2, #3, #4, #7, #8, #9, #10).
+# Hardened Waves 1-3: covers Table 1 (Failed Recon, filtered AL-12/AL-17/AL-18), Table 2 (#1, #2 split by CI/CD caller, #3a),
+# and Table 3 (#1, #2, #3, #4, #7, #8, #9, #10 incl. 401/429 dynamic metric alert).
 
 locals {
   cicd_dynamic_list        = length(var.cicd_caller_allowlist) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for c in var.cicd_caller_allowlist : lower(c)])})"
@@ -9,6 +10,37 @@ locals {
   egress_cidr_allow_list   = "dynamic(${jsonencode(var.allowed_egress_cidrs)})"
   azure_internal_cidr_list = "dynamic(${jsonencode(var.azure_internal_ip_cidrs)})"
   break_glass_dynamic_list = length(var.break_glass_upns) == 0 ? "dynamic([])" : "dynamic(${jsonencode([for u in var.break_glass_upns : lower(u)])})"
+
+  # PQ-02 shared drift predicate; routing is split by caller (non-CI/CD -> critical, CI/CD -> medium).
+  pq02_base_query = <<-KQL
+    let ciCallers = ${local.cicd_dynamic_list};
+    AzureActivity
+    | where TimeGenerated > ago(15m)
+    | where ActivityStatusValue =~ "Success"
+    | extend Props = tostring(Properties), ResLower = tolower(_ResourceId), CallerLower = tolower(Caller)
+    | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
+    | extend BasicAuthAllow = tobool(ReqBody.properties.allow)
+    | extend NsgDir = tolower(tostring(ReqBody.properties.direction))
+    | extend NsgAccess = tolower(tostring(ReqBody.properties.access))
+    | extend NsgSrc = tolower(tostring(ReqBody.properties.sourceAddressPrefix))
+    | extend NsgSrcList = tolower(tostring(ReqBody.properties.sourceAddressPrefixes))
+    | extend FwStart = tostring(ReqBody.properties.startIpAddress), FwEnd = tostring(ReqBody.properties.endIpAddress)
+    | extend FwSpan = iif(isnotempty(parse_ipv4(FwStart)) and isnotempty(parse_ipv4(FwEnd)), tolong(parse_ipv4(FwEnd)) - tolong(parse_ipv4(FwStart)), tolong(-1))
+    | extend NsgWidePublicCidr = (NsgSrc matches regex @"^([0-9]+\.){3}[0-9]+/[0-8]$" and not(NsgSrc matches regex @"^(10\.|127\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)"))
+    | extend PaasPublicAccess = tolower(tostring(ReqBody.properties.publicNetworkAccess))
+    | extend PaasAclDefault = tolower(tostring(ReqBody.properties.networkAcls.defaultAction))
+    | extend StorageSharedKey = tobool(ReqBody.properties.allowSharedKeyAccess)
+    | where (
+        (OperationNameValue =~ "Microsoft.Web/sites/slots/write" and (ResLower contains "/slots/restore-" or CallerLower !in (ciCallers)))
+        or (OperationNameValue in~ ("Microsoft.Network/virtualNetworks/subnets/write", "Microsoft.Network/virtualNetworks/write") and Props contains "Microsoft.Web/serverFarms")
+        or (OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write") and (BasicAuthAllow == true or (isnull(BasicAuthAllow) and not(Props contains "allow" and Props contains "false"))))
+        or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and NsgDir != "outbound" and (NsgAccess == "" or NsgAccess == "allow") and (NsgSrc in ("*", "any", "internet", "0.0.0.0/0", "::/0") or NsgWidePublicCidr or NsgSrcList has_any ("*", "any", "internet", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1") or (isempty(NsgSrc) and isempty(NsgSrcList) and Props has_any ("Internet", "0.0.0.0/0", "::/0"))))
+        or (OperationNameValue in~ ("Microsoft.Sql/servers/firewallRules/write", "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write", "Microsoft.DBforMySQL/flexibleServers/firewallRules/write") and (FwStart == "0.0.0.0" or FwEnd startswith "255.255.255." or FwSpan >= 16777215 or (isempty(FwStart) and (Props contains "0.0.0.0" or Props contains "255.255.255."))))
+        or (OperationNameValue =~ "Microsoft.Network/publicIPAddresses/write" and (ActivitySubstatusValue =~ "Created" or CallerLower !in (ciCallers)))
+        or (OperationNameValue in~ ("Microsoft.Storage/storageAccounts/write", "Microsoft.KeyVault/vaults/write", "Microsoft.CognitiveServices/accounts/write", "Microsoft.DocumentDB/databaseAccounts/write", "Microsoft.Sql/servers/write", "Microsoft.DBforPostgreSQL/flexibleServers/write", "Microsoft.DBforMySQL/flexibleServers/write") and (PaasPublicAccess == "enabled" or PaasAclDefault == "allow" or StorageSharedKey == true))
+      )
+    | extend EffectivePriority = iff(CallerLower !in (ciCallers), "High", "Medium")
+  KQL
 
   scheduled_queries = {
     "pq-01a-stopped-app-traffic" = {
@@ -108,40 +140,60 @@ locals {
     }
 
     "pq-02-config-network-slot-drift" = {
-      display_name         = "FDAI PQ-02: Slot/Subnet Delegation/BasicAuth/NSG-DB FW/PublicIP Drift"
-      description          = "Periodic check for restore-* slots, Microsoft.Web/serverFarms subnet delegation (including parent VNet inline writes), Basic Auth true (sites & slots), inbound NSG/SQL/PG/MySQL internet open rules, and new Public IPs."
+      display_name         = "FDAI PQ-02: Non-CI/CD Slot/Subnet Delegation/BasicAuth/NSG-DB FW/PublicIP Drift"
+      description          = "Periodic check (non-CI/CD callers, pages critical) for restore-* slots, Microsoft.Web/serverFarms subnet delegation (including parent VNet inline writes), Basic Auth true (sites & slots), inbound NSG/SQL/PG/MySQL internet open rules, and new Public IPs."
       severity             = 1
       evaluation_frequency = "PT5M"
       window_duration      = "PT15M"
       action_group_id      = var.critical_action_group_id
+      query                = "${local.pq02_base_query}| where CallerLower !in (ciCallers)"
+    }
+
+    "pq-02b-cicd-config-network-slot-drift" = {
+      display_name         = "FDAI PQ-02b: CI/CD-Caller Slot/Subnet Delegation/BasicAuth/NSG-DB FW/PublicIP Drift"
+      description          = "Same PQ-02 drift predicate for allowlisted CI/CD callers; routed to the medium Action Group (Teams + FDAI webhook) for review without SMS paging."
+      severity             = 2
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT15M"
+      action_group_id      = var.medium_action_group_id
+      query                = "${local.pq02_base_query}| where CallerLower in (ciCallers)"
+    }
+
+    "al-17-defender-free-downgrade" = {
+      display_name         = "FDAI AL-17: Defender for Cloud Plan Downgraded to Free (filtered)"
+      description          = "Filtered KQL companion to the native AL-17 alert: pages critical only when Microsoft.Security/pricings/write sets pricingTier == Free."
+      severity             = 0
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT15M"
+      action_group_id      = var.critical_action_group_id
       query                = <<-KQL
-        let ciCallers = ${local.cicd_dynamic_list};
         AzureActivity
         | where TimeGenerated > ago(15m)
         | where ActivityStatusValue =~ "Success"
-        | extend Props = tostring(Properties), ResLower = tolower(_ResourceId), CallerLower = tolower(Caller)
+        | where OperationNameValue =~ "MICROSOFT.SECURITY/PRICINGS/WRITE"
+        | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
+        | extend PricingTier = tostring(ReqBody.properties.pricingTier)
+        | where PricingTier =~ "Free"
+        | project TimeGenerated, Caller, CallerIpAddress, ResourceId = tolower(_ResourceId), Plan = tostring(split(_ResourceId, "/")[-1]), PricingTier
+      KQL
+    }
+
+    "al-18-basic-auth-allow-true" = {
+      display_name         = "FDAI AL-18: App Service SCM/FTP Basic Auth Enabled (filtered)"
+      description          = "Filtered KQL companion to the native AL-18 alert: pages critical only when basicPublishingCredentialsPolicies/write (sites or slots) sets allow == true, regardless of caller."
+      severity             = 0
+      evaluation_frequency = "PT5M"
+      window_duration      = "PT15M"
+      action_group_id      = var.critical_action_group_id
+      query                = <<-KQL
+        AzureActivity
+        | where TimeGenerated > ago(15m)
+        | where ActivityStatusValue =~ "Success"
+        | where OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write")
         | extend ReqBody = parse_json(tostring(parse_json(Properties).requestbody))
         | extend BasicAuthAllow = tobool(ReqBody.properties.allow)
-        | extend NsgDir = tolower(tostring(ReqBody.properties.direction))
-        | extend NsgAccess = tolower(tostring(ReqBody.properties.access))
-        | extend NsgSrc = tolower(tostring(ReqBody.properties.sourceAddressPrefix))
-        | extend NsgSrcList = tolower(tostring(ReqBody.properties.sourceAddressPrefixes))
-        | extend FwStart = tostring(ReqBody.properties.startIpAddress), FwEnd = tostring(ReqBody.properties.endIpAddress)
-        | extend FwSpan = iif(isnotempty(parse_ipv4(FwStart)) and isnotempty(parse_ipv4(FwEnd)), tolong(parse_ipv4(FwEnd)) - tolong(parse_ipv4(FwStart)), tolong(-1))
-        | extend NsgWidePublicCidr = (NsgSrc matches regex @"^([0-9]+\.){3}[0-9]+/[0-8]$" and not(NsgSrc matches regex @"^(10\.|127\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.)"))
-        | extend PaasPublicAccess = tolower(tostring(ReqBody.properties.publicNetworkAccess))
-        | extend PaasAclDefault = tolower(tostring(ReqBody.properties.networkAcls.defaultAction))
-        | extend StorageSharedKey = tobool(ReqBody.properties.allowSharedKeyAccess)
-        | where (
-            (OperationNameValue =~ "Microsoft.Web/sites/slots/write" and (ResLower contains "/slots/restore-" or CallerLower !in (ciCallers)))
-            or (OperationNameValue in~ ("Microsoft.Network/virtualNetworks/subnets/write", "Microsoft.Network/virtualNetworks/write") and Props contains "Microsoft.Web/serverFarms")
-            or (OperationNameValue in~ ("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", "Microsoft.Web/sites/slots/basicPublishingCredentialsPolicies/write") and (BasicAuthAllow == true or (isnull(BasicAuthAllow) and not(Props contains "allow" and Props contains "false"))))
-            or (OperationNameValue in~ ("Microsoft.Network/networkSecurityGroups/securityRules/write", "Microsoft.Network/networkSecurityGroups/write") and NsgDir != "outbound" and (NsgAccess == "" or NsgAccess == "allow") and (NsgSrc in ("*", "any", "internet", "0.0.0.0/0", "::/0") or NsgWidePublicCidr or NsgSrcList has_any ("*", "any", "internet", "0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1") or (isempty(NsgSrc) and isempty(NsgSrcList) and Props has_any ("Internet", "0.0.0.0/0", "::/0"))))
-            or (OperationNameValue in~ ("Microsoft.Sql/servers/firewallRules/write", "Microsoft.DBforPostgreSQL/flexibleServers/firewallRules/write", "Microsoft.DBforMySQL/flexibleServers/firewallRules/write") and (FwStart == "0.0.0.0" or FwEnd startswith "255.255.255." or FwSpan >= 16777215 or (isempty(FwStart) and (Props contains "0.0.0.0" or Props contains "255.255.255."))))
-            or (OperationNameValue =~ "Microsoft.Network/publicIPAddresses/write" and (ActivitySubstatusValue =~ "Created" or CallerLower !in (ciCallers)))
-            or (OperationNameValue in~ ("Microsoft.Storage/storageAccounts/write", "Microsoft.KeyVault/vaults/write", "Microsoft.CognitiveServices/accounts/write", "Microsoft.DocumentDB/databaseAccounts/write", "Microsoft.Sql/servers/write", "Microsoft.DBforPostgreSQL/flexibleServers/write", "Microsoft.DBforMySQL/flexibleServers/write") and (PaasPublicAccess == "enabled" or PaasAclDefault == "allow" or StorageSharedKey == true))
-          )
-        | extend EffectivePriority = iff(CallerLower !in (ciCallers), "High", "Medium")
+        | where BasicAuthAllow == true
+        | project TimeGenerated, Caller, CallerIpAddress, ResourceId = tolower(_ResourceId), BasicAuthAllow
       KQL
     }
 
@@ -711,6 +763,45 @@ resource "azurerm_monitor_metric_alert" "aoai_dynamic_requests" {
     alert_sensitivity        = "Medium"
     evaluation_total_count   = 2
     evaluation_failure_count = 2
+  }
+
+  action {
+    action_group_id = var.critical_action_group_id
+  }
+
+  tags = merge(var.tags, {
+    fdai_mandatory_monitoring = "true"
+    fdai_control_key          = "ex-10"
+  })
+}
+
+# EX-10: Dynamic-threshold AzureOpenAIRequests filtered to HTTP 401 (auth failure / key abuse) and 429 (quota exhaustion).
+resource "azurerm_monitor_metric_alert" "aoai_dynamic_auth_throttle_errors" {
+  for_each = var.aoai_resource_ids
+
+  name                = "${var.name_prefix}-ex-10-aoai-401-429-${each.key}"
+  resource_group_name = var.resource_group_name
+  scopes              = [each.value]
+  description         = "FDAI EX-10 [High]: Dynamic-threshold spike in Azure OpenAI AzureOpenAIRequests with StatusCode 401 or 429."
+  severity            = 1
+  frequency           = "PT5M"
+  window_size         = "PT15M"
+  enabled             = var.enabled
+
+  dynamic_criteria {
+    metric_namespace         = "Microsoft.CognitiveServices/accounts"
+    metric_name              = "AzureOpenAIRequests"
+    aggregation              = "Total"
+    operator                 = "GreaterThan"
+    alert_sensitivity        = "Medium"
+    evaluation_total_count   = 2
+    evaluation_failure_count = 2
+
+    dimension {
+      name     = "StatusCode"
+      operator = "Include"
+      values   = ["401", "429"]
+    }
   }
 
   action {

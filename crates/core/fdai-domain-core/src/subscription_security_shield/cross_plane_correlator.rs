@@ -21,7 +21,12 @@ pub const POST_CONTAINMENT_WATCHLIST_WINDOW_MS: i64 = 72 * 3_600 * 1_000;
 pub const AOAI_TOKEN_SPIKE_THRESHOLD: u64 = 500_000;
 
 /// Normalized ARM Activity Log event carrying IP/UA/Subscription for 3-plane correlation.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+///
+/// The contextual fields after `status` are optional, parsed from the Activity Log
+/// `properties` / `requestbody` payload when available, and stay empty (`Default`) otherwise so
+/// mandatory 35-control evaluators can fail closed on missing evidence instead of guessing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ArmActivityRecord {
     pub timestamp_ms: i64,
     pub subscription_id: String,
@@ -31,6 +36,26 @@ pub struct ArmActivityRecord {
     pub operation: String,
     pub resource_id: String,
     pub status: String,
+    /// Role definition ID (GUID or full ARM ID) written by `roleAssignments/write` (`al-06`).
+    pub role_definition_id: String,
+    /// Basic auth `allow` written by `basicPublishingCredentialsPolicies/write` (`al-18`, DET-135).
+    pub allow_basic_auth: Option<bool>,
+    /// Defender `pricingTier` written by `Microsoft.Security/pricings/write` (`al-17`, DET-098).
+    pub pricing_tier: String,
+    /// AOAI deployment model name (`al-20`).
+    pub deployment_model: String,
+    /// AOAI deployment capacity in TPM/PTU units (`al-20`).
+    pub deployment_capacity: Option<u64>,
+    /// AOAI deployment SKU name (`al-20`).
+    pub deployment_sku: String,
+    /// Resource region (`al-08`).
+    pub location: String,
+    /// Prior App Service state, e.g. `Stopped` (`al-05`).
+    pub site_state_before: String,
+    /// True when the write created a new resource (`al-09`, `al-10`).
+    pub is_new_resource: bool,
+    /// Raw Activity Log `properties` JSON (optional, kept for replay/evidence; never secrets).
+    pub properties_json: String,
 }
 
 /// Structured Azure OpenAI / Cognitive Services Data-Plane Diagnostic Log row.
@@ -165,7 +190,7 @@ pub fn parse_arm_activity_records_from_json(
         if operation.is_empty() && resource_id.is_empty() {
             continue;
         }
-        out.push(ArmActivityRecord {
+        let mut rec = ArmActivityRecord {
             timestamp_ms: ts,
             subscription_id: sub,
             caller,
@@ -174,9 +199,194 @@ pub fn parse_arm_activity_records_from_json(
             operation,
             resource_id,
             status,
-        });
+            ..ArmActivityRecord::default()
+        };
+        enrich_arm_activity_record_context(row, &mut rec);
+        out.push(rec);
     }
     out
+}
+
+fn ctx_str<'a>(v: &'a Value, ptr: &str) -> &'a str {
+    v.pointer(ptr).and_then(Value::as_str).map_or("", str::trim)
+}
+
+fn ctx_bool(v: &Value) -> Option<bool> {
+    match v {
+        Value::Bool(b) => Some(*b),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn ctx_u64(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+}
+
+/// Maximum retained length of the sanitized `properties_json` evidence string.
+const MAX_PROPERTIES_JSON_LEN: usize = 4_096;
+
+fn first_ctx_str(candidates: &[&str]) -> String {
+    candidates
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Parses a value that may be an embedded JSON string (Activity Log `requestbody`,
+/// Log Analytics `Properties`) or an already-structured object.
+fn embedded_json(v: Option<&Value>) -> Value {
+    match v {
+        Some(Value::String(s)) => serde_json::from_str::<Value>(s).unwrap_or(Value::Null),
+        Some(other) => other.clone(),
+        None => Value::Null,
+    }
+}
+
+/// Extracts the optional mandatory-monitoring context (`role_definition_id`, `allow_basic_auth`,
+/// `pricing_tier`, AOAI deployment model/SKU/capacity, `location`, `site_state_before`,
+/// `is_new_resource`) from an ARM Activity Log row in any of the shapes FDAI ingests:
+/// raw Activity Log JSON (`properties.requestbody` string), Log Analytics `AzureActivity`
+/// (`Properties` / `Properties_d` with nested `requestbody`), or pre-normalized flat keys.
+///
+/// Missing values are left at their `Default` so downstream rules fail closed. The raw
+/// `requestbody` is never copied into `properties_json` because it can contain secrets.
+pub fn enrich_arm_activity_record_context(row: &Value, rec: &mut ArmActivityRecord) {
+    let first_json = |v: &Value, keys: &[&str]| -> Value {
+        keys.iter()
+            .map(|k| embedded_json(v.get(*k)))
+            .find(|j| !j.is_null())
+            .unwrap_or(Value::Null)
+    };
+    let props = first_json(row, &["properties", "Properties_d", "Properties"]);
+    let req = {
+        let nested = first_json(&props, &["requestbody", "requestBody", "RequestBody"]);
+        if nested.is_null() {
+            first_json(row, &["requestbody", "requestBody"])
+        } else {
+            nested
+        }
+    };
+    let resp = first_json(&props, &["responseBody", "responsebody", "ResponseBody"]);
+
+    if rec.role_definition_id.is_empty() {
+        rec.role_definition_id = first_ctx_str(&[
+            ctx_str(&req, "/properties/roleDefinitionId"),
+            ctx_str(&req, "/Properties/RoleDefinitionId"),
+            ctx_str(&props, "/roleDefinitionId"),
+            ctx_str(row, "/roleDefinitionId"),
+            ctx_str(row, "/role_definition_id"),
+        ]);
+    }
+    if rec.allow_basic_auth.is_none() {
+        rec.allow_basic_auth = [
+            req.pointer("/properties/allow"),
+            req.pointer("/Properties/Allow"),
+            props.get("allow"),
+            row.get("allowBasicAuth"),
+            row.get("allow_basic_auth"),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(ctx_bool);
+    }
+    if rec.pricing_tier.is_empty() {
+        rec.pricing_tier = first_ctx_str(&[
+            ctx_str(&req, "/properties/pricingTier"),
+            ctx_str(&req, "/Properties/PricingTier"),
+            ctx_str(&props, "/pricingTier"),
+            ctx_str(row, "/pricingTier"),
+            ctx_str(row, "/pricing_tier"),
+        ]);
+    }
+    if rec.deployment_model.is_empty() {
+        rec.deployment_model = first_ctx_str(&[
+            ctx_str(&req, "/properties/model/name"),
+            ctx_str(&props, "/deploymentModel"),
+            ctx_str(row, "/deploymentModel"),
+            ctx_str(row, "/deployment_model"),
+        ]);
+    }
+    if rec.deployment_sku.is_empty() {
+        rec.deployment_sku = first_ctx_str(&[
+            ctx_str(&req, "/sku/name"),
+            ctx_str(&props, "/deploymentSku"),
+            ctx_str(row, "/deploymentSku"),
+            ctx_str(row, "/deployment_sku"),
+        ]);
+    }
+    if rec.deployment_capacity.is_none() {
+        rec.deployment_capacity = [
+            req.pointer("/sku/capacity"),
+            req.pointer("/properties/scaleSettings/capacity"),
+            props.get("deploymentCapacity"),
+            row.get("deploymentCapacity"),
+            row.get("deployment_capacity"),
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(ctx_u64);
+    }
+    if rec.location.is_empty() {
+        rec.location = first_ctx_str(&[
+            ctx_str(&req, "/location"),
+            ctx_str(&resp, "/location"),
+            ctx_str(&props, "/location"),
+            ctx_str(row, "/location"),
+        ]);
+    }
+    if rec.site_state_before.is_empty() {
+        rec.site_state_before = first_ctx_str(&[
+            ctx_str(&props, "/siteStateBefore"),
+            ctx_str(row, "/siteStateBefore"),
+            ctx_str(row, "/site_state_before"),
+        ]);
+    }
+    if !rec.is_new_resource {
+        let sub_status = first_ctx_str(&[
+            ctx_str(row, "/subStatus/value"),
+            ctx_str(row, "/subStatus"),
+            ctx_str(row, "/ActivitySubstatusValue"),
+            ctx_str(&props, "/statusCode"),
+        ])
+        .to_ascii_lowercase();
+        rec.is_new_resource = sub_status == "created"
+            || [
+                props.get("isNewResource"),
+                row.get("isNewResource"),
+                row.get("is_new_resource"),
+            ]
+            .into_iter()
+            .flatten()
+            .find_map(ctx_bool)
+            .unwrap_or(false);
+    }
+    if rec.properties_json.is_empty() {
+        if let Value::Object(map) = &props {
+            // Never retain request/response bodies: they can carry secrets or connection strings.
+            let sanitized: serde_json::Map<String, Value> = map
+                .iter()
+                .filter(|(k, _)| {
+                    let kl = k.to_ascii_lowercase();
+                    kl != "requestbody" && kl != "responsebody"
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if !sanitized.is_empty() {
+                let encoded = Value::Object(sanitized).to_string();
+                if encoded.len() <= MAX_PROPERTIES_JSON_LEN {
+                    rec.properties_json = encoded;
+                }
+            }
+        }
+    }
 }
 
 #[must_use]
@@ -624,6 +834,7 @@ mod tests {
                 operation: String::from("microsoft.cognitiveservices/accounts/write"),
                 resource_id: format!("/subscriptions/sub-synth-{s}/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/aoai-{s}"),
                 status: String::from("Succeeded"),
+                ..ArmActivityRecord::default()
             });
         }
         let mg = vec![MgRbacAssignmentRecord {
@@ -667,6 +878,7 @@ mod tests {
                 operation: String::from("Microsoft.CognitiveServices/accounts/write"),
                 resource_id: format!("/subscriptions/sub-win-{s}/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/ai-{s}"),
                 status: String::from("Succeeded"),
+                ..ArmActivityRecord::default()
             });
         }
         // Stray event 40 hours later (total span > 24h) MUST NOT suppress the 3-sub burst in hour 0!
@@ -679,6 +891,7 @@ mod tests {
             operation: String::from("Microsoft.CognitiveServices/accounts/write"),
             resource_id: String::from("/subscriptions/sub-win-4/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/ai-4"),
             status: String::from("Succeeded"),
+            ..ArmActivityRecord::default()
         });
         let empty_win = vec![EphemeralSecretWindow {
             actor: String::new(),

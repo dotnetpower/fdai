@@ -21,6 +21,8 @@ pub mod cost_containment_runbook;
 pub mod periodic_and_extended_rules;
 pub mod readiness;
 #[cfg(test)]
+mod boundary_tests;
+#[cfg(test)]
 mod hardening_tests;
 #[cfg(test)]
 mod tests;
@@ -98,6 +100,22 @@ pub enum MandatoryEvaluationStatus {
     Violated,
     Abstained,
     Unobserved,
+}
+
+/// Promotion state of an FDAI-layer mandatory control (Constitution principle 7: new
+/// capabilities start in shadow mode and change mode only through the promotion registry or an
+/// attributed operator override).
+///
+/// - `Shadow`: findings are evaluated, recorded, and surfaced (Console / report / audit) but the
+///   FDAI layer never pages (no Teams/SMS escalation). The Azure-native Activity Log Alert path
+///   remains the independent paging path.
+/// - `Active`: findings are dispatched with their full priority/channel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MandatoryRolloutMode {
+    #[default]
+    Shadow,
+    Active,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,6 +232,37 @@ pub struct MandatoryMonitoringPolicy {
     pub required_telemetry_tables: Vec<String>,
     /// Deduplication window in ms to prevent over-alerting storms on identical `(control_id, target, actor)`.
     pub dedup_window_ms: i64,
+    /// Approved AOAI deployment SKU names for `al-20` (case-insensitive). Empty = SKU not enforced.
+    pub approved_aoai_skus: Vec<String>,
+    /// When true, KST business hours additionally require Monday..Friday (default true).
+    pub business_hours_weekdays_only: bool,
+    /// When true, `al-06` also raises a Medium finding for non-privileged role assignments by
+    /// callers outside `allowed_rbac_callers` (default false to avoid Reader-grant noise).
+    pub al06_alert_non_privileged_unallowlisted: bool,
+    /// Budget alert percent thresholds evaluated by `ex-06` (default `[50, 80, 100]`).
+    pub budget_alert_percent_thresholds: Vec<u32>,
+    /// Default FDAI-layer rollout mode for every control (default `shadow`).
+    pub default_rollout_mode: MandatoryRolloutMode,
+    /// Per-control rollout overrides keyed by control ID (e.g. `fdai.mon.al-04` -> `active`).
+    pub control_rollout_modes: BTreeMap<String, MandatoryRolloutMode>,
+}
+
+impl MandatoryMonitoringPolicy {
+    /// Resolves the effective FDAI-layer rollout mode for `control_id`.
+    #[must_use]
+    pub fn rollout_mode_for(&self, control_id: &str) -> MandatoryRolloutMode {
+        let key = control_id.trim();
+        self.control_rollout_modes
+            .get(key)
+            .or_else(|| {
+                self.control_rollout_modes
+                    .iter()
+                    .find(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+                    .map(|(_, v)| v)
+            })
+            .copied()
+            .unwrap_or(self.default_rollout_mode)
+    }
 }
 
 impl Default for MandatoryMonitoringPolicy {
@@ -284,6 +333,12 @@ impl Default for MandatoryMonitoringPolicy {
                 String::from("AzureDiagnostics"),
             ],
             dedup_window_ms: TEN_MINUTES_MS,
+            approved_aoai_skus: Vec::new(),
+            business_hours_weekdays_only: true,
+            al06_alert_non_privileged_unallowlisted: false,
+            budget_alert_percent_thresholds: vec![50, 80, 100],
+            default_rollout_mode: MandatoryRolloutMode::Shadow,
+            control_rollout_modes: BTreeMap::new(),
         }
     }
 }
@@ -329,6 +384,12 @@ pub struct MandatoryMonitoringReport {
     pub control_statuses: BTreeMap<String, MandatoryEvaluationStatus>,
     #[serde(default)]
     pub policy_advisories: Vec<PolicyReadinessAdvisory>,
+    /// Effective FDAI-layer rollout mode per control (`shadow` = record only, `active` = dispatch).
+    #[serde(default)]
+    pub control_rollout_modes: BTreeMap<String, MandatoryRolloutMode>,
+    /// Number of `Violated` findings held back from paging because their control is in shadow mode.
+    #[serde(default)]
+    pub shadow_violation_count: usize,
 }
 
 /// Evaluates all 35 mandatory controls deterministically with zero I/O.
@@ -447,6 +508,17 @@ pub fn evaluate_mandatory_monitoring(
         .count();
 
     let policy_advisories = collect_policy_advisories(policy);
+    let control_rollout_modes: BTreeMap<String, MandatoryRolloutMode> = mandatory_35_control_ids()
+        .into_iter()
+        .map(|id| (String::from(id), policy.rollout_mode_for(id)))
+        .collect();
+    let shadow_violation_count = findings
+        .iter()
+        .filter(|f| {
+            f.status == MandatoryEvaluationStatus::Violated
+                && policy.rollout_mode_for(&f.control_id) == MandatoryRolloutMode::Shadow
+        })
+        .count();
 
     MandatoryMonitoringReport {
         evaluated_at_ms: input.now_ms,
@@ -461,6 +533,8 @@ pub fn evaluate_mandatory_monitoring(
         findings,
         control_statuses,
         policy_advisories,
+        control_rollout_modes,
+        shadow_violation_count,
     }
 }
 
@@ -593,7 +667,16 @@ pub fn is_kst_off_hours(utc_ms: i64, policy: &MandatoryMonitoringPolicy) -> bool
 #[must_use]
 pub fn is_kst_business_hours(utc_ms: i64, policy: &MandatoryMonitoringPolicy) -> bool {
     let h = kst_hour_of_day(utc_ms);
-    h >= policy.kst_business_hours_start && h < policy.kst_business_hours_end
+    let in_hours = h >= policy.kst_business_hours_start && h < policy.kst_business_hours_end;
+    in_hours && (!policy.business_hours_weekdays_only || kst_weekday(utc_ms) < 5)
+}
+
+/// Returns the KST (UTC+09:00) weekday for a UTC epoch-ms timestamp: `0` = Monday .. `6` = Sunday.
+#[must_use]
+pub fn kst_weekday(utc_ms: i64) -> u8 {
+    let days = utc_ms.saturating_add(KST_OFFSET_MS).div_euclid(86_400_000);
+    // 1970-01-01 was a Thursday (index 3 when Monday = 0).
+    (days + 3).rem_euclid(7) as u8
 }
 
 pub(crate) fn contains_ci(list: &[String], needle: &str) -> bool {
@@ -635,6 +718,14 @@ pub(crate) fn lookup_ci_u64(map: &BTreeMap<String, u64>, key: &str) -> Option<u6
         .map(|(_, &v)| v)
 }
 
+/// Actor-IP novelty for `al-04` / `al-19` / `ex-03` / `ex-08`.
+///
+/// Semantics (unchanged): an empty / unspecified IP is never new; an actor with a baseline entry
+/// is new only when the IP is absent from it; an actor WITHOUT an entry counts as new only when
+/// `known_ips_by_actor` is populated for someone (i.e. baselines exist but this actor is unseen).
+/// When the whole map is empty the signal is inactive (readiness advisory
+/// `empty_actor_ip_baseline`), unlike `ex-09` / `ex-10`, which emit explicit `Abstained`
+/// findings with `abstain_reason=baseline_warmup` for missing per-resource baselines.
 pub(crate) fn is_new_ip_for_actor(
     policy: &MandatoryMonitoringPolicy,
     actor: &str,
