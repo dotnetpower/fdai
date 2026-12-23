@@ -23,38 +23,10 @@ pub(super) async fn handle_setup_api_preflight(
             return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
         };
         sync_accounts_with_hub_entra(&mut guard, &ctx.hub);
-        let (sub_id, _) = guard.active_subscription();
         let user = guard.accounts.first().and_then(account_identity_key);
-        let sel_probe = BootstrapMatrixSelection {
-            runtime_platform: guard.runtime_platform.clone(),
-            database_placement: guard.database_placement.clone(),
-            deployment_mode: guard.deployment_mode.clone(),
-            region: guard.region.clone(),
-        };
-        let planned_probe = resolve_planned_resources_with_network(
-            &sel_probe,
-            sub_id.as_deref(),
-            guard.resource_group.as_deref(),
-            guard.vnet_name.as_deref(),
-            guard.vnet_cidr.as_deref(),
-            &guard.network_access_mode,
-            &guard.naming,
-        );
-        let (eff_rg_base, _, _) = guard.effective_resource_group_for(
-            &guard.runtime_platform,
-            &guard.region,
-            sub_id.as_deref(),
-        );
-        let target_rg = planned_probe
-            .iter()
-            .find(|r| r.key == "resource_group")
-            .map(|r| r.name.clone())
-            .unwrap_or(eff_rg_base);
-        let matrix_key = format!(
-            "{}|{}|{}",
-            guard.runtime_platform, guard.database_placement, guard.network_access_mode
-        );
-        let needs_probe = sub_id.as_deref().is_some_and(|sid| {
+        let target = accounts::probe_target_for(&guard, None);
+        let matrix_key = target.matrix_key();
+        let needs_probe = target.subscription_id.as_deref().is_some_and(|sid| {
             guard.permissions_probe.as_ref().is_none_or(|p| {
                 let user_changed = match (p.account_user.as_deref(), user.as_deref()) {
                     (Some(a), Some(b)) => !a.eq_ignore_ascii_case(b),
@@ -63,46 +35,20 @@ pub(super) async fn handle_setup_api_preflight(
                 };
                 let matrix_changed = p.probed_matrix_key.as_deref() != Some(matrix_key.as_str());
                 let rg_changed = p.permission_scope.as_deref() != Some("subscription")
-                    && p.probed_resource_group.as_deref() != Some(target_rg.as_str());
+                    && p.probed_resource_group.as_deref() != Some(target.resource_group.as_str());
                 let rp_probe_unknown = p.policy_and_providers == "unknown";
                 force_refresh
-                    || p.subscription_id != sid
+                    || !p.subscription_id.eq_ignore_ascii_case(sid)
                     || user_changed
                     || matrix_changed
                     || rg_changed
                     || rp_probe_unknown
             })
         });
-        if needs_probe {
-            sub_id.map(|sid| {
-                (
-                    sid,
-                    user,
-                    target_rg,
-                    guard.runtime_platform.clone(),
-                    guard.database_placement.clone(),
-                    guard.network_access_mode.clone(),
-                    guard.session_generation,
-                )
-            })
-        } else {
-            None
-        }
+        needs_probe.then(|| (target, user, guard.session_generation))
     };
-    if let Some((sid, user, target_rg, runtime_platform, database_placement, network_access_mode, probe_gen)) =
-        probe_target
-    {
-        if let Some(probed) =
-            crate::hub_bootstrap_permissions::probe_azure_bootstrap_permissions_for_target(
-                &sid,
-                user.as_deref(),
-                Some(target_rg.as_str()),
-                &runtime_platform,
-                &database_placement,
-                &network_access_mode,
-            )
-            .await
-        {
+    if let Some((target, user, probe_gen)) = probe_target {
+        if let Some(probed) = accounts::run_permissions_probe(&target, user.as_deref()).await {
             if let Ok(mut guard) = ctx.session.write() {
                 if guard.session_generation == probe_gen {
                     guard.permissions_probe = Some(probed);
@@ -123,7 +69,7 @@ pub(super) async fn handle_setup_api_preflight(
     .is_ok();
     let hub_url_ok = validate_release_hub_url(&guard.release_hub_url).is_ok();
     let edition_ok = validate_bootstrap_edition(&guard.edition).is_ok();
-    let (active_sub_id, _) = guard.active_subscription();
+    let (active_sub_id, _) = guard.target_subscription();
     let (effective_rg, rg_mode, _) = guard.effective_resource_group_for(
         &guard.runtime_platform,
         &guard.region,
@@ -855,46 +801,15 @@ pub(super) async fn handle_setup_api_abort(
                 &json!({"error": "no_active_execution"}),
             );
         }
+        if let Some(info) = stop::live_orphan_child(&guard) {
+            crate::hub_bootstrap_exec::spawn_terminate_group_detached(
+                info.pgid,
+                std::time::Duration::from_secs(crate::hub_bootstrap_exec::TERMINATE_GRACE_SECS),
+            );
+        }
         ctx.abort_active_task();
         guard.bump_generation();
-        if let Some(ref mut exec) = guard.execution {
-            if exec.status == "running" {
-                let now = format_unix_rfc3339(now_unix_secs());
-                exec.status = String::from("cancelled");
-                exec.finished_at = Some(now.clone());
-                exec.error_code = Some(String::from("operator_aborted"));
-                let failed_st = resolve_failed_stage(
-                    &exec.install_target,
-                    exec.current_stage.as_deref(),
-                    &exec.completed_stages,
-                    &exec.skipped_stages,
-                    exec.resume_from_stage.as_deref(),
-                    &exec.log_tail,
-                );
-                if let Some(ref st_id) = failed_st {
-                    for t in &mut exec.stage_timings {
-                        if t.id == *st_id {
-                            t.status = String::from("blocked");
-                            t.finished_at = Some(now.clone());
-                        } else if t.status == "active" {
-                            t.status = String::from("pending");
-                            t.started_at = None;
-                            t.finished_at = None;
-                        }
-                    }
-                } else {
-                    for t in &mut exec.stage_timings {
-                        if t.status == "active" {
-                            t.status = String::from("pending");
-                            t.started_at = None;
-                            t.finished_at = None;
-                        }
-                    }
-                }
-                exec.current_stage = None;
-                exec.failed_stage = failed_st;
-            }
-        }
+        let in_flight = stop::mark_execution_stopped(&mut guard, "cancelled", "operator_aborted");
         guard.phase = String::from("interrupted");
         guard.deployment_ready = false;
         guard.error_code = Some(String::from("operator_aborted"));
@@ -906,15 +821,17 @@ pub(super) async fn handle_setup_api_abort(
         let ckpt_snap = checkpoint::snapshot_for_persist(&guard, ctx.checkpoint_path.as_deref());
         let rollback = network::build_rollback_plan_json(&guard);
         let status_payload = render_status_payload(&guard, &ctx.hub);
-        (ckpt_snap, rollback, status_payload)
+        let summary = stop::stop_summary_json(&guard, in_flight.as_deref(), "operator_aborted");
+        (ckpt_snap, rollback, status_payload, summary)
     };
-    let (ckpt_snap, rollback, status_payload) = abort_out;
+    let (ckpt_snap, rollback, status_payload, summary) = abort_out;
     checkpoint::persist_checkpoint_async(ckpt_snap, Arc::clone(&ctx.checkpoint_io_lock)).await;
     json_resp(
         StatusCode::OK,
         &json!({
             "aborted": true,
             "status": status_payload,
+            "stop_summary": summary,
             "rollback_plan": rollback,
         }),
     )
@@ -1319,7 +1236,7 @@ pub(super) async fn handle_setup_api_releases(
 
 pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &LifecycleHubState) -> Value {
     let active_entra = st.entra_session.read().ok().and_then(|g| g.clone());
-    let (active_sub_id, _active_sub_name) = s.active_subscription();
+    let (active_sub_id, _active_sub_name) = s.target_subscription();
     let effective_sub_id = active_sub_id
         .or_else(|| s.retained_plan.as_ref().and_then(|p| p.subscription_id.clone()));
     let (effective_rg, rg_mode, default_rg) = s.effective_resource_group_for(
@@ -1588,7 +1505,9 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "handoff_verification": s.handoff_verification,
         "hub_entra_handoff": hub_entra_handoff,
         "console_owner_handoff": console_owner_handoff,
-        "execution": s.execution
+        "execution": s.execution,
+        "bind_execution": s.bind_execution,
+        "target_subscription_id": s.target_subscription().0,
     })
 }
 
@@ -1637,7 +1556,7 @@ pub(super) async fn handle_verify_handoff_action(
             snap = checkpoint::snapshot_for_persist(&next, ctx.checkpoint_path.as_deref());
         }
         *guard = next;
-        let (active_sub_id, _) = guard.active_subscription();
+        let (active_sub_id, _) = guard.target_subscription();
         let configured_entra_app_id = guard.console_entra_app_id.clone();
         let active_is_mi = guard.accounts.first().is_some_and(is_managed_identity_account);
         (
@@ -1710,64 +1629,15 @@ pub(super) async fn handle_managed_identity_login_action(
     if let Some(first) = refreshed.first() {
         sync_hub_entra_from_account(&ctx.hub, first);
     }
-    let (target_rg, rt, db, net) = ctx
+    let target = ctx
         .session
         .read()
         .ok()
-        .map(|s| {
-            let sub_opt = refreshed
-                .first()
-                .and_then(|a| a.get("id"))
-                .and_then(Value::as_str);
-            let sel = BootstrapMatrixSelection {
-                runtime_platform: s.runtime_platform.clone(),
-                database_placement: s.database_placement.clone(),
-                deployment_mode: s.deployment_mode.clone(),
-                region: s.region.clone(),
-            };
-            let planned = resolve_planned_resources_with_network(
-                &sel,
-                sub_opt,
-                s.resource_group.as_deref(),
-                s.vnet_name.as_deref(),
-                s.vnet_cidr.as_deref(),
-                &s.network_access_mode,
-                &s.naming,
-            );
-            let rg = planned
-                .iter()
-                .find(|r| r.key == "resource_group")
-                .map(|r| r.name.clone())
-                .or_else(|| s.resource_group.clone());
-            (
-                rg,
-                s.runtime_platform.clone(),
-                s.database_placement.clone(),
-                s.network_access_mode.clone(),
-            )
-        })
-        .unwrap_or_else(|| {
-            (
-                None,
-                String::from("container-apps"),
-                String::from("postgres-flex"),
-                String::from("private-backends"),
-            )
-        });
-    let perm_probe = if let Some(first) = refreshed.first() {
-        let sub_id = first.get("id").and_then(Value::as_str).unwrap_or("");
-        let user_key = account_identity_key(first);
-        probe_azure_bootstrap_permissions_for_target(
-            sub_id,
-            user_key.as_deref(),
-            target_rg.as_deref(),
-            &rt,
-            &db,
-            &net,
-        )
-        .await
-    } else {
-        None
+        .map(|s| accounts::probe_target_for(&s, accounts::subscription_after_refresh(&s, &refreshed).as_deref()));
+    let user_key = refreshed.first().and_then(account_identity_key);
+    let perm_probe = match target.as_ref() {
+        Some(t) if !refreshed.is_empty() => accounts::run_permissions_probe(t, user_key.as_deref()).await,
+        _ => None,
     };
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(
@@ -1829,7 +1699,7 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
         let Ok(guard) = ctx.session.read() else {
             return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
         };
-        let (sub_id, _) = guard.active_subscription();
+        let target = accounts::probe_target_for(&guard, None);
         let missing = guard
             .permissions_probe
             .as_ref()
@@ -1844,38 +1714,9 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
             })
             .unwrap_or_default();
         let user = guard.accounts.first().and_then(account_identity_key);
-        let sel = BootstrapMatrixSelection {
-            runtime_platform: guard.runtime_platform.clone(),
-            database_placement: guard.database_placement.clone(),
-            deployment_mode: guard.deployment_mode.clone(),
-            region: guard.region.clone(),
-        };
-        let planned = resolve_planned_resources_with_network(
-            &sel,
-            sub_id.as_deref(),
-            guard.resource_group.as_deref(),
-            guard.vnet_name.as_deref(),
-            guard.vnet_cidr.as_deref(),
-            &guard.network_access_mode,
-            &guard.naming,
-        );
-        let target_rg = planned
-            .iter()
-            .find(|r| r.key == "resource_group")
-            .map(|r| r.name.clone())
-            .or_else(|| guard.resource_group.clone());
-        (
-            sub_id,
-            missing,
-            user,
-            target_rg,
-            guard.runtime_platform.clone(),
-            guard.database_placement.clone(),
-            guard.network_access_mode.clone(),
-            guard.session_generation,
-        )
+        (target.subscription_id.clone(), missing, user, target, guard.session_generation)
     };
-    let (Some(sub_id), missing, user, target_rg, rt, db, net, reg_gen) = reg_input else {
+    let (Some(sub_id), missing, user, target, reg_gen) = reg_input else {
         return json_resp(StatusCode::CONFLICT, &json!({"error": "no_active_subscription"}));
     };
     if missing.is_empty() {
@@ -1887,16 +1728,7 @@ pub(super) async fn handle_register_providers_action(ctx: &Arc<BootstrapContext>
     let (succeeded, failed, first_err) =
         crate::hub_bootstrap_permissions::register_missing_resource_providers(&sub_id, &missing)
             .await;
-    let refreshed_probe =
-        crate::hub_bootstrap_permissions::probe_azure_bootstrap_permissions_for_target(
-            &sub_id,
-            user.as_deref(),
-            target_rg.as_deref(),
-            &rt,
-            &db,
-            &net,
-        )
-        .await;
+    let refreshed_probe = accounts::run_permissions_probe(&target, user.as_deref()).await;
     let Ok(mut guard) = ctx.session.write() else {
         return json_resp(StatusCode::SERVICE_UNAVAILABLE, &json!({"error": "bootstrap_state_unavailable"}));
     };

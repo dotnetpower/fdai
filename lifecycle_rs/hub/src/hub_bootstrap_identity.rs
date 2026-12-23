@@ -244,12 +244,13 @@ pub async fn probe_active_principal_oid() -> Option<String> {
     if cfg!(test) || std::env::var("FDAI_DISABLE_LIVE_AZURE_PROBE").ok().as_deref() == Some("1") {
         return None;
     }
+    let endpoints = crate::hub_bootstrap_cloud::active_cloud_endpoints().await;
     let mut cmd = Command::new("az");
     cmd.args([
         "account",
         "get-access-token",
         "--resource",
-        "https://management.azure.com",
+        endpoints.arm_audience(),
         "--query",
         "accessToken",
         "-o",

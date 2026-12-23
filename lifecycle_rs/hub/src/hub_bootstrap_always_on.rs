@@ -187,7 +187,7 @@ pub(super) fn handle_bind_hub_entra(
         },
         None => None,
     };
-    let (active_sub_id, _) = next.active_subscription();
+    let (active_sub_id, _) = next.target_subscription();
     let rg = match payload.get("resource_group").and_then(Value::as_str) {
         Some(raw) if !raw.trim().is_empty() => match validate_azure_resource_group(raw) {
             Ok(v) => v,
@@ -266,7 +266,12 @@ pub(super) fn handle_bind_hub_entra(
     };
     let start_log = next.message.clone();
     next.push_log("info", "bind_hub_entra", &start_log);
-    next.execution = Some(BootstrapExecutionRecord {
+    let prior_phase = if matches!(next.phase.as_str(), "working" | "review") {
+        String::from("idle")
+    } else {
+        next.phase.clone()
+    };
+    next.bind_execution = Some(BootstrapExecutionRecord {
         job_id: job_id.clone(),
         request_id: String::from("bind-hub-entra"),
         review_id: String::from("bind-hub-entra"),
@@ -291,6 +296,9 @@ pub(super) fn handle_bind_hub_entra(
         failed_stage: None,
         resume_from_stage: None,
         stage_timings: Vec::new(),
+        job_kind: String::from(BIND_JOB_KIND),
+        child_process: None,
+        notes: Vec::new(),
     });
     *guard = next;
     record_bootstrap_audit(&ctx.hub, "bootstrap_hub_entra_bind_started", &job_id);
@@ -304,13 +312,14 @@ pub(super) fn handle_bind_hub_entra(
             run_exec_spec_with_serial(&spec, DEFAULT_EXEC_TIMEOUT_SECS, None).await;
         let parsed_url = extract_verified_console_url(&log_tail);
         let finished_at = format_unix_rfc3339(now_unix_secs());
+        let diag = (code != 0).then(|| classify_bind_failure(&log_tail));
         if let Ok(mut s) = ctx_bg.session.write() {
             let is_same_job = s
-                .execution
+                .bind_execution
                 .as_ref()
                 .is_some_and(|e| e.job_id == job_id_bg && e.status == "running");
             if is_same_job {
-                if let Some(ref mut exec) = s.execution {
+                if let Some(ref mut exec) = s.bind_execution {
                     exec.finished_at = Some(finished_at);
                     exec.exit_code = Some(code);
                     exec.log_tail = log_tail;
@@ -318,20 +327,18 @@ pub(super) fn handle_bind_hub_entra(
                     if parsed_url.is_some() {
                         exec.console_url = parsed_url.clone();
                     }
-                    exec.status = if code == 0 {
-                        String::from("succeeded")
-                    } else {
-                        String::from("failed")
-                    };
+                    exec.status = String::from(if code == 0 { "succeeded" } else { "failed" });
                 }
                 if code == 0 {
                     if let Some(url) = parsed_url {
                         s.console_url = Some(url);
                     }
+                    s.error_code = None;
                     if !spec.dry_run {
                         s.hub_entra_bound = true;
                         s.phase = String::from("ready");
                         s.deployment_ready = true;
+                        s.last_failure_diagnosis = None;
                         s.message = format!(
                             "Phase 2 complete: Entra operator auth bound to {app_name}."
                         );
@@ -339,7 +346,7 @@ pub(super) fn handle_bind_hub_entra(
                         s.phase = if s.console_url.is_some() {
                             String::from("ready")
                         } else {
-                            String::from("unverified")
+                            prior_phase.clone()
                         };
                         s.message = format!(
                             "Phase 2 Entra binding dry-run verified for {app_name}. Enable FDAI_BOOTSTRAP_EXECUTE=1 with live execution to apply."
@@ -353,10 +360,21 @@ pub(super) fn handle_bind_hub_entra(
                         &job_id_bg,
                     );
                 } else {
-                    s.phase = String::from("failed");
-                    s.error_code = err_code;
+                    // The Hub deployment itself is unaffected: restore its phase and keep the bind
+                    // failure on its own record so Resume never replays the deploy plan for it.
+                    s.phase = prior_phase.clone();
+                    s.error_code = Some(String::from(BIND_FAILED_ERROR));
+                    let category = diag.as_ref().map(|d| d.category.clone()).unwrap_or_default();
+                    if let Some(d) = diag.as_ref() {
+                        let mut v = serde_json::to_value(d).unwrap_or(Value::Null);
+                        if let Some(obj) = v.as_object_mut() {
+                            obj.insert(String::from("job_kind"), json!(BIND_JOB_KIND));
+                            obj.insert(String::from("job_id"), json!(job_id_bg));
+                        }
+                        s.last_failure_diagnosis = Some(v);
+                    }
                     s.message = format!(
-                        "Phase 2 Entra binding failed for {app_name} (exit_code={code})."
+                        "Phase 2 Entra binding failed for {app_name} (exit_code={code}, category={category}). Fix the cause below and click Bind Entra again; the deployed Hub is unchanged."
                     );
                     let err_log = s.message.clone();
                     s.push_log("error", "bind_hub_entra", &err_log);
@@ -373,4 +391,77 @@ pub(super) fn handle_bind_hub_entra(
     ctx.set_active_task(task_id, handle);
     drop(guard);
     json_resp(StatusCode::OK, &payload_resp)
+}
+
+pub(super) const BIND_JOB_KIND: &str = "bind_hub_entra";
+pub(super) const BIND_FAILED_ERROR: &str = "hub_entra_bind_failed";
+
+/// Classifies Phase-2 Entra bind failures into `hub_entra_bind_*` diagnosis categories.
+pub(super) fn classify_bind_failure(log_text: &str) -> crate::hub_bootstrap_exec::FailureClassification {
+    let mut diag = classify_bootstrap_failure(log_text);
+    let lower = log_text.to_ascii_lowercase();
+    let (cat, retryable, en, ko): (String, bool, String, String) = if lower
+        .contains("authorization_requestdenied")
+        || lower.contains("insufficient privileges")
+    {
+        (
+            String::from("hub_entra_bind_permission_denied"),
+            false,
+            String::from("Entra bind was denied: the signed-in identity cannot update the Entra app registration or Easy Auth settings. Have an Entra Application Administrator (app) and Container App Contributor (Hub app) run Bind Entra, then retry."),
+            String::from("Entra 바인딩이 거부되었습니다. 로그인한 ID가 Entra 앱 등록 또는 Easy Auth 설정을 변경할 권한이 없습니다. Entra 애플리케이션 관리자(앱)와 Container App Contributor(Hub 앱) 권한으로 'Entra 바인딩'을 다시 실행하세요."),
+        )
+    } else if lower.contains("request_resourcenotfound")
+        || (lower.contains("does not exist") && (lower.contains("application") || lower.contains("appid")))
+    {
+        (
+            String::from("hub_entra_bind_app_not_found"),
+            false,
+            String::from("The Entra client (app) ID was not found in the given tenant. Verify the tenant ID / client ID pair, then retry Bind Entra."),
+            String::from("지정한 테넌트에서 Entra 클라이언트(앱) ID를 찾을 수 없습니다. 테넌트 ID / 클라이언트 ID 조합을 확인한 뒤 'Entra 바인딩'을 다시 실행하세요."),
+        )
+    } else if lower.contains("resourcenotfound") || lower.contains("was not found") {
+        (
+            String::from("hub_entra_bind_hub_app_not_found"),
+            false,
+            String::from("The Lifecycle Hub Container App or resource group was not found. Confirm the Hub app name / resource group (and subscription), then retry Bind Entra."),
+            String::from("Lifecycle Hub Container App 또는 리소스 그룹을 찾을 수 없습니다. Hub 앱 이름/리소스 그룹(및 구독)을 확인한 뒤 'Entra 바인딩'을 다시 실행하세요."),
+        )
+    } else {
+        (
+            format!("hub_entra_bind_{}", diag.category),
+            diag.retryable,
+            diag.remediation.clone(),
+            diag.remediation_ko.clone(),
+        )
+    };
+    diag.category = cat;
+    diag.retryable = retryable;
+    diag.remediation = en;
+    diag.remediation_ko = ko;
+    diag.is_handoff = false;
+    diag
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bind_failures_classify_into_hub_entra_bind_categories() {
+        assert_eq!(
+            classify_bind_failure("ERROR: Authorization_RequestDenied: Insufficient privileges").category,
+            "hub_entra_bind_permission_denied"
+        );
+        assert_eq!(
+            classify_bind_failure("ERROR: Request_ResourceNotFound application does not exist").category,
+            "hub_entra_bind_app_not_found"
+        );
+        assert_eq!(
+            classify_bind_failure("ERROR: (ResourceNotFound) The Resource 'Microsoft.App/containerApps/fdai-hub' was not found").category,
+            "hub_entra_bind_hub_app_not_found"
+        );
+        let t = classify_bind_failure("ERROR: (AnotherOperationInProgress) busy");
+        assert_eq!(t.category, "hub_entra_bind_transient_in_progress");
+        assert!(t.retryable);
+    }
 }

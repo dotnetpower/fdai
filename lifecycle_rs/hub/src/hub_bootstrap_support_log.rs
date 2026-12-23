@@ -114,6 +114,9 @@ struct RegisteredIdentifier {
     category: &'static str,
 }
 
+/// Hex length of support-log pseudonym suffixes (`host#<hex>`, `user#<hex>`, ...).
+pub(crate) const PSEUDONYM_HEX_LEN: usize = 8;
+
 pub(crate) struct SupportLogMasker {
     salt: String,
     registered: Vec<RegisteredIdentifier>,
@@ -150,15 +153,20 @@ impl SupportLogMasker {
     }
 
     fn short_hash(&self, kind: &str, value: &str) -> String {
-        // Keyed 64-bit FNV-1a over (session_salt, kind, normalized value) -> 4 hex chars.
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-        for part in [self.salt.as_bytes(), b":", kind.as_bytes(), b":", value.as_bytes()] {
-            for &b in part {
-                h ^= u64::from(b);
-                h = h.wrapping_mul(0x0000_0100_0000_01b3);
-            }
-        }
-        format!("{:04x}", (h ^ (h >> 32)) as u16)
+        // HMAC-SHA256 keyed by the dedicated per-session salt over (kind, normalized value),
+        // truncated to PSEUDONYM_HEX_LEN hex chars (32 bits) to keep collisions negligible.
+        use fdai_http_runtime::ring::hmac;
+        let key = hmac::Key::new(hmac::HMAC_SHA256, self.salt.as_bytes());
+        let mut ctx = hmac::Context::with_key(&key);
+        ctx.update(kind.as_bytes());
+        ctx.update(b":");
+        ctx.update(value.as_bytes());
+        let tag = ctx.sign();
+        tag.as_ref()
+            .iter()
+            .take(PSEUDONYM_HEX_LEN / 2)
+            .map(|b| format!("{b:02x}"))
+            .collect()
     }
 
     pub(crate) fn pseudonym(&self, prefix: &str, raw: &str) -> String {
@@ -446,8 +454,10 @@ impl SupportLogMasker {
                 let auth_start = cursor + rel + scheme.len();
                 let auth_tail = &s[auth_start..];
                 if let Some(after_host) = auth_tail.strip_prefix("host#") {
-                    if after_host.len() >= 4
-                        && after_host.as_bytes()[..4].iter().all(|b| b.is_ascii_hexdigit())
+                    if after_host.len() >= PSEUDONYM_HEX_LEN
+                        && after_host.as_bytes()[..PSEUDONYM_HEX_LEN]
+                            .iter()
+                            .all(|b| b.is_ascii_hexdigit())
                     {
                         let skip_end = auth_tail
                             .find(|c: char| {
@@ -518,7 +528,9 @@ impl SupportLogMasker {
                 let host_prefix = &full_host[..full_host.len().saturating_sub(suffix.len())];
                 let already_clean_masked = host_prefix
                     .strip_prefix("host#")
-                    .is_some_and(|hex| hex.len() == 4 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
+                    .is_some_and(|hex| {
+                        hex.len() == PSEUDONYM_HEX_LEN && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    });
                 if full_host.len() > suffix.len() && !already_clean_masked {
                     if let Some(masked) = self.pseudonym_host(full_host) {
                         s = format!("{}{}{}", &s[..host_start], masked, &s[suf_end..]);
@@ -942,10 +954,11 @@ fn is_already_masked_host(host: &str) -> bool {
     let Some(after) = lower.strip_prefix("host#") else {
         return false;
     };
-    if after.len() < 4 || !after.as_bytes()[..4].iter().all(|b| b.is_ascii_hexdigit()) {
+    let n = PSEUDONYM_HEX_LEN;
+    if after.len() < n || !after.as_bytes()[..n].iter().all(|b| b.is_ascii_hexdigit()) {
         return false;
     }
-    let tail = &after[4..];
+    let tail = &after[n..];
     tail.is_empty() || AZURE_RESOURCE_SUFFIXES.contains(&tail)
 }
 
@@ -1070,7 +1083,7 @@ pub(super) fn build_bootstrap_support_log(
     level_filter: &str,
 ) -> Value {
     let generated_at = format_unix_rfc3339(now_unix_secs());
-    let mut masker = SupportLogMasker::new(&guard.csrf_token);
+    let mut masker = SupportLogMasker::new(&guard.support_log_salt);
 
     // Register known customer/session identifiers before masking anything so they map
     // consistently to semantic pseudonyms (sub#, tenant#, rg#, vnet#, user#@domain#, host#).
@@ -1942,5 +1955,19 @@ mod tests {
             err_line.contains("switch to another Azure region."),
             "high-signal error line should not truncate prematurely: {err_line}"
         );
+    }
+
+    #[test]
+    fn pseudonyms_use_hmac_sha256_with_dedicated_salt_and_8_hex_chars() {
+        let a = SupportLogMasker::new("salt-one").pseudonym("rg", "rg-contoso-prod");
+        let b = SupportLogMasker::new("salt-two").pseudonym("rg", "rg-contoso-prod");
+        let hex = a.strip_prefix("rg#").expect("prefix");
+        assert_eq!(hex.len(), PSEUDONYM_HEX_LEN);
+        assert!(hex.bytes().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(a, b, "different session salts must not correlate");
+        assert_eq!(a, SupportLogMasker::new("salt-one").pseudonym("rg", "RG-CONTOSO-PROD"));
+        let s = super::new_bootstrap_session(super::BootstrapDefaults::from_env());
+        assert_ne!(s.support_log_salt, s.csrf_token);
+        assert_eq!(s.support_log_salt.len(), 64);
     }
 }

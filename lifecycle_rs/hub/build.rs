@@ -149,6 +149,90 @@ fn emit_build_metadata(manifest_dir: &Path) {
     println!("cargo:rustc-env=FDAI_HUB_BUILD_TIME={build_time}");
 }
 
+/// Data-driven table of repository assets embedded into `fdai-hub` and materialized into a
+/// private per-run root (`<root>/scripts/deployment/azure/...`, `<root>/deploy_rs/...`,
+/// `<root>/migrations/...`) so the deploy scripts' `ROOT="$(dirname "$0")/../../.."` resolves
+/// to a complete tree. Patterns: exact repo-relative file, `dir/*.ext` (single level), or
+/// `dir/**` (recursive). Unix file mode is applied on materialization. Extend by appending rows.
+const BOOTSTRAP_ASSET_SPECS: &[(&str, u32)] = &[
+    ("scripts/deployment/azure/deploy-console-azure.sh", 0o700),
+    ("scripts/deployment/azure/deploy-lifecycle-hub-azure.sh", 0o700),
+    ("scripts/deployment/azure/console-installation-licensing.sh", 0o600),
+    ("scripts/deployment/azure/lib/*.sh", 0o600),
+    ("deploy_rs/k8s-postgres-statefulset.yaml", 0o600),
+    ("deploy_rs/k8s-core-deployment.yaml", 0o600),
+    ("deploy_rs/k8s-operator-deployment.yaml", 0o600),
+    ("deploy_rs/k8s-console-v1-deployment.yaml", 0o600),
+    ("migrations/*.json", 0o600),
+    ("migrations/*.sql", 0o600),
+];
+
+fn expand_bootstrap_asset_spec(repo_root: &Path, pattern: &str) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    if let Some(dir_rel) = pattern.strip_suffix("/**") {
+        let dir = repo_root.join(dir_rel);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        let mut files = Vec::new();
+        collect_files(&dir, &dir, &mut files);
+        for (rel, abs) in files {
+            out.push((format!("{dir_rel}/{rel}"), abs));
+        }
+    } else if let Some((dir_rel, file_glob)) = pattern.rsplit_once('/').filter(|(_, f)| f.starts_with('*')) {
+        let suffix = &file_glob[1..];
+        let dir = repo_root.join(dir_rel);
+        println!("cargo:rerun-if-changed={}", dir.display());
+        if let Ok(entries) = fs::read_dir(&dir) {
+            let mut items: Vec<_> = entries.flatten().collect();
+            items.sort_by_key(|e| e.file_name());
+            for entry in items {
+                let path = entry.path();
+                let Ok(meta) = fs::symlink_metadata(&path) else {
+                    continue;
+                };
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if meta.is_file() && !meta.file_type().is_symlink() && name.ends_with(suffix) {
+                    out.push((format!("{dir_rel}/{name}"), path));
+                }
+            }
+        }
+    } else {
+        let abs = repo_root.join(pattern);
+        println!("cargo:rerun-if-changed={}", abs.display());
+        if abs.is_file() {
+            out.push((pattern.to_string(), abs));
+        } else {
+            println!("cargo:warning=bootstrap asset '{pattern}' not found; it will be missing from the embedded deploy tree");
+        }
+    }
+    out
+}
+
+fn emit_bootstrap_assets(manifest_dir: &Path, out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let repo_root = manifest_dir
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let dest = out_dir.join("bootstrap_assets.rs");
+    let mut f = fs::File::create(&dest)?;
+    writeln!(f, "pub const EMBEDDED_BOOTSTRAP_ASSETS: &[EmbeddedBootstrapAsset] = &[")?;
+    let mut seen = std::collections::BTreeSet::new();
+    for (pattern, mode) in BOOTSTRAP_ASSET_SPECS {
+        for (rel, abs) in expand_bootstrap_asset_spec(&repo_root, pattern) {
+            if rel.contains("..") || rel.starts_with('/') || !seen.insert(rel.clone()) {
+                continue;
+            }
+            let abs_str = abs.to_string_lossy();
+            writeln!(
+                f,
+                "    EmbeddedBootstrapAsset {{ rel_path: {rel:?}, bytes: include_bytes!({abs_str:?}), mode: 0o{mode:o} }},"
+            )?;
+        }
+    }
+    writeln!(f, "];")?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
     emit_build_metadata(&manifest_dir);
@@ -167,6 +251,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
+    emit_bootstrap_assets(&manifest_dir, &out_dir)?;
     let dest = out_dir.join("embedded_spa.rs");
     let mut f = fs::File::create(&dest)?;
     writeln!(f, "pub const EMBEDDED_SPA_FILES: &[(&str, &[u8])] = &[")?;
