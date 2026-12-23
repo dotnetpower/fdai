@@ -33,11 +33,10 @@ const MAX_ARM_BODY_BYTES: usize = 1024 * 1024;
 const MAX_PROBE_BODY_BYTES: usize = 64 * 1024;
 const DEFAULT_ARM_BASE_URL: &str = "https://management.azure.com";
 const DEFAULT_ACA_API_VERSION: &str = "2024-03-01";
-const ROLLOUT_PRIORITY: [&str; 4] = [
+const ROLLOUT_PRIORITY: [&str; 3] = [
     "core-control-plane",
     "operator-service",
     "console-v1",
-    "console-v4",
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,7 +173,7 @@ pub fn parse_aca_app_spec(raw: &str) -> Result<(String, AcaAppTarget), String> {
             app_name,
             container_name,
             health_url: None,
-            require_auth_boundary: matches!(comp.as_str(), "console-v1" | "console-v4"),
+            require_auth_boundary: comp == "console-v1",
         },
     ))
 }

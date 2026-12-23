@@ -222,23 +222,17 @@ fn build_stencil_script_tag(policy: &stencil::StencilPolicy) -> Arc<str> {
     ))
 }
 
-/// Reads a Console v1 environment variable, falling back to its legacy `FDAI_CONSOLE_V4_*` name
-/// so existing Azure Container Apps / Kubernetes deployments remain seamlessly compatible.
+/// Reads a Console v1 environment variable.
 #[must_use]
-pub fn env_var_console(v1_key: &str, v4_legacy_key: &str) -> Option<String> {
-    std::env::var(v1_key)
-        .ok()
-        .or_else(|| std::env::var(v4_legacy_key).ok())
+pub fn env_var_console(v1_key: &str) -> Option<String> {
+    std::env::var(v1_key).ok()
 }
 
 fn trust_easy_auth_from_env() -> bool {
     matches!(
-        env_var_console(
-            "FDAI_CONSOLE_V1_TRUST_EASY_AUTH",
-            "FDAI_CONSOLE_V4_TRUST_EASY_AUTH",
-        )
-        .as_deref()
-        .map(str::trim),
+        env_var_console("FDAI_CONSOLE_V1_TRUST_EASY_AUTH")
+            .as_deref()
+            .map(str::trim),
         Some("1" | "true" | "TRUE" | "yes" | "YES")
     )
 }
@@ -371,10 +365,7 @@ fn build_cors_layer() -> CorsLayer {
         HeaderValue::from_static("http://localhost:5273"),
         HeaderValue::from_static("http://127.0.0.1:8010"),
     ];
-    if let Some(extra) = env_var_console(
-        "FDAI_CONSOLE_V1_CORS_ORIGINS",
-        "FDAI_CONSOLE_V4_CORS_ORIGINS",
-    ) {
+    if let Some(extra) = env_var_console("FDAI_CONSOLE_V1_CORS_ORIGINS") {
         for raw in extra.split(',') {
             let trimmed = raw.trim();
             if !trimmed.is_empty() && trimmed != "*" {
@@ -912,11 +903,8 @@ async fn api_health_diagnostics(State(state): State<AppState>) -> Response {
                 "operator-scratchpad",
                 "focus-mode"
             ],
-            "settings_writes_allowed": env_var_console(
-                "FDAI_CONSOLE_V1_ALLOW_DB_WRITES",
-                "FDAI_CONSOLE_V4_ALLOW_DB_WRITES",
-            )
-            .as_deref()
+            "settings_writes_allowed": env_var_console("FDAI_CONSOLE_V1_ALLOW_DB_WRITES")
+                .as_deref()
                 == Some("1")
         })),
     )
@@ -1497,10 +1485,7 @@ async fn sample_live_pulse(
                AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                AND NOT EXISTS ( \
                  SELECT 1 FROM state_kv dec \
-                 WHERE dec.key IN ( \
-                   'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)), \
-                   'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                 ) \
+                 WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
                )"
         ),
     );

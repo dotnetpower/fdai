@@ -157,13 +157,6 @@ fn verify_catalog_selection(
         .map(|component| {
             let digest = images
                 .remove(component)
-                .or_else(|| {
-                    if component == "console-v1" {
-                        images.remove("console-v4")
-                    } else {
-                        None
-                    }
-                })
                 .filter(|digest| is_valid_sha256_digest(digest))
                 .ok_or("The signed manifest is missing an application image digest.")?;
             Ok((component.to_owned(), digest))

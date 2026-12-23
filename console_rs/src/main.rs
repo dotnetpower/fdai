@@ -27,12 +27,11 @@ fn detect_repo_root() -> PathBuf {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut host = fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_HOST", "FDAI_CONSOLE_V4_HOST")
+    let mut host = fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_HOST")
         .unwrap_or_else(|| "127.0.0.1".to_string());
-    let mut port: u16 =
-        fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_PORT", "FDAI_CONSOLE_V4_PORT")
-            .and_then(|v| v.parse::<u16>().ok())
-            .unwrap_or(5290);
+    let mut port: u16 = fdai_console_v1::env_var_console("FDAI_CONSOLE_V1_PORT")
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(5290);
     let mut operator_url =
         std::env::var("FDAI_OPERATOR_URL").unwrap_or_else(|_| "http://127.0.0.1:8010".to_string());
     let mut check_only = false;

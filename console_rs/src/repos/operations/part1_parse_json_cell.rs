@@ -48,10 +48,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
                      AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                      AND NOT EXISTS ( \
                        SELECT 1 FROM state_kv dec \
-                       WHERE dec.key IN ( \
-                         'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)), \
-                         'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                       ) \
+                       WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
                      )";
     let find_sql =
         "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'";
@@ -696,10 +693,7 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                      AND COALESCE(lower(kv.value->>'status'), 'pending') NOT IN ('approved', 'approve', 'approved_ready_to_execute', 'rejected', 'reject', 'expired', 'resolved', 'completed', 'cancelled', 'closed') \
                      AND NOT EXISTS ( \
                        SELECT 1 FROM state_kv dec \
-                       WHERE dec.key IN ( \
-                         'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)), \
-                         'console_v4:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
-                       ) \
+                       WHERE dec.key = 'console_v1:operations:hil_decision:' || COALESCE(NULLIF(kv.value->>'approval_id', ''), substring(kv.key from 10)) \
                      ) \
                    ORDER BY kv.updated_at DESC LIMIT 16";
     let snap_sql = "SELECT \
@@ -1513,11 +1507,11 @@ pub async fn fetch_incidents_filtered_scoped(
     );
     let local_inc_sql = "SELECT key, value::text, \
                          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                         FROM state_kv WHERE (key LIKE 'console_v1:operations:incident:%' OR key LIKE 'console_v4:operations:incident:%') \
+                         FROM state_kv WHERE key LIKE 'console_v1:operations:incident:%' \
                          ORDER BY updated_at DESC LIMIT 30";
     let local_int_sql = "SELECT key, value::text, \
                          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                         FROM state_kv WHERE (key LIKE 'console_v1:operations:intervention:%' OR key LIKE 'console_v4:operations:intervention:%') \
+                         FROM state_kv WHERE key LIKE 'console_v1:operations:intervention:%' \
                          ORDER BY updated_at DESC LIMIT 500";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let sub_lookup_sql = "SELECT DISTINCT COALESCE(NULLIF(properties->>'subscription_id',''), NULLIF(properties->'properties'->>'subscriptionId',''), CASE WHEN id LIKE '/subscriptions/%' THEN split_part(id, '/', 3) ELSE '' END) \

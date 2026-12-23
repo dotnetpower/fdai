@@ -2664,9 +2664,6 @@ if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
     RH_MANIFEST_REG="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '((.manifest | fromjson?) // {}) | (.distributions.oci.registry // .distributions.oci.source_acr // empty)' 2>/dev/null || true)"
     if [[ -z "$RH_MANIFEST_REG" ]]; then
       RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v1/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
-      if [[ -z "$RH_OCI_REF" ]]; then
-        RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v4/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
-      fi
       if [[ -n "$RH_OCI_REF" && "$RH_OCI_REF" == */* ]]; then
         RH_MANIFEST_REG="${RH_OCI_REF%%/*}"
       fi
@@ -2702,17 +2699,12 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       pinned_image="$(application_image "$src_alt")" || exit 1
       src_selector="@${pinned_image##*@}"
     elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
-      legacy_alt=""
-      [[ "$src_alt" == "console-v1" ]] && legacy_alt="console-v4"
-      manifest_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$src_alt" --arg legacy "$legacy_alt" '
+      manifest_dg="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$src_alt" '
         ((.manifest | fromjson?) // {}) as $m
         | (
             ($m.images[]? | select(.component == $comp) | (.image_digest // .digest // empty))
             // ($m.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
             // ($m.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
-            // (if $legacy != "" then ($m.images[]? | select(.component == $legacy) | (.image_digest // .digest // empty)) else empty end)
-            // (if $legacy != "" then ($m.workloads[$legacy] | if type == "string" then . else (.image_digest // .digest // empty) end) else empty end)
-            // (if $legacy != "" then ($m.components[$legacy] | if type == "string" then . else (.image_digest // .digest // empty) end) else empty end)
           ) // empty
       ' 2>/dev/null | head -n 1 || true)"
       if [[ "$manifest_dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -2720,9 +2712,6 @@ if [[ -n "$SOURCE_REGISTRY" ]]; then
       fi
     fi
     src_repo_candidates=("$dst_repo" "fdai/${src_alt}" "$src_alt")
-    if [[ "$src_alt" == "console-v1" ]]; then
-      src_repo_candidates+=("fdai-console-v4" "fdai/console-v4" "console-v4")
-    fi
     for src_repo in "${src_repo_candidates[@]}"; do
       if [[ "$BUILD_FROM_SOURCE" -eq 0 ]] && acr_has_tag "$dst_repo" "$IMAGE_TAG"; then
         echo "[deploy-console-azure] Reusing existing ${ACR_NAME}/${dst_repo}:${IMAGE_TAG} (already imported)."
