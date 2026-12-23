@@ -129,10 +129,14 @@ export function ReleaseConnectionPanel(
       const safeReleases = sortReleasesDesc(Array.isArray(data.releases) ? data.releases : []);
       setPreview({ ...data, releases: safeReleases, release_count: Number(data.release_count ?? safeReleases.length) });
       if (data.error) setPreviewError(`Release Hub preview unavailable (${data.error}).`);
+      const publishedIds = new Set(
+        safeReleases.filter((item) => item.state === "published").map((item) => item.id),
+      );
       const firstPublished = safeReleases.find((item) => item.state === "published")?.id ?? "";
-      setSelectedReleaseId((current) => current || firstPublished);
-      const firstInst = data.enrolled_installations?.[0] ?? "";
-      setSelectedInstallationId((current) => current || firstInst);
+      setSelectedReleaseId((current) => (current && publishedIds.has(current) ? current : firstPublished));
+      const enrolled = data.enrolled_installations ?? [];
+      const firstInst = enrolled[0] ?? "";
+      setSelectedInstallationId((current) => (current && enrolled.includes(current) ? current : firstInst));
     } catch (failure) {
       setPreviewError(failure instanceof Error ? failure.message : "Catalog read failed.");
     } finally {
@@ -141,12 +145,16 @@ export function ReleaseConnectionPanel(
   }
 
   async function handleProvision() {
-    if (!selectedInstallationId || !selectedReleaseId) return;
+    if (provisionBusy || !selectedInstallationId || !selectedReleaseId) return;
     setProvisionBusy(true);
     setError("");
     setProvisionReceipt(null);
     try {
-      const receipt = await provisionFromReleaseHub(selectedInstallationId, selectedReleaseId);
+      const receipt = await provisionFromReleaseHub(
+        selectedInstallationId,
+        selectedReleaseId,
+        selectedChannel,
+      );
       setProvisionReceipt(receipt);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : tr(locale, "Plan issuance failed.", "계획 발급에 실패했습니다."));
@@ -174,7 +182,8 @@ export function ReleaseConnectionPanel(
   useEffect(() => { void load(); }, []);
 
   async function save(target: string | null) {
-    if (!connection) return;
+    const trimmedReason = reason.trim();
+    if (busy || !connection || !connection.editable || trimmedReason.length < 3) return;
     setBusy(true);
     setError("");
     setSaved(false);
@@ -183,7 +192,7 @@ export function ReleaseConnectionPanel(
     try {
       const state = await request<ReleaseConnection>("/v1/release-hub/connection", {
         method: "POST",
-        body: JSON.stringify(connectionChange(target, connection.revision, reason)),
+        body: JSON.stringify(connectionChange(target, connection.revision, trimmedReason)),
       });
       setConnection(state);
       setEndpoint(state.endpoint);

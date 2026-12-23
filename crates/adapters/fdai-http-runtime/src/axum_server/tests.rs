@@ -346,6 +346,7 @@ async fn service_routes_enforce_auth_and_healthz_reports_metrics() {
     let cfg = ServerRuntimeConfig::from_env_and_args("test-service", 0, false, &[]);
     let compat = CompatRouter::new();
     let mut env_map = BTreeMap::new();
+    env_map.insert(String::from("RUNTIME_ENV"), String::from("dev"));
     env_map.insert(String::from("FDAI_E2E_BEARER"), String::from("test-bearer-secret-token"));
     let auth = OperatorAuthenticator::from_env_map(&env_map, None).expect("auth");
     let routes = Router::new().route("/internal/ping", post(|| async { "pong" }));

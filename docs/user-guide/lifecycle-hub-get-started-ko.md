@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: a643b4805c553ea8011ff6cb0964eeff7736e683
+translation_source_sha: 31b563240a368e7da53443d6dac2b09e59b4b7db
 translation_revised: 2026-12-23
 ---
 
@@ -43,7 +43,25 @@ FDAI Lifecycle Hub(`fdai-hub`)는 Pure-Rust 기반의 FDAI 설치기이자 플�
 
 ### 필요한 Azure 리소스 공급자 (사전 등록)
 
-FDAI의 실시간 리소스 탐색과 보안/운영 현황 수집을 위해 대상 구독에 아래 7개 Azure 리소스 공급자(Resource Provider)가 등록되어 있어야 합니다. 로그인한 계정에 구독 단위 공급자 등록 권한이 없는 경우(예: 리소스 그룹 범위 `Contributor`), 구독 `Contributor` 또는 `Owner` 권한 계정으로 설치 전에 미리 등록하세요:
+Azure 인프라 배포와 실시간 FDAI 관측을 위해 대상 구독에 아래 두 그룹의 Azure 리소스 공급자(Resource Provider)가 등록되어 있어야 합니다. 로그인한 계정에 구독 단위 공급자 등록 권한이 없는 경우(예: 리소스 그룹 범위 `Contributor`), 구독 `Contributor` 또는 `Owner` 권한 계정으로 설치 전에 미리 등록하세요:
+
+**1. 핵심 배포 리소스 공급자 (11개)** — FDAI Console 및 상시 Lifecycle Hub 인프라 프로비저닝에 필요:
+
+| 리소스 공급자 | 용도 |
+|---------------|------|
+| `Microsoft.App` | Azure Container Apps 환경 및 앱 |
+| `Microsoft.ContainerRegistry` | 프라이빗 Azure Container Registry(ACR) |
+| `Microsoft.ContainerService` | Azure Kubernetes Service(AKS) 클러스터 |
+| `Microsoft.DBforPostgreSQL` | 관리형 PostgreSQL Flexible Server |
+| `Microsoft.ManagedIdentity` | 워크로드 사용자 할당 관리 ID(UAMI) |
+| `Microsoft.Network` | Virtual Network, 서브넷, Private Endpoint, Private DNS |
+| `Microsoft.OperationalInsights` | 컨테이너 로그용 Log Analytics 작업 영역 |
+| `Microsoft.Storage` | Azure Storage 계정 및 Azure Files 내구성 상태 |
+| `Microsoft.KeyVault` | Azure Key Vault 비밀 및 관리형 키 |
+| `Microsoft.CognitiveServices` | Azure OpenAI / AI 서비스 연동 |
+| `Microsoft.Authorization` | Azure RBAC 역할 할당 및 정책 점검 |
+
+**2. 실시간 탐색 및 보안/운영 현황 리소스 공급자 (7개)** — FDAI 실시간 인벤토리, 보안, 비용, 규정 준수 관측에 필요:
 
 | 리소스 공급자 | 용도 |
 |---------------|------|
@@ -55,13 +73,27 @@ FDAI의 실시간 리소스 탐색과 보안/운영 현황 수집을 위해 대�
 | `Microsoft.RecoveryServices` | Recovery Services 백업 및 자격 증명 모음 현황 조회 |
 | `Microsoft.Insights` | Activity Log, 메트릭, 진단 설정 및 경고 조회 |
 
-Azure CLI로 7개 리소스 공급자를 한 번에 등록하고 상태를 확인할 수 있습니다:
+Azure CLI로 두 그룹의 리소스 공급자를 한 번에 등록하고 상태를 확인할 수 있습니다:
 
 ```bash
 # 선택: 대상 구독 먼저 지정
 # az account set --subscription "<SUBSCRIPTION_ID>"
 
-PROVIDERS=(
+DEPLOYMENT_PROVIDERS=(
+  Microsoft.App
+  Microsoft.ContainerRegistry
+  Microsoft.ContainerService
+  Microsoft.DBforPostgreSQL
+  Microsoft.ManagedIdentity
+  Microsoft.Network
+  Microsoft.OperationalInsights
+  Microsoft.Storage
+  Microsoft.KeyVault
+  Microsoft.CognitiveServices
+  Microsoft.Authorization
+)
+
+DISCOVERY_PROVIDERS=(
   Microsoft.ResourceGraph
   Microsoft.PolicyInsights
   Microsoft.Security
@@ -71,13 +103,13 @@ PROVIDERS=(
   Microsoft.Insights
 )
 
-for rp in "${PROVIDERS[@]}"; do
+for rp in "${DEPLOYMENT_PROVIDERS[@]}" "${DISCOVERY_PROVIDERS[@]}"; do
   az provider register --namespace "$rp"
 done
 
 # 등록 상태 확인 (모두 Registered가 될 때까지 1-2분 소요될 수 있음)
-for rp in "${PROVIDERS[@]}"; do
-  printf '%-30s %s\n' "$rp" "$(az provider show --namespace "$rp" --query registrationState -o tsv)"
+for rp in "${DEPLOYMENT_PROVIDERS[@]}" "${DISCOVERY_PROVIDERS[@]}"; do
+  printf '%-32s %s\n' "$rp" "$(az provider show --namespace "$rp" --query registrationState -o tsv)"
 done
 ```
 
@@ -262,7 +294,7 @@ az network bastion tunnel \
   1. **1단계 (Azure Contributor, Entra 권한 불필요):** Entra 항목을 비워 두고 배포하면 안전 잠금(fail-closed) 대기 상태로 Container App이 먼저 배포되고 정확한 HTTPS 주소가 발급됩니다.
   2. **2단계 (Entra 운영자 인증 핸드오프):** 4단계 화면에서 자동 생성된 **SPA Redirect URI** 또는 **Entra 담당자 CLI** 명령을 복사해 Entra 담당자에게 전달한 뒤, 발급받은 Tenant ID와 App Client ID를 입력하고 **Entra 운영자 인증 연결**을 누르면 완료됩니다(또는 `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only` 실행).
 - **엔터프라이즈 Terraform IaC 배포:** 사내 표준상 검토된 Terraform 상태 파일, 커스텀 도메인, 또는 서명된 TUF 카탈로그 자동 채택 정책이 필요한 경우 [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md)를 사용합니다.
-- **고객사 전용 Linux VM (`systemd`):** `fdai-hub`를 `127.0.0.1:8021`로 바인딩한 `systemd` 서비스로 구동하고, 앞단에 사내 HTTPS 리버스 프록시(Nginx 또는 Caddy)와 Entra ID 인증(`FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN`)을 구성합니다.
+- **고객사 전용 Linux VM (`systemd`):** `fdai-hub`를 `127.0.0.1:8021`로 바인딩한 `systemd` 서비스로 구동하고, 앞단에 사내 HTTPS 리버스 프록시(Nginx 또는 Caddy)와 원격 Entra ID 운영자 인증(`FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN` 또는 `FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN`, `FDAI_HUB_SPA_CLIENT_ID` 또는 `FDAI_API_AUDIENCE`, `FDAI_HUB_OPERATOR_SCOPE`, `FDAI_HUB_OPERATOR_IDS`)을 구성합니다.
 
 ## 4단계 설치 마법사 (`/setup`) 진행 순서
 
@@ -321,7 +353,7 @@ fdai-hub update-console --resource-group <resource-group> --direct-pull --yes
 | 환경 변수 또는 플래그 | 기본값 | 설명 |
 |-----------------------|--------|------|
 | `FDAI_BOOTSTRAP_EXECUTE=1` | 미설정 (Dry-run 전용) | 3단계에서 **실제 Azure에 배포** 실행 옵션을 활성화합니다. |
-| `--region` / `FDAI_BOOTSTRAP_REGION` | `westus3` | 기본 Azure 리전 (예: `koreacentral`, `eastus2`). |
+| `--region` / `FDAI_BOOTSTRAP_REGION` | `koreacentral` | 기본 Azure 리전 (예: `koreacentral`, `eastus2`). |
 | `--lang` / `FDAI_BOOTSTRAP_LANG` | `en` | 초기 UI 언어 (`en` 또는 `ko`). |
 | `--runtime` / `FDAI_BOOTSTRAP_RUNTIME` | `aca` | 초기 컴퓨트 런타임 (`aca` 또는 `aks`). |
 | `--release-hub` / `FDAI_RELEASE_HUB_URL` | `https://hub.msfdai.com` | 서명된 Release Hub 원본 URL. |

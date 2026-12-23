@@ -124,28 +124,119 @@ pub(crate) const EMBEDDED_DEPLOY_SCRIPT: &str =
 pub(crate) const EMBEDDED_LIFECYCLE_HUB_DEPLOY_SCRIPT: &str =
     include_str!("../../../scripts/deployment/azure/deploy-lifecycle-hub-azure.sh");
 
+fn ensure_private_bootstrap_dir() -> Result<PathBuf, &'static str> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    let base = std::env::temp_dir().join(format!("fdai-hub-bootstrap-{}", std::process::id()));
+    let is_safe_existing_dir = |p: &Path| -> bool {
+        let Ok(meta) = fs::symlink_metadata(p) else {
+            return false;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            if (meta.permissions().mode() & 0o077) != 0 {
+                return false;
+            }
+        }
+        true
+    };
+    if is_safe_existing_dir(&base) {
+        return Ok(base);
+    }
+    let create_private = |p: &Path| -> std::io::Result<()> {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt as _;
+            builder.mode(0o700);
+        }
+        builder.create(p)
+    };
+    if create_private(&base).is_ok() && is_safe_existing_dir(&base) {
+        return Ok(base);
+    }
+    for _ in 0..8 {
+        let seq = DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+        let alt = std::env::temp_dir().join(format!(
+            "fdai-hub-bootstrap-{}-{}-{seq}",
+            std::process::id(),
+            now_unix_secs()
+        ));
+        if create_private(&alt).is_ok() && is_safe_existing_dir(&alt) {
+            return Ok(alt);
+        }
+    }
+    Err("deploy_script_materialize_failed")
+}
+
+fn write_file_atomic_with_mode(
+    dir: &Path,
+    filename: &str,
+    content: &[u8],
+    mode: u32,
+) -> Result<PathBuf, &'static str> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    let target_path = dir.join(filename);
+    if let Ok(meta) = fs::symlink_metadata(&target_path) {
+        if !meta.file_type().is_symlink() && meta.is_file() {
+            let mode_ok = {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    (meta.permissions().mode() & 0o777) == mode
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = mode;
+                    true
+                }
+            };
+            if mode_ok && fs::read(&target_path).is_ok_and(|existing| existing == content) {
+                return Ok(target_path);
+            }
+        }
+    }
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = dir.join(format!(".{filename}.{}.{seq}.tmp", std::process::id()));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        opts.mode(mode);
+    }
+    let mut file = opts
+        .open(&tmp_path)
+        .map_err(|_| "deploy_script_materialize_failed")?;
+    if file.write_all(content).is_err() || file.sync_all().is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return Err("deploy_script_materialize_failed");
+    }
+    drop(file);
+    if fs::rename(&tmp_path, &target_path).is_err() {
+        let _ = fs::remove_file(&tmp_path);
+        return Err("deploy_script_materialize_failed");
+    }
+    Ok(target_path)
+}
+
 fn materialize_embedded_script(
     filename: &str,
     content: &str,
     extra_files: &[(&str, &str)],
 ) -> Result<PathBuf, &'static str> {
-    let dir = std::env::temp_dir().join(format!("fdai-hub-bootstrap-{}", std::process::id()));
-    fs::create_dir_all(&dir).map_err(|_| "deploy_script_materialize_failed")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
-    }
-    let script_path = dir.join(filename);
-    fs::write(&script_path, content).map_err(|_| "deploy_script_materialize_failed")?;
+    let dir = ensure_private_bootstrap_dir()?;
+    let script_path = write_file_atomic_with_mode(&dir, filename, content.as_bytes(), 0o700)?;
     for (extra_name, extra_content) in extra_files {
-        fs::write(dir.join(extra_name), extra_content)
-            .map_err(|_| "deploy_script_materialize_failed")?;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(&script_path, fs::Permissions::from_mode(0o700));
+        let _ = write_file_atomic_with_mode(&dir, extra_name, extra_content.as_bytes(), 0o600)?;
     }
     validate_script_file(&script_path)
 }
@@ -360,6 +451,23 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         return crate::hub_bootstrap_tags::classify_policy_denial(log_text, error_detail);
     }
     let error_lower = error_detail.as_deref().unwrap_or("").to_ascii_lowercase();
+    let err_lower = error_detail
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_else(|| lower.clone());
+    let has_pg_flex_quota = lower.contains("failed to provision postgresql flexible server")
+        || lower.contains("locationisofferrestricted")
+        || lower.contains("provisioningdisabled")
+        || lower.contains("regioncapacityexceeded")
+        || lower.contains("capacityexceeded")
+        || lower.contains("insufficient capacity")
+        || ((lower.contains("flexibleserver") || lower.contains("dbforpostgresql") || lower.contains("postgresql flexible"))
+            && (lower.contains("offer restricted")
+                || lower.contains("restricted in this region")
+                || lower.contains("provisioning is restricted")
+                || lower.contains("not available in region")
+                || lower.contains("cannot be provisioned")
+                || lower.contains("capacity")));
     let has_quota_error = lower.contains("skunotavailable")
         || lower.contains("quotaexceeded")
         || lower.contains("quota exceeded")
@@ -367,7 +475,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
         || lower.contains("exceeding approved")
         || lower.contains("insufficient quota")
         || lower.contains("publicipcountlimitreached")
-        || lower.contains("failed to provision postgresql flexible server")
+        || has_pg_flex_quota
         || (error_lower.contains("quota")
             && !error_lower.contains("--law-daily-quota-gb")
             && !error_lower.contains("--quota ")
@@ -427,7 +535,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     }
     if handoff_tag == "entra_app_admin"
         || lower.contains("authorization_requestdenied")
-        || lower.contains("insufficient privileges")
+        || err_lower.contains("insufficient privileges")
     {
         return FailureClassification {
             category: String::from("entra_app_permission_denied"),
@@ -446,10 +554,6 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             ..Default::default()
         };
     }
-    let err_lower = error_detail
-        .as_deref()
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_else(|| lower.clone());
     if let Some((cat, rem_en, rem_ko)) = stages::classify_console_ingress_ip_restriction(&err_lower)
         .or_else(|| stages::classify_console_ingress_ip_restriction(&lower))
     {
@@ -578,7 +682,7 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
             None,
         );
     }
-    if lower.contains("stencil-profile") || lower.contains("invalid stencil") {
+    if err_lower.contains("stencil-profile") || err_lower.contains("invalid stencil") {
         return simple_failure(
             "stencil_profile_invalid",
             false,
@@ -622,11 +726,40 @@ pub fn probe_local_toolchain() -> Value {
     Value::Object(found)
 }
 
-/// Writes an uploaded Stencil profile JSON into an isolated `0600` temp file for the deploy script.
-pub fn write_ephemeral_stencil_profile_file(
+/// RAII guard that removes an ephemeral bootstrap temp file when dropped (including on abort/error).
+#[derive(Debug)]
+pub struct EphemeralFileGuard {
+    path: PathBuf,
+}
+
+impl EphemeralFileGuard {
+    #[must_use]
+    pub fn new(path: PathBuf) -> Self {
+        Self { path }
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for EphemeralFileGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Writes an uploaded Stencil profile JSON into an isolated `0600` temp file (via `create_new`)
+/// inside the private `0700` bootstrap dir and returns a RAII guard that removes it on drop.
+pub fn write_ephemeral_stencil_profile_guard(
     job_id: &str,
     raw_json: &str,
-) -> Result<PathBuf, &'static str> {
+) -> Result<EphemeralFileGuard, &'static str> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STENCIL_SEQ: AtomicU64 = AtomicU64::new(0);
+
     if raw_json.is_empty() || raw_json.len() > 256 * 1024 {
         return Err("stencil_profile_invalid_size");
     }
@@ -635,17 +768,43 @@ pub fn write_ephemeral_stencil_profile_file(
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .take(32)
         .collect();
-    let path = std::env::temp_dir().join(format!(
-        "fdai-bootstrap-stencil-{}-{}.json",
-        std::process::id(),
-        clean_job
-    ));
-    fs::write(&path, raw_json.as_bytes()).map_err(|_| "stencil_profile_tmp_write_failed")?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    let dir = ensure_private_bootstrap_dir().map_err(|_| "stencil_profile_tmp_write_failed")?;
+    for _ in 0..8 {
+        let seq = STENCIL_SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!(
+            "fdai-bootstrap-stencil-{}-{clean_job}-{seq}.json",
+            std::process::id()
+        ));
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        match opts.open(&path) {
+            Ok(mut file) => {
+                if file.write_all(raw_json.as_bytes()).is_err() || file.sync_all().is_err() {
+                    let _ = fs::remove_file(&path);
+                    return Err("stencil_profile_tmp_write_failed");
+                }
+                return Ok(EphemeralFileGuard::new(path));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("stencil_profile_tmp_write_failed"),
+        }
     }
+    Err("stencil_profile_tmp_write_failed")
+}
+
+/// Writes an uploaded Stencil profile JSON into an isolated `0600` temp file for the deploy script.
+pub fn write_ephemeral_stencil_profile_file(
+    job_id: &str,
+    raw_json: &str,
+) -> Result<PathBuf, &'static str> {
+    let guard = write_ephemeral_stencil_profile_guard(job_id, raw_json)?;
+    let path = guard.path.clone();
+    std::mem::forget(guard);
     Ok(path)
 }
 
@@ -797,16 +956,18 @@ pub fn prepare_exec_spec_with_target(
             argv.push(String::from("--private-dns-rg"));
             argv.push(valid_dns_rg);
         }
-        if let Some(raw_cidrs) = target
-            .console_allowed_cidrs
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            let valid_cidrs =
-                crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
-            if !valid_cidrs.is_empty() {
-                argv.push(String::from("--console-allowed-cidrs"));
-                argv.push(valid_cidrs);
+        if net_mode != "full-private" {
+            if let Some(raw_cidrs) = target
+                .console_allowed_cidrs
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let valid_cidrs =
+                    crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs)?;
+                if !valid_cidrs.is_empty() {
+                    argv.push(String::from("--console-allowed-cidrs"));
+                    argv.push(valid_cidrs);
+                }
             }
         }
     }
@@ -1052,58 +1213,12 @@ pub fn prepare_lifecycle_hub_exec_spec(
 #[must_use]
 pub fn redact_log_secrets(raw: &str) -> String {
     let normalized = stages::normalize_terminal_output(raw);
-    let mut out_lines = Vec::new();
-    for line in normalized.lines() {
-        let mut sanitized = String::with_capacity(line.len());
-        let tokens: Vec<&str> = line.split_whitespace().collect();
-        let mut i = 0usize;
-        while i < tokens.len() {
-            if i > 0 { sanitized.push(' '); }
-            let tok = tokens[i];
-            let lower = tok.to_ascii_lowercase();
-            if lower == "bearer" && i + 1 < tokens.len() {
-                sanitized.push_str("Bearer [REDACTED]");
-                i += 2;
-                continue;
-            }
-            let embedded = stages::redact_embedded_token_secrets(tok);
-            if embedded != tok {
-                sanitized.push_str(&embedded);
-                i += 1;
-                continue;
-            }
-            if let Some(col_idx) = tok.find(':') {
-                if stages::is_sensitive_log_key(&tok[..col_idx].to_ascii_lowercase()) {
-                    if col_idx + 1 < tok.len() {
-                        sanitized.push_str(&tok[..=col_idx]);
-                        sanitized.push_str("\"[REDACTED]\"");
-                        i += 1;
-                    } else if i + 1 < tokens.len() {
-                        let next_low = tokens[i + 1].to_ascii_lowercase();
-                        if matches!(next_low.as_str(), "bearer" | "basic" | "token") && i + 2 < tokens.len() {
-                            sanitized.push_str(tok);
-                            sanitized.push(' ');
-                            sanitized.push_str(tokens[i + 1]);
-                            sanitized.push_str(" [REDACTED]");
-                            i += 3;
-                        } else {
-                            sanitized.push_str(tok);
-                            sanitized.push_str(" [REDACTED]");
-                            i += 2;
-                        }
-                    } else {
-                        sanitized.push_str(tok);
-                        i += 1;
-                    }
-                    continue;
-                }
-            }
-            sanitized.push_str(tok);
-            i += 1;
-        }
-        out_lines.push(sanitized);
-    }
-    truncate_tail_utf8(&out_lines.join("\n"), MAX_EXEC_LOG_TAIL_BYTES)
+    let redacted = stages::redact_multiline_secrets(
+        &normalized,
+        "[REDACTED]",
+        "[REDACTED_PRIVATE_KEY_MATERIAL]",
+    );
+    truncate_tail_utf8(&redacted, MAX_EXEC_LOG_TAIL_BYTES)
 }
 
 fn truncate_tail_utf8(s: &str, max_bytes: usize) -> String {
@@ -1318,11 +1433,15 @@ pub async fn probe_active_azure_accounts_with_preference(
                         || user.eq_ignore_ascii_case("systemAssignedIdentity")
                         || assigned_info.is_some();
                     if !id.is_empty() {
-                        let matches_pref = preferred_tenant
+                        let matches_tenant = preferred_tenant
                             .map(str::trim)
                             .filter(|s| !s.is_empty())
                             .is_none_or(|t| tid.eq_ignore_ascii_case(t));
-                        if matches_pref {
+                        let matches_principal = preferred_principal
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .is_none_or(|p| user.eq_ignore_ascii_case(p));
+                        if matches_tenant && matches_principal {
                             let principal_oid = if is_mi {
                                 probe_active_principal_oid().await
                             } else {

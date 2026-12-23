@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Prepare a lock-bound Terraform provider mirror for the public contributor path.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+fi
 
 prepare_contributor_terraform() {
   local repo_root="$1"
@@ -39,13 +42,13 @@ prepare_contributor_terraform() {
   rm -rf -- \
     "$mirror_root" "$platform_bootstrap_data" "$core_bootstrap_data" \
     "$platform_verify_data" "$core_verify_data" "$bootstrap_config" \
-    "$platform_config" "$core_config"
+    "$platform_config" "$core_config" || return 1
   install -d -m 0700 \
     "$platform_mirror" "$core_mirror" \
     "$platform_bootstrap_data" "$core_bootstrap_data" \
-    "$platform_verify_data" "$core_verify_data"
+    "$platform_verify_data" "$core_verify_data" || return 1
   temporary="$bootstrap_config.tmp-$$"
-  DESTINATION="$temporary" python3 - <<'PY'
+  DESTINATION="$temporary" python3 - <<'PY' || return 1
 import os
 
 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -57,22 +60,22 @@ with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
     stream.flush()
     os.fsync(stream.fileno())
 PY
-  mv -- "$temporary" "$bootstrap_config"
-  chmod 0600 "$bootstrap_config"
+  mv -- "$temporary" "$bootstrap_config" || return 1
+  chmod 0600 "$bootstrap_config" || return 1
   export TF_CLI_CONFIG_FILE="$bootstrap_config"
 
   TF_DATA_DIR="$platform_bootstrap_data" terraform -chdir="$platform_root" init \
-    -backend=false -input=false -lockfile=readonly >/dev/null
+    -backend=false -input=false -lockfile=readonly >/dev/null || return 1
   TF_DATA_DIR="$platform_bootstrap_data" terraform -chdir="$platform_root" providers mirror \
-    "$platform_mirror" >/dev/null
+    "$platform_mirror" >/dev/null || return 1
   TF_DATA_DIR="$core_bootstrap_data" terraform -chdir="$core_root" init \
-    -backend=false -input=false -lockfile=readonly >/dev/null
+    -backend=false -input=false -lockfile=readonly >/dev/null || return 1
   TF_DATA_DIR="$core_bootstrap_data" terraform -chdir="$core_root" providers mirror \
-    "$core_mirror" >/dev/null
+    "$core_mirror" >/dev/null || return 1
 
   PLATFORM_MIRROR="$platform_mirror" CORE_MIRROR="$core_mirror" \
   PLATFORM_DESTINATION="$platform_config.tmp-$$" \
-  CORE_DESTINATION="$core_config.tmp-$$" python3 - <<'PY'
+  CORE_DESTINATION="$core_config.tmp-$$" python3 - <<'PY' || return 1
 import json
 import os
 
@@ -103,19 +106,19 @@ for destination_key, mirror in (
         stream.flush()
         os.fsync(stream.fileno())
 PY
-  mv -- "$platform_config.tmp-$$" "$platform_config"
-  mv -- "$core_config.tmp-$$" "$core_config"
-  chmod 0600 "$platform_config" "$core_config"
+  mv -- "$platform_config.tmp-$$" "$platform_config" || return 1
+  mv -- "$core_config.tmp-$$" "$core_config" || return 1
+  chmod 0600 "$platform_config" "$core_config" || return 1
   export PLATFORM_TF_CLI_CONFIG_FILE="$platform_config"
   export CORE_TF_CLI_CONFIG_FILE="$core_config"
   export TF_CLI_CONFIG_FILE="$PLATFORM_TF_CLI_CONFIG_FILE"
 
   TF_CLI_CONFIG_FILE="$PLATFORM_TF_CLI_CONFIG_FILE" \
   TF_DATA_DIR="$platform_verify_data" terraform -chdir="$platform_root" init \
-    -backend=false -input=false -lockfile=readonly >/dev/null
+    -backend=false -input=false -lockfile=readonly >/dev/null || return 1
   TF_CLI_CONFIG_FILE="$CORE_TF_CLI_CONFIG_FILE" \
   TF_DATA_DIR="$core_verify_data" terraform -chdir="$core_root" init \
-    -backend=false -input=false -lockfile=readonly >/dev/null
+    -backend=false -input=false -lockfile=readonly >/dev/null || return 1
   [[ "$(sha256sum "$platform_lock" | cut -d' ' -f1)" == "$platform_digest" \
     && "$(sha256sum "$core_lock" | cut -d' ' -f1)" == "$core_digest" ]] || {
     echo "azd-up: ERROR: locked provider verification changed the dependency lock" >&2

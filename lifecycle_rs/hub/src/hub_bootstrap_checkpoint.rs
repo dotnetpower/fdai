@@ -56,6 +56,10 @@ pub(super) struct PersistedBootstrapCheckpoint {
     #[serde(default)]
     pub resource_tags: std::collections::BTreeMap<String, String>,
     #[serde(default)]
+    pub stencil_profile_json: Option<String>,
+    #[serde(default)]
+    pub resource_group_is_custom: bool,
+    #[serde(default)]
     pub logs: Vec<BootstrapLogEntry>,
 }
 
@@ -160,6 +164,14 @@ fn build_persisted_checkpoint(s: &BootstrapSessionState) -> Option<PersistedBoot
     } else {
         s.logs.clone()
     };
+    let stencil_profile_json = s
+        .stencil_profile_json
+        .clone()
+        .or_else(|| plan.stencil_profile_json.clone());
+    let resource_group_is_custom = plan.resource_group_is_custom
+        || s.resource_group
+            .as_deref()
+            .is_some_and(|rg| !rg.trim().is_empty());
     Some(PersistedBootstrapCheckpoint {
         schema_version: CHECKPOINT_SCHEMA_VERSION,
         saved_at: format_unix_rfc3339(now_unix),
@@ -177,18 +189,24 @@ fn build_persisted_checkpoint(s: &BootstrapSessionState) -> Option<PersistedBoot
         console_entra_app_id: s.console_entra_app_id.clone(),
         console_owner_id: s.console_owner_id.clone(),
         resource_tags: s.resource_tags.clone(),
+        stencil_profile_json,
+        resource_group_is_custom,
         logs,
     })
 }
 
-pub(super) fn persist_if_resumable(s: &BootstrapSessionState, path: Option<&Path>) {
-    let Some(path) = path else {
-        return;
-    };
-    let Some(ckpt) = build_persisted_checkpoint(s) else {
-        return;
-    };
-    let Ok(bytes) = serde_json::to_vec_pretty(&ckpt) else {
+pub(super) fn snapshot_for_persist(
+    s: &BootstrapSessionState,
+    path: Option<&Path>,
+) -> Option<(PersistedBootstrapCheckpoint, PathBuf)> {
+    let path = path?;
+    let ckpt = build_persisted_checkpoint(s)?;
+    Some((ckpt, path.to_path_buf()))
+}
+
+fn write_checkpoint_atomic(ckpt: &PersistedBootstrapCheckpoint, path: &Path) {
+    use std::io::Write as _;
+    let Ok(bytes) = serde_json::to_vec_pretty(ckpt) else {
         return;
     };
     if let Some(parent) = path.parent() {
@@ -196,34 +214,117 @@ pub(super) fn persist_if_resumable(s: &BootstrapSessionState, path: Option<&Path
             return;
         }
     }
-    let tmp_name = format!(
-        ".bootstrap-checkpoint.tmp.{}.{}",
-        std::process::id(),
-        generate_hex_random(4)
-    );
-    let tmp_path = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
-        _ => PathBuf::from(tmp_name),
-    };
-    if std::fs::write(&tmp_path, &bytes).is_err() {
-        let _ = std::fs::remove_file(&tmp_path);
-        return;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
-    }
-    if std::fs::rename(&tmp_path, path).is_err() {
-        let _ = std::fs::remove_file(&tmp_path);
+    for _ in 0..8 {
+        let tmp_name = format!(
+            ".bootstrap-checkpoint.tmp.{}.{}",
+            std::process::id(),
+            generate_hex_random(6)
+        );
+        let tmp_path = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+            _ => PathBuf::from(tmp_name),
+        };
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp_path) {
+            Ok(mut file) => {
+                if file.write_all(&bytes).is_err() || file.sync_all().is_err() {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return;
+                }
+                drop(file);
+                if std::fs::rename(&tmp_path, path).is_err() {
+                    let _ = std::fs::remove_file(&tmp_path);
+                }
+                return;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return,
+        }
     }
 }
 
-pub(super) fn clear_persisted(path: Option<&Path>) {
+pub(super) fn persist_if_resumable(s: &BootstrapSessionState, path: Option<&Path>) {
+    if let Some((ckpt, p)) = snapshot_for_persist(s, path) {
+        write_checkpoint_atomic(&ckpt, &p);
+    }
+}
+
+static CHECKPOINT_WRITE_SEQ: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(1);
+
+fn next_checkpoint_seq() -> u64 {
+    CHECKPOINT_WRITE_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+}
+
+fn should_apply_seq(path: &Path, seq: u64) -> bool {
+    static LAST_SEQ: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, u64>>,
+    > = std::sync::OnceLock::new();
+    let map_lock = LAST_SEQ.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    if let Ok(mut map) = map_lock.lock() {
+        let entry = map.entry(path.to_path_buf()).or_insert(0);
+        if seq < *entry {
+            return false;
+        }
+        *entry = seq;
+    }
+    true
+}
+
+pub(super) fn spawn_persist_checkpoint(
+    snapshot: Option<(PersistedBootstrapCheckpoint, PathBuf)>,
+    io_lock: Arc<std::sync::Mutex<()>>,
+) {
+    let Some((ckpt, path)) = snapshot else {
+        return;
+    };
+    let seq = next_checkpoint_seq();
+    tokio::task::spawn_blocking(move || {
+        let _guard = io_lock.lock();
+        if should_apply_seq(&path, seq) {
+            write_checkpoint_atomic(&ckpt, &path);
+        }
+    });
+}
+
+pub(super) async fn persist_checkpoint_async(
+    snapshot: Option<(PersistedBootstrapCheckpoint, PathBuf)>,
+    io_lock: Arc<std::sync::Mutex<()>>,
+) {
+    let Some((ckpt, path)) = snapshot else {
+        return;
+    };
+    let seq = next_checkpoint_seq();
+    let _ = tokio::task::spawn_blocking(move || {
+        let _guard = io_lock.lock();
+        if should_apply_seq(&path, seq) {
+            write_checkpoint_atomic(&ckpt, &path);
+        }
+    })
+    .await;
+}
+
+pub(super) async fn clear_persisted_async(
+    path: Option<PathBuf>,
+    io_lock: Arc<std::sync::Mutex<()>>,
+) {
     let Some(path) = path else {
         return;
     };
-    let _ = std::fs::remove_file(path);
+    let seq = next_checkpoint_seq();
+    let _ = tokio::task::spawn_blocking(move || {
+        let _guard = io_lock.lock();
+        if should_apply_seq(&path, seq) {
+            let _ = std::fs::remove_file(&path);
+        }
+    })
+    .await;
 }
 
 pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: Option<&Path>) {
@@ -294,13 +395,38 @@ pub(super) fn hydrate_from_disk_if_present(s: &mut BootstrapSessionState, path: 
         );
     }
 
-    let plan = ckpt.retained_plan.clone();
+    let mut plan = ckpt.retained_plan.clone();
+    let restored_stencil = ckpt
+        .stencil_profile_json
+        .clone()
+        .or_else(|| plan.stencil_profile_json.clone());
+    if plan.stencil_profile_json.is_none() {
+        plan.stencil_profile_json = restored_stencil.clone();
+    }
+    let rg_is_custom = ckpt.resource_group_is_custom || plan.resource_group_is_custom;
+    plan.resource_group_is_custom = rg_is_custom;
     s.install_target = plan.install_target.clone();
     s.runtime_platform = plan.runtime_platform.clone();
     s.database_placement = plan.database_placement.clone();
     s.deployment_mode = plan.deployment_mode.clone();
     s.region = plan.region.clone();
-    s.resource_group = Some(plan.resource_group.clone());
+    s.resource_group = if rg_is_custom {
+        Some(plan.resource_group.clone())
+    } else {
+        None
+    };
+    s.stencil_profile_json = restored_stencil.clone();
+    s.stencil_profile_summary = restored_stencil.as_deref().and_then(|raw| {
+        fdai_contracts::console_menu_catalog::parse_stencil_profile_json(raw)
+            .ok()
+            .and_then(|parsed| {
+                let summary =
+                    fdai_contracts::console_menu_catalog::compute_profile_validation_summary(
+                        &parsed,
+                    );
+                serde_json::to_value(&summary).ok()
+            })
+    });
     s.resource_tags = if !ckpt.resource_tags.is_empty() {
         ckpt.resource_tags.clone()
     } else {
@@ -755,6 +881,8 @@ exit 0
             console_entra_app_id: None,
             console_owner_id: None,
             resource_tags: std::collections::BTreeMap::new(),
+            stencil_profile_json: None,
+            resource_group_is_custom: true,
             logs: Vec::new(),
         };
         std::fs::write(

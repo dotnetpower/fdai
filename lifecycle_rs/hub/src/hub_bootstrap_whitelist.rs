@@ -217,7 +217,14 @@ fn extract_host_from_url(url: &str) -> String {
         .strip_prefix("https://")
         .or_else(|| trimmed.strip_prefix("http://"))
         .unwrap_or(trimmed);
-    let host_port = no_scheme.split('/').next().unwrap_or(no_scheme);
+    let authority = no_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or(no_scheme);
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    if let Some(rest) = host_port.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest).to_string();
+    }
     host_port.split(':').next().unwrap_or(host_port).to_string()
 }
 

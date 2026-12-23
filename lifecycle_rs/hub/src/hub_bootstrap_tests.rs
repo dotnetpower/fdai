@@ -1010,12 +1010,24 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         let _ = fdai_http_runtime::axum::serve(listener, app).await;
     });
     let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+    let st_req = HyperRequest::builder()
+        .method("GET")
+        .uri(format!("http://127.0.0.1:{port}/setup/api/status"))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let st_resp = client.request(st_req).await.unwrap();
+    let st_body = st_resp.into_body().collect().await.unwrap().to_bytes();
+    let csrf_np = serde_json::from_slice::<Value>(&st_body).unwrap()["csrf_token"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let req = HyperRequest::builder()
         .method("POST")
         .uri(format!("http://127.0.0.1:{port}/setup/api/naming/preview"))
         .header("origin", format!("http://127.0.0.1:{port}"))
         .header("sec-fetch-site", "same-origin")
         .header("content-type", "application/json")
+        .header("x-fdai-csrf", csrf_np)
         .body(Full::new(Bytes::from(
             json!({
                 "runtime_platform": "container-apps",
@@ -1657,7 +1669,7 @@ async fn setup_api_flows_private_endpoint_mode_through_plan_digest_and_dry_run()
     let (prev_code, preview) = send(
         "POST",
         "/setup/api/naming/preview",
-        vec![("origin", origin.clone())],
+        vec![("origin", origin.clone()), ("x-fdai-csrf", csrf.clone())],
         Some(
             json!({
                 "runtime_platform": "aks",

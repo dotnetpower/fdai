@@ -7,6 +7,16 @@
   const onNavigate = typeof options.onNavigate === "function" ? options.onNavigate : null;
   const onArchChange = typeof options.onArchChange === "function" ? options.onArchChange : null;
   const onStatusChange = typeof options.onStatusChange === "function" ? options.onStatusChange : null;
+  const fetchImpl = typeof options.fetchImpl === "function" ? options.fetchImpl : fetch;
+  const escapeAttrValue = (val) => {
+    const s = String(val ?? "");
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") return CSS.escape(s);
+    return s.replace(/["\\]/g, "\\$&");
+  };
+  const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+  const EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
+  const isValidConsoleEntraAppId = (val) => !val || UUID_RE.test(val);
+  const isValidConsoleOwnerId = (val) => !val || UUID_RE.test(val) || EMAIL_RE.test(val);
   const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const listenerOpts = abortCtrl ? { signal: abortCtrl.signal } : undefined;
   let destroyed = false;
@@ -240,6 +250,7 @@
     abortPrompt: "Type ABORT to safely interrupt the bootstrap session:",
     abortConfirmBtn: "Confirm abort", abortCancelBtn: "Cancel",
     tooLarge: "The request exceeds 16 KiB. Shorten the supplied input.",
+    tooLargeAction: "The request exceeds 300 KiB. Shorten the supplied input or use a smaller Stencil JSON file.",
     invalidKey: "Provide only a public PEM key, no larger than 4 KiB. Private keys and credentials are not accepted.",
     invalidCost: "Enter a positive whole-number monthly cost ceiling in USD.",
     keyRead: "The public key file could not be read. Choose a readable public PEM file.",
@@ -565,6 +576,7 @@
     invalid: "Hub가 유효하지 않은 상태를 반환했습니다. 유효한 상태를 받기 전에는 작업을 실행할 수 없습니다.",
     requestFailed: "Hub가 요청을 거절했습니다. 상태를 새로 고치고 보고된 문제를 점검하세요.",
     tooLarge: "요청이 16 KiB를 초과했습니다. 입력 내용을 줄이세요.",
+    tooLargeAction: "요청이 300 KiB를 초과했습니다. 입력 내용을 줄이거나 더 작은 Stencil JSON 파일을 사용하세요.",
     invalidKey: "최대 4 KiB의 공개 PEM 키만 입력하세요. 개인 키와 자격 증명은 허용되지 않습니다.",
     invalidCost: "월 비용 상한을 양의 정수로 입력하세요. 단위는 USD입니다.",
     keyRead: "공개 키 파일을 읽을 수 없습니다. 읽을 수 있는 공개 PEM 파일을 선택하세요.",
@@ -634,34 +646,60 @@
   let userPickedLocale = savedLocale === "ko" || savedLocale === "en";
   let locale = userPickedLocale ? savedLocale : "en";
   const defaultDbModeForRuntime = rt => (rt === "container-apps" ? "self-hosted" : "managed");
+  const dbModeFromPlacement = placement => {
+    if (placement === "postgres-flex") return "managed";
+    if (placement === "postgres-aca" || placement === "postgres-aks") return "self-hosted";
+    return "";
+  };
   const applyDatabaseMode = mode => {
-    const dbInput = qs(`input[name="database-mode"][value="${mode}"]`);
+    const dbInput = qs(`input[name="database-mode"][value="${escapeAttrValue(mode)}"]`);
     if (dbInput) {
       dbInput.checked = true;
       if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", mode === "managed");
       if ($("card-db-self-hosted")) $("card-db-self-hosted").classList.toggle("is-selected", mode === "self-hosted");
     }
   };
-  const qRuntime = initialQuery.get("runtime");
-  if (qRuntime === "aks" || qRuntime === "container-apps") {
-    const rtInput = qs(`input[name="runtime-platform"][value="${qRuntime}"]`);
+  const applyRuntimePlatform = rt => {
+    if (rt !== "aks" && rt !== "container-apps") return;
+    const rtInput = qs(`input[name="runtime-platform"][value="${escapeAttrValue(rt)}"]`);
     if (rtInput) {
       rtInput.checked = true;
-      if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", qRuntime === "aks");
-      if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", qRuntime === "container-apps");
+      if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", rt === "aks");
+      if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", rt === "container-apps");
     }
+  };
+  const qTarget = initialQuery.get("target");
+  let installTargetManuallyEdited = false;
+  if (qTarget === "console" || qTarget === "lifecycle-hub") {
+    const targetInput = qs(`input[name="install-target"][value="${escapeAttrValue(qTarget)}"]`);
+    if (targetInput) {
+      targetInput.checked = true;
+      installTargetManuallyEdited = true;
+    }
+  }
+  const qRuntime = initialQuery.get("runtime");
+  let runtimeManuallyEdited = false;
+  if (qRuntime === "aks" || qRuntime === "container-apps") {
+    applyRuntimePlatform(qRuntime);
+    runtimeManuallyEdited = true;
   }
   const activeInitialRuntime = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
   const qDb = initialQuery.get("database");
+  let dbManuallyEdited = false;
   if (qDb === "managed" || qDb === "self-hosted") {
     applyDatabaseMode(qDb);
+    dbManuallyEdited = true;
   } else {
     applyDatabaseMode(defaultDbModeForRuntime(activeInitialRuntime));
   }
   const qEdition = initialQuery.get("edition");
+  let editionManuallyEdited = false;
   if (qEdition && $("edition-select")) {
     const hasOpt = Array.from($("edition-select").options).some(opt => opt.value === qEdition);
-    if (hasOpt) $("edition-select").value = qEdition;
+    if (hasOpt) {
+      $("edition-select").value = qEdition;
+      editionManuallyEdited = true;
+    }
   }
   const rawQueryRegion = (initialQuery.get("region") || "").trim().toLowerCase();
   const qRegion = /^[a-z0-9]{2,32}$/.test(rawQueryRegion) ? rawQueryRegion : "";
@@ -1381,6 +1419,7 @@
     postgres: 63, entra_app: 120,
   };
   let networkModeTouched = false;
+  let preservedConsoleAllowedCidrs = "";
   function getSelectedNetworkMode() {
     return qs('input[name="network-access-mode"]:checked')?.value || status?.guided_profile?.network_access_mode || "public";
   }
@@ -1434,7 +1473,7 @@
   function syncNetworkAccessUi() {
     const srvMode = status?.guided_profile?.network_access_mode || "public";
     if (!networkModeTouched) {
-      const radio = qs(`input[name="network-access-mode"][value="${srvMode}"]`);
+      const radio = qs(`input[name="network-access-mode"][value="${escapeAttrValue(srvMode)}"]`);
       if (radio) radio.checked = true;
       const dnsModeEl = $("private-dns-mode");
       if (dnsModeEl && document.activeElement !== dnsModeEl) {
@@ -1446,7 +1485,15 @@
       }
       const cidrsInp = $("console-allowed-cidrs");
       if (cidrsInp && document.activeElement !== cidrsInp) {
-        cidrsInp.value = status?.guided_profile?.console_allowed_cidrs || "";
+        const srvCidrs = (status?.guided_profile?.console_allowed_cidrs || "").trim();
+        if (srvCidrs) {
+          cidrsInp.value = srvCidrs;
+          preservedConsoleAllowedCidrs = srvCidrs;
+        } else if (preservedConsoleAllowedCidrs) {
+          cidrsInp.value = preservedConsoleAllowedCidrs;
+        } else if (!cidrsInp.value) {
+          cidrsInp.value = "";
+        }
       }
     }
     const mode = getSelectedNetworkMode();
@@ -1516,13 +1563,13 @@
     if ($("naming-delimiter")) $("naming-delimiter").value = typeof srv.delimiter === "string" ? srv.delimiter : "-";
     if (srv.type_codes && typeof srv.type_codes === "object") {
       for (const [k, v] of Object.entries(srv.type_codes)) {
-        const el = qs(`input[data-tc="${k}"]`);
+        const el = qs(`input[data-tc="${escapeAttrValue(k)}"]`);
         if (el && v) el.value = v;
       }
     }
     if (srv.templates && typeof srv.templates === "object") {
       for (const [k, v] of Object.entries(srv.templates)) {
-        const el = qs(`input[data-tpl="${k}"]`);
+        const el = qs(`input[data-tpl="${escapeAttrValue(k)}"]`);
         if (el && typeof v === "string") el.value = v;
       }
     }
@@ -2472,7 +2519,7 @@
         updateLenCell(val);
         const nextRows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
         for (const nr of nextRows) {
-          const rowInp = tbody.querySelector(`input[data-resource-key="${nr.key}"]`);
+          const rowInp = tbody.querySelector(`input[data-resource-key="${escapeAttrValue(nr.key)}"]`);
           const trEl = rowInp?.closest("tr");
           const rowStat = trEl?.lastElementChild;
           if (rowInp) rowInp.setAttribute("aria-invalid", nr.valid ? "false" : "true");
@@ -2657,6 +2704,65 @@
       .filter(([k, v]) => typeof k === "string" && k.trim() && typeof v === "string" && v.trim())
       .map(([k, v]) => `${k.trim()}=${v.trim()}`)
       .join(", ");
+  }
+  function syncGuidedProfileControls() {
+    const profile = status?.guided_profile;
+    if (!profile) return;
+    let targetChanged = false;
+    if (!installTargetManuallyEdited && (profile.install_target === "lifecycle-hub" || profile.install_target === "console")) {
+      const targetRadio = qs(`input[name="install-target"][value="${escapeAttrValue(profile.install_target)}"]`);
+      if (targetRadio && !targetRadio.checked) {
+        targetRadio.checked = true;
+        targetChanged = true;
+      }
+    }
+    if (!runtimeManuallyEdited && (profile.runtime_platform === "aks" || profile.runtime_platform === "container-apps")) {
+      applyRuntimePlatform(profile.runtime_platform);
+    }
+    if (!dbManuallyEdited) {
+      const srvDbMode = dbModeFromPlacement(profile.database_placement);
+      if (srvDbMode) applyDatabaseMode(srvDbMode);
+    }
+    if (!editionManuallyEdited && typeof profile.edition === "string" && profile.edition && $("edition-select")) {
+      const sel = $("edition-select");
+      if (document.activeElement !== sel && Array.from(sel.options).some(opt => opt.value === profile.edition)) {
+        sel.value = profile.edition;
+      }
+    }
+    if (targetChanged) {
+      syncInstallTargetUi();
+    }
+  }
+  function hydrateControlsFromVerifiedDryRun() {
+    const profile = status?.guided_profile || {};
+    const decision = status?.last_decision || {};
+    const exec = status?.execution || {};
+    const verifiedTarget = decision.install_target || profile.install_target;
+    if (verifiedTarget === "lifecycle-hub" || verifiedTarget === "console") {
+      const targetRadio = qs(`input[name="install-target"][value="${escapeAttrValue(verifiedTarget)}"]`);
+      if (targetRadio) targetRadio.checked = true;
+      installTargetManuallyEdited = false;
+    }
+    const verifiedRuntime = exec.runtime_platform || decision.runtime_platform || profile.runtime_platform;
+    if (verifiedRuntime === "aks" || verifiedRuntime === "container-apps") {
+      applyRuntimePlatform(verifiedRuntime);
+      runtimeManuallyEdited = false;
+    }
+    const verifiedDbMode = dbModeFromPlacement(exec.database_placement || decision.database_placement || profile.database_placement);
+    if (verifiedDbMode) {
+      applyDatabaseMode(verifiedDbMode);
+      dbManuallyEdited = false;
+    }
+    const verifiedEdition = decision.edition || profile.edition;
+    if (typeof verifiedEdition === "string" && verifiedEdition && $("edition-select")) {
+      const sel = $("edition-select");
+      if (Array.from(sel.options).some(opt => opt.value === verifiedEdition)) {
+        sel.value = verifiedEdition;
+        editionManuallyEdited = false;
+      }
+    }
+    syncInstallTargetUi();
+    syncNetworkAccessUi();
   }
   function getSelectedInstallTarget() {
     return qs('input[name="install-target"]:checked')?.value || "console";
@@ -3448,11 +3554,11 @@
     $("configuration-fields").disabled = !fresh || !hasAccounts;
     if ($("install")) {
       const isHub = getSelectedInstallTarget() === "lifecycle-hub";
-      const runtimeVal = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+      const runtimeVal = isHub ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
       const rgOk = isValidResourceGroup($("resource-group")?.value || "");
-      const vnetOk = isHub || (isValidVnetName($("vnet-name")?.value || "") && isValidVnetCidr($("vnet-cidr")?.value || ""));
+      const vnetOk = isValidVnetName($("vnet-name")?.value || "") && isValidVnetCidr($("vnet-cidr")?.value || "");
       const namingOk = isHub || isNamingValidNow();
-      const privateNetOk = isHub || isPrivateNetworkValidNow(runtimeVal);
+      const privateNetOk = isPrivateNetworkValidNow(runtimeVal);
       $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk;
     }
     $("refresh").disabled = loading;
@@ -3518,7 +3624,7 @@
   function resolveNaturalStep(phase, hasAccounts) {
     const ready = connected && phase === "ready" && status?.deployment_ready === true;
     const inReviewOrApply = ["review", "blocked", "failed", "interrupted", "unverified"].includes(phase) ||
-      (phase === "working" && ["install", "resume"].includes(status?.action));
+      (phase === "working" && ["install", "resume", "bind_hub_entra"].includes(status?.action));
     if (ready) return 4;
     if (inReviewOrApply) return 3;
     if (hasAccounts) return 2;
@@ -3528,7 +3634,7 @@
     const working = phase === "working";
     const ready = connected && phase === "ready" && status?.deployment_ready === true;
     const hasReviewOrRun = ["review", "blocked", "failed", "interrupted", "unverified"].includes(phase) ||
-      (phase === "working" && ["install", "resume"].includes(status?.action)) || ready;
+      (phase === "working" && ["install", "resume", "bind_hub_entra"].includes(status?.action)) || ready;
     if (working) return stepNum === 1 || stepNum === 2 || stepNum === 3;
     if (stepNum === 1) return true;
     if (stepNum === 2) return hasAccounts || hasReviewOrRun;
@@ -3536,20 +3642,42 @@
     if (stepNum === 4) return ready;
     return false;
   }
+  function hasRetainedCheckpoint() {
+    return ["failed", "blocked", "interrupted"].includes(status?.phase) &&
+      Boolean(status?.telemetry?.resume_checkpoint?.can_resume_in_place);
+  }
+  function confirmDestructiveReset() {
+    if (!hasRetainedCheckpoint()) return true;
+    if (typeof window.confirm !== "function") return true;
+    const ckpt = status?.telemetry?.resume_checkpoint;
+    const doneN = Number(ckpt?.completed_count || 0);
+    const totalN = Number(ckpt?.total_stages || 0);
+    const msg = locale === "ko"
+      ? `저장된 중단 체크포인트(${doneN}/${totalN}단계 완료)가 삭제되고 처음부터 다시 설정하게 됩니다. 계속해서 설정을 초기화할까요?`
+      : `This will discard the retained resume checkpoint (${doneN}/${totalN} stages completed) and reset your deployment configuration. Continue?`;
+    return window.confirm(msg);
+  }
+  function capturePreservedAllowedCidrs() {
+    const currentVal = ($("console-allowed-cidrs")?.value || status?.guided_profile?.console_allowed_cidrs || "").trim();
+    if (currentVal) preservedConsoleAllowedCidrs = currentVal;
+  }
   function navigateToStep(targetStep) {
-    if (!status) return;
+    if (!status) return false;
     const phase = status.phase || "idle";
     const hasAccounts = Array.isArray(status.accounts) && status.accounts.length > 0;
-    if (!isStepReachable(targetStep, phase, hasAccounts)) return;
+    if (!isStepReachable(targetStep, phase, hasAccounts)) return false;
     if (phase === "review" && targetStep < 3) {
       pendingBackTarget = targetStep;
       decide(false);
-      return;
+      return true;
     }
     if (["unverified", "blocked", "failed", "interrupted"].includes(phase) && targetStep === 2 && status.request_id) {
+      if (!confirmDestructiveReset()) return false;
+      capturePreservedAllowedCidrs();
+      pendingLiveIntent = false;
       pendingBackTarget = 2;
       action("reset");
-      return;
+      return true;
     }
     const layout = $("wizard-layout");
     if (layout) layout.dataset.stepDir = targetStep >= activeStep ? "forward" : "backward";
@@ -3557,6 +3685,7 @@
     activeStep = targetStep;
     updateStepper(phase);
     controls();
+    return true;
   }
   function renderReviewTargetBlueprint(review) {
     const target = review?.target || {};
@@ -4001,6 +4130,7 @@
       }
     }
     $("console-unavailable").hidden = Boolean(url);
+    syncGuidedProfileControls();
     controls();
     renderTelemetryAndArch();
     updateEditionHint();
@@ -4363,11 +4493,14 @@
     if (body !== undefined) {
       options.method = "POST";
       options.body = JSON.stringify(body);
-      if (new TextEncoder().encode(options.body).byteLength > 16384) throw new Error(text("tooLarge"));
+      const maxBodyBytes = path === "actions" ? 300 * 1024 : 16384;
+      if (new TextEncoder().encode(options.body).byteLength > maxBodyBytes) {
+        throw new Error(text(path === "actions" ? "tooLargeAction" : "tooLarge"));
+      }
       options.headers = { "Content-Type": "application/json" };
       if (path !== "session") options.headers["X-FDAI-CSRF"] = csrf;
     }
-    const response = await fetch(`/setup/api/${path}`, options);
+    const response = await fetchImpl(`/setup/api/${path}`, options);
     let data;
     try { data = await response.json(); } catch { throw new Error(text("invalid")); }
     if (!response.ok) {
@@ -4449,6 +4582,7 @@
     try { await request(path, body); }
     catch (error) {
       pendingBackTarget = null;
+      pendingLiveIntent = false;
       const isTimeout = error instanceof TypeError || error.name === "TimeoutError";
       if (isReadOnlyRefresh && isTimeout) {
         timedOutReadOnly = true;
@@ -4472,9 +4606,10 @@
   let lastPfLogQueryKey = "";
   let lastPfRenderKey = "";
   let lastLogRenderText = "";
+  let preflightRequestSeq = 0;
 
   async function refreshPreflightAndLogs(force = false) {
-    if (!connected) return;
+    if (destroyed || !connected) return;
     const lvl = $("log-level-filter")?.value || "all";
     const queryKey = JSON.stringify([
       status?.phase, status?.log_count, status?.accounts?.length || 0,
@@ -4487,8 +4622,10 @@
     ]);
     if (!force && queryKey === lastPfLogQueryKey) return;
     lastPfLogQueryKey = queryKey;
+    const reqSeq = ++preflightRequestSeq;
     try {
       const pf = await request(force ? "preflight?refresh=1" : "preflight");
+      if (destroyed || reqSeq !== preflightRequestSeq) return;
       lastPreflight = pf;
       const pfKey = JSON.stringify([locale, pf.toolchain, pf.toolchain_meta || null, pf.checks]);
       if (pfKey !== lastPfRenderKey) {
@@ -4637,7 +4774,7 @@
                       const patch = {};
                       if (hasNetOverride) {
                         patch.network_access_mode = polOv.network_access_mode;
-                        const radio = qs(`input[name="network-access-mode"][value="${polOv.network_access_mode}"]`);
+                        const radio = qs(`input[name="network-access-mode"][value="${escapeAttrValue(polOv.network_access_mode)}"]`);
                         if (radio) {
                           radio.checked = true;
                           radio.dispatchEvent(new Event("change", { bubbles: true }));
@@ -4667,13 +4804,13 @@
                     ? `필수 태그 입력란에 채우기 (${detectedPolicyRequiredTags.join(", ")})`
                     : `Prefill required tags (${detectedPolicyRequiredTags.join(", ")})`;
                   tagBtn.addEventListener("click", () => {
+                    if (!navigateToStep(2)) return;
                     const inp = $("resource-tags");
                     if (inp) {
                       tagsManuallyEdited = true;
                       inp.value = mergeTagKeysIntoTemplate(inp.value, detectedPolicyRequiredTags);
                       inp.focus();
                     }
-                    navigateToStep(2);
                   });
                   polRow.append(tagBtn);
                 }
@@ -4733,8 +4870,10 @@
       }
       renderDryRunPreflightAlerts();
     } catch { /* ignore transient preflight errors */ }
+    if (destroyed || reqSeq !== preflightRequestSeq) return;
     try {
       const data = await request(`logs?level=${encodeURIComponent(lvl)}`);
+      if (destroyed || reqSeq !== preflightRequestSeq) return;
       lastLogs = Array.isArray(data.entries) ? data.entries : [];
       const nextText = lastLogs
         .map(e => `[${e.timestamp}] [${String(e.level || "info").toUpperCase()}] [${e.stage}] ${e.message}`)
@@ -4983,7 +5122,12 @@
       }
     }, listenerOpts);
   }
-  if ($("edition-select")) $("edition-select").addEventListener("change", updateEditionHint);
+  if ($("edition-select")) {
+    $("edition-select").addEventListener("change", () => {
+      editionManuallyEdited = true;
+      updateEditionHint();
+    });
+  }
   if ($("stencil-profile-file")) {
     $("stencil-profile-file").addEventListener("change", async (ev) => {
       const file = ev.target?.files?.[0], stEl = $("stencil-file-status");
@@ -5246,6 +5390,7 @@
   if ($("console-allowed-cidrs")) {
     $("console-allowed-cidrs").addEventListener("input", () => {
       networkModeTouched = true;
+      preservedConsoleAllowedCidrs = ($("console-allowed-cidrs")?.value || "").trim();
       syncNetworkAccessUi();
       renderTelemetryAndArch();
       controls();
@@ -5447,13 +5592,14 @@
   }
 
   function submitTargetPlan() {
+    const abortSubmit = () => { pendingLiveIntent = false; };
     const installTarget = getSelectedInstallTarget();
     const isHubTarget = installTarget === "lifecycle-hub";
     const runtimePlatform = isHubTarget ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
     const dbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(runtimePlatform);
     const edition = $("edition-select")?.value || "lite-observe-alert";
     const subscriptionId = status?.accounts?.[0]?.id;
-    if (typeof subscriptionId !== "string") return notice("signInFirst");
+    if (typeof subscriptionId !== "string") { abortSubmit(); return notice("signInFirst"); }
     const regionVal = resolveActiveRegion();
     const rgInputVal = $("resource-group") ? $("resource-group").value.trim() : "";
     if (!isValidResourceGroup(rgInputVal)) {
@@ -5462,6 +5608,7 @@
         $("rg-error").textContent = text("invalidResourceGroup");
       }
       if ($("resource-group")) $("resource-group").focus();
+      abortSubmit();
       return;
     }
     const tagsInputVal = $("resource-tags") ? $("resource-tags").value.trim() : "";
@@ -5471,11 +5618,66 @@
         $("resource-tags-error").textContent = text("invalidResourceTags");
       }
       if ($("resource-tags")) $("resource-tags").focus();
+      abortSubmit();
       return;
     }
     if ($("resource-tags-error")) $("resource-tags-error").hidden = true;
+    const vnetNameVal = $("vnet-name") ? $("vnet-name").value.trim() : "";
+    const vnetCidrVal = $("vnet-cidr") ? $("vnet-cidr").value.trim() : "";
+    const vnetErr = $("vnet-error");
+    const cidrOk = isValidVnetCidr(vnetCidrVal);
+    const nameOk = isValidVnetName(vnetNameVal);
+    if (!cidrOk || !nameOk) {
+      if (vnetErr) {
+        vnetErr.hidden = false;
+        vnetErr.textContent = text(!cidrOk ? "invalidVnetCidr" : "invalidVnetName");
+      }
+      if (!nameOk && $("vnet-name")) $("vnet-name").focus();
+      else if ($("vnet-cidr")) $("vnet-cidr").focus();
+      abortSubmit();
+      return;
+    }
+    if (vnetErr) vnetErr.hidden = true;
+    const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
+    const submitVnetName = vnetManuallyEdited ? vnetNameVal : "";
+    const networkAccessMode = getSelectedNetworkMode();
+    const privateDnsMode = $("private-dns-mode")?.value || "auto";
+    const privateDnsRg = ($("private-dns-rg")?.value || "").trim();
+    const consoleAllowedCidrs = ($("console-allowed-cidrs")?.value || "").trim();
+    const privateNetErr = $("private-net-error");
+    if (networkAccessMode !== "public") {
+      if (runtimePlatform === "aks" && vnetCidrVal) {
+        const prefixLen = Number(vnetCidrVal.split("/")[1]);
+        if (prefixLen > 24) {
+          if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("aksPrivateCidrTooSmall"); }
+          if ($("vnet-cidr")) $("vnet-cidr").focus();
+          abortSubmit();
+          return;
+        }
+      }
+      if (privateDnsMode === "existing" && !isValidResourceGroup(privateDnsRg)) {
+        if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidPrivateDnsRg"); }
+        if ($("private-dns-rg")) $("private-dns-rg").focus();
+        abortSubmit();
+        return;
+      }
+      if (networkAccessMode === "private-backends" && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {
+        if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidAllowedCidrs"); }
+        if ($("console-allowed-cidrs")) $("console-allowed-cidrs").focus();
+        abortSubmit();
+        return;
+      }
+    }
+    if (privateNetErr) privateNetErr.hidden = true;
+    const commonNetworkPayload = {
+      vnet_name: submitVnetName,
+      vnet_cidr: vnetCidrVal,
+      network_access_mode: networkAccessMode,
+      private_dns_mode: privateDnsMode,
+      private_dns_resource_group: privateDnsMode === "existing" ? privateDnsRg : "",
+      console_allowed_cidrs: networkAccessMode === "private-backends" ? consoleAllowedCidrs : "",
+    };
     if (isHubTarget) {
-      const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
       const hubPayload = {
         install_target: "lifecycle-hub",
         runtime_platform: "container-apps",
@@ -5483,6 +5685,7 @@
         subscription_id: subscriptionId,
         default_lang: locale,
         resource_tags: tagsInputVal,
+        ...commonNetworkPayload,
       };
       if (regionVal) hubPayload.region = regionVal;
       if (rgManuallyEdited && rgInputVal && rgInputVal !== autoDefaultRg) {
@@ -5502,21 +5705,6 @@
       if (hubOids) hubPayload.hub_entra_operator_ids = hubOids;
       return action("install", hubPayload);
     }
-    const vnetNameVal = $("vnet-name") ? $("vnet-name").value.trim() : "";
-    const vnetCidrVal = $("vnet-cidr") ? $("vnet-cidr").value.trim() : "";
-    const vnetErr = $("vnet-error");
-    const cidrOk = isValidVnetCidr(vnetCidrVal);
-    const nameOk = isValidVnetName(vnetNameVal);
-    if (!cidrOk || !nameOk) {
-      if (vnetErr) {
-        vnetErr.hidden = false;
-        vnetErr.textContent = text(!cidrOk ? "invalidVnetCidr" : "invalidVnetName");
-      }
-      if (!nameOk && $("vnet-name")) $("vnet-name").focus();
-      else if ($("vnet-cidr")) $("vnet-cidr").focus();
-      return;
-    }
-    if (vnetErr) vnetErr.hidden = true;
     const namingCfg = readNamingConfigFromUi();
     if (!isNamingValidNow()) {
       if ($("naming-error")) {
@@ -5524,57 +5712,30 @@
         $("naming-error").textContent = text("invalidPlannedNames");
       }
       if ($("naming-disclosure")) $("naming-disclosure").open = true;
+      abortSubmit();
       return;
     }
-    const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
-    const submitVnetName = vnetManuallyEdited ? vnetNameVal : "";
-    const networkAccessMode = getSelectedNetworkMode();
-    const privateDnsMode = $("private-dns-mode")?.value || "auto";
-    const privateDnsRg = ($("private-dns-rg")?.value || "").trim();
-    const consoleAllowedCidrs = ($("console-allowed-cidrs")?.value || "").trim();
-    const privateNetErr = $("private-net-error");
-    if (networkAccessMode !== "public") {
-      if (runtimePlatform === "aks" && vnetCidrVal) {
-        const prefixLen = Number(vnetCidrVal.split("/")[1]);
-        if (prefixLen > 24) {
-          if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("aksPrivateCidrTooSmall"); }
-          if ($("vnet-cidr")) $("vnet-cidr").focus();
-          return;
-        }
-      }
-      if (privateDnsMode === "existing" && !isValidResourceGroup(privateDnsRg)) {
-        if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidPrivateDnsRg"); }
-        if ($("private-dns-rg")) $("private-dns-rg").focus();
-        return;
-      }
-      if (networkAccessMode === "private-backends" && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {
-        if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidAllowedCidrs"); }
-        if ($("console-allowed-cidrs")) $("console-allowed-cidrs").focus();
-        return;
-      }
-    }
-    if (privateNetErr) privateNetErr.hidden = true;
     const consoleEntraAppId = ($("console-entra-app-id")?.value || "").trim();
     const consoleEntraErr = $("console-entra-app-id-error");
-    if (consoleEntraAppId && !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(consoleEntraAppId)) {
+    if (!isValidConsoleEntraAppId(consoleEntraAppId)) {
       if (consoleEntraErr) {
         consoleEntraErr.textContent = text("invalidConsoleEntraAppId");
         consoleEntraErr.hidden = false;
       }
       $("console-entra-app-id")?.focus();
+      abortSubmit();
       return;
     }
     if (consoleEntraErr) consoleEntraErr.hidden = true;
     const consoleOwnerId = ($("console-owner-id")?.value || "").trim();
     const consoleOwnerErr = $("console-owner-id-error");
-    const ownerUuidOk = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(consoleOwnerId);
-    const ownerEmailOk = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(consoleOwnerId);
-    if (consoleOwnerId && !ownerUuidOk && !ownerEmailOk) {
+    if (!isValidConsoleOwnerId(consoleOwnerId)) {
       if (consoleOwnerErr) {
         consoleOwnerErr.textContent = text("invalidConsoleOwnerId");
         consoleOwnerErr.hidden = false;
       }
       $("console-owner-id")?.focus();
+      abortSubmit();
       return;
     }
     if (consoleOwnerErr) consoleOwnerErr.hidden = true;
@@ -5584,12 +5745,7 @@
       subscription_id: subscriptionId,
       edition,
       default_lang: locale,
-      vnet_name: submitVnetName,
-      vnet_cidr: vnetCidrVal,
-      network_access_mode: networkAccessMode,
-      private_dns_mode: privateDnsMode,
-      private_dns_resource_group: privateDnsMode === "existing" ? privateDnsRg : "",
-      console_allowed_cidrs: networkAccessMode === "private-backends" ? consoleAllowedCidrs : "",
+      ...commonNetworkPayload,
       console_entra_app_id: consoleEntraAppId || "",
       console_owner_id: consoleOwnerId || "",
       resource_tags: tagsInputVal,
@@ -5610,7 +5766,7 @@
     }
     if (dbMode === "self-hosted") {
       payload.database_placement = runtimePlatform === "container-apps" ? "postgres-aca" : "postgres-aks";
-    } else if (runtimePlatform === "container-apps") {
+    } else {
       payload.database_placement = "postgres-flex";
     }
     action("install", payload);
@@ -5621,6 +5777,7 @@
   });
   root.querySelectorAll('input[name="install-target"]').forEach(el => {
     el.addEventListener("change", () => {
+      installTargetManuallyEdited = true;
       rgManuallyEdited = false;
       rgResetToAuto = false;
       syncInstallTargetUi();
@@ -5676,8 +5833,44 @@
       copyWithFeedback("copy-console-url", safeConsole(status?.console_url), "copiedConsoleUrl", isHub ? "copyLifecycleHubUrl" : "copyConsoleUrl");
     });
   }
+  function resetClientFormState({ clearAllowedCidrs = false } = {}) {
+    if (clearAllowedCidrs) {
+      preservedConsoleAllowedCidrs = "";
+      if ($("console-allowed-cidrs")) $("console-allowed-cidrs").value = "";
+    } else {
+      capturePreservedAllowedCidrs();
+    }
+    pendingLiveIntent = false;
+    installTargetManuallyEdited = false;
+    runtimeManuallyEdited = false;
+    dbManuallyEdited = false;
+    editionManuallyEdited = false;
+    regionManuallyEdited = false;
+    networkModeTouched = false;
+    tagsManuallyEdited = false;
+    rgManuallyEdited = false;
+    rgResetToAuto = false;
+    vnetManuallyEdited = false;
+    vnetCidrManuallyEdited = false;
+    vnetResetToAuto = false;
+    namingTouched = false;
+    namingSyncedFromServer = false;
+    userPickedReleaseVersion = false;
+    recoveryTagsManuallyEdited = false;
+    recoveryRegionManuallyEdited = false;
+    recoveryNetworkManuallyEdited = false;
+    lastRecoveryTagDiagKey = "";
+    lastRecoveryExtraDiagKey = "";
+    for (const errId of ["recovery-tags-error", "resource-tags-error", "private-net-error", "rg-error", "vnet-error", "console-entra-app-id-error", "console-owner-id-error"]) {
+      if ($(errId)) {
+        $(errId).hidden = true;
+        $(errId).textContent = "";
+      }
+    }
+  }
   if ($("ready-new-install")) {
     $("ready-new-install").addEventListener("click", () => {
+      resetClientFormState({ clearAllowedCidrs: true });
       pendingBackTarget = 2;
       action("reset");
     });
@@ -5736,6 +5929,8 @@
   }
   qsa('input[name="runtime-platform"]').forEach(node => {
     node.addEventListener("change", () => {
+      runtimeManuallyEdited = true;
+      dbManuallyEdited = true;
       const val = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
       if ($("card-runtime-aks")) $("card-runtime-aks").classList.toggle("is-selected", val === "aks");
       if ($("card-runtime-aca")) $("card-runtime-aca").classList.toggle("is-selected", val === "container-apps");
@@ -5745,6 +5940,7 @@
   });
   qsa('input[name="database-mode"]').forEach(node => {
     node.addEventListener("change", () => {
+      dbManuallyEdited = true;
       const val = qs('input[name="database-mode"]:checked')?.value || "managed";
       if ($("card-db-managed")) $("card-db-managed").classList.toggle("is-selected", val === "managed");
       if ($("card-db-self-hosted")) $("card-db-self-hosted").classList.toggle("is-selected", val === "self-hosted");
@@ -5784,7 +5980,13 @@
     });
   });
   if ($("live-confirm-check")) $("live-confirm-check").addEventListener("change", controls);
-  if ($("dryrun-proceed-live")) $("dryrun-proceed-live").addEventListener("click", () => { pendingLiveIntent = true; submitTargetPlan(); });
+  if ($("dryrun-proceed-live")) {
+    $("dryrun-proceed-live").addEventListener("click", () => {
+      hydrateControlsFromVerifiedDryRun();
+      pendingLiveIntent = true;
+      submitTargetPlan();
+    });
+  }
   if ($("dryrun-view-logs")) {
     $("dryrun-view-logs").addEventListener("click", () => {
       openSupportLogDrawer();
@@ -5892,7 +6094,29 @@
   }
   function submitResumeWithInlineAdjustments() {
     const entraAppId = $("console-entra-app-id")?.value?.trim() || "";
+    const consoleEntraErr = $("console-entra-app-id-error");
+    if (!isValidConsoleEntraAppId(entraAppId)) {
+      if (consoleEntraErr) {
+        consoleEntraErr.textContent = text("invalidConsoleEntraAppId");
+        consoleEntraErr.hidden = false;
+      }
+      notice("invalidConsoleEntraAppId");
+      $("console-entra-app-id")?.focus();
+      return;
+    }
+    if (consoleEntraErr) consoleEntraErr.hidden = true;
     const consoleOwnerId = $("console-owner-id")?.value?.trim() || "";
+    const consoleOwnerErr = $("console-owner-id-error");
+    if (!isValidConsoleOwnerId(consoleOwnerId)) {
+      if (consoleOwnerErr) {
+        consoleOwnerErr.textContent = text("invalidConsoleOwnerId");
+        consoleOwnerErr.hidden = false;
+      }
+      notice("invalidConsoleOwnerId");
+      $("console-owner-id")?.focus();
+      return;
+    }
+    if (consoleOwnerErr) consoleOwnerErr.hidden = true;
     const resumePayload = {
       ...(entraAppId ? { console_entra_app_id: entraAppId } : {}),
       ...(consoleOwnerId ? { console_owner_id: consoleOwnerId } : {}),
@@ -5931,7 +6155,7 @@
     if (netRecBox && !netRecBox.hidden && $("recovery-network-mode")) {
       const recNet = $("recovery-network-mode").value.trim();
       if (recNet) {
-        const netRadio = qs(`input[name="network-access-mode"][value="${recNet}"]`);
+        const netRadio = qs(`input[name="network-access-mode"][value="${escapeAttrValue(recNet)}"]`);
         if (netRadio) {
           netRadio.checked = true;
           networkModeTouched = true;
@@ -5951,28 +6175,8 @@
   for (const name of ["accounts", "inspect", "reset"]) {
     if ($(name)) $(name).addEventListener("click", () => {
       if (name === "reset") {
-        regionManuallyEdited = false;
-        networkModeTouched = false;
-        tagsManuallyEdited = false;
-        rgManuallyEdited = false;
-        rgResetToAuto = false;
-        vnetManuallyEdited = false;
-        vnetCidrManuallyEdited = false;
-        vnetResetToAuto = false;
-        namingTouched = false;
-        namingSyncedFromServer = false;
-        userPickedReleaseVersion = false;
-        recoveryTagsManuallyEdited = false;
-        recoveryRegionManuallyEdited = false;
-        recoveryNetworkManuallyEdited = false;
-        lastRecoveryTagDiagKey = "";
-        lastRecoveryExtraDiagKey = "";
-        for (const errId of ["recovery-tags-error", "resource-tags-error", "private-net-error", "rg-error", "vnet-error"]) {
-          if ($(errId)) {
-            $(errId).hidden = true;
-            $(errId).textContent = "";
-          }
-        }
+        if (!confirmDestructiveReset()) return;
+        resetClientFormState({ clearAllowedCidrs: false });
       }
       action(name);
     });

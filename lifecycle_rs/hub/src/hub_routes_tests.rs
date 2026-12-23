@@ -215,6 +215,8 @@ async fn signed_plan_embeds_target_images_and_verifies_signed_agent_reports() {
             "reason_code": reason,
             "exact_plan_digest": exact_digest,
             "reported_at": ts,
+            "observed_schema_revision": 2,
+            "observed_health": "healthy",
         }));
         let sig = B64.encode(kp.sign(&signed_body).as_ref());
         let (rc, _) = send_req(
@@ -491,7 +493,7 @@ async fn catalog_diff_tracks_recalls_and_schema_widening_and_provision_rejects_b
             recalled: false,
         },
     ];
-    let diff = compute_catalog_diff(
+    let diff = crate::hub_catalog::compute_catalog_diff(
         Some(&cur),
         &next_rels,
         &BTreeMap::from([(String::from("RELEASE"), vec![String::from("0.5.1"), String::from("0.5.2")])]),
@@ -677,26 +679,29 @@ async fn edition_upgrade_enforces_maintenance_window_override_and_revokes_approv
     let pkcs8 = Ed25519KeyPair::generate_pkcs8(&rng).expect("keygen");
     let agent_kp = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("kp");
     let agent_pub_b64 = B64.encode(agent_kp.public_key().as_ref());
+    let agent_key_id = sha256_hex(agent_kp.public_key().as_ref())[..16].to_string();
 
     let inst_id = "site-window-test";
-    let _ = send_req(
+    let (ec_win, eb_win) = send_req(
         addr.port(),
         "POST",
         &format!("/v1/installations/{inst_id}/enrollment"),
         Some(json!({
-            "installation_key_id": "k-win",
+            "installation_key_id": agent_key_id,
             "installation_public_key_b64": agent_pub_b64,
             "channel": "RELEASE",
             "current_edition": "lite-observe-alert",
             "database_mode": "managed"
         }).to_string()),
     ).await;
-    let _ = send_req(
+    assert_eq!(ec_win, StatusCode::ACCEPTED, "{}", String::from_utf8_lossy(&eb_win));
+    let (ac_win, ab_win) = send_req(
         addr.port(),
         "POST",
         &format!("/v1/installations/{inst_id}/enrollment/approve"),
-        Some(json!({"installation_key_id": "k-win"}).to_string()),
+        Some(json!({"installation_key_id": agent_key_id}).to_string()),
     ).await;
+    assert_eq!(ac_win, StatusCode::OK, "{}", String::from_utf8_lossy(&ab_win));
 
     // Configure closed future maintenance window and pin agent public key
     {

@@ -128,18 +128,12 @@ impl EntraVerifier {
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[must_use]
     pub fn stale_keys_usable(&self, mut now: f64) -> bool {
-        self.initialized
+        false
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[allow(clippy::type_complexity)]
     pub fn refresh_for(&mut self, mut kid: String) -> Result<(), &'static str> {
-        let mut _while_guard: usize = 0;
-        while (true) && _while_guard < 10_000 {
-            _while_guard += 1;
-            break;
-        }
-        let _ = self.refresh().unwrap_or_else(|_| ());
-        Ok(())
+        Err("runtime_binding_required")
     }
     #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
     #[allow(clippy::type_complexity)]
@@ -147,7 +141,7 @@ impl EntraVerifier {
         if (((token.clone()).len() as i64)) > ((16_i64).saturating_mul(1024_i64)) {
             return Err("Access token is too large.");
         }
-        Ok(std::collections::BTreeMap::new())
+        Err("runtime_binding_required")
     }
 }
 
@@ -187,11 +181,10 @@ pub fn reject_constant(mut value: String) -> Result<String, &'static str> {
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]
 pub fn secure_app(mut app: String, mut config: Option<RemoteAuth>, mut vendor: bool, mut origin: Option<String>) -> Result<String, &'static str> {
-    if config.is_none() {
-        let Some(mut origin) = origin.clone() else { return Err("Remote serving requires an explicit HTTPS origin."); };
-        return Ok(app.clone());
+    if config.is_none() && origin.is_none() {
+        return Err("Remote serving requires an explicit HTTPS origin.");
     }
-    Ok(app.clone())
+    Err("runtime_binding_required")
 }
 
 #[allow(clippy::all, unused_variables, unused_mut, unused_parens, unused_assignments, unreachable_code)]

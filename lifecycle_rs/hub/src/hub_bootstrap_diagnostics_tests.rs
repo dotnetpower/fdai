@@ -920,7 +920,9 @@ fn embedded_deploy_script_hardens_self_hosted_postgres_readiness_delete_and_pass
         "self-hosted Postgres must reconcile POSTGRES_PASSWORD against existing PGDATA with retry after TCP startup while keeping docker-entrypoint.sh as PID 1"
     );
     assert!(
-        script.contains("PG_REV_RUN=") && script.contains("if [[ \"$PG_REV_RUN\" == \"Failed\" ]]; then"),
+        script.contains("PG_REV_RUN=")
+            && (script.contains("if [[ \"$PG_REV_RUN\" == \"Failed\" ]]; then")
+                || script.contains("if [[ \"${PG_REV_RUN:-}\" == \"Failed\" ]]; then")),
         "self-hosted Postgres readiness poll must fail fast when latest revision enters Failed runningState"
     );
     assert!(
@@ -994,4 +996,266 @@ ERROR: Self-hosted PostgreSQL Container App 'ca-fdai-postgres' did not reach a r
     let pg_diag = classify_bootstrap_failure(pg_ready_log);
     assert_eq!(pg_diag.category, "database_readiness_or_migration");
     assert!(pg_diag.retryable);
+}
+
+#[test]
+fn readonly_policy_inspector_detects_private_endpoint_shared_key_and_allowed_locations() {
+    use crate::hub_bootstrap_policy_inspector::inspect_policy_assignments_from_json;
+    let raw = json!([
+        {
+            "name": "deny-public-network-access",
+            "displayName": "Storage accounts should disable public network access",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+        },
+        {
+            "name": "enforce-pe-kv",
+            "displayName": "Key Vault should use Private Endpoint",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-prod"
+        },
+        {
+            "name": "deny-shared-key",
+            "displayName": "Storage accounts should prevent shared key access",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+        },
+        {
+            "name": "allowed-regions",
+            "displayName": "Allowed locations",
+            "enforcementMode": "Default",
+            "scope": "/providers/Microsoft.Management/managementGroups/mg-corp",
+            "parameters": {
+                "listOfAllowedLocations": {
+                    "value": ["koreacentral", "koreasouth"]
+                }
+            }
+        },
+        {
+            "name": "ignored-disabled-policy",
+            "displayName": "Disable public network access (audit only)",
+            "enforcementMode": "DoNotEnforce",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+        }
+    ]);
+
+    let report = inspect_policy_assignments_from_json(&raw);
+    assert_eq!(report.status, "measured");
+    assert_eq!(report.total_assignments_scanned, 5);
+    assert!(report.public_network_access_restricted);
+    assert!(report.private_endpoint_mandated);
+    assert!(report.shared_key_or_dataplane_restricted);
+    assert!(report.allowed_locations_restricted);
+    assert_eq!(report.allowed_locations, vec!["koreacentral", "koreasouth"]);
+    assert_eq!(report.constraints.len(), 4);
+    assert!(report.recommendations.len() >= 3);
+}
+
+#[test]
+fn readonly_policy_inspector_extracts_required_tags_from_builtin_and_korean_policies() {
+    use crate::hub_bootstrap_policy_inspector::inspect_policy_assignments_from_json;
+    let raw = json!([
+        {
+            "name": "require-rg-env-tag",
+            "displayName": "Require a tag on resource groups",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+            "parameters": { "tagName": { "value": "env" } }
+        },
+        {
+            "name": "require-rg-service-tag-ko",
+            "displayName": "리소스 그룹에 service 태그 필수",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+        },
+        {
+            "name": "9eb3494ab7a9459bb937e555",
+            "displayName": "Tag 입력 필수 = \"owner\", 값 입력 필수 = \"담당자 Name\" to Resourcegroups",
+            "enforcementMode": "Default",
+            "scope": "/providers/Microsoft.Management/managementGroups/mg-root",
+            "parameters": {}
+        }
+    ]);
+    let report = inspect_policy_assignments_from_json(&raw);
+    assert_eq!(report.status, "measured");
+    assert!(report.tag_or_naming_restricted);
+    assert_eq!(report.required_tags, vec!["env", "owner", "service"]);
+    assert!(report.recommendations.iter().any(|r| r.contains("env, owner, service")));
+    assert!(report.recommendations_ko.iter().any(|r| r.contains("env, owner, service")));
+}
+
+#[test]
+fn readonly_policy_inspector_detects_builtin_guids_and_multi_category_initiatives() {
+    use crate::hub_bootstrap_policy_inspector::inspect_policy_assignments_from_json;
+    let raw = json!([
+        {
+            "name": "corp-lz-initiative",
+            "displayName": "Enterprise Landing Zone Public Network Access & Tag Initiative",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+            "parameters": { "tagName": { "value": "costcenter" }, "effect": { "value": "Deny" } }
+        },
+        {
+            "name": "guid-only-https-storage",
+            "displayName": "AZ-SEC-001",
+            "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/404c3081-a854-4457-ae30-26a93ef643f9",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+            "parameters": { "effect": { "value": "Deny" } }
+        },
+        {
+            "name": "guid-only-subnet-nsg",
+            "displayName": "AZ-NET-002",
+            "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/e71308d3-144b-4262-b144-efdc3cc90517",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+        },
+        {
+            "name": "guid-only-aks-local-accounts",
+            "displayName": "AZ-AKS-003",
+            "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/1a5b4dca-0b6f-4cf5-907c-56316bc1bf3d",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
+        },
+        {
+            "name": "disabled-effect-assignment",
+            "displayName": "Storage defaultAction Deny (disabled)",
+            "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/2a1a9cdf-e04d-429a-8416-3bfb72a1b26f",
+            "enforcementMode": "Default",
+            "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
+            "parameters": { "effect": { "value": "Disabled" } }
+        }
+    ]);
+    let report = inspect_policy_assignments_from_json(&raw);
+    assert_eq!(report.status, "measured");
+    assert!(report.public_network_access_restricted);
+    assert!(report.tag_or_naming_restricted);
+    assert_eq!(report.required_tags, vec!["costcenter"]);
+    assert!(report.https_only_storage_mandated);
+    assert!(report.subnet_nsg_mandated);
+    assert!(report.aks_local_accounts_disabled);
+    assert!(report.local_auth_disabled_mandated);
+    assert!(!report.storage_default_deny_mandated, "Disabled effect assignment must be skipped");
+    assert!(report.has_any_constraint());
+    assert_eq!(
+        report
+            .constraints
+            .iter()
+            .find(|c| c.assignment_name == "guid-only-https-storage")
+            .and_then(|c| c.effect.as_deref()),
+        Some("Deny")
+    );
+}
+
+#[test]
+fn merges_custom_policy_definition_rule_allowed_tag_values_and_evaluates_plan() {
+    use crate::hub_bootstrap_policy_inspector::{
+        evaluate_plan_against_policy, inspect_policy_assignments_from_json,
+        merge_policy_definition_rule_into_inspection,
+    };
+    let assignments = json!([
+        {
+            "name": "9eb3494ab7a9459bb937e555",
+            "displayName": "Tag 입력 필수 = \"env\", 값 입력 필수 = \"운영환경 Name\" to Resourcegroups",
+            "enforcementMode": "Default",
+            "scope": "/providers/Microsoft.Management/managementGroups/mg-customer",
+            "policyDefinitionId": "/providers/Microsoft.Management/managementGroups/mg-customer/providers/Microsoft.Authorization/policyDefinitions/custom-env-tag",
+            "parameters": {}
+        }
+    ]);
+    let mut ins = inspect_policy_assignments_from_json(&assignments);
+    assert_eq!(ins.required_tags, vec!["env"]);
+    assert!(ins.allowed_tag_values.is_empty());
+
+    let custom_def = json!({
+        "properties": {
+            "policyRule": {
+                "if": {
+                    "allOf": [
+                        { "field": "type", "equals": "Microsoft.Resources/subscriptions/resourceGroups" },
+                        { "not": { "field": "tags['env']", "in": ["prd", "dev", "qas", "poc", "com"] } }
+                    ]
+                },
+                "then": { "effect": "deny" }
+            }
+        }
+    });
+    merge_policy_definition_rule_into_inspection(&mut ins, &custom_def, None);
+    assert_eq!(
+        ins.allowed_tag_values.get("env").cloned().unwrap_or_default(),
+        vec!["prd", "dev", "qas", "poc", "com"]
+    );
+
+    let audit_def = json!({
+        "properties": {
+            "policyRule": {
+                "if": { "field": "tags['costCenter']", "exists": "false" },
+                "then": { "effect": "audit" }
+            }
+        }
+    });
+    merge_policy_definition_rule_into_inspection(&mut ins, &audit_def, None);
+    assert!(!ins.required_tags.iter().any(|k| k.eq_ignore_ascii_case("costCenter")));
+
+    let mut prod_tags = std::collections::BTreeMap::new();
+    prod_tags.insert(String::from("env"), String::from("prod"));
+    prod_tags.insert(String::from("service"), String::from("fdai"));
+    let conflict = evaluate_plan_against_policy(
+        "koreacentral",
+        "production",
+        "console",
+        "private-backends",
+        &prod_tags,
+        &ins,
+    )
+    .expect("env=prod should be flagged during dry-run");
+    assert_eq!(conflict.category, "azure_policy_denied");
+    assert!(conflict.retryable);
+    assert_eq!(conflict.missing_tags, vec!["env"]);
+    assert_eq!(
+        conflict.allowed_tag_values.get("env").cloned().unwrap_or_default(),
+        vec!["prd", "dev", "qas", "poc", "com"]
+    );
+    assert!(conflict.remediation.contains("'prod'"));
+
+    let mut prd_tags = std::collections::BTreeMap::new();
+    prd_tags.insert(String::from("env"), String::from("prd"));
+    prd_tags.insert(String::from("service"), String::from("fdai"));
+    assert!(evaluate_plan_against_policy(
+        "koreacentral",
+        "production",
+        "console",
+        "private-backends",
+        &prd_tags,
+        &ins,
+    )
+    .is_none());
+
+    ins.allowed_locations_restricted = true;
+    ins.allowed_locations = vec![String::from("koreacentral"), String::from("koreasouth")];
+    let loc_conflict = evaluate_plan_against_policy(
+        "eastus",
+        "production",
+        "console",
+        "private-backends",
+        &prd_tags,
+        &ins,
+    )
+    .expect("disallowed region should be flagged");
+    assert_eq!(loc_conflict.allowed_locations, vec!["koreacentral", "koreasouth"]);
+
+    ins.public_network_access_restricted = true;
+    let net_conflict = evaluate_plan_against_policy(
+        "koreacentral",
+        "production",
+        "console",
+        "public",
+        &prd_tags,
+        &ins,
+    )
+    .expect("public network mode should be flagged when PNA policy active");
+    assert_eq!(
+        net_conflict.recommended_network_mode.as_deref(),
+        Some("private-backends")
+    );
 }

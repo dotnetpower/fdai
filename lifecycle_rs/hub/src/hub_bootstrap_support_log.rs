@@ -6,8 +6,7 @@
 //! pseudonymized per session so troubleshooting can still correlate mismatches without leaking PII.
 
 use super::*;
-use crate::hub_bootstrap_exec::redact_log_secrets;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 const MAX_SUPPORT_LOG_BYTES: usize = 16 * 1024;
 const MAX_EVENT_ENTRIES: usize = 60;
@@ -38,11 +37,18 @@ const AZURE_RESOURCE_SUFFIXES: &[&str] = &[
     ".azurecr.io",
     ".privatelink.blob.core.windows.net",
     ".blob.core.windows.net",
+    ".privatelink.file.core.windows.net",
+    ".file.core.windows.net",
     ".privatelink.azurecontainerapps.io",
     ".azurecontainerapps.io",
     ".azurewebsites.net",
     ".azmk8s.io",
     ".database.windows.net",
+    ".openai.azure.com",
+    ".services.ai.azure.com",
+    ".cognitiveservices.azure.com",
+    ".servicebus.windows.net",
+    ".redis.cache.windows.net",
 ];
 
 const GENERIC_NON_IDENTIFIER_WORDS: &[&str] = &[
@@ -112,6 +118,8 @@ pub(crate) struct SupportLogMasker {
     salt: String,
     registered: Vec<RegisteredIdentifier>,
     prefix_tokens: Vec<String>,
+    in_pem_block: bool,
+    storage_key_ctx: u8,
     pub(crate) stats: MaskingStats,
 }
 
@@ -121,6 +129,8 @@ impl SupportLogMasker {
             salt: session_salt.to_string(),
             registered: Vec::new(),
             prefix_tokens: Vec::new(),
+            in_pem_block: false,
+            storage_key_ctx: 0,
             stats: MaskingStats::default(),
         }
     }
@@ -227,14 +237,13 @@ impl SupportLogMasker {
             .strip_prefix("https://")
             .or_else(|| trimmed.strip_prefix("http://"))
             .unwrap_or("");
-        let authority = rest.split('/').next().unwrap_or("");
-        let host = authority
-            .rsplit('@')
-            .next()
-            .unwrap_or(authority)
-            .split(':')
-            .next()
-            .unwrap_or("");
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host_port = authority.rsplit('@').next().unwrap_or(authority);
+        let host = if let Some(inner) = host_port.strip_prefix('[') {
+            inner.split(']').next().unwrap_or("")
+        } else {
+            host_port.split(':').next().unwrap_or("")
+        };
         if !host.is_empty() {
             self.register_identifier("host", host, "hosts");
         }
@@ -254,17 +263,27 @@ impl SupportLogMasker {
     pub(crate) fn mask_line(&mut self, raw: &str) -> String {
         let mut s = strip_ansi_and_cr(raw);
         let lower = s.to_ascii_lowercase();
-        if lower.contains("begin private key")
-            || lower.contains("begin rsa private key")
-            || lower.contains("begin ec private key")
-            || lower.contains("begin openssh private key")
-        {
+        if self.in_pem_block {
+            if crate::hub_bootstrap_exec::is_pem_private_key_end(&lower) {
+                self.in_pem_block = false;
+            }
             self.stats.secrets += 1;
             return String::from("[REDACTED_PRIVATE_KEY]");
+        }
+        if crate::hub_bootstrap_exec::is_pem_private_key_begin(&lower) {
+            if !crate::hub_bootstrap_exec::is_pem_private_key_end(&lower) {
+                self.in_pem_block = true;
+            }
+            self.stats.secrets += 1;
+            return String::from("[REDACTED_PRIVATE_KEY]");
+        }
+        if crate::hub_bootstrap_exec::is_storage_key_context_line(&lower) {
+            self.storage_key_ctx = 6;
         }
 
         // 1. Secrets (tokens, credentials, query signatures, embedded URL creds, JWTs).
         s = self.mask_secrets(&s);
+        self.storage_key_ctx = self.storage_key_ctx.saturating_sub(1);
 
         // 1b. Customer FQDNs / URL hosts BEFORE exact identifier replacement so
         // replacing a subdomain prefix (e.g. ca-core -> res#5035) never injects '#'
@@ -284,7 +303,7 @@ impl SupportLogMasker {
             }
         }
 
-        // 2b. Generic Azure ARM resource paths (/resourceGroups/<rg>, /providers/<ns>/<type>/<name>).
+        // 2b. Generic Azure ARM resource paths (/resourceGroups/<rg>, /providers/<ns>/<type>/<name>/...).
         s = self.mask_arm_resource_paths(&s);
 
         // 2c. Customer-prefixed resource tokens (including concatenated ACR/Storage names).
@@ -305,67 +324,23 @@ impl SupportLogMasker {
         // 6. Second pass for any bare FQDNs exposed after earlier scrubbing.
         s = self.mask_hosts_and_urls(&s);
 
-        // 7. IPv4 addresses and CIDRs (preserving RFC1918 class + /prefix length).
+        // 7. IPv4 and IPv6 addresses and CIDRs.
         s = self.mask_ipv4_and_cidrs(&s);
+        s = self.mask_ipv6_and_cidrs(&s);
 
         s
     }
 
     fn mask_secrets(&mut self, input: &str) -> String {
-        let mut s = redact_log_secrets(input);
-        let redacted_diff = s.matches("[REDACTED]").count().saturating_sub(input.matches("[REDACTED]").count());
-        self.stats.secrets += redacted_diff;
-
-        // Also redact postgres://user:pass@host or https://user:pass@host credentials.
-        for scheme in ["postgresql://", "postgres://", "https://", "http://"] {
-            let mut cursor = 0usize;
-            while let Some(rel) = s[cursor..].to_ascii_lowercase().find(scheme) {
-                let start = cursor + rel + scheme.len();
-                let tail = &s[start..];
-                let end_url = tail
-                    .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ',' | ';'))
-                    .unwrap_or(tail.len());
-                let authority = tail[..end_url].split('/').next().unwrap_or("");
-                if let Some(at_idx) = authority.rfind('@') {
-                    let creds = &authority[..at_idx];
-                    if !creds.is_empty() && !creds.contains("[REDACTED]") {
-                        let repl = format!("{}[REDACTED]@{}", &s[..start], &s[start + at_idx + 1..]);
-                        s = repl;
-                        self.stats.secrets += 1;
-                        cursor = start + "[REDACTED]@".len();
-                        continue;
-                    }
-                }
-                cursor = start + end_url;
-            }
-        }
-
-        // Redact raw JWTs (eyJ... . eyJ... . sig).
-        let mut out = String::with_capacity(s.len());
-        let bytes = s.as_bytes();
-        let mut i = 0usize;
-        while i < bytes.len() {
-            if bytes[i..].starts_with(b"eyJ") {
-                let start = i;
-                while i < bytes.len()
-                    && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'-' | b'_' | b'.'))
-                {
-                    i += 1;
-                }
-                let candidate = &s[start..i];
-                let parts: Vec<&str> = candidate.split('.').collect();
-                if parts.len() == 3 && parts[0].len() >= 10 && parts[1].len() >= 10 && parts[2].len() >= 8 {
-                    out.push_str("[REDACTED_JWT]");
-                    self.stats.secrets += 1;
-                } else {
-                    out.push_str(candidate);
-                }
-            } else {
-                let ch = s[i..].chars().next().unwrap_or(' ');
-                out.push(ch);
-                i += ch.len_utf8();
-            }
-        }
+        let out = crate::hub_bootstrap_exec::redact_line_comprehensive(
+            input,
+            "[REDACTED_JWT]",
+            "[REDACTED_PRIVATE_KEY]",
+            self.storage_key_ctx > 0,
+        );
+        let before = input.matches("[REDACTED").count();
+        let after = out.matches("[REDACTED").count();
+        self.stats.secrets += after.saturating_sub(before);
         out
     }
 
@@ -464,37 +439,63 @@ impl SupportLogMasker {
 
     fn mask_hosts_and_urls(&mut self, input: &str) -> String {
         let mut s = input.to_string();
-        // 1. Mask URL hosts after http:// or https://
+        // 1. Mask URL hosts after http:// or https:// (skipping userinfo@ and handling [ipv6])
         for scheme in ["https://", "http://"] {
             let mut cursor = 0usize;
             while let Some(rel) = s[cursor..].to_ascii_lowercase().find(scheme) {
-                let host_start = cursor + rel + scheme.len();
-                let rest = &s[host_start..];
-                let authority_end = rest
-                    .find(|c: char| {
-                        c.is_whitespace() || matches!(c, '/' | ':' | '?' | '"' | '\'' | ')' | ',' | ';' | ']')
-                    })
-                    .unwrap_or(rest.len());
-                let authority = &rest[..authority_end];
-                if is_already_masked_host(authority) {
-                    cursor = host_start + authority_end;
-                    continue;
+                let auth_start = cursor + rel + scheme.len();
+                let auth_tail = &s[auth_start..];
+                if let Some(after_host) = auth_tail.strip_prefix("host#") {
+                    if after_host.len() >= 4
+                        && after_host.as_bytes()[..4].iter().all(|b| b.is_ascii_hexdigit())
+                    {
+                        let skip_end = auth_tail
+                            .find(|c: char| {
+                                c.is_whitespace() || matches!(c, '/' | '?' | '"' | '\'' | ')' | ',' | ';')
+                            })
+                            .unwrap_or(auth_tail.len());
+                        cursor = auth_start + skip_end;
+                        continue;
+                    }
                 }
-                let host_end = rest
+                let auth_len = auth_tail
                     .find(|c: char| {
-                        c.is_whitespace() || matches!(c, '/' | ':' | '?' | '#' | '"' | '\'' | ')' | ',' | ';' | ']')
+                        c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | ')' | ',' | ';')
                     })
-                    .unwrap_or(rest.len());
-                let host = &rest[..host_end];
-                if !host.is_empty() && !is_ipv4_literal(host) {
+                    .unwrap_or(auth_tail.len());
+                let authority = &auth_tail[..auth_len];
+                let host_offset = authority.rfind('@').map_or(0, |at| at + 1);
+                let host_start = auth_start + host_offset;
+                let host_port = &authority[host_offset..];
+                if let Some(after_open) = host_port.strip_prefix('[') {
+                    if let Some(close_idx) = after_open.find(']') {
+                        let inner = &after_open[..close_idx];
+                        let host_end = host_start + close_idx + 2;
+                        if !inner.starts_with("ipv6#") && inner != "::1" && inner != "::" {
+                            let masked = format!("[{}]", self.pseudonym("ipv6", inner));
+                            s = format!("{}{}{}", &s[..host_start], masked, &s[host_end..]);
+                            self.stats.ips += 1;
+                            cursor = host_start + masked.len();
+                            continue;
+                        }
+                        cursor = host_end;
+                        continue;
+                    }
+                }
+                let host_len = host_port
+                    .find(|c: char| matches!(c, ':' | ']'))
+                    .unwrap_or(host_port.len());
+                let host = &host_port[..host_len];
+                let host_end = host_start + host_len;
+                if !host.is_empty() && !is_already_masked_host(host) && !is_ipv4_literal(host) {
                     if let Some(masked) = self.pseudonym_host(host) {
-                        s = format!("{}{}{}", &s[..host_start], masked, &rest[host_end..]);
+                        s = format!("{}{}{}", &s[..host_start], masked, &s[host_end..]);
                         self.stats.hosts += 1;
                         cursor = host_start + masked.len();
                         continue;
                     }
                 }
-                cursor = host_start + host_end;
+                cursor = host_end;
             }
         }
 
@@ -561,6 +562,43 @@ impl SupportLogMasker {
                                     "pub-ip"
                                 };
                                 out.push_str(&self.pseudonym(prefix, &ip_only));
+                                if let Some(cidr) = cidr_suffix {
+                                    out.push_str(cidr);
+                                }
+                                self.stats.ips += 1;
+                            }
+                            i = end_idx;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let ch = input[i..].chars().next().unwrap_or(' ');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+        out
+    }
+
+    fn mask_ipv6_and_cidrs(&mut self, input: &str) -> String {
+        let bytes = input.as_bytes();
+        let mut out = String::with_capacity(input.len());
+        let mut i = 0usize;
+        while i < bytes.len() {
+            if bytes[i].is_ascii_hexdigit() || bytes[i] == b':' {
+                let prev_ok = i == 0
+                    || !(bytes[i - 1].is_ascii_alphanumeric()
+                        || matches!(bytes[i - 1], b'_' | b'-' | b'#' | b':'));
+                if prev_ok {
+                    if let Some((end_idx, addr_str, cidr_suffix)) = network::parse_ipv6_token(input, i) {
+                        let next_ok = end_idx == bytes.len()
+                            || !(bytes[end_idx].is_ascii_alphanumeric()
+                                || matches!(bytes[end_idx], b'_' | b':'));
+                        if next_ok {
+                            if addr_str == "::1" || addr_str == "::" {
+                                out.push_str(&input[i..end_idx]);
+                            } else {
+                                out.push_str(&self.pseudonym("ipv6", addr_str));
                                 if let Some(cidr) = cidr_suffix {
                                     out.push_str(cidr);
                                 }
@@ -667,6 +705,63 @@ impl SupportLogMasker {
                 cursor = name_start + repl.len();
             } else {
                 cursor = name_start + name_len;
+            }
+            // Also mask nested ARM child resource pairs (`/<childType>/<childName>`).
+            while cursor < s.len() && s.as_bytes()[cursor] == b'/' {
+                let ctype_start = cursor + 1;
+                let ctype_rest = &s[ctype_start..];
+                let ctype_len = ctype_rest
+                    .find(|c: char| {
+                        matches!(c, '/' | '"' | '\'' | ')' | ',' | ';' | ' ' | '\t' | '\n' | '\r' | ':' | ']')
+                    })
+                    .unwrap_or(ctype_rest.len());
+                let ctype = &ctype_rest[..ctype_len];
+                if ctype.is_empty() || ctype.eq_ignore_ascii_case("providers") {
+                    break;
+                }
+                let after_ctype = ctype_start + ctype_len;
+                if after_ctype >= s.len() || s.as_bytes()[after_ctype] != b'/' {
+                    break;
+                }
+                let cname_start = after_ctype + 1;
+                let cname_rest = &s[cname_start..];
+                let cname_len = cname_rest
+                    .find(|c: char| {
+                        matches!(c, '/' | '"' | '\'' | ')' | ',' | ';' | ' ' | '\t' | '\n' | '\r' | ':' | ']')
+                    })
+                    .unwrap_or(cname_rest.len());
+                let cname = &cname_rest[..cname_len];
+                let skip_child = ctype.eq_ignore_ascii_case("roleassignments")
+                    || ctype.eq_ignore_ascii_case("roledefinitions")
+                    || ctype.eq_ignore_ascii_case("operations")
+                    || ctype.eq_ignore_ascii_case("permissions")
+                    || cname.eq_ignore_ascii_case("default");
+                if !skip_child
+                    && !cname.is_empty()
+                    && !cname.contains('#')
+                    && !cname.starts_with('[')
+                    && !is_uuid_at(cname.as_bytes(), 0)
+                {
+                    let cprefix = if ctype.eq_ignore_ascii_case("subnets") {
+                        "subnet"
+                    } else if ctype.eq_ignore_ascii_case("databases") {
+                        "db"
+                    } else if ctype.eq_ignore_ascii_case("revisions") {
+                        "rev"
+                    } else if ctype.eq_ignore_ascii_case("shares") {
+                        "share"
+                    } else if ctype.eq_ignore_ascii_case("virtualnetworklinks") {
+                        "vnetlink"
+                    } else {
+                        "res"
+                    };
+                    let crepl = self.pseudonym(cprefix, cname);
+                    s = format!("{}{}{}", &s[..cname_start], crepl, &cname_rest[cname_len..]);
+                    self.stats.identifiers += 1;
+                    cursor = cname_start + crepl.len();
+                } else {
+                    cursor = cname_start + cname_len;
+                }
             }
         }
         s
@@ -967,136 +1062,7 @@ fn replace_case_insensitive_bounded(input: &str, needle_lower: &str, replacement
     (out, hits)
 }
 
-fn is_high_signal_exec_line(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    lower.contains("error")
-        || lower.contains("fail")
-        || lower.contains("warn")
-        || lower.contains("denied")
-        || lower.contains("forbidden")
-        || lower.contains("unauthorized")
-        || lower.contains("quota")
-        || lower.contains("timeout")
-        || lower.contains("timed out")
-        || lower.contains("handoff")
-        || lower.contains("ready")
-        || lower.contains("exit")
-        || lower.contains("exception")
-        || lower.contains("http ")
-        || lower.contains("===")
-        || lower.starts_with('[')
-}
-
-pub(crate) fn extract_compact_exec_excerpt(
-    raw_log: &str,
-    max_lines: usize,
-    max_bytes: usize,
-) -> (Vec<String>, usize, bool) {
-    let cleaned = strip_ansi_and_cr(raw_log);
-    let mut collapsed: Vec<String> = Vec::new();
-    let mut prev_norm: Option<String> = None;
-    let mut repeat_count: usize = 0;
-
-    for raw_line in cleaned.lines() {
-        let line = raw_line.trim_end();
-        if line.trim().is_empty() {
-            continue;
-        }
-        let norm = line.trim().to_string();
-        if prev_norm.as_deref() == Some(norm.as_str()) {
-            repeat_count += 1;
-            continue;
-        }
-        if repeat_count > 0 {
-            collapsed.push(format!("... (repeated {repeat_count}x)"));
-            repeat_count = 0;
-        }
-        collapsed.push(line.to_string());
-        prev_norm = Some(norm);
-    }
-    if repeat_count > 0 {
-        collapsed.push(format!("... (repeated {repeat_count}x)"));
-    }
-
-    let total_lines = collapsed.len();
-    if total_lines == 0 {
-        return (Vec::new(), 0, false);
-    }
-
-    let mut selected_indices: Vec<usize> = Vec::new();
-    let mut seen: HashSet<usize> = HashSet::new();
-    let tail_keep = max_lines.min(35);
-    let tail_start = total_lines.saturating_sub(tail_keep);
-
-    if total_lines <= max_lines {
-        selected_indices.extend(0..total_lines);
-    } else {
-        // Keep high-signal lines from earlier output, then the most recent tail.
-        let signal_budget = max_lines.saturating_sub(tail_keep);
-        for (idx, line) in collapsed.iter().enumerate().take(tail_start) {
-            if selected_indices.len() >= signal_budget {
-                break;
-            }
-            if is_high_signal_exec_line(line) && seen.insert(idx) {
-                selected_indices.push(idx);
-            }
-        }
-        for idx in tail_start..total_lines {
-            if seen.insert(idx) {
-                selected_indices.push(idx);
-            }
-        }
-        selected_indices.sort_unstable();
-    }
-
-    let mut result: Vec<String> = Vec::new();
-    let mut omitted_earlier = false;
-    let mut prev_idx: Option<usize> = None;
-    let mut bytes_used = 0usize;
-    let mut truncated = total_lines > selected_indices.len();
-
-    for idx in selected_indices {
-        if let Some(prev) = prev_idx {
-            if idx > prev + 1 {
-                let skipped = idx - prev - 1;
-                let marker = format!("... ({skipped} lines omitted)");
-                if bytes_used + marker.len() + 1 <= max_bytes {
-                    bytes_used += marker.len() + 1;
-                    result.push(marker);
-                }
-                omitted_earlier = true;
-            }
-        } else if idx > 0 {
-            let marker = format!("... ({idx} earlier lines omitted)");
-            if bytes_used + marker.len() + 1 <= max_bytes {
-                bytes_used += marker.len() + 1;
-                result.push(marker);
-            }
-            omitted_earlier = true;
-        }
-        let mut line = collapsed[idx].clone();
-        let line_cap = if is_high_signal_exec_line(&line) { 1200 } else { 400 };
-        if line.len() > line_cap {
-            let mut cut = line_cap;
-            while cut > 0 && !line.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            line.truncate(cut);
-            line.push_str("...[truncated]");
-        }
-        if bytes_used + line.len() + 1 > max_bytes {
-            truncated = true;
-            break;
-        }
-        bytes_used += line.len() + 1;
-        result.push(line);
-        prev_idx = Some(idx);
-    }
-    if omitted_earlier {
-        truncated = true;
-    }
-    (result, total_lines, truncated)
-}
+pub(crate) use super::network::extract_compact_exec_excerpt;
 
 pub(super) fn build_bootstrap_support_log(
     guard: &BootstrapSessionState,
@@ -1177,6 +1143,34 @@ pub(super) fn build_bootstrap_support_log(
     if let Some(ref cid) = guard.hub_entra_client_id {
         masker.register_identifier("app", cid, "uuids");
     }
+    if let Some(ref owner) = guard.console_owner_id {
+        if owner.contains('@') {
+            masker.register_identifier("user", owner, "emails");
+        } else {
+            masker.register_identifier("id", owner, "uuids");
+        }
+    }
+    if let Some(ref op_ids) = guard.hub_entra_operator_ids {
+        for op_id in op_ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            if op_id.contains('@') {
+                masker.register_identifier("user", op_id, "emails");
+            } else {
+                masker.register_identifier("id", op_id, "uuids");
+            }
+        }
+    }
+    if let Some(ref op_scope) = guard.hub_entra_operator_scope {
+        masker.register_identifier("scope", op_scope, "identifiers");
+    }
+    if let Some(ref img) = guard.hub_image {
+        let trimmed_img = img.trim();
+        if let Some((reg, _)) = trimmed_img.split_once('/') {
+            if reg.contains('.') {
+                masker.register_identifier("host", reg, "hosts");
+            }
+        }
+        masker.register_identifier("img", trimmed_img, "identifiers");
+    }
     let (mut eff_rg, mut rg_mode, _) =
         guard.effective_resource_group_for(&guard.runtime_platform, &guard.region, sub_id.as_deref());
     let sel_log = BootstrapMatrixSelection {
@@ -1233,8 +1227,20 @@ pub(super) fn build_bootstrap_support_log(
         masker.register_identifier("org", &guard.naming.org_code, "identifiers");
         masker.register_customer_prefix(&guard.naming.org_code);
     }
+    if !guard.naming.system_code.trim().is_empty() {
+        masker.register_identifier("sys", &guard.naming.system_code, "identifiers");
+    }
     if !guard.naming.system_short.trim().is_empty() {
         masker.register_identifier("sys", &guard.naming.system_short, "identifiers");
+    }
+    if !guard.naming.workload_code.trim().is_empty() {
+        masker.register_identifier("wl", &guard.naming.workload_code, "identifiers");
+    }
+    if !guard.naming.mgmt_code.trim().is_empty() {
+        masker.register_identifier("mgmt", &guard.naming.mgmt_code, "identifiers");
+    }
+    if !guard.naming.zone_code.trim().is_empty() {
+        masker.register_identifier("zone", &guard.naming.zone_code, "identifiers");
     }
     if !guard.naming.postfix.trim().is_empty() {
         masker.register_identifier("postfix", &guard.naming.postfix, "identifiers");

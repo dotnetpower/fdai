@@ -563,8 +563,10 @@ async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_an
     let ctx = Arc::new(BootstrapContext {
         hub: Arc::clone(&hub),
         session: RwLock::new(new_bootstrap_session(defaults)),
+        active_task_seq: std::sync::atomic::AtomicU64::new(0),
         active_task: Mutex::new(None),
         checkpoint_path: None,
+        checkpoint_io_lock: Arc::new(Mutex::new(())),
         test_script_override: Some((mock_script.clone(), false)),
     });
 
@@ -920,6 +922,6 @@ fn audit_regression_utf8_redaction_cidr_classification_stage_and_scripts() {
     assert!(lic_sh.contains("refusing to overwrite secrets with an empty array"));
     assert!(lic_sh.contains("console_url=\"http://${ca_console}\""));
     let hub_sh = std::fs::read_to_string(repo_root.join("scripts/deployment/azure/deploy-lifecycle-hub-azure.sh")).unwrap();
-    assert!(hub_sh.contains("if [[ \"$h_code\" == \"403\" && \"$effective_mode\" == \"private-backends\" && -n \"$ALLOWED_CIDRS\" ]]"));
+    assert!(hub_sh.contains("if [[ \"$h_code\" == \"403\" && \"$effective_mode\" != \"full-private\" && -n \"$ALLOWED_CIDRS\" ]]"));
     assert!(hub_sh.contains("Cleared ${_h_removed} stale Lifecycle Hub HTTPS ingress IP restriction rule(s)"));
 }

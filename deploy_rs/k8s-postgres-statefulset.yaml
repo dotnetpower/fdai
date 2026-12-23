@@ -56,6 +56,15 @@ spec:
         - podSelector:
             matchLabels:
               app: fdai-system-knowledge-service
+        - podSelector:
+            matchLabels:
+              app: fdai-pg-migrator
+        - podSelector:
+            matchLabels:
+              app: fdai-canary
+        - podSelector:
+            matchLabels:
+              app: fdai-cost-collector
       ports:
         - protocol: TCP
           port: 5432

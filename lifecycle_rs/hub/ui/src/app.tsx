@@ -10,6 +10,7 @@ import {
 } from "./components/nav";
 import {
   OPEN_SETUP_WIZARD_EVENT,
+  SETUP_WIZARD_CLOSED_EVENT,
   SetupWizardModal,
   type SetupWizardLaunchOptions,
 } from "./components/setup-wizard-modal";
@@ -278,7 +279,15 @@ export function App() {
         open={setupWizardOpen}
         launchOptions={setupWizardLaunch}
         theme={theme}
-        onClose={() => setSetupWizardOpen(false)}
+        remoteMode={Boolean(setupStatus?.remote_mode)}
+        onClose={() => {
+          setSetupWizardOpen(false);
+          void hubApi
+            .getSetupStatus()
+            .then((status) => setSetupStatus(status))
+            .catch(() => undefined);
+          window.dispatchEvent(new CustomEvent(SETUP_WIZARD_CLOSED_EVENT));
+        }}
       />
     </div>
   );

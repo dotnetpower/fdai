@@ -66,6 +66,7 @@ awk '
   /^fail_immutable_drift\(\)/,/^}/ { print }
   /^resource_has_required_tags\(\)/,/^}/ { print }
   /^cleanup_failed_containerapp\(\)/,/^}/ { print }
+  /^validate_entra_client_secret\(\)/,/^}/ { print }
   /^verify_private_endpoint_and_dns\(\)/,/^}/ { print }
   /^ensure_private_endpoint_and_dns\(\)/,/^}/ { print }
 ' "$CONSOLE_SCRIPT" >> "$HARNESS"
@@ -93,11 +94,18 @@ case "$*" in
     echo "/subscriptions/s/resourceGroups/rg-test/providers/Microsoft.Network/virtualNetworks/vnet-test"
     exit 0
     ;;
+  *"network private-endpoint show"*"--query customDnsConfigs[].fqdn"*)
+    echo '["myacr.azurecr.io","myacr.koreacentral.data.azurecr.io"]'
+    exit 0
+    ;;
   *"network private-endpoint show"*"--query provisioningState"*)
     echo "Succeeded"
     exit 0
     ;;
   *"network private-endpoint show"*)
+    if [[ -f "${TMP_STATE_FILE}" && "$(cat "${TMP_STATE_FILE}")" == "DELETED" ]]; then
+      exit 1
+    fi
     if [[ "${MOCK_PE_STATE:-Succeeded}" == "DELETED" ]]; then
       exit 1
     fi
@@ -111,10 +119,17 @@ JSON
     exit 0
     ;;
   *"network private-endpoint create"*)
+    rm -f "${TMP_STATE_FILE}"
     exit 0
     ;;
   *"network private-endpoint dns-zone-group list"*"privateDnsZoneId"*)
     echo "${MOCK_DZG_ZONE:-/subscriptions/s/resourceGroups/rg-test/providers/Microsoft.Network/privateDnsZones/privatelink.azurecr.io}"
+    exit 0
+    ;;
+  *"network private-endpoint dns-zone-group list"*"-o json"*)
+    cat <<JSON
+[{"id":"${MOCK_DZG_ID:-/subscriptions/s/pe/dnsZoneGroups/default}","name":"default","privateDnsZoneConfigs":[{"privateDnsZoneId":"${MOCK_DZG_ZONE:-/subscriptions/s/resourceGroups/rg-test/providers/Microsoft.Network/privateDnsZones/privatelink.azurecr.io}"}]}]
+JSON
     exit 0
     ;;
   *"network private-endpoint dns-zone-group list"*)
@@ -124,12 +139,26 @@ JSON
   *"network private-endpoint dns-zone-group delete"*|*"network private-endpoint dns-zone-group create"*)
     exit 0
     ;;
+  *"network private-dns link vnet show"*"virtualNetworkLinkState"*)
+    echo "Completed"
+    exit 0
+    ;;
   *"network private-dns record-set a list"*)
-    echo "1"
+    echo '["myacr","myacr.koreacentral.data"]'
     exit 0
     ;;
   *"containerapp show"*"ca-failed"*"provisioningState"*)
+    if [[ -f "${TMP_STATE_FILE}.ca" ]]; then
+      exit 1
+    fi
     echo "Failed"
+    exit 0
+    ;;
+  *"containerapp show"*"ca-failed"*"--query id"*)
+    if [[ -f "${TMP_STATE_FILE}.ca" ]]; then
+      exit 1
+    fi
+    echo "/subscriptions/s/ca-failed"
     exit 0
     ;;
   *"containerapp show"*"ca-healthy"*"provisioningState"*)
@@ -137,6 +166,7 @@ JSON
     exit 0
     ;;
   *"containerapp delete"*)
+    echo "DELETED" > "${TMP_STATE_FILE}.ca"
     exit 0
     ;;
 esac
@@ -233,5 +263,54 @@ bash -c "
   if should_skip_stage providers_rg; then exit 3; fi
 " || fail "--force-reconcile toggle failed"
 echo "PASS: --force-reconcile disables both auto-skip and checkpoint skip"
+
+# 8. Test P0-07, P0-08, P1-13, P1-18 hardening invariants on console & hub deploy scripts
+if bash "$CONSOLE_SCRIPT" --resource-group rg-fdai-test --network-mode full-private --console-allowed-cidrs 203.0.113.10/32 --dry-run 2>/dev/null; then
+  fail "deploy-console-azure.sh must reject --console-allowed-cidrs with --network-mode full-private"
+fi
+if bash "$HUB_SCRIPT" --resource-group rg-fdai-test --network-mode full-private --allowed-cidrs 203.0.113.10/32 --dry-run 2>/dev/null; then
+  fail "deploy-lifecycle-hub-azure.sh must reject --allowed-cidrs with --network-mode full-private"
+fi
+if bash "$CONSOLE_SCRIPT" --resource-group rg-fdai-test --runtime aks --mode production --aks-service-type LoadBalancer --dry-run 2>/dev/null; then
+  fail "deploy-console-azure.sh must block production AKS LoadBalancer without --allow-insecure-aks-lb"
+fi
+bash "$CONSOLE_SCRIPT" --resource-group rg-fdai-test --runtime aks --mode production --aks-service-type LoadBalancer --allow-insecure-aks-lb --dry-run >/dev/null \
+  || fail "deploy-console-azure.sh should allow AKS LoadBalancer when --allow-insecure-aks-lb is passed"
+! grep -Fq "Storage File Data Privileged Contributor" "$CONSOLE_SCRIPT" || fail "old SMB role must be removed from deploy-console-azure.sh"
+! grep -Fq "Storage File Data Privileged Contributor" "$HUB_SCRIPT" || fail "old SMB role must be removed from deploy-lifecycle-hub-azure.sh"
+grep -Fq "Storage File Data SMB MI Admin" "$CONSOLE_SCRIPT" || fail "Storage File Data SMB MI Admin missing in deploy-console-azure.sh"
+grep -Fq "Storage File Data SMB MI Admin" "$HUB_SCRIPT" || fail "Storage File Data SMB MI Admin missing in deploy-lifecycle-hub-azure.sh"
+grep -Fq "a235d3ee-5935-4cfb-8cc5-a3303ad5995e" "$CONSOLE_SCRIPT" || fail "SMB MI Admin GUID missing in deploy-console-azure.sh"
+grep -Fq "a235d3ee-5935-4cfb-8cc5-a3303ad5995e" "$HUB_SCRIPT" || fail "SMB MI Admin GUID missing in deploy-lifecycle-hub-azure.sh"
+echo "PASS: P0-07, P0-08, P1-13, and P1-18 deployment hardening invariants verified"
+
+# 9. Test validate_entra_client_secret passes secret via stdin (never argv) and distinguishes network (2) vs invalid (1)
+cat > "$MOCK_BIN/curl" <<'CURL_EOF'
+#!/usr/bin/env bash
+if [[ "$*" == *"s3cr3t"* ]]; then
+  echo "LEAKED_SECRET_IN_ARGV" >&2
+  exit 99
+fi
+cat >/dev/null
+case "${MOCK_CURL_MODE:-ok}" in
+  neterr) exit 0 ;;
+  invalid) echo '{"error":"invalid_client","error_codes":[7000215]}' ;;
+  ok) echo '{"access_token":"tok"}' ;;
+esac
+CURL_EOF
+chmod +x "$MOCK_BIN/curl"
+bash -c "
+  source '$HARNESS'
+  MOCK_CURL_MODE=ok validate_entra_client_secret app1 ten1 s3cr3t || exit 10
+  set +e
+  MOCK_CURL_MODE=invalid validate_entra_client_secret app1 ten1 s3cr3t
+  rc_inv=\$?
+  MOCK_CURL_MODE=neterr validate_entra_client_secret app1 ten1 s3cr3t
+  rc_net=\$?
+  set -e
+  [[ \"\$rc_inv\" -eq 1 ]] || exit 11
+  [[ \"\$rc_net\" -eq 2 ]] || exit 12
+" || fail "validate_entra_client_secret stdin/exit-code check failed"
+echo "PASS: validate_entra_client_secret passes secret via stdin and distinguishes invalid(1) vs network(2)"
 
 echo "ALL RECONCILE TESTS PASSED"

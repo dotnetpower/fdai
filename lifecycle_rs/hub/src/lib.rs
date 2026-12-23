@@ -14,8 +14,10 @@ pub mod hub_bootstrap_tags;
 pub mod hub_bootstrap_whitelist;
 pub mod hub_bootstrap_validation;
 pub mod hub_catalog;
+pub mod hub_catalog_routes;
 pub mod hub_edition_routes;
 pub mod hub_routes;
+pub mod hub_security_helpers;
 pub mod hub_state;
 pub use fdai_contracts::sse_guard;
 pub use fdai_domain_core::GateVerdict;
@@ -87,7 +89,14 @@ pub fn build_service_axum_routes_with_bootstrap(
     defaults: hub_bootstrap::BootstrapDefaults,
 ) -> fdai_http_runtime::axum::Router {
     hub_routes::build_lifecycle_hub_router_with_bootstrap(defaults)
-        .merge(fdai_http_runtime::build_migrated_routes_router(build_service_http_router))
+}
+
+pub fn build_service_axum_routes_with_state_and_bootstrap(
+    state: std::sync::Arc<hub_state::LifecycleHubState>,
+    defaults: hub_bootstrap::BootstrapDefaults,
+) -> fdai_http_runtime::axum::Router {
+    let _ = hub_routes::spawn_catalog_update_poller(std::sync::Arc::clone(&state));
+    hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(state, defaults)
 }
 
 #[must_use]

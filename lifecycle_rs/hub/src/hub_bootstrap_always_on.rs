@@ -128,12 +128,13 @@ pub(super) fn handle_bind_hub_entra(
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
     payload: &Map<String, Value>,
 ) -> Response {
-    if guard.execution.as_ref().is_some_and(|e| e.status == "running") {
+    if guard.is_busy() {
         return json_resp(
             StatusCode::CONFLICT,
             &json!({"error": "execution_already_running"}),
         );
     }
+    let mut next = guard.clone();
     let tid_raw = payload
         .get("entra_tenant_id")
         .and_then(Value::as_str)
@@ -186,7 +187,7 @@ pub(super) fn handle_bind_hub_entra(
         },
         None => None,
     };
-    let (active_sub_id, _) = guard.active_subscription();
+    let (active_sub_id, _) = next.active_subscription();
     let rg = match payload.get("resource_group").and_then(Value::as_str) {
         Some(raw) if !raw.trim().is_empty() => match validate_azure_resource_group(raw) {
             Ok(v) => v,
@@ -195,9 +196,9 @@ pub(super) fn handle_bind_hub_entra(
             }
         },
         _ => {
-            guard.install_target = String::from("lifecycle-hub");
-            guard
-                .effective_resource_group_for("container-apps", &guard.region, active_sub_id.as_deref())
+            next.install_target = String::from("lifecycle-hub");
+            next
+                .effective_resource_group_for("container-apps", &next.region, active_sub_id.as_deref())
                 .0
         }
     };
@@ -208,32 +209,32 @@ pub(super) fn handle_bind_hub_entra(
                 return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
             }
         },
-        _ => guard.effective_hub_app_name(&guard.region, active_sub_id.as_deref()),
+        _ => next.effective_hub_app_name(&next.region, active_sub_id.as_deref()),
     };
     let execute_live = payload
         .get("execute_live")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    guard.install_target = String::from("lifecycle-hub");
-    guard.hub_app_name = Some(app_name.clone());
-    guard.hub_entra_tenant_id = Some(tid.clone());
-    guard.hub_entra_client_id = Some(cid.clone());
-    guard.hub_entra_operator_scope = scope.clone();
-    guard.hub_entra_operator_ids = oids.clone();
+    next.install_target = String::from("lifecycle-hub");
+    next.hub_app_name = Some(app_name.clone());
+    next.hub_entra_tenant_id = Some(tid.clone());
+    next.hub_entra_client_id = Some(cid.clone());
+    next.hub_entra_operator_scope = scope.clone();
+    next.hub_entra_operator_ids = oids.clone();
 
     let spec = match prepare_lifecycle_hub_exec_spec(&LifecycleHubExecTarget {
-        region: &guard.region,
-        database_placement: &guard.database_placement,
-        deployment_mode: Some(&guard.deployment_mode),
+        region: &next.region,
+        database_placement: &next.database_placement,
+        deployment_mode: Some(&next.deployment_mode),
         subscription_id: active_sub_id.as_deref(),
         resource_group: Some(&rg),
         resource_tags: None,
-        vnet_name: guard.vnet_name.as_deref(),
-        vnet_cidr: guard.vnet_cidr.as_deref(),
-        network_access_mode: Some(&guard.network_access_mode),
-        private_dns_mode: Some(&guard.private_dns_mode),
-        private_dns_resource_group: guard.private_dns_resource_group.as_deref(),
-        allowed_cidrs: guard.console_allowed_cidrs.as_deref(),
+        vnet_name: next.vnet_name.as_deref(),
+        vnet_cidr: next.vnet_cidr.as_deref(),
+        network_access_mode: Some(&next.network_access_mode),
+        private_dns_mode: Some(&next.private_dns_mode),
+        private_dns_resource_group: next.private_dns_resource_group.as_deref(),
+        allowed_cidrs: next.console_allowed_cidrs.as_deref(),
         naming: None,
         planned_resources: None,
         hub_app_name: Some(&app_name),
@@ -254,17 +255,18 @@ pub(super) fn handle_bind_hub_entra(
     let job_id = format!("job-{}", generate_hex_random(6));
     let preview = format!("{} {}", spec.script_path.display(), spec.argv.join(" "));
     let started_at = format_unix_rfc3339(now_unix_secs());
-    guard.action = Some(String::from("bind_hub_entra"));
-    guard.error_code = None;
-    guard.phase = String::from("working");
-    guard.message = if spec.dry_run {
+    next.bump_generation();
+    next.action = Some(String::from("bind_hub_entra"));
+    next.error_code = None;
+    next.phase = String::from("working");
+    next.message = if spec.dry_run {
         format!("Verifying Phase 2 Entra binding plan for {app_name} in {rg} ({job_id}).")
     } else {
         format!("Binding Entra operator auth onto {app_name} in {rg} ({job_id})...")
     };
-    let start_log = guard.message.clone();
-    guard.push_log("info", "bind_hub_entra", &start_log);
-    guard.execution = Some(BootstrapExecutionRecord {
+    let start_log = next.message.clone();
+    next.push_log("info", "bind_hub_entra", &start_log);
+    next.execution = Some(BootstrapExecutionRecord {
         job_id: job_id.clone(),
         request_id: String::from("bind-hub-entra"),
         review_id: String::from("bind-hub-entra"),
@@ -272,14 +274,14 @@ pub(super) fn handle_bind_hub_entra(
         dry_run: spec.dry_run,
         install_target: String::from("lifecycle-hub"),
         runtime_platform: String::from("container-apps"),
-        database_placement: guard.database_placement.clone(),
-        region: guard.region.clone(),
+        database_placement: next.database_placement.clone(),
+        region: next.region.clone(),
         resource_group: Some(rg.clone()),
         started_at,
         finished_at: None,
         exit_code: None,
         command_preview: preview,
-        console_url: guard.console_url.clone(),
+        console_url: next.console_url.clone(),
         error_code: None,
         log_tail: String::new(),
         current_stage: None,
@@ -290,10 +292,11 @@ pub(super) fn handle_bind_hub_entra(
         resume_from_stage: None,
         stage_timings: Vec::new(),
     });
+    *guard = next;
     record_bootstrap_audit(&ctx.hub, "bootstrap_hub_entra_bind_started", &job_id);
     let payload_resp = render_status_payload(&guard, &ctx.hub);
-    drop(guard);
 
+    let task_id = ctx.next_task_id();
     let ctx_bg = Arc::clone(ctx);
     let job_id_bg = job_id.clone();
     let handle = tokio::spawn(async move {
@@ -365,12 +368,9 @@ pub(super) fn handle_bind_hub_entra(
                 }
             }
         }
-        if let Ok(mut tg) = ctx_bg.active_task.lock() {
-            *tg = None;
-        }
+        ctx_bg.clear_active_task_if_matches(task_id);
     });
-    if let Ok(mut tg) = ctx.active_task.lock() {
-        *tg = Some(handle);
-    }
+    ctx.set_active_task(task_id, handle);
+    drop(guard);
     json_resp(StatusCode::OK, &payload_resp)
 }

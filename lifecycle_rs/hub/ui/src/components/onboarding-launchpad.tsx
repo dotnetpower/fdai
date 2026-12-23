@@ -29,8 +29,8 @@ export function OnboardingLaunchpad({
   installerBinariesAvailable?: boolean;
 }) {
   const [copiedCmd, setCopiedCmd] = useState(false);
-  // Until readiness is read, assume the local bootstrap path so the first-install entry stays visible.
-  const bootstrapAvailable = setupStatus?.bootstrap_setup_available ?? true;
+  // Default false until setupStatus resolves so remote Hub mode never flashes a broken local bootstrap CTA.
+  const bootstrapAvailable = setupStatus?.bootstrap_setup_available ?? false;
   const remoteMode = Boolean(setupStatus?.remote_mode);
   const pendingCount = setupStatus?.pending_count ?? 0;
   const catalogConfigured = setupStatus?.catalog_configured ?? false;

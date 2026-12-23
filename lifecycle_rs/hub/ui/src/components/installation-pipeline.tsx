@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { hubApi, type InstallationDetail, type ReleaseInventoryItem } from "../api";
 import { visibleStandardChannels } from "../channels";
 import { freshnessBadgeVariant, freshnessLabel, resolveReportFreshness } from "../fleet-metrics";
@@ -35,6 +35,10 @@ export function InstallationPipeline({
   const [channelError, setChannelError] = useState("");
   const [recomputeBusy, setRecomputeBusy] = useState(false);
   const channelOptions = visibleStandardChannels(devChannelEnabled);
+
+  useEffect(() => {
+    setChannelDraft(installation.settings.channel);
+  }, [installation.installation_id, installation.settings.channel]);
 
   const freshness = resolveReportFreshness({
     report_freshness: installation.report_freshness,

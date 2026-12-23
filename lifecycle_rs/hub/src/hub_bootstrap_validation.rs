@@ -37,9 +37,13 @@ pub fn validate_release_version(raw: &str) -> Result<String, &'static str> {
     if t.len() > 64 {
         return Err("invalid_release_version");
     }
-    let (core, suffix) = match t.find(['-', '+']) {
-        Some(idx) => (&t[..idx], &t[idx + 1..]),
-        None => (t, ""),
+    let (ver_no_build, build_meta) = match t.find('+') {
+        Some(idx) => (&t[..idx], Some(&t[idx + 1..])),
+        None => (t, None),
+    };
+    let (core, prerelease) = match ver_no_build.find('-') {
+        Some(idx) => (&ver_no_build[..idx], Some(&ver_no_build[idx + 1..])),
+        None => (ver_no_build, None),
     };
     let mut parts = core.split('.');
     let Some(maj) = parts.next() else { return Err("invalid_release_version"); };
@@ -55,12 +59,24 @@ pub fn validate_release_version(raw: &str) -> Result<String, &'static str> {
     {
         return Err("invalid_release_version");
     }
-    if !suffix.is_empty()
-        && !suffix
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-    {
-        return Err("invalid_release_version");
+    let valid_dot_idents = |s: &str| {
+        !s.is_empty()
+            && s.split('.').all(|seg| {
+                !seg.is_empty()
+                    && seg
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
+    };
+    if let Some(pre) = prerelease {
+        if !valid_dot_idents(pre) {
+            return Err("invalid_release_version");
+        }
+    }
+    if let Some(build) = build_meta {
+        if !valid_dot_idents(build) {
+            return Err("invalid_release_version");
+        }
     }
     Ok(t.to_string())
 }
@@ -440,8 +456,16 @@ pub fn build_bootstrap_plan_details_with_network_profile(
         ),
         _ => String::from("Database: PostgreSQL Flexible Server"),
     };
+    let rg_cli = if resource_group
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        resource_group.to_string()
+    } else {
+        format!("\"{resource_group}\"")
+    };
     let mut cli = format!(
-        "Equivalent CLI: scripts/deployment/azure/deploy-console-azure.sh --runtime {runtime_flag} --database {db_flag} --region {} --resource-group {resource_group}",
+        "Equivalent CLI: scripts/deployment/azure/deploy-console-azure.sh --runtime {runtime_flag} --database {db_flag} --region {} --resource-group {rg_cli}",
         sel.region
     );
     if let Some(vn) = vnet_name_clean {
@@ -702,7 +726,7 @@ pub fn build_lifecycle_hub_plan_details(
         ),
     };
     let mut cli = format!(
-        "Equivalent CLI: scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --region {region} --database {db_flag} --resource-group {resource_group} --hub-app-name {hub_app_name} --release-hub-url {release_hub_url}"
+        "Equivalent CLI: scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --region {region} --database {db_flag} --resource-group \"{resource_group}\" --hub-app-name {hub_app_name} --release-hub-url {release_hub_url}"
     );
     if let Some(img) = hub_image.map(str::trim).filter(|s| !s.is_empty()) {
         cli.push_str(&format!(" --hub-image {img}"));

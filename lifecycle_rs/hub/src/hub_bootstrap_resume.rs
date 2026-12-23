@@ -14,6 +14,8 @@ pub(super) struct RetainedExecutionPlan {
     pub region: String,
     pub subscription_id: Option<String>,
     pub resource_group: String,
+    #[serde(default)]
+    pub resource_group_is_custom: bool,
     pub resource_tags: std::collections::BTreeMap<String, String>,
     pub vnet_name: Option<String>,
     pub vnet_cidr: Option<String>,
@@ -30,6 +32,8 @@ pub(super) struct RetainedExecutionPlan {
     pub release_channel: Option<String>,
     pub edition: String,
     pub default_lang: String,
+    #[serde(default)]
+    pub stencil_profile_json: Option<String>,
     pub hub_app_name: Option<String>,
     pub hub_image: Option<String>,
     pub hub_entra_tenant_id: Option<String>,
@@ -52,6 +56,7 @@ impl Default for RetainedExecutionPlan {
             region: String::from("koreacentral"),
             subscription_id: None,
             resource_group: String::new(),
+            resource_group_is_custom: false,
             resource_tags: std::collections::BTreeMap::new(),
             vnet_name: None,
             vnet_cidr: None,
@@ -68,6 +73,7 @@ impl Default for RetainedExecutionPlan {
             release_channel: None,
             edition: String::new(),
             default_lang: String::from("en"),
+            stencil_profile_json: None,
             hub_app_name: None,
             hub_image: None,
             hub_entra_tenant_id: None,
@@ -80,17 +86,48 @@ impl Default for RetainedExecutionPlan {
     }
 }
 
+pub(super) enum CheckpointIoOp {
+    None,
+    Clear,
+    Persist(Option<(checkpoint::PersistedBootstrapCheckpoint, std::path::PathBuf)>),
+}
+
+impl CheckpointIoOp {
+    pub(super) async fn execute(self, ctx: &Arc<BootstrapContext>) {
+        match self {
+            Self::None => {}
+            Self::Clear => {
+                checkpoint::clear_persisted_async(
+                    ctx.checkpoint_path.clone(),
+                    Arc::clone(&ctx.checkpoint_io_lock),
+                )
+                .await;
+            }
+            Self::Persist(snap) => {
+                checkpoint::persist_checkpoint_async(snap, Arc::clone(&ctx.checkpoint_io_lock))
+                    .await;
+            }
+        }
+    }
+}
+
 pub(super) fn handle_reset_or_cancel_action(
     ctx: &Arc<BootstrapContext>,
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
     action: &str,
-) -> Response {
-    if let Ok(mut task_guard) = ctx.active_task.lock() {
-        if let Some(handle) = task_guard.take() {
-            handle.abort();
-        }
-    }
+) -> (Response, CheckpointIoOp) {
     if action == "cancel" {
+        if !guard.is_busy() && matches!(guard.phase.as_str(), "ready" | "idle" | "review") {
+            return (
+                json_resp(
+                    StatusCode::CONFLICT,
+                    &json!({"error": "no_active_execution"}),
+                ),
+                CheckpointIoOp::None,
+            );
+        }
+        ctx.abort_active_task();
+        guard.bump_generation();
         if let Some(ref mut exec) = guard.execution {
             if exec.status == "running" {
                 exec.status = String::from("cancelled");
@@ -115,6 +152,14 @@ pub(super) fn handle_reset_or_cancel_action(
                             t.finished_at = None;
                         }
                     }
+                } else {
+                    for t in &mut exec.stage_timings {
+                        if t.status == "active" {
+                            t.status = String::from("pending");
+                            t.started_at = None;
+                            t.finished_at = None;
+                        }
+                    }
                 }
                 exec.current_stage = None;
                 exec.failed_stage = failed_st;
@@ -125,42 +170,51 @@ pub(super) fn handle_reset_or_cancel_action(
         guard.message = String::from("Bootstrap execution cancelled by operator.");
         guard.push_log("warn", "cancel", "Bootstrap execution cancelled by operator.");
         record_bootstrap_audit(&ctx.hub, "bootstrap_exec_cancelled", "operator_cancelled");
-        checkpoint::persist_if_resumable(&guard, ctx.checkpoint_path.as_deref());
-    } else {
-        guard.phase = String::from("idle");
-        guard.action = None;
-        guard.request_id = None;
-        guard.error_code = None;
-        guard.console_url = None;
-        guard.deployment_ready = false;
-        guard.review = None;
-        guard.review_id = None;
-        guard.review_nonce = None;
-        guard.review_expires_at_unix = None;
-        guard.last_failure_diagnosis = None;
-        guard.handoff_verification = None;
-        guard.retained_plan = None;
-        guard.execution = None;
-        guard.restored_checkpoint = None;
-        guard.console_allowed_cidrs = None;
-        guard.message = String::from(
-            "Bootstrap setup reset. Select your runtime and database placement to begin.",
+        let ckpt_snap = checkpoint::snapshot_for_persist(&guard, ctx.checkpoint_path.as_deref());
+        let resp_val = render_status_payload(&guard, &ctx.hub);
+        return (
+            json_resp(StatusCode::OK, &resp_val),
+            CheckpointIoOp::Persist(ckpt_snap),
         );
-        guard.push_log("info", "reset", "Bootstrap setup session reset by operator.");
-        checkpoint::clear_persisted(ctx.checkpoint_path.as_deref());
     }
-    json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+
+    ctx.abort_active_task();
+    guard.bump_generation();
+    guard.phase = String::from("idle");
+    guard.action = None;
+    guard.request_id = None;
+    guard.error_code = None;
+    guard.console_url = None;
+    guard.deployment_ready = false;
+    guard.review = None;
+    guard.review_id = None;
+    guard.review_nonce = None;
+    guard.review_expires_at_unix = None;
+    guard.last_failure_diagnosis = None;
+    guard.handoff_verification = None;
+    guard.retained_plan = None;
+    guard.execution = None;
+    guard.restored_checkpoint = None;
+    guard.message = String::from(
+        "Bootstrap setup reset. Select your runtime and database placement to begin.",
+    );
+    guard.push_log("info", "reset", "Bootstrap setup session reset by operator.");
+    let resp_val = render_status_payload(&guard, &ctx.hub);
+    (json_resp(StatusCode::OK, &resp_val), CheckpointIoOp::Clear)
 }
 
 pub(super) fn handle_resume_action(
     ctx: &Arc<BootstrapContext>,
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
     payload: &serde_json::Map<String, Value>,
-) -> Response {
-    if guard.phase == "working" {
-        return json_resp(
-            StatusCode::CONFLICT,
-            &json!({"error": "execution_already_running"}),
+) -> (Response, CheckpointIoOp) {
+    if guard.is_busy() {
+        return (
+            json_resp(
+                StatusCode::CONFLICT,
+                &json!({"error": "execution_already_running"}),
+            ),
+            CheckpointIoOp::None,
         );
     }
     let resumable_pair = match (guard.retained_plan.as_ref(), guard.execution.as_ref()) {
@@ -173,6 +227,7 @@ pub(super) fn handle_resume_action(
         _ => None,
     };
     if let Some((mut plan, prev_exec)) = resumable_pair {
+        let mut next = guard.clone();
         let requested_stage = payload
             .get("resume_from_stage")
             .and_then(Value::as_str)
@@ -182,9 +237,9 @@ pub(super) fn handle_resume_action(
             match validate_resume_stage(&plan.install_target, raw_stage) {
                 Ok(valid) => Some(valid),
                 Err(code) => {
-                    return json_resp(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &json!({"error": code}),
+                    return (
+                        json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                        CheckpointIoOp::None,
                     );
                 }
             }
@@ -202,89 +257,117 @@ pub(super) fn handle_resume_action(
         };
         if let Some(raw_entra_val) = payload.get("console_entra_app_id") {
             if raw_entra_val.is_null() {
-                guard.console_entra_app_id = None;
+                next.console_entra_app_id = None;
                 plan.console_entra_app_id = None;
             } else if let Some(raw_entra_id) = raw_entra_val.as_str().map(str::trim) {
                 if raw_entra_id.is_empty() {
-                    guard.console_entra_app_id = None;
+                    next.console_entra_app_id = None;
                     plan.console_entra_app_id = None;
                 } else {
                     match validate_optional_uuid(raw_entra_id, "invalid_console_entra_app_id") {
                         Ok(valid) if !valid.is_empty() => {
-                            guard.console_entra_app_id = Some(valid.clone());
+                            next.console_entra_app_id = Some(valid.clone());
                             plan.console_entra_app_id = Some(valid);
                         }
                         Ok(_) => {}
                         Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                            return (
+                                json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                                CheckpointIoOp::None,
+                            );
                         }
                     }
                 }
+            } else {
+                return (
+                    json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": "invalid_console_entra_app_id"}),
+                    ),
+                    CheckpointIoOp::None,
+                );
             }
-        } else if plan.console_entra_app_id.is_none() && guard.console_entra_app_id.is_some() {
-            plan.console_entra_app_id = guard.console_entra_app_id.clone();
+        } else if plan.console_entra_app_id.is_none() && next.console_entra_app_id.is_some() {
+            plan.console_entra_app_id = next.console_entra_app_id.clone();
         }
         if let Some(raw_owner_val) = payload.get("console_owner_id") {
             if raw_owner_val.is_null() {
-                guard.console_owner_id = None;
+                next.console_owner_id = None;
                 plan.console_owner_id = None;
             } else if let Some(raw_owner) = raw_owner_val.as_str().map(str::trim) {
                 if raw_owner.is_empty() {
-                    guard.console_owner_id = None;
+                    next.console_owner_id = None;
                     plan.console_owner_id = None;
                 } else {
                     match crate::hub_bootstrap_validation::validate_optional_console_owner(raw_owner) {
                         Ok(valid) if !valid.is_empty() => {
-                            guard.console_owner_id = Some(valid.clone());
+                            next.console_owner_id = Some(valid.clone());
                             plan.console_owner_id = Some(valid);
                         }
                         Ok(_) => {}
                         Err(code) => {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                            return (
+                                json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                                CheckpointIoOp::None,
+                            );
                         }
                     }
                 }
+            } else {
+                return (
+                    json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": "invalid_console_owner"}),
+                    ),
+                    CheckpointIoOp::None,
+                );
             }
-        } else if plan.console_owner_id.is_none() && guard.console_owner_id.is_some() {
-            plan.console_owner_id = guard.console_owner_id.clone();
+        } else if plan.console_owner_id.is_none() && next.console_owner_id.is_some() {
+            plan.console_owner_id = next.console_owner_id.clone();
         }
         if let Some(raw_cidrs_val) = payload.get("console_allowed_cidrs") {
             if raw_cidrs_val.is_null() {
-                guard.console_allowed_cidrs = None;
+                next.console_allowed_cidrs = None;
                 plan.console_allowed_cidrs = None;
             } else if let Some(raw_cidrs) = raw_cidrs_val.as_str().map(str::trim) {
                 match crate::hub_bootstrap_validation::validate_optional_cidr_list(raw_cidrs) {
                     Ok(valid) => {
                         let opt = if valid.is_empty() { None } else { Some(valid) };
-                        guard.console_allowed_cidrs = opt.clone();
+                        next.console_allowed_cidrs = opt.clone();
                         plan.console_allowed_cidrs = opt;
                     }
                     Err(code) => {
-                        return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                        return (
+                            json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                            CheckpointIoOp::None,
+                        );
                     }
                 }
             } else {
-                return json_resp(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    &json!({"error": "invalid_console_allowed_cidrs"}),
+                return (
+                    json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": "invalid_console_allowed_cidrs"}),
+                    ),
+                    CheckpointIoOp::None,
                 );
             }
         }
         if let Some(raw_tags_val) = payload.get("resource_tags") {
             match crate::hub_bootstrap_tags::parse_resource_tags_value(raw_tags_val) {
                 Ok(valid_tags) => {
-                    guard.resource_tags = valid_tags.clone();
+                    next.resource_tags = valid_tags.clone();
                     plan.resource_tags = valid_tags;
                 }
                 Err(code) => {
-                    return json_resp(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &json!({"error": code}),
+                    return (
+                        json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                        CheckpointIoOp::None,
                     );
                 }
             }
-        } else if plan.resource_tags.is_empty() && !guard.resource_tags.is_empty() {
-            plan.resource_tags = guard.resource_tags.clone();
+        } else if plan.resource_tags.is_empty() && !next.resource_tags.is_empty() {
+            plan.resource_tags = next.resource_tags.clone();
         }
 
         let mut combined_done = prev_exec.completed_stages.clone();
@@ -326,9 +409,12 @@ pub(super) fn handle_resume_action(
                 && !prior_completed.is_empty()
                 && !raw_region.eq_ignore_ascii_case(&plan.region)
             {
-                return json_resp(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    &json!({"error": "region_immutable_after_rg_creation"}),
+                return (
+                    json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": "region_immutable_after_rg_creation"}),
+                    ),
+                    CheckpointIoOp::None,
                 );
             }
             match validate_bootstrap_matrix(
@@ -339,10 +425,10 @@ pub(super) fn handle_resume_action(
             ) {
                 Ok(sel) => {
                     if sel.region != plan.region {
-                        guard.region = sel.region.clone();
+                        next.region = sel.region.clone();
                         plan.region = sel.region.clone();
-                        if guard.resource_group.is_none() {
-                            let (effective_rg, _, _) = guard.effective_resource_group_for(
+                        if next.resource_group.is_none() && !plan.resource_group_is_custom {
+                            let (effective_rg, _, _) = next.effective_resource_group_for(
                                 &plan.runtime_platform,
                                 &plan.region,
                                 plan.subscription_id.as_deref(),
@@ -354,9 +440,9 @@ pub(super) fn handle_resume_action(
                     }
                 }
                 Err(code) => {
-                    return json_resp(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &json!({"error": code}),
+                    return (
+                        json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                        CheckpointIoOp::None,
                     );
                 }
             }
@@ -375,9 +461,12 @@ pub(super) fn handle_resume_action(
                                 matches!(s.as_str(), "acr_images" | "database" | "runtime_infra")
                             })
                         {
-                            return json_resp(
-                                StatusCode::UNPROCESSABLE_ENTITY,
-                                &json!({"error": "network_mode_immutable_after_infra"}),
+                            return (
+                                json_resp(
+                                    StatusCode::UNPROCESSABLE_ENTITY,
+                                    &json!({"error": "network_mode_immutable_after_infra"}),
+                                ),
+                                CheckpointIoOp::None,
                             );
                         }
                         if let Err(code) = validate_vnet_cidr_for_network_mode(
@@ -385,7 +474,10 @@ pub(super) fn handle_resume_action(
                             &plan.runtime_platform,
                             &valid_net,
                         ) {
-                            return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code}));
+                            return (
+                                json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                                CheckpointIoOp::None,
+                            );
                         }
                         if valid_net != "public"
                             && plan.private_dns_mode == "existing"
@@ -394,15 +486,18 @@ pub(super) fn handle_resume_action(
                                 .as_deref()
                                 .is_none_or(|s| s.trim().is_empty())
                         {
-                            return json_resp(
-                                StatusCode::UNPROCESSABLE_ENTITY,
-                                &json!({"error": "private_dns_resource_group_required"}),
+                            return (
+                                json_resp(
+                                    StatusCode::UNPROCESSABLE_ENTITY,
+                                    &json!({"error": "private_dns_resource_group_required"}),
+                                ),
+                                CheckpointIoOp::None,
                             );
                         }
-                        guard.network_access_mode = valid_net.clone();
+                        next.network_access_mode = valid_net.clone();
                         plan.network_access_mode = valid_net.clone();
                         if valid_net != "private-backends" {
-                            guard.console_allowed_cidrs = None;
+                            next.console_allowed_cidrs = None;
                             plan.console_allowed_cidrs = None;
                         }
                         plan_recompute_needed = true;
@@ -410,9 +505,9 @@ pub(super) fn handle_resume_action(
                     }
                 }
                 Err(code) => {
-                    return json_resp(
-                        StatusCode::UNPROCESSABLE_ENTITY,
-                        &json!({"error": code}),
+                    return (
+                        json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
+                        CheckpointIoOp::None,
                     );
                 }
             }
@@ -427,7 +522,7 @@ pub(super) fn handle_resume_action(
                 plan.planned_resources = resolve_planned_resources_with_network(
                     &sel,
                     plan.subscription_id.as_deref(),
-                    guard.resource_group.as_deref(),
+                    next.resource_group.as_deref(),
                     plan.vnet_name.as_deref(),
                     plan.vnet_cidr.as_deref(),
                     &plan.network_access_mode,
@@ -443,7 +538,7 @@ pub(super) fn handle_resume_action(
                     }
                 }
             }
-            guard.permissions_probe = None;
+            next.permissions_probe = None;
         }
 
         let stage_desc = if prev_exec.dry_run {
@@ -456,7 +551,7 @@ pub(super) fn handle_resume_action(
         } else {
             format!(" [updated: {}]", adjusted_fields.join(", "))
         };
-        guard.push_log(
+        next.push_log(
             "info",
             "resume",
             &format!(
@@ -464,6 +559,7 @@ pub(super) fn handle_resume_action(
                 prior_completed.len()
             ),
         );
+        *guard = next;
         record_bootstrap_audit(&ctx.hub, "bootstrap_plan_resumed", stage_desc);
         return launch_retained_execution(
             ctx,
@@ -493,7 +589,10 @@ pub(super) fn handle_resume_action(
         "resume",
         "Operator resumed bootstrap session for fresh plan review.",
     );
-    json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+    (
+        json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub)),
+        CheckpointIoOp::None,
+    )
 }
 
 fn advance_to_next_pending_stage(
@@ -689,19 +788,26 @@ pub(super) fn launch_retained_execution(
     resume_from_stage: Option<String>,
     prior_completed: Vec<String>,
     enrollment: Option<(String, String)>,
-) -> Response {
+) -> (Response, CheckpointIoOp) {
     let job_id = format!("job-{}", generate_hex_random(6));
-    let ephemeral_stencil_path = if plan.install_target == "lifecycle-hub" {
+    let effective_stencil_json = guard
+        .stencil_profile_json
+        .as_deref()
+        .or(plan.stencil_profile_json.as_deref());
+    let ephemeral_stencil_guard = if plan.install_target == "lifecycle-hub" {
         None
     } else {
-        match guard.stencil_profile_json.as_deref() {
-            Some(raw) => match write_ephemeral_stencil_profile_file(&job_id, raw) {
-                Ok(p) => Some(p),
+        match effective_stencil_json {
+            Some(raw) => match write_ephemeral_stencil_profile_guard(&job_id, raw) {
+                Ok(g) => Some(g),
                 Err(code) => {
                     guard.phase = String::from("blocked");
                     guard.error_code = Some(code.to_string());
                     guard.message = String::from("Failed to stage uploaded Stencil profile JSON.");
-                    return json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub));
+                    return (
+                        json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub)),
+                        CheckpointIoOp::None,
+                    );
                 }
             },
             None => None,
@@ -766,7 +872,7 @@ pub(super) fn launch_retained_execution(
             release_channel: plan.release_channel.as_deref(),
             edition: Some(&plan.edition),
             default_lang: Some(&plan.default_lang),
-            stencil_profile_path: ephemeral_stencil_path.as_deref(),
+            stencil_profile_path: ephemeral_stencil_guard.as_ref().map(|g| g.path()),
             live_apply_requested: plan.live_apply_requested,
         })
     };
@@ -900,17 +1006,18 @@ pub(super) fn launch_retained_execution(
                 ),
             );
             record_bootstrap_audit(&ctx.hub, "bootstrap_exec_started", &job_id);
-            if !spec.dry_run {
-                checkpoint::persist_if_resumable(&guard, ctx.checkpoint_path.as_deref());
-            }
+            guard.bump_generation();
+            let start_ckpt_snap = if !spec.dry_run {
+                checkpoint::snapshot_for_persist(&guard, ctx.checkpoint_path.as_deref())
+            } else {
+                None
+            };
             let payload_resp = render_status_payload(&guard, &ctx.hub);
-            drop(guard);
-
+            let task_id = ctx.next_task_id();
             let ctx_bg = Arc::clone(ctx);
             let ctx_stage = Arc::clone(ctx);
             let job_id_bg = job_id.clone();
             let job_id_stage = job_id.clone();
-            let cleanup_stencil = ephemeral_stencil_path.clone();
             let decision_install_target = plan.install_target.clone();
             let decision_runtime = plan.runtime_platform.clone();
             let decision_db = plan.database_placement.clone();
@@ -926,6 +1033,7 @@ pub(super) fn launch_retained_execution(
             let decision_hub_entra_inline = plan.hub_entra_inline;
             let cached_policy_opt = policy_inspection_opt.clone();
             let handle = tokio::spawn(async move {
+                let _stencil_guard = ephemeral_stencil_guard;
                 let skip_live_az_probe = {
                     #[cfg(test)]
                     {
@@ -949,19 +1057,15 @@ pub(super) fn launch_retained_execution(
                             .and_then(Value::as_str)
                             .unwrap_or("unknown");
                         if let Ok(mut s) = ctx_bg.session.write() {
-                            let prev_user = s
-                                .accounts
-                                .first()
-                                .and_then(|a| a.get("user"))
-                                .and_then(Value::as_str)
-                                .map(str::to_string);
-                            if let Some(ref pu) = prev_user {
-                                if !pu.eq_ignore_ascii_case(live_user) {
+                            let prev_id = s.accounts.first().and_then(account_identity_key);
+                            let new_id = account_identity_key(first);
+                            if let (Some(pu), Some(nu)) = (prev_id.as_deref(), new_id.as_deref()) {
+                                if !pu.eq_ignore_ascii_case(nu) {
                                     s.push_log(
                                         "warn",
                                         "execute",
                                         &format!(
-                                            "Active Azure CLI identity is '{live_user}' (previously displayed '{pu}'); synced session to active CLI identity."
+                                            "Active Azure CLI identity is '{nu}' (previously displayed '{pu}'); synced session to active CLI identity."
                                         ),
                                     );
                                     s.permissions_probe = None;
@@ -984,19 +1088,20 @@ pub(super) fn launch_retained_execution(
                     DEFAULT_EXEC_TIMEOUT_SECS,
                     serial,
                     move |event| {
-                        if let Ok(mut s) = ctx_stage.session.write() {
+                        let ckpt_snap = if let Ok(mut s) = ctx_stage.session.write() {
                             apply_stage_progress_event(&mut s, &job_id_stage, event);
-                            checkpoint::persist_if_resumable(
-                                &s,
-                                ctx_stage.checkpoint_path.as_deref(),
-                            );
-                        }
+                            checkpoint::snapshot_for_persist(&s, ctx_stage.checkpoint_path.as_deref())
+                        } else {
+                            None
+                        };
+                        checkpoint::spawn_persist_checkpoint(
+                            ckpt_snap,
+                            Arc::clone(&ctx_stage.checkpoint_io_lock),
+                        );
                     },
                 )
                 .await;
-                if let Some(ref p) = cleanup_stencil {
-                    let _ = std::fs::remove_file(p);
-                }
+                drop(_stencil_guard);
                 let parsed_url = extract_verified_console_url(&log_tail);
                 let mut dry_run_policy_conflict: Option<crate::hub_bootstrap_exec::FailureClassification> = None;
                 let mut log_tail = log_tail;
@@ -1089,12 +1194,21 @@ pub(super) fn launch_retained_execution(
                     None
                 };
                 let finished_at = format_unix_rfc3339(now_unix_secs());
-                if let Ok(mut s) = ctx_bg.session.write() {
-                    let is_same_job = s
+                enum PostCheckpointOp {
+                    None,
+                    Clear,
+                    Persist(Option<(checkpoint::PersistedBootstrapCheckpoint, std::path::PathBuf)>),
+                }
+                let mut post_ckpt = PostCheckpointOp::None;
+                let mut pending_commit: Option<BootstrapSessionState> = None;
+                if let Ok(read_guard) = ctx_bg.session.read() {
+                    let is_same_job = read_guard
                         .execution
                         .as_ref()
                         .is_some_and(|e| e.job_id == job_id_bg && e.status == "running");
                     if is_same_job {
+                        let mut s = read_guard.clone();
+                        drop(read_guard);
                         let is_dryrun_policy_pause = spec.dry_run && had_dryrun_policy_conflict;
                         let is_handoff_pause = failure_diag.as_ref().is_some_and(|d| d.is_handoff);
                         if let Some(ref mut exec) = s.execution {
@@ -1152,6 +1266,7 @@ pub(super) fn launch_retained_execution(
                                         }
                                     }
                                 }
+                                exec.current_stage = None;
                                 exec.failed_stage = failed_st;
                             }
                         }
@@ -1164,7 +1279,7 @@ pub(super) fn launch_retained_execution(
                                 s.console_url = parsed_url;
                                 s.error_code = None;
                                 s.restored_checkpoint = None;
-                                checkpoint::clear_persisted(ctx_bg.checkpoint_path.as_deref());
+                                post_ckpt = PostCheckpointOp::Clear;
                                 if decision_install_target == "lifecycle-hub" {
                                     s.hub_entra_bound = decision_hub_entra_inline;
                                     s.message = if decision_hub_entra_inline {
@@ -1202,9 +1317,8 @@ pub(super) fn launch_retained_execution(
                                     String::from("Deployment finished without an independently verified HTTPS Console URL. Inspect retained state before opening Console.")
                                 };
                                 if !spec.dry_run {
-                                    checkpoint::persist_if_resumable(
-                                        &s,
-                                        ctx_bg.checkpoint_path.as_deref(),
+                                    post_ckpt = PostCheckpointOp::Persist(
+                                        checkpoint::snapshot_for_persist(&s, ctx_bg.checkpoint_path.as_deref()),
                                     );
                                 }
                             }
@@ -1299,27 +1413,53 @@ pub(super) fn launch_retained_execution(
                                 &job_id_bg,
                             );
                             if !spec.dry_run {
-                                checkpoint::persist_if_resumable(
-                                    &s,
-                                    ctx_bg.checkpoint_path.as_deref(),
+                                post_ckpt = PostCheckpointOp::Persist(
+                                    checkpoint::snapshot_for_persist(&s, ctx_bg.checkpoint_path.as_deref()),
                                 );
                             }
                         }
+                        pending_commit = Some(s);
                     }
                 }
-                if let Ok(mut tg) = ctx_bg.active_task.lock() {
-                    *tg = None;
+                match post_ckpt {
+                    PostCheckpointOp::None => {}
+                    PostCheckpointOp::Clear => {
+                        checkpoint::clear_persisted_async(
+                            ctx_bg.checkpoint_path.clone(),
+                            Arc::clone(&ctx_bg.checkpoint_io_lock),
+                        )
+                        .await;
+                    }
+                    PostCheckpointOp::Persist(snap) => {
+                        checkpoint::persist_checkpoint_async(
+                            snap,
+                            Arc::clone(&ctx_bg.checkpoint_io_lock),
+                        )
+                        .await;
+                    }
                 }
+                if let Some(next_s) = pending_commit {
+                    if let Ok(mut guard) = ctx_bg.session.write() {
+                        let still_same_job = guard
+                            .execution
+                            .as_ref()
+                            .is_some_and(|e| e.job_id == job_id_bg && e.status == "running");
+                        if still_same_job {
+                            *guard = next_s;
+                        }
+                    }
+                }
+                ctx_bg.clear_active_task_if_matches(task_id);
             });
-            if let Ok(mut tg) = ctx.active_task.lock() {
-                *tg = Some(handle);
-            }
-            json_resp(StatusCode::OK, &payload_resp)
+            ctx.set_active_task(task_id, handle);
+            drop(guard);
+            (
+                json_resp(StatusCode::OK, &payload_resp),
+                CheckpointIoOp::Persist(start_ckpt_snap),
+            )
         }
         Err(code) => {
-            if let Some(ref p) = ephemeral_stencil_path {
-                let _ = std::fs::remove_file(p);
-            }
+            drop(ephemeral_stencil_guard);
             guard.phase = String::from("blocked");
             guard.error_code = Some(code.to_string());
             guard.message = format!(
@@ -1332,7 +1472,10 @@ pub(super) fn launch_retained_execution(
                 &format!("Local executor blocked before launch ({code})."),
             );
             record_bootstrap_audit(&ctx.hub, "bootstrap_exec_blocked", code);
-            json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub))
+            (
+                json_resp(StatusCode::OK, &render_status_payload(&guard, &ctx.hub)),
+                CheckpointIoOp::None,
+            )
         }
     }
 }

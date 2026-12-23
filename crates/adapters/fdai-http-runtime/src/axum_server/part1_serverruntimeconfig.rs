@@ -197,8 +197,41 @@ impl ServerRuntimeConfig {
                 "FDAI_OPERATOR_API_CORS_ALLOW_ORIGINS MUST NOT contain a wildcard origin",
             ));
         }
+        if self.service_id == "hub" && !is_loopback_bind_host(&self.host) {
+            let policy = crate::hub_security::HubRemotePolicy::from_env("hub");
+            let remote_auth_ready = policy.tenant_id.is_some()
+                && policy.audience.is_some()
+                && !policy.allowed_hosts.is_empty();
+            let runtime_env = std::env::var("RUNTIME_ENV")
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            let dev_non_loopback_opt_in = runtime_env == "dev"
+                && std::env::var("FDAI_HUB_ALLOW_UNAUTHENTICATED_NON_LOOPBACK")
+                    .ok()
+                    .is_some_and(|v| {
+                        matches!(
+                            v.trim().to_ascii_lowercase().as_str(),
+                            "1" | "true" | "yes"
+                        )
+                    });
+            if !remote_auth_ready && !dev_non_loopback_opt_in {
+                return Err(String::from(
+                    "Lifecycle Hub refuses non-loopback bind without configured remote Entra authentication (FDAI_ENTRA_TENANT_ID, FDAI_API_AUDIENCE, and FDAI_HUB_REMOTE_ORIGIN/FDAI_HUB_ALLOWED_HOSTS)",
+                ));
+            }
+        }
         Ok(())
     }
+}
+
+fn is_loopback_bind_host(host: &str) -> bool {
+    let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
+    trimmed.eq_ignore_ascii_case("localhost")
+        || trimmed == "127.0.0.1"
+        || trimmed == "::1"
+        || trimmed
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 pub(super) fn locate_default_spa_dist(service_id: &str) -> Option<PathBuf> {

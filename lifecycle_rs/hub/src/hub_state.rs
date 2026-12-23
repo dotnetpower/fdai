@@ -11,7 +11,8 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 
 pub const DEFAULT_RELEASE_HUB_ENDPOINT: &str = "http://127.0.0.1:8022";
 pub const MAX_REPORT_BYTES: usize = 16 * 1024;
@@ -681,6 +682,8 @@ pub struct ReleaseHubConnectionState {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PersistedLifecycleHubData {
+    #[serde(default)]
+    pub state_version: u64,
     pub installations: BTreeMap<String, InstallationRecord>,
     pub pending_enrollments: BTreeMap<String, PendingEnrollmentRecord>,
     pub plans: BTreeMap<String, PlanRecord>,
@@ -709,6 +712,7 @@ impl PersistedLifecycleHubData {
     #[must_use]
     pub fn fresh(default_endpoint: String, source: String) -> Self {
         Self {
+            state_version: 0,
             installations: BTreeMap::new(),
             pending_enrollments: BTreeMap::new(),
             plans: BTreeMap::new(),
@@ -761,26 +765,7 @@ fn encode_ed25519_spki_pem(pub_bytes: &[u8]) -> String {
 
 #[must_use]
 pub fn parse_rfc3339_to_unix(s: &str) -> Option<u64> {
-    let clean = s.trim().strip_suffix('Z').unwrap_or(s.trim());
-    let (date_p, time_p) = clean.split_once('T')?;
-    let mut dp = date_p.split('-');
-    let y = dp.next()?.parse::<i64>().ok()?;
-    let m = dp.next()?.parse::<i64>().ok()?;
-    let d = dp.next()?.parse::<i64>().ok()?;
-    let time_core = time_p.split('.').next()?.split('+').next()?;
-    let mut tp = time_core.split(':');
-    let hh = tp.next()?.parse::<u64>().ok()?;
-    let mm = tp.next()?.parse::<u64>().ok()?;
-    let ss = tp.next()?.parse::<u64>().ok()?;
-    let yr = if m <= 2 { y - 1 } else { y };
-    let era = if yr >= 0 { yr } else { yr - 399 } / 400;
-    let yoe = (yr - era * 400) as u64;
-    let mp = if m > 2 { (m - 3) as u64 } else { (m + 9) as u64 };
-    let doy = (153 * mp + 2) / 5 + (d as u64) - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + (doe as i64) - 719_468;
-    if days < 0 { return None; }
-    Some((days as u64) * 86_400 + hh * 3600 + mm * 60 + ss)
+    crate::hub_security_helpers::parse_rfc3339_strict(s)
 }
 
 #[must_use]
@@ -841,6 +826,11 @@ pub fn detect_dev_channel_enabled() -> bool {
 pub struct LifecycleHubState {
     pub state_path: Option<PathBuf>,
     pub pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
+    pub pg_hydrated: AtomicBool,
+    pg_write_tx: Mutex<Option<tokio::sync::mpsc::Sender<(u64, String)>>>,
+    pg_writer_handle: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    pub poller_started: AtomicBool,
+    pub audit_chain_intact: AtomicBool,
     pub remote_policy: fdai_http_runtime::HubRemotePolicy,
     pub authenticator: fdai_http_runtime::OperatorAuthenticator,
     pub op_semaphore: Arc<tokio::sync::Semaphore>,
@@ -850,7 +840,7 @@ pub struct LifecycleHubState {
     pub hub_public_key_b64: String,
     pub hub_public_key_pem: String,
     pub hub_public_key_bytes: Vec<u8>,
-    keypair: Option<Ed25519KeyPair>,
+    keypair: Ed25519KeyPair,
     pub data: RwLock<PersistedLifecycleHubData>,
     pub entra_session: RwLock<Option<ActiveEntraSession>>,
     pub azure_update_runtime: RwLock<crate::hub_azure_update::AzureDirectUpdateRuntime>,
@@ -891,11 +881,13 @@ impl LifecycleHubState {
         let remote_policy = fdai_http_runtime::HubRemotePolicy::from_env("hub");
         let st = Self::open_with_config(state_path, key_path, ep, src, pg_ledger, remote_policy);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            let st_bg = Arc::clone(&st);
-            handle.spawn(async move {
-                st_bg.hydrate_from_pg_if_configured().await;
-            });
-            Self::spawn_background_update_poller(Arc::clone(&st));
+            if st.pg_ledger.is_some() {
+                let st_bg = Arc::clone(&st);
+                handle.spawn(async move {
+                    st_bg.hydrate_from_pg_if_configured().await;
+                });
+            }
+            let _ = crate::hub_routes::spawn_catalog_update_poller(Arc::clone(&st));
         }
         st
     }
@@ -968,8 +960,31 @@ impl LifecycleHubState {
         remote_policy: fdai_http_runtime::HubRemotePolicy,
         dev_channel_enabled: bool,
     ) -> Arc<Self> {
-        let keypair = load_or_generate_ed25519(key_path.as_deref()).ok();
-        let pub_bytes = keypair.as_ref().map(|k| k.public_key().as_ref().to_vec()).unwrap_or_default();
+        match Self::try_open_with_config_and_dev_channel(
+            state_path,
+            key_path,
+            default_endpoint,
+            source,
+            pg_ledger,
+            remote_policy,
+            dev_channel_enabled,
+        ) {
+            Ok(st) => st,
+            Err(err) => panic!("Lifecycle Hub failed closed during Ed25519 key initialization: {err}"),
+        }
+    }
+
+    pub fn try_open_with_config_and_dev_channel(
+        state_path: Option<PathBuf>,
+        key_path: Option<PathBuf>,
+        default_endpoint: String,
+        source: String,
+        pg_ledger: Option<fdai_http_runtime::HubPgLedger>,
+        remote_policy: fdai_http_runtime::HubRemotePolicy,
+        dev_channel_enabled: bool,
+    ) -> Result<Arc<Self>, String> {
+        let keypair = load_or_generate_ed25519(key_path.as_deref())?;
+        let pub_bytes = keypair.public_key().as_ref().to_vec();
         let hub_key_id = sha256_hex(&pub_bytes).chars().take(16).collect::<String>();
         let hub_public_key_b64 = B64.encode(&pub_bytes);
         let hub_public_key_pem = encode_ed25519_spki_pem(&pub_bytes);
@@ -998,11 +1013,42 @@ impl LifecycleHubState {
             },
             None => PersistedLifecycleHubData::fresh(default_endpoint, source),
         };
+        let initial_chain_ok = Self::verify_audit_chain(&data.audit_records);
+        let pg_hydrated = pg_ledger.is_none();
+        let (pg_tx, pg_handle) = if let Some(ref pg) = pg_ledger {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let (tx, mut rx) = tokio::sync::mpsc::channel::<(u64, String)>(64);
+                let pg_clone = pg.clone();
+                let jh = handle.spawn(async move {
+                    while let Some((rev, json_str)) = rx.recv().await {
+                        if let Err(err) = pg_clone.save_state_json(rev, &json_str).await {
+                            fdai_http_runtime::log_structured_hub_event(
+                                "hub",
+                                "error",
+                                "pg_state_save_failed",
+                                "pg-writer",
+                                &err,
+                            );
+                        }
+                    }
+                });
+                (Some(tx), Some(jh))
+            } else {
+                (None, None)
+            }
+        } else {
+            (None, None)
+        };
         let authenticator = fdai_http_runtime::OperatorAuthenticator::from_env()
             .unwrap_or_else(|_| fdai_http_runtime::OperatorAuthenticator::new(fdai_http_runtime::AuthMode::FailClosedUnconfigured));
-        Arc::new(Self {
+        Ok(Arc::new(Self {
             state_path,
             pg_ledger,
+            pg_hydrated: AtomicBool::new(pg_hydrated),
+            pg_write_tx: Mutex::new(pg_tx),
+            pg_writer_handle: Mutex::new(pg_handle),
+            poller_started: AtomicBool::new(false),
+            audit_chain_intact: AtomicBool::new(initial_chain_ok),
             remote_policy,
             authenticator,
             op_semaphore: Arc::new(tokio::sync::Semaphore::new(16)),
@@ -1016,48 +1062,99 @@ impl LifecycleHubState {
             data: RwLock::new(data),
             entra_session: RwLock::new(None),
             azure_update_runtime: RwLock::new(crate::hub_azure_update::AzureDirectUpdateRuntime::default()),
-        })
+        }))
     }
 
     pub async fn hydrate_from_pg_if_configured(&self) {
-        let Some(ref pg) = self.pg_ledger else { return; };
-        if let Ok(Some(raw)) = pg.load_state_json().await {
-            if let Ok(loaded) = serde_json::from_str::<PersistedLifecycleHubData>(&raw) {
-                if let Ok(mut guard) = self.data.write() {
-                    if loaded.audit_records.len() >= guard.audit_records.len() {
-                        *guard = loaded;
+        let Some(ref pg) = self.pg_ledger else {
+            self.pg_hydrated.store(true, Ordering::Release);
+            return;
+        };
+        match pg.load_state_json().await {
+            Ok(Some(raw)) => match serde_json::from_str::<PersistedLifecycleHubData>(&raw) {
+                Ok(loaded) => {
+                    if let Ok(mut guard) = self.data.write() {
+                        let newer = if loaded.state_version > 0 || guard.state_version > 0 {
+                            loaded.state_version >= guard.state_version
+                        } else {
+                            loaded.audit_records.len() >= guard.audit_records.len()
+                        };
+                        if newer {
+                            let chain_ok = Self::verify_audit_chain(&loaded.audit_records);
+                            *guard = loaded;
+                            self.audit_chain_intact.store(chain_ok, Ordering::Release);
+                        }
                     }
+                    self.pg_hydrated.store(true, Ordering::Release);
                 }
+                Err(err) => {
+                    fdai_http_runtime::log_structured_hub_event(
+                        "hub",
+                        "error",
+                        "pg_hydrate_decode_failed",
+                        "pg-hydrate",
+                        &err.to_string(),
+                    );
+                }
+            },
+            Ok(None) => {
+                self.pg_hydrated.store(true, Ordering::Release);
+            }
+            Err(err) => {
+                fdai_http_runtime::log_structured_hub_event(
+                    "hub",
+                    "error",
+                    "pg_hydrate_failed",
+                    "pg-hydrate",
+                    &err,
+                );
             }
         }
     }
 
-    pub fn spawn_background_update_poller(st: Arc<Self>) {
-        let Some(interval_secs) = std::env::var("FDAI_LIFECYCLE_HUB_UPDATE_CHECK_SECONDS")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .filter(|&s| s >= 1)
-        else {
-            return;
-        };
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                let mut ticker = tokio::time::interval(std::time::Duration::from_secs(interval_secs));
-                ticker.tick().await;
-                loop {
-                    ticker.tick().await;
-                    let _ = crate::hub_routes::execute_live_update_check(&st).await;
-                }
-            });
+    pub async fn drain_pg_writes(&self) {
+        if let Ok(mut tx) = self.pg_write_tx.lock() {
+            *tx = None;
         }
+        let handle = self.pg_writer_handle.lock().ok().and_then(|mut h| h.take());
+        if let Some(jh) = handle {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), jh).await;
+        }
+    }
+
+    pub fn spawn_background_update_poller(st: Arc<Self>) {
+        let _ = crate::hub_routes::spawn_catalog_update_poller(st);
     }
 
     #[must_use]
     pub fn sign_b64(&self, msg: &[u8]) -> String {
-        self.keypair
-            .as_ref()
-            .map(|k| B64.encode(k.sign(msg).as_ref()))
-            .unwrap_or_default()
+        B64.encode(self.keypair.sign(msg).as_ref())
+    }
+
+    /// Atomically apply a state transition on a cloned draft, persist it, and commit to memory
+    /// only if both validation and persistence succeed (zero partial in-memory mutations).
+    pub fn mutate_and_persist<T, F>(&self, f: F) -> Result<T, HubError>
+    where
+        F: FnOnce(&mut PersistedLifecycleHubData) -> Result<T, HubError>,
+    {
+        let mut guard = self
+            .data
+            .write()
+            .map_err(|_| HubError::unavailable("storage_unavailable"))?;
+        let mut draft = guard.clone();
+        let out = f(&mut draft)?;
+        draft.state_version = draft.state_version.saturating_add(1);
+        self.persist(&draft)?;
+        let chain_ok = if draft.audit_records.len() >= guard.audit_records.len()
+            && self.audit_chain_intact.load(Ordering::Acquire)
+        {
+            true
+        } else {
+            Self::verify_audit_chain(&draft.audit_records)
+        };
+        *guard = draft;
+        self.audit_chain_intact.store(chain_ok, Ordering::Release);
+        Ok(out)
     }
 
     pub fn verify_ed25519_b64(pub_b64: &str, msg: &[u8], sig_b64: &str) -> bool {
@@ -1068,35 +1165,27 @@ impl LifecycleHubState {
     }
 
     pub fn persist(&self, data: &PersistedLifecycleHubData) -> Result<(), HubError> {
-        let Some(ref path) = self.state_path else { return Ok(()); };
-        if let Some(parent) = path.parent() {
-            if !parent.as_os_str().is_empty() {
-                fs::create_dir_all(parent).map_err(|_| HubError::unavailable("storage_unavailable"))?;
-            }
+        if let Some(ref path) = self.state_path {
+            let encoded = serde_json::to_vec_pretty(data)
+                .map_err(|_| HubError::unavailable("storage_unavailable"))?;
+            crate::hub_security_helpers::write_file_atomic_0600(path, &encoded, false)
+                .map_err(|_| HubError::unavailable("storage_unavailable"))?;
         }
-        let encoded = serde_json::to_vec_pretty(data)
-            .map_err(|_| HubError::unavailable("storage_unavailable"))?;
-        let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
-        {
-            use std::io::Write as _;
-            let mut file = fs::File::create(&tmp).map_err(|_| HubError::unavailable("storage_unavailable"))?;
-            file.write_all(&encoded).map_err(|_| HubError::unavailable("storage_unavailable"))?;
-            file.sync_all().map_err(|_| HubError::unavailable("storage_unavailable"))?;
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
-        fs::rename(&tmp, path).map_err(|_| HubError::unavailable("storage_unavailable"))?;
-        if let Some(ref pg) = self.pg_ledger {
-            let pg_clone = pg.clone();
-            let rev = data.audit_records.len() as u64;
+        if self.pg_ledger.is_some() {
+            let rev = data.state_version.max(data.audit_records.len() as u64);
             if let Ok(json_str) = serde_json::to_string(data) {
-                if let Ok(handle) = tokio::runtime::Handle::try_current() {
-                    handle.spawn(async move {
-                        let _ = pg_clone.save_state_json(rev, &json_str).await;
-                    });
+                if let Ok(tx_guard) = self.pg_write_tx.lock() {
+                    if let Some(ref tx) = *tx_guard {
+                        if let Err(err) = tx.try_send((rev, json_str)) {
+                            fdai_http_runtime::log_structured_hub_event(
+                                "hub",
+                                "error",
+                                "pg_state_enqueue_failed",
+                                "pg-writer",
+                                &err.to_string(),
+                            );
+                        }
+                    }
                 }
             }
         }
@@ -1244,6 +1333,15 @@ impl LifecycleHubState {
                         blocks.push(json!({"reason_code": "schema_downgrade_blocked", "details": [format!("{target_schema} < {}", inst.schema_revision)]}));
                     }
                 }
+                if !cand.images.iter().all(|img| {
+                    img.get("image_digest")
+                        .or_else(|| img.get("digest"))
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .is_some_and(crate::hub_catalog::is_valid_sha256_digest)
+                }) {
+                    blocks.push(json!({"reason_code": "invalid_image_digest", "details": [cand.release_id]}));
+                }
                 if !already_running && !explicitly_approved {
                     if !window_open {
                         waiting_gate_blocked = true;
@@ -1359,7 +1457,7 @@ impl LifecycleHubState {
                     .or_else(|| img.get("digest"))
                     .and_then(Value::as_str)
                     .map(str::trim)
-                    .filter(|s| !s.is_empty()),
+                    .filter(|s| crate::hub_catalog::is_valid_sha256_digest(s)),
             ) {
                 target_images.insert(comp.to_string(), dg.to_string());
             }
@@ -1825,36 +1923,22 @@ impl LifecycleHubState {
 
 fn load_or_generate_ed25519(path: Option<&Path>) -> Result<Ed25519KeyPair, String> {
     if let Some(p) = path {
-        if let Ok(bytes) = fs::read(p) {
-            if let Ok(kp) = Ed25519KeyPair::from_pkcs8(&bytes) {
-                return Ok(kp);
-            }
+        if fs::symlink_metadata(p).is_ok() {
+            let bytes = fs::read(p)
+                .map_err(|e| format!("failed to read existing Ed25519 key '{}': {e}", p.display()))?;
+            return Ed25519KeyPair::from_pkcs8(&bytes)
+                .map_err(|_| format!("corrupt Ed25519 PKCS8 key file '{}'", p.display()));
         }
     }
     let rng = SystemRandom::new();
-    let doc = match Ed25519KeyPair::generate_pkcs8(&rng) {
-        Ok(d) => d,
-        Err(_) => {
-            return Ed25519KeyPair::from_seed_unchecked(&[9_u8; 32])
-                .map_err(|_| String::from("fallback ed25519 failed"));
-        }
-    };
+    let doc = Ed25519KeyPair::generate_pkcs8(&rng)
+        .map_err(|_| String::from("ed25519 key generation failed"))?;
+    let kp = Ed25519KeyPair::from_pkcs8(doc.as_ref())
+        .map_err(|_| String::from("ed25519 pkcs8 decode failed"))?;
     if let Some(p) = path {
-        if let Some(parent) = p.parent() {
-            if !parent.as_os_str().is_empty() {
-                let _ = fs::create_dir_all(parent);
-            }
-        }
-        let _ = fs::write(p, doc.as_ref());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o600));
-        }
+        crate::hub_security_helpers::write_file_atomic_0600(p, doc.as_ref(), true)?;
     }
-    Ed25519KeyPair::from_pkcs8(doc.as_ref())
-        .or_else(|_| Ed25519KeyPair::from_seed_unchecked(&[9_u8; 32]))
-        .map_err(|_| String::from("ed25519 init failed"))
+    Ok(kp)
 }
 
 #[must_use]
@@ -1863,64 +1947,4 @@ pub fn compute_settings_digest(product: Option<&str>, windows: &[MaintenanceWind
     sha256_hex(&canonical_json_bytes(&val))
 }
 
-#[must_use]
-pub fn detect_workstation_accounts() -> Vec<Value> {
-    let Some(home) = std::env::var_os("HOME") else { return Vec::new(); };
-    let target = PathBuf::from(home).join(".azure/azureProfile.json");
-    let Ok(meta) = fs::metadata(&target) else { return Vec::new(); };
-    if !meta.is_file() || meta.len() > 2 * 1024 * 1024 { return Vec::new(); }
-    let Ok(raw) = fs::read(&target) else { return Vec::new(); };
-    let text = std::str::from_utf8(&raw).unwrap_or("").trim_start_matches('\u{feff}');
-    let Ok(doc) = serde_json::from_str::<Value>(text) else { return Vec::new(); };
-    let Some(subs) = doc.get("subscriptions").and_then(Value::as_array) else { return Vec::new(); };
-    let mut grouped: BTreeMap<String, (bool, bool, String, String, String)> = BTreeMap::new();
-    for sub in subs {
-        let user_obj = sub.get("user");
-        let name = user_obj.and_then(|u| u.get("name")).and_then(Value::as_str).unwrap_or("").trim();
-        let user_type = user_obj.and_then(|u| u.get("type")).and_then(Value::as_str).unwrap_or("").trim();
-        let tid = sub.get("tenantId").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase();
-        if name.is_empty()
-            || tid.len() != 36
-            || user_type.eq_ignore_ascii_case("servicePrincipal")
-            || crate::hub_bootstrap_identity::is_managed_identity_principal(name)
-        {
-            continue;
-        }
-        let sub_id = sub.get("id").and_then(Value::as_str).unwrap_or("").trim();
-        let sub_name = sub.get("name").and_then(Value::as_str).unwrap_or("").trim();
-        let is_placeholder = sub_name.to_ascii_lowercase().starts_with("n/a(")
-            || (!sub_id.is_empty() && sub_id.eq_ignore_ascii_case(&tid));
-        let has_real_sub = !is_placeholder && !sub_id.is_empty() && !sub_name.is_empty();
-        let is_default = has_real_sub && sub.get("isDefault").and_then(Value::as_bool).unwrap_or(false);
-        let lbl = sub
-            .get("tenantDisplayName")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.to_ascii_lowercase().starts_with("n/a("))
-            .or_else(|| if has_real_sub { Some(sub_name) } else { None })
-            .unwrap_or("Microsoft Entra Tenant")
-            .to_string();
-        let key = format!("{}|{}", name.to_ascii_lowercase(), tid);
-        grouped
-            .entry(key)
-            .and_modify(|e| {
-                if is_default { e.0 = true; }
-                if has_real_sub && !e.1 { e.1 = true; e.4 = lbl.clone(); }
-                else if is_default && !lbl.is_empty() { e.4 = lbl.clone(); }
-            })
-            .or_insert_with(|| (is_default, has_real_sub, name.to_string(), tid, lbl));
-    }
-    let mut items: Vec<_> = grouped.into_values().collect();
-    items.sort_by(|a, b| (!a.0, !a.1, &a.2).cmp(&(!b.0, !b.1, &b.2)));
-    items
-        .into_iter()
-        .map(|(is_default, _has_real, principal, tenant_id, tenant_label)| {
-            json!({
-                "principal": principal,
-                "tenant_id": tenant_id,
-                "tenant_label": tenant_label,
-                "is_default": is_default,
-            })
-        })
-        .collect()
-}
+pub use crate::hub_security_helpers::detect_workstation_accounts;

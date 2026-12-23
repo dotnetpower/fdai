@@ -331,7 +331,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
 #!/bin/sh
 set -eu
 if [ -n "${FDAI_DATABASE_URL:-}" ]; then
-  psql "$FDAI_DATABASE_URL" -q -v ON_ERROR_STOP=0 -f /tmp/fdai-migrations.sql
+  psql "$FDAI_DATABASE_URL" -q -v ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql
   TABLE_COUNT="$(psql "$FDAI_DATABASE_URL" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
 else
   for _ in $(seq 1 40); do
@@ -341,7 +341,7 @@ else
     sleep 3
   done
   pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE"
-  psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q -v ON_ERROR_STOP=0 -f /tmp/fdai-migrations.sql
+  psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -q -v ON_ERROR_STOP=1 -f /tmp/fdai-migrations.sql
   TABLE_COUNT="$(psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$PGDATABASE" -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
 fi
 echo "[fdai-pg-migrator] public_tables=${TABLE_COUNT}"

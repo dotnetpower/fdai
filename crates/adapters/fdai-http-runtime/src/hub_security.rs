@@ -1,6 +1,6 @@
 //! Production RemoteAuth, TrustedHost/Redirect, Correlation-ID, Metrics Guard, and PostgreSQL Hub Ledger.
 
-use crate::auth::{AuthError, OperatorAuthenticator, OperatorPrincipalKind};
+use crate::auth::{AuthError, OperatorAuthenticator, OperatorPrincipalKind, VerifiedHubPrincipal};
 use axum::http::header::{self, HeaderName};
 use axum::http::{HeaderMap, Method, StatusCode};
 use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgWireClient};
@@ -368,8 +368,23 @@ impl HubRemotePolicy {
                 (None, Some(sc)) => Some(sc.to_string()),
                 (None, None) => None,
             };
+            let remote_complete = self
+                .spa_client_id
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+                && authority.is_some()
+                && scope.is_some()
+                && self
+                    .remote_origin
+                    .as_deref()
+                    .is_some_and(|s| !s.trim().is_empty());
+            let profile = if remote_complete {
+                "remote-development"
+            } else {
+                "remote-unconfigured"
+            };
             let mut doc = json!({
-                "profile": "remote-development",
+                "profile": profile,
                 "tenant_id": self.tenant_id,
                 "audience": self.audience,
                 "authority": authority,
@@ -429,12 +444,29 @@ pub fn check_trusted_host(
     path_and_query: &str,
     policy: &HubRemotePolicy,
 ) -> HostCheckOutcome {
+    check_trusted_host_with_peer(headers, method, path_and_query, policy, None)
+}
+
+#[must_use]
+pub fn check_trusted_host_with_peer(
+    headers: &HeaderMap,
+    method: &Method,
+    path_and_query: &str,
+    policy: &HubRemotePolicy,
+    peer_ip: Option<IpAddr>,
+) -> HostCheckOutcome {
     if matches!(*method, Method::GET | Method::HEAD)
         && matches!(path_and_query.split('?').next().unwrap_or(""), "/healthz" | "/readyz")
     {
         return HostCheckOutcome::Allowed;
     }
+    if !policy.is_remote_mode() && peer_ip.is_some_and(|ip| !ip.is_loopback()) {
+        return HostCheckOutcome::UntrustedHost;
+    }
     let Some(host_raw) = headers.get(header::HOST).and_then(|v| v.to_str().ok()) else {
+        if policy.is_remote_mode() || peer_ip.is_some() {
+            return HostCheckOutcome::UntrustedHost;
+        }
         return HostCheckOutcome::Allowed;
     };
     let host_only = strip_port_from_host_header(host_raw);
@@ -457,7 +489,7 @@ pub fn check_trusted_host(
         };
     }
     if policy.is_remote_mode() {
-        return HostCheckOutcome::Allowed;
+        return HostCheckOutcome::UntrustedHost;
     }
     let is_loopback = host_only == "localhost"
         || host_only == "127.0.0.1"
@@ -545,8 +577,127 @@ fn is_release_hub_publisher_route(method: &Method, path: &str) -> bool {
     }
 }
 
+fn scope_claim_matches(scopes: &BTreeSet<String>, required_scope: &str) -> bool {
+    let req_trim = required_scope.trim();
+    if req_trim.is_empty() {
+        return false;
+    }
+    let req_tail = req_trim.rsplit('/').next().unwrap_or(req_trim);
+    scopes.iter().any(|sc| {
+        let s = sc.trim();
+        let s_tail = s.rsplit('/').next().unwrap_or(s);
+        s.eq_ignore_ascii_case(req_trim) || s_tail.eq_ignore_ascii_case(req_tail)
+    })
+}
+
+pub(crate) fn authorize_hub_principal(
+    id: VerifiedHubPrincipal,
+    policy: &HubRemotePolicy,
+    method: &Method,
+    path: &str,
+    is_release_hub: bool,
+) -> Result<VerifiedHubPrincipal, (StatusCode, String)> {
+    let service_role = if policy.service_role.is_empty() {
+        "Catalog.Read"
+    } else {
+        policy.service_role.as_str()
+    };
+    let publisher_role = if policy.publisher_role.is_empty() {
+        "Release.Publish"
+    } else {
+        policy.publisher_role.as_str()
+    };
+    let principal_low = id.subject_id.to_ascii_lowercase();
+    if id.principal_kind == OperatorPrincipalKind::Workload {
+        if is_release_hub {
+            let has_publisher_role = id
+                .app_roles
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(publisher_role));
+            if has_publisher_role
+                && !policy.publisher_object_ids.is_empty()
+                && policy.publisher_object_ids.contains(&principal_low)
+                && is_release_hub_publisher_route(method, path)
+            {
+                return Ok(id);
+            }
+            let has_service_role = id
+                .app_roles
+                .iter()
+                .any(|r| r.eq_ignore_ascii_case(service_role));
+            if !has_service_role {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    String::from("publisher_route_or_principal_forbidden"),
+                ));
+            }
+            if !is_release_hub_service_read_route(method, path) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    String::from("service_route_forbidden"),
+                ));
+            }
+            if !policy.service_object_ids.is_empty()
+                && !policy.service_object_ids.contains(&principal_low)
+            {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    String::from("service_principal_not_allowlisted"),
+                ));
+            }
+            return Ok(id);
+        }
+        let Some(maybe_inst_id) = classify_lifecycle_agent_route(method, path) else {
+            return Err((
+                StatusCode::FORBIDDEN,
+                String::from("agent_route_forbidden"),
+            ));
+        };
+        if let Some(inst_id) = maybe_inst_id {
+            if policy.agent_bindings.is_empty() {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    String::from("agent_bindings_not_configured"),
+                ));
+            }
+            let Some(allowed_oids) = policy.agent_bindings.get(inst_id) else {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    String::from("agent_installation_unbound"),
+                ));
+            };
+            if !allowed_oids.contains(&principal_low) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    String::from("agent_installation_mismatch"),
+                ));
+            }
+        }
+        return Ok(id);
+    }
+    let name_low = id.username.as_deref().unwrap_or("").to_ascii_lowercase();
+    let operator_id_matched = !policy.operator_ids.is_empty()
+        && (policy.operator_ids.contains(&principal_low)
+            || (!name_low.is_empty() && policy.operator_ids.contains(&name_low)));
+    if !policy.operator_ids.is_empty() && !operator_id_matched {
+        return Err((StatusCode::FORBIDDEN, String::from("operator_not_allowlisted")));
+    }
+    let scope_matched = policy
+        .operator_scope
+        .as_deref()
+        .is_some_and(|req_sc| scope_claim_matches(&id.scopes, req_sc));
+    let rbac_matched = !id.rbac_roles.is_empty();
+    if policy.operator_scope.is_some() && !scope_matched && !rbac_matched {
+        return Err((StatusCode::FORBIDDEN, String::from("operator_scope_or_role_required")));
+    }
+    if !(operator_id_matched || scope_matched || rbac_matched) {
+        return Err((StatusCode::FORBIDDEN, String::from("operator_authorization_required")));
+    }
+    Ok(id)
+}
+
 /// Enforce Entra RS256 JWT / Bearer authentication when remote mode is active.
-/// Returns `Ok(Some(principal))` if authenticated via Bearer token, `Ok(None)` if local/public,
+/// Returns `Ok(Some(subject_id))` if authenticated via Bearer token, `Ok(None)` if local/public,
 /// or `Err((status, reason))` if denied (fail-closed 401/403).
 pub async fn enforce_hub_remote_auth(
     authenticator: &OperatorAuthenticator,
@@ -556,12 +707,35 @@ pub async fn enforce_hub_remote_auth(
     path: &str,
     is_release_hub: bool,
 ) -> Result<Option<String>, (StatusCode, String)> {
+    enforce_hub_remote_auth_principal(authenticator, policy, headers, method, path, is_release_hub)
+        .await
+        .map(|opt| opt.map(|p| p.subject_id))
+}
+
+/// Enforce Entra RS256 JWT / Bearer authentication when remote mode is active and return the
+/// full verified principal (including `scp`, `roles`, `groups`, and mapped `rbac_roles`) for
+/// downstream route-level authorization and per-request audit attribution.
+pub async fn enforce_hub_remote_auth_principal(
+    authenticator: &OperatorAuthenticator,
+    policy: &HubRemotePolicy,
+    headers: &HeaderMap,
+    method: &Method,
+    path: &str,
+    is_release_hub: bool,
+) -> Result<Option<VerifiedHubPrincipal>, (StatusCode, String)> {
     if !policy.is_remote_mode() {
         return Ok(None);
     }
     if matches!(path, "/healthz" | "/readyz" | "/auth/config")
         || (matches!(*method, Method::GET | Method::HEAD)
             && matches!(path, "/setup" | "/setup/" | "/setup/setup.css" | "/setup/setup.js"))
+    {
+        return Ok(None);
+    }
+    if path == "/metrics"
+        && matches!(*method, Method::GET | Method::HEAD)
+        && policy.metrics_bearer.is_some()
+        && check_metrics_bearer(headers, policy)
     {
         return Ok(None);
     }
@@ -645,81 +819,7 @@ pub async fn enforce_hub_remote_auth(
         .authenticate_hub_principal(auth_hdr, &allowed_workload_roles)
         .await
     {
-        Ok(id) => {
-            let principal_low = id.subject_id.to_ascii_lowercase();
-            if id.principal_kind == OperatorPrincipalKind::Workload {
-                if is_release_hub {
-                    let has_publisher_role = id
-                        .app_roles
-                        .iter()
-                        .any(|r| r.eq_ignore_ascii_case(publisher_role));
-                    if has_publisher_role
-                        && !policy.publisher_object_ids.is_empty()
-                        && policy.publisher_object_ids.contains(&principal_low)
-                        && is_release_hub_publisher_route(method, path)
-                    {
-                        return Ok(Some(id.subject_id));
-                    }
-                    let has_service_role = id
-                        .app_roles
-                        .iter()
-                        .any(|r| r.eq_ignore_ascii_case(service_role));
-                    if !has_service_role {
-                        return Err((
-                            StatusCode::FORBIDDEN,
-                            String::from("publisher_route_or_principal_forbidden"),
-                        ));
-                    }
-                    if !is_release_hub_service_read_route(method, path) {
-                        return Err((
-                            StatusCode::FORBIDDEN,
-                            String::from("service_route_forbidden"),
-                        ));
-                    }
-                    if !policy.service_object_ids.is_empty()
-                        && !policy.service_object_ids.contains(&principal_low)
-                    {
-                        return Err((
-                            StatusCode::FORBIDDEN,
-                            String::from("service_principal_not_allowlisted"),
-                        ));
-                    }
-                    return Ok(Some(id.subject_id));
-                }
-                let Some(maybe_inst_id) = classify_lifecycle_agent_route(method, path) else {
-                    return Err((
-                        StatusCode::FORBIDDEN,
-                        String::from("agent_route_forbidden"),
-                    ));
-                };
-                if let Some(inst_id) = maybe_inst_id {
-                    if !policy.agent_bindings.is_empty() {
-                        let Some(allowed_oids) = policy.agent_bindings.get(inst_id) else {
-                            return Err((
-                                StatusCode::FORBIDDEN,
-                                String::from("agent_installation_unbound"),
-                            ));
-                        };
-                        if !allowed_oids.contains(&principal_low) {
-                            return Err((
-                                StatusCode::FORBIDDEN,
-                                String::from("agent_installation_mismatch"),
-                            ));
-                        }
-                    }
-                }
-                return Ok(Some(id.subject_id));
-            }
-            if !policy.operator_ids.is_empty() {
-                let name_low = id.username.as_deref().unwrap_or("").to_ascii_lowercase();
-                if !policy.operator_ids.contains(&principal_low)
-                    && (name_low.is_empty() || !policy.operator_ids.contains(&name_low))
-                {
-                    return Err((StatusCode::FORBIDDEN, String::from("operator_not_allowlisted")));
-                }
-            }
-            Ok(Some(id.subject_id))
-        }
+        Ok(id) => authorize_hub_principal(id, policy, method, path, is_release_hub).map(Some),
         Err(AuthError::Unauthenticated(m)) => Err((StatusCode::UNAUTHORIZED, m)),
         Err(AuthError::Forbidden(m)) => Err((StatusCode::FORBIDDEN, m)),
     }
@@ -826,7 +926,7 @@ impl HubPgLedger {
         let quoted = pg_quote_literal(state_json);
         let rev_i64 = i64::try_from(revision).unwrap_or(i64::MAX);
         let sql = format!(
-            "INSERT INTO {} (singleton_id, revision, state_json, updated_at) VALUES (1, {rev_i64}, {quoted}, NOW()) ON CONFLICT (singleton_id) DO UPDATE SET revision = EXCLUDED.revision, state_json = EXCLUDED.state_json, updated_at = NOW() WHERE {}.revision <= EXCLUDED.revision;",
+            "INSERT INTO {} (singleton_id, revision, state_json, updated_at) VALUES (1, {rev_i64}, {quoted}, NOW()) ON CONFLICT (singleton_id) DO UPDATE SET revision = EXCLUDED.revision, state_json = EXCLUDED.state_json, updated_at = NOW() WHERE {}.revision < EXCLUDED.revision;",
             self.table_name, self.table_name
         );
         PgWireClient::query_once(&self.cfg, &sql).await.map(|_| ())
@@ -1008,6 +1108,163 @@ mod tests {
         );
         assert_eq!(cfg["audience"], "00000000-0000-4000-8000-000000000020");
         assert_eq!(cfg["origin"], "https://hub.example.com");
+
+        // Incomplete remote config MUST report remote-unconfigured rather than remote-development.
+        let mut incomplete = p;
+        incomplete.spa_client_id = None;
+        let bad_cfg = incomplete.auth_config_json(None);
+        assert_eq!(bad_cfg["profile"], "remote-unconfigured");
+    }
+
+    #[test]
+    fn trusted_host_fails_closed_on_missing_host_empty_allowed_hosts_and_non_loopback_peer() -> Result<(), String> {
+        let mut remote_empty = sample_policy(&[], Some("https://hub.example.com"));
+        remote_empty.allowed_hosts.clear();
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_str("hub.example.com").map_err(|e| e.to_string())?);
+        assert_eq!(
+            check_trusted_host(&h, &Method::GET, "/v1/installations", &remote_empty),
+            HostCheckOutcome::UntrustedHost
+        );
+        // Missing Host header in remote mode MUST fail closed.
+        let remote_ok = sample_policy(&["hub.example.com"], Some("https://hub.example.com"));
+        assert_eq!(
+            check_trusted_host(&HeaderMap::new(), &Method::GET, "/v1/installations", &remote_ok),
+            HostCheckOutcome::UntrustedHost
+        );
+        // Local mode with non-loopback peer IP MUST fail closed even with localhost Host header.
+        let local_policy = sample_policy(&[], None);
+        let mut h_loc = HeaderMap::new();
+        h_loc.insert(header::HOST, HeaderValue::from_str("127.0.0.1:8021").map_err(|e| e.to_string())?);
+        let ext_ip: IpAddr = "203.0.113.5".parse().map_err(|e: std::net::AddrParseError| e.to_string())?;
+        assert_eq!(
+            check_trusted_host_with_peer(&h_loc, &Method::GET, "/v1/installations", &local_policy, Some(ext_ip)),
+            HostCheckOutcome::UntrustedHost
+        );
+        // Local mode with real socket peer and missing Host MUST fail closed.
+        let loop_ip: IpAddr = "127.0.0.1".parse().map_err(|e: std::net::AddrParseError| e.to_string())?;
+        assert_eq!(
+            check_trusted_host_with_peer(&HeaderMap::new(), &Method::GET, "/v1/installations", &local_policy, Some(loop_ip)),
+            HostCheckOutcome::UntrustedHost
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn metrics_bearer_allowed_in_remote_mode_and_scope_matcher_handles_uri_and_short_form() -> Result<(), String> {
+        let mut policy = sample_policy(&["hub.example.com"], Some("https://hub.example.com"));
+        policy.tenant_id = Some(String::from("t-1"));
+        policy.audience = Some(String::from("app-1"));
+        let auth = OperatorAuthenticator::new(crate::auth::AuthMode::FailClosedUnconfigured);
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str("Bearer test-metrics-token").map_err(|e| e.to_string())?,
+        );
+        let res = enforce_hub_remote_auth_principal(&auth, &policy, &h, &Method::GET, "/metrics", false).await;
+        assert!(res.is_ok());
+        assert!(res.map_err(|e| e.1)?.is_none());
+
+        let scopes: BTreeSet<String> = [String::from("Hub.Access")].into_iter().collect();
+        assert!(scope_claim_matches(&scopes, "api://app-1/Hub.Access"));
+        assert!(scope_claim_matches(&scopes, "hub.access"));
+        assert!(!scope_claim_matches(&scopes, "Other.Scope"));
+        Ok(())
+    }
+
+    #[test]
+    fn authorize_hub_principal_fails_closed_on_empty_agent_bindings_and_unauthorized_humans() {
+        let mut policy = sample_policy(&["hub.example.com"], Some("https://hub.example.com"));
+        policy.service_id = String::from("hub");
+
+        let agent = VerifiedHubPrincipal {
+            subject_id: String::from("agent-oid-1"),
+            principal_kind: OperatorPrincipalKind::Workload,
+            username: None,
+            authorized_party: Some(String::from("app-1")),
+            app_roles: [String::from("Agent.Access")].into_iter().collect(),
+            scopes: BTreeSet::new(),
+            groups: BTreeSet::new(),
+            rbac_roles: BTreeSet::new(),
+            authenticated_via_credential: true,
+        };
+        let err = authorize_hub_principal(
+            agent.clone(),
+            &policy,
+            &Method::GET,
+            "/v1/installations/inst-1/plan",
+            false,
+        )
+        .err();
+        assert_eq!(err.map(|e| e.1), Some(String::from("agent_bindings_not_configured")));
+
+        policy.agent_bindings.insert(
+            String::from("inst-1"),
+            [String::from("agent-oid-1")].into_iter().collect(),
+        );
+        assert!(authorize_hub_principal(
+            agent,
+            &policy,
+            &Method::GET,
+            "/v1/installations/inst-1/plan",
+            false,
+        )
+        .is_ok());
+
+        let bare_human = VerifiedHubPrincipal {
+            subject_id: String::from("human-oid-1"),
+            principal_kind: OperatorPrincipalKind::Human,
+            username: Some(String::from("rando@tenant.com")),
+            authorized_party: Some(String::from("spa-1")),
+            app_roles: BTreeSet::new(),
+            scopes: BTreeSet::new(),
+            groups: BTreeSet::new(),
+            rbac_roles: BTreeSet::new(),
+            authenticated_via_credential: true,
+        };
+        let err = authorize_hub_principal(
+            bare_human.clone(),
+            &policy,
+            &Method::GET,
+            "/v1/installations",
+            false,
+        )
+        .err();
+        assert_eq!(err.map(|e| e.1), Some(String::from("operator_authorization_required")));
+
+        let mut scoped_policy = policy.clone();
+        scoped_policy.operator_scope = Some(String::from("Hub.Access"));
+        let err2 = authorize_hub_principal(
+            bare_human.clone(),
+            &scoped_policy,
+            &Method::GET,
+            "/v1/installations",
+            false,
+        )
+        .err();
+        assert_eq!(err2.map(|e| e.1), Some(String::from("operator_scope_or_role_required")));
+
+        let mut scoped_human = bare_human.clone();
+        scoped_human.scopes.insert(String::from("Hub.Access"));
+        assert!(authorize_hub_principal(
+            scoped_human,
+            &scoped_policy,
+            &Method::GET,
+            "/v1/installations",
+            false,
+        )
+        .is_ok());
+
+        let mut rbac_human = bare_human;
+        rbac_human.rbac_roles.insert(crate::auth::OperatorRole::Approver);
+        assert!(authorize_hub_principal(
+            rbac_human,
+            &scoped_policy,
+            &Method::GET,
+            "/v1/installations",
+            false,
+        )
+        .is_ok());
     }
 }
 

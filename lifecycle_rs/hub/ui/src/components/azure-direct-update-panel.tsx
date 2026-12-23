@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   hubApi,
   HubApiError,
@@ -224,6 +224,39 @@ export function AzureDirectUpdatePanel({
     [targetVersion, channelReleases],
   );
 
+  const mountedRef = useRef(true);
+  const autoSelectedRef = useRef(Boolean(initialResourceGroup));
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
+  const pollSeqRef = useRef(0);
+  const prevJobPhaseRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialResourceGroup) {
+      autoSelectedRef.current = true;
+      setResourceGroup(initialResourceGroup);
+    }
+  }, [initialResourceGroup]);
+
+  useEffect(() => {
+    if (initialChannel) {
+      setChannel(resolveDirectUpdateChannel(initialChannel, allowedChannels));
+    }
+  }, [initialChannel, allowedChannels]);
+
+  useEffect(() => {
+    if (initialRelease) {
+      setTargetVersion(initialRelease);
+    }
+  }, [initialRelease]);
+
   useEffect(() => {
     let active = true;
     void hubApi
@@ -235,9 +268,10 @@ export function AzureDirectUpdatePanel({
         setReleaseHubUrl(res.release_hub_url || "https://hub.msfdai.com");
         setRecorded(res.installations ?? []);
         if (res.active_job) setJob(res.active_job);
-        if (!initialResourceGroup) {
+        if (!initialResourceGroup && !autoSelectedRef.current) {
           const first = res.installations?.[0];
           if (first) {
+            autoSelectedRef.current = true;
             setResourceGroup(first.resource_group);
             if (first.subscription_id) setSubscriptionId(first.subscription_id);
             if (first.runtime === "aca" || first.runtime === "aks") setRuntime(first.runtime);
@@ -256,10 +290,12 @@ export function AzureDirectUpdatePanel({
     };
   }, []);
 
-  // Auto-select from completed bootstrap session if nothing was selected yet
+  // Auto-select once from completed bootstrap session if nothing was selected yet
   useEffect(() => {
+    if (autoSelectedRef.current) return;
     if (!resourceGroup && combinedInstallations.length > 0) {
       const first = combinedInstallations[0]!;
+      autoSelectedRef.current = true;
       setResourceGroup(first.resource_group);
       if (first.subscription_id) setSubscriptionId(first.subscription_id);
       if (first.runtime === "aca" || first.runtime === "aks") setRuntime(first.runtime);
@@ -267,38 +303,53 @@ export function AzureDirectUpdatePanel({
     }
   }, [combinedInstallations, resourceGroup, initialChannel]);
 
-  // Poll live update job while running
+  // Poll live update job sequentially while running with monotonic sequence guard
   useEffect(() => {
     if (job?.phase !== "running") return;
-    let active = true;
-    const timer = window.setInterval(() => {
+    let cancelled = false;
+    let timerId: number | null = null;
+    const runPoll = async () => {
+      const seq = ++pollSeqRef.current;
+      try {
+        const res = await hubApi.getAzureDirectUpdateStatus();
+        if (cancelled || !mountedRef.current || seq !== pollSeqRef.current) return;
+        setLocalExecuteEnabled(res.local_execute_enabled);
+        if (res.job) {
+          setJob(res.job);
+          if (res.job.phase !== "running") return;
+        }
+      } catch {
+        // Transient poll failure; retry after delay
+      }
+      if (!cancelled && mountedRef.current) {
+        timerId = window.setTimeout(() => void runPoll(), 2_000);
+      }
+    };
+    timerId = window.setTimeout(() => void runPoll(), 2_000);
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [job?.phase]);
+
+  // Trigger post-update refresh independently of the poll effect cleanup when a running job finishes
+  useEffect(() => {
+    const prev = prevJobPhaseRef.current;
+    const next = job?.phase ?? null;
+    prevJobPhaseRef.current = next;
+    if (prev === "running" && next !== null && next !== "running") {
       void hubApi
-        .getAzureDirectUpdateStatus()
-        .then((res) => {
-          if (!active) return;
-          setLocalExecuteEnabled(res.local_execute_enabled);
-          if (res.job) {
-            setJob(res.job);
-            if (res.job.phase !== "running") {
-              void hubApi
-                .listAzureInstallations()
-                .then((listRes) => {
-                  if (active) setRecorded(listRes.installations ?? []);
-                })
-                .catch(() => {});
-              onUpdated?.();
-            }
-          }
+        .listAzureInstallations()
+        .then((listRes) => {
+          if (mountedRef.current) setRecorded(listRes.installations ?? []);
         })
         .catch(() => {});
-    }, 2_000);
-    return () => {
-      active = false;
-      window.clearInterval(timer);
-    };
-  }, [job?.phase, onUpdated]);
+      onUpdatedRef.current?.();
+    }
+  }, [job?.phase]);
 
   function selectInstallationCard(item: AzureDirectInstallation) {
+    autoSelectedRef.current = true;
     setResourceGroup(item.resource_group);
     setSubscriptionId(item.subscription_id || "");
     setRuntime(item.runtime === "aks" ? "aks" : item.runtime === "aca" ? "aca" : "auto");
@@ -428,8 +479,18 @@ export function AzureDirectUpdatePanel({
   async function handleAbort() {
     if (aborting) return;
     setAborting(true);
+    setErrorMsg("");
     try {
       await hubApi.abortAzureDirectUpdate();
+    } catch (err) {
+      const msg = err instanceof HubApiError ? err.message : String(err);
+      setErrorMsg(
+        tr(
+          locale,
+          `Could not abort Azure update (${msg}).`,
+          `Azure 업데이트를 중단하지 못했습니다 (${msg}).`,
+        ),
+      );
     } finally {
       setAborting(false);
     }
@@ -603,7 +664,15 @@ export function AzureDirectUpdatePanel({
             value={resourceGroup}
             disabled={isRunning}
             placeholder="e.g. hictest2-fdai-rg-poc"
-            onInput={(e) => setResourceGroup(e.currentTarget.value)}
+            onInput={(e) => {
+              const nextRg = e.currentTarget.value;
+              autoSelectedRef.current = true;
+              setResourceGroup(nextRg);
+              const matched = combinedInstallations.find(
+                (item) => item.resource_group.toLowerCase() === nextRg.trim().toLowerCase(),
+              );
+              setSubscriptionId(matched?.subscription_id ?? "");
+            }}
           />
         </label>
 

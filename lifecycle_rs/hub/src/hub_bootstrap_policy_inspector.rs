@@ -15,7 +15,31 @@ use tokio::process::Command;
 const POLICY_PROBE_TIMEOUT_SECS: u64 = 12;
 const POLICY_DEF_FETCH_TIMEOUT_SECS: u64 = 5;
 const POLICY_DEF_FETCH_MAX: usize = 8;
+const POLICY_SET_MEMBER_FETCH_MAX: usize = 8;
 const ARM_VALIDATE_TIMEOUT_SECS: u64 = 12;
+
+const FDAI_DEPLOYED_RESOURCE_TYPES: &[&str] = &[
+    "microsoft.resources/subscriptions/resourcegroups",
+    "microsoft.resources/resourcegroups",
+    "microsoft.containerregistry/registries",
+    "microsoft.storage/storageaccounts",
+    "microsoft.managedidentity/userassignedidentities",
+    "microsoft.network/virtualnetworks",
+    "microsoft.network/virtualnetworks/subnets",
+    "microsoft.network/networksecuritygroups",
+    "microsoft.network/privateendpoints",
+    "microsoft.network/privatednszones",
+    "microsoft.network/privatednszones/virtualnetworklinks",
+    "microsoft.network/publicipaddresses",
+    "microsoft.operationalinsights/workspaces",
+    "microsoft.insights/components",
+    "microsoft.app/managedenvironments",
+    "microsoft.app/containerapps",
+    "microsoft.app/jobs",
+    "microsoft.containerservice/managedclusters",
+    "microsoft.dbforpostgresql/flexibleservers",
+    "microsoft.keyvault/vaults",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PolicyConstraintHit {
@@ -122,9 +146,66 @@ fn scope_kind_from_id(scope: &str) -> &'static str {
     }
 }
 
+fn assignment_excluded_by_not_scopes(
+    item: &Value,
+    subscription_id: Option<&str>,
+    resource_group: Option<&str>,
+) -> bool {
+    let Some(sub) = subscription_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Some(not_scopes) = item
+        .get("notScopes")
+        .or_else(|| item.pointer("/properties/notScopes"))
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let sub_scope = format!("/subscriptions/{}", sub.to_ascii_lowercase());
+    let rg_scope = resource_group
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|rg| format!("{sub_scope}/resourcegroups/{}", rg.to_ascii_lowercase()));
+    for ns in not_scopes {
+        let Some(ns_str) = ns.as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let ns_low = ns_str.trim_end_matches('/').to_ascii_lowercase();
+        if ns_low == sub_scope {
+            return true;
+        }
+        if let Some(ref rg_s) = rg_scope {
+            if ns_low == *rg_s || rg_s.starts_with(&format!("{ns_low}/")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_non_blocking_policy_effect(effect_val: Option<&str>) -> bool {
+    effect_val.is_some_and(|e| {
+        let el = e.to_ascii_lowercase();
+        matches!(
+            el.as_str(),
+            "audit" | "auditifnotexists" | "modify" | "append" | "deployifnotexists"
+        )
+    })
+}
+
 /// Deterministic, zero-network classifier over `az policy assignment list -o json` output.
 #[must_use]
 pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspection {
+    inspect_policy_assignments_from_json_for_scope(raw, None, None)
+}
+
+/// Scoped deterministic classifier that filters `notScopes` against the target subscription/RG.
+#[must_use]
+pub fn inspect_policy_assignments_from_json_for_scope(
+    raw: &Value,
+    subscription_id: Option<&str>,
+    resource_group: Option<&str>,
+) -> ReadOnlyPolicyInspection {
     let Some(items) = raw.as_array() else {
         return ReadOnlyPolicyInspection::not_measured("policy_assignment_list_invalid");
     };
@@ -138,6 +219,7 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
     let mut https_ingress_only_mandated = false;
     let mut aks_local_accounts_disabled = false;
     let mut allowed_locations_restricted = false;
+    let mut allowed_locations_conflict = false;
     let mut allowed_locations_set: BTreeSet<String> = BTreeSet::new();
     let mut private_endpoint_mandated = false;
     let mut tag_or_naming_restricted = false;
@@ -172,6 +254,9 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
         if enforcement.eq_ignore_ascii_case("DoNotEnforce") {
             continue;
         }
+        if assignment_excluded_by_not_scopes(item, subscription_id, resource_group) {
+            continue;
+        }
         let scope = item
             .get("scope")
             .or_else(|| item.pointer("/properties/scope"))
@@ -200,13 +285,7 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
         {
             continue;
         }
-        let is_non_blocking_effect = effect_val.as_deref().is_some_and(|e| {
-            let el = e.to_ascii_lowercase();
-            matches!(
-                el.as_str(),
-                "audit" | "auditifnotexists" | "modify" | "append" | "deployifnotexists"
-            )
-        });
+        let is_non_blocking_effect = is_non_blocking_policy_effect(effect_val.as_deref());
 
         // Extract allowed locations if present in parameters (intersect across multiple assignments)
         if !is_non_blocking_effect {
@@ -227,12 +306,15 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
                 if !item_locs.is_empty() {
                     if !allowed_locations_restricted {
                         allowed_locations_set = item_locs;
-                    } else {
+                    } else if !allowed_locations_conflict {
                         let intersected: BTreeSet<String> = allowed_locations_set
                             .intersection(&item_locs)
                             .cloned()
                             .collect();
-                        if !intersected.is_empty() {
+                        if intersected.is_empty() {
+                            allowed_locations_set.clear();
+                            allowed_locations_conflict = true;
+                        } else {
                             allowed_locations_set = intersected;
                         }
                     }
@@ -249,65 +331,67 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
             }
         }
 
-        // Extract required tag key names (and allowed values if parameterized) from Azure Policy parameters
+        // Extract required tag key names (and allowed values if parameterized) from blocking Azure Policy parameters
         let mut found_param_tag = false;
         let mut item_tag_keys: Vec<String> = Vec::new();
         let mut item_tag_vals: Vec<String> = Vec::new();
-        if let Some(pmap) = params.and_then(Value::as_object) {
-            for (pkey, pval) in pmap {
-                let pkey_low = pkey.to_ascii_lowercase();
-                if pkey_low == "tagname"
-                    || pkey_low.starts_with("tagname")
-                    || pkey_low == "tagnames"
-                    || pkey_low == "requiredtag"
-                    || pkey_low == "requiredtags"
-                    || pkey_low == "listofrequiredtags"
-                {
-                    if let Some(raw_val) = pval.get("value") {
-                        if let Some(s) = raw_val.as_str() {
-                            for part in s.split([',', ';']) {
-                                let t = part.trim();
-                                if !t.is_empty() && t.len() <= 64 {
-                                    required_tags_set.insert(t.to_string());
-                                    item_tag_keys.push(t.to_string());
-                                    found_param_tag = true;
+        if !is_non_blocking_effect {
+            if let Some(pmap) = params.and_then(Value::as_object) {
+                for (pkey, pval) in pmap {
+                    let pkey_low = pkey.to_ascii_lowercase();
+                    if pkey_low == "tagname"
+                        || pkey_low.starts_with("tagname")
+                        || pkey_low == "tagnames"
+                        || pkey_low == "requiredtag"
+                        || pkey_low == "requiredtags"
+                        || pkey_low == "listofrequiredtags"
+                    {
+                        if let Some(raw_val) = pval.get("value") {
+                            if let Some(s) = raw_val.as_str() {
+                                for part in s.split([',', ';']) {
+                                    let t = part.trim();
+                                    if !t.is_empty() && t.len() <= 64 {
+                                        required_tags_set.insert(t.to_string());
+                                        item_tag_keys.push(t.to_string());
+                                        found_param_tag = true;
+                                    }
                                 }
-                            }
-                        } else if let Some(arr) = raw_val.as_array() {
-                            for elem in arr {
-                                if let Some(t) = elem.as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 64) {
-                                    required_tags_set.insert(t.to_string());
-                                    item_tag_keys.push(t.to_string());
-                                    found_param_tag = true;
+                            } else if let Some(arr) = raw_val.as_array() {
+                                for elem in arr {
+                                    if let Some(t) = elem.as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 64) {
+                                        required_tags_set.insert(t.to_string());
+                                        item_tag_keys.push(t.to_string());
+                                        found_param_tag = true;
+                                    }
                                 }
                             }
                         }
-                    }
-                } else if pkey_low == "tagvalue"
-                    || pkey_low == "tagvalues"
-                    || pkey_low == "allowedtagvalues"
-                    || pkey_low == "listofallowedtagvalues"
-                    || pkey_low == "allowedvalues"
-                {
-                    if let Some(raw_val) = pval.get("value") {
-                        if let Some(s) = raw_val.as_str() {
-                            let t = s.trim();
-                            if !t.is_empty() && t.len() <= 128 {
-                                item_tag_vals.push(t.to_string());
-                            }
-                        } else if let Some(arr) = raw_val.as_array() {
-                            for elem in arr {
-                                if let Some(t) = elem.as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 128) {
+                    } else if pkey_low == "tagvalue"
+                        || pkey_low == "tagvalues"
+                        || pkey_low == "allowedtagvalues"
+                        || pkey_low == "listofallowedtagvalues"
+                        || pkey_low == "allowedvalues"
+                    {
+                        if let Some(raw_val) = pval.get("value") {
+                            if let Some(s) = raw_val.as_str() {
+                                let t = s.trim();
+                                if !t.is_empty() && t.len() <= 128 {
                                     item_tag_vals.push(t.to_string());
+                                }
+                            } else if let Some(arr) = raw_val.as_array() {
+                                for elem in arr {
+                                    if let Some(t) = elem.as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() <= 128) {
+                                        item_tag_vals.push(t.to_string());
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
-        if item_tag_keys.len() == 1 && !item_tag_vals.is_empty() {
-            merge_allowed_values(&mut allowed_tag_values, &item_tag_keys[0], &item_tag_vals);
+            if item_tag_keys.len() == 1 && !item_tag_vals.is_empty() {
+                merge_allowed_values(&mut allowed_tag_values, &item_tag_keys[0], &item_tag_vals);
+            }
         }
 
         let hay = format!("{} {} {} {}", name, display, desc, def_id).to_ascii_lowercase();
@@ -348,57 +432,64 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
             private_endpoint_mandated = true;
             matched_cats.push("private_endpoint_mandated");
         }
-        if is_builtin_shared_key
-            || hay.contains("shared key")
-            || hay.contains("allowsharedkeyaccess")
-            || hay.contains("key vault") && hay.contains("firewall")
+        if !is_non_blocking_effect
+            && (is_builtin_shared_key
+                || hay.contains("shared key")
+                || hay.contains("allowsharedkeyaccess")
+                || (hay.contains("key vault") && hay.contains("firewall")))
         {
             shared_key_restricted = true;
             matched_cats.push("dataplane_auth_or_shared_key_restricted");
         }
-        if is_builtin_https_storage
-            || hay.contains("secure transfer")
-            || hay.contains("supportshttpstrafficonly")
-            || hay.contains("https traffic only")
+        if !is_non_blocking_effect
+            && (is_builtin_https_storage
+                || hay.contains("secure transfer")
+                || hay.contains("supportshttpstrafficonly")
+                || hay.contains("https traffic only"))
         {
             https_only_storage_mandated = true;
             matched_cats.push("storage_https_only_mandated");
         }
-        if is_builtin_storage_default_deny
-            || (hay.contains("storage") && (hay.contains("defaultaction") || hay.contains("network access") || hay.contains("restrict network")))
-            || hay.contains("allowblobpublicaccess")
+        if !is_non_blocking_effect
+            && (is_builtin_storage_default_deny
+                || (hay.contains("storage") && (hay.contains("defaultaction") || hay.contains("network access") || hay.contains("restrict network")))
+                || hay.contains("allowblobpublicaccess"))
         {
             storage_default_deny_mandated = true;
             matched_cats.push("storage_network_default_deny");
         }
-        if is_builtin_local_auth
-            || hay.contains("local authentication")
-            || hay.contains("disablelocalauth")
-            || hay.contains("password_auth")
-            || (hay.contains("admin") && hay.contains("registry") && hay.contains("disable"))
+        if !is_non_blocking_effect
+            && (is_builtin_local_auth
+                || hay.contains("local authentication")
+                || hay.contains("disablelocalauth")
+                || hay.contains("password_auth")
+                || (hay.contains("admin") && hay.contains("registry") && hay.contains("disable")))
         {
             local_auth_disabled_mandated = true;
             shared_key_restricted = true;
             matched_cats.push("local_auth_disabled");
         }
-        if is_builtin_aks_local
-            || hay.contains("disablelocalaccounts")
-            || ((hay.contains("aks") || hay.contains("kubernetes")) && hay.contains("local account"))
+        if !is_non_blocking_effect
+            && (is_builtin_aks_local
+                || hay.contains("disablelocalaccounts")
+                || ((hay.contains("aks") || hay.contains("kubernetes")) && hay.contains("local account")))
         {
             aks_local_accounts_disabled = true;
             local_auth_disabled_mandated = true;
             shared_key_restricted = true;
             matched_cats.push("aks_local_accounts_disabled");
         }
-        if is_builtin_subnet_nsg
-            || (hay.contains("subnet") && (hay.contains("network security group") || hay.contains("nsg")))
+        if !is_non_blocking_effect
+            && (is_builtin_subnet_nsg
+                || (hay.contains("subnet") && (hay.contains("network security group") || hay.contains("nsg"))))
         {
             subnet_nsg_mandated = true;
             matched_cats.push("subnet_nsg_mandated");
         }
-        if hay.contains("allowinsecure")
-            || (hay.contains("container app") && hay.contains("https"))
-            || hay.contains("minimumtlsversion")
+        if !is_non_blocking_effect
+            && (hay.contains("allowinsecure")
+                || (hay.contains("container app") && hay.contains("https"))
+                || hay.contains("minimumtlsversion"))
         {
             https_ingress_only_mandated = true;
             matched_cats.push("https_or_tls_mandated");
@@ -413,14 +504,15 @@ pub fn inspect_policy_assignments_from_json(raw: &Value) -> ReadOnlyPolicyInspec
                     || hay.contains("require")
                     || hay.contains("enforce")
                     || hay.contains("mandatory")));
-        if found_param_tag
-            || hay.contains("require a tag")
-            || hay.contains("required tag")
-            || hay.contains("mandatory tag")
-            || hay.contains("tag on resource")
-            || mentions_tag_requirement
-            || hay.contains("naming convention")
-            || hay.contains("naming policy")
+        if !is_non_blocking_effect
+            && (found_param_tag
+                || hay.contains("require a tag")
+                || hay.contains("required tag")
+                || hay.contains("mandatory tag")
+                || hay.contains("tag on resource")
+                || mentions_tag_requirement
+                || hay.contains("naming convention")
+                || hay.contains("naming policy"))
         {
             tag_or_naming_restricted = true;
             matched_cats.push("tag_or_naming_policy");
@@ -645,8 +737,14 @@ fn resolve_policy_param_value(
 ) -> Option<Value> {
     if let Some(s) = raw.as_str().map(str::trim) {
         let lower = s.to_ascii_lowercase();
-        if lower.starts_with("[parameters('") && lower.ends_with("')]") {
-            let inner = &s["[parameters('".len()..s.len() - "')]".len()];
+        let inner = if lower.starts_with("[parameters('") && lower.ends_with("')]") {
+            Some(&s["[parameters('".len()..s.len() - "')]".len()])
+        } else if lower.starts_with("[parameters(\"") && lower.ends_with("\")]") {
+            Some(&s["[parameters(\"".len()..s.len() - "\")]".len()])
+        } else {
+            None
+        };
+        if let Some(inner) = inner {
             if let Some(v) = assignment_params
                 .and_then(Value::as_object)
                 .and_then(|m| m.iter().find(|(k, _)| k.eq_ignore_ascii_case(inner)))
@@ -675,19 +773,23 @@ fn extract_tag_key_from_policy_field(
     let f = field.trim();
     let lower = f.to_ascii_lowercase();
     if lower.starts_with("[concat('tags[',") || lower.starts_with("[concat(\"tags[\",") {
-        // e.g. [concat('tags[', parameters('tagName'), ']')]
-        if let Some(p_start) = lower.find("parameters('") {
+        let pname = if let Some(p_start) = lower.find("parameters('") {
             let rest = &f[p_start + "parameters('".len()..];
-            if let Some(p_end) = rest.find("')") {
-                let pname = &rest[..p_end];
-                let expr = Value::String(format!("[parameters('{pname}')]"));
-                if let Some(Value::String(resolved)) =
-                    resolve_policy_param_value(&expr, assignment_params, def_params)
-                {
-                    let clean = resolved.trim();
-                    if !clean.is_empty() && clean.len() <= 64 {
-                        return Some(clean.to_string());
-                    }
+            rest.find("')").map(|p_end| &rest[..p_end])
+        } else if let Some(p_start) = lower.find("parameters(\"") {
+            let rest = &f[p_start + "parameters(\"".len()..];
+            rest.find("\")").map(|p_end| &rest[..p_end])
+        } else {
+            None
+        };
+        if let Some(pname) = pname {
+            let expr = Value::String(format!("[parameters('{pname}')]"));
+            if let Some(Value::String(resolved)) =
+                resolve_policy_param_value(&expr, assignment_params, def_params)
+            {
+                let clean = resolved.trim();
+                if !clean.is_empty() && clean.len() <= 64 {
+                    return Some(clean.to_string());
                 }
             }
         }
@@ -710,6 +812,86 @@ fn extract_tag_key_from_policy_field(
         }
     }
     None
+}
+
+fn wildcard_like_matches(pattern: &str, candidate: &str) -> bool {
+    let p = pattern.to_ascii_lowercase();
+    let c = candidate.to_ascii_lowercase();
+    let parts: Vec<&str> = p.split('*').collect();
+    if parts.len() == 1 {
+        return p == c;
+    }
+    let mut rest = c.as_str();
+    for (idx, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        if idx == 0 {
+            let Some(after) = rest.strip_prefix(part) else { return false; };
+            rest = after;
+        } else if idx == parts.len() - 1 {
+            return rest.ends_with(part);
+        } else {
+            let Some(pos) = rest.find(part) else { return false; };
+            rest = &rest[pos + part.len()..];
+        }
+    }
+    true
+}
+
+fn type_predicate_applies_to_fdai(
+    obj: &serde_json::Map<String, Value>,
+    negated: bool,
+    assignment_params: Option<&Value>,
+    def_params: Option<&Value>,
+) -> bool {
+    let Some(field) = obj.get("field").and_then(Value::as_str) else {
+        return true;
+    };
+    if !field.trim().eq_ignore_ascii_case("type") {
+        return true;
+    }
+    let positive_vals = if negated {
+        obj.get("notEquals").or_else(|| obj.get("notIn"))
+    } else {
+        obj.get("equals").or_else(|| obj.get("in"))
+    };
+    if let Some(raw_v) = positive_vals {
+        if let Some(resolved) = resolve_policy_param_value(raw_v, assignment_params, def_params) {
+            let vals = collect_string_values(&resolved);
+            if !vals.is_empty() {
+                return vals.iter().any(|v| {
+                    FDAI_DEPLOYED_RESOURCE_TYPES
+                        .iter()
+                        .any(|t| t.eq_ignore_ascii_case(v))
+                });
+            }
+        }
+    }
+    let like_val = if negated { obj.get("notLike") } else { obj.get("like") };
+    if let Some(raw_v) = like_val {
+        if let Some(resolved) = resolve_policy_param_value(raw_v, assignment_params, def_params) {
+            let vals = collect_string_values(&resolved);
+            if !vals.is_empty() {
+                return vals.iter().any(|pat| {
+                    FDAI_DEPLOYED_RESOURCE_TYPES
+                        .iter()
+                        .any(|t| wildcard_like_matches(pat, t))
+                });
+            }
+        }
+    }
+    true
+}
+
+fn is_exemption_tag_key(tag_key: &str) -> bool {
+    let low = tag_key.to_ascii_lowercase();
+    low.contains("exempt")
+        || low.contains("exception")
+        || low.contains("bypass")
+        || low.contains("override")
+        || low.contains("ignore")
+        || low.contains("skip")
 }
 
 fn collect_string_values(v: &Value) -> Vec<String> {
@@ -757,9 +939,12 @@ pub fn merge_policy_definition_rule_into_inspection(
     let mut req_keys: BTreeSet<String> = inspection.required_tags.iter().cloned().collect();
     let mut found_any = false;
 
+    #[allow(clippy::too_many_arguments)]
     fn walk_rule(
         node: &Value,
         negated: bool,
+        optional_guard_keys: &BTreeSet<String>,
+        has_primary_sibling_in_allof: bool,
         assignment_params: Option<&Value>,
         def_params: Option<&Value>,
         req_keys: &mut BTreeSet<String>,
@@ -773,6 +958,8 @@ pub fn merge_policy_definition_rule_into_inspection(
             walk_rule(
                 inner_not,
                 !negated,
+                optional_guard_keys,
+                false,
                 assignment_params,
                 def_params,
                 req_keys,
@@ -780,12 +967,68 @@ pub fn merge_policy_definition_rule_into_inspection(
                 found_any,
             );
         }
-        for group_key in ["allOf", "anyOf"] {
-            if let Some(arr) = obj.get(group_key).and_then(Value::as_array) {
+        // In non-negated `allOf`, ALL clauses must match for Deny to fire.
+        // In negated `anyOf` (De Morgan: not(anyOf) == allOf(not)), all negated clauses apply together.
+        if let Some(arr) = obj.get("allOf").and_then(Value::as_array) {
+            if !negated {
+                // Skip entire `allOf` if any `field: "type"` predicate excludes all FDAI resource types.
+                for child in arr {
+                    if let Some(cobj) = child.as_object() {
+                        if !type_predicate_applies_to_fdai(cobj, false, assignment_params, def_params) {
+                            return;
+                        }
+                    }
+                }
+                // Identify optional-tag guards (`tags['k'] exists: true`) and primary tag requirements in this `allOf`.
+                let mut local_opt_keys = optional_guard_keys.clone();
+                let mut has_primary = false;
+                for child in arr {
+                    let Some(cobj) = child.as_object() else { continue; };
+                    if let Some(f) = cobj.get("field").and_then(Value::as_str) {
+                        if f.trim().eq_ignore_ascii_case("tags") && cobj.contains_key("notContainsKey") {
+                            has_primary = true;
+                        } else if let Some(tk) = extract_tag_key_from_policy_field(f, assignment_params, def_params) {
+                            if let Some(ex) = cobj.get("exists") {
+                                let is_true = ex.as_bool() == Some(true)
+                                    || ex.as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("true"));
+                                let is_false = ex.as_bool() == Some(false)
+                                    || ex.as_str().is_some_and(|s| s.trim().eq_ignore_ascii_case("false"));
+                                if is_true {
+                                    local_opt_keys.insert(tk.to_ascii_lowercase());
+                                }
+                                if is_false {
+                                    has_primary = true;
+                                }
+                            }
+                            if cobj.contains_key("notIn") || cobj.contains_key("notLike") {
+                                has_primary = true;
+                            }
+                        }
+                    } else if cobj.contains_key("not") || cobj.contains_key("anyOf") {
+                        has_primary = true;
+                    }
+                }
                 for child in arr {
                     walk_rule(
                         child,
-                        negated,
+                        false,
+                        &local_opt_keys,
+                        has_primary,
+                        assignment_params,
+                        def_params,
+                        req_keys,
+                        allowed_map,
+                        found_any,
+                    );
+                }
+            } else {
+                // `not(allOf([A, B]))` == `anyOf([not(A), not(B)])`
+                for child in arr {
+                    walk_rule(
+                        child,
+                        true,
+                        optional_guard_keys,
+                        false,
                         assignment_params,
                         def_params,
                         req_keys,
@@ -795,10 +1038,49 @@ pub fn merge_policy_definition_rule_into_inspection(
                 }
             }
         }
+        if let Some(arr) = obj.get("anyOf").and_then(Value::as_array) {
+            for child in arr {
+                walk_rule(
+                    child,
+                    negated,
+                    optional_guard_keys,
+                    false,
+                    assignment_params,
+                    def_params,
+                    req_keys,
+                    allowed_map,
+                    found_any,
+                );
+            }
+        }
         if let Some(field) = obj.get("field").and_then(Value::as_str) {
+            // `field: "tags"` with `notContainsKey` (non-negated) or `containsKey` (negated)
+            if field.trim().eq_ignore_ascii_case("tags") {
+                let key_op = if negated {
+                    obj.get("containsKey")
+                } else {
+                    obj.get("notContainsKey")
+                };
+                if let Some(raw_key) = key_op {
+                    if let Some(resolved) =
+                        resolve_policy_param_value(raw_key, assignment_params, def_params)
+                    {
+                        for tk in collect_string_values(&resolved) {
+                            if tk.len() <= 64
+                                && !req_keys.iter().any(|k| k.eq_ignore_ascii_case(&tk))
+                            {
+                                req_keys.insert(tk);
+                            }
+                            *found_any = true;
+                        }
+                    }
+                }
+            }
             if let Some(tag_key) =
                 extract_tag_key_from_policy_field(field, assignment_params, def_params)
             {
+                let is_optional_guarded =
+                    optional_guard_keys.contains(&tag_key.to_ascii_lowercase());
                 // `exists: false` (non-negated) or `exists: true` (negated) => tag is required
                 if let Some(ex) = obj.get("exists") {
                     let is_false = ex.as_bool() == Some(false)
@@ -824,7 +1106,9 @@ pub fn merge_policy_definition_rule_into_inspection(
                     {
                         let vals = collect_string_values(&resolved);
                         if !vals.is_empty() {
-                            if !req_keys.iter().any(|k| k.eq_ignore_ascii_case(&tag_key)) {
+                            if !is_optional_guarded
+                                && !req_keys.iter().any(|k| k.eq_ignore_ascii_case(&tag_key))
+                            {
                                 req_keys.insert(tag_key.clone());
                             }
                             merge_allowed_values(allowed_map, &tag_key, &vals);
@@ -833,6 +1117,7 @@ pub fn merge_policy_definition_rule_into_inspection(
                     }
                 }
                 // `notEquals` (non-negated) or `equals` (negated) => tag must equal allowed value
+                // Skip exemption guards inside `allOf` (e.g. `tags['exempt'] notEquals 'true'` alongside another required tag).
                 let eq_op = if negated {
                     obj.get("equals")
                 } else {
@@ -843,11 +1128,44 @@ pub fn merge_policy_definition_rule_into_inspection(
                         resolve_policy_param_value(raw_eq, assignment_params, def_params)
                     {
                         let vals = collect_string_values(&resolved);
-                        if !vals.is_empty() {
-                            if !req_keys.iter().any(|k| k.eq_ignore_ascii_case(&tag_key)) {
+                        let looks_like_exemption = has_primary_sibling_in_allof
+                            && !negated
+                            && (is_exemption_tag_key(&tag_key)
+                                || vals.iter().all(|v| {
+                                    v.eq_ignore_ascii_case("true")
+                                        || v.eq_ignore_ascii_case("yes")
+                                }));
+                        if !vals.is_empty() && !looks_like_exemption {
+                            if !is_optional_guarded
+                                && !req_keys.iter().any(|k| k.eq_ignore_ascii_case(&tag_key))
+                            {
                                 req_keys.insert(tag_key.clone());
                             }
                             merge_allowed_values(allowed_map, &tag_key, &vals);
+                            *found_any = true;
+                        }
+                    }
+                }
+                // `notLike` (non-negated) or `like` (negated)
+                let like_op = if negated { obj.get("like") } else { obj.get("notLike") };
+                if let Some(raw_like) = like_op {
+                    if let Some(resolved) =
+                        resolve_policy_param_value(raw_like, assignment_params, def_params)
+                    {
+                        let vals = collect_string_values(&resolved);
+                        if !vals.is_empty() {
+                            if !is_optional_guarded
+                                && !req_keys.iter().any(|k| k.eq_ignore_ascii_case(&tag_key))
+                            {
+                                req_keys.insert(tag_key.clone());
+                            }
+                            let literal_vals: Vec<String> = vals
+                                .into_iter()
+                                .filter(|v| !v.contains('*') && !v.contains('?') && !v.contains('#'))
+                                .collect();
+                            if !literal_vals.is_empty() {
+                                merge_allowed_values(allowed_map, &tag_key, &literal_vals);
+                            }
                             *found_any = true;
                         }
                     }
@@ -856,8 +1174,11 @@ pub fn merge_policy_definition_rule_into_inspection(
         }
     }
 
+    let empty_opt = BTreeSet::new();
     walk_rule(
         if_clause,
+        false,
+        &empty_opt,
         false,
         assignment_params,
         def_params,
@@ -873,12 +1194,19 @@ pub fn merge_policy_definition_rule_into_inspection(
     }
 }
 
-fn collect_tag_policy_definition_targets(raw: &Value) -> Vec<(String, Option<Value>)> {
+fn collect_tag_policy_definition_targets(
+    raw: &Value,
+    subscription_id: Option<&str>,
+    resource_group: Option<&str>,
+) -> Vec<(String, Option<Value>, bool)> {
     let Some(items) = raw.as_array() else {
         return Vec::new();
     };
-    let mut out = Vec::new();
+    let mut priority_tag_defs: Vec<(String, Option<Value>, bool)> = Vec::new();
+    let mut priority_initiatives: Vec<(String, Option<Value>, bool)> = Vec::new();
+    let mut priority_other_custom: Vec<(String, Option<Value>, bool)> = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
+
     for item in items.iter().take(512) {
         let enforcement = item
             .get("enforcementMode")
@@ -886,6 +1214,25 @@ fn collect_tag_policy_definition_targets(raw: &Value) -> Vec<(String, Option<Val
             .and_then(Value::as_str)
             .unwrap_or("Default");
         if enforcement.eq_ignore_ascii_case("DoNotEnforce") {
+            continue;
+        }
+        if assignment_excluded_by_not_scopes(item, subscription_id, resource_group) {
+            continue;
+        }
+        let params = item
+            .get("parameters")
+            .or_else(|| item.pointer("/properties/parameters"))
+            .cloned();
+        let effect_val = params
+            .as_ref()
+            .and_then(|p| p.get("effect").or_else(|| p.get("Effect")))
+            .and_then(|v| v.get("value"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if effect_val.is_some_and(|e| e.eq_ignore_ascii_case("disabled"))
+            || is_non_blocking_policy_effect(effect_val)
+        {
             continue;
         }
         let Some(def_id) = item
@@ -898,7 +1245,9 @@ fn collect_tag_policy_definition_targets(raw: &Value) -> Vec<(String, Option<Val
             continue;
         };
         let def_id_low = def_id.to_ascii_lowercase();
-        if !def_id_low.contains("/microsoft.authorization/policydefinitions/") {
+        let is_policy_def = def_id_low.contains("/microsoft.authorization/policydefinitions/");
+        let is_policy_set = def_id_low.contains("/microsoft.authorization/policysetdefinitions/");
+        if !is_policy_def && !is_policy_set {
             continue;
         }
         let name = item.get("name").and_then(Value::as_str).unwrap_or("");
@@ -922,20 +1271,52 @@ fn collect_tag_policy_definition_targets(raw: &Value) -> Vec<(String, Option<Val
         if !(looks_like_tag_policy || is_custom) {
             continue;
         }
-        let params = item
-            .get("parameters")
-            .or_else(|| item.pointer("/properties/parameters"))
-            .cloned();
         let params_sig = params.as_ref().map(|p| p.to_string()).unwrap_or_default();
         let dedup_key = format!("{def_id_low}|{params_sig}");
-        if seen.insert(dedup_key) {
-            out.push((def_id.to_string(), params));
-            if out.len() >= POLICY_DEF_FETCH_MAX {
-                break;
+        if !seen.insert(dedup_key) {
+            continue;
+        }
+        if is_policy_set {
+            if looks_like_tag_policy {
+                priority_initiatives.insert(0, (def_id.to_string(), params, true));
+            } else {
+                priority_initiatives.push((def_id.to_string(), params, true));
             }
+        } else if looks_like_tag_policy {
+            priority_tag_defs.push((def_id.to_string(), params, false));
+        } else {
+            priority_other_custom.push((def_id.to_string(), params, false));
+        }
+    }
+    let mut out = Vec::with_capacity(POLICY_DEF_FETCH_MAX);
+    for bucket in [priority_tag_defs, priority_initiatives, priority_other_custom] {
+        for entry in bucket {
+            if out.len() >= POLICY_DEF_FETCH_MAX {
+                return out;
+            }
+            out.push(entry);
         }
     }
     out
+}
+
+fn resolve_initiative_member_params(
+    member_params: Option<&Value>,
+    assignment_params: Option<&Value>,
+    set_def_params: Option<&Value>,
+) -> Option<Value> {
+    let map = member_params?.as_object()?;
+    let mut out = serde_json::Map::new();
+    for (k, v) in map {
+        if let Some(raw_val) = v.get("value") {
+            let resolved = resolve_policy_param_value(raw_val, assignment_params, set_def_params)
+                .unwrap_or_else(|| raw_val.clone());
+            out.insert(k.clone(), json!({ "value": resolved }));
+        } else {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    Some(Value::Object(out))
 }
 
 async fn fetch_policy_definition_readonly(def_id: &str) -> Option<Value> {
@@ -1051,8 +1432,9 @@ pub fn evaluate_plan_against_policy(
         if vals.is_empty() {
             continue;
         }
+        let is_req = pol.required_tags.iter().any(|rk| rk.eq_ignore_ascii_case(k));
         match find_tag_val(k) {
-            None => {
+            None if is_req => {
                 missing_or_invalid_keys.push(k.clone());
                 conflict_allowed.insert(k.clone(), vals.clone());
                 detail_en_parts.push(format!(
@@ -1102,7 +1484,24 @@ pub fn evaluate_plan_against_policy(
         });
     }
 
-    // 2. Check allowed locations conflict.
+    // 2. Check allowed locations conflict (including disjoint policy intersection).
+    if pol.allowed_locations_restricted && pol.allowed_locations.is_empty() {
+        return Some(crate::hub_bootstrap_exec::FailureClassification {
+            category: String::from("azure_policy_denied"),
+            retryable: false,
+            is_handoff: false,
+            remediation: String::from(
+                "Dry-run Azure Policy preflight detected conflicting Allowed Locations assignments with no overlapping regions. Request a policy adjustment or exemption from your Azure Policy administrator.",
+            ),
+            remediation_ko: String::from(
+                "드라이런 Azure Policy 사전 검증에서 서로 겹치는 리전이 없는 충돌 허용 리전 정책이 감지되었습니다. Azure Policy 관리자에게 정책 조정 또는 예외(Exemption)를 요청하세요.",
+            ),
+            error_detail: Some(String::from(
+                "Dry-run Azure Policy preflight: conflicting allowed-locations policies have an empty intersection",
+            )),
+            ..Default::default()
+        });
+    }
     if pol.allowed_locations_restricted
         && !pol.allowed_locations.is_empty()
         && !pol
@@ -1184,20 +1583,46 @@ pub async fn validate_rg_arm_policy_readonly(
             }
         ]
     });
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_path = std::env::temp_dir().join(format!(
-        "fdai-dryrun-rg-validate-{}-{nonce}.json",
-        std::process::id()
-    ));
     let Ok(body) = serde_json::to_vec(&template) else {
         return None;
     };
-    if std::fs::write(&tmp_path, body).is_err() {
-        return None;
-    }
+    let tmp_guard = {
+        use std::io::Write as _;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static ARM_VAL_SEQ: AtomicU64 = AtomicU64::new(0);
+        let mut created = None;
+        for _ in 0..8 {
+            let seq = ARM_VAL_SEQ.fetch_add(1, Ordering::Relaxed);
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let candidate = std::env::temp_dir().join(format!(
+                "fdai-dryrun-rg-validate-{}-{nonce}-{seq}.json",
+                std::process::id()
+            ));
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt as _;
+                opts.mode(0o600);
+            }
+            match opts.open(&candidate) {
+                Ok(mut f) => {
+                    if f.write_all(&body).is_err() || f.sync_all().is_err() {
+                        let _ = std::fs::remove_file(&candidate);
+                        return None;
+                    }
+                    created = Some(crate::hub_bootstrap_exec::EphemeralFileGuard::new(candidate));
+                    break;
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => return None,
+            }
+        }
+        created?
+    };
 
     let mut cmd = Command::new("az");
     cmd.args([
@@ -1210,7 +1635,7 @@ pub async fn validate_rg_arm_policy_readonly(
         loc,
         "--template-file",
     ])
-    .arg(&tmp_path)
+    .arg(tmp_guard.path())
     .args(["-o", "json"])
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
@@ -1222,7 +1647,7 @@ pub async fn validate_rg_arm_policy_readonly(
         cmd.output(),
     )
     .await;
-    let _ = std::fs::remove_file(&tmp_path);
+    drop(tmp_guard);
 
     let Ok(Ok(out)) = output else {
         return None;
@@ -1314,23 +1739,73 @@ pub async fn probe_readonly_policy_assignments(
         }
         Err(err) => return ReadOnlyPolicyInspection::not_measured(&err),
     };
-    let mut inspection = inspect_policy_assignments_from_json(&raw_val);
-    let targets = collect_tag_policy_definition_targets(&raw_val);
+    let mut inspection =
+        inspect_policy_assignments_from_json_for_scope(&raw_val, Some(subscription_id), clean_rg);
+    let targets = collect_tag_policy_definition_targets(&raw_val, Some(subscription_id), clean_rg);
     if !targets.is_empty() {
         let mut join_set = tokio::task::JoinSet::new();
-        for (def_id, params) in targets {
+        for (def_id, params, is_set) in targets {
             join_set.spawn(async move {
                 let def_json = fetch_policy_definition_readonly(&def_id).await;
-                (def_json, params)
+                (def_json, params, is_set)
             });
         }
+        let mut member_targets: Vec<(String, Option<Value>)> = Vec::new();
         while let Some(res) = join_set.join_next().await {
-            if let Ok((Some(def_json), params)) = res {
-                merge_policy_definition_rule_into_inspection(
-                    &mut inspection,
-                    &def_json,
-                    params.as_ref(),
-                );
+            if let Ok((Some(def_json), params, is_set)) = res {
+                if is_set {
+                    let props = def_json.get("properties").unwrap_or(&def_json);
+                    let set_params = props.get("parameters");
+                    if let Some(members) = props.get("policyDefinitions").and_then(Value::as_array) {
+                        for member in members {
+                            if member_targets.len() >= POLICY_SET_MEMBER_FETCH_MAX {
+                                break;
+                            }
+                            let Some(mid) = member
+                                .get("policyDefinitionId")
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| {
+                                    s.starts_with('/')
+                                        && s.to_ascii_lowercase()
+                                            .contains("/microsoft.authorization/policydefinitions/")
+                                })
+                            else {
+                                continue;
+                            };
+                            let resolved_params = resolve_initiative_member_params(
+                                member.get("parameters"),
+                                params.as_ref(),
+                                set_params,
+                            );
+                            member_targets.push((mid.to_string(), resolved_params));
+                        }
+                    }
+                } else {
+                    merge_policy_definition_rule_into_inspection(
+                        &mut inspection,
+                        &def_json,
+                        params.as_ref(),
+                    );
+                }
+            }
+        }
+        if !member_targets.is_empty() {
+            let mut mjoin = tokio::task::JoinSet::new();
+            for (mid, mparams) in member_targets {
+                mjoin.spawn(async move {
+                    let def_json = fetch_policy_definition_readonly(&mid).await;
+                    (def_json, mparams)
+                });
+            }
+            while let Some(res) = mjoin.join_next().await {
+                if let Ok((Some(def_json), mparams)) = res {
+                    merge_policy_definition_rule_into_inspection(
+                        &mut inspection,
+                        &def_json,
+                        mparams.as_ref(),
+                    );
+                }
             }
         }
     }
@@ -1364,281 +1839,5 @@ pub fn apply_policy_inspection_argv_overrides(
         && !argv.iter().any(|a| a == "--aks-disable-local-accounts")
     {
         argv.push(String::from("--aks-disable-local-accounts"));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn readonly_policy_inspector_detects_private_endpoint_shared_key_and_allowed_locations() {
-        let raw = json!([
-            {
-                "name": "deny-public-network-access",
-                "displayName": "Storage accounts should disable public network access",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
-            },
-            {
-                "name": "enforce-pe-kv",
-                "displayName": "Key Vault should use Private Endpoint",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-prod"
-            },
-            {
-                "name": "deny-shared-key",
-                "displayName": "Storage accounts should prevent shared key access",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
-            },
-            {
-                "name": "allowed-regions",
-                "displayName": "Allowed locations",
-                "enforcementMode": "Default",
-                "scope": "/providers/Microsoft.Management/managementGroups/mg-corp",
-                "parameters": {
-                    "listOfAllowedLocations": {
-                        "value": ["koreacentral", "koreasouth"]
-                    }
-                }
-            },
-            {
-                "name": "ignored-disabled-policy",
-                "displayName": "Disable public network access (audit only)",
-                "enforcementMode": "DoNotEnforce",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
-            }
-        ]);
-
-        let report = inspect_policy_assignments_from_json(&raw);
-        assert_eq!(report.status, "measured");
-        assert_eq!(report.total_assignments_scanned, 5);
-        assert!(report.public_network_access_restricted);
-        assert!(report.private_endpoint_mandated);
-        assert!(report.shared_key_or_dataplane_restricted);
-        assert!(report.allowed_locations_restricted);
-        assert_eq!(report.allowed_locations, vec!["koreacentral", "koreasouth"]);
-        assert_eq!(report.constraints.len(), 4);
-        assert!(report.recommendations.len() >= 3);
-    }
-
-    #[test]
-    fn readonly_policy_inspector_extracts_required_tags_from_builtin_and_korean_policies() {
-        let raw = json!([
-            {
-                "name": "require-rg-env-tag",
-                "displayName": "Require a tag on resource groups",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
-                "parameters": {
-                    "tagName": { "value": "env" }
-                }
-            },
-            {
-                "name": "require-rg-service-tag-ko",
-                "displayName": "리소스 그룹에 service 태그 필수",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
-            },
-            {
-                "name": "9eb3494ab7a9459bb937e555",
-                "displayName": "Tag 입력 필수 = \"owner\", 값 입력 필수 = \"담당자 Name\" to Resourcegroups",
-                "enforcementMode": "Default",
-                "scope": "/providers/Microsoft.Management/managementGroups/mg-root",
-                "parameters": {}
-            }
-        ]);
-        let report = inspect_policy_assignments_from_json(&raw);
-        assert_eq!(report.status, "measured");
-        assert!(report.tag_or_naming_restricted);
-        assert_eq!(report.required_tags, vec!["env", "owner", "service"]);
-        assert!(report.recommendations.iter().any(|r| r.contains("env, owner, service")));
-        assert!(report.recommendations_ko.iter().any(|r| r.contains("env, owner, service")));
-    }
-
-    #[test]
-    fn readonly_policy_inspector_detects_builtin_guids_and_multi_category_initiatives() {
-        let raw = json!([
-            {
-                "name": "corp-lz-initiative",
-                "displayName": "Enterprise Landing Zone Public Network Access & Tag Initiative",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
-                "parameters": {
-                    "tagName": { "value": "costcenter" },
-                    "effect": { "value": "Deny" }
-                }
-            },
-            {
-                "name": "guid-only-https-storage",
-                "displayName": "AZ-SEC-001",
-                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/404c3081-a854-4457-ae30-26a93ef643f9",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
-                "parameters": { "effect": { "value": "Deny" } }
-            },
-            {
-                "name": "guid-only-subnet-nsg",
-                "displayName": "AZ-NET-002",
-                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/e71308d3-144b-4262-b144-efdc3cc90517",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
-            },
-            {
-                "name": "guid-only-aks-local-accounts",
-                "displayName": "AZ-AKS-003",
-                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/1a5b4dca-0b6f-4cf5-907c-56316bc1bf3d",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001"
-            },
-            {
-                "name": "disabled-effect-assignment",
-                "displayName": "Storage defaultAction Deny (disabled)",
-                "policyDefinitionId": "/providers/Microsoft.Authorization/policyDefinitions/2a1a9cdf-e04d-429a-8416-3bfb72a1b26f",
-                "enforcementMode": "Default",
-                "scope": "/subscriptions/00000000-0000-0000-0000-000000000001",
-                "parameters": { "effect": { "value": "Disabled" } }
-            }
-        ]);
-        let report = inspect_policy_assignments_from_json(&raw);
-        assert_eq!(report.status, "measured");
-        assert!(report.public_network_access_restricted);
-        assert!(report.tag_or_naming_restricted);
-        assert_eq!(report.required_tags, vec!["costcenter"]);
-        assert!(report.https_only_storage_mandated);
-        assert!(report.subnet_nsg_mandated);
-        assert!(report.aks_local_accounts_disabled);
-        assert!(report.local_auth_disabled_mandated);
-        assert!(!report.storage_default_deny_mandated, "Disabled effect assignment must be skipped");
-        assert!(report.has_any_constraint());
-        assert_eq!(
-            report
-                .constraints
-                .iter()
-                .find(|c| c.assignment_name == "guid-only-https-storage")
-                .and_then(|c| c.effect.as_deref()),
-            Some("Deny")
-        );
-    }
-
-    #[test]
-    fn merges_custom_policy_definition_rule_allowed_tag_values_and_evaluates_plan() {
-        let assignments = json!([
-            {
-                "name": "9eb3494ab7a9459bb937e555",
-                "displayName": "Tag 입력 필수 = \"env\", 값 입력 필수 = \"운영환경 Name\" to Resourcegroups",
-                "enforcementMode": "Default",
-                "scope": "/providers/Microsoft.Management/managementGroups/mg-customer",
-                "policyDefinitionId": "/providers/Microsoft.Management/managementGroups/mg-customer/providers/Microsoft.Authorization/policyDefinitions/custom-env-tag",
-                "parameters": {}
-            }
-        ]);
-        let mut ins = inspect_policy_assignments_from_json(&assignments);
-        assert_eq!(ins.required_tags, vec!["env"]);
-        assert!(ins.allowed_tag_values.is_empty());
-
-        // Custom policy definition rule matching the exact customer Management Group Deny policy.
-        let custom_def = json!({
-            "properties": {
-                "policyRule": {
-                    "if": {
-                        "allOf": [
-                            { "field": "type", "equals": "Microsoft.Resources/subscriptions/resourceGroups" },
-                            {
-                                "not": {
-                                    "field": "tags['env']",
-                                    "in": ["prd", "dev", "qas", "poc", "com"]
-                                }
-                            }
-                        ]
-                    },
-                    "then": { "effect": "deny" }
-                }
-            }
-        });
-        merge_policy_definition_rule_into_inspection(&mut ins, &custom_def, None);
-        assert_eq!(
-            ins.allowed_tag_values.get("env").cloned().unwrap_or_default(),
-            vec!["prd", "dev", "qas", "poc", "com"]
-        );
-
-        // Audit-only policy definition must be ignored as non-blocking.
-        let audit_def = json!({
-            "properties": {
-                "policyRule": {
-                    "if": { "field": "tags['costCenter']", "exists": "false" },
-                    "then": { "effect": "audit" }
-                }
-            }
-        });
-        merge_policy_definition_rule_into_inspection(&mut ins, &audit_def, None);
-        assert!(!ins.required_tags.iter().any(|k| k.eq_ignore_ascii_case("costCenter")));
-
-        // Dry-run evaluation flags env=prod against policy allowing ["prd", "dev", "qas", "poc", "com"].
-        let mut prod_tags = BTreeMap::new();
-        prod_tags.insert(String::from("env"), String::from("prod"));
-        prod_tags.insert(String::from("service"), String::from("fdai"));
-        let conflict = evaluate_plan_against_policy(
-            "koreacentral",
-            "production",
-            "console",
-            "private-backends",
-            &prod_tags,
-            &ins,
-        )
-        .expect("env=prod should be flagged during dry-run");
-        assert_eq!(conflict.category, "azure_policy_denied");
-        assert!(conflict.retryable);
-        assert_eq!(conflict.missing_tags, vec!["env"]);
-        assert_eq!(
-            conflict.allowed_tag_values.get("env").cloned().unwrap_or_default(),
-            vec!["prd", "dev", "qas", "poc", "com"]
-        );
-        assert!(conflict.remediation.contains("'prod'"));
-
-        // Switching to env=prd clears the dry-run conflict.
-        let mut prd_tags = BTreeMap::new();
-        prd_tags.insert(String::from("env"), String::from("prd"));
-        prd_tags.insert(String::from("service"), String::from("fdai"));
-        assert!(evaluate_plan_against_policy(
-            "koreacentral",
-            "production",
-            "console",
-            "private-backends",
-            &prd_tags,
-            &ins,
-        )
-        .is_none());
-
-        // Allowed location & public network access conflicts are also detected in dry-run.
-        ins.allowed_locations_restricted = true;
-        ins.allowed_locations = vec![String::from("koreacentral"), String::from("koreasouth")];
-        let loc_conflict = evaluate_plan_against_policy(
-            "eastus",
-            "production",
-            "console",
-            "private-backends",
-            &prd_tags,
-            &ins,
-        )
-        .expect("disallowed region should be flagged");
-        assert_eq!(loc_conflict.allowed_locations, vec!["koreacentral", "koreasouth"]);
-
-        ins.public_network_access_restricted = true;
-        let net_conflict = evaluate_plan_against_policy(
-            "koreacentral",
-            "production",
-            "console",
-            "public",
-            &prd_tags,
-            &ins,
-        )
-        .expect("public network mode should be flagged when PNA policy active");
-        assert_eq!(
-            net_conflict.recommended_network_mode.as_deref(),
-            Some("private-backends")
-        );
     }
 }

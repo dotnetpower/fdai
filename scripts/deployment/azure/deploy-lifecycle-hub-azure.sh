@@ -98,16 +98,34 @@ TEMP_FILES=()
 RESTORE_ACR_PRIVATE_ON_EXIT=0
 RESTORE_ACR_RG=""
 RESTORE_ACR_NAME=""
+_CLEANUP_DONE=0
 
 cleanup_resources() {
+  local rc="${1:-$?}"
+  if [[ "$_CLEANUP_DONE" -eq 1 ]]; then
+    exit "$rc"
+  fi
+  _CLEANUP_DONE=1
   if [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" && -n "${RESTORE_ACR_RG:-}" && -n "${RESTORE_ACR_NAME:-}" ]]; then
     az acr update -g "$RESTORE_ACR_RG" -n "$RESTORE_ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none >/dev/null 2>&1 || true
+    RESTORE_ACR_PRIVATE_ON_EXIT=0
   fi
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
   done
+  exit "$rc"
 }
-trap cleanup_resources EXIT
+trap 'cleanup_resources $?' EXIT
+trap 'cleanup_resources 130' INT
+trap 'cleanup_resources 143' TERM
+
+restore_acr_private_if_temporarily_opened() {
+  if [[ "${RESTORE_ACR_PRIVATE_ON_EXIT:-0}" == "1" && -n "${RESTORE_ACR_RG:-}" && -n "${RESTORE_ACR_NAME:-}" ]]; then
+    log_info "Re-locking private ACR '${RESTORE_ACR_NAME}' (--public-network-enabled false --allow-trusted-services true)..."
+    az acr update -g "$RESTORE_ACR_RG" -n "$RESTORE_ACR_NAME" --public-network-enabled false --allow-trusted-services true -o none
+    RESTORE_ACR_PRIVATE_ON_EXIT=0
+  fi
+}
 
 int_to_ipv4() {
   local v="$1"
@@ -191,6 +209,15 @@ temporarily_allow_acr_public_for_ops() {
   # Probe ACR data-plane first (with stdin closed so 403 never prompts for Username:).
   if az acr repository list -n "$ACR_NAME" -o none </dev/null >/dev/null 2>&1; then
     ACR_DATA_PLANE_UNREACHABLE=0
+    if [[ "${NETWORK_MODE:-public}" != "public" ]]; then
+      local _cur_pna_open
+      _cur_pna_open="$(az acr show -g "$RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv </dev/null 2>/dev/null || echo Enabled)"
+      if [[ "${_cur_pna_open,,}" != "disabled" ]]; then
+        RESTORE_ACR_PRIVATE_ON_EXIT=1
+        RESTORE_ACR_RG="$RG"
+        RESTORE_ACR_NAME="$ACR_NAME"
+      fi
+    fi
     return 0
   fi
   local cur_pub
@@ -218,6 +245,8 @@ temporarily_allow_acr_public_for_ops() {
       fi
       sleep 3
     done
+    ACR_DATA_PLANE_UNREACHABLE=1
+  else
     ACR_DATA_PLANE_UNREACHABLE=1
   fi
 }
@@ -271,6 +300,7 @@ verify_private_endpoint_and_dns() {
 ensure_private_endpoint_and_dns() {
   local zone_name="$1" group_id="$2" target_id="$3" pe_name="$4" psc_name="$5" dns_link_name="$6"
   local dns_rg="$RG"
+  local _mutated=0
   if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
     dns_rg="$PRIVATE_DNS_RG"
     if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
@@ -280,10 +310,102 @@ ensure_private_endpoint_and_dns() {
     if ! az network private-dns zone show -g "$dns_rg" -n "$zone_name" >/dev/null 2>&1; then
       az_tag_args_for_component "private-dns"
       az network private-dns zone create -g "$dns_rg" -n "$zone_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+      _mutated=1
     fi
   fi
   local vnet_id existing_linked_vnet effective_link_name
   vnet_id="$(az network vnet show -g "$RG" -n "$VNET_NAME" --query id -o tsv)"
+
+  # Create/repair Private Endpoint FIRST (wait for deletion if recreating)
+  if az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
+    local existing_pe_json existing_pe_prov existing_pe_target existing_pe_group
+    existing_pe_json="$(az network private-endpoint show -g "$RG" -n "$pe_name" -o json 2>/dev/null || true)"
+    existing_pe_prov="$(printf '%s' "$existing_pe_json" | jq -r '.provisioningState // empty')"
+    existing_pe_target="$(printf '%s' "$existing_pe_json" | jq -r '.privateLinkServiceConnections[0].privateLinkServiceId // empty')"
+    existing_pe_group="$(printf '%s' "$existing_pe_json" | jq -r '.privateLinkServiceConnections[0].groupIds[0] // empty')"
+    if [[ "$existing_pe_prov" == "Failed" ]] || [[ -n "$existing_pe_target" && "${existing_pe_target,,}" != "${target_id,,}" ]] || [[ -n "$existing_pe_group" && "${existing_pe_group,,}" != "${group_id,,}" ]]; then
+      log_info "Repair: recreating Private Endpoint '${pe_name}' (state=${existing_pe_prov:-unknown})..."
+      az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
+      for _ in $(seq 1 20); do
+        az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1 || break
+        sleep 3
+      done
+      _mutated=1
+    fi
+  fi
+  if ! az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
+    az_tag_args_for_component "private-endpoint"
+    az network private-endpoint create -g "$RG" -n "$pe_name" -l "$REGION" \
+      --vnet-name "$VNET_NAME" --subnet "$SUBNET_PE" \
+      --private-connection-resource-id "$target_id" \
+      --group-id "$group_id" --connection-name "$psc_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
+    _mutated=1
+  fi
+  local zone_id dzg_list_json matching_dzg existing_default_dzg
+  zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
+  dzg_list_json="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" -o json 2>/dev/null || echo '[]')"
+  matching_dzg="$(printf '%s' "$dzg_list_json" | jq -r --arg z "${zone_id,,}" '[.[] | select((.privateDnsZoneConfigs // []) | any((.privateDnsZoneId // "" | ascii_downcase) == $z))] | .[0].id // empty' 2>/dev/null || true)"
+  if [[ -z "$matching_dzg" ]]; then
+    existing_default_dzg="$(printf '%s' "$dzg_list_json" | jq -r '.[] | select(.name=="default") | .id // empty' 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$existing_default_dzg" ]]; then
+      log_info "Repair: recreating DNS zone group 'default' on Private Endpoint '${pe_name}' (zone mismatch)..."
+      az network private-endpoint dns-zone-group delete -g "$RG" --endpoint-name "$pe_name" -n default -o none 2>/dev/null || true
+    fi
+    local _dzg_err="" _dzg_rc=0
+    set +e
+    _dzg_err="$(az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
+      -n default --private-dns-zone "$zone_id" --zone-name "$group_id" -o none 2>&1)"
+    _dzg_rc=$?
+    set -e
+    if [[ "$_dzg_rc" -ne 0 ]]; then
+      if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
+        {
+          echo "ERROR: failed to bind Private Endpoint '${pe_name}' to central Private DNS Zone '${zone_name}' (requires Microsoft.Network/privateDnsZones/join/action on '${dns_rg}'): ${_dzg_err}"
+          echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
+          echo "# Run as Private DNS Zone Contributor on '${dns_rg}' (or let central Azure Policy DINE bind the DNS zone group):"
+          echo "az network private-endpoint dns-zone-group create -g \"${RG}\" --endpoint-name \"${pe_name}\" -n default --private-dns-zone \"${zone_id}\" --zone-name \"${group_id}\""
+          echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
+        } >&2
+        exit 1
+      fi
+      echo "ERROR: failed to create DNS zone group on Private Endpoint '${pe_name}': ${_dzg_err}" >&2
+      exit 1
+    fi
+    _mutated=1
+  fi
+
+  # Wait for PE provisioning AND specific Private DNS A-records BEFORE linking the VNet
+  # so the VNet never sees an empty zone and negatively caches NXDOMAIN.
+  for _ in $(seq 1 15); do
+    local pe_state
+    pe_state="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query provisioningState -o tsv 2>/dev/null || true)"
+    [[ "$pe_state" == "Succeeded" ]] && break
+    sleep 3
+  done
+  local expected_records_json expected_cnt matched_cnt base_domain
+  base_domain="${zone_name#privatelink.}"
+  expected_records_json="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query "customDnsConfigs[].fqdn" -o json 2>/dev/null || echo '[]')"
+  expected_cnt="$(printf '%s' "$expected_records_json" | jq -r 'if type == "array" then length else 0 end' 2>/dev/null || echo 0)"
+  if [[ "${expected_cnt:-0}" =~ ^[1-9][0-9]*$ ]]; then
+    for _ in $(seq 1 15); do
+      local zone_a_json
+      zone_a_json="$(az network private-dns record-set a list -g "$dns_rg" -z "$zone_name" --query "[].name" -o json 2>/dev/null || echo '[]')"
+      matched_cnt="$(jq -rn --argjson exp "$expected_records_json" --argjson actual "$zone_a_json" \
+        --arg zone "${zone_name,,}" --arg base "${base_domain,,}" '
+        ($actual | if type == "array" then map(ascii_downcase) else [] end) as $a
+        | [$exp[] | ascii_downcase
+            | if endswith("." + $zone) then rtrimstr("." + $zone)
+              elif endswith("." + $base) then rtrimstr("." + $base)
+              else split(".")[0] end
+            | select(. as $n | $a | index($n) != null)] | length
+      ' 2>/dev/null || echo 0)"
+      if [[ "${matched_cnt:-0}" -ge "$expected_cnt" ]]; then
+        break
+      fi
+      sleep 3
+    done
+  fi
+
   if [[ "$PRIVATE_DNS_MODE" == "existing" && "${SKIP_DNS_VNET_LINK:-0}" == "1" ]]; then
     log_info "Skipping Private DNS VNet link on '${zone_name}' (--skip-dns-vnet-link enabled for Hub/Custom DNS)."
   else
@@ -316,67 +438,18 @@ ensure_private_endpoint_and_dns() {
         echo "ERROR: failed to create Private DNS VNet link '${effective_link_name}' on '${zone_name}': ${_link_err}" >&2
         exit 1
       fi
+      _mutated=1
+      for _ in $(seq 1 10); do
+        local _lstate
+        _lstate="$(az network private-dns link vnet show -g "$dns_rg" -z "$zone_name" -n "$effective_link_name" --query virtualNetworkLinkState -o tsv 2>/dev/null || true)"
+        [[ "$_lstate" == "Completed" ]] && break
+        sleep 3
+      done
     fi
   fi
-  if az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
-    local existing_pe_json existing_pe_prov existing_pe_target existing_pe_group
-    existing_pe_json="$(az network private-endpoint show -g "$RG" -n "$pe_name" -o json 2>/dev/null || true)"
-    existing_pe_prov="$(printf '%s' "$existing_pe_json" | jq -r '.provisioningState // empty')"
-    existing_pe_target="$(printf '%s' "$existing_pe_json" | jq -r '.privateLinkServiceConnections[0].privateLinkServiceId // empty')"
-    existing_pe_group="$(printf '%s' "$existing_pe_json" | jq -r '.privateLinkServiceConnections[0].groupIds[0] // empty')"
-    if [[ "$existing_pe_prov" == "Failed" ]]; then
-      log_info "Repair: recreating Private Endpoint '${pe_name}' stuck in Failed provisioningState..."
-      az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
-    elif [[ -n "$existing_pe_target" && "${existing_pe_target,,}" != "${target_id,,}" ]] || [[ -n "$existing_pe_group" && "${existing_pe_group,,}" != "${group_id,,}" ]]; then
-      log_info "Repair: recreating Private Endpoint '${pe_name}' (target/group changed)..."
-      az network private-endpoint delete -g "$RG" -n "$pe_name" -o none
-    fi
-  fi
-  if ! az network private-endpoint show -g "$RG" -n "$pe_name" >/dev/null 2>&1; then
-    az_tag_args_for_component "private-endpoint"
-    az network private-endpoint create -g "$RG" -n "$pe_name" -l "$REGION" \
-      --vnet-name "$VNET_NAME" --subnet "$SUBNET_PE" \
-      --private-connection-resource-id "$target_id" \
-      --group-id "$group_id" --connection-name "$psc_name" "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
-  fi
-  local zone_id existing_dzg_id existing_dzg_zone
-  zone_id="$(az network private-dns zone show -g "$dns_rg" -n "$zone_name" --query id -o tsv)"
-  existing_dzg_id="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" --query "[?name=='default'].id | [0]" -o tsv 2>/dev/null || true)"
-  existing_dzg_zone="$(az network private-endpoint dns-zone-group list -g "$RG" --endpoint-name "$pe_name" --query "[?name=='default'].privateDnsZoneConfigs[0].privateDnsZoneId | [0]" -o tsv 2>/dev/null || true)"
-  if [[ -n "$existing_dzg_id" && "${existing_dzg_zone,,}" != "${zone_id,,}" ]]; then
-    log_info "Repair: recreating DNS zone group 'default' on Private Endpoint '${pe_name}' (zone mismatch)..."
-    az network private-endpoint dns-zone-group delete -g "$RG" --endpoint-name "$pe_name" -n default -o none 2>/dev/null || true
-    existing_dzg_id=""
-  fi
-  if [[ -z "$existing_dzg_id" ]]; then
-    local _dzg_err="" _dzg_rc=0
-    set +e
-    _dzg_err="$(az network private-endpoint dns-zone-group create -g "$RG" --endpoint-name "$pe_name" \
-      -n default --private-dns-zone "$zone_id" --zone-name "$group_id" -o none 2>&1)"
-    _dzg_rc=$?
-    set -e
-    if [[ "$_dzg_rc" -ne 0 ]]; then
-      if [[ "$PRIVATE_DNS_MODE" == "existing" ]]; then
-        {
-          echo "ERROR: failed to bind Private Endpoint '${pe_name}' to central Private DNS Zone '${zone_name}' (requires Microsoft.Network/privateDnsZones/join/action on '${dns_rg}'): ${_dzg_err}"
-          echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_dns_admin) ---"
-          echo "# Run as Private DNS Zone Contributor on '${dns_rg}' (or let central Azure Policy DINE bind the DNS zone group):"
-          echo "az network private-endpoint dns-zone-group create -g \"${RG}\" --endpoint-name \"${pe_name}\" -n default --private-dns-zone \"${zone_id}\" --zone-name \"${group_id}\""
-          echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_dns_admin) ---"
-        } >&2
-        exit 1
-      fi
-      echo "ERROR: failed to create DNS zone group on Private Endpoint '${pe_name}': ${_dzg_err}" >&2
-      exit 1
-    fi
+  if [[ "$_mutated" -eq 1 ]]; then
     sleep 8
   fi
-  for _ in $(seq 1 10); do
-    local pe_state
-    pe_state="$(az network private-endpoint show -g "$RG" -n "$pe_name" --query provisioningState -o tsv 2>/dev/null || true)"
-    [[ "$pe_state" == "Succeeded" ]] && break
-    sleep 3
-  done
 }
 
 verify_hub_readiness() {
@@ -417,7 +490,7 @@ verify_hub_readiness() {
       ready_ok=1
       break
     fi
-    if [[ "$h_code" == "403" && "$effective_mode" == "private-backends" && -n "$ALLOWED_CIDRS" ]]; then
+    if [[ "$h_code" == "403" && "$effective_mode" != "full-private" && -n "$ALLOWED_CIDRS" ]]; then
       local prov_st ready_rev
       prov_st="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
       ready_rev="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query properties.latestReadyRevisionName -o tsv 2>/dev/null || true)"
@@ -671,12 +744,78 @@ cleanup_failed_containerapp() {
   local app_name="$1"
   local prov
   prov="$(az containerapp show -g "$RG" -n "$app_name" --query properties.provisioningState -o tsv 2>/dev/null || true)"
-  if [[ "$prov" == "Failed" ]]; then
-    log_info "Repair: Container App '${app_name}' is in Failed provisioningState; deleting broken shell before clean recreate..."
+  if [[ "$prov" == "Failed" || "$prov" == "Canceled" ]]; then
+    log_info "Repair: Container App '${app_name}' is in ${prov} provisioningState; deleting broken shell before clean recreate..."
     az containerapp delete -g "$RG" -n "$app_name" --yes -o none 2>/dev/null || true
+    for _ in $(seq 1 30); do
+      az containerapp show -g "$RG" -n "$app_name" --query id -o tsv </dev/null >/dev/null 2>&1 || break
+      sleep 5
+    done
+    sleep 10
     return 0
   fi
   return 1
+}
+
+ensure_hub_role_assignment_with_readback() {
+  local principal_id="$1" role_name="$2" scope="$3" label="$4" role_guid="${5:-}"
+  local attempt err_out rc
+  local check_role="${role_guid:-$role_name}"
+  for attempt in $(seq 1 12); do
+    if az role assignment list --assignee "$principal_id" --role "$role_name" --scope "$scope" --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+      log_info "RBAC verified: ${label} -> ${role_name} @ ${scope}"
+      return 0
+    fi
+    if [[ -n "$role_guid" ]] && az role assignment list --assignee "$principal_id" --role "$role_guid" --scope "$scope" --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
+      log_info "RBAC verified: ${label} -> ${role_name} (${role_guid}) @ ${scope}"
+      return 0
+    fi
+    set +e
+    err_out="$(az role assignment create --assignee-object-id "$principal_id" --assignee-principal-type ServicePrincipal --role "$check_role" --scope "$scope" -o none 2>&1)"
+    rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]] || echo "$err_out" | grep -qi "RoleAssignmentExists"; then
+      if az role assignment list --assignee "$principal_id" --role "$role_name" --scope "$scope" --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/' \
+        || { [[ -n "$role_guid" ]] && az role assignment list --assignee "$principal_id" --role "$role_guid" --scope "$scope" --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; }; then
+        log_info "RBAC verified: ${label} -> ${role_name} @ ${scope}"
+        return 0
+      fi
+    elif echo "$err_out" | grep -qiE "AuthorizationFailed|roleAssignments/write"; then
+      {
+        echo "ERROR: Failed to grant '${role_name}' to '${label}' on '${scope}': ${err_out}"
+        echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---"
+        echo "az role assignment create --assignee-object-id \"${principal_id}\" --assignee-principal-type ServicePrincipal --role \"${check_role}\" --scope \"${scope}\""
+        echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_rbac_admin) ---"
+      } >&2
+      exit 1
+    fi
+    log_info "Waiting for AAD propagation/RBAC (${label} -> ${role_name}, attempt ${attempt}/12)..."
+    sleep 5
+  done
+  die "RBAC role assignment failed readback verification (${label} -> ${role_name} @ ${scope}): ${err_out:-unknown}"
+}
+
+put_hub_aca_resource_with_acr_retry() {
+  local uri="$1" body_file="$2" label="$3"
+  local attempt err_out rc wait_s
+  for attempt in 1 2 3 4 5 6 7; do
+    set +e
+    err_out="$(az rest --method PUT --uri "$uri" --headers "Content-Type=application/json" --body "@${body_file}" -o none 2>&1)"
+    rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]]; then
+      return 0
+    fi
+    if [[ "$attempt" -lt 7 ]] && grep -Eiq 'unable to pull image|UNAUTHORIZED|AcrPull|InvalidParameterValueInContainerTemplate|no such host|failed to resolve registry|dial tcp: lookup|FailedIdentityOperation|pending delete operation|already exists|ProvisioningInProgress|InProgress' <<<"$err_out"; then
+      wait_s=$((attempt * 15))
+      [[ "$wait_s" -gt 45 ]] && wait_s=45
+      log_warn "Transient ACA create/update failure for ${label} (attempt ${attempt}/7; Private ACR DNS/RBAC may still be settling) - retrying in ${wait_s}s..."
+      sleep "$wait_s"
+      continue
+    fi
+    printf '%s\n' "$err_out" >&2
+    return "$rc"
+  done
 }
 
 usage() {
@@ -847,6 +986,9 @@ if [[ "$NETWORK_MODE" != "public" && "$PRIVATE_DNS_MODE" == "existing" && -z "$P
   die "--private-dns-mode existing requires --private-dns-rg <resource-group>."
 fi
 validate_hub_allowed_cidrs "$ALLOWED_CIDRS"
+if [[ "$NETWORK_MODE" == "full-private" && -n "$ALLOWED_CIDRS" ]]; then
+  die "--allowed-cidrs cannot be combined with --network-mode full-private (internal-only VNet ILB has no public ingress)."
+fi
 if [[ -n "$VNET_CIDR" ]]; then
   set_hub_vnet_subnets "$VNET_CIDR"
 fi
@@ -990,7 +1132,26 @@ fi
   fi
 
   command -v az >/dev/null 2>&1 || die "Azure CLI (az) is required."
-  [[ -n "$SUBSCRIPTION_ID" ]] && az account set --subscription "$SUBSCRIPTION_ID"
+  if [[ -n "$SUBSCRIPTION_ID" ]]; then
+    az() {
+      case "${1:-}" in
+        ad|rest|extension|account|login|logout|version|config|configure|cloud)
+          command az "$@"
+          return $?
+          ;;
+      esac
+      local _arg
+      for _arg in "$@"; do
+        case "$_arg" in
+          --subscription|--subscription=*)
+            command az "$@"
+            return $?
+            ;;
+        esac
+      done
+      command az "$@" --subscription "$SUBSCRIPTION_ID"
+    }
+  fi
 
   HUB_FQDN="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query 'properties.configuration.ingress.fqdn' -o tsv)"
   [[ -n "$HUB_FQDN" ]] || die "Could not resolve HTTPS FQDN for Container App '${HUB_APP_NAME}' in '${RG}'."
@@ -1058,7 +1219,24 @@ done
 if [[ -z "$SUBSCRIPTION_ID" ]]; then
   die "No active Azure subscription found. Run 'az login' or pass --subscription <id>."
 fi
-az account set --subscription "$SUBSCRIPTION_ID"
+az() {
+  case "${1:-}" in
+    ad|rest|extension|account|login|logout|version|config|configure|cloud)
+      command az "$@"
+      return $?
+      ;;
+  esac
+  local _arg
+  for _arg in "$@"; do
+    case "$_arg" in
+      --subscription|--subscription=*)
+        command az "$@"
+        return $?
+        ;;
+    esac
+  done
+  command az "$@" --subscription "$SUBSCRIPTION_ID"
+}
 
 resolve_active_principal_oid() {
   local tok payload oid
@@ -1274,6 +1452,9 @@ if can_auto_skip_stage && [[ "$_HUB_ACR_HEALTHY" -eq 1 ]]; then
     RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
     REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-identity "$UAMI_HUB_ID")
   fi
+  if [[ "$NETWORK_MODE" == "public" ]]; then
+    restore_acr_private_if_temporarily_opened
+  fi
   emit_stage_skipped acr_images
 else
   if [[ "$_HUB_ACR_EXISTED" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
@@ -1287,6 +1468,10 @@ else
       if [[ "${_HUB_ACR_PROV:-}" == "Failed" ]]; then
         log_info "Repair: deleting ACR '${ACR_NAME}' stuck in Failed provisioningState..."
         az acr delete -g "$RG" -n "$ACR_NAME" --yes -o none 2>/dev/null || true
+        for _ in $(seq 1 20); do
+          az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1 || break
+          sleep 3
+        done
       fi
       if ! az acr show -g "$RG" -n "$ACR_NAME" >/dev/null 2>&1; then
         az_tag_args_for_component "acr"
@@ -1313,7 +1498,7 @@ else
       ACR_ID="$(az acr show -g "$RG" -n "$ACR_NAME" --query id -o tsv)"
       ACR_LOGIN="$(az acr show -g "$RG" -n "$ACR_NAME" --query loginServer -o tsv)"
       HUB_ACR_USED=1
-      az role assignment create --assignee-object-id "$UAMI_HUB_PRINCIPAL" --assignee-principal-type ServicePrincipal --role "AcrPull" --scope "$ACR_ID" -o none 2>/dev/null || true
+      ensure_hub_role_assignment_with_readback "$UAMI_HUB_PRINCIPAL" "AcrPull" "$ACR_ID" "$UAMI_HUB_NAME"
       if [[ "$_HUB_ACR_SKIP_READY" -eq 1 ]]; then
         log_info "Reusing existing image ${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG} in ACR '${ACR_NAME}' (idempotent rerun)."
       else
@@ -1332,6 +1517,9 @@ else
       fi
       RESOLVED_IMAGE="${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG}"
       REGISTRY_ARGS=(--registry-server "$ACR_LOGIN" --registry-identity "$UAMI_HUB_ID")
+      if [[ "$NETWORK_MODE" == "public" ]]; then
+        restore_acr_private_if_temporarily_opened
+      fi
     else
       die "No --hub-image specified. Pass a digest-pinned --hub-image <registry/fdai-lifecycle-hub@sha256:...> (or pass --build-from-source explicitly from a local checkout; silent source build fallback is prohibited)."
     fi
@@ -1361,6 +1549,10 @@ if [[ -n "$_HUB_ENV_JSON" ]]; then
     if [[ "${_HUB_ENV_APPS:-1}" == "0" ]]; then
       log_info "Repair: ACA environment '${ENV_NAME}' is Failed with 0 apps; deleting empty broken environment..."
       az containerapp env delete -g "$RG" -n "$ENV_NAME" --yes -o none 2>/dev/null || true
+      for _ in $(seq 1 30); do
+        az containerapp env show -g "$RG" -n "$ENV_NAME" >/dev/null 2>&1 || break
+        sleep 5
+      done
       _HUB_ENV_JSON=""
       STAGE_DRIFT_REASON="deleted Failed empty ACA environment '${ENV_NAME}'"
     else
@@ -1373,8 +1565,8 @@ if [[ -n "$_HUB_ENV_JSON" ]]; then
     if [[ "$NETWORK_MODE" == "full-private" && "${_HUB_ENV_INT,,}" != "true" ]]; then
       fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is public (internal=false) and cannot be converted to --network-mode full-private in place"
     fi
-    if [[ "$NETWORK_MODE" == "public" && "${_HUB_ENV_INT,,}" == "true" ]]; then
-      fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is internal-only (internal=true) and cannot be converted to --network-mode public in place"
+    if [[ "$NETWORK_MODE" != "full-private" && "${_HUB_ENV_INT,,}" == "true" ]]; then
+      fail_immutable_drift "ACA Environment '${ENV_NAME}'" "is internal-only (internal=true) and cannot be converted to --network-mode ${NETWORK_MODE} in place"
     fi
     if [[ "$NETWORK_MODE" != "public" && -z "$_HUB_ENV_SUBNET" ]]; then
       fail_immutable_drift "ACA Environment '${ENV_NAME}'" "was created without VNet integration and cannot be attached to a VNet in place"
@@ -1413,7 +1605,7 @@ fi
 
 if [[ "$_HUB_INFRA_HEALTHY" -eq 1 ]]; then
   log_info "[3/6] Skipping Log Analytics & ACA Environment '${ENV_NAME}' (verified: LAW, ACA Env, VNet/PE/DNS healthy)."
-  RESTORE_ACR_PRIVATE_ON_EXIT=0
+  restore_acr_private_if_temporarily_opened
   emit_stage_skipped runtime_infra
 else
   if [[ "$_HUB_INFRA_EXISTED" -eq 1 && -n "$STAGE_DRIFT_REASON" ]]; then
@@ -1465,6 +1657,18 @@ else
         "${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}" -o none
       az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
         --delegations Microsoft.App/environments -o none
+    else
+      if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" >/dev/null 2>&1; then
+        az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
+          --address-prefixes "$VNET_ACA_PREFIX" --delegations Microsoft.App/environments \
+          "${HUB_NSG_ARGS[@]}" -o none
+      else
+        _cur_hub_del="$(az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" --query 'delegations[].serviceName' -o tsv 2>/dev/null || true)"
+        if ! grep -Fq "Microsoft.App/environments" <<<"$_cur_hub_del"; then
+          az network vnet subnet update -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_ACA" \
+            --delegations Microsoft.App/environments -o none
+        fi
+      fi
     fi
     if ! az network vnet subnet show -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" >/dev/null 2>&1; then
       az network vnet subnet create -g "$RG" --vnet-name "$VNET_NAME" -n "$SUBNET_PE" \
@@ -1626,7 +1830,7 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
       fi
       if can_auto_skip_stage && [[ "$_HPG_STATE" == "Ready" ]]; then
         _HDB_OK=1
-        if ! az postgres flexible-server db show -g "$RG" -s "$PG_SERVER" -d "$PG_DB" >/dev/null 2>&1; then
+        if ! az postgres flexible-server db show -g "$RG" -s "$PG_SERVER" -n "$PG_DB" >/dev/null 2>&1; then
           _HDB_OK=0; STAGE_DRIFT_REASON="database '${PG_DB}' missing on '${PG_SERVER}'"
         elif [[ "$NETWORK_MODE" != "public" ]] && ! verify_private_endpoint_and_dns "privatelink.postgres.database.azure.com" "postgresqlServer" "$_HPG_ID" "pep-${PG_SERVER}-pg"; then
           _HDB_OK=0
@@ -1698,22 +1902,7 @@ else
       SA_ID="$(az storage account show -g "$RG" -n "$STORAGE_ACCOUNT" --query id -o tsv)"
       az storage account update -g "$RG" -n "$STORAGE_ACCOUNT" --enable-smb-oauth true -o none
       az containerapp env identity assign -g "$RG" -n "$ENV_NAME" --user-assigned "$UAMI_HUB_ID" -o none
-      if ! az role assignment list --assignee "$UAMI_HUB_PRINCIPAL" --role "Storage File Data Privileged Contributor" --scope "$SA_ID" --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
-        _hub_rbac_err=""
-        set +e
-        _hub_rbac_err="$(az role assignment create --assignee-object-id "$UAMI_HUB_PRINCIPAL" --assignee-principal-type ServicePrincipal --role "Storage File Data Privileged Contributor" --scope "$SA_ID" -o none 2>&1)"
-        _hub_rbac_rc=$?
-        set -e
-        if [[ "$_hub_rbac_rc" -ne 0 ]] && ! az role assignment list --assignee "$UAMI_HUB_PRINCIPAL" --role "Storage File Data Privileged Contributor" --scope "$SA_ID" --query "[0].id" -o tsv 2>/dev/null | grep -q '/roleAssignments/'; then
-          {
-            echo "ERROR: Failed to grant 'Storage File Data Privileged Contributor' to '${UAMI_HUB_NAME}' on '${STORAGE_ACCOUNT}': ${_hub_rbac_err}"
-            echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_rbac_admin) ---"
-            echo "az role assignment create --assignee-object-id \"${UAMI_HUB_PRINCIPAL}\" --assignee-principal-type ServicePrincipal --role \"Storage File Data Privileged Contributor\" --scope \"${SA_ID}\""
-            echo "--- FDAI_PRIVILEGED_HANDOFF_END (azure_rbac_admin) ---"
-          } >&2
-          exit 1
-        fi
-      fi
+      ensure_hub_role_assignment_with_readback "$UAMI_HUB_PRINCIPAL" "Storage File Data SMB MI Admin" "$SA_ID" "$UAMI_HUB_NAME" "a235d3ee-5935-4cfb-8cc5-a3303ad5995e"
       az containerapp env storage set \
         -g "$RG" -n "$ENV_NAME" \
         --storage-name hubstate \
@@ -1759,31 +1948,55 @@ else
     else
       PG_PASS="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | head -c 24)Aa1!"
       PG_PUB_ACCESS="0.0.0.0"
-      if [[ "$NETWORK_MODE" != "public" || "${ALLOW_AZURE_SERVICES_FIREWALL:-1}" == "0" ]]; then
+      if [[ "$NETWORK_MODE" != "public" ]]; then
+        PG_PUB_ACCESS="Disabled"
+      elif [[ "${ALLOW_AZURE_SERVICES_FIREWALL:-1}" == "0" ]]; then
         PG_PUB_ACCESS="None"
       fi
-      PG_TIER="Burstable"
-      PG_SKU="Standard_B1ms"
-      PG_HARDENING_ARGS=()
       if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
-        PG_TIER="GeneralPurpose"
-        PG_SKU="Standard_D2ds_v5"
-        PG_HARDENING_ARGS=(--backup-retention 35 --high-availability ZoneRedundant --geo-redundant-backup Enabled)
-      fi
-      if [[ "${PG_ENTRA_AUTH:-0}" == "1" ]]; then
-        PG_HARDENING_ARGS+=(--active-directory-auth Enabled)
+        PG_SKU_CANDIDATES=("GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5" "Burstable|Standard_B1ms")
+      else
+        PG_SKU_CANDIDATES=("Burstable|Standard_B1ms" "GeneralPurpose|Standard_D2ds_v5" "GeneralPurpose|Standard_D2ads_v5")
       fi
       az_tag_args_for_component "state-store"
-      az postgres flexible-server create \
-        -g "$RG" -n "$PG_SERVER" -l "$REGION" \
-        --admin-user "$PG_ADMIN" --admin-password "$PG_PASS" \
-        --version 16 --tier "$PG_TIER" --sku-name "$PG_SKU" \
-        --storage-size 32 --public-access "$PG_PUB_ACCESS" \
-        "${PG_HARDENING_ARGS[@]}" \
-        "${AZ_COMP_TAG_CLI_ARGS[@]}" \
-        --yes -o none
+      _HUB_PG_CREATED=0
+      _HUB_PG_LAST_ERR=""
+      for _spec in "${PG_SKU_CANDIDATES[@]}"; do
+        PG_TIER="${_spec%%|*}"
+        PG_SKU="${_spec#*|}"
+        PG_HARDENING_ARGS=()
+        if [[ "$DEPLOYMENT_MODE" == "production" ]]; then
+          PG_HARDENING_ARGS+=(--backup-retention 35)
+          if [[ "$PG_TIER" != "Burstable" ]]; then
+            PG_HARDENING_ARGS+=(--high-availability ZoneRedundant --geo-redundant-backup Enabled)
+          fi
+        fi
+        if [[ "${PG_ENTRA_AUTH:-0}" == "1" ]]; then
+          PG_HARDENING_ARGS+=(--active-directory-auth Enabled)
+        fi
+        set +e
+        _HUB_PG_LAST_ERR="$(az postgres flexible-server create \
+          -g "$RG" -n "$PG_SERVER" -l "$REGION" \
+          --admin-user "$PG_ADMIN" --admin-password "$PG_PASS" \
+          --version 16 --tier "$PG_TIER" --sku-name "$PG_SKU" \
+          --storage-size 32 --public-access "$PG_PUB_ACCESS" \
+          "${PG_HARDENING_ARGS[@]}" \
+          "${AZ_COMP_TAG_CLI_ARGS[@]}" \
+          --yes -o none 2>&1)"
+        _hub_pg_rc=$?
+        set -e
+        if [[ "$_hub_pg_rc" -eq 0 ]]; then
+          _HUB_PG_CREATED=1
+          break
+        fi
+        if echo "$_HUB_PG_LAST_ERR" | grep -qiE "RequestDisallowedByPolicy|DisallowedByPolicy|PolicyViolation|AuthorizationFailed"; then
+          die "PostgreSQL Flexible Server creation (${PG_SERVER}, sku=${PG_SKU}) was denied by Azure Policy or RBAC: ${_HUB_PG_LAST_ERR}"
+        fi
+        log_warn "PostgreSQL SKU '${PG_TIER}/${PG_SKU}' unavailable in ${REGION} (${_HUB_PG_LAST_ERR%%$'\n'*}); trying next candidate..."
+      done
+      [[ "$_HUB_PG_CREATED" -eq 1 ]] || die "Failed to create Managed PostgreSQL Flexible Server '${PG_SERVER}' across all SKU candidates: ${_HUB_PG_LAST_ERR}"
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name ssl_min_protocol_version --value "TLSv1.2" -o none 2>/dev/null || true
-      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGAUDIT" -o none 2>/dev/null || true
+      az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name azure.extensions --value "VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT" -o none 2>/dev/null || true
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name pgaudit.log --value "DDL,ROLE,WRITE" -o none 2>/dev/null || true
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name connection_throttle.enable --value "on" -o none 2>/dev/null || true
       az postgres flexible-server parameter set -g "$RG" -s "$PG_SERVER" --name log_connections --value "on" -o none 2>/dev/null || true
@@ -1799,6 +2012,14 @@ else
       ensure_private_endpoint_and_dns \
         "privatelink.postgres.database.azure.com" "postgresqlServer" "$HUB_PG_ID" \
         "pep-${PG_SERVER}-pg" "psc-${PG_SERVER}-pg" "link-${VNET_NAME}-pg"
+      _hub_pg_pna="$(az postgres flexible-server show -g "$RG" -n "$PG_SERVER" --query network.publicNetworkAccess -o tsv 2>/dev/null || echo '')"
+      if [[ "${_hub_pg_pna,,}" != "disabled" ]]; then
+        az postgres flexible-server update -g "$RG" -n "$PG_SERVER" --public-access Disabled -o none
+        _hub_pg_pna="$(az postgres flexible-server show -g "$RG" -n "$PG_SERVER" --query network.publicNetworkAccess -o tsv 2>/dev/null || echo '')"
+      fi
+      if [[ "${_hub_pg_pna,,}" != "disabled" ]]; then
+        die "Managed PostgreSQL '${PG_SERVER}' publicNetworkAccess is '${_hub_pg_pna:-unknown}' after Private Endpoint binding (expected 'Disabled' in ${NETWORK_MODE} mode)."
+      fi
     fi
     APP_SECRETS+=("fdai-hub-database-url=${HUB_DB_DSN}")
     APP_ENV_VARS+=("FDAI_LIFECYCLE_HUB_DATABASE_URL=secretref:fdai-hub-database-url")
@@ -1823,18 +2044,31 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
       _HAPP_PROV="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.provisioningState // empty')"
       _HAPP_IMG="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.containers[0].image // empty')"
       _HAPP_REV="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.latestReadyRevisionName // empty')"
+      _HAPP_LATEST="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.latestRevisionName // empty')"
       _HAPP_FQDN="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.configuration.ingress.fqdn // empty')"
       _HAPP_ORIGIN="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.containers[0].env[]? | select(.name=="FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN") | .value' 2>/dev/null || true)"
-      if [[ "$_HAPP_PROV" == "Succeeded" && -n "$_HAPP_REV" && -n "$_HAPP_FQDN" && "$_HAPP_IMG" == "$RESOLVED_IMAGE" && "$_HAPP_ORIGIN" == "https://${_HAPP_FQDN}" ]]; then
+      if [[ "$_HAPP_PROV" == "Succeeded" && -n "$_HAPP_REV" && "$_HAPP_REV" == "$_HAPP_LATEST" && -n "$_HAPP_FQDN" && "$_HAPP_IMG" == "$RESOLVED_IMAGE" && "$_HAPP_ORIGIN" == "https://${_HAPP_FQDN}" ]]; then
         _HAPP_VOL_OK=1
         if [[ "$MOUNT_AZURE_FILES" -eq 1 ]]; then
           _HAPP_VOL="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.volumes[]? | select(.name=="hubstate") | .name' 2>/dev/null || true)"
           [[ -n "$_HAPP_VOL" ]] || _HAPP_VOL_OK=0
         fi
-        if [[ "$_HAPP_VOL_OK" -eq 1 ]]; then
+        _HAPP_ENTRA_OK=1
+        if [[ -n "$ENTRA_TENANT_ID" && -n "$ENTRA_CLIENT_ID" ]]; then
+          _cur_et="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.containers[0].env[]? | select(.name=="FDAI_ENTRA_TENANT_ID") | .value' 2>/dev/null || true)"
+          _cur_ec="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.containers[0].env[]? | select(.name=="FDAI_HUB_SPA_CLIENT_ID") | .value' 2>/dev/null || true)"
+          _cur_es="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.containers[0].env[]? | select(.name=="FDAI_HUB_OPERATOR_SCOPE") | .value' 2>/dev/null || true)"
+          _cur_eo="$(printf '%s' "$_HUB_APP_JSON" | jq -r '.properties.template.containers[0].env[]? | select(.name=="FDAI_HUB_OPERATOR_IDS") | .value' 2>/dev/null || true)"
+          if [[ "$_cur_et" != "$ENTRA_TENANT_ID" || "$_cur_ec" != "$ENTRA_CLIENT_ID" || "$_cur_es" != "$ENTRA_OPERATOR_SCOPE" ]]; then
+            _HAPP_ENTRA_OK=0
+          elif [[ -n "$ENTRA_OPERATOR_IDS" && "$_cur_eo" != "$ENTRA_OPERATOR_IDS" ]]; then
+            _HAPP_ENTRA_OK=0
+          fi
+        fi
+        if [[ "$_HAPP_VOL_OK" -eq 1 && "$_HAPP_ENTRA_OK" -eq 1 ]]; then
           _H_ACTUAL_CIDRS="$(printf '%s' "$_HUB_APP_JSON" | jq -r '[.properties.configuration.ingress.ipSecurityRestrictions[]? | select((.name // "") | startswith("allow-cidr-")) | .ipAddressRange] | sort | join(",")' 2>/dev/null || true)"
           _H_DESIRED_CIDRS=""
-          if [[ "$NETWORK_MODE" == "private-backends" && -n "$ALLOWED_CIDRS" ]]; then
+          if [[ "$NETWORK_MODE" != "full-private" && -n "$ALLOWED_CIDRS" ]]; then
             _H_DESIRED_CIDRS="$(printf '%s' "$ALLOWED_CIDRS" | tr ',' '\n' | sed 's/[[:space:]]//g' | awk 'NF' | sort | paste -sd, -)"
           fi
           if [[ "$_H_ACTUAL_CIDRS" == "$_H_DESIRED_CIDRS" ]]; then
@@ -1854,58 +2088,76 @@ if [[ "$_HUB_APP_SKIP" -eq 1 ]]; then
 else
   emit_stage_start workloads_verify
   cleanup_failed_containerapp "$HUB_APP_NAME" || true
-  log_info "[5/6] Deploying Container App '${HUB_APP_NAME}'..."
-  # In full-private mode, the ACA environment itself has --internal-only true (VNet ILB),
-  # so the Hub Container App MUST use --ingress external to be reachable via the VNet ILB.
-  HUB_INGRESS="external"
-  CREATE_ARGS=(
-    -g "$RG"
-    -n "$HUB_APP_NAME"
-    --environment "$ENV_NAME"
-    --image "$RESOLVED_IMAGE"
-    --user-assigned "$UAMI_HUB_ID"
-    --ingress "$HUB_INGRESS"
-    --target-port 8080
-    --min-replicas 1
-    --max-replicas "$MAX_REPLICAS"
-    --cpu 0.5
-    --memory 1.0Gi
-  )
-  if [[ ${#REGISTRY_ARGS[@]} -gt 0 ]]; then
-    CREATE_ARGS+=("${REGISTRY_ARGS[@]}")
-  fi
+  log_info "[5/6] Deploying Container App '${HUB_APP_NAME}' (declarative ARM PUT with volume/registry/secrets)..."
+  HUB_ENV_ID="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query id -o tsv)"
+  HUB_ENV_JSON="$(printf '%s\n' "${APP_ENV_VARS[@]}" | jq -Rsc '
+    [split("\n")[] | select(length > 0) | (index("=")) as $i |
+      {name: .[:$i], value: .[$i+1:]} |
+      if (.value | startswith("secretref:"))
+      then {name, secretRef: (.value | ltrimstr("secretref:"))} else . end]')"
+  HUB_SECRETS_JSON='[]'
   if [[ ${#APP_SECRETS[@]} -gt 0 ]]; then
-    CREATE_ARGS+=(--secrets "${APP_SECRETS[@]}")
+    HUB_SECRETS_JSON="$(printf '%s\n' "${APP_SECRETS[@]}" | jq -Rsc '
+      [split("\n")[] | select(length > 0) | (index("=")) as $i |
+        {name: .[:$i], value: .[$i+1:]}]')"
   fi
-  CREATE_ARGS+=(--env-vars "${APP_ENV_VARS[@]}")
-  az_tag_args_for_component "lifecycle-hub"
-  CREATE_ARGS+=("${AZ_COMP_TAG_CLI_ARGS[@]}")
-
-  if az containerapp show -g "$RG" -n "$HUB_APP_NAME" >/dev/null 2>&1; then
-    log_info "Updating existing Container App '${HUB_APP_NAME}'..."
-    if [[ ${#APP_SECRETS[@]} -gt 0 ]]; then
-      az containerapp secret set -g "$RG" -n "$HUB_APP_NAME" --secrets "${APP_SECRETS[@]}" -o none
-    fi
-    UPDATE_ARGS=(-g "$RG" -n "$HUB_APP_NAME" --image "$RESOLVED_IMAGE" --min-replicas 1 --max-replicas "$MAX_REPLICAS" --set-env-vars "${APP_ENV_VARS[@]}")
-    az containerapp update "${UPDATE_ARGS[@]}" -o none
-    HUB_APP_RES_ID="$(az containerapp show -g "$RG" -n "$HUB_APP_NAME" --query id -o tsv 2>/dev/null || true)"
-    reconcile_resource_tags_best_effort "$HUB_APP_RES_ID" "lifecycle-hub"
-  else
-    az containerapp create "${CREATE_ARGS[@]}" -o none
+  HUB_REG_JSON='[]'
+  if [[ "$HUB_ACR_USED" -eq 1 && -n "${ACR_LOGIN:-}" ]]; then
+    HUB_REG_JSON="$(jq -cn --arg srv "$ACR_LOGIN" --arg id "$UAMI_HUB_ID" '[{server:$srv, identity:$id}]')"
   fi
-
+  HUB_VOLUMES_JSON='[]'
+  HUB_MOUNTS_JSON='[]'
   if [[ "$MOUNT_AZURE_FILES" -eq 1 ]]; then
-    log_info "Mounting durable Azure Files volume (/state) on '${HUB_APP_NAME}'..."
-    TMP_YAML="$(mktemp)"
-    TEMP_FILES+=("$TMP_YAML")
-    az containerapp show -g "$RG" -n "$HUB_APP_NAME" -o json \
-      | jq '.properties.template.volumes = [{"name":"hubstate","storageType":"AzureFile","storageName":"hubstate"}]
-            | .properties.template.containers[0].volumeMounts = [{"volumeName":"hubstate","mountPath":"/state"}]' \
-      > "$TMP_YAML"
-    az containerapp update -g "$RG" -n "$HUB_APP_NAME" --yaml "$TMP_YAML" -o none
+    HUB_VOLUMES_JSON='[{"name":"hubstate","storageType":"AzureFile","storageName":"hubstate"}]'
+    HUB_MOUNTS_JSON='[{"volumeName":"hubstate","mountPath":"/state"}]'
   fi
+  HUB_PUT_JSON="$(mktemp /tmp/.fdai-hub-app-put-XXXXXX.json)"
+  TEMP_FILES+=("$HUB_PUT_JSON")
+  jq -n \
+    --arg loc "$REGION" \
+    --arg envId "$HUB_ENV_ID" \
+    --arg uamiId "$UAMI_HUB_ID" \
+    --arg appName "$HUB_APP_NAME" \
+    --arg img "$RESOLVED_IMAGE" \
+    --argjson maxRep "$MAX_REPLICAS" \
+    --argjson regs "$HUB_REG_JSON" \
+    --argjson secrets "$HUB_SECRETS_JSON" \
+    --argjson envVars "$HUB_ENV_JSON" \
+    --argjson vols "$HUB_VOLUMES_JSON" \
+    --argjson mounts "$HUB_MOUNTS_JSON" \
+    --argjson tags "$(az_tags_json_for_component "lifecycle-hub")" \
+    '({
+      location: $loc,
+      identity: { type: "UserAssigned", userAssignedIdentities: { ($uamiId): {} } },
+      properties: {
+        managedEnvironmentId: $envId,
+        configuration: {
+          activeRevisionsMode: "Single",
+          ingress: { external: true, targetPort: 8080, allowInsecure: false },
+          registries: $regs,
+          secrets: $secrets
+        },
+        template: {
+          scale: { minReplicas: 1, maxReplicas: $maxRep },
+          volumes: $vols,
+          containers: [{
+            name: $appName,
+            image: $img,
+            resources: { cpu: 0.5, memory: "1.0Gi" },
+            env: $envVars,
+            volumeMounts: $mounts
+          }]
+        }
+      }
+    } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$HUB_PUT_JSON"
+  put_hub_aca_resource_with_acr_retry \
+    "https://management.azure.com/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${HUB_APP_NAME}?api-version=2025-01-01" \
+    "$HUB_PUT_JSON" \
+    "${HUB_APP_NAME}"
+  rm -f "$HUB_PUT_JSON"
+  unset HUB_SECRETS_JSON
 
-  if [[ "$NETWORK_MODE" == "private-backends" && -n "$ALLOWED_CIDRS" ]]; then
+  if [[ "$NETWORK_MODE" != "full-private" && -n "$ALLOWED_CIDRS" ]]; then
     log_info "Applying Lifecycle Hub HTTPS ingress IP restrictions (${ALLOWED_CIDRS})..."
     _hcidr_idx=1
     _h_applied=()

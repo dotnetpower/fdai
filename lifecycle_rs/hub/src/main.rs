@@ -8,17 +8,22 @@ const PUBLIC_RELEASE_HUB_URL: &str = "https://hub.msfdai.com";
 
 include!(concat!(env!("OUT_DIR"), "/embedded_spa.rs"));
 
-fn materialize_embedded_spa_dir() -> Option<PathBuf> {
+struct TempSpaDirGuard {
+    path: PathBuf,
+}
+
+impl Drop for TempSpaDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+fn materialize_embedded_spa_dir() -> Option<TempSpaDirGuard> {
     if EMBEDDED_SPA_FILES.is_empty() {
         return None;
     }
-    let root = std::env::temp_dir().join(format!("fdai-hub-spa-{}", std::process::id()));
-    std::fs::create_dir_all(&root).ok()?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        let _ = std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700));
-    }
+    let root = fdai_hub::hub_security_helpers::create_secure_temp_dir("fdai-hub-spa").ok()?;
+    let guard = TempSpaDirGuard { path: root.clone() };
     for (rel, bytes) in EMBEDDED_SPA_FILES {
         if rel.is_empty() || rel.starts_with('/') || rel.contains("..") {
             continue;
@@ -30,7 +35,7 @@ fn materialize_embedded_spa_dir() -> Option<PathBuf> {
         std::fs::write(&target, bytes).ok()?;
     }
     if root.join("index.html").is_file() {
-        Some(root)
+        Some(guard)
     } else {
         None
     }
@@ -332,18 +337,38 @@ async fn main() {
         || std::env::var("FDAI_LIFECYCLE_HUB_STATIC_DIR")
             .ok()
             .is_some_and(|v| !v.trim().is_empty());
+    let mut _spa_guard: Option<TempSpaDirGuard> = None;
     if !explicit_static_dir {
-        if let Some(embedded_dir) = materialize_embedded_spa_dir() {
-            cfg.static_dir = Some(embedded_dir);
+        if let Some(embedded_guard) = materialize_embedded_spa_dir() {
+            cfg.static_dir = Some(embedded_guard.path.clone());
+            _spa_guard = Some(embedded_guard);
         }
     } else if cfg.static_dir.is_none() {
-        cfg.static_dir = materialize_embedded_spa_dir();
+        if let Some(embedded_guard) = materialize_embedded_spa_dir() {
+            cfg.static_dir = Some(embedded_guard.path.clone());
+            _spa_guard = Some(embedded_guard);
+        }
     }
     if print_launch_url {
         print_bootstrap_banner(&cfg.host, cfg.port, &defaults);
     }
-    let service_routes = fdai_hub::build_service_axum_routes_with_bootstrap(defaults);
-    if let Err(err) = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await {
+    let state = fdai_hub::hub_state::LifecycleHubState::open_from_env();
+    if !defaults.release_hub_url.trim().is_empty() {
+        if let Ok(mut guard) = state.data.write() {
+            if guard.release_connection.source == "local-default" {
+                guard.release_connection.endpoint = defaults.release_hub_url.clone();
+            }
+        }
+    }
+    state.hydrate_from_pg_if_configured().await;
+    let service_routes = fdai_hub::build_service_axum_routes_with_state_and_bootstrap(
+        std::sync::Arc::clone(&state),
+        defaults,
+    );
+    let serve_res = fdai_http_runtime::serve_axum_http_with_routes(cfg, router, service_routes).await;
+    state.drain_pg_writes().await;
+    drop(_spa_guard);
+    if let Err(err) = serve_res {
         eprintln!("axum server error ({}): {err}", desc.service_id);
         std::process::exit(1);
     }

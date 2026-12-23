@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   hubApi,
   request,
@@ -23,6 +23,7 @@ import { Link } from "../components/link";
 import {
   buildSetupWizardHref,
   openSetupWizardModal,
+  SETUP_WIZARD_CLOSED_EVENT,
   type SetupWizardLaunchOptions,
 } from "../components/setup-wizard-modal";
 import {
@@ -39,6 +40,7 @@ import {
   enrollmentsPath,
   installationPath,
   planPath,
+  subscribe,
 } from "../router";
 import {
   provisionFromReleaseHub,
@@ -105,8 +107,9 @@ function readQueryDefaults(): {
 
 export function DeployPage() {
   const [locale] = useHubLocale();
-  const initial = useMemo(() => readQueryDefaults(), []);
-  const [scenario, setScenario] = useState<DeployScenario>(initial.mode);
+  const [queryDefaults, setQueryDefaults] = useState(() => readQueryDefaults());
+  const [scenario, setScenario] = useState<DeployScenario>(queryDefaults.mode);
+  const [refreshEpoch, setRefreshEpoch] = useState(0);
 
   const [setupStatus, setSetupStatus] = useState<HubSetupStatus | null>(null);
   const [bootstrapStatus, setBootstrapStatus] = useState<BootstrapStatus | null>(null);
@@ -115,17 +118,19 @@ export function DeployPage() {
   const [acceptedReleases, setAcceptedReleases] = useState<readonly ReleaseInventoryItem[]>([]);
   const [releasePreview, setReleasePreview] = useState<ReleaseCatalogPreview | null>(null);
   const [upgradeMode, setUpgradeMode] = useState<"direct" | "agent">(
-    initial.installation && !initial.rg ? "agent" : "direct",
+    queryDefaults.installation && !queryDefaults.rg ? "agent" : "direct",
   );
 
   // Scenario 1: Azure Bootstrap
-  const [bsChannel, setBsChannel] = useState(initial.channel || "RELEASE_CANDIDATE");
-  const [bsReleaseId, setBsReleaseId] = useState(initial.release);
-  const [bsReleaseManual, setBsReleaseManual] = useState(Boolean(initial.release));
+  const [bsChannel, setBsChannel] = useState(queryDefaults.channel || "RELEASE_CANDIDATE");
+  const [bsReleaseId, setBsReleaseId] = useState(queryDefaults.release);
+  const [bsReleaseManual, setBsReleaseManual] = useState(Boolean(queryDefaults.release));
   const [bsRuntime, setBsRuntime] = useState<"aks" | "container-apps">("container-apps");
   const [bsDatabase, setBsDatabase] = useState<"managed" | "self-hosted">("self-hosted");
   const [bsRegion, setBsRegion] = useState("koreacentral");
   const [bsEdition, setBsEdition] = useState("lite-observe-alert");
+  const bsRegionEditedRef = useRef(false);
+  const bsEditionEditedRef = useRef(false);
   const [bsDryRun, setBsDryRun] = useState(true);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -135,20 +140,63 @@ export function DeployPage() {
   }
 
   // Scenario 2: Upgrade Plan
-  const [upInstallationId, setUpInstallationId] = useState(initial.installation);
-  const [upChannel, setUpChannel] = useState(initial.channel || "");
-  const [upReleaseId, setUpReleaseId] = useState(initial.release);
-  const [upReleaseManual, setUpReleaseManual] = useState(Boolean(initial.release));
+  const [upInstallationId, setUpInstallationId] = useState(queryDefaults.installation);
+  const [upChannel, setUpChannel] = useState(queryDefaults.channel || "");
+  const [upReleaseId, setUpReleaseId] = useState(queryDefaults.release);
+  const [upReleaseManual, setUpReleaseManual] = useState(Boolean(queryDefaults.release));
   const [upBusy, setUpBusy] = useState(false);
   const [upError, setUpError] = useState("");
   const [upReceipt, setUpReceipt] = useState<ReleaseProvisionReceipt | null>(null);
 
   // Scenario 3: Guided Enrollment
-  const [enrollInstId, setEnrollInstId] = useState(initial.installation || "inst-prod-kr-01");
-  const [enrollChannel, setEnrollChannel] = useState(initial.channel || "RELEASE_CANDIDATE");
+  const [enrollInstId, setEnrollInstId] = useState(queryDefaults.installation || "inst-prod-kr-01");
+  const [enrollChannel, setEnrollChannel] = useState(queryDefaults.channel || "RELEASE_CANDIDATE");
   const [enrollRegion, setEnrollRegion] = useState("koreacentral");
+  const enrollRegionEditedRef = useRef(false);
+  const enrollInstIdEditedRef = useRef(Boolean(queryDefaults.installation));
   const [enrollFromSource, setEnrollFromSource] = useState(false);
   const [enrollDryRun, setEnrollDryRun] = useState(false);
+
+  // Sync DeployPage query params on SPA navigation while staying mounted on /deploy.
+  useEffect(() => {
+    let lastSearch = typeof window !== "undefined" ? window.location.search : "";
+    return subscribe(() => {
+      const nextSearch = typeof window !== "undefined" ? window.location.search : "";
+      if (nextSearch === lastSearch) return;
+      lastSearch = nextSearch;
+      const next = readQueryDefaults();
+      setQueryDefaults(next);
+      setScenario(next.mode);
+      setUpgradeMode(next.installation && !next.rg ? "agent" : "direct");
+      if (next.channel) {
+        setBsChannel(next.channel);
+        setUpChannel(next.channel);
+        setEnrollChannel(next.channel);
+      } else {
+        setUpChannel("");
+      }
+      if (next.release) {
+        setBsReleaseId(next.release);
+        setBsReleaseManual(true);
+        setUpReleaseId(next.release);
+        setUpReleaseManual(true);
+      } else {
+        setBsReleaseManual(false);
+        setUpReleaseManual(false);
+      }
+      if (next.installation) {
+        setUpInstallationId(next.installation);
+        setEnrollInstId(next.installation);
+        enrollInstIdEditedRef.current = true;
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    const onWizardClosed = () => setRefreshEpoch((epoch) => epoch + 1);
+    window.addEventListener(SETUP_WIZARD_CLOSED_EVENT, onWizardClosed);
+    return () => window.removeEventListener(SETUP_WIZARD_CLOSED_EVENT, onWizardClosed);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -157,11 +205,13 @@ export function DeployPage() {
       if (!active) return;
       setBootstrapStatus(s);
       if (s.guided_profile?.region) {
-        setBsRegion((prev) => prev || s.guided_profile.region);
-        setEnrollRegion(s.guided_profile.region);
+        if (!bsRegionEditedRef.current) setBsRegion(s.guided_profile.region);
+        if (!enrollRegionEditedRef.current) setEnrollRegion(s.guided_profile.region);
       }
-      if (s.guided_profile?.edition) setBsEdition((prev) => prev || s.guided_profile.edition);
-      if (!initial.installation && s.last_decision?.resource_group) {
+      if (s.guided_profile?.edition && !bsEditionEditedRef.current) {
+        setBsEdition(s.guided_profile.edition);
+      }
+      if (!enrollInstIdEditedRef.current && s.last_decision?.resource_group) {
         setEnrollInstId(s.last_decision.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-"));
       }
     }).catch(() => undefined);
@@ -170,14 +220,14 @@ export function DeployPage() {
       setAzureDirect(res.installations ?? []);
       const first = res.installations?.[0];
       if (first) {
-        if (!initial.installation) {
+        if (!enrollInstIdEditedRef.current) {
           setEnrollInstId((prev) =>
             prev === "inst-prod-kr-01"
               ? first.resource_group.toLowerCase().replace(/[^a-z0-9-]/g, "-")
               : prev,
           );
         }
-        if (first.region) setEnrollRegion(first.region);
+        if (first.region && !enrollRegionEditedRef.current) setEnrollRegion(first.region);
       }
     }).catch(() => undefined);
     void hubApi.listInstallations().then((res) => {
@@ -198,7 +248,7 @@ export function DeployPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshEpoch]);
 
   const devChannelEnabled =
     setupStatus?.dev_channel_enabled === true ||
@@ -214,7 +264,13 @@ export function DeployPage() {
     setupStatus?.release_hub_endpoint ||
     releasePreview?.endpoint ||
     "https://hub.msfdai.com";
-  const bootstrapAvailable = setupStatus?.bootstrap_setup_available ?? true;
+  const bootstrapAvailable = setupStatus?.bootstrap_setup_available ?? false;
+  const handleDirectUpdated = useCallback(() => {
+    void hubApi
+      .listAzureInstallations()
+      .then((res) => setAzureDirect(res.installations ?? []))
+      .catch(() => {});
+  }, []);
   const hubOrigin = typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8021";
 
   const selectableReleases = useMemo(() => {
@@ -278,22 +334,28 @@ export function DeployPage() {
   );
 
   useEffect(() => {
-    if (filteredBsReleases.length === 0) return;
+    if (filteredBsReleases.length === 0) {
+      if (bsReleaseId !== "") setBsReleaseId("");
+      return;
+    }
     if (!bsReleaseManual || !bsReleaseId || !filteredBsReleases.some((r) => r.id === bsReleaseId)) {
       const next = selectDefaultBootstrapRelease(selectableReleases, bsChannel);
-      if (next && next !== bsReleaseId) setBsReleaseId(next);
+      if (next !== bsReleaseId) setBsReleaseId(next);
     }
   }, [filteredBsReleases, selectableReleases, bsChannel, bsReleaseId, bsReleaseManual]);
 
   useEffect(() => {
-    if (filteredUpReleases.length === 0) return;
+    if (filteredUpReleases.length === 0) {
+      if (upReleaseId !== "") setUpReleaseId("");
+      return;
+    }
     if (!upReleaseManual || !upReleaseId || !filteredUpReleases.some((r) => r.id === upReleaseId)) {
       const next = selectDefaultUpgradeRelease(
         selectableReleases,
         effectiveUpChannel,
         selectedUpInstallation?.current_release,
       );
-      if (next && next !== upReleaseId) setUpReleaseId(next);
+      if (next !== upReleaseId) setUpReleaseId(next);
     }
   }, [
     filteredUpReleases,
@@ -396,8 +458,19 @@ export function DeployPage() {
     }
   }
 
+  const regionOptions = useMemo(() => {
+    const list = [...REGIONS];
+    const extras = [bsRegion, enrollRegion, bootstrapStatus?.guided_profile?.region].filter(
+      (r): r is string => Boolean(r && !list.some((item) => item.id === r)),
+    );
+    for (const id of new Set(extras)) {
+      list.push({ id, en: id, ko: id });
+    }
+    return list;
+  }, [bsRegion, enrollRegion, bootstrapStatus?.guided_profile?.region]);
+
   const selectedEditionObj = EDITIONS.find((ed) => ed.id === bsEdition) ?? EDITIONS[0]!;
-  const selectedRegionObj = REGIONS.find((r) => r.id === bsRegion);
+  const selectedRegionObj = regionOptions.find((r) => r.id === bsRegion);
   const selectedRuntimeSummary =
     bsRuntime === "container-apps"
       ? tr(locale, "ACA (Container Apps)", "ACA (Container Apps)")
@@ -590,8 +663,15 @@ export function DeployPage() {
 
             <label class="lc-field">
               <span>{tr(locale, "Azure region", "Azure 리전")}</span>
-              <select class="input" value={bsRegion} onChange={(e) => setBsRegion(e.currentTarget.value)}>
-                {REGIONS.map((r) => (
+              <select
+                class="input"
+                value={bsRegion}
+                onChange={(e) => {
+                  bsRegionEditedRef.current = true;
+                  setBsRegion(e.currentTarget.value);
+                }}
+              >
+                {regionOptions.map((r) => (
                   <option key={r.id} value={r.id}>
                     {tr(locale, r.en, r.ko)}
                   </option>
@@ -601,7 +681,14 @@ export function DeployPage() {
 
             <label class="lc-field">
               <span>{tr(locale, "Edition", "에디션")}</span>
-              <select class="input" value={bsEdition} onChange={(e) => setBsEdition(e.currentTarget.value)}>
+              <select
+                class="input"
+                value={bsEdition}
+                onChange={(e) => {
+                  bsEditionEditedRef.current = true;
+                  setBsEdition(e.currentTarget.value);
+                }}
+              >
                 {EDITIONS.map((ed) => (
                   <option key={ed.id} value={ed.id}>
                     {tr(locale, ed.en, ed.ko)}
@@ -623,8 +710,9 @@ export function DeployPage() {
                     onChange={(e) => {
                       const nextCh = e.currentTarget.value;
                       setBsChannel(nextCh);
-                      const firstInRing = selectableReleases.find((r) => r.channels.includes(nextCh));
-                      if (firstInRing) setBsReleaseId(firstInRing.id);
+                      setBsReleaseManual(false);
+                      const firstInRing = selectDefaultBootstrapRelease(selectableReleases, nextCh);
+                      setBsReleaseId(firstInRing);
                     }}
                   >
                     {availableChannels.map((ch) => (
@@ -808,15 +896,13 @@ export function DeployPage() {
           {upgradeMode === "direct" ? (
             <AzureDirectUpdatePanel
               locale={locale}
-              initialResourceGroup={initial.rg}
-              initialRelease={initial.release}
-              initialChannel={initial.channel || "RELEASE"}
+              initialResourceGroup={queryDefaults.rg}
+              initialRelease={queryDefaults.release}
+              initialChannel={queryDefaults.channel}
               releases={selectableReleases}
               allowedChannels={availableChannels}
               bootstrapStatus={bootstrapStatus}
-              onUpdated={() => {
-                void hubApi.listAzureInstallations().then((res) => setAzureDirect(res.installations ?? [])).catch(() => {});
-              }}
+              onUpdated={handleDirectUpdated}
             />
           ) : installations.length === 0 ? (
             <div class="lc-agent-wait-box">
@@ -853,12 +939,13 @@ export function DeployPage() {
                       const inst = installations.find((item) => item.installation_id === id);
                       if (inst) {
                         setUpChannel(inst.channel);
+                        setUpReleaseManual(false);
                         const recommended = selectDefaultUpgradeRelease(
                           selectableReleases,
                           inst.channel,
                           inst.current_release,
                         );
-                        if (recommended) setUpReleaseId(recommended);
+                        setUpReleaseId(recommended);
                       }
                     }}
                   >
@@ -904,12 +991,13 @@ export function DeployPage() {
                     onChange={(e) => {
                       const nextCh = e.currentTarget.value;
                       setUpChannel(nextCh);
+                      setUpReleaseManual(false);
                       const recommended = selectDefaultUpgradeRelease(
                         selectableReleases,
                         nextCh,
                         selectedUpInstallation?.current_release,
                       );
-                      if (recommended) setUpReleaseId(recommended);
+                      setUpReleaseId(recommended);
                     }}
                   >
                     {availableChannels.map((ch) => (
@@ -1102,7 +1190,10 @@ export function DeployPage() {
                   <input
                     class="input mono"
                     value={enrollInstId}
-                    onInput={(e) => setEnrollInstId(e.currentTarget.value)}
+                    onInput={(e) => {
+                      enrollInstIdEditedRef.current = true;
+                      setEnrollInstId(e.currentTarget.value);
+                    }}
                     placeholder="inst-prod-kr-01"
                   />
                 </label>
@@ -1111,9 +1202,12 @@ export function DeployPage() {
                   <select
                     class="input"
                     value={enrollRegion}
-                    onChange={(e) => setEnrollRegion(e.currentTarget.value)}
+                    onChange={(e) => {
+                      enrollRegionEditedRef.current = true;
+                      setEnrollRegion(e.currentTarget.value);
+                    }}
                   >
-                    {REGIONS.map((r) => (
+                    {regionOptions.map((r) => (
                       <option key={r.id} value={r.id}>
                         {tr(locale, r.en, r.ko)}
                       </option>

@@ -71,6 +71,35 @@ describe("Release Hub connection approval", () => {
     });
   });
 
+  it("forwards an explicitly selected channel when provisioning from Release Hub", async () => {
+    const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      installation_id: "installation-alpha",
+      release_id: "0.5.2",
+      plan_id: "plan-2",
+      outcome: "issued",
+      endpoint: "https://hub.example",
+      stencil_id: "lite-observe-alert",
+      enabled_workloads: ["core-control-plane"],
+      enabled_panel_count: 16,
+      component_digests: {},
+      digest_verified: true,
+      plan_issued_at: "2026-11-10T00:00:00Z",
+      apply_required: true,
+      effect_verified: false,
+    })));
+    vi.stubGlobal("fetch", fetcher);
+
+    await provisionFromReleaseHub("installation-alpha", "0.5.2", "RELEASE");
+
+    const [, init] = fetcher.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(String(init.body))).toEqual({
+      installation_id: "installation-alpha",
+      release_id: "0.5.2",
+      apply_state: false,
+      channel: "RELEASE",
+    });
+  });
+
   it.each([
     "https://user:password@example.com", "https://example.com/catalog",
     "https://example.com?token=value", "https://example.com#fragment", "not a URL",
