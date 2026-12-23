@@ -3783,6 +3783,38 @@ if [[ "$RUNTIME" == "aca" ]]; then
     emit_stage_skipped db_migrations
   else
   emit_stage_start db_migrations
+  dump_aca_migration_job_logs() {
+    local exec_name="${1//[^a-zA-Z0-9_-]/}"
+    [[ -n "$exec_name" ]] || return 0
+    local law_cid
+    law_cid="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null || true)"
+    [[ -n "$law_cid" && "$law_cid" != "None" ]] || return 0
+    local attempt rows q
+    for attempt in 1 2; do
+      q="ContainerAppConsoleLogs_CL | where TimeGenerated > ago(30m) and ContainerGroupName_s startswith '${exec_name}' | order by TimeGenerated desc | take 25 | project TimeGenerated, Log_s"
+      rows="$(az rest --method POST --resource https://api.loganalytics.io \
+        --uri "https://api.loganalytics.io/v1/workspaces/${law_cid}/query" \
+        --headers "Content-Type=application/json" \
+        --body "$(jq -cn --arg q "$q" '{query:$q}')" \
+        --query 'tables[0].rows' -o json 2>/dev/null || true)"
+      if [[ -n "$rows" && "$rows" != "[]" && "$rows" != "null" ]]; then
+        echo "[deploy-console-azure] Recent migration job console logs (${exec_name}):" >&2
+        printf '%s\n' "$rows" | jq -r '.[] | "  [\(.[0])] \(.[1])"' >&2 2>/dev/null || true
+        return 0
+      fi
+      [[ "$attempt" == "1" ]] && sleep 5
+    done
+    q="ContainerAppSystemLogs_CL | where TimeGenerated > ago(30m) and Log_s contains '${exec_name}' | order by TimeGenerated desc | take 15 | project TimeGenerated, Reason_s, Log_s"
+    rows="$(az rest --method POST --resource https://api.loganalytics.io \
+      --uri "https://api.loganalytics.io/v1/workspaces/${law_cid}/query" \
+      --headers "Content-Type=application/json" \
+      --body "$(jq -cn --arg q "$q" '{query:$q}')" \
+      --query 'tables[0].rows' -o json 2>/dev/null || true)"
+    if [[ -n "$rows" && "$rows" != "[]" && "$rows" != "null" ]]; then
+      echo "[deploy-console-azure] Recent migration job system logs (${exec_name}):" >&2
+      printf '%s\n' "$rows" | jq -r '.[] | "  [\(.[0])] \(.[1]): \(.[2])"' >&2 2>/dev/null || true
+    fi
+  }
   if [[ "$DATABASE_MODE" == "self-hosted" ]]; then
     if [[ "$PREBUILT_MIGRATOR_AVAILABLE" == "1" ]]; then
       echo "[deploy-console-azure] Reusing prebuilt ACA PostgreSQL migrator image ${ACR_LOGIN}/fdai-pg-migrator:${IMAGE_TAG} (zero local Docker required)..."
@@ -3825,7 +3857,7 @@ MIG_DOCKER_EOF
     fi
 
     echo "[deploy-console-azure] Running one-shot ACA migration job (${CAJ_MIGRATE_NAME}) against ${CA_POSTGRES_NAME}:5432..."
-    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; if ! psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v dbname="$PGDATABASE" -tAc "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\''" | grep -qx 1; then psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -c "CREATE DATABASE \"${PGDATABASE}\";"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
+    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA)"; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
     TEMP_FILES+=("$MIG_JOB_JSON")
@@ -3893,6 +3925,7 @@ MIG_DOCKER_EOF
     done
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
       MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null || true)"
+      dump_aca_migration_job_logs "$MIG_EXEC_NAME"
       az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
       echo "ERROR: ACA PostgreSQL migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS}): ${MIG_DETAIL}" >&2
       exit 1
@@ -3937,7 +3970,7 @@ MIG_PRIV_DOCKER_EOF
     lock_acr_private_endpoint "$VNET_NAME" "$SUBNET_PE"
     echo "[deploy-console-azure] Running VNet-internal ACA migration job (${CAJ_MIGRATE_NAME}) against private PostgreSQL (${PG_HOST}:5432)..."
     az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
-    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; if ! psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v dbname="$PGDATABASE" -tAc "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\''" | grep -qx 1; then psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -c "CREATE DATABASE \"${PGDATABASE}\";"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
+    MIG_ENSURE_DB_CMD='set -eu; for _ in $(seq 1 40); do pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres >/dev/null 2>&1 && break; sleep 3; done; pg_isready -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres; DB_EXISTS="$(printf "SELECT 1 FROM pg_database WHERE datname = :'\''dbname'\'';\n" | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE" -tA)"; if [ "$DB_EXISTS" != "1" ]; then printf '\''CREATE DATABASE :"dbname";\n'\'' | psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -v ON_ERROR_STOP=1 -v dbname="$PGDATABASE"; fi; exec /usr/local/bin/fdai-run-migrations.sh'
     MIG_JOB_JSON="$(mktemp /tmp/.fdai-aca-mig-job-XXXXXX.json)"
     TEMP_FILES+=("$MIG_JOB_JSON")
     jq -n \
@@ -4003,12 +4036,15 @@ MIG_PRIV_DOCKER_EOF
       fi
       sleep 5
     done
-    az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     unset PRIVATE_PG_PW
     if [[ "$MIG_STATUS" != "Succeeded" ]]; then
-      echo "ERROR: Private Managed PostgreSQL VNet migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS})" >&2
+      MIG_DETAIL="$(az containerapp job execution show -g "$RG" -n "$CAJ_MIGRATE_NAME" --job-execution-name "$MIG_EXEC_NAME" --query '{status:properties.status,detailedStatus:properties.detailedStatus}' -o json 2>/dev/null || true)"
+      dump_aca_migration_job_logs "$MIG_EXEC_NAME"
+      az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
+      echo "ERROR: Private Managed PostgreSQL VNet migration job did not succeed (execution=${MIG_EXEC_NAME}, status=${MIG_STATUS}): ${MIG_DETAIL}" >&2
       exit 1
     fi
+    az containerapp job delete -g "$RG" -n "$CAJ_MIGRATE_NAME" --yes >/dev/null 2>&1 || true
     echo "[deploy-console-azure] Private Managed PostgreSQL migrations verified inside VNet (${MIG_EXEC_NAME}, ${PG_HOST}:5432)"
   elif [[ "$DEFER_PUBLIC_PG_MIGRATION" == "1" ]]; then
     run_public_managed_pg_migration
