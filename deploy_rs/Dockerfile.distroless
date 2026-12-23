@@ -111,34 +111,45 @@ COPY policies ./policies
 COPY docs/roadmap ./docs/roadmap
 COPY migrations ./migrations
 COPY security/integrity/upstream-signing-key.pub ./security/integrity/upstream-signing-key.pub
-RUN cargo build --release --locked --target x86_64-unknown-linux-musl \
-      -p fdai-operator-service --bin fdai-operator-service \
-      -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
-      -p fdai-document-processing-worker --bin fdai-document-processing-worker \
-      -p fdai-isolated-executor --bin fdai-isolated-executor \
-      -p fdai-core-control-plane --bin fdai-core-control-plane \
-      -p fdai-system-knowledge-service --bin fdai-system-knowledge-service \
-      -p fdai-console-v1 --bin fdai-console-v1 \
-    && install -d /out /out-tmp \
-    && chmod 1777 /out-tmp \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-operator-service /out/fdai-operator-service \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-document-ingestion-api /out/fdai-document-ingestion-api \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-document-processing-worker /out/fdai-document-processing-worker \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-isolated-executor /out/fdai-isolated-executor \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-core-control-plane /out/fdai-core-control-plane \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-system-knowledge-service /out/fdai-system-knowledge-service \
-    && cp /src/target/x86_64-unknown-linux-musl/release/fdai-console-v1 /out/fdai-console-v1 \
-    && for bin in /out/fdai-*; do \
-         if readelf -l "$bin" | grep -q 'INTERP'; then \
-           echo "ERROR: $bin is dynamically linked and cannot run in FROM scratch" >&2; \
-           exit 1; \
-         fi; \
-         rc=0; timeout 1 "$bin" --help >/dev/null 2>&1 || rc=$?; \
-         if [ "$rc" -ge 128 ]; then \
-           echo "ERROR: $bin crashed on startup with signal exit code $rc" >&2; \
-           exit 1; \
-         fi; \
-       done
+# Prune intermediate Cargo target artifacts at the end of the builder layer so
+# BuildKit mode=max cache exports do not re-upload gigabytes of ephemeral build
+# state (external crate artifacts remain cached in the parent `deps` stage).
+ARG FDAI_BUILD_BIN_ARGS="-p fdai-operator-service --bin fdai-operator-service -p fdai-document-ingestion-api --bin fdai-document-ingestion-api -p fdai-document-processing-worker --bin fdai-document-processing-worker -p fdai-isolated-executor --bin fdai-isolated-executor -p fdai-core-control-plane --bin fdai-core-control-plane -p fdai-system-knowledge-service --bin fdai-system-knowledge-service -p fdai-console-v1 --bin fdai-console-v1"
+RUN set -eu; \
+    cargo build --release --locked --target x86_64-unknown-linux-musl ${FDAI_BUILD_BIN_ARGS}; \
+    install -d /out /out-tmp; \
+    chmod 1777 /out-tmp; \
+    copied=0; \
+    for name in \
+      fdai-operator-service \
+      fdai-document-ingestion-api \
+      fdai-document-processing-worker \
+      fdai-isolated-executor \
+      fdai-core-control-plane \
+      fdai-system-knowledge-service \
+      fdai-console-v1; do \
+      src="/src/target/x86_64-unknown-linux-musl/release/${name}"; \
+      if [ -f "$src" ]; then \
+        cp "$src" "/out/${name}"; \
+        copied=$((copied + 1)); \
+      fi; \
+    done; \
+    if [ "$copied" -eq 0 ]; then \
+      echo "ERROR: no FDAI binaries were produced by cargo build" >&2; \
+      exit 1; \
+    fi; \
+    for bin in /out/fdai-*; do \
+      if readelf -l "$bin" | grep -q 'INTERP'; then \
+        echo "ERROR: $bin is dynamically linked and cannot run in FROM scratch" >&2; \
+        exit 1; \
+      fi; \
+      rc=0; timeout 1 "$bin" --help >/dev/null 2>&1 || rc=$?; \
+      if [ "$rc" -ge 128 ]; then \
+        echo "ERROR: $bin crashed on startup with signal exit code $rc" >&2; \
+        exit 1; \
+      fi; \
+    done; \
+    rm -rf /src/target
 
 FROM scratch AS runtime-base
 WORKDIR /app

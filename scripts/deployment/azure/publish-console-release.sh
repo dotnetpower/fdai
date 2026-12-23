@@ -259,6 +259,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   echo "[publish-console-release] Building and pushing 3-service stack to ${ACR_LOGIN} (tag=${IMAGE_TAG}, commit=${SOURCE_COMMIT:0:10}, schema=${SCHEMA_TARGET})..."
   if [[ "$DRY_RUN" -eq 0 ]]; then
     az acr login -n "$ACR_NAME" >/dev/null
+    console_stack_bin_args="-p fdai-console-v1 --bin fdai-console-v1 -p fdai-operator-service --bin fdai-operator-service -p fdai-core-control-plane --bin fdai-core-control-plane"
     for pair in "console:fdai-console-v1" "operator:fdai-operator-service" "core:fdai-core-control-plane"; do
       target="${pair%%:*}"
       repo="${pair##*:}"
@@ -266,6 +267,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       if [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
         docker buildx build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
           --target "$target" \
+          --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}" \
           --cache-from "type=gha,scope=${BUILDX_CACHE_SCOPE}" \
           --cache-to "type=gha,mode=max,scope=${BUILDX_CACHE_SCOPE}" \
           --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
@@ -276,6 +278,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
       else
         docker build -f "$ROOT/deploy_rs/Dockerfile.distroless" \
           --target "$target" \
+          --build-arg "FDAI_BUILD_BIN_ARGS=${console_stack_bin_args}" \
           --label "org.opencontainers.image.revision=${SOURCE_COMMIT}" \
           --label "org.opencontainers.image.version=${VERSION}" \
           -t "$full_tag" \

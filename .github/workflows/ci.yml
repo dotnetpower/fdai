@@ -79,7 +79,7 @@ jobs:
             exit 1
           }
 
-      - name: Ensure Rust toolchain is available
+      - name: Ensure Rust toolchain and fast linker are available
         id: rust
         run: |
           set -euo pipefail
@@ -92,6 +92,26 @@ jobs:
           cargo --version
           rustc_hash="$(rustc -vV | sha256sum | cut -c1-12)"
           echo "rustc_hash=${rustc_hash}" >> "$GITHUB_OUTPUT"
+          linker="default"
+          if command -v clang >/dev/null 2>&1; then
+            if ! command -v mold >/dev/null 2>&1 && ! command -v ld.lld >/dev/null 2>&1; then
+              if command -v sudo >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+                sudo apt-get update -qq >/dev/null 2>&1 || true
+                sudo apt-get install -y -qq --no-install-recommends lld >/dev/null 2>&1 || true
+              fi
+            fi
+            if command -v mold >/dev/null 2>&1; then
+              linker="mold"
+              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
+              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=mold" >> "$GITHUB_ENV"
+            elif command -v ld.lld >/dev/null 2>&1; then
+              linker="lld"
+              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
+              echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
+            fi
+          fi
+          echo "linker=${linker}" >> "$GITHUB_OUTPUT"
+          echo "Rust linker: ${linker}"
 
       - name: Classify Rust cache requirement
         id: cache-scope
@@ -117,8 +137,8 @@ jobs:
             echo "needs_full_cache=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Restore Rust workspace & dependency cache
-        id: cargo-cache
+      - name: Restore Cargo registry cache
+        id: cargo-registry-cache
         if: steps.cache-scope.outputs.needs_full_cache == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -126,11 +146,19 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            target
-          key: rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: rust-registry-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-
-            rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-
+            rust-registry-v1-${{ runner.os }}-
+
+      - name: Restore Rust workspace build cache
+        id: cargo-cache
+        if: steps.cache-scope.outputs.needs_full_cache == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: rust-ws-v2-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ steps.rust.outputs.linker }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            rust-ws-v2-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ steps.rust.outputs.linker }}-${{ hashFiles('Cargo.lock') }}-
 
       - name: Restore fdai-xtask fast-path binary cache
         id: xtask-cache
@@ -238,12 +266,34 @@ jobs:
           ./target/debug/fdai-xtask save-mtimes
           rm -rf target/debug/incremental target/debug/examples target/tmp target/doc
           # Keep target/debug/fdai-xtask for fast restore-mtimes on cache hit; prune large
-          # compiled test/service executables to cut cache archive size and upload latency.
+          # compiled test/service executables across both legacy target/debug/deps and
+          # Cargo's target/debug/build/<pkg>/<hash>/out layout to cut cache archive size
+          # and restore/save latency while keeping .rlib/.rmeta/.so and build scripts intact.
           find target/debug -maxdepth 1 -type f -executable ! -name 'fdai-xtask' -delete 2>/dev/null || true
           find target/debug/deps -maxdepth 1 -type f -executable ! -name '*.so' -delete 2>/dev/null || true
+          if [ -d target/debug/build ]; then
+            find target/debug/build -mindepth 4 -maxdepth 4 -path '*/out/*' -type f -executable \
+              ! -name '*.so' ! -name 'build_script_*' ! -name 'build-script-*' ! -name 'fdai-xtask*' \
+              -delete 2>/dev/null || true
+          fi
           du -sh ~/.cargo/registry ~/.cargo/git target 2>/dev/null || true
 
-      - name: Save Rust workspace & dependency cache
+      - name: Save Cargo registry cache
+        if: >-
+          steps.cache-scope.outputs.needs_full_cache == 'true' &&
+          steps.cargo-registry-cache.outputs.cache-hit != 'true' &&
+          steps.workspace-tests.outputs.full_build == 'true' &&
+          (github.ref == 'refs/heads/main' || steps.cargo-registry-cache.outputs.cache-matched-key == '')
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: rust-registry-v1-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+
+      - name: Save Rust workspace build cache
         if: >-
           steps.cache-scope.outputs.needs_full_cache == 'true' &&
           steps.cargo-cache.outputs.cache-hit != 'true' &&
@@ -251,12 +301,8 @@ jobs:
           (github.ref == 'refs/heads/main' || steps.cargo-cache.outputs.cache-matched-key == '')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: rust-ws-v1-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          path: target
+          key: rust-ws-v2-${{ runner.os }}-${{ steps.rust.outputs.rustc_hash }}-${{ steps.rust.outputs.linker }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
 
       - name: Save fdai-xtask fast-path binary cache
         if: >-
