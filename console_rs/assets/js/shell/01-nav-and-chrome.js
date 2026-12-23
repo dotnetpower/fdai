@@ -269,8 +269,8 @@
     return out;
   }
   // Session-scoped disclosure state for the explorer's collapsed sub menus.
-  const EXPLORER_SUB_STORAGE_KEY = "fdai_explorer_sub_expanded_v1";
-  function parseExplorerSubExpanded(raw) {
+  const EXPLORER_SUB_STORAGE_KEY = "fdai_explorer_sub_collapsed_v1";
+  function parseExplorerSubCollapsed(raw) {
     const out = {};
     if (typeof raw !== "string" || !raw) return out;
     try {
@@ -967,11 +967,11 @@
   let explorerPinned = false;
   let explorerDomainId = activeDomain === "chat" ? "overview" : (activeDomain === "labs" ? "labs_only" : (activeDomain === "settings" ? "settings_only" : activeDomain));
   let explorerShowAll = false;
-  let explorerSubExpanded = (() => {
-    try { return parseExplorerSubExpanded(window.sessionStorage.getItem(EXPLORER_SUB_STORAGE_KEY)); } catch (_e) { return {}; }
+  let explorerSubCollapsed = (() => {
+    try { return parseExplorerSubCollapsed(window.sessionStorage.getItem(EXPLORER_SUB_STORAGE_KEY)); } catch (_e) { return {}; }
   })();
-  function persistExplorerSubExpanded() {
-    try { window.sessionStorage.setItem(EXPLORER_SUB_STORAGE_KEY, JSON.stringify(explorerSubExpanded)); } catch (_e) { /* storage unavailable: keep in-memory state */ }
+  function persistExplorerSubCollapsed() {
+    try { window.sessionStorage.setItem(EXPLORER_SUB_STORAGE_KEY, JSON.stringify(explorerSubCollapsed)); } catch (_e) { /* storage unavailable: keep in-memory state */ }
   }
   let explorerReturnFocusEl = null;
 
@@ -1205,7 +1205,9 @@
       const secondary = d.items.filter((it) => it.sub);
       const activeHubId = PANEL_NAV_PARENT_MAP.get(currentPanelId);
       const hasActiveSub = secondary.some((it) => it.id === currentPanelId || it.id === activeHubId);
-      const showSub = explorerShowAll || hasActiveSub || Boolean(explorerSubExpanded[d.id]);
+      // Secondary menus are expanded by default so sibling screens stay discoverable while the
+      // top-of-page tabs remain hidden; only an explicit user collapse is remembered.
+      const showSub = explorerShowAll || hasActiveSub || !explorerSubCollapsed[d.id];
       const primaryHtml = primary.map((it) => renderExplorerLink(it, d.id)).join("");
       const secondaryHtml = secondary.length
         ? `<button type="button" class="explorer-more-btn" data-exp-more="${d.id}" aria-expanded="${showSub}"><span>${tExp(`${showSub ? "▾" : "▸"} 세부 메뉴 (${secondary.length})`)}</span></button>${showSub ? secondary.map((it) => renderExplorerLink(it, d.id)).join("") : ""}`
@@ -1249,9 +1251,9 @@
         e.stopPropagation();
         const k = btn.getAttribute("data-exp-more");
         if (k) {
-          if (explorerSubExpanded[k]) delete explorerSubExpanded[k];
-          else explorerSubExpanded[k] = true;
-          persistExplorerSubExpanded();
+          if (explorerSubCollapsed[k]) delete explorerSubCollapsed[k];
+          else explorerSubCollapsed[k] = true;
+          persistExplorerSubCollapsed();
           renderExplorerContents();
           const again = Array.from(explorer.querySelectorAll("[data-exp-more]")).find((b) => b.getAttribute("data-exp-more") === k);
           if (again) again.focus();

@@ -471,6 +471,32 @@ cleanup_failed_containerapp() {
   return 1
 }
 
+# ARM PUT on Microsoft.App/containerApps returns 201/200 while provisioning continues
+# asynchronously. Any follow-up mutation of the same app (`az containerapp update`,
+# ingress access-restriction, auth) before provisioning settles fails with
+# ContainerAppOperationInProgress, so wait for a terminal provisioningState first.
+wait_containerapp_provisioned() {
+  local app_name="$1" max_wait_s="${2:-600}"
+  local prov="" waited=0
+  while [[ "$waited" -lt "$max_wait_s" ]]; do
+    prov="$(az containerapp show -g "$RG" -n "$app_name" --query properties.provisioningState -o tsv </dev/null 2>/dev/null || true)"
+    case "$prov" in
+      Succeeded|Failed|Canceled) break ;;
+    esac
+    sleep 5
+    waited=$((waited + 5))
+  done
+  case "$prov" in
+    Succeeded) return 0 ;;
+    Failed|Canceled)
+      echo "[deploy-console-azure] WARN: Container App '${app_name}' finished provisioning as ${prov}." >&2
+      return 0
+      ;;
+  esac
+  echo "[deploy-console-azure] WARN: Container App '${app_name}' still provisioning (state=${prov:-unknown}) after ${max_wait_s}s; continuing." >&2
+  return 0
+}
+
 put_aca_resource_with_acr_retry() {
   local uri="$1" body_file="$2" label="$3"
   local attempt err_out rc wait_s
@@ -5890,6 +5916,7 @@ MIG_PRIV_DOCKER_EOF
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' > "$put_json"
     put_aca_resource_with_acr_retry "$app_uri" "$put_json" "$app_name"
     rm -f "$put_json"
+    wait_containerapp_provisioned "$app_name"
   }
 
   if [[ -n "$LICENSING_CREDENTIAL" ]]; then

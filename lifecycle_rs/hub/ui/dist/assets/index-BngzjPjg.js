@@ -554,13 +554,13 @@ const e=`<!doctype html>
                       </div>
                     </details>
                     <details id="naming-typecodes-disclosure" class="setup-disclosure" hidden>
-                      <summary data-i18n="namingTypeCodesTitle">Customize resource type codes (vnet, sbn, acr, pgdb, st, cae, ca, caj, law, ...)</summary>
+                      <summary data-i18n="namingTypeCodesTitle">Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)</summary>
                       <div class="naming-tc-grid">
                         <label><span>RG</span><input id="tc-rg" data-tc="rg" type="text" maxlength="10" value="rg" spellcheck="false"></label>
                         <label><span>VNet</span><input id="tc-vnet" data-tc="vnet" type="text" maxlength="10" value="vnet" spellcheck="false"></label>
-                        <label><span>Subnet</span><input id="tc-subnet" data-tc="subnet" type="text" maxlength="10" value="sbn" spellcheck="false"></label>
-                        <label><span>ACR</span><input id="tc-acr" data-tc="acr" type="text" maxlength="10" value="acr" spellcheck="false"></label>
-                        <label><span>PostgreSQL</span><input id="tc-postgres" data-tc="postgres" type="text" maxlength="10" value="pgdb" spellcheck="false"></label>
+                        <label><span>Subnet</span><input id="tc-subnet" data-tc="subnet" type="text" maxlength="10" value="snet" spellcheck="false"></label>
+                        <label><span>ACR</span><input id="tc-acr" data-tc="acr" type="text" maxlength="10" value="cr" spellcheck="false"></label>
+                        <label><span>PostgreSQL</span><input id="tc-postgres" data-tc="postgres" type="text" maxlength="10" value="psql" spellcheck="false"></label>
                         <label><span>Storage</span><input id="tc-storage" data-tc="storage" type="text" maxlength="10" value="st" spellcheck="false"></label>
                         <label><span>File Share</span><input id="tc-share" data-tc="share" type="text" maxlength="10" value="share" spellcheck="false"></label>
                         <label><span>AKS</span><input id="tc-aks" data-tc="aks" type="text" maxlength="10" value="aks" spellcheck="false"></label>
@@ -568,7 +568,7 @@ const e=`<!doctype html>
                         <label><span>ACA Env</span><input id="tc-cae" data-tc="cae" type="text" maxlength="10" value="cae" spellcheck="false"></label>
                         <label><span>Container App</span><input id="tc-ca" data-tc="ca" type="text" maxlength="10" value="ca" spellcheck="false"></label>
                         <label><span>ACA Job</span><input id="tc-caj" data-tc="caj" type="text" maxlength="10" value="caj" spellcheck="false"></label>
-                        <label><span>Log Analytics</span><input id="tc-law" data-tc="law" type="text" maxlength="10" value="law" spellcheck="false"></label>
+                        <label><span>Log Analytics</span><input id="tc-law" data-tc="law" type="text" maxlength="10" value="log" spellcheck="false"></label>
                         <label><span>Identity</span><input id="tc-uami" data-tc="uami" type="text" maxlength="10" value="id" spellcheck="false"></label>
                         <label><span>Entra App</span><input id="tc-entra" data-tc="entra" type="text" maxlength="10" value="app" spellcheck="false"></label>
                         <label><span>Private EP</span><input id="tc-pe" data-tc="pe" type="text" maxlength="10" value="pep" spellcheck="false"></label>
