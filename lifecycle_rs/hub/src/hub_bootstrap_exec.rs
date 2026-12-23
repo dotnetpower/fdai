@@ -756,6 +756,7 @@ pub struct BootstrapExecTarget<'a> {
     pub private_dns_resource_group: Option<&'a str>,
     pub console_allowed_cidrs: Option<&'a str>,
     pub console_entra_app_id: Option<&'a str>,
+    pub console_owner_id: Option<&'a str>,
     pub naming: Option<&'a crate::hub_bootstrap_naming::NamingConvention>,
     pub planned_resources: Option<&'a [crate::hub_bootstrap_naming::PlannedResourceName]>,
     pub release_hub_url: Option<&'a str>,
@@ -781,7 +782,7 @@ pub fn prepare_exec_spec_with_options(
         subscription_id: None, resource_group: None, resource_tags: None,
         vnet_name: None, vnet_cidr: None, network_access_mode: None,
         private_dns_mode: None, private_dns_resource_group: None,
-        console_allowed_cidrs: None, console_entra_app_id: None,
+        console_allowed_cidrs: None, console_entra_app_id: None, console_owner_id: None,
         naming: None, planned_resources: None,
         release_hub_url: None, release_version: None, release_channel: None,
         edition, default_lang, stencil_profile_path, live_apply_requested,
@@ -883,19 +884,13 @@ pub fn prepare_exec_spec_with_target(
             }
         }
     }
-    if let Some(raw_app_id) = target
-        .console_entra_app_id
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let valid_app_id = crate::hub_bootstrap_validation::validate_optional_uuid(
-            raw_app_id,
-            "invalid_console_entra_app_id",
-        )?;
-        if !valid_app_id.is_empty() {
-            argv.push(String::from("--entra-app-id"));
-            argv.push(valid_app_id);
-        }
+    if let Some(raw_app_id) = target.console_entra_app_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_app_id = crate::hub_bootstrap_validation::validate_optional_uuid(raw_app_id, "invalid_console_entra_app_id")?;
+        if !valid_app_id.is_empty() { argv.extend([String::from("--entra-app-id"), valid_app_id]); }
+    }
+    if let Some(raw_owner) = target.console_owner_id.map(str::trim).filter(|s| !s.is_empty()) {
+        let valid_owner = crate::hub_bootstrap_validation::validate_optional_console_owner(raw_owner)?;
+        if !valid_owner.is_empty() { argv.extend([String::from("--console-owner"), valid_owner]); }
     }
     if let (Some(naming), Some(planned)) = (target.naming, target.planned_resources) {
         crate::hub_bootstrap_naming::append_naming_cli_args(&mut argv, naming, planned)?;

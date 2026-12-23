@@ -43,6 +43,26 @@ pub struct NetworkActuals {
     pub storage_type: Option<String>,
     #[serde(default)]
     pub private_endpoints: BTreeMap<String, PeActual>,
+    #[serde(default)]
+    pub owner_role_handoff: Option<OwnerRoleHandoff>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerRoleHandoff {
+    #[serde(default)]
+    pub assigned: bool,
+    #[serde(default)]
+    pub entra_app_id: Option<String>,
+    #[serde(default)]
+    pub entra_app_name: Option<String>,
+    #[serde(default)]
+    pub service_principal_id: Option<String>,
+    #[serde(default)]
+    pub owner_role_id: Option<String>,
+    #[serde(default)]
+    pub assigned_principal_id: Option<String>,
+    #[serde(default)]
+    pub grant_cli: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

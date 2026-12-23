@@ -22,6 +22,7 @@ pub(super) struct RetainedExecutionPlan {
     pub private_dns_resource_group: Option<String>,
     pub console_allowed_cidrs: Option<String>,
     pub console_entra_app_id: Option<String>,
+    pub console_owner_id: Option<String>,
     pub naming: NamingConvention,
     pub planned_resources: Vec<PlannedResourceName>,
     pub release_hub_url: String,
@@ -59,6 +60,7 @@ impl Default for RetainedExecutionPlan {
             private_dns_resource_group: None,
             console_allowed_cidrs: None,
             console_entra_app_id: None,
+            console_owner_id: None,
             naming: NamingConvention::default(),
             planned_resources: Vec::new(),
             release_hub_url: String::new(),
@@ -211,6 +213,28 @@ pub(super) fn handle_resume_action(
             }
         } else if plan.console_entra_app_id.is_none() && guard.console_entra_app_id.is_some() {
             plan.console_entra_app_id = guard.console_entra_app_id.clone();
+        }
+        if let Some(raw_owner) = payload
+            .get("console_owner_id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            match crate::hub_bootstrap_validation::validate_optional_console_owner(raw_owner) {
+                Ok(valid) if !valid.is_empty() => {
+                    guard.console_owner_id = Some(valid.clone());
+                    plan.console_owner_id = Some(valid);
+                }
+                Ok(_) => {}
+                Err(code) => {
+                    return json_resp(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        &json!({"error": code}),
+                    );
+                }
+            }
+        } else if plan.console_owner_id.is_none() && guard.console_owner_id.is_some() {
+            plan.console_owner_id = guard.console_owner_id.clone();
         }
         if let Some(raw_tags_val) = payload.get("resource_tags") {
             match crate::hub_bootstrap_tags::parse_resource_tags_value(raw_tags_val) {
@@ -463,6 +487,7 @@ pub(super) fn launch_retained_execution(
             private_dns_resource_group: plan.private_dns_resource_group.as_deref(),
             console_allowed_cidrs: plan.console_allowed_cidrs.as_deref(),
             console_entra_app_id: plan.console_entra_app_id.as_deref(),
+            console_owner_id: plan.console_owner_id.as_deref(),
             naming: Some(&plan.naming),
             planned_resources: Some(&plan.planned_resources),
             release_hub_url: Some(&plan.release_hub_url),

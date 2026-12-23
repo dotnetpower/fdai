@@ -404,6 +404,76 @@ fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
             && script.contains("concurrent requests"),
         "deploy-console-azure.sh must validate Entra Easy Auth client secrets against OAuth2 before deployment and retry credential reset on transient Graph concurrency"
     );
+    assert!(
+        script.contains("--console-owner)")
+            && script.contains("ENTRA_OWNER_ROLE_ASSIGNED")
+            && script.contains("owner_role_handoff"),
+        "deploy-console-azure.sh must support --console-owner and emit owner_role_handoff metadata in FDAI_NETWORK_ACTUALS_JSON"
+    );
+}
+
+#[test]
+fn console_owner_validation_argv_forwarding_and_actuals_handoff_work() {
+    use crate::hub_bootstrap_validation::validate_optional_console_owner;
+    assert_eq!(validate_optional_console_owner("").unwrap(), "");
+    assert_eq!(
+        validate_optional_console_owner("F9D8F439-8372-4318-A855-AD0840C7912A").unwrap(),
+        "f9d8f439-8372-4318-a855-ad0840c7912a"
+    );
+    assert_eq!(
+        validate_optional_console_owner("admin@contoso.com").unwrap(),
+        "admin@contoso.com"
+    );
+    assert!(validate_optional_console_owner("admin@contoso.com; rm -rf /").is_err());
+    assert!(validate_optional_console_owner("not-an-email-or-uuid").is_err());
+
+    let spec = crate::hub_bootstrap_exec::prepare_exec_spec_with_target(
+        &crate::hub_bootstrap_exec::BootstrapExecTarget {
+            runtime_platform: "container-apps",
+            database_placement: "postgres-aca",
+            deployment_mode: Some("production"),
+            region: "koreacentral",
+            subscription_id: Some("00000000-1111-2222-3333-444444444444"),
+            resource_group: Some("rg-owner-test"),
+            resource_tags: None,
+            vnet_name: None,
+            vnet_cidr: None,
+            network_access_mode: Some("private-backends"),
+            private_dns_mode: Some("auto"),
+            private_dns_resource_group: None,
+            console_allowed_cidrs: None,
+            console_entra_app_id: None,
+            console_owner_id: Some("f9d8f439-8372-4318-a855-ad0840c7912a"),
+            naming: None,
+            planned_resources: None,
+            release_hub_url: Some("https://hub.msfdai.com"),
+            release_version: Some("0.5.5"),
+            release_channel: Some("RELEASE"),
+            edition: Some("lite-observe-alert"),
+            default_lang: Some("ko"),
+            stencil_profile_path: None,
+            live_apply_requested: false,
+        },
+    )
+    .expect("exec spec with console_owner_id");
+    let pos = spec
+        .argv
+        .iter()
+        .position(|a| a == "--console-owner")
+        .expect("--console-owner arg");
+    assert_eq!(spec.argv[pos + 1], "f9d8f439-8372-4318-a855-ad0840c7912a");
+
+    let actuals = crate::hub_bootstrap_whitelist::extract_network_actuals(
+        r#"FDAI_NETWORK_ACTUALS_JSON={"console_fqdn":"web.example.com","owner_role_handoff":{"assigned":false,"entra_app_id":"5460b4b9-a477-4292-9710-d5f5e17aefb2","grant_cli":"az rest --method POST ..."}}"#,
+    )
+    .expect("actuals with owner_role_handoff");
+    let handoff = actuals.owner_role_handoff.expect("owner_role_handoff");
+    assert!(!handoff.assigned);
+    assert_eq!(
+        handoff.entra_app_id.as_deref(),
+        Some("5460b4b9-a477-4292-9710-d5f5e17aefb2")
+    );
+    assert_eq!(handoff.grant_cli.as_deref(), Some("az rest --method POST ..."));
 }
 
 #[test]

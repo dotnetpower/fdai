@@ -531,6 +531,46 @@ pub fn validate_optional_uuid_list(raw: &str, err: &'static str) -> Result<Strin
     Ok(normalized.join(","))
 }
 
+/// Validates an optional initial Console Owner identifier: either an Entra user
+/// Object ID (UUID) or an email/UPN (`user@domain.tld`). Rejects whitespace,
+/// quotes, and shell metacharacters.
+pub fn validate_optional_console_owner(raw: &str) -> Result<String, &'static str> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    if let Ok(uuid) = validate_optional_uuid(t, "invalid_console_owner") {
+        return Ok(uuid);
+    }
+    if t.len() <= 128 && !t.contains("..") {
+        let mut parts = t.split('@');
+        if let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) {
+            let local_ok = !local.is_empty()
+                && !local.starts_with('.')
+                && !local.ends_with('.')
+                && local.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-')
+                });
+            let domain_ok = domain.contains('.')
+                && !domain.starts_with('.')
+                && !domain.ends_with('.')
+                && !domain.starts_with('-')
+                && !domain.ends_with('-')
+                && domain
+                    .rsplit('.')
+                    .next()
+                    .is_some_and(|tld| tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_alphabetic()))
+                && domain
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+            if local_ok && domain_ok {
+                return Ok(t.to_string());
+            }
+        }
+    }
+    Err("invalid_console_owner")
+}
+
 pub fn validate_optional_hub_image(raw: &str) -> Result<String, &'static str> {
     let t = raw.trim();
     if t.is_empty() {

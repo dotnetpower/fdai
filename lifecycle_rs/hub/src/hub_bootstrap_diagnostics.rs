@@ -1463,6 +1463,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "private_dns_resource_group": s.private_dns_resource_group,
         "console_allowed_cidrs": s.console_allowed_cidrs,
         "console_entra_app_id": s.console_entra_app_id,
+        "console_owner_id": s.console_owner_id,
         "naming": s.naming,
         "planned_resources": planned_resources_to_json(&planned_resources),
         "fixed_resources": fixed_azure_resources_with_network(&sel_for_plan, &s.network_access_mode),
@@ -1507,6 +1508,15 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
             "role-finops-cost"
         ]
     });
+    let console_owner_handoff = if s.install_target == "console" && s.phase == "ready" && s.deployment_ready {
+        s.execution
+            .as_ref()
+            .filter(|e| !e.dry_run && e.status == "succeeded")
+            .and_then(|e| crate::hub_bootstrap_whitelist::extract_network_actuals(&e.log_tail))
+            .and_then(|a| a.owner_role_handoff)
+    } else {
+        None
+    };
     let build = crate::hub_build_info();
     json!({
         "phase": s.phase,
@@ -1546,6 +1556,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "last_failure_diagnosis": s.last_failure_diagnosis,
         "handoff_verification": s.handoff_verification,
         "hub_entra_handoff": hub_entra_handoff,
+        "console_owner_handoff": console_owner_handoff,
         "execution": s.execution
     })
 }

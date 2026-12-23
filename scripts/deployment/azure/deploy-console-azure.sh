@@ -886,6 +886,14 @@ while [[ $# -gt 0 ]]; do
       ENTRA_APP_ID="$2"
       shift 2
       ;;
+    --console-owner)
+      if [[ ! "$2" =~ ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$ && ! "$2" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]]; then
+        echo "ERROR: --console-owner must be an Entra user Object ID (UUID) or email/UPN (got: $2)" >&2
+        exit 2
+      fi
+      CONSOLE_OWNER="$2"
+      shift 2
+      ;;
     --custom-domain) CUSTOM_DOMAIN="$2"; shift 2 ;;
     --dns-rg) DNS_RG="$2"; shift 2 ;;
     --dns-zone) DNS_ZONE="$2"; shift 2 ;;
@@ -2116,6 +2124,21 @@ resolve_active_principal_oid() {
 
 DEPLOYER_PRINCIPAL_OID="$(resolve_active_principal_oid || true)"
 EXPLICIT_DEPLOYER_OID=0
+ENTRA_OWNER_ROLE_ASSIGNED=0
+ENTRA_SP_OBJECT_ID=""
+if [[ -n "${CONSOLE_OWNER:-}" ]]; then
+  if [[ "$CONSOLE_OWNER" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    FDAI_DEPLOYER_OID="$CONSOLE_OWNER"
+  else
+    _resolved_owner_oid="$(az ad user show --id "$CONSOLE_OWNER" --query id -o tsv </dev/null 2>/dev/null || true)"
+    if [[ -n "$_resolved_owner_oid" && "$_resolved_owner_oid" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+      FDAI_DEPLOYER_OID="$_resolved_owner_oid"
+      echo "[deploy-console-azure] Resolved --console-owner '${CONSOLE_OWNER}' -> Entra Object ID ${FDAI_DEPLOYER_OID}."
+    else
+      echo "[deploy-console-azure] WARN: Could not resolve --console-owner '${CONSOLE_OWNER}' via Microsoft Graph (likely Managed Identity without User.Read.All). Pass the user's Entra Object ID (UUID) directly or grant the Owner App Role after deployment." >&2
+    fi
+  fi
+fi
 if [[ -n "${FDAI_DEPLOYER_OID:-}" && "${FDAI_DEPLOYER_OID}" =~ ^[0-9a-fA-F-]{36}$ ]]; then
   EXPLICIT_DEPLOYER_OID=1
 fi
@@ -3864,11 +3887,13 @@ ENTRA_SP_HANDOFF_EOF
       exit 1
     fi
   fi
+  ENTRA_SP_OBJECT_ID="${sp_id:-}"
   # ROLE_OWNER allows only User members (not Managed Identities/ServicePrincipals).
   # When deploying via VM Managed Identity without an explicit human FDAI_DEPLOYER_OID,
   # skip assigning the MI itself to the User-only Owner role and log operator guidance.
   if [[ "$DEPLOYER_IS_MANAGED_IDENTITY" -eq 1 && "$EXPLICIT_DEPLOYER_OID" -eq 0 ]]; then
-    echo "[deploy-console-azure] NOTE: Deployed via Managed Identity (${ACTIVE_AZ_USER}); skipping User-only Owner appRole assignment for MI principal. Assign human operators to the 'Owner' App Role on Enterprise Application '${ENTRA_APP_NAME}' (appId=${APP_ID}), or pass FDAI_DEPLOYER_OID=<human-user-oid>."
+    ENTRA_OWNER_ROLE_ASSIGNED=0
+    echo "[deploy-console-azure] NOTE: Deployed via Managed Identity (${ACTIVE_AZ_USER}); skipping User-only Owner appRole assignment for MI principal. Assign human operators to the 'Owner' App Role on Enterprise Application '${ENTRA_APP_NAME}' (appId=${APP_ID}, spId=${sp_id:-unknown}), or pass --console-owner <USER_OBJECT_ID>."
     return 0
   fi
   local attempt assigned
@@ -3876,6 +3901,7 @@ ENTRA_SP_HANDOFF_EOF
     assigned="$(az rest --method GET --uri "https://graph.microsoft.com/v1.0/servicePrincipals/${sp_id}/appRoleAssignedTo" \
       --query "value[?principalId=='${DEPLOYER_OID}' && appRoleId=='${ROLE_OWNER}'].id | [0]" -o tsv 2>/dev/null || true)"
     if [[ -n "$assigned" ]]; then
+      ENTRA_OWNER_ROLE_ASSIGNED=1
       echo "[deploy-console-azure] Entra Owner appRole assignment verified (app=${ENTRA_APP_NAME}, appId=${APP_ID})"
       return 0
     fi
@@ -5214,6 +5240,28 @@ AUTH_EOF
   done
   _aca_static_ip="${ENV_STATIC_IP:-$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.staticIp -o tsv 2>/dev/null || true)}"
   _aca_domain="${ENV_DEFAULT_DOMAIN:-$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.defaultDomain -o tsv 2>/dev/null || true)}"
+  _owner_grant_cli=""
+  if [[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -ne 1 ]]; then
+    _owner_target="${CONSOLE_OWNER:-<USER_OBJECT_ID>}"
+    if [[ ! "$_owner_target" =~ ^[0-9a-fA-F-]{36}$ && "$_owner_target" != "<USER_OBJECT_ID>" ]]; then
+      _owner_grant_cli="USER_OID=\$(az ad user show --id \"${_owner_target}\" --query id -o tsv)"$'\n'
+      _owner_target="\${USER_OID}"
+    fi
+    if [[ -n "${ENTRA_SP_OBJECT_ID:-}" && -n "${ROLE_OWNER:-}" ]]; then
+      _owner_grant_cli="${_owner_grant_cli}az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/${ENTRA_SP_OBJECT_ID}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_owner_target}\"'\",\"resourceId\":\"${ENTRA_SP_OBJECT_ID}\",\"appRoleId\":\"${ROLE_OWNER}\"}'"
+    elif [[ -n "${APP_ID:-}" ]]; then
+      _owner_grant_cli="${_owner_grant_cli}SP_ID=\$(az ad sp show --id \"${APP_ID}\" --query id -o tsv)"$'\n'"ROLE_ID=\$(az ad app show --id \"${APP_ID}\" --query \"appRoles[?value=='Owner'].id | [0]\" -o tsv)"$'\n'"az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_owner_target}\"'\",\"resourceId\":\"'\"\${SP_ID}\"'\",\"appRoleId\":\"'\"\${ROLE_ID}\"'\"}'"
+    fi
+  fi
+  _owner_handoff_json="$(jq -cn \
+    --argjson assigned "$([[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -eq 1 ]] && echo true || echo false)" \
+    --arg app_id "${APP_ID:-}" \
+    --arg app_name "${ENTRA_APP_NAME:-}" \
+    --arg sp_id "${ENTRA_SP_OBJECT_ID:-}" \
+    --arg role_id "${ROLE_OWNER:-}" \
+    --arg principal_id "$([[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -eq 1 ]] && printf '%s' "${DEPLOYER_OID:-}" || true)" \
+    --arg grant_cli "${_owner_grant_cli:-}" \
+    '{assigned:$assigned,entra_app_id:(if $app_id=="" then null else $app_id end),entra_app_name:(if $app_name=="" then null else $app_name end),service_principal_id:(if $sp_id=="" then null else $sp_id end),owner_role_id:(if $role_id=="" then null else $role_id end),assigned_principal_id:(if $principal_id=="" then null else $principal_id end),grant_cli:(if $grant_cli=="" then null else $grant_cli end)}')"
   _act_json="$(jq -cn \
     --arg cfqdn "${CUSTOM_DOMAIN:-$CONSOLE_FQDN}" \
     --arg adom "${_aca_domain:-}" \
@@ -5223,7 +5271,8 @@ AUTH_EOF
     --arg spe "${VNET_PE_PREFIX:-}" \
     --arg stype "${STORAGE_TYPE:-NfsAzureFile}" \
     --argjson pes "$_pe_json" \
-    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes}')"
+    --argjson owner_handoff "$_owner_handoff_json" \
+    '{console_fqdn:(if $cfqdn=="" then null else $cfqdn end),aca_default_domain:(if $adom=="" then null else $adom end),aca_static_ip:(if $asip=="" then null else $asip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saca!="" then {subnet_aca:$saca} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),storage_type:$stype,private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
   echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
   if [[ "$_ACA_WORKLOADS_EXISTED_BEFORE" -eq 1 ]]; then
     emit_stage_repaired workloads_verify
@@ -6068,6 +6117,28 @@ done
 _aks_fqdn="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query fqdn -o tsv 2>/dev/null || true)"
 _aks_pfqdn="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query privateFqdn -o tsv 2>/dev/null || true)"
 _aks_lb_ip="$(kubectl -n "$K8S_NAMESPACE" get svc fdai-console-v1 -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
+_aks_owner_cli=""
+if [[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -ne 1 ]]; then
+  _aks_owner_target="${CONSOLE_OWNER:-<USER_OBJECT_ID>}"
+  if [[ ! "$_aks_owner_target" =~ ^[0-9a-fA-F-]{36}$ && "$_aks_owner_target" != "<USER_OBJECT_ID>" ]]; then
+    _aks_owner_cli="USER_OID=\$(az ad user show --id \"${_aks_owner_target}\" --query id -o tsv)"$'\n'
+    _aks_owner_target="\${USER_OID}"
+  fi
+  if [[ -n "${ENTRA_SP_OBJECT_ID:-}" && -n "${ROLE_OWNER:-}" ]]; then
+    _aks_owner_cli="${_aks_owner_cli}az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/${ENTRA_SP_OBJECT_ID}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_aks_owner_target}\"'\",\"resourceId\":\"${ENTRA_SP_OBJECT_ID}\",\"appRoleId\":\"${ROLE_OWNER}\"}'"
+  elif [[ -n "${APP_ID:-}" ]]; then
+    _aks_owner_cli="${_aks_owner_cli}SP_ID=\$(az ad sp show --id \"${APP_ID}\" --query id -o tsv)"$'\n'"ROLE_ID=\$(az ad app show --id \"${APP_ID}\" --query \"appRoles[?value=='Owner'].id | [0]\" -o tsv)"$'\n'"az rest --method POST --uri \"https://graph.microsoft.com/v1.0/servicePrincipals/\${SP_ID}/appRoleAssignedTo\" --headers \"Content-Type=application/json\" --body '{\"principalId\":\"'\"${_aks_owner_target}\"'\",\"resourceId\":\"'\"\${SP_ID}\"'\",\"appRoleId\":\"'\"\${ROLE_ID}\"'\"}'"
+  fi
+fi
+_aks_owner_handoff_json="$(jq -cn \
+  --argjson assigned "$([[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -eq 1 ]] && echo true || echo false)" \
+  --arg app_id "${APP_ID:-}" \
+  --arg app_name "${ENTRA_APP_NAME:-}" \
+  --arg sp_id "${ENTRA_SP_OBJECT_ID:-}" \
+  --arg role_id "${ROLE_OWNER:-}" \
+  --arg principal_id "$([[ "${ENTRA_OWNER_ROLE_ASSIGNED:-0}" -eq 1 ]] && printf '%s' "${DEPLOYER_OID:-}" || true)" \
+  --arg grant_cli "${_aks_owner_cli:-}" \
+  '{assigned:$assigned,entra_app_id:(if $app_id=="" then null else $app_id end),entra_app_name:(if $app_name=="" then null else $app_name end),service_principal_id:(if $sp_id=="" then null else $sp_id end),owner_role_id:(if $role_id=="" then null else $role_id end),assigned_principal_id:(if $principal_id=="" then null else $principal_id end),grant_cli:(if $grant_cli=="" then null else $grant_cli end)}')"
 _aks_act_json="$(jq -cn \
   --arg fqdn "${_aks_fqdn:-}" \
   --arg pfqdn "${_aks_pfqdn:-}" \
@@ -6076,7 +6147,8 @@ _aks_act_json="$(jq -cn \
   --arg saks "${VNET_AKS_PREFIX:-}" \
   --arg spe "${VNET_AKS_PE_PREFIX:-}" \
   --argjson pes "$_aks_pe_json" \
-  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes}')"
+  --argjson owner_handoff "$_aks_owner_handoff_json" \
+  '{aks_fqdn:(if $fqdn=="" then null else $fqdn end),aks_private_fqdn:(if $pfqdn=="" then null else $pfqdn end),aks_console_lb_ip:(if $lbip=="" then null else $lbip end),vnet_cidr:(if $vcidr=="" then null else $vcidr end),subnet_cidrs:(({} + (if $saks!="" then {subnet_aks:$saks} else {} end) + (if $spe!="" then {subnet_pe:$spe} else {} end))),private_endpoints:$pes,owner_role_handoff:$owner_handoff}')"
 echo "FDAI_NETWORK_ACTUALS_JSON=${_aks_act_json}"
 if [[ "$_AKS_WORKLOADS_EXISTED_BEFORE" -eq 1 ]]; then
   emit_stage_repaired workloads_verify
