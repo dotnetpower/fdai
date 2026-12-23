@@ -311,13 +311,14 @@ jobs:
       github.event_name == 'pull_request' &&
       needs.select-images.outputs.has_images == 'true'
     runs-on: >-
-      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
+      ${{ (vars.FDAI_CI_POOLS_ENABLED == 'true' || vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true') && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.select-images.outputs.matrix) }}
     permissions:
       contents: read
+      packages: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -410,6 +411,7 @@ jobs:
         env:
           MATRIX_DOCKERFILE: ${{ matrix.dockerfile }}
           MATRIX_TARGET: ${{ matrix.target }}
+          SAME_REPO_PR: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
         run: |
           set -euo pipefail
           stage=""
@@ -442,9 +444,31 @@ jobs:
                 ;;
             esac
           fi
+          repo_lower="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          cache_slug="$(printf '%s' "$MATRIX_DOCKERFILE" | sed 's/[^a-zA-Z0-9._-]/-/g' | tr '[:upper:]' '[:lower:]')"
+          pr_cache_ref="${REGISTRY}/${repo_lower}/buildcache:pr-${cache_slug}"
+          release_cache_ref="${REGISTRY}/${repo_lower}/buildcache:release-${cache_slug}"
           echo "stage=${stage}" >> "$GITHUB_OUTPUT"
           echo "bin_arg=${bin_arg}" >> "$GITHUB_OUTPUT"
-          echo "PR verification Docker stage=${stage:-default} (${bin_arg:-all binaries})"
+          {
+            echo "cache_from<<EOF"
+            echo "type=registry,ref=${pr_cache_ref}"
+            echo "type=registry,ref=${release_cache_ref}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          if [[ "$SAME_REPO_PR" == "true" ]]; then
+            echo "cache_to=type=registry,ref=${pr_cache_ref},mode=max,image-manifest=true,oci-mediatypes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "cache_to=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "PR verification Docker stage=${stage:-default} (${bin_arg:-all binaries}), cache=${pr_cache_ref} (write=${SAME_REPO_PR})"
+
+      - name: Log in to GHCR for BuildKit cache
+        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7 # v4.5.1, Node 24
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build image for verification
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0, Node 24
@@ -459,8 +483,8 @@ jobs:
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
             CARGO_PROFILE_RELEASE_OPT_LEVEL=1
             ${{ steps.docker-target.outputs.bin_arg }}
-          cache-from: type=gha,scope=fdai-container-pr-${{ matrix.dockerfile }}
-          cache-to: type=gha,mode=max,scope=fdai-container-pr-${{ matrix.dockerfile }}
+          cache-from: ${{ steps.docker-target.outputs.cache_from }}
+          cache-to: ${{ steps.docker-target.outputs.cache_to }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -499,7 +523,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       !inputs.canary
     runs-on: >-
-      ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
+      ${{ (vars.FDAI_CI_POOLS_ENABLED == 'true' || vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true') && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -623,6 +647,27 @@ jobs:
             > resolved-models.provenance.json
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve release GHCR BuildKit cache ref
+        id: docker-cache
+        env:
+          MATRIX_DOCKERFILE: ${{ matrix.dockerfile }}
+        run: |
+          set -euo pipefail
+          repo_lower="$(printf '%s' "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          cache_slug="$(printf '%s' "$MATRIX_DOCKERFILE" | sed 's/[^a-zA-Z0-9._-]/-/g' | tr '[:upper:]' '[:lower:]')"
+          release_cache_ref="${REGISTRY}/${repo_lower}/buildcache:release-${cache_slug}"
+          echo "cache_from=type=registry,ref=${release_cache_ref}" >> "$GITHUB_OUTPUT"
+          echo "cache_to=type=registry,ref=${release_cache_ref},mode=max,image-manifest=true,oci-mediatypes=true" >> "$GITHUB_OUTPUT"
+          echo "Release BuildKit cache=${release_cache_ref}"
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7 # v4.5.1, Node 24
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build image for verification
         uses: docker/build-push-action@53b7df96c91f9c12dcc8a07bcb9ccacbed38856a # v7.3.0, Node 24
         with:
@@ -630,8 +675,8 @@ jobs:
           file: ${{ matrix.dockerfile }}
           load: true
           push: false
-          cache-from: type=gha,scope=fdai-container-release-${{ matrix.dockerfile }}
-          cache-to: type=gha,mode=max,scope=fdai-container-release-${{ matrix.dockerfile }}
+          cache-from: ${{ steps.docker-cache.outputs.cache_from }}
+          cache-to: ${{ steps.docker-cache.outputs.cache_to }}
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}/${{ matrix.image }}:${{ env.IMAGE_TAG }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -661,14 +706,6 @@ jobs:
           trivy image --exit-code 1 --severity MEDIUM,HIGH,CRITICAL
           --ignorefile .trivyignore.yaml
           "${REGISTRY}/${IMAGE_NAME}/${{ matrix.image }}:${IMAGE_TAG}"
-
-      - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@abd2ef45e78c5afb21d64d4ca52ee8550d9572c7 # v4.5.1, Node 24
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push verified image and capture digest
         if: github.event_name != 'pull_request'

@@ -157,13 +157,13 @@ variable "vm_image_id" {
 
 variable "vm_size" {
   type        = string
-  default     = "Standard_D4ds_v4"
-  description = "Four-vCPU Docker worker size; the operator must verify quota/capacity before enabling up to 16 workers."
+  default     = "Standard_D8ads_v5"
+  description = "NVMe-backed Docker worker SKU (8 vCPU default for cost/performance; 16 vCPU option for burst throughput); verify quota/capacity before enabling concurrent VM workers."
   validation {
     condition = contains([
-      "Standard_D4ds_v4", "Standard_D4s_v5", "Standard_D4as_v5", "Standard_D4ads_v5"
+      "Standard_D8ads_v5", "Standard_D8ds_v5", "Standard_D16ads_v5", "Standard_D16ds_v5"
     ], var.vm_size)
-    error_message = "vm_size must be a supported four-vCPU SKU matching the pool CPU accounting."
+    error_message = "vm_size must be a supported NVMe-backed 8- or 16-vCPU v5 SKU matching the pool CPU accounting."
   }
 }
 

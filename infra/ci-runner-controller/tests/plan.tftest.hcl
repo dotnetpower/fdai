@@ -90,8 +90,8 @@ run "container_only_defaults" {
     error_message = "Container-only operation must grant no VM, subnet or image permissions."
   }
   assert {
-    condition     = !var.controller_apply && local.config.cpu_budgets.container_cpu == 66 && local.config.cpu_budgets.vm_cpu == 16
-    error_message = "The controller must default to non-applying operation with right-sized Pure-Rust CPU ceilings."
+    condition     = !var.controller_apply && local.config.cpu_budgets.container_cpu == 66 && local.config.cpu_budgets.vm_cpu == 32 && local.config.vm_size == "Standard_D8ads_v5"
+    error_message = "The controller must default to non-applying operation with right-sized Pure-Rust CPU ceilings and Standard_D8ads_v5 Docker workers."
   }
   assert {
     condition     = azurerm_container_app_job.worker["control"].template[0].container[0].cpu == 1 && azurerm_container_app_job.worker["control"].template[0].container[0].memory == "2Gi" && azurerm_container_app_job.worker["general"].template[0].container[0].cpu == 4 && azurerm_container_app_job.worker["general"].template[0].container[0].memory == "8Gi"
@@ -190,4 +190,23 @@ run "reject_insecure_controller_origin" {
     controller_base_url = "http://example.com"
   }
   expect_failures = [var.controller_base_url]
+}
+
+run "accept_d16ads_v5_docker_worker" {
+  command = plan
+  variables {
+    vm_size = "Standard_D16ads_v5"
+  }
+  assert {
+    condition     = local.config.vm_size == "Standard_D16ads_v5"
+    error_message = "16-vCPU NVMe v5 Docker worker SKU must be accepted."
+  }
+}
+
+run "reject_underpowered_or_non_nvme_vm_size" {
+  command = plan
+  variables {
+    vm_size = "Standard_D4ds_v4"
+  }
+  expect_failures = [var.vm_size]
 }
