@@ -2632,7 +2632,7 @@ variable "budget_forecasted_alert_thresholds" {
 }
 
 variable "mandatory_default_rollout_mode" {
-  description = "Default promotion mode for every mandatory 35-control rule in the FDAI engine (FDAI_MANDATORY_POLICY_JSON default_rollout_mode): shadow (default, observe-only) or active."
+  description = "Default promotion mode for every mandatory 35-control rule in the FDAI engine (FDAI_MANDATORY_POLICY_JSON default_rollout_mode): shadow (default; alerts still page at full priority with a [shadow] title tag) or active."
   type        = string
   default     = "shadow"
 

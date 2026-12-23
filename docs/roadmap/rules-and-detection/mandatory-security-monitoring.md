@@ -195,18 +195,20 @@ into `FDAI_MANDATORY_POLICY_JSON` through `mandatory_default_rollout_mode` and
 `mandatory_control_rollout_modes`. The catalog records the starting `rollout_mode`,
 `data_sources`, and `notification_channel` per control.
 
-- **Shadow:** violations are evaluated and recorded as Findings and Console alerts at `low`
-  severity with a `[shadow]` title prefix. They never page, because the dispatcher only sends
-  outbound webhooks at `high` or above. `/status` counts them as `shadow_findings_recorded`, the
-  report exposes `shadow_violation_count`, and readiness raises the informational advisory
-  `fdai_layer_rollout_shadow_mode` (category `rollout_shadow`), which never downgrades state.
-- **Active:** findings dispatch with their full priority and channel.
+- **Shadow:** violations are evaluated, recorded, and dispatched at their full priority
+  (High -> `critical`, Medium -> `high`) through the same webhook, Teams, and SMS path, with a
+  `[shadow]` title prefix marking the false-positive review period. Shadow never suppresses
+  notification; it only tags alerts and keeps automated execution off. `/status` counts them as
+  `shadow_findings_recorded`, the report exposes `shadow_violation_count`, and readiness raises the
+  informational advisory `fdai_layer_rollout_shadow_mode` (category `rollout_shadow`), which never
+  downgrades state.
+- **Active:** findings dispatch with the same priority and channel, without the `[shadow]` tag.
 - **Native path:** Azure-native Activity Log Alerts stay the independent pager in both modes.
 
-> **Warning:** contextual-high items routed only through FDAI (`al-01`, `al-02`, `al-04`,
+> **Note:** contextual-high items routed only through FDAI (`al-01`, `al-02`, `al-04`,
 > `al-06`, `al-08`, `al-10`, `al-14` writes, `al-19`, `al-20` with
-> `mandatory_direct_sms_for_contextual_high = false`) do not page anyone until their controls are promoted to `active`. Promote after the
-> shadow-period false-positive review, or enable direct SMS for the interim.
+> `mandatory_direct_sms_for_contextual_high = false`) page through the FDAI dispatcher in both
+> modes, so the FDAI core control plane must be running and its outbound webhook configured.
 
 ## Live observer lanes
 

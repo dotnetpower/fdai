@@ -270,8 +270,8 @@ pub struct ObserverLaneMetrics {
     pub kudu_lane_ticks: u64,
     #[serde(default)]
     pub kudu_lane_last_tick_ms: i64,
-    /// Violations recorded as Finding/Console alerts at `low` severity (never paged) because the
-    /// control is in `shadow` rollout mode (G7).
+    /// Violations dispatched (and paged at full priority) with a `[shadow]` title because the
+    /// control is still in `shadow` rollout mode (G7).
     #[serde(default)]
     pub shadow_findings_recorded: u64,
     /// Identical findings (same evidence digest) suppressed by observer-level idempotency.
@@ -545,24 +545,22 @@ impl MandatoryMonitoringObserverState {
     }
 
     /// Maps a violated finding to its operational alert severity/title under the control's
-    /// rollout mode (G7): `shadow` => `low` + `[shadow]` title (Finding/Console only, never paged,
-    /// because the dispatcher only sends outbound webhooks at `>= high`); `active` => full priority.
+    /// rollout mode (G7). Notification is never gated by rollout mode: both `shadow` and `active`
+    /// dispatch at the control's full priority (High => critical, Medium => high), so the
+    /// outbound webhook/Teams/SMS path always pages. `shadow` only marks the title with a
+    /// `[shadow]` prefix (false-positive review period) and keeps any automated execution off.
     #[must_use]
     pub fn dispatch_severity_and_title(
         policy: &MandatoryMonitoringPolicy,
         f: &MandatoryControlFinding,
     ) -> (AlertSeverity, String, bool) {
+        let severity = match f.priority {
+            MandatoryPriority::High => AlertSeverity::Critical,
+            MandatoryPriority::Medium => AlertSeverity::High,
+        };
         match policy.rollout_mode_for(&f.control_id) {
-            MandatoryRolloutMode::Shadow => {
-                (AlertSeverity::Low, format!("[shadow] {}", f.title_en), true)
-            }
-            MandatoryRolloutMode::Active => {
-                let severity = match f.priority {
-                    MandatoryPriority::High => AlertSeverity::Critical,
-                    MandatoryPriority::Medium => AlertSeverity::High,
-                };
-                (severity, f.title_en.clone(), false)
-            }
+            MandatoryRolloutMode::Shadow => (severity, format!("[shadow] {}", f.title_en), true),
+            MandatoryRolloutMode::Active => (severity, f.title_en.clone(), false),
         }
     }
 

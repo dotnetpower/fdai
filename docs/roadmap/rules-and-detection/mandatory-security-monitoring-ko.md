@@ -1,7 +1,7 @@
 ---
 title: 필수 35개 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 0196ceaf38b1062efdc1c05d600372bb9dd20ed9
+translation_source_sha: 092df59c40e1559811b5366a509a09b11aafc1a4
 translation_revised: 2026-12-24
 ---
 # 필수 35개 보안 관제 기준
@@ -179,17 +179,18 @@ flowchart LR
 `mandatory_control_rollout_modes`로 두 값을 `FDAI_MANDATORY_POLICY_JSON`에 주입합니다. 카탈로그는
 통제별 시작 `rollout_mode`, `data_sources`, `notification_channel`을 기록합니다.
 
-- **섀도:** 위반은 평가되어 Finding과 Console 알림으로 `low` 심각도와 `[shadow]` 제목 접두어를 붙여
-  기록됩니다. 디스패처는 `high` 이상일 때만 외부 웹훅을 보내므로 페이징되지 않습니다. `/status`는
-  이를 `shadow_findings_recorded`로 집계하고, 보고서는 `shadow_violation_count`를 노출하며, 준비도는
-  상태를 낮추지 않는 정보성 권고 `fdai_layer_rollout_shadow_mode`(분류 `rollout_shadow`)를 표시합니다.
-- **활성:** 결과를 원래 우선순위와 채널로 발송합니다.
+- **섀도:** 위반은 평가·기록되고 원래 우선순위(상 -> `critical`, 중 -> `high`)로 웹훅, Teams, SMS
+  경로를 통해 발송되며, 오탐 검토 기간임을 나타내는 `[shadow]` 제목 접두어가 붙습니다. 섀도 모드는
+  알림을 억제하지 않고 표시와 자동 실행 차단만 합니다. `/status`는 이를 `shadow_findings_recorded`로
+  집계하고, 보고서는 `shadow_violation_count`를 노출하며, 준비도는 상태를 낮추지 않는 정보성 권고
+  `fdai_layer_rollout_shadow_mode`(분류 `rollout_shadow`)를 표시합니다.
+- **활성:** 같은 우선순위와 채널로 `[shadow]` 표시 없이 발송합니다.
 - **네이티브 경로:** Azure 네이티브 Activity Log Alert는 두 모드 모두에서 독립 알림 경로로 유지됩니다.
 
-> **주의:** FDAI를 통해서만 라우팅되는 문맥 필터 상 항목(`al-01`, `al-02`, `al-04`, `al-06`,
+> **참고:** FDAI를 통해서만 라우팅되는 문맥 필터 상 항목(`al-01`, `al-02`, `al-04`, `al-06`,
 > `al-08`, `al-10`, `al-14` write, `al-19`, `al-20`, `mandatory_direct_sms_for_contextual_high =
-> false`인 경우)은 해당 통제를 `active`로 승격하기 전까지 누구에게도 페이징되지 않습니다. 섀도 기간
-> 오탐 검토 후 승격하거나, 그 사이에는 직접 SMS를 활성화하세요.
+> false`인 경우)은 두 모드 모두 FDAI 디스패처로 발송되므로, FDAI core control plane이 실행 중이고
+> 외부 웹훅이 구성되어 있어야 합니다.
 
 ## 실시간 옵저버 레인
 

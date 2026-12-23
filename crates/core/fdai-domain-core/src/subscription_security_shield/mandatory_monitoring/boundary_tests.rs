@@ -616,7 +616,7 @@ fn readiness_surfaces_shadow_controls_without_unhealthy_state() {
         .expect("shadow advisory");
     assert_eq!(adv.severity, ReadinessAdvisorySeverity::Info);
     assert_eq!(adv.affected_controls.len(), MANDATORY_CONTROL_COUNT);
-    assert!(adv.summary_en.contains("FDAI-layer paging suppressed"));
+    assert!(adv.summary_en.contains("still paged at full priority"));
 
     let active = MandatoryMonitoringPolicy {
         default_rollout_mode: MandatoryRolloutMode::Active,

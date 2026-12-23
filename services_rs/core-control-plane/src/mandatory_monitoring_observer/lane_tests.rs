@@ -322,7 +322,7 @@ fn caller_attribution_join_prefers_newest_event_from_current_pull() {
 }
 
 #[tokio::test]
-async fn shadow_mode_records_low_severity_and_active_mode_dispatches_full_priority() {
+async fn shadow_and_active_modes_both_dispatch_full_priority() {
     let finding = MandatoryControlFinding {
         control_id: String::from("fdai.mon.al-04"),
         priority: MandatoryPriority::High,
@@ -343,8 +343,16 @@ async fn shadow_mode_records_low_severity_and_active_mode_dispatches_full_priori
     let shadow_policy = MandatoryMonitoringPolicy::default();
     let (sev, title, is_shadow) =
         MandatoryMonitoringObserverState::dispatch_severity_and_title(&shadow_policy, &finding);
-    assert_eq!(sev, AlertSeverity::Low);
+    // Shadow still pages at full priority; only the title is tagged.
+    assert_eq!(sev, AlertSeverity::Critical);
     assert!(title.starts_with("[shadow] ") && is_shadow);
+    let medium = MandatoryControlFinding {
+        priority: MandatoryPriority::Medium,
+        ..finding.clone()
+    };
+    let (sev, _, _) =
+        MandatoryMonitoringObserverState::dispatch_severity_and_title(&shadow_policy, &medium);
+    assert_eq!(sev, AlertSeverity::High);
 
     let mut active_policy = MandatoryMonitoringPolicy::default();
     active_policy
@@ -356,7 +364,7 @@ async fn shadow_mode_records_low_severity_and_active_mode_dispatches_full_priori
     assert_eq!(title, "t");
     assert!(!is_shadow);
 
-    // End to end: shadow violation counted as recorded, not paged; identical replay suppressed.
+    // End to end: shadow violation dispatched and counted; identical replay suppressed.
     let state = MandatoryMonitoringObserverState::new(cfg(MandatoryMonitoringPolicy::default()));
     state.emit_findings_to_operational_dispatcher(&[finding.clone()]).await;
     state.emit_findings_to_operational_dispatcher(&[finding]).await;

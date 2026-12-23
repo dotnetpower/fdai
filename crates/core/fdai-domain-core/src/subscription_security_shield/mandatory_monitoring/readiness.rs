@@ -330,8 +330,8 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("default_rollout_mode,control_rollout_modes"),
             auto_detectable: true,
             affected_controls: shadow_controls,
-            summary_en: s("FDAI-layer paging suppressed (shadow mode): findings are evaluated, recorded, and surfaced, but the FDAI layer does not page; the Azure-native Activity Log alert path remains the independent paging path."),
-            summary_ko: s("FDAI 계층 알림이 섀도 모드로 억제되어 있습니다: 탐지 결과는 평가·기록·표출되지만 FDAI 계층은 페이징하지 않으며, Azure 네이티브 Activity Log 알람 경로는 그대로 유지됩니다."),
+            summary_en: s("FDAI-layer controls in shadow mode: findings are evaluated, recorded, and still paged at full priority with a `[shadow]` title tag; promote to active once the false-positive review is done (the Azure-native Activity Log alert path stays independent)."),
+            summary_ko: s("FDAI 계층 통제가 섀도 모드입니다: 탐지 결과는 평가·기록되고 원래 우선순위로 `[shadow]` 제목 표시와 함께 계속 발송됩니다. 오탐 검토 후 active로 승격하세요(Azure 네이티브 Activity Log 알람 경로는 독립적으로 유지됩니다)."),
             remediation_en: s("Promote individual controls to `active` via control_rollout_modes (or default_rollout_mode) after shadow-period false-positive review."),
             remediation_ko: s("섀도 기간 오탐 검토 후 control_rollout_modes(또는 default_rollout_mode)로 개별 항목을 active로 승격하세요."),
         });
